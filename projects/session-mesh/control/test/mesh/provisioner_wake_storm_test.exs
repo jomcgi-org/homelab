@@ -36,7 +36,14 @@ defmodule Mesh.ProvisionerWakeStormTest do
     runs = :counters.new(1, [])
 
     for n <- 1..2 do
-      route = %{route_id: "web", activation_id: "act-#{n - 1}", parked: true}
+      route = %{
+        tenant_id: "t",
+        owner_actor_uid: "sandbox",
+        route_id: "web",
+        activation_id: "act-#{n - 1}",
+        parked: true
+      }
+
       parent = self()
 
       tasks =
@@ -57,12 +64,15 @@ defmodule Mesh.ProvisionerWakeStormTest do
               end
 
             wake = fn ->
+              # Wait for all admissions before completing the shared wake.
+              wait_for_waiters(ctx.opts[:wake_gate], 500)
               result = Provisioner.ensure_actor("t", "sandbox", "worker", ctx.opts)
               send(parent, {:binding, result})
               result
             end
 
-            assert {:ok, :awake} =
+            expected = "act-#{n}"
+            assert {:ok, %{actor_uid: "sandbox", activation_id: ^expected}} =
                      WakeGate.handle_parked(method, headers, route, ctx.caller, wake, ctx.opts)
 
             case headers do
@@ -90,9 +100,8 @@ defmodule Mesh.ProvisionerWakeStormTest do
       assert Task.await_many(tasks) == List.duplicate(:ok, 50)
       activation = "act-#{n}"
 
-      for _ <- tasks do
-        assert_receive {:binding, {:ok, %{actor_uid: "sandbox", activation_id: ^activation}}}
-      end
+      assert_receive {:binding, {:ok, %{actor_uid: "sandbox", activation_id: ^activation}}}
+      refute_received {:binding, _}
 
       assert ProvisionerStub.ensure_count(ctx.stub, {"t", "sandbox"}) == n
       assert :counters.get(runs, 1) == 13 * n
@@ -144,6 +153,15 @@ defmodule Mesh.ProvisionerWakeStormTest do
   test "timeout releases the wake slot", ctx do
     for uid <- ~w(one two) do
       assert {:error, :timeout} = Provisioner.ensure_actor("t", uid, "worker", ctx.opts)
+    end
+  end
+
+  defp wait_for_waiters(_, 0), do: flunk("incomplete wake cohort")
+
+  defp wait_for_waiters(gate, attempts) do
+    unless :sys.get_state(gate).usage[{:route, "web"}] == {50, 0} do
+      Process.sleep(2)
+      wait_for_waiters(gate, attempts - 1)
     end
   end
 

@@ -4,7 +4,9 @@ metadata:
   name: session-mesh
   namespace: session-mesh
 spec:
-  endpointSelector: {}
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: session-mesh
   enableDefaultDeny:
     ingress: true
     egress: true
@@ -12,6 +14,7 @@ spec:
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: session-mesh
       toPorts:
         - ports:
             - port: "4000"
@@ -32,6 +35,64 @@ spec:
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: session-mesh
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+            - port: "4369"
+              protocol: TCP
+            - port: "9100"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: ate-bridge
+      toPorts:
+        - ports:
+            - port: "50051"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: broker-meter
+      toPorts:
+        - ports:
+            - port: "50052"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: ate-bridge
+  namespace: session-mesh
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: ate-bridge
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: session-mesh
+      toPorts:
+        - ports:
+            - port: "50051"
+              protocol: TCP
+  egress:
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
@@ -42,11 +103,52 @@ spec:
               protocol: TCP
     - toEndpoints:
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: broker-meter
+  namespace: session-mesh
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: broker-meter
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: session-mesh
+      toPorts:
+        - ports:
+            - port: "50052"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-broker
       toPorts:
         - ports:
             - port: "8080"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-db
+            cnpg.io/cluster: factory-db
+      toPorts:
+        - ports:
+            - port: "5432"
               protocol: TCP
     - toEndpoints:
         - matchLabels:

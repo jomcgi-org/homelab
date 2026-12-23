@@ -8,7 +8,10 @@ defmodule Mesh.AuditSup do
 
   @impl true
   def init(opts) do
-    worker_opts = Keyword.put(opts, :name, Keyword.get(opts, :audit_name, Mesh.Audit))
+    worker_opts =
+      opts
+      |> Keyword.take([:capacity, :sink_status, :sink_fun, :spool_dir, :metrics_table, :fail_closed_actions])
+      |> Keyword.put(:name, Keyword.get(opts, :audit_name, Mesh.Audit))
 
     child =
       Supervisor.child_spec({Mesh.Audit, worker_opts},

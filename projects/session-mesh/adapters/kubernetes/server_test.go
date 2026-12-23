@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -204,5 +207,32 @@ func TestSameLabelsInTwoNamespaces(t *testing.T) {
 		if err != nil || ep.Parked != (tenant == "left") {
 			t.Fatalf("namespace %q: %v, %v", tenant, ep, err)
 		}
+	}
+}
+
+func TestCallerAuth(t *testing.T) {
+	public := &net.TCPAddr{IP: net.IPv6unspecified}
+	if _, err := callerAuth(public, "", false); err == nil {
+		t.Fatal("accepted unauthenticated wildcard listener")
+	}
+	for _, addr := range []*net.TCPAddr{{IP: net.IPv6loopback}, {IP: net.IPv4(127, 0, 0, 1)}, public} {
+		if auth, err := callerAuth(addr, "", addr == public); err != nil || auth != nil {
+			t.Fatalf("local fixture: %v", err)
+		}
+	}
+	auth, err := callerAuth(public, "secret", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := func(context.Context, any) (any, error) { return "ok", nil }
+	for _, values := range [][]string{nil, {"secret"}, {"Bearer wrong"}, {"Bearer secret", "Bearer secret"}} {
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.MD{"authorization": values})
+		if _, err := auth(ctx, nil, nil, next); status.Code(err) != codes.Unauthenticated {
+			t.Errorf("accepted invalid metadata: %v", err)
+		}
+	}
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("authorization", "Bearer secret"))
+	if got, err := auth(ctx, nil, nil, next); err != nil || got != "ok" {
+		t.Fatal(got, err)
 	}
 }

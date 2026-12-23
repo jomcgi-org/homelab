@@ -56,7 +56,7 @@ defmodule Mesh.Ingress.WakeGate do
   end
 
   @spec handle_parked(String.t(), Headers.t(), map(), Mesh.Principal.t(), (-> any()), keyword()) ::
-          {:ok, :awake} | {:respond, integer(), Headers.t(), binary()}
+          {:ok, term()} | {:respond, integer(), Headers.t(), binary()}
   def handle_parked(method, headers, route, principal, wake_fn, opts \\ []) do
     with :ok <- check_handoff(method, opts[:handed_off]) do
       if Browser.wake_click_required?(headers) and
@@ -64,13 +64,14 @@ defmodule Mesh.Ingress.WakeGate do
         {:respond, 200, @html, @click}
       else
         actor = {principal.tenant_id, principal.actor_id}
-        target = {route.route_id, Map.get(route, :activation_id), Map.get(route, :route_epoch)}
+        target = {route.tenant_id, route.owner_actor_uid, route.activation_id}
+        grant = {route.route_id, route[:route_epoch]}
         bytes = parked_bytes(headers, opts)
         kind = classify(method, headers)
 
         GenServer.call(
           server(opts),
-          {:park, actor, target, bytes, kind, wake_fn, opts[:wake_timeout_ms]},
+          {:park, actor, target, grant, bytes, kind, wake_fn, opts[:wake_timeout_ms]},
           :infinity
         )
       end
@@ -121,6 +122,10 @@ defmodule Mesh.Ingress.WakeGate do
     Process.flag(:trap_exit, true)
     limits = if opts[:config], do: opts[:config].limits, else: %{}
 
+    lease =
+      if opts[:config] && opts[:config].extensions.rate_lease.enabled,
+        do: opts[:rate_lease] || Mesh.RateLease
+
     caps = %{
       actor:
         {opts[:max_parked_per_principal] || 8, opts[:max_parked_bytes_per_principal] || 1_048_576},
@@ -132,6 +137,8 @@ defmodule Mesh.Ingress.WakeGate do
     {:ok,
      %{
        jobs: %{},
+       refs: %{},
+       lease: lease,
        usage: %{},
        nav: %{},
        caps: caps,
@@ -164,14 +171,15 @@ defmodule Mesh.Ingress.WakeGate do
       {key, now, if(credits >= window, do: credits - window, else: credits), now + window}
     )
 
-    {:reply, credits >= window, state}
+    {:reply, credits >= window and consume(state, :req_per_sec), state}
   end
 
-  def handle_call({:park, actor, {id, _, _} = target, bytes, kind, wake, timeout}, from, state) do
+  def handle_call({:park, actor, target, {id, _} = grant, bytes, kind, wake, timeout}, from, state) do
     keys = [actor: actor, route: id]
-    nav = {actor, target}
+    nav = {actor, target, grant}
     pending = if kind == :browser_nav, do: state.nav[nav]
     now = now()
+    job = state.jobs[target]
 
     cond do
       pending == :pending ->
@@ -181,35 +189,14 @@ defmodule Mesh.Ingress.WakeGate do
         {result, _} = pending
         {:reply, result, %{state | nav: Map.delete(state.nav, nav)}}
 
-      map_size(state.jobs) >= state.max_jobs or not within_caps?(state, keys, bytes) ->
+      not within_caps?(state, keys, bytes) or (is_nil(job) and not admit_wake?(state)) ->
         {:reply, {:respond, 429, [@robots], "overloaded"}, state}
 
       true ->
-        # A gate restart must also stop outstanding runtime calls. A failed
-        # worker cannot take down other parked requests.
-        {pid, ref} =
-          :erlang.spawn_opt(
-            fn ->
-              result = wake.()
-              if result == :ok or match?({:ok, _}, result), do: exit(:awake)
-            end,
-            [:link, :monitor]
-          )
-
-        timer = Process.send_after(self(), {:timeout, ref}, timeout || state.timeout)
-
-        job = %{
-          pid: pid,
-          timer: timer,
-          from: from,
-          kind: kind,
-          keys: keys,
-          bytes: bytes,
-          nav: nav
-        }
-
-        state = update_usage(state, job, 1)
-        state = put_in(state.jobs[ref], job)
+        state = if job, do: state, else: start_job(state, target, wake, timeout)
+        waiter = %{from: from, kind: kind, keys: keys, bytes: bytes, nav: nav}
+        state = update_usage(state, waiter, 1)
+        state = update_in(state.jobs[target].waiters, &[waiter | &1])
 
         if kind == :browser_nav do
           {:reply, splash(), put_in(state.nav[nav], :pending)}
@@ -217,6 +204,37 @@ defmodule Mesh.Ingress.WakeGate do
           {:noreply, state}
         end
     end
+  end
+
+  defp admit_wake?(state),
+    do: map_size(state.jobs) < state.max_jobs and consume(state, :wake_per_sec)
+
+  defp consume(%{lease: nil}, _), do: true
+
+  defp consume(state, quota) do
+    opts = [rate_lease: state.lease]
+
+    case Mesh.RateLease.consume(quota, node(), 1, opts) do
+      :ok -> true
+      {:error, :lease_expired} ->
+        match?({:ok, _}, Mesh.RateLease.acquire_lease(quota, node(), 1, opts)) and
+          Mesh.RateLease.consume(quota, node(), 1, opts) == :ok
+
+      _ -> false
+    end
+  catch
+    :exit, _ -> false
+  end
+
+  defp start_job(state, target, wake, timeout) do
+    # Keep the worker linked so a gate restart cancels its outstanding RPC.
+    {pid, ref} =
+      :erlang.spawn_opt(fn -> exit({:wake_result, wake.()}) end, [:link, :monitor])
+
+    timer = Process.send_after(self(), {:timeout, ref}, timeout || state.timeout)
+    job = %{pid: pid, timer: timer, waiters: []}
+    state = put_in(state.refs[ref], target)
+    put_in(state.jobs[target], job)
   end
 
   defp within_caps?(state, keys, bytes) do
@@ -243,18 +261,44 @@ defmodule Mesh.Ingress.WakeGate do
 
   @impl true
   def handle_info({:timeout, ref}, state) do
-    if job = state.jobs[ref] do
-      Process.exit(job.pid, :kill)
-      Process.demonitor(ref, [:flush])
+    # Keep the incarnation occupied until DOWN confirms the worker stopped.
+    if target = state.refs[ref] do
+      Process.exit(state.jobs[target].pid, :kill)
+      {:noreply, put_in(state.jobs[target].timer, nil)}
+    else
+      {:noreply, state}
     end
-
-    finish(ref, false, state)
   end
 
   def handle_info({:EXIT, _, _}, state), do: {:noreply, state}
 
-  def handle_info({:DOWN, ref, :process, _, reason}, state),
-    do: finish(ref, reason == :awake, state)
+  def handle_info({:DOWN, ref, :process, _, reason}, state) do
+    {target, refs} = Map.pop!(state.refs, ref)
+    {job, jobs} = Map.pop!(state.jobs, target)
+    if job.timer, do: Process.cancel_timer(job.timer)
+
+    result =
+      case reason do
+        {:wake_result, :ok} -> {:ok, :awake}
+        {:wake_result, {:ok, _} = result} -> result
+        _ -> nil
+      end
+
+    state =
+      Enum.reduce(job.waiters, %{state | refs: refs, jobs: jobs}, fn waiter, state ->
+        state = update_usage(state, waiter, -1)
+        reply = (job.timer && result) || timeout(waiter.kind)
+
+        if waiter.kind == :browser_nav do
+          put_in(state.nav[waiter.nav], {reply, now() + 30_000})
+        else
+          GenServer.reply(waiter.from, reply)
+          state
+        end
+      end)
+
+    {:noreply, state}
+  end
 
   def handle_info(:sweep, state) do
     now = now()
@@ -265,24 +309,5 @@ defmodule Mesh.Ingress.WakeGate do
 
     Process.send_after(self(), :sweep, 30_000)
     {:noreply, %{state | nav: nav}}
-  end
-
-  defp finish(ref, success, state) do
-    case Map.pop(state.jobs, ref) do
-      {nil, _} ->
-        {:noreply, state}
-
-      {job, jobs} ->
-        Process.cancel_timer(job.timer)
-        state = update_usage(%{state | jobs: jobs}, job, -1)
-        result = if success, do: {:ok, :awake}, else: timeout(job.kind)
-
-        if job.kind == :browser_nav do
-          {:noreply, put_in(state.nav[job.nav], {result, now() + 30_000})}
-        else
-          GenServer.reply(job.from, result)
-          {:noreply, state}
-        end
-    end
   end
 end

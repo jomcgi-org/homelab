@@ -39,6 +39,8 @@ defmodule Mesh.Frontend.ACP do
        sync: Process.monitor(sync),
        routes: [route_table: opts[:route_table] || :mesh_route_sync],
        provisioner: opts[:provisioner] || Provisioner,
+       resolver: opts[:actor_resolver],
+       runtime: opts[:runtime],
        policy: [table: opts[:policy_table] || opts[:table] || :mesh_policy_store]
      }}
   end
@@ -52,7 +54,7 @@ defmodule Mesh.Frontend.ACP do
       tenant_id: tenant,
       actor_uid: uid,
       caller: caller,
-      zone: opts[:target_zone] || opts[:zone] || caller.zone,
+      zone: nil,
       route_id: opts[:route_id],
       subscriber_pid: opts[:subscriber_pid],
       actor_pid: opts[:actor_pid],
@@ -60,7 +62,8 @@ defmodule Mesh.Frontend.ACP do
       replies: []
     }
 
-    with {:ok, thread} <- bind_route(state, thread),
+    with true <- tenant == caller.tenant_id and not Principal.expired?(caller),
+         {:ok, thread} <- bind_route(state, thread),
          true <- allowed?(state, caller, thread) do
       store(state, thread)
       activate(state, thread, from, :open)
@@ -123,23 +126,47 @@ defmodule Mesh.Frontend.ACP do
     end
   end
 
-  # Standalone threads may use a revocation ID without an ingress grant.
-  # A published route supplies the authoritative target and zone.
-  defp bind_route(_, %{route_id: nil} = thread), do: {:ok, thread}
-
+  # Only the configured resolver or runtime may supply a missing target zone.
   defp bind_route(state, thread) do
-    case RouteSync.lookup_route(thread.route_id, state.routes) do
-      {:ok, route}
-      when route.tenant_id == thread.tenant_id and
-             route.owner_actor_uid == thread.actor_uid ->
-        {:ok, %{thread | zone: route.owner_zone || thread.zone}}
+    route = if thread.route_id, do: RouteSync.lookup_route(thread.route_id, state.routes)
 
-      {:error, :not_found} ->
-        {:ok, thread}
+    case route do
+      {:ok, %{owner_zone: zone} = route}
+      when route.tenant_id == thread.tenant_id and route.owner_actor_uid == thread.actor_uid and
+             is_binary(zone) and zone != "" ->
+        {:ok, %{thread | zone: zone}}
+
+      missing when missing in [nil, {:error, :not_found}] ->
+        resolve_actor(state, thread)
 
       _ ->
         {:error, :not_found}
     end
+  end
+
+  defp resolve_actor(state, %{tenant_id: tenant, actor_uid: uid, route_id: id} = thread) do
+    result =
+      cond do
+        is_function(state.resolver, 2) -> state.resolver.(tenant, uid)
+        state.runtime && id ->
+          {adapter, opts} = state.runtime
+          adapter.lookup_route(tenant, id, opts)
+
+        true -> :error
+      end
+
+    case result do
+      {:ok, %{tenant_id: ^tenant, actor_uid: ^uid, zone: zone}}
+      when is_binary(zone) and zone != "" ->
+        {:ok, %{thread | zone: zone}}
+
+      _ ->
+        {:error, :not_found}
+    end
+  rescue
+    _ -> {:error, :not_found}
+  catch
+    :exit, _ -> {:error, :not_found}
   end
 
   defp allowed?(state, caller, thread) do
@@ -279,6 +306,7 @@ defmodule Mesh.Frontend.ACP do
         {:noreply, %{state | actors: Map.delete(state.actors, key)}}
 
       :ensure ->
+        result = verified_binding(key, result)
         {resumes, pending} =
           Enum.split_with(:queue.to_list(job.pending), &match?({_, _, _, :resume}, &1))
 
@@ -291,6 +319,16 @@ defmodule Mesh.Frontend.ACP do
         end
     end
   end
+
+  defp verified_binding({tenant, uid}, {:ok, %{actor_uid: uid, activation_id: id} = binding})
+       when is_binary(id) and id != "" do
+    if Map.get(binding, :tenant_id, tenant) == tenant,
+      do: {:ok, binding},
+      else: {:error, :not_found}
+  end
+
+  defp verified_binding(_, {:error, _} = error), do: error
+  defp verified_binding(_, _), do: {:error, :not_found}
 
   defp complete(state, {from, id, caller, op}, result, flushed) do
     reply =

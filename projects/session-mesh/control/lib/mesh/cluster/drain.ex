@@ -8,6 +8,36 @@ defmodule Mesh.Cluster.Drain do
           target_nodes: [node()]
         }
 
+  # Both branches share the same wall-clock budget. The broker can wait
+  # indefinitely on its ledger, so never run its drain in the application master.
+  def shutdown(opts) do
+    budget = opts[:drain_deadline_ms] || opts[:deadline_ms] || 5_000
+    deadline = System.monotonic_time(:millisecond) + budget
+    cluster = opts[:cluster] || Cluster
+    broker = opts[:meter_broker] || Mesh.Meter.Broker
+
+    jobs = [
+      fn ->
+        if GenServer.whereis(cluster) do
+          drain(Keyword.put(opts, :deadline_ms, remaining(deadline)))
+        end
+      end,
+      fn ->
+        if GenServer.whereis(broker), do: Mesh.Meter.Broker.drain(broker)
+      end
+    ]
+
+    tasks = Enum.map(jobs, fn job -> Task.async(fn -> safe_drain(job) end) end)
+    Task.yield_many(tasks, timeout: remaining(deadline), on_timeout: :kill_task)
+    :ok
+  end
+
+  defp safe_drain(job) do
+    job.()
+  catch
+    _, _ -> {:error, :unavailable}
+  end
+
   @spec drain(keyword()) :: {:ok, result()} | {:error, atom()}
   def drain(opts \\ []) do
     :ok = Cluster.set_draining(true, opts[:cluster_server] || opts[:cluster] || Cluster)

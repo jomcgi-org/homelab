@@ -63,7 +63,7 @@ func (c *chargeClaims) valid() bool {
 		return false
 	}
 	for _, id := range []string{c.JTI, c.TenantID, c.SessionID, c.ActorUID, c.ActivationID, c.RequestID, c.TraceID} {
-		if strings.TrimSpace(id) == "" {
+		if !opaque(id) {
 			return false
 		}
 	}
@@ -182,9 +182,18 @@ func (v *chargeVerifier) key(ctx context.Context, kid string) (ed25519.PublicKey
 	return v.keys[kid], nil
 }
 
-// Invalidate ends a shared sandbox's request, including already signed tokens.
-func (v *chargeVerifier) Invalidate(jti string) {
-	v.revoked.Store(jti, true)
+// Retain local revocations only through the signed token expiry.
+func (v *chargeVerifier) Invalidate(jti string, expires int64) {
+	v.revoked.Store(jti, expires)
+}
+
+func (v *chargeVerifier) prune(now time.Time) {
+	v.revoked.Range(func(key, value any) bool {
+		if value.(int64) <= now.Unix() {
+			v.revoked.CompareAndDelete(key, value)
+		}
+		return true
+	})
 }
 
 func (v *chargeVerifier) invalidated(jti string) bool {
@@ -229,7 +238,9 @@ func (v *chargeVerifier) Verify(ctx context.Context, token string) (*chargeClaim
 	if err != nil || !utf8.Valid(body) || json.Unmarshal(body, &wire) != nil || wire.Asserted == nil || !c.valid() {
 		return nil, errToken
 	}
-	if v.invalidated(c.JTI) {
+	// A process-local invalidation list cannot revoke shared workload
+	// assertions across replicas. No authenticated backend is configured.
+	if c.WorkloadAsserted || v.invalidated(c.JTI) {
 		return nil, errToken
 	}
 	return &c, nil

@@ -120,7 +120,7 @@ defmodule Mesh.FrontendRoomTest do
       end
 
       assert_receive {:room_revoked, "app", ^reason}, 500
-      assert Room.members("app", opts) == []
+      assert Room.members(ctx.b, "app", opts) == []
       assert {:error, :not_found} = Room.broadcast(ctx.b, "app", :denied, opts)
       refute_receive {:room_event, _, _}, 10
     end
@@ -135,7 +135,7 @@ defmodule Mesh.FrontendRoomTest do
       assert {:error, :not_found} = Room.broadcast(viewer, "app", "denied", opts)
     end
 
-    assert Room.members("app", opts) == []
+    assert Room.members(ctx.b, "app", opts) == []
   end
 
   test "a known route fixes the room owner and policy zone", ctx do
@@ -175,18 +175,18 @@ defmodule Mesh.FrontendRoomTest do
     assert {:error, :overloaded} = Room.join(ctx.a, "app", self(), opts)
     Enum.each(viewers, &send(&1.pid, :stop))
     Task.await_many(viewers)
-    assert_disconnected(opts, 100)
+    assert_disconnected(ctx, 100)
     assert {:ok, _} = Room.join(ctx.a, "app", self(), opts)
-    assert :ok = Room.leave("app", self(), opts)
-    assert [] = Room.members("app", opts)
+    assert :ok = Room.leave(ctx.a, "app", self(), opts)
+    assert [] = Room.members(ctx.b, "app", opts)
   end
 
   defp assert_disconnected(_, 0), do: flunk("stale viewer slots")
 
-  defp assert_disconnected(opts, n) do
-    if Room.members("app", opts) != [] do
+  defp assert_disconnected(ctx, n) do
+    if Room.members(ctx.b, "app", ctx.opts) != [] do
       Process.sleep(1)
-      assert_disconnected(opts, n - 1)
+      assert_disconnected(ctx, n - 1)
     end
   end
 end

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

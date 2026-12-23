@@ -10,7 +10,10 @@ mode =
 
 count = String.to_integer(System.get_env("ROUTES", "100"))
 true = count in [100, 1000, 3000]
-opts = put_in(opts[:config].wedges.ingress.mode, mode)
+opts =
+  opts
+  |> put_in([:config, Access.key!(:wedges), :ingress, :mode], mode)
+  |> put_in([:config, Access.key!(:wedges), :ingress, :experimental_rds], mode == :rds)
 Application.put_env(:session_mesh, :start_supervisor, false, persistent: true)
 {:ok, _} = Application.ensure_all_started(:session_mesh)
 {:ok, _} = Bandit.start_link(plug: Mesh.DevIngress.Sandbox, ip: {127, 0, 0, 1}, port: 9001)

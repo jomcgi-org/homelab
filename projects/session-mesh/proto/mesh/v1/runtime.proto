@@ -4,7 +4,7 @@ package mesh.v1;
 
 import "mesh/v1/common.proto";
 
-option go_package = "github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1;meshv1";
+option go_package = "github.com/jomcgi-org/ate-mesh/proto/mesh/v1;meshv1";
 
 service RuntimeService {
   rpc VerifyCaller(VerifyCallerRequest) returns (VerifyCallerResponse);

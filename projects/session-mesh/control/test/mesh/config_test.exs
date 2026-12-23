@@ -21,7 +21,12 @@ defmodule Mesh.ConfigTest do
     yaml = """
     cluster: {data_region: eu-west-1}
     wedges:
-      ingress: {enabled: true, mode: rds, sandbox_domain: apps.example.net}
+      ingress:
+        enabled: true
+        mode: rds
+        experimental_rds: true
+        auth_host: auth.example.net
+        sandbox_domain: apps.example.net
     extensions:
       meter: {bucket_pct: 25, outage_fallback_units: 0}
     adapters:

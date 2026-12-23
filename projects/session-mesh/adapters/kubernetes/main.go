@@ -1,15 +1,21 @@
 package main
 
 import (
+	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"net"
 	"os"
+	"strings"
 
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 // Tenant names and addresses are fixture data, including in the local example.
@@ -80,7 +86,32 @@ func loadServer(path string) (*server, error) {
 	return newServer(f)
 }
 
+// Check the actual bound IP, including wildcard and dual-stack listeners.
+// Deploy bearer-authenticated traffic over a protected transport.
+func callerAuth(addr net.Addr, token string, dev bool) (grpc.UnaryServerInterceptor, error) {
+	if token == "" {
+		tcp, ok := addr.(*net.TCPAddr)
+		if !dev && (!ok || !tcp.IP.IsLoopback()) {
+			return nil, fmt.Errorf("non-loopback listener requires --auth-token or MESH_ADAPTER_AUTH_TOKEN")
+		}
+		return nil, nil
+	}
+	if strings.ContainsAny(token, " \t\r\n") {
+		return nil, fmt.Errorf("invalid adapter bearer token")
+	}
+	want := []byte("Bearer " + token)
+	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		values := metadata.ValueFromIncomingContext(ctx, "authorization")
+		if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), want) != 1 {
+			return nil, status.Error(codes.Unauthenticated, "invalid adapter credential")
+		}
+		return next(ctx, req)
+	}, nil
+}
+
 func main() {
+	authToken := flag.String("auth-token", "", "caller bearer token (defaults to MESH_ADAPTER_AUTH_TOKEN)")
+	dev := flag.Bool("allow-insecure-local", false, "allow unauthenticated development listeners")
 	listen := flag.String("listen", "127.0.0.1:0", "TCP address for the gRPC server")
 	path := flag.String("fixture", "", "JSON fixture file (defaults to local example)")
 	api := flag.String("kube-api-url", "", "Kubernetes API base URL")
@@ -88,6 +119,9 @@ func main() {
 	tokenEnv := flag.String("kube-token-env", "", "environment variable with the ServiceAccount bearer token")
 	tenant := flag.String("tenant-id", "", "tenant served by this adapter")
 	flag.Parse()
+	if *authToken == "" {
+		*authToken = os.Getenv("MESH_ADAPTER_AUTH_TOKEN")
+	}
 	var adapter adapterServer
 	var err error
 	if *api == "" && *ns == "" && *tokenEnv == "" && *tenant == "" {
@@ -104,7 +138,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	rpc := grpc.NewServer()
+	auth, err := callerAuth(listener.Addr(), *authToken, *dev || *path != "")
+	if err != nil {
+		log.Fatal(err)
+	}
+	rpc := grpc.NewServer(grpc.UnaryInterceptor(auth))
 	meshv1.RegisterRuntimeServiceServer(rpc, adapter)
 	meshv1.RegisterProvisionerServiceServer(rpc, adapter)
 	fmt.Printf("READY %s\n", listener.Addr())

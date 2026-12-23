@@ -14,10 +14,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -42,7 +41,6 @@ type kubeBackend struct {
 	api, ns, tenant, token string
 	client                 http.Client
 	flights                singleflight.Group
-	parked                 sync.Map // actor UID -> suspendedPod
 }
 
 func newKubeBackend(api, ns, tenant, tokenEnv string) (*kubeBackend, error) {
@@ -112,7 +110,7 @@ func (b *kubeBackend) core(resource string) string {
 type objectMeta struct {
 	Name, Namespace, UID, ResourceVersion, DeletionTimestamp string
 	Generation                                               int64
-	Labels                                                   map[string]string
+	Labels, Annotations                                      map[string]string
 }
 
 func (b *kubeBackend) owns(m objectMeta) bool {
@@ -319,6 +317,7 @@ func (b *kubeBackend) LookupRoute(ctx context.Context, r *meshv1.LookupRouteRequ
 		Items []struct {
 			Metadata objectMeta
 			Spec     struct {
+				Type     string
 				Selector map[string]string
 				Ports    []struct {
 					Name, Protocol string
@@ -339,10 +338,8 @@ func (b *kubeBackend) LookupRoute(ctx context.Context, r *meshv1.LookupRouteRequ
 		return nil, missing
 	}
 	actor := s.Spec.Selector[actorLabel]
-	if actor == "" {
-		actor = m.Labels[actorLabel]
-	}
-	if !labelValue.MatchString(actor) || (m.Labels[actorLabel] != "" && actor != m.Labels[actorLabel]) || (s.Spec.Selector[tenantLabel] != "" && s.Spec.Selector[tenantLabel] != b.tenant) {
+	if s.Spec.Type == "ExternalName" || s.Spec.Selector[tenantLabel] != b.tenant ||
+		!labelValue.MatchString(actor) || actor != m.Labels[actorLabel] {
 		return nil, missing
 	}
 	port := s.Spec.Ports[0]
@@ -381,31 +378,44 @@ func (b *kubeBackend) deployment(ctx context.Context, uid string) (*deployment, 
 	return d, nil
 }
 
-func (b *kubeBackend) scale(ctx context.Context, d *deployment, n int) error {
-	// Fence a concurrent Deployment replacement or change of ownership.
-	body := map[string]any{"metadata": map[string]string{"resourceVersion": d.Metadata.ResourceVersion}, "spec": map[string]int{"replicas": n}}
-	return b.call(ctx, http.MethodPatch, b.deployments()+"/"+d.Metadata.Name+"/scale", body, nil)
+const (
+	parkedActivation = "session-mesh.io/parked-activation"
+	parkedPod        = "session-mesh.io/parked-pod-uid"
+	parkedDeployment = "session-mesh.io/parked-deployment-uid"
+	parkedGeneration = "session-mesh.io/parked-generation"
+)
+
+// Update replicas and the activation fence in one conditional write. A
+// separate scale request could leave an unidentifiable parked Deployment.
+func (b *kubeBackend) scale(ctx context.Context, d *deployment, parked *meshv1.RuntimeBinding) error {
+	replicas := 1
+	annotations := map[string]any{parkedActivation: nil, parkedPod: nil, parkedDeployment: nil, parkedGeneration: nil}
+	if parked != nil {
+		if d.Spec.Replicas == 0 {
+			return missing
+		}
+		replicas = 0
+		annotations[parkedActivation] = parked.ActivationId
+		annotations[parkedPod] = parked.RuntimeRef
+		annotations[parkedDeployment] = d.Metadata.UID
+		annotations[parkedGeneration] = strconv.FormatInt(d.Metadata.Generation+1, 10)
+	}
+	body := map[string]any{
+		"metadata": map[string]any{"resourceVersion": d.Metadata.ResourceVersion, "uid": d.Metadata.UID, "annotations": annotations},
+		"spec":     map[string]int{"replicas": replicas},
+	}
+	return b.call(ctx, http.MethodPatch, b.deployments()+"/"+d.Metadata.Name, body, nil)
 }
 
-type suspendedPod struct {
-	deploymentUID      string
-	generation         int64
-	podUID, activation string
-}
-
-// Keep the last activation at zero replicas. A replacement Deployment, or
-// another scale cycle, must never inherit a previous activation fence.
+// Read the authoritative binding on every replica. A replacement Deployment
+// or an independent scale cycle must not inherit a stale activation.
 func (b *kubeBackend) parkedBinding(d *deployment) *meshv1.RuntimeBinding {
-	uid := d.Metadata.Labels[actorLabel]
-	v, ok := b.parked.Load(uid)
-	if !ok || d.Spec.Replicas != 0 {
+	a := d.Metadata.Annotations
+	if d.Spec.Replicas != 0 || a[parkedActivation] == "" || a[parkedPod] == "" ||
+		a[parkedDeployment] != d.Metadata.UID || a[parkedGeneration] != strconv.FormatInt(d.Metadata.Generation, 10) {
 		return nil
 	}
-	s := v.(suspendedPod)
-	if s.deploymentUID != d.Metadata.UID || s.generation != d.Metadata.Generation {
-		return nil
-	}
-	return &meshv1.RuntimeBinding{ActorUid: uid, ActivationId: s.activation, RuntimeRef: s.podUID}
+	return &meshv1.RuntimeBinding{ActorUid: d.Metadata.Labels[actorLabel], ActivationId: a[parkedActivation], RuntimeRef: a[parkedPod]}
 }
 
 func (b *kubeBackend) scaleUp(ctx context.Context, uid, activation string) (*meshv1.RuntimeBinding, error) {
@@ -430,7 +440,7 @@ func (b *kubeBackend) scaleUp(ctx context.Context, uid, activation string) (*mes
 			return nil, missing
 		}
 	}
-	if err := b.scale(ctx, d, 1); err != nil {
+	if err := b.scale(ctx, d, nil); err != nil {
 		return nil, err
 	}
 	// Scale completes before the scheduler creates the Pod.
@@ -442,7 +452,6 @@ func (b *kubeBackend) scaleUp(ctx context.Context, uid, activation string) (*mes
 			return nil, err
 		}
 		if p != nil && p.ready() && (parked == nil || p.Metadata.UID != parked.RuntimeRef) {
-			b.parked.Delete(uid)
 			return p.binding(), nil
 		}
 		select {
@@ -505,13 +514,8 @@ func (b *kubeBackend) Suspend(ctx context.Context, r *meshv1.SuspendRequest) (*m
 	if p == nil || p.binding().ActivationId != r.ActivationId {
 		return nil, missing
 	}
-	if err := b.scale(ctx, d, 0); err != nil {
+	if err := b.scale(ctx, d, p.binding()); err != nil {
 		return nil, err
 	}
-	generation := d.Metadata.Generation
-	if d.Spec.Replicas != 0 {
-		generation++
-	}
-	b.parked.Store(r.ActorUid, suspendedPod{d.Metadata.UID, generation, p.Metadata.UID, r.ActivationId})
 	return &meshv1.SuspendResponse{}, nil
 }

@@ -1,4 +1,5 @@
-# Local development only. The credentials below are public test fixtures.
+# Set MESH_DEV_PG_PASS before starting a fresh local database.
+# Existing volumes need a matching role password before the adapter can connect.
 name: session-mesh
 services:
   session-mesh:
@@ -38,22 +39,32 @@ services:
       - bootstrap:/run/mesh:ro
   substrate-adapter:
     build: { context: .., dockerfile: examples/Dockerfile, target: substrate }
-    command: ["-listen=:50051", "-fixture=/runtime.json"]
+    command: ["-listen=:50051", "-fixture=/runtime.json", "--allow-insecure-local"]
     volumes:
       - ./runtime.json:/runtime.json:ro
   meter-adapter:
     build: { context: .., dockerfile: examples/Dockerfile, target: meter }
     depends_on:
       postgres: { condition: service_healthy }
+    environment:
+      PGPASSWORD: ${MESH_DEV_PG_PASS:?set local dev pass}
     command:
+      - --allow-insecure-local
       - -listen=:50052
       - -postgres-dsn=postgres://mesh@postgres/mesh?sslmode=disable
   postgres:
     image: postgres:17-alpine
+    # Override old volumes that still allow passwordless TCP clients.
+    command: ["postgres", "-c", "hba_file=/etc/mesh-pg-hba.conf"]
+    configs:
+      - source: pg_hba
+        target: /etc/mesh-pg-hba.conf
     environment:
       POSTGRES_USER: mesh
-      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
       POSTGRES_DB: mesh
+    secrets: [pg_password]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "mesh"]
       interval: 2s
@@ -61,6 +72,14 @@ services:
       retries: 30
     volumes:
       - ledger:/var/lib/postgresql/data
+configs:
+  pg_hba:
+    content: |
+      local all all scram-sha-256
+      host all all all scram-sha-256
+secrets:
+  pg_password:
+    environment: MESH_DEV_PG_PASS
 volumes:
   bootstrap: {}
   ledger: {}

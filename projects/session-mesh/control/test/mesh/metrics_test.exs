@@ -21,6 +21,20 @@ defmodule Mesh.MetricsTest do
     :ok
   end
 
+  test "every outage counter exposes zero before the first failure" do
+    for {metric, key, values} <- [
+          {:session_mesh_audit_events_total, :action, ~w(policy_reload explain admin)},
+          {:session_mesh_meter_reserve_total, :unit_kind,
+           ~w(customer_credits execution_budget provider_cash_exposure)}
+        ],
+        value <- values do
+      series = ~s(#{metric}{#{key}="#{value}",result="unavailable"})
+      assert Metrics.render(@opts) =~ "#{series} 0\n"
+      Metrics.inc(metric, %{key => value, result: :unavailable}, 1, @opts)
+      assert Metrics.render(@opts) =~ "#{series} 1\n"
+    end
+  end
+
   test "GET /metrics declares all metric families and reads live gauges" do
     %{opts: opts} = mesh(__MODULE__.Tree)
     start_supervised!({RouteSync, name: opts[:route_sync], route_table: opts[:route_table]})

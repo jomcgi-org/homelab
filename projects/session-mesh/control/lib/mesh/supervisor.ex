@@ -79,7 +79,8 @@ defmodule Mesh.Supervisor do
   end
 
   def init(opts) do
-    {reply_key, opts} = Keyword.pop(opts, :reply_key)
+    {keys, opts} = Keyword.split(opts, [:reply_key, :reply_keys, :mesh_jwt_key, :mesh_jwt_keys])
+    {audit_opts, opts} = Keyword.split(opts, [:spool_dir, :sink_fun])
     config = opts[:config]
     mailbox = config.adapters.mailbox_store
     routes = config.adapters.route_store
@@ -94,26 +95,30 @@ defmodule Mesh.Supervisor do
 
     children = [
       {PolicyStore, name: store, table: table},
+      {Mesh.Cluster,
+       name: opts[:cluster] || Mesh.Cluster,
+       data_region: config.cluster.data_region,
+       allow_insecure_dist: opts[:allow_insecure_dist]},
       %{id: :mesh_pg, start: {:pg, :start_link, [pg]}},
-      {Keys, name: opts[:keys_server] || Keys, reply_key: reply_key},
+      {Keys, Keyword.put(keys, :name, opts[:keys_server] || Keys)},
       {Policy,
        name: opts[:policy] || Policy,
        store: store,
        table: table,
        audit_server: audit,
        metrics_table: opts[:metrics_table]},
-      {Mesh.Cluster,
-       name: opts[:cluster] || Mesh.Cluster, data_region: config.cluster.data_region},
       {SessionSup, opts},
       {AuditSup,
-       name: opts[:audit_sup] || AuditSup,
-       audit_name: audit,
-       fail_closed_actions: config.audit.fail_closed_actions,
-       metrics_table: opts[:metrics_table]},
+       Keyword.merge(audit_opts,
+         name: opts[:audit_sup] || AuditSup,
+         audit_name: audit,
+         fail_closed_actions: config.audit.fail_closed_actions,
+         metrics_table: opts[:metrics_table]
+       )},
       extensions(opts, routes),
       {Mesh.Metrics,
        name: opts[:metrics] || Mesh.Metrics, table: opts[:metrics_table] || :mesh_metrics},
-      {Mailbox, [name: opts[:mailbox_store] || Mailbox] ++ Map.to_list(mailbox)}
+      {Mailbox, [name: opts[:mailbox_store] || Mailbox] ++ store_options(mailbox)}
     ]
 
     children =
@@ -126,13 +131,19 @@ defmodule Mesh.Supervisor do
     )
   end
 
+  defp store_options(settings) do
+    {dsn, settings} = Map.pop(settings, :dsn)
+    options = Map.to_list(settings)
+    if dsn, do: Keyword.put(options, :dsn_fn, fn -> dsn end), else: options
+  end
+
   defp extensions(opts, %{backend: :runtime_derived}),
     do: {OptInSup, Keyword.put(opts, :name, opts[:opt_in_sup] || OptInSup)}
 
   defp extensions(opts, routes) do
     name = opts[:opt_in_sup] || OptInSup
     opts = Keyword.put_new(opts, :route_store, Route)
-    store = [name: opts[:route_store]] ++ Map.to_list(routes)
+    store = [name: opts[:route_store]] ++ store_options(routes)
 
     %{
       id: OptInSup,
@@ -197,12 +208,15 @@ defmodule Mesh.Supervisor do
         []
       end
 
-    if opts[:config].wedges.ingress.enabled && opts[:proxy_port] do
+    ingress = opts[:config].wedges.ingress
+    port = Keyword.get(opts, :proxy_port, ingress.proxy_port)
+
+    if http.enabled and ingress.enabled and not is_nil(port) do
       proxy =
         {Bandit,
          plug: {Mesh.Router, Keyword.put(opts, :proxy_only, true)},
          ip: {127, 0, 0, 1},
-         port: opts[:proxy_port],
+         port: port,
          startup_log: false}
 
       control ++ [Supervisor.child_spec(proxy, id: :mesh_stream_proxy)]

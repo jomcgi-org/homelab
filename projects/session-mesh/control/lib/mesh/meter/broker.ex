@@ -4,12 +4,17 @@ defmodule Mesh.Meter.Broker do
   admission and settlement. The caller runs the upstream operation so a slow
   call cannot block drain. Only trusted broker code may supply verified claims.
 
-  A larger watermark step amortizes ledger round trips. Any outage allowance
-  is prepaid inside that watermark. An outage never creates new credit.
+  The meter records the attempt and its maximum cost before each dispatch.
+  The broker forwards :bucket_pct (1..25) to the ledger when configured.
+  Provider callbacks receive the validated spec and must enforce its token
+  limits. Legacy zero-argument callbacks without a configured or explicit
+  limit have an 8,192-token ceiling.
   """
   use GenServer
   alias Mesh.Metrics
   alias Mesh.Meter.{ChargeToken, Outbox}
+
+  @legacy_token_ceiling 8_192
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -18,8 +23,8 @@ defmodule Mesh.Meter.Broker do
   def execute_call(spec, upstream_fun, opts \\ []) do
     server = opts[:broker] || opts[:meter_broker] || opts[:server] || __MODULE__
 
-    case GenServer.call(server, {:admit, spec}, :infinity) do
-      {:dispatch, broker, attempt} ->
+    case GenServer.call(server, {:admit, spec, is_function(upstream_fun, 0)}, :infinity) do
+      {:dispatch, broker, attempt, spec} ->
         result = run_upstream(upstream_fun, spec)
         GenServer.call(broker, {:complete, attempt, result}, :infinity)
 
@@ -36,7 +41,10 @@ defmodule Mesh.Meter.Broker do
   def init(opts) do
     Process.flag(:trap_exit, true)
     adapter = opts[:adapter] || Mesh.Meter.GRPC
-    rpc = opts[:adapter_opts] || Keyword.take(opts, [:endpoint, :channel])
+    rpc =
+      opts
+      |> Keyword.take([:endpoint, :channel, :auth_token, :tls_ca_file, :tls_cert_file, :tls_key_file])
+      |> Keyword.merge(opts[:adapter_opts] || [])
 
     state = %{
       holder: Keyword.fetch!(opts, :holder_id),
@@ -48,6 +56,8 @@ defmodule Mesh.Meter.Broker do
       token_opts: Keyword.take(opts, [:keys_server, :invalidated_jtis]),
       duration: opts[:max_call_duration_ms] || 5_000,
       ttl: opts[:ttl_seconds] || 30,
+      bucket_pct: opts[:bucket_pct],
+      ceiling: opts[:max_token_ceiling],
       target: opts[:bucket_target_units] || 1_000,
       step: opts[:watermark_step_units] || 1,
       fallback: opts[:outage_fallback_units] || 0,
@@ -57,7 +67,9 @@ defmodule Mesh.Meter.Broker do
       cache: %{}
     }
 
-    if is_binary(state.holder) and state.holder != "" and
+    if ChargeToken.opaque_id?(state.holder) and
+         (is_nil(state.bucket_pct) or state.bucket_pct in 1..25) and
+         (is_nil(state.ceiling) or (is_integer(state.ceiling) and state.ceiling > 0)) and
          Enum.all?([state.target, state.step, state.ttl], &(is_integer(&1) and &1 > 0)) and
          Enum.all?([state.duration, state.fallback], &(is_integer(&1) and &1 >= 0)) do
       Process.send_after(self(), :sweep, 5_000)
@@ -110,28 +122,40 @@ defmodule Mesh.Meter.Broker do
   end
 
   @impl true
-  def handle_call({:admit, _}, _, %{draining: true} = state),
+  def handle_call({:admit, _, _}, _, %{draining: true} = state),
     do: {:reply, {:error, :draining}, state}
 
-  def handle_call({:admit, spec}, {caller, _} = from, state) do
-    key = cache_key(spec)
-    hash = spec[:request_hash]
+  def handle_call({:admit, spec, legacy}, {caller, _} = from, state) do
+    unit = spec[:unit_kind] || "customer_credits"
 
-    case state.cache[key] do
-      nil when not is_nil(key) and not is_binary(hash) ->
-        {:reply, {:error, :invalid_request_hash}, state}
+    with {:ok, claims} <- credentials(spec, state.token_opts),
+         {:ok, cap} <- limit(claims, unit, spec[:estimated_units]),
+         {:ok, spec} <- check_ceiling(spec, state.ceiling, legacy) do
+      key = cache_key(spec)
+      hash = spec[:request_hash]
+      now = System.system_time(:second)
 
-      nil ->
-        admit(state, spec, key, caller)
+      case state.cache[key] do
+        %{exp: exp} when exp <= now ->
+          {:reply, {:error, :expired}, state}
 
-      %{hash: ^hash, result: result} ->
-        {:reply, result, state}
+        nil when not is_nil(key) and not is_binary(hash) ->
+          {:reply, {:error, :invalid_request_hash}, state}
 
-      %{hash: ^hash, waiters: waiters} ->
-        {:noreply, put_in(state.cache[key].waiters, [from | waiters])}
+        nil ->
+          admit(state, spec, key, caller, claims, unit, cap)
 
-      _ ->
-        {:reply, {:error, :conflict}, state}
+        %{hash: ^hash, result: result} ->
+          {:reply, result, state}
+
+        %{hash: ^hash, waiters: waiters} ->
+          {:noreply, put_in(state.cache[key].waiters, [from | waiters])}
+
+        _ ->
+          {:reply, {:error, :conflict}, state}
+      end
+    else
+      {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
@@ -178,17 +202,12 @@ defmodule Mesh.Meter.Broker do
     put_in(state.cache[key], %{hash: hash, result: result, exp: exp})
   end
 
-  defp admit(state, spec, key, caller) do
-    unit = spec[:unit_kind] || "customer_credits"
-    units = spec[:estimated_units]
+  defp admit(state, spec, key, caller, claims, unit, cap) do
+    units = spec.estimated_units
+    id = random_id()
 
-    with {:ok, claims} <- credentials(spec, state.token_opts),
-         {:ok, cap} <- limit(claims, unit, units),
-         :ok <- check_ceiling(spec),
-         {:ok, bucket, state} <- reserve(state, spec, claims, unit, cap),
-         {:ok, bucket} <- authorize(state, bucket, units) do
-      id = random_id()
-
+    with {:ok, bucket, state} <- reserve(state, spec, claims, unit, cap),
+         {:ok, bucket} <- authorize(state, bucket, units, id) do
       attempt = %{
         attempt_id: id,
         reservation_id: bucket.reservation_id,
@@ -210,7 +229,7 @@ defmodule Mesh.Meter.Broker do
       }
 
       :ok = Outbox.record_attempt(attempt, state.outbox)
-      bucket = %{bucket | allocated: bucket.allocated + units, open: MapSet.put(bucket.open, id)}
+      bucket = %{bucket | allocated: bucket.allocated + units}
       state = put_in(state.buckets[bucket.reservation_id], bucket)
 
       state =
@@ -224,7 +243,7 @@ defmodule Mesh.Meter.Broker do
             }),
           else: state
 
-      {:reply, {:dispatch, self(), attempt}, state}
+      {:reply, {:dispatch, self(), attempt, spec}, state}
     else
       {:error, reason, state} -> {:reply, {:error, reason}, state}
       {:error, reason} -> {:reply, {:error, reason}, state}
@@ -242,18 +261,23 @@ defmodule Mesh.Meter.Broker do
   end
 
   defp check_ceiling(
-         %{cost_basis: %{model: model, input_tokens_est: input, max_output_tokens: output}} = spec
+         %{cost_basis: %{model: model, input_tokens_est: input, max_output_tokens: output}} = spec,
+         configured,
+         legacy
        )
        when is_binary(model) and model != "" and is_integer(input) and input >= 0 and
               is_integer(output) and output >= 0 do
-    ceiling = Map.get(spec, :max_token_ceiling, input + output)
+    # Only the legacy zero-argument interface can omit an explicit ceiling.
+    default = configured || if(legacy, do: @legacy_token_ceiling)
+    ceiling = Map.get(spec, :max_token_ceiling, default)
 
-    if is_integer(ceiling) and input + output <= ceiling,
-      do: :ok,
-      else: {:error, :token_ceiling_exceeded}
+    if is_integer(ceiling) and ceiling in 1..0xFFFFFFFFFFFFFFFF and
+         input + output <= ceiling and (is_nil(configured) or ceiling <= configured),
+       do: {:ok, Map.put(spec, :max_token_ceiling, ceiling)},
+       else: {:error, :token_ceiling_exceeded}
   end
 
-  defp check_ceiling(_), do: {:error, :invalid_cost_basis}
+  defp check_ceiling(_, _, _), do: {:error, :invalid_cost_basis}
 
   defp reserve(state, spec, claims, unit, cap) do
     key = {claims.subjects, unit, claims.jti}
@@ -281,6 +305,7 @@ defmodule Mesh.Meter.Broker do
           min_units: spec.estimated_units,
           requested_units: min(cap, max(state.target, spec.estimated_units)),
           request_hash: spec[:request_hash],
+          bucket_pct: state.bucket_pct,
           ttl_seconds: state.ttl
         }
 
@@ -301,7 +326,7 @@ defmodule Mesh.Meter.Broker do
               spent_units: 0,
               settle_seq: 0,
               allocated: 0,
-              open: MapSet.new(),
+              open: %{},
               pending: []
             }
 
@@ -322,7 +347,7 @@ defmodule Mesh.Meter.Broker do
 
   defp retire(state, bucket) do
     state = %{state | current: Map.delete(state.current, bucket.key)}
-    if MapSet.size(bucket.open) == 0, do: close(state, bucket), else: state
+    if map_size(bucket.open) == 0, do: close(state, bucket), else: state
   end
 
   defp fresh(bucket, state) do
@@ -339,37 +364,41 @@ defmodule Mesh.Meter.Broker do
   defp expiry(%{expires_at: %DateTime{} = dt}), do: DateTime.to_unix(dt, :millisecond)
   defp expiry(_), do: 0
 
-  defp authorize(state, bucket, units) do
+  defp authorize(state, bucket, units, id) do
     required = bucket.allocated + units
 
-    cond do
-      fresh(bucket, state) != :ok ->
-        {:error, :lease_expired, retire(state, bucket)}
-
-      required <= bucket.authorized_through_units ->
-        {:ok, bucket}
-
-      true ->
-        target = max(required + state.fallback, bucket.authorized_through_units + state.step)
-        watermark = min(bucket.granted_units, target)
-
-        case settle(state, bucket, watermark, false) do
-          {:ok, updated} ->
-            if fresh(updated, state) == :ok,
-              do: {:ok, updated},
-              else: {:error, :lease_expired, retire(state, updated)}
-
-          {:error, :fenced} ->
-            {:error, :fenced, forget(state, bucket)}
-
-          {:error, reason} ->
-            {:error, reason, state}
+    if fresh(bucket, state) != :ok do
+      {:error, :lease_expired, retire(state, bucket)}
+    else
+      watermark =
+        if required <= bucket.authorized_through_units do
+          bucket.authorized_through_units
+        else
+          target = max(required + state.fallback, bucket.authorized_through_units + state.step)
+          min(bucket.granted_units, target)
         end
+
+      candidate = %{bucket | open: Map.put(bucket.open, id, units)}
+
+      case settle(state, candidate, watermark, false) do
+        {:ok, updated} ->
+          if fresh(updated, state) == :ok,
+            do: {:ok, updated},
+            else: {:error, :lease_expired, retire(state, %{updated | open: bucket.open})}
+
+        {:error, :fenced} ->
+          {:error, :fenced, forget(state, bucket)}
+
+        {:error, reason} ->
+          {:error, reason, state}
+      end
     end
   end
 
   defp run_upstream(fun, spec) do
-    case fun.() do
+    result = if is_function(fun, 1), do: fun.(spec), else: fun.()
+
+    case result do
       {:error, _} = error -> error
       {:ok, response, units, usage} -> {:ok, response, units, usage}
       {:ok, response, units} when is_integer(units) -> {:ok, response, units, %{}}
@@ -441,13 +470,13 @@ defmodule Mesh.Meter.Broker do
             bucket
             | spent_units: bucket.spent_units + units,
               pending: [event | bucket.pending],
-              open: MapSet.delete(bucket.open, attempt.attempt_id)
+              open: Map.delete(bucket.open, attempt.attempt_id)
           }
 
           state = put_in(state.buckets[bucket.reservation_id], bucket)
 
           cond do
-            MapSet.size(bucket.open) == 0 and
+            map_size(bucket.open) == 0 and
                 (bucket.allocated == bucket.granted_units or
                    state.current[bucket.key] != bucket.reservation_id) ->
               close(state, bucket)
@@ -504,14 +533,15 @@ defmodule Mesh.Meter.Broker do
       authorized_through_units: watermark,
       final: final,
       usage_events: Enum.reverse(bucket.pending),
-      unresolved_attempt_ids: if(final, do: MapSet.to_list(bucket.open), else: [])
+      unresolved_attempt_ids: Enum.sort(Map.keys(bucket.open)),
+      unresolved_worst_case_units: bucket.open
     }
 
     case rpc(state, :settle, request, bucket.charge_token) do
       {:ok, ack}
       when ack.settle_seq == request.settle_seq and
              ack.authorized_through_units == watermark and ack.final == final ->
-        acknowledge(state, bucket.pending)
+        acknowledge(state, request)
 
         {:ok,
          %{
@@ -526,7 +556,7 @@ defmodule Mesh.Meter.Broker do
         {:error, :invalid_ack}
 
       {:error, :fenced} ->
-        acknowledge(state, bucket.pending)
+        acknowledge(state, request)
         {:error, :fenced}
 
       {:error, _} = error ->
@@ -534,10 +564,9 @@ defmodule Mesh.Meter.Broker do
     end
   end
 
-  defp acknowledge(_, []), do: :ok
-
-  defp acknowledge(state, events) do
-    :ok = Outbox.mark_settled(Enum.map(events, & &1.attempt_id), state.outbox)
+  defp acknowledge(_, %{usage_events: [], final: false}), do: :ok
+  defp acknowledge(state, request) do
+    :ok = Outbox.acknowledge(request, state.outbox)
   end
 
   # Batch tails and transient failures must settle even if traffic stops.
@@ -568,13 +597,20 @@ defmodule Mesh.Meter.Broker do
   # Replay all counters for the reservation, including earlier acknowledged
   # charges. Only pending events need retransmission. Keep unknown calls held.
   defp recover(state) do
-    Outbox.all_attempts(state.outbox)
+    {checkpoints, attempts} = Outbox.recovery_state(state.outbox)
+
+    attempts
     |> Enum.group_by(&{&1.reservation_id, &1.fencing_epoch})
     |> Enum.reduce(%{recovered: 0, late_debits: 0}, fn {{id, epoch}, attempts}, totals ->
+      attempts = Enum.sort_by(attempts, & &1.attempt_id)
       pending = for a <- attempts, a.status == :finished, do: a.usage_event
-      open = for a <- attempts, a.status == :in_flight, do: a.attempt_id
+      open =
+        for a <- attempts, a.status == :in_flight, into: %{},
+          do: {a.attempt_id, a.worst_case_units}
 
-      if Map.has_key?(state.buckets, id) or (pending == [] and open == []) do
+      checkpoint = Map.get(checkpoints, {id, epoch}, %{settled_units: 0, settled_seq: 0})
+
+      if Map.has_key?(state.buckets, id) or (pending == [] and checkpoint[:final] == true) do
         totals
       else
         last_seq = attempts |> Enum.map(&Map.get(&1, :settle_seq, 0)) |> Enum.max()
@@ -583,22 +619,23 @@ defmodule Mesh.Meter.Broker do
         request = %{
           reservation_id: id,
           fencing_epoch: epoch,
-          settle_seq: last_seq + length(attempts) + 1,
-          spent_units: Enum.sum_by(attempts, & &1.actual_units),
-          authorized_through_units: max(watermark, Enum.sum_by(attempts, & &1.worst_case_units)),
+          settle_seq: max(last_seq, checkpoint.settled_seq) + length(attempts) + 1,
+          spent_units: checkpoint.settled_units + Enum.sum_by(attempts, & &1.actual_units),
+          authorized_through_units: max(watermark, checkpoint[:watermark] || 0),
           usage_events: pending,
-          unresolved_attempt_ids: open,
+          unresolved_attempt_ids: Enum.sort(Map.keys(open)),
+          unresolved_worst_case_units: open,
           final: true
         }
 
         case rpc(state, :settle, request) do
           {:ok, %{final: true, settle_seq: seq}} when seq == request.settle_seq ->
-            acknowledge(state, pending)
+            acknowledge(state, request)
             %{totals | recovered: totals.recovered + length(pending)}
 
           {:error, :fenced} ->
             # MeterService records pre-dispatch events before reporting a stale epoch.
-            acknowledge(state, pending)
+            acknowledge(state, request)
 
             %{
               recovered: totals.recovered + length(pending),

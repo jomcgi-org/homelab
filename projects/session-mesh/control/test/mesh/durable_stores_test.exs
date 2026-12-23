@@ -32,7 +32,10 @@ defmodule Mesh.DurableStoresTest do
       PgWire.close(socket)
     end
 
-    exercise(%{backend: :postgres, dsn: dsn})
+    env = "MESH_STORE_TEST_DSN"
+    System.put_env(env, dsn)
+    on_exit(fn -> System.delete_env(env) end)
+    exercise(%{backend: :postgres, dsn_env: env})
   end
 
   defp exercise(store) do
@@ -40,7 +43,7 @@ defmodule Mesh.DurableStoresTest do
       Config.validate(%{
         adapters: %{mailbox_store: store, route_store: store},
         http: %{enabled: false},
-        wedges: %{ingress: %{enabled: store.backend == :postgres}}
+        wedges: %{ingress: %{enabled: store.backend == :postgres, auth_host: "auth.example.net"}}
       })
 
     opts =
@@ -77,7 +80,8 @@ defmodule Mesh.DurableStoresTest do
     assert {:ok, %{pending: %{}}} = Mailbox.load("t'\\λ", "uid", opts)
     assert :ok = Mailbox.delete("t'\\λ", "uid", opts)
     assert {:ok, origin} = SessionSup.attach(a, opts)
-    assert {:ok, recipient} = SessionSup.attach(b, opts)
+    assert {:error, :stale_epoch} = SessionSup.attach(b, [session_epoch: 6] ++ opts)
+    assert {:ok, recipient} = SessionSup.attach(b, [session_epoch: 7] ++ opts)
     assert {:ok, %{session_epoch: 7}} = Session.info(recipient)
     assert {:ok, %{endpoint: "local"}} = Session.route(recipient, exposed, a, opts)
 
@@ -93,10 +97,10 @@ defmodule Mesh.DurableStoresTest do
 
     assert {:ok, found} = RouteSync.lookup_route(live.route_id, opts)
     assert found.hostname == live.hostname
-    assert found.route_epoch == live.route_epoch
+    assert found.route_epoch == live.route_epoch + 1
     assert {:error, :not_found} = RouteSync.lookup_route(deleted.route_id, opts)
     assert {:error, :revoked} = RouteSync.lookup_route(revoked.route_id, opts)
-    assert {:error, :revoked} = RouteSync.lookup_route(killed.route_id, opts)
+    assert {:error, :revoked} = RouteSync.lookup_route(killed.route_id, [tenant_id: "other"] ++ opts)
     assert RouteSync.revoked?("t", live.route_id, "blocked", opts)
     assert {:ok, saved} = Route.load_all(opts)
     assert Enum.sort(saved.retired) == Enum.sort([deleted.route_id, revoked.route_id])
@@ -115,7 +119,63 @@ defmodule Mesh.DurableStoresTest do
     assert {:ok, _} = SessionSup.attach(a, opts)
     assert {:ok, :replayed} = Session.reply(b, open, "later", opts)
     assert {:error, :not_found} = Session.reply(b, open, "other", opts)
-    assert {:error, :revoked} = RouteSync.lookup_route(killed.route_id, opts)
+    assert {:error, :revoked} = RouteSync.lookup_route(killed.route_id, [tenant_id: "other"] ++ opts)
+    stop_supervised!(Mesh.Supervisor)
+    exercise_fences(store)
+  end
+
+  defp exercise_fences(store) do
+    params = [name: nil] ++ Map.to_list(store)
+    first = start_supervised!({Mailbox, params})
+    primary = start_supervised!({Route, params})
+    opts = [mailbox_store: first, route_store: primary]
+
+    other =
+      case store do
+        %{dsn_env: env} -> [backend: :postgres, dsn_fn: fn -> System.fetch_env!(env) end]
+        disk -> Map.to_list(disk)
+      end
+
+    second = start_supervised!({Mailbox, [name: nil] ++ other}, id: :another_mailbox)
+    routes = start_supervised!({Route, [name: nil] ++ other}, id: :another_route_store)
+
+    initial = %{session_epoch: 9, inbox: ["pending"]}
+    assert :ok = Mailbox.save("t", "shared", initial, opts)
+    assert {:ok, saved} = Mailbox.load("t", "shared", server: second)
+    assert :ok = Mailbox.save("t", "shared", %{saved | inbox: []}, opts)
+    assert {:error, :stale_revision} = Mailbox.save("t", "shared", saved, server: second)
+    assert {:ok, %{inbox: []} = current} = Mailbox.load("t", "shared", server: second)
+    assert {:error, :stale_epoch} = Mailbox.save("t", "shared", %{current | session_epoch: 8}, opts)
+
+    results =
+      for {server, writer} <- [{first, 1}, {second, 2}] do
+        Task.async(fn ->
+          Mailbox.save("t", "shared", Map.put(current, :writer, writer), server: server)
+        end)
+      end
+      |> Enum.map(&Task.await/1)
+
+    assert Enum.count(results, &(&1 == :ok)) == 1
+    assert {:ok, %{revision: 3}} = Mailbox.load("t", "shared", opts)
+
+    grant = %{route_id: "fenced", tenant_id: "t", route_epoch: 3, revocation_version: 7}
+    assert :ok = Route.put_route(grant, opts)
+    assert {:error, :stale_route_epoch} = Route.put_route(%{grant | route_epoch: 2}, server: routes)
+    assert {:error, :revoked} =
+             Route.put_route(%{grant | route_epoch: 4, revocation_version: 6}, server: routes)
+
+    key = {:route, "fenced"}
+    deny = %{tenant_id: "t", revocation_version: 8, expires_at_ms: 999}
+    assert {:error, :stale_version} =
+             Route.put_tombstone(key, %{deny | revocation_version: 6}, server: routes)
+    assert :ok = Route.put_tombstone(key, deny, opts)
+    assert {:error, :stale_version} =
+             Route.put_tombstone(key, %{deny | revocation_version: 7}, server: routes)
+    assert {:error, :route_id_reused} =
+             Route.put_route(%{grant | route_epoch: 4}, server: routes)
+    assert {:ok, loaded} = Route.load_all(server: routes)
+    assert {key, deny} in loaded.tombstones
+    refute Enum.any?(loaded.routes, &(&1.route_id == "fenced"))
   end
 
   defp grant(tenant, opts) do

@@ -1,5 +1,6 @@
 groups:
   - name: session-mesh
+    # The exporter initializes both outage counters before their first failure.
     rules:
       - alert: SessionMeshAuditOutage
         expr: increase(session_mesh_audit_events_total{result="unavailable"}[5m]) > 0

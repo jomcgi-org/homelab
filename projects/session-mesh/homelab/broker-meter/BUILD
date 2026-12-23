@@ -5,19 +5,22 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 go_library(
     name = "broker_meter_lib",
     srcs = [
+        "auth.go",
         "bridge.go",
         "charge_jwt.go",
+        "ledger.go",
         "main.go",
     ],
+    embedsrcs = ["schema.sql"],
     importpath = "github.com/jomcgi/homelab/projects/session-mesh/homelab/broker-meter",
     visibility = ["//visibility:private"],
     deps = [
         "//projects/factory/broker/actorjwt",
-        "//projects/factory/broker/relay",
         "//projects/factory/broker/v2grants",
         "//projects/session-mesh/proto/mesh/v1:meshv1",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials",
         "@org_golang_google_grpc//metadata",
         "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//proto",
@@ -33,12 +36,17 @@ go_binary(
 
 go_test(
     name = "broker_meter_test",
-    size = "small",
-    srcs = ["bridge_test.go"],
+    size = "medium",
+    srcs = [
+        "bridge_test.go",
+        "memory_test.go",
+        "postgres_test.go",
+    ],
+    data = ["@postgres_test//:postgres"],
     embed = [":broker_meter_lib"],
     deps = [
         "//projects/factory/broker/actorjwt",
-        "//projects/factory/broker/relay",
+        "//projects/factory/v2/artifacts/pgtest",
         "//projects/session-mesh/proto/mesh/v1:meshv1",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//metadata",

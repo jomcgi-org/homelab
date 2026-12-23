@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,51 +14,105 @@ import (
 	"syscall"
 	"time"
 
+	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/jomcgi/homelab/projects/factory/broker/v2grants"
-	meshv1 "github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 )
+
+type options struct {
+	listen, dsn, keys, atespace, token, holder, authFile, cert, key string
+	local                                                           bool
+}
+
+func (o *options) flags(fs *flag.FlagSet) {
+	fs.StringVar(&o.listen, "listen", "127.0.0.1:0", "meter gRPC listener")
+	fs.StringVar(&o.dsn, "dsn", "", "factory_broker_accounting PostgreSQL DSN")
+	fs.StringVar(&o.dsn, "postgres-dsn", "", "alias for --dsn")
+	fs.StringVar(&o.keys, "jwks-url", os.Getenv("MESH_CHARGE_JWKS_URL"), "dedicated mesh charge JWKS endpoint")
+	fs.StringVar(&o.atespace, "default-atespace", os.Getenv("MESH_DEFAULT_ATESPACE"), "atespace for actors without a signed zone")
+	fs.StringVar(&o.token, "auth-token", "", "single broker bearer token (prefer MESH_ADAPTER_AUTH_TOKEN)")
+	fs.StringVar(&o.holder, "holder-id", "", "holder bound to the single broker token")
+	fs.StringVar(&o.authFile, "auth-file", "", "mounted JSON array of role, holder_id and token credentials")
+	fs.StringVar(&o.cert, "tls-cert", "", "server certificate chain")
+	fs.StringVar(&o.key, "tls-key", "", "server private key")
+	fs.BoolVar(&o.local, "allow-insecure-local", false, "allow unauthenticated loopback development RPCs")
+}
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
-	listen := flag.String("listen", "127.0.0.1:0", "trusted meter gRPC listener")
-	dsn := flag.String("postgres-dsn", os.Getenv("FACTORY_V2_DSN"), "factory_broker_accounting PostgreSQL DSN")
-	keys := flag.String("jwks-url", os.Getenv("MESH_CHARGE_JWKS_URL"), "dedicated mesh charge JWKS endpoint")
-	atespace := flag.String("default-atespace", os.Getenv("MESH_DEFAULT_ATESPACE"), "atespace for actors without a signed zone")
+	var o options
+	o.flags(flag.CommandLine)
 	flag.Parse()
+	if o.dsn == "" {
+		o.dsn = os.Getenv("FACTORY_V2_DSN")
+	}
+	if o.token == "" {
+		o.token = os.Getenv("MESH_ADAPTER_AUTH_TOKEN")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := serve(ctx, *listen, *dsn, *keys, *atespace); err != nil {
+	if err := serve(ctx, o); err != nil {
 		slog.Error("broker meter stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func serve(ctx context.Context, addr, dsn, keys, atespace string) error {
-	if dsn == "" {
-		return errors.New("missing --postgres-dsn or FACTORY_V2_DSN")
+func serve(ctx context.Context, o options) error {
+	if o.dsn == "" {
+		return errors.New("missing --dsn or FACTORY_V2_DSN")
 	}
-	u, err := url.Parse(keys)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+	u, err := url.Parse(o.keys)
+	if err != nil || (u.Scheme != "https" && !(o.local && u.Scheme == "http")) || u.Host == "" || u.User != nil {
 		return errors.New("invalid --jwks-url or MESH_CHARGE_JWKS_URL")
 	}
-	verifier, err := newChargeVerifier(nil, keys)
+	verifier, err := newChargeVerifier(nil, o.keys)
 	if err != nil {
 		return err
 	}
-	db, err := v2grants.Open(dsn)
+	var creds []credential
+	if o.authFile != "" {
+		data, err := os.ReadFile(o.authFile)
+		if err != nil || json.Unmarshal(data, &creds) != nil {
+			return errors.New("cannot load meter credentials")
+		}
+	}
+	if o.token != "" {
+		creds = append(creds, credential{Role: "broker", Holder: o.holder, Token: o.token})
+	}
+	auth := callers{local: o.local}
+	if err := auth.configure(creds); err != nil {
+		return err
+	}
+	var opts []grpc.ServerOption
+	if o.local {
+		host, _, err := net.SplitHostPort(o.listen)
+		if err != nil || !net.ParseIP(host).IsLoopback() || len(creds) != 0 {
+			return errors.New("insecure mode requires a loopback address and no credentials")
+		}
+	} else {
+		transport, err := credentials.NewServerTLSFromFile(o.cert, o.key)
+		if err != nil {
+			return errors.New("valid --tls-cert and --tls-key required")
+		}
+		opts = append(opts, grpc.Creds(transport))
+	}
+	db, err := v2grants.Open(o.dsn)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	store := &v2grants.Store{DB: db}
-	meter := newBridge(store, verifier, atespace, nil)
-	listener, err := net.Listen("tcp", addr)
+	meter := newBridge(postgresLedger{db}, verifier, o.atespace, nil)
+	meter.auth = auth
+	if err := meter.sweep(ctx); err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", o.listen)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	rpc := grpc.NewServer()
+	rpc := grpc.NewServer(opts...)
 	meshv1.RegisterMeterServiceServer(rpc, meter)
 	done := make(chan error, 1)
 	go func() { done <- rpc.Serve(listener) }()
@@ -69,13 +124,13 @@ func serve(ctx context.Context, addr, dsn, keys, atespace string) error {
 		case err := <-done:
 			return err
 		case <-ticker.C:
-			meter.sweep(ctx, false)
+			if err := meter.sweep(ctx); err != nil {
+				slog.WarnContext(ctx, "meter sweep pending")
+			}
 		case <-ctx.Done():
+			// Other replicas continue to serve these leases.
 			rpc.GracefulStop()
-			drain, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			meter.sweep(drain, true)
-			return store.Drain(drain)
+			return nil
 		}
 	}
 }

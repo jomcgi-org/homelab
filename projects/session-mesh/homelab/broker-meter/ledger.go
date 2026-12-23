@@ -1,0 +1,155 @@
+// invariant: FACT-12
+package main
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+//go:embed schema.sql
+var schema string
+
+// LedgerStore commits the mesh state and FACT-12 call in the same transaction.
+// The callback must not publish an acknowledgement or send events.
+type LedgerStore interface {
+	update(context.Context, func(ledgerTx) error) error
+}
+
+type ledgerTx interface {
+	read(kind, id string, dst any) (bool, error)
+	write(kind, id string, value any, retain time.Time, lease *time.Time) error
+	adjust(path string, delta int64) error
+	reserve(id string, actor actorjwt.Identity, provider, model string, micros int64) error
+	settle(id string, micros int64, uncertain bool) error
+	due(now time.Time) ([]string, error)
+	prune(now time.Time) error
+}
+
+const retention = 24 * time.Hour
+
+type postgresLedger struct{ db *sql.DB }
+
+type postgresTx struct {
+	ctx context.Context
+	tx  *sql.Tx
+}
+
+func (s postgresLedger) update(ctx context.Context, fn func(ledgerTx) error) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return unavailable
+	}
+	defer tx.Rollback()
+	// Serialize even absent keys across replicas. Take a fresh READ COMMITTED
+	// snapshot after acquiring the lock. Bound the wait with the RPC deadline.
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(798423501201)`); err != nil {
+		return unavailable
+	}
+	if err = fn(postgresTx{ctx, tx}); err != nil {
+		if status.Code(err) == codes.Unknown {
+			return unavailable
+		}
+		return err
+	}
+	if tx.Commit() != nil {
+		return unavailable
+	}
+	return nil
+}
+
+func (t postgresTx) read(kind, id string, dst any) (bool, error) {
+	var data []byte
+	err := t.tx.QueryRowContext(t.ctx, `SELECT body FROM factory_v2.mesh_meter_records WHERE kind=$1 AND id=$2`, kind, id).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal(data, dst)
+}
+
+func (t postgresTx) write(kind, id string, value any, retain time.Time, lease *time.Time) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	_, err = t.tx.ExecContext(t.ctx, `INSERT INTO factory_v2.mesh_meter_records(kind,id,body,retain_until,lease_until)
+ VALUES($1,$2,$3,$4,$5) ON CONFLICT(kind,id) DO UPDATE SET
+ body=EXCLUDED.body,retain_until=EXCLUDED.retain_until,lease_until=EXCLUDED.lease_until`, kind, id, string(data), retain, lease)
+	return err
+}
+
+func (t postgresTx) adjust(path string, delta int64) error {
+	res, err := t.tx.ExecContext(t.ctx, `UPDATE factory_v2.mesh_meter_accounts SET used=used+$2
+ WHERE path=$1 AND $2 BETWEEN -used AND funded-used`, path, delta)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return exhausted
+	}
+	return nil
+}
+
+// Use the same SECURITY DEFINER functions as v2grants.Store. Its standalone
+// methods use separate connections and cannot participate in this transaction.
+func (t postgresTx) reserve(id string, actor actorjwt.Identity, provider, model string, micros int64) error {
+	var allowed bool
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT allowed FROM factory_v2.broker_reserve_call($1,$2,$3,$4,$5,$6,$7)`,
+		id, actor.Atespace, actor.ActorUID, actor.ActorName, provider, model, micros).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return exhausted
+	}
+	return nil
+}
+
+func (t postgresTx) settle(id string, micros int64, uncertain bool) error {
+	var closed bool
+	err := t.tx.QueryRowContext(t.ctx, `SELECT factory_v2.broker_settle_call($1,$2,$3)`, id, micros, uncertain).Scan(&closed)
+	if err != nil || !closed {
+		return unavailable
+	}
+	return nil
+}
+
+func (t postgresTx) due(now time.Time) ([]string, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT id FROM factory_v2.mesh_meter_records
+ WHERE lease_until <= $1 ORDER BY lease_until LIMIT 64`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (t postgresTx) prune(now time.Time) error {
+	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM factory_v2.mesh_meter_records WHERE (kind,id) IN (
+ SELECT kind,id FROM factory_v2.mesh_meter_records WHERE lease_until IS NULL AND retain_until <= $1
+ ORDER BY retain_until LIMIT 1024)`, now)
+	return err
+}

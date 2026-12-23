@@ -11,9 +11,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
@@ -54,8 +54,12 @@ func main() {
 	flag.StringVar(&jwt.Audience, "jwt-audience", os.Getenv("ACTOR_JWT_AUDIENCE"), "actor JWT audience")
 	flag.StringVar(&jwt.CAFile, "jwt-ca-file", os.Getenv("ACTOR_JWT_CA_FILE"), "actor JWT issuer CA bundle")
 	zones := flag.String("zone-map", "{}", "JSON object mapping atespaces to zones")
+	admins := flag.String("human-admin-zones", "human_operator", "comma-separated human-only policy zones")
 	templates := flag.String("template-map", "{}", "JSON object mapping zones to ATE template references")
 	flag.Parse()
+	for _, zone := range strings.Split(*admins, ",") {
+		cfg.HumanAdminZones = append(cfg.HumanAdminZones, strings.TrimSpace(zone))
+	}
 	if *api == "" {
 		log.Fatal("--ate-api-addr is required")
 	}

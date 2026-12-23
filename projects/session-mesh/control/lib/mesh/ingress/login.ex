@@ -22,23 +22,33 @@ defmodule Mesh.Ingress.Login do
     verifier = random()
     challenge = Base.url_encode64(:crypto.hash(:sha256, verifier), padding: false)
     nonce = random()
-    state = random()
-    data = %{route_id: route_id, return_to: return_to, nonce: nonce, code_verifier: verifier}
-    host = call(opts, {:store, {:oauth, state}, data})
 
-    query =
-      URI.encode_query(%{
-        response_type: "code",
-        redirect_uri: "https://#{host}/.mesh/oauth/callback",
-        state: state,
-        nonce: nonce,
-        code_challenge: challenge,
-        code_challenge_method: "S256"
-      })
+    data = %{
+      route_id: route_id,
+      return_to: return_to,
+      nonce: nonce,
+      code_verifier: verifier,
+      code_challenge: challenge
+    }
+
+    {host, state} = call(opts, {:store, :oauth, data})
+
+    params = %{
+      "response_type" => "code",
+      "redirect_uri" => "https://#{host}/.mesh/oauth/callback",
+      "state" => state,
+      "nonce" => nonce,
+      "code_challenge" => challenge,
+      "code_challenge_method" => "S256"
+    }
+
+    authorize = opts[:oidc_authorize_url] || "https://#{host}/.mesh/oauth/authorize"
+    settings = Map.new(opts[:oidc_params] || %{}, fn {k, v} -> {to_string(k), v} end)
+    query = URI.encode_query(Map.merge(settings, params))
 
     {:ok,
      %{
-       redirect_url: "https://#{host}/.mesh/oauth/authorize?#{query}",
+       redirect_url: "#{authorize}?#{query}",
        state: state,
        nonce: nonce,
        code_verifier: verifier,
@@ -46,12 +56,50 @@ defmodule Mesh.Ingress.Login do
      }}
   end
 
-  def consume_oauth_state(state, opts \\ []), do: call(opts, {:take, {:oauth, state}})
+  def consume_oauth_state(state, opts \\ []), do: take(:oauth, state, opts)
+
+  @doc """
+  Exchange the provider code using the original PKCE verifier. The configured
+  exchange function must validate the ID token signature, issuer, audience and
+  expiry. Only its verified principal and signed nonce cross this boundary.
+  """
+  def complete_oauth(state, code, opts) do
+    with true <- is_binary(code) and code != "",
+         exchange when is_function(exchange, 3) <- opts[:oidc_exchange],
+         {:ok, data} <- consume_oauth_state(state, opts),
+         challenge = Base.url_encode64(:crypto.hash(:sha256, data.code_verifier), padding: false),
+         true <- Plug.Crypto.secure_compare(challenge, data.code_challenge),
+         redirect = "https://#{call(opts, :config).host}/.mesh/oauth/callback",
+         {:ok, %Principal{} = principal, nonce} <- exchange.(code, data.code_verifier, redirect),
+         true <- is_binary(nonce) and Plug.Crypto.secure_compare(nonce, data.nonce),
+         false <- Principal.expired?(principal),
+         {:ok, handoff} <- issue_handoff_code(principal, data.route_id, opts) do
+      {:ok, %{code: handoff, route_id: data.route_id, tenant_id: principal.tenant_id}}
+    else
+      _ -> {:error, :invalid_callback}
+    end
+  rescue
+    _ -> {:error, :invalid_callback}
+  catch
+    _, _ -> {:error, :invalid_callback}
+  end
 
   def issue_handoff_code(%Principal{} = principal, route_id, opts \\ []) do
-    code = random()
-    call(opts, {:store, {:handoff, code}, {route_id, principal}})
+    {_, code} = call(opts, {:store, :handoff, {route_id, principal}})
     {:ok, code}
+  end
+
+  # Route a take to the one ETS owner. Copying codes to multiple replicas
+  # would let two partitions redeem the same code. Losing the owner fails closed.
+  defp take(kind, token, opts) do
+    with <<owner::binary-size(43), ".", _::binary-size(43)>> <- token,
+         pid when is_pid(pid) <- call(opts, {:owner, owner}) do
+      GenServer.call(pid, {:take, {kind, token}})
+    else
+      _ -> {:error, :invalid_code}
+    end
+  catch
+    :exit, _ -> {:error, :invalid_code}
   end
 
   @spec exchange_handoff_code(String.t(), String.t(), keyword()) ::
@@ -64,7 +112,7 @@ defmodule Mesh.Ingress.Login do
            }}
           | {:error, :invalid_code | :expired | :route_mismatch}
   def exchange_handoff_code(code, route_id, opts \\ []) do
-    with {:ok, {^route_id, principal}} <- call(opts, {:take, {:handoff, code}}),
+    with {:ok, {^route_id, principal}} <- take(:handoff, code, opts),
          false <- Principal.expired?(principal) do
       config = call(opts, :config)
       embed = opts[:embed] == true
@@ -164,9 +212,17 @@ defmodule Mesh.Ingress.Login do
   def init(opts) do
     table = :ets.new(__MODULE__, [:private])
 
+    owner = random()
+    pg = opts[:pg] || :mesh_pg
+    host = opts[:auth_host] || "auth.localhost"
+    issuer = opts[:mesh_issuer] || "mesh"
+
+    if Process.whereis(pg), do: :ok = :pg.join(pg, {__MODULE__, host, issuer, owner}, self())
+
     config = %{
+      host: host,
       keys: opts[:keys_server] || Keys,
-      issuer: opts[:mesh_issuer] || "mesh",
+      issuer: issuer,
       cookie_ttl_s: opts[:cookie_ttl_s] || 3600
     }
 
@@ -176,7 +232,8 @@ defmodule Mesh.Ingress.Login do
      %{
        table: table,
        config: config,
-       host: opts[:auth_host] || "auth.localhost",
+       owner: owner,
+       pg: pg,
        ttl: min(opts[:code_ttl_ms] || @max_ttl, @max_ttl)
      }}
   end
@@ -184,9 +241,22 @@ defmodule Mesh.Ingress.Login do
   @impl true
   def handle_call(:config, _, state), do: {:reply, state.config, state}
 
-  def handle_call({:store, key, data}, _, state) do
+  def handle_call({:owner, owner}, _, %{owner: owner} = state), do: {:reply, self(), state}
+
+  def handle_call({:owner, owner}, _, state) do
+    group = {__MODULE__, state.config.host, state.config.issuer, owner}
+
+    case :pg.get_members(state.pg, group) do
+      [pid] -> {:reply, pid, state}
+      _ -> {:reply, nil, state}
+    end
+  end
+
+  def handle_call({:store, kind, data}, _, state) do
+    token = state.owner <> "." <> random()
+    key = {kind, token}
     :ets.insert(state.table, {key, now() + state.ttl, data})
-    {:reply, state.host, state}
+    {:reply, {state.config.host, token}, state}
   end
 
   def handle_call({:take, key}, _, state) do

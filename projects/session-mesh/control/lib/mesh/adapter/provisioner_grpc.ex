@@ -34,21 +34,27 @@ defmodule Mesh.Adapter.ProvisionerGRPC do
 
   defp rpc(method, request, opts) do
     timeout = opts[:timeout] || 5_000
+    call_opts = call_opts(opts, timeout)
 
     result =
       cond do
         opts[:channel] ->
-          method.(opts[:channel], request, timeout: timeout)
+          method.(opts[:channel], request, call_opts)
 
         is_binary(opts[:endpoint]) ->
-          with {:ok, channel} <-
-                 GRPC.Stub.connect(opts[:endpoint],
-                   adapter: GRPC.Client.Adapters.Mint,
-                   connect_timeout: timeout,
-                   adapter_opts: [transport_opts: [timeout: timeout]]
+          with {:ok, tls} <- tls_options(opts),
+               {:ok, channel} <-
+                 GRPC.Stub.connect(
+                   opts[:endpoint],
+                   tls ++
+                     [
+                       adapter: GRPC.Client.Adapters.Mint,
+                       connect_timeout: timeout,
+                       adapter_opts: [transport_opts: [timeout: timeout]]
+                     ]
                  ) do
             try do
-              method.(channel, request, timeout: timeout)
+              method.(channel, request, call_opts)
             after
               GRPC.Stub.disconnect(channel)
             end
@@ -68,5 +74,45 @@ defmodule Mesh.Adapter.ProvisionerGRPC do
   catch
     :exit, {:timeout, _} -> {:error, :timeout}
     :exit, _ -> {:error, :unavailable}
+  end
+
+  defp call_opts(opts, timeout) do
+    auth =
+      opts[:auth_token] || System.get_env("MESH_PROVISIONER_AUTH_TOKEN") ||
+        System.get_env("MESH_ADAPTER_AUTH_TOKEN")
+
+    if is_binary(auth) and auth != "",
+      do: [timeout: timeout, metadata: %{"authorization" => "Bearer " <> auth}],
+      else: [timeout: timeout]
+  end
+
+  defp tls_options(opts) do
+    ca = tls_path(opts, :tls_ca_file, "CA_FILE")
+    cert = tls_path(opts, :tls_cert_file, "CERT_FILE")
+    key = tls_path(opts, :tls_key_file, "KEY_FILE")
+
+    case {ca, cert, key} do
+      {nil, nil, nil} ->
+        {:ok, []}
+
+      {ca, nil, nil} when is_binary(ca) and ca != "" ->
+        {:ok, [cred: GRPC.Credential.new(ssl: [verify: :verify_peer, cacertfile: ca])]}
+
+      {ca, cert, key}
+      when is_binary(ca) and ca != "" and is_binary(cert) and cert != "" and
+             is_binary(key) and key != "" ->
+        ssl = [verify: :verify_peer, cacertfile: ca, certfile: cert, keyfile: key]
+        {:ok, [cred: GRPC.Credential.new(ssl: ssl)]}
+
+      _ ->
+        {:error, :invalid_tls_options}
+    end
+  end
+
+  defp tls_path(opts, key, suffix) do
+    Keyword.get_lazy(opts, key, fn ->
+      System.get_env("MESH_PROVISIONER_TLS_" <> suffix) ||
+        System.get_env("MESH_ADAPTER_TLS_" <> suffix)
+    end)
   end
 end

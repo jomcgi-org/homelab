@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -179,6 +179,7 @@ func (c *joinedContext) Done() <-chan struct{} {
 func TestKubeScaleCycle(t *testing.T) {
 	for _, mode := range []string{"wake", "ensure"} {
 		t.Run(mode, func(t *testing.T) {
+			var annotations map[string]string
 			var mu sync.Mutex
 			var joined, done sync.WaitGroup
 			joined.Add(20)
@@ -206,10 +207,11 @@ func TestKubeScaleCycle(t *testing.T) {
 					}
 					fmt.Fprintf(w, `{"items":[%s]}`, podJSON("team", id, reads != 1))
 				case "GET " + servicesPath:
-					fmt.Fprint(w, `{"items":[{"metadata":{"name":"web","namespace":"space","generation":5,"labels":{"mesh.io/tenant":"team","mesh.io/zone":"batch","mesh.io/route-id":"r"}},"spec":{"selector":{"mesh.io/actor-uid":"a"},"ports":[{"port":80}]}}]}`)
+					fmt.Fprint(w, `{"items":[{"metadata":{"name":"web","namespace":"space","generation":5,"labels":{"mesh.io/tenant":"team","mesh.io/actor-uid":"a","mesh.io/zone":"batch","mesh.io/route-id":"r"}},"spec":{"selector":{"mesh.io/actor-uid":"a","mesh.io/tenant":"team"},"ports":[{"port":80}]}}]}`)
 				case "GET " + deploymentsPath:
-					fmt.Fprintf(w, `{"items":[{"metadata":{"name":"worker-deploy","namespace":"space","uid":"dep","generation":%d,"resourceVersion":"v%d","labels":{"mesh.io/tenant":"team","mesh.io/actor-uid":"a"}},"spec":{"replicas":%d}}]}`, version, version, replicas)
-				case "PATCH " + deploymentsPath + "/worker-deploy/scale":
+					data, _ := json.Marshal(annotations)
+					fmt.Fprintf(w, `{"items":[{"metadata":{"name":"worker-deploy","namespace":"space","uid":"dep","annotations":%s,"generation":%d,"resourceVersion":"v%d","labels":{"mesh.io/tenant":"team","mesh.io/actor-uid":"a"}},"spec":{"replicas":%d}}]}`, data, version, version, replicas)
+				case "PATCH " + deploymentsPath + "/worker-deploy":
 					var patch struct {
 						Metadata objectMeta
 						Spec     struct{ Replicas *int }
@@ -219,12 +221,22 @@ func TestKubeScaleCycle(t *testing.T) {
 						w.WriteHeader(409)
 						return
 					}
+					if patch.Metadata.UID != "dep" {
+						t.Error("missing deployment UID")
+					}
+					annotations = patch.Metadata.Annotations
 					replicas = *patch.Spec.Replicas
 					version++
 					switch replicas {
 					case 0:
+						if annotations[parkedActivation] != "runtime://old" || annotations[parkedPod] != "old" {
+							t.Error("missing parked binding")
+						}
 						down++
 					case 1:
+						if annotations[parkedActivation] != "" {
+							t.Error("stale parked binding")
+						}
 						up++
 						joined.Wait()
 					default:
@@ -244,6 +256,11 @@ func TestKubeScaleCycle(t *testing.T) {
 			}
 			stop := &meshv1.SuspendRequest{TenantId: "team", ActorUid: "a", ActivationId: "runtime://old"}
 			if _, err := b.Suspend(ctx, stop); err != nil {
+				t.Fatal(err)
+			}
+			// A new process has no local suspension history.
+			b, err = newKubeBackend(b.api, b.ns, b.tenant, "TEST_KUBE_TOKEN")
+			if err != nil {
 				t.Fatal(err)
 			}
 			if parked, err := b.ResolveEndpoint(ctx, resolve); err != nil || !parked.Parked || parked.RuntimeBinding.ActivationId != "runtime://old" {
@@ -303,5 +320,42 @@ func TestKubeConfiguration(t *testing.T) {
 		if _, err := newKubeBackend(c.api, c.ns, c.tenant, c.env); err == nil {
 			t.Error("accepted invalid Kubernetes configuration")
 		}
+	}
+}
+
+func TestKubeServiceMustSelectTenantAndActor(t *testing.T) {
+	for _, spec := range []string{
+		`"selector":{}`,
+		`"selector":{"mesh.io/actor-uid":"a"}`,
+		`"selector":{"mesh.io/tenant":"team"}`,
+		`"selector":{"mesh.io/tenant":"team","mesh.io/actor-uid":"other"}`,
+		`"selector":{"mesh.io/tenant":"other","mesh.io/actor-uid":"a"}`,
+		`"type":"ExternalName","selector":{"mesh.io/tenant":"team","mesh.io/actor-uid":"a"}`,
+	} {
+		b := kubeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"items":[{"metadata":{"name":"svc","namespace":"space","labels":{"mesh.io/tenant":"team","mesh.io/actor-uid":"a","mesh.io/route-id":"r","mesh.io/zone":"jobs"}},"spec":{%s,"ports":[{"port":80}]}}]}`, spec)
+		})
+		if _, err := b.LookupRoute(t.Context(), &meshv1.LookupRouteRequest{TenantId: "team", RouteId: "r"}); status.Code(err) != codes.NotFound {
+			t.Errorf("accepted %s: %v", spec, err)
+		}
+	}
+}
+
+func TestParkedBindingFencesReplacementAndScaleCycle(t *testing.T) {
+	d := &deployment{Metadata: objectMeta{UID: "dep", Generation: 2, Labels: map[string]string{actorLabel: "a"}, Annotations: map[string]string{
+		parkedPod: "old", parkedActivation: "act", parkedDeployment: "dep", parkedGeneration: "2",
+	}}}
+	b := new(kubeBackend)
+	if b.parkedBinding(d) == nil {
+		t.Fatal("lost parked binding")
+	}
+	d.Metadata.UID = "replacement"
+	if b.parkedBinding(d) != nil {
+		t.Fatal("replacement inherited binding")
+	}
+	d.Metadata.UID = "dep"
+	d.Metadata.Generation++
+	if b.parkedBinding(d) != nil {
+		t.Fatal("stale generation inherited binding")
 	}
 }

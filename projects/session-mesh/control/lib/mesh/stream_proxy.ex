@@ -6,8 +6,8 @@ defmodule Mesh.StreamProxy do
   """
   use GenServer
   import Plug.Conn
-  alias Mesh.{Principal, RouteSync}
-  alias Mesh.Ingress.{Browser, Headers}
+  alias Mesh.{Policy, Principal, RouteSync}
+  alias Mesh.Ingress.{Browser, ExtAuthz, Headers}
   alias ThousandIsland.Socket
   alias Mint.HTTP
   require Mint.HTTP
@@ -19,7 +19,14 @@ defmodule Mesh.StreamProxy do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
 
-  def renew_lease(server \\ __MODULE__), do: GenServer.call(server, :renew)
+  def renew_lease(server \\ __MODULE__) do
+    {proxy, sync} = GenServer.call(server, :authority)
+    fresh_at = RouteSync.authority_time(route_sync: sync)
+    GenServer.call(proxy, {:renew, fresh_at})
+  catch
+    :exit, _ -> :expired
+  end
+
   def expire_lease(server \\ __MODULE__), do: GenServer.call(server, :expire)
   def lease_valid?(server \\ __MODULE__), do: GenServer.call(server, :valid)
   def active_stream_count(server \\ __MODULE__), do: GenServer.call(server, :count)
@@ -61,13 +68,17 @@ defmodule Mesh.StreamProxy do
 
   defp server(opts), do: opts[:stream_proxy] || __MODULE__
   defp now, do: System.monotonic_time(:millisecond)
+  defp wall_time, do: System.system_time(:millisecond)
 
   @impl true
   def init(opts) do
+    Process.flag(:trap_exit, true)
+
     opts =
       Keyword.merge(opts,
         route_sync: opts[:route_sync] || RouteSync,
-        route_table: opts[:route_table] || :mesh_route_sync
+        route_table: opts[:route_table] || :mesh_route_sync,
+        table: opts[:policy_table] || opts[:table] || :mesh_policy_store
       )
 
     sync = GenServer.whereis(opts[:route_sync])
@@ -75,7 +86,15 @@ defmodule Mesh.StreamProxy do
     :ok = RouteSync.subscribe(self(), opts)
     ttl = opts[:lease_ttl_ms] || 20_000
 
+    handler = {__MODULE__, opts[:name] || self()}
+    :telemetry.detach(handler)
+    :ok = :telemetry.attach(handler, [:mesh, :policy, :reload], &__MODULE__.on_policy/4, self())
+
     state = %{
+      handler: handler,
+      authority: sync,
+      disabled: false,
+      cuts: :ets.new(:terminating_streams, [:private]),
       streams: :ets.new(:active_streams, [:private]),
       grants: %{},
       sync: ref,
@@ -86,7 +105,19 @@ defmodule Mesh.StreamProxy do
     }
 
     if opts[:auto_renew], do: heartbeat(self(), sync, opts, ttl)
-    {:ok, renew(state)}
+    {:ok, renew(state, RouteSync.authority_time(opts))}
+  end
+
+  @impl true
+  def terminate(_, state) do
+    :telemetry.detach(state.handler)
+    expire(state)
+    :ok
+  end
+
+  @doc false
+  def on_policy(_, _, metadata, proxy) do
+    if metadata[:result] == :ok, do: send(proxy, {:policy_reload, wall_time()})
   end
 
   # A blocked control plane cannot stall expiry in this GenServer. The
@@ -104,24 +135,33 @@ defmodule Mesh.StreamProxy do
     after
       interval ->
         started = now()
-        :ok = RouteSync.subscribe(proxy, opts)
-        if Process.alive?(sync), do: GenServer.cast(proxy, {:heartbeat, started})
+        try do
+          fresh_at = RouteSync.authority_time(opts)
+          if Process.alive?(sync), do: GenServer.cast(proxy, {:heartbeat, min(started, fresh_at)})
+        catch
+          :exit, _ -> :ok
+        end
+
         beat(proxy, sync, opts, interval, ref)
     end
-  catch
-    :exit, _ -> :ok
   end
 
   @impl true
-  def handle_cast({:heartbeat, started}, state) do
-    if valid?(state) and started + state.ttl > now(),
-      do: {:noreply, renew(state)},
-      else: {:noreply, state}
+  def handle_cast({:heartbeat, fresh_at}, state) do
+    if state.disabled,
+      do: {:noreply, state},
+      else: {:noreply, renew(state, fresh_at)}
   end
 
   @impl true
-  def handle_call(:renew, _, state), do: {:reply, :ok, renew(state)}
-  def handle_call(:expire, _, state), do: {:reply, :ok, expire(state)}
+  def handle_call(:authority, _, state), do: {:reply, {self(), state.authority}, state}
+
+  def handle_call({:renew, fresh_at}, _, state) do
+    state = renew(%{state | disabled: false}, fresh_at)
+    {:reply, if(valid?(state), do: :ok, else: :expired), state}
+  end
+
+  def handle_call(:expire, _, state), do: {:reply, :ok, expire(%{state | disabled: true})}
   def handle_call(:valid, _, state), do: {:reply, valid?(state), state}
   def handle_call(:count, _, state), do: {:reply, :ets.info(state.streams, :size), state}
 
@@ -141,24 +181,39 @@ defmodule Mesh.StreamProxy do
 
       {{grant, timer, deadline}, grants} ->
         Process.cancel_timer(timer)
-        {:reply, if(now() < deadline, do: grant), %{state | grants: grants}}
+        {:reply, if(valid?(state) and now() < deadline, do: grant), %{state | grants: grants}}
     end
   end
 
-  def handle_call({:open, route, uid}, {pid, _}, state) do
-    # Close the race between authorization and registration. A tombstone
-    # after this read is queued behind this call and sees the new stream.
+  def handle_call({:open, route, principal}, {pid, _}, state) do
+    # Capture the version before authorization so a concurrent reload cannot
+    # mark a decision taken on the old snapshot as already rechecked.
+    version = Policy.version(state.opts)
+
     cond do
       not valid?(state) ->
         {:reply, :expired, expire(state)}
 
-      RouteSync.revoked?(route.tenant_id, route.route_id, uid, state.opts) or
-          RouteSync.lookup_route(route.route_id, state.opts) != {:ok, route} ->
+      not allowed?(route, principal, state.opts) ->
         {:reply, :revoked, state}
 
       true ->
         id = Process.monitor(pid)
-        :ets.insert(state.streams, {id, pid, route.tenant_id, route.route_id, uid})
+        expiry = DateTime.to_unix(principal.expires_at, :millisecond)
+
+        stream = %{
+          pid: pid,
+          principal: principal,
+          policy_version: version,
+          route_id: route.route_id,
+          route_epoch: route.route_epoch,
+          activation_id: route.activation_id,
+          upstream_url: route.upstream_url,
+          expires_at_ms: expiry,
+          timer: expiry_timer(id, expiry)
+        }
+
+        :ets.insert(state.streams, {id, stream})
         {:reply, {:ok, id}, state}
     end
   end
@@ -174,23 +229,52 @@ defmodule Mesh.StreamProxy do
   end
 
   def handle_info({:DOWN, id, _, _, _}, state) do
-    :ets.delete(state.streams, id)
+    remove(state, id)
+
+    case :ets.take(state.cuts, id) do
+      [{_, reason, started}] ->
+        :telemetry.execute(
+          [:mesh, :stream_proxy, :revocation],
+          %{count: 1, cut_ms: max(wall_time() - started, 0)},
+          %{reason: reason, metrics_table: state.opts[:metrics_table]}
+        )
+
+      [] ->
+        :ok
+    end
+
     {:noreply, state}
   end
 
   def handle_info({:mesh_tombstone, deny}, state) do
-    cut(
-      state,
-      fn tenant, route, uid ->
-        tenant == deny.tenant_id and
-          case deny.kind do
-            :tenant -> true
-            :route -> route == deny.route_id
-            :principal -> uid == deny.actor_uid
-          end
-      end,
-      deny.kind
-    )
+    for {id, stream} <- :ets.tab2list(state.streams),
+        stream.principal.tenant_id == deny.tenant_id,
+        matches?(deny, stream) do
+      kill(state, id, stream, deny[:reason] || deny.kind, deny[:emitted_at_ms] || wall_time())
+    end
+
+    {:noreply, state}
+  end
+
+  def handle_info({:policy_reload, started}, state) do
+    recheck(state, started)
+    {:noreply, state}
+  end
+
+  def handle_info({:mesh_route_update, _}, state) do
+    recheck(state, wall_time())
+    {:noreply, state}
+  end
+
+  def handle_info({:credential, id}, state) do
+    if stream = :ets.lookup_element(state.streams, id, 2, nil) do
+      if stream.expires_at_ms <= wall_time() do
+        kill(state, id, stream, :expired, stream.expires_at_ms)
+      else
+        timer = expiry_timer(id, stream.expires_at_ms)
+        :ets.insert(state.streams, {id, %{stream | timer: timer}})
+      end
+    end
 
     {:noreply, state}
   end
@@ -205,51 +289,106 @@ defmodule Mesh.StreamProxy do
 
   defp valid?(state), do: state.deadline != nil and now() < state.deadline
 
-  defp renew(state) do
-    if state.timer, do: Process.cancel_timer(state.timer)
-    if state.deadline && not valid?(state), do: cut(state, fn _, _, _ -> true end, :lease_expired)
-    %{state | deadline: now() + state.ttl, timer: :erlang.start_timer(state.ttl, self(), :lease)}
+  defp renew(state, fresh_at) do
+    deadline = fresh_at + state.ttl
+    state = if state.deadline && not valid?(state), do: expire(state), else: state
+
+    cond do
+      deadline <= now() -> expire(state)
+      state.deadline && deadline <= state.deadline -> state
+      true ->
+        if state.timer, do: Process.cancel_timer(state.timer)
+        timer = :erlang.start_timer(max(0, deadline - now()), self(), :lease)
+        %{state | deadline: deadline, timer: timer}
+    end
   end
 
   defp expire(state) do
     if state.timer, do: Process.cancel_timer(state.timer)
-    cut(state, fn _, _, _ -> true end, :lease_expired)
+    overdue = if state.deadline, do: max(now() - state.deadline, 0), else: 0
+    started = wall_time() - overdue
+
+    for {id, stream} <- :ets.tab2list(state.streams) do
+      kill(state, id, stream, :lease_expired, started)
+    end
+
     %{state | deadline: nil, timer: nil, grants: %{}}
   end
 
-  defp cut(state, match?, reason) do
-    started = now()
+  defp matches?(%{kind: :tenant}, _), do: true
+  defp matches?(%{kind: :route, route_id: id}, stream), do: stream.route_id == id
+  defp matches?(%{kind: :principal, actor_uid: uid}, stream),
+    do: Principal.actor_uid(stream.principal) == uid
 
-    count =
-      Enum.reduce(:ets.tab2list(state.streams), 0, fn {id, pid, tenant, route, uid}, acc ->
-        if match?.(tenant, route, uid) do
-          # Thousand Island traps exits. Only :kill interrupts blocked socket I/O.
-          Process.exit(pid, :kill)
-          remove(state, id)
-          acc + 1
-        else
-          acc
-        end
-      end)
+  defp expiry_timer(id, expiry) do
+    # Recheck long credentials against wall time even after a clock adjustment.
+    Process.send_after(self(), {:credential, id}, min(60_000, max(0, expiry - wall_time())))
+  end
 
-    if count > 0 do
-      :telemetry.execute(
-        [:mesh, :stream_proxy, :revocation],
-        %{count: count, cut_ms: max(now() - started, 0)},
-        %{reason: reason, metrics_table: state.opts[:metrics_table]}
-      )
+  defp allowed?(route, principal, opts) do
+    target = %{tenant_id: route.tenant_id, zone: route.owner_zone}
+
+    not route.parked and RouteSync.http_url?(route.upstream_url) and
+      RouteSync.lookup_route(route.route_id, opts) == {:ok, route} and
+      not RouteSync.revoked?(route.tenant_id, route.route_id, Principal.actor_uid(principal), opts) and
+      ExtAuthz.audience?(route, principal) and
+      Policy.authorize(principal, target, :discover, opts) == :allow and
+      Policy.authorize(principal, target, :route, opts) == :allow
+  end
+
+  defp recheck(state, started) do
+    version = Policy.version(state.opts)
+
+    for {id, stream} <- :ets.tab2list(state.streams) do
+      case RouteSync.lookup_route(stream.route_id, state.opts) do
+        {:ok, route} ->
+          cond do
+            route.route_epoch != stream.route_epoch or route.activation_id != stream.activation_id or
+                route.upstream_url != stream.upstream_url ->
+              kill(state, id, stream, :revoked, route[:updated_at_ms] || started)
+
+            stream.expires_at_ms <= wall_time() ->
+              kill(state, id, stream, :expired, stream.expires_at_ms)
+
+            version == stream.policy_version ->
+              :ok
+
+            allowed?(route, stream.principal, state.opts) ->
+              :ets.insert(state.streams, {id, %{stream | policy_version: version}})
+
+            true ->
+              kill(state, id, stream, :revoked, started)
+          end
+
+        _ ->
+          kill(state, id, stream, :revoked, started)
+      end
     end
   end
 
-  defp remove(state, id) do
-    Process.demonitor(id, [:flush])
+  defp kill(state, id, stream, reason, started) do
+    # Only :kill interrupts blocked socket I/O. Observe DOWN before recording latency.
+    :ets.insert(state.cuts, {id, reason, started})
+    Process.cancel_timer(stream.timer)
     :ets.delete(state.streams, id)
+    Process.exit(stream.pid, :kill)
+  end
+
+  defp remove(state, id) do
+    case :ets.take(state.streams, id) do
+      [{_, stream}] ->
+        Process.cancel_timer(stream.timer)
+        Process.demonitor(id, [:flush])
+
+      [] ->
+        :ok
+    end
   end
 
   def proxy_conn(conn, %{route: route, principal: principal} = decision, opts) do
     proxy = GenServer.whereis(server(opts))
 
-    case GenServer.call(proxy, {:open, route, Principal.actor_uid(principal)}) do
+    case GenServer.call(proxy, {:open, route, principal}) do
       {:ok, id} ->
         monitor = Process.monitor(proxy)
 

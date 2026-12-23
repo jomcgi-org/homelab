@@ -39,7 +39,8 @@ defmodule Mesh.SoakUpgradeTest do
     options = [
       config: config(endpoint),
       initial_policy: policy(),
-      reply_key: {"soak", :crypto.strong_rand_bytes(32)}
+      reply_key: {"soak", :crypto.strong_rand_bytes(32)},
+      allow_insecure_dist: true
     ]
 
     cookie = :crypto.strong_rand_bytes(24) |> Base.url_encode64() |> String.to_charlist()

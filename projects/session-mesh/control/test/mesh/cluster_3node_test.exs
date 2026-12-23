@@ -22,6 +22,7 @@ defmodule Mesh.Cluster3NodeTest do
     boot =
       opts ++
         [
+          allow_insecure_dist: true,
           initial_policy: policy(),
           grace_ms: 5_000,
           reply_key: {"test", :crypto.strong_rand_bytes(32)}
@@ -42,6 +43,10 @@ defmodule Mesh.Cluster3NodeTest do
       client: principal("client", "client"),
       reviewer: principal("reviewer", "reviewer")
     }
+  end
+
+  test "the default membership policy rejects plaintext distribution", %{a: a} do
+    assert {:stop, :insecure_distribution} = rpc_call(a, Cluster, :init, [[]])
   end
 
   test "a newer attachment inherits messages, pending asks, consumed IDs and discovery", ctx do
@@ -125,6 +130,18 @@ defmodule Mesh.Cluster3NodeTest do
     for tool <- ~w(ask notify) do
       assert {503, %{error: %{code: -32053, message: "policy_lagging"}}} =
                mcp(a, client, tool, %{target: "reviewer", payload: "blocked"}, opts)
+    end
+
+    for {tool, args} <- [
+          {"mesh_inbox", %{}},
+          {"ack", %{msg_ids: ["x"]}},
+          {"set_topics", %{topics: []}},
+          {"expose", %{endpoint: "web"}},
+          {"unexpose", %{route_id: route}},
+          {"peers", %{}}
+        ] do
+      assert {503, %{error: %{code: -32053, message: "policy_lag"}}} =
+               mcp(a, reviewer, tool, args, opts)
     end
 
     assert {:ok, []} = inbox(b, responder)

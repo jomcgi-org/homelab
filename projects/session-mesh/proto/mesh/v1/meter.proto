@@ -5,7 +5,7 @@ package mesh.v1;
 import "google/protobuf/timestamp.proto";
 import "mesh/v1/common.proto";
 
-option go_package = "github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1;meshv1";
+option go_package = "github.com/jomcgi-org/ate-mesh/proto/mesh/v1;meshv1";
 
 service MeterService {
   // Claim the token and debit every subject prefix in one transaction.
@@ -36,6 +36,8 @@ message ReserveRequest {
   uint64 requested_units = 9;
   uint64 min_units = 10;
   uint32 ttl_seconds = 11;
+  // Broker configuration (1..25). If absent, use the ledger default.
+  optional uint32 bucket_pct = 12;
 }
 
 message ReserveResponse {
@@ -57,6 +59,9 @@ message SettleRequest {
   // Hold the worst-case cost of these attempts even on final settlement.
   repeated string unresolved_attempt_ids = 7;
   bool final = 8;
+  // Register each attempt before dispatch. Legacy requests without amounts
+  // retain the entire unspent watermark while any attempt is unresolved.
+  map<string, uint64> unresolved_worst_case_units = 9;
 }
 
 // The broker waits for this durable acknowledgement before dispatch.

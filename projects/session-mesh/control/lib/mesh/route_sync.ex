@@ -17,6 +17,7 @@ defmodule Mesh.RouteSync do
     owner_zone: nil,
     activation_id: nil,
     upstream_url: nil,
+    endpoint_name: nil,
     route_epoch: 1,
     revocation_version: 0,
     allow_principals: [],
@@ -52,10 +53,11 @@ defmodule Mesh.RouteSync do
     table = table(opts)
     %{denies: denies, retired: retired} = get(table, :tables)
     route = get(table, id)
-    tenant = (route && route.tenant_id) || opts[:tenant_id]
+    previous = route || get(table, {:expired, id})
+    tenant = opts[:tenant_id] || (previous && previous.tenant_id)
 
     cond do
-      route && opts[:tenant_id] && opts[:tenant_id] != tenant -> {:error, :not_found}
+      previous && previous.tenant_id != tenant -> {:error, :not_found}
       denied?(denies, tenant, id, nil, route) -> {:error, :revoked}
       :ets.member(retired, id) -> {:error, :not_found}
       route -> {:ok, route}
@@ -81,14 +83,89 @@ defmodule Mesh.RouteSync do
         |> Map.put_new(:owner_zone, Map.get(result, :zone))
         |> Map.put_new(:upstream_url, Map.get(result, :endpoint))
 
-      # The lookup may have raced a revoke or a newer grant.
-      put_route(route, opts)
-      lookup_route(id, Keyword.delete(opts, :runtime_fallback))
+      with {:ok, route} <- resolve_runtime_route(route, adapter, runtime_opts) do
+        # A revoke or a newer grant may have won the race with the runtime.
+        put_route(route, opts)
+        lookup_route(id, Keyword.delete(opts, :runtime_fallback))
+      end
     else
       _ -> {:error, :not_found}
     end
   catch
     :exit, _ -> {:error, :not_found}
+  end
+
+  defp resolve_runtime_route(%{upstream_url: endpoint} = route, adapter, opts) do
+    cond do
+      http_url?(endpoint) ->
+        {:ok, route}
+
+      is_binary(endpoint) and Regex.match?(~r/\A[A-Za-z0-9_.-]+\z/, endpoint) ->
+        resolve(Map.put(route, :endpoint_name, endpoint), adapter, opts, route[:activation_id])
+
+      true ->
+        {:error, :not_found}
+    end
+  end
+
+  @doc false
+  def http_url?(url) when is_binary(url) do
+    with {:ok, uri} <- URI.new(url) do
+      uri.scheme in ["http", "https"] and is_binary(uri.host) and uri.host != "" and
+        uri.port in 1..65_535 and is_nil(uri.userinfo) and is_nil(uri.fragment) and is_nil(uri.query)
+    else
+      _ -> false
+    end
+  end
+
+  def http_url?(_), do: false
+
+  defp resolve(route, adapter, opts, expected) do
+    tenant = route.tenant_id
+    uid = route.owner_actor_uid
+    opts = Keyword.merge(opts, activation_id: expected, endpoint_name: route[:endpoint_name])
+
+    with true <- is_binary(uid) and uid != "",
+         {:ok,
+          %{runtime_binding: %{actor_uid: ^uid, activation_id: id} = binding, upstream_uri: url} =
+            response} <- adapter.resolve_endpoint(tenant, uid, opts),
+         true <- Map.get(response, :tenant_id, tenant) == tenant,
+         true <- Map.get(binding, :tenant_id, tenant) == tenant,
+         true <- is_nil(expected) or id == expected,
+         parked when is_boolean(parked) <- Map.get(response, :parked, false),
+         true <- is_binary(id) and (parked or String.trim(id) != ""),
+         true <- http_url?(url) do
+      {:ok, Map.merge(route, %{activation_id: id, upstream_url: url, parked: parked})}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  @doc "Resolve a published endpoint selector before the first ingress handoff."
+  def ensure_endpoint(%{endpoint_name: name, upstream_url: nil} = route, opts)
+      when is_binary(name) do
+    {adapter, runtime_opts} = Mesh.Runtime.adapter(opts)
+
+    with {:ok, resolved} <- resolve(route, adapter, runtime_opts, route.activation_id) do
+      GenServer.call(server(opts), {:refresh, route, resolved})
+    end
+  end
+
+  @doc "Verify the wake binding and replace only the parked grant that initiated it."
+  def refresh_wake(route, response, opts) do
+    uid = route.owner_actor_uid
+    tenant = route.tenant_id
+    {adapter, runtime_opts} = Mesh.Runtime.adapter(opts)
+
+    with %{runtime_binding: %{actor_uid: ^uid, activation_id: id} = binding} <- response,
+         true <- is_binary(id) and String.trim(id) != "" and id != route.activation_id,
+         true <- Map.get(response, :tenant_id, tenant) == tenant,
+         true <- Map.get(binding, :tenant_id, tenant) == tenant,
+         {:ok, %{parked: false} = resolved} <- resolve(route, adapter, runtime_opts, id) do
+      GenServer.call(server(opts), {:refresh, route, resolved})
+    else
+      _ -> {:error, :invalid_wake}
+    end
   end
 
   def revoke_route(tenant, id, opts \\ []), do: revoke(:route, tenant, id, opts)
@@ -140,6 +217,11 @@ defmodule Mesh.RouteSync do
     |> Enum.sort_by(& &1.route_id)
   rescue
     ArgumentError -> []
+  end
+
+  @doc "Return the last confirmed authority contact in local monotonic milliseconds."
+  def authority_time(opts \\ []) do
+    GenServer.call(server(opts), :authority_time)
   end
 
   def version_vector(opts \\ []), do: get(table(opts), :vector)
@@ -212,8 +294,14 @@ defmodule Mesh.RouteSync do
       lag: 0
     )
 
+    Process.send_after(self(), :sync_authority, max(div(ttl, 4), 1))
+
     state = %{
       store: route_store(opts),
+      shared_store: match?(%{adapters: %{route_store: %{backend: :postgres}}}, opts[:config]),
+      clustered: Keyword.get(opts, :clustered, Node.alive?()),
+      fresh_at: System.monotonic_time(:millisecond),
+      pulls: %{},
       table: table,
       denies: denies,
       retired: retired,
@@ -288,6 +376,11 @@ defmodule Mesh.RouteSync do
             :ets.member(state.retired, route.route_id) ->
               {seq, version}
 
+            denied?(state.denies, route.tenant_id, route.route_id, nil, route) ->
+              # Keep the tenant and epoch fence without trying to republish a killed grant.
+              expire_route(state, route)
+              {seq, version}
+
             route.owner_node != Atom.to_string(node()) ->
               # A restart cannot renew a remote lease. Keep its identity and
               # epoch until the peer supplies a fresh snapshot.
@@ -296,8 +389,16 @@ defmodule Mesh.RouteSync do
 
             true ->
               # A new incarnation must include recovered routes in peer pulls.
-              route = %{route | owner_incarnation: state.owner, owner_node: node(), seq: seq + 1}
-              store_route(replay, route)
+              route = %{
+                route
+                | owner_incarnation: state.owner,
+                  owner_node: node(),
+                  route_epoch: route.route_epoch + 1,
+                  seq: seq + 1
+              }
+
+              # Persist the new fence before making it visible to any reader.
+              store_route(state, route)
               {seq + 1, version}
           end
         end)
@@ -307,6 +408,33 @@ defmodule Mesh.RouteSync do
   end
 
   @impl true
+  def handle_call(:authority_time, _, state) do
+    state =
+      if not state.clustered and is_nil(state.store),
+        do: %{state | fresh_at: System.monotonic_time(:millisecond)},
+        else: state
+
+    {:reply, state.fresh_at, state}
+  end
+
+  def handle_call({:refresh, previous, resolved}, from, state) do
+    current = get(state.table, previous.route_id)
+
+    cond do
+      current == previous ->
+        route = %{resolved | route_epoch: previous.route_epoch + 1}
+        handle_call({:put, route, nil}, from, state)
+
+      not is_nil(current) and current.route_epoch == previous.route_epoch + 1 and
+          Map.drop(current, [:route_epoch, :owner_incarnation, :owner_node, :seq, :updated_at_ms]) ==
+            Map.drop(resolved, [:route_epoch, :owner_incarnation, :owner_node, :seq, :updated_at_ms]) ->
+        {:reply, {:ok, current}, state}
+
+      true ->
+        {:reply, {:error, :stale_route_epoch}, state}
+    end
+  end
+
   def handle_call({:subscribe, pid}, _, state) do
     subscribers = Map.put_new_lazy(state.subscribers, pid, fn -> Process.monitor(pid) end)
     {:reply, :ok, %{state | subscribers: subscribers}}
@@ -354,10 +482,12 @@ defmodule Mesh.RouteSync do
         state
       end
 
+    state = if owner != state.owner, do: %{state | clustered: true}, else: state
     {:reply, :ok, merge(state, owner, seq, routes, tombstones)}
   end
 
-  def handle_call({:down, owner}, _, state), do: {:reply, :ok, hold(state, owner)}
+  def handle_call({:down, owner}, _, state),
+    do: {:reply, :ok, hold(%{state | clustered: true}, owner)}
 
   defp normalize(%{route_id: id, shard: shard, tenant_id: tenant} = input, state)
        when is_binary(tenant) and tenant != "" do
@@ -438,6 +568,7 @@ defmodule Mesh.RouteSync do
 
     deny = %{
       kind: kind,
+      emitted_at_ms: now(),
       tenant_id: tenant,
       route_id: if(kind == :route, do: subject),
       actor_uid: if(kind == :principal, do: subject),
@@ -591,26 +722,69 @@ defmodule Mesh.RouteSync do
 
   defp join(state, peers) do
     Enum.reduce(peers -- [self()], state, fn peer, state ->
-      # A peer may have disconnected halfway through a multi-chunk snapshot.
-      known =
-        Map.drop(state.vector.owners, Map.keys(state.down) ++ MapSet.to_list(state.incomplete))
-
-      send(peer, {:pull, self(), known})
-      put_in(state.peers[peer], nil)
+      state = %{state | clustered: true}
+      pull(put_in(state.peers[peer], nil), peer)
     end)
+  end
+
+  defp pull(state, peer) do
+    known =
+      Map.drop(state.vector.owners, Map.keys(state.down) ++ MapSet.to_list(state.incomplete))
+
+    ref = make_ref()
+    started = System.monotonic_time(:millisecond)
+    send(peer, {:pull, self(), known, ref})
+    put_in(state.pulls[peer], {ref, started})
+  end
+
+  defp sync_store(%{store: nil} = state), do: state
+  defp sync_store(%{clustered: true, shared_store: false} = state), do: state
+
+  defp sync_store(state) do
+    started = System.monotonic_time(:millisecond)
+
+    case Route.load_all(server: state.store) do
+      {:ok, saved} ->
+        # Apply durable revocations before allowing the proxy to renew.
+        denies = for {_, deny} <- saved.tombstones, do: deny
+        replay = %{state | store: nil}
+        replay = merge(replay, state.owner, state.vector.owners[state.owner], [], denies)
+
+        replay =
+          saved.routes
+          |> Enum.group_by(& &1.owner_incarnation)
+          |> Enum.reduce(replay, fn {owner, routes}, acc ->
+            seq = Enum.max([Map.get(acc.vector.owners, owner, 0) | Enum.map(routes, & &1.seq)])
+            merge(acc, owner, seq, routes, [])
+          end)
+
+        %{replay | store: state.store, fresh_at: max(state.fresh_at, started)}
+
+      _ ->
+        state
+    end
+  catch
+    :exit, _ -> state
   end
 
   defp hold(state, owner) do
     update_in(state.down, fn timers ->
       Map.put_new_lazy(timers, owner, fn ->
         ref = make_ref()
-        Process.send_after(self(), {:expire, owner, ref}, state.ttl)
+        Process.send_after(self(), {:expire, owner, ref, now() + state.ttl}, state.ttl)
         ref
       end)
     end)
   end
 
   @impl true
+  def handle_info(:sync_authority, state) do
+    state = sync_store(state)
+    state = Enum.reduce(Map.keys(state.peers), state, &pull(&2, &1))
+    Process.send_after(self(), :sync_authority, max(div(state.ttl, 4), 1))
+    {:noreply, state}
+  end
+
   def handle_info({ref, :join, @group, members}, %{pg_ref: ref} = state),
     do: {:noreply, join(state, members)}
 
@@ -618,13 +792,14 @@ defmodule Mesh.RouteSync do
     state =
       Enum.reduce(members, state, fn peer, state ->
         {owner, state} = pop_in(state.peers[peer])
+        state = %{state | pulls: Map.delete(state.pulls, peer)}
         if owner, do: hold(state, owner), else: state
       end)
 
     {:noreply, state}
   end
 
-  def handle_info({:pull, peer, known}, state) do
+  def handle_info({:pull, peer, known, ref}, state) do
     seq = state.vector.owners[state.owner]
     # Retirement survives the shorter stream-cut notification window.
     denies = for {_, deny} <- :ets.tab2list(state.denies), deny.kind != :route, do: deny
@@ -638,11 +813,12 @@ defmodule Mesh.RouteSync do
       |> Enum.each(&send(peer, {:delta, state.owner, seq, &1, []}))
     end
 
-    send(peer, {:complete, state.owner})
+    send(peer, {:complete, self(), state.owner, ref})
     {:noreply, state}
   end
 
-  def handle_info({:owner, peer, owner, seq, denies}, state) do
+  def handle_info({:owner, peer, owner, seq, denies}, state)
+      when is_map_key(state.peers, peer) do
     state = put_in(state.peers[peer], owner)
 
     state = %{
@@ -654,13 +830,28 @@ defmodule Mesh.RouteSync do
     {:noreply, merge(state, owner, seq, [], denies)}
   end
 
-  def handle_info({:complete, owner}, state),
-    do: {:noreply, %{state | incomplete: MapSet.delete(state.incomplete, owner)}}
+  def handle_info({:owner, _, _, _, _}, state), do: {:noreply, state}
+
+  def handle_info({:complete, peer, owner, ref}, state) do
+    case state.pulls[peer] do
+      {^ref, started} ->
+        {:noreply,
+         %{
+           state
+           | incomplete: MapSet.delete(state.incomplete, owner),
+             pulls: Map.delete(state.pulls, peer),
+             fresh_at: max(started, state.fresh_at)
+         }}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
 
   def handle_info({:delta, owner, seq, routes, denies}, state),
     do: {:noreply, merge(state, owner, seq, routes, denies)}
 
-  def handle_info({:expire, owner, ref}, state) do
+  def handle_info({:expire, owner, ref, deadline}, state) do
     if state.down[owner] == ref do
       expired =
         for {id, route} when is_binary(id) <- :ets.tab2list(state.table),
@@ -675,6 +866,7 @@ defmodule Mesh.RouteSync do
                tenant_id: route.tenant_id,
                route_id: id,
                reason: :lease_expired,
+               emitted_at_ms: deadline,
                revocation_version: route.revocation_version
              }}
           )

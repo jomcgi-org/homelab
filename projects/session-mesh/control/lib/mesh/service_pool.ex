@@ -2,7 +2,7 @@ defmodule Mesh.ServicePool do
   @moduledoc """
   Dispatches asks to attached, attested specialists. Only slot admission and
   release are serialized. Discovery and delivery stay in the caller process.
-  Call release/2 on completion. Unreleased slots expire with the ask.
+  Accepted replies release their ask immediately. Unanswered asks expire.
   """
   use GenServer
   alias Mesh.{Config, Policy, Principal, Session, SessionSup}
@@ -20,12 +20,15 @@ defmodule Mesh.ServicePool do
     opts = Keyword.merge(defaults, Keyword.delete(opts, :server))
     opts = Keyword.put(opts, :topic, %{kind: "service", key: service})
     timeout = opts[:timeout_s] || 60
+    # A reply may be accepted by an origin session on another node.
+    ask_id = defaults[:pool_id] <> "." <> random_id()
+    ask = {caller.tenant_id, ask_id}
 
     with {:ok, owner} <- SessionSup.owner(caller, opts),
          workers = eligible(caller, service, opts),
-         {:ok, worker, slot} <- GenServer.call(server, {:reserve, workers, timeout}) do
-      case Session.ask(owner, caller, worker, payload, opts) do
-        {:ok, %{ask_id: ask_id}} ->
+         {:ok, worker, slot} <- GenServer.call(server, {:reserve, workers, timeout, ask}) do
+      case Session.ask(owner, caller, worker, payload, Keyword.put(opts, :ask_id, ask_id)) do
+        {:ok, %{ask_id: ^ask_id}} ->
           {:ok, %{ask_id: ask_id, worker_actor_id: worker}}
 
         error ->
@@ -35,9 +38,23 @@ defmodule Mesh.ServicePool do
     end
   end
 
-  @doc "Pass tenant_id when the same worker name is active in multiple tenants."
-  def release(worker, opts \\ []),
-    do: GenServer.call(server(opts), {:release, opts[:tenant_id], worker})
+  @doc "Release only the specified {tenant_id, ask_id} or reservation reference."
+  def release(ask, opts \\ []) when is_reference(ask) or tuple_size(ask) == 2,
+    do: GenServer.call(server(opts), {:release, ask})
+
+  defp random_id, do: Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+
+  @doc false
+  def accepted(_, _, %{tenant_id: tenant, ask_id: id}, {pool, pg, local}) do
+    case id do
+      <<owner::binary-size(22), ".", _::binary-size(22)>> ->
+        targets = if owner == local, do: [pool], else: :pg.get_members(pg, {__MODULE__, owner})
+        for pid <- targets, do: send(pid, {:accepted, {tenant, id}})
+
+      _ ->
+        :ok
+    end
+  end
 
   defp eligible(caller, service, opts) do
     group = {:topic, caller.tenant_id, "service", service}
@@ -54,8 +71,24 @@ defmodule Mesh.ServicePool do
 
   @impl true
   def init(opts) do
+    Process.flag(:trap_exit, true)
+    handler = {__MODULE__, opts[:name] || self()}
+    pg = opts[:pg] || :mesh_pg
+    pool_id = random_id()
+    if Process.whereis(pg), do: :ok = :pg.join(pg, {__MODULE__, pool_id}, self())
+    :telemetry.detach(handler)
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:mesh, :session, :reply_accepted],
+        &__MODULE__.accepted/4,
+        {self(), pg, pool_id}
+      )
+
     defaults = [
-      pg: opts[:pg] || :mesh_pg,
+      pg: pg,
+      pool_id: pool_id,
       config: opts[:config] || Config.default(),
       table: opts[:policy_table] || opts[:table] || :mesh_policy_store,
       keys_server: opts[:keys_server] || Mesh.Keys
@@ -64,6 +97,8 @@ defmodule Mesh.ServicePool do
     {:ok,
      %{
        opts: defaults,
+       handler: handler,
+       asks: %{},
        counts: :ets.new(:loads, [:private]),
        slots: %{},
        max: opts[:max_inflight_per_worker] || 8,
@@ -72,10 +107,13 @@ defmodule Mesh.ServicePool do
   end
 
   @impl true
-  def handle_call(:options, _, state), do: {:reply, state.opts, state}
-  def handle_call({:reserve, [], _}, _, state), do: {:reply, {:error, :not_found}, state}
+  def terminate(_, state), do: :telemetry.detach(state.handler)
 
-  def handle_call({:reserve, workers, timeout}, _, state) do
+  @impl true
+  def handle_call(:options, _, state), do: {:reply, state.opts, state}
+  def handle_call({:reserve, [], _, _}, _, state), do: {:reply, {:error, :not_found}, state}
+
+  def handle_call({:reserve, workers, timeout, ask}, _, state) do
     # The oldest assignment wins a load tie, independent of :pg enumeration order.
     {count, _, {_, worker} = key} =
       Enum.min(
@@ -91,33 +129,27 @@ defmodule Mesh.ServicePool do
       seq = state.sequence + 1
       :ets.insert(state.counts, {key, {count + 1, seq}})
       ref = :erlang.start_timer(timeout * 1000, self(), :expire)
-      state = %{state | slots: Map.put(state.slots, ref, {key, seq}), sequence: seq}
+
+      state = %{
+        state
+        | slots: Map.put(state.slots, ref, {key, ask}),
+          asks: Map.put(state.asks, ask, ref),
+          sequence: seq
+      }
+
       {:reply, {:ok, worker, ref}, state}
     end
   end
 
   def handle_call({:cancel, ref}, _, state), do: {:reply, :ok, free(state, ref)}
 
-  def handle_call({:release, tenant, worker}, _, state) do
-    slots =
-      for {ref, {{t, ^worker}, seq}} <- state.slots,
-          tenant == nil or tenant == t,
-          do: {seq, ref, t}
-
-    case Enum.uniq_by(slots, &elem(&1, 2)) do
-      [] ->
-        {:reply, :ok, state}
-
-      [_] ->
-        {_, ref, _} = Enum.min(slots)
-        {:reply, :ok, free(state, ref)}
-
-      _ ->
-        {:reply, {:error, :not_found}, state}
-    end
+  def handle_call({:release, ask}, _, state) do
+    ref = if is_reference(ask), do: ask, else: state.asks[ask]
+    {:reply, :ok, free(state, ref)}
   end
 
   @impl true
+  def handle_info({:accepted, ask}, state), do: {:noreply, free(state, state.asks[ask])}
   def handle_info({:timeout, ref, :expire}, state), do: {:noreply, free(state, ref)}
 
   defp free(state, ref) do
@@ -125,11 +157,11 @@ defmodule Mesh.ServicePool do
       {nil, _} ->
         state
 
-      {{key, _}, slots} ->
+      {{key, ask}, slots} ->
         Process.cancel_timer(ref)
         {count, last} = :ets.lookup_element(state.counts, key, 2)
         :ets.insert(state.counts, {key, {count - 1, last}})
-        %{state | slots: slots}
+        %{state | slots: slots, asks: Map.delete(state.asks, ask)}
     end
   end
 end

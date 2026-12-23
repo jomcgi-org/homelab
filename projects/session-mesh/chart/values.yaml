@@ -1,4 +1,9 @@
 replicaCount: 3
+terminationGracePeriodSeconds: 60
+replyKeys:
+  # Use the same key set on every replica.
+  secretName: ""
+  secretKey: "keys.json"
 image:
   repository: ghcr.io/jomcgi-org/ate-mesh
   tag: "0.1.0"
@@ -31,6 +36,8 @@ wedges:
   ingress:
     enabled: false
     mode: "ext_authz"
+    authHost: "auth.example.net"
+    proxyPort: 4001
     sandboxDomain: "apps.example.net"
     interstitialEnabled: true
 extensions:

@@ -1,10 +1,11 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
 filegroup(
     name = "srcs",
-    srcs = glob([
+    srcs = ["mix.exs"] + glob([
         "config/**",
         "lib/**",
         "test/**",
-        "mix.exs",
     ]),
     visibility = ["//visibility:public"],
 )
@@ -89,4 +90,27 @@ genrule(
           "\"$(location :release_tar)\" \"$@\" 4000 /healthz",
     tags = ["verification"],
     tools = ["//bazel/erlang:release_boot.sh"],
+)
+
+# Affected-target selection follows test rules. Building each data dependency
+# runs its verification action before the wrapper checks the output marker.
+genrule(
+    name = "verification_wrapper",
+    outs = ["verification_wrapper.sh"],
+    cmd = """printf '%s\\n' '#!/bin/sh' 'test -s "$$1"' > "$@" """,
+    executable = True,
+)
+
+sh_test(
+    name = "mix_exunit_test",
+    srcs = [":verification_wrapper"],
+    args = ["$(rootpath :mix_test)"],
+    data = [":mix_test"],
+)
+
+sh_test(
+    name = "release_boot_smoke_test",
+    srcs = [":verification_wrapper"],
+    args = ["$(rootpath :release_boot_smoke)"],
+    data = [":release_boot_smoke"],
 )

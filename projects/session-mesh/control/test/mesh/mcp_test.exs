@@ -46,10 +46,10 @@ defmodule Mesh.MCPTest do
     assert {200, _} = tool(url, "a", "attach", %{session_epoch: 1})
     assert {:ok, pid} = SessionSup.owner(a, opts)
     assert {:ok, %{session_epoch: 12}} = Session.info(pid)
-    assert {200, _} = tool(url, "a", "attach", %{session_epoch: 13})
-    assert {:ok, %{session_epoch: 13}} = Session.info(pid)
+    assert {400, _} = tool(url, "a", "attach", %{session_epoch: 13})
+    assert {:ok, %{session_epoch: 12}} = Session.info(pid)
     assert {400, _} = tool(url, "a", "detach", %{session_epoch: 13})
-    assert {404, _} = tool(url, "a", "attach", %{session_epoch: 2})
+    assert {200, _} = tool(url, "a", "attach", %{session_epoch: 2})
   end
 
   test "lagging sessions return HTTP 503 and the policy error code", %{opts: opts} do
@@ -223,7 +223,7 @@ defmodule Mesh.RuntimeBridgeTest do
 
     defp response("/mesh.v1.RuntimeService/VerifyCaller", payload) do
       case V1.VerifyCallerRequest.decode(payload) do
-        %{credential: "valid"} ->
+        %{credential: token} when token in ["valid", "absent", "zero"] ->
           caller = %V1.Principal{
             actor_id: "a",
             tenant_id: "t",
@@ -232,7 +232,8 @@ defmodule Mesh.RuntimeBridgeTest do
             attested_topics: [%V1.Topic{kind: "role", key: "author", source: :ATTESTED}]
           }
 
-          {"0", %V1.VerifyCallerResponse{principal: caller, session_epoch: 42}}
+          epoch = %{"valid" => 42, "zero" => 0}[token]
+          {"0", %V1.VerifyCallerResponse{principal: caller, session_epoch: epoch}}
 
         _ ->
           {"16", nil}
@@ -249,7 +250,17 @@ defmodule Mesh.RuntimeBridgeTest do
     defp response("/mesh.v1.RuntimeService/LookupRoute", _),
       do: {"0", %V1.LookupRouteResponse{tenant_id: "t", actor_uid: "uid"}}
 
-    defp response("/mesh.v1.RuntimeService/Wake", _), do: {"0", %V1.WakeResponse{}}
+    defp response("/mesh.v1.RuntimeService/Wake", payload) do
+      request = V1.WakeRequest.decode(payload)
+      binding =
+        case request.actor_uid do
+          "missing" -> nil
+          "empty" -> %V1.RuntimeBinding{actor_uid: "empty"}
+          _ -> %V1.RuntimeBinding{actor_uid: "uid", activation_id: "run"}
+        end
+
+      {"0", %V1.WakeResponse{runtime_binding: binding}}
+    end
   end
 
   test "the out-of-process adapter sends deadlines, validates selectors and translates status" do
@@ -267,6 +278,8 @@ defmodule Mesh.RuntimeBridgeTest do
 
     assert_receive {"/mesh.v1.RuntimeService/VerifyCaller", [_deadline], _}
     assert {:ok, %Principal{actor_id: "a"}, 42} = GRPC.verify_caller_with_epoch("valid", opts)
+    assert {:ok, _, nil} = GRPC.verify_caller_with_epoch("absent", opts)
+    assert {:ok, _, 0} = GRPC.verify_caller_with_epoch("zero", opts)
     assert {:error, :unauthorized} = GRPC.verify_caller("invalid", opts)
     assert {:ok, %{actor_uid: "uid"}} = GRPC.lookup_route("t", "web", opts)
     assert {:error, :not_found} = GRPC.lookup_route("other", "web", opts)
@@ -280,5 +293,9 @@ defmodule Mesh.RuntimeBridgeTest do
 
     assert %{tenant_id: "t", actor_uid: "uid", activation_id: "run"} =
              V1.WakeRequest.decode(payload)
+
+    for uid <- ~w(missing empty mismatch) do
+      assert {:error, :invalid_wake_response} = GRPC.wake("t", uid, "run", opts)
+    end
   end
 end

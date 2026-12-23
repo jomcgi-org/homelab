@@ -7,7 +7,7 @@ defmodule Mesh.SupervisionIsolationTest do
     %{opts: opts} = mesh(__MODULE__)
     assert {:ok, {%{strategy: :rest_for_one}, children}} = Mesh.Supervisor.init(opts)
 
-    assert [PolicyStore, :mesh_pg, Keys, Policy, Cluster, SessionSup, AuditSup, OptInSup | _] =
+    assert [PolicyStore, Cluster, :mesh_pg, Keys, Policy, SessionSup, AuditSup, OptInSup | _] =
              Enum.map(children, & &1.id)
   end
 

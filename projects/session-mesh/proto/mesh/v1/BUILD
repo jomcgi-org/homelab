@@ -105,7 +105,7 @@ cp "$$out"/mesh/v1/*.pb.go $(RULEDIR)/
 go_library(
     name = "meshv1",
     srcs = [":gen_go"],
-    importpath = "github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1",
+    importpath = "github.com/jomcgi-org/ate-mesh/proto/mesh/v1",
     visibility = ["//visibility:public"],
     deps = [
         "@org_golang_google_grpc//:grpc",

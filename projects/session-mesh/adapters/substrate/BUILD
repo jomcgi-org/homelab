@@ -9,13 +9,14 @@ go_library(
         "main.go",
         "server.go",
     ],
-    importpath = "github.com/jomcgi/homelab/projects/session-mesh/adapters/substrate",
+    importpath = "github.com/jomcgi-org/ate-mesh/adapters/substrate",
     visibility = ["//visibility:private"],
     deps = [
         "//projects/session-mesh/proto/mesh/v1:meshv1",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//credentials/insecure",
+        "@org_golang_google_grpc//metadata",
         "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//types/known/timestamppb",
@@ -41,6 +42,7 @@ go_test(
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//credentials/insecure",
+        "@org_golang_google_grpc//metadata",
         "@org_golang_google_grpc//status",
     ],
 )

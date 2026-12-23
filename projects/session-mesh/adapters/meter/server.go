@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -19,7 +19,7 @@ import (
 // locks so separate requests and separate adapter processes can run together.
 type meterStore interface {
 	reserveAt(context.Context, *meshv1.ReserveRequest, time.Time) (*meshv1.ReserveResponse, error)
-	settleAt(context.Context, *meshv1.SettleRequest, time.Time) (*meshv1.SettleResponse, error)
+	settleAt(context.Context, *meshv1.SettleRequest, func() time.Time) (*meshv1.SettleResponse, error)
 	emitUsage(context.Context, []*meshv1.UsageEvent) error
 	fund(context.Context, accountSpec) error
 	expireReservations(context.Context, string) error // Empty ID selects all active reservations.
@@ -91,7 +91,7 @@ func (s *server) Settle(ctx context.Context, req *meshv1.SettleRequest) (*meshv1
 	if s.down {
 		return nil, unavailable
 	}
-	return s.store.settleAt(ctx, req, s.now())
+	return s.store.settleAt(ctx, req, s.now)
 }
 
 func (s *server) EmitUsage(ctx context.Context, req *meshv1.EmitUsageRequest) (*meshv1.EmitUsageResponse, error) {
@@ -125,8 +125,8 @@ func (l *ledger) reserveAt(_ context.Context, req *meshv1.ReserveRequest, now ti
 	return l.reserve(req, now)
 }
 
-func (l *ledger) settleAt(_ context.Context, req *meshv1.SettleRequest, now time.Time) (*meshv1.SettleResponse, error) {
-	return l.settle(req, now)
+func (l *ledger) settleAt(_ context.Context, req *meshv1.SettleRequest, clock func() time.Time) (*meshv1.SettleResponse, error) {
+	return l.settle(req, clock())
 }
 
 func (l *ledger) emitUsage(_ context.Context, events []*meshv1.UsageEvent) error {
@@ -183,7 +183,13 @@ func (l *ledger) snapshotAt(_ context.Context, now time.Time) (snapshot, error) 
 		out.TotalDebited[key] = a.spent
 	}
 	for id, c := range l.claims {
-		out.JTISpent[id] = c.spent
+		for unit, limit := range c.limits {
+			key := id
+			if len(c.limits) > 1 {
+				key += "|" + unit
+			}
+			out.JTISpent[key] = limit.spent
+		}
 	}
 	out.UsageEventIDs = slices.AppendSeq(out.UsageEventIDs, maps.Keys(l.events))
 	slices.Sort(out.UsageEventIDs)

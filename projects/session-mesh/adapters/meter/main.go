@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -10,11 +11,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -131,12 +134,48 @@ func (s *server) adminHandler() http.Handler {
 	return mux
 }
 
+// Check the actual bound IP, including wildcard and dual-stack listeners.
+// Deploy bearer-authenticated traffic over a protected transport.
+func callerAuth(addr net.Addr, token string, dev bool) (grpc.UnaryServerInterceptor, error) {
+	if token == "" {
+		tcp, ok := addr.(*net.TCPAddr)
+		if !dev && (!ok || !tcp.IP.IsLoopback()) {
+			return nil, fmt.Errorf("non-loopback listener requires --auth-token or MESH_ADAPTER_AUTH_TOKEN")
+		}
+		return nil, nil
+	}
+	if strings.ContainsAny(token, " \t\r\n") {
+		return nil, fmt.Errorf("invalid adapter bearer token")
+	}
+	want := []byte("Bearer " + token)
+	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		values := metadata.ValueFromIncomingContext(ctx, "authorization")
+		if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), want) != 1 {
+			return nil, status.Error(codes.Unauthenticated, "invalid adapter credential")
+		}
+		return next(ctx, req)
+	}, nil
+}
+
+func listenAdmin(addr, fixturePath string, testMode bool) (net.Listener, error) {
+	if fixturePath == "" && !testMode {
+		return nil, nil
+	}
+	return net.Listen("tcp", addr)
+}
+
 func main() {
+	authToken := flag.String("auth-token", "", "caller bearer token (defaults to MESH_ADAPTER_AUTH_TOKEN)")
+	dev := flag.Bool("allow-insecure-local", false, "allow unauthenticated development listeners")
 	listen := flag.String("listen", "127.0.0.1:0", "TCP address for gRPC")
 	adminListen := flag.String("admin-listen", "127.0.0.1:0", "TCP address for the test admin API")
 	path := flag.String("fixture", "", "JSON file with initial accounts")
 	dsn := flag.String("postgres-dsn", "", "PostgreSQL DSN (empty uses the in-memory ledger)")
+	testAdmin := flag.Bool("test-admin", false, "enable the unauthenticated test admin API")
 	flag.Parse()
+	if *authToken == "" {
+		*authToken = os.Getenv("MESH_ADAPTER_AUTH_TOKEN")
+	}
 	s, err := loadServerWithDSN(*path, *dsn)
 	if err != nil {
 		log.Fatal(err)
@@ -145,16 +184,23 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	admin, err := net.Listen("tcp", *adminListen)
+	auth, err := callerAuth(listener.Addr(), *authToken, *dev || *path != "")
 	if err != nil {
 		log.Fatal(err)
 	}
-	rpc := grpc.NewServer()
+	rpc := grpc.NewServer(grpc.UnaryInterceptor(auth))
 	meshv1.RegisterMeterServiceServer(rpc, s)
-	httpServer := &http.Server{Handler: s.adminHandler(), ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		log.Fatal(httpServer.Serve(admin))
-	}()
-	fmt.Printf("READY %s\nADMIN %s\n", listener.Addr(), admin.Addr())
+	admin, err := listenAdmin(*adminListen, *path, *testAdmin)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if admin != nil {
+		httpServer := &http.Server{Handler: s.adminHandler(), ReadHeaderTimeout: 5 * time.Second}
+		go func() { log.Fatal(httpServer.Serve(admin)) }()
+	}
+	fmt.Printf("READY %s\n", listener.Addr())
+	if admin != nil {
+		fmt.Printf("ADMIN %s\n", admin.Addr())
+	}
 	log.Fatal(rpc.Serve(listener))
 }

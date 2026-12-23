@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,8 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
@@ -150,8 +153,10 @@ func TestReplayAndTokenLimit(t *testing.T) {
 		checkCode(t, err, codes.AlreadyExists)
 	}
 	q.RequestId = "second"
-	mustReserve(t, s, q, 90)
+	mustReserve(t, s, q, 100)
 	q.RequestId = "third"
+	mustReserve(t, s, q, 10)
+	q.RequestId = "fourth"
 	_, err := s.Reserve(t.Context(), q)
 	checkCode(t, err, codes.ResourceExhausted)
 	got := s.reconcile()
@@ -245,10 +250,14 @@ func TestWatermarksAndTerminalHold(t *testing.T) {
 	for _, bad := range []*meshv1.SettleRequest{settle(r, 3, 9, 50), settle(r, 3, 11, 49), settle(r, 3, 51, 50), settle(r, 3, 10, 101)} {
 		bad.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "rejected"}}
 		_, err := s.Settle(t.Context(), bad)
-		checkCode(t, err, codes.FailedPrecondition)
+		checkCode(t, err, codes.InvalidArgument)
 	}
-	if stale := mustSettle(t, s, settle(r, 1, 0, 0)); !proto.Equal(stale, ack) {
-		t.Fatalf("stale sequence changed state: %v", stale)
+	for _, bad := range []*meshv1.SettleRequest{settle(r, 1, 0, 0), settle(r, 2, 11, 50)} {
+		_, err := s.Settle(t.Context(), bad)
+		checkCode(t, err, codes.InvalidArgument)
+	}
+	if got := mustSettle(t, s, settle(r, 2, 10, 50)); !proto.Equal(got, ack) {
+		t.Fatal("replay changed acknowledgement")
 	}
 	end := settle(r, 3, 20, 60)
 	end.Final, end.UnresolvedAttemptIds = true, []string{"pending"}
@@ -256,11 +265,11 @@ func TestWatermarksAndTerminalHold(t *testing.T) {
 	if !final.Final || final.SettleSeq != 3 || !slices.Equal(s.reservations[r.ReservationId].unresolved, []string{"pending"}) {
 		t.Fatalf("bad final acknowledgement: %v", final)
 	}
-	for _, retry := range []*meshv1.SettleRequest{end, settle(r, 4, 50, 100)} {
-		if got := mustSettle(t, s, retry); !proto.Equal(got, final) {
-			t.Fatalf("final state changed: %v", got)
-		}
+	if got := mustSettle(t, s, end); !proto.Equal(got, final) {
+		t.Fatal("replay changed final acknowledgement")
 	}
+	_, err := s.Settle(t.Context(), settle(r, 4, 50, 100))
+	checkCode(t, err, codes.InvalidArgument)
 	got := s.reconcile()
 	if got.Balances[rootKey] != "940" || got.Balances[childKey] != "940" || got.TotalDebited[rootKey] != 20 ||
 		got.ActiveReservations != 0 || got.UsageEventCount != 0 {
@@ -281,11 +290,11 @@ func TestExpiryAndFencedDebit(t *testing.T) {
 	late := settle(r, 2, 30, 40)
 	late.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "unbacked"}}
 	_, err := s.Settle(t.Context(), late)
-	checkCode(t, err, codes.FailedPrecondition)
+	checkCode(t, err, codes.InvalidArgument)
 	if got := s.reconcile(); got.TotalDebited[rootKey] != 5 || got.UsageEventCount != 0 {
 		t.Fatalf("accepted unbacked usage: %+v", got)
 	}
-	late.UsageEvents = append(late.UsageEvents, &meshv1.UsageEvent{UsageEventId: "late", AttemptId: "attempt"})
+	late.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "late", AttemptId: "attempt"}}
 	for range 2 {
 		_, err := s.Settle(t.Context(), late)
 		checkCode(t, err, codes.FailedPrecondition)
@@ -298,15 +307,15 @@ func TestExpiryAndFencedDebit(t *testing.T) {
 	if got := s.reconcile(); got.Balances[rootKey] != "960" || got.Balances[childKey] != "960" || got.ActiveReservations != 0 {
 		t.Fatalf("incorrect expiry hold: %+v", got)
 	}
-	late.SpentUnits, late.AuthorizedThroughUnits = 55, 55
+	late.SettleSeq, late.SpentUnits, late.AuthorizedThroughUnits = 3, 55, 55
 	late.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "after-expiry", AttemptId: "attempt2"}}
 	for range 2 {
 		_, err := s.Settle(t.Context(), late)
-		checkCode(t, err, codes.FailedPrecondition)
+		checkCode(t, err, codes.InvalidArgument)
 	}
 	got := s.reconcile()
-	if got.Balances[rootKey] != "945" || got.Balances[childKey] != "945" || got.TotalDebited[rootKey] != 55 ||
-		got.TotalDebited[childKey] != 55 || got.JTISpent["token"] != 55 || got.UsageEventCount != 2 {
+	if got.Balances[rootKey] != "960" || got.Balances[childKey] != "960" || got.TotalDebited[rootKey] != 30 ||
+		got.TotalDebited[childKey] != 30 || got.JTISpent["token"] != 30 || got.UsageEventCount != 1 {
 		t.Fatalf("incorrect recovery: %+v", got)
 	}
 }
@@ -314,8 +323,11 @@ func TestExpiryAndFencedDebit(t *testing.T) {
 func TestFencedUsageAlreadyEmitted(t *testing.T) {
 	s := testServer(t, funded(1, 1000))
 	r := mustReserve(t, s, request("first"), 100)
+	auth := settle(r, 1, 0, 7)
+	auth.UnresolvedAttemptIds = []string{"attempt"}
+	mustSettle(t, s, auth)
 	admin(t, s, "expire", `{"all":true}`)
-	late := settle(r, 1, 7, 7)
+	late := settle(r, 2, 7, 7)
 	late.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "raw", AttemptId: "attempt"}}
 	if _, err := s.EmitUsage(t.Context(), &meshv1.EmitUsageRequest{UsageEvents: late.UsageEvents}); err != nil {
 		t.Fatal(err)
@@ -354,6 +366,12 @@ func TestInvalidRequestsAndSubjects(t *testing.T) {
 	s := testServer(t, funded(1, 1000))
 	for _, mutate := range []func(*meshv1.ReserveRequest){
 		func(q *meshv1.ReserveRequest) { q.RequestId = "" },
+		func(q *meshv1.ReserveRequest) { q.RequestId = "person@example.org" },
+		func(q *meshv1.ReserveRequest) { q.HolderId = "first last" },
+		func(q *meshv1.ReserveRequest) { q.Jti = proto.String("a@b") },
+		func(q *meshv1.ReserveRequest) { q.Jti = proto.String(strings.Repeat("x", 129)) },
+		func(q *meshv1.ReserveRequest) { q.BucketPct = proto.Uint32(0) },
+		func(q *meshv1.ReserveRequest) { q.BucketPct = proto.Uint32(26) },
 		func(q *meshv1.ReserveRequest) { q.HolderId = "" },
 		func(q *meshv1.ReserveRequest) { q.Subjects = nil },
 		func(q *meshv1.ReserveRequest) { q.Subjects[0].Id = "person@example.org" },
@@ -453,7 +471,7 @@ func TestReconcileTenThousandCalls(t *testing.T) {
 		end := settle(r, 1, 1, 1)
 		end.Final = true
 		end.UsageEvents = []*meshv1.UsageEvent{{
-			UsageEventId: id, Subjects: q.Subjects,
+			UsageEventId: id, AttemptId: id, ActorUid: "actor", ActivationId: "activation", SessionId: "session", TraceId: "trace", Subjects: q.Subjects,
 			Kind: &meshv1.UsageEvent_Tokens{Tokens: &meshv1.TokenUsage{Model: "model-1", OutputTokens: 1}},
 		}}
 		mustSettle(t, s, end)
@@ -471,5 +489,203 @@ func TestReconcileTenThousandCalls(t *testing.T) {
 		if id != fmt.Sprintf("event-%05d", i) || s.events[id].GetTokens().OutputTokens != 1 {
 			t.Fatalf("mismatched usage at %d: %q", i, id)
 		}
+	}
+}
+
+func TestCallerAuth(t *testing.T) {
+	public := &net.TCPAddr{IP: net.IPv6unspecified}
+	if _, err := callerAuth(public, "", false); err == nil {
+		t.Fatal("accepted unauthenticated wildcard listener")
+	}
+	for _, addr := range []*net.TCPAddr{{IP: net.IPv6loopback}, {IP: net.IPv4(127, 0, 0, 1)}, public} {
+		if auth, err := callerAuth(addr, "", addr == public); err != nil || auth != nil {
+			t.Fatalf("local fixture: %v", err)
+		}
+	}
+	auth, err := callerAuth(public, "secret", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := func(context.Context, any) (any, error) { return "ok", nil }
+	for _, values := range [][]string{nil, {"secret"}, {"Bearer wrong"}, {"Bearer secret", "Bearer secret"}} {
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.MD{"authorization": values})
+		if _, err := auth(ctx, nil, nil, next); status.Code(err) != codes.Unauthenticated {
+			t.Errorf("accepted invalid metadata: %v", err)
+		}
+	}
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("authorization", "Bearer secret"))
+	if got, err := auth(ctx, nil, nil, next); err != nil || got != "ok" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestOpaqueEventIdentifiers(t *testing.T) {
+	s := testServer(t, funded(1, 100))
+	r := mustReserve(t, s, request("reserve"), 10)
+	const email = "user@example.org"
+	for _, e := range []*meshv1.UsageEvent{
+		{UsageEventId: "incomplete", Kind: &meshv1.UsageEvent_Tokens{Tokens: &meshv1.TokenUsage{}}},
+		{UsageEventId: email},
+		{UsageEventId: "id", ActorUid: email},
+		{UsageEventId: "id", SessionId: email},
+		{UsageEventId: "id", TraceId: email},
+		{UsageEventId: "id", ActivationId: email},
+		{UsageEventId: "id", AttemptId: email},
+		{UsageEventId: "id", AttemptId: strings.Repeat("x", 129)},
+	} {
+		bad := settle(r, 1, 1, 1)
+		bad.UsageEvents = []*meshv1.UsageEvent{e}
+		_, err := s.Settle(t.Context(), bad)
+		checkCode(t, err, codes.InvalidArgument)
+		_, err = s.EmitUsage(t.Context(), &meshv1.EmitUsageRequest{UsageEvents: bad.UsageEvents})
+		checkCode(t, err, codes.InvalidArgument)
+	}
+	bad := settle(r, 1, 0, 2)
+	bad.UnresolvedAttemptIds = []string{email}
+	_, err := s.Settle(t.Context(), bad)
+	checkCode(t, err, codes.InvalidArgument)
+	if got := s.reconcile(); got.UsageEventCount != 0 || got.TotalDebited[rootKey] != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestConfiguredBucket(t *testing.T) {
+	s := testServer(t, funded(1, 400))
+	req := request("pct")
+	req.BucketPct = proto.Uint32(25)
+	mustReserve(t, s, req, 100)
+	req.RequestId = "small"
+	req.BucketPct = proto.Uint32(1)
+	mustReserve(t, s, req, 3)
+}
+
+// Run the same conservation scenarios against both persistence backends.
+func TestClaimConservation(t *testing.T) {
+	for _, backend := range []string{"memory", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			execution := funded(1, 1000)
+			execution.UnitKind = "execution_budget"
+			accounts := []accountSpec{funded(1, 1000), funded(2, 1000), execution}
+			s := testServer(t, accounts...)
+			if backend == "postgres" {
+				s = postgresServer(t, postgresDSN(t), accounts...)
+			}
+			q := request("first")
+			q.Jti, q.JtiCap = proto.String("token"), proto.Uint64(10)
+			r := mustReserve(t, s, q, 10)
+			for _, mutate := range []func(*meshv1.ReserveRequest){
+				func(b *meshv1.ReserveRequest) { b.Subjects = path(2) },
+				func(b *meshv1.ReserveRequest) { b.CostBasis.InputTokensEst++ },
+				func(b *meshv1.ReserveRequest) { b.CostBasis.Model = "other"; b.UnitKind = execution.UnitKind },
+			} {
+				b := proto.CloneOf(q)
+				b.RequestId = "mismatch"
+				mutate(b)
+				_, err := s.Reserve(t.Context(), b)
+				checkCode(t, err, codes.AlreadyExists)
+			}
+			end := settle(r, 1, 1, 10)
+			end.Final = true
+			mustSettle(t, s, end)
+			if got := s.reconcile(); got.Balances[rootKey] != "999" || got.JTISpent["token"] != 1 || got.Balances[childKey] != "1000" {
+				t.Fatal(got)
+			}
+			q.RequestId = "released"
+			mustReserve(t, s, q, 9)
+			q.RequestId, q.UnitKind, q.JtiCap = "budget", execution.UnitKind, proto.Uint64(4)
+			r = mustReserve(t, s, q, 4)
+			end = settle(r, 1, 4, 4)
+			end.Final = true
+			mustSettle(t, s, end)
+			for _, unit := range []string{credits, execution.UnitKind} {
+				q.RequestId, q.UnitKind = "blocked-"+unit, unit
+				if unit == credits {
+					q.JtiCap = proto.Uint64(10)
+				} else {
+					q.JtiCap = proto.Uint64(4)
+				}
+				_, err := s.Reserve(t.Context(), q)
+				checkCode(t, err, codes.ResourceExhausted)
+			}
+			if got := s.reconcile(); got.JTISpent["token|"+credits] != 1 || got.JTISpent["token|"+execution.UnitKind] != 4 {
+				t.Fatal(got)
+			}
+			admin(t, s, "expire", `{"all":true}`)
+
+			q = request("expiring")
+			q.Jti, q.JtiCap = proto.String("late"), proto.Uint64(100)
+			q.BucketPct = proto.Uint32(25)
+			r = mustReserve(t, s, q, 100)
+			auth := settle(r, 1, 0, 10)
+			auth.UnresolvedAttemptIds = []string{"real"}
+			auth.UnresolvedWorstCaseUnits = map[string]uint64{"real": 7}
+			mustSettle(t, s, auth)
+			admin(t, s, "expire", `{"all":true}`)
+			q.RequestId = "reused"
+			mustReserve(t, s, q, 90)
+			for _, bad := range []struct {
+				id    string
+				units uint64
+			}{{"fake", 1}, {"real", 100}, {"real", 8}} {
+				late := settle(r, 2, bad.units, max(10, bad.units))
+				late.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "invalid", AttemptId: bad.id}}
+				_, err := s.Settle(t.Context(), late)
+				checkCode(t, err, codes.InvalidArgument)
+			}
+			late := settle(r, 2, 5, 10)
+			late.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "event", AttemptId: "real"}}
+			wrong := proto.CloneOf(late)
+			wrong.UsageEvents[0].Subjects = path(2)
+			_, err := s.Settle(t.Context(), wrong)
+			checkCode(t, err, codes.InvalidArgument)
+			for range 2 {
+				_, err := s.Settle(t.Context(), late)
+				checkCode(t, err, codes.FailedPrecondition)
+				if !strings.HasPrefix(status.Convert(err).Message(), "fenced: ") {
+					t.Fatal(err)
+				}
+			}
+			late.SettleSeq, late.SpentUnits, late.UsageEvents[0].UsageEventId = 3, 6, "replay"
+			_, err = s.Settle(t.Context(), late)
+			checkCode(t, err, codes.InvalidArgument)
+			if got := s.reconcile(); got.JTISpent["late"] != 5 || got.UsageEventCount != 1 || got.Balances[rootKey] != "899" {
+				t.Fatal(got)
+			}
+			q.RequestId = "overflow"
+			_, err = s.Reserve(t.Context(), q)
+			checkCode(t, err, codes.ResourceExhausted)
+		})
+	}
+}
+
+func TestCleanFinalHoldsOnlyOpenAttempts(t *testing.T) {
+	s := testServer(t, funded(1, 100))
+	r := mustReserve(t, s, request("open"), 10)
+	end := settle(r, 1, 1, 10)
+	end.Final = true
+	end.UnresolvedAttemptIds = []string{"a", "b"}
+	end.UnresolvedWorstCaseUnits = map[string]uint64{"a": 3, "b": 2}
+	mustSettle(t, s, end)
+	if got := s.reconcile(); got.Balances[rootKey] != "94" {
+		t.Fatal(got)
+	}
+	late := settle(r, 2, 2, 10)
+	late.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "event", AttemptId: "a"}}
+	mustSettle(t, s, late)
+	if got := s.reconcile(); got.Balances[rootKey] != "96" {
+		t.Fatal(got)
+	}
+}
+
+func TestAdminRequiresExplicitTestMode(t *testing.T) {
+	if l, err := listenAdmin("bad-address", "", false); err != nil || l != nil {
+		t.Fatalf("admin active without test mode: %v %v", l, err)
+	}
+	for _, path := range []string{"fixture.json", ""} {
+		l, err := listenAdmin("127.0.0.1:0", path, path == "")
+		if err != nil || l == nil {
+			t.Fatal(l, err)
+		}
+		l.Close()
 	}
 }

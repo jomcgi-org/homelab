@@ -233,6 +233,28 @@ defmodule Mesh.RouteSyncTest do
     assert {:error, :not_found} = RouteSync.lookup_route(route.route_id, opts)
   end
 
+  test "runtime endpoint names are resolved with the verified actor binding", %{route: route} do
+    stub = start_supervised!({Stub, []})
+    opts =
+      [tenant_id: "t", shard: "a1", runtime_fallback: true, runtime: {Stub, [server: stub]}] ++
+        @opts
+
+    Stub.put_route(stub, "t", route.route_id, %{
+      tenant_id: "t", actor_uid: "uid-app", zone: "sandbox", endpoint: "web", route_epoch: 3
+    })
+
+    assert {:error, :not_found} = RouteSync.lookup_route(route.route_id, opts)
+
+    Stub.put_endpoint(stub, "t", "uid-app", %{
+      runtime_binding: %{actor_uid: "uid-app", activation_id: "second"},
+      upstream_uri: "https://app.example.org/web"
+    })
+
+    assert {:ok, %{endpoint_name: "web", activation_id: "second",
+                   upstream_url: "https://app.example.org/web"}} =
+             RouteSync.lookup_route(route.route_id, opts)
+  end
+
   @tag :cluster
   test "pg joins pull existing routes, drain transfers ownership and revokes reach peers", %{
     route: route

@@ -19,6 +19,8 @@ data:
       ingress:
         enabled: {{ .Values.wedges.ingress.enabled }}
         mode: {{ .Values.wedges.ingress.mode | quote }}
+        auth_host: {{ .Values.wedges.ingress.authHost | quote }}
+        proxy_port: {{ .Values.wedges.ingress.proxyPort | int }}
         sandbox_domain: {{ .Values.wedges.ingress.sandboxDomain | quote }}
         interstitial_enabled: {{ .Values.wedges.ingress.interstitialEnabled }}
     extensions:

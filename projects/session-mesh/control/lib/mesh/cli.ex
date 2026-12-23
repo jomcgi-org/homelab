@@ -32,7 +32,13 @@ defmodule Mesh.CLI do
   defp invoke(["dev", "ingress"] = args), do: run(args, [])
   defp invoke(["dev", "coordination"] = args), do: run(args, [])
 
-  defp invoke(args) do
+  defp invoke(["explain" | _] = args) do
+    if System.get_env("MESH_CONTROL_URL"), do: run(args, []), else: invoke_local(args)
+  end
+
+  defp invoke(args), do: invoke_local(args)
+
+  defp invoke_local(args) do
     with {:ok, opts} <- Mesh.Application.options() do
       if Process.whereis(opts[:name] || Mesh.Supervisor) do
         run(args, opts)
@@ -53,7 +59,71 @@ defmodule Mesh.CLI do
   def run(["dev", "ingress"], opts), do: Mesh.DevIngress.run(opts)
   def run(["dev", "coordination"], opts), do: DevCoordination.run(opts)
 
+  def run(["explain", "--tenant", tenant, "--zone", source, target], opts),
+    do: run(["explain", "--tenant", tenant, "zone:" <> source, "zone:" <> target], opts)
+
   def run(["explain", "--tenant", tenant, source, target], opts) do
+    credential = opts[:credential] || System.get_env("MESH_CREDENTIAL")
+
+    case Keyword.get(opts, :control_url, System.get_env("MESH_CONTROL_URL")) do
+      url when is_binary(url) ->
+        remote_explain(url, credential, %{tenant: tenant, source: source, target: target})
+
+      _ ->
+        local_explain(tenant, source, target, opts)
+    end
+  end
+
+  def run(_, _), do: {:error, :invalid_arguments}
+
+  defp remote_explain(_, credential, _) when credential in [nil, ""], do: {:error, :unauthorized}
+
+  defp remote_explain(url, credential, args) do
+    with {:ok, uri} <- URI.new(url),
+         true <- is_binary(uri.host) and is_nil(uri.userinfo) and is_nil(uri.query) and
+                   is_nil(uri.fragment) and
+                   (uri.scheme == "https" or
+                      (uri.scheme == "http" and uri.host in ["localhost", "127.0.0.1", "::1"])) do
+      headers = [{"content-type", "application/json"}, {"x-mesh-authorization", "Bearer " <> credential}]
+      endpoint = String.trim_trailing(url, "/") <> "/explain"
+      request = Finch.build(:post, endpoint, headers, Jason.encode!(args))
+
+      case Finch.start_link(name: __MODULE__.Control) do
+        {:ok, pid} ->
+          try do
+            send_request(request)
+          after
+            Supervisor.stop(pid)
+          end
+
+        {:error, {:already_started, _}} ->
+          send_request(request)
+      end
+    else
+      _ -> {:error, :invalid_control_url}
+    end
+  rescue
+    _ -> {:error, :unavailable}
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
+
+  defp send_request(request) do
+    case Finch.request(request, __MODULE__.Control, receive_timeout: 5_000) do
+      {:ok, %{status: 200, body: body}} ->
+        case Jason.decode(body) do
+          {:ok, %{"decisions" => _} = report} -> {:ok, report}
+          _ -> {:error, :invalid_response}
+        end
+
+      {:ok, %{status: 401}} -> {:error, :unauthorized}
+      {:ok, %{status: 403}} -> {:error, :forbidden}
+      {:ok, %{status: 404}} -> {:error, :not_found}
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  defp local_explain(tenant, source, target, opts) do
     credential = opts[:credential] || System.get_env("MESH_CREDENTIAL")
 
     with {:ok, admin} <- Runtime.verify_caller(credential, opts),
@@ -67,8 +137,6 @@ defmodule Mesh.CLI do
     end
   end
 
-  def run(_, _), do: {:error, :invalid_arguments}
-
   # Gate lookups before revealing whether a route exists. Policy.explain
   # rechecks the current snapshot and records the audited decision.
   defp tenant_admin?(admin, tenant, opts) do
@@ -80,6 +148,9 @@ defmodule Mesh.CLI do
       _ -> false
     end
   end
+
+  defp resolve(_, "zone:" <> zone, _) when zone != "", do: {:ok, zone}
+  defp resolve(_, "zone:", _), do: {:error, :invalid_arguments}
 
   defp resolve(tenant, "route:" <> id, opts) do
     case SessionSup.lookup({:route, tenant, id}, opts) do
@@ -100,7 +171,7 @@ defmodule Mesh.CLI do
       {:error, :not_found} ->
         case SessionSup.lookup({:route, tenant, actor}, opts) do
           {:ok, pid} -> route_owner(pid)
-          {:error, :not_found} -> {:ok, actor}
+          {:error, :not_found} -> {:error, :not_found}
         end
     end
   end
@@ -109,7 +180,7 @@ defmodule Mesh.CLI do
     with {:ok, info} <- Session.info(pid), do: {:ok, info.principal}
   end
 
-  defp printable(%{decisions: decisions} = report) do
+  def printable(%{decisions: decisions} = report) do
     decisions =
       Map.new(decisions, fn
         {capability, {:deny, reason}} -> {capability, %{decision: :deny, reason: reason}}
@@ -119,5 +190,5 @@ defmodule Mesh.CLI do
     %{report | decisions: decisions}
   end
 
-  defp printable(report), do: report
+  def printable(report), do: report
 end
