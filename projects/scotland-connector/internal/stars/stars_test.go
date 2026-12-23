@@ -1,8 +1,10 @@
 package stars
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -158,19 +160,78 @@ func TestParse(t *testing.T) {
 	}
 }
 
-func TestParseRejectsBrokenInput(t *testing.T) {
-	cases := map[string][2]string{
-		"bad json":       {`{`, history()},
-		"duplicate id":   {`{"sites":[{"forecast_fetched_at":"2026-10-19T11:05:00Z","id":"a","lat":1,"lon":1},{"forecast_fetched_at":"2026-10-19T11:05:00Z","id":"a","lat":1,"lon":1}]}`, history()},
-		"empty id":       {`{"sites":[{"forecast_fetched_at":"2026-10-19T11:05:00Z","id":"","lat":1,"lon":1}]}`, history()},
-		"bad coordinate": {`{"sites":[{"forecast_fetched_at":"2026-10-19T11:05:00Z","id":"a","lat":91,"lon":1}]}`, history()},
-		"bad hour":       {`{"sites":[{"forecast_fetched_at":"2026-10-19T11:05:00Z","id":"a","lat":1,"lon":1,"best_hours":[{"time":"soon"}]}]}`, history()},
-		"short history":  {`{"sites":[]}`, `{"sites":[{"forecast_fetched_at":"2026-10-19T11:05:00Z","id":"a","clear":[1],"dark":[1]}]}`},
-	}
-	for name, c := range cases {
-		if _, err := Parse([]byte(c[0]), []byte(c[1]), "v"); err == nil {
-			t.Errorf("%s: accepted", name)
+// The nearest of three sites is the same one in each order of the snapshot.
+func TestNearestSiteInAnyOrder(t *testing.T) {
+	rows := []string{`{"id":"a","lat":57.3,"lon":-4}`, `{"id":"b","lat":57.1,"lon":-4}`, `{"id":"c","lat":57.2,"lon":-4}`}
+	for range rows {
+		ds, err := Parse([]byte(`{"sites":[`+strings.Join(rows, ",")+`]}`), []byte(`{"sites":[]}`), "v")
+		if err != nil {
+			t.Fatal(err)
 		}
+		if s, km := ds.Nearest(57, -4, 50); s == nil || s.ID != "b" || math.Abs(km-11.12) > 0.01 {
+			t.Errorf("%v: %+v at %.2f km, want b at 11.12 km", rows, s, km)
+		}
+		rows = append(rows[1:], rows[0])
+	}
+}
+
+// A site in a camping management zone keeps the zone, so that an answer can name the
+// permit.
+func TestParseKeepsTheCampingZone(t *testing.T) {
+	ds, err := Parse([]byte(`{"sites":[{"id":"a","lat":56.084,"lon":-4.548,"camping_zone":"East Loch Lomond"}]}`), []byte(`{"sites":[]}`), "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := ds.Sites[0].Membership; m == nil || m.Zone == nil || *m.Zone != "East Loch Lomond" {
+		t.Errorf("membership %+v", m)
+	}
+}
+
+func TestParseRejectsBrokenInput(t *testing.T) {
+	site := func(fields string) string { return `{"sites":[{"id":"a",` + fields + `}]}` }
+	months := func(clear, dark int) string {
+		body, _ := json.Marshal(map[string]any{"sites": []any{map[string]any{"id": "a", "clear": make([]int, clear), "dark": make([]int, dark)}}})
+		return string(body)
+	}
+	for _, tc := range []struct{ name, sites, history, want string }{
+		{"sites cut short", `{`, history(), "sites.json"},
+		{"history cut short", `{"sites":[]}`, `{`, "history-map.json"},
+		{"11 clear months", `{"sites":[]}`, months(11, 12), "11/12 months"},
+		{"11 dark months", `{"sites":[]}`, months(12, 11), "12/11 months"},
+		{"snapshot time", `{"fetched_at":"yesterday","sites":[]}`, history(), `fetched_at "yesterday"`},
+		{"site time", site(`"lat":57,"lon":-4,"forecast_fetched_at":"yesterday"`), history(), "site a forecast_fetched_at"},
+		{"duplicate id", `{"sites":[{"id":"a"},{"id":"a"}]}`, history(), `duplicate site id "a"`},
+		{"empty id", `{"sites":[{"id":"","lat":57,"lon":-4}]}`, history(), "empty id"},
+		{"past the north pole", site(`"lat":90.1`), history(), "invalid coordinates"},
+		{"past the south pole", site(`"lat":-90.1`), history(), "invalid coordinates"},
+		{"past 180 east", site(`"lon":180.1`), history(), "invalid coordinates"},
+		{"past 180 west", site(`"lon":-180.1`), history(), "invalid coordinates"},
+		{"hour in words", site(`"best_hours":[{"time":"soon"}]`), history(), `hour "soon"`},
+		{"hour without a time", site(`"clear_hours":[{"c":1,"d":true}]`), history(), "invalid clear hour"},
+	} {
+		if _, err := Parse([]byte(tc.sites), []byte(tc.history), "v"); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+	}
+	for _, fields := range []string{`"lat":90,"lon":180`, `"lat":-90,"lon":-180`, `"clear_hours":[{"t":1}]`} {
+		if _, err := Parse([]byte(site(fields)), []byte(history()), "v"); err != nil {
+			t.Errorf("%s: %v", fields, err)
+		}
+	}
+}
+
+// The public snapshot and the connector's own hold the same hours in two forms.
+func TestParseReadsBothFormsOfAnHour(t *testing.T) {
+	ds, err := Parse([]byte(`{"sites":[
+	  {"id":"public","lat":57,"lon":-4,"best_hours":[
+	    {"time":"2026-10-25T01:00:00+00:00","cloud_area_fraction":9.5,"dark":true},
+	    {"time":"2026-10-24T19:00:00+01:00","cloud_area_fraction":2,"dark":false}]},
+	  {"id":"connector","lat":57,"lon":-4,"clear_hours":[{"t":1792864800,"c":2},{"t":1792890000,"c":9.5,"d":true}]}]}`), []byte(history()), "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if public, own := ds.Sites[0].Hours, ds.Sites[1].Hours; len(public) != 2 || !slices.Equal(public, own) {
+		t.Fatalf("the public form gives %+v, the connector's %+v", public, own)
 	}
 }
 
@@ -346,6 +407,22 @@ func TestWithinKeepsEdgeSitesAtSmallRadius(t *testing.T) {
 		if got := len(ds.Within(57, lon, 1)); got != 1 {
 			t.Fatalf("query at lon %.5f dropped a site 0.9995 km east", lon)
 		}
+	}
+}
+
+// The box of a wide radius needs the short degrees of its northern edge. A site
+// due east at the cap of 100 km must stay in it, whatever cell it falls in.
+func TestWithinKeepsEdgeSitesAtLargeRadius(t *testing.T) {
+	east := 99.95 / (kmPerDegLat * math.Cos(57*math.Pi/180))
+	for lon := -4.0; lon < -3.75; lon += 0.002 {
+		ds := parseRows(t, []row{{ID: "a", Lat: 57, Lon: lon + east}}, history())
+		if got := len(ds.Within(57, lon, 100)); got != 1 {
+			t.Fatalf("query at lon %.3f dropped a site 99.95 km east", lon)
+		}
+	}
+	north := parseRows(t, []row{{ID: "a", Lat: 58, Lon: -4}}, history())
+	if in, out := len(north.Within(57, -4, 111.195)), len(north.Within(57, -4, 111.194)); in != 1 || out != 0 {
+		t.Fatalf("a site 111.195 km away: %d within that radius, %d within a metre less", in, out)
 	}
 }
 
