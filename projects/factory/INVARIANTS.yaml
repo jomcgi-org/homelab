@@ -137,6 +137,18 @@ invariants:
   - projects/factory/broker/relay/v2grants.go
   test: //projects/factory/broker/v2grants:v2grants_test
   state: live
+- id: HOME-2253-1
+  statement: A running broker gives back the call slot of each v2 model call and counts its spend once, also after an outage of Postgres of up to one hour.
+  mechanism:
+  - projects/factory/broker/v2grants/settle.go
+  test: //projects/factory/broker/v2grants:v2grants_test
+  state: live
+- id: HOME-2253-2
+  statement: After SIGTERM the broker cuts each call that does not finish in time and lets it settle before it stops.
+  mechanism:
+  - projects/factory/broker/cmd/broker/main.go
+  test: //projects/factory/broker/cmd/broker:broker_test
+  state: live
 - id: FACT-713
   statement: Missing delivery timing intervals reduce measured coverage and contribute no duration to the mean.
   mechanism:

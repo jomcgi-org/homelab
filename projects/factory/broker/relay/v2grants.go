@@ -40,7 +40,8 @@ type V2Reservation struct {
 
 // V2GrantEnforcer integrates factory-broker with factory_v2 durable grants
 // via SECURITY DEFINER functions (FACT-12). It limits the time of each of its
-// calls to Postgres.
+// calls to Postgres. It also owns each reservation until Postgres has closed it:
+// after an error from ReserveCall or SettleCall the caller has nothing to undo.
 type V2GrantEnforcer interface {
 	LookupGrant(ctx context.Context, id actorjwt.Identity) (V2Grant, bool, error)
 	ReserveCall(ctx context.Context, reservationID string, id actorjwt.Identity, provider, model string, estimatedMicros int64) (V2Reservation, error)
@@ -65,9 +66,11 @@ type v2CallGuard struct {
 	reservationID string
 	provider      string
 	model         string
+	estimated     int64
 	logger        *slog.Logger
 
 	dispatched    bool
+	observer      *tokenObserver
 	observedUsage *TokenUsage
 	cleanZero     bool
 	settled       bool
@@ -94,6 +97,7 @@ func newV2CallGuard(ctx context.Context, w http.ResponseWriter, enforcer V2Grant
 		reservationID: resID,
 		provider:      provider,
 		model:         model,
+		estimated:     estimated,
 		logger:        logger,
 	}, outcome{}, true
 }
@@ -131,6 +135,12 @@ func (g *v2CallGuard) settle(reqCtx context.Context) {
 		// so estimated spend remains conservatively reserved until reconciled.
 		actual = nil
 		uncertain = true
+		// The usage that the provider did report can cost more already.
+		if u, ok := g.observer.reported(); ok {
+			if cost := g.enforcer.ActualMicros(g.provider, g.model, u); cost > g.estimated {
+				actual, uncertain = &cost, false
+			}
+		}
 	}
 
 	if err := g.enforcer.SettleCall(ctx, g.reservationID, actual, uncertain); err != nil && g.logger != nil {

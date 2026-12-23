@@ -11,9 +11,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lib/pq"
@@ -38,8 +40,14 @@ var commitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 type Store struct {
 	DB                    *sql.DB
 	DefaultEstimateMicros int64
+	Logger                *slog.Logger
 
-	limit time.Duration // callLimit when zero
+	mu       sync.Mutex
+	running  int      // calls that hold a reservation
+	ended    []ending // calls whose reservation is not closed yet, next try first
+	retrying bool
+
+	limit, firstRetry time.Duration // the constants when zero
 }
 
 // bound gives one statement its time limit.
@@ -77,7 +85,8 @@ func (s *Store) LookupGrant(ctx context.Context, id actorjwt.Identity) (relay.V2
 }
 
 // ReserveCall atomically checks grant state, model allowlist, concurrency, and
-// spend budget and records a durable reservation before dialing upstream.
+// spend budget and records a durable reservation before dialing upstream. After
+// an error it releases in the background what Postgres may have reserved.
 func (s *Store) ReserveCall(ctx context.Context, reservationID string, id actorjwt.Identity, provider, model string, estimatedMicros int64) (relay.V2Reservation, error) {
 	if s == nil || s.DB == nil {
 		return relay.V2Reservation{}, errors.New("v2 grant store not configured")
@@ -89,35 +98,43 @@ func (s *Store) ReserveCall(ctx context.Context, reservationID string, id actorj
 	defer cancel()
 	var res relay.V2Reservation
 	res.ID = reservationID
+	s.track(1)
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT allowed, reason, turn_id, remaining_micros
 		FROM factory_v2.broker_reserve_call($1, $2, $3, $4, $5, $6, $7)`,
 		reservationID, id.Atespace, id.ActorUID, id.ActorName, provider, model, estimatedMicros,
 	).Scan(&res.Allowed, &res.Reason, &res.TurnID, &res.RemainingMicros)
 	if err != nil {
+		// Postgres ends a statement with its own error. After any other error
+		// it can still make the reservation.
+		var answer *pq.Error
+		s.closeLater(ending{reservationID: reservationID, unanswered: !errors.As(err, &answer)})
 		return relay.V2Reservation{}, err
+	}
+	if !res.Allowed {
+		s.track(-1)
 	}
 	return res, nil
 }
 
 // SettleCall transitions a reservation to settled, released, or uncertain.
 // When uncertain is true, active_calls is decremented while estimated spend
-// stays conservatively reserved in Postgres until reconciled.
+// stays conservatively reserved in Postgres until reconciled. After an error it
+// settles again in the background.
 func (s *Store) SettleCall(ctx context.Context, reservationID string, actualMicros *int64, uncertain bool) error {
 	if s == nil || s.DB == nil {
 		return errors.New("v2 grant store not configured")
 	}
-	var actual sql.NullInt64
+	end := ending{reservationID: reservationID, uncertain: uncertain}
 	if actualMicros != nil {
-		actual = sql.NullInt64{Int64: *actualMicros, Valid: true}
+		end.actual = sql.NullInt64{Int64: *actualMicros, Valid: true}
 	}
-	ctx, cancel := s.bound(ctx)
-	defer cancel()
-	var transitioned bool
-	return s.DB.QueryRowContext(ctx,
-		`SELECT factory_v2.broker_settle_call($1, $2, $3)`,
-		reservationID, actual, uncertain,
-	).Scan(&transitioned)
+	if _, err := s.close(ctx, end); err != nil {
+		s.closeLater(end)
+		return err
+	}
+	s.track(-1)
+	return nil
 }
 
 // EstimateMicros returns the conservative microdollar estimate to reserve

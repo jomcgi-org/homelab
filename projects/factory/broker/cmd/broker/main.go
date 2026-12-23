@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -44,6 +45,14 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+)
+
+const (
+	// The kubelet kills the broker 30 seconds after SIGTERM. Open calls get
+	// drainTime to finish. Those that do not are cut and get settleTime to
+	// settle. The rest is for the last traces.
+	drainTime  = 18 * time.Second
+	settleTime = 6 * time.Second
 )
 
 func main() {
@@ -109,6 +118,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	var listeners map[string]http.Handler
+	settle := func() error { return nil }
 	if cfg.GitHubReviewEnabled() {
 		go d.reviewMinter.Run(ctx)
 		mux := http.NewServeMux()
@@ -140,6 +150,12 @@ func run(logger *slog.Logger) error {
 			v2Store := &v2grants.Store{
 				DB:                    v2DB,
 				DefaultEstimateMicros: cfg.V2Grants.DefaultEstimateMicros,
+				Logger:                logger,
+			}
+			settle = func() error {
+				ctx, cancel := context.WithTimeout(context.Background(), settleTime)
+				defer cancel()
+				return v2Store.Drain(ctx)
 			}
 			d.relay.V2Grants = v2Store
 			if d.claude != nil {
@@ -184,23 +200,32 @@ func run(logger *slog.Logger) error {
 			errc <- server.ListenAndServe()
 		}()
 	}
-	return waitForServers(ctx, servers, errc)
+	return waitForServers(ctx, servers, errc, drainTime, settle)
 }
 
-func waitForServers(ctx context.Context, servers []*http.Server, errc <-chan error) error {
+// invariant: HOME-2253-2
+// waitForServers returns after a signal or a failed listener, when no call is
+// open. It stops new calls and gives the open ones drain to finish. Then it
+// closes their connections, so that they end as if the actor had left, and
+// waits until they have settled.
+func waitForServers(ctx context.Context, servers []*http.Server, errc <-chan error, drain time.Duration, settle func() error) error {
+	var failed error
 	select {
-	case err := <-errc:
-		return err
+	case failed = <-errc:
 	case <-ctx.Done():
 	}
-	shutdown, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	shutdown, stop := context.WithTimeout(context.Background(), drain)
 	defer stop()
+	var stopped sync.WaitGroup
 	for _, server := range servers {
-		if err := server.Shutdown(shutdown); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
+		stopped.Go(func() {
+			if server.Shutdown(shutdown) != nil {
+				_ = server.Close()
+			}
+		})
 	}
-	return nil
+	stopped.Wait()
+	return errors.Join(failed, settle())
 }
 
 func quotaCollector(quotaStore *quota.Store) prometheus.Collector {

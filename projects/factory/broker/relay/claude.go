@@ -257,6 +257,7 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 			if observer == nil {
 				observer = &tokenObserver{claude: true, claudeModel: model, traceOnly: true}
 			}
+			v2Guard.observer = observer
 			prevOnUsage := observer.onUsage
 			observer.onUsage = func(u TokenUsage) {
 				uCopy := u
