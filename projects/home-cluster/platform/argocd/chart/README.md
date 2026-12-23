@@ -59,10 +59,20 @@ If Argo CD cannot apply its own rollback, get
 a checkout of `main` that has the revert:
 
 ```bash
+export KUBECONFIG=~/.kube/factory.yaml
 C=projects/home-cluster/platform/argocd/chart
-helm template argocd $C -n argocd -f $C/values.yaml -f $C/values-factory.yaml |
-  KUBECONFIG=~/.kube/factory.yaml kubectl apply --server-side --force-conflicts -f -
+# End a sync that hangs. If not, it goes on with the old commit.
+argocd app terminate-op argocd --core
+helm template argocd $C -n argocd --no-hooks -f $C/values.yaml -f $C/values-factory.yaml |
+  kubectl apply --server-side --force-conflicts --field-manager=argocd-controller -f -
+# Only if this pod cannot start, because a StatefulSet does not replace it.
+kubectl -n argocd delete pod argocd-application-controller-0
 ```
 
-This is step 2 of [bootstrap-gitops.sh](../../../bootstrap-gitops.sh). Do not run the
-whole script: it also applies Cilium and writes the 1Password Secrets.
+- `--no-hooks` leaves out the Job `argocd-redis-secret-init`. A hanging sync keeps this
+  Job, and Kubernetes refuses a new image for it. The Job only makes the Secret
+  `argocd-redis`, which a running cluster already has.
+- `argocd-controller` is the field manager of Argo CD. With another one, a field that Git
+  drops later stays on the cluster, and Argo CD still reports `Synced`.
+- [bootstrap-gitops.sh](../../../bootstrap-gitops.sh) is for a new cluster only. It stops
+  when the cluster has an Application.
