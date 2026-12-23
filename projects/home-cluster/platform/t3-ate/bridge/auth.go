@@ -18,7 +18,8 @@ const (
 	AuthModeHeader = "header"
 )
 
-// Principal identifies an authenticated caller reaching t3-ate-bridge.
+// Principal identifies an authenticated caller reaching t3-ate-bridge. Subject
+// is empty in a mode that names no person: the socket and the shared token.
 type Principal struct {
 	Subject string
 	Groups  []string
@@ -81,9 +82,9 @@ func NewAuthenticator(cfg AuthConfig) (Authenticator, error) {
 // where OS file permissions enforce caller authentication).
 type NoopAuthenticator struct{}
 
-// Authenticate returns a local operator principal.
+// Authenticate accepts every request.
 func (NoopAuthenticator) Authenticate(_ *http.Request) (Principal, error) {
-	return Principal{Subject: "local"}, nil
+	return Principal{}, nil
 }
 
 // BearerFileAuthenticator validates Authorization: Bearer <token> against a
@@ -107,7 +108,7 @@ func (a *BearerFileAuthenticator) Authenticate(r *http.Request) (Principal, erro
 	if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(expected)) != 1 {
 		return Principal{}, errors.New("invalid or missing bearer token")
 	}
-	return Principal{Subject: "bearer"}, nil
+	return Principal{}, nil
 }
 
 // TrustedHeaderAuthenticator extracts caller identity from headers injected by
@@ -118,11 +119,12 @@ type TrustedHeaderAuthenticator struct {
 	GroupsHeader string
 }
 
-// Authenticate reads the configured identity headers.
+// Authenticate reads the configured identity headers. It refuses a second user
+// header, because a proxy can add its own behind the one that the caller sent.
 func (a *TrustedHeaderAuthenticator) Authenticate(r *http.Request) (Principal, error) {
-	user := strings.TrimSpace(r.Header.Get(a.UserHeader))
-	if user == "" {
-		return Principal{}, fmt.Errorf("missing identity header %q", a.UserHeader)
+	users := r.Header.Values(a.UserHeader)
+	if len(users) != 1 || strings.TrimSpace(users[0]) == "" {
+		return Principal{}, fmt.Errorf("%d identity headers %q, want one with a user", len(users), a.UserHeader)
 	}
 	var groups []string
 	if a.GroupsHeader != "" {
@@ -132,7 +134,7 @@ func (a *TrustedHeaderAuthenticator) Authenticate(r *http.Request) (Principal, e
 			}
 		}
 	}
-	return Principal{Subject: user, Groups: groups}, nil
+	return Principal{Subject: strings.TrimSpace(users[0]), Groups: groups}, nil
 }
 
 func parseBearerToken(header string) (string, bool) {

@@ -3,11 +3,13 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
@@ -140,5 +142,36 @@ func TestHTTPArtifactsClientReserveStreamAndRevoke(t *testing.T) {
 	}
 	if revokedReason != "completed" {
 		t.Errorf("revokedReason = %q, want completed", revokedReason)
+	}
+}
+
+func TestArtifactsRefusalKeepsOnlyTheCode(t *testing.T) {
+	const internal = `password authentication failed for user "factory_v2_artifacts"`
+	for _, tc := range []struct {
+		name string
+		code int
+		body string
+		kind error
+		want string
+	}{
+		{"conflict", http.StatusConflict, `{"factory_error":"grant_conflict","detail":` + strconv.Quote(internal) + `}`, ErrConflict, "bridge: conflict: grant_conflict"},
+		{"other text", http.StatusConflict, internal, ErrConflict, "bridge: conflict: Conflict"},
+		{"unknown grant", http.StatusNotFound, `{"factory_error":"grant_not_found"}`, ErrNotFound, "bridge: not found: grant_not_found"},
+		{"wrong request", http.StatusBadRequest, `{"factory_error":"invalid_role"}`, ErrInvalidInput, "bridge: invalid input: invalid_role"},
+		{"no access", http.StatusForbidden, internal, ErrAgentNotAllowed, "bridge: agent not in authorized registry: artifacts auth rejected (403)"},
+		{"outage", http.StatusInternalServerError, internal, ErrUnavailable, "upstream agent runtime unavailable"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, tc.body, tc.code)
+		}))
+		client, err := NewHTTPArtifactsClient(srv.URL, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.ReserveGrant(t.Context(), ReserveGrantRequest{TurnID: "turn-1"})
+		srv.Close()
+		if !errors.Is(err, tc.kind) || sanitizeClientError(err) != tc.want {
+			t.Errorf("%s: the caller sees %q, want %q", tc.name, sanitizeClientError(err), tc.want)
+		}
 	}
 }

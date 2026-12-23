@@ -73,6 +73,20 @@ func newTLSSource(caFile string) *tlsSource {
 	}
 }
 
+// ClientTLS returns a client TLS configuration that checks serverName against
+// the CA bundle in caFile. It reads the bundle again for each handshake, so a CA
+// rotation needs no restart. The bundle must be readable now.
+func ClientTLS(caFile, serverName string) (*tls.Config, error) {
+	if serverName == "" {
+		return nil, errors.New("tls server name is required")
+	}
+	src := newTLSSource(caFile)
+	if _, err := src.ca.get(); err != nil {
+		return nil, err
+	}
+	return src.tlsConfig(serverName), nil
+}
+
 // tlsConfig returns a client TLS configuration that verifies the peer
 // certificate against the current trust bundle and serverName on every
 // handshake. Go's default verifier pins RootCAs at dial time, so verification

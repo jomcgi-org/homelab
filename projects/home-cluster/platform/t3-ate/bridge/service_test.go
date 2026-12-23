@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -492,5 +494,48 @@ func TestHTTPTemporalAttachSteerAndDecide(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/workflows/decide", strings.NewReader(`{"workflowId":"wi/1"}`)))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid decide status = %d, want 400", rec.Code)
+	}
+}
+
+// The factory accepts a steer or a decision by its operator name.
+func TestSignedInUserIsTheOperator(t *testing.T) {
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("shared"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode string
+		want string
+	}{
+		{AuthModeHeader, "mallory"},
+		{AuthModeBearer, "joe"},
+		{AuthModeNone, "joe"},
+	} {
+		temporal := &fakeTemporal{}
+		svc, err := NewService(testConfig(), nil, &DirectATETurnRunner{}, nil, temporal, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth, err := NewAuthenticator(AuthConfig{Mode: tc.mode, TokenFile: token, UserHeader: "X-User"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		handler := HandlerWithAuth(svc, auth)
+		for path, body := range map[string]string{
+			"/v1/workflows/steer":  `{"workflowId":"wi/a","operator":"joe","idempotencyKey":"k","action":"stop"}`,
+			"/v1/workflows/decide": `{"workflowId":"wi/a","operator":"joe","idempotencyKey":"k","decision":"approve"}`,
+		} {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+			req.Header.Set("X-User", "mallory")
+			req.Header.Set("Authorization", "Bearer shared")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("mode %s: %s: HTTP %d %s", tc.mode, path, rec.Code, rec.Body)
+			}
+		}
+		if steer, decide := temporal.steers[0].Operator, temporal.decides[0].Operator; steer != tc.want || decide != tc.want {
+			t.Errorf("mode %s: steer by %q and decide by %q, want %q", tc.mode, steer, decide, tc.want)
+		}
 	}
 }
