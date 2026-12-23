@@ -11,6 +11,9 @@
 //                                   and asks that the right check sees it
 //   node verify.mjs survey --charts the chart sheet of these directions only
 //   node verify.mjs survey --prove-charts  the same proof for the chart sheet
+//   node verify.mjs survey --real   the three real pages of round six
+//   node verify.mjs survey --prove-real  the same proof for them
+//   --only <pattern>                with --real: only the states whose line has it
 //   --before <dir>                  with --motion: also compare the page without
 //                                   data-motion with <page>-<width>-<theme>.png
 // The browser packages come from SHOWCASE_BROWSER_ROOT; see HOOKS.md.
@@ -26,6 +29,7 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const EVIDENCE = path.join(ROOT, '..', 'evidence');
 const REPORT = path.join(ROOT, 'verify-report.json');
 const PAGES = ['report', 'explainer', 'decision', 'console'];
+const REAL = ['real-runbook', 'real-story', 'real-work'];
 const THEMES = ['light', 'dark'];
 /** The marks that a direction can switch on, for a second pass. */
 const MARKS = { survey: 'marker overprint' };
@@ -39,6 +43,8 @@ const SHEET_LIMIT = 400_000;
 const args = process.argv.slice(2);
 const beforeAt = args.indexOf('--before');
 const BEFORE = beforeAt < 0 ? null : args.splice(beforeAt, 2)[1];
+const onlyAt = args.indexOf('--only');
+const ONLY = onlyAt < 0 ? null : new RegExp(args.splice(onlyAt, 2)[1]);
 const flags = new Set(args.filter((a) => a.startsWith('--')));
 const all = JSON.parse(await readFile(path.join(ROOT, 'directions.json'), 'utf8')).map((d) => d.id);
 const named = args.filter((a) => !a.startsWith('--'));
@@ -51,7 +57,9 @@ const withProof = flags.has('--prove');
 const withSheet = flags.has('--sheet') || withProof;
 const withChartProof = flags.has('--prove-charts');
 const withCharts = flags.has('--charts') || withChartProof;
-const withExplorer = !withMotion && !withStory && !withSheet && !withCharts && (flags.has('--explorer') || !named.length);
+const withRealProof = flags.has('--prove-real');
+const withReal = flags.has('--real') || withRealProof;
+const withExplorer = !withMotion && !withStory && !withSheet && !withCharts && !withReal && (flags.has('--explorer') || !named.length);
 
 const browserRoot = process.env.SHOWCASE_BROWSER_ROOT;
 if (!browserRoot) throw new Error('set SHOWCASE_BROWSER_ROOT; see HOOKS.md "Build and verify"');
@@ -1189,14 +1197,15 @@ function readSheet() {
 const readRow = (row) => {
   const text = (sel) => row.querySelector(sel)?.textContent.trim() ?? null;
   const { left, top, right, bottom } = row.getBoundingClientRect();
-  return { id: text('.row-id'), title: text('.row-title'), state: text('.state'), tone: row.querySelector('.state').dataset.state, facts: text('.row-facts'), spec: [...row.querySelectorAll('.spec > div')].map((d) => `${d.querySelector('dt').textContent.trim()}: ${d.querySelector('dd').textContent.trim()}`), actions: [...row.querySelectorAll('.actions .btn')].map((b) => b.textContent.trim()), rect: { left, top, right, bottom } };
+  return { id: text('.row-id'), title: text('.row-title'), state: text('.state'), tone: row.querySelector('.state').dataset.state, facts: text('.row-facts'), spec: [...row.querySelectorAll('.spec > div')].map((d) => `${d.querySelector('dt').textContent.trim()}: ${d.querySelector('dd').textContent.trim()}`), actions: [...row.querySelectorAll('.actions .btn')].map((b) => b.textContent.trim()), folds: row.querySelectorAll('.row-body summary').length, rect: { left, top, right, bottom } };
 };
 const unlike = (a, b) => { const [x, y] = [a, b].map((s) => s.split('\n')), i = x.findIndex((l, k) => l !== y[k]); return `"${x[i]}" is now "${y[i]}"`.replace(/\s+/g, ' ').slice(0, 300); };
 const near = (a, b, sides, room = 2) => sides.every((side) => Math.abs(a[side] - b[side]) <= room);
 const spans = (r) => `${r.left.toFixed(1)}..${r.right.toFixed(1)} by ${r.top.toFixed(1)}..${r.bottom.toFixed(1)}`;
 
-/** One console page, with the driver's answers to it. */
-async function openBoard(id, size, { theme = 'light', level = 'quiet', features = [], attrs = SHEET_ON, html, script = true } = {}) {
+/** One console page, or another page with a board, with the driver's answers
+    to it. rows names the row to use in a panel; else it is the first one. */
+async function openBoard(id, size, { theme = 'light', level = 'quiet', features = [], attrs = SHEET_ON, html, script = true, page = 'console', rows = {} } = {}) {
   const tab = await browser.newPage(), errors = [], phone = size.startsWith('390');
   tab.on('pageerror', (e) => errors.push(String(e)));
   tab.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -1207,7 +1216,7 @@ async function openBoard(id, size, { theme = 'light', level = 'quiet', features 
   await tab.evaluateOnNewDocument(stillPeer);
   await tab.evaluateOnNewDocument(holdMoves);
   await withRoot(tab, attrs);
-  await tab.goto(`${html ?? specimen(id, 'console')}?theme=${theme}&motion=${level}&rate=1`, { waitUntil: 'load' });
+  await tab.goto(`${html ?? specimen(id, page)}?theme=${theme}&motion=${level}&rate=1`, { waitUntil: 'load' });
   // The numbers above the board draw when they come into view: see them first.
   if (script) { if (level === 'plotted') await tab.evaluate(scrollThrough); await calm(tab); }
   const summary = (row) => `.row[data-id="${row}"] summary`;
@@ -1215,13 +1224,13 @@ async function openBoard(id, size, { theme = 'light', level = 'quiet', features 
   const press = async (sel, dx) => { const at = await spot(sel, dx); await (phone ? tab.touchscreen.tap(...at) : tab.mouse.click(...at)); };
   /** Shows the first row of a panel in the middle of the window. */
   const goTo = async (panel) => {
-    const row = await tab.evaluate((name) => {
+    const row = await tab.evaluate((name, own) => {
       const el = [...document.querySelectorAll('[role="tabpanel"][data-name]')].find((p) => p.dataset.name.startsWith(name));
       if (el.hidden) document.getElementById(el.getAttribute('aria-labelledby')).click();
-      const first = el.querySelector('.row:not([hidden])');
+      const first = el.querySelector(own ? `.row[data-id="${own}"]` : '.row:not([hidden])');
       first.scrollIntoView({ block: 'center', behavior: 'instant' });
       return first.dataset.id;
-    }, panel);
+    }, panel, rows[panel]);
     if (!phone) await tab.focus(summary(row));
     await calm(tab);
     return row;
@@ -1242,11 +1251,12 @@ async function closed({ tab }, row, bad, what) {
   if (!left.focus) bad('focus', `${what}: the focus is not on the row`);
 }
 
-/** Opens and closes a row of each panel, with every frame that matters. */
+/** Opens and closes a row of each panel, with every frame that matters. A
+    page of its own gives its route, and the row that has the most text. */
 async function sheetPass(id, o, bad) {
   const page = await openBoard(id, o.size, o);
   const { tab, errors, phone } = page;
-  const worst = { open: 0, close: 0, page: 0 };
+  const worst = { open: 0, close: 0, page: 0 }, route = o.route ?? ROUTE;
   for (const panel of o.panels ?? ROUTE) {
     const say = (check, detail) => bad(check, `${panel}: ${detail}`);
     const row = await page.goTo(panel), want = await page.row(row);
@@ -1283,10 +1293,11 @@ async function sheetPass(id, o, bad) {
     const got = await page.read();
     for (const key of ['id', 'title', 'state', 'tone', 'facts']) if (got[key] !== want[key]) say('content', `${key} is ${got[key]}, not ${want[key]}`);
     if (got.label !== want.title) say('content', `the dialog is called ${got.label}`);
-    if (got.spec.length !== 4 || got.spec.join() !== want.spec.join()) say('content', `the facts are ${got.spec.join(', ')}`);
+    if ((o.page ? !got.spec.length : got.spec.length !== 4) || got.spec.join() !== want.spec.join()) say('content', `the facts are ${got.spec.join(', ')}`);
     if (!want.actions.length || got.actions.join() !== want.actions.join()) say('content', `the actions are ${got.actions.join(', ')}, not ${want.actions.join(', ')}`);
-    const at = ROUTE.indexOf(panel), stops = ROUTE.map((name, i) => `${name} ${i < at ? 'done' : i === at ? 'now' : 'next'}`);
-    if (got.route.join() !== stops.join() || got.current !== panel) say('route', `the route is ${got.route.join(', ')}, current ${got.current || 'none'}`);
+    // A state that is no stage of the work has no route.
+    const at = route.indexOf(panel), stops = at < 0 ? [] : route.map((name, i) => `${name} ${i < at ? 'done' : i === at ? 'now' : 'next'}`);
+    if (got.route.join() !== stops.join() || got.current !== (at < 0 ? '' : panel)) say('route', `the route is ${got.route.join(', ')}, current ${got.current || 'none'}`);
     if (!got.back?.startsWith(`Back to ${panel}`)) say('content', `the back control says ${got.back}`);
     if (got.open || got.count !== 1) say('open', `${got.open} folds are open, ${got.count} sheets`);
     const { width, height } = got.window, home = { left: phone ? 0 : width - 560, top: 0, right: width, bottom: height };
@@ -1300,7 +1311,7 @@ async function sheetPass(id, o, bad) {
     for (const f of await tab.evaluate(audit, { phone })) say(f.check, f.detail);
     const low = async (when) => { const { band } = await page.read(); if (!band || (phone && height - band.bottom > EDGE) || band.bottom > height + 1 || band.top < 0) say('band', `${when}: the actions are at ${band ? spans(band) : 'no place'}`); };
     await low('at the start');
-    if (height === 560 && got.view.high - got.view.seen < 40) say('band', 'the body does not scroll in a low window');
+    if (height === 560 && (!o.page || row === o.rows?.[panel]) && got.view.high - got.view.seen < 40) say('band', 'the body does not scroll in a low window');
     await tab.$eval('.sheet-view', (e) => { e.scrollTop = 9999; });
     await settle(tab);
     await low('at the end');
@@ -1308,14 +1319,15 @@ async function sheetPass(id, o, bad) {
 
     // 4. The focus is in the sheet, and Tab stays there both ways.
     if (!got.focus) say('focus', 'the focus is not in the sheet');
+    const controls = want.actions.length + 1 + want.folds;
     for (const shift of [false, true]) {
       if (shift) await tab.keyboard.down('Shift');
       let out = false;
       const seen = new Set();
-      for (let i = 0; i < 8; i++) { await tab.keyboard.press('Tab'); const now = await tab.evaluate(() => (document.activeElement.closest('.sheet') ? document.activeElement.textContent.trim() : null)); if (now === null) out = true; else seen.add(now); }
+      for (let i = 0; i < Math.max(8, controls + 1); i++) { await tab.keyboard.press('Tab'); const now = await tab.evaluate(() => (document.activeElement.closest('.sheet') ? [...document.querySelectorAll('.sheet *')].indexOf(document.activeElement) : null)); if (now === null) out = true; else seen.add(now); }
       if (shift) await tab.keyboard.up('Shift');
       if (out) say('focus', `${shift ? 'Shift Tab' : 'Tab'} leaves the sheet`);
-      if (seen.size !== want.actions.length + 1) say('focus', `Tab finds ${seen.size} controls`);
+      if (seen.size !== controls) say('focus', `Tab finds ${seen.size} controls, not ${controls}`);
     }
 
     // The keys turn focus rings on. A tap on the title turns them off again.
@@ -1329,7 +1341,7 @@ async function sheetPass(id, o, bad) {
         if (row.contains(sheet) || y < 70 || y > innerHeight - 8) continue;
         const hit = document.elementFromPoint(x, y);
         if (!sheet.contains(hit)) return { hit: hit?.className || hit?.tagName };
-        if (!hit.closest('button')) return { x, y };
+        if (!hit.closest('button, a, summary')) return { x, y };
       }
       return {};
     });
@@ -1386,7 +1398,7 @@ async function sheetPass(id, o, bad) {
 /** 7. An input turns a move round, from the place where it is. */
 async function sheetTurn(id, o, bad) {
   const page = await openBoard(id, o.size, o), { tab } = page;
-  const row = await page.goTo('Running'), marks = await boardMarks(tab);
+  const row = await page.goTo(o.panels?.[0] ?? 'Running'), marks = await boardMarks(tab);
   const jumpOf = (a, b) => Math.max(...['left', 'top', 'right', 'bottom'].map((side) => Math.abs(a.seen[side] - b.seen[side])), Math.abs(a.dim - b.dim) * 100);
   const turn = async (what, act) => {
     await holdAt(tab, 0.4);
@@ -1419,7 +1431,7 @@ async function sheetTurn(id, o, bad) {
 /** 8. The drag of the bar, and a drag in the body. */
 async function sheetDrag(id, o, bad) {
   const page = await openBoard(id, o.size, o), { tab } = page, { height } = SHEET_SIZES[o.size];
-  const row = await page.goTo('Running'), marks = await boardMarks(tab);
+  const row = await page.goTo(o.panels?.[0] ?? 'Running'), marks = await boardMarks(tab);
   const finger = tab.touchscreen;
   /** Moves a finger by steps. At rest it stops before it lifts. */
   const drag = async ([x, y], by, steps, { rest, look } = {}) => {
@@ -1528,7 +1540,7 @@ async function sheetAct(id, o, bad) {
 /** 11. From the input to the last frame of the move. The best of a few: this
     measures the piece, not the machine. A busy machine gets more tries. */
 async function sheetTime(id, o, bad) {
-  const page = await openBoard(id, o.size, o), { tab } = page, row = await page.goTo('Running');
+  const page = await openBoard(id, o.size, o), { tab } = page, row = await page.goTo(o.panels?.[0] ?? 'Running');
   const time = async (act) => {
     await tab.evaluate((type) => {
       window.took = null;
@@ -1561,7 +1573,7 @@ async function sheetTime(id, o, bad) {
 /** 13. Where the piece is off, a row folds and no part of a sheet is there. */
 async function sheetOff(id, o, bad) {
   const { 'data-rows': rows, ...others } = SHEET_ON;
-  const page = await openBoard(id, o.size, { ...o, script: o.way !== 'no script', attrs: o.way === 'no attribute' ? others : o.way === 'tall frame' ? { ...SHEET_ON, 'data-embedded': '' } : SHEET_ON }), { tab } = page;
+  const page = await openBoard(id, o.size, { ...o, script: o.way !== 'no script', attrs: o.way === 'no attribute' ? others : o.way === 'tall frame' ? { ...SHEET_ON, 'data-embedded': '' } : SHEET_ON }), { tab } = page, panel = o.panels?.[0] ?? 'Running';
   if (o.way === 'no script') {
     // A page with no script shows one panel after the other.
     const name = await tab.$eval('[role="tabpanel"]:not([hidden]) .row', (e) => { e.scrollIntoView({ block: 'center' }); return e.dataset.id; });
@@ -1569,7 +1581,7 @@ async function sheetOff(id, o, bad) {
     await sleep(300);
     if (!await tab.$eval(`.row[data-id="${name}"] details`, (e) => e.open)) bad('off', 'the row does not fold open');
   } else {
-    const row = await page.goTo('Running');
+    const row = await page.goTo(panel);
     if (o.way === 'print') {
       // Paper takes the open sheet away and puts the parts back.
       await page.enter(row);
@@ -1734,14 +1746,14 @@ const BREAKS = [
   ['16', 'pop', 'the ghost does not dissolve into its row', [["[el, 'opacity', 0, 1, null, last],", '']], pass(WIDE)],
 ];
 async function prove(id, page, breaks, specimenPage, round) {
-  const files = { page: path.join(ROOT, 'dist', `${id}-${specimenPage}.html`), frame: path.join(ROOT, '..', `survey-round-${round}.html`), artifact: path.join(ROOT, 'dist', `survey-round-${round}-artifact.html`) };
+  const files = { page: path.join(ROOT, 'dist', `${id}-${specimenPage}.html`), ...Object.fromEntries(REAL.map((name) => [name, path.join(ROOT, 'dist', `${id}-${name}.html`)])), frame: path.join(ROOT, '..', `survey-round-${round}.html`), artifact: path.join(ROOT, 'dist', `survey-round-${round}-artifact.html`) };
   const broken = path.join(tmpdir(), `showcase-${page}-${process.pid}.html`);
   for (const [number, check, what, edits, job, kind = 'page'] of breaks) {
     states++;
     let html = await readFile(files[kind], 'utf8');
     for (const [from, to, raw] of edits) {
       // In the explorer the piece is a JSON string.
-      const [a, b] = kind === 'page' || raw ? [from, to] : [from, to].map((s) => JSON.stringify(s).slice(1, -1));
+      const [a, b] = !/^(frame|artifact)$/.test(kind) || raw ? [from, to] : [from, to].map((s) => JSON.stringify(s).slice(1, -1));
       if (!html.includes(a)) throw new Error(`the page has no "${from}"`);
       html = html.replace(a, () => b);
     }
@@ -1836,14 +1848,16 @@ function chartTools() {
   window.charts = { $$, rgba, ratio, ground, shown, words, known, figures, wanted, spot, show, answer };
 }
 
-/** Checks 1 to 5 on every figure, as drawn. */
-function readCharts({ dense }) {
+/** Checks 1 to 5 on every figure, as drawn. The chart sheet has eight figures,
+    and each has a claim and a source of its own words. A page with the words of
+    another page can have less (any): the other checks are the same. */
+function readCharts({ dense, any }) {
   const { $$, ratio, ground, shown, known, figures } = window.charts;
   const out = [], lies = [], fallback = [], add = (check, detail) => out.push({ check, detail });
   const rect = (el) => el.getBoundingClientRect(), attr = (el, name) => +el.getAttribute(name);
   const root = document.documentElement, all = figures();
   if (root.scrollWidth > root.clientWidth) add('structure', `the page is ${root.scrollWidth} px wide in ${root.clientWidth}`);
-  if (all.length !== 8) add('structure', `${all.length} figures, not 8`);
+  if (any ? !all.length : all.length !== 8) add('structure', `${all.length} figures, not 8`);
   const tone = { focal: [], target: [], context: [], grid: [] };
 
   for (const f of all) {
@@ -1851,11 +1865,11 @@ function readCharts({ dense }) {
 
     // 1. Structure.
     const claim = f.el.querySelector('.claim'), source = f.el.querySelector('.source');
-    if (!claim || !source || !f.plot) { say('structure', `no ${!claim ? 'claim' : !source ? 'source' : 'plot'}`); continue; }
-    const count = claim.textContent.trim().split(/\s+/).length;
-    if (count < 8 || count > 14) say('structure', `the claim has ${count} words`);
-    if (rect(claim).bottom > rect(f.plot).top + 0.5 || rect(f.plot).bottom > rect(source).top + 0.5) say('structure', 'claim, plot and source are not in this order');
-    if (!/^Source: \S/.test(source.textContent.trim())) say('structure', 'the source line does not start with "Source:"');
+    if (!f.plot || (!any && (!claim || !source))) { say('structure', `no ${!claim ? 'claim' : !source ? 'source' : 'plot'}`); continue; }
+    const count = claim?.textContent.trim().split(/\s+/).length;
+    if (!any && (count < 8 || count > 14)) say('structure', `the claim has ${count} words`);
+    if ((claim && rect(claim).bottom > rect(f.plot).top + 0.5) || (source && rect(f.plot).bottom > rect(source).top + 0.5)) say('structure', 'claim, plot and source are not in this order');
+    if (!any && !/^Source: \S/.test(source.textContent.trim())) say('structure', 'the source line does not start with "Source:"');
     if (f.el.querySelector('.key, .legend, .roles')) say('structure', 'a legend');
     // The page clips its sides at a motion level, so ask each part.
     for (const el of $$('*', f.el)) if (shown(el) && rect(el).width > 1 && (rect(el).right > root.clientWidth + 0.5 || rect(el).left < -0.5)) { say('structure', `${el.tagName.toLowerCase()} "${el.textContent.trim().slice(0, 20)}" goes over the side of the page`); break; }
@@ -1915,7 +1929,19 @@ function readCharts({ dense }) {
       if (!flat && axis[0].v !== 0) say('integrity', `the axis starts at ${axis[0].v}`);
     }
     if (f.kind === 'line' || f.kind === 'range') {
-      const path = f.el.querySelector('.series-line').getAttribute('d'), points = $$('.point:not(.endpoint-disc)', f.el).map((p) => { const b = p.getBBox(); return [b.x + b.width / 2, b.y + b.height / 2]; });
+      const lines = $$('.series-line', f.el), dots = $$('.point:not(.endpoint-disc)', f.el).map((p) => { const b = p.getBBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, role: p.dataset.role }; });
+      // Over 20 rows only the end of a line has a point. The line itself is at each value.
+      // A value line stands on a whole pixel, up to half a pixel from its value. Under
+      // 11 px that is 5% of a height, so there the check is the one of 1 px above.
+      const small = any ? 11 : 8;
+      const few = f.rows.length > 20, stop = f.rows.findLastIndex((r) => known(r.cells[f.focal]));
+      if (lines.length !== f.series.length) say('integrity', `${lines.length} lines for ${f.series.length} series`);
+      f.series.filter((k) => k !== f.focal).forEach((k) => f.rows.forEach((r, i) => {
+        const el = lines[f.series.indexOf(k)], at = el ? runs(el.getAttribute('d')).flat().filter((p) => Math.abs(p[0] - ticks[i]) < 1) : [], y = placeOf(number(r.cells[k]));
+        if (at.length !== 1 || Math.abs(at[0][1] - y) > 1) say('integrity', `the line of ${f.heads[k]} at ${r.name} is ${at[0] ? (at[0][1] - y).toFixed(1) : 'gone,'} px from its value`);
+        else if (axis[0].y - y > small) lie(axis[0].y - at[0][1], axis[0].y - y, `${f.heads[k]}, ${r.name}`);
+      }));
+      const path = lines[f.series.indexOf(f.focal)].getAttribute('d'), points = dots.filter((p) => f.series.length < 2 || p.role === 'focal').map((p) => [p.x, p.y]);
       f.rows.forEach((r, i) => {
         const x = ticks[i], on = points.filter((p) => Math.abs(p[0] - x) < 1), at = runs(path).flat().filter((p) => Math.abs(p[0] - x) < 1);
         if (!known(r.cells[f.focal])) {
@@ -1923,9 +1949,9 @@ function readCharts({ dense }) {
           for (const el of $$('.series-line, .range', f.el)) if (runs(el.getAttribute('d')).some((run) => Math.min(...run.map((p) => p[0])) < x && Math.max(...run.map((p) => p[0])) > x)) say('integrity', `the ${el.matches('.range') ? 'range' : 'line'} crosses the gap at ${r.name}`);
           return;
         }
-        const y = placeOf(number(r.cells[f.focal]));
-        if (on.length !== 1 || at.length !== 1 || Math.abs(on[0][1] - y) > 1 || Math.abs(at[0][1] - y) > 1) say('integrity', `the point of ${r.name} is ${on[0] ? (on[0][1] - y).toFixed(1) : 'gone,'} px from its value`);
-        else if (axis[0].y - y > 8) lie(axis[0].y - on[0][1], axis[0].y - y, r.name);
+        const y = placeOf(number(r.cells[f.focal])), bare = few && i !== stop;
+        if (on.length !== (bare ? 0 : 1) || at.length !== 1 || (!bare && Math.abs(on[0][1] - y) > 1) || Math.abs(at[0][1] - y) > 1) say('integrity', `the point of ${r.name} is ${at[0] ? (at[0][1] - y).toFixed(1) : 'gone,'} px from its value, with ${on.length} dots`);
+        else if (axis[0].y - y > small) lie(axis[0].y - at[0][1], axis[0].y - y, r.name);
         if (!f.ends.length) return;
         const [low, high] = f.ends.map((k) => placeOf(number(r.cells[k]))), edge = $$('.range', f.el).flatMap((el) => runs(el.getAttribute('d')).flat()).filter((p) => Math.abs(p[0] - x) < 1).map((p) => p[1]);
         if (edge.length < 2 || Math.abs(Math.min(...edge) - high) > 1 || Math.abs(Math.max(...edge) - low) > 1) say('integrity', `the range of ${r.name} goes from ${Math.max(...edge).toFixed(1)} to ${Math.min(...edge).toFixed(1)}, not from ${low.toFixed(1)} to ${high.toFixed(1)}`);
@@ -1981,7 +2007,10 @@ function readCharts({ dense }) {
 
   // 4. Hierarchy.
   const least = (list) => Math.min(...list.map((x) => x[0])), most = (list) => Math.max(...list.map((x) => x[0]));
-  const steps = [['focal data', least(tone.focal)], ['target line', least(tone.target), most(tone.target)], ['context', least(tone.context), most(tone.context)], ['value lines', least(tone.grid), most(tone.grid)]];
+  const every = [['focal data', least(tone.focal)], ['target line', least(tone.target), most(tone.target)], ['context', least(tone.context), most(tone.context)], ['value lines', least(tone.grid), most(tone.grid)]];
+  // A page without a target line has one step less.
+  const steps = every.filter((s) => Number.isFinite(s[1]));
+  if (!any && steps.length < 4) add('hierarchy', `only ${steps.map((s) => s[0]).join(', ')}`);
   for (let i = 1; i < steps.length; i++) if (!(steps[i - 1][1] > steps[i][2])) add('hierarchy', `${steps[i - 1][0]} has ${steps[i - 1][1].toFixed(2)}:1, ${steps[i][0]} ${steps[i][2].toFixed(2)}:1`);
 
   const ticks = (n) => { const svg = all[n]?.el.querySelector('.chart-svg'); return svg ? Math.round(rect(svg).height) : 0; };
@@ -1989,11 +2018,12 @@ function readCharts({ dense }) {
     out, fallback,
     lies: [Math.min(...lies), Math.max(...lies), lies.length], tones: steps.map((s) => s[1]),
     figures: all.map((f) => Math.round(rect(f.el).height)), plots: all.map((f) => ticks(f.n)),
-    first: { claim: Math.round(rect(all[0].el.querySelector('.claim')).bottom), plot: Math.round(rect(all[0].plot).bottom) }, page: Math.round(root.scrollHeight),
+    first: { claim: Math.round(rect(all[0].el.querySelector('.claim') ?? all[0].el).bottom), plot: Math.round(rect(all[0].plot).bottom) }, page: Math.round(root.scrollHeight),
   };
 }
 
-/** One charts page at a state. */
+/** One page with charts at a state: the chart sheet, or page with its own
+    root attributes. */
 async function openCharts(id, o) {
   const tab = await browser.newPage(), errors = [], size = CHART_SIZES[o.size ?? '390x844'];
   tab.on('pageerror', (e) => errors.push(String(e)));
@@ -2004,8 +2034,8 @@ async function openCharts(id, o) {
   await tab.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: o.theme ?? 'light' }, ...(o.features ?? [])]);
   await tab.evaluateOnNewDocument(chartTools);
   if (o.prepare) await tab.evaluateOnNewDocument(o.prepare);
-  await withRoot(tab, CHART_STATES[o.state ?? 'A']);
-  await tab.goto(`${o.html ?? specimen(id, 'charts')}?theme=${o.theme ?? 'light'}&motion=${o.level ?? 'still'}${o.query ?? ''}`, { waitUntil: 'load' });
+  await withRoot(tab, o.attrs ?? CHART_STATES[o.state ?? 'A']);
+  await tab.goto(`${o.html ?? specimen(id, o.page ?? 'charts')}?theme=${o.theme ?? 'light'}&motion=${o.level ?? 'still'}${o.query ?? ''}`, { waitUntil: 'load' });
   if (o.script !== false) await settle(tab);
   return { tab, errors, phone: size.width < 760 };
 }
@@ -2013,10 +2043,10 @@ async function openCharts(id, o) {
 /** 1 to 5, and the older audit of the page. */
 async function chartsRead(id, o, bad) {
   const { tab, errors, phone } = await openCharts(id, o);
-  const got = await tab.evaluate(readCharts, { dense: o.state === 'B' });
+  const got = await tab.evaluate(readCharts, { dense: o.dense ?? o.state === 'B', any: !!o.page });
   got.out.forEach((f) => bad(f.check, f.detail));
   for (const f of await tab.evaluate(audit, { phone })) bad(f.check, f.detail);
-  if (phone && o.size === '390x844') {
+  if (phone && o.size === '390x844' && !o.page) {
     // The first claim and most of the first chart stand on the first screen.
     if (got.first.claim > 735 || got.first.plot > 735 + 90) bad('structure', `the first claim ends at ${got.first.claim} px and its chart at ${got.first.plot} px`);
   }
@@ -2054,7 +2084,7 @@ async function chartsTouch(id, o, bad) {
   await tab.evaluate(() => { window.boxes = 0; new MutationObserver((list) => { for (const m of list) for (const e of m.addedNodes) if (e.classList?.contains('m-readout')) window.boxes++; }).observe(document.body, { subtree: true, childList: true }); });
   const clear = async (n, what) => {
     // A tap outside: on the title of the page or of a section.
-    const at = await tab.evaluate((k) => { const r = window.charts.figures()[k].el.querySelector('.claim').getBoundingClientRect(); return [r.left + 20, r.top + 8]; }, n);
+    const at = await tab.evaluate((k) => { const el = window.charts.figures()[k].el, r = (el.querySelector('.claim') ?? el.closest('.section').querySelector('h2')).getBoundingClientRect(); return [r.left + 20, r.top + 8]; }, n);
     await tab.touchscreen.tap(...at);
     if ((await answerOf(tab, n)).count) bad('touch', `figure ${n + 1}, ${what}: the readout stays after a tap outside`);
   };
@@ -2236,7 +2266,7 @@ async function chartsMotion(id, o, bad) {
   const twice = await tab.evaluate(() => window.drawn.length);
   if (level === 'plotted') {
     if (twice !== once.length) bad('motion', `${twice - once.length} moves on the second way through the page`);
-    for (const n of Array(8).keys()) if (!once.some((m) => m.n === n)) bad('motion', `figure ${n + 1} does not draw`);
+    for (const n of Array(o.count ?? 8).keys()) if (!once.some((m) => m.n === n)) bad('motion', `figure ${n + 1} does not draw`);
     for (const d of new Set(once.map((m) => m.line).filter(Boolean))) if (d !== 700) bad('motion', `a line draws for ${d} ms`);
   } else if (twice) bad('motion', `${twice} moves of a chart at ${level}`);
   const left = await tab.evaluate(() => document.getAnimations().length + document.querySelectorAll('[data-draw], .m-count, .m-ghost, .m-readout').length);
@@ -2284,7 +2314,7 @@ async function chartsPlain(id, o, bad) {
     if (f.meter === false || (f.meter === null && (!f.cells || f.seen !== f.cells))) bad('fallback', `without script figure ${n + 1} shows ${f.seen} of ${f.cells} cells`);
     if (f.svg) bad('fallback', `without script figure ${n + 1} holds a control`);
   });
-  if (got.figures.length !== 8) bad('fallback', `${got.figures.length} figures without script`);
+  if (got.figures.length !== (o.count ?? 8)) bad('fallback', `${got.figures.length} figures without script`);
   await tab.close();
 }
 async function chartsPrint(id, o, bad) {
@@ -2455,6 +2485,526 @@ const CHART_BREAKS = [
   ['13', 'host', 'the same in the sandboxed host', [["on('pointerup', (e) => { if (finger(e) && touch) { nearest(e); letGo(); } });", '']], hostAt({ sandbox: true }), 'artifact'],
 ];
 
+/* ---- Real pages ------------------------------------------------------ */
+
+const ROUND6 = JSON.parse(await readFile(path.join(ROOT, 'round6.json'), 'utf8'));
+const FACTS = JSON.parse(await readFile(path.join(ROOT, 'content', 'real-snapshot.json'), 'utf8'));
+/** The root attributes and the level of a real page at state B of round six. */
+const realState = (page) => {
+  const { 'data-motion': level, ...attrs } = { ...ROUND6.variants.find((v) => v.id === 'survey').attrs, ...ROUND6.pageAttrs[page] };
+  return { page, level, attrs, dense: attrs['data-density'] === 'dense' };
+};
+/** The row with the content of its issue page, and the stages of the work. */
+const REAL_BOARD = { ...realState('real-work'), panels: ['Working', 'In review', 'Shipped', 'Stopped'], route: ['Working', 'In review', 'Shipped'], rows: { Shipped: FACTS.issue.key } };
+const REAL_COUNT = { 'real-runbook': 1, 'real-story': 6, 'real-work': 0 };
+
+/** The words that the rebuilt pages add: names of parts and of controls. None
+    of them holds a number or says a fact. HOOKS.md "Real pages" lists them. */
+const OWN_WORDS = new Set(['issues by state', 'state', 'check', 'grant', 'window', 'updated', 'project', 'limit', 'past hour, every five minutes, utc', 'every five minutes, utc', 'the values on this page are test values. the limit and the steps are from the runbook.', 'test values', 'work', 'search by key or title', 'opened', 'merged', 'pull request', 'review rounds', 'what the reviewer read', 'time', 'number']);
+
+const plainText = (s) => String(s).replace(/`|\*\*|- \[.\] |### /g, '').replace(/ \u2014 /g, ', ').replace(/\s+/g, ' ').trim().toLowerCase();
+/** Every text of the snapshot, and each form in which a page prints a date. */
+function snapshotWords() {
+  const list = [], utc = { timeZone: 'UTC' };
+  const day = (d) => [d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...utc }), d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', ...utc })];
+  const date = (d) => { const [short, full] = day(d), clock = d.toISOString().slice(11, 16); list.push(short, full, clock, `${full}, ${clock} UTC`); };
+  const walk = (v, key) => {
+    if (v && typeof v === 'object') { for (const [k, x] of Object.entries(v)) { if (!Array.isArray(v)) list.push(k); walk(x, k); } return; }
+    list.push(String(v));
+    if (/^\d{4}-\d\d-\d\dT/.test(v)) date(new Date(v));
+    if (key === 'reset') date(new Date(v * 1000));
+  };
+  walk(FACTS);
+  for (const [t] of FACTS.runbook.values) date(new Date(t * 1000));
+  for (const e of FACTS.issue.timeline) if (e.round) list.push(`Review round ${e.round}: ${e.outcome}`);
+  for (const p of FACTS.issue.pullRequests) list.push(`#${p.number} ${p.title}`, `PR #${p.number}`);
+  for (const r of FACTS.work.rows) for (const p of r.pullRequests) list.push(`#${p.number} ${p.title}`, `PR #${p.number}`);
+  for (const l of FACTS.story.lists) list.push(`${l.title} ${l.count}`);
+  const { grant, window } = FACTS.runbook.metric;
+  list.push(`${grant}, ${window}`, `limit ${FACTS.runbook.limit}`);
+  return list.map(plainText);
+}
+
+/** Each text of the author, by the smallest block that holds it. */
+function realTexts() {
+  const blocks = 'h1, h2, h3, p, li, dt, dd, th, td, caption, figcaption, button, label > span, time, .state, .row-id, .row-title, .row-facts, .count, .kicker-name, .kicker-rev, a.btn, summary b, .meter-label b, summary > span', out = new Map();
+  const walk = document.createTreeWalker(document.querySelector('.page'), NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const el = walk.currentNode.parentElement.closest(blocks);
+    if (walk.currentNode.data.trim()) out.set(el ?? walk.currentNode, (out.get(el ?? walk.currentNode) ?? '') + walk.currentNode.data);
+  }
+  const text = (el, sel) => el.querySelector(sel)?.textContent.trim();
+  const table = (t) => ({ caption: text(t, 'caption'), claim: t.closest('.figure').querySelector('.claim')?.textContent.trim(), rows: [...t.querySelectorAll('tbody tr')].map((tr) => [...tr.cells].map((c) => c.textContent.trim())), heads: [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim()), target: t.dataset.target, labels: [...t.querySelectorAll('[data-label]')].map((e) => e.dataset.label) });
+  return {
+    texts: [...out.values()], title: text(document, 'h1'),
+    tables: [...document.querySelectorAll('table')].map(table),
+    stats: [...document.querySelectorAll('.stat')].map((s) => [text(s, 'dt'), text(s, '.value'), text(s, '.delta')]),
+    meters: [...document.querySelectorAll('.meter')].map((m) => [m.dataset.value, m.dataset.max, text(m, '.meter-label')]),
+    counts: [...document.querySelectorAll('[role="tab"]')].map((b) => [b.firstChild.data.trim(), text(b, '.count')]),
+    readout: text(document, '.readout'),
+    panels: [...document.querySelectorAll('[role="tabpanel"]')].map((p) => [p.dataset.name, p.dataset.total, p.querySelectorAll('.row').length]),
+    rows: [...document.querySelectorAll('.row')].map((r) => ({ key: text(r, '.row-id'), id: r.dataset.id, title: text(r, '.row-title'), state: text(r, 'summary .state'), facts: text(r, '.row-facts'), panel: r.closest('[role="tabpanel"]')?.dataset.name, links: [...r.querySelectorAll('a')].map((a) => a.getAttribute('href')), spec: Object.fromEntries([...r.querySelectorAll('.spec:not(.over) > div')].map((d) => [text(d, 'dt'), text(d, 'dd')])) })),
+  };
+}
+
+/** 2. The same facts. It reads the content before any script. */
+async function realFacts(id, o, bad) {
+  const { tab } = await openCharts(id, { ...o, script: false }), got = await tab.evaluate(realTexts), words = snapshotWords(), all = words.join(' \n ');
+  // An empty list says how many rows it holds. The count of rows is checked below.
+  const own = (t) => OWN_WORDS.has(t) || got.panels.some(([name, , n]) => t === plainText(`No row in ${name} matches. Clear the search to see all ${n}.`));
+  await tab.close();
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), short = (s) => String(s).slice(0, 90);
+  const counts = got.panels.map(([, , n]) => String(n));
+  for (const text of new Set(got.texts.flatMap((t) => plainText(t).split(' · ')))) {
+    if (own(text) || all.includes(text)) continue;
+    // Two texts with their own check below.
+    if (text === plainText(got.readout ?? '') || got.rows.some((r) => plainText(r.facts) === text)) continue;
+    bad('facts', `"${short(text)}" is not in the snapshot`);
+  }
+  const numbers = new Set((all.match(/\d[\d.,:]*\d|\d/g) ?? []));
+  for (const n of new Set(got.texts.flatMap((t) => t.match(/\d[\d.,:]*\d|\d/g) ?? []))) if (!numbers.has(n) && !counts.includes(n)) bad('facts', `the number ${n} is not in the snapshot`);
+  for (const w of OWN_WORDS) if (/\d/.test(w)) bad('facts', `an own word holds a number: ${w}`);
+
+  const { story, work, runbook } = FACTS;
+  if (o.page === 'real-story') {
+    for (const t of got.tables) {
+      if (t.caption === 'Issues by state') { if (!same(Object.fromEntries(t.rows.map(([k, v]) => [k, +v]).sort()), Object.fromEntries(Object.entries(story.states).sort()))) bad('facts', 'the states differ from the snapshot'); continue; }
+      const f = story.figures.find((x) => x.caption === t.caption);
+      if (!f) { bad('facts', `no figure "${t.caption}" in the snapshot`); continue; }
+      if (!same(t.rows, f.rows)) bad('facts', `the numbers of "${t.caption}" differ: ${short(JSON.stringify(t.rows.find((r, i) => !same(r, f.rows[i]))))}`);
+      if (t.claim !== f.headline) bad('facts', `the claim is "${t.claim}", not "${f.headline}"`);
+      for (const l of t.labels) if (!f.rows.at(-1).includes(parseFloat(l).toString())) bad('facts', `the end of a line says ${l}`);
+    }
+    if (got.tables.length !== story.figures.length + 1) bad('facts', `${got.tables.length} tables`);
+    if (!same(got.meters.map((m) => m.slice(0, 2)), [[String(story.states.Shipped), String(work.total)]])) bad('facts', `the meter says ${got.meters}`);
+  }
+  if (o.page === 'real-runbook') {
+    const clock = (t) => new Date(t * 1000).toISOString().slice(11, 16), values = new Map(runbook.values.map(([t, v]) => [clock(t), v])), rows = got.tables[0].rows;
+    for (const [t, v] of rows) if (values.get(t) !== v) bad('facts', `${t} is ${v}, not ${values.get(t)}`);
+    if (rows[0][1] !== runbook.values[0][1] || rows.at(-1)[1] !== runbook.values.at(-1)[1]) bad('facts', 'the past hour does not start and end where the snapshot does');
+    if (+got.tables[0].target !== runbook.limit) bad('facts', `the limit line is ${got.tables[0].target}`);
+    if (got.stats[0]?.[1] !== runbook.values.at(-1)[1] || got.stats[0]?.[2] !== `limit ${runbook.limit}`) bad('facts', `the value says ${got.stats[0]}`);
+    // Every step of the book, in its order.
+    const steps = plainText(runbook.words.split('OPERATOR STEPS\n')[1]), page = got.texts.map(plainText).filter((t) => steps.includes(t) && t.length > 40).join(' ');
+    if (page !== steps) bad('facts', `the steps are ${page.length} characters, the book has ${steps.length}`);
+  }
+  if (o.page === 'real-work' || o.page === 'real-story') for (const r of got.rows) {
+    const want = work.rows.find((w) => w.key === r.key);
+    if (!want) { bad('facts', `no row ${r.key} in the snapshot`); continue; }
+    if (r.title !== want.title.replace(/ \u2014 /g, ', ')) bad('facts', `${r.key}: the title is "${short(r.title)}"`);
+    if (r.id !== r.key || r.state !== want.state || (r.panel && r.panel !== want.state)) bad('facts', `${r.key}: ${r.state} in ${r.panel}`);
+    if (r.facts !== (want.merged && want.state === 'Shipped' ? `merged ${want.merged}` : `opened ${want.opened}`)) bad('facts', `${r.key}: the row says ${r.facts}`);
+    if (!r.spec.Opened?.startsWith(want.opened)) bad('facts', `${r.key}: opened ${r.spec.Opened}`);
+    if ((r.spec.Merged ?? '').slice(0, want.merged?.length ?? 0) !== (want.merged ?? '')) bad('facts', `${r.key}: merged ${r.spec.Merged}`);
+    for (const p of want.pullRequests) if (!r.spec['Pull request']?.includes(`#${p.number} ${p.title}`)) bad('facts', `${r.key}: pull request ${r.spec['Pull request']}`);
+    if (!r.links.includes(`https://jomcgi.dev/factory/issues/${r.key}`)) bad('facts', `${r.key}: no link to its page`);
+    if (r.spec['Review rounds'] && +r.spec['Review rounds'] !== want.reviews) bad('facts', `${r.key}: ${r.spec['Review rounds']} review rounds`);
+  }
+  if (o.page === 'real-work') {
+    if (got.rows.length < 24 || new Set(got.rows.map((r) => r.key)).size !== got.rows.length) bad('facts', `${got.rows.length} rows`);
+    if (!same(Object.fromEntries(got.counts.map(([k, v]) => [k, +v])), story.states)) bad('facts', `the tabs say ${got.counts.join(' ')}`);
+    const [name, total, n] = got.panels[0];
+    if (got.readout !== `${name}: ${n} of ${total} shown.`) bad('facts', `the list says "${got.readout}"`);
+    for (const [k, v] of got.panels) if (+v !== story.states[k]) bad('facts', `${k} has ${v}`);
+  }
+  return `${got.texts.length} texts, ${got.tables.length} tables, ${got.rows.length} rows`;
+}
+
+/** 4. Long text: words that break, text that is cut, text over text. */
+function longText({ within }) {
+  const out = [], root = document.querySelector(within), words = [], boxes = [];
+  const seen = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !el.closest('.vh, [aria-hidden="true"], [aria-live], .sheet-dim');
+  const sheet = document.querySelector('dialog.sheet');
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), range = document.createRange();
+  while (walk.nextNode()) {
+    const node = walk.currentNode, el = node.parentElement, svg = !!el.closest('svg');
+    if (!node.data.trim() || (!seen(el) && !svg) || (svg && !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))) continue;
+    if (sheet && within !== 'dialog.sheet' && !sheet.contains(el)) continue;
+    // A line can end after a space, a hyphen, a dash or a slash, and at a <wbr>.
+    if (!svg) for (const m of node.data.matchAll(/[^\s\-–/]+[-–/]*/g)) {
+      range.setStart(node, m.index);
+      range.setEnd(node, m.index + m[0].length);
+      const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0.5).map((r) => Math.round(r.top)));
+      // A commit hash of 40 letters is longer than a line of a phone, and it has no word to keep.
+      if (lines.size > 1 && !/^[0-9a-f]{40}\.?$/.test(m[0])) words.push(m[0]);
+    }
+    range.selectNodeContents(node);
+    for (const r of range.getClientRects()) if (r.width > 0.5) boxes.push({ x0: r.left, x1: r.right, y0: r.top + r.height * 0.22, y1: r.bottom - r.height * 0.22, text: node.data.trim().slice(0, 24), el });
+    // Text that a scroll brings into view is not cut: stop at the first scroll box.
+    for (let e = el; e && e !== document.body; e = e.parentElement) {
+      const cs = getComputedStyle(e), scrolls = (v) => /auto|scroll/.test(v);
+      if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      const r = e.getBoundingClientRect(), t = range.getBoundingClientRect();
+      if ((t.right > r.right + 1 || t.left < r.left - 1) && !scrolls(cs.overflowX)) { out.push({ check: 'long-cut', detail: `"${node.data.trim().slice(0, 40)}" is cut at its side` }); break; }
+      if ((t.bottom > r.bottom + 3 || t.top < r.top - 3) && !scrolls(cs.overflowY)) { out.push({ check: 'long-cut', detail: `"${node.data.trim().slice(0, 40)}" is cut at its foot` }); break; }
+      if (scrolls(cs.overflowY)) break;
+    }
+  }
+  for (const w of new Set(words)) out.push({ check: 'long-break', detail: `"${w}" breaks inside a word` });
+  boxes.sort((a, b) => a.y0 - b.y0);
+  const fixed = (el) => !!el.closest('.sheet-bar, .sheet .actions');
+  boxes.forEach((a, i) => { for (let k = i + 1; k < boxes.length && boxes[k].y0 < a.y1; k++) { const b = boxes[k]; if (a.x0 < b.x1 - 1 && b.x0 < a.x1 - 1 && fixed(a.el) === fixed(b.el)) out.push({ check: 'long-over', detail: `"${a.text}" lies over "${b.text}"` }); } });
+  return out;
+}
+async function realLong(id, o, bad) {
+  const { tab, errors } = await openCharts(id, o), say = (what, list) => { for (const f of list) bad(f.check, `${what}: ${f.detail}`); };
+  const read = (within = '.page') => tab.evaluate(longText, { within });
+  if (o.longest) await tab.evaluate((title) => {
+    for (const el of document.querySelectorAll('.row-title')) el.textContent = title;
+  }, FACTS.work.longest);
+  await settle(tab);
+  say('as it opens', await read());
+  if (await tab.$('.row')) {
+    // A sheet holds the same text on its own ground.
+    if (o.page === 'real-work') for (const key of [FACTS.issue.key, FACTS.work.rows[0].key]) {
+      await tab.evaluate((name) => { const row = document.querySelector(`.row[data-id="${name}"]`); document.getElementById(row.closest('[role="tabpanel"]').getAttribute('aria-labelledby')).click(); row.querySelector('summary').click(); }, key);
+      await calm(tab);
+      if (!await tab.$('dialog.sheet')) { bad('long-cut', 'no sheet to read'); break; }
+      await tab.evaluate(() => document.querySelectorAll('.sheet .row-body details').forEach((d) => { d.open = true; }));
+      say(`the sheet of ${key}`, await read('dialog.sheet'));
+      await tab.keyboard.press('Escape');
+      await calm(tab);
+    }
+    await tab.evaluate(() => { document.querySelectorAll('[role="tabpanel"]').forEach((p) => { p.hidden = false; }); document.querySelectorAll('.page details').forEach((d) => { d.open = true; }); });
+    await settle(tab);
+    say('opened', await read());
+    const wide = await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (wide > 0) bad('long-cut', `opened, the page is ${wide} px too wide`);
+  }
+  errors.forEach((e) => bad('script', e));
+  await tab.close();
+}
+
+/** 1 and 3. The audit of a page at rest and opened, and each of its charts. */
+async function realRead(id, o, bad) {
+  const css = await readFile(path.join(ROOT, 'directions', `${id}.css`), 'utf8'), { families } = JSON.parse(await readFile(path.join(ROOT, 'fonts.json'), 'utf8'));
+  let more = '';
+  if (REAL_COUNT[o.page]) {
+    const got = await chartsRead(id, { ...o, level: 'still' }, bad);
+    if (got.figures.length !== REAL_COUNT[o.page]) bad('structure', `${got.figures.length} figures, not ${REAL_COUNT[o.page]}`);
+    more = `lie factor ${got.lies.slice(0, 2).map((l) => l.toFixed(3)).join(' to ')} on ${got.lies[2]} marks`;
+  }
+  const { tab, errors, phone } = await openCharts(id, { ...o, level: 'still' });
+  const found = [...await tab.evaluate(audit, { phone }), ...await tab.evaluate(fontCheck, Object.keys(families).filter((f) => css.includes(`"${f}"`)))];
+  // What the reader came for is on the first screen of a phone, and the states
+  // of the story take a third of a screen at most.
+  const first = await tab.evaluate(() => {
+    const foot = (sel) => Math.round(document.querySelector(sel)?.getBoundingClientRect().bottom ?? 1e4), split = document.querySelector('.split:has(.meter)');
+    return { story: foot('.figure .chart'), runbook: foot('.stat'), work: foot('.row'), split: split && Math.round(split.getBoundingClientRect().height), page: document.documentElement.scrollHeight, meter: [...document.querySelectorAll('.meter-bar i')].map((i) => i.getBoundingClientRect().width / i.parentNode.getBoundingClientRect().width) };
+  });
+  if (o.size === '390x844') {
+    const y = first[o.page.slice(5)];
+    if (y > 735) found.push({ check: 'first-screen', detail: `the answer ends at ${y} px` });
+    if (first.split > 245) found.push({ check: 'first-screen', detail: `the states take ${first.split} px` });
+    more += `, the answer ends at ${y} px, the page is ${first.page} px${first.split ? `, the states take ${first.split} px` : ''}`;
+  }
+  // The words of a meter are on the page. A touch adds none of its own.
+  for (const m of await tab.$$('.meter')) {
+    await m.hover();
+    await settle(tab);
+    const said = await m.evaluate((e) => e.querySelector('.m-readout')?.textContent ?? '');
+    if (said) found.push({ check: 'facts', detail: `a touch on the meter says "${said}"` });
+    await tab.mouse.move(1, 1);
+  }
+  for (const v of first.meter) if (Math.abs(v - FACTS.story.states.Shipped / FACTS.work.total) > 0.005) found.push({ check: 'integrity', detail: `the meter is ${(v * 100).toFixed(1)}% full` });
+  if (phone) { const dead = await deadRows(await full(tab)); if (dead.best > DEAD_ROWS) found.push({ check: 'dead-space', detail: `${dead.best} px blank at ${dead.at}` }); }
+  await tab.evaluate(() => { document.querySelectorAll('details').forEach((d) => { d.open = true; }); document.querySelectorAll('[role=tabpanel], .empty').forEach((p) => { p.hidden = false; }); });
+  await settle(tab);
+  found.push(...(await tab.evaluate(audit, { phone })).map((f) => ({ ...f, detail: `opened: ${f.detail}` })));
+  await tab.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: o.theme }, ...REDUCED]);
+  found.push(...await tab.evaluate(motionCheck));
+  for (const f of new Map(found.map((x) => [x.check + x.detail.replace('opened: ', ''), x])).values()) bad(f.check, f.detail);
+  errors.forEach((e) => bad('script', e));
+  await tab.close();
+  return more.replace(/^, /, '');
+}
+
+/** 5. The facts of the issue in the open sheet, each one visible. */
+async function realSheet(id, o, bad) {
+  const page = await openBoard(id, o.size, { ...REAL_BOARD, ...o }), { tab } = page;
+  await page.goTo('Shipped');
+  await page.enter(FACTS.issue.key);
+  await calm(tab);
+  const got = await page.read();
+  if (!got?.modal) bad('sheet-facts', 'no sheet');
+  else {
+    await tab.evaluate(() => document.querySelectorAll('.sheet details').forEach((d) => { d.open = true; }));
+    const text = await tab.$eval('.sheet', (e) => { const parts = [], walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); while (walk.nextNode()) if (walk.currentNode.parentElement.checkVisibility()) parts.push(walk.currentNode.data); return parts.join(''); });
+    const flat = (s) => plainText(s).replace(/[\s.]+/g, ''), all = flat(text), { issue } = FACTS;
+    const need = [issue.title, issue.state, issue.key, ...issue.pullRequests.flatMap((p) => [`#${p.number}`, p.title]), ...issue.description.split(/\n+/).map((l) => l.replace(/^\*\*[^*]+:\*\*\s*/, '')).filter(Boolean)];
+    for (const e of issue.timeline.filter((x) => x.kind === 'review')) {
+      need.push(`Review round ${e.round}: ${e.outcome}`, e.findings.split('\n')[0]);
+      for (const m of e.findings.matchAll(/\): (.+)/g)) need.push(m[1]);
+      for (const l of e.findings.split('\n\n').slice(1)) if (/^Reviewed/.test(l)) need.push(l);
+    }
+    for (const n of need) if (!all.includes(flat(n))) bad('sheet-facts', `the sheet does not say "${n.slice(0, 70)}"`);
+    await page.leave();
+    await calm(tab);
+    await closed(page, FACTS.issue.key, bad, 'after the close');
+  }
+  page.errors.forEach((e) => bad('script', e));
+  await tab.close();
+  return got && `${got.spec.length} facts, ${got.view.high} px of content`;
+}
+
+/** 6. Without script every row, with its fold, and every table is there. */
+async function realPlain(id, o, bad) {
+  if (REAL_COUNT[o.page]) await chartsPlain(id, { ...o, count: REAL_COUNT[o.page] }, bad);
+  const { tab } = await openCharts(id, { ...o, script: false });
+  const rows = await tab.$$('.page .row > details > summary');
+  for (const s of rows) await s.evaluate((e) => { e.parentNode.open = true; });
+  const got = await tab.evaluate(() => {
+    document.querySelectorAll('.row details').forEach((d) => { d.open = true; });
+    const hidden = [], walk = document.createTreeWalker(document.querySelector('.page'), NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) { const e = walk.currentNode.parentElement; if (walk.currentNode.data.trim() && !e.checkVisibility() && !e.closest('.empty, .filterbar, .readout, [role="tablist"], .dispatch')) hidden.push(walk.currentNode.data.trim().slice(0, 40)); }
+    return { hidden, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth, meter: document.querySelector('.meter-label')?.checkVisibility() ?? true };
+  });
+  if (got.hidden.length) bad('fallback', `without script ${got.hidden.length} texts are hidden: ${got.hidden.slice(0, 3).join('; ')}`);
+  if (got.wide > 0) bad('fallback', `without script the page is ${got.wide} px too wide`);
+  if (!got.meter) bad('fallback', 'without script the meter says nothing');
+  await tab.close();
+  if (o.page === 'real-work') await sheetOff(id, { ...REAL_BOARD, page: o.page, size: o.size === '1360x900' ? o.size : '390x844', way: 'no script' }, bad);
+}
+
+/** 7. No request: read, scroll, open and touch the page, and count. */
+async function realQuiet(id, o, bad) {
+  const tab = await browser.newPage(), asked = [], file = o.html ?? specimen(id, o.page);
+  tab.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && r.url().split('?')[0] !== file) asked.push(r.url()); });
+  await tab.setViewport({ deviceScaleFactor: 1, ...CHART_SIZES['390x844'] });
+  await withRoot(tab, o.attrs);
+  await tab.goto(`${file}?motion=${o.level}`, { waitUntil: 'load' });
+  await tab.evaluate(scrollThrough);
+  await tab.evaluate(async () => {
+    for (const el of document.querySelectorAll('[role="tab"], .row summary, .sheet-back')) { el.click(); await new Promise((r) => setTimeout(r, 30)); document.querySelector('.sheet-back')?.click(); }
+    for (const el of document.querySelectorAll('.chart-plot')) { const r = el.getBoundingClientRect(); for (const type of ['pointermove', 'pointerdown', 'pointerup']) el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: r.left + 80, clientY: r.top + 40, pointerType: 'touch' })); }
+  });
+  await sleep(600);
+  const timed = await tab.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name).filter((n) => !/^(data|blob):/.test(n)));
+  for (const url of new Set([...asked, ...timed])) bad('request', `the page asks for ${url}`);
+  await tab.close();
+}
+
+/** 8. The round file, and a sandboxed host. */
+async function realHost(o, bad) {
+  const body = await readFile(o.file ?? path.join(ROOT, '..', 'survey-round-6.html'));
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.end(req.url === '/host' ? '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0}iframe{display:block;border:0;width:390px;height:700px}</style><iframe id="host" src="/" sandbox="allow-scripts"></iframe>' : req.url === '/' ? body : '');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`, tab = await browser.newPage(), errors = [], phone = o.width < 760, say = (detail) => bad('host', detail);
+  try {
+    tab.on('pageerror', (e) => errors.push(String(e)));
+    tab.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.text() + m.location().url) && errors.push(m.text()));
+    tab.on('request', (r) => { if (/^https?:/.test(r.url()) && !r.url().startsWith(base)) errors.push(`a request to ${r.url()}`); });
+    await tab.evaluateOnNewDocument(chartTools);
+    await tab.setViewport({ deviceScaleFactor: 1, width: o.width, height: o.height, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+    await tab.goto(`${base}${o.sandbox ? '/host' : '/'}`, { waitUntil: 'load' });
+    const top = o.sandbox ? await (await tab.$('#host')).contentFrame() : tab.mainFrame();
+    const ready = async () => { await top.waitForFunction(() => document.querySelector('iframe[data-state="ready"]') && !document.querySelector('.set[data-pending]'), { timeout: 20000, polling: 50 }); await sleep(900); };
+    const now = () => top.evaluate(() => Object.fromEntries([...document.querySelectorAll('.seg')].map((s) => [s.dataset.key, s.querySelector('[aria-pressed="true"]')?.value])));
+    const frames = async () => Promise.all((await top.$$('.frame iframe')).map(async (handle) => ({ handle, inner: await handle.contentFrame() })));
+    const what = ({ inner }) => inner.evaluate(() => {
+      const img = [...document.images], d = document.documentElement.dataset;
+      return img.length ? { picture: true, images: img.map((i) => ({ alt: i.alt, wide: i.naturalWidth, high: i.naturalHeight, shown: i.getBoundingClientRect().width, line: i.previousElementSibling?.textContent ?? '' })), scroll: scrollY } : { picture: false, page: d.page, motion: d.motion, density: d.density ?? '', rows: d.rows ?? '', marks: d.marks, colours: d.colours, words: document.querySelectorAll('img').length, scroll: scrollY };
+    });
+    const choose = async (key, value) => { await top.$eval(`.seg[data-key="${key}"] button[value="${value}"]`, (e) => e.click()); await sleep(150); await ready(); };
+    const press = async ({ handle }, x, y) => {
+      const box = await handle.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, scale: r.width / e.offsetWidth }; });
+      const at = [box.x + x * box.scale, box.y + y * box.scale];
+      await (phone ? tab.touchscreen.tap(...at) : tab.mouse.click(...at));
+      return at;
+    };
+    const picture = (got, page) => {
+      const want = ROUND6.pictures[page];
+      if (!got.picture) return say(`${page}: state A shows no picture`);
+      if (got.images.length !== want.length) say(`${page}: ${got.images.length} pictures, not ${want.length}`);
+      got.images.forEach((i, n) => {
+        if (i.alt !== want[n]?.alt || !i.alt) say(`${page}: the picture has the alt "${i.alt}"`);
+        if (i.line !== want[n]?.line) say(`${page}: the line over the picture says "${i.line}"`);
+        if (i.wide !== 780 || i.high < 1000 || Math.abs(i.shown - 390) > 1) say(`${page}: the picture is ${i.wide} by ${i.high}, shown at ${i.shown}`);
+      });
+      if (got.scroll) say(`${page}: the picture opens at ${got.scroll} px`);
+    };
+    const live = (got, page) => {
+      const want = { ...ROUND6.pageAttrs[page] };
+      if (got.picture || got.page !== page || got.motion !== want['data-motion'] || got.density !== (want['data-density'] ?? '') || got.rows !== (want['data-rows'] ?? '') || got.marks !== 'marker overprint' || got.colours !== 'project') say(`${page}: state B is ${JSON.stringify(got)}`);
+      if (got.scroll) say(`${page}: the page opens at ${got.scroll} px`);
+    };
+    await ready();
+    const start = await now(), open = await frames();
+    if (start.a !== 'real-story') say(`it opens at ${start.a}`);
+    if (phone) {
+      if (start.v !== 'one' || open.length !== 1) say(`it opens in view ${start.v} with ${open.length} frames`);
+      live(await what(open[0]), 'real-story');
+    } else {
+      if (start.v !== 'ten' || open.length !== 2) say(`it opens in view ${start.v} with ${open.length} frames`);
+      else { picture(await what(open[0]), 'real-story'); live(await what(open[1]), 'real-story'); }
+      const sizes = await Promise.all(open.map(({ handle }) => handle.evaluate((e) => Math.round(e.getBoundingClientRect().width))));
+      if (sizes.some((w) => Math.abs(w - 390) > 2)) say(`the first screens are ${sizes.join(' and ')} px wide`);
+      await choose('v', 'one');
+      live(await what((await frames())[0]), 'real-story');
+    }
+
+    // A touch on a chart answers in the frame.
+    for (const page of ['real-story', 'real-runbook']) {
+      if (page !== 'real-story') await choose('a', page);
+      const [frame] = await frames(), { inner, handle } = frame;
+      await inner.evaluate(() => window.charts.show(0));
+      await handle.evaluate((e) => e.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
+      await sleep(200);
+      const at = await inner.evaluate(() => window.charts.spot(0, 1));
+      if (phone) await press(frame, at.x, at.y); else { const box = await handle.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, scale: r.width / e.offsetWidth }; }); await tab.mouse.move(box.x + at.x * box.scale, box.y + at.y * box.scale); }
+      await sleep(200);
+      await sameAnswer(inner, 0, 1, `a touch on the first chart of ${page}`, 'host', (c, d) => say(d));
+      if (!phone) await tab.mouse.move(1, 1);
+    }
+    // A tap on a work row opens its sheet, and Back closes it.
+    await choose('a', 'real-work');
+    {
+      const [frame] = await frames(), { inner, handle } = frame;
+      live(await what(frame), 'real-work');
+      const spot = (sel) => inner.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+      await inner.$eval('.row summary', (e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await handle.evaluate((e) => e.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
+      await sleep(200);
+      await press(frame, ...await spot('.row summary'));
+      await sleep(700);
+      const got = await inner.evaluate(readSheet);
+      if (!got?.modal || got.id !== FACTS.work.rows[0].key) say(`a tap on a work row gives ${got ? got.id : 'no sheet'}`);
+      else {
+        await press(frame, ...await spot('.sheet-back'));
+        await sleep(700);
+        if (await inner.$('.sheet')) say('the sheet does not close');
+      }
+      // Leave the reading place low: a change of state must not keep it.
+      await inner.evaluate(() => scrollTo(0, 600));
+      await sleep(200);
+    }
+    // One step to state A: the picture, its line and its text.
+    for (const page of ['real-work', 'real-runbook', 'real-story']) {
+      if (page !== 'real-work') await choose('a', page);
+      if (page === 'real-work') { if (phone) await top.$eval('#prev', (e) => e.click()); else { await tab.mouse.click(4, o.height - 4); await tab.keyboard.press('ArrowLeft'); } await sleep(150); await ready(); }
+      const [frame] = await frames();
+      picture(await what(frame), page);
+      await frame.inner.evaluate(() => scrollTo(0, 500));
+      if (!await frame.inner.evaluate(() => scrollY)) say(`${page}: the picture does not scroll`);
+    }
+    await top.$eval('#next', (e) => e.click());
+    await sleep(150);
+    await ready();
+    live(await what((await frames())[0]), 'real-story');
+    errors.forEach((e) => bad('script', e));
+  } finally { await tab.close(); server.close(); }
+}
+
+async function checkReal(id) {
+  const from = failures.length;
+  const run = async (page, level, where, job) => {
+    if (ONLY && !ONLY.test(`${page} ${where.width} ${where.theme ?? ''} ${level}`)) return;
+    states++;
+    const n = failures.length, bad = (check, detail) => fail({ direction: id, page, level, ...where }, check, detail);
+    const more = await job(bad).catch((e) => bad('script', String(e)));
+    console.log(`${id} ${page} ${where.width} ${where.theme ?? ''} ${level}: ${typeof more === 'string' && more ? `${more}, ` : ''}${failures.length - n} failures`);
+  };
+  for (const page of REAL) {
+    const own = realState(page), count = REAL_COUNT[page], state = { ...own, count };
+    await run(page, 'facts', { width: '390x844' }, (bad) => realFacts(id, state, bad));
+    for (const size of ['390x844', '1360x900', '360x740']) for (const theme of size === '360x740' ? ['light'] : THEMES) {
+      const o = { ...state, size, theme }, where = { width: size, theme };
+      await run(page, 'read', where, (bad) => realRead(id, o, bad));
+      if (!count) continue;
+      if (size !== '1360x900') await run(page, 'touch', where, (bad) => chartsTouch(id, o, bad));
+      await run(page, 'keys', where, (bad) => chartsKeys(id, o, bad));
+      await run(page, own.level, where, (bad) => chartsMotion(id, o, bad));
+    }
+    for (const size of ['390x844', '1360x900', '360x740']) {
+      const o = { ...state, size }, where = { width: size };
+      await run(page, 'long text', where, (bad) => realLong(id, o, bad));
+      if (page !== 'real-runbook') await run(page, 'the longest title', where, (bad) => realLong(id, { ...o, longest: true }, bad));
+      await run(page, 'no script', where, (bad) => realPlain(id, o, bad));
+      if (count) await run(page, 'reduced motion', where, (bad) => chartsReduced(id, o, bad));
+      if (count) await run(page, 'print', where, (bad) => chartsPrint(id, o, bad));
+    }
+    await run(page, 'requests', { width: '390x844' }, (bad) => realQuiet(id, state, bad));
+  }
+  const page = 'real-work';
+  for (const size of Object.keys(SHEET_SIZES)) {
+    for (const theme of THEMES) await run(page, 'sheet', { width: size, theme }, (bad) => sheetPass(id, { ...REAL_BOARD, size, theme }, bad));
+    await run(page, 'sheet, still', { width: size }, (bad) => sheetPass(id, { ...REAL_BOARD, size, level: 'still', cut: true }, bad));
+    await run(page, 'sheet, facts', { width: size }, (bad) => realSheet(id, { size }, bad));
+    await run(page, 'sheet, turned', { width: size }, (bad) => sheetTurn(id, { ...REAL_BOARD, panels: ['Working'], size }, bad));
+    if (size.startsWith('390')) await run(page, 'sheet, drag', { width: size }, (bad) => sheetDrag(id, { ...REAL_BOARD, panels: ['Shipped'], size }, bad));
+    await run(page, 'sheet, time', { width: size }, (bad) => sheetTime(id, { ...REAL_BOARD, panels: ['Shipped'], size }, bad));
+  }
+  for (const [width, height] of [[390, 844], [1440, 900], [1280, 720]]) await run('real', 'round file', { width: `${width}x${height}` }, (bad) => realHost({ width, height }, bad));
+  await run('real', 'sandboxed host', { width: '390x700' }, (bad) => realHost({ width: 390, height: 844, sandbox: true, file: path.join(ROOT, 'dist', 'survey-round-6-artifact.html') }, bad));
+  if (!flags.has('--no-sheets') && !ONLY) await realSheets(id);
+  console.log(`${id} real: ${failures.length - from} failures`);
+}
+
+/** The contact sheets: each page of today beside its rebuild, and the three
+    rebuilt pages on a wide window. */
+async function realSheets(id) {
+  const phone = [], desk = [];
+  for (const page of ['real-story', 'real-work', 'real-runbook']) {
+    for (const { file } of ROUND6.pictures[page]) phone.push({ label: `Today, ${file.split('-')[1]}`, width: 390, data: (await readFile(path.join(EVIDENCE, file))).toString('base64') });
+    for (const size of ['390x844', '1360x900']) {
+      const { tab } = await openCharts(id, { ...realState(page), size, level: 'still' });
+      await wholePage(tab);
+      (size === '390x844' ? phone : desk).push({ label: `Survey, ${page.slice(5)}`, width: parseInt(size, 10), data: await tab.screenshot({ type: 'webp', quality: 92, encoding: 'base64', fullPage: true }) });
+      await tab.close();
+    }
+  }
+  // The open sheet of the issue stands beside its page of today.
+  const { tab, goTo, enter } = await openBoard(id, '390x844', { ...REAL_BOARD, level: 'still' });
+  await goTo('Shipped');
+  await enter(FACTS.issue.key);
+  await calm(tab);
+  const high = await tab.$eval('.sheet-view', (e) => e.scrollHeight + e.previousElementSibling.offsetHeight);
+  await tab.setViewport({ deviceScaleFactor: 1, ...VIEWPORTS[390], height: high });
+  await settle(tab);
+  phone.splice(phone.findIndex((p) => p.label === 'Survey, work') + 1, 0, { label: 'Survey, its sheet', width: 390, data: await tab.screenshot({ type: 'webp', quality: 92, encoding: 'base64' }) });
+  await tab.close();
+  await sheet(path.join(EVIDENCE, `${id}-real.webp`), phone, 0.6, 500_000);
+  await sheet(path.join(EVIDENCE, `${id}-real-desktop.webp`), desk, 0.6, 500_000);
+}
+
+const factsAt = (page) => (id, html, bad) => realFacts(id, { ...realState(page), html }, bad);
+const longAt = (page, more) => (id, html, bad) => realLong(id, { ...realState(page), html, ...more }, bad);
+const realRow = (size) => (id, html, bad) => sheetPass(id, { ...REAL_BOARD, panels: ['Shipped'], size, html }, bad);
+const quietAt = (page) => (id, html, bad) => realQuiet(id, { ...realState(page), html }, bad);
+const realFile = (o) => (id, html, bad, file) => realHost({ width: 390, height: 844, file, ...o }, bad);
+const drawnAt = (page) => (id, html, bad) => chartsRead(id, { ...realState(page), level: 'still', size: '390x844', html }, bad);
+/** One fault for each new check, as BREAKS is for the sheet. */
+const REAL_BREAKS = [
+  ['2', 'facts', 'a bar of the story with another number', [['<th scope="row">30 Nov</th><td class="num">311</td>', '<th scope="row">30 Nov</th><td class="num">301</td>']], factsAt('real-story'), 'real-story'],
+  ['2', 'facts', 'a number of another row', [['<td class="num">127</td>', '<td class="num">41</td>']], factsAt('real-story'), 'real-story'],
+  ['2', 'facts', 'a claim in other words', [['Half of the issues merge within 11.4 hours.', 'Most issues merge within 11.4 hours.']], factsAt('real-story'), 'real-story'],
+  ['2', 'facts', 'one letter of a row title', [['Show the site icon on every', 'Show the site icon in every']], factsAt('real-work'), 'real-work'],
+  ['2', 'facts', 'a limit that the book does not have', [['data-target="90"', 'data-target="95"']], factsAt('real-runbook'), 'real-runbook'],
+  ['2', 'facts', 'a step that is gone', [['Coder turns that hung on HTTP 429 may need <code>connector cancel</code> afterwards.', '']], factsAt('real-runbook'), 'real-runbook'],
+  ['2', 'facts', 'a meter that answers with the words of another page', [['if (!parts[1] && !meter.dataset.words) return;', '']], (id, html, bad) => realRead(id, { ...realState('real-story'), size: PHONE, theme: 'light', html }, bad), 'real-story'],
+  ['3', 'integrity', 'the second line of the first chart 5% high', [["S(p.marks, 'path', { class: 'series-line', 'data-role': role, d: pathOf(pts, sw.step) });\n      if (sw.point !== 'none') {", "S(p.marks, 'path', { class: 'series-line', 'data-role': role, d: pathOf(k ? pts.map(([a, b]) => [a, b * 0.95]) : pts, sw.step) });\n      if (sw.point !== 'none') {"]], drawnAt('real-story'), 'real-story'],
+  ['4', 'long-break', 'a title that breaks at any letter', [['</body>', '<style>.row-title { word-break: break-all !important; }</style></body>']], longAt('real-work'), 'real-work'],
+  ['4', 'long-break', 'the long label in a narrow column', [['</body>', '<style>.spec > div { grid-template-columns: 30px 1fr !important; } .spec dt { overflow-wrap: anywhere; word-break: break-all; }</style></body>']], longAt('real-runbook'), 'real-runbook'],
+  ['4', 'long-cut', 'a title on one line with its end cut', [['</body>', '<style>.row-title { display: block; white-space: nowrap !important; overflow: hidden !important; }</style></body>']], longAt('real-work', { longest: true }), 'real-work'],
+  ['4', 'long-over', 'the facts of a row over its title', [['</body>', '<style>.row .row-facts { margin-top: -24px !important; }</style></body>']], longAt('real-work'), 'real-work'],
+  ['5', 'content', 'a sheet that keeps no facts', [['late.at(-1).append(body);', '']], realRow(PHONE), 'real-work'],
+  ['5', 'first-frame', 'a first frame that is not the row', [['Math.ceil(r.top) - y', 'Math.ceil(r.top) - y + 12']], realRow(PHONE), 'real-work'],
+  ['5', 'route', 'a route that starts at another stop', [["stop.setAttribute('aria-current', 'step');", '']], realRow(PHONE), 'real-work'],
+  ['5', 'sheet-facts', 'a review finding that is gone', [['Active warnings can suppress the regional screening note', ''], ['The answer loses the explanation that screening is scoped to the activity region.', '']], (id, html, bad) => realSheet(id, { size: PHONE, html }, bad), 'real-work'],
+  ['7', 'request', 'a picture from another address', [['</main>', '<img src="http://127.0.0.1:9/today.webp" alt=""></main>']], quietAt('real-story'), 'real-story'],
+  ['7', 'request', 'a script that asks when a row opens', [['</body>', "<script>addEventListener('click', () => { fetch('http://127.0.0.1:9/issue').catch(() => {}); });</script></body>"]], quietAt('real-work'), 'real-work'],
+  ['8', 'host', 'the file opens at Today on a phone', [['"start":"survey"', '"start":"today"', 'raw']], realFile(), 'frame'],
+  ['8', 'host', 'the grid does not open on a wide window', [['"startWide":"ten"', '"startWide":"one"', 'raw']], realFile({ width: 1440, height: 900 }), 'frame'],
+  ['8', 'host', 'a picture without its text', [['alt="${esc(p.alt)}"', 'alt=""', 'raw']], realFile(), 'frame'],
+  ['8', 'host', 'a picture without its line', [['<p>${esc(p.line)}</p>', '', 'raw']], realFile(), 'frame'],
+  ['8', 'host', 'a state that keeps the reading place', [['if (data.pictures && change.d && change.d !== state.d) place = 0;', '', 'raw']], realFile(), 'frame'],
+  ['8', 'host', 'a touch that does not work in a frame', [["on('pointerup', (e) => { if (finger(e) && touch) { nearest(e); letGo(); } });", '']], realFile(), 'frame'],
+  ['8', 'host', 'a row that opens no sheet in the sandboxed host', [['el.showModal();', '']], realFile({ sandbox: true }), 'artifact'],
+];
+
 /* ---- Run ------------------------------------------------------------- */
 
 await mkdir(EVIDENCE, { recursive: true });
@@ -2466,7 +3016,9 @@ try {
     if (withProof) await prove(id, 'sheet', BREAKS, 'console', 4);
     if (withCharts && !withChartProof) await checkCharts(id);
     if (withChartProof) await prove(id, 'charts', CHART_BREAKS, 'charts', 5);
-    if (withMotion || withStory || withSheet || withCharts) continue;
+    if (withReal && !withRealProof) await checkReal(id);
+    if (withRealProof) await prove(id, 'real', REAL_BREAKS, 'real-story', 6);
+    if (withMotion || withStory || withSheet || withCharts || withReal) continue;
     const before = failures.length;
     await checkDirection(id);
     console.log(`${id}: ${failures.length - before} failures`);
@@ -2484,10 +3036,11 @@ if (withMotion) report.motion = { ...report.motion, ...Object.fromEntries(ids.ma
 if (withStory) report.story = { ...report.story, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id && f.page === 'story') }])) };
 if (withSheet && !withProof) report.sheet = { ...report.sheet, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id && f.page === 'sheet') }])) };
 if (withCharts && !withChartProof) report.charts = { ...report.charts, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id && f.page === 'charts') }])) };
-if (!withMotion && !withStory && !withSheet && !withCharts) for (const id of ids) report.directions[id] = { states: 16, failures: failures.filter((f) => f.direction === id) };
+if (withReal && !withRealProof) report.real = { ...report.real, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id && /^real/.test(f.page)) }])) };
+if (!withMotion && !withStory && !withSheet && !withCharts && !withReal) for (const id of ids) report.directions[id] = { states: 16, failures: failures.filter((f) => f.direction === id) };
 if (withExplorer) report.explorer = { failures: failures.filter((f) => f.page === 'explorer') };
 report.content = { ...report.content, ...hashes };
-if (!withProof && !withChartProof) await writeFile(REPORT, `${JSON.stringify(report, null, 1)}\n`);
+if (!withProof && !withChartProof && !withRealProof) await writeFile(REPORT, `${JSON.stringify(report, null, 1)}\n`);
 
 for (const f of failures) console.log(`FAIL ${f.direction ?? ''} ${f.page} ${f.width ?? ''} ${f.theme ?? ''}${f.level ? ` ${f.level}` : ''} [${f.check}] ${f.detail}`);
 console.log(`${states} states, ${failures.length} failures`);

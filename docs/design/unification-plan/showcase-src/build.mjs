@@ -2,7 +2,7 @@
 // Builds ../showcase.html (one self-contained file), the standalone
 // specimens in dist/ and dist/showcase-artifact.html, the same explorer for a
 // host that frames it at a fixed size. Then one page for each later round
-// (round2.json to round5.json). See HOOKS.md "Build and verify".
+// (round2.json to round6.json). See HOOKS.md "Build and verify".
 //   node build.mjs            build everything
 //   node build.mjs ink manual write only the dist/ specimens of these directions
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -15,9 +15,9 @@ const read = (...p) => readFile(path.join(ROOT, ...p), 'utf8');
 
 const PAGES = ['report', 'explainer', 'decision', 'console'];
 /** Pages that only a later round shows. Each is built when its file exists. */
-const MORE_PAGES = ['story', 'charts'];
+const MORE_PAGES = ['story', 'charts', 'real-story', 'real-work', 'real-runbook'];
 /** Plate keeps one colourway per project, shown here as one per page. */
-const COLOURWAY = { report: 'jasper', explainer: 'peach', decision: 'russet', console: 'eosine', story: 'jasper', charts: 'jasper' };
+const COLOURWAY = { report: 'jasper', explainer: 'peach', decision: 'russet', console: 'eosine', story: 'jasper', charts: 'jasper', 'real-story': 'eosine', 'real-work': 'eosine', 'real-runbook': 'eosine' };
 
 const kebab = (s) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
@@ -132,7 +132,8 @@ const data = {
 };
 const json = JSON.stringify(data).replace(/</g, '\\u003c');
 const shell = await read('explorer', 'index.html');
-const parts = { css: await read('explorer', 'explorer.css'), data: json, js: await read('explorer', 'explorer.js') };
+// The contract at the head of explorer.js stays in the source.
+const parts = { css: await read('explorer', 'explorer.css'), data: json, js: (await read('explorer', 'explorer.js')).replace(/^\/\*[\s\S]*?\*\/\n/, '') };
 const fill = (page, from = parts) => Object.entries(from).reduce((text, [name, part]) => text.split(`/*${name}*/`).join(part), page);
 const html = fill(shell);
 const out = path.join(ROOT, '..', 'showcase.html');
@@ -151,9 +152,21 @@ await writeFile(path.join(ROOT, 'dist', 'showcase-artifact.html'), framed);
 
 /* A later round: the same shell with another list. Each entry is one
    direction with more attributes on its root, such as a level of motion. A
-   round can name its own pages, and attributes that one page adds. */
+   round can name its own pages, attributes that one page adds, and pictures
+   that stand in place of a page. */
+/** The size of a WebP picture, from its first bytes. */
+function sizeOf(b) {
+  if (b.toString('latin1', 12, 16) === 'VP8X') return { width: b.readUIntLE(24, 3) + 1, height: b.readUIntLE(27, 3) + 1 };
+  if (b.toString('latin1', 12, 16) === 'VP8 ') return { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
+  throw new Error('a picture of a round is a lossy WebP file');
+}
+/** The pictures of a round, each embedded once. They are twice their size on the page. */
+const picturesOf = async (round) => Object.fromEntries(await Promise.all(Object.entries(round.pictures).map(async ([id, list]) => [id, await Promise.all(list.map(async ({ file, ...words }) => {
+  const bytes = await readFile(path.join(ROOT, '..', 'evidence', file)), { width, height } = sizeOf(bytes);
+  return { ...words, width: width / 2, height: height / 2, src: `data:image/webp;base64,${bytes.toString('base64')}` };
+}))])));
 const pageData = (id, attrs) => ({ id, ...pages[id], colourway: COLOURWAY[id], html: content[id], ...(attrs ? { attrs } : {}) });
-for (const file of ['round2.json', 'round3.json', 'round4.json', 'round5.json']) {
+for (const file of ['round2.json', 'round3.json', 'round4.json', 'round5.json', 'round6.json']) {
   const text = await optional(file);
   if (!text) continue;
   const round = JSON.parse(text);
@@ -161,8 +174,10 @@ for (const file of ['round2.json', 'round3.json', 'round4.json', 'round5.json'])
   const ids = (round.pages ?? PAGES).filter((id) => content[id]);
   const roundData = {
     round: round.round,
+    ...(round.pictures ? { pictures: await picturesOf(round) } : {}),
     pages: ids.map((id) => pageData(id, round.pageAttrs?.[id])),
-    directions: round.variants.map((v) => ({ ...v, base: base.id, fonts: base.fonts, css: strip(base.css), grammar: strip(base.grammar) })),
+    directions: round.variants.map((v) => ({ ...v, base: base.id, fonts: base.fonts })),
+    base: { css: strip(base.css), grammar: strip(base.grammar) },
     pieces: data.pieces,
     ...(data.motion ? { motion: data.motion } : {}),
     ...(storyJs && ids.includes('story') ? { story: { js: storyJs } } : {}),

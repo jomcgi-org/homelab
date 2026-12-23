@@ -71,13 +71,13 @@ text on a sibling's plane, give the text its own `background` too.
 | Attribute | Values |
 | --- | --- |
 | `data-direction` | your id |
-| `data-page` | `report`, `explainer`, `decision`, `console`, `story` in round three, and `charts` in round five |
+| `data-page` | `report`, `explainer`, `decision`, `console`, `story` in round three, `charts` in round five, and `real-runbook`, `real-story` and `real-work` in round six |
 | `data-theme` | `light`, `dark`, or absent (follows the system) |
 | `data-colourway` | `jasper`, `peach`, `russet`, `eosine`. Plate has token values for it. Survey has them too, and uses them only with `data-colours="project"` |
 | `data-colours` | `project`, or absent. Survey only: the page takes the colourway of `data-colourway` |
 | `data-marks` | A list of `marker` and `overprint`, or absent. Survey only, block 4 of its file |
 | `data-motion` | The motion level. See "Motion" |
-| `data-rows` | `sheet`, or absent. A work row of the console opens as a sheet of its own. See "Sheet" |
+| `data-rows` | `sheet`, or absent. A work row opens as a sheet of its own. See "Sheet" |
 | `data-density` | `dense`, or absent. Lower charts, smaller gaps and key values only, for a page that a person opens many times a day. See "Charts on a phone" |
 | `data-embedded` | present on a tall specimen in the explorer grids, where the frame is as tall as its content. A viewport specimen (the One view) does not have it |
 
@@ -242,7 +242,8 @@ code > span.code-line`. Number the lines with a counter on `.code-line`.
 `data-state` shares the attribute but not these values.
 
 **Meter.** `div.meter > p.meter-label (b), div.meter-cells > i[data-on]`, or
-`div.meter-bar > i` when the maximum is over 40.
+`div.meter-bar > i` when the maximum is over 40. The bar answers a
+touch only if it has `data-words`.
 
 **Controls.** `button.btn[.primary]`, `div.actions`, `div.seg >
 button[aria-pressed]`, `div.tabs > button[role=tab][aria-selected] >
@@ -630,7 +631,7 @@ The piece needs these parts:
 | --- | --- |
 | `.state`, `.row-id`, `.row-title`, `.row-facts` in the `summary` | The head. A copy follows the row while the sheet is open |
 | `.row-body` | The facts and the actions. The script moves the element itself, so each listener and each receipt works as before. The close puts it back |
-| `data-name` on each tab panel of the board | The route and the "Back to" words. A stop takes the first word of the name. The panels in their order are the stops |
+| `data-name` on each tab panel of the board | The route and the "Back to" words. A stop takes the first word of the name, or `data-stop` if the panel has it. The panels in their order are the stops |
 
 ### Behaviour
 
@@ -724,7 +725,7 @@ text above the table is `figcaption.claim`, and the text under it is
 
 | Form | Markup | What it draws |
 | --- | --- | --- |
-| Line | `data-chart="line"` | One line. `data-target`, `data-target-label`, `data-note-at` and `data-note` add a target and a note |
+| Line | `data-chart="line"` | One line, or two with `data-label` on each head. `data-target`, `data-target-label`, `data-note-at` and `data-note` add a target and a note |
 | Line with a range | and `data-range="Low High"`, the names of two columns | One band in the tint of the focal hue, under the line. The two columns are not series: they have no label and no point |
 | Columns | `data-chart="bars"`, with `data-focal-at="Wed"` for one focal column | The other columns are ink |
 | Pairs | `data-chart="paired"` with `data-focal` | Two series. `data-label` on a head gives the label, which stands on a leader over one bar of its series |
@@ -778,8 +779,8 @@ No text goes under its floor: 12 px for a tick and 14 px for the rest.
 Block 7 of `directions/survey.css` holds the rules of the page. The contrast
 goes down from the focal data to the target, the context and the value lines.
 The block sets `--context` for the ink marks, `--range-tint` for the band and
-`--range-ink` for the tint of an ink panel. It applies to `data-page="charts"`
-only.
+`--range-ink` for the tint of an ink panel. It applies to `data-page="charts"` and
+to the real pages.
 
 ### Verify and film
 
@@ -801,4 +802,117 @@ node film.mjs charts plotted --at scrub --n 6 --rows "1 2 3 4 5"      # in the p
 - The words of a gap do not print if they are wider than the gap.
 - A chart that answers a touch takes a sideways drag. A sideways scroll of the
   page cannot start on it.
+- The checks ran in headless Chromium only.
+
+## Real pages
+
+Round six takes three pages that people use today and builds each one again with
+these pieces and the same facts: `real-runbook`, `real-story` and `real-work` in
+`content/`. The explorer shows a picture of today's page beside each one.
+
+```mermaid
+flowchart LR
+  L[Live page] -->|capture.mjs| P[Picture in evidence/]
+  L -->|capture.mjs| S[content/real-snapshot.json]
+  S -->|real.mjs| C[content/real-*.html]
+  P -->|build.mjs| R[Round file]
+  C -->|build.mjs| R
+  S -->|verify.mjs --real| V[Same facts]
+  C --> V
+```
+
+### Author contract
+
+`real.mjs` writes the three pages from the snapshot. Change a page there and
+run it again.
+
+```sh
+node real.mjs               # the three pages
+node real.mjs real-story    # one page
+```
+
+- Each number, title, label and sentence comes from `real-snapshot.json`. Copy a
+  text letter by letter. An em-dash becomes a comma or a colon.
+- Leave out a part that today's page does not have, such as a target.
+- The names of parts and controls are the page's own words. The list is
+  `OWN_WORDS` in `verify.mjs`: "Issues by state", "Check", "Grant", "Window",
+  "Search by key or title" and some more. None of them holds a number.
+- A row title prints in full. Put `<wbr>` after a slash or an underscore of a long
+  path, so that a line ends there and not in a word.
+- Write each tab panel without `hidden`. The script hides the other panels, and
+  a reader without script gets them all.
+
+### Parts for real text
+
+Each part works in every direction.
+
+| Part | Effect |
+| --- | --- |
+| `data-label` on a head of `data-chart="line"` with two series | The label at the end of that line. Without it the second line has no name. Two labels that would touch move apart |
+| More than 20 rows in a line | Only the last value has a point |
+| `data-state="stopped"` | A cross in the second ink. The work ended, and nothing failed |
+| `dl.spec.over` | The name stands over a long value. A value can hold a list |
+| `h3` in `.row-body` | A head between two parts of a sheet |
+| `.tabs.tall` | On a phone the count stands under the name, so four tabs fit in 390 px |
+| `data-stop` on a tab panel | The name of the panel on the route of the sheet. Empty: the state is no stage of the work, and its sheet has no route |
+| `[data-filter-project]`, `[data-filter-text]`, `[data-filter-needs]` | Each filter is optional |
+| A row in `.split` | It keeps its phone form and one column of facts on a wide window |
+| `a` in a text, and `code` outside `pre` | A link is ink with an underline. Code has the mono family at 0.86 of the text |
+
+Block 8 of `directions/survey.css` has what Survey adds: a meter bar in the
+focal colour, an upright step where the step has no title, and a target line
+that stays lighter than the focal line in Eosine.
+
+### Pictures in a round
+
+A round file can name `pictures`: for each page a list of `file` (in
+`../evidence/`), `line` and `alt`. A variant with `"picture": true` shows them in
+place of the page, each under its line. `build.mjs` embeds a picture once. A
+change of state then starts at the top of the page, because a picture and a page
+have no place in common. `round.content` replaces the words about the content in
+the sheet of facts.
+
+### Capture
+
+```sh
+node capture.mjs --runbook http://127.0.0.1:PORT/ --issue HOME-1244
+```
+
+It opens `/factory`, `/factory/work` and one issue page of `https://jomcgi.dev` one
+after the other, with GET, at 390 by 844 and 2x, light and with reduced motion.
+It waits until the page says that all records are there. It writes the four pictures and
+`real-snapshot.json` in one run. `--runbook` is the address of a runbook server on
+this machine that has test values. The program takes a row out of the picture and
+the facts if its title holds a marker that this repository must not have, and
+the snapshot has the count. `--profile <dir>` keeps the browser cache between two
+runs. No other script uses the network for these pages.
+
+### Verify and film
+
+```sh
+node verify.mjs survey --real                  # the three pages and the round, and 2 contact sheets
+node verify.mjs survey --real --only 'long'    # only the states whose line has this pattern
+node verify.mjs survey --prove-real            # plant 25 faults: each check must see its own
+node film.mjs real-work --sheet open --row HOME-1244
+```
+
+The checks of `--charts` and `--sheet` take a page and its attributes. The rules
+that belong to the chart sheet only are its count of figures, the length of a claim and the word
+"Source:". A real page keeps the words of today.
+
+### Known limits
+
+- The pages are a copy of one moment. They do not load data.
+- A commit hash of 40 letters breaks over two lines on a phone. The check for
+  long text lets a hash break and nothing else.
+- A value line stands on a whole pixel. A point lower than 11 px has the check
+  of 1 px and no lie factor, because half a pixel is 5% of its height.
+- `/factory/work` has no record on the live site. The two lists of `/factory`
+  are today's work list.
+- The rows of `real-work` are 33 of 1,367. The search finds only these rows.
+- Only HOME-1244 has its issue page. The sheet of each other row holds the facts
+  of the list and is almost empty.
+- A line puts its rows at equal steps. A day that the data does not have takes
+  no space, and the burn-up of `real-story` has no 23 and no 27 November.
+- A row with an open sheet has no address of its own.
 - The checks ran in headless Chromium only.

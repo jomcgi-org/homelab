@@ -703,6 +703,8 @@
   /** A meter answers with its two counts in words. */
   function bindMeter(meter) {
     const parts = $$('i', meter), { value, max, words = 'in use, free' } = meter.dataset, [used, free] = words.split(', ');
+    // A long bar answers only with words of its own.
+    if (!parts[1] && !meter.dataset.words) return;
     follow(meter, meter, {
       last: 1,
       where: (e) => {

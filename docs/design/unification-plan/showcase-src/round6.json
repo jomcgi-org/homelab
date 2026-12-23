@@ -1,0 +1,77 @@
+{
+  "base": "survey",
+  "file": "survey-round-6",
+  "title": "Survey, round six: three real pages",
+  "search": "An explorer of one page design, called Survey, on three live pages: the factory story of jomcgi.dev, its work list with one issue, and a runbook for an alert. In the first state a picture shows the page of today. In the second state the page is rebuilt in Survey with the same facts. Choose a state (today or Survey), a page, light or dark, and phone or desktop. The story and the work list have real content of 23 December 2026. The runbook has its real steps and test values.",
+  "pages": ["real-story", "real-work", "real-runbook"],
+  "pageAttrs": {
+    "real-story": { "data-motion": "plotted" },
+    "real-work": { "data-motion": "quiet", "data-density": "dense", "data-rows": "sheet" },
+    "real-runbook": { "data-motion": "quiet", "data-density": "dense" }
+  },
+  "sheet": true,
+  "pictures": {
+    "real-story": [
+      { "file": "today-story-390.webp", "line": "jomcgi.dev/factory, 23 Dec 2026, 17:28 UTC. A picture: it does not answer a touch.", "alt": "Picture of the page jomcgi.dev/factory of today at 390 px: its headline, a grid of one square for each of 1367 issues, five charts and two lists of issues." }
+    ],
+    "real-work": [
+      { "file": "today-work-390.webp", "line": "The two lists of jomcgi.dev/factory, 23 Dec 2026, 17:28 UTC. The address /factory/work has no record on the live site. A picture: it does not answer a touch.", "alt": "Picture of the two issue lists of today at 390 px: 12 issues of work in progress and 11 issues that merged." },
+      { "file": "today-issue-390.webp", "line": "The page of one issue: jomcgi.dev/factory/issues/HOME-1244, 23 Dec 2026, 17:28 UTC.", "alt": "Picture of the issue page HOME-1244 of today at 390 px: its state, its pull request, its brief and its history with three review rounds." }
+    ],
+    "real-runbook": [
+      { "file": "today-runbook-390.webp", "line": "The runbook page FactoryCodexQuotaLow from a test server, 23 Dec 2026, 17:28 UTC, with test values. A picture: it does not answer a touch.", "alt": "Picture of the runbook page FactoryCodexQuotaLow of today at 390 px: the check fails, and the label of the grant window breaks into one letter on each line." }
+    ]
+  },
+  "round": {
+    "noun": "state",
+    "plural": "states",
+    "count": "two",
+    "start": "survey",
+    "startWide": "ten",
+    "screens": true,
+    "store": "showcase-round6-shortlist",
+    "motion": true,
+    "labels": { "ruleChanges": "Rule change it needs", "type": "Length", "lineage": "Taken from" },
+    "content": "Story and Work: real content of jomcgi.dev, 23 December 2026. Runbook: the real steps and limit, with test values.",
+    "gridNote": "First screens of the page of today and of the same page in Survey, at 390 px. Choose one to open it, then change the page above."
+  },
+  "variants": [
+    {
+      "id": "today",
+      "number": "A",
+      "name": "Today",
+      "picture": true,
+      "thesis": "The live page as a phone shows it. This is a picture: it scrolls, but it does not answer a touch.",
+      "moves": [
+        "Story: the headline, a grid of 1,367 squares, five charts, then two lists of 12 issues.",
+        "Work: the two lists stand at the end of the story page, and an issue has a page of its own.",
+        "Runbook: the check, the grant window, a line without a scale, then the steps as one block of text."
+      ],
+      "bestFor": "The whole record. Each issue has a square to open, and its page holds every turn of its session.",
+      "weakestAt": "A phone. The grid is 1,000 px high, more than a whole screen, the dates of the first chart print over each other, and the grant label of the runbook breaks into 33 lines of one letter.",
+      "ruleChanges": "None.",
+      "type": "At 390 px the story is 6,114 px long, the two lists 2,542 px, the issue 2,371 px and the runbook 1,681 px.",
+      "lineage": "The live site and the runbook server. One row is out of the pictures, because its title holds a name that this public file must not have."
+    },
+    {
+      "id": "survey",
+      "number": "B",
+      "name": "Survey",
+      "attrs": {
+        "data-marks": "marker overprint",
+        "data-colours": "project"
+      },
+      "thesis": "The same facts on the pieces of Survey. Each page starts with what its reader came for.",
+      "moves": [
+        "Story: one bar and four ranked bars say what the 1,367 squares say. The first chart names its two lines at their ends.",
+        "Work: four tabs hold the states, and the search takes a key or a title. A tap on a row opens its sheet. HOME-1244, the last row of the Shipped tab, has its brief and its review rounds there.",
+        "Runbook: the value stands beside its limit, and the steps come second, as a route. The past hour has the limit as a line."
+      ],
+      "bestFor": "One look on a phone. The state of all issues is on the first screen, and a row says its full title.",
+      "weakestAt": "The single issue. The bars do not show which issue is where, or how old it is. The work list holds 33 of 1,367 issues here, and only HOME-1244 has its brief, so the sheet of each other row is almost empty. The turns of a session are not on it.",
+      "ruleChanges": "A meter with more than 40 units is a bar in the focal colour. A step without a title is upright, because it is an instruction.",
+      "type": "At 390 px the story is 4,009 px long, the work list 1,359 px, the sheet of HOME-1244 2,028 px and the runbook 1,329 px. The story shows 10 issues in its two lists, today it shows 24.",
+      "lineage": "The report of round five for the story, and the console of round four for the other two pages."
+    }
+  ]
+}

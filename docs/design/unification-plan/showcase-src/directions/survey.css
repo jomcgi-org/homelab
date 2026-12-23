@@ -435,12 +435,12 @@
   .sheet .row-body { margin: 0; padding: 0; background: none; }
 }
 
-/* Block 7: chart sheet grammar. One frame for each plot, one tint for a
+/* Block 7: chart sheet grammar. A real page (block 8) has it too. One frame for each plot, one tint for a
    range. On this sheet the contrast steps down from the focal data: target,
    context, value line. In Jasper the full green and the full line colour
    stand over the focal hue, so each has a little paper in it. */
-[data-direction="survey"][data-page="charts"]:not([data-density]) { --chart-values: all; }
-[data-direction="survey"] .page[data-page="charts"] {
+[data-direction="survey"]:is([data-page="charts"], [data-page^="real-"]):not([data-density]) { --chart-values: all; }
+[data-direction="survey"] .page:is([data-page="charts"], [data-page^="real-"]) {
   --sheet: "F";
   --context: color-mix(in oklab, var(--line) 78%, var(--surface));
   .target { stroke: color-mix(in oklab, var(--third) 88%, var(--surface)); }
@@ -467,13 +467,42 @@
   .section-body > .grid + .figure { margin-top: calc(var(--u) * 6); }
 }
 @media (min-width: 760px) {
-  [data-direction="survey"] .page[data-page="charts"] :is(.split, .split:has(> .section)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-direction="survey"] .page:is([data-page="charts"], [data-page^="real-"]) :is(.split, .split:has(> .section)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   [data-direction="survey"][data-density="dense"] { --section-gap: 40px; }
   /* Two figures side by side: the frames start on one line. */
-  [data-direction="survey"] .page[data-page="charts"] .grid.two {
+  [data-direction="survey"] .page:is([data-page="charts"], [data-page^="real-"]) .grid.two {
     row-gap: 0;
     > .figure { display: grid; grid-row: span 3; grid-template-rows: subgrid; align-items: start; }
     .claim { align-self: end; }
   }
 }
-@media print { [data-direction="survey"] .page[data-page="charts"] .figure { break-inside: avoid; } }
+@media print { [data-direction="survey"] .page:is([data-page="charts"], [data-page^="real-"]) .figure { break-inside: avoid; } }
+
+/* Block 8: what a real page asked for. Its content is from a live page. */
+[data-direction="survey"] {
+  .page[data-page="real-story"] { --sheet: "G"; }
+  .page[data-page="real-work"] { --sheet: "H"; }
+  .page[data-page="real-runbook"] { --sheet: "I"; }
+
+  /* A sheet with no comment under its title. */
+  .hero:not(:has(> .lede)) h1 { margin-bottom: calc(var(--u) * 4); }
+  /* A meter with too many units for squares is one bar of data. */
+  .meter-bar { height: 14px; }
+  .meter-bar i { background: var(--focal); }
+  .split:has(> .meter) { --chart-row-size: 34; row-gap: calc(var(--u) * 4); }
+  /* In Eosine too, the focal line is darker. */
+  .page[data-page^="real-"] .target { stroke: color-mix(in oklab, var(--third) 81%, var(--surface)); }
+  /* A step without a title is an instruction, and so not in italics. */
+  .steps > li > p:first-child { padding-top: 2px; font: 400 var(--read-size) / var(--read-leading) var(--font-text); }
+  .timeline .payload p { margin-bottom: calc(var(--u) * 3); font: 400 var(--read-size) / 1.5 var(--font-text); }
+  .timeline .payload summary { margin-inline: 0; padding-inline: 0; }
+  .spec.over dt { font-weight: 600; color: var(--ink); }
+}
+@media (min-width: 760px) {
+  /* One number has the whole line. */
+  [data-direction="survey"] .stats:has(> .stat:only-child) { grid-template-columns: minmax(0, 1fr); }
+  /* Long facts have the whole sheet. */
+  [data-direction="survey"] [data-page="real-work"] .sheet .spec { grid-template-columns: minmax(0, 1fr); }
+  /* A head stays on one line. The title of a sheet does not. */
+  [data-direction="survey"] .sheet-title { white-space: normal; }
+}

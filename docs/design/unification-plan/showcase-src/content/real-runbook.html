@@ -1,0 +1,78 @@
+<main class="page" data-page="real-runbook">
+  <header class="hero">
+    <p class="kicker"><span class="kicker-name">Runbook</span> <span class="kicker-rev">test values</span></p>
+    <h1>FactoryCodexQuotaLow</h1>
+    <p class="lede">The values on this page are test values. The limit and the steps are from the runbook.</p>
+    <dl class="meta">
+      <div data-k="state"><dt>Check</dt><dd><span class="state" data-state="failed">Fail</span></dd></div>
+      <div data-k="grant"><dt>Grant</dt><dd>codex-primary</dd></div>
+      <div data-k="window"><dt>Window</dt><dd>weekly</dd></div>
+      <div data-k="reset"><dt>Reset</dt><dd><time datetime="2026-12-25T22:28:00+00:00">25 Dec 2026, 22:28 UTC</time></dd></div>
+    </dl>
+  </header>
+
+  <section class="section">
+    <div class="section-head"><h2>Current check</h2></div>
+    <div class="section-body">
+      <dl class="stats">
+        <div class="stat lead">
+          <dt>codex-primary, weekly</dt>
+          <dd class="value">92.4</dd>
+          <dd class="delta">limit 90</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Operator steps</h2></div>
+    <div class="section-body">
+      <ol class="steps">
+        <li><p>Read the grant's usage on the broker's metrics: <code>factory_<wbr>broker_<wbr>grant_<wbr>quota_<wbr>used_<wbr>percent</code> and <code>factory_<wbr>broker_<wbr>quota_<wbr>resets_<wbr>at_<wbr>seconds</code> (Prometheus, port-forward <code>svc/<wbr>prometheus</code> 9090).</p></li>
+        <li><p>A person resets the plan or logs the broker in to another account (<code>projects/<wbr>factory/<wbr>broker</code>, device login).</p></li>
+        <li><p>Coder turns that hung on HTTP 429 may need <code>connector cancel</code> afterwards.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <div class="split">
+    <section class="section">
+      <div class="section-head"><h2>Past hour</h2></div>
+      <div class="section-body">
+        <figure class="figure">
+          <figcaption class="claim">84.6 to 92.4</figcaption>
+          <table class="table" data-chart="line" data-focal="codex-primary, weekly" data-target="90" data-target-label="limit 90">
+            <caption>Past hour, every five minutes, UTC</caption>
+            <thead><tr><th scope="col">Time</th><th scope="col" class="num">codex-primary, weekly</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">16:28</th><td class="num">84.6</td></tr>
+              <tr><th scope="row">16:33</th><td class="num">86.0</td></tr>
+              <tr><th scope="row">16:38</th><td class="num">86.7</td></tr>
+              <tr><th scope="row">16:43</th><td class="num">86.5</td></tr>
+              <tr><th scope="row">16:48</th><td class="num">86.4</td></tr>
+              <tr><th scope="row">16:53</th><td class="num">87.1</td></tr>
+              <tr><th scope="row">16:58</th><td class="num">88.5</td></tr>
+              <tr><th scope="row">17:03</th><td class="num">89.9</td></tr>
+              <tr><th scope="row">17:08</th><td class="num">90.6</td></tr>
+              <tr><th scope="row">17:13</th><td class="num">90.4</td></tr>
+              <tr><th scope="row">17:18</th><td class="num">90.3</td></tr>
+              <tr><th scope="row">17:23</th><td class="num">91.0</td></tr>
+              <tr><th scope="row">17:28</th><td class="num">92.4</td></tr>
+            </tbody>
+          </table>
+          <p class="source">codex-primary, weekly · every five minutes, UTC</p>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head"><h2>Codex grant windows</h2></div>
+      <div class="section-body">
+        <dl class="spec">
+          <div><dt>codex-primary, weekly</dt><dd><strong>92.4%</strong></dd></div>
+          <div><dt>Reset</dt><dd><time datetime="2026-12-25T22:28:00+00:00">25 Dec 2026, 22:28 UTC</time></dd></div>
+        </dl>
+      </div>
+    </section>
+  </div>
+</main>

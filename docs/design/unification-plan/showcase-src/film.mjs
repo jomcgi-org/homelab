@@ -7,6 +7,8 @@
 //   node film.mjs story plotted --at step --n 4   the change into step 4
 //   node film.mjs --sheet open                    a row grows into its sheet
 //        open | close | drag, on the console page at the quiet level
+//   node film.mjs real-work --sheet open --row HOME-1244
+//        the same on another page with rows: name the row
 //   --at arrive | chart | route | tabs | unfold | dispatch | scrub
 //        and on the story page: step | scene | steps
 //        scene: the scroll from one scene to the next, --n 2 for the second.
@@ -19,7 +21,8 @@
 //   --direction   another direction; the default is survey
 // It writes ../evidence/motion-<page>-<level>-<at>.webp, with the theme, the
 // width and --n in the name if they are not the default. A sheet strip is
-// ../evidence/motion-sheet-<open, close or drag>.webp. Build first.
+// ../evidence/motion-sheet-<open, close or drag>.webp, or motion-real-sheet-...
+// for the page real-work. Build first.
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -74,7 +77,7 @@ try {
     const animate = Element.prototype.animate;
     window.held = [];
     Element.prototype.animate = function (...args) { const a = animate.apply(this, args); if (window.hold) { a.pause(); a.currentTime = 0; window.held.push(a); } return a; };
-  }, { 'data-rows': 'sheet', 'data-marks': options.marks ?? 'marker overprint', 'data-colours': 'project' });
+  }, { 'data-rows': 'sheet', 'data-marks': options.marks ?? 'marker overprint', 'data-colours': 'project', ...(page === 'real-work' && { 'data-density': 'dense' }) });
   const query = `?motion=${level}&theme=${theme}${at === 'arrive' ? '&hold=1' : ''}`;
   await tab.goto(`${pathToFileURL(path.join(ROOT, 'dist', `${direction}-${page}.html`))}${query}`, { waitUntil: 'load' });
   await tab.evaluate(() => document.fonts.ready);
@@ -112,7 +115,9 @@ try {
       await tab.evaluate(() => { window.hold = false; for (const a of window.held.splice(0)) if (a.playState !== 'idle') a.finish(); });
       await calm();
     };
-    const row = '#panel-running .row:nth-child(4) summary';
+    const row = options.row ? `.row[data-id="${options.row}"] summary` : '#panel-running .row:nth-child(4) summary';
+    // The row can be in another tab.
+    if (options.row) await tab.$eval(row, (e) => document.getElementById(e.closest('[role="tabpanel"]').getAttribute('aria-labelledby')).click());
     await tab.$eval(row, (e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await calm();
     if (options.sheet === 'open') {
@@ -230,7 +235,7 @@ try {
     if (data.length <= LIMIT) break;
   }
   const more = [direction !== 'survey' && direction, theme !== 'light' && theme, width !== 390 && width, options.marks && 'marks', options.density, nth && options.n].filter(Boolean).map((x) => `-${x}`).join('');
-  const file = path.join(EVIDENCE, options.sheet ? `motion-sheet-${options.sheet}${more}.webp` : `motion-${page}-${level}-${at}${more}.webp`);
+  const file = path.join(EVIDENCE, options.sheet ? `motion-${page === 'real-work' ? 'real-' : ''}sheet-${options.sheet}${more}.webp` : `motion-${page}-${level}-${at}${more}.webp`);
   await mkdir(EVIDENCE, { recursive: true });
   await writeFile(file, data);
   console.log(`${path.relative(path.join(ROOT, '..'), file)} ${box.width}×${box.height} q${quality} ${(data.length / 1000).toFixed(0)} kB`);

@@ -354,6 +354,21 @@ claim of 8 to 14 words, one chart and one source line.
 
 HOOKS.md "Charts on a phone" has the author contract.
 
+### 6.7 Real pages: "Runbook", "Story", "Work"
+
+Round six only. These three pages are not invented. Each number, title and
+sentence is on a page of today, and `content/real-snapshot.json` has them all
+with the address and the time of the capture. The runbook has its real steps
+and limit, with test values.
+
+| Page | Today | Register | It starts with |
+| --- | --- | --- | --- |
+| `real-runbook` | The runbook `FactoryCodexQuotaLow` | `quiet`, dense | The failed check and the value beside its limit, then the operator steps as a route, then the past hour and the grant windows |
+| `real-story` | `https://jomcgi.dev/factory` | `plotted`, roomy | "993 of 1367 issues shipped." and the four states of all issues, then the five charts and the two lists |
+| `real-work` | The two lists of `/factory`, and the page of HOME-1244 | `quiet`, dense, `data-rows="sheet"` | Four tabs with their counts, a search and 33 rows. The sheet of HOME-1244 has its brief, its pull request and its review rounds |
+
+HOOKS.md "Real pages" has the author contract.
+
 ## 7. The ten directions
 
 Each direction: thesis, lineage, type, ground and ink, structure, colour
@@ -884,6 +899,13 @@ built.
   view at A, and on a wide window with the first screens of both at 390 px,
   so that the two heights of a chart compare at their own size. `build.mjs`
   writes `../survey-round-5.html` and `dist/survey-round-5-artifact.html`.
+- **Round six.** `round6.json` shows the three real pages at two states. A Today
+  is a picture of the live page at 390 px. It scrolls, it does not answer a
+  touch, and one line over it gives the address and the time. B Survey is the
+  page of section 6.7. On a phone the round starts in the One view at B on
+  the story, and on a wide window with the first screens of both side by side.
+  A change of state starts at the top of the page. `build.mjs` writes
+  `../survey-round-6.html` and `dist/survey-round-6-artifact.html`.
 - The explorer itself passes section 3 at 360 px.
 
 ## 9. Rule changes a direction needs (state them in the explorer)
@@ -948,6 +970,10 @@ the fit of each text, the length of each mark against its number, the order of
 the contrasts, the values rule, touch, sort, keys, motion, print, the page
 without script and the round file. `--prove-charts` plants one fault at a time
 and asks that the right check sees it.
+`verify.mjs <direction> --real` checks the three real pages: the audit of this
+section, each fact against the snapshot, the chart checks on each chart, long
+titles, the sheet of a real row, the page without script and in print, no
+request, and the round file. `--prove-real` plants the faults for them.
 
 Write `verify-report.json` and a contact sheet per direction
 (`../evidence/showcase-<id>.webp`: the four pages at 390 px, light and dark)

@@ -567,8 +567,10 @@ and [story.js](showcase-src/story.js) for the story piece, and
 the sheet. [HOOKS.md](showcase-src/HOOKS.md) lists the hooks.
 [survey-round-2.html](survey-round-2.html) shows the four levels on the Survey
 pages, [survey-round-3.html](survey-round-3.html) shows the story page,
-[survey-round-4.html](survey-round-4.html) shows the sheet and
-[survey-round-5.html](survey-round-5.html) shows the touch on each chart form.
+[survey-round-4.html](survey-round-4.html) shows the sheet,
+[survey-round-5.html](survey-round-5.html) shows the touch on each chart form
+and [survey-round-6.html](survey-round-6.html) shows Plotted and Quiet on
+three real pages.
 Joe chose the default on 2026-12-23 (D16): Plotted for a page that shares
 information, Quiet for a console.
 
@@ -610,7 +612,7 @@ Each phase ships by itself. A later phase does not block an earlier one.
 
 | Phase | Outcome | Main work | Exit check |
 | --- | --- | --- | --- |
-| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D19 | Read the showcase and the rounds on a phone. D1 and D16 to D19 are done | Decisions recorded in `docs/visuals.md` |
+| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D20 | Read the showcase and the rounds on a phone. D1 and D16 to D19 are done | Decisions recorded in `docs/visuals.md` |
 | P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
 | P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
 | P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
@@ -771,6 +773,19 @@ choice brings these rules to `docs/visuals.md`, to record in P1:
 
 The other options were roomy on every page and dense on every page.
 
+**D20. Does the story get a compact grid of its issues?** Today's story page
+opens with one square for each of 1,367 issues, and on a phone the grid is
+about 1,000 px high. [Round six](survey-round-6.html) gives the same four
+counts in 240 px, with one bar and four ranked bars, and it loses the single
+issue ([the question](02-aesthetic-directions.md#round-six-three-real-pages)).
+A grid is a ninth chart form for the kit: one mark for each item. Its four
+states need four marks, and the guide caps a chart at three hues (section 11),
+so a mock must tell the states apart by shape and tint.
+1. Mock a compact grid next: the four counts, and squares small enough for
+   one phone screen.
+2. The bars are enough.
+3. The bars at the top, and the full grid of today further down the page.
+
 ### Before P4
 
 **D7. When is Roam the default?**
@@ -832,6 +847,9 @@ the landing page, runbooks, the join page and two Grimoire themes.
 | Font payload of Survey | 207 KiB for three families ([02](02-aesthetic-directions.md#what-each-direction-asks-joe-to-change)) |
 | Pages behind sign-in were not audited | The landing page, live runbooks, viewers, Grafana and real artifacts |
 | The showcase's live host is a simulation | It shows the states. It proves nothing about Roam |
+| A sheet has one height | Round six: the sheet of a row with few facts is almost empty on a phone. Open. The sheet needs a height that follows its content, or the list must load the whole record |
+| A line has no time scale | Round six: a line puts its rows at equal steps, so a day that the data does not have takes no space. Open. The line form needs a time scale before P2 |
+| Tabs without script | The console page of rounds one to five shows only one of its four tabs without script. The author contract now forbids it ([HOOKS.md](showcase-src/HOOKS.md#real-pages)). P2 fixes it in `house-3` |
 
 ## 14. What this folder already proves
 
@@ -869,4 +887,12 @@ the landing page, runbooks, the join page and two Grimoire themes.
   agrees with its number: the lie factor is 0.999 to 1.036. A touch, a key and
   a sort give the numbers of the table. Each of 43 planted faults was seen by
   its check.
+- **Real pages.** [survey-round-6.html](survey-round-6.html) builds three
+  live pages again from the same pieces and the facts of today: a story, a
+  work list with one issue, and a runbook. Real text broke ten things in the
+  kit. The fixes and four new parts added 1.8 kB to the pieces. The real
+  checks passed 107 states with 0 failures: each number, title and sentence
+  agrees with the snapshot of the page of today. Each of 25 planted faults was
+  seen by its check. On a phone the story is 4,009 px long, and the page of
+  today is 6,114 px.
 - **The choice.** Joe chose Survey from the showcase, on a phone (D1).

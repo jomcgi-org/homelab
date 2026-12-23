@@ -31,12 +31,13 @@
 
   /* 1. The parts */
 
-  /** One stop for each panel of the board. */
+  /** One stop for each panel of the board. data-stop is its name on the
+      route. An empty one says that the panel is no stop. */
   function route(panel) {
     let state = 'done';
-    const list = h('ol', 'sheet-route', ...$$(PANEL, panel.parentElement).map((p) => {
+    const list = h('ol', 'sheet-route', ...$$(`${PANEL}:not([data-stop=""])`, panel.parentElement).map((p) => {
       if (p === panel) state = 'now';
-      const stop = h('li', '', h('span', 'sheet-stop', p.dataset.name.split(' ')[0]), h('span', 'step-state', state));
+      const stop = h('li', '', h('span', 'sheet-stop', p.dataset.stop ?? p.dataset.name.split(' ')[0]), h('span', 'step-state', state));
       stop.dataset.state = state;
       if (p === panel) { stop.setAttribute('aria-current', 'step'); state = 'next'; }
       return stop;
@@ -50,7 +51,7 @@
     const back = h('button', 'btn sheet-back', panel ? `Back to ${panel.dataset.name}` : 'Back');
     const id = h('span', 'row-id'), state = h('span', 'state'), title = h('h2', 'sheet-title'), facts = h('p', 'row-facts');
     const bar = h('div', 'sheet-bar', back, id, hidden(h('span', 'sheet-grip')));
-    const late = [...(panel ? [route(panel)] : []), h('div', 'sheet-body')];
+    const late = [...(panel && panel.dataset.stop !== '' ? [route(panel)] : []), h('div', 'sheet-body')];
     const view = h('div', 'sheet-view', h('div', 'sheet-head', state, title, facts), ...late);
     const frame = hidden(h('div', 'sheet-frame')), dim = hidden(h('div', 'sheet-dim'));
     const el = h('dialog', 'sheet', bar, view, frame);
@@ -84,7 +85,8 @@
   function mirror() {
     for (const [sel, el] of s.pairs) {
       const from = $(sel, s.summary);
-      if (el.textContent !== from.textContent) el.textContent = from.textContent;
+      // The nodes, not the text: a <wbr> in a long path stays.
+      if (el.innerHTML !== from.innerHTML) el.replaceChildren(...from.cloneNode(true).childNodes);
       if (from.dataset.state) el.dataset.state = from.dataset.state;
     }
   }
@@ -215,7 +217,7 @@
       e.preventDefault();
       view.scrollBy(0, SCROLL[e.key] * view.clientHeight);
     } else if (e.key === 'Tab') {
-      const stops = $$(':is(a[href], button, input, select, textarea, [tabindex="0"]):not(:disabled)', el).filter((b) => b.checkVisibility());
+      const stops = $$(':is(a[href], button, summary, input, select, textarea, [tabindex="0"]):not(:disabled)', el).filter((b) => b.checkVisibility());
       const at = stops.indexOf(document.activeElement);
       if (at >= 0 && stops[at + (e.shiftKey ? -1 : 1)]) return;
       e.preventDefault();

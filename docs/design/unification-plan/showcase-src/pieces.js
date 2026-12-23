@@ -329,8 +329,10 @@
     const fv = d.rows.map((r) => r.values[focalIdx]);
     // The first and the last row that hold a number.
     const start = fv.findIndex(known), end = fv.findLastIndex(known);
-    const lastText = d.rows[end].texts[focalIdx];
-    const right = Math.max(16, p.measure('endpoint-label', lastText) + (sw.endpoint === 'boxed' ? 26 : 18));
+    // A series with data-label says its name at its end.
+    const lastText = d.series[focalIdx].label ?? d.rows[end].texts[focalIdx];
+    const names = d.series.map((s, k) => (k !== focalIdx && s.label) || '');
+    const right = Math.max(16, ...names.map((t) => t && p.measure('series-label', t) + 18), p.measure('endpoint-label', lastText) + (sw.endpoint === 'boxed' ? 26 : 18));
     const x0 = left, x1 = W - right;
     const x = (i) => x0 + 14 + ((x1 - x0 - 14) * i) / (n - 1);
     const y = (v) => top + ((hi - v) / (hi - lo)) * (H - top - bottom);
@@ -362,7 +364,8 @@
       if (sw.point !== 'none') {
         const stop = pts.findLastIndex((q) => known(q[1]));
         pts.forEach(([a, b], i) => {
-          if (!known(b)) return;
+          // Over 20 rows the points would be a string of beads: only the end has one.
+          if (!known(b) || (n > 20 && i !== stop)) return;
           const z = sw.pointSize * (i === stop ? 1.25 : 1);
           if (sw.point === 'square') S(p.marks, 'rect', { class: 'point', 'data-role': role, 'data-last': i === stop ? '' : null, x: a - z, y: b - z, width: 2 * z, height: 2 * z });
           else S(p.marks, 'circle', { class: 'point', 'data-role': role, 'data-last': i === stop ? '' : null, cx: a, cy: b, r: z });
@@ -386,6 +389,11 @@
     if (sw.endpoint === 'disc') S(p.marks, 'circle', { class: 'endpoint-disc point', 'data-role': 'focal', cx: ex, cy: ey, r: sw.pointSize * 1.9 });
     const boxed = sw.endpoint === 'boxed' && S(p.front, 'rect', { class: 'endpoint-box' });
     const lab = p.label('endpoint-label', ex + (boxed ? 16 : 12), ey + 5 + near * (boxed ? 16 : 9), lastText, { 'data-role': 'focal' });
+    const said = names.flatMap((t, k) => {
+      const i = d.rows.findLastIndex((r) => known(r.values[k])), at = y(d.rows[i].values[k]), off = at - ey;
+      // Two ends that meet: the name moves away from the focal one.
+      return t ? [p.label('series-label', x(i) + 12, 5 + (Math.abs(off) < 20 ? ey + 20 * (Math.sign(off) || 1) : at), t, { 'data-role': 'comparison' })] : [];
+    });
     if (boxed) for (const [k, v] of Object.entries({ x: lab.x0 - 6, y: lab.y0 - 2, width: lab.w + 12, height: lab.y1 - lab.y0 + 4 })) boxed.setAttribute(k, v.toFixed(1));
     if (d.note) {
       const i = d.rows.findIndex((r) => r.name === d.note.at);
@@ -401,7 +409,7 @@
       const others = d.series.flatMap((_, k) => (k === focalIdx ? [] : [d.rows.map((r, i) => [x(i), y(r.values[k])])]));
       const crossed = (b) => others.some((pts) => pts.some(([a, v], i) => i && [0, 0.25, 0.5, 0.75, 1].some((s) => { const at = b.x0 + b.w * s, t = (at - pts[i - 1][0]) / (a - pts[i - 1][0]); return t >= 0 && t <= 1 && Math.abs(pts[i - 1][1] * (1 - t) + v * t - (b.y0 + b.y1) / 2) < 10; })));
       const print = (rows) => {
-        const done = [first, lab, goal, note, ...gaps].filter(Boolean), extra = [];
+        const done = [first, lab, goal, note, ...said, ...gaps].filter(Boolean), extra = [];
         for (const i of rows) {
           if (i === start || i === end || !known(fv[i])) continue;
           // Over the point, or under it where the line comes down from both sides.
@@ -840,8 +848,10 @@
       filter.project = b.dataset.filterProject;
       apply();
     }));
-    $('[data-filter-text]', board).addEventListener('input', (e) => { filter.text = e.target.value; apply(); });
-    $('[data-filter-needs]', board).addEventListener('change', (e) => { filter.needs = e.target.checked; apply(); });
+    $('[data-filter-text]', board)?.addEventListener('input', (e) => { filter.text = e.target.value; apply(); });
+    $('[data-filter-needs]', board)?.addEventListener('change', (e) => { filter.needs = e.target.checked; apply(); });
+    // A page can leave every panel open: then no script shows them all.
+    for (const t of tabs) panelOf(t).hidden = t !== current();
     apply();
   }
 

@@ -5,13 +5,18 @@
                    the root after those of the entry, and win
      directions[]  a directions.json entry + { fonts: [family], css, grammar }
                    css = @layer order and tokens, grammar = directions/<id>.css
+     base          { css, grammar } of a round: its entries share them
      pieces        { css, js }
      motion        optional { js }: the motion layer, a script of its own
      story         optional { js }: the story piece, for the page "story"
      sheet         optional { js }: the sheet piece, for a page with rows
      fonts         { family: [{ css: "font-family:..;..", data: base64 }] }
+     pictures      optional { page id: [{ src, width, height, line, alt }] }:
+                   an entry with picture: true shows these in place of the
+                   page, each under its line. A picture answers no touch.
      round         optional. Another list for the same shell: { noun, plural,
-                   count, start, startWide, store, motion, labels, screens }.
+                   count, start, startWide, store, motion, labels, screens,
+                   content }. content: what the note says of the content.
                    An entry of directions[] can then carry { base, attrs,
                    moves }: the direction that draws it, and more attributes
                    for its root. screens: on a wide screen every specimen
@@ -62,7 +67,7 @@
   const CHOICES = {
     d: data.directions.map((d) => [d.id, `${d.number} ${d.name}`]),
     a: data.pages.map((p) => [p.id, p.tab]),
-    v: [['one', 'One'], ['four', 'Four pages'], ['ten', ALL]],
+    v: [['one', 'One'], ['four', data.pages.length === 3 ? 'Three pages' : 'Four pages'], ['ten', ALL]],
     t: [['light', 'Light'], ['dark', 'Dark'], ['both', 'Both']],
     f: [['phone', 'Phone'], ['desktop', 'Desktop']],
     c: [['live', 'Live'], ['offline', 'Offline']],
@@ -93,6 +98,8 @@
   function set(change) {
     const view = state.v;
     scrolls[view] = scrollY;
+    // A picture has no parts in common with the page: start at the top.
+    if (data.pictures && change.d && change.d !== state.d) place = 0;
     Object.assign(state, change);
     const hash = `#${new URLSearchParams(state)}`;
     // A new view is a step in the history: Back returns from One to the grid.
@@ -176,6 +183,7 @@
       });
       cfg.start = () => go(cfg.place);
     }
+    if (cfg.picture && !cfg.viewport) new ResizeObserver(() => tell('height', { height: document.body.offsetHeight })).observe(document.body);
     // A page with a motion layer waits for the explorer to show its frame.
     if (cfg.rate && cfg.rate !== '1') window.Motion?.rate?.(+cfg.rate);
     addEventListener('message', (e) => {
@@ -190,22 +198,26 @@
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const frame = () => Promise.race([new Promise((r) => requestAnimationFrame(r)), wait(60)]);
     void document.body.offsetHeight;
-    Promise.race([document.fonts.ready, wait(2500)]).then(frame).then(frame).then(() => { cfg.start?.(); tell('ready'); });
+    Promise.race([Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]), wait(2500)]).then(frame).then(frame).then(() => { cfg.start?.(); tell('ready'); });
   }
 
   const fontCss = (families) => families.flatMap((f) => data.fonts[f].map((face) => `@font-face{${face.css};src:url(data:font/woff2;base64,${face.data}) format("woff2")}`)).join('');
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   function documentFor(item) {
-    const { id, d, page, tall } = item;
+    const { id, d, page, tall } = item, { css, grammar } = data.base ?? d;
     // A page can set an attribute again: a console keeps the quiet level.
     const more = Object.entries({ ...d.attrs, ...page.attrs }).map(([k, v]) => ` ${k}="${v}"`).join('') + (R.motion ? ' data-motion-hold' : '');
     const attrs = `lang="en" ${tall ? `data-embedded data-frame="${id}" ` : ''}data-direction="${d.base ?? d.id}" data-page="${page.id}" data-colourway="${page.colourway}" data-theme="${item.theme}"${more}`;
     // A phone has no scrollbar that takes width. In the full-screen phone view
     // a scroll must not pull the page that holds the frame.
     const screen = tall ? '' : `html{scrollbar-width:none;overscroll-behavior:${phoneForm.matches && !hosted ? 'contain' : 'auto'}}`;
-    const cfg = { id, viewport: !tall, offline: state.c === 'offline', place, rate: state.r };
+    const cfg = { id, picture: !!d.picture, viewport: !tall, offline: state.c === 'offline', place, rate: state.r };
     item.sent = sentTo(item);
-    return `<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(`${page.title} · ${d.name}`)}</title><style>${fontCss(d.fonts)}</style><style>${d.css}</style><style>${data.pieces.css}</style><style>${d.grammar}</style><style>${screen}</style></head><body>${page.html}<script>${data.pieces.js}<\/script>${data.motion ? `<script>${data.motion.js}<\/script>` : ''}${data.story && page.id === 'story' ? `<script>${data.story.js}<\/script>` : ''}${data.sheet && page.html.includes('class="rows"') ? `<script>${data.sheet.js}<\/script>` : ''}<script>(${bridge})(${JSON.stringify(cfg)})<\/script></body></html>`;
+    if (d.picture) {
+      const parts = data.pictures[page.id].map((p) => `<section class="section"><p>${esc(p.line)}</p><img src="${p.src}" width="${p.width}" height="${p.height}" alt="${esc(p.alt)}"></section>`).join('');
+      return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(`${page.title} · ${d.name}`)}</title><style>body{margin:0 auto;max-width:390px;color:#1b1b1b;background:#fff;font:14px/1.45 system-ui,sans-serif}p{margin:0;padding:10px 16px;background:#e9e9e6}img{display:block;width:100%;height:auto}${screen}</style></head><body>${parts}<script>(${bridge})(${JSON.stringify(cfg)})<\/script></body></html>`;
+    }
+    return `<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(`${page.title} · ${d.name}`)}</title><style>${fontCss(d.fonts)}</style><style>${css}</style><style>${data.pieces.css}</style><style>${grammar}</style><style>${screen}</style></head><body>${page.html}<script>${data.pieces.js}<\/script>${data.motion ? `<script>${data.motion.js}<\/script>` : ''}${data.story && page.id === 'story' ? `<script>${data.story.js}<\/script>` : ''}${data.sheet && page.html.includes('class="rows"') ? `<script>${data.sheet.js}<\/script>` : ''}<script>(${bridge})(${JSON.stringify(cfg)})<\/script></body></html>`;
   }
 
   /* ---- Frames --------------------------------------------------------- */
@@ -451,7 +463,7 @@
 
   function facts(d) {
     const L = { moves: 'What moves', bestFor: 'Best for', weakestAt: 'Weakest at', ruleChanges: 'Rule changes it needs', type: 'Type', lineage: 'Lineage', ...R.labels };
-    const list = [...Object.keys(L).filter((k) => d[k]).map((k) => [L[k], d[k]]), ['Content', 'Sample pages. Do not read the numbers as real results.']];
+    const list = [...Object.keys(L).filter((k) => d[k]).map((k) => [L[k], d[k]]), ['Content', R.content ?? 'Sample pages. Do not read the numbers as real results.']];
     return el('dl', { className: 'facts' }, ...list.map(([name, value]) => {
       const dd = Array.isArray(value) ? el('dd', {}, el('ul', {}, ...value.map((v) => el('li', { textContent: v })))) : el('dd', { textContent: value });
       return el('div', {}, el('dt', { textContent: name }), dd);

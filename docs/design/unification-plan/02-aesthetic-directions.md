@@ -239,6 +239,103 @@ of columns prints no value of its second series, and a touch gives it.
 Joe chose **the split** (D19): the roomy chart for a page that shares
 information, and the dense chart for a console. It is the split of D16.
 
+## Round six: three real pages
+
+[survey-round-6.html](survey-round-6.html) takes three pages that people use
+today and builds each one again in Survey with the same facts. Each number,
+title, label and sentence is on the page of today or in its data
+([contract](showcase-src/HOOKS.md#real-pages)). The story and the work list
+have the content of `jomcgi.dev/factory` on 23 December 2026 at 17:28 UTC. The
+runbook has its real steps and limit, with test values.
+
+| State | It shows |
+| --- | --- |
+| A Today | A picture of the live page at 390 px. It scrolls, and it does not answer a touch |
+| B **Survey** | The same facts on the pieces of Survey, with each choice that Joe made: Plotted and roomy for the story, Quiet and dense for the work list and the runbook, the sheet and the three marks |
+
+| Page | Today, at 390 px | In Survey, at 390 px |
+| --- | --- | --- |
+| Story | The headline, a grid of one square for each of 1,367 issues, five charts, then two lists of 12 issues. 6,114 px | The headline and the four states of all issues on the first screen, the five charts, then two lists of 5 issues. 4,009 px |
+| Work | The two lists at the end of the story page, 2,542 px. An issue has a page of its own: 2,371 px for HOME-1244 | Four tabs with their counts, a search and 33 rows, 1,359 px. A tap on a row opens its sheet. The sheet of HOME-1244 has its brief, its pull request and its review rounds, 2,028 px |
+| Runbook | The check, the grant window, a line without a scale, then the steps as one block of text. 1,681 px | The failed check, the value beside its limit, the steps as a route of three, then the past hour with the limit as a line. 1,329 px |
+
+The contact sheets show each pair
+([phone](evidence/survey-real.webp),
+[desktop](evidence/survey-real-desktop.webp)), and a film strip shows
+[the sheet of HOME-1244 as it opens](evidence/motion-real-sheet-open.webp).
+
+**Where each side is better**, for a reader on a phone:
+
+| Page | Survey | Today |
+| --- | --- | --- |
+| Story | The state of all issues is on the first screen. The dates of the first chart read, and both of its lines have a name. Each bar of the time to merge has its name | One square for each issue shows its place and its age, and a tap opens it. The bars do not show which issue is where |
+| Work | A reader selects a state and searches by key or title. A title prints in full | All 1,367 issues are behind "Show all", and an issue has an address of its own. The rebuild has 33 rows, and only HOME-1244 has its issue |
+| Runbook | The grant label reads: today it breaks into 33 lines of one letter. The steps come second, as a route, and the chart has a scale | The past hour has a point for each minute. The rebuild has each fifth minute |
+
+**What real text asked of the kit.** Sample text was kind to the pieces. Real
+text broke ten things, and the kit now has a fix for each:
+
+- The second line of a chart had no name.
+- Four tabs with their counts did not fit in 390 px.
+- A row in half of a wide page broke its title letter by letter.
+- A lone number on a wide page broke the name beside it.
+- The wide sheet cut its title and put long facts into two narrow columns.
+- The route of a sheet named "In review" as "In", and counted "Stopped" as a
+  stage of the work.
+- A link was browser blue.
+- In Eosine the target line was darker than the focal line.
+- A touch on the bar of all issues gave the words of a quota meter, which are
+  false there.
+- Without script a reader got only one of the tabs. The console page of the
+  rounds before has the same fault.
+
+The kit got four small parts: a stopped state, a name over a long value, tabs
+with the count under the name, and a route name for each tab. Pieces grew by
+1.8 kB.
+
+**The open question is the grid.** Today's story opens with one square for
+each of 1,367 issues, oldest first. It is the signature of the page, and on a
+phone it is about 1,000 px high. The rebuild gives the same four counts in
+240 px, with one bar and four ranked bars. It loses the single issue. A
+compact grid could keep both: the four counts at the top, and squares small
+enough for one phone screen (D20).
+
+**The capture saw three findings of the audit again**
+([7.1](01-inventory-and-ux-audit.md#71-findings)). A cold load of `/factory`
+asked for about 2,500 records at once, about 2,150 requests failed, and the
+page said for about a minute that the story was not available (U2, U4). The
+grant label of the runbook breaks into one letter on each line (U1), and the
+dates of the burn-up print over each other (U5). One fact is new: the address
+`/factory/work` has no record, so the site has no work list of its own.
+
+The pages copy the page of today also where it is odd. The headline says 993
+shipped and the first chart says 807 merged. The issue names "Review round 4"
+twice.
+
+The round has five limits. The pages are a copy of one moment and load no
+data. Only HOME-1244 has its issue, so the sheet of each other row is almost
+empty: a sheet needs a height that follows its content. A line puts its rows
+at equal steps, so the two days that the burn-up data does not have take no
+space. A commit hash of 40 letters breaks over two lines. The checks ran in
+headless Chromium only.
+
+### How to judge round six
+
+1. **Open the file on the phone.** It starts on the Story page, at B Survey.
+   On a wide screen it opens with the first screens of Today and Survey side
+   by side, at phone size.
+2. **Read the first screen**, then step to A Today with the arrow. It is a
+   picture of the live page. Step back to B.
+3. **Scroll the story.** Each chart draws once and answers a touch.
+4. **Change the page to Work.** Select a tab, and search for a key. Then open
+   the Shipped tab and tap HOME-1244, the last row: its sheet has the brief
+   and the review rounds. Open a finding.
+5. **Change the page to Runbook.** The first screen must say what fails and
+   what to do.
+6. **Switch to dark.**
+7. **Choose**: does Survey hold on real pages, and does the story get a
+   compact grid (D20)?
+
 ## What to look at next
 
 Joe asked what else to look at. The list is in the order that the creative
@@ -249,7 +346,7 @@ sample or real content, phone first.
 | --- | --- | --- | --- |
 | 1 | Motion | His favourite sites feel clean because of how they move. Round one had almost no motion | Round two, ready now. Round three adds the story page |
 | 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five showed each chart form of the house at 390 px, at two densities. Joe took the split (D19) |
-| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Joe chose this look next. Three live pages rebuilt in Survey at the chosen level, each beside the page of today |
+| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six, ready now: three live pages rebuilt in Survey, each beside a picture of the page of today |
 | 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
 | 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Each piece in its loading, empty, late and failed state, with the move between the states |
 | 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |

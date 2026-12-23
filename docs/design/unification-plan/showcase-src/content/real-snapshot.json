@@ -1,0 +1,1054 @@
+{
+ "note": "Written by capture.mjs. The pages real-runbook, real-story and real-work take each fact from this file.",
+ "story": {
+  "url": "https://jomcgi.dev/factory",
+  "at": "2026-12-23T17:28:38.154Z",
+  "title": "993 of 1367 issues shipped.",
+  "lede": "A software factory: coding agents take each issue from its brief, through review, to a merged pull request. Updated 23 Dec 2026, 16:55 UTC.",
+  "grid": "One square for each issue, oldest first, newest on the right.",
+  "states": {
+   "Working": 24,
+   "In review": 63,
+   "Shipped": 993,
+   "Stopped": 287
+  },
+  "headings": [
+   "The project",
+   "The numbers",
+   "Work in progress",
+   "Recently merged"
+  ],
+  "project": {
+   "name": "Homelab",
+   "state": "Working",
+   "label": "73% 993 shipped of 1367 issues"
+  },
+  "figures": [
+   {
+    "name": "Scope and delivery",
+    "headline": "807 of 1367 issues have merged since 14 Nov 2026.",
+    "caption": "Scope and delivery, issues",
+    "head": [
+     "Date",
+     "Merged",
+     "Scope"
+    ],
+    "rows": [
+     [
+      "14 Nov",
+      "7",
+      "9"
+     ],
+     [
+      "15 Nov",
+      "18",
+      "69"
+     ],
+     [
+      "16 Nov",
+      "33",
+      "85"
+     ],
+     [
+      "17 Nov",
+      "49",
+      "115"
+     ],
+     [
+      "18 Nov",
+      "73",
+      "191"
+     ],
+     [
+      "19 Nov",
+      "104",
+      "228"
+     ],
+     [
+      "20 Nov",
+      "116",
+      "257"
+     ],
+     [
+      "21 Nov",
+      "126",
+      "265"
+     ],
+     [
+      "22 Nov",
+      "145",
+      "278"
+     ],
+     [
+      "24 Nov",
+      "164",
+      "284"
+     ],
+     [
+      "25 Nov",
+      "183",
+      "305"
+     ],
+     [
+      "26 Nov",
+      "183",
+      "311"
+     ],
+     [
+      "28 Nov",
+      "185",
+      "320"
+     ],
+     [
+      "29 Nov",
+      "186",
+      "325"
+     ],
+     [
+      "30 Nov",
+      "186",
+      "326"
+     ],
+     [
+      "1 Dec",
+      "252",
+      "429"
+     ],
+     [
+      "2 Dec",
+      "280",
+      "603"
+     ],
+     [
+      "3 Dec",
+      "315",
+      "639"
+     ],
+     [
+      "4 Dec",
+      "449",
+      "776"
+     ],
+     [
+      "5 Dec",
+      "496",
+      "828"
+     ],
+     [
+      "6 Dec",
+      "497",
+      "838"
+     ],
+     [
+      "7 Dec",
+      "516",
+      "859"
+     ],
+     [
+      "8 Dec",
+      "518",
+      "868"
+     ],
+     [
+      "9 Dec",
+      "550",
+      "891"
+     ],
+     [
+      "10 Dec",
+      "558",
+      "906"
+     ],
+     [
+      "11 Dec",
+      "584",
+      "927"
+     ],
+     [
+      "12 Dec",
+      "807",
+      "1367"
+     ]
+    ]
+   },
+   {
+    "name": "Merged per week",
+    "headline": "310 issues merged in the week of 7 Dec, after 311 the week before.",
+    "caption": "Merged per week, issues",
+    "head": [
+     "Week",
+     "issues"
+    ],
+    "rows": [
+     [
+      "9 Nov",
+      "18"
+     ],
+     [
+      "16 Nov",
+      "127"
+     ],
+     [
+      "23 Nov",
+      "41"
+     ],
+     [
+      "30 Nov",
+      "311"
+     ],
+     [
+      "7 Dec",
+      "310"
+     ]
+    ]
+   },
+   {
+    "name": "Issue-to-merge time",
+    "headline": "Half of the issues merge within 11.4 hours.",
+    "measured": "807 issues measured",
+    "caption": "Issue-to-merge time, issues",
+    "head": [
+     "Time from issue to merge",
+     "issues"
+    ],
+    "rows": [
+     [
+      "Under 6 h",
+      "331"
+     ],
+     [
+      "6–12 h",
+      "77"
+     ],
+     [
+      "12–24 h",
+      "75"
+     ],
+     [
+      "1–2 d",
+      "128"
+     ],
+     [
+      "2–4 d",
+      "73"
+     ],
+     [
+      "Over 4 d",
+      "123"
+     ]
+    ]
+   },
+   {
+    "name": "Review rounds per PR",
+    "headline": "A typical PR takes 2 review rounds.",
+    "measured": "807 PRs measured",
+    "caption": "Review rounds per PR, PRs",
+    "head": [
+     "Review rounds",
+     "PRs"
+    ],
+    "rows": [
+     [
+      "1",
+      "350"
+     ],
+     [
+      "2",
+      "128"
+     ],
+     [
+      "3",
+      "66"
+     ],
+     [
+      "4",
+      "43"
+     ],
+     [
+      "5",
+      "38"
+     ],
+     [
+      "6",
+      "33"
+     ],
+     [
+      "7",
+      "141"
+     ],
+     [
+      "8",
+      "8"
+     ]
+    ]
+   },
+   {
+    "name": "First-pass review rate",
+    "headline": "70.6% of PRs passed review the first time in the week of 7 Dec.",
+    "caption": "First-pass review rate, %",
+    "head": [
+     "Week",
+     "%"
+    ],
+    "rows": [
+     [
+      "9 Nov",
+      "33.3%"
+     ],
+     [
+      "16 Nov",
+      "7.9%"
+     ],
+     [
+      "23 Nov",
+      "4.9%"
+     ],
+     [
+      "30 Nov",
+      "36.3%"
+     ],
+     [
+      "7 Dec",
+      "70.6%"
+     ]
+    ]
+   }
+  ],
+  "lists": [
+   {
+    "title": "Work in progress",
+    "count": "87",
+    "shown": "12 of 87 shown"
+   },
+   {
+    "title": "Recently merged",
+    "count": "807",
+    "shown": "12 of 807 shown"
+   }
+  ]
+ },
+ "work": {
+  "url": "https://jomcgi.dev/factory",
+  "at": "2026-12-23T17:28:38.154Z",
+  "absent": {
+   "url": "https://jomcgi.dev/factory/work",
+   "at": "2026-12-23T17:28:46.774Z",
+   "text": "Record not available The published snapshot has no record at /factory/work. Go to the Factory overview"
+  },
+  "total": 1367,
+  "leftOut": {
+   "picture": 1,
+   "titles": 3
+  },
+  "longest": "Design blueprint: cross-audit synthesis ranking the top 25 highest-impact, lowest-effort reliability and security fixes across all 2026-12-12 audits",
+  "rows": [
+   {
+    "key": "HOME-1246",
+    "title": "Show the site icon on every jomcgi.dev page",
+    "state": "Working",
+    "opened": "2 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-177",
+    "title": "Let Renovate update every image pin under the home-cluster platform",
+    "state": "Working",
+    "opened": "17 Nov",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2468",
+    "title": "Add edge-case Go unit tests in projects/scotland-connector/internal/walks",
+    "state": "Working",
+    "opened": "12 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2471",
+    "title": "Add edge-case Go unit tests in projects/shared/go/tokenbroker/broker",
+    "state": "Working",
+    "opened": "12 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2472",
+    "title": "Add edge-case Go unit tests in projects/shared/go/tokenbroker/metrics",
+    "state": "Working",
+    "opened": "12 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2473",
+    "title": "Add edge-case Go unit tests in projects/shared/go/tokenbroker/store",
+    "state": "Working",
+    "opened": "12 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2474",
+    "title": "Add edge-case Go unit tests in projects/shared/helm/factory-library/admission",
+    "state": "Working",
+    "opened": "12 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2475",
+    "title": "Add edge-case Go unit tests in projects/trips/export",
+    "state": "Working",
+    "opened": "12 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-1090",
+    "title": "Activate HOME-1050: Record the model and service tier for factory Codex calls",
+    "state": "In review",
+    "opened": "1 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-1113",
+    "title": "Activate HOME-1070: Stage hill filters for Scotland plan and check",
+    "state": "In review",
+    "opened": "1 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-1154",
+    "title": "Activate HOME-908: Server-locked Hindsight recall for the homelab agent (HOME-905 slice 3)",
+    "state": "In review",
+    "opened": "2 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-1158",
+    "title": "Activate HOME-927: Build a code-runner fork template for agent scripts",
+    "state": "In review",
+    "opened": "2 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-1369",
+    "title": "Activate HOME-1208: Run two CoreDNS replicas on different nodes",
+    "state": "In review",
+    "opened": "2 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-1372",
+    "title": "Activate HOME-858: Replace hand-built site widgets with Astryx components",
+    "state": "In review",
+    "opened": "2 Dec",
+    "pullRequests": [
+     {
+      "number": 9291,
+      "title": "refactor(site): use Astryx buttons for Trips actions and view selection"
+     }
+    ],
+    "reviews": 2
+   },
+   {
+    "key": "HOME-1373",
+    "title": "Activate HOME-949: Keep refused Bosun messages out of normal memory and archives",
+    "state": "In review",
+    "opened": "2 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-1398",
+    "title": "Activate HOME-1261: Make alert-relay honour Discord 429 and send each alert once",
+    "state": "In review",
+    "opened": "3 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2366",
+    "title": "Design blueprint: egress-scan false-positive/false-negative balance, detector performance, and fail-closed incident handling",
+    "state": "Shipped",
+    "opened": "12 Dec",
+    "merged": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10142,
+      "title": "docs(substrate): design egress scanner tuning and incident checks"
+     }
+    ],
+    "reviews": 1
+   },
+   {
+    "key": "HOME-2374",
+    "title": "Invariant audit: verify every FACT-* invariant marker in projects/factory/connector against its tests and callers",
+    "state": "Shipped",
+    "opened": "12 Dec",
+    "merged": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10150,
+      "title": "docs(factory): audit connector invariant markers and test coverage"
+     }
+    ],
+    "reviews": 1
+   },
+   {
+    "key": "HOME-2375",
+    "title": "Invariant audit: verify every invariant marker and security boundary in projects/factory/broker",
+    "state": "Shipped",
+    "opened": "12 Dec",
+    "merged": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10151,
+      "title": "docs(factory): audit broker invariants and credential boundaries"
+     }
+    ],
+    "reviews": 1
+   },
+   {
+    "key": "HOME-2301",
+    "title": "Add edge-case unit tests in projects/home-cluster/platform/t3-ate/protocol",
+    "state": "Shipped",
+    "opened": "12 Dec",
+    "merged": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10103,
+      "title": "test(protocol): cover wire compatibility and ID boundaries"
+     }
+    ],
+    "reviews": 1
+   },
+   {
+    "key": "HOME-2298",
+    "title": "Add edge-case unit tests in projects/home-cluster/platform/substrate/egress-scan/detect",
+    "state": "Shipped",
+    "opened": "12 Dec",
+    "merged": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10102,
+      "title": "test(egress-scan): cover byte limits and report-only findings"
+     }
+    ],
+    "reviews": 1
+   },
+   {
+    "key": "HOME-2306",
+    "title": "Add edge-case unit tests in projects/scotland-connector/internal/mcp",
+    "state": "Shipped",
+    "opened": "12 Dec",
+    "merged": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10104,
+      "title": "test(scotland-connector): cover tool validation and forecast errors"
+     }
+    ],
+    "reviews": 1
+   },
+   {
+    "key": "HOME-2305",
+    "title": "Add edge-case unit tests in projects/scotland-connector/internal/camping",
+    "state": "Shipped",
+    "opened": "12 Dec",
+    "merged": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10096,
+      "title": "test(camping): cover embedded boundary lookups"
+     }
+    ],
+    "reviews": 1
+   },
+   {
+    "key": "HOME-2300",
+    "title": "Add edge-case unit tests in projects/home-cluster/platform/t3-ate/acp",
+    "state": "Shipped",
+    "opened": "12 Dec",
+    "merged": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10097,
+      "title": "test(acp): cover final JSON-RPC frames at EOF"
+     }
+    ],
+    "reviews": 1
+   },
+   {
+    "key": "HOME-1244",
+    "title": "Say that Met Office warnings were screened once per answer",
+    "state": "Shipped",
+    "opened": "2 Dec",
+    "merged": "4 Dec",
+    "pullRequests": [
+     {
+      "number": 9197,
+      "title": "fix(scotland-connector): report warning screening once per answer"
+     }
+    ],
+    "reviews": 3
+   },
+   {
+    "key": "HOME-2483",
+    "title": "Add edge-case Python unit tests in projects/factory/reviewer/eval",
+    "state": "Stopped",
+    "opened": "12 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2477",
+    "title": "Add edge-case Python unit tests in projects/factory/arbiter-notices",
+    "state": "Stopped",
+    "opened": "12 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2458",
+    "title": "Add edge-case Go unit tests in projects/scotland-connector/cmd/hikes-writer",
+    "state": "Stopped",
+    "opened": "12 Dec",
+    "pullRequests": [],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2448",
+    "title": "Add edge-case Go unit tests in projects/factory/reviewer/review",
+    "state": "Stopped",
+    "opened": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10222,
+      "title": "test(reviewer): cover diff, waiver and retry boundaries"
+     }
+    ],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2447",
+    "title": "Add edge-case Go unit tests in projects/factory/reviewer/cmd/reviewer",
+    "state": "Stopped",
+    "opened": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10214,
+      "title": "test(reviewer): cover CLI, config and shutdown failures"
+     }
+    ],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2442",
+    "title": "Add edge-case Go unit tests in projects/factory/connector/store",
+    "state": "Stopped",
+    "opened": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10220,
+      "title": "test(store): cover lease expiry and outbox page boundaries"
+     }
+    ],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2441",
+    "title": "Add edge-case Go unit tests in projects/factory/connector/migrations",
+    "state": "Stopped",
+    "opened": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10219,
+      "title": "test(factory): cover migration dependencies and reader inventory boundaries"
+     }
+    ],
+    "reviews": 0
+   },
+   {
+    "key": "HOME-2439",
+    "title": "Add edge-case Go unit tests in projects/factory/connector/github",
+    "state": "Stopped",
+    "opened": "12 Dec",
+    "pullRequests": [
+     {
+      "number": 10218,
+      "title": "test(connector): cover GitHub client response boundaries"
+     }
+    ],
+    "reviews": 0
+   }
+  ]
+ },
+ "issue": {
+  "url": "https://jomcgi.dev/factory/issues/HOME-1244",
+  "at": "2026-12-23T17:28:50.146Z",
+  "description": "**Problem:** With no warning in force, every verdict reason ends with \"Met Office warnings are screened for the activity region.\" A live five-item `check` held the sentence 16 times, and a default `plan` holds it on every walk, site and day note. The reason should say what decided the verdict.\n\n**Goal:** An answer states warning coverage once, and a reason names warnings only when one changed or limited the verdict.\n\n**Decisions:** When coverage is complete and no warning applies, leave the sentence out of each `why` and put one line in `meta.notes`. Keep the full text in any reason where a warning caps or changes the verdict, and where coverage is unknown or stale. Do the same for `light`.\n\n**Out of scope:** The warning rules, the five-minute staleness bound, the producer.\n\n**Done when:**\n- [ ] A plan and a check fixture with full coverage and no warning hold the sentence once, in `meta.notes`.\n- [ ] A fixture with a Yellow warning keeps the warning text in the affected reason.\n- [ ] A fixture with stale coverage keeps the unknown-coverage text in each affected reason.",
+  "goalId": "home",
+  "key": "HOME-1244",
+  "kind": "issue",
+  "pullRequests": [
+   {
+    "number": 9197,
+    "title": "fix(scotland-connector): report warning screening once per answer"
+   }
+  ],
+  "state": "Shipped",
+  "timeline": [
+   {
+    "at": "2026-12-02T21:35:15.286Z",
+    "kind": "opened",
+    "text": "Issue opened"
+   },
+   {
+    "at": "2026-12-02T22:36:06.219Z",
+    "kind": "session",
+    "text": "Session turn",
+    "turn": 1
+   },
+   {
+    "at": "2026-12-02T22:36:06.219Z",
+    "kind": "session",
+    "text": "Session turn",
+    "turn": 2
+   },
+   {
+    "at": "2026-12-02T22:36:06.219Z",
+    "kind": "session",
+    "text": "Session turn",
+    "turn": 3
+   },
+   {
+    "at": "2026-12-02T22:37:27.200Z",
+    "kind": "pullRequest",
+    "prNumber": 9197,
+    "text": "Pull request opened"
+   },
+   {
+    "at": "2026-12-03T11:11:03.000Z",
+    "findings": "2 blocking findings (1 high, 1 medium)\n\nReviewed all six changed files at 2e11d568d97b73e1349d418d84abed0649963f6d against the merge base with origin/main. Traced the warning screen through Check, Plan and Light, and verified that the modified regression test is registered in the Bazel target. No PR code was executed.\n\n### Blocking\n\n- **high** HOME-1244: stated problem not addressed (`HOME-1244:goal`): The goal check found that the PR does not address the stated problem of HOME-1244. The goal check's reasons are private, because the issue is: docs/agents/reference.md \"Private goal reasons\" says how to read them.\n\n- **medium** `projects/scotland-connector/internal/connector/warnings.go:63` Active warnings can suppress the regional screening note (`projects/scotland-connector/internal/connector/warnings.go:correctness`): Instances: connector/warnings.go warningScreen.annotate, shared by Check, Plan and Light. When a fresh regional feed has an Amber warning covering every screened interval in an answer, the cached warning verdicts are No. The new Go-only condition omits the metadata note, and Apply no longer attaches it to individual reasons. The answer loses the explanation that screening is scoped to the activity region. Track successful regional coverage independently of warning severity and test an answer where every screened interval has an active warning.",
+    "kind": "review",
+    "outcome": "Changes requested",
+    "prNumber": 9197,
+    "round": 1,
+    "text": "Changes requested"
+   },
+   {
+    "at": "2026-12-04T02:13:30.000Z",
+    "findings": "No blocking findings\n\nReviewed all nine changed files at 73d9577bd440c978dd7b995256bb7955c574ae63 against the merge base with origin/main. Traced the warning cache through Check, Plan and Light and verified that the affected test files are registered in Bazel. The review was static.\n\nNo findings.",
+    "kind": "review",
+    "outcome": "Approved",
+    "prNumber": 9197,
+    "round": 4,
+    "text": "Review approved"
+   },
+   {
+    "at": "2026-12-04T03:17:24.000Z",
+    "findings": "No blocking findings\n\nReviewed head 62bf586b7a16ce85c40b6d92ae8e94a00930def3 against merge base 68aa7cb287830890bd3053fab7163ec2514b5f29. Traced warning screening through Check, Plan, and Light. Light now appends the regional coverage note after setting its standard notes, so the note survives into the response. Verified that the changed tests are registered in Bazel. Review was static.\n\nNo findings.",
+    "kind": "review",
+    "outcome": "Approved",
+    "prNumber": 9197,
+    "round": 4,
+    "text": "Review approved"
+   },
+   {
+    "at": "2026-12-04T03:29:58.000Z",
+    "kind": "merged",
+    "prNumber": 9197,
+    "text": "Pull request merged"
+   }
+  ],
+  "title": "Say that Met Office warnings were screened once per answer",
+  "words": "jomcgi.dev\nMenu\nSkip to factory content\nFactory\n/\nHomelab\n/\nHOME-1244\nSay that Met Office warnings were screened once per answer\nShipped Opened 2 Dec 2026, merged 29.9 hours later, in one session of 3 turns.\n#9197 fix(scotland-connector): report warning screening once per answer\nMerged 4 Dec 2026, after 4 review rounds\nBrief\nProblem: With no warning in force, every verdict reason ends with \"Met Office warnings are screened for the activity region.\" A live five-item check held the sentence 16 times, and a default plan holds it on every walk, site and day note. The reason should say what decided the verdict.\nGoal: An answer states warning coverage once, and a reason names warnings only when one changed or limited the verdict.\nDecisions: When coverage is complete and no warning applies, leave the sentence out of each why and put one line in meta.notes. Keep the full text in any reason where a warning caps or changes the verdict, and where coverage is unknown or stale. Do the same for light.\nOut of scope: The warning rules, the five-minute staleness bound, the producer.\nDone when:\nTask list\nCheckbox\nA plan and a check fixture with full coverage and no warning hold the sentence once, in meta.notes.\nCheckbox\nA fixture with a Yellow warning keeps the warning text in the affected reason.\nCheckbox\nA fixture with stale coverage keeps the unknown-coverage text in each affected reason.\nHistory\n2 Dec 2026, 21:35 UTC\nIssue opened\n2 Dec 2026, 22:36 UTC\nSession 724d9359\n3 turns\nI’ll verify the checkout and inspect how plan, check, and light assemble warning reasons.\n2 Dec 2026, 22:37 UTC\nPR #9197 opened\nPull request opened\n3 Dec 2026, 11:11 UTC\nReview round 1: Changes requested\nPR #9197\n2 blocking findings (1 high, 1 medium)\n4 Dec 2026, 02:13 UTC\nReview round 4: Approved\nPR #9197\nNo blocking findings\n4 Dec 2026, 03:17 UTC\nReview round 4: Approved\nPR #9197\nNo blocking findings\n4 Dec 2026, 03:29 UTC\nPR #9197 merged\nPrevious issue\nHOME-1243 Credit Met Office UKV once in each check answer\nNext issue\nHOME-1245 Give outlook months per-year averages and name the period"
+ },
+ "runbook": {
+  "page": "FactoryCodexQuotaLow",
+  "at": "2026-12-23T17:28:54.537Z",
+  "testValues": true,
+  "words": "RUNBOOK\nFactoryCodexQuotaLow\nCURRENT CHECK\nFAIL\ngrant=codex-primary, window=weekly\n92.4\nCODEX GRANT WINDOWS\ngrant=codex-primary, window=weekly\n92.4% · Reset: 2026-12-25T22:28:00+00:00\nPAST HOUR\ngrant=codex-primary, window=weekly\n84.6 to 92.4\nOPERATOR STEPS\nRead the grant's usage\non the broker's metrics: `factory_broker_grant_quota_used_percent` and\n`factory_broker_quota_resets_at_seconds` (Prometheus, port-forward\n`svc/prometheus` 9090). A person resets the plan or logs the broker in to\nanother account (`projects/factory/broker`, device login). Coder turns that\nhung on HTTP 429 may need `connector cancel` afterwards.",
+  "metric": {
+   "grant": "codex-primary",
+   "window": "weekly"
+  },
+  "values": [
+   [
+    1798043280,
+    "84.6"
+   ],
+   [
+    1798043340,
+    "84.9"
+   ],
+   [
+    1798043400,
+    "85.2"
+   ],
+   [
+    1798043460,
+    "85.5"
+   ],
+   [
+    1798043520,
+    "85.8"
+   ],
+   [
+    1798043580,
+    "86.0"
+   ],
+   [
+    1798043640,
+    "86.2"
+   ],
+   [
+    1798043700,
+    "86.4"
+   ],
+   [
+    1798043760,
+    "86.5"
+   ],
+   [
+    1798043820,
+    "86.6"
+   ],
+   [
+    1798043880,
+    "86.7"
+   ],
+   [
+    1798043940,
+    "86.7"
+   ],
+   [
+    1798044000,
+    "86.7"
+   ],
+   [
+    1798044060,
+    "86.7"
+   ],
+   [
+    1798044120,
+    "86.6"
+   ],
+   [
+    1798044180,
+    "86.5"
+   ],
+   [
+    1798044240,
+    "86.5"
+   ],
+   [
+    1798044300,
+    "86.4"
+   ],
+   [
+    1798044360,
+    "86.4"
+   ],
+   [
+    1798044420,
+    "86.4"
+   ],
+   [
+    1798044480,
+    "86.4"
+   ],
+   [
+    1798044540,
+    "86.5"
+   ],
+   [
+    1798044600,
+    "86.6"
+   ],
+   [
+    1798044660,
+    "86.7"
+   ],
+   [
+    1798044720,
+    "86.9"
+   ],
+   [
+    1798044780,
+    "87.1"
+   ],
+   [
+    1798044840,
+    "87.3"
+   ],
+   [
+    1798044900,
+    "87.6"
+   ],
+   [
+    1798044960,
+    "87.9"
+   ],
+   [
+    1798045020,
+    "88.2"
+   ],
+   [
+    1798045080,
+    "88.5"
+   ],
+   [
+    1798045140,
+    "88.8"
+   ],
+   [
+    1798045200,
+    "89.1"
+   ],
+   [
+    1798045260,
+    "89.4"
+   ],
+   [
+    1798045320,
+    "89.7"
+   ],
+   [
+    1798045380,
+    "89.9"
+   ],
+   [
+    1798045440,
+    "90.1"
+   ],
+   [
+    1798045500,
+    "90.3"
+   ],
+   [
+    1798045560,
+    "90.4"
+   ],
+   [
+    1798045620,
+    "90.5"
+   ],
+   [
+    1798045680,
+    "90.6"
+   ],
+   [
+    1798045740,
+    "90.6"
+   ],
+   [
+    1798045800,
+    "90.6"
+   ],
+   [
+    1798045860,
+    "90.6"
+   ],
+   [
+    1798045920,
+    "90.5"
+   ],
+   [
+    1798045980,
+    "90.4"
+   ],
+   [
+    1798046040,
+    "90.4"
+   ],
+   [
+    1798046100,
+    "90.3"
+   ],
+   [
+    1798046160,
+    "90.3"
+   ],
+   [
+    1798046220,
+    "90.3"
+   ],
+   [
+    1798046280,
+    "90.3"
+   ],
+   [
+    1798046340,
+    "90.4"
+   ],
+   [
+    1798046400,
+    "90.5"
+   ],
+   [
+    1798046460,
+    "90.6"
+   ],
+   [
+    1798046520,
+    "90.8"
+   ],
+   [
+    1798046580,
+    "91.0"
+   ],
+   [
+    1798046640,
+    "91.2"
+   ],
+   [
+    1798046700,
+    "91.5"
+   ],
+   [
+    1798046760,
+    "91.8"
+   ],
+   [
+    1798046820,
+    "92.1"
+   ],
+   [
+    1798046880,
+    "92.4"
+   ]
+  ],
+  "reset": 1798237680,
+  "condition": "lt",
+  "limit": 90
+ },
+ "requests": {
+  "requests": 7501,
+  "fromCache": 7485,
+  "failed": {
+   "static.cloudflareinsights.com undefined": 3,
+   "static.cloudflareinsights.com net::ERR_NAME_NOT_RESOLVED": 3
+  },
+  "status": {
+   "200": 10
+  },
+  "methods": {
+   "GET": 7501
+  },
+  "hosts": {
+   "jomcgi.dev": 7494,
+   "static.cloudflareinsights.com": 6,
+   "127.0.0.1": 1
+  }
+ }
+}
