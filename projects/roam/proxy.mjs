@@ -5,6 +5,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   unlinkSync,
 } from "node:fs";
 import http from "node:http";
@@ -204,6 +205,25 @@ export function ensurePrivateSubdir(root, ...segments) {
   return current;
 }
 
+function mirrorReadOnlyTree(sourceDir, targetDir) {
+  if (!existsSync(sourceDir)) return [];
+  ensurePrivateSubdir(targetDir);
+  const installed = [];
+  for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
+    const src = path.join(sourceDir, entry.name);
+    const dst = path.join(targetDir, entry.name);
+    if (entry.isDirectory()) {
+      installed.push(...mirrorReadOnlyTree(src, dst));
+    } else if (entry.isFile()) {
+      if (existsSync(dst)) unlinkSync(dst);
+      copyFileSync(src, dst);
+      chmodSync(dst, 0o444);
+      installed.push(dst);
+    }
+  }
+  return installed;
+}
+
 export function ensureGlobalAgentsFile(homeDir, sourcePath) {
   if (!sourcePath || !existsSync(sourcePath)) return null;
   const targetDir = ensurePrivateSubdir(homeDir, ".config", "pi");
@@ -212,6 +232,23 @@ export function ensureGlobalAgentsFile(homeDir, sourcePath) {
   copyFileSync(sourcePath, targetPath);
   chmodSync(targetPath, 0o444);
   return targetPath;
+}
+
+export function ensureGlobalPromptAssets(homeDir, sourcePiDir) {
+  const installed = [];
+  const agents = ensureGlobalAgentsFile(
+    homeDir,
+    path.join(sourcePiDir, "AGENTS.md"),
+  );
+  if (agents) installed.push(agents);
+  for (const subdir of ["skills", "prompts"]) {
+    const srcDir = path.join(sourcePiDir, subdir);
+    if (existsSync(srcDir)) {
+      const dstDir = ensurePrivateSubdir(homeDir, ".config", "pi", subdir);
+      installed.push(...mirrorReadOnlyTree(srcDir, dstDir));
+    }
+  }
+  return installed;
 }
 
 async function probeUpstream(port) {
@@ -252,7 +289,7 @@ async function main() {
   ensurePrivateSubdir(dataRoot, "data", "pi", "pis");
   ensurePrivateSubdir(dataRoot, "state", "pi", "pis");
   ensurePrivateSubdir(cacheRoot, "pi", "pis");
-  ensureGlobalAgentsFile(homeDir, path.join(configHome, "pi", "AGENTS.md"));
+  ensureGlobalPromptAssets(homeDir, path.join(configHome, "pi"));
 
   const piRoamBin =
     process.env.PI_ROAM_BIN ||

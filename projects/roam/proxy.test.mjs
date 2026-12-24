@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {
   chmodSync,
+  copyFileSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -15,6 +17,7 @@ import {
   buildWidgetCsp,
   createProxyServer,
   ensureGlobalAgentsFile,
+  ensureGlobalPromptAssets,
   ensurePrivateSubdir,
   isInvitePath,
   isWidgetFramePath,
@@ -277,4 +280,93 @@ test("ensureGlobalAgentsFile installs read-only AGENTS.md in ~/.config/pi", (t) 
   const content = readFileSync(target, "utf8");
   assert.ok(content.includes("#f85d2e"), "includes house Jasper focal token");
   assert.ok(content.includes("ate-mesh"), "includes ate-mesh guidance");
+});
+
+test("admin-pi.json enforces device policy locking plugins, MCP, and providers", () => {
+  const policy = JSON.parse(
+    readFileSync(new URL("./admin-pi.json", import.meta.url), "utf8"),
+  );
+  assert.deepEqual(Object.keys(policy).sort(), ["kinds", "plugins"]);
+  assert.deepEqual(Object.keys(policy.plugins).sort(), ["deny", "required"]);
+
+  const required = new Set(policy.plugins.required);
+  const deny = new Set(policy.plugins.deny);
+  for (const keep of [
+    "homelab.edgeauth",
+    "pi.coding",
+    "pi.mcp",
+    "pi.html-widgets",
+    "pi.canvas",
+    "pi.markdown-documents",
+  ]) {
+    assert.equal(required.has(keep), true, `${keep} must be required`);
+    assert.equal(deny.has(keep), false, `${keep} must not be denied`);
+  }
+  for (const blocked of [
+    "pi.tools",
+    "pi.terminals",
+    "pi.ssh",
+    "pi.ports",
+    "pi.shell-env",
+    "pi.radius",
+    "pi.backup",
+  ]) {
+    assert.equal(deny.has(blocked), true, `${blocked} must be denied`);
+  }
+
+  assert.deepEqual(policy.kinds["pi.mcp.server"], {
+    make: "listed",
+    allow: [{ url: "http://roam-broker.roam-broker.svc:8080/mcp" }],
+  });
+  assert.deepEqual(policy.kinds["pi.providers.model-provider"], {
+    make: "listed",
+  });
+});
+
+test("ensureGlobalPromptAssets mirrors AGENTS.md, skills, and slash-command prompts", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "roam-assets-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const srcPi = path.join(root, "etc-pi");
+  mkdirSync(path.join(srcPi, "skills", "multiplayer-widget"), {
+    recursive: true,
+  });
+  mkdirSync(path.join(srcPi, "skills", "ate-mesh"), { recursive: true });
+  mkdirSync(path.join(srcPi, "prompts"), { recursive: true });
+
+  copyFileSync(
+    new URL("./roam-agents.md", import.meta.url),
+    path.join(srcPi, "AGENTS.md"),
+  );
+  for (const skill of ["multiplayer-widget", "ate-mesh"]) {
+    const src = new URL(`./skills/${skill}/SKILL.md`, import.meta.url);
+    const body = readFileSync(src, "utf8");
+    assert.match(body, /^---\n[\s\S]*name:\s+\S+[\s\S]*description:\s+.+\n---/);
+    copyFileSync(src, path.join(srcPi, "skills", skill, "SKILL.md"));
+  }
+  for (const prompt of ["widget", "redesign", "mesh", "board"]) {
+    const src = new URL(`./prompts/${prompt}.md`, import.meta.url);
+    const body = readFileSync(src, "utf8");
+    assert.match(body, /^---\n[\s\S]*description:\s+.+\n[\s\S]*---/);
+    copyFileSync(src, path.join(srcPi, "prompts", `${prompt}.md`));
+  }
+
+  const homeDir = path.join(root, "home");
+  const installed = ensureGlobalPromptAssets(homeDir, srcPi);
+  assert.equal(installed.length, 7);
+  // Idempotent on restart when existing targets are 0444.
+  assert.equal(ensureGlobalPromptAssets(homeDir, srcPi).length, 7);
+
+  for (const rel of [
+    ".config/pi/AGENTS.md",
+    ".config/pi/skills/multiplayer-widget/SKILL.md",
+    ".config/pi/skills/ate-mesh/SKILL.md",
+    ".config/pi/prompts/widget.md",
+    ".config/pi/prompts/redesign.md",
+    ".config/pi/prompts/mesh.md",
+    ".config/pi/prompts/board.md",
+  ]) {
+    const p = path.join(homeDir, rel);
+    assert.equal(statSync(p).mode & 0o7777, 0o444, rel);
+  }
 });
