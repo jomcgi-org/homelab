@@ -35,10 +35,22 @@ expect_failure() {
 defaults=$("$helm" template test "$chart")
 check_manifest "$defaults"
 [[ $defaults == *'terminationGracePeriodSeconds: 60'* && $defaults == *'preStop:'* ]]
-[[ $defaults == *'command: ["/opt/session_mesh/bin/session_mesh", "stop"]'* ]]
+[[ $defaults == *'exec /opt/session_mesh/bin/session_mesh stop'* ]]
+[[ $defaults == *'ERL_FLAGS="-proto_dist inet_tls -ssl_dist_optfile /tmp/ssl_dist.conf -epmd_port 4369"'* ]]
 [[ $defaults == *'MESH_REPLY_KEYS_FILE'* && $defaults == *'secretName: "mesh-reply-keys"'* ]]
 [[ $defaults == *'key: "keys.json"'* && $defaults == *'mountPath: /etc/mesh/reply, readOnly: true'* ]]
+grep -A4 'name: RELEASE_COOKIE' <<<"$defaults" | grep -F 'name: "mesh-dist-tls"' >/dev/null
+grep -A4 'name: RELEASE_COOKIE' <<<"$defaults" | grep -F 'key: "cookie"' >/dev/null
+[[ $defaults != *'imagePullSecrets:'* ]]
 [[ $defaults != *'_AUTH_TOKEN'* && $defaults != *'_TLS_CA_FILE'* ]]
+
+split_cookie=$("$helm" template test "$chart" --show-only templates/statefulset.yaml \
+	--set cluster.distributionTls.cookieSecretName=mesh-dist-cookie \
+	--set cluster.distributionTls.cookieSecretKey=erlang-cookie \
+	--set 'imagePullSecrets[0].name=registry-pull')
+grep -A4 'name: RELEASE_COOKIE' <<<"$split_cookie" | grep -F 'name: "mesh-dist-cookie"' >/dev/null
+grep -A4 'name: RELEASE_COOKIE' <<<"$split_cookie" | grep -F 'key: "erlang-cookie"' >/dev/null
+grep -A2 'imagePullSecrets:' <<<"$split_cookie" | grep -F 'name: registry-pull' >/dev/null
 expect_failure 'replyKeys.secretName is required' --set-string replyKeys.secretName=
 grep -A3 'name: MESH_HOLDER_ID' <<<"$defaults" | grep -F 'fieldPath: metadata.name' >/dev/null
 [[ $defaults != *'kind: ServiceMonitor'* ]]
@@ -130,17 +142,18 @@ zero=$("$helm" template test "$chart" --set replicaCount=0 --set-string replyKey
 [[ $zero == *'replicas: 0'* && $zero != *'kind: PodDisruptionBudget'* ]]
 [[ $zero != *'MESH_REPLY_KEYS_FILE'* && $zero != *'name: reply-keys'* ]]
 
-# Bazel supplies the homelab Application. Standalone users only need Helm.
+# Bazel supplies the cluster Application. Standalone users only need Helm.
 if [[ -n ${APPLICATION_YAML:-} ]]; then
-	staged=$("$YQ_BIN" -e '.spec.source.helm.valuesObject' "$APPLICATION_YAML" |
+	rendered_app=$("$YQ_BIN" -e '(.spec.sources[0].helm.valuesObject // .spec.source.helm.valuesObject)' "$APPLICATION_YAML" |
 		"$helm" template session-mesh "$chart" --namespace session-mesh -f - --set-string "image.digest=$digest")
-	[[ $staged == *'replicas: 0'* && $staged == *'ingress: []'* ]]
-	[[ $staged != *'kind: ServiceMonitor'* ]]
-	[[ $staged != *'kind: PodDisruptionBudget'* && $staged != *mesh-dist-tls* && $staged != *inet_tls* ]]
-	"$YQ_BIN" -e 'select(.kind == "ConfigMap") | .data."mesh.yaml" | from_yaml | .wedges.ingress.enabled == false' \
-		<<<"$staged" >/dev/null
-	if grep -Eq '^kind: (Ingress|Gateway|HTTPRoute|GRPCRoute)$|^  (type: (NodePort|LoadBalancer)|externalIPs:)' <<<"$staged"; then
-		echo 'The staged release must stay internal.' >&2
+	[[ $rendered_app != *'kind: ServiceMonitor'* ]]
+	"$YQ_BIN" -e 'select(.kind == "ConfigMap") | .data."mesh.yaml" | from_yaml | (
+		.wedges.ingress.enabled == false and
+		.extensions.meter.enabled == false
+	)' \
+		<<<"$rendered_app" >/dev/null
+	if grep -Eq '^kind: (Ingress|Gateway|HTTPRoute|GRPCRoute)$|^  (type: (NodePort|LoadBalancer)|externalIPs:)' <<<"$rendered_app"; then
+		echo 'The deployed release must stay internal.' >&2
 		exit 1
 	fi
 fi

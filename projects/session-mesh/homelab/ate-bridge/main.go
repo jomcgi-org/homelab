@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
@@ -45,28 +47,104 @@ func (c ateCredentials) GetRequestMetadata(context.Context, ...string) (map[stri
 	return headers, nil
 }
 
+// tlsReloader reloads the server certificate chain and optional client CA
+// bundle from disk whenever cert-manager rotates the mounted Secret files.
+type tlsReloader struct {
+	certFile, keyFile, caFile string
+
+	mu        sync.Mutex
+	certPEM   []byte
+	keyPEM    []byte
+	caPEM     []byte
+	serverCfg *tls.Config
+}
+
+func newTLSReloader(certFile, keyFile, caFile string) (*tlsReloader, error) {
+	r := &tlsReloader{certFile: certFile, keyFile: keyFile, caFile: caFile}
+	if _, err := r.reload(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *tlsReloader) reload() (*tls.Config, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	certPEM, err := os.ReadFile(r.certFile)
+	if err != nil {
+		return nil, fmt.Errorf("read --tls-cert: %w", err)
+	}
+	keyPEM, err := os.ReadFile(r.keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("read --tls-key: %w", err)
+	}
+	var caPEM []byte
+	if r.caFile != "" {
+		caPEM, err = os.ReadFile(r.caFile)
+		if err != nil {
+			return nil, fmt.Errorf("read --tls-ca: %w", err)
+		}
+	}
+
+	if r.serverCfg != nil &&
+		bytes.Equal(certPEM, r.certPEM) &&
+		bytes.Equal(keyPEM, r.keyPEM) &&
+		bytes.Equal(caPEM, r.caPEM) {
+		return r.serverCfg, nil
+	}
+
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("load server TLS credentials: %w", err)
+	}
+	cfg := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert},
+	}
+	if r.caFile != "" {
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caPEM) {
+			return nil, fmt.Errorf("no client CA certificates in --tls-ca")
+		}
+		cfg.ClientCAs = pool
+		cfg.ClientAuth = tls.RequireAndVerifyClientCert
+	}
+	r.certPEM = certPEM
+	r.keyPEM = keyPEM
+	r.caPEM = caPEM
+	r.serverCfg = cfg
+	return cfg, nil
+}
+
+func (r *tlsReloader) getConfigForClient(*tls.ClientHelloInfo) (*tls.Config, error) {
+	cfg, err := r.reload()
+	if err == nil {
+		return cfg, nil
+	}
+	// Keep serving the last valid credentials if a rotation briefly exposes a
+	// mismatched cert/key pair before both mounted files update together.
+	r.mu.Lock()
+	fallback := r.serverCfg
+	r.mu.Unlock()
+	if fallback != nil {
+		log.Printf("tls reload failed; keeping previous credentials: %v", err)
+		return fallback, nil
+	}
+	return nil, err
+}
+
 func newRPCServer(certFile, keyFile, caFile, token string) (*grpc.Server, error) {
 	if certFile == "" || keyFile == "" {
 		return nil, fmt.Errorf("inbound gRPC TLS requires both --tls-cert and --tls-key")
 	}
-	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	reloader, err := newTLSReloader(certFile, keyFile, caFile)
 	if err != nil {
-		return nil, fmt.Errorf("load server TLS credentials: %w", err)
+		return nil, err
 	}
 	tlsCfg := &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{cert},
-	}
-	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
-		if err != nil {
-			return nil, fmt.Errorf("read --tls-ca: %w", err)
-		}
-		tlsCfg.ClientCAs = x509.NewCertPool()
-		if !tlsCfg.ClientCAs.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("no client CA certificates in --tls-ca")
-		}
-		tlsCfg.ClientAuth = tls.RequireAndVerifyClientCert
+		MinVersion:         tls.VersionTLS13,
+		GetConfigForClient: reloader.getConfigForClient,
 	}
 	opts := []grpc.ServerOption{grpc.Creds(credentials.NewTLS(tlsCfg))}
 	if token == "" {

@@ -9,82 +9,107 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
-  source:
-    repoURL: ghcr.io/jomcgi/homelab/charts
-    chart: session-mesh
-    targetRevision: 0.5.1
-    helm:
-      releaseName: session-mesh
-      valuesObject:
-        # Keep resources/tls.yaml and resources/network-policy.yaml out of the parent sync.
-        # After approval, enroll both via GitOps and verify mesh-dist-tls, including cookie.
-        # Set adapters.runtime.endpoint and enable distribution TLS and the PDB before scaling.
-        replicaCount: 0
-        podDisruptionBudget:
-          enabled: false
-        cluster:
-          dataRegion: "homelab-node1"
-          distributionTls:
+  sources:
+    - repoURL: ghcr.io/jomcgi/homelab/charts
+      chart: session-mesh
+      targetRevision: 0.5.1
+      helm:
+        releaseName: session-mesh
+        valuesObject:
+          # Stage 1 prep: publish updated session-mesh and ate-bridge charts and
+          # bootstrap TLS, secrets, and Cilium policies while scaled to zero so
+          # ArgoCD never starts active pods against 0.5.1. Follow-up activation
+          # scales to 3 replicas and enrolls ate-bridge once chart-version-bot
+          # writes back both published chart pins.
+          replicaCount: 0
+          podDisruptionBudget:
             enabled: false
-            trustDomain: "mesh.local"
-        wedges:
-          ingress:
+          cluster:
+            dataRegion: "homelab-node1"
+            distributionTls:
+              enabled: false
+              trustDomain: "mesh.local"
+          wedges:
+            ingress:
+              enabled: false
+          extensions:
+            meter:
+              enabled: false
+          networkPolicy:
             enabled: false
-        policy:
-          version: 1
-          tenants:
-            homelab:
-              # Admins can explain policy for intsec without a reverse discovery grant.
-              admin_zones: ["human_operator"]
-              reserved_topic_kinds: ["role", "service", "atespace"]
-              rules:
-                - from_zone: coder
-                  to_zone: reviewer
-                  capabilities: [discover, ask, notify]
-                - from_zone: reviewer
-                  to_zone: coder
-                  capabilities: [discover, ask, notify]
-                - from_zone: agent_operator
-                  to_zone: coder
-                  capabilities: [discover, ask, notify]
-                - from_zone: agent_operator
-                  to_zone: reviewer
-                  capabilities: [discover, ask, notify]
-                - from_zone: human_operator
-                  to_zone: coder
-                  capabilities: [discover, ask, notify]
-                - from_zone: human_operator
-                  to_zone: reviewer
-                  capabilities: [discover, ask, notify]
-                - from_zone: human_operator
-                  to_zone: agent_operator
-                  capabilities: [discover, ask, notify]
-                - from_zone: human_operator
-                  to_zone: discord_guild
-                  capabilities: [discover, ask, notify]
-                # RFC 1.1 §6 accepts these audited, one-way write-downs.
-                - from_zone: intsec
-                  to_zone: coder
-                  capabilities: [discover, ask, notify]
-                  hidden_sender_alias: "security-audit"
-                - from_zone: intsec
-                  to_zone: reviewer
-                  capabilities: [discover, ask, notify]
-                  hidden_sender_alias: "security-audit"
-                - from_zone: intsec
-                  to_zone: agent_operator
-                  capabilities: [discover, ask, notify]
-                  hidden_sender_alias: "security-audit"
-                - from_zone: intsec
-                  to_zone: discord_guild
-                  capabilities: [discover, ask, notify]
-                  hidden_sender_alias: "security-audit"
+          policy:
+            version: 1
+            tenants:
+              homelab:
+                # Admins can explain policy for intsec without a reverse discovery grant.
+                admin_zones: ["human_operator"]
+                reserved_topic_kinds: ["role", "service", "atespace"]
+                rules:
+                  - from_zone: coder
+                    to_zone: reviewer
+                    capabilities: [discover, ask, notify]
+                  - from_zone: reviewer
+                    to_zone: coder
+                    capabilities: [discover, ask, notify]
+                  - from_zone: agent_operator
+                    to_zone: coder
+                    capabilities: [discover, ask, notify]
+                  - from_zone: agent_operator
+                    to_zone: reviewer
+                    capabilities: [discover, ask, notify]
+                  - from_zone: human_operator
+                    to_zone: coder
+                    capabilities: [discover, ask, notify]
+                  - from_zone: human_operator
+                    to_zone: reviewer
+                    capabilities: [discover, ask, notify]
+                  - from_zone: human_operator
+                    to_zone: agent_operator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: human_operator
+                    to_zone: discord_guild
+                    capabilities: [discover, ask, notify]
+                  # RFC 1.1 §6 accepts these audited, one-way write-downs.
+                  - from_zone: intsec
+                    to_zone: coder
+                    capabilities: [discover, ask, notify]
+                    hidden_sender_alias: "security-audit"
+                  - from_zone: intsec
+                    to_zone: reviewer
+                    capabilities: [discover, ask, notify]
+                    hidden_sender_alias: "security-audit"
+                  - from_zone: intsec
+                    to_zone: agent_operator
+                    capabilities: [discover, ask, notify]
+                    hidden_sender_alias: "security-audit"
+                  - from_zone: intsec
+                    to_zone: discord_guild
+                    capabilities: [discover, ask, notify]
+                    hidden_sender_alias: "security-audit"
+    - repoURL: https://github.com/jomcgi-org/homelab.git
+      targetRevision: HEAD
+      path: projects/session-mesh/deploy/resources
+    - repoURL: https://github.com/jomcgi-org/homelab.git
+      targetRevision: HEAD
+      path: projects/session-mesh/deploy/onepassword
+      helm:
+        releaseName: session-mesh-onepassword
   destination:
     server: https://kubernetes.default.svc
     namespace: session-mesh
+  # Placeholder Secrets populated once by session-mesh-secret-init.
+  ignoreDifferences:
+    - kind: Secret
+      name: mesh-dist-cookie
+      jsonPointers: [/data]
+    - kind: Secret
+      name: mesh-reply-keys
+      jsonPointers: [/data]
   syncPolicy:
     managedNamespaceMetadata:
       labels:
+        # Admitted by ate-system's upstream ate-api-server NetworkPolicy.
+        ate.dev/api-access: "true"
         pod-security.kubernetes.io/enforce: restricted
         pod-security.kubernetes.io/enforce-version: latest
         pod-security.kubernetes.io/warn: restricted

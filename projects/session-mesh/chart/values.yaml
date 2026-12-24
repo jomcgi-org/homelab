@@ -29,8 +29,11 @@ cluster:
   distributionTls:
     enabled: true
     trustDomain: "mesh.local"
-    # Supply tls.crt, tls.key, ca.crt and a shared cookie for this region.
+    # Supply tls.crt, tls.key and ca.crt for this region.
     secretName: "mesh-dist-tls"
+    # Optional separate Secret for the shared Erlang cookie (defaults to secretName).
+    cookieSecretName: ""
+    cookieSecretKey: "cookie"
 wedges:
   coordination: { enabled: true }
   ingress:

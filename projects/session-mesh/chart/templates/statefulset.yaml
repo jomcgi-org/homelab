@@ -34,6 +34,10 @@ spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       serviceAccountName: {{ include "session-mesh.fullname" . }}
       automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- if $tls.enabled }}
@@ -87,7 +91,14 @@ spec:
               exec:
                 # Both paths run the application's prep_stop drain.
                 {{- if $tls.enabled }}
-                command: ["/opt/session_mesh/bin/session_mesh", "stop"]
+                # Clear the pinned distribution port and peer sync config so the
+                # ephemeral stop client does not collide with the running node.
+                command:
+                  - /bin/sh
+                  - -c
+                  - >-
+                    ERL_FLAGS="-proto_dist inet_tls -ssl_dist_optfile /tmp/ssl_dist.conf -epmd_port {{ .Values.service.epmdPort }}"
+                    exec /opt/session_mesh/bin/session_mesh stop
                 {{- else }}
                 # Local nodes without distribution cannot receive release RPCs.
                 command: ["/bin/sh", "-c", "kill -TERM 1"]
@@ -152,8 +163,8 @@ spec:
             - name: RELEASE_COOKIE
               valueFrom:
                 secretKeyRef:
-                  name: {{ $tls.secretName }}
-                  key: cookie
+                  name: {{ $tls.cookieSecretName | default $tls.secretName | quote }}
+                  key: {{ $tls.cookieSecretKey | default "cookie" | quote }}
             - name: ERL_EPMD_ADDRESS
               valueFrom:
                 fieldRef:

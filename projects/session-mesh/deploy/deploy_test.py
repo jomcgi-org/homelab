@@ -1,5 +1,8 @@
-"""Guard the staged homelab Application and its activation manifests."""
+"""Guard the Stage 1 homelab Applications and their activation manifests."""
 
+import base64
+import importlib.util
+import json
 from pathlib import Path
 
 import yaml
@@ -9,11 +12,22 @@ NAMESPACE = "session-mesh"
 POD_NAMESPACE = "k8s:io.kubernetes.pod.namespace"
 
 
-def test_only_the_staged_application_syncs():
+def _load_secret_init():
+    spec = importlib.util.spec_from_file_location(
+        "session_mesh_secret_init", DEPLOY / "resources/secret_init.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_stage_1_prep_applications_and_values():
     assert yaml.safe_load((DEPLOY / "kustomization.yaml").read_text()) == {
         "apiVersion": "kustomize.config.k8s.io/v1beta1",
         "kind": "Kustomization",
-        "resources": ["application.yaml"],
+        "resources": [
+            "application.yaml",
+        ],
     }
     source = (DEPLOY / "application.yaml").read_text()
     assert (".svc." + "cluster.local") not in source
@@ -22,30 +36,60 @@ def test_only_the_staged_application_syncs():
     assert app["kind"] == "Application"
     spec = app["spec"]
     assert spec["destination"]["namespace"] == NAMESPACE
-    assert "sources" not in spec
-    assert spec["source"]["chart"] == "session-mesh"
-    helm = spec["source"]["helm"]
-    # Exclude alternate values and parameters that can override the staged flags.
+    assert "source" not in spec
+    chart_src, resources_src, onepassword_src = spec["sources"]
+    assert chart_src["chart"] == "session-mesh"
+    assert resources_src == {
+        "repoURL": "https://github.com/jomcgi-org/homelab.git",
+        "targetRevision": "HEAD",
+        "path": "projects/session-mesh/deploy/resources",
+    }
+    assert onepassword_src == {
+        "repoURL": "https://github.com/jomcgi-org/homelab.git",
+        "targetRevision": "HEAD",
+        "path": "projects/session-mesh/deploy/onepassword",
+        "helm": {"releaseName": "session-mesh-onepassword"},
+    }
+    helm = chart_src["helm"]
     assert set(helm) == {"releaseName", "valuesObject"}
     values = helm["valuesObject"]
-    assert set(values) == {
-        "replicaCount",
-        "podDisruptionBudget",
-        "cluster",
-        "wedges",
-        "policy",
+    assert values["replicaCount"] == 0
+    assert values["podDisruptionBudget"] == {"enabled": False}
+    assert values["cluster"] == {
+        "dataRegion": "homelab-node1",
+        "distributionTls": {
+            "enabled": False,
+            "trustDomain": "mesh.local",
+        },
     }
-    assert type(values["replicaCount"]) is int and values["replicaCount"] == 0
-    assert values["podDisruptionBudget"]["enabled"] is False
     assert values["wedges"]["ingress"]["enabled"] is False
-    assert values["cluster"]["distributionTls"]["enabled"] is False
-    assert values["cluster"]["dataRegion"] == "homelab-node1"
-    assert values["cluster"]["distributionTls"]["trustDomain"] == "mesh.local"
+    assert values["extensions"]["meter"]["enabled"] is False
+    assert values["networkPolicy"] == {"enabled": False}
+    labels = spec["syncPolicy"]["managedNamespaceMetadata"]["labels"]
+    assert labels["ate.dev/api-access"] == "true"
+    assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
+    assert spec["ignoreDifferences"] == [
+        {"kind": "Secret", "name": "mesh-dist-cookie", "jsonPointers": ["/data"]},
+        {"kind": "Secret", "name": "mesh-reply-keys", "jsonPointers": ["/data"]},
+    ]
+
+    bridge_app = yaml.safe_load(
+        (DEPLOY.parent / "homelab/ate-bridge/deploy/application.yaml").read_text()
+    )
+    assert bridge_app["kind"] == "Application"
+    assert bridge_app["metadata"]["name"] == "session-mesh-ate-bridge"
+    assert (
+        bridge_app["metadata"]["annotations"]["argocd.argoproj.io/compare-options"]
+        == "ServerSideDiff=true"
+    )
+    assert bridge_app["spec"]["source"]["chart"] == "session-mesh-ate-bridge"
+    assert bridge_app["spec"]["destination"]["namespace"] == NAMESPACE
+    assert "managedNamespaceMetadata" not in bridge_app["spec"]["syncPolicy"]
 
 
 def test_homelab_grants_only_direct_coordination_edges():
     app = yaml.safe_load((DEPLOY / "application.yaml").read_text())
-    policy = app["spec"]["source"]["helm"]["valuesObject"]["policy"]
+    policy = app["spec"]["sources"][0]["helm"]["valuesObject"]["policy"]
     assert policy["version"] == 1
     assert set(policy["tenants"]) == {"homelab"}
     tenant = policy["tenants"]["homelab"]
@@ -76,7 +120,7 @@ def test_homelab_grants_only_direct_coordination_edges():
     assert grants == expected
 
 
-def test_distribution_certificate_chain():
+def test_certificate_chains_isolate_distribution_from_bridge():
     documents = yaml.safe_load_all((DEPLOY / "resources/tls.yaml").read_text())
     specs = {}
     for doc in documents:
@@ -87,25 +131,108 @@ def test_distribution_certificate_chain():
         specs[key] = doc["spec"]
 
     bootstrap = "session-mesh-bootstrap"
-    ca = "session-mesh-dist-ca"
-    assert len(specs) == 4
+    dist_ca = "session-mesh-dist-ca"
+    bridge_ca = "session-mesh-bridge-ca"
+    assert len(specs) == 8
     assert specs["Issuer", bootstrap] == {"selfSigned": {}}
-    root = specs["Certificate", ca]
-    assert root["isCA"] is True
-    assert root["secretName"] == ca
-    assert specs["Issuer", ca] == {"ca": {"secretName": ca}}
-    leaf = specs["Certificate", "session-mesh-dist-tls"]
-    for cert, issuer in [(root, bootstrap), (leaf, ca)]:
-        assert cert["issuerRef"] == {
+
+    for ca in (dist_ca, bridge_ca):
+        root = specs["Certificate", ca]
+        assert root["isCA"] is True
+        assert root["secretName"] == ca
+        assert root["issuerRef"] == {
             "group": "cert-manager.io",
             "kind": "Issuer",
-            "name": issuer,
+            "name": bootstrap,
         }
-    assert leaf.get("isCA", False) is False
-    assert leaf["secretName"] == "mesh-dist-tls"
-    assert leaf["uris"] == ["spiffe://mesh.local/region/homelab-node1/node"]
-    assert sorted(leaf["usages"]) == ["client auth", "server auth"]
-    assert leaf["privateKey"]["algorithm"] == "Ed25519"
+        assert specs["Issuer", ca] == {"ca": {"secretName": ca}}
+
+    dist_leaf = specs["Certificate", "session-mesh-dist-tls"]
+    assert dist_leaf["issuerRef"]["name"] == dist_ca
+    assert dist_leaf.get("isCA", False) is False
+    assert dist_leaf["secretName"] == "mesh-dist-tls"
+    assert dist_leaf["uris"] == ["spiffe://mesh.local/region/homelab-node1/node"]
+    assert sorted(dist_leaf["usages"]) == ["client auth", "server auth"]
+    assert dist_leaf["privateKey"]["algorithm"] == "Ed25519"
+
+    bridge_srv = specs["Certificate", "ate-bridge-tls"]
+    assert bridge_srv["issuerRef"]["name"] == bridge_ca
+    assert bridge_srv.get("isCA", False) is False
+    assert bridge_srv["secretName"] == "ate-bridge-tls"
+    assert bridge_srv["dnsNames"] == ["ate-bridge", "ate-bridge.session-mesh.svc"]
+    assert bridge_srv["usages"] == ["server auth"]
+
+    bridge_cli = specs["Certificate", "session-mesh-runtime-client-tls"]
+    assert bridge_cli["issuerRef"]["name"] == bridge_ca
+    assert bridge_cli.get("isCA", False) is False
+    assert bridge_cli["secretName"] == "session-mesh-runtime-client-tls"
+    assert bridge_cli["usages"] == ["client auth"]
+
+
+def test_secrets_and_secret_init_are_scoped_and_idempotent():
+    op_values = yaml.safe_load((DEPLOY / "onepassword/values.yaml").read_text())
+    assert op_values == {
+        "secretName": "ghcr-imagepull-secret",
+        "vault": "k8s-homelab",
+        "item": "ghcr-read-permissions",
+    }
+    admission_path = (
+        DEPLOY.parents[1] / "home-cluster/platform/onepassword/admission.yaml"
+    )
+    admission = next(
+        d
+        for d in yaml.safe_load_all(admission_path.read_text())
+        if d and d["kind"] == "ConfigMap"
+    )
+    expected_path = f"vaults/{op_values['vault']}/items/{op_values['item']}"
+    assert expected_path in admission["data"][NAMESPACE].splitlines()
+
+    docs = list(yaml.safe_load_all((DEPLOY / "resources/secrets.yaml").read_text()))
+    by_key = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+    for name in ("mesh-dist-cookie", "mesh-reply-keys"):
+        secret = by_key["Secret", name]
+        assert (
+            secret["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+            == "Delete=false"
+        )
+    role = by_key["Role", "session-mesh-secret-init"]
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": ["mesh-dist-cookie", "mesh-reply-keys"],
+            "verbs": ["get", "update"],
+        }
+    ]
+    job = by_key["Job", "session-mesh-secret-init"]
+    assert job["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "Sync"
+    assert (
+        job["metadata"]["annotations"]["argocd.argoproj.io/hook-delete-policy"]
+        == "BeforeHookCreation"
+    )
+    assert job["spec"]["activeDeadlineSeconds"] == 180
+    container = job["spec"]["template"]["spec"]["containers"][0]
+    assert "@sha256:" in container["image"]
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+
+    mod = _load_secret_init()
+    data, added = mod.ensure_keys({}, {"cookie": mod.generate_cookie})
+    assert added == ["cookie"]
+    cookie = base64.b64decode(data["cookie"]).decode()
+    assert (
+        len(cookie) >= 48 and cookie.isascii() and not any(c.isspace() for c in cookie)
+    )
+    # Second run keeps existing secret intact.
+    again, added_again = mod.ensure_keys(data, {"cookie": mod.generate_cookie})
+    assert added_again == [] and again == data
+
+    ring_data, added_ring = mod.ensure_keys(
+        {}, {"keys.json": mod.generate_reply_keys_json}
+    )
+    assert added_ring == ["keys.json"]
+    parsed = json.loads(base64.b64decode(ring_data["keys.json"]).decode())
+    assert len(parsed) == 1 and parsed[0]["kid"] == "k1"
+    assert len(base64.b64decode(parsed[0]["key"])) == 32
 
 
 def _peers(rules, direction):
@@ -131,8 +258,8 @@ def _peers(rules, direction):
 
 
 def test_cilium_allows_only_internal_peers():
-    policies = yaml.safe_load_all(
-        (DEPLOY / "resources/network-policy.yaml").read_text()
+    policies = list(
+        yaml.safe_load_all((DEPLOY / "resources/network-policy.yaml").read_text())
     )
     name = "app.kubernetes.io/name"
     mesh = (NAMESPACE, name, NAMESPACE)
@@ -141,12 +268,12 @@ def test_cilium_allows_only_internal_peers():
     dns = ("kube-system", "k8s:k8s-app", "kube-dns")
     cluster = {("4000", "TCP"), ("4369", "TCP"), ("9100", "TCP")}
     ingress, egress = {}, {}
+    secret_init = None
     for policy in policies:
         assert policy["apiVersion"] == "cilium.io/v2"
         assert policy["kind"] == "CiliumNetworkPolicy"
         assert policy["metadata"]["namespace"] == NAMESPACE
         role = policy["metadata"]["name"]
-        assert role not in ingress
         assert "specs" not in policy
         spec = policy["spec"]
         assert set(spec) == {
@@ -157,20 +284,40 @@ def test_cilium_allows_only_internal_peers():
         }
         assert spec["endpointSelector"] == {"matchLabels": {name: role}}
         assert spec["enableDefaultDeny"] == {"ingress": True, "egress": True}
+        if role == "session-mesh-secret-init":
+            secret_init = spec
+            continue
+        assert role not in ingress
         ingress[role] = _peers(spec["ingress"], "fromEndpoints")
         egress[role] = _peers(spec["egress"], "toEndpoints")
         assert egress[role].pop(dns) == {("53", "TCP"), ("53", "UDP")}
+
+    assert secret_init == {
+        "endpointSelector": {"matchLabels": {name: "session-mesh-secret-init"}},
+        "enableDefaultDeny": {"ingress": True, "egress": True},
+        "ingress": [],
+        "egress": [
+            {
+                "toEntities": ["kube-apiserver"],
+                "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
+            }
+        ],
+    }
     assert ingress == {
         NAMESPACE: {
             mesh: cluster,
             ("ate-system", "app", "atenet-egress"): {("4000", "TCP")},
+            ("prometheus", name, "prometheus"): {("4000", "TCP")},
         },
         "ate-bridge": {mesh: {("50051", "TCP")}},
         "broker-meter": {mesh: {("50052", "TCP")}},
     }
     assert egress == {
         NAMESPACE: {mesh: cluster, ate: {("50051", "TCP")}, meter: {("50052", "TCP")}},
-        "ate-bridge": {("ate-system", "app", "ate-api-server"): {("443", "TCP")}},
+        "ate-bridge": {
+            ("ate-system", "app", "ate-api-server"): {("443", "TCP")},
+            ("ate-system", "app", "ate-idp-server"): {("8443", "TCP")},
+        },
         "broker-meter": {
             ("factory", name, "factory-broker"): {("8080", "TCP")},
             ("factory-db", "cnpg.io/cluster", "factory-db"): {("5432", "TCP")},

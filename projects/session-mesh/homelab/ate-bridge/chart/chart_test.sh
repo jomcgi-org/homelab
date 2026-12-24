@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+helm=${HELM_BIN:-helm}
+chart=$(dirname "${CHART_YAML:-$0}")
+"$helm" lint "$chart" --set-string "image.digest=sha256:$(printf '%064d' 0)"
+
+digest="sha256:$(printf '%064d' 0)"
+rendered=$("$helm" template ate-bridge "$chart" --namespace session-mesh --set-string "image.digest=$digest")
+
+for required in \
+	'kind: ServiceAccount' \
+	'kind: Service' \
+	'kind: Deployment' \
+	'runAsNonRoot: true' \
+	'runAsUser: 65532' \
+	'readOnlyRootFilesystem: true' \
+	'automountServiceAccountToken: false' \
+	'--tls-cert=/etc/ate-bridge/tls/tls.crt' \
+	'--tls-key=/etc/ate-bridge/tls/tls.key' \
+	'--tls-ca=/etc/ate-bridge/tls/ca.crt' \
+	'--ate-api-addr=dns:///api.ate-system.svc:443' \
+	'--jwt-issuer=https://idp.ate-system.svc' \
+	'signerName: "servicedns.podcert.ate.dev/identity"' \
+	'audience: "api.ate-system.svc"' \
+	'secretName: "ate-bridge-tls"' \
+	'name: ghcr-imagepull-secret'; do
+	if ! grep -Fq -- "$required" <<<"$rendered"; then
+		echo "Missing $required" >&2
+		exit 1
+	fi
+done
+
+if grep -Fq '.svc.''cluster.local' <<<"$rendered"; then
+	echo 'Use cluster-relative service names.' >&2
+	exit 1
+fi
+
+if grep -Eq '^kind: (Ingress|Gateway|HTTPRoute|GRPCRoute)$|^  (type: (NodePort|LoadBalancer)|externalIPs:)' <<<"$rendered"; then
+	echo 'ate-bridge must stay cluster-internal.' >&2
+	exit 1
+fi
+
+if "$helm" template ate-bridge "$chart" >/dev/null 2>&1; then
+	echo 'Expected Helm to reject missing image.digest and image.tag' >&2
+	exit 1
+fi
+
+if [[ -n ${APPLICATION_YAML:-} ]]; then
+	"$YQ_BIN" -e '
+		.kind == "Application" and
+		.metadata.annotations."argocd.argoproj.io/compare-options" == "ServerSideDiff=true" and
+		.spec.source.chart == "session-mesh-ate-bridge" and
+		.spec.destination.namespace == "session-mesh" and
+		.spec.syncPolicy.managedNamespaceMetadata == null
+	' "$APPLICATION_YAML" >/dev/null
+fi

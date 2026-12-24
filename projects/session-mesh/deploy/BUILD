@@ -31,6 +31,8 @@ filegroup(
     srcs = [
         "application.yaml",
         "kustomization.yaml",
+        "//projects/session-mesh/homelab/ate-bridge/deploy:application.yaml",
+        "//projects/session-mesh/homelab/ate-bridge/deploy:kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],
 )
@@ -41,8 +43,16 @@ py_test(
     data = [
         "application.yaml",
         "kustomization.yaml",
+        "onepassword/Chart.yaml",
+        "onepassword/templates/onepassword.yaml",
+        "onepassword/values.yaml",
+        "resources/kustomization.yaml",
         "resources/network-policy.yaml",
+        "resources/secret_init.py",
+        "resources/secrets.yaml",
         "resources/tls.yaml",
+        "//projects/home-cluster/platform/onepassword:admission.yaml",
+        "//projects/session-mesh/homelab/ate-bridge/deploy:application.yaml",
     ],
     deps = ["@pip//pyyaml"],
 )
