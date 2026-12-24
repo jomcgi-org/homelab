@@ -36,7 +36,8 @@
             content_path: "/var/lib/nativelink/cas/content",
             temp_path: "/var/lib/nativelink/cas/tmp",
             eviction_policy: {
-              max_bytes: 4294967296,
+              // The 2 GiB RAM CAS serves only single-flight tagRefresh jobs.
+              max_bytes: 2147483648,
             },
           },
         },

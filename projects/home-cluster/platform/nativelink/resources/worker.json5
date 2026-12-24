@@ -28,9 +28,10 @@
             content_path: "/var/lib/nativelink/cas/content",
             temp_path: "/var/lib/nativelink/cas/tmp",
             eviction_policy: {
-              // The 8 GiB memory-backed work emptyDir holds up to 4 GiB
-              // of local CAS data plus staging files and action outputs.
-              max_bytes: 4294967296,
+              // Limit the local RAM CAS to 3 GiB in the 8 GiB memory-backed
+              // work emptyDir. This leaves room for control-plane and factory
+              // workloads on shared 60 GiB agent nodes.
+              max_bytes: 3221225472,
             },
           },
         },
