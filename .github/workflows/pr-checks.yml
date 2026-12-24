@@ -564,7 +564,7 @@ jobs:
             env PATH="${warm_bazel_bin}:${PATH}" python3 ./bazel/tools/ci/test_source_reachability.py
 
           run_parity_gate "spec_test_isolation" bash -euo pipefail -c '
-            selected="$("'"${warm_bazel}"'" query '\''let specs = kind(".*_test rule", filter("/specs[/:]", //projects/...)) in $specs intersect rdeps($specs, //projects/factory/connector/dispatch:activation.go)'\'')"
+            selected="$("'"${warm_bazel}"'" query --noimplicit_deps --notool_deps --order_output=no '\''let specs = kind(".*_test rule", filter("/specs[/:]", //projects/...)) in $specs intersect rdeps($specs, //projects/factory/connector/dispatch:activation.go)'\'')"
             if [[ -n "${selected}" ]]; then
               echo "Unanchored dispatch source selects spec tests: ${selected}" >&2
               exit 1
@@ -573,7 +573,7 @@ jobs:
 
           run_parity_gate "chart_test_isolation" bash -euo pipefail -c '
             chart_tests="//projects/factory/chart:package_test //projects/home-cluster/platform/otel-collector/chart:collector_optin_test"
-            factory_go="$("'"${warm_bazel}"'" query "filter('\''^//projects/factory/.*[.]go$'\'', deps(set(${chart_tests})))")"
+            factory_go="$("'"${warm_bazel}"'" query --noimplicit_deps --notool_deps --order_output=no "filter('\''^//projects/factory/.*[.]go$'\'', deps(set(${chart_tests})))")"
             if [[ -n "${factory_go}" ]]; then
               echo "Factory Go sources select a chart render test: ${factory_go}" >&2
               exit 1
