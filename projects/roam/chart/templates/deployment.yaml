@@ -2,16 +2,17 @@
 {{- fail "roam.publicHost is required" }}
 {{- end }}
 apiVersion: apps/v1
-kind: StatefulSet
+kind: Deployment
 metadata:
   name: {{ include "roam.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "roam.labels" . | nindent 4 }}
 spec:
-  serviceName: {{ include "roam.fullname" . }}
   replicas: {{ .Values.replicas }}
   revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "roam.selectorLabels" . | nindent 6 }}
@@ -44,8 +45,12 @@ spec:
               value: {{ .Values.service.targetPort | quote }}
             - name: PI_ROAM_INTERNAL_PORT
               value: {{ .Values.roam.internalPort | quote }}
-            - name: PI_ROAM_DIR
-              value: /data/pi
+            - name: XDG_CONFIG_HOME
+              value: /etc/roam
+            - name: PI_ROAM_DATA_ROOT
+              value: /data/roam
+            - name: PI_ROAM_CACHE_ROOT
+              value: /tmp/roam-cache
             - name: PI_ROAM_PUBLIC_HOST
               value: {{ .Values.roam.publicHost | quote }}
             - name: PI_ROAM_DISABLE_INVITES
@@ -80,18 +85,9 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "roam.fullname" . }}-data
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi
-  volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        accessModes:
-          - ReadWriteOnce
-        {{- if .Values.storage.storageClassName }}
-        storageClassName: {{ .Values.storage.storageClassName | quote }}
-        {{- end }}
-        resources:
-          requests:
-            storage: {{ .Values.storage.size }}
