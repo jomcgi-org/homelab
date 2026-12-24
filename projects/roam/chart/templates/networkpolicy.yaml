@@ -1,6 +1,7 @@
 {{- if .Values.networkPolicy.cilium }}
 # Only Envoy Gateway in the edge namespace may reach Pi Roam on port 8799.
-# Stage R0 holds zero model provider keys and permits zero outbound egress.
+# Pi Roam holds zero raw model keys and has zero outbound internet egress; in
+# Stage R1 it may dial only the cluster-internal roam-broker on port 8080.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -24,5 +25,17 @@ spec:
         - ports:
             - port: {{ .Values.service.targetPort | quote }}
               protocol: TCP
+{{- if .Values.broker.enabled }}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
+            app.kubernetes.io/name: roam-broker
+      toPorts:
+        - ports:
+            - port: {{ .Values.broker.port | quote }}
+              protocol: TCP
+{{- else }}
   egress: []
+{{- end }}
 {{- end }}

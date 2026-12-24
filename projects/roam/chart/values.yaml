@@ -38,6 +38,11 @@ edge:
   namespace: edge
   gatewayName: edge
 
+broker:
+  enabled: true
+  namespace: roam-broker
+  port: 8080
+
 networkPolicy:
   cilium: true
 

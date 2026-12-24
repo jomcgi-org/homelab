@@ -59,7 +59,19 @@ def test_default_chart_is_staged_off_and_hardened():
     assert pvc["storageClassName"] == "local-path"
 
     netpol = docs["CiliumNetworkPolicy", "roam"]["spec"]
-    assert netpol["egress"] == []
+    assert netpol["egress"] == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "roam-broker",
+                        "app.kubernetes.io/name": "roam-broker",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    ]
     assert netpol["ingress"] == [
         {
             "fromEndpoints": [
@@ -97,6 +109,11 @@ def test_default_chart_is_staged_off_and_hardened():
 
     sa = docs["ServiceAccount", "roam"]
     assert sa["automountServiceAccountToken"] is False
+
+
+def test_broker_egress_can_be_disabled():
+    docs = _render("--set", "broker.enabled=false")
+    assert docs["CiliumNetworkPolicy", "roam"]["spec"]["egress"] == []
 
 
 def test_application_yaml_enforces_restricted_pod_security():
