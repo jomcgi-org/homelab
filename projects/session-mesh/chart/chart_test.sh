@@ -153,7 +153,7 @@ if [[ -n ${APPLICATION_YAML:-} ]]; then
 		"$helm" template session-mesh "$chart" --namespace session-mesh -f - --set-string "image.digest=$digest")
 	[[ $rendered_app != *'kind: ServiceMonitor'* ]]
 	"$YQ_BIN" -e 'select(.kind == "ConfigMap") | .data."mesh.yaml" | from_yaml | (
-		.wedges.ingress.enabled == false and
+		.wedges.ingress.enabled == true and
 		.extensions.meter.enabled == true
 	)' \
 		<<<"$rendered_app" >/dev/null

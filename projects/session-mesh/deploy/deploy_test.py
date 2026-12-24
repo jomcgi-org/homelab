@@ -21,7 +21,7 @@ def _load_secret_init():
     return module
 
 
-def test_stage_2_live_applications_and_values():
+def test_stage_3_live_applications_and_values():
     assert yaml.safe_load((DEPLOY / "kustomization.yaml").read_text()) == {
         "apiVersion": "kustomize.config.k8s.io/v1beta1",
         "kind": "Kustomization",
@@ -95,7 +95,30 @@ def test_stage_2_live_applications_and_values():
             "tlsMtls": False,
         },
     }
-    assert values["wedges"]["ingress"]["enabled"] is False
+    assert values["wedges"]["ingress"] == {
+        "enabled": True,
+        "mode": "ext_authz",
+        "authHost": "mesh-auth.jomcgi.dev",
+        "sandboxDomain": "jomcgi.dev",
+        "proxyPort": 4001,
+        "interstitialEnabled": True,
+        "meshIssuer": "homelab-session-mesh",
+        "oidcAuthorizeUrl": "https://factory-auth.jomcgi.dev/application/o/authorize/",
+        "oidcTokenUrl": "https://factory-auth.jomcgi.dev/application/o/token/",
+        "oidcJwksUrl": "https://factory-auth.jomcgi.dev/application/o/factory-session-mesh/jwks/",
+        "oidcIssuer": "https://factory-auth.jomcgi.dev/application/o/factory-session-mesh/",
+        "oidcClientId": "factory-session-mesh",
+        "oidcClientSecretEnv": "MESH_OIDC_CLIENT_SECRET",
+        "oidcClientSecretName": "mesh-oidc-client",
+        "oidcClientSecretKey": "client-secret",
+        "oidcCaTrustBundleName": "factory-auth-internal",
+        "envoySidecar": {
+            "enabled": True,
+            "port": 8080,
+            "adminPort": 9901,
+            "xffNumTrustedHops": 1,
+        },
+    }
     assert values["extensions"]["meter"] == {
         "enabled": True,
         "outbox": {"persistent": True, "size": "1Gi"},

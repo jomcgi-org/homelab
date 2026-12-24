@@ -67,6 +67,8 @@ spec:
   hostnames:
     - grimoire.jomcgi.dev
     - roam.jomcgi.dev
+    - mesh-auth.jomcgi.dev
+    - "*.jomcgi.dev"
   # matches and weight are the schema defaults, stated so ArgoCD's diff owns
   # them.
   rules:

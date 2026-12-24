@@ -164,7 +164,7 @@ roam:
 # PLAT-2 and PLAT-3 delegate sandbox sign-in to the mesh Envoy sidecar.
 # It uses fail-closed ext_authz and Authentik OIDC with PKCE on mesh-auth.
 sessionMesh:
-  enabled: false
+  enabled: true
   authHostname: mesh-auth.jomcgi.dev
   wildcardHostname: "*.jomcgi.dev"
   service: session-mesh-session-mesh-ingress

@@ -18,9 +18,9 @@ spec:
       helm:
         releaseName: session-mesh
         valuesObject:
-          # Stage 2 live activation: 3-replica cluster-internal MCP coordination
-          # control plane over mTLS distribution + ate-bridge runtime adapter
-          # + broker-meter Postgres metering extension. Ingress wedge stays disabled.
+          # Stage 3 live activation: 3-replica MCP coordination control plane over
+          # mTLS distribution + ate-bridge runtime adapter + broker-meter Postgres
+          # metering + Envoy ingress wedge (Authentik OIDC via mesh-auth.jomcgi.dev).
           replicaCount: 3
           imagePullSecrets:
             - name: ghcr-imagepull-secret
@@ -55,7 +55,27 @@ spec:
               tlsMtls: false
           wedges:
             ingress:
-              enabled: false
+              enabled: true
+              mode: "ext_authz"
+              authHost: "mesh-auth.jomcgi.dev"
+              sandboxDomain: "jomcgi.dev"
+              proxyPort: 4001
+              interstitialEnabled: true
+              meshIssuer: "homelab-session-mesh"
+              oidcAuthorizeUrl: "https://factory-auth.jomcgi.dev/application/o/authorize/"
+              oidcTokenUrl: "https://factory-auth.jomcgi.dev/application/o/token/"
+              oidcJwksUrl: "https://factory-auth.jomcgi.dev/application/o/factory-session-mesh/jwks/"
+              oidcIssuer: "https://factory-auth.jomcgi.dev/application/o/factory-session-mesh/"
+              oidcClientId: "factory-session-mesh"
+              oidcClientSecretEnv: "MESH_OIDC_CLIENT_SECRET"
+              oidcClientSecretName: "mesh-oidc-client"
+              oidcClientSecretKey: "client-secret"
+              oidcCaTrustBundleName: "factory-auth-internal"
+              envoySidecar:
+                enabled: true
+                port: 8080
+                adminPort: 9901
+                xffNumTrustedHops: 1
           extensions:
             meter:
               enabled: true

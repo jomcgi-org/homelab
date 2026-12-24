@@ -292,6 +292,7 @@ def test_no_edge_route_forwards_the_access_token(docs):
         "grimoire-campaign",
         "grimoire-campaign-invitation-public",
         "roam-admins",
+        "session-mesh-own-oidc",
     }
     assert {p["metadata"]["namespace"] for p in policies.values()} == {"edge"}
     for name, policy in policies.items():
@@ -832,6 +833,8 @@ def test_edge_hostnames_are_owned_and_published():
         "grimoire.jomcgi.dev",
         "hindsight.jomcgi.dev",
         "roam.jomcgi.dev",
+        "mesh-auth.jomcgi.dev",
+        "*.jomcgi.dev",
     } <= set(hostnames)
     assert "notes.jomcgi.dev" not in set(hostnames)
     assert "friends.jomcgi.dev" not in set(hostnames)
@@ -1474,10 +1477,8 @@ def test_session_mesh_delegates_only_to_the_mesh_sidecar(docs):
     route = ("HTTPRoute", "session-mesh")
     policy = ("SecurityPolicy", "session-mesh-own-oidc")
     proxy = ("CiliumNetworkPolicy", "proxy")
-    assert route not in docs and policy not in docs
-    enabled = render_edge("--set", "sessionMesh.enabled=true")
-    assert enabled[route]["metadata"]["namespace"] == "edge"
-    assert enabled[route]["spec"] == {
+    assert docs[route]["metadata"]["namespace"] == "edge"
+    assert docs[route]["spec"] == {
         "parentRefs": [
             {
                 "group": "gateway.networking.k8s.io",
@@ -1504,8 +1505,8 @@ def test_session_mesh_delegates_only_to_the_mesh_sidecar(docs):
             }
         ],
     }
-    assert enabled[policy]["metadata"]["namespace"] == "edge"
-    assert enabled[policy]["spec"] == {
+    assert docs[policy]["metadata"]["namespace"] == "edge"
+    assert docs[policy]["spec"] == {
         "targetRefs": [
             {
                 "group": "gateway.networking.k8s.io",
@@ -1526,8 +1527,10 @@ def test_session_mesh_delegates_only_to_the_mesh_sidecar(docs):
         ],
         "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
     }
-    before = docs[proxy]["spec"]
-    after = deepcopy(enabled[proxy]["spec"])
+    disabled = render_edge("--set", "sessionMesh.enabled=false")
+    assert route not in disabled and policy not in disabled
+    before = disabled[proxy]["spec"]
+    after = deepcopy(docs[proxy]["spec"])
     assert mesh not in before["egress"]
     after["egress"].remove(mesh)
     assert after == before
