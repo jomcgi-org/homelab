@@ -120,13 +120,15 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     trusted_worker_cfg = data["worker-trusted.json5"]
 
     server_caps = [int(m) for m in MAX_BYTES_RE.findall(server_cfg)]
-    assert server_caps == [16 * 1024**3, 1 * 1024**3, 256 * 1024**2]
+    assert server_caps == [4 * 1024**3, 12 * 1024**3, 1 * 1024**3, 256 * 1024**2]
     assert sum(server_caps) < 18 * 1024**3
 
     # CAS must cryptographically verify size and digest on write so untrusted
     # PR uploads cannot store mismatched bytes under a content hash.
     assert "verify_size: true" in server_cfg
     assert "verify_hash: true" in server_cfg
+    assert "size_partitioning:" in server_cfg
+    assert "size: 262144," in server_cfg
     assert "TRUSTED_SCHEDULER" in server_cfg
     assert "PR_SCHEDULER" in server_cfg
     assert "AC_ASSET_STORE" in server_cfg
@@ -135,13 +137,13 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     assert "0.0.0.0:50053" in server_cfg
     assert "0.0.0.0:50061" in server_cfg
     assert "0.0.0.0:50062" in server_cfg
-    # Garage S3 fast_slow tiering for CAS_MAIN_STORE and AC_ASSET_STORE.
+    # Garage S3 fast_slow tiering for large CAS_MAIN_STORE blobs and AC_ASSET_STORE.
     assert "experimental_cloud_object_store" in server_cfg
     assert 'provider: "aws"' in server_cfg
     assert "force_path_style: true" in server_cfg
     assert "insecure_allow_http: true" in server_cfg
     assert 'endpoint: "${AWS_ENDPOINT_URL}"' in server_cfg
-    assert 'key_prefix: "cas/"' in server_cfg
+    assert 'key_prefix: "cas/v2/"' in server_cfg
     assert 'key_prefix: "asset-ac/"' in server_cfg
     assert "consider_expired_after_s: 2160000" in server_cfg
 
@@ -455,6 +457,8 @@ def test_pull_through_caches_and_garage_secrets_wiring(rendered):
     server_spec = objs["Deployment", "nativelink"]["spec"]["template"]["spec"]
     assert any(c["name"] == "copy-ca-certs" for c in server_spec["initContainers"])
     server_c = server_spec["containers"][0]
+    assert server_c["startupProbe"]["tcpSocket"]["port"] == "grpc"
+    assert server_c["startupProbe"]["failureThreshold"] == 60
     assert "envFrom" not in server_c
     server_env = {e["name"]: e for e in server_c["env"]}
     assert server_env["SSL_CERT_FILE"]["value"] == "/etc/ssl/certs/ca-certificates.crt"
