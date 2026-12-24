@@ -488,6 +488,9 @@ def test_pull_through_caches_and_garage_secrets_wiring(rendered):
     assert athens_env["ATHENS_STORAGE_TYPE"]["value"] == "s3"
     assert athens_env["AWS_FORCE_PATH_STYLE"]["value"] == "true"
     assert athens_env["ATHENS_DOWNLOAD_MODE"]["value"] == "sync"
+    assert athens_env["ATHENS_GOGET_DIR"]["value"] == "/tmp"
+    assert athens_env["AWS_REQUEST_CHECKSUM_CALCULATION"]["value"] == "when_required"
+    assert athens_env["AWS_RESPONSE_CHECKSUM_VALIDATION"]["value"] == "when_required"
     assert athens_env["AWS_ENDPOINT"]["valueFrom"] == {
         "secretKeyRef": {"name": "go-mod-cache-s3", "key": "AWS_ENDPOINT_URL"}
     }
