@@ -118,7 +118,9 @@ ATESPACES: tuple[tuple[str, str], ...] = (
 )
 
 # Additional role bindings for scale-to-zero HPA actor census (read-only viewer
-# for author-runner on Bosun atespaces) and interactive direct-ATE bridges.
+# for author-runner on Bosun atespaces), interactive direct-ATE bridges, and
+# session-mesh's ate-bridge runtime adapter (read-only viewer across the 7
+# atespaces mapped in projects/session-mesh/homelab/ate-bridge/chart/values.yaml).
 EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("t3-operator", "editor", "user:system:serviceaccount:t3-ate:t3-ate-bridge"),
     (
@@ -145,6 +147,41 @@ EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
         "discord-unsafe",
         "viewer",
         "user:system:serviceaccount:factory:author-runner",
+    ),
+    (
+        "factory-r-homelab",
+        "viewer",
+        "user:system:serviceaccount:session-mesh:ate-bridge",
+    ),
+    (
+        "factory-r-homelab-review",
+        "viewer",
+        "user:system:serviceaccount:session-mesh:ate-bridge",
+    ),
+    (
+        "factory-r-homelab-planner",
+        "viewer",
+        "user:system:serviceaccount:session-mesh:ate-bridge",
+    ),
+    (
+        "factory-discord-operator",
+        "viewer",
+        "user:system:serviceaccount:session-mesh:ate-bridge",
+    ),
+    (
+        "factory-discord-agent",
+        "viewer",
+        "user:system:serviceaccount:session-mesh:ate-bridge",
+    ),
+    (
+        "discord-explorer",
+        "viewer",
+        "user:system:serviceaccount:session-mesh:ate-bridge",
+    ),
+    (
+        "factory-intsec",
+        "viewer",
+        "user:system:serviceaccount:session-mesh:ate-bridge",
     ),
 )
 

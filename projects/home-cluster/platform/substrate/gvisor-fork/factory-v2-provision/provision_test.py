@@ -48,7 +48,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b"
     "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-14"
+_PROVISION_JOB = "factory-v2-fork-provision-15"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -714,6 +714,41 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
             "viewer",
             "user:system:serviceaccount:factory:author-runner",
         ),
+        (
+            "factory-r-homelab",
+            "viewer",
+            "user:system:serviceaccount:session-mesh:ate-bridge",
+        ),
+        (
+            "factory-r-homelab-review",
+            "viewer",
+            "user:system:serviceaccount:session-mesh:ate-bridge",
+        ),
+        (
+            "factory-r-homelab-planner",
+            "viewer",
+            "user:system:serviceaccount:session-mesh:ate-bridge",
+        ),
+        (
+            "factory-discord-operator",
+            "viewer",
+            "user:system:serviceaccount:session-mesh:ate-bridge",
+        ),
+        (
+            "factory-discord-agent",
+            "viewer",
+            "user:system:serviceaccount:session-mesh:ate-bridge",
+        ),
+        (
+            "discord-explorer",
+            "viewer",
+            "user:system:serviceaccount:session-mesh:ate-bridge",
+        ),
+        (
+            "factory-intsec",
+            "viewer",
+            "user:system:serviceaccount:session-mesh:ate-bridge",
+        ),
     )
     assert mod.KVM_POOLS == ("coder-v2", "reviewer-v2")
 
@@ -917,7 +952,8 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         "discord-explorer",
         "discord-unsafe",
     }
-    # Existing v1 editor member and v1 template were preserved.
+    # Existing v1 editor member and v1 template were preserved, alongside
+    # session-mesh's read-only ate-bridge viewer binding.
     assert state["policies"]["factory-r-homelab"]["bindings"] == [
         {
             "role": "editor",
@@ -925,7 +961,13 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
                 v1_member,
                 "user:system:serviceaccount:factory:author-runner",
             ],
-        }
+        },
+        {
+            "role": "viewer",
+            "members": [
+                "user:system:serviceaccount:session-mesh:ate-bridge",
+            ],
+        },
     ]
     assert state["templates"][("factory-r-homelab", "coder-v1")] == v1_template
     # All 5 v2 templates were created with CLUSTER_DOMAIN expanded.
