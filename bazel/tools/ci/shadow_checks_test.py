@@ -84,10 +84,12 @@ def test_single_required_job_without_continue_on_error(jobs):
     assert job["runs-on"] == "homelab-bazel-fork"
     assert not job.get("continue-on-error")
     assert "head.repo.full_name == github.repository" in job["if"]
-    state_step, checks_step = job["steps"]
+    state_step, checks_step, upload_step = job["steps"]
     assert state_step["id"] == "state"
     assert checks_step["id"] == "checks"
     assert "if" not in checks_step
+    assert not checks_step.get("continue-on-error")
+    assert upload_step["uses"].startswith("actions/upload-artifact@")
 
 
 @COLD
@@ -108,6 +110,8 @@ def test_a_tag_refresh_leaves_what_the_jobs_look_for(jobs):
     assert '"${target_rev}" >"${out_root}/.seed-commit"' in warm
     assert 'homelab-gazelle" /usr/bin/homelab-gazelle\n' in warm
     for step in jobs["pr-checks"]["steps"]:
+        if "run" not in step:
+            continue
         assert "${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}" in step["run"]
         assert "${HOMELAB_GAZELLE_BIN:-/usr/bin/homelab-gazelle}" in step["run"]
 
@@ -145,7 +149,11 @@ def test_checks_run_the_command_that_warmed_the_snapshot(jobs, tmp_path):
         "Run PR checks on warm gVisor-fork Bazel runner",
     )
     run, warm = checks_step["run"], WARM.read_text()
-    checks = bazel_command(tmp_path, run, 'warm_bazel="', "t_test=")
+    checks = [
+        arg
+        for arg in bazel_command(tmp_path, run, 'warm_bazel="', "t_test=")
+        if not arg.startswith("--profile=")
+    ]
     assert "test" in checks and "//projects/..." in checks
     assert checks == bazel_command(tmp_path, warm, "bazel_cmd=(", "|| warm_rc=")
 
