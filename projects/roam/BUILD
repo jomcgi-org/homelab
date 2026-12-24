@@ -12,9 +12,20 @@ filegroup(
     srcs = glob(["plugins/homelab-edgeauth/**"]),
 )
 
+filegroup(
+    name = "skill_files",
+    srcs = glob(["skills/**"]),
+)
+
+filegroup(
+    name = "prompt_files",
+    srcs = glob(["prompts/**"]),
+)
+
 js_library(
     name = "runtime",
     srcs = [
+        "admin-pi.json",
         "mcp.json",
         "models.json",
         "package.json",
@@ -22,6 +33,8 @@ js_library(
         "proxy.mjs",
         "roam-agents.md",
         ":plugin_files",
+        ":prompt_files",
+        ":skill_files",
     ],
     deps = [
         ":node_modules/@earendil-works/pi-roam",
@@ -44,6 +57,20 @@ js_image_layer(
     name = "proxy_layer",
     binary = ":proxy",
     root = "/app",
+)
+
+pkg_tar(
+    name = "pi_admin_policy_layer",
+    srcs = [
+        "admin-pi.json",
+        "mcp.json",
+        "models.json",
+    ],
+    mode = "0644",
+    package_dir = "/etc/pi",
+    remap_paths = {
+        "admin-pi.json": "pi.json",
+    },
 )
 
 pkg_tar(
@@ -70,6 +97,22 @@ pkg_tar(
 )
 
 pkg_tar(
+    name = "pi_skills_layer",
+    srcs = [":skill_files"],
+    mode = "0644",
+    package_dir = "/etc/roam/pi/skills",
+    strip_prefix = "skills",
+)
+
+pkg_tar(
+    name = "pi_prompts_layer",
+    srcs = [":prompt_files"],
+    mode = "0644",
+    package_dir = "/etc/roam/pi/prompts",
+    strip_prefix = "prompts",
+)
+
+pkg_tar(
     name = "pi_plugin_layer",
     srcs = [":plugin_files"],
     mode = "0644",
@@ -84,8 +127,11 @@ apko_image(
     contents = "@roam_lock//:contents",
     tars = [
         ":proxy_layer",
+        ":pi_admin_policy_layer",
         ":pi_config_layer",
         ":pi_agents_layer",
+        ":pi_skills_layer",
+        ":pi_prompts_layer",
         ":pi_plugin_layer",
     ],
 )

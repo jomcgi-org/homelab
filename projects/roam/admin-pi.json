@@ -1,0 +1,40 @@
+{
+  "plugins": {
+    "required": [
+      "homelab.edgeauth",
+      "pi.coding",
+      "pi.mcp",
+      "pi.html-widgets",
+      "pi.canvas",
+      "pi.markdown-documents"
+    ],
+    "deny": [
+      "pi.radius",
+      "pi.backup",
+      "pi.ssh",
+      "pi.ports",
+      "pi.terminals",
+      "pi.tools",
+      "pi.onboarding",
+      "pi.agent-to-agent",
+      "pi.subagents",
+      "pi.shell-env",
+      "pi.git",
+      "pi.vcs",
+      "pi.debug"
+    ]
+  },
+  "kinds": {
+    "pi.mcp.server": {
+      "make": "listed",
+      "allow": [
+        {
+          "url": "http://roam-broker.roam-broker.svc:8080/mcp"
+        }
+      ]
+    },
+    "pi.providers.model-provider": {
+      "make": "listed"
+    }
+  }
+}
