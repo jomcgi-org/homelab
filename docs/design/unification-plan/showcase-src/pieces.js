@@ -596,25 +596,26 @@
     if (n % cols) panels.append(scale);
   }
 
-  /** Unit plot: a square for each item, as large as the height lets it be. */
+  /** Unit plot: a square for each item, as large as the height lets it be. A
+      list that is too long scrolls. */
   function drawUnits(box, d, W, sw) {
-    const { units } = box.parentNode, { items, states, last } = units, p = new Plot(box, W, { ...sw, ground: 'none' });
-    let pitch = 12, rows;
-    do rows = Math.ceil((last + 1) / Math.floor(W / --pitch)); while (pitch > 4 && rows * pitch - 1 > sw.units);
-    const end = Math.floor(last / rows), low = rows * pitch;
+    const { units } = box.parentNode, { items, states, last } = units;
+    let pitch = 12, rows, flow, from;
+    do flow = (rows = Math.ceil((last + 1) / Math.floor(W / --pitch))) * pitch - 1 > sw.units; while (flow && pitch > 7);
+    if (flow) {
+      rows = Math.floor((sw.units + 1) / pitch);
+      box.innerHTML = '<div class="unit-view" tabindex="-1"></div><div class="unit-row"><button class="btn">Older</button><span></span><span></span><button class="btn">Newer</button></div>';
+    }
+    const end = Math.floor(last / rows), low = rows * pitch, view = flow ? box.firstChild : box, p = new Plot(view, flow ? (end + 1) * pitch + 4 : W, { ...sw, ground: 'none' });
     // An edge of 1 px. CSS fills the square or leaves it hollow.
     const square = (i, at = 0.5, side = pitch - 2) => `M${Math.floor(i / rows) * pitch + at} ${(i % rows) * pitch + at}h${side}v${side}h${-side}z`;
     const draw = (to, state, d) => S(to, 'path', { class: 'unit unit-mark', 'data-state': state, d });
     for (const { state } of states) draw(p.marks, state, items.map((it, i) => (it.state === state ? square(i) : '')).join(''));
-    const name = (i, x, anchor) => S(p.text, 'text', { class: 'unit-end', x, y: low + 15, 'text-anchor': anchor }, items[i].key);
-    name(0, 0);
-    name(last, (end + 1) * pitch - 1, 'end');
-    p.finish(low + 20);
-    p.svg.style = `width: ${W}px; max-width: 100%; height: auto`;
     units.rows = rows;
+    units.keep = null;
     /** The item at a point of the window, or the nearest one. */
     units.at = (cx, cy) => {
-      const r = p.svg.getBoundingClientRect(), x = (cx - r.left) / pitch, y = (cy - r.top) / pitch;
+      const r = p.svg.getBoundingClientRect(), v = view.getBoundingClientRect(), x = (Math.max(v.left, Math.min(cx, v.right - 1)) - r.left) / pitch, y = (cy - r.top) / pitch;
       const hold = (v, top) => Math.max(0, Math.min(top, Math.floor(v))), i = hold(x, end) * rows + hold(y, rows - 1);
       return i <= last ? i : end && x - end < y - 1 - (last % rows) ? i - rows : last;
     };
@@ -630,6 +631,30 @@
       draw(p.front, items[now].state, square(now));
     };
     units.paint();
+    if (!flow) {
+      for (const [i, x, anchor] of [[0, 0], [last, (end + 1) * pitch - 1, 'end']]) S(p.text, 'text', { class: 'unit-end', x, y: low + 15, 'text-anchor': anchor }, items[i].key);
+      p.svg.style = `width: ${W}px; max-width: 100%; height: auto`;
+      return p.finish(low + 20);
+    }
+    // cols show whole. The ring has 5 px at an end.
+    const cols = Math.floor((W - 4) / pitch), wide = cols * pitch + 4, room = p.W + 5 - wide, [older, first, final, newer] = box.lastChild.children;
+    const go = (left, behavior = 'instant') => view.scrollTo({ left, behavior }), turn = (by) => () => go((from + by) * pitch + 5, 'auto');
+    older.onclick = turn(1 - cols);
+    newer.onclick = turn(cols - 1);
+    view.onscroll = () => {
+      const x = view.scrollLeft, to = Math.floor((x + 1) / pitch) + cols;
+      from = Math.max(0, Math.ceil((x - 6) / pitch));
+      first.textContent = items[from * rows].key;
+      final.textContent = items[Math.min(last, to * rows - 1)].key;
+      older.disabled = !from;
+      newer.disabled = to > end;
+      units.toEnd = room - x;
+    };
+    units.keep = (i, how) => { const x = Math.floor(i / rows) * pitch; go(Math.max(x + pitch + 9 - wide, Math.min(x, view.scrollLeft)), how); };
+    p.finish(low - 1);
+    view.style.width = `${wide}px`;
+    go(room - (units.toEnd ?? 0));
+    view.onscroll();
   }
   /** Its key is from the table, its answer from the list. */
   function initUnits(box, table) {

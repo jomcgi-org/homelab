@@ -16,6 +16,9 @@
 //        and on the chart sheet: table, the bars grow and then a sort runs
 //   node film.mjs real-grid --at draw   the unit plot draws. --at drag: a finger
 //        reads it, with its answer. --units open gives the marks of state C
+//        In the dense form (state D): --at pan, a finger pulls the grid to its
+//        oldest end, then Newer. --at nudge, a tap on the first screen of a
+//        window of 643 px brings its answer into the window
 //   --rows "4 5 6"                with --at scrub: these rows, in this order
 //   --density dense               the dense form of the chart sheet
 //   --marks "marker overprint"    sets data-marks on the root
@@ -25,7 +28,7 @@
 // width and --n in the name if they are not the default. A sheet strip is
 // ../evidence/motion-sheet-<open, close or drag>.webp, or motion-real-sheet-...
 // for the page real-work. The unit plot writes motion-real-grid-draw.webp and
-// motion-real-grid-scrub.webp. Build first.
+// motion-real-grid-scrub.webp, -pan.webp and -nudge.webp. Build first.
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -45,6 +48,8 @@ while (args.length) {
 }
 const [page = options.sheet ? 'console' : 'report', level = options.sheet ? 'quiet' : 'plotted'] = words;
 if (options.sheet && !['open', 'close', 'drag'].includes(options.sheet)) throw new Error('--sheet takes open, close or drag');
+// Two films are of state D, so their names do not say so.
+const dense = ['pan', 'nudge'].includes(options.at) ? 'dense' : options.density;
 const { theme, at, direction } = options, width = +options.width, nth = +options.n - 1;
 
 const browserRoot = process.env.SHOWCASE_BROWSER_ROOT;
@@ -56,7 +61,7 @@ const c = chromium.default ?? chromium;
 const browser = await puppeteer.launch({ args: c.args, executablePath: await c.executablePath(), headless: 'shell' });
 
 try {
-  const phone = width < 760, height = phone ? 844 : 900;
+  const phone = width < 760, height = at === 'nudge' ? 643 : phone ? 844 : 900;
   const tab = await browser.newPage();
   tab.on('pageerror', (e) => { throw e; });
   await tab.setViewport({ width, height, isMobile: phone, hasTouch: phone, deviceScaleFactor: 1 });
@@ -70,7 +75,7 @@ try {
   // The chart sheet and the unit plot have the marks and the colours of their round.
   if (page === 'charts' || page === 'real-grid') await tab.evaluateOnNewDocument((all) => {
     new MutationObserver((_, eye) => { if (document.documentElement) { eye.disconnect(); for (const [k, v] of Object.entries(all)) document.documentElement.setAttribute(k, v); } }).observe(document, { childList: true });
-  }, { 'data-marks': 'marker overprint', 'data-colours': 'project', ...(page === 'real-grid' && { 'data-colourway': 'eosine' }), ...(options.density && { 'data-density': options.density }), ...(options.units && { 'data-units': options.units }) });
+  }, { 'data-marks': 'marker overprint', 'data-colours': 'project', ...(page === 'real-grid' && { 'data-colourway': 'eosine' }), ...(dense && { 'data-density': dense }), ...(options.units && { 'data-units': options.units }) });
   if (options.marks) await tab.evaluateOnNewDocument((marks) => {
     new MutationObserver((_, eye) => { if (document.documentElement) { eye.disconnect(); document.documentElement.dataset.marks = marks; } }).observe(document, { childList: true });
   }, options.marks);
@@ -85,7 +90,7 @@ try {
   await tab.goto(`${pathToFileURL(path.join(ROOT, 'dist', `${direction}-${page}.html`))}${query}`, { waitUntil: 'load' });
   await tab.evaluate(() => document.fonts.ready);
 
-  const target = { chart: '.chart', route: 'ol.steps, ol.timeline', tabs: '.tabs', unfold: '[role=tabpanel]:not([hidden]) .row, .payload', dispatch: '.actionbar', scrub: '.chart', draw: '.chart[data-type=units]', drag: '.chart[data-type=units]', table: '.table[data-bars]' }[at];
+  const target = { chart: '.chart', route: 'ol.steps, ol.timeline', tabs: '.tabs', unfold: '[role=tabpanel]:not([hidden]) .row, .payload', dispatch: '.actionbar', scrub: '.chart', draw: '.chart[data-type=units]', drag: '.chart[data-type=units]', pan: '.chart[data-type=units]', table: '.table[data-bars]' }[at];
   if (target) {
     await tab.evaluate(async (sel, i) => {
       Motion.finish();
@@ -176,6 +181,45 @@ try {
     await shoot('the finger lifts');
     await tab.$eval('.unit-key button', (e) => e.click());
     await shoot('a press on the key');
+  } else if (at === 'pan') {
+    const spot = (sel) => tab.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.left]; });
+    const [, y, left] = await spot('.unit-view'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    await shoot('as it opens');
+    await tab.touchscreen.touchStart(left + 40, y);
+    for (let by = 5; by <= 280; by += 5) {
+      await tab.touchscreen.touchMove(left + 40 + by, y);
+      await wait(16);
+      if ([70, 140, 210].includes(by)) { await wait(120); await shoot(`finger down, ${by} px`); }
+    }
+    await wait(150);
+    await tab.touchscreen.touchEnd();
+    await wait(400);
+    await shoot('the oldest end');
+    await tab.touchscreen.tap(left + 5 + 9 * 7 + 3, y);
+    await wait(500);
+    await shoot('a tap there');
+    await tab.touchscreen.tap(...(await spot('.unit-row button:last-child')).slice(0, 2));
+    await wait(900);
+    await shoot('a press on Newer');
+  } else if (at === 'nudge') {
+    // The browser moves the page on its own clock. The film shows the start and
+    // the end as they are, and two places of the way between them.
+    await tab.evaluate(() => Motion.finish());
+    const spot = await tab.$eval('.unit-view', (e) => { const r = e.getBoundingClientRect(); return [r.left + 5 + 30 * 7 + 3, r.top + 5 + 6 * 7 + 3]; }), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    await wait(200);
+    await shoot('before a tap');
+    await tab.touchscreen.tap(...spot);
+    await wait(900);
+    const to = await tab.evaluate(() => scrollY);
+    for (const part of [1, 2, 3]) {
+      const y = Math.round((to * part) / 3);
+      await tab.evaluate((top) => scrollTo({ top, behavior: 'instant' }), y);
+      await wait(100);
+      await shoot(part < 3 ? `the page moves, ${y} px` : `at rest, ${y} px`);
+    }
+    await tab.touchscreen.tap(spot[0] + 12 * 7, spot[1] - to + 14);
+    await wait(700);
+    await shoot(`the next tap moves it ${await tab.evaluate(() => scrollY) - to} px`);
   } else if (at === 'draw') {
     for (const ms of [0, 100, 200, 300, 420, 540, 640, 1000]) { await tab.evaluate((t) => Motion.seek(t), ms); await shoot(`${ms} ms`); }
   } else if (at === 'table') {

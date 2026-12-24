@@ -24,7 +24,7 @@ The audit counts are in sections 2, 6 and 8 of the audit.
 
 ## 2. Fixed inputs
 
-**Joe's decision, 2026-12-22.** His words: "Zero local Vs shared wood be good,
+**Joe's decision, 2026-12-22.** In Joe's words: "Zero local Vs shared wood be good,
 unless it's outside of Auth we should default to roam & It should be what we
 use for artifacts". This plan reads it as three rules:
 
@@ -530,6 +530,7 @@ colour rule: the interface is ink, and colour belongs to data.
 | Fill | Meter | The cells fill in order |
 | Pin | Presence, Ballot | A new person or choice drops in |
 | Scrub | Chart, Meter | A touch shows the value under the finger, on every chart form. Small multiples answer together. Every level has it |
+| Nudge | Unit plot | After a tap, the end of a slide or a key, the page scrolls by the smallest amount that shows the whole answer. It never moves under a finger |
 | Sort | Table | The rows slide to their new order in 200 ms |
 | Step | Story | The scroll selects one step. The figure goes to the state of that step, forward or back |
 | Sheet | Rows | A row grows into a sheet of its own, and the sheet closes back into the row. It takes 240 ms to open and 200 ms to close, at Quiet and at Plotted (D18) |
@@ -703,7 +704,7 @@ no migration.
 report, an explainer, a decision and a story draw their data once. A console,
 which a person opens many times a day, only answers a touch.
 [Round two](survey-round-2.html) shows the four levels of section 8.1. Joe
-named two references before he saw it. Linear is the model for interactions:
+named two references before that round. Linear is the model for interactions:
 "CRISP is ideal". The Pudding is the model for a page that shares
 information. Quiet is the Linear register. Plotted is the first half of the
 Pudding register, and the story page of [round three](survey-round-3.html) is
@@ -716,7 +717,7 @@ Lively for a page that a person opens once.
 **D17. Which ideas of Riso and Plate does Survey take?** Decided on
 2026-12-23: **all three**, after [round three](survey-round-3.html) showed
 them behind a switch. Joe liked the general look of both directions and found
-the execution weak. He asked if Survey could and should take some of their
+the execution weak. Joe asked if Survey could and should take some of their
 ideas. A map sheet already has each of the three
 ([before and after](evidence/survey-marks-before-after.webp),
 [four colourways](evidence/survey-colourways.webp)). P1 makes them part of
@@ -789,12 +790,19 @@ mark for each item. Its four states stay under the cap of three hues
 leading colour. The choice brings these rules to `docs/visuals.md`, to record
 in P1:
 - A unit plot answers a touch with its item, and the answer is in sight.
-- A unit plot has a fixed height, and its square has a smallest size. It does
-  not grow with its list.
+- A unit plot has a greatest height, and its square has a smallest size. A
+  list that does not fit scrolls. The plot does not grow with its list.
 
 The first mock did not hold the second rule. It kept its height with smaller
-squares, and after about 5,600 items it grew taller. A second pass of round
-seven builds both rules.
+squares, and after about 5,600 items it grew taller. The second pass of round
+seven holds both rules. The grid is 260 px high at most on a phone, and
+130 px in a wide window and in the dense form. A square is 6 px or more. A
+list that does not fit scrolls sideways from its newest end, and a row under
+the grid moves it and names the first and the last issue in view. After a
+touch the page moves until the whole answer shows. State D of the round shows
+the form that scrolls with the real list: 881 of the 1,367 issues are in view
+in 125 px. On a phone the grid of the story fits 1,850 issues, so it scrolls
+in about two weeks at the rate of today.
 
 The other options were the grid with the colours of C, where only the open
 work has colour, and the bars alone. Before the mock, one more option was the
@@ -864,6 +872,7 @@ the landing page, runbooks, the join page and two Grimoire themes.
 | A sheet has one height | Round six: the sheet of a row with few facts is almost empty on a phone. Open. The sheet needs a height that follows its content, or the list must load the whole record |
 | A line has no time scale | Round six: a line puts its rows at equal steps, so a day that the data does not have takes no space. Open. The line form needs a time scale before P2 |
 | The grey of a unit plot | Round seven: the context grey of the Survey charts has 2.83:1 on the light ground, too weak for a ring of 1 px. The unit plot uses the line grey, with 4.03:1. That is more than the 3.17:1 of the Eosine pink, and the guide wants the focal data to have the most contrast. Open. P1 sets one grey for context marks, or a rule for thin marks |
+| The list of a unit plot | Round seven: the bound holds for the grid. The page still has one line of HTML for each item, about 300 bytes. With 20,000 items the load has one task of 1.5 s on a CPU four times slower. Open. A page with a long list needs a rule before P2: the newest part in the page, and the rest from a file |
 | Tabs without script | The console page of rounds one to five shows only one of its four tabs without script. The author contract now forbids it ([HOOKS.md](showcase-src/HOOKS.md#real-pages)). P2 fixes it in `house-3` |
 
 ## 14. What this folder already proves
@@ -912,9 +921,13 @@ the landing page, runbooks, the join page and two Grimoire themes.
   long, and the page of today is 6,114 px.
 - **The unit plot.** [survey-round-7.html](survey-round-7.html) draws one
   square for each of 1,367 issues from a plain list, in 255 px on a phone.
-  The form added 6.4 kB to the pieces and 1.2 kB to the motion layer. With a
-  fourth real page the real checks passed 190 states with 0 failures: each
-  square agrees with its item, and a touch, the keys and the key give the
-  facts of the list. Each of 53 planted faults was seen by its check. On a
-  phone the story is 4,392 px long with the grid.
+  Its dense form is 125 px high and scrolls sideways, with 881 issues in
+  view. The form added 8.4 kB to the pieces and 2.2 kB to the motion layer.
+  With a fourth real page the real checks passed 236 states with 0 failures:
+  each square agrees with its item, and a touch, a pull, the keys, the two
+  buttons and the key give the facts of the list. On a phone a list of
+  20,000 items gives the height of a list of 2,000: 258 px, and 125 px in
+  the dense form. Each of 77 planted faults was seen by its check. On a
+  phone the story is 4,392 px long with the grid, and 3,686 px with the
+  dense grid.
 - **The choice.** Joe chose Survey from the showcase, on a phone (D1).

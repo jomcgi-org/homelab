@@ -16,14 +16,14 @@ and Ulm on Dieter Rams, Broadsheet and Riso on Tracy Ma.
 
 ## The choice
 
-Joe chose **05 Survey** on 2026-12-23, after he used the showcase on a phone.
+Joe chose **05 Survey** on 2026-12-23, after a look at the showcase on a phone.
 
 | Joe said | What follows |
 | --- | --- |
 | Survey is the favourite, because it is clean | Survey becomes the house grammar (D1 in the [plan](03-unified-architecture-plan.md#12-decisions-for-joe)) |
 | The grid under the charts made them harder to read | The grid ground is gone ([before and after](evidence/survey-grid-before-after.webp)). The value lines are the only grid in a figure, and nothing else lies under data |
 | Riso and Plate have interesting ideas, and both feel generic | Neither becomes a second register. Their ideas are candidates for Survey (D17) |
-| His favourite websites make transitions, objects and interactions feel clean and engaging | Round one capped motion at 200 ms. Round two tests four levels of motion on Survey (D16) |
+| Joe's favourite websites make transitions, objects and interactions feel clean and engaging | Round one capped motion at 200 ms. Round two tests four levels of motion on Survey (D16) |
 | Linear is the model for interactions: "CRISP is ideal" | The Quiet level is the register for a page that a person operates |
 | The Pudding is the model for a narrative, and it may suit a page that shares information more than a page that a person operates | Plotted and a story piece are the register for a page that shares information. Round three builds the story piece |
 | The ideas of Riso and Plate were interesting and their execution was weak. Could Survey take some of them? | Yes, three: the marker, overprint and a colourway for each project. Round three shows them behind a switch (D17) |
@@ -37,9 +37,9 @@ After the rounds, on 2026-12-23 and 2026-12-24, Joe made these choices.
 | D18, a work row that grows into its own sheet | First a mock, which is round four. Then the sheet |
 | D19, the density of a chart | Roomy for a page that shares information. Dense for a console. Round five showed both |
 | Survey on real pages | All three pages of round six hold. No page needs more work |
-| D20, a compact grid for the story | First a mock, which is round seven. Then the grid with the colours of B: "B grid is nice but it should be interactive and bounded". He asked if it gets bigger over time. The mock did, so round seven gets a second pass |
+| D20, a compact grid for the story | First a mock, which is round seven. Then the grid with the colours of B: "B grid is nice but it should be interactive and bounded". Joe asked if it gets bigger over time. The mock did. The second pass of round seven gives the grid a greatest height and a smallest square, and brings the answer into sight |
 
-With the choice he gave one note on the first overprint: "the dull red <> blue
+With the choice Joe gave one note on the first overprint: "the dull red <> blue
 on charts doesn't really pop. Although the visual style is great!" The first
 try mixed two tints. Now the bars are at full strength, and the part that two
 series share has a colour of its own: the hue between the two inks, darker
@@ -338,8 +338,8 @@ headless Chromium only.
 7. **Choose**: does Survey hold on real pages, and does the story get a
    compact grid (D20)?
 
-Joe judged that **all three pages hold**. For the grid he chose **a mock
-first** (D20): round seven shows the story with a compact grid beside the
+Joe judged that **all three pages hold**, and chose **a mock first** for the
+grid (D20): round seven shows the story with a compact grid beside the
 bars.
 
 ## Round seven: the grid of the story
@@ -347,13 +347,17 @@ bars.
 [survey-round-7.html](survey-round-7.html) gives the story its grid back in a
 small form, beside the bars of round six. The page of today opens with one
 square for each of 1,367 issues, and on a phone that grid is about 1,000 px
-high. Here the same squares take 255 px, under the four counts.
+high. Here the same squares take 255 px, under the four counts. Joe took the
+grid on two conditions (D20), and a second pass built them: the grid has a
+greatest height at any number of issues, and a touch brings its answer into
+sight.
 
 | State | The first part of the story shows |
 | --- | --- |
 | A Bars | The story of round six: one bar and four ranked bars |
 | B **Grid** | The four counts, then one square for each issue. Shipped work has the leading colour |
 | C Grid, ink | The same grid. Finished work is grey, and only the 87 open issues have colour |
+| D Grid, dense | The grid of B in 125 px. It shows the newest 881 issues and scrolls back to the first one |
 
 The grid is a ninth chart form of the kit, a **unit plot**: one mark for each
 item of a list, column by column in the order of the list
@@ -366,22 +370,34 @@ the four counts and a list of the issues, and no script.
 | The marks | A full square reached its next stage, and a hollow one did not. The hue says if the work is open. B needs two hues and a grey, C one hue and a grey |
 | The key | The four counts stand over the grid, in the order of the page of today. Each is a button: a press fades the other states, and a second press ends that |
 | A touch | A tap or a sideways drag reads the grid, and a vertical drag scrolls the page. A ring marks the square. The answer stands under the grid in a place of fixed height: the state, the key, the days, the title on two lines at most, and a link to the issue page of the live site |
-| The keys | Left and Right go by one column, Up and Down by one square. Home and End go to the first and the last square, Enter follows the link, and Escape ends the answer |
+| The bound | The grid is never higher than 260 px on a phone, and a square is never smaller than 6 px. A list that fits shows whole, with the largest square that fits. A longer list keeps squares of 6 px, opens at its newest end and scrolls sideways. A row under it has the buttons Older and Newer, and the keys of the first and the last issue in view |
+| A touch on a grid that scrolls | A sideways drag moves the grid, so only a tap reads. A tap at an edge of the view moves the grid by 6 px at most, so the ring shows whole |
+| The answer in sight | After a tap, the end of a slide or a key, the page moves by the smallest amount that shows the whole answer. It moves smoothly at Quiet and above, and never under a finger |
+| The keys | Left and Right go by one column, Up and Down by one square. Home and End go to the first and the last square, Enter follows the link, and Escape ends the answer. A grid that scrolls follows the current square |
 | The draw | At Plotted the grid draws once, from the oldest square to the newest, in 700 ms |
 | Without script | The table of the four counts, and a fold with one line for each issue: its state, its key as a link, its title and its days. The list scrolls in a box of 420 px |
 
-| Window | A square | Columns by rows | The grid |
-| --- | --- | --- | --- |
-| 360 px | 6 px | 45 by 31 | 314 by 216 px |
-| 390 px | 7 px | 43 by 32 | 343 by 255 px |
-| 1360 px | 9 px | 106 by 13 | 1,059 by 129 px |
+| Window | A square | Columns by rows | The grid | Issues that fit | In the dense form |
+| --- | --- | --- | --- | --- | --- |
+| 360 px | 6 px | 45 by 31 | 314 by 216 px | 1,665 | 810 fit, so the grid scrolls: 809 of the 1,367 are in view |
+| 390 px | 7 px | 43 by 32 | 343 by 255 px | 1,850 | 900 fit, so the grid scrolls: 881 are in view |
+| 1360 px | 9 px | 106 by 13 | 1,059 by 129 px | 2,880 | 2,880 fit, so all show |
 
-The gap is 1 px at each width. The contact sheet shows
-[the three states on a phone](evidence/survey-grid.webp), with B and C in
+The gap is 1 px at each width. In the last weeks the project got about 35
+issues a day. At that rate the grid of B scrolls on a phone in about two
+weeks, from 1,851 issues. Its figure is then 25 px higher at 390 px, and
+64 px at 360 px. From there the height stays the same at any number of
+issues: the checks drew 5,000 and 20,000.
+
+The contact sheet shows
+[the four states on a phone](evidence/survey-grid.webp), with B and D in
 dark. More pictures show [the marks, six times larger](evidence/survey-grid-marks.webp),
 [the desktop form](evidence/survey-grid-desktop.webp),
-[the draw](evidence/motion-real-grid-draw.webp) and
-[a finger on the grid](evidence/motion-real-grid-scrub.webp).
+[the draw](evidence/motion-real-grid-draw.webp),
+[a finger on the grid](evidence/motion-real-grid-scrub.webp),
+[one height at 1,367, 5,000 and 20,000 items](evidence/survey-grid-bound.webp),
+[a pull to the oldest issue](evidence/motion-real-grid-pan.webp) and
+[the page as it moves to the answer](evidence/motion-real-grid-nudge.webp).
 
 **Where each state is better**, for a reader on a phone:
 
@@ -390,6 +406,7 @@ dark. More pictures show [the marks, six times larger](evidence/survey-grid-mark
 | A Bars | The four counts to scale: at one look, 993 is much more than 287. The story is 4,009 px long, and the next part starts 690 px down the page | The single issue. Nothing in this part opens one, and the signature of the page of today is gone |
 | B Grid | The whole project with its pattern. The work in review stands in the middle, the work of today at the right edge, and the stopped issues lie over the whole grid. A touch opens each issue. Pink means shipped here, and merged in the charts below | The length and the weight. The story is 4,392 px long, and the next part starts at 1,074 px. 993 pink squares are the loudest thing on the page. A square is smaller than a finger, so a reader slides to one issue |
 | C Grid, ink | The question of what is open now: 87 squares with colour among 1,280 grey ones. The sheet is calmer | The headline. It says 993 shipped, and those squares are the quiet ones. Shipped and Stopped differ only by their form. Pink means open in the grid, and merged in the charts below it |
+| D Grid, dense | A page that a person opens many times a day. The newest issues stand first. The story is 3,686 px long, and the next part starts at 936 px | One exact issue. A square is 6 px, and a slide moves the grid, so a reader corrects a tap with a second tap. At the start 486 of the 1,367 issues are out of view |
 
 **The creative lead recommends the grid, with the colours of B, for the
 story.** The chart rule of the house gives the leading colour to the claim,
@@ -397,6 +414,13 @@ and the claim of this page is "993 shipped". C is the same piece with one
 attribute. It fits a console, where the claim is the open work. That is the
 split of D16 and D19 again: one form for a page that shares information, and
 one for a console.
+
+**Joe took the grid with the colours of B** (D20), and asked that it is
+interactive and bounded. The first mock failed both on a phone. Its squares
+got smaller as the list got longer, down to 3 px, and past about 5,600 issues
+the grid got taller. Its answer stood under the first screen of the app. The
+second pass holds both conditions. State D shows the form that scrolls, with
+the real list.
 
 **What the form asked of the kit.**
 
@@ -414,8 +438,12 @@ one for a console.
 - The list of 1,367 lines made the page 112,000 px long when a reader opened
   the fold. Now the list scrolls in its own box, each line is a target of
   44 px, and each line names its state.
+- A grid that scrolls needs the sideways drag. The motion layer read each
+  such drag as a slide over the chart. Where a grid scrolls it now leaves the
+  drag to the browser, and only a tap reads.
 
-The pieces grew by 6.4 kB and the motion layer by 1.2 kB.
+The pieces grew by 6.4 kB and the motion layer by 1.2 kB. The second pass
+added 2.0 kB and 1.0 kB.
 
 The data of today has three oddities, and the grid copies them. 189 shipped
 issues have no merge day, and three stopped issues have one. No day in the
@@ -424,29 +452,35 @@ titles are left out of the files: three name a cluster node, and two a
 scratch path of a machine. Their squares keep the key, the state and the
 days.
 
-The round has six limits. The grid is a copy of one moment and loads no data.
-At 1360 px the last 60 px of the frame stay free, because a square has a
-whole number of pixels. In the round file, on a phone window 844 px high, the
-first screen has the whole grid, and the place of the answer starts under
-that screen. A host that gives the round a frame 700 px high shows the upper
-half of the grid first. The hint says "Touch a square" also to a reader with
-a mouse. The fold makes the page 418 kB of HTML. The checks ran in headless
-Chromium only, with no finger on glass and no screen reader: a hand that
-comes from below can cover the answer while a finger slides.
+The round has seven limits. The grid is a copy of one moment and loads no
+data. At 1360 px the last 60 px of the frame stay free, because a square has
+a whole number of pixels. The answer still stands under the first screen of
+the app, so the first tap moves the page: by 191 px in D and by 311 px in B,
+in a frame 700 px high. In a grid that scrolls a slide does not read, so a
+reader corrects a tap with a second tap, and an answer stays when the reader
+moves the grid away from its square. The bound holds for the grid only: the
+fold has one line for each issue, and the page has 418 kB of HTML today. The
+hint says "Touch a square" also to a reader with a mouse. The checks ran in
+headless Chromium only, with no finger on glass and no screen reader: the
+feel of a pull is not tested, and a hand that comes from below can cover the
+answer while a finger slides.
 
 ### How to judge round seven
 
-1. **Open the file on the phone.** It starts at B Grid. On a wide screen it
-   opens with the first screens of the three states side by side, at phone
-   size.
-2. **Read the first part**: the four counts, then the grid.
-3. **Touch a square**, then draw a finger over the grid. The issue shows
-   under the grid, and **Open** goes to its page on the live site.
+1. **Open the file on the phone.** It starts at D Grid, dense. On a wide
+   screen it opens with the first screens of the four states side by side,
+   at phone size.
+2. **Pull the grid sideways**, to the oldest issue. Then press **Newer**
+   under it.
+3. **Tap a square.** The page moves until the whole answer shows, and
+   **Open** goes to the page of the issue on the live site.
 4. **Press In review** over the grid. Only those squares stay. Press it
    again.
-5. **Step to C** with the arrow, and then back to **A**, the bars.
+5. **Step back to B** with the arrow: all issues in view, in 255 px. Draw a
+   finger over the grid.
 6. **Switch to dark.**
-7. **Choose**: the grid or the bars (D20), and the colours of B or of C.
+7. **Say if the bound is right**: the size of the smallest square, the row
+   under the grid, and the move of the page to the answer.
 
 ## What to look at next
 
@@ -456,9 +490,9 @@ sample or real content, phone first.
 
 | Order | Look | Why | What Joe gets |
 | --- | --- | --- | --- |
-| 1 | Motion | His favourite sites feel clean because of how they move. Round one had almost no motion | Round two, ready now. Round three adds the story page |
+| 1 | Motion | Joe's favourite sites feel clean because of how they move. Round one had almost no motion | Round two, ready now. Round three adds the story page |
 | 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five showed each chart form of the house at 390 px, at two densities. Joe took the split (D19) |
-| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six showed three live pages rebuilt in Survey, each beside a picture of the page of today. Joe found that all three hold. He chose a compact grid for the story as the next look, and round seven shows it in three states. He took the grid with the colours of B (D20) |
+| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six showed three live pages rebuilt in Survey, each beside a picture of the page of today. Joe found that all three hold. The next look was a compact grid for the story, and round seven shows it in four states. Joe took the grid with the colours of B (D20), and a second pass made it bounded |
 | 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
 | 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Each piece in its loading, empty, late and failed state, with the move between the states. Joe chose this as the next look on 2026-12-24. It is round eight |
 | 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |

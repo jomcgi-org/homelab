@@ -907,12 +907,13 @@ built.
   the story, and on a wide window with the first screens of both side by side.
   A change of state starts at the top of the page. `build.mjs` writes
   `../survey-round-6.html` and `dist/survey-round-6-artifact.html`.
-- **Round seven.** `round7.json` shows one page, the story, at three states. A
+- **Round seven.** `round7.json` shows one page, the story, at four states. A
   round with one page has no row of page tabs. A Bars is `real-story`. B Grid
   and C Grid, ink show `real-grid` in its place, and C has `data-units="open"`
-  on the root. On a phone the round starts in the One
-  view at B, and on a wide window with the first screens of the three states at
-  390 px. A change of state starts at the top of the page. `build.mjs` writes
+  on the root. D Grid, dense shows it with `data-density="dense"` and the colours
+  of B: 881 of the 1,367 issues are in view at 390 px, and the grid scrolls. On a
+  phone the round starts in the One view at D. A wide window starts with the first
+  screens of the four states, each 300 px wide or more from 1280 px on. A change of state starts at the top of the page. `build.mjs` writes
   `../survey-round-7.html` and `dist/survey-round-7-artifact.html`.
 - The explorer itself passes section 3 at 360 px.
 
@@ -987,7 +988,14 @@ and the contrast of the four marks, a tap on 48 squares, a drag, the keys, the
 key, one draw that ends in the `still` page, no task over 50 ms on a CPU four times slower,
 print, and the page without script. There the fold has one line for each issue
 with the name of its state, the list scrolls in a box, and a line is a target of
-44 px that its link fills. `--prove-real` plants the faults for them.
+44 px that its link fills. For the bound it draws 1,367, 2,000, 5,000 and 20,000
+items at three widths: the height limit, squares of 6 px or more on whole
+pixels, the largest pitch that fits, and one height of the figure from 5,000 on. For
+a grid that scrolls it checks the end where it opens, the two keys at each
+place, the two buttons, a pull, a tap at both ends, the keys and print. It
+checks that a tap brings its answer into a window of 643 px, and that the page
+stays if the answer is in view or a finger is down. `--prove-real` plants the
+faults for them.
 
 Write `verify-report.json` and a contact sheet per direction
 (`../evidence/showcase-<id>.webp`: the four pages at 390 px, light and dark)

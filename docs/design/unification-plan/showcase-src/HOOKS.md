@@ -129,7 +129,7 @@ unitless or px.
 | `--chart-bar-size` | thickness of a horizontal bar; default 20 |
 | `--chart-height` | default 230 below 480 px of width, else 290 |
 | `--chart-panel-height` | the plot of one small multiple; default 72 below 480 px of width, else 96 |
-| `--chart-units-height` | the grid of a unit plot at most; default 260 below 600 px of width, else 130 |
+| `--chart-units-height` | the grid of a unit plot at most; default 260 below 600 px of width, else 130. Dense: 130. A list that does not fit scrolls. See "Unit plot" |
 | `--chart-values` | `all` prints every value that fits. `key` prints the first, the last, the highest, the lowest and the focal value. If two values would touch, `all` falls back to `key`. With the switch a pair of columns prints its key values at both settings, so that its two names have room. A ranked bar prints each value at both. Without the switch columns and bars print as at `all`, and a line prints its two ends |
 | `--chart-ticks` | `few` keeps every second value line, where that ends on the last one |
 
@@ -173,6 +173,9 @@ unit plot, in div.chart:
     g.chart-marks > path.unit.unit-mark[data-state][data-off], one for each state
     g.chart-front > path.unit-now  path.unit, the current square
     g.chart-text  > text.unit-end, the first and the last key
+  a list that scrolls has this in div.chart-plot, and no text.unit-end:
+    div.unit-view[tabindex="-1"] > svg.chart-svg, the scroller
+    div.unit-row > button.btn, Older  span  span, the two keys  button.btn, Newer
   div.unit-answer > p, the hint; or
                     p.unit-mark > b  code    p.unit-title    p, the days    a.btn
 the list of a unit plot, beside the table in the figure:
@@ -765,7 +768,7 @@ Touch needs a motion level: `still` or higher. The sort needs none.
 | Line with a range | The same | The same | "median 5 · range 2 to 8", or the text of the cell at a gap |
 | Ranked bars | A tap on a row | Up, Down, Home, End | The name and the value, over the top edge of the frame |
 | Small multiples | A tap or a sideways drag in a panel | Left, Right, Home, End | One line in every panel. The category is over the top edge, and each head has its value there |
-| Unit plot | A tap or a sideways drag. The nearest square answers | Left and Right by one column, Up and Down by one square, Home, End. Enter follows the link | Under the grid, in a place of fixed height: the state, the key, the days, the title on two lines at most, and a link. It stays after the finger lifts |
+| Unit plot | A tap or a sideways drag. The nearest square answers. In a grid that scrolls a drag moves the grid, and only a tap answers | Left and Right by one column, Up and Down by one square, Home, End. Enter follows the link | Under the grid, in a place of fixed height: the state, the key, the days, the title on two lines at most, and a link. It stays after the finger lifts |
 | Meter | A tap | Left, Right | "22 in use · 8 free" |
 | Table with bars | A tap on a head | Enter, Space | The rows slide in 200 ms, and cut at `still`. `aria-sort` and a live region give the order |
 
@@ -804,16 +807,57 @@ has the items.
 - The rows of the table give the names and the order of the key. A press on an
   entry fades the other states, and a second press ends that.
 - Without script the reader gets the table and the fold. Print shows the grid,
-  without the place of the answer.
+  without the place of the answer. A grid that scrolls takes the width of the
+  sheet in print, whole, without its row.
 - A line of the list has the mark and the name of its state, so the list says
   what the grid says. `class="unit-mark"` draws the mark.
 - The list scrolls in its own box of 420 px at most, so an open fold stays
   short. A line is 44 px high or more, and its link takes the whole line.
-- The piece takes the largest whole pitch of 11 px or less that keeps the grid
-  under `--chart-units-height`. The gap is 1 px. Of 1,367 items: 8 px at 390, 7 px
-  at 360 and 10 px at 1360 px of window.
+- The grid never gets higher than `--chart-units-height`, and a square never gets
+  smaller than 6 px. The gap is 1 px. The piece has two forms for that, below.
 - The grid is one path for each state. The piece finds the square under a finger
   with arithmetic.
+
+#### The bound
+
+```mermaid
+flowchart LR
+  L[A list] --> Q{Fits at a pitch of 7 to 11 px?}
+  Q -->|yes| F[Whole: the largest pitch that fits]
+  Q -->|no| S[Scrolls: 7 px, all rows that fit, all columns]
+```
+
+| Window | Default: items that fit | Dense: items that fit | The 1,367 issues of `real-grid` |
+| --- | --- | --- | --- |
+| 390 px | 1,850 | 900 | Whole at 8 px. Dense: scrolls, 881 in view |
+| 360 px | 1,665 | 810 | Whole at 7 px. Dense: scrolls, 809 in view |
+| 1360 px | 2,880 | 2,880 | Whole at 10 px in both |
+
+A grid that scrolls:
+
+- opens at the newest end, and stays there if the window gets another width. The
+  view is a whole number of columns wide. It has no scroll bar and no cue: the
+  row under it says where the reader is.
+- names the first and the last column that show whole. Older and Newer move it by
+  one view less one column. A button is off at its end. The words are the
+  script's own.
+- leaves the sideways drag to the browser. A tap within 80 ms of a scroll stops
+  the scroll and does not answer.
+- follows the keys, so the current square stays in view with its ring. A tap
+  on a square at an edge of the view moves the grid by 6 px at most, for the
+  same reason.
+- costs no script for each square while it moves. The number of nodes does not
+  change with the list.
+
+#### The answer in sight
+
+A tap, the end of a slide or a key can change the answer when its place is not
+whole in the window. The page then scrolls by the smallest amount that shows it.
+It scrolls smoothly from `quiet` on, and cuts at `still` and with reduced motion.
+It never moves under a finger, and a finger on the page stops it. In a frame only
+the document of the frame moves.
+
+#### Marks
 
 A full square reached its next stage, and a hollow one did not. The hue says if
 the work is open. `--line` is the grey: gate G2 holds it at 3:1 or more on the
@@ -828,7 +872,7 @@ light.
 | Each other state | Hollow | `--comparison` | `--focal` |
 
 At `plotted` and `lively` one clip draws the grid from the oldest square to the
-newest in 700 ms.
+newest in 700 ms. In a grid that scrolls it draws the part in view.
 
 ### Density
 
@@ -872,7 +916,8 @@ node film.mjs charts plotted --at scrub --n 6 --rows "1 2 3 4 5"      # in the p
 - A panel shares its scale with the others, so a small series is almost flat.
 - A pair of columns prints no value of its comparison series. A touch gives it.
 - A square of a unit plot is 6 or 7 px on a phone, smaller than a finger. The ring
-  and the answer say which one it is, and a slide corrects it.
+  and the answer say which one it is. A slide corrects it, or a second tap if
+  the grid scrolls.
 - The last column of a unit plot can end before the edge of its frame, because a
   pitch is a whole number: 60 px of 1,120 stay free in a wide window.
 - The words of a gap do not print if they are wider than the gap.
@@ -917,7 +962,8 @@ node real.mjs real-story    # one page
 - Leave out a part that today's page does not have, such as a target.
 - The names of parts and controls are the page's own words. The list is
   `OWN_WORDS` in `verify.mjs`: "Issues by state", "Check", "Grant", "Window",
-  "Search by key or title", "Touch a square to read its issue." and some more. None of them holds a number.
+  "Search by key or title", "Touch a square to read its issue." and some more. "Older"
+  and "Newer" are words of the unit plot. None of them holds a number.
 - A row title prints in full. Put `<wbr>` after a slash or an underscore of a long
   path, so that a line ends there and not in a word.
 - Write each tab panel without `hidden`. The script hides the other panels, and
@@ -990,17 +1036,22 @@ machine.
 ```sh
 node verify.mjs survey --real                  # the four pages and the two rounds, and 5 pictures
 node verify.mjs survey --real --only 'long'    # only the states whose line has this pattern
-node verify.mjs survey --prove-real            # plant 53 faults: each check must see its own
-node verify.mjs survey --prove-real --only 'proof 9'   # only the faults of the unit plot
+node verify.mjs survey --real --before <dir>   # and compare the grid that fits with old shots
+node verify.mjs survey --prove-real            # plant 77 faults: each check must see its own
+node verify.mjs survey --prove-real --only 'proof (9|10)'   # only the faults of the unit plot
 node film.mjs real-work --sheet open --row HOME-1244
 node film.mjs real-grid --at draw              # the unit plot draws
 node film.mjs real-grid --at drag              # a finger reads it. --units open for state C
+node film.mjs real-grid quiet --at pan         # state D: a pull to the oldest end, then Newer
+node film.mjs real-grid quiet --at nudge       # state D: a tap brings its answer into the window
 ```
 
 The checks of `--charts` and `--sheet` take a page and its attributes. The rules
 that belong to the chart sheet only are its count of figures, the length of a claim and the word
 "Source:". A real page keeps the words of today. The unit plot has its own checks
-of count, order, geometry, marks, touch, keys, key, motion and fallbacks.
+of count, order, geometry, marks, touch, keys, key, motion and fallbacks. The
+checks of the bound clone items of the list in the browser, up to 20,000. No file
+holds an issue that is not real.
 
 ### Known limits
 
@@ -1013,7 +1064,13 @@ of count, order, geometry, marks, touch, keys, key, motion and fallbacks.
 - `/factory/work` has no record on the live site. The two lists of `/factory`
   are today's work list.
 - The rows of `real-work` are 33 of 1,367. The search finds only these rows.
-- The fold of `real-grid` has 1,367 lines, and the page has 418 kB of HTML.
+- The fold of `real-grid` has 1,367 lines, and the page has 418 kB of HTML. The
+  bound holds for the grid only: the HTML gets longer with the list.
+- In print a grid that scrolls has no keys at its two ends. A list of 20,000
+  items prints with very small squares.
+- An answer stays if the reader then moves the grid, so its square can be out of
+  view.
+- In Flight Deck at 360 px the two keys of the row almost touch.
 - Only HOME-1244 has its issue page. The sheet of each other row holds the facts
   of the list and is almost empty.
 - A line puts its rows at equal steps. A day that the data does not have takes

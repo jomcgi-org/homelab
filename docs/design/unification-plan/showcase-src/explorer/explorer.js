@@ -18,7 +18,8 @@
                    { page id: other id } shows the other page under that tab.
      round         optional. Another list for the same shell: { noun, plural,
                    count, start, startWide, store, motion, labels, screens,
-                   content }. content: what the note says of the content.
+                   gap, content }. gap: px between two first screens on a
+                   wide window. content: what the note says of the content.
                    An entry of directions[] can then carry { base, attrs,
                    moves }: the direction that draws it, and more attributes
                    for its root. screens: on a wide screen every specimen
@@ -379,7 +380,8 @@
   function index(cells, cols) {
     const grid = el('div', { className: 'grid' });
     grid.style.setProperty('--cols', cols);
-    const gap = phoneForm.matches ? 12 : 24;
+    const gap = phoneForm.matches ? 12 : R.gap ?? 24;
+    grid.style.columnGap = `${gap}px`;
     const width = WIDTH[state.f], height = SCREEN[state.f];
     // A screen is never larger than life: its size is part of what the reader judges.
     grid.style.setProperty('--cell', `${width}px`);

@@ -15,7 +15,9 @@
 //   node verify.mjs survey --prove-real  the same proof for them
 //   --only <pattern>                with --real: only the states whose line has it
 //   --before <dir>                  with --motion: also compare the page without
-//                                   data-motion with <page>-<width>-<theme>.png
+//                                   data-motion with <page>-<width>-<theme>.png.
+//                                   With --real: also compare the unit plot that
+//                                   fits with grid-<size>-<theme>.png
 // The browser packages come from SHOWCASE_BROWSER_ROOT; see HOOKS.md.
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -1770,7 +1772,7 @@ async function prove(id, page, breaks, specimenPage, round) {
 
 /* ---- Charts ---------------------------------------------------------- */
 
-const CHART_SIZES = { '390x844': { ...VIEWPORTS[390] }, '360x740': { ...VIEWPORTS[390], width: 360, height: 740 }, '1360x900': { ...VIEWPORTS[1360] } };
+const CHART_SIZES = { '390x844': { ...VIEWPORTS[390] }, '390x643': { ...VIEWPORTS[390], height: 643 }, '360x740': { ...VIEWPORTS[390], width: 360, height: 740 }, '1360x900': { ...VIEWPORTS[1360] } };
 /** The two states of round five, without their motion level. */
 const CHART_STATES = {
   A: { 'data-marks': 'marker overprint', 'data-colours': 'project' },
@@ -1873,7 +1875,8 @@ function readCharts({ dense, any }) {
     if (!any && !/^Source: \S/.test(source.textContent.trim())) say('structure', 'the source line does not start with "Source:"');
     if (f.el.querySelector('.key, .legend, .roles')) say('structure', 'a legend');
     // The page clips its sides at a motion level, so ask each part.
-    for (const el of $$('*', f.el)) if (shown(el) && rect(el).width > 1 && (rect(el).right > root.clientWidth + 0.5 || rect(el).left < -0.5)) { say('structure', `${el.tagName.toLowerCase()} "${el.textContent.trim().slice(0, 20)}" goes over the side of the page`); break; }
+    // A grid that scrolls is cut by its own box.
+    for (const el of $$('*:not(.unit-view *)', f.el)) if (shown(el) && rect(el).width > 1 && (rect(el).right > root.clientWidth + 0.5 || rect(el).left < -0.5)) { say('structure', `${el.tagName.toLowerCase()} "${el.textContent.trim().slice(0, 20)}" goes over the side of the page`); break; }
 
     // 2. Fit. The box of a glyph is 2 px less than the box of its line.
     const paper = ground(f.plot), tint = f.el.querySelector('.range') && getComputedStyle(f.el.querySelector('.range')).fill;
@@ -1882,7 +1885,7 @@ function readCharts({ dense, any }) {
       return { el, svg, cs, text: el.textContent.trim(), x0: r.left, x1: r.right, y0: r.top + 2, y1: r.bottom - 2 };
     });
     const hit = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1, plot = rect(f.plot);
-    if (!texts.length && f.kind !== 'meter') say('fit', 'no text');
+    if (!texts.length && f.kind !== 'meter' && !f.el.querySelector('.unit-row')) say('fit', 'no text');
     texts.forEach((t, i) => {
       if (t.x0 < plot.left - 0.5 || t.x1 > plot.right + 0.5 || t.y0 < plot.top - 0.5 || t.y1 > plot.bottom + 0.5) say('fit', `"${t.text}" is out of its plot`);
       const size = parseFloat(t.cs.fontSize), ink = t.svg ? t.cs.fill : t.cs.color;
@@ -2031,6 +2034,7 @@ async function openCharts(id, o) {
   tab.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   tab.on('request', (r) => { if (/^https?:/.test(r.url())) errors.push(`a request to ${r.url()}`); });
   if (o.script === false) await tab.setJavaScriptEnabled(false);
+  if (o.rate) await tab.emulateCPUThrottling(o.rate);
   await tab.setViewport({ deviceScaleFactor: 1, ...size });
   await tab.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: o.theme ?? 'light' }, ...(o.features ?? [])]);
   await tab.evaluateOnNewDocument(chartTools);
@@ -2441,6 +2445,8 @@ const touchAt = (...only) => (id, html, bad) => chartsTouch(id, { html, only }, 
 const sortAt = (o) => (id, html, bad) => chartsSort(id, { html, ...o }, bad);
 const moveAt = (o) => (id, html, bad) => chartsMotion(id, { html, ...o }, bad);
 const hostAt = (o) => (id, html, bad, file) => chartsHost({ width: 390, height: 844, file, ...o }, bad);
+/** The line that ends a touch. Without it no tap reads. */
+const LIFT = "on('pointerup', (e) => { if (finger(e) && touch) { const { drag } = touch; nearest(e); units?.keep?.(at, 'auto'); letGo(); if (stays) timer = setTimeout(see, drag ? 0 : 400); } });";
 const CHART_BREAKS = [
   ['1', 'structure', 'a figure without its claim', [['<figcaption class="claim">Wednesday was the best day: 31 PRs merged</figcaption>', '']], readAt()],
   ['1', 'structure', 'a table that is too wide', [['.table[data-bars] th[data-bar] { width: 33%; }', '.table[data-bars] th[data-bar] { min-width: 210px; }']], readAt()],
@@ -2461,7 +2467,7 @@ const CHART_BREAKS = [
   ['5', 'values', 'no lowest value at "key"', [['add(Math.min(...all), []);', ''], ['.add(rows[0]);', ';']], readAt({ state: 'B' })],
   ['6', 'touch', 'the readout of the wrong row', [['go(where(e, touch ?? e));', 'go(Math.max(0, where(e, touch ?? e) - 1));']], touchAt(1)],
   ['6', 'touch', 'a sideways drag that does nothing', [['if (touch.drag) nearest(e);', '']], touchAt(1)],
-  ['6', 'touch', 'a vertical drag that starts a readout', [['if (dx > 6 && dx > Math.abs(e.clientY - touch.clientY)) touch.drag = true;', 'touch.drag = true;'], ['.chart-plot, .meter { touch-action: pan-y;', '.chart-plot, .meter { touch-action: none;']], touchAt(1)],
+  ['6', 'touch', 'a vertical drag that starts a readout', [['if (dx > 6 && dx > Math.abs(e.clientY - touch.clientY)) touch.drag = !units?.keep;', 'touch.drag = true;'], ['.chart-plot, .meter { touch-action: pan-y;', '.chart-plot, .meter { touch-action: none;']], touchAt(1)],
   ['6', 'touch', 'a readout out of the window', [['Math.max(edge, Math.min(side, room))', 'side + 200']], touchAt(5)],
   ['6', 'touch', 'a readout that stays after a tap outside', [['if (!chart.contains(e.target)) chart.leaveScrub();', 'void chart;'], ["on('blur', leave);", '']], touchAt(5)],
   ['6', 'touch', 'a meter that says the wrong count', [["h('b', '', max - value), free)", "h('b', '', max), free)"]], touchAt(7)],
@@ -2483,8 +2489,8 @@ const CHART_BREAKS = [
   ['12', 'fallback', 'no table without script', [['.range { fill:', 'table[data-chart] { display: none; } .range { fill:']], (id, html, bad) => chartsPlain(id, { html }, bad)],
   ['12', 'fallback', 'print that cuts a figure', [['.figure { break-inside: avoid; }', '.figure { break-inside: auto; }']], (id, html, bad) => chartsPrint(id, { html }, bad)],
   ['13', 'host', 'the file opens at state B', [['"start":"report"', '"start":"console"', 'raw']], hostAt(), 'frame'],
-  ['13', 'host', 'a touch that does not work in a frame', [["on('pointerup', (e) => { if (finger(e) && touch) { nearest(e); letGo(); } });", '']], hostAt(), 'frame'],
-  ['13', 'host', 'the same in the sandboxed host', [["on('pointerup', (e) => { if (finger(e) && touch) { nearest(e); letGo(); } });", '']], hostAt({ sandbox: true }), 'artifact'],
+  ['13', 'host', 'a touch that does not work in a frame', [[LIFT, '']], hostAt(), 'frame'],
+  ['13', 'host', 'the same in the sandboxed host', [[LIFT, '']], hostAt({ sandbox: true }), 'artifact'],
 ];
 
 /* ---- Real pages ------------------------------------------------------ */
@@ -2503,7 +2509,7 @@ const REAL_COUNT = { 'real-runbook': 1, 'real-story': 6, 'real-work': 0, 'real-g
 
 /** The words that the rebuilt pages add: names of parts and of controls. None
     of them holds a number or says a fact. HOOKS.md "Real pages" lists them. */
-const OWN_WORDS = new Set(['issues by state', 'state', 'check', 'grant', 'window', 'updated', 'project', 'limit', 'past hour, every five minutes, utc', 'every five minutes, utc', 'the values on this page are test values. the limit and the steps are from the runbook.', 'test values', 'work', 'search by key or title', 'opened', 'merged', 'pull request', 'review rounds', 'what the reviewer read', 'time', 'number', 'touch a square to read its issue.', 'open']);
+const OWN_WORDS = new Set(['issues by state', 'state', 'check', 'grant', 'window', 'updated', 'project', 'limit', 'past hour, every five minutes, utc', 'every five minutes, utc', 'the values on this page are test values. the limit and the steps are from the runbook.', 'test values', 'work', 'search by key or title', 'opened', 'merged', 'pull request', 'review rounds', 'what the reviewer read', 'time', 'number', 'touch a square to read its issue.', 'open', 'older', 'newer']);
 
 const plainText = (s) => String(s).replace(/`|\*\*|- \[.\] |### /g, '').replace(/ \u2014 /g, ', ').replace(/\s+/g, ' ').trim().toLowerCase();
 /** Every text of the snapshot, and each form in which a page prints a date.
@@ -3002,16 +3008,17 @@ async function realSheets(id) {
 const ROUND7 = JSON.parse(await readFile(path.join(ROOT, 'round7.json'), 'utf8'));
 const UNITS = JSON.parse(await readFile(path.join(ROOT, 'content', 'real-units.json'), 'utf8')).units.map(([key, state, title, opened, merged]) => ({ key, state, title: title.replace(/ \u2014 /g, ', '), days: [`opened ${opened}`, ...(merged ? [`merged ${merged}`] : [])] }));
 const UNIT_PLOT = '.chart[data-type="units"]';
-/** B and C of round seven. The marks are the table of the brief: the form, and
+/** B, C and D of round seven. The marks are the table of the brief: the form, and
     the role of the hue. */
-const UNIT_STATES = Object.fromEntries([['B', 'grid'], ['C', 'ink']].map(([letter, id]) => {
+const UNIT_STATES = Object.fromEntries([['B', 'grid'], ['C', 'ink'], ['D', 'dense']].map(([letter, id]) => {
   const { 'data-motion': level, ...attrs } = { ...ROUND7.variants.find((v) => v.id === id).attrs, ...ROUND7.pageAttrs['real-grid'] };
-  return [letter, { page: 'real-grid', level, attrs, count: 6 }];
+  return [letter, { page: 'real-grid', level, attrs, count: 6, dense: attrs['data-density'] === 'dense' }];
 }));
 const UNIT_MARKS = {
   B: { Shipped: ['full', '--focal'], Stopped: ['hollow', '--line'], 'In review': ['full', '--comparison'], Working: ['hollow', '--comparison'] },
   C: { Shipped: ['full', '--line'], Stopped: ['hollow', '--line'], 'In review': ['full', '--focal'], Working: ['hollow', '--focal'] },
 };
+UNIT_MARKS.D = UNIT_MARKS.B;
 
 /** Runs before the page. It reads the squares from the paths as drawn, so no
     check trusts the arithmetic of the piece. */
@@ -3037,7 +3044,14 @@ function unitTools() {
     };
   };
   const show = () => chart().querySelector('.chart-plot').scrollIntoView({ block: 'center', behavior: 'instant' });
-  window.unit = { $$, chart, names, squares, answer, show };
+  /** The part in view of a grid that scrolls, and the row under it. */
+  const flow = () => {
+    const view = chart().querySelector('.unit-view'), rect = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+    if (!view) return null;
+    const row = chart().querySelector('.unit-row'), [older, newer] = $$('button', row);
+    return { view: rect(view), at: view.scrollLeft, most: view.scrollWidth - view.clientWidth, y: scrollY, keys: $$('span', row).map(text), names: [text(older), text(newer)], off: [older.disabled, newer.disabled], buttons: [rect(older), rect(newer)], row: rect(row) };
+  };
+  window.unit = { $$, chart, names, squares, answer, show, flow };
   // No link opens here: the check has no network. It counts the press.
   window.opened = [];
   document.addEventListener('click', (e) => { const a = e.target.closest?.('a'); if (a) { e.preventDefault(); window.opened.push(a.href); } }, true);
@@ -3066,7 +3080,7 @@ async function unitsRead(id, o, bad) {
       squares: squares(), table, plot: rect(box.querySelector('.chart-plot')), room: box.clientWidth,
       list: $$('li', document.getElementById(box.querySelector('table').dataset.list)).map((li) => [li.querySelector('a').textContent, unit.names()[li.dataset.state], li.querySelector('span')?.textContent ?? '']),
       key: $$('.unit-key button', box).map((b) => [b.querySelector('span').textContent, +b.querySelector('b').textContent]),
-      ends: $$('.unit-end', box).map((e) => [e.textContent, ...rect(e)]), nodes: $$('.chart-svg *', box).length, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ends: $$('.unit-end', box).map((e) => [e.textContent, ...rect(e)]), flow: unit.flow(), nodes: $$('.chart-svg *', box).length, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     };
   });
   const { squares } = got, many = (list) => Object.fromEntries(Object.keys(FACTS.story.states).map((s) => [s, list.filter((x) => x === s).length])), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -3085,11 +3099,14 @@ async function unitsRead(id, o, bad) {
   const off = squares.findIndex((s, i) => s.w !== w || s.h !== w || s.x !== x0 + Math.floor(i / rows) * pitch || s.y !== y0 + (i % rows) * pitch);
   if (off >= 0) bad('units-geometry', `square ${off + 1} is ${squares[off].w} by ${squares[off].h} px at ${squares[off].x}, ${squares[off].y}`);
   if (w !== pitch - 1 || x0 % 1) bad('units-geometry', `a square is ${w} px in a pitch of ${pitch}, and the grid starts at ${x0}`);
-  if (x0 < got.plot[0] || y0 < got.plot[1] || x0 + long > got.plot[2] || y0 + high > got.plot[3]) bad('units-geometry', 'a square is out of the plot');
-  if (high > (phone ? 260 : 130) || long > got.room || long < got.room * 0.94) bad('units-geometry', `the grid is ${long} by ${high} px in ${got.room}`);
+  const [left, right] = got.flow ? [got.flow.view[0], got.flow.view[2]] : [x0, x0 + long], most = o.dense || !phone ? 130 : 260;
+  if (left < got.plot[0] || y0 < got.plot[1] || right > got.plot[2] || y0 + high > got.plot[3]) bad('units-geometry', 'a square is out of the plot');
+  if (high > most || right - left > got.room || right - left < got.room * 0.94) bad('units-geometry', `the grid is ${right - left} by ${high} px in ${got.room}`);
   if (phone && ![7, 8].includes(pitch)) bad('units-geometry', `the pitch is ${pitch} px`);
   if (got.wide > 0) bad('units-geometry', `the page is ${got.wide} px too wide`);
-  if (!same(got.ends.map((e) => e[0]), [UNITS[0].key, UNITS.at(-1).key]) || Math.abs(got.ends[0][1] - x0) > 1.5 || Math.abs(got.ends[1][3] - x0 - long) > 1.5 || got.ends.some((e) => e[2] < y0 + high - 1)) bad('units-geometry', `the ends say ${got.ends.map((e) => e[0])}`);
+  // The keys of the ends: under the grid, or between the two buttons.
+  if (got.flow) { if (got.ends.length || got.flow.row[1] < y0 + high) bad('units-geometry', 'the row is not under the grid'); }
+  else if (!same(got.ends.map((e) => e[0]), [UNITS[0].key, UNITS.at(-1).key]) || Math.abs(got.ends[0][1] - x0) > 1.5 || Math.abs(got.ends[1][3] - x0 - long) > 1.5 || got.ends.some((e) => e[2] < y0 + high - 1)) bad('units-geometry', `the ends say ${got.ends.map((e) => e[0])}`);
   if (got.nodes > 24) bad('units-geometry', `${got.nodes} nodes`);
 
   // 3. Marks: as styled, and as drawn at two pixels for each px.
@@ -3109,7 +3126,7 @@ async function unitsRead(id, o, bad) {
   await tab.setViewport({ ...CHART_SIZES[o.size], deviceScaleFactor: 2 });
   await tab.evaluate(() => unit.show());
   await calm(tab);
-  const spots = await tab.evaluate(() => { const all = unit.squares(); return Object.keys(unit.names()).map((s) => all.find((q) => q.state === unit.names()[s])); });
+  const spots = await tab.evaluate(() => { const all = unit.squares(), [left, , right] = unit.flow()?.view ?? [0, 0, innerWidth]; return Object.keys(unit.names()).map((s) => all.find((q) => q.state === unit.names()[s] && q.x > left + 1 && q.x + q.w < right - 1)); });
   const seen = await coloursAt(await tab.screenshot({ type: 'png', encoding: 'base64' }), spots.flatMap((s) => [[(s.x + s.w / 2) * 2, (s.y + s.h / 2) * 2], [s.x * 2, s.y * 2 + 5], [s.x * 2 + 1, s.y * 2 + 5], [s.x * 2 + 2, s.y * 2 + 5], [(s.x + s.w) * 2, s.y * 2 + 5]]));
   const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 5);
   spots.forEach((s, k) => {
@@ -3197,17 +3214,32 @@ async function unitsTouch(id, o, bad) {
 /** 9.5. Keys. */
 async function unitsKeys(id, o, bad) {
   const { tab, errors, phone } = await openUnits(id, { ...o, level: 'quiet' }), last = UNITS.length - 1;
-  const stops = await tab.evaluate(() => unit.$$('.chart-plot, .chart-plot *', unit.chart()).filter((e) => e.tabIndex >= 0).length);
-  if (stops !== 1) bad('units-keys', `the plot is ${stops} Tab stops`);
+  const stops = await tab.evaluate(() => unit.$$('.chart-plot, .chart-plot *', unit.chart()).filter((e) => e.tabIndex >= 0 && !e.disabled).length), flow = await tab.evaluate(() => !!unit.flow());
+  // A grid that scrolls has one more: Older. Newer is off at the newest end.
+  if (stops !== (flow ? 2 : 1)) bad('units-keys', `the plot is ${stops} Tab stops`);
   await tab.$eval(`${UNIT_PLOT} .unit-key button:last-of-type`, (e) => e.focus());
   await tab.keyboard.press('Tab');
   const on = await tab.evaluate(() => { const a = document.activeElement; return a === unit.chart().querySelector('.chart-plot') && getComputedStyle(a).outlineStyle !== 'none' && !!a.getAttribute('aria-label'); });
   if (!on) bad('units-keys', 'Tab does not go to the plot, or its focus does not show');
   await tab.evaluate(() => unit.show());
   await calm(tab);
-  const squares = await tab.evaluate(() => unit.squares()), rows = squares.filter((s) => s.x === squares[0].x).length, foot = Math.floor(last / rows) * rows;
+  let squares = await tab.evaluate(() => unit.squares());
+  const rows = squares.filter((s) => s.x === squares[0].x).length, foot = Math.floor(last / rows) * rows;
   let at = null;
-  const press = async (key, to) => { await tab.keyboard.press(key); at = to; unitSame(await tab.evaluate(() => unit.answer()), to, squares, `the key ${key}`, bad, 'units-keys'); };
+  const press = async (key, to) => {
+    await tab.keyboard.press(key);
+    at = to;
+    // A grid that scrolls keeps the square in view, with its ring. Its keys follow in the next frame.
+    if (flow) await settle(tab);
+    const now = await tab.evaluate(() => ({ squares: unit.squares(), flow: unit.flow(), answer: unit.answer() }));
+    ({ squares } = now);
+    unitSame(now.answer, to, squares, `the key ${key}`, bad, 'units-keys');
+    if (!now.flow) return;
+    const { x, w } = squares[to], { view: [left, , right], keys, off } = now.flow;
+    if (x - 5 < left - 0.5 || x + w + 5 > right + 0.5) bad('units-keys', `the key ${key}, ${UNITS[to].key}: the square is at ${x} px, out of the view from ${left} to ${right}`);
+    if (key === 'Home' && (keys[0] !== UNITS[0].key || !off[0])) bad('units-keys', `Home gives ${keys}`);
+    if (key === 'End' && (keys[1] !== UNITS[last].key || !off[1])) bad('units-keys', `End gives ${keys}`);
+  };
   await press('ArrowRight', 0);
   await press('ArrowRight', rows);
   await press('ArrowDown', rows + 1);
@@ -3227,11 +3259,18 @@ async function unitsKeys(id, o, bad) {
   await press('ArrowUp', 0);
   await tab.keyboard.press('Enter');
   if ((await tab.evaluate(() => window.opened.splice(0))).join() !== `https://jomcgi.dev/factory/issues/${UNITS[at].key}`) bad('units-keys', 'Enter does not follow the link');
-  // Tab goes on to the link, and the answer stays.
+  // Left and Right through the grid: the view follows at each edge.
+  if (flow) {
+    for (let i = 1; i <= Math.floor(last / rows); i++) await press('ArrowRight', Math.min(last, i * rows));
+    for (let i = at - rows; i >= 0; i -= rows) await press('ArrowLeft', i);
+    await press('Home', 0);
+  }
+  // Tab goes on to the link, and the answer stays. Newer comes first.
+  if (flow) await tab.keyboard.press('Tab');
   await tab.keyboard.press('Tab');
   if (!await tab.evaluate(() => document.activeElement.matches('.unit-answer a') && unit.answer().open)) bad('units-keys', 'Tab does not go to the link of the answer');
   await tab.keyboard.down('Shift');
-  await tab.keyboard.press('Tab');
+  for (let i = flow ? 2 : 1; i; i--) await tab.keyboard.press('Tab');
   await tab.keyboard.up('Shift');
   await tab.keyboard.press('Escape');
   if ((await tab.evaluate(() => unit.answer())).open) bad('units-keys', 'Escape leaves the answer');
@@ -3273,6 +3312,13 @@ async function unitsKey(id, o, bad) {
   await press(0);
   await press(2);
   await judge(2, `a press on ${names[2]} after ${names[0]}`);
+  // A grid that scrolls has faded the columns out of view too.
+  if (await tab.evaluate(() => !!unit.flow())) for (const end of [0, 1e6]) {
+    const all = await tab.evaluate((left) => { document.querySelector('.unit-view').scrollTo({ left, behavior: 'instant' }); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => { const [from, , to] = unit.flow().view; r(unit.squares().filter((s) => s.x > from && s.x + s.w < to)); }))); }, end);
+    await calm(tab);
+    const seen = await coloursAt(await view(tab), all.map((s) => [s.x, s.y + s.h / 2])), tone = (list) => new Set(list.map((p) => p.join())), kept = tone(seen.filter((_, i) => all[i].state === names[2])), faded = tone(seen.filter((_, i) => all[i].state !== names[2]));
+    if (faded.size > 3 || [...faded].some((p) => kept.has(p) || (o.theme === 'dark' ? Math.max(...p.split(',')) > 90 : Math.min(...p.split(',')) < 190))) bad('units-key', `at ${end ? 'the newest' : 'the oldest'} end the other squares have ${[...faded].join(' / ')}`);
+  }
   errors.forEach((e) => bad('script', e));
   await tab.close();
 }
@@ -3295,7 +3341,7 @@ async function unitsMotion(id, o, bad) {
     Motion.replay();
     let first = 0;
     // The time from the first px of the clip to its end.
-    for (;;) { await new Promise((r) => requestAnimationFrame(r)); const on = box.querySelector('.chart-marks').getAnimations().some((a) => a.currentTime >= a.effect.getTiming().delay); if (on && !first) first = performance.now(); if ((first && !on) || performance.now() - start > 5000) return first ? performance.now() - first : -1; }
+    for (;;) { await new Promise((r) => requestAnimationFrame(r)); const on = (box.querySelector('.unit-view') ?? box.querySelector('.chart-marks')).getAnimations().some((a) => a.currentTime >= a.effect.getTiming().delay); if (on && !first) first = performance.now(); if ((first && !on) || performance.now() - start > 5000) return first ? performance.now() - first : -1; }
   });
   if (o.level === 'plotted' && (moves.length !== 1 || clock < 600 || clock > 900)) bad('units-motion', `${moves.length} draws, the last takes ${Math.round(clock)} ms`);
   if (o.level !== 'plotted' && (moves.length || clock >= 0)) bad('units-motion', `${moves.length} draws at ${o.level}`);
@@ -3357,11 +3403,249 @@ async function unitsPlain(id, o, bad) {
   await sleep(300);
   const print = await paper.evaluate(() => {
     const box = unit.chart(), marks = box.querySelector('.chart-marks');
-    return { squares: unit.squares().length, faint: unit.$$('.unit', marks).filter((p) => +getComputedStyle(p).opacity < 1).length, clip: getComputedStyle(marks).clipPath, answer: box.querySelector('.unit-answer').checkVisibility(), ring: box.querySelector('.unit-now')?.getBoundingClientRect().width > 0, shown: marks.checkVisibility(), over: box.querySelector('.chart-svg').getBoundingClientRect().right - box.getBoundingClientRect().right };
+    return { squares: unit.squares().length, faint: unit.$$('.unit', marks).filter((p) => +getComputedStyle(p).opacity < 1).length, clip: getComputedStyle(marks).clipPath, answer: box.querySelector('.unit-answer').checkVisibility(), ring: box.querySelector('.unit-now')?.getBoundingClientRect().width > 0, shown: marks.checkVisibility(), over: Math.max(box.querySelector('.chart-svg').getBoundingClientRect().right - box.getBoundingClientRect().right, box.getBoundingClientRect().left - box.querySelector('.chart-svg').getBoundingClientRect().left),
+      // A grid that scrolls on a screen stands whole on the sheet, with no button.
+      cut: unit.$$('.unit-view', box).some((e) => getComputedStyle(e).overflowX !== 'visible' || getComputedStyle(e).clipPath !== 'none'), buttons: unit.$$('.unit-row button', box).filter((e) => e.checkVisibility()).length };
   });
-  if (print.squares !== UNITS.length || !print.shown || print.faint || print.clip !== 'none' || print.answer || print.ring || print.over > 0) bad('units-plain', `in print: ${JSON.stringify(print)}`);
+  if (print.squares !== UNITS.length || !print.shown || print.faint || print.clip !== 'none' || print.answer || print.ring || print.over > 0 || print.cut || print.buttons) bad('units-plain', `in print: ${JSON.stringify(print)}`);
   errors.forEach((e) => bad('script', e));
   await paper.close();
+}
+
+/** Clones the items of the page up to n before the kit runs. Only a check has
+    these lists: no file holds an issue that is not real. */
+const cloned = (n) => `new MutationObserver((_, eye) => { const ol = document.getElementById('issues'); if (!ol || !document.querySelector('body script')) return; eye.disconnect(); const all = [...ol.children]; while (ol.children.length < ${n}) ol.append(...all.slice(0, ${n} - ol.children.length).map((li) => li.cloneNode(true))); }).observe(document, { childList: true, subtree: true });`;
+/** One finger goes down, moves by dx and dy, stands still and lifts. */
+async function pull(tab, x, y, dx, dy, during) {
+  await tab.touchscreen.touchStart(x, y);
+  for (let i = 1; i <= 15; i++) { await tab.touchscreen.touchMove(x + (dx * i) / 15, y + (dy * i) / 15); await sleep(16); }
+  await sleep(120);
+  await during?.();
+  await tab.touchscreen.touchEnd();
+  await sleep(250);
+}
+
+/** 10.1. The bound, and the largest square that fits, at any number of items. */
+async function unitsBound(id, o, bad) {
+  const most = o.dense || o.size === '1360x900' ? 130 : 260, high = {}, said = [];
+  for (const n of [UNITS.length, 2000, 5000, 20000]) {
+    const { tab, errors } = await openUnits(id, { ...o, level: 'still', more: n > UNITS.length ? cloned(n) : '' }), say = (detail) => bad('units-bound', `${n} items: ${detail}`);
+    const got = await tab.evaluate(() => {
+      const all = unit.squares(), plot = unit.chart().querySelector('.chart-plot'), room = plot.parentNode.getBoundingClientRect(), box = plot.getBoundingClientRect(), css = getComputedStyle(plot);
+      const [x0, y0] = [Math.min(...all.slice(0, 200).map((s) => s.x)), Math.min(...all.slice(0, 200).map((s) => s.y))];
+      return { n: all.length, w: all[0].w, odd: all.filter((s) => s.w !== all[0].w || s.h !== s.w || (s.y - all[0].y) % 1 || s.x % 1).length, high: all.reduce((m, s) => Math.max(m, s.y + s.h), 0) - y0, long: all.at(-1).x + all.at(-1).w - x0, pitch: all[1].y - all[0].y,
+        wide: plot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), over: Math.max(0, box.right - room.right - 24, room.left - box.left - 24), page: document.documentElement.scrollWidth - innerWidth, figure: plot.closest('.figure').getBoundingClientRect().height, nodes: unit.$$('.chart-svg *', unit.chart()).length, flow: unit.flow() };
+    });
+    // A press on Older: one view less one column, so no item is passed over.
+    if (got.flow && n > 2000) {
+      await tab.$eval('.unit-row button', (e) => e.click());
+      await settle(tab);
+      const by = got.flow.at - await tab.evaluate(() => unit.flow().at), cols = (got.flow.view[2] - got.flow.view[0] - 4) / 7;
+      if (Math.abs(by - Math.min(got.flow.at, (cols - 1) * 7)) > 6) say(`a press on Older moves the grid by ${by} px in a view of ${cols} columns`);
+    }
+    errors.forEach((e) => bad('script', e));
+    await tab.close();
+    if (got.n !== n) say(`${got.n} squares`);
+    if (got.high > most) say(`the grid is ${got.high} px high, over ${most}`);
+    if (got.w < 6 || got.odd || got.pitch !== got.w + 1) say(`a square is ${got.w} px in a pitch of ${got.pitch}, and ${got.odd} are not on whole pixels`);
+    if ((got.flow ? got.flow.view[2] - got.flow.view[0] : got.long) > got.wide + 0.5 || got.over || got.page > 0) say(`the grid or its plot is wider than its column of ${got.wide} px, or the page is ${got.page} px too wide`);
+    if (got.nodes > 24) say(`${got.nodes} nodes`);
+    // The whole list stands in view if it fits at a pitch of 7 px or more, at the largest such pitch.
+    const fit = [11, 10, 9, 8, 7].find((p) => Math.ceil(n / Math.floor(got.wide / p)) * p - 1 <= most);
+    if (!!got.flow === !!fit || got.pitch !== (fit ?? 7)) say(`a pitch of ${got.pitch} px${got.flow ? ' that scrolls' : ''}, and ${fit ? `${fit} px fits` : 'the list does not fit'}`);
+    if (got.flow && (Math.abs(got.flow.at - got.flow.most) > 0.5 || !got.flow.off[1] || (got.flow.view[2] - got.flow.view[0] - 4) % 7)) say(`it opens at ${got.flow.at} of ${got.flow.most}, in a view of ${got.flow.view[2] - got.flow.view[0]} px`);
+    high[n] = got.figure;
+    said.push(`${n}: ${got.pitch}${got.flow ? ' scrolls' : ''}, ${got.high} px`);
+  }
+  if (high[5000] !== high[20000]) bad('units-bound', `the figure is ${high[5000]} px high at 5,000 items and ${high[20000]} px at 20,000`);
+  return `${said.join('; ')}, figure ${high[UNITS.length]} and ${high[20000]} px`;
+}
+/** 10.2. The form that fits is the picture of --before. */
+async function unitsBefore(id, o, bad) {
+  const { tab } = await openCharts(id, { ...o, level: 'still' });
+  await tab.setViewport({ deviceScaleFactor: 1, ...CHART_SIZES[o.size], height: await tab.evaluate(() => document.documentElement.scrollHeight) });
+  await settle(tab);
+  const { count } = await pixels(await view(tab), (await readFile(path.join(BEFORE, `grid-${o.size}-${o.theme}.png`))).toString('base64'));
+  if (count) bad('units-before', `${count} pixels differ`);
+  await tab.close();
+  return `${count} pixels`;
+}
+
+/** 10.3. The grid that scrolls: where it opens, its two keys and its buttons. */
+async function unitsFlow(id, o, bad) {
+  const { tab, errors } = await openUnits(id, { ...o, level: 'quiet' }), say = (detail) => bad('units-flow', detail), last = UNITS.length - 1;
+  await tab.evaluate(() => unit.show());
+  await calm(tab);
+  /** The grid as it stands. The keys must name the first and the last column
+      that show whole. A column that lacks 1 px counts as whole. */
+  const look = async (how) => {
+    const { flow, squares } = await tab.evaluate(() => ({ flow: unit.flow(), squares: unit.squares() })), [left, , right] = flow.view;
+    const seen = squares.flatMap((s, i) => (s.x >= left - 1.1 && s.x + s.w <= right + 1.1 ? [i] : [])), keys = [UNITS[seen[0]].key, UNITS[seen.at(-1)].key];
+    if (flow.keys.join() !== keys.join()) say(`${how}: the row says ${flow.keys}, and ${keys} are in view`);
+    if (flow.off[0] !== (seen[0] === 0) || flow.off[1] !== (seen.at(-1) === last)) say(`${how}: Older is ${flow.off[0] ? 'off' : 'on'} and Newer is ${flow.off[1] ? 'off' : 'on'} at ${keys}`);
+    return { ...flow, from: seen[0], to: seen.at(-1), n: seen.length };
+  };
+  const rest = await look('as it opens');
+  if (rest.to !== last || rest.off.join() !== 'false,true' || Math.abs(rest.at - rest.most) > 0.5) say(`it opens at ${rest.keys}`);
+  if (rest.names.join() !== 'Older,Newer' || rest.buttons.some(([l, t, r, b]) => r - l < 43.9 || b - t < 43.9)) say(`the buttons are ${rest.names} of ${rest.buttons.map(([l, t, r, b]) => `${Math.round(r - l)} by ${Math.round(b - t)}`).join(' and ')} px`);
+  const press = async (k) => { const [l, t, r, b] = (await tab.evaluate(() => unit.flow())).buttons[k]; await tab.touchscreen.tap((l + r) / 2, (t + b) / 2); await sleep(700); };
+  let now = rest, presses = 0;
+  for (const [k, name, done] of [[0, 'Older', () => now.from === 0], [1, 'Newer', () => now.to === last]]) for (let i = 0; !done(); i++) {
+    const was = now;
+    if (i > 40) { say(`${name} does not get to the end`); break; }
+    await press(k);
+    presses++;
+    now = await look(`after ${name}`);
+    if (k ? now.from <= was.from : now.from >= was.from) { say(`${name} does not move the grid`); break; }
+    if (k ? now.from > was.to : now.to < was.from) say(`${name} goes over a part: from ${was.keys} to ${now.keys}`);
+    if (now.y !== was.y || await tab.evaluate(() => unit.answer().open)) say(`${name} moves the page by ${now.y - was.y} px, or gives an answer`);
+  }
+  // The keys follow each px of the scroll.
+  for (let at = 0; at <= rest.most; at += 5) { await tab.evaluate((left) => { document.querySelector('.unit-view').scrollTo({ left, behavior: 'instant' }); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }, at); await look(`at ${at} px`); }
+  // Another width: the newest end stays.
+  await tab.setViewport({ deviceScaleFactor: 1, ...CHART_SIZES[o.size], width: 412 });
+  await sleep(400);
+  const wide = await look('at 412 px');
+  if (wide.to !== last) say(`at another width it stands at ${wide.keys}`);
+  errors.forEach((e) => bad('script', e));
+  await tab.close();
+  return `${rest.n} squares in view from ${rest.keys[0]}, ${Math.round(rest.view[2] - rest.view[0])} px wide, ${presses} presses there and back`;
+}
+
+/** 10.4. Touch in the grid that scrolls. */
+async function unitsPull(id, o, bad) {
+  const { tab, errors } = await openUnits(id, { ...o, level: 'quiet' }), say = (detail) => bad('units-pull', detail), last = UNITS.length - 1;
+  await tab.evaluate(() => unit.show());
+  await calm(tab);
+  const now = () => tab.evaluate(() => ({ ...unit.flow(), squares: unit.squares(), answer: unit.answer() }));
+  const { most } = await now(), heights = new Set();
+  const place = (left) => tab.evaluate((left) => document.querySelector('.unit-view').scrollTo({ left, behavior: 'instant' }), Math.round(left));
+  for (const at of [most, most / 2, 0, 3.5 * 7]) {
+    await place(at);
+    await sleep(200);
+    const { squares, view: [left, , right] } = await now(), seen = squares.flatMap((s, i) => (s.x >= left && s.x + s.w <= right ? [i] : []));
+    for (const i of [seen[0], seen[3], seen.at(-1), seen.at(-4), ...Array.from({ length: 12 }, (_, k) => seen[Math.round(((k + 0.5) * seen.length) / 12.7)])]) {
+      // A tap at the edge of the view moves the grid, so each tap starts from the same place.
+      await place(at);
+      await sleep(120);
+      await tab.touchscreen.tap(squares[i].x + squares[i].w / 2, squares[i].y + squares[i].h / 2);
+      await sleep(400);
+      const got = await now(), ring = got.answer.ring;
+      unitSame(got.answer, i, got.squares, `a tap at ${Math.round(at)} px`, bad, 'units-pull');
+      heights.add(got.answer.page);
+      // The grid moves only as far as the ring of an edge square needs.
+      if (Math.abs(got.at - Math.round(at)) > 7) say(`a tap moves the grid from ${Math.round(at)} to ${got.at} px`);
+      if (ring && (ring[0] - ring[2] / 2 < got.view[0] - 0.5 || ring[0] + ring[2] / 2 > got.view[2] + 0.5)) say(`the view cuts the ring of ${UNITS[i].key} at ${Math.round(at)} px`);
+    }
+  }
+  if (heights.size !== 1) say(`the page has ${[...heights].join(', ')} px`);
+  // A tap outside ends the answer. Then a sideways pull moves the grid only.
+  const clear = async () => { await tab.touchscreen.tap(200, await tab.$eval(UNIT_PLOT, (e) => e.closest('.figure').querySelector('.claim').getBoundingClientRect().top + 6)); await sleep(150); if ((await now()).answer.open) say('the answer stays after a tap outside'); };
+  await clear();
+  await tab.evaluate((left) => document.querySelector('.unit-view').scrollTo({ left, behavior: 'instant' }), most);
+  await sleep(200);
+  const moved = [];
+  for (const dx of [-60, 90, 150, -120]) {
+    const was = await now(), x = dx > 0 ? was.view[0] + 40 : was.view[2] - 40, want = Math.max(0, Math.min(most, was.at - dx));
+    let during;
+    await pull(tab, x, was.view[1] + 50, dx, dx / 12, async () => { during = await now(); });
+    const got = await now();
+    moved.push(`${dx}: ${Math.round(was.at - got.at)}`);
+    if (Math.abs(got.at - want) > 25) say(`a pull of ${dx} px moves the grid from ${was.at} to ${got.at} px`);
+    if (got.y !== was.y) say(`a pull of ${dx} px moves the page by ${got.y - was.y} px`);
+    if (during.answer.open || got.answer.open) say(`a pull of ${dx} px gives an answer`);
+  }
+  // A vertical drag belongs to the page.
+  const was = await now(), way = was.y > 200 ? 1 : -1;
+  await pull(tab, was.view[0] + 150, was.view[1] + 60, 5, way * 170);
+  const got = await now();
+  if (Math.abs(got.y - was.y) < 80 || got.answer.open || Math.abs(got.at - was.at) > 1) say(`a vertical drag moves the page by ${Math.round(got.y - was.y)} px and the grid by ${got.at - was.at}${got.answer.open ? ', with an answer' : ''}`);
+  errors.forEach((e) => bad('script', e));
+  await tab.close();
+  return `pulls ${moved.join(', ')}`;
+}
+
+/** 10.8. A window of 643 px, at the top of the page: the answer comes into it. */
+async function unitsSight(id, o, bad) {
+  const cut = !!o.features, { tab, errors } = await openUnits(id, o), say = (detail) => bad('units-sight', detail);
+  const now = () => tab.evaluate(() => { const r = unit.chart().querySelector('.unit-answer').getBoundingClientRect(), ring = unit.chart().querySelector('.unit-now')?.getBoundingClientRect(); return { y: Math.round(scrollY), top: r.top, bottom: r.bottom, high: innerHeight, open: unit.answer().open, ring: ring && [ring.top, ring.bottom] }; });
+  const whole = (s) => s.top > -1 && s.bottom < s.high + 1,
+    // The fourth square of a column, counted from the newest one: it stands on the first screen.
+    spot = (column) => tab.evaluate((c) => { const all = unit.squares(), rows = all.filter((s) => s.x === all[0].x).length, s = all[(Math.floor((all.length - 1) / rows) - c) * rows + 3]; return [s.x + s.w / 2, s.y + s.h / 2]; }, column);
+  await tab.evaluate(async () => { await Motion.done; Motion.finish(); });
+  await sleep(200);
+  const start = await now(), said = [];
+  if (start.y || whole(start)) say(`the place is at ${Math.round(start.top)} to ${Math.round(start.bottom)} px before a tap, so this checks nothing`);
+  // The finger is down: nothing moves. It lifts: the page goes.
+  const at = await spot(5);
+  await tab.touchscreen.touchStart(...at);
+  await sleep(250);
+  if ((await now()).y !== start.y) say('the page moves under a finger');
+  await tab.touchscreen.touchEnd();
+  const from = performance.now(), path = [];
+  let end;
+  do { end = await now(); path.push(end.y); await sleep(16); } while (performance.now() - from < 900);
+  end = await now();
+  if (!end.open || !whole(end)) say(`900 ms after a tap the place is at ${Math.round(end.top)} to ${Math.round(end.bottom)} px in ${end.high}`);
+  if (!end.ring || end.ring[0] < 0 || end.ring[1] > end.high) say(`the square goes out of the window, to ${end.ring}`);
+  // The smallest move: the foot of the place stands at the foot of the window.
+  if (end.y && Math.abs(end.bottom - end.high) > 1.5) say(`the page moves ${end.y} px, and the place ends ${Math.round(end.high - end.bottom)} px over the foot`);
+  const steps = new Set(path.filter((y) => y !== start.y && y !== end.y)).size;
+  if (cut ? steps : steps < 2) say(`the move has ${steps} steps between its ends`);
+  said.push(`${end.y - start.y} px in ${steps} steps`);
+  // In view already, 40 px over the foot: the page stays, for a tap and for the end of the answer.
+  await tab.evaluate(() => scrollBy({ top: 40, behavior: 'instant' }));
+  await sleep(200);
+  end = await now();
+  for (const k of [11, 19]) { await tab.touchscreen.tap(...await spot(k)); await sleep(500); const got = await now(); if (!got.open || got.y !== end.y) say(`with the place in view a tap moves the page by ${got.y - end.y} px`); }
+  await tab.keyboard.press('Escape');
+  await tab.evaluate(() => unit.chart().leaveScrub());
+  await sleep(400);
+  if ((await now()).y !== end.y) say('the page moves as the answer ends');
+  // A slide. In the form that fits it reads, and the page waits for its end.
+  await tab.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await sleep(200);
+  const slide = [];
+  await pull(tab, ...await spot(22), 120, 0, async () => slide.push(await now()));
+  await sleep(700);
+  const last = await now();
+  if (slide[0].y) say(`the page moves by ${slide[0].y} px while a finger slides`);
+  if (o.dense ? last.open || last.y : !slide[0].open || !whole(last)) say(`after a slide the answer is ${last.open ? 'there' : 'gone'}, at ${Math.round(last.top)} to ${Math.round(last.bottom)} px`);
+  // A key too.
+  await tab.evaluate(() => { unit.chart().leaveScrub(); scrollTo({ top: 0, behavior: 'instant' }); document.querySelector('.chart[data-type="units"] .chart-plot').focus({ preventScroll: true }); });
+  await sleep(200);
+  await tab.keyboard.press('End');
+  await sleep(900);
+  if (!whole(await now())) say('a key leaves its answer out of sight');
+  errors.forEach((e) => bad('script', e));
+  await tab.close();
+  return said.join(', ');
+}
+
+/** 10.10. 20,000 items on a machine that is four times slower. */
+async function unitsLoad(id, o, bad) {
+  const worst = [];
+  let load, first;
+  for (let run = 0; run < 3 && !worst.some((ms) => ms <= 50); run++) {
+    const { tab } = await openUnits(id, { ...o, rate: 4, more: `${cloned(20000)}window.long = [0]; new PerformanceObserver((l) => window.long.push(...l.getEntries().map((e) => e.duration))).observe({ type: "longtask" });` });
+    await tab.evaluate(() => unit.show());
+    await calm(tab);
+    // The longest task of the load: every piece starts, and the grid draws once.
+    load = await tab.evaluate(() => Math.max(...window.long));
+    // One draw alone, to the end of its layout.
+    first = await tab.evaluate(() => { const start = performance.now(); unit.chart().redraw(); void unit.chart().querySelector('.chart-svg').getBoundingClientRect(); return performance.now() - start; });
+    await calm(tab);
+    await sleep(500);
+    const { view: [left, top], at } = await tab.evaluate(() => { window.long = [0]; return unit.flow(); });
+    for (const dx of [260, 260, -260]) await pull(tab, dx > 0 ? left + 20 : left + 300, top + 60, dx, 0);
+    await sleep(300);
+    const got = await tab.evaluate(() => [Math.max(...window.long), unit.flow().at]);
+    if (Math.abs(at - got[1]) < 100) bad('units-load', `the grid moves from ${at} to ${got[1]} px`);
+    worst.push(got[0]);
+    await tab.close();
+  }
+  if (Math.min(...worst) > 50) bad('units-load', `a task of ${worst.map(Math.round).join(', ')} ms while the grid moves`);
+  return `the longest task of the load takes ${Math.round(load)} ms, one draw ${Math.round(first)} ms, the longest task over 50 ms: ${Math.min(...worst) || 'none'}`;
 }
 
 /** 9.9. The round file, and a sandboxed host. */
@@ -3383,17 +3667,18 @@ async function unitsHost(o, bad) {
     const top = o.sandbox ? await (await tab.$('#host')).contentFrame() : tab.mainFrame();
     const ready = async () => { await sleep(150); await top.waitForFunction(() => document.querySelector('iframe[data-state="ready"]') && ![...document.querySelectorAll('.frame iframe')].some((f) => f.dataset.state !== 'ready') && !document.querySelector('.set[data-pending]'), { timeout: 30000, polling: 50 }); await sleep(900); };
     const frames = async () => Promise.all((await top.$$('.frame iframe')).map(async (handle) => ({ handle, inner: await handle.contentFrame() })));
-    const what = ({ inner }) => inner.evaluate(() => { const d = document.documentElement.dataset; return `${d.page === 'real-story' ? 'A' : d.page !== 'real-grid' ? d.page : d.units === 'open' ? 'C' : 'B'} ${d.motion}${d.marks === 'marker overprint' && d.colours === 'project' && d.colourway === 'eosine' ? '' : ' without its marks'}${scrollY ? ` at ${Math.round(scrollY)} px` : ''}`; });
+    const what = ({ inner }) => inner.evaluate(() => { const d = document.documentElement.dataset; return `${d.page === 'real-story' ? 'A' : d.page !== 'real-grid' ? d.page : d.units === 'open' ? 'C' : d.density === 'dense' ? 'D' : 'B'} ${d.motion}${d.marks === 'marker overprint' && d.colours === 'project' && d.colourway === 'eosine' ? '' : ' without its marks'}${scrollY ? ` at ${Math.round(scrollY)} px` : ''}`; });
     const only = async (letter, how) => { const all = await frames(), got = await Promise.all(all.map(what)); if (!got.length || got.some((g) => g !== `${letter} plotted`) || (phone && got.length !== 1)) say(`${how}: it shows ${got.join(', ') || 'nothing'}, not ${letter}`); return all; };
     /** A tap or the mouse on one square of the grid in a frame. */
-    const touch = async ({ inner, handle }, i, how) => {
-      await inner.evaluate(() => unit.show());
+    const touch = async ({ inner, handle }, i, how, settled) => {
+      if (!settled) await inner.evaluate(() => unit.show());
       await handle.evaluate((e) => e.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
       await sleep(250);
       const squares = await inner.evaluate(() => unit.squares()), box = await handle.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, scale: r.width / e.offsetWidth }; });
       const at = [box.x + (squares[i].x + squares[i].w / 2) * box.scale, box.y + (squares[i].y + squares[i].h / 2) * box.scale];
       await (phone ? tab.touchscreen.tap(...at) : tab.mouse.move(...at));
       await sleep(150);
+      if (settled) { await sleep(700); return inner.evaluate(() => { const r = unit.chart().querySelector('.unit-answer').getBoundingClientRect(); return { open: unit.answer().key, top: r.top, bottom: r.bottom, high: innerHeight }; }); }
       unitSame(await inner.evaluate(() => unit.answer()), i, squares, how, (c, d) => say(d));
     };
     const step = async (by) => { await top.$eval(by > 0 ? '#next' : '#prev', (e) => e.click()); await ready(); };
@@ -3401,31 +3686,52 @@ async function unitsHost(o, bad) {
     const view = await top.$eval('.seg[data-key="v"] [aria-pressed="true"]', (e) => e.value), open = await frames();
     if (phone) {
       if (view !== 'one') say(`it opens in view ${view}`);
-      await only('B', 'as it opens');
+      await only('D', 'as it opens');
     } else {
       const got = await Promise.all(open.map(what)), wide = await Promise.all(open.map(({ handle }) => handle.evaluate((e) => Math.round(e.getBoundingClientRect().width)))), tops = await Promise.all(open.map(({ handle }) => handle.evaluate((e) => Math.round(e.getBoundingClientRect().top))));
-      if (view !== 'ten' || got.join() !== 'A plotted,B plotted,C plotted') say(`it opens in view ${view} with ${got.join(', ')}`);
-      if (new Set(tops).size !== 1 || wide.some((w) => (o.width >= 1440 ? w !== 390 : w < 300))) say(`the first screens are ${wide.join(', ')} px wide, at ${tops.join(', ')}`);
+      const over = await top.evaluate(() => Math.max(document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll('.frame')].map((e) => Math.ceil(e.getBoundingClientRect().right - document.documentElement.clientWidth))));
+      if (view !== 'ten' || got.join() !== 'A plotted,B plotted,C plotted,D plotted') say(`it opens in view ${view} with ${got.join(', ')}`);
+      if (new Set(tops).size !== 1 || wide.some((w) => w < 300) || over > 0) say(`the first screens are ${wide.join(', ')} px wide, at ${tops.join(', ')}, and ${over} px are cut`);
       await top.$eval('.seg[data-key="v"] button[value="one"]', (e) => e.click());
       await ready();
-      await only('B', 'in the One view');
+      await only('D', 'in the One view');
     }
     if ((await top.$$('.seg[data-key="a"] button')).length !== 1 || await top.$('.seg[data-key="v"] button[value="four"]')) say('the round has more than one page');
-    await touch((await frames())[0], 700, 'a touch in the frame at B');
+    const [frame] = await frames();
+    if (phone) {
+      // The page stands at its top: a tap brings its answer into the frame, and the round stays.
+      const y = await top.evaluate(() => scrollY), got = await touch(frame, UNITS.length - 120, 'a tap in the frame at D', true);
+      if (got.open !== UNITS.at(-120).key || got.top < -1 || got.bottom > got.high + 1) say(`a tap at the top of D gives ${got.open} from ${Math.round(got.top)} to ${Math.round(got.bottom)} px in ${got.high}`);
+      if (await top.evaluate(() => scrollY) !== y) say('a tap in the frame scrolls the round');
+      // A pull moves the grid, and no answer comes.
+      await tab.touchscreen.tap(...await (async () => { const at = await frame.inner.$eval('h1', (e) => { const r = e.getBoundingClientRect(); return r.top; }), box = await frame.handle.evaluate((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top]; }); return [box[0] + 200, box[1] + Math.max(8, at + 10)]; })());
+      await frame.inner.evaluate(() => unit.show());
+      await sleep(250);
+      const from = await frame.inner.evaluate(() => unit.flow()), box = await frame.handle.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, scale: r.width / e.offsetWidth }; });
+      await pull(tab, box.x + 90 * box.scale, box.y + (from.view[1] + 60) * box.scale, 170, 0);
+      const to = await frame.inner.evaluate(() => ({ ...unit.flow(), open: unit.answer().open }));
+      if (Math.abs(from.at - to.at - 170 / box.scale) > 25 || to.open || to.keys[0] === from.keys[0]) say(`a pull of 170 px moves the grid in the frame from ${from.at} to ${to.at}${to.open ? ', with an answer' : ''}`);
+    }
+    // The grid stands between its ends now, and this square is in view there.
+    await touch(frame, UNITS.length - 700, 'a touch in the frame at D');
     // Leave the reading place low: a change of state must not keep it.
     const low = async () => { await (await frames())[0].inner.evaluate(() => scrollTo(0, 900)); await sleep(200); };
     await low();
     await step(1);
-    await only('C', 'one step on');
+    await only('A', 'one step on');
+    await low();
+    await step(1);
+    await only('B', 'two steps on');
+    await touch((await frames())[0], 700, 'a touch in the frame at B');
+    await low();
+    await step(1);
+    await only('C', 'three steps on');
     await touch((await frames())[0], 1340, 'a touch in the frame at C');
     await low();
     await step(1);
-    await only('A', 'two steps on');
-    await low();
-    await step(1);
-    await only('B', 'three steps on');
+    await only('D', 'four steps on');
     await step(-1);
-    await only('A', 'one step back');
+    await only('C', 'one step back');
     errors.forEach((e) => bad('script', e));
   } finally { await tab.close(); server.close(); }
 }
@@ -3449,6 +3755,24 @@ async function checkUnits(id, run) {
     if (size !== '1360x900') await go('units, a slow machine', (bad) => unitsSpeed(id, o, bad));
     await go('units, no script and print', (bad) => unitsPlain(id, o, bad));
   }
+  for (const [size, theme] of [['390x844', 'light'], ['360x740', 'light'], ['390x844', 'dark'], ['1360x900', 'light']]) {
+    const o = { ...UNIT_STATES.D, state: 'D', size, theme }, where = { width: size, theme }, go = (name, job) => run(page, `D, ${name}`, where, job), phone = size !== '1360x900';
+    await go('page', async (bad) => { await chartsRead(id, { ...o, level: 'still' }, bad); });
+    await go('units', (bad) => unitsRead(id, o, bad));
+    if (phone) await go('units, flow', (bad) => unitsFlow(id, o, bad));
+    if (phone) await go('units, touch in flow', (bad) => unitsPull(id, o, bad));
+    await go('units, the key', (bad) => unitsKey(id, o, bad));
+    if (theme === 'dark') continue;
+    await go('units, keys', (bad) => unitsKeys(id, o, bad));
+    await go('units, plotted', (bad) => unitsMotion(id, o, bad));
+    await go('units, quiet', (bad) => unitsMotion(id, { ...o, level: 'quiet' }, bad));
+    await go('units, reduced motion', (bad) => unitsMotion(id, { ...o, level: 'still', features: REDUCED }, bad));
+    await go('units, no script and print', (bad) => unitsPlain(id, o, bad));
+  }
+  for (const state of ['B', 'D']) for (const size of ['390x844', '360x740', '1360x900']) await run(page, `${state}, units, bound`, { width: size }, (bad) => unitsBound(id, { ...UNIT_STATES[state], state, size }, bad));
+  if (BEFORE) for (const size of ['390x844', '360x740', '1360x900']) for (const theme of THEMES) await run(page, 'B, units, as before', { width: size, theme }, (bad) => unitsBefore(id, { ...UNIT_STATES.B, size, theme }, bad));
+  for (const state of ['B', 'D']) for (const more of [{ level: 'quiet' }, { level: 'plotted' }, { level: 'quiet', features: REDUCED }]) await run(page, `${state}, units, answer in sight${more.features ? ', reduced motion' : ''}`, { width: '390x643', theme: more.level }, (bad) => unitsSight(id, { ...UNIT_STATES[state], state, size: '390x643', ...more }, bad));
+  await run(page, 'D, units, 20,000 items on a slow machine', { width: '390x844' }, (bad) => unitsLoad(id, { ...UNIT_STATES.D, state: 'D', size: '390x844', level: 'quiet' }, bad));
   for (const [width, height] of [[390, 844], [1440, 900], [1280, 720]]) await run(page, 'round file', { width: `${width}x${height}` }, (bad) => unitsHost({ width, height }, bad));
   await run(page, 'sandboxed host', { width: '390x700' }, (bad) => unitsHost({ width: 390, height: 844, sandbox: true, file: path.join(ROOT, 'dist', 'survey-round-7-artifact.html') }, bad));
 }
@@ -3466,9 +3790,12 @@ async function unitSheets(id) {
     await tab.close();
     return data;
   };
-  const first = { x: 0, y: 0, width: 390, height: 1100 }, size = '390x844', { grid, ink } = { grid: UNIT_STATES.B, ink: UNIT_STATES.C };
-  for (const [label, o] of [['A Bars', { ...realState('real-story'), theme: 'light' }], ['B Grid', { ...grid, theme: 'light' }], ['C Grid, ink', { ...ink, theme: 'light' }], ['B Grid, dark', { ...grid, theme: 'dark' }], ['C Grid, ink, dark', { ...ink, theme: 'dark' }]]) shots.push({ label, width: 390, data: await shoot({ ...o, size }, 390, first, 2) });
+  const first = { x: 0, y: 0, width: 390, height: 1100 }, size = '390x844', { B: grid, C: ink, D: dense } = UNIT_STATES;
+  for (const [label, o] of [['A Bars', { ...realState('real-story'), theme: 'light' }], ['B Grid', { ...grid, theme: 'light' }], ['C Grid, ink', { ...ink, theme: 'light' }], ['D Grid, dense', { ...dense, theme: 'light' }], ['B Grid, dark', { ...grid, theme: 'dark' }], ['D Grid, dense, dark', { ...dense, theme: 'dark' }]]) shots.push({ label, width: 390, data: await shoot({ ...o, size }, 390, first, 2) });
   await sheet(path.join(EVIDENCE, `${id}-grid.webp`), shots, 1, 500_000);
+  const long = [];
+  for (const [label, n] of [['D, the 1,367 issues of the page', 0], ['A check: 5,000 cloned items', 5000], ['A check: 20,000 cloned items', 20000]]) long.push({ label, width: 390, data: await shoot({ ...dense, theme: 'light', size, prepare: n ? cloned(n) : '' }, 390, { ...first, height: 940 }, 2) });
+  await sheet(path.join(EVIDENCE, `${id}-grid-bound.webp`), long, 1, 500_000);
   for (const [label, o] of [['B, light', { ...grid, theme: 'light' }], ['C, light', { ...ink, theme: 'light' }], ['B, dark', { ...grid, theme: 'dark' }], ['C, dark', { ...ink, theme: 'dark' }]]) marks.push({ label, width: 720, data: await shoot({ ...o, size }, 390, null, 2) });
   // Six times as large, with no smoothing.
   const tab = await browser.newPage();
@@ -3490,6 +3817,7 @@ const quietAt = (page) => (id, html, bad) => realQuiet(id, { ...realState(page),
 const realFile = (o) => (id, html, bad, file) => realHost({ width: 390, height: 844, file, ...o }, bad);
 const drawnAt = (page) => (id, html, bad) => chartsRead(id, { ...realState(page), level: 'still', size: '390x844', html }, bad);
 const unitAt = (job, { state = 'B', size = '390x844' } = {}) => (id, html, bad) => job(id, { ...UNIT_STATES[state], state, size, theme: 'light', html }, bad);
+const sightAt = (more) => (id, html, bad) => unitsSight(id, { ...UNIT_STATES.B, size: '390x643', theme: 'light', level: 'quiet', html, ...more }, bad);
 const unitFile = (o) => (id, html, bad, file) => unitsHost({ width: 390, height: 844, file, ...o }, bad);
 /** Two neighbours with other states, near the middle. */
 const SWAP = UNITS.findIndex((u, i) => i > 600 && u.state !== UNITS[i + 1].state);
@@ -3519,7 +3847,7 @@ const REAL_BREAKS = [
   ['8', 'host', 'a picture without its text', [['alt="${esc(p.alt)}"', 'alt=""', 'raw']], realFile(), 'frame'],
   ['8', 'host', 'a picture without its line', [['<p>${esc(p.line)}</p>', '', 'raw']], realFile(), 'frame'],
   ['8', 'host', 'a state that keeps the reading place', [['if ((data.pictures || data.others) && change.d && change.d !== state.d) place = 0;', '', 'raw']], realFile(), 'frame'],
-  ['8', 'host', 'a touch that does not work in a frame', [["on('pointerup', (e) => { if (finger(e) && touch) { nearest(e); letGo(); } });", '']], realFile(), 'frame'],
+  ['8', 'host', 'a touch that does not work in a frame', [[LIFT, '']], realFile(), 'frame'],
   ['8', 'host', 'a row that opens no sheet in the sandboxed host', [['el.showModal();', '']], realFile({ sandbox: true }), 'artifact'],
   ['9.1', 'units-count', 'a square with the mark of another state', [['(it.state === state ? square(i)', "((i === 700 ? 'stopped' : it.state) === state ? square(i)"]], unitAt(unitsRead), 'real-grid'],
   ['9.1', 'units-count', 'a square that is missing', [['(it.state === state ? square(i)', '(it.state === state && i !== 700 ? square(i)']], unitAt(unitsRead), 'real-grid'],
@@ -3536,18 +3864,42 @@ const REAL_BREAKS = [
   ['9.5', 'units-keys', 'Right goes on by one square', [['ArrowRight: rows, ArrowLeft', 'ArrowRight: 1, ArrowLeft']], unitAt(unitsKeys), 'real-grid'],
   ['9.6', 'units-key', 'a press on the key that fades the wrong state', [["toggleAttribute('data-off', only && state !== only)", "toggleAttribute('data-off', only && state === only)"]], unitAt(unitsKey), 'real-grid'],
   ['9.7', 'units-motion', 'a draw that ends 1 px off', [['[data-motion="plotted"] {', '[data-motion="plotted"] .chart-marks { translate: 1px 0; }\n[data-motion="plotted"] {']], unitAt(unitsMotion), 'real-grid'],
-  ['9.7', 'units-motion', 'a draw of 1,500 ms', [["wipe($('.chart-marks', svg), T.draw, t0, PEN)", "wipe($('.chart-marks', svg), 1500, t0, PEN)"]], unitAt(unitsMotion), 'real-grid'],
+  ['9.7', 'units-motion', 'a draw of 1,500 ms', [["$('.chart-marks', svg), T.draw, t0, PEN)", "$('.chart-marks', svg), 1500, t0, PEN)"]], unitAt(unitsMotion), 'real-grid'],
   ['9.7', 'units-speed', 'a square that costs 60 ms', [['units.paint = () => {', 'units.paint = () => { for (const end = performance.now() + 60; performance.now() < end;);']], unitAt(unitsSpeed), 'real-grid'],
   ['9.8', 'units-plain', 'a line of the fold without its link', [['<a href="https://jomcgi.dev/factory/issues/HOME-1244" target="_blank" rel="noopener">HOME-1244</a>', 'HOME-1244']], unitAt(unitsPlain), 'real-grid'],
   ['9.8', 'units-plain', 'a line of the fold without its state', [['HOME-1244</a> <b>Shipped</b>', 'HOME-1244</a>']], unitAt(unitsPlain), 'real-grid'],
   ['9.8', 'units-plain', 'a fold as long as its list', [['.units ol { max-height: 420px; ', '.units ol { ']], unitAt(unitsPlain), 'real-grid'],
   ['9.8', 'units-plain', 'a line of the fold under 44 px', [['min-height: 44px; padding-block: 8px;', 'padding-block: 8px;']], unitAt(unitsPlain), 'real-grid'],
   ['9.8', 'units-plain', 'a link that does not fill its line', [['.units a::after { content: ""; position: absolute; inset: 0; }', '']], unitAt(unitsPlain), 'real-grid'],
-  ['9.8', 'units-plain', 'an answer in print', [['.scroll-cue, .unit-answer { display: none; }', '.scroll-cue { display: none; }']], unitAt(unitsPlain), 'real-grid'],
-  ['9.9', 'host', 'the round file opens at A', [['"start":"grid"', '"start":"bars"', 'raw']], unitFile(), 'frame7'],
+  ['9.8', 'units-plain', 'an answer in print', [['.scroll-cue, .unit-answer, .unit-row { display: none; }', '.scroll-cue, .unit-row { display: none; }']], unitAt(unitsPlain), 'real-grid'],
+  ['9.9', 'host', 'the round file opens at A', [['"start":"dense"', '"start":"bars"', 'raw']], unitFile(), 'frame7'],
   ['9.9', 'host', 'an entry that shows the page of A', [['data.others?.[d.pages?.[item.page.id]] ?? item.page', 'item.page', 'raw']], unitFile({ width: 1440, height: 900 }), 'frame7'],
   ['9.9', 'host', 'a state that keeps the reading place', [['if ((data.pictures || data.others) && change.d && change.d !== state.d) place = 0;', '', 'raw']], unitFile(), 'frame7'],
-  ['9.9', 'host', 'a touch that does not work in the sandboxed host', [["on('pointerup', (e) => { if (finger(e) && touch) { nearest(e); letGo(); } });", '']], unitFile({ sandbox: true }), 'artifact7'],
+  ['9.9', 'host', 'a touch that does not work in the sandboxed host', [[LIFT, '']], unitFile({ sandbox: true }), 'artifact7'],
+  ['10.1', 'units-bound', 'a floor that does not hold', [['while (flow && pitch > 7)', 'while (flow && pitch > 3)']], unitAt(unitsBound, { state: 'D' }), 'real-grid'],
+  ['10.1', 'units-bound', 'a grid that gets taller with its list', [['rows = Math.floor((sw.units + 1) / pitch);', 'rows = Math.floor((sw.units + 1 + last / 200) / pitch);']], unitAt(unitsBound, { state: 'B' }), 'real-grid'],
+  ['10.1', 'units-bound', 'a grid that scrolls when it can be whole', [['* pitch - 1 > sw.units; while', '* pitch + 9 > sw.units; while']], unitAt(unitsBound, { state: 'B' }), 'real-grid'],
+  ['10.3', 'units-flow', 'a grid that opens at its oldest end', [['go(room - (units.toEnd ?? 0));', 'go(0);']], unitAt(unitsFlow, { state: 'D' }), 'real-grid'],
+  ['10.3', 'units-flow', 'a left key that does not follow the scroll', [['first.textContent = items[from * rows].key;', 'first.textContent ||= items[from * rows].key;']], unitAt(unitsFlow, { state: 'D' }), 'real-grid'],
+  ['10.3', 'units-flow', 'Older does nothing', [['older.onclick = turn(1 - cols);', '']], unitAt(unitsFlow, { state: 'D' }), 'real-grid'],
+  ['10.3', 'units-bound', 'a press on Older that goes over a column', [['older.onclick = turn(1 - cols);', 'older.onclick = turn(-1 - cols);']], unitAt(unitsBound, { state: 'D' }), 'real-grid'],
+  ['10.3', 'units-flow', 'Newer stays on at the newest end', [['newer.disabled = to > end;', '']], unitAt(unitsFlow, { state: 'D' }), 'real-grid'],
+  ['10.3', 'units-flow', 'buttons of 30 px', [['.unit-row .btn { padding: 0 8px; }', '.unit-row .btn { padding: 0 8px; height: 30px !important; min-height: 0 !important; }']], unitAt(unitsFlow, { state: 'D' }), 'real-grid'],
+  ['10.4', 'units-pull', 'a tap that ignores the scroll place', [['(Math.max(v.left, Math.min(cx, v.right - 1)) - r.left) / pitch', '(Math.max(v.left, Math.min(cx, v.right - 1)) - v.left) / pitch']], unitAt(unitsPull, { state: 'D' }), 'real-grid'],
+  ['10.4', 'units-pull', 'a slide that reads in the grid that scrolls', [['touch.drag = !units?.keep;', 'touch.drag = true;']], unitAt(unitsPull, { state: 'D' }), 'real-grid'],
+  ['10.4', 'units-pull', 'a grid that a finger cannot pull', [['.unit-view { overflow: auto hidden;', '.unit-view { overflow: hidden;']], unitAt(unitsPull, { state: 'D' }), 'real-grid'],
+  ['10.4', 'units-pull', 'a ring that the edge of the view cuts', [["nearest(e); units?.keep?.(at, 'auto'); letGo();", 'nearest(e); letGo();']], unitAt(unitsPull, { state: 'D' }), 'real-grid'],
+  ['10.5', 'units-keys', 'a square that a key takes out of the view', [['units?.keep?.(to);', '']], unitAt(unitsKeys, { state: 'D' }), 'real-grid'],
+  ['10.7', 'units-motion', 'a draw of the whole list, not of the part in view', [["svg.closest('.unit-view') ?? ", '']], unitAt(unitsMotion, { state: 'D' }), 'real-grid'],
+  ['10.8', 'units-sight', 'an answer that stays out of sight', [['if (by) scrollBy(', 'if (!by) scrollBy(']], sightAt(), 'real-grid'],
+  ['10.8', 'units-sight', 'a page that moves with the answer in view', [['Math.max(0, Math.ceil(bottom - innerHeight))', 'Math.ceil(bottom - innerHeight)']], sightAt(), 'real-grid'],
+  ['10.8', 'units-sight', 'a page that moves under a finger', [['if (at === null || touch) return;', 'if (at === null) return;'], ['if (touch.drag) nearest(e);', 'if (touch.drag) { nearest(e); see(); }']], sightAt(), 'real-grid'],
+  ['10.8', 'units-sight', 'a smooth move with reduced motion', [["behavior: rank > 1 ? 'smooth' : 'instant'", "behavior: 'smooth'"]], sightAt({ features: REDUCED }), 'real-grid'],
+  ['10.9', 'units-plain', 'a grid that is cut in print', [['.unit-view, .unit-view > svg { width: 100% !important;', '.unit-view, .unit-view > svg { width: auto;']], unitAt(unitsPlain, { state: 'D' }), 'real-grid'],
+  ['10.9', 'units-plain', 'the buttons in print', [['.scroll-cue, .unit-answer, .unit-row { display: none; }', '.scroll-cue, .unit-answer { display: none; }']], unitAt(unitsPlain, { state: 'D' }), 'real-grid'],
+  ['10.10', 'units-load', 'a scroll that costs 60 ms', [['view.onscroll = () => {', 'view.onscroll = () => { for (const end = performance.now() + 60; performance.now() < end;);']], (id, html, bad) => unitsLoad(id, { ...UNIT_STATES.D, size: '390x844', level: 'quiet', html }, bad), 'real-grid'],
+  ['10.11', 'host', 'the round file opens at B', [['"start":"dense"', '"start":"grid"', 'raw']], unitFile(), 'frame7'],
+  ['10.11', 'host', 'first screens that are too narrow', [['"gap":10', '"gap":24', 'raw']], unitFile({ width: 1280, height: 720 }), 'frame7'],
 ];
 
 /* ---- Run ------------------------------------------------------------- */

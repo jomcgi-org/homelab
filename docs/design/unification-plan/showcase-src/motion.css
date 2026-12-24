@@ -120,7 +120,7 @@
 
     .chev { transition: transform var(--t-base) var(--e-out); }
     details[data-fold="close"] > summary .chev { transform: none; }
-    .tabs { scroll-behavior: smooth; }
+    :is(.tabs, .unit-view) { scroll-behavior: smooth; }
 
     [data-sync="syncing"] .sync-mark { animation: m-pulse calc(900ms * var(--m-scale, 1)) ease-in-out infinite; }
 

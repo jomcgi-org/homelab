@@ -515,12 +515,24 @@
   .claim:has(> b) { font-weight: 400; }
   .claim b { font-weight: 700; }
   .chart-svg .unit-end { font-weight: 600; fill: var(--ink2); }
+  /* The row under a grid that scrolls is the foot of the frame. The inner
+     neatline is its edge, and one line parts each button from the keys. */
+  .chart-plot:has(> .unit-row) { padding-bottom: 4px; }
+  .unit-row { margin: calc(var(--u) * 2.5) calc(6px - var(--out)) 0; font-weight: 600; color: var(--ink2); border-top: 1px solid var(--line); }
+  .unit-row span { margin-inline: calc(var(--out) - 6px); }
+  .unit-row :nth-child(2) { margin-right: auto; }
+  .unit-row .btn { padding: 0 calc(var(--out) - 6px); font-size: 14px; background: none; border: 0 solid var(--line); border-radius: 0; }
+  .unit-row .btn:first-child { border-right-width: 1px; }
+  .unit-row .btn:last-child { border-left-width: 1px; }
+  .unit-row .btn:active { background: var(--band); transform: none; }
+  .unit-row .btn:disabled { font-weight: 400; color: var(--ink2); }
   .units li { border-top: 1px solid var(--hairline); }
   .units ol { border-bottom: 1px solid var(--hairline); }
   /* The answer is the plate of the frame, so its place reads before a touch. */
   .unit-answer { margin: 0 calc(var(--out) * -1); padding: calc(var(--u) * 3) var(--out); background: var(--band); }
   .unit-answer > :only-child { grid-row: 1 / -1; align-self: center; font: italic 400 16px / 24px var(--font-note); color: var(--ink2); }
 }
+@media print { [data-direction="survey"] .chart-plot:has(> .unit-row) { padding-bottom: calc(var(--u) * 3); } }
 @media (min-width: 760px) {
   /* A wide sheet has the room for the answer in two lines. */
   [data-direction="survey"] .unit-answer:has(.btn) {

@@ -185,8 +185,8 @@
     });
   }
 
-  /** From the first item to the last: one clip, whatever the number is. */
-  const drawUnits = (svg, t0) => [wipe($('.chart-marks', svg), T.draw, t0, PEN)];
+  /** From the first item in view to the last: one clip, whatever the number is. */
+  const drawUnits = (svg, t0) => [wipe(svg.closest('.unit-view') ?? $('.chart-marks', svg), T.draw, t0, PEN)];
 
   function plot(chart, t0, now) {
     const svgs = $$('.chart-svg', chart);
@@ -554,9 +554,9 @@
 
   /** One figure and its finger, mouse and keys. where() gives the row under the
       pointer. show() returns the spoken words. An answer with a place of its own
-      stays until a tap outside. */
-  function follow(owner, area, { last, down, where, show, hide, step, stays }) {
-    let at = null, box, timer = 0, touch = null;
+      stays until a tap outside. units.keep() holds its ring in view. */
+  function follow(owner, area, { last, down, where, show, hide, step, stays, units }) {
+    let at = null, box, timer = 0, touch = null, rolled = -80;
     const go = (i) => {
       clearTimeout(timer);
       if (i === at) return;
@@ -580,21 +580,32 @@
     };
     const nearest = (e) => go(where(e, touch ?? e));
     const letGo = () => { touch = null; clearTimeout(timer); if (!stays) timer = setTimeout(leave, 2500); };
+    /** Brings the place of the answer into the window. */
+    const see = () => {
+      clearTimeout(timer);
+      if (at === null || touch) return;
+      const { top, bottom } = rect(stays), by = Math.min(Math.floor(top), Math.max(0, Math.ceil(bottom - innerHeight)));
+      if (by) scrollBy({ top: by, behavior: rank > 1 ? 'smooth' : 'instant' });
+    };
 
-    const on = (type, fn) => area.addEventListener(type, fn, { signal: bus.signal });
-    on('pointerdown', (e) => { if (finger(e)) touch = { clientX: e.clientX, clientY: e.clientY, drag: false }; });
+    const on = (type, fn, capture) => area.addEventListener(type, (e) => e.target.closest('button') || fn(e), { capture, signal: bus.signal });
+    on('scroll', (e) => { rolled = e.timeStamp; }, true);
+    // A tap that stops a scroll of the figure does not read it.
+    on('pointerdown', (e) => { if (finger(e) && e.timeStamp - rolled > 80) touch = { clientX: e.clientX, clientY: e.clientY, drag: false }; });
     on('pointermove', (e) => {
       if (!finger(e)) return nearest(e);
       if (!touch) return;
       const dx = Math.abs(e.clientX - touch.clientX);
-      if (dx > 6 && dx > Math.abs(e.clientY - touch.clientY)) touch.drag = true;
+      if (dx > 6 && dx > Math.abs(e.clientY - touch.clientY)) touch.drag = !units?.keep;
       if (touch.drag) nearest(e);
     });
-    on('pointerup', (e) => { if (finger(e) && touch) { nearest(e); letGo(); } });
+    on('pointerup', (e) => { if (finger(e) && touch) { const { drag } = touch; nearest(e); units?.keep?.(at, 'auto'); letGo(); if (stays) timer = setTimeout(see, drag ? 0 : 400); } });
     // The browser took the finger for a vertical scroll.
     on('pointercancel', () => { if (at !== null) letGo(); touch = null; });
     on('pointerleave', (e) => { if (!finger(e) && !stays) leave(); });
-    if (!stays) { on('blur', leave); }
+    // After its click, a tap can move the page.
+    if (stays) on('click', see);
+    else on('blur', leave);
     on('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const key = (down && { ArrowDown: 'ArrowRight', ArrowUp: 'ArrowLeft' }[e.key]) || e.key;
@@ -603,6 +614,8 @@
       if (to === undefined) return;
       e.preventDefault();
       go(to);
+      units?.keep?.(to);
+      if (stays) see();
     });
     area.tabIndex = 0;
     area.setAttribute('role', 'group');
@@ -706,7 +719,7 @@
 
   /** A unit plot knows its items: see drawUnits in pieces.js. */
   const bindUnits = (chart) => follow(chart, $('.chart-plot', chart), {
-    ...chart.units, stays: true,
+    units: chart.units, stays: $('.unit-answer', chart),
     where: (e) => chart.units.at(e.clientX, e.clientY),
     show(i) { endDraw(chart); return chart.units.show(i); },
     hide: () => chart.units.show(-1),
@@ -802,8 +815,8 @@
     $$('.chart').forEach((chart) => (chart.units ? bindUnits : bindScrub)(chart));
     $$('.meter').forEach(bindMeter);
     on(document, 'pieces:draw', redrawn);
-    // A tap outside a chart ends its scrub.
-    on(document, 'pointerdown', (e) => { for (const chart of scrubs.keys()) if (!chart.contains(e.target)) chart.leaveScrub(); }, { passive: true });
+    // A tap outside a chart ends its scrub. see() stops under a finger.
+    on(document, 'pointerdown', (e) => { scrollBy({ behavior: 'instant' }); for (const chart of scrubs.keys()) if (!chart.contains(e.target)) chart.leaveScrub(); }, { passive: true });
     on(window, 'beforeprint', finish);
     if (rank < 2) return;
 
