@@ -21,12 +21,13 @@ def _load_secret_init():
     return module
 
 
-def test_stage_1_prep_applications_and_values():
+def test_stage_1_live_applications_and_values():
     assert yaml.safe_load((DEPLOY / "kustomization.yaml").read_text()) == {
         "apiVersion": "kustomize.config.k8s.io/v1beta1",
         "kind": "Kustomization",
         "resources": [
             "application.yaml",
+            "../homelab/ate-bridge/deploy",
         ],
     }
     source = (DEPLOY / "application.yaml").read_text()
@@ -53,14 +54,30 @@ def test_stage_1_prep_applications_and_values():
     helm = chart_src["helm"]
     assert set(helm) == {"releaseName", "valuesObject"}
     values = helm["valuesObject"]
-    assert values["replicaCount"] == 0
-    assert values["podDisruptionBudget"] == {"enabled": False}
+    assert values["replicaCount"] == 3
+    assert values["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
+    assert values["podDisruptionBudget"] == {"enabled": True, "minAvailable": 2}
+    assert values["replyKeys"] == {
+        "secretName": "mesh-reply-keys",
+        "secretKey": "keys.json",
+    }
     assert values["cluster"] == {
         "dataRegion": "homelab-node1",
         "distributionTls": {
-            "enabled": False,
+            "enabled": True,
             "trustDomain": "mesh.local",
+            "secretName": "mesh-dist-tls",
+            "cookieSecretName": "mesh-dist-cookie",
+            "cookieSecretKey": "cookie",
         },
+    }
+    assert values["adapters"] == {
+        "runtime": {
+            "transport": "grpc",
+            "endpoint": "ate-bridge.session-mesh.svc:50051",
+            "tlsSecretName": "session-mesh-runtime-client-tls",
+            "tlsMtls": True,
+        }
     }
     assert values["wedges"]["ingress"]["enabled"] is False
     assert values["extensions"]["meter"]["enabled"] is False
