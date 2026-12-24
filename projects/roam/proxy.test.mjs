@@ -328,10 +328,7 @@ test("ensureGlobalPromptAssets mirrors AGENTS.md, skills, and slash-command prom
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
   const srcPi = path.join(root, "etc-pi");
-  mkdirSync(path.join(srcPi, "skills", "multiplayer-widget"), {
-    recursive: true,
-  });
-  mkdirSync(path.join(srcPi, "skills", "ate-mesh"), { recursive: true });
+  mkdirSync(path.join(srcPi, "skills"), { recursive: true });
   mkdirSync(path.join(srcPi, "prompts"), { recursive: true });
 
   copyFileSync(
@@ -339,10 +336,10 @@ test("ensureGlobalPromptAssets mirrors AGENTS.md, skills, and slash-command prom
     path.join(srcPi, "AGENTS.md"),
   );
   for (const skill of ["multiplayer-widget", "ate-mesh"]) {
-    const src = new URL(`./skills/${skill}/SKILL.md`, import.meta.url);
+    const src = new URL(`./skills/${skill}.md`, import.meta.url);
     const body = readFileSync(src, "utf8");
     assert.match(body, /^---\n[\s\S]*name:\s+\S+[\s\S]*description:\s+.+\n---/);
-    copyFileSync(src, path.join(srcPi, "skills", skill, "SKILL.md"));
+    copyFileSync(src, path.join(srcPi, "skills", `${skill}.md`));
   }
   for (const prompt of ["widget", "redesign", "mesh", "board"]) {
     const src = new URL(`./prompts/${prompt}.md`, import.meta.url);
@@ -359,8 +356,8 @@ test("ensureGlobalPromptAssets mirrors AGENTS.md, skills, and slash-command prom
 
   for (const rel of [
     ".config/pi/AGENTS.md",
-    ".config/pi/skills/multiplayer-widget/SKILL.md",
-    ".config/pi/skills/ate-mesh/SKILL.md",
+    ".config/pi/skills/multiplayer-widget.md",
+    ".config/pi/skills/ate-mesh.md",
     ".config/pi/prompts/widget.md",
     ".config/pi/prompts/redesign.md",
     ".config/pi/prompts/mesh.md",
