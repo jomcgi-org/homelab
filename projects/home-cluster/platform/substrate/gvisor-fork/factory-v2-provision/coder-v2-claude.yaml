@@ -8,13 +8,13 @@
 # the Slice 1 dual-CLI spike (2 seeds * 1 GiB + 1 active child * 4 GiB <= 10 GiB).
 metadata:
   atespace: factory-r-homelab
-  name: coder-v2-claude-r9
+  name: coder-v2-claude-r10
 workerSelector:
   matchLabels:
     workload: coder-v2
 containers:
   - name: coder
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.23.05.56.26-6953b0a67@sha256:d2bf6c43b4a3a1e956db43778237587dff36929b5a94bf7defcacfa789c4feb4 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.24.12.31.29-d67de2133@sha256:d7a74f05a04b8c689e2357a67b4954e270542dfd20b647d2d71eca4fc9496bba # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=seed
