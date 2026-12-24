@@ -1,0 +1,84 @@
+{{- if not .Values.broker.allowedModels }}
+{{- fail "broker.allowedModels must not be empty" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "roam-broker.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "roam-broker.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "roam-broker.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "roam-broker.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "roam-broker.fullname" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.imagePullSecret.enabled }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.name }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: roam-broker
+          image: {{ include "roam-broker.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.targetPort }}
+              protocol: TCP
+            - name: probe
+              containerPort: {{ .Values.probePort }}
+              protocol: TCP
+          env:
+            - name: LISTEN_ADDR
+              value: {{ printf ":%d" (int .Values.service.targetPort) | quote }}
+            - name: PROBE_ADDR
+              value: {{ printf ":%d" (int .Values.probePort) | quote }}
+            - name: OPENROUTER_UPSTREAM
+              value: {{ .Values.broker.upstreamBaseUrl | quote }}
+            - name: OPENROUTER_KEY_FILE
+              value: /var/run/secrets/openrouter/api-key
+            - name: MAX_CONCURRENT
+              value: {{ .Values.broker.maxConcurrent | quote }}
+            - name: ALLOWED_MODELS
+              value: {{ join "," .Values.broker.allowedModels | quote }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: probe
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: probe
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: openrouter-key
+              mountPath: /var/run/secrets/openrouter
+              readOnly: true
+      volumes:
+        - name: openrouter-key
+          secret:
+            secretName: {{ .Values.openrouterSecret.name }}
+            items:
+              - key: {{ .Values.openrouterSecret.key }}
+                path: api-key
+            defaultMode: 0400

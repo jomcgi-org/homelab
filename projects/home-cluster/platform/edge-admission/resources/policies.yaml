@@ -393,6 +393,8 @@ spec:
       message: Only the edge namespace may route roam.jomcgi.dev.
     - expression: request.namespace != 'roam'
       message: The roam namespace may not create routes.
+    - expression: request.namespace != 'roam-broker'
+      message: The roam-broker namespace may not create routes.
     - expression: >-
         request.namespace in ['edge', 'factory-landing'] ||
         !has(object.spec.hostnames) ||

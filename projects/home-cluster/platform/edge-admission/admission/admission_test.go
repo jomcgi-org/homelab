@@ -124,6 +124,7 @@ var refused = slices.Concat([]row{
 	{"The T3 relay namespace may not create routes.", route("t3", "", "")},
 	{"The T3-to-ATE bridge namespace may not create routes.", route("t3-ate", "", "")},
 	{"The roam namespace may not create routes.", route("roam", "", "")},
+	{"The roam-broker namespace may not create routes.", route("roam-broker", "", "")},
 	{t3Backend, route("edge", "factory.jomcgi.dev", t3Relay)},
 	{t3Backend, route("edge, name: t3", "factory.jomcgi.dev", t3Relay)},
 	{t3Backend, route("edge, name: t3", "t3.jomcgi.dev", t3Parent+", "+strings.Replace(t3Relay, "8080", "80", 1))},
@@ -510,7 +511,7 @@ func denied(err error, message string) bool {
 func TestEdgeAdmission(t *testing.T) {
 	policies := build(t, "EDGE_ADMISSION")
 	s := &server{t: t, config: startAPIServer(t), clients: map[string]client.Client{}}
-	for _, name := range []string{"elsewhere", "cfgate-system", "argocd", "factory", "factory-landing", "grafana", "grimoire", "roam", "t3", "t3-ate"} {
+	for _, name := range []string{"elsewhere", "cfgate-system", "argocd", "factory", "factory-landing", "grafana", "grimoire", "roam", "roam-broker", "t3", "t3-ate"} {
 		if err := s.send(inline(t, "{kind: Namespace, metadata: {name: "+name+"}}", 0), false, false); err != nil {
 			t.Fatal(err)
 		}

@@ -1,0 +1,8 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/roam-broker"
+entrypoint = ["/usr/local/bin/roam-broker"]
+build_test = true
+
+[[binaries]]
+target = "//projects/roam/broker/cmd/roam-broker"
+dest = "/usr/local/bin/roam-broker"

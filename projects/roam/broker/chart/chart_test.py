@@ -1,0 +1,98 @@
+"""Chart posture tests for the isolated cluster-internal roam-broker."""
+
+import os
+from pathlib import Path
+import subprocess
+
+import yaml
+
+
+def _render(*extra_args: str) -> dict[tuple[str, str], dict]:
+    chart_dir = Path(__file__).parent
+    cmd = [
+        os.environ.get("HELM_BIN", "helm"),
+        "template",
+        "roam-broker",
+        str(chart_dir),
+        "--namespace",
+        "roam-broker",
+        *extra_args,
+    ]
+    out = subprocess.check_output(cmd, text=True)
+    return {
+        (doc["kind"], doc["metadata"]["name"]): doc
+        for doc in yaml.safe_load_all(out)
+        if doc
+    }
+
+
+def test_default_chart_is_staged_off_and_isolated():
+    docs = _render()
+
+    # Zero external ingress resources in the broker chart.
+    forbidden = {"HTTPRoute", "Gateway", "SecurityPolicy", "ReferenceGrant", "Ingress"}
+    assert not ({kind for kind, _ in docs} & forbidden)
+
+    svc = docs["Service", "roam-broker"]["spec"]
+    assert svc["type"] == "ClusterIP"
+    assert [p["port"] for p in svc["ports"]] == [8080]
+
+    deploy = docs["Deployment", "roam-broker"]
+    assert deploy["spec"]["replicas"] == 0
+    pod = deploy["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["enableServiceLinks"] is False
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    assert pod["securityContext"]["runAsUser"] == 65532
+
+    (container,) = pod["containers"]
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    assert container["securityContext"]["allowPrivilegeEscalation"] is False
+    assert container["securityContext"]["capabilities"] == {"drop": ["ALL"]}
+
+    env = {e["name"]: e["value"] for e in container["env"]}
+    assert env["OPENROUTER_UPSTREAM"] == "https://openrouter.ai/api"
+    assert "anthropic/claude-sonnet-5.5" in env["ALLOWED_MODELS"].split(",")
+
+    netpol = docs["CiliumNetworkPolicy", "roam-broker"]["spec"]
+    assert netpol["ingress"] == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "roam",
+                        "app.kubernetes.io/name": "roam",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    ]
+    assert netpol["egress"] == [
+        {
+            "toFQDNs": [{"matchName": "openrouter.ai"}],
+            "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        }
+    ]
+
+    op_pull = docs["OnePasswordItem", "ghcr-imagepull-secret"]
+    assert op_pull["spec"]["itemPath"].split("/") == [
+        "vaults",
+        "k8s-homelab",
+        "items",
+        "ghcr-read-permissions",
+    ]
+    op_key = docs["OnePasswordItem", "roam-openrouter"]
+    assert op_key["spec"]["itemPath"].split("/") == [
+        "vaults",
+        "k8s-homelab",
+        "items",
+        "factory-discord-llm",
+    ]
+
+
+def test_application_yaml_enforces_restricted_pod_security():
+    app = yaml.safe_load(Path(os.environ["APPLICATION_YAML"]).read_text())
+    labels = app["spec"]["syncPolicy"]["managedNamespaceMetadata"]["labels"]
+    assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
+    assert app["spec"]["destination"]["namespace"] == "roam-broker"

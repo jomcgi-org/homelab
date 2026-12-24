@@ -31,6 +31,7 @@ APPLICATIONS = [
 APPLICATION_MANIFESTS = ["//projects/{}/deploy:content_rules_opt_in".format(a) for a in APPLICATIONS] + [
     "//projects/grimoire/data:application.yaml",
     "//projects/jomcgi-site/deploy:content_rules_opt_in_prod",
+    "//projects/roam/broker/deploy:content_rules_opt_in",
 ]
 
 py_library(

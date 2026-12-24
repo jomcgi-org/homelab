@@ -218,6 +218,8 @@ allow_manual_build_files = [
     "projects/personal-mcp/chart/BUILD",
     "projects/personal-mcp/deploy/BUILD",
     "projects/roam/BUILD",
+    "projects/roam/broker/chart/BUILD",
+    "projects/roam/broker/deploy/BUILD",
     "projects/roam/chart/BUILD",
     "projects/roam/deploy/BUILD",
     "projects/scotland-connector/chart/BUILD",

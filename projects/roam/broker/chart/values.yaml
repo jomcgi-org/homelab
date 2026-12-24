@@ -1,0 +1,78 @@
+# Cluster-internal OpenRouter model broker for Pi Roam (projects/roam/ARCHITECTURE.md).
+# Staged with replicas: 0 until PR 1 publishes the image and chart.
+
+image:
+  # Overwritten at build time by helm_chart(images = ...).
+  repository: ghcr.io/jomcgi/homelab/projects/roam-broker
+  tag: latest
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicas: 0
+
+imagePullSecret:
+  enabled: true
+  name: ghcr-imagepull-secret
+  vault: k8s-homelab
+  item: ghcr-read-permissions
+
+openrouterSecret:
+  enabled: true
+  name: roam-openrouter
+  vault: k8s-homelab
+  item: factory-discord-llm
+  key: api-key
+
+service:
+  type: ClusterIP
+  port: 8080
+  targetPort: 8080
+
+probePort: 9090
+
+broker:
+  upstreamBaseUrl: https://openrouter.ai/api
+  maxConcurrent: 8
+  allowedModels:
+    - anthropic/claude-sonnet-5.6
+    - anthropic/claude-opus-5.6
+    - anthropic/claude-sonnet-5.5
+    - anthropic/claude-opus-5.5
+    - anthropic/claude-sonnet-4.6
+    - anthropic/claude-opus-4.6
+    - anthropic/claude-haiku-4.5
+    - openai/gpt-6.3-astra
+    - openai/gpt-5.4
+    - openai/gpt-5.4-mini
+    - google/gemini-3.8-flash
+    - google/gemini-3.5-flash
+    - google/gemini-3.1-pro-preview
+    - deepseek/deepseek-v4.1-flash-1214
+    - deepseek/deepseek-v4-pro
+
+roam:
+  namespace: roam
+
+networkPolicy:
+  cilium: true
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    memory: 128Mi
