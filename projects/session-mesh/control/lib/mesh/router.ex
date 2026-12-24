@@ -62,6 +62,20 @@ defmodule Mesh.Router do
     |> send_resp(200, body)
   end
 
+  get "/.well-known/mesh-charge-jwks.json" do
+    opts = conn.private.mesh
+
+    if opts[:config].extensions.meter.enabled do
+      jwks = Mesh.Keys.jwks(:charge_token, opts[:keys_server] || Mesh.Keys)
+
+      conn
+      |> put_resp_header("cache-control", "no-store")
+      |> json({200, jwks})
+    else
+      send_resp(conn, 404, "")
+    end
+  end
+
   post "/mcp" do
     opts = conn.private.mesh
 

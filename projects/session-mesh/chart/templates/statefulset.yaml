@@ -118,6 +118,10 @@ spec:
             - name: MESH_REPLY_KEYS_FILE
               value: /etc/mesh/reply/keys.json
             {{- end }}
+            {{- if .Values.chargeKeys.secretName }}
+            - name: MESH_CHARGE_KEYS_FILE
+              value: /etc/mesh/charge/keys.json
+            {{- end }}
             {{- range $name, $adapter := .Values.adapters }}
             {{- if and (eq $name "meter") $projectedToken }}
             - name: MESH_METER_AUTH_TOKEN_FILE
@@ -194,6 +198,9 @@ spec:
             {{- if .Values.replyKeys.secretName }}
             - { name: reply-keys, mountPath: /etc/mesh/reply, readOnly: true }
             {{- end }}
+            {{- if .Values.chargeKeys.secretName }}
+            - { name: charge-keys, mountPath: /etc/mesh/charge, readOnly: true }
+            {{- end }}
             {{- range $name, $adapter := .Values.adapters }}
             {{- if $adapter.tlsSecretName }}
             - { name: {{ $name }}-tls, mountPath: /etc/mesh/adapters/{{ $name }}-tls, readOnly: true }
@@ -218,6 +225,15 @@ spec:
             defaultMode: 0440
             items:
               - key: {{ required "replyKeys.secretKey is required" .Values.replyKeys.secretKey | quote }}
+                path: keys.json
+        {{- end }}
+        {{- if .Values.chargeKeys.secretName }}
+        - name: charge-keys
+          secret:
+            secretName: {{ .Values.chargeKeys.secretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ required "chargeKeys.secretKey is required" .Values.chargeKeys.secretKey | quote }}
                 path: keys.json
         {{- end }}
         {{- range $name, $adapter := .Values.adapters }}

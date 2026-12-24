@@ -272,6 +272,18 @@ type: kubernetes.io/basic-auth
 stringData:
   username: factory_v2_intsec
 ---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: factory-db-mesh-meter-login
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: kubernetes.io/basic-auth
+stringData:
+  username: factory_mesh_meter
+---
 # factory-db's Garage key, filled by garage-init
 # (projects/home-cluster/platform/garage). factory-db-init holds the Cluster back
 # until it is filled: an instance that starts without it never picks it up,
@@ -360,6 +372,7 @@ rules:
       - factory-db-v2-owner-login
       - factory-db-v2-artifacts-login
       - factory-db-v2-intsec-login
+      - factory-db-mesh-meter-login
     verbs: [get, update]
   - apiGroups: [""]
     resources: [secrets]

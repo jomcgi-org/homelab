@@ -111,9 +111,14 @@ grep -A1 'name: MESH_RUNTIME_TLS_KEY_FILE' <<<"$adapters" | grep -F 'value: /etc
 
 holders=$("$helm" template test "$chart" --show-only templates/statefulset.yaml \
 	--set extensions.meter.enabled=true --set adapters.meter.projectedTokenAudience=session-mesh-meter \
-	--set adapters.meter.authSecretName=unused-shared --set adapters.meter.tlsSecretName=meter-certs)
+	--set adapters.meter.authSecretName=unused-shared --set adapters.meter.tlsSecretName=meter-certs \
+	--set chargeKeys.secretName=mesh-charge-keys)
 grep -A3 'name: MESH_HOLDER_ID' <<<"$holders" | grep -F 'fieldPath: metadata.name' >/dev/null
 grep -A1 'name: MESH_METER_AUTH_TOKEN_FILE' <<<"$holders" | grep -F 'value: /var/run/secrets/mesh-meter/token' >/dev/null
+grep -A1 'name: MESH_CHARGE_KEYS_FILE' <<<"$holders" | grep -F 'value: /etc/mesh/charge/keys.json' >/dev/null
+[[ $holders == *'name: charge-keys, mountPath: /etc/mesh/charge, readOnly: true'* ]]
+grep -A2 'name: charge-keys$' <<<"$holders" | grep -F 'secretName: "mesh-charge-keys"' >/dev/null
+[[ $defaults != *'MESH_CHARGE_KEYS_FILE'* && $defaults != *'name: charge-keys'* ]]
 [[ $holders == *'name: meter-token, mountPath: /var/run/secrets/mesh-meter, readOnly: true'* ]]
 grep -A6 'name: meter-token$' <<<"$holders" | grep -F 'audience: "session-mesh-meter"' >/dev/null
 [[ $holders == *'MESH_METER_TLS_CA_FILE'* && $holders != *'unused-shared'* ]]

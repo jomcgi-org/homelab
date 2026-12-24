@@ -11,6 +11,7 @@ py_test(
         "//projects/factory/deploy:deploy_values",
         "//projects/hindsight-discord/resources:secrets.yaml",
         "//projects/hindsight/resources:secrets.yaml",
+        "//projects/session-mesh/deploy:resources/secrets.yaml",
     ],
     deps = [
         "@pip//pytest",

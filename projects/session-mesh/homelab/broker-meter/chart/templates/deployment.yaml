@@ -1,0 +1,114 @@
+{{- if not .Values.tls.serverSecretName }}
+{{- fail "tls.serverSecretName is required for inbound TLS" }}
+{{- end }}
+{{- if not .Values.jwks.secretName }}
+{{- fail "jwks.secretName is required for charge token verification" }}
+{{- end }}
+{{- if not .Values.database.secretName }}
+{{- fail "database.secretName is required for ledger storage" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.service.name }}
+  labels:
+    {{- include "broker-meter.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "broker-meter.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "broker-meter.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ .Values.service.name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: broker-meter
+          image: {{ include "broker-meter.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - {{ printf "--listen=:%d" (int .Values.service.port) | quote }}
+            - --tls-cert=/etc/broker-meter/tls/tls.crt
+            - --tls-key=/etc/broker-meter/tls/tls.key
+            - --jwks-file=/etc/broker-meter/jwks/jwks.json
+            - {{ printf "--kube-tokenreview-url=%s" .Values.tokenReview.url | quote }}
+            - --kube-ca=/var/run/secrets/kube/ca.crt
+            - --kube-bearer-file=/var/run/secrets/kube/token
+            - {{ printf "--token-audience=%s" .Values.tokenReview.audience | quote }}
+            - {{ printf "--broker-namespace=%s" .Values.tokenReview.brokerNamespace | quote }}
+            - {{ printf "--broker-service-account=%s" .Values.tokenReview.brokerServiceAccount | quote }}
+            {{- if .Values.defaultAtespace }}
+            - {{ printf "--default-atespace=%s" .Values.defaultAtespace | quote }}
+            {{- end }}
+          env:
+            - name: FACTORY_V2_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.secretName | quote }}
+                  key: {{ .Values.database.secretKey | quote }}
+          ports:
+            - name: grpc
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/broker-meter/tls
+              readOnly: true
+            - name: jwks
+              mountPath: /etc/broker-meter/jwks
+              readOnly: true
+            - name: kube-api
+              mountPath: /var/run/secrets/kube
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ .Values.tls.serverSecretName | quote }}
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+        - name: jwks
+          secret:
+            secretName: {{ .Values.jwks.secretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.jwks.secretKey | quote }}
+                path: jwks.json
+        - name: kube-api
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  expirationSeconds: {{ .Values.tokenReview.kubeTokenExpirationSeconds | int }}
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt

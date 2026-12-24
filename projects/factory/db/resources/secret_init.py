@@ -171,6 +171,13 @@ LOGINS = [
         "factory",
         "factory-db-v2-intsec",
     ),
+    # session-mesh broker-meter ledger + FACT-12 accounting (factory_v2).
+    (
+        "factory-db-mesh-meter-login",
+        "factory_mesh_meter",
+        "session-mesh",
+        "broker-meter-db",
+    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {
@@ -190,6 +197,7 @@ DATABASES = {
     "factory_discord_sql_1579434484175208529": "factory_discord_archive",
     "factory_v2_artifacts": "factory_v2",
     "factory_v2_intsec": "factory_v2",
+    "factory_mesh_meter": "factory_v2",
 }
 
 

@@ -14,6 +14,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -844,5 +845,57 @@ func TestProjectedPodTokenIsolation(t *testing.T) {
 	for _, tok := range []string{"missing-aud-jwt", "wrong-aud-jwt", "status-error-jwt", "wrong-sa-jwt", "unknown-jwt"} {
 		_, err = f.Reserve(as(tok), own)
 		code(t, err, codes.Unauthenticated)
+	}
+}
+
+func TestChargeVerifierFileReload(t *testing.T) {
+	pub1, priv1, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub2, priv2, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := dir + "/jwks.json"
+	write := func(kid string, pub ed25519.PublicKey) {
+		body, err := json.Marshal(map[string]any{
+			"keys": []map[string]string{{
+				"kty": "OKP", "crv": "Ed25519", "kid": kid, "use": "sig", "alg": "EdDSA",
+				"x": base64.RawURLEncoding.EncodeToString(pub),
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("c1", pub1)
+	v, err := newChargeVerifierFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := testClaims()
+	tok1 := signed(t, priv1, "c1", "mesh-charge+jwt", "EdDSA", c)
+	tok2 := signed(t, priv2, "c2", "mesh-charge+jwt", "EdDSA", c)
+	if _, err := v.Verify(t.Context(), tok1); err != nil {
+		t.Fatalf("expected c1 token to verify: %v", err)
+	}
+	if _, err := v.Verify(t.Context(), tok2); !errors.Is(err, errToken) {
+		t.Fatalf("expected unknown c2 token to fail with errToken, got %v", err)
+	}
+	// Rotate mounted JWKS file to c2 and clear throttle for immediate reload.
+	write("c2", pub2)
+	v.mu.Lock()
+	v.retryAfter = time.Time{}
+	v.mu.Unlock()
+	if _, err := v.Verify(t.Context(), tok2); err != nil {
+		t.Fatalf("expected rotated c2 token to verify: %v", err)
+	}
+	if _, err := v.Verify(t.Context(), tok1); !errors.Is(err, errToken) {
+		t.Fatalf("expected retired c1 token to be rejected, got %v", err)
 	}
 }
