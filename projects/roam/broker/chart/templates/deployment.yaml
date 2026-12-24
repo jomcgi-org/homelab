@@ -81,4 +81,4 @@ spec:
             items:
               - key: {{ .Values.openrouterSecret.key }}
                 path: api-key
-            defaultMode: 0400
+            defaultMode: 0440

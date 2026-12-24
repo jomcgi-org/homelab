@@ -44,6 +44,8 @@ def test_default_chart_is_staged_off_and_isolated():
     assert pod["enableServiceLinks"] is False
     assert pod["securityContext"]["runAsNonRoot"] is True
     assert pod["securityContext"]["runAsUser"] == 65532
+    assert pod["securityContext"]["fsGroup"] == 65532
+    assert pod["volumes"][0]["secret"]["defaultMode"] == 0o440
 
     (container,) = pod["containers"]
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
