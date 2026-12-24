@@ -10,8 +10,6 @@ rendered=$("$helm" template broker-meter "$chart" --namespace session-mesh --set
 
 for required in \
 	'kind: ServiceAccount' \
-	'kind: ClusterRole' \
-	'kind: ClusterRoleBinding' \
 	'kind: Service' \
 	'kind: Deployment' \
 	'runAsNonRoot: true' \

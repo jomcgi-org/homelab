@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - tls.yaml
   - secrets.yaml
+  - rbac.yaml
   - network-policy.yaml
 configMapGenerator:
   - name: session-mesh-secret-init

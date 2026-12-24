@@ -232,22 +232,24 @@ defmodule Mesh.Meter.ChargeTokenEnvTest do
     assert {:ok, %{jti: "j_1"}} = ChargeToken.verify(token, keys_server: k2)
 
     prev = System.get_env("MESH_CHARGE_KEYS_FILE")
-    System.put_env("MESH_CHARGE_KEYS_FILE", path)
 
-    try do
-      k3 = start_supervised!({Keys, name: nil}, id: :ck3)
-      assert Keys.jwks(:charge_token, k3) == Keys.jwks(:charge_token, k1)
-      assert {:ok, %{jti: "j_1"}} = ChargeToken.verify(token, keys_server: k3)
-
-      bad_path = Path.join(dir, "bad.json")
-      File.write!(bad_path, "not valid")
-      System.put_env("MESH_CHARGE_KEYS_FILE", bad_path)
-      assert {:error, :invalid_charge_token_key} = Keys.start_link(name: nil)
-    after
+    on_exit(fn ->
       if prev,
         do: System.put_env("MESH_CHARGE_KEYS_FILE", prev),
         else: System.delete_env("MESH_CHARGE_KEYS_FILE")
-    end
+    end)
+
+    System.put_env("MESH_CHARGE_KEYS_FILE", path)
+
+    k3 = start_supervised!({Keys, name: nil}, id: :ck3)
+    assert Keys.jwks(:charge_token, k3) == Keys.jwks(:charge_token, k1)
+    assert {:ok, %{jti: "j_1"}} = ChargeToken.verify(token, keys_server: k3)
+
+    bad_path = Path.join(dir, "bad.json")
+    File.write!(bad_path, "not valid")
+    System.put_env("MESH_CHARGE_KEYS_FILE", bad_path)
+    assert {:error, :invalid_charge_token_key} = GenServer.start(Keys, name: nil)
+    System.delete_env("MESH_CHARGE_KEYS_FILE")
 
     disabled = Mesh.Config.default()
     enabled = put_in(disabled.extensions.meter.enabled, true)
