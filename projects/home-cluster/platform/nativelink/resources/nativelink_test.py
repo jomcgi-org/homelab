@@ -157,7 +157,7 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     asset_cfg = config_maps["bb-remote-asset-config"]["data"]["remote-asset.jsonnet"]
     assert "nativelink-asset.nativelink.svc:50053" in asset_cfg
     assert "completenessChecking" in asset_cfg
-    assert "pushAuthorizer: { deny: {} }" in asset_cfg
+    assert "pushAuthorizer: { allow: {} }" in asset_cfg
     assert "fetchAuthorizer: { allow: {} }" in asset_cfg
 
     for cfg in (pr_worker_cfg, trusted_worker_cfg):

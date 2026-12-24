@@ -6,7 +6,10 @@
 // while URI->digest mappings live in NativeLink's isolated AC_ASSET_STORE
 // (never touching build AC_MAIN_STORE). Completeness checking ensures every
 // cached asset reference still exists in CAS before returning its digest.
-// PushBlob is denied so untrusted PR runners cannot inject asset mappings.
+// CachingFetcher calls assetStore.Put() on FetchBlob cache misses under
+// pushAuthorizer, so pushAuthorizer must allow writes for pull-through
+// caching to work; Bazel pins checksum.sri and CAS_MAIN_STORE enforces
+// verify_size + verify_hash so untrusted clients cannot poison verified assets.
 {
   grpcServers: [{
     listenAddresses: [':8981'],
@@ -48,5 +51,5 @@
   allowUpdatesForInstances: [''],
   maximumMessageSizeBytes: 16 * 1024 * 1024,
   fetchAuthorizer: { allow: {} },
-  pushAuthorizer: { deny: {} },
+  pushAuthorizer: { allow: {} },
 }
