@@ -66,6 +66,7 @@ spec:
       namespace: cfgate-system
   hostnames:
     - grimoire.jomcgi.dev
+    - roam.jomcgi.dev
   # matches and weight are the schema defaults, stated so ArgoCD's diff owns
   # them.
   rules:
