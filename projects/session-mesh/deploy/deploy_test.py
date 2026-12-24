@@ -367,7 +367,7 @@ def test_cilium_allows_only_internal_peers():
     meter = (NAMESPACE, name, "broker-meter")
     dns = ("kube-system", "k8s:k8s-app", "kube-dns")
     cluster = {("4000", "TCP"), ("4369", "TCP"), ("9100", "TCP")}
-    ingress, egress, entity_egress = {}, {}, {}
+    ingress, egress = {}, {}
     secret_init = None
     for policy in policies:
         assert policy["apiVersion"] == "cilium.io/v2"
@@ -389,11 +389,7 @@ def test_cilium_allows_only_internal_peers():
             continue
         assert role not in ingress
         ingress[role] = _peers(spec["ingress"], "fromEndpoints")
-        endpoint_rules = [r for r in spec["egress"] if "toEndpoints" in r]
-        entity_rules = [r for r in spec["egress"] if "toEndpoints" not in r]
-        if entity_rules:
-            entity_egress[role] = entity_rules
-        egress[role] = _peers(endpoint_rules, "toEndpoints")
+        egress[role] = _peers(spec["egress"], "toEndpoints")
         assert egress[role].pop(dns) == {("53", "TCP"), ("53", "UDP")}
 
     assert secret_init == {
@@ -417,19 +413,12 @@ def test_cilium_allows_only_internal_peers():
         "ate-bridge": {mesh: {("50051", "TCP")}},
         "broker-meter": {mesh: {("50052", "TCP")}},
     }
-    assert entity_egress == {
-        "ate-bridge": [
-            {
-                "toEntities": ["kube-apiserver"],
-                "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
-            }
-        ]
-    }
     assert egress == {
         NAMESPACE: {mesh: cluster, ate: {("50051", "TCP")}, meter: {("50052", "TCP")}},
         "ate-bridge": {
             ("ate-system", "app", "ate-api-server"): {("443", "TCP")},
             ("ate-system", "app", "ate-idp-server"): {("8443", "TCP")},
+            ("entity", "kube-apiserver"): {("6443", "TCP")},
         },
         "broker-meter": {
             ("factory", name, "factory-broker"): {("8080", "TCP")},
@@ -437,3 +426,26 @@ def test_cilium_allows_only_internal_peers():
             ("entity", "kube-apiserver"): {("6443", "TCP")},
         },
     }
+
+
+def test_ate_bridge_tokenreview_rbac_is_least_privilege():
+    docs = list(yaml.safe_load_all((DEPLOY / "resources/rbac.yaml").read_text()))
+    by_key = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+    assert set(by_key) == {
+        ("ClusterRole", "broker-meter-tokenreview"),
+        ("ClusterRoleBinding", "broker-meter-tokenreview"),
+        ("ClusterRole", "session-mesh-ate-bridge-tokenreview"),
+        ("ClusterRoleBinding", "session-mesh-ate-bridge-tokenreview"),
+    }
+    role = by_key["ClusterRole", "session-mesh-ate-bridge-tokenreview"]
+    assert role["rules"] == [
+        {
+            "apiGroups": ["authentication.k8s.io"],
+            "resources": ["tokenreviews"],
+            "verbs": ["create"],
+        }
+    ]
+    binding = by_key["ClusterRoleBinding", "session-mesh-ate-bridge-tokenreview"]
+    assert binding["subjects"] == [
+        {"kind": "ServiceAccount", "name": "ate-bridge", "namespace": NAMESPACE}
+    ]
