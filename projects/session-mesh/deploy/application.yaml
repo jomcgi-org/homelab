@@ -5,6 +5,8 @@ metadata:
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "5"
+    # ArgoCD's built-in schema predates clusterTrustBundle projected volumes.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
@@ -134,7 +136,8 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: session-mesh
-  # Placeholder Secrets populated once by session-mesh-secret-init / factory-db-setup.
+  # Placeholder Secrets populated by session-mesh-secret-init, factory-db-setup
+  # and authentik-secret-init.
   ignoreDifferences:
     - kind: Secret
       name: mesh-dist-cookie
@@ -150,6 +153,9 @@ spec:
       jsonPointers: [/data]
     - kind: Secret
       name: broker-meter-db
+      jsonPointers: [/data]
+    - kind: Secret
+      name: mesh-oidc-client
       jsonPointers: [/data]
   syncPolicy:
     managedNamespaceMetadata:

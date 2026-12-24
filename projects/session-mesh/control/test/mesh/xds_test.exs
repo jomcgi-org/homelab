@@ -119,6 +119,38 @@ defmodule Mesh.XDSTest do
     end
   end
 
+  test "a sidecar can bind all interfaces and trust proxy hops while upstreams stay on loopback" do
+    read = fn opts ->
+      {:ok, bootstrap} =
+        YamlElixir.read_from_string(XDS.envoy_bootstrap_yaml(:ext_authz, opts))
+
+      %{"admin" => admin, "static_resources" => static} = bootstrap
+      [%{"address" => %{"socket_address" => bind}, "filter_chains" => [chain]}] = static["listeners"]
+      [%{"typed_config" => manager}] = chain["filters"]
+
+      upstreams =
+        for %{"load_assignment" => %{"endpoints" => [%{"lb_endpoints" => [lb]}]}} <-
+              static["clusters"],
+            do: lb["endpoint"]["address"]["socket_address"]["address"]
+
+      assert admin["address"]["socket_address"]["address"] == "127.0.0.1"
+      assert upstreams == ["127.0.0.1", "127.0.0.1"]
+      assert manager["use_remote_address"]
+      {bind, manager["xff_num_trusted_hops"]}
+    end
+
+    assert read.(port: 8080) == {%{"address" => "127.0.0.1", "port_value" => 8080}, 0}
+
+    assert read.(port: 8080, bind_address: "0.0.0.0", xff_num_trusted_hops: 1) ==
+             {%{"address" => "0.0.0.0", "port_value" => 8080}, 1}
+
+    for hops <- [-1, "1", 1.0] do
+      assert_raise ArgumentError, fn ->
+        XDS.envoy_bootstrap_yaml(:ext_authz, xff_num_trusted_hops: hops)
+      end
+    end
+  end
+
   test "both modes use loopback clusters and a fail-closed HTTP authorization filter" do
     for mode <- [:ext_authz, :rds] do
       yaml =

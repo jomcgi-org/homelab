@@ -4,6 +4,11 @@
 {{- end }}
 {{- $meter := .Values.extensions.meter }}
 {{- $projectedToken := .Values.adapters.meter.projectedTokenAudience }}
+{{- $ingress := .Values.wedges.ingress }}
+{{- $envoy := $ingress.envoySidecar }}
+{{- if and $envoy.enabled (not $ingress.enabled) }}
+{{- fail "wedges.ingress.envoySidecar.enabled requires wedges.ingress.enabled" }}
+{{- end }}
 {{- $image := printf "%s:%s" .Values.image.repository .Values.image.tag }}
 {{- with .Values.image.digest }}
 {{- $image = printf "%s@%s" $.Values.image.repository . }}
@@ -40,8 +45,9 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      {{- if $tls.enabled }}
+      {{- if or $tls.enabled $envoy.enabled }}
       initContainers:
+        {{- if $tls.enabled }}
         - name: distribution
           image: {{ $image | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
@@ -77,6 +83,35 @@ spec:
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             - { name: tls, mountPath: /etc/mesh/tls, readOnly: true }
+        {{- end }}
+        {{- if $envoy.enabled }}
+        - name: envoy-config
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          command: ["/opt/session_mesh/bin/session_mesh", "eval"]
+          args:
+            - |
+              yaml = Mesh.XDS.envoy_bootstrap_yaml(:ext_authz,
+                bind_address: "0.0.0.0",
+                port: {{ $envoy.port | int }},
+                control_port: {{ .Values.service.port | int }},
+                proxy_port: {{ $ingress.proxyPort | int }},
+                admin_port: {{ $envoy.adminPort | int }},
+                xff_num_trusted_hops: {{ $envoy.xffNumTrustedHops | int }})
+              File.write!("/etc/envoy/envoy.yaml", yaml)
+          env:
+            - name: ERL_CRASH_DUMP_BYTES
+              value: "0"
+            - name: RELEASE_TMP
+              value: /tmp/reltmp
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: envoy-config, mountPath: /etc/envoy }
+        {{- end }}
       {{- end }}
       containers:
         - name: session-mesh
@@ -147,6 +182,17 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- if $ingress.oidcClientSecretName }}
+            - name: {{ $ingress.oidcClientSecretEnv | default "MESH_OIDC_CLIENT_SECRET" }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $ingress.oidcClientSecretName | quote }}
+                  key: {{ required "wedges.ingress.oidcClientSecretKey is required" $ingress.oidcClientSecretKey | quote }}
+            {{- end }}
+            {{- if $ingress.oidcCaTrustBundleName }}
+            - name: MESH_OIDC_CA_FILE
+              value: /etc/mesh/oidc-ca/ca.crt
+            {{- end }}
             - name: MESH_CONFIG
               value: /etc/mesh/mesh.yaml
             - name: MESH_POLICY
@@ -209,6 +255,9 @@ spec:
             {{- if $projectedToken }}
             - { name: meter-token, mountPath: /var/run/secrets/mesh-meter, readOnly: true }
             {{- end }}
+            {{- if $ingress.oidcCaTrustBundleName }}
+            - { name: oidc-ca, mountPath: /etc/mesh/oidc-ca, readOnly: true }
+            {{- end }}
             - { name: config, mountPath: /etc/mesh, readOnly: true }
             - { name: tmp, mountPath: /tmp }
             {{- if $tls.enabled }}
@@ -217,6 +266,24 @@ spec:
             {{- if $meter.enabled }}
             - { name: outbox, mountPath: /var/lib/mesh/outbox }
             {{- end }}
+        {{- if $envoy.enabled }}
+        - name: envoy
+          image: "{{ $envoy.image.repository }}:{{ $envoy.image.tag }}"
+          imagePullPolicy: {{ $envoy.image.pullPolicy }}
+          args: ["-c", "/etc/envoy/envoy.yaml", "--base-id", "0"]
+          resources:
+            {{- toYaml $envoy.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - { name: envoy, containerPort: {{ $envoy.port }} }
+          readinessProbe:
+            tcpSocket: { port: envoy }
+          livenessProbe:
+            tcpSocket: { port: envoy }
+          volumeMounts:
+            - { name: envoy-config, mountPath: /etc/envoy, readOnly: true }
+        {{- end }}
       volumes:
         {{- if .Values.replyKeys.secretName }}
         - name: reply-keys
@@ -259,6 +326,18 @@ spec:
                   audience: {{ $projectedToken | quote }}
                   expirationSeconds: {{ .Values.adapters.meter.projectedTokenExpirationSeconds | int }}
                   path: token
+        {{- end }}
+        {{- if $ingress.oidcCaTrustBundleName }}
+        - name: oidc-ca
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  name: {{ $ingress.oidcCaTrustBundleName | quote }}
+                  path: ca.crt
+        {{- end }}
+        {{- if $envoy.enabled }}
+        - name: envoy-config
+          emptyDir: {}
         {{- end }}
         - name: config
           configMap:

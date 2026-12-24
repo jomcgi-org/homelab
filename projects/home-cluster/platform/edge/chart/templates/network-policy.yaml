@@ -96,6 +96,9 @@ spec:
             k8s:io.kubernetes.pod.namespace: {{ .Values.grimoire.service.namespace }}
             app.kubernetes.io/name: {{ .Values.grimoire.service.name }}
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.sessionMesh.namespace }}
+            app.kubernetes.io/name: session-mesh
+        - matchLabels:
             k8s:io.kubernetes.pod.namespace: home-assistant
             app.kubernetes.io/name: home-assistant
       toPorts:
@@ -268,6 +271,17 @@ spec:
       toPorts:
         - ports:
             - port: "8080"
+              protocol: TCP
+    {{- end }}
+    {{- if .Values.sessionMesh.enabled }}
+    # The mesh Envoy sidecar is the only sandbox ingress.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.sessionMesh.namespace }}
+            app.kubernetes.io/name: session-mesh
+      toPorts:
+        - ports:
+            - port: {{ .Values.sessionMesh.port | quote }}
               protocol: TCP
     {{- end }}
     {{- if .Values.roam.enabled }}

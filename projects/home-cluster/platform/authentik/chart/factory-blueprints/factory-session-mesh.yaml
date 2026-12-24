@@ -1,0 +1,80 @@
+version: 1
+metadata:
+  name: factory - session-mesh sign-in
+entries:
+  # Mesh.Ingress.Login requests only openid. Return the operator claims in
+  # that scope so the mesh can verify them in the ID token.
+  - model: authentik_providers_oauth2.scopemapping
+    id: mesh-claims
+    identifiers:
+      name: factory-session-mesh-claims
+    attrs:
+      scope_name: openid
+      expression: |
+        return {
+            "tenant_id": "homelab",
+            "zone": "human_operator",
+            "groups": [group.name for group in request.user.groups.all()],
+        }
+
+  - model: authentik_providers_oauth2.oauth2provider
+    id: mesh-provider
+    identifiers:
+      name: factory-session-mesh
+    attrs:
+      client_type: confidential
+      client_id: factory-session-mesh
+      client_secret: !Env SESSION_MESH_OIDC_CLIENT_SECRET
+      grant_types:
+        - authorization_code
+      signing_key:
+        !Find [
+          authentik_crypto.certificatekeypair,
+          [name, authentik Self-signed Certificate],
+        ]
+      redirect_uris:
+        - matching_mode: strict
+          url: https://mesh-auth.jomcgi.dev/.mesh/oauth/callback
+      authorization_flow:
+        !Find [
+          authentik_flows.flow,
+          [slug, default-provider-authorization-implicit-consent],
+        ]
+      invalidation_flow:
+        !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      include_claims_in_id_token: true
+      property_mappings:
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-openid],
+          ]
+        - !KeyOf mesh-claims
+
+  - model: authentik_core.application
+    id: mesh-app
+    identifiers:
+      slug: factory-session-mesh
+    attrs:
+      name: Factory session mesh
+      policy_engine_mode: any
+      provider: !KeyOf mesh-provider
+      meta_launch_url: https://mesh-auth.jomcgi.dev/
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf mesh-app
+      group: !Find [authentik_core.group, [name, authentik Admins]]
+      order: 0
+    attrs:
+      enabled: true
+      negate: false
+      timeout: 30
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf mesh-app
+      group: !Find [authentik_core.group, [name, factory-operators]]
+      order: 5
+    attrs:
+      enabled: true
+      negate: false
+      timeout: 30

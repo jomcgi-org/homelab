@@ -13,12 +13,16 @@ invariants:
   statement: Every route on the edge Gateway requires requester authentication except for the sign-in
     flow, the approved public Scotland forecast and astronomy endpoints, and the approved GitHub
     webhook route (POST from GitHub's hook ranges, HMAC checked by the receiver).
+    The edge delegates authentication on HTTPRoute/session-mesh to the session-mesh Envoy
+    sidecar. It uses fail-closed ext_authz and Authentik OIDC. Mesh.StreamProxy checks the lease.
   mechanism:
   - projects/home-cluster/platform/edge/chart
   test: //projects/home-cluster/platform/edge/chart:edge_test
   state: live
 - id: PLAT-3
-  statement: Only named namespaces attach routes, each to its exact hostnames.
+  statement: Only named namespaces attach routes, each to its assigned hostnames.
+    Only edge may route mesh-auth.jomcgi.dev and the wildcard '*.jomcgi.dev' for session-mesh.
+    All other assignments require exact hostnames. The session-mesh namespace cannot create routes.
   mechanism:
   - projects/home-cluster/platform/edge-admission/resources/policies.yaml
   - projects/home-cluster/platform/edge/chart/templates/gateway.yaml

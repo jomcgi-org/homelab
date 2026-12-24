@@ -127,7 +127,13 @@ def test_bosun_apply_discord():
 
 
 def test_factory_operator_apps_keep_operator_group_bindings():
-    expected = {"factory-edge", "factory-argocd", "factory-itsaplan", "factory-grafana"}
+    expected = {
+        "factory-edge",
+        "factory-argocd",
+        "factory-itsaplan",
+        "factory-grafana",
+        "factory-session-mesh",
+    }
     seen = set()
     for param in _applications():
         app, entries = param.values

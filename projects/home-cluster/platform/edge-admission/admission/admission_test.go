@@ -123,6 +123,8 @@ var refused = slices.Concat([]row{
 	{t3Host, `{kind: GRPCRoute, metadata: {namespace: edge, name: t3}, spec: {hostnames: [t3.jomcgi.dev], ` + t3Parent + `}}`},
 	{"The T3 relay namespace may not create routes.", route("t3", "", "")},
 	{"The T3-to-ATE bridge namespace may not create routes.", route("t3-ate", "", "")},
+	{"The session-mesh namespace may not create routes.", route("session-mesh", "example.org", "")},
+	{"Only the edge namespace may route *.jomcgi.dev.", route("elsewhere", "example.org, '*.jomcgi.dev'", "")},
 	{"The roam namespace may not create routes.", route("roam", "", "")},
 	{"The roam-broker namespace may not create routes.", route("roam-broker", "", "")},
 	{t3Backend, route("edge", "factory.jomcgi.dev", t3Relay)},
@@ -147,7 +149,7 @@ var refused = slices.Concat([]row{
 // hostnames breaks the rules that give each hostname and each namespace to the
 // other. A route with no hostnames would take every hostname of the listener.
 func hostnames() (rows []row) {
-	for _, host := range []string{"factory-auth", "factory-kube", "scotland-mcp", "github-hooks", "artifact", "hindsight", "grimoire", "roam"} {
+	for _, host := range []string{"factory-auth", "factory-kube", "scotland-mcp", "github-hooks", "artifact", "hindsight", "grimoire", "roam", "mesh-auth"} {
 		rows = append(rows, row{"Only the edge namespace may route " + host + ".jomcgi.dev.", route("elsewhere", "example.org, "+host+".jomcgi.dev", "")})
 	}
 	for _, rule := range []struct{ namespace, host, message string }{
@@ -159,7 +161,7 @@ func hostnames() (rows []row) {
 		{"argocd", "factory-argocd.jomcgi.dev", "Routes in argocd must name only factory-argocd.jomcgi.dev."},
 	} {
 		rows = append(rows,
-			row{rule.message, route(rule.namespace, rule.host+", '*.jomcgi.dev'", "")},
+			row{rule.message, route(rule.namespace, rule.host+", unassigned.jomcgi.dev", "")},
 			row{rule.message, route(rule.namespace, "", "")},
 			row{rule.message, route(rule.namespace, "", "hostnames: []")})
 	}
@@ -247,6 +249,7 @@ var admitted = []string{
 	`{kind: Namespace, metadata: {name: edge, labels: {factory.jomcgi.dev/edge: "true"}}}`,
 	`{kind: Namespace, metadata: {name: ordinary}}`,
 	patches("edge", scotland, scotlandPatch),
+	route("edge, name: session-mesh", "mesh-auth.jomcgi.dev, '*.jomcgi.dev'", t3Parent),
 	route("argocd", "factory-argocd.jomcgi.dev", ""),
 	route("factory", "factory-plan.jomcgi.dev", ""),
 	route("factory-landing", "factory.jomcgi.dev", ""),
@@ -511,7 +514,7 @@ func denied(err error, message string) bool {
 func TestEdgeAdmission(t *testing.T) {
 	policies := build(t, "EDGE_ADMISSION")
 	s := &server{t: t, config: startAPIServer(t), clients: map[string]client.Client{}}
-	for _, name := range []string{"elsewhere", "cfgate-system", "argocd", "factory", "factory-landing", "grafana", "grimoire", "roam", "roam-broker", "t3", "t3-ate"} {
+	for _, name := range []string{"elsewhere", "cfgate-system", "argocd", "factory", "factory-landing", "grafana", "grimoire", "roam", "roam-broker", "session-mesh", "t3", "t3-ate"} {
 		if err := s.send(inline(t, "{kind: Namespace, metadata: {name: "+name+"}}", 0), false, false); err != nil {
 			t.Fatal(err)
 		}

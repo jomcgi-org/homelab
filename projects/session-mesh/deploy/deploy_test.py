@@ -36,6 +36,10 @@ def test_stage_2_live_applications_and_values():
     assert "@sha256:" not in source
     app = yaml.safe_load(source)
     assert app["kind"] == "Application"
+    assert (
+        app["metadata"]["annotations"]["argocd.argoproj.io/compare-options"]
+        == "ServerSideDiff=true"
+    )
     spec = app["spec"]
     assert spec["destination"]["namespace"] == NAMESPACE
     assert "source" not in spec
@@ -106,6 +110,7 @@ def test_stage_2_live_applications_and_values():
         {"kind": "Secret", "name": "mesh-charge-keys", "jsonPointers": ["/data"]},
         {"kind": "Secret", "name": "mesh-charge-jwks", "jsonPointers": ["/data"]},
         {"kind": "Secret", "name": "broker-meter-db", "jsonPointers": ["/data"]},
+        {"kind": "Secret", "name": "mesh-oidc-client", "jsonPointers": ["/data"]},
     ]
 
     bridge_app = yaml.safe_load(
@@ -266,6 +271,37 @@ def test_secrets_and_secret_init_are_scoped_and_idempotent():
             "verbs": ["get", "update"],
         }
     ]
+    oidc_secret = by_key["Secret", "mesh-oidc-client"]
+    assert oidc_secret["metadata"]["namespace"] == NAMESPACE
+    assert (
+        oidc_secret["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+        == "Prune=false,Delete=false"
+    )
+    assert not {"data", "stringData"} & set(oidc_secret)
+    oidc_role = by_key["Role", "authentik-secret-init"]
+    assert oidc_role["metadata"]["namespace"] == NAMESPACE
+    assert oidc_role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": ["mesh-oidc-client"],
+            "verbs": ["get", "update"],
+        }
+    ]
+    oidc_binding = by_key["RoleBinding", "authentik-secret-init"]
+    assert oidc_binding["metadata"]["namespace"] == NAMESPACE
+    assert oidc_binding["roleRef"] == {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "authentik-secret-init",
+    }
+    assert oidc_binding["subjects"] == [
+        {
+            "kind": "ServiceAccount",
+            "name": "authentik-secret-init",
+            "namespace": "authentik",
+        }
+    ]
     role = by_key["Role", "session-mesh-secret-init"]
     assert role["rules"] == [
         {
@@ -368,8 +404,8 @@ def _peers(rules, direction):
             assert set(selector) == {"matchLabels"}
             labels = selector["matchLabels"].copy()
             namespace = labels.pop(POD_NAMESPACE)
-            (label,) = labels.items()
-            key = (namespace, *label)
+            assert labels
+            key = (namespace, *sum(sorted(labels.items()), ()))
         assert key not in peers
         (group,) = rule["toPorts"]
         assert set(group) == {"ports"}
@@ -389,6 +425,13 @@ def test_cilium_allows_only_internal_peers():
     mesh = (NAMESPACE, name, NAMESPACE)
     ate = (NAMESPACE, name, "ate-bridge")
     meter = (NAMESPACE, name, "broker-meter")
+    edge = (
+        "edge",
+        "gateway.envoyproxy.io/owning-gateway-name",
+        "edge",
+        "gateway.envoyproxy.io/owning-gateway-namespace",
+        "edge",
+    )
     dns = ("kube-system", "k8s:k8s-app", "kube-dns")
     cluster = {("4000", "TCP"), ("4369", "TCP"), ("9100", "TCP")}
     ingress, egress = {}, {}
@@ -433,12 +476,18 @@ def test_cilium_allows_only_internal_peers():
             ("ate-system", "app", "atenet-egress"): {("4000", "TCP")},
             ("prometheus", name, "prometheus"): {("4000", "TCP")},
             ("roam-broker", name, "roam-broker"): {("4000", "TCP")},
+            edge: {("8080", "TCP")},
         },
         "ate-bridge": {mesh: {("50051", "TCP")}},
         "broker-meter": {mesh: {("50052", "TCP")}},
     }
     assert egress == {
-        NAMESPACE: {mesh: cluster, ate: {("50051", "TCP")}, meter: {("50052", "TCP")}},
+        NAMESPACE: {
+            mesh: cluster,
+            edge: {("10443", "TCP")},
+            ate: {("50051", "TCP")},
+            meter: {("50052", "TCP")},
+        },
         "ate-bridge": {
             ("ate-system", "app", "ate-api-server"): {("443", "TCP")},
             ("ate-system", "app", "ate-idp-server"): {("8443", "TCP")},
@@ -448,6 +497,36 @@ def test_cilium_allows_only_internal_peers():
             ("factory", name, "factory-broker"): {("8080", "TCP")},
             ("factory-db", "cnpg.io/cluster", "factory-db"): {("5432", "TCP")},
             ("entity", "kube-apiserver"): {("6443", "TCP")},
+        },
+    }
+
+
+def test_edge_routes_may_name_only_the_ingress_service():
+    resources = yaml.safe_load((DEPLOY / "resources/kustomization.yaml").read_text())
+    assert "reference-grant.yaml" in resources["resources"]
+    grant = yaml.safe_load((DEPLOY / "resources/reference-grant.yaml").read_text())
+    assert grant == {
+        "apiVersion": "gateway.networking.k8s.io/v1beta1",
+        "kind": "ReferenceGrant",
+        "metadata": {
+            "name": "edge-to-session-mesh-ingress",
+            "namespace": NAMESPACE,
+        },
+        "spec": {
+            "from": [
+                {
+                    "group": "gateway.networking.k8s.io",
+                    "kind": "HTTPRoute",
+                    "namespace": "edge",
+                }
+            ],
+            "to": [
+                {
+                    "group": "",
+                    "kind": "Service",
+                    "name": "session-mesh-session-mesh-ingress",
+                }
+            ],
         },
     }
 

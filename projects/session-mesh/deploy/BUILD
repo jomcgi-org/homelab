@@ -56,6 +56,7 @@ py_test(
         "resources/kustomization.yaml",
         "resources/network-policy.yaml",
         "resources/rbac.yaml",
+        "resources/reference-grant.yaml",
         "resources/secret_init.py",
         "resources/secrets.yaml",
         "resources/tls.yaml",

@@ -49,6 +49,16 @@ spec:
         - ports:
             - port: "4000"
               protocol: TCP
+    # Browser traffic enters only through the Envoy sidecar's listener.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: edge
+            gateway.envoyproxy.io/owning-gateway-name: edge
+            gateway.envoyproxy.io/owning-gateway-namespace: edge
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
   egress:
     - toEndpoints:
         - matchLabels:
@@ -61,6 +71,17 @@ spec:
             - port: "4369"
               protocol: TCP
             - port: "9100"
+              protocol: TCP
+    # OIDC token and JWKS calls to factory-auth.jomcgi.dev. CoreDNS rewrites the
+    # name to the edge Gateway's in-cluster HTTPS listener (port 443 maps to 10443).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: edge
+            gateway.envoyproxy.io/owning-gateway-name: edge
+            gateway.envoyproxy.io/owning-gateway-namespace: edge
+      toPorts:
+        - ports:
+            - port: "10443"
               protocol: TCP
     - toEndpoints:
         - matchLabels:

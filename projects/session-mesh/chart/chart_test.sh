@@ -177,6 +177,100 @@ check_manifest "$full"
 [[ $full == *volumeClaimTemplates:* && $full == *MESH_METER_DATA_DIR* ]]
 [[ $(grep -c '^ *enabled: true$' <<<"$full") == 7 ]]
 
+# OIDC, its private CA and the Envoy sidecar are all off by default.
+[[ $defaults == *'mesh_issuer: "mesh"'* && $defaults != *oidc* && $defaults != *MESH_OIDC* ]]
+[[ $defaults != *clusterTrustBundle* && $defaults != *envoy* && $defaults != *'name: test-session-mesh-ingress'* ]]
+
+oidc_values=(
+	--set wedges.ingress.enabled=true --set wedges.ingress.meshIssuer=mesh-eu
+	--set wedges.ingress.oidcAuthorizeUrl=https://idp.example.org/authorize
+	--set wedges.ingress.oidcTokenUrl=https://idp.example.org/token
+	--set wedges.ingress.oidcJwksUrl=https://idp.example.org/jwks
+	--set wedges.ingress.oidcIssuer=https://idp.example.org/
+	--set wedges.ingress.oidcClientId=mesh-client
+)
+oidc=$("$helm" template test "$chart" "${oidc_values[@]}" \
+	--set wedges.ingress.oidcClientSecretName=oidc-client \
+	--set wedges.ingress.oidcCaTrustBundleName=idp-ca)
+for line in 'mesh_issuer: "mesh-eu"' \
+	'oidc_authorize_url: "https://idp.example.org/authorize"' \
+	'oidc_token_url: "https://idp.example.org/token"' \
+	'oidc_jwks_url: "https://idp.example.org/jwks"' \
+	'oidc_issuer: "https://idp.example.org/"' \
+	'oidc_client_id: "mesh-client"' \
+	'oidc_client_secret_env: "MESH_OIDC_CLIENT_SECRET"'; do
+	[[ $(grep -Fc "        $line" <<<"$oidc") == 1 ]]
+done
+grep -A4 'name: MESH_OIDC_CLIENT_SECRET$' <<<"$oidc" | grep -F 'name: "oidc-client"' >/dev/null
+grep -A4 'name: MESH_OIDC_CLIENT_SECRET$' <<<"$oidc" | grep -F 'key: "client-secret"' >/dev/null
+grep -A1 'name: MESH_OIDC_CA_FILE' <<<"$oidc" | grep -F 'value: /etc/mesh/oidc-ca/ca.crt' >/dev/null
+[[ $oidc == *'name: oidc-ca, mountPath: /etc/mesh/oidc-ca, readOnly: true'* ]]
+grep -A5 'name: oidc-ca$' <<<"$oidc" | grep -A2 'clusterTrustBundle:' | grep -F 'name: "idp-ca"' >/dev/null
+grep -A5 'name: oidc-ca$' <<<"$oidc" | grep -F 'path: ca.crt' >/dev/null
+[[ $oidc != *envoy* ]]
+
+# The configured variable name must reach both the config and the container.
+oidc_env=$("$helm" template test "$chart" "${oidc_values[@]}" \
+	--set wedges.ingress.oidcClientSecretEnv=IDP_SECRET --set wedges.ingress.oidcClientSecretName=oidc-client \
+	--set wedges.ingress.oidcClientSecretKey=secret)
+[[ $oidc_env == *'oidc_client_secret_env: "IDP_SECRET"'* && $oidc_env != *MESH_OIDC_CLIENT_SECRET* ]]
+grep -A4 'name: IDP_SECRET$' <<<"$oidc_env" | grep -F 'key: "secret"' >/dev/null
+expect_failure 'wedges.ingress.oidcTokenUrl is required when OIDC is configured' "${oidc_values[@]}" \
+	--set-string wedges.ingress.oidcTokenUrl=
+
+expect_failure 'wedges.ingress.envoySidecar.enabled requires wedges.ingress.enabled' \
+	--set wedges.ingress.envoySidecar.enabled=true
+sidecar=$("$helm" template test "$chart" --set wedges.ingress.enabled=true \
+	--set wedges.ingress.envoySidecar.enabled=true --set wedges.ingress.envoySidecar.port=8181 \
+	--set wedges.ingress.envoySidecar.adminPort=9902 --set wedges.ingress.envoySidecar.xffNumTrustedHops=2 \
+	--set wedges.ingress.proxyPort=4111 --set service.port=4100 --set-string "image.digest=$digest")
+check_manifest "$sidecar"
+for line in 'Mesh.XDS.envoy_bootstrap_yaml(:ext_authz,' 'bind_address: "0.0.0.0",' 'port: 8181,' \
+	'control_port: 4100,' 'proxy_port: 4111,' 'admin_port: 9902,' 'xff_num_trusted_hops: 2)' \
+	'File.write!("/etc/envoy/envoy.yaml", yaml)'; do
+	[[ $sidecar == *"$line"* ]]
+done
+[[ $(grep -Fc "ate-mesh@$digest" <<<"$sidecar") == 3 ]]
+[[ $(grep -Ec 'image: "docker\.io/envoyproxy/envoy:[^"]+@sha256:[0-9a-f]{64}"' <<<"$sidecar") == 1 ]]
+[[ $sidecar == *'args: ["-c", "/etc/envoy/envoy.yaml", "--base-id", "0"]'* ]]
+if [[ -n ${YQ_BIN:-} ]]; then
+	"$YQ_BIN" -e 'select(.kind == "StatefulSet") | .spec.template.spec | (
+		(.initContainers | length) == 2 and .initContainers[0].name == "distribution" and
+		.initContainers[1].name == "envoy-config" and
+		.initContainers[1].image == .containers[0].image and
+		.initContainers[1].securityContext.readOnlyRootFilesystem == true and
+		(.initContainers[1].env[] | select(.name == "ERL_CRASH_DUMP_BYTES") | .value) == "0" and
+		(.initContainers[1].env[] | select(.name == "RELEASE_TMP") | .value) == "/tmp/reltmp" and
+		(.initContainers[1].volumeMounts[] | select(.name == "tmp") | .mountPath) == "/tmp" and
+		(.initContainers[1].volumeMounts[] | select(.name == "envoy-config") | .mountPath) == "/etc/envoy" and
+		(.containers | length) == 2 and .containers[1].name == "envoy" and
+		.containers[1].ports[0].name == "envoy" and .containers[1].ports[0].containerPort == 8181 and
+		.containers[1].securityContext.allowPrivilegeEscalation == false and
+		.containers[1].securityContext.readOnlyRootFilesystem == true and
+		.containers[1].securityContext.capabilities.drop[0] == "ALL" and
+		.containers[1].resources.requests.cpu == "50m" and .containers[1].resources.limits.memory == "256Mi" and
+		.containers[1].readinessProbe.tcpSocket.port == "envoy" and
+		.containers[1].livenessProbe.tcpSocket.port == "envoy" and
+		.containers[1].volumeMounts[0].mountPath == "/etc/envoy" and
+		.containers[1].volumeMounts[0].readOnly == true and
+		(.volumes[] | select(.name == "envoy-config") | has("emptyDir"))
+	)' <<<"$sidecar" >/dev/null
+	"$YQ_BIN" -e 'select(.kind == "Service" and .metadata.name == "test-session-mesh-ingress") | .spec | (
+		.type == "ClusterIP" and (.ports | length) == 1 and .ports[0].name == "envoy" and
+		.ports[0].port == 8181 and .ports[0].targetPort == "envoy" and
+		.selector."app.kubernetes.io/name" == "session-mesh" and .selector."app.kubernetes.io/instance" == "test"
+	)' <<<"$sidecar" >/dev/null
+	"$YQ_BIN" -e 'select(.kind == "NetworkPolicy") | .spec.ingress | (
+		(.[0].ports | length) == 2 and .[0].ports[1].port == "envoy" and (.[1].ports | length) == 2
+	)' <<<"$sidecar" >/dev/null
+fi
+# Without distribution TLS the sidecar still gets its own init container.
+plain_sidecar=$("$helm" template test "$chart" --show-only templates/statefulset.yaml \
+	--set cluster.distributionTls.enabled=false --set wedges.ingress.enabled=true \
+	--set wedges.ingress.envoySidecar.enabled=true)
+[[ $(grep -c 'initContainers:' <<<"$plain_sidecar") == 1 ]]
+[[ $plain_sidecar == *'name: envoy-config'* && $plain_sidecar != *'name: distribution'$'\n'* ]]
+
 local_dev=$("$helm" template test "$chart" --set cluster.distributionTls.enabled=false \
 	--set-string replyKeys.secretName= --set extensions.meter.enabled=true --set extensions.meter.outbox.persistent=false)
 [[ $local_dev == *'name: outbox'* && $local_dev != *volumeClaimTemplates:* && $local_dev != *inet_tls* ]]

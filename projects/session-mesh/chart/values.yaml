@@ -50,6 +50,39 @@ wedges:
     proxyPort: 4001
     sandboxDomain: "apps.example.net"
     interstitialEnabled: true
+    # Issuer of the signed browser session cookies.
+    meshIssuer: "mesh"
+    # Set all four URLs and the client ID to sign browsers in through OIDC.
+    oidcAuthorizeUrl: ""
+    oidcTokenUrl: ""
+    oidcJwksUrl: ""
+    oidcIssuer: ""
+    oidcClientId: ""
+    # Variable that holds the client secret. Defaults to MESH_OIDC_CLIENT_SECRET.
+    oidcClientSecretEnv: ""
+    oidcClientSecretName: ""
+    oidcClientSecretKey: "client-secret"
+    # Optional ClusterTrustBundle for a provider behind a private CA. It replaces
+    # the public roots for OIDC calls.
+    oidcCaTrustBundleName: ""
+    # Run Envoy in each pod, so a single-use grant returns to the replica that minted it.
+    envoySidecar:
+      enabled: false
+      image:
+        repository: docker.io/envoyproxy/envoy
+        tag: "distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded"
+        pullPolicy: IfNotPresent
+      port: 8080
+      adminPort: 9901
+      # Proxies in front of the sidecar that append to X-Forwarded-For.
+      xffNumTrustedHops: 1
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
 extensions:
   rateLease: { enabled: false, refreshMs: 5000, ttlMs: 20000 }
   acp: { enabled: false }

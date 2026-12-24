@@ -1,0 +1,50 @@
+{{- if .Values.sessionMesh.enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: session-mesh
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+      sectionName: http
+  hostnames:
+    - {{ .Values.sessionMesh.authHostname }}
+    - {{ .Values.sessionMesh.wildcardHostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      timeouts:
+        request: "0s"
+        backendRequest: "0s"
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ .Values.sessionMesh.service }}
+          namespace: {{ .Values.sessionMesh.namespace }}
+          port: {{ .Values.sessionMesh.port }}
+          weight: 1
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: session-mesh-own-oidc
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: session-mesh
+  # Approved PLAT-2 exception. The session-mesh Envoy sidecar enforces
+  # fail-closed ext_authz and Authentik OIDC. Mesh.StreamProxy checks the lease.
+  authorization:
+    defaultAction: Allow
+{{- end }}
