@@ -1,0 +1,36 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: session-mesh-ate-bridge
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+    # ArgoCD's built-in schema predates clusterTrustBundle projected volumes.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: ghcr.io/jomcgi/homelab/charts
+    chart: session-mesh-ate-bridge
+    targetRevision: 0.1.0
+    helm:
+      releaseName: ate-bridge
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: session-mesh
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

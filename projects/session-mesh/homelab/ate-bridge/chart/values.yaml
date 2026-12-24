@@ -1,0 +1,53 @@
+replicaCount: 1
+image:
+  repository: ghcr.io/jomcgi/homelab/projects/session-mesh/homelab/ate-bridge
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets:
+  - name: ghcr-imagepull-secret
+service:
+  name: ate-bridge
+  port: 50051
+tls:
+  serverSecretName: ate-bridge-tls
+tenantId: homelab
+humanAdminZones: human_operator
+ate:
+  apiAddr: "dns:///api.ate-system.svc:443"
+  apiServerName: "api.ate-system.svc"
+  apiTokenAudience: "api.ate-system.svc"
+  apiTokenExpirationSeconds: 3600
+  caSignerName: "servicedns.podcert.ate.dev/identity"
+  routerBaseUrl: "https://atenet-router.ate-system.svc:443"
+  jwtIssuer: "https://idp.ate-system.svc"
+  jwtAudience: "session-mesh"
+zoneMap:
+  factory-r-homelab: coder
+  factory-r-homelab-review: reviewer
+  factory-r-homelab-planner: agent_operator
+  factory-discord-operator: agent_operator
+  factory-discord-agent: discord_guild
+  discord-explorer: discord_guild
+  factory-intsec: intsec
+templateMap: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi

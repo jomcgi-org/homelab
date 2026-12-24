@@ -231,6 +231,8 @@ allow_manual_build_files = [
     "projects/session-mesh/control/BUILD",
     "projects/session-mesh/deploy/BUILD",
     "projects/session-mesh/homelab/ate-bridge/BUILD",
+    "projects/session-mesh/homelab/ate-bridge/chart/BUILD",
+    "projects/session-mesh/homelab/ate-bridge/deploy/BUILD",
     "projects/session-mesh/homelab/broker-meter/BUILD",
     "projects/session-mesh/image/BUILD",
     "projects/session-mesh/observability/BUILD",
@@ -288,6 +290,7 @@ exclude_dirs = [
     "projects/home-cluster/platform/substrate/gvisor-fork/xgates",
     "projects/home-cluster/platform/substrate/resources/microvm-actor-spike",
     "projects/home-cluster/platform/substrate/resources/microvm-assets",
+    "projects/session-mesh/deploy/resources",
 ]
 
 [python.packages."projects/bosun"]

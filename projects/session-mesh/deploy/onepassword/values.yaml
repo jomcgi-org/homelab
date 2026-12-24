@@ -1,0 +1,3 @@
+secretName: ghcr-imagepull-secret
+vault: k8s-homelab
+item: ghcr-read-permissions

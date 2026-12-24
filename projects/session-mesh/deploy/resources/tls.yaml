@@ -3,6 +3,8 @@ kind: Issuer
 metadata:
   name: session-mesh-bootstrap
   namespace: session-mesh
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
 spec:
   selfSigned: {}
 ---
@@ -11,6 +13,8 @@ kind: Certificate
 metadata:
   name: session-mesh-dist-ca
   namespace: session-mesh
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
 spec:
   isCA: true
   commonName: session-mesh-dist-ca
@@ -30,6 +34,8 @@ kind: Issuer
 metadata:
   name: session-mesh-dist-ca
   namespace: session-mesh
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
 spec:
   ca:
     secretName: session-mesh-dist-ca
@@ -39,6 +45,8 @@ kind: Certificate
 metadata:
   name: session-mesh-dist-tls
   namespace: session-mesh
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
 spec:
   secretName: mesh-dist-tls
   duration: 2160h
@@ -51,3 +59,81 @@ spec:
     group: cert-manager.io
     kind: Issuer
     name: session-mesh-dist-ca
+---
+# Separate trust root for internal mTLS between session-mesh and ate-bridge so
+# BEAM distribution certificates cannot authenticate as runtime adapter clients.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: session-mesh-bridge-ca
+  namespace: session-mesh
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  isCA: true
+  commonName: session-mesh-bridge-ca
+  duration: 87600h
+  renewBefore: 8760h
+  secretName: session-mesh-bridge-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: session-mesh-bootstrap
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: session-mesh-bridge-ca
+  namespace: session-mesh
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  ca:
+    secretName: session-mesh-bridge-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ate-bridge-tls
+  namespace: session-mesh
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  secretName: ate-bridge-tls
+  duration: 2160h
+  renewBefore: 720h
+  dnsNames:
+    - ate-bridge
+    - ate-bridge.session-mesh.svc
+  usages: ["server auth"]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: session-mesh-bridge-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: session-mesh-runtime-client-tls
+  namespace: session-mesh
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  secretName: session-mesh-runtime-client-tls
+  duration: 2160h
+  renewBefore: 720h
+  commonName: session-mesh
+  usages: ["client auth"]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: session-mesh-bridge-ca

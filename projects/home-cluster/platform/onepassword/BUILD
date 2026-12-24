@@ -35,6 +35,7 @@ exports_files(
         "//projects/home-cluster/platform/backup-mirror/chart:__pkg__",
         "//projects/home-cluster/platform/substrate/scaleset-bridge/deploy:__pkg__",
         "//projects/home-cluster/platform/t3-ate/chart:__pkg__",
+        "//projects/session-mesh/deploy:__pkg__",
     ],
 )
 

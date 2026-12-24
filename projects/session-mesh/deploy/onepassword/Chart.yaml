@@ -1,0 +1,5 @@
+apiVersion: v2
+name: session-mesh-onepassword
+description: GHCR pull credential OnePasswordItem for session-mesh
+type: application
+version: 0.1.0

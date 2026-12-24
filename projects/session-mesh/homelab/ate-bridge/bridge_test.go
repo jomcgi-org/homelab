@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"os"
@@ -538,5 +539,163 @@ func TestNewRPCServerRequiresTLSAndAuth(t *testing.T) {
 	ctx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer bridge-secret")
 	if _, err := client.LookupRoute(ctx, &meshv1.LookupRouteRequest{TenantId: "homelab", RouteId: "u1"}); err != nil {
 		t.Fatalf("expected authenticated TLS call to succeed: %v", err)
+	}
+}
+
+func makeTestCert(t *testing.T, serial int64, isCA bool, parent *x509.Certificate, parentKey *ecdsa.PrivateKey, usage x509.ExtKeyUsage) (*x509.Certificate, *ecdsa.PrivateKey, []byte, []byte) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(serial),
+		Subject:               pkix.Name{CommonName: "localhost"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		BasicConstraintsValid: true,
+		IsCA:                  isCA,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
+		DNSNames:              []string{"localhost"},
+	}
+	if isCA {
+		tmpl.KeyUsage |= x509.KeyUsageCertSign
+	} else {
+		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{usage}
+	}
+	signerCert := tmpl
+	signerKey := key
+	if parent != nil {
+		signerCert = parent
+		signerKey = parentKey
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, signerCert, &key.PublicKey, signerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parsed, key, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+}
+
+func TestNewRPCServerReloadsTLSOnRotation(t *testing.T) {
+	dir := t.TempDir()
+	ca1, ca1Key, ca1PEM, _ := makeTestCert(t, 10, true, nil, nil, 0)
+	_, _, srv1PEM, srv1KeyPEM := makeTestCert(t, 11, false, ca1, ca1Key, x509.ExtKeyUsageServerAuth)
+	_, _, cli1PEM, cli1KeyPEM := makeTestCert(t, 12, false, ca1, ca1Key, x509.ExtKeyUsageClientAuth)
+
+	certFile := filepath.Join(dir, "tls.crt")
+	keyFile := filepath.Join(dir, "tls.key")
+	caFile := filepath.Join(dir, "ca.crt")
+	for path, data := range map[string][]byte{certFile: srv1PEM, keyFile: srv1KeyPEM, caFile: ca1PEM} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	srv, err := newRPCServer(certFile, keyFile, caFile, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	meshv1.RegisterRuntimeServiceServer(srv, b)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	dialAndCheck := func(rootPEM, cliCertPEM, cliKeyPEM []byte, wantSerial int64) error {
+		cliCert, err := tls.X509KeyPair(cliCertPEM, cliKeyPEM)
+		if err != nil {
+			return err
+		}
+		roots := x509.NewCertPool()
+		roots.AppendCertsFromPEM(rootPEM)
+		var gotSerial int64
+		cfg := &tls.Config{
+			MinVersion:   tls.VersionTLS13,
+			RootCAs:      roots,
+			ServerName:   "localhost",
+			Certificates: []tls.Certificate{cliCert},
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				if len(cs.PeerCertificates) > 0 {
+					gotSerial = cs.PeerCertificates[0].SerialNumber.Int64()
+				}
+				return nil
+			},
+		}
+		conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		client := meshv1.NewRuntimeServiceClient(conn)
+		_, err = client.LookupRoute(t.Context(), &meshv1.LookupRouteRequest{TenantId: "homelab", RouteId: "u1"})
+		if err != nil {
+			return err
+		}
+		if gotSerial != wantSerial {
+			return fmt.Errorf("got server cert serial %d, want %d", gotSerial, wantSerial)
+		}
+		return nil
+	}
+
+	// Initial mTLS handshake presents serial 11.
+	if err := dialAndCheck(ca1PEM, cli1PEM, cli1KeyPEM, 11); err != nil {
+		t.Fatalf("initial mTLS call failed: %v", err)
+	}
+
+	// Rotate both the CA and leaf certificates on disk without restarting srv.
+	ca2, ca2Key, ca2PEM, _ := makeTestCert(t, 20, true, nil, nil, 0)
+	_, _, srv2PEM, srv2KeyPEM := makeTestCert(t, 21, false, ca2, ca2Key, x509.ExtKeyUsageServerAuth)
+	_, _, cli2PEM, cli2KeyPEM := makeTestCert(t, 22, false, ca2, ca2Key, x509.ExtKeyUsageClientAuth)
+	for path, data := range map[string][]byte{certFile: srv2PEM, keyFile: srv2KeyPEM, caFile: ca2PEM} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// New handshake uses rotated CA and presents serial 21.
+	if err := dialAndCheck(ca2PEM, cli2PEM, cli2KeyPEM, 21); err != nil {
+		t.Fatalf("post-rotation mTLS call failed: %v", err)
+	}
+	// Old client certificate from CA 1 is now rejected.
+	if err := dialAndCheck(ca2PEM, cli1PEM, cli1KeyPEM, 21); err == nil {
+		t.Fatal("expected rotated server to reject client signed by retired CA")
+	}
+
+	// Simulate a transient partial rotation (mismatched cert/key) under
+	// concurrent handshakes: the server must keep serving the latest valid CA 2
+	// credentials (serial 21) and never revert to CA 1.
+	if err := os.WriteFile(keyFile, srv1KeyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- dialAndCheck(ca2PEM, cli2PEM, cli2KeyPEM, 21)
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("fallback mTLS call during partial rotation failed: %v", err)
+		}
+	}
+	if err := dialAndCheck(ca2PEM, cli1PEM, cli1KeyPEM, 21); err == nil {
+		t.Fatal("fallback during partial rotation must still reject retired CA")
 	}
 }

@@ -1,0 +1,108 @@
+{{- if not .Values.tls.serverSecretName }}
+{{- fail "tls.serverSecretName is required for inbound mTLS" }}
+{{- end }}
+{{- if not .Values.zoneMap }}
+{{- fail "zoneMap must contain at least one atespace mapping" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.service.name }}
+  labels:
+    {{- include "ate-bridge.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "ate-bridge.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ate-bridge.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ .Values.service.name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: ate-bridge
+          image: {{ include "ate-bridge.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - {{ printf "--listen=:%d" (int .Values.service.port) | quote }}
+            - --tls-cert=/etc/ate-bridge/tls/tls.crt
+            - --tls-key=/etc/ate-bridge/tls/tls.key
+            - --tls-ca=/etc/ate-bridge/tls/ca.crt
+            - {{ printf "--tenant-id=%s" .Values.tenantId | quote }}
+            - {{ printf "--ate-api-addr=%s" .Values.ate.apiAddr | quote }}
+            - --ate-api-ca-file=/var/run/secrets/ate-ca/trust-bundle.pem
+            - {{ printf "--ate-api-server-name=%s" .Values.ate.apiServerName | quote }}
+            - --ate-api-token-file=/var/run/secrets/ate/token
+            - {{ printf "--router-base-url=%s" .Values.ate.routerBaseUrl | quote }}
+            - {{ printf "--jwt-issuer=%s" .Values.ate.jwtIssuer | quote }}
+            - {{ printf "--jwt-audience=%s" .Values.ate.jwtAudience | quote }}
+            - --jwt-ca-file=/var/run/secrets/ate-ca/trust-bundle.pem
+            - {{ printf "--zone-map=%s" (.Values.zoneMap | toJson) | quote }}
+            - {{ printf "--human-admin-zones=%s" .Values.humanAdminZones | quote }}
+            - {{ printf "--template-map=%s" (.Values.templateMap | toJson) | quote }}
+          ports:
+            - name: grpc
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/ate-bridge/tls
+              readOnly: true
+            - name: ate-token
+              mountPath: /var/run/secrets/ate
+              readOnly: true
+            - name: ate-ca
+              mountPath: /var/run/secrets/ate-ca
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ .Values.tls.serverSecretName | quote }}
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: ate-token
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.ate.apiTokenAudience | quote }}
+                  expirationSeconds: {{ .Values.ate.apiTokenExpirationSeconds | int }}
+                  path: token
+        - name: ate-ca
+          projected:
+            defaultMode: 0440
+            sources:
+              - clusterTrustBundle:
+                  signerName: {{ .Values.ate.caSignerName | quote }}
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
