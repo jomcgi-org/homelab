@@ -28,16 +28,29 @@ export GOPATH="${warm_home}/go"
 export GOCACHE="${warm_home}/go-build"
 export USER="${USER:-root}"
 
-# Derive sibling S3 pull-through cache endpoints (bb-remote-asset:8981 and
-# athens:3000) from NATIVELINK_ENDPOINT when running in-cluster.
+# Derive sibling S3 pull-through cache endpoints (bb-remote-asset:8981,
+# oci-mirror:5000, and athens:3000) from NATIVELINK_ENDPOINT when running
+# in-cluster. Rewriting Docker Hub and GHCR /v2/ paths to oci-mirror lets
+# bb-remote-asset cache public OCI manifests and layers in Garage S3 without
+# Bearer-token 401 misses, with direct upstream URLs kept as fallback.
 downloader_flags=()
 nl_host="${endpoint#*://}"
 nl_host="${nl_host%%:*}"
 if [[ "${nl_host}" == *.* ]]; then
 	nl_domain="${nl_host#*.}"
 	export GOPROXY="${GOPROXY:-http://athens.${nl_domain}:3000,https://proxy.golang.org,direct}"
+	downloader_cfg="${out_root}/.nativelink-downloader.cfg"
+	cat >"${downloader_cfg}" <<EOF
+# Generated for in-cluster NativeLink pull-through caching (HOME-2497).
+rewrite ftp.gnu.org/(.*) https://ftpmirror.gnu.org/\$1
+rewrite (?:index|registry-1)\\.docker\\.io/v2/(.*) http://oci-mirror.${nl_domain}:5000/v2/dockerhub/\$1
+rewrite (?:index|registry-1)\\.docker\\.io/v2/(.*) https://index.docker.io/v2/\$1
+rewrite ghcr\\.io/v2/(.*) http://oci-mirror.${nl_domain}:5000/v2/ghcr/\$1
+rewrite ghcr\\.io/v2/(.*) https://ghcr.io/v2/\$1
+EOF
 	downloader_flags=(
 		"--experimental_remote_downloader=grpc://bb-remote-asset.${nl_domain}:8981"
+		"--downloader_config=${downloader_cfg}"
 		"--repo_env=GOPROXY=${GOPROXY}"
 	)
 fi
