@@ -142,11 +142,13 @@ type Config struct {
 	TemporalTLSKey     string `yaml:"temporalTlsKey"`
 	TemporalTLSCA      string `yaml:"temporalTlsCa"`
 
-	ArtifactsURL       string `yaml:"artifactsUrl"`
-	ArtifactsTokenFile string `yaml:"artifactsTokenFile"`
-	ArtifactsActorHost string `yaml:"artifactsActorHost"`
-	ArtifactsAudience  string `yaml:"artifactsAudience"`
-	BrokerActorHost    string `yaml:"brokerActorHost"`
+	ArtifactsURL         string   `yaml:"artifactsUrl"`
+	ArtifactsTokenFile   string   `yaml:"artifactsTokenFile"`
+	ArtifactsActorHost   string   `yaml:"artifactsActorHost"`
+	ArtifactsAudience    string   `yaml:"artifactsAudience"`
+	BrokerActorHost      string   `yaml:"brokerActorHost"`
+	SessionMeshActorHost string   `yaml:"sessionMeshActorHost"`
+	SessionMeshAtespaces []string `yaml:"sessionMeshAtespaces"`
 
 	ATEEndpoint   string `yaml:"ateEndpoint"`
 	ATEServerName string `yaml:"ateServerName"`
@@ -283,6 +285,9 @@ func (c *Config) NormalizeAndValidate() error {
 		if strings.TrimSpace(c.PushGuardURL) != "" {
 			return fmt.Errorf("worker config: intsec role %s forbids pushGuardUrl", c.Role)
 		}
+		if strings.TrimSpace(c.SessionMeshActorHost) != "" || len(c.SessionMeshAtespaces) > 0 {
+			return fmt.Errorf("worker config: intsec role %s forbids sessionMesh configuration", c.Role)
+		}
 		if strings.TrimSpace(c.IntsecBundleBucket) == "" {
 			c.IntsecBundleBucket = "factory-intsec-bundles"
 		}
@@ -322,6 +327,16 @@ func (c *Config) NormalizeAndValidate() error {
 	}
 	if c.UseBuildIDForVersioning && strings.TrimSpace(c.BuildID) == "" {
 		return errors.New("worker config: buildId is required when useBuildIdForVersioning is true")
+	}
+	for i, sp := range c.SessionMeshAtespaces {
+		sp = strings.TrimSpace(sp)
+		if sp == "" {
+			return fmt.Errorf("worker config: sessionMeshAtespaces[%d] must be non-empty", i)
+		}
+		if sp == NamespaceFactoryIntsec {
+			return fmt.Errorf("worker config: sessionMeshAtespaces forbids %q", NamespaceFactoryIntsec)
+		}
+		c.SessionMeshAtespaces[i] = sp
 	}
 	for i, target := range c.CensusTargets {
 		if strings.TrimSpace(target.Atespace) == "" || strings.TrimSpace(target.PoolNamespace) == "" || strings.TrimSpace(target.Pool) == "" {

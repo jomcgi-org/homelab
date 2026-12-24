@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"sort"
@@ -84,6 +85,26 @@ func cliUsesStdinPrompt(a *Assignment) bool {
 	}
 }
 
+// resolveSessionMeshURL reads SESSION_MESH_URL from the turn assignment or
+// process environment and validates it as an http(s) URL with a non-empty host.
+func resolveSessionMeshURL(a *Assignment) (string, error) {
+	raw := ""
+	if a != nil {
+		raw = strings.TrimSpace(a.Env["SESSION_MESH_URL"])
+	}
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("SESSION_MESH_URL"))
+	}
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Hostname()) == "" {
+		return "", fmt.Errorf("invalid SESSION_MESH_URL %q: expected http(s) URL with host", raw)
+	}
+	return raw, nil
+}
+
 // BuildCLICommand constructs the argv for the configured CLI ("claude",
 // "codex", or "command"). An explicit non-empty a.Command slice always runs
 // directly so custom turns and verification probes work cleanly. For "claude"
@@ -113,6 +134,9 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 		if a.MaxTurns > 0 {
 			args = append(args, "--max-turns", fmt.Sprintf("%d", a.MaxTurns))
 		}
+		if mcpPath := strings.TrimSpace(a.MCPConfigPath); mcpPath != "" {
+			args = append(args, "--mcp-config", mcpPath)
+		}
 		return "claude", args, nil
 
 	case "codex":
@@ -131,6 +155,13 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 		}
 		if effort := strings.TrimSpace(a.ReasoningEffort); effort != "" {
 			args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
+		}
+		meshURL, err := resolveSessionMeshURL(a)
+		if err != nil {
+			return "", nil, err
+		}
+		if meshURL != "" {
+			args = append(args, "-c", fmt.Sprintf("mcp_servers.session_mesh.url=%q", meshURL))
 		}
 		if a.Model != "" {
 			args = append(args, "--model", a.Model)

@@ -154,6 +154,8 @@ factoryRun:
 # Factory v2 control plane (projects/factory/v2-architecture.md).
 v2:
   enabled: true
+  sessionMesh:
+    enabled: true
   artifacts:
     otlpEndpoint: http://otel-collector.otel-collector.svc:4318/v1/traces
     ownedPools:

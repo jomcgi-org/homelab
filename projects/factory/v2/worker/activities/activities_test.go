@@ -603,3 +603,121 @@ func TestReserveGrantSetsEffortBaseURLForCodex(t *testing.T) {
 		t.Fatalf("OPENAI_BASE_URL = %q, want %q", gotBaseURL, want)
 	}
 }
+
+func TestSessionMeshGrantAndEgressPolicyAllowlist(t *testing.T) {
+	ctx := context.Background()
+	ateSrv := &fakeATE{}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grpcSrv := grpc.NewServer()
+	ateapi.RegisterControlServer(grpcSrv, ateSrv)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	defer grpcSrv.Stop()
+
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	var gotEnvs []map[string]string
+	artSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Assignment struct {
+				Env map[string]string `json:"env"`
+			} `json:"assignment"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode reserve request: %v", err)
+		}
+		gotEnvs = append(gotEnvs, body.Assignment.Env)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"turn_id":    "turn-mesh",
+			"actor_name": "turn-mesh-g1",
+		})
+	}))
+	defer artSrv.Close()
+
+	acts := &activities.RunnerActivities{
+		ATEClient:            ateapi.NewControlClient(conn),
+		ArtifactsURL:         artSrv.URL,
+		ArtifactsActorHost:   "factory-artifacts.factory.svc.cluster.local",
+		ArtifactsAudience:    "factory-artifacts",
+		BrokerActorHost:      "factory-broker.factory.svc.cluster.local",
+		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc.cluster.local",
+		SessionMeshAtespaces: []string{"factory-r-homelab", "factory-r-homelab-review"},
+		HTTPClient:           artSrv.Client(),
+	}
+
+	// 1. Allowlisted atespace gets SESSION_MESH_URL and x-mesh-authorization rule (never Authorization).
+	if _, err := acts.ReserveGrant(ctx, activities.ReserveGrantInput{
+		TurnID:     "turn-mesh-allow",
+		Atespace:   "factory-r-homelab",
+		ActorName:  "turn-mesh-allow-g1",
+		Assignment: &activities.TurnAssignment{CLI: "claude"},
+	}); err != nil {
+		t.Fatalf("ReserveGrant allowlisted: %v", err)
+	}
+	wantURL := "http://session-mesh-session-mesh.session-mesh.svc.cluster.local:4000/mcp"
+	if got := gotEnvs[0]["SESSION_MESH_URL"]; got != wantURL {
+		t.Fatalf("allowlisted SESSION_MESH_URL = %q, want %q", got, wantURL)
+	}
+	if err := acts.CreateActorEgressPolicy(ctx, activities.CreateActorEgressPolicyInput{
+		Atespace:  "factory-r-homelab",
+		ActorName: "turn-mesh-allow-g1",
+	}); err != nil {
+		t.Fatalf("CreateActorEgressPolicy allowlisted: %v", err)
+	}
+	rules := ateSrv.egressPolicies[0].GetEgressPolicy().GetRules()
+	if len(rules) != 3 {
+		t.Fatalf("expected 3 egress rules (artifacts + broker + session-mesh), got %d", len(rules))
+	}
+	meshRule := rules[2].GetHttp()
+	wantHosts := []string{
+		"session-mesh-session-mesh.session-mesh.svc.cluster.local",
+		"session-mesh-session-mesh.session-mesh.svc",
+	}
+	if got := meshRule.GetHostnames(); len(got) != 2 || got[0] != wantHosts[0] || got[1] != wantHosts[1] {
+		t.Fatalf("session-mesh hostnames = %v, want %v", got, wantHosts)
+	}
+	if got := meshRule.GetPorts().GetNumbers(); len(got) != 1 || got[0] != 4000 {
+		t.Fatalf("session-mesh ports = %v, want [4000]", got)
+	}
+	hdrs := meshRule.GetEffects().GetReplaceHeaders()
+	if len(hdrs) != 1 ||
+		hdrs[0].GetHeader() != "x-mesh-authorization" ||
+		hdrs[0].GetPrefix() != "Bearer " ||
+		len(hdrs[0].GetActorJwt().GetAudiences()) != 1 ||
+		hdrs[0].GetActorJwt().GetAudiences()[0] != "session-mesh" ||
+		hdrs[0].GetActorJwt().GetExpirationSeconds() != 900 {
+		t.Fatalf("unexpected session-mesh replace_headers: %+v", hdrs)
+	}
+
+	// 2. Non-allowlisted atespace and factory-intsec get neither SESSION_MESH_URL nor egress rule.
+	for _, sp := range []string{"factory-arbiter", "factory-intsec"} {
+		idx := len(gotEnvs)
+		if _, err := acts.ReserveGrant(ctx, activities.ReserveGrantInput{
+			TurnID:     "turn-mesh-deny-" + sp,
+			Atespace:   sp,
+			ActorName:  "turn-mesh-deny-g1",
+			Assignment: &activities.TurnAssignment{CLI: "claude"},
+		}); err != nil {
+			t.Fatalf("ReserveGrant %s: %v", sp, err)
+		}
+		if got := gotEnvs[idx]["SESSION_MESH_URL"]; got != "" {
+			t.Fatalf("%s unexpectedly got SESSION_MESH_URL = %q", sp, got)
+		}
+		pIdx := len(ateSrv.egressPolicies)
+		if err := acts.CreateActorEgressPolicy(ctx, activities.CreateActorEgressPolicyInput{
+			Atespace:  sp,
+			ActorName: "turn-mesh-deny-g1",
+		}); err != nil {
+			t.Fatalf("CreateActorEgressPolicy %s: %v", sp, err)
+		}
+		if got := len(ateSrv.egressPolicies[pIdx].GetEgressPolicy().GetRules()); got != 2 {
+			t.Fatalf("%s expected 2 egress rules without session-mesh, got %d", sp, got)
+		}
+	}
+}

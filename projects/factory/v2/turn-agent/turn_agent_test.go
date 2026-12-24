@@ -1157,3 +1157,105 @@ func TestInitWorkspaceFromShallowBaseBundle(t *testing.T) {
 		t.Fatalf("expected non-empty patch.bundle beyond baseSHA, got head=%q len=%d", arts.HeadSHA, len(arts.PatchBundle))
 	}
 }
+
+func TestSessionMeshMCPConfigForClaudeAndCodex(t *testing.T) {
+	meshURL := "http://session-mesh-session-mesh.session-mesh.svc.cluster.local:4000/mcp"
+
+	// Codex receives -c mcp_servers.session_mesh.url="..." from assignment env.
+	bin, args, err := BuildCLICommand(&Assignment{
+		CLI:    "codex",
+		Model:  "gpt-6.3-astra",
+		Prompt: "check peers",
+		Env:    map[string]string{"SESSION_MESH_URL": meshURL},
+	})
+	if err != nil || bin != "codex" {
+		t.Fatalf("BuildCLICommand codex with session-mesh = (%q, %v, %v)", bin, args, err)
+	}
+	wantCfg := `mcp_servers.session_mesh.url="` + meshURL + `"`
+	var sawCodexMCP bool
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-c" && args[i+1] == wantCfg {
+			sawCodexMCP = true
+		}
+	}
+	if !sawCodexMCP {
+		t.Fatalf("codex args missing -c %s: %q", wantCfg, args)
+	}
+
+	// Malformed SESSION_MESH_URL fails closed.
+	if _, _, err := BuildCLICommand(&Assignment{
+		CLI: "codex",
+		Env: map[string]string{"SESSION_MESH_URL": "not-a-url"},
+	}); err == nil {
+		t.Fatal("expected invalid SESSION_MESH_URL to fail")
+	}
+
+	// Claude receives --mcp-config <ephemeral>/mcp-config.json written by RunTurn.
+	argsPath := filepath.Join(t.TempDir(), "claude-args.txt")
+	installFakeClaudeCLI(t, "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\" > "+argsPath+"\nprintf '{\"type\":\"result\",\"result\":\"ok\"}\\n'\n")
+
+	var committed *Manifest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/assignment":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"turn_id": "t-claude-mesh",
+				"cli":     "claude",
+				"prompt":  "hello mesh",
+				"env":     map[string]string{"SESSION_MESH_URL": meshURL},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/commit":
+			var m Manifest
+			_ = json.NewDecoder(r.Body).Decode(&m)
+			committed = &m
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	client, err := NewArtifactsClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workDir := filepath.Join(t.TempDir(), "work")
+	cfg := Config{
+		WorkspaceDir:      filepath.Join(t.TempDir(), "workspace"),
+		WorkDir:           workDir,
+		ArtifactsURL:      srv.URL,
+		MaxLifetimeSec:    30,
+		HeartbeatInterval: time.Second,
+	}
+	if err := RunTurn(context.Background(), cfg, client); err != nil {
+		t.Fatalf("RunTurn claude with session-mesh: %v", err)
+	}
+	if committed == nil || committed.ExitCode != 0 {
+		t.Fatalf("unexpected commit: %+v", committed)
+	}
+	rawArgs, err := os.ReadFile(argsPath)
+	if err != nil {
+		t.Fatalf("read captured claude args: %v", err)
+	}
+	wantMCPPath := filepath.Join(workDir, "cli-config", "claude", "mcp-config.json")
+	if !strings.Contains(string(rawArgs), "--mcp-config\n"+wantMCPPath) {
+		t.Fatalf("claude argv missing --mcp-config %s:\n%s", wantMCPPath, string(rawArgs))
+	}
+	rawCfg, err := os.ReadFile(wantMCPPath)
+	if err != nil {
+		t.Fatalf("read claude mcp-config.json: %v", err)
+	}
+	var parsed struct {
+		MCPServers map[string]struct {
+			Type string `json:"type"`
+			URL  string `json:"url"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(rawCfg, &parsed); err != nil {
+		t.Fatalf("parse claude mcp-config.json: %v", err)
+	}
+	sm := parsed.MCPServers["session-mesh"]
+	if sm.Type != "http" || sm.URL != meshURL {
+		t.Fatalf("unexpected mcp-config.json session-mesh entry: %+v", sm)
+	}
+}

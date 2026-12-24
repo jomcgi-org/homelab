@@ -58,6 +58,8 @@ func main() {
 		artifactsActorHostFlag     = flag.String("artifacts-actor-host", envOr("FACTORY_V2_ARTIFACTS_ACTOR_HOST", ""), "Actor-facing FQDN for factory-artifacts egress policy")
 		artifactsAudienceFlag      = flag.String("artifacts-audience", envOr("FACTORY_V2_ARTIFACTS_AUDIENCE", ""), "Actor JWT audience for factory-artifacts egress policy")
 		brokerActorHostFlag        = flag.String("broker-actor-host", envOr("FACTORY_V2_BROKER_ACTOR_HOST", ""), "Actor-facing FQDN for factory-broker egress policy")
+		sessionMeshActorHostFlag   = flag.String("session-mesh-actor-host", envOr("FACTORY_V2_SESSION_MESH_ACTOR_HOST", ""), "Actor-facing FQDN for session-mesh egress policy")
+		sessionMeshAtespacesFlag   = flag.String("session-mesh-atespaces", envOr("FACTORY_V2_SESSION_MESH_ATESPACES", ""), "Comma-separated atespaces allowed to access session-mesh")
 		ateEndpointFlag            = flag.String("ate-endpoint", envOr("FACTORY_V2_ATE_ENDPOINT", ""), "Agent Substrate ate-api-server gRPC endpoint")
 		ateServerNameFlag          = flag.String("ate-server-name", envOr("FACTORY_V2_ATE_SERVER_NAME", ""), "Agent Substrate TLS server name")
 		ateCAFlag                  = flag.String("ate-ca-file", envOr("FACTORY_V2_ATE_CA_FILE", ""), "Agent Substrate ClusterTrustBundle PEM path")
@@ -115,6 +117,8 @@ func main() {
 		artifactsActorHost:     *artifactsActorHostFlag,
 		artifactsAudience:      *artifactsAudienceFlag,
 		brokerActorHost:        *brokerActorHostFlag,
+		sessionMeshActorHost:   *sessionMeshActorHostFlag,
+		sessionMeshAtespaces:   *sessionMeshAtespacesFlag,
 		ateEndpoint:            *ateEndpointFlag,
 		ateServerName:          *ateServerNameFlag,
 		ateCA:                  *ateCAFlag,
@@ -290,12 +294,14 @@ func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.Co
 
 func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient, temporalClient workflowStarter) error {
 	runnerActs := &activities.RunnerActivities{
-		ATEClient:          ateClient,
-		ArtifactsURL:       cfg.ArtifactsURL,
-		ArtifactsTokenFile: cfg.ArtifactsTokenFile,
-		ArtifactsActorHost: cfg.ArtifactsActorHost,
-		ArtifactsAudience:  cfg.ArtifactsAudience,
-		BrokerActorHost:    cfg.BrokerActorHost,
+		ATEClient:            ateClient,
+		ArtifactsURL:         cfg.ArtifactsURL,
+		ArtifactsTokenFile:   cfg.ArtifactsTokenFile,
+		ArtifactsActorHost:   cfg.ArtifactsActorHost,
+		ArtifactsAudience:    cfg.ArtifactsAudience,
+		BrokerActorHost:      cfg.BrokerActorHost,
+		SessionMeshActorHost: cfg.SessionMeshActorHost,
+		SessionMeshAtespaces: cfg.SessionMeshAtespaces,
 	}
 
 	switch cfg.Role {
@@ -849,6 +855,8 @@ type overrideValues struct {
 	artifactsActorHost     string
 	artifactsAudience      string
 	brokerActorHost        string
+	sessionMeshActorHost   string
+	sessionMeshAtespaces   string
 	ateEndpoint            string
 	ateServerName          string
 	ateCA                  string
@@ -927,6 +935,18 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 	}
 	if o.brokerActorHost != "" {
 		cfg.BrokerActorHost = o.brokerActorHost
+	}
+	if o.sessionMeshActorHost != "" {
+		cfg.SessionMeshActorHost = o.sessionMeshActorHost
+	}
+	if o.sessionMeshAtespaces != "" {
+		var spaces []string
+		for _, part := range strings.Split(o.sessionMeshAtespaces, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				spaces = append(spaces, trimmed)
+			}
+		}
+		cfg.SessionMeshAtespaces = spaces
 	}
 	if o.ateEndpoint != "" {
 		cfg.ATEEndpoint = o.ateEndpoint

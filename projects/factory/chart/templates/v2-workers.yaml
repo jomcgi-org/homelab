@@ -15,6 +15,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $a := .Values.v2.artifacts }}
 {{- $ai := .Values.v2.artifactsIntsec }}
 {{- $ate := .Values.v2.ate }}
+{{- $sm := .Values.v2.sessionMesh | default dict }}
 {{- $rev := .Values.v2.review }}
 {{- $aut := .Values.v2.author }}
 {{- $sched := .Values.v2.schedules }}
@@ -60,6 +61,12 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $_ := set $workerCfg "artifactsActorHost" (printf "%s.%s.svc.%s" $artifactsSvc $ns $.Values.clusterDomain) }}
 {{- $_ := set $workerCfg "artifactsAudience" $artifactsActorAud }}
 {{- $_ := set $workerCfg "brokerActorHost" (printf "%s.%s.svc.%s" (include "factory.brokerName" $) $ns $.Values.clusterDomain) }}
+{{- if and $sm.enabled (not $spec.isIntsec) }}
+{{- $_ := set $workerCfg "sessionMeshActorHost" (printf "%s.%s.svc.%s" ($sm.serviceName | default "session-mesh-session-mesh") ($sm.namespace | default "session-mesh") $.Values.clusterDomain) }}
+{{- if $sm.allowedAtespaces }}
+{{- $_ := set $workerCfg "sessionMeshAtespaces" $sm.allowedAtespaces }}
+{{- end }}
+{{- end }}
 {{- $_ := set $workerCfg "ateEndpoint" $ate.endpoint }}
 {{- $_ := set $workerCfg "ateServerName" $ate.serverName }}
 {{- $_ := set $workerCfg "ateCaFile" "/run/servicedns.podcert.ate.dev/trust-bundle.pem" }}

@@ -71,6 +71,7 @@ type Assignment struct {
 	Env                map[string]string      `json:"env,omitempty"`
 	StaticConfigPath   string                 `json:"static_config_path,omitempty"`
 	TargetFiles        []string               `json:"target_files,omitempty"`
+	MCPConfigPath      string                 `json:"-"`
 }
 
 // StreamEvent is posted incrementally to POST /v1/events for live SSE fan-out.
