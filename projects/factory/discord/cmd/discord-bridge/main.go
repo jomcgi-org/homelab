@@ -184,11 +184,19 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	}
 	defer ateConn.Close()
 
+	var meshSpaces []string
+	for _, part := range strings.Split(strings.TrimSpace(os.Getenv("SESSION_MESH_ATESPACES")), ",") {
+		if sp := strings.TrimSpace(part); sp != "" {
+			meshSpaces = append(meshSpaces, sp)
+		}
+	}
 	factory := &directATEFactory{
-		ate:    ateapi.NewControlClient(ateConn),
-		stream: streamClient,
-		cfg:    policy.DirectAte,
-		log:    log,
+		ate:                  ateapi.NewControlClient(ateConn),
+		stream:               streamClient,
+		cfg:                  policy.DirectAte,
+		sessionMeshActorHost: strings.TrimSpace(os.Getenv("SESSION_MESH_ACTOR_HOST")),
+		sessionMeshAtespaces: meshSpaces,
+		log:                  log,
 	}
 	defaultPool := factory.pool("agent", discord.DirectAtePool{
 		Atespace: "factory-discord-agent",

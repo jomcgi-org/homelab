@@ -344,17 +344,40 @@ func TestSessionMeshConfigValidation(t *testing.T) {
 		t.Fatalf("SessionMeshAtespaces = %v", valid.SessionMeshAtespaces)
 	}
 
-	// intsec-runner must reject any sessionMesh host or allowlist.
-	intsecHost := roles.Config{
+	// intsec-runner accepts sessionMesh ONLY when scoped strictly to factory-intsec
+	// (RFC 1.1 §6 one-way security-audit write-down).
+	intsecHostOnly := roles.Config{
 		Role:                 roles.RoleIntsecRunner,
 		TemporalAddress:      "127.0.0.1:7233",
 		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc.example.test",
 	}
-	if err := intsecHost.NormalizeAndValidate(); err == nil {
-		t.Fatal("expected error when intsec-runner sets sessionMeshActorHost")
+	if err := intsecHostOnly.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error when intsec-runner sets sessionMeshActorHost without factory-intsec allowlist")
+	}
+	intsecWrongSpace := intsecHostOnly
+	intsecWrongSpace.SessionMeshAtespaces = []string{"factory-r-homelab"}
+	if err := intsecWrongSpace.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error when intsec-runner sets non-intsec sessionMeshAtespaces")
+	}
+	intsecValid := intsecHostOnly
+	intsecValid.SessionMeshAtespaces = []string{" factory-intsec "}
+	if err := intsecValid.NormalizeAndValidate(); err != nil {
+		t.Fatalf("valid intsec-runner sessionMesh config rejected: %v", err)
+	}
+	if !slices.Equal(intsecValid.SessionMeshAtespaces, []string{"factory-intsec"}) {
+		t.Fatalf("intsecValid.SessionMeshAtespaces = %v", intsecValid.SessionMeshAtespaces)
+	}
+	intsecApply := roles.Config{
+		Role:                 roles.RoleIntsecApply,
+		TemporalAddress:      "127.0.0.1:7233",
+		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc.example.test",
+		SessionMeshAtespaces: []string{"factory-intsec"},
+	}
+	if err := intsecApply.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error when intsec-apply sets sessionMesh configuration")
 	}
 
-	// Even non-intsec runners must reject factory-intsec in sessionMeshAtespaces.
+	// Non-intsec runners must still reject factory-intsec in sessionMeshAtespaces.
 	badSpace := valid
 	badSpace.SessionMeshAtespaces = []string{"factory-r-homelab", "factory-intsec"}
 	if err := badSpace.NormalizeAndValidate(); err == nil {

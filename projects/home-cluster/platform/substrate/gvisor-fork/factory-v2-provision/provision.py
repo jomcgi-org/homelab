@@ -308,7 +308,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-intsec",
-        name="intsec-v2",
+        name="intsec-v2-r2",
         workload="intsec-v2",
         filename="intsec-v2",
         fork=False,
@@ -448,6 +448,7 @@ RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab-review", "reviewer-v2-claude-r10"),
     ("pilot-systrap", "pilot-systrap-v2-r10"),
     ("factory-r-homelab-planner", "planner-v2"),
+    ("factory-intsec", "intsec-v2"),
 )
 
 # Only the warm KVM pools must have ACTIVE workers before provisioning;

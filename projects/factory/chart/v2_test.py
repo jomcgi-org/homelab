@@ -1370,12 +1370,28 @@ def test_v2_session_mesh_pilot_wiring_and_intsec_isolation() -> None:
         assert cfg["sessionMeshActorHost"] == expected_host
         assert cfg["sessionMeshAtespaces"] == expected_spaces
 
-    for role in ("intsec-runner", "author-apply", "review-apply", "intsec-apply"):
+    # Homelab deploy enables intsec-runner one-way security-audit write-down
+    # scoped strictly to factory-intsec; apply roles never receive sessionMesh.
+    intsec_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "intsec-runner-config")["data"]["config.yaml"]
+    )
+    assert intsec_cfg["sessionMeshActorHost"] == expected_host
+    assert intsec_cfg["sessionMeshAtespaces"] == ["factory-intsec"]
+
+    for role in ("author-apply", "review-apply", "intsec-apply"):
         cfg = yaml.safe_load(
             _one(docs, "ConfigMap", f"{role}-config")["data"]["config.yaml"]
         )
         assert "sessionMeshActorHost" not in cfg
         assert "sessionMeshAtespaces" not in cfg
+
+    # With intsecEnabled=false, intsec-runner receives no sessionMesh config.
+    no_intsec_docs = _render("v2.enabled=true", "v2.sessionMesh.intsecEnabled=false")
+    no_intsec_cfg = yaml.safe_load(
+        _one(no_intsec_docs, "ConfigMap", "intsec-runner-config")["data"]["config.yaml"]
+    )
+    assert "sessionMeshActorHost" not in no_intsec_cfg
+    assert "sessionMeshAtespaces" not in no_intsec_cfg
 
     # Custom clusterDomain is honored for sessionMeshActorHost.
     custom_docs = _render("v2.enabled=true", "clusterDomain=homelab.local")

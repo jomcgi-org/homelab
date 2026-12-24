@@ -294,14 +294,15 @@ func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.Co
 
 func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient, temporalClient workflowStarter) error {
 	runnerActs := &activities.RunnerActivities{
-		ATEClient:            ateClient,
-		ArtifactsURL:         cfg.ArtifactsURL,
-		ArtifactsTokenFile:   cfg.ArtifactsTokenFile,
-		ArtifactsActorHost:   cfg.ArtifactsActorHost,
-		ArtifactsAudience:    cfg.ArtifactsAudience,
-		BrokerActorHost:      cfg.BrokerActorHost,
-		SessionMeshActorHost: cfg.SessionMeshActorHost,
-		SessionMeshAtespaces: cfg.SessionMeshAtespaces,
+		ATEClient:              ateClient,
+		ArtifactsURL:           cfg.ArtifactsURL,
+		ArtifactsTokenFile:     cfg.ArtifactsTokenFile,
+		ArtifactsActorHost:     cfg.ArtifactsActorHost,
+		ArtifactsAudience:      cfg.ArtifactsAudience,
+		BrokerActorHost:        cfg.BrokerActorHost,
+		SessionMeshActorHost:   cfg.SessionMeshActorHost,
+		SessionMeshAtespaces:   cfg.SessionMeshAtespaces,
+		AllowIntsecSessionMesh: cfg.Role == roles.RoleIntsecRunner,
 	}
 
 	switch cfg.Role {

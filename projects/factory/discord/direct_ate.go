@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -176,22 +177,24 @@ type DirectATERunner struct {
 	Pool DirectAtePool
 	// MCPServers names the cluster MCP servers that this runner's actors may
 	// call. Only wireServerAgents sets it, from Pool.MCPServersFor.
-	MCPServers         []string
-	Template           string
-	ATEClient          ateapi.ControlClient
-	Stream             *stream.Client
-	ArtifactsURL       string
-	ArtifactsTokenFile string
-	ArtifactsActorHost string
-	ArtifactsAudience  string
-	BrokerActorHost    string
-	ClusterDomain      string
-	HTTPClient         *http.Client
-	Timeout            time.Duration
-	ResumeTimeout      time.Duration
-	ResumeRetryBackoff time.Duration
-	StreamRetries      int
-	RetryBackoff       time.Duration
+	MCPServers           []string
+	Template             string
+	ATEClient            ateapi.ControlClient
+	Stream               *stream.Client
+	ArtifactsURL         string
+	ArtifactsTokenFile   string
+	ArtifactsActorHost   string
+	ArtifactsAudience    string
+	BrokerActorHost      string
+	SessionMeshActorHost string
+	SessionMeshAtespaces []string
+	ClusterDomain        string
+	HTTPClient           *http.Client
+	Timeout              time.Duration
+	ResumeTimeout        time.Duration
+	ResumeRetryBackoff   time.Duration
+	StreamRetries        int
+	RetryBackoff         time.Duration
 	// ActorPoll is how often a turn checks that its actor still runs.
 	ActorPoll     time.Duration
 	SessionPrefix string
@@ -329,6 +332,32 @@ func expandClusterHosts(host, clusterDomain string) []string {
 	return []string{h}
 }
 
+func (r *DirectATERunner) sessionMeshHost() string {
+	if h := strings.TrimSpace(r.SessionMeshActorHost); h != "" {
+		return h
+	}
+	return strings.TrimSpace(os.Getenv("SESSION_MESH_ACTOR_HOST"))
+}
+
+func (r *DirectATERunner) sessionMeshEnabledFor(atespace string) bool {
+	if r.sessionMeshHost() == "" {
+		return false
+	}
+	sp := strings.TrimSpace(atespace)
+	if sp == "" || sp == "discord-unsafe" || sp == "factory-intsec" || len(r.SessionMeshAtespaces) == 0 {
+		return false
+	}
+	return slices.Contains(r.SessionMeshAtespaces, sp)
+}
+
+func (r *DirectATERunner) sessionMeshURL() string {
+	hosts := expandClusterHosts(r.sessionMeshHost(), r.clusterDomain())
+	if len(hosts) == 0 {
+		return ""
+	}
+	return "http://" + hosts[0] + ":4000/mcp"
+}
+
 func (r *DirectATERunner) artifactsAudience() string {
 	if a := strings.TrimSpace(r.ArtifactsAudience); a != "" {
 		return a
@@ -418,6 +447,16 @@ func (r *DirectATERunner) runTurn(ctx context.Context, sessionID, messageID, pro
 	assignment, err := r.Pool.assignment(prompt, timeout)
 	if err != nil {
 		return "", err
+	}
+	if r.sessionMeshEnabledFor(atespace) {
+		if meshURL := r.sessionMeshURL(); meshURL != "" {
+			if assignment.Env == nil {
+				assignment.Env = map[string]string{}
+			}
+			if assignment.Env["SESSION_MESH_URL"] == "" {
+				assignment.Env["SESSION_MESH_URL"] = meshURL
+			}
+		}
 	}
 	if record, ok := ctx.Value(turnRecordKey{}).(*turnRecord); ok {
 		record.model = assignment.Model
@@ -608,6 +647,28 @@ func (r *DirectATERunner) ensureActorEgressPolicy(ateCtx context.Context, atespa
 			return fmt.Errorf("discord: actor %s/%s: unknown MCP server %q", atespace, actorName, name)
 		}
 		rules = append(rules, server.egressRule(domain))
+	}
+	if r.sessionMeshEnabledFor(atespace) {
+		if meshHosts := expandClusterHosts(r.sessionMeshHost(), domain); len(meshHosts) > 0 {
+			rules = append(rules, &ateapi.EgressRule{
+				Http: &ateapi.HttpRule{
+					Hostnames: meshHosts,
+					Ports:     &ateapi.Ports{Numbers: []int32{4000}},
+					Effects: &ateapi.HttpRuleEffects{
+						ReplaceHeaders: []*ateapi.CredentialHeader{
+							{
+								Header: "x-mesh-authorization",
+								Prefix: "Bearer ",
+								ActorJwt: &ateapi.ActorJwtSource{
+									Audiences:         []string{"session-mesh"},
+									ExpirationSeconds: 900,
+								},
+							},
+						},
+					},
+				},
+			})
+		}
 	}
 	_, err := r.ATEClient.CreateActorEgressPolicy(ateCtx, &ateapi.CreateActorEgressPolicyRequest{
 		Actor: &ateapi.ObjectRef{

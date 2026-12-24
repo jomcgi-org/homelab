@@ -222,6 +222,20 @@ spec:
             - name: BACKFILL_ENABLED
               value: "true"
             {{- end }}
+            {{- $sm := $b.sessionMesh | default dict }}
+            {{- if $sm.enabled }}
+            - name: SESSION_MESH_ACTOR_HOST
+              value: {{ $sm.actorHost | default "session-mesh-session-mesh.session-mesh.svc" | quote }}
+            {{- if $sm.allowedAtespaces }}
+            {{- range $sm.allowedAtespaces }}
+            {{- if or (eq . "discord-unsafe") (eq . "factory-intsec") }}
+            {{- fail (printf "bridge.sessionMesh.allowedAtespaces forbids %q" .) }}
+            {{- end }}
+            {{- end }}
+            - name: SESSION_MESH_ATESPACES
+              value: {{ join "," $sm.allowedAtespaces | quote }}
+            {{- end }}
+            {{- end }}
             {{- if $b.archive.enabled }}
             - name: ARCHIVE_DATABASE_URL_FILE
               value: /var/run/secrets/discord-archive/database-url

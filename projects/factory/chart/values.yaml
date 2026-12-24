@@ -423,6 +423,7 @@ v2:
     tokenAudience: api.ate-system.svc
   sessionMesh:
     enabled: false
+    intsecEnabled: false
     serviceName: session-mesh-session-mesh
     namespace: session-mesh
     allowedAtespaces:

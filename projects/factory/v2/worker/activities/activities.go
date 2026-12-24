@@ -199,15 +199,16 @@ type ScheduledPassOutput struct {
 // RunnerActivities executes direct-ATE turn lifecycle activities against
 // factory-artifacts and ate-api-server.
 type RunnerActivities struct {
-	ATEClient            ateapi.ControlClient
-	ArtifactsURL         string
-	ArtifactsTokenFile   string
-	ArtifactsActorHost   string
-	ArtifactsAudience    string
-	BrokerActorHost      string
-	SessionMeshActorHost string
-	SessionMeshAtespaces []string
-	HTTPClient           *http.Client
+	ATEClient              ateapi.ControlClient
+	ArtifactsURL           string
+	ArtifactsTokenFile     string
+	ArtifactsActorHost     string
+	ArtifactsAudience      string
+	BrokerActorHost        string
+	SessionMeshActorHost   string
+	SessionMeshAtespaces   []string
+	AllowIntsecSessionMesh bool
+	HTTPClient             *http.Client
 }
 
 func (a *RunnerActivities) sessionMeshEnabledFor(atespace string) bool {
@@ -215,7 +216,10 @@ func (a *RunnerActivities) sessionMeshEnabledFor(atespace string) bool {
 		return false
 	}
 	sp := strings.TrimSpace(atespace)
-	if sp == "" || sp == "factory-intsec" || len(a.SessionMeshAtespaces) == 0 {
+	if sp == "" || len(a.SessionMeshAtespaces) == 0 {
+		return false
+	}
+	if sp == "factory-intsec" && !a.AllowIntsecSessionMesh {
 		return false
 	}
 	return slices.Contains(a.SessionMeshAtespaces, sp)
