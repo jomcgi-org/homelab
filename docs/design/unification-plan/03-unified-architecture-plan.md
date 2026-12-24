@@ -612,7 +612,7 @@ Each phase ships by itself. A later phase does not block an earlier one.
 
 | Phase | Outcome | Main work | Exit check |
 | --- | --- | --- | --- |
-| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D20 | Read the showcase and the rounds on a phone. D1 and D16 to D19 are done. D20 waits for his verdict on the mock of round seven | Decisions recorded in `docs/visuals.md` |
+| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D20 | Read the showcase and the rounds on a phone. D1 and D16 to D20 are done | Decisions recorded in `docs/visuals.md` |
 | P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
 | P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
 | P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
@@ -775,25 +775,30 @@ choice brings these rules to `docs/visuals.md`, to record in P1:
 
 The other options were roomy on every page and dense on every page.
 
-**D20. Does the story get a compact grid of its issues?** On 2026-12-23 Joe
-chose **a mock first**, and [round seven](survey-round-7.html) is that mock
-([how to judge it](02-aesthetic-directions.md#how-to-judge-round-seven)).
+**D20. Does the story get a compact grid of its issues?** Decided on
+2026-12-24: **the grid, with the colours of B, interactive and bounded.** Joe
+chose it after [round seven](survey-round-7.html) showed the grid beside the
+bars ([how to judge it](02-aesthetic-directions.md#how-to-judge-round-seven)).
 Today's story page opens with one square for each of 1,367 issues, and on a
 phone the grid is about 1,000 px high. [Round six](survey-round-6.html) gave
 the same four counts in 240 px, with one bar and four ranked bars, and it
-lost the single issue. Round seven keeps both: the four counts as a key, and
-the squares in 255 px. The grid is a ninth chart form for the kit, a unit
-plot: one mark for each item. Its four states stay under the cap of three
-hues (section 11), because a state is a hue and a form. The creative lead
-recommends option 1
-([why](02-aesthetic-directions.md#round-seven-the-grid-of-the-story)).
-1. The grid with the colours of B: shipped work has the leading colour. On a
-   console the same piece takes the colours of C.
-2. The grid with the colours of C: only the open work has colour.
-3. The bars are enough.
+lost the single issue. The grid keeps both: the four counts as a key, and
+the squares in 255 px. It is a ninth chart form for the kit, a unit plot: one
+mark for each item. Its four states stay under the cap of three hues
+(section 11), because a state is a hue and a form. Shipped work has the
+leading colour. The choice brings these rules to `docs/visuals.md`, to record
+in P1:
+- A unit plot answers a touch with its item, and the answer is in sight.
+- A unit plot has a fixed height, and its square has a smallest size. It does
+  not grow with its list.
 
-Before the mock, one more option was the bars at the top and the full grid
-of today further down the page.
+The first mock did not hold the second rule. It kept its height with smaller
+squares, and after about 5,600 items it grew taller. A second pass of round
+seven builds both rules.
+
+The other options were the grid with the colours of C, where only the open
+work has colour, and the bars alone. Before the mock, one more option was the
+bars at the top and the full grid of today further down the page.
 
 ### Before P4
 

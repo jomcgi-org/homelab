@@ -28,7 +28,7 @@ Joe chose **05 Survey** on 2026-12-23, after he used the showcase on a phone.
 | The Pudding is the model for a narrative, and it may suit a page that shares information more than a page that a person operates | Plotted and a story piece are the register for a page that shares information. Round three builds the story piece |
 | The ideas of Riso and Plate were interesting and their execution was weak. Could Survey take some of them? | Yes, three: the marker, overprint and a colourway for each project. Round three shows them behind a switch (D17) |
 
-After the rounds, on the same day, Joe made four more choices.
+After the rounds, on 2026-12-23 and 2026-12-24, Joe made these choices.
 
 | Decision | Joe chose |
 | --- | --- |
@@ -37,7 +37,7 @@ After the rounds, on the same day, Joe made four more choices.
 | D18, a work row that grows into its own sheet | First a mock, which is round four. Then the sheet |
 | D19, the density of a chart | Roomy for a page that shares information. Dense for a console. Round five showed both |
 | Survey on real pages | All three pages of round six hold. No page needs more work |
-| D20, a compact grid for the story | First a mock, which is round seven |
+| D20, a compact grid for the story | First a mock, which is round seven. Then the grid with the colours of B: "B grid is nice but it should be interactive and bounded". He asked if it gets bigger over time. The mock did, so round seven gets a second pass |
 
 With the choice he gave one note on the first overprint: "the dull red <> blue
 on charts doesn't really pop. Although the visual style is great!" The first
@@ -458,9 +458,9 @@ sample or real content, phone first.
 | --- | --- | --- | --- |
 | 1 | Motion | His favourite sites feel clean because of how they move. Round one had almost no motion | Round two, ready now. Round three adds the story page |
 | 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five showed each chart form of the house at 390 px, at two densities. Joe took the split (D19) |
-| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six showed three live pages rebuilt in Survey, each beside a picture of the page of today. Joe found that all three hold. He chose a compact grid for the story as the next look, and round seven shows it in three states (D20) |
+| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six showed three live pages rebuilt in Survey, each beside a picture of the page of today. Joe found that all three hold. He chose a compact grid for the story as the next look, and round seven shows it in three states. He took the grid with the colours of B (D20) |
 | 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
-| 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Each piece in its loading, empty, late and failed state, with the move between the states |
+| 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Each piece in its loading, empty, late and failed state, with the move between the states. Joe chose this as the next look on 2026-12-24. It is round eight |
 | 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |
 | 7 | Between pages | A list row that opens into its own page gives a site its sense of place | Round four showed the move inside one page, and Joe took the sheet (D18). A page for each item needs a shell with more than one page, so it comes with P3 |
 

@@ -14,7 +14,9 @@ phone at two densities, and Joe took the split: roomy for a page that shares
 information, dense for a console (D19). Round six builds three live pages
 again in Survey, each beside a picture of the page of today, and Joe found
 that all three hold. Round seven gives the story a compact grid of its 1,367
-issues, in two sets of colours, beside the bars of round six (D20). The
+issues, in two sets of colours, beside the bars of round six. Joe took the
+grid with the colours of B, on two conditions: it answers a touch, and it
+does not grow with the project (D20). The
 [open decisions](03-unified-architecture-plan.md#12-decisions-for-joe) are in
 the plan.
 
@@ -135,7 +137,7 @@ in order. Never edit `tokens/` by hand.
 | `verify.mjs survey --prove-charts`: 43 faults, planted in the chart forms one at a time | Each check saw its fault |
 | `verify.mjs survey --real`: each number, title and sentence of the four real pages against the snapshot and the units file of the page of today, the chart checks on each chart, long titles, the sheet of a real row, the page without script and in print, no request to the network, each frame of rounds six and seven and a sandboxed host. On the grid: each square against its item, the four marks, a touch, the keys, the key, the draw and the list in its fold | 190 states, 0 failures. The lie factor is 1.000 to 1.044. At Plotted the end of each draw differs from Still by 0 pixels, and the grid draws in 700 ms. The sheet of HOME-1244 opens in 251 to 279 ms and closes in 210 to 237 ms. The check allows 240 ms for a close |
 | `verify.mjs survey --prove-real`: 53 faults, planted in the real pages one at a time | Each check saw its fault |
-| Relative links and anchors in this folder | 130 checked, 0 bad |
+| Relative links and anchors in this folder | 129 checked, 0 bad |
 | Mermaid diagrams | 8 of 8 parse and render |
 
 What the checks do not cover:
