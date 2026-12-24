@@ -2166,6 +2166,12 @@ minutes, until Prometheus has sent every firing alert again.
 | [FactoryV2StepRetrying](https://factory-runbooks.jomcgi.dev/FactoryV2StepRetrying) | [factory-v2-runs](platform/prometheus/resources/rules/factory-v2-runs.md) |
 | [FactoryV2TemporalDown](https://factory-runbooks.jomcgi.dev/FactoryV2TemporalDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FactoryV2WorkerDown](https://factory-runbooks.jomcgi.dev/FactoryV2WorkerDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
+| [SessionMeshAuditOutage](https://factory-runbooks.jomcgi.dev/SessionMeshAuditOutage) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
+| [SessionMeshIdpLagHigh](https://factory-runbooks.jomcgi.dev/SessionMeshIdpLagHigh) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
+| [SessionMeshMeterLedgerOutage](https://factory-runbooks.jomcgi.dev/SessionMeshMeterLedgerOutage) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
+| [SessionMeshOverloadHigh](https://factory-runbooks.jomcgi.dev/SessionMeshOverloadHigh) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
+| [SessionMeshRevocationCutSlow](https://factory-runbooks.jomcgi.dev/SessionMeshRevocationCutSlow) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
+| [SessionMeshWakeCircuitOpen](https://factory-runbooks.jomcgi.dev/SessionMeshWakeCircuitOpen) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
 | [FailedPodsPilingUp](https://factory-runbooks.jomcgi.dev/FailedPodsPilingUp) | [failed-pods](platform/prometheus/resources/rules/failed-pods.md) |
 | [BosunArchiveWritesLost](https://factory-runbooks.jomcgi.dev/BosunArchiveWritesLost) | [discord-bridge](platform/prometheus/resources/rules/discord-bridge.md) |
 | [BosunDiscordBridgeMissing](https://factory-runbooks.jomcgi.dev/BosunDiscordBridgeMissing) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |

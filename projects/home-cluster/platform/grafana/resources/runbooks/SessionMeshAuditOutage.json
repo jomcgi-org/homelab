@@ -1,0 +1,13 @@
+{
+  "graph": "increase(session_mesh_audit_events_total{result=\"unavailable\"}[5m])",
+  "check": "increase(session_mesh_audit_events_total{result=\"unavailable\"}[5m])",
+  "condition": "le",
+  "limit": 0,
+  "steps": "Check the session-mesh audit sink and broker logs in namespace session-mesh before retrying blocked administrative actions (MESH-12).",
+  "links": [
+    {
+      "label": "session-mesh architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/ARCHITECTURE.md"
+    }
+  ]
+}

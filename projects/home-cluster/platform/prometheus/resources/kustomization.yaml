@@ -65,3 +65,4 @@ components:
   - rules/home-assistant
   - rules/home-cluster
   - rules/scotland
+  - rules/session-mesh

@@ -41,6 +41,7 @@ configMapGenerator:
       - dashboards/mandoline.json
       - dashboards/egress-scanning.json
       - dashboards/hindsight.json
+      - dashboards/session-mesh.json
   - name: runbooks
     namespace: grafana
     files:
@@ -146,3 +147,9 @@ configMapGenerator:
       - runbooks/ArgoCDHealerCovering.json
       - runbooks/FactoryItsaplanOutage.json
       - runbooks/FailedPodsPilingUp.json
+      - runbooks/SessionMeshAuditOutage.json
+      - runbooks/SessionMeshIdpLagHigh.json
+      - runbooks/SessionMeshMeterLedgerOutage.json
+      - runbooks/SessionMeshOverloadHigh.json
+      - runbooks/SessionMeshRevocationCutSlow.json
+      - runbooks/SessionMeshWakeCircuitOpen.json

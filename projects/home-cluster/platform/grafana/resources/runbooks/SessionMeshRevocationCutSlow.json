@@ -1,0 +1,13 @@
+{
+  "graph": "histogram_quantile(0.99, sum by (le) (rate(session_mesh_revocation_cut_ms_bucket[5m])))",
+  "check": "histogram_quantile(0.99, sum by (le) (rate(session_mesh_revocation_cut_ms_bucket[5m])))",
+  "condition": "le",
+  "limit": 15000,
+  "steps": "Check deny tombstone propagation across session-mesh replicas and active stream lease expiry on the stream proxies (MESH-8).",
+  "links": [
+    {
+      "label": "session-mesh architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/ARCHITECTURE.md"
+    }
+  ]
+}

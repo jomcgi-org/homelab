@@ -6,13 +6,13 @@
 # No forkConfig: standard Systrap actor on WorkerPool/planner-v2.
 metadata:
   atespace: factory-r-homelab-planner
-  name: planner-v2
+  name: planner-v2-r2
 workerSelector:
   matchLabels:
     workload: planner-v2
 containers:
   - name: planner
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.14.23.28.32-4b94ae5b8@sha256:ece00382362e70c5b6d50bf5e0827bb95585a447f50793a301c389f6c42e5112 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.24.15.49.44-c04a27d14@sha256:8438d7c515249264a4b1fc8953dfe747723431e4312c2baf4c25367efb63cb59 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=direct
