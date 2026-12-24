@@ -15,6 +15,7 @@ PLATFORM = Path(__file__).absolute().parents[1]
 # The namespaces of the Applications whose namespace is not their folder's name.
 NAMESPACES = {
     "bosun": ["factory-discord"],
+    "broker": ["roam-broker"],
     "campaign": ["grimoire"],
     "corpus": ["grimoire"],
     "factory-storyboard": ["factory"],

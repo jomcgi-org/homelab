@@ -87,6 +87,9 @@ data:
     vaults/k8s-homelab/items/factory-renovate-gh-app
   roam: |-
     vaults/k8s-homelab/items/ghcr-read-permissions
+  roam-broker: |-
+    vaults/k8s-homelab/items/factory-discord-llm
+    vaults/k8s-homelab/items/ghcr-read-permissions
   scotland-connector: |-
     vaults/k8s-homelab/items/r2-s3-public-read
   session-mesh: |-

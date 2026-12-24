@@ -107,6 +107,7 @@ py_test(
         "//projects/inference/chart",
         "//projects/jomcgi-site/chart",
         "//projects/personal-mcp/chart",
+        "//projects/roam/broker/chart",
         "//projects/roam/chart",
         "//projects/scotland-connector/deploy:manifests/all.yaml",
         "//projects/session-mesh/chart",
