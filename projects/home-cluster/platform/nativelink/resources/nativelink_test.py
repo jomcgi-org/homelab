@@ -469,6 +469,8 @@ def test_pull_through_caches_and_garage_secrets_wiring(rendered):
     assert "envFrom" not in server_c
     server_env = {e["name"]: e for e in server_c["env"]}
     assert server_env["SSL_CERT_FILE"]["value"] == "/etc/ssl/certs/ca-certificates.crt"
+    assert server_env["AWS_REQUEST_CHECKSUM_CALCULATION"]["value"] == "when_required"
+    assert server_env["AWS_RESPONSE_CHECKSUM_VALIDATION"]["value"] == "when_required"
     for key in (
         "AWS_ACCESS_KEY_ID",
         "AWS_SECRET_ACCESS_KEY",

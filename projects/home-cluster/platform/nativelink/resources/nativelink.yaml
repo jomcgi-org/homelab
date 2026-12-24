@@ -176,6 +176,13 @@ spec:
               value: info
             - name: SSL_CERT_FILE
               value: /etc/ssl/certs/ca-certificates.crt
+            # Garage rejects AWS SDK v1.73+ trailing CRC32 payload signatures
+            # (STREAMING-UNSIGNED-PAYLOAD-TRAILER) on single-PUT PutObject with
+            # HTTP 400 Invalid payload signature; disable opportunistic trailers.
+            - name: AWS_REQUEST_CHECKSUM_CALCULATION
+              value: when_required
+            - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+              value: when_required
             # Explicit secretKeyRef (optional: false) keeps the container in
             # CreateContainerConfigError until garage-bootstrap populates
             # nativelink-cas-s3 instead of starting with empty S3 credentials.
