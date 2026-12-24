@@ -62,7 +62,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 15
       initContainers:
         - name: copy-nativelink
           image: ghcr.io/tracemachina/nativelink-worker-init:v1.10.3@sha256:994f0a557cc39ddd0348cbf6af3e277c1ec5abc3bb09453d993f43dedf5659b2
