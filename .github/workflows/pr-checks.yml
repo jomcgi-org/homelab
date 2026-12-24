@@ -212,6 +212,7 @@ jobs:
               --install_base="${install_base}" \
               --output_user_root="${out_root}" \
               query \
+              "--remote_cache=${endpoint}" \
               "--experimental_remote_downloader=\${WARM_BAZEL_REMOTE_DOWNLOADER}" \
               --experimental_remote_downloader_local_fallback \
               "--downloader_config=\${WARM_BAZEL_DOWNLOADER_CFG}" \
