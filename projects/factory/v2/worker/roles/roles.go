@@ -285,8 +285,19 @@ func (c *Config) NormalizeAndValidate() error {
 		if strings.TrimSpace(c.PushGuardURL) != "" {
 			return fmt.Errorf("worker config: intsec role %s forbids pushGuardUrl", c.Role)
 		}
-		if strings.TrimSpace(c.SessionMeshActorHost) != "" || len(c.SessionMeshAtespaces) > 0 {
-			return fmt.Errorf("worker config: intsec role %s forbids sessionMesh configuration", c.Role)
+		if c.Role == RoleIntsecApply {
+			if strings.TrimSpace(c.SessionMeshActorHost) != "" || len(c.SessionMeshAtespaces) > 0 {
+				return fmt.Errorf("worker config: intsec role %s forbids sessionMesh configuration", c.Role)
+			}
+		} else if strings.TrimSpace(c.SessionMeshActorHost) != "" || len(c.SessionMeshAtespaces) > 0 {
+			// RFC 1.1 §6 one-way security-audit write-down: intsec-runner may
+			// target session-mesh strictly for atespace factory-intsec.
+			if strings.TrimSpace(c.SessionMeshActorHost) == "" {
+				return fmt.Errorf("worker config: intsec role %s requires sessionMeshActorHost when sessionMeshAtespaces is set", c.Role)
+			}
+			if len(c.SessionMeshAtespaces) != 1 || strings.TrimSpace(c.SessionMeshAtespaces[0]) != NamespaceFactoryIntsec {
+				return fmt.Errorf("worker config: intsec role %s allows sessionMeshAtespaces [%q] only, got %v", c.Role, NamespaceFactoryIntsec, c.SessionMeshAtespaces)
+			}
 		}
 		if strings.TrimSpace(c.IntsecBundleBucket) == "" {
 			c.IntsecBundleBucket = "factory-intsec-bundles"
@@ -333,7 +344,7 @@ func (c *Config) NormalizeAndValidate() error {
 		if sp == "" {
 			return fmt.Errorf("worker config: sessionMeshAtespaces[%d] must be non-empty", i)
 		}
-		if sp == NamespaceFactoryIntsec {
+		if sp == NamespaceFactoryIntsec && c.Role != RoleIntsecRunner {
 			return fmt.Errorf("worker config: sessionMeshAtespaces forbids %q", NamespaceFactoryIntsec)
 		}
 		c.SessionMeshAtespaces[i] = sp

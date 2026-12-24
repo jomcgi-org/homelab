@@ -77,6 +77,10 @@ bridge:
   # in line with Discord.
   backfill:
     enabled: false
+  sessionMesh:
+    enabled: false
+    actorHost: session-mesh-session-mesh.session-mesh.svc
+    allowedAtespaces: []
   drainSeconds: 300
   catchUpWindow: 15m
   operatorUserIdKey: operator-user-id

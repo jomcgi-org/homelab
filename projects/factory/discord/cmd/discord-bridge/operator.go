@@ -13,10 +13,12 @@ import (
 )
 
 type directATEFactory struct {
-	ate    ateapi.ControlClient
-	stream *stream.Client
-	cfg    *discord.DirectAteConfig
-	log    *slog.Logger
+	ate                  ateapi.ControlClient
+	stream               *stream.Client
+	cfg                  *discord.DirectAteConfig
+	sessionMeshActorHost string
+	sessionMeshAtespaces []string
+	log                  *slog.Logger
 }
 
 func (f *directATEFactory) pool(name string, fallback discord.DirectAtePool) discord.DirectAtePool {
@@ -45,12 +47,14 @@ func (f *directATEFactory) poolByRef(atespace, poolName string) discord.DirectAt
 
 func (f *directATEFactory) runner(pool discord.DirectAtePool, prefix string, timeout time.Duration) *discord.DirectATERunner {
 	return &discord.DirectATERunner{
-		Pool:          pool,
-		ATEClient:     f.ate,
-		Stream:        f.stream,
-		Timeout:       timeout,
-		SessionPrefix: prefix,
-		Log:           f.log,
+		Pool:                 pool,
+		ATEClient:            f.ate,
+		Stream:               f.stream,
+		SessionMeshActorHost: f.sessionMeshActorHost,
+		SessionMeshAtespaces: f.sessionMeshAtespaces,
+		Timeout:              timeout,
+		SessionPrefix:        prefix,
+		Log:                  f.log,
 	}
 }
 

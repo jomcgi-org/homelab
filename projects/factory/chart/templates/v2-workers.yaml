@@ -66,6 +66,9 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- if $sm.allowedAtespaces }}
 {{- $_ := set $workerCfg "sessionMeshAtespaces" $sm.allowedAtespaces }}
 {{- end }}
+{{- else if and $sm.enabled $sm.intsecEnabled $spec.isIntsec }}
+{{- $_ := set $workerCfg "sessionMeshActorHost" (printf "%s.%s.svc.%s" ($sm.serviceName | default "session-mesh-session-mesh") ($sm.namespace | default "session-mesh") $.Values.clusterDomain) }}
+{{- $_ := set $workerCfg "sessionMeshAtespaces" (list "factory-intsec") }}
 {{- end }}
 {{- $_ := set $workerCfg "ateEndpoint" $ate.endpoint }}
 {{- $_ := set $workerCfg "ateServerName" $ate.serverName }}

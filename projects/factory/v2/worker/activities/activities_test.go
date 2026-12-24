@@ -720,4 +720,31 @@ func TestSessionMeshGrantAndEgressPolicyAllowlist(t *testing.T) {
 			t.Fatalf("%s expected 2 egress rules without session-mesh, got %d", sp, got)
 		}
 	}
+
+	// 3. Explicit intsec-runner opt-in (AllowIntsecSessionMesh + factory-intsec allowlist) enables session-mesh.
+	intsecActs := *acts
+	intsecActs.AllowIntsecSessionMesh = true
+	intsecActs.SessionMeshAtespaces = []string{"factory-intsec"}
+	idx := len(gotEnvs)
+	if _, err := intsecActs.ReserveGrant(ctx, activities.ReserveGrantInput{
+		TurnID:     "turn-mesh-intsec-allow",
+		Atespace:   "factory-intsec",
+		ActorName:  "turn-mesh-intsec-g1",
+		Assignment: &activities.TurnAssignment{CLI: "claude"},
+	}); err != nil {
+		t.Fatalf("ReserveGrant intsec allowlisted: %v", err)
+	}
+	if got := gotEnvs[idx]["SESSION_MESH_URL"]; got != wantURL {
+		t.Fatalf("intsec SESSION_MESH_URL = %q, want %q", got, wantURL)
+	}
+	pIdx := len(ateSrv.egressPolicies)
+	if err := intsecActs.CreateActorEgressPolicy(ctx, activities.CreateActorEgressPolicyInput{
+		Atespace:  "factory-intsec",
+		ActorName: "turn-mesh-intsec-g1",
+	}); err != nil {
+		t.Fatalf("CreateActorEgressPolicy intsec allowlisted: %v", err)
+	}
+	if got := len(ateSrv.egressPolicies[pIdx].GetEgressPolicy().GetRules()); got != 3 {
+		t.Fatalf("intsec expected 3 egress rules with session-mesh opt-in, got %d", got)
+	}
 }

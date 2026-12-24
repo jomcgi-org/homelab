@@ -655,3 +655,31 @@ def test_the_viewer_only_reads_the_banks_of_its_servers() -> None:
         assert not admits("GET", f"/v1/default/banks/{path}")
     assert not admits("GET", "/v1/default/banks")
     assert not admits("POST", "/mcp/")
+
+
+def test_session_mesh_caller_wiring_and_unsafe_isolation() -> None:
+    # Chart default keeps session-mesh off.
+    _, default_env = _bridge(_render())
+    assert "SESSION_MESH_ACTOR_HOST" not in default_env
+    assert "SESSION_MESH_ATESPACES" not in default_env
+
+    # Homelab deploy enables session-mesh for Bosun agent, operator, and explorer only.
+    _, deploy_env = _bridge(_render(use_deploy_values=True))
+    assert (
+        deploy_env["SESSION_MESH_ACTOR_HOST"]
+        == "session-mesh-session-mesh.session-mesh.svc"
+    )
+    assert (
+        deploy_env["SESSION_MESH_ATESPACES"]
+        == "factory-discord-agent,factory-discord-operator,discord-explorer"
+    )
+    assert "discord-unsafe" not in deploy_env["SESSION_MESH_ATESPACES"]
+    assert "factory-intsec" not in deploy_env["SESSION_MESH_ATESPACES"]
+
+    # Chart fails closed if discord-unsafe or factory-intsec is added.
+    for forbidden in ("discord-unsafe", "factory-intsec"):
+        with pytest.raises(subprocess.CalledProcessError):
+            _render(
+                "bridge.sessionMesh.enabled=true",
+                f"bridge.sessionMesh.allowedAtespaces={{{forbidden}}}",
+            )

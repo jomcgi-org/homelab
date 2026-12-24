@@ -324,3 +324,47 @@ func TestDirectATERunnerEgressPolicyIncludesFQDNAndBrokerAndRetriesColdStart(t *
 		t.Fatalf("resumedActors = %d, want 3 (2 retries + success)", len(ate.resumedActors))
 	}
 }
+
+func TestDirectATERunnerSessionMeshAllowlistAndUnsafeIsolation(t *testing.T) {
+	ate := &fakeATEControl{}
+	runner := &DirectATERunner{
+		ATEClient:            ate,
+		ArtifactsURL:         "http://factory-artifacts.factory.svc:8080",
+		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc",
+		SessionMeshAtespaces: []string{"factory-discord-agent", "factory-discord-operator", "discord-explorer", "discord-unsafe", "factory-intsec"},
+		ClusterDomain:        "cluster.test",
+	}
+	ateCtx := metadata.AppendToOutgoingContext(context.Background(), atePreviewHeader, "true")
+
+	// Allowlisted Bosun atespace gets port 4000 x-mesh-authorization rule (never Authorization).
+	if err := runner.ensureActorEgressPolicy(ateCtx, "factory-discord-agent", "bosun-1"); err != nil {
+		t.Fatalf("ensureActorEgressPolicy allowlisted: %v", err)
+	}
+	rules := ate.createdPolicies[0].GetEgressPolicy().GetRules()
+	if len(rules) != 3 {
+		t.Fatalf("allowlisted rules = %d, want 3 (artifacts + broker + session-mesh)", len(rules))
+	}
+	mesh := rules[2].GetHttp()
+	if got := mesh.GetHostnames(); len(got) != 2 || got[0] != "session-mesh-session-mesh.session-mesh.svc.cluster.test" || got[1] != "session-mesh-session-mesh.session-mesh.svc" {
+		t.Fatalf("mesh hostnames = %v", got)
+	}
+	if ports := mesh.GetPorts().GetNumbers(); len(ports) != 1 || ports[0] != 4000 {
+		t.Fatalf("mesh ports = %v, want [4000]", ports)
+	}
+	hdrs := mesh.GetEffects().GetReplaceHeaders()
+	if len(hdrs) != 1 || hdrs[0].GetHeader() != "x-mesh-authorization" || hdrs[0].GetPrefix() != "Bearer " ||
+		len(hdrs[0].GetActorJwt().GetAudiences()) != 1 || hdrs[0].GetActorJwt().GetAudiences()[0] != "session-mesh" {
+		t.Fatalf("mesh replace_headers = %+v", hdrs)
+	}
+
+	// discord-unsafe and factory-intsec are ALWAYS excluded even if listed.
+	for _, denied := range []string{"discord-unsafe", "factory-intsec", "discord-1501965852042330302"} {
+		idx := len(ate.createdPolicies)
+		if err := runner.ensureActorEgressPolicy(ateCtx, denied, "bosun-deny"); err != nil {
+			t.Fatalf("ensureActorEgressPolicy %s: %v", denied, err)
+		}
+		if got := len(ate.createdPolicies[idx].GetEgressPolicy().GetRules()); got != 2 {
+			t.Fatalf("%s rules = %d, want 2 without session-mesh", denied, got)
+		}
+	}
+}

@@ -53,7 +53,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b"
     "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-18"
+_PROVISION_JOB = "factory-v2-fork-provision-19"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -202,7 +202,7 @@ def _pool(filename: str, pool_name: str) -> dict:
             "storyboard-agent-v2",
             _CODEX_SEED_IMAGE,
         ),
-        ("intsec-v2", "factory-intsec", "intsec-v2", "intsec-v2", _CLAUDE_SEED_IMAGE),
+        ("intsec-v2", "factory-intsec", "intsec-v2-r2", "intsec-v2", _CLAUDE_SEED_IMAGE_R11),
     ],
 )
 def test_template_yaml_and_json_match_and_pin_published_v2_seed(
