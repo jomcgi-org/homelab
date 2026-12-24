@@ -11,9 +11,12 @@ TMPDIR_CHECK=$(mktemp -d)
 trap 'rm -rf "$TMPDIR_CHECK"' EXIT
 
 # Stub heavy/private external repos during graph queries so this check never
-# downloads private GHCR blobs (@mandoline_layer) or triggers intsec_toolchain's
-# ~500 MB go-mod-download + tar repository rule just to inspect workspace rdeps
-# of //bazel/tools/mandoline:layer (external repos cannot depend on //...).
+# downloads private GHCR blobs (@mandoline_layer), pulls multi-GB harness OCI
+# base images (@claude_harness_linux_amd64, @codex_harness_linux_amd64), or
+# triggers @intsec_toolchain's ~500 MB go-mod-download + tar repository rule
+# just to inspect workspace rdeps of //bazel/tools/mandoline:layer (external
+# repos cannot depend on //...). Use apparent names from MODULE.bazel so Bazel
+# resolves each to its exact canonical repo name and fails closed on typos.
 MANDOLINE_STUB="$TMPDIR_CHECK/mandoline_layer_stub"
 mkdir -p "$MANDOLINE_STUB"
 : >"$MANDOLINE_STUB/REPO.bazel"
@@ -26,6 +29,24 @@ cat >"$INTSEC_STUB/BUILD.bazel" <<'EOF'
 package(default_visibility = ["//visibility:public"])
 exports_files(["go.tar", "python.tar"])
 filegroup(name = "goproxy_layers", srcs = [])
+EOF
+
+CLAUDE_HARNESS_STUB="$TMPDIR_CHECK/claude_harness_stub"
+mkdir -p "$CLAUDE_HARNESS_STUB"
+: >"$CLAUDE_HARNESS_STUB/REPO.bazel"
+cat >"$CLAUDE_HARNESS_STUB/BUILD.bazel" <<'EOF'
+package(default_visibility = ["//visibility:public"])
+exports_files(["index.json"])
+filegroup(name = "claude_harness_linux_amd64", srcs = [])
+EOF
+
+CODEX_HARNESS_STUB="$TMPDIR_CHECK/codex_harness_stub"
+mkdir -p "$CODEX_HARNESS_STUB"
+: >"$CODEX_HARNESS_STUB/REPO.bazel"
+cat >"$CODEX_HARNESS_STUB/BUILD.bazel" <<'EOF'
+package(default_visibility = ["//visibility:public"])
+exports_files(["index.json"])
+filegroup(name = "codex_harness_linux_amd64", srcs = [])
 EOF
 
 # Retry `bazel query` on transient external/infrastructure exit codes.
@@ -47,8 +68,10 @@ bazel_query_retry() {
 			--noimplicit_deps \
 			--notool_deps \
 			--order_output=no \
-			"--override_repository=+private_oci_layer+mandoline_layer=$MANDOLINE_STUB" \
-			"--override_repository=+intsec_toolchain_layers+intsec_toolchain=$INTSEC_STUB" \
+			"--override_repository=mandoline_layer=$MANDOLINE_STUB" \
+			"--override_repository=intsec_toolchain=$INTSEC_STUB" \
+			"--override_repository=claude_harness_linux_amd64=$CLAUDE_HARNESS_STUB" \
+			"--override_repository=codex_harness_linux_amd64=$CODEX_HARNESS_STUB" \
 			2>"$stderr"; then
 			rm -f "$stderr"
 			return 0

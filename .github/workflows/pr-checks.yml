@@ -332,8 +332,10 @@ jobs:
           shellcheck_bin="$(find -L bazel-bin/external -path '*multitool*shellcheck*' -type f -perm /111 2>/dev/null | head -n 1 || true)"
           need_parity_build=0
           if [[ ! -x ./bazel-bin/projects/home-cluster/platform/network-policy/consumer_dns_inventory \
+            || ! -f ./bazel-bin/projects/home-cluster/platform/network-policy/.consumer_dns_inventory/bin/activate \
             || ! -x ./bazel-bin/projects/factory/reviewer/cmd/check-invariants/check-invariants_/check-invariants \
             || ! -x ./bazel-bin/bazel/tla/drift \
+            || ! -f ./bazel-bin/bazel/tla/.drift/bin/activate \
             || -z "${shellcheck_bin}" ]]; then
             need_parity_build=1
           elif ! git diff --quiet "${seed_commit}" HEAD -- \

@@ -182,6 +182,7 @@ if [[ "${warm_rc}" -ne 0 && "${warm_rc}" -ne 3 ]]; then
 		-- \
 		//projects/... \
 		//bazel/... \
+		-//bazel/tools/ci:shellcheck_test \
 		-//bazel/tools/mandoline/... \
 		-//projects/factory/mandoline:mandoline_test \
 		-//projects/factory/harness/... \
@@ -210,6 +211,7 @@ fi
 	"--remote_executor=${endpoint}" \
 	"--remote_cache=${endpoint}" \
 	"${downloader_flags[@]}" \
+	--experimental_check_output_files \
 	--remote_download_toplevel \
 	--lockfile_mode=update \
 	--repository_cache= \
