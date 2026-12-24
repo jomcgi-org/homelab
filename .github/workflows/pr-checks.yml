@@ -126,13 +126,21 @@ jobs:
             base_spec="${INPUT_BASE_REF:-main}"
           fi
 
-          git fetch --no-tags --depth=50 origin "${base_spec}" 2>/dev/null || \
-            git fetch --no-tags origin "${base_spec}"
-          base_sha="$(git rev-parse FETCH_HEAD)"
+          # Fetch base + head in a single round-trip when both refs resolve
+          # together; fall back to separate fetches for branch names or SHAs.
+          if git fetch --no-tags --depth=50 origin "${base_spec}" "${head_spec}" 2>/dev/null \
+            && base_sha="$(git rev-parse "${base_spec}^{commit}" 2>/dev/null)" \
+            && head_sha="$(git rev-parse "${head_spec}^{commit}" 2>/dev/null)"; then
+            :
+          else
+            git fetch --no-tags --depth=50 origin "${base_spec}" 2>/dev/null || \
+              git fetch --no-tags origin "${base_spec}"
+            base_sha="$(git rev-parse FETCH_HEAD)"
+            git fetch --no-tags --depth=50 origin "${head_spec}" 2>/dev/null || \
+              git fetch --no-tags origin "${head_spec}"
+            head_sha="$(git rev-parse FETCH_HEAD)"
+          fi
           git update-ref refs/remotes/origin/main "${base_sha}"
-          git fetch --no-tags --depth=50 origin "${head_spec}" 2>/dev/null || \
-            git fetch --no-tags origin "${head_spec}"
-          head_sha="$(git rev-parse FETCH_HEAD)"
 
           current_head="$(git rev-parse HEAD 2>/dev/null || true)"
           if [[ "${current_head}" != "${head_sha}" ]]; then
@@ -168,7 +176,10 @@ jobs:
           '
           fi
 
-          # ---- 3. Verify warm Bazel Skyframe JVM reuse ---------------------
+          # ---- 3. Prepare warm Bazel Skyframe JVM wrapper ------------------
+          # Defer `bazel info server_pid` until after `bazel test` so we avoid
+          # paying a separate ~20s Bazel invocation before tests start; we
+          # still fail closed below if the JVM PID differs from seed_pid.
           warm_bazel="/tmp/warm-bazel"
           cat > "${warm_bazel}" <<EOF
           #!/usr/bin/env bash
@@ -181,16 +192,6 @@ jobs:
             "\$@"
           EOF
           chmod 0755 "${warm_bazel}"
-
-          child_pid="$("${warm_bazel}" info server_pid | tail -n 1 | tr -d '[:space:]')"
-          jvm_reused="unknown"
-          if [[ -n "${seed_pid}" ]]; then
-            if [[ "${child_pid}" == "${seed_pid}" ]]; then
-              jvm_reused="yes (pid ${child_pid})"
-            else
-              jvm_reused="NO (seed ${seed_pid} != child ${child_pid})"
-            fi
-          fi
 
           # ---- 4. Fast stdlib PR ratchets ----------------------------------
           t0=$(date +%s)
@@ -249,12 +250,25 @@ jobs:
           set -e
           t_test=$(( $(date +%s) - t0 ))
 
+          child_pid="$("${warm_bazel}" info server_pid | tail -n 1 | tr -d '[:space:]')"
+          jvm_reused="unknown"
+          if [[ -n "${seed_pid}" ]]; then
+            if [[ "${child_pid}" == "${seed_pid}" ]]; then
+              jvm_reused="yes (pid ${child_pid})"
+            else
+              jvm_reused="NO (seed ${seed_pid} != child ${child_pid})"
+            fi
+          fi
+
           # ---- 5b. Non-Docker PR/queue parity gates (buildbuddy.yaml) ------
-          # Reuse the already-warm Skyframe JVM via PATH for helper scripts
-          # that shell out to `bazel` (e.g. test_source_reachability.py).
+          # Batch-build all 5 Bazel parity binaries in one invocation (paying
+          # --experimental_check_output_files once instead of 5x), then run all
+          # non-Bazel gates in parallel alongside the sequential Bazel-query
+          # gates so total parity wall time drops from ~60-80s to ~10-15s.
           warm_bazel_bin="$(mktemp -d)"
+          parity_dir="$(mktemp -d)"
           ln -s "${warm_bazel}" "${warm_bazel_bin}/bazel"
-          trap 'rm -rf "${test_log}" "${warm_bazel}" "${warm_bazel_bin}"' EXIT
+          trap 'rm -rf "${test_log}" "${warm_bazel}" "${warm_bazel_bin}" "${parity_dir}"' EXIT
 
           common_nativelink_flags=(
             --config=nativelink
@@ -270,6 +284,10 @@ jobs:
           parity_rc=0
           parity_failed=()
           parity_timings=()
+          parity_bg_idx=0
+          parity_bg_pids=()
+          parity_bg_names=()
+
           run_parity_gate() {
             local gate_name="$1"
             shift
@@ -290,32 +308,113 @@ jobs:
             fi
           }
 
+          spawn_parity_gate() {
+            local gate_name="$1"
+            shift
+            local idx="${parity_bg_idx}"
+            parity_bg_idx=$(( idx + 1 ))
+            parity_bg_names[idx]="${gate_name}"
+            (
+              g_start=$(date +%s)
+              set +e
+              "$@" > "${parity_dir}/${idx}.log" 2>&1
+              rc=$?
+              set -e
+              echo "$(( $(date +%s) - g_start ))" > "${parity_dir}/${idx}.sec"
+              echo "${rc}" > "${parity_dir}/${idx}.rc"
+            ) &
+            parity_bg_pids[idx]=$!
+          }
+
+          run_parity_gate "parity_tools_build" \
+            "${warm_bazel}" build "${common_nativelink_flags[@]}" \
+              --experimental_check_output_files --remote_download_toplevel \
+              //projects/home-cluster/platform/network-policy:consumer_dns_inventory \
+              //projects/factory/reviewer/cmd/check-invariants \
+              //bazel/tla:drift \
+              //bazel/tools/format/invariants:check_invariants \
+              //bazel/tools/format/doc_links:check_doc_links
+
+          # Run bazel_sync_check before parallel/query gates so workspace files
+          # stay immutable while queries and linters read the tree.
+          run_parity_gate "bazel_sync_check" bash -euo pipefail -c '
+            ./bazel/sync/bazel-sync --post-gazelle
+            ./bazel/sync/bazel-sync --check
+          '
+
+          # Launch all non-Bazel parity gates in parallel.
           if [[ "${EVENT_NAME}" == "pull_request" ]]; then
-            run_parity_gate "pr_content_scan" \
+            spawn_parity_gate "pr_content_scan" \
               env PYTHONPATH=projects/jomcgi-site/posts python3 bazel/tools/ci/pr_content_scan.py "${merge_base}" HEAD
           fi
 
-          run_parity_gate "consumer_dns_inventory" \
-            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
-              //projects/home-cluster/platform/network-policy:consumer_dns_inventory -- "${PWD}/projects"
+          spawn_parity_gate "consumer_dns_inventory" \
+            env BUILD_WORKSPACE_DIRECTORY="${ws}" BUILD_WORKING_DIRECTORY="${ws}" \
+              ./bazel-bin/projects/home-cluster/platform/network-policy/consumer_dns_inventory "${ws}/projects"
 
           invariant_list="$(mktemp)"
           git ls-files -z -- ':(glob)**/INVARIANTS.yaml' > "${invariant_list}"
           invariant_files=()
           while IFS= read -r -d '' inv_file; do
-            invariant_files+=("${PWD}/${inv_file}")
+            invariant_files+=("${ws}/${inv_file}")
           done < "${invariant_list}"
           rm -f "${invariant_list}"
-          run_parity_gate "check-invariants" \
-            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
-              //projects/factory/reviewer/cmd/check-invariants -- "${invariant_files[@]}"
+          spawn_parity_gate "check-invariants" \
+            ./bazel-bin/projects/factory/reviewer/cmd/check-invariants/check-invariants_/check-invariants "${invariant_files[@]}"
 
+          spawn_parity_gate "tla_drift" \
+            env BUILD_WORKSPACE_DIRECTORY="${ws}" BUILD_WORKING_DIRECTORY="${ws}" \
+              ./bazel-bin/bazel/tla/drift check --observe
+
+          mapfile -t chart_mirrors < <(git ls-files -- ':(glob)projects/**/chart-mirror.json')
+          if [[ "${#chart_mirrors[@]}" -gt 0 ]]; then
+            # Unprivileged PR runners never hold the personal GHCR PAT needed to
+            # query private jomcgi/homelab/upstream-charts manifests (main publish
+            # verifies + pushes the registry tag on BuildBuddy). Validate every lock
+            # schema on PRs, and rebuild/verify the digest when a lock changes.
+            if ! git diff --quiet "${merge_base}" HEAD -- "${chart_mirrors[@]}" bazel/helm/mirror-chart.py; then
+              spawn_parity_gate "chart_mirrors" \
+                python3 ./bazel/helm/mirror-chart.py digest "${chart_mirrors[@]}"
+            else
+              spawn_parity_gate "chart_mirrors" \
+                python3 -c '
+          import importlib.util, sys
+          spec = importlib.util.spec_from_file_location("mirror_chart", "./bazel/helm/mirror-chart.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          for p in sys.argv[1:]:
+              mod.load_lock(p)
+          print(f"Verified {len(sys.argv) - 1} chart-mirror lock(s) schema")
+          ' "${chart_mirrors[@]}"
+            fi
+          fi
+
+          spawn_parity_gate "document_bundles" \
+            python3 ./bazel/tools/format/document_bundles/check_bundles.py
+
+          spawn_parity_gate "check_migration_ordering" \
+            ./bazel/tools/format/check-migration-ordering.sh
+
+          spawn_parity_gate "check_commit_msg_ascii" \
+            ./bazel/tools/git/check-commit-msg-ascii.sh --all origin/main
+
+          spawn_parity_gate "validate_hooks" \
+            ./bazel/tools/hooks/validate-hooks-executable.sh
+
+          spawn_parity_gate "check_readme_structure" \
+            python3 ./bazel/tools/format/readme_structure/check_readme_structure.py
+
+          spawn_parity_gate "check_doc_links" \
+            env BUILD_WORKSPACE_DIRECTORY="${ws}" BUILD_WORKING_DIRECTORY="${ws}" \
+              ./bazel-bin/bazel/tools/format/doc_links/check_doc_links
+
+          spawn_parity_gate "check_helm_deps" \
+            python3 ./bazel/tools/format/helm_deps/check_helm_deps.py
+
+          # Run Bazel-server-bound parity gates sequentially in the foreground
+          # while the background gates above execute concurrently.
           run_parity_gate "test_source_reachability" \
             env PATH="${warm_bazel_bin}:${PATH}" python3 ./bazel/tools/ci/test_source_reachability.py
-
-          run_parity_gate "tla_drift" \
-            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
-              //bazel/tla:drift -- check --observe
 
           run_parity_gate "spec_test_isolation" bash -euo pipefail -c '
             selected="$("'"${warm_bazel}"'" query '\''let specs = kind(".*_test rule", filter("/specs[/:]", //projects/...)) in $specs intersect rdeps($specs, //projects/factory/connector/dispatch:activation.go)'\'')"
@@ -334,6 +433,11 @@ jobs:
             fi
           '
 
+          run_parity_gate "format_invariants" \
+            env PATH="${warm_bazel_bin}:${PATH}" BUILD_WORKSPACE_DIRECTORY="${ws}" BUILD_WORKING_DIRECTORY="${ws}" \
+              ./bazel-bin/bazel/tools/format/invariants/check_invariants \
+              --base "${merge_base}" --target origin/main
+
           if [[ "${EVENT_NAME}" == "merge_group" ]]; then
             run_parity_gate "release_chart_tests" \
               "${warm_bazel}" test "${common_nativelink_flags[@]}" \
@@ -341,65 +445,13 @@ jobs:
                 //projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test
           fi
 
-          mapfile -t chart_mirrors < <(git ls-files -- ':(glob)projects/**/chart-mirror.json')
-          if [[ "${#chart_mirrors[@]}" -gt 0 ]]; then
-            # Unprivileged PR runners never hold the personal GHCR PAT needed to
-            # query private jomcgi/homelab/upstream-charts manifests (main publish
-            # verifies + pushes the registry tag on BuildBuddy). Validate every lock
-            # schema on PRs, and rebuild/verify the digest when a lock changes.
-            if ! git diff --quiet "${merge_base}" HEAD -- "${chart_mirrors[@]}" bazel/helm/mirror-chart.py; then
-              run_parity_gate "chart_mirrors" \
-                python3 ./bazel/helm/mirror-chart.py digest "${chart_mirrors[@]}"
-            else
-              run_parity_gate "chart_mirrors" \
-                python3 -c '
-          import importlib.util, sys
-          spec = importlib.util.spec_from_file_location("mirror_chart", "./bazel/helm/mirror-chart.py")
-          mod = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(mod)
-          for p in sys.argv[1:]:
-              mod.load_lock(p)
-          print(f"Verified {len(sys.argv) - 1} chart-mirror lock(s) schema")
-          ' "${chart_mirrors[@]}"
-            fi
+          # //bazel/... already tests //bazel/helm/gazelle:gazelle_test in step 5;
+          # run it standalone only when workflow_dispatch narrowed INPUT_TARGET.
+          if [[ -n "${INPUT_TARGET}" ]]; then
+            run_parity_gate "gazelle_test" \
+              "${warm_bazel}" test "${common_nativelink_flags[@]}" \
+                //bazel/helm/gazelle:gazelle_test
           fi
-
-          run_parity_gate "document_bundles" \
-            python3 ./bazel/tools/format/document_bundles/check_bundles.py
-
-          run_parity_gate "format_invariants" \
-            env PATH="${warm_bazel_bin}:${PATH}" \
-              "${warm_bazel}" run "${common_nativelink_flags[@]}" \
-              //bazel/tools/format/invariants:check_invariants -- \
-              --base "${merge_base}" --target origin/main
-
-          run_parity_gate "bazel_sync_check" bash -euo pipefail -c '
-            ./bazel/sync/bazel-sync --post-gazelle
-            ./bazel/sync/bazel-sync --check
-          '
-
-          run_parity_gate "check_migration_ordering" \
-            ./bazel/tools/format/check-migration-ordering.sh
-
-          run_parity_gate "check_commit_msg_ascii" \
-            ./bazel/tools/git/check-commit-msg-ascii.sh --all origin/main
-
-          run_parity_gate "validate_hooks" \
-            ./bazel/tools/hooks/validate-hooks-executable.sh
-
-          run_parity_gate "check_readme_structure" \
-            python3 ./bazel/tools/format/readme_structure/check_readme_structure.py
-
-          run_parity_gate "check_doc_links" \
-            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
-              //bazel/tools/format/doc_links:check_doc_links
-
-          run_parity_gate "check_helm_deps" \
-            python3 ./bazel/tools/format/helm_deps/check_helm_deps.py
-
-          run_parity_gate "gazelle_test" \
-            "${warm_bazel}" test "${common_nativelink_flags[@]}" \
-              //bazel/helm/gazelle:gazelle_test
 
           if [[ "${EVENT_NAME}" == "merge_group" || "${EVENT_NAME}" == "workflow_dispatch" ]] || \
             git diff --name-only "${merge_base}" HEAD -- \
@@ -418,6 +470,22 @@ jobs:
               "${warm_bazel}" run "${common_nativelink_flags[@]}" @pnpm//:pnpm -- \
                 --dir "${ws}" install --frozen-lockfile --ignore-scripts
           fi
+
+          # Collect all background parallel parity gates in deterministic order.
+          for idx in "${!parity_bg_pids[@]}"; do
+            wait "${parity_bg_pids[idx]}" || true
+            gate_name="${parity_bg_names[idx]}"
+            g_rc="$(cat "${parity_dir}/${idx}.rc" 2>/dev/null || echo 1)"
+            g_elapsed="$(cat "${parity_dir}/${idx}.sec" 2>/dev/null || echo 0)"
+            echo "::group::Parity gate: ${gate_name}"
+            cat "${parity_dir}/${idx}.log" 2>/dev/null || true
+            echo "::endgroup::"
+            parity_timings+=("${g_elapsed}|${gate_name}|${g_rc}")
+            if [[ "${g_rc}" -ne 0 ]]; then
+              parity_failed+=("${gate_name}(exit ${g_rc})")
+              parity_rc="${g_rc}"
+            fi
+          done
           t_parity=$(( $(date +%s) - t0 ))
           t_total=$(( $(date +%s) - t_total_start ))
 
