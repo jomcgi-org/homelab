@@ -102,7 +102,7 @@ agents:
     atespace: factory-r-homelab-planner
     poolNamespace: substrate-planner-v2
     pool: planner-v2
-    actorTemplate: planner-v2
+    actorTemplate: planner-v2-r2
     poolClass: systrap
     temporalNamespace: factory
     taskQueue: author-runner
