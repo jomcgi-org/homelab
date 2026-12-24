@@ -15,7 +15,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: roam
-    targetRevision: 0.4.2
+    targetRevision: 0.7.0
     helm:
       releaseName: roam
       valuesObject:
