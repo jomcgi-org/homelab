@@ -53,6 +53,7 @@ py_test(
         "onepassword/values.yaml",
         "resources/kustomization.yaml",
         "resources/network-policy.yaml",
+        "resources/rbac.yaml",
         "resources/secret_init.py",
         "resources/secrets.yaml",
         "resources/tls.yaml",

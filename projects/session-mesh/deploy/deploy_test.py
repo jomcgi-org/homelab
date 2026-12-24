@@ -309,6 +309,25 @@ def test_secrets_and_secret_init_are_scoped_and_idempotent():
     assert pub_entry["use"] == "sig"
     assert "d" not in pub_entry
 
+    rbac = list(yaml.safe_load_all((DEPLOY / "resources/rbac.yaml").read_text()))
+    rbac_by_key = {(d["kind"], d["metadata"]["name"]): d for d in rbac}
+    assert rbac_by_key["ClusterRole", "broker-meter-tokenreview"]["rules"] == [
+        {
+            "apiGroups": ["authentication.k8s.io"],
+            "resources": ["tokenreviews"],
+            "verbs": ["create"],
+        }
+    ]
+    assert rbac_by_key["ClusterRoleBinding", "broker-meter-tokenreview"][
+        "subjects"
+    ] == [
+        {
+            "kind": "ServiceAccount",
+            "name": "broker-meter",
+            "namespace": NAMESPACE,
+        }
+    ]
+
 
 def _peers(rules, direction):
     """Accept only one endpoint or entity selector per rule and explicit port lists."""
