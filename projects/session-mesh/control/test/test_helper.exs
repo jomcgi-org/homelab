@@ -11,7 +11,7 @@ defmodule Mesh.TestSupport do
 
     opts =
       Mesh.Supervisor.names(namespace) ++
-        [config: config, initial_policy: policy(), port: 0] ++ options
+        [config: config, initial_policy: policy(), port: 0, sink_fun: fn _ -> :ok end] ++ options
 
     sup = start_supervised!({Mesh.Supervisor, opts})
     a = principal("a", "client")
