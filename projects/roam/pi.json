@@ -1,0 +1,20 @@
+{
+  "plugins": {
+    "updateChecks": false,
+    "off": [
+      "pi.radius",
+      "pi.ssh",
+      "pi.ports",
+      "pi.terminals",
+      "pi.coding",
+      "pi.onboarding",
+      "pi.agent-to-agent",
+      "pi.subagents",
+      "pi.mcp",
+      "pi.shell-env",
+      "pi.git",
+      "pi.vcs",
+      "pi.debug"
+    ]
+  }
+}

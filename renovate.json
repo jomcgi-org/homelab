@@ -424,6 +424,15 @@
         "docker.io/cloudflare/cloudflared"
       ],
       "groupName": "cloudflared"
+    },
+    {
+      "description": "Keep Pi Roam, Chord, Durable, and Elanor pinned as one manually verified release train.",
+      "matchFileNames": [
+        "projects/roam/package.json",
+        "projects/roam/pnpm-lock.yaml",
+        "projects/roam/plugins/**"
+      ],
+      "enabled": false
     }
   ],
   "automergeType": "pr",

@@ -270,6 +270,17 @@ spec:
             - port: "8080"
               protocol: TCP
     {{- end }}
+    {{- if .Values.roam.enabled }}
+    # Isolated Stage R0 Pi Roam host (roam-route.yaml).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.roam.namespace }}
+            app.kubernetes.io/name: {{ .Values.roam.service }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.roam.port | quote }}
+              protocol: TCP
+    {{- end }}
 ---
 # The trust-sync Job reads the internal CA Secret and publishes it to the edge
 # ConfigMap and ClusterTrustBundle; it talks only to the Kubernetes API server.

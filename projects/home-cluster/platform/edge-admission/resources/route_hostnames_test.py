@@ -22,6 +22,7 @@ EDGE_HOSTNAMES = (
     "hindsight.jomcgi.dev",
     "github-hooks.jomcgi.dev",
     "grimoire.jomcgi.dev",
+    "roam.jomcgi.dev",
 )
 
 

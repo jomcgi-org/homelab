@@ -1452,3 +1452,97 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
         ],
         "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
     } in egress
+
+
+def test_roam_is_staged_off_by_default(docs):
+    assert ("HTTPRoute", "roam") not in docs
+    assert ("SecurityPolicy", "roam-admins") not in docs
+
+
+def test_roam_enabled_enforces_admins_headers_and_strict_widget_csp():
+    result = subprocess.run(
+        [
+            os.environ["HELM_BIN"],
+            "template",
+            "edge",
+            str(Path(__file__).parent),
+            "--namespace",
+            "edge",
+            "--set",
+            "roam.enabled=true",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    enabled_docs = {
+        (d["kind"], d["metadata"]["name"]): d
+        for d in yaml.safe_load_all(result.stdout)
+        if d
+    }
+    route = enabled_docs["HTTPRoute", "roam"]["spec"]
+    assert route["hostnames"] == ["roam.jomcgi.dev"]
+    rules = {r["name"]: r for r in route["rules"]}
+    assert set(rules) == {"widget-frame", "app"}
+    assert rules["widget-frame"]["timeouts"] == {
+        "request": "0s",
+        "backendRequest": "0s",
+    }
+    assert rules["app"]["timeouts"] == {"request": "0s", "backendRequest": "0s"}
+
+    wf_resp = next(
+        f["responseHeaderModifier"]
+        for f in rules["widget-frame"]["filters"]
+        if f["type"] == "ResponseHeaderModifier"
+    )
+    wf_headers = {h["name"]: h["value"] for h in wf_resp["set"]}
+    assert "connect-src 'none'" in wf_headers["Content-Security-Policy"]
+    assert "https://artifact.jomcgi.dev/_lib/" in wf_headers["Content-Security-Policy"]
+    assert "sandbox allow-scripts allow-modals" in wf_headers["Content-Security-Policy"]
+    assert wf_resp["remove"] == ["Set-Cookie", "Access-Control-Allow-Origin"]
+
+    gateway = enabled_docs["SecurityPolicy", "edge-authentik-oidc"]["spec"]
+    policy = enabled_docs["SecurityPolicy", "roam-admins"]["spec"]
+    assert policy["mergeType"] == "JSONMerge"
+    assert "oidc" not in policy
+    assert policy["authorization"]["defaultAction"] == "Deny"
+    assert policy["authorization"]["rules"] == [
+        {
+            "name": "allow-admins",
+            "action": "Allow",
+            "principal": {
+                "jwt": {
+                    "provider": "authentik",
+                    "claims": [
+                        {
+                            "name": "groups",
+                            "valueType": "StringArray",
+                            "values": ["authentik Admins"],
+                        }
+                    ],
+                }
+            },
+        }
+    ]
+    expected_jwt = deepcopy(gateway["jwt"])
+    expected_jwt["providers"][0]["claimToHeaders"].extend(
+        [
+            {"claim": "sub", "header": "X-Roam-User"},
+            {"claim": "name", "header": "X-Roam-Name"},
+            {"claim": "edge_groups", "header": "X-Roam-Groups"},
+        ]
+    )
+    assert policy["jwt"] == expected_jwt
+
+    egress = enabled_docs["CiliumNetworkPolicy", "proxy"]["spec"]["egress"]
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "roam",
+                    "app.kubernetes.io/name": "roam",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "8799", "protocol": "TCP"}]}],
+    } in egress

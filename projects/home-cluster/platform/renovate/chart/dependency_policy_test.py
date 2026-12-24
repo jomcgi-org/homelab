@@ -676,6 +676,10 @@ def test_active_managers_and_upstream_chart_updates_remain_available():
             "are not upgrade targets."
         ),
         "First-party image versions are published and promoted by CI and Kargo.",
+        (
+            "Keep Pi Roam, Chord, Durable, and Elanor pinned as one manually "
+            "verified release train."
+        ),
     ]
 
 

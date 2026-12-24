@@ -1,0 +1,194 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import net from "node:net";
+import test from "node:test";
+import {
+  buildWidgetCsp,
+  createProxyServer,
+  isInvitePath,
+  isWidgetFramePath,
+  normalizeHost,
+} from "./proxy.mjs";
+
+function listen(server) {
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      resolve(addr.port);
+    });
+  });
+}
+
+function request(port, { method = "GET", path = "/", headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { hostname: "127.0.0.1", port, method, path, headers },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString("utf8"),
+          }),
+        );
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+test("normalizeHost accepts valid hostnames and rejects invalid input", () => {
+  assert.equal(normalizeHost("Roam.Jomcgi.Dev"), "roam.jomcgi.dev");
+  assert.throws(() => normalizeHost("https://roam.jomcgi.dev"));
+  assert.throws(() => normalizeHost(""));
+});
+
+test("path helpers classify widget frames and invite paths", () => {
+  assert.equal(
+    isWidgetFramePath("/x/pi.html-widgets/frame/ws/w1/1?pi-roam-token=x"),
+    true,
+  );
+  assert.equal(isWidgetFramePath("/_pi-roam/signed-in"), false);
+  assert.equal(isInvitePath("/_pi-roam/invite/abc"), true);
+  assert.equal(isInvitePath("/_p4/invite/abc"), true);
+  assert.equal(isInvitePath("/_pi-roam/sign-in/authentik/"), false);
+});
+
+test("proxy enforces host, injects secret, blocks invites, and tightens widget CSP", async (t) => {
+  const seen = [];
+  const upstream = http.createServer((req, res) => {
+    seen.push({ url: req.url, headers: req.headers });
+    if (req.url?.startsWith("/x/pi.html-widgets/frame/")) {
+      res.writeHead(200, {
+        "content-type": "text/html",
+        "content-security-policy": "connect-src https:; script-src https:",
+        "set-cookie": "bad=1",
+        "access-control-allow-origin": "*",
+      });
+      res.end("<html>widget</html>");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({ ok: true, secret: req.headers["x-roam-proxy-secret"] }),
+    );
+  });
+  const upstreamPort = await listen(upstream);
+  t.after(() => upstream.close());
+
+  let ready = false;
+  const proxy = createProxyServer({
+    publicHost: "roam.jomcgi.dev",
+    upstreamPort,
+    proxySecret: "internal-secret-value",
+    disableInvites: true,
+    widgetLibsOrigin: "https://artifact.jomcgi.dev/_lib/",
+    isReady: () => ready,
+  });
+  const proxyPort = await listen(proxy);
+  t.after(() => proxy.close());
+
+  // Health and readiness probes work without Host match.
+  assert.equal((await request(proxyPort, { path: "/healthz" })).status, 200);
+  assert.equal((await request(proxyPort, { path: "/readyz" })).status, 503);
+  ready = true;
+  assert.equal((await request(proxyPort, { path: "/readyz" })).status, 200);
+
+  // Wrong Host is refused with 421.
+  const wrongHost = await request(proxyPort, {
+    path: "/",
+    headers: { host: "evil.example" },
+  });
+  assert.equal(wrongHost.status, 421);
+
+  // Invite paths are blocked when disableInvites is true.
+  const invite = await request(proxyPort, {
+    path: "/_pi-roam/invite/token123",
+    headers: { host: "roam.jomcgi.dev" },
+  });
+  assert.equal(invite.status, 403);
+
+  // Spoofed proxy secret from caller is stripped and replaced with real secret.
+  const ok = await request(proxyPort, {
+    path: "/_pi-roam/sign-in/authentik/",
+    headers: {
+      host: "roam.jomcgi.dev",
+      "x-roam-proxy-secret": "spoofed",
+      "x-roam-user": "joe-1",
+    },
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(JSON.parse(ok.body).secret, "internal-secret-value");
+
+  // Widget frame responses get strict CSP (connect-src 'none') and no Set-Cookie/ACAO.
+  const widget = await request(proxyPort, {
+    path: "/x/pi.html-widgets/frame/ws/w1/1?pi-roam-token=t",
+    headers: { host: "roam.jomcgi.dev" },
+  });
+  assert.equal(widget.status, 200);
+  assert.equal(
+    widget.headers["content-security-policy"],
+    buildWidgetCsp("https://artifact.jomcgi.dev/_lib/"),
+  );
+  assert.ok(
+    widget.headers["content-security-policy"].includes("connect-src 'none'"),
+  );
+  assert.equal(widget.headers["set-cookie"], undefined);
+  assert.equal(widget.headers["access-control-allow-origin"], undefined);
+});
+
+test("proxy forwards WebSocket upgrades with secret and rejects wrong host", async (t) => {
+  const upstream = http.createServer();
+  upstream.on("upgrade", (req, socket) => {
+    const secret = req.headers["x-roam-proxy-secret"] ?? "";
+    const proto = req.headers["sec-websocket-protocol"] ?? "";
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Seen-Secret: ${secret}\r\nX-Seen-Proto: ${proto}\r\n\r\n`,
+    );
+    socket.end();
+  });
+  const upstreamPort = await listen(upstream);
+  t.after(() => upstream.close());
+
+  const proxy = createProxyServer({
+    publicHost: "roam.jomcgi.dev",
+    upstreamPort,
+    proxySecret: "ws-secret",
+  });
+  const proxyPort = await listen(proxy);
+  t.after(() => proxy.close());
+
+  const rawUpgrade = (hostHeader) =>
+    new Promise((resolve, reject) => {
+      const sock = net.connect(proxyPort, "127.0.0.1", () => {
+        sock.write(
+          [
+            "GET /chord HTTP/1.1",
+            `Host: ${hostHeader}`,
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+            "Sec-WebSocket-Version: 13",
+            "Sec-WebSocket-Protocol: chord, pi.token.abc",
+            "X-Roam-Proxy-Secret: spoof",
+            "\r\n",
+          ].join("\r\n"),
+        );
+      });
+      const chunks = [];
+      sock.on("data", (c) => chunks.push(c));
+      sock.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+      sock.on("error", reject);
+    });
+
+  const denied = await rawUpgrade("other.example");
+  assert.ok(denied.startsWith("HTTP/1.1 421"));
+
+  const upgraded = await rawUpgrade("roam.jomcgi.dev");
+  assert.ok(upgraded.startsWith("HTTP/1.1 101"));
+  assert.ok(upgraded.includes("X-Seen-Secret: ws-secret"));
+  assert.ok(upgraded.includes("X-Seen-Proto: chord, pi.token.abc"));
+});

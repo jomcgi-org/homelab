@@ -1,0 +1,92 @@
+{{- /*
+Isolated Stage R0 Pi Roam host at roam.jomcgi.dev (projects/roam).
+Admins-only in R0 via JSONMerge onto the gateway-wide edge-authentik-oidc
+policy, forwarding verified sub, name and edge_groups headers for the
+homelab.edgeauth sign-in provider plugin. WebSocket connections use 0s
+timeouts, and widget frames under /x/pi.html-widgets/frame/ receive a strict
+CSP (connect-src 'none', pinned libraries from artifact.jomcgi.dev/_lib/ only).
+*/}}
+{{- if .Values.roam.enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: roam
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+      sectionName: http
+  hostnames: [{{ .Values.roam.hostname }}]
+  rules:
+    - name: widget-frame
+      matches:
+        - path:
+            type: PathPrefix
+            value: /x/pi.html-widgets/frame/
+      timeouts:
+        request: "0s"
+        backendRequest: "0s"
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove: [Cookie, Authorization, X-Roam-Proxy-Secret]
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Content-Security-Policy
+                value: {{ .Values.roam.widgetContentSecurityPolicy | quote }}
+              - name: X-Content-Type-Options
+                value: nosniff
+              - name: Referrer-Policy
+                value: no-referrer
+              - name: X-Frame-Options
+                value: SAMEORIGIN
+            remove: [Set-Cookie, Access-Control-Allow-Origin]
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ .Values.roam.service }}
+          namespace: {{ .Values.roam.namespace }}
+          port: {{ .Values.roam.port }}
+          weight: 1
+    - name: app
+      matches:
+        - path:
+            type: PathPrefix
+            value: /
+      timeouts:
+        request: "0s"
+        backendRequest: "0s"
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove: [Cookie, X-Roam-Proxy-Secret]
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ .Values.roam.service }}
+          namespace: {{ .Values.roam.namespace }}
+          port: {{ .Values.roam.port }}
+          weight: 1
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: roam-admins
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: roam
+  # Keep the gateway policy's OIDC sign-in and restrict this host to authentik
+  # Admins while forwarding verified identity claims to homelab.edgeauth.
+  mergeType: JSONMerge
+  {{- include "edge.operatorAuthorization" (dict "Values" .Values "adminOnly" true "extraClaimToHeaders" (list (dict "claim" "sub" "header" "X-Roam-User") (dict "claim" "name" "header" "X-Roam-Name") (dict "claim" "edge_groups" "header" "X-Roam-Groups"))) | nindent 2 }}
+{{- end }}

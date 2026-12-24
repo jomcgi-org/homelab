@@ -384,6 +384,15 @@ spec:
         !has(object.spec.hostnames) ||
         !object.spec.hostnames.exists(h, h == 'grimoire.jomcgi.dev')
       message: Only the edge namespace may route grimoire.jomcgi.dev.
+    # Its route enforces Authentik admins-only sign-in and strict widget CSP
+    # for the isolated Pi Roam host (edge chart, roam-route.yaml).
+    - expression: >-
+        request.namespace == 'edge' ||
+        !has(object.spec.hostnames) ||
+        !object.spec.hostnames.exists(h, h == 'roam.jomcgi.dev')
+      message: Only the edge namespace may route roam.jomcgi.dev.
+    - expression: request.namespace != 'roam'
+      message: The roam namespace may not create routes.
     - expression: >-
         request.namespace in ['edge', 'factory-landing'] ||
         !has(object.spec.hostnames) ||
@@ -397,7 +406,7 @@ spec:
            'factory-grafana.jomcgi.dev', 'factory-runbooks.jomcgi.dev',
            'factory-kube.jomcgi.dev', 'scotland-mcp.jomcgi.dev', 't3.jomcgi.dev', 'home.jomcgi.dev',
            'artifact.jomcgi.dev', 'hindsight.jomcgi.dev', 'github-hooks.jomcgi.dev',
-           'grimoire.jomcgi.dev']))
+           'grimoire.jomcgi.dev', 'roam.jomcgi.dev']))
       message: Routes in edge must name only its assigned hostnames.
     - expression: >-
         request.namespace != 'grimoire' ||

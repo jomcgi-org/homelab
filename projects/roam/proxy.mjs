@@ -1,0 +1,317 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { cpSync, mkdirSync, rmSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HOST_PATTERN =
+  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$/;
+
+export const WIDGET_FRAME_PREFIX = "/x/pi.html-widgets/frame/";
+export const INVITE_PREFIXES = ["/_pi-roam/invite/", "/_p4/invite/"];
+
+export function buildWidgetCsp(libsOrigin) {
+  const libSrc = libsOrigin ? ` ${libsOrigin}` : "";
+  return [
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'${libSrc}`,
+    `style-src 'unsafe-inline'${libSrc}`,
+    "img-src data: blob:",
+    `font-src data:${libSrc}`,
+    "media-src data: blob:",
+    "connect-src 'none'",
+    "worker-src blob:",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "sandbox allow-scripts allow-modals",
+    "frame-ancestors 'self'",
+  ].join("; ");
+}
+
+export function normalizeHost(raw) {
+  const host = (raw ?? "").trim().toLowerCase();
+  if (!HOST_PATTERN.test(host)) {
+    throw new Error(`Invalid PI_ROAM_PUBLIC_HOST: ${JSON.stringify(raw)}`);
+  }
+  return host;
+}
+
+export function isInvitePath(urlPath) {
+  const clean = urlPath.split("?")[0];
+  return INVITE_PREFIXES.some(
+    (prefix) => clean === prefix.slice(0, -1) || clean.startsWith(prefix),
+  );
+}
+
+export function isWidgetFramePath(urlPath) {
+  const clean = urlPath.split("?")[0];
+  return clean.startsWith(WIDGET_FRAME_PREFIX);
+}
+
+export function sanitizeForwardHeaders(rawHeaders, proxySecret) {
+  const headers = {};
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    if (value === undefined) continue;
+    const lower = key.toLowerCase();
+    if (lower === "x-roam-proxy-secret") continue;
+    headers[lower] = value;
+  }
+  headers["x-roam-proxy-secret"] = proxySecret;
+  return headers;
+}
+
+export function createProxyServer({
+  publicHost,
+  upstreamHost = "127.0.0.1",
+  upstreamPort,
+  proxySecret,
+  disableInvites = true,
+  widgetLibsOrigin = "https://artifact.jomcgi.dev/_lib/",
+  isReady = () => true,
+}) {
+  const expectedHost = normalizeHost(publicHost);
+  const widgetCsp = buildWidgetCsp(widgetLibsOrigin);
+
+  const server = http.createServer((req, res) => {
+    const urlPath = req.url ?? "/";
+    const cleanPath = urlPath.split("?")[0];
+
+    if (cleanPath === "/healthz") {
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end("ok\n");
+      return;
+    }
+    if (cleanPath === "/readyz") {
+      if (isReady()) {
+        res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+        res.end("ready\n");
+      } else {
+        res.writeHead(503, { "content-type": "text/plain; charset=utf-8" });
+        res.end("starting\n");
+      }
+      return;
+    }
+
+    const reqHost = (req.headers.host ?? "").trim().toLowerCase();
+    if (reqHost !== expectedHost) {
+      res.writeHead(421, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Misdirected Request\n");
+      return;
+    }
+
+    if (disableInvites && isInvitePath(urlPath)) {
+      res.writeHead(403, {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      res.end("Invites are disabled on this Pi Roam host.\n");
+      return;
+    }
+
+    const headers = sanitizeForwardHeaders(req.headers, proxySecret);
+    const upstreamReq = http.request(
+      {
+        hostname: upstreamHost,
+        port: upstreamPort,
+        method: req.method,
+        path: urlPath,
+        headers,
+      },
+      (upstreamRes) => {
+        const outHeaders = { ...upstreamRes.headers };
+        if (isWidgetFramePath(urlPath)) {
+          outHeaders["content-security-policy"] = widgetCsp;
+          outHeaders["x-content-type-options"] = "nosniff";
+          outHeaders["referrer-policy"] = "no-referrer";
+          outHeaders["x-frame-options"] = "SAMEORIGIN";
+          delete outHeaders["set-cookie"];
+          delete outHeaders["access-control-allow-origin"];
+        }
+        res.writeHead(upstreamRes.statusCode ?? 502, outHeaders);
+        upstreamRes.pipe(res);
+      },
+    );
+
+    upstreamReq.on("error", () => {
+      if (!res.headersSent) {
+        res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+        res.end("Bad Gateway\n");
+      } else {
+        res.destroy();
+      }
+    });
+
+    req.pipe(upstreamReq);
+  });
+
+  server.on("upgrade", (req, socket, head) => {
+    const urlPath = req.url ?? "/";
+    const reqHost = (req.headers.host ?? "").trim().toLowerCase();
+    if (reqHost !== expectedHost) {
+      socket.write(
+        "HTTP/1.1 421 Misdirected Request\r\nConnection: close\r\n\r\n",
+      );
+      socket.destroy();
+      return;
+    }
+
+    const headers = sanitizeForwardHeaders(req.headers, proxySecret);
+    const upstream = net.connect(upstreamPort, upstreamHost, () => {
+      const lines = [`${req.method} ${urlPath} HTTP/${req.httpVersion}`];
+      for (const [k, v] of Object.entries(headers)) {
+        if (Array.isArray(v)) {
+          for (const item of v) lines.push(`${k}: ${item}`);
+        } else {
+          lines.push(`${k}: ${v}`);
+        }
+      }
+      upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+      if (head && head.length > 0) upstream.write(head);
+      upstream.pipe(socket);
+      socket.pipe(upstream);
+    });
+
+    upstream.on("error", () => {
+      socket.destroy();
+    });
+    socket.on("error", () => {
+      upstream.destroy();
+    });
+  });
+
+  return server;
+}
+
+function syncStaticAssets(piDir, appRoot) {
+  mkdirSync(path.join(piDir, "plugins"), { recursive: true });
+  const piJsonSrc =
+    process.env.PI_ROAM_CONFIG_FILE || path.join(appRoot, "pi.json");
+  cpSync(piJsonSrc, path.join(piDir, "pi.json"), { force: true });
+
+  const pluginSrc = path.join(appRoot, "plugins", "homelab-edgeauth");
+  const pluginDst = path.join(piDir, "plugins", "homelab-edgeauth");
+  rmSync(pluginDst, { recursive: true, force: true });
+  cpSync(pluginSrc, pluginDst, { recursive: true, force: true });
+}
+
+async function probeUpstream(port) {
+  return new Promise((resolve) => {
+    const req = http.get(
+      { hostname: "127.0.0.1", port, path: "/", timeout: 1000 },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode !== undefined && res.statusCode < 500);
+      },
+    );
+    req.on("error", () => resolve(false));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
+async function main() {
+  const appRoot = path.dirname(fileURLToPath(import.meta.url));
+  const listenPort = Number(process.env.PORT || "8799");
+  const internalPort = Number(process.env.PI_ROAM_INTERNAL_PORT || "8798");
+  const piDir = process.env.PI_ROAM_DIR || "/data/pi";
+  const publicHost = normalizeHost(process.env.PI_ROAM_PUBLIC_HOST);
+  const disableInvites = process.env.PI_ROAM_DISABLE_INVITES !== "false";
+  const widgetLibsOrigin =
+    process.env.PI_ROAM_WIDGET_LIBS_ORIGIN ??
+    "https://artifact.jomcgi.dev/_lib/";
+  const proxySecret =
+    process.env.PI_ROAM_PROXY_NONCE || randomBytes(32).toString("hex");
+
+  syncStaticAssets(piDir, appRoot);
+
+  const piRoamBin =
+    process.env.PI_ROAM_BIN ||
+    path.join(
+      appRoot,
+      "node_modules",
+      "@earendil-works",
+      "pi-roam",
+      "dist",
+      "pi-roam.js",
+    );
+
+  let ready = false;
+  const child = spawn(
+    process.execPath,
+    [piRoamBin, "server", "--dir", piDir, "--port", String(internalPort)],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        HOME: process.env.HOME || "/tmp",
+        PI_ROAM_PUBLIC_HOST: publicHost,
+        PI_ROAM_PROXY_NONCE: proxySecret,
+      },
+    },
+  );
+
+  const probeTimer = setInterval(async () => {
+    ready = await probeUpstream(internalPort);
+  }, 1000);
+  probeTimer.unref();
+
+  const server = createProxyServer({
+    publicHost,
+    upstreamPort: internalPort,
+    proxySecret,
+    disableInvites,
+    widgetLibsOrigin,
+    isReady: () => ready && child.exitCode === null,
+  });
+
+  server.listen(listenPort, "0.0.0.0", () => {
+    console.log(
+      `roam-proxy listening on 0.0.0.0:${listenPort} -> 127.0.0.1:${internalPort} (host=${publicHost})`,
+    );
+  });
+
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    ready = false;
+    clearInterval(probeTimer);
+    server.close();
+    if (child.exitCode === null) {
+      child.kill(signal);
+    }
+  };
+
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+
+  child.on("exit", (code, signal) => {
+    ready = false;
+    clearInterval(probeTimer);
+    server.close(() => {
+      if (shuttingDown) {
+        process.exit(0);
+      }
+      console.error(
+        `pi-roam exited unexpectedly (code=${code}, signal=${signal})`,
+      );
+      process.exit(code ?? 1);
+    });
+  });
+}
+
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
+) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

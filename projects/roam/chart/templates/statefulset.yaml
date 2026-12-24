@@ -1,0 +1,97 @@
+{{- if not .Values.roam.publicHost }}
+{{- fail "roam.publicHost is required" }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "roam.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "roam.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "roam.fullname" . }}
+  replicas: {{ .Values.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "roam.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "roam.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "roam.fullname" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.imagePullSecret.enabled }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.name }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: roam
+          image: {{ include "roam.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.targetPort }}
+              protocol: TCP
+          env:
+            - name: PORT
+              value: {{ .Values.service.targetPort | quote }}
+            - name: PI_ROAM_INTERNAL_PORT
+              value: {{ .Values.roam.internalPort | quote }}
+            - name: PI_ROAM_DIR
+              value: /data/pi
+            - name: PI_ROAM_PUBLIC_HOST
+              value: {{ .Values.roam.publicHost | quote }}
+            - name: PI_ROAM_DISABLE_INVITES
+              value: {{ ternary "true" "false" .Values.roam.disableInvites | quote }}
+            - name: PI_ROAM_ADMIN_GROUPS
+              value: {{ .Values.roam.adminGroups | quote }}
+            - name: PI_ROAM_ALLOWED_GROUPS
+              value: {{ .Values.roam.allowedGroups | quote }}
+            - name: PI_ROAM_WIDGET_LIBS_ORIGIN
+              value: {{ .Values.roam.widgetLibsOrigin | quote }}
+            - name: HOME
+              value: /tmp
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- if .Values.storage.storageClassName }}
+        storageClassName: {{ .Values.storage.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.storage.size }}

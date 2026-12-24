@@ -61,6 +61,7 @@ current state, its direction and the reasons.
 - [**Trips**](projects/trips/): staged Go service for private photo uploads and a daily export of approved trip points and photo derivatives; not currently deployed.
 - [**Scotland connector**](projects/scotland-connector/): Go service that answers Scottish dark-sky and walk-weather questions over REST and MCP.
 - [**Personal MCP**](projects/personal-mcp/): cluster-internal, read-only Go MCP service for Home Assistant, staged off with zero external ingress.
+- [**Roam**](projects/roam/): isolated Stage R0 Pi Roam host behind Authentik with zero model keys and zero pod egress, staged at zero replicas.
 - [**Session mesh**](projects/session-mesh/): portable Elixir/OTP live session coordination control plane, Go runtime/meter adapters, Helm chart and homelab bridges, staged off with zero replicas and zero external ingress.
 - Three frontends (public site, factory landing and Grimoire friends app) use Astryx with local styles. See the [public site palette](projects/jomcgi-site/web/src/palette.css), [factory landing palette](projects/factory-landing/web/src/palette.css) and [Grimoire sheet styles](projects/grimoire/web/friends/src/theme/sheet.css).
 - [**Build system**](bazel/): Bazel rules for Helm and OCI images. Builds run remotely on BuildBuddy.
@@ -115,6 +116,7 @@ projects/               # Services, operators and sites, each with its deploy co
 ├── hikes/              #   Factory jobs that publish WalkHighlands routes and daylight forecasts
 ├── jomcgi-site/        #   Public jomcgi.dev: static Astryx pages on a Cloudflare Worker
 ├── personal-mcp/       #   Cluster-internal read-only MCP service for Home Assistant (staged off)
+├── roam/               #   Isolated Stage R0 Pi Roam host behind Authentik (staged off)
 ├── session-mesh/       #   Live session mesh control plane, adapters and homelab bridges (staged off)
 └── scotland-connector/ #   Scottish dark-sky and walk-weather service
 bazel/                  # Build rules, tools and images

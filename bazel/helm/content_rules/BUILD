@@ -22,6 +22,7 @@ APPLICATIONS = [
     "inference",
     "jomcgi-site",
     "personal-mcp",
+    "roam",
     "scotland-connector",
     "session-mesh",
     "stars-forecast",
