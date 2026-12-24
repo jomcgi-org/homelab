@@ -446,7 +446,9 @@ The grid shows one step of a thread: the issues that the held issue names,
 and the issues that name it. The links join 644 issues into 163 groups, and
 the largest group has 164 issues. A graph of a whole group would mark an
 eighth of the grid, so the row lets a reader walk a thread step by step.
-Joe's verdict on the third pass is open.
+
+**Joe judged the third pass on 2026-12-24: it holds.** The hold, the lines of
+one step, the fade and the row stay as they are.
 
 **What the form asked of the kit.**
 
@@ -625,8 +627,9 @@ with A and E in dark. More pictures show
 | E Failed | A page with many sources. One bad answer costs one part and not the page | The cause. "The server gave an error (502)." helps the person who runs the server, and says little to a reader. The line of the claim stays blank over the failed chart |
 | F No host | A page that somebody finds in a search a month later | The age needs script. Without it the date stands alone. The author chooses the limit of seven days, and nothing checks it |
 
-**The creative lead recommends the five rules for each page that shows live
-data** (D21). The weakest state is C: on a phone the age of the rows stands
+**Joe took the rules of this round on 2026-12-24 (D21): each part has its own
+state and keeps its place.** The creative lead recommended the five rules for
+each page that shows live data. The weakest state is C: on a phone the age of the rows stands
 under the first screen. A mark at the top of the page for each late part
 breaks rule 3, so the rule stays, and the tab counts of a late list are the
 open point.
@@ -686,11 +689,14 @@ sample or real content, phone first.
 | --- | --- | --- | --- |
 | 1 | Motion | Joe's favourite sites feel clean because of how they move. Round one had almost no motion | Round two, ready now. Round three adds the story page |
 | 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five showed each chart form of the house at 390 px, at two densities. Joe took the split (D19) |
-| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six showed three live pages rebuilt in Survey, each beside a picture of the page of today. Joe found that all three hold. The next look was a compact grid for the story, and round seven shows it in four states. Joe took the grid with the colours of B (D20), and a second pass made it bounded. A third pass lets a reader hold a square and see its thread of linked issues |
+| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six showed three live pages rebuilt in Survey, each beside a picture of the page of today. Joe found that all three hold. The next look was a compact grid for the story, and round seven shows it in four states. Joe took the grid with the colours of B (D20), and a second pass made it bounded. A third pass lets a reader hold a square and see its thread of linked issues, and Joe found that it holds |
 | 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
-| 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Round eight, ready now: a console in five states and a report with no host, with the move between the states. Joe chose this look on 2026-12-24 |
+| 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Round eight showed a console in five states and a report with no host, with the move between the states. Joe took its rules: each part has its own state (D21) |
 | 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |
 | 7 | Between pages | A list row that opens into its own page gives a site its sense of place | Round four showed the move inside one page, and Joe took the sheet (D18). A page for each item needs a shell with more than one page, so it comes with P3 |
+
+On 2026-12-24 Joe chose to answer D2 to D6 next, before another look
+([the decisions](03-unified-architecture-plan.md#12-decisions-for-joe)).
 
 ## How to judge them
 

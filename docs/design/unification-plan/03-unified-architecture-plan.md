@@ -630,7 +630,7 @@ The prototype is in [pieces.js](showcase-src/pieces.js), and
 diagram. [survey-round-8.html](survey-round-8.html) shows a console in five
 states and a report with no host
 ([the round](02-aesthetic-directions.md#round-eight-the-states-between)).
-Joe has not decided yet (D21).
+Joe chose these rules on 2026-12-24 (D21).
 
 ## 9. Gates
 
@@ -670,7 +670,7 @@ Each phase ships by itself. A later phase does not block an earlier one.
 
 | Phase | Outcome | Main work | Exit check |
 | --- | --- | --- | --- |
-| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D21 | Read the showcase and the rounds on a phone. D1 and D16 to D20 are done | Decisions recorded in `docs/visuals.md` |
+| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D21 | Read the showcase and the rounds on a phone. D1 and D16 to D21 are done | Decisions recorded in `docs/visuals.md` |
 | P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
 | P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
 | P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
@@ -875,23 +875,22 @@ Escape, and a press outside the chart. A held issue shows its thread: a ring
 and a line for each linked issue, the other squares at 30%, and a row of
 buttons that walks the thread. An issue is linked to each issue whose key
 stands in its title or its description. Only the keys leave a description:
-Joe agreed to that for the private page of the round. Joe's verdict on the
-third pass is open.
+Joe agreed to that for the private page of the round. Joe judged the third
+pass on 2026-12-24: it holds.
 
 The other options were the grid with the colours of C, where only the open
 work has colour, and the bars alone. Before the mock, one more option was the
 bars at the top and the full grid of today further down the page.
 
-**D21. How does a page show the states of its data?**
-[Round eight](survey-round-8.html) shows the first option on a console and two
-reports ([how to judge it](02-aesthetic-directions.md#how-to-judge-round-eight)).
-1. The rules of section 8.2. Each part has its own state and keeps its place,
-   data stays, and one line gives a lost connection.
-2. The same rules, but a chart that is empty or failed closes to its message
-   as a list does. The page is shorter, and the parts under the chart move
-   when its data comes.
-3. One state for the whole page, as on the live site of today. It is the
-   least work, and one bad answer costs the page.
+**D21. How does a page show the states of its data?** Decided on 2026-12-24:
+**the rules of section 8.2.** Each part has its own state and keeps its place,
+data stays, and one line gives a lost connection. Joe chose them after
+[round eight](survey-round-8.html) showed them on a console and two reports
+([how to judge it](02-aesthetic-directions.md#how-to-judge-round-eight)).
+
+The other options were the same rules with a chart that closes to its message
+when it is empty or failed, and one state for the whole page, as on the live
+site of today.
 
 ### Before P4
 

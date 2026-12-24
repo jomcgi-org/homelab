@@ -21,11 +21,11 @@ both: the grid has a greatest height and a smallest square, a list that does
 not fit scrolls, and a touch brings its answer into sight. Joe found that it
 looks great, and asked for a square to select and deselect, with a graph to
 its related things. A third pass builds that: a press holds a square, and a
-held issue shows lines to the issues that it is linked to (Joe's verdict is
-open). Round eight shows
+held issue shows lines to the issues that it is linked to. Joe found that it
+holds. Round eight shows
 the states between: what a page says while its data loads, when there is
-none, when it is late, when the connection is off and when a part fails
-(D21, open). The
+none, when it is late, when the connection is off and when a part fails. Joe
+took its rules: each part has its own state (D21). The
 [open decisions](03-unified-architecture-plan.md#12-decisions-for-joe) are in
 the plan.
 
@@ -154,7 +154,7 @@ in order. Never edit `tokens/` by hand.
 | `verify.mjs survey --prove-real`: 107 faults, planted in the real pages one at a time | Each check saw its fault |
 | `verify.mjs survey --states`: the three pages of round eight in each state of their data, on a clock that the check turns: the place of each part while a page loads, the end page against the fresh page, the time of the word "Loading", the limit of 10 s, the age against the clock, one `warn` mark on a page, the line at the top edge and its 2 s after the connection is back, the cause and the button, the press in the next frame, the focus, a sentence for each empty part, the empty chart in its place, the draw of each chart, the report with no host, the page without script and in print, the cut at Still, the contrast, no long task on a CPU four times slower, each state of round eight and a sandboxed host | 108 states, 0 failures. While a page loads, the layout shift of the first screen is 0. A page that got its data differs from the fresh page by 0 pixels |
 | `verify.mjs survey --prove-states`: 41 faults, planted in the states one at a time | Each check saw its fault |
-| Relative links and anchors in this folder | 156 checked, 0 bad |
+| Relative links and anchors in this folder | 157 checked, 0 bad |
 | Mermaid diagrams | 11 of 11 parse and render |
 
 What the checks do not cover:
