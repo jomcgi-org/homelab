@@ -9,13 +9,13 @@
 # pools.
 metadata:
   atespace: factory-r-homelab-review
-  name: reviewer-v2-r10
+  name: reviewer-v2-r11
 workerSelector:
   matchLabels:
     workload: reviewer-v2
 containers:
   - name: reviewer
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.24.12.31.29-d67de2133@sha256:73b9894a7344bdfdc63e7a306c90611a33148768aeb55ac6773558aeea099f78 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.24.15.49.44-c04a27d14@sha256:8438d7c515249264a4b1fc8953dfe747723431e4312c2baf4c25367efb63cb59 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=seed

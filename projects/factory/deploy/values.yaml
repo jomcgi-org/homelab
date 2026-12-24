@@ -189,7 +189,7 @@ v2:
         pool: intsec-v2
   review:
     shadowMode: false
-    actorTemplate: reviewer-v2-claude-r10
+    actorTemplate: reviewer-v2-claude-r11
     cli: claude
     model: claude-sonnet-5-5
     modelChecks: true
