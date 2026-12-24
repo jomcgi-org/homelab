@@ -649,7 +649,12 @@ def test_v2_no_full_cluster_domain_suffix_in_any_v2_manifest() -> None:
             scrubbed = {
                 k: v
                 for k, v in cfg.items()
-                if k not in {"artifactsActorHost", "brokerActorHost"}
+                if k
+                not in {
+                    "artifactsActorHost",
+                    "brokerActorHost",
+                    "sessionMeshActorHost",
+                }
             }
             assert _FORBIDDEN_CLUSTER_SUFFIX not in yaml.safe_dump(scrubbed), (
                 f"{name} contains {_FORBIDDEN_CLUSTER_SUFFIX} outside actor egress hosts"
@@ -1338,3 +1343,46 @@ def test_v2_subscription_quota_guardrails_wired_in_deploy_values() -> None:
         "factory-r-homelab-review",
         "factory-intsec",
     ]
+
+
+def test_v2_session_mesh_pilot_wiring_and_intsec_isolation() -> None:
+    # Chart default keeps session-mesh off.
+    off_docs = _render("v2.enabled=true", "broker.enabled=true", use_deploy=False)
+    for role in _V2_ROLES:
+        cfg = yaml.safe_load(
+            _one(off_docs, "ConfigMap", f"{role}-config")["data"]["config.yaml"]
+        )
+        assert "sessionMeshActorHost" not in cfg
+        assert "sessionMeshAtespaces" not in cfg
+
+    # Homelab deploy enables session-mesh on author-runner and reviewer-runner only.
+    docs = _render("v2.enabled=true")
+    expected_host = "session-mesh-session-mesh.session-mesh.svc.cluster.local"
+    expected_spaces = [
+        "factory-r-homelab",
+        "factory-r-homelab-review",
+        "factory-r-homelab-planner",
+    ]
+    for role in ("author-runner", "reviewer-runner"):
+        cfg = yaml.safe_load(
+            _one(docs, "ConfigMap", f"{role}-config")["data"]["config.yaml"]
+        )
+        assert cfg["sessionMeshActorHost"] == expected_host
+        assert cfg["sessionMeshAtespaces"] == expected_spaces
+
+    for role in ("intsec-runner", "author-apply", "review-apply", "intsec-apply"):
+        cfg = yaml.safe_load(
+            _one(docs, "ConfigMap", f"{role}-config")["data"]["config.yaml"]
+        )
+        assert "sessionMeshActorHost" not in cfg
+        assert "sessionMeshAtespaces" not in cfg
+
+    # Custom clusterDomain is honored for sessionMeshActorHost.
+    custom_docs = _render("v2.enabled=true", "clusterDomain=homelab.local")
+    ar_cfg = yaml.safe_load(
+        _one(custom_docs, "ConfigMap", "author-runner-config")["data"]["config.yaml"]
+    )
+    assert (
+        ar_cfg["sessionMeshActorHost"]
+        == "session-mesh-session-mesh.session-mesh.svc.homelab.local"
+    )

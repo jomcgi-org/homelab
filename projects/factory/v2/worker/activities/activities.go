@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -198,13 +199,26 @@ type ScheduledPassOutput struct {
 // RunnerActivities executes direct-ATE turn lifecycle activities against
 // factory-artifacts and ate-api-server.
 type RunnerActivities struct {
-	ATEClient          ateapi.ControlClient
-	ArtifactsURL       string
-	ArtifactsTokenFile string
-	ArtifactsActorHost string
-	ArtifactsAudience  string
-	BrokerActorHost    string
-	HTTPClient         *http.Client
+	ATEClient            ateapi.ControlClient
+	ArtifactsURL         string
+	ArtifactsTokenFile   string
+	ArtifactsActorHost   string
+	ArtifactsAudience    string
+	BrokerActorHost      string
+	SessionMeshActorHost string
+	SessionMeshAtespaces []string
+	HTTPClient           *http.Client
+}
+
+func (a *RunnerActivities) sessionMeshEnabledFor(atespace string) bool {
+	if strings.TrimSpace(a.SessionMeshActorHost) == "" {
+		return false
+	}
+	sp := strings.TrimSpace(atespace)
+	if sp == "" || sp == "factory-intsec" || len(a.SessionMeshAtespaces) == 0 {
+		return false
+	}
+	return slices.Contains(a.SessionMeshAtespaces, sp)
 }
 
 type reserveGrantWireRequest struct {
@@ -288,6 +302,12 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 				cp.Env = make(map[string]string, 1)
 			}
 			cp.Env["OPENAI_BASE_URL"] = "http://" + strings.TrimSpace(a.BrokerActorHost) + "/v1/effort/" + effort
+		}
+		if a.sessionMeshEnabledFor(in.Atespace) && cp.Env["SESSION_MESH_URL"] == "" {
+			if cp.Env == nil {
+				cp.Env = make(map[string]string, 1)
+			}
+			cp.Env["SESSION_MESH_URL"] = "http://" + strings.TrimSpace(a.SessionMeshActorHost) + ":4000/mcp"
 		}
 		assignmentCopy = &cp
 	}
@@ -480,6 +500,35 @@ func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in Creat
 							Prefix: "",
 							ActorJwt: &ateapi.ActorJwtSource{
 								Audiences:         []string{"factory-broker"},
+								ExpirationSeconds: 900,
+							},
+						},
+					},
+				},
+			},
+		})
+	}
+
+	if a.sessionMeshEnabledFor(in.Atespace) {
+		meshHost := strings.TrimSpace(a.SessionMeshActorHost)
+		hostnames := []string{meshHost}
+		if idx := strings.Index(meshHost, ".svc."); idx > 0 {
+			shortHost := meshHost[:idx+len(".svc")]
+			if shortHost != meshHost {
+				hostnames = append(hostnames, shortHost)
+			}
+		}
+		rules = append(rules, &ateapi.EgressRule{
+			Http: &ateapi.HttpRule{
+				Hostnames: hostnames,
+				Ports:     &ateapi.Ports{Numbers: []int32{4000}},
+				Effects: &ateapi.HttpRuleEffects{
+					ReplaceHeaders: []*ateapi.CredentialHeader{
+						{
+							Header: "x-mesh-authorization",
+							Prefix: "Bearer ",
+							ActorJwt: &ateapi.ActorJwtSource{
+								Audiences:         []string{"session-mesh"},
 								ExpirationSeconds: 900,
 							},
 						},

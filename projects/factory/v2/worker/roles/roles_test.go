@@ -329,3 +329,35 @@ func TestIntsecConfigIsolationValidation(t *testing.T) {
 		t.Fatal("expected error when intsecAgentKey == homeFixAgentKey")
 	}
 }
+
+func TestSessionMeshConfigValidation(t *testing.T) {
+	valid := roles.Config{
+		Role:                 roles.RoleAuthorRunner,
+		TemporalAddress:      "127.0.0.1:7233",
+		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc.cluster.local",
+		SessionMeshAtespaces: []string{" factory-r-homelab ", "factory-r-homelab-planner"},
+	}
+	if err := valid.NormalizeAndValidate(); err != nil {
+		t.Fatalf("valid author-runner sessionMesh config rejected: %v", err)
+	}
+	if !slices.Equal(valid.SessionMeshAtespaces, []string{"factory-r-homelab", "factory-r-homelab-planner"}) {
+		t.Fatalf("SessionMeshAtespaces = %v", valid.SessionMeshAtespaces)
+	}
+
+	// intsec-runner must reject any sessionMesh host or allowlist.
+	intsecHost := roles.Config{
+		Role:                 roles.RoleIntsecRunner,
+		TemporalAddress:      "127.0.0.1:7233",
+		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc.cluster.local",
+	}
+	if err := intsecHost.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error when intsec-runner sets sessionMeshActorHost")
+	}
+
+	// Even non-intsec runners must reject factory-intsec in sessionMeshAtespaces.
+	badSpace := valid
+	badSpace.SessionMeshAtespaces = []string{"factory-r-homelab", "factory-intsec"}
+	if err := badSpace.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error when sessionMeshAtespaces includes factory-intsec")
+	}
+}

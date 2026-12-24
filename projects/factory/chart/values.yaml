@@ -421,6 +421,14 @@ v2:
     endpoint: dns:///api.ate-system.svc:443
     serverName: api.ate-system.svc
     tokenAudience: api.ate-system.svc
+  sessionMesh:
+    enabled: false
+    serviceName: session-mesh-session-mesh
+    namespace: session-mesh
+    allowedAtespaces:
+      - factory-r-homelab
+      - factory-r-homelab-review
+      - factory-r-homelab-planner
   review:
     shadowMode: true
     checkName: "factory review"

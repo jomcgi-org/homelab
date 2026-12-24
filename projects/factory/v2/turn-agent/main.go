@@ -227,6 +227,17 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 	if err != nil {
 		return fmt.Errorf("prepare ephemeral config dir: %w", err)
 	}
+	meshURL, err := resolveSessionMeshURL(assignment)
+	if err != nil {
+		return err
+	}
+	if meshURL != "" && strings.EqualFold(strings.TrimSpace(assignment.CLI), "claude") {
+		mcpPath, err := WriteClaudeMCPConfig(ephCfg.ConfigDir, meshURL)
+		if err != nil {
+			return fmt.Errorf("write claude mcp config: %w", err)
+		}
+		assignment.MCPConfigPath = mcpPath
+	}
 
 	maxLife := cfg.MaxLifetimeSec
 	if assignment.MaxLifetimeSeconds > 0 {

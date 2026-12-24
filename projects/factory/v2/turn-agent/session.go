@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -127,6 +128,43 @@ func PrepareEphemeralConfigDir(workDir, workspaceDir, cli, staticConfigPath, ses
 	}
 
 	return out, nil
+}
+
+// WriteClaudeMCPConfig writes an ephemeral Claude CLI --mcp-config JSON file
+// registering the cluster-internal session-mesh MCP server inside configDir.
+func WriteClaudeMCPConfig(configDir, meshURL string) (string, error) {
+	if strings.TrimSpace(configDir) == "" {
+		return "", errors.New("claude mcp config: empty config dir")
+	}
+	if strings.TrimSpace(meshURL) == "" {
+		return "", errors.New("claude mcp config: empty session-mesh URL")
+	}
+	payload := struct {
+		MCPServers map[string]struct {
+			Type string `json:"type"`
+			URL  string `json:"url"`
+		} `json:"mcpServers"`
+	}{
+		MCPServers: map[string]struct {
+			Type string `json:"type"`
+			URL  string `json:"url"`
+		}{
+			"session-mesh": {
+				Type: "http",
+				URL:  meshURL,
+			},
+		},
+	}
+	raw, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal claude mcp config: %w", err)
+	}
+	raw = append(raw, '\n')
+	dst := filepath.Join(configDir, "mcp-config.json")
+	if err := os.WriteFile(dst, raw, 0o600); err != nil {
+		return "", fmt.Errorf("write claude mcp config: %w", err)
+	}
+	return dst, nil
 }
 
 func validateSessionID(sessionID string) error {
