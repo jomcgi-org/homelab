@@ -231,7 +231,7 @@ func TestLiveItsaplanReconcilerDispatchesEligibleIssueWithR6Templates(t *testing
 	if !ok {
 		t.Fatalf("lastIn = %T, want WorkItemInput", wf.lastIn)
 	}
-	if wi.AuthorTemplate != "coder-v2-r10" || wi.AuthorModel != "gpt-6.3-astra" || wi.ReviewerTemplate != "reviewer-v2-claude-r10" || wi.BaseSHA != "deadbeef1234" {
+	if wi.AuthorTemplate != "coder-v2-r11" || wi.AuthorModel != "gpt-6.3-astra" || wi.ReviewerTemplate != "reviewer-v2-claude-r11" || wi.BaseSHA != "deadbeef1234" {
 		t.Fatalf("unexpected WorkItemInput templates/base: %+v", wi)
 	}
 	if !wf.lastStartOpts.WorkflowExecutionErrorWhenAlreadyStarted {
