@@ -87,6 +87,10 @@ build:nativelink --noexperimental_check_output_files
 # binaries and runfiles on disk when an earlier build left them in CAS (HOME-2107).
 run:nativelink --experimental_check_output_files
 build:nativelink --remote_retries=5
+# Match NativeLink worker upload_timeout_s (600s) so large CAS ByteStream writes
+# (for example ~487 MiB OCI/genrule tarballs to Garage S3) do not abort at
+# Bazel's 60s default --remote_timeout.
+build:nativelink --remote_timeout=600s
 build:nativelink --grpc_keepalive_timeout=10s
 build:nativelink --experimental_remote_cache_eviction_retries=5
 build:nativelink --experimental_repository_downloader_retries=5
