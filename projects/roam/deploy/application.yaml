@@ -1,6 +1,6 @@
 # Isolated Stage R0 Pi Roam host (projects/roam/ARCHITECTURE.md).
-# Staged with chart defaults (replicas: 0) until CI publishes the image and
-# chart; PR 2 activates replicas: 1 and the edge route on roam.jomcgi.dev.
+# Live at roam.jomcgi.dev behind Authentik admins-only sign-in with zero model
+# keys, zero cluster RBAC, and zero pod egress.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -19,7 +19,7 @@ spec:
     helm:
       releaseName: roam
       valuesObject:
-        replicas: 0
+        replicas: 1
   destination:
     server: https://kubernetes.default.svc
     namespace: roam

@@ -286,6 +286,7 @@ def test_no_edge_route_forwards_the_access_token(docs):
         # (projects/grimoire/campaign/chart/grimoire_browser_lane_test.py).
         "grimoire-campaign",
         "grimoire-campaign-invitation-public",
+        "roam-admins",
     }
     assert {p["metadata"]["namespace"] for p in policies.values()} == {"edge"}
     for name, policy in policies.items():
@@ -775,6 +776,7 @@ def test_edge_hostnames_are_owned_and_published():
         "github-hooks.jomcgi.dev",
         "grimoire.jomcgi.dev",
         "hindsight.jomcgi.dev",
+        "roam.jomcgi.dev",
     ):
         assert {
             "expression": "request.namespace == 'edge' || "
@@ -822,6 +824,7 @@ def test_edge_hostnames_are_owned_and_published():
         "github-hooks.jomcgi.dev",
         "grimoire.jomcgi.dev",
         "hindsight.jomcgi.dev",
+        "roam.jomcgi.dev",
     } <= set(hostnames)
     assert "notes.jomcgi.dev" not in set(hostnames)
     assert "friends.jomcgi.dev" not in set(hostnames)
@@ -1454,12 +1457,7 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
     } in egress
 
 
-def test_roam_is_staged_off_by_default(docs):
-    assert ("HTTPRoute", "roam") not in docs
-    assert ("SecurityPolicy", "roam-admins") not in docs
-
-
-def test_roam_enabled_enforces_admins_headers_and_strict_widget_csp():
+def test_roam_can_be_disabled():
     result = subprocess.run(
         [
             os.environ["HELM_BIN"],
@@ -1469,18 +1467,23 @@ def test_roam_enabled_enforces_admins_headers_and_strict_widget_csp():
             "--namespace",
             "edge",
             "--set",
-            "roam.enabled=true",
+            "roam.enabled=false",
         ],
         capture_output=True,
         text=True,
         check=True,
     )
-    enabled_docs = {
+    disabled_docs = {
         (d["kind"], d["metadata"]["name"]): d
         for d in yaml.safe_load_all(result.stdout)
         if d
     }
-    route = enabled_docs["HTTPRoute", "roam"]["spec"]
+    assert ("HTTPRoute", "roam") not in disabled_docs
+    assert ("SecurityPolicy", "roam-admins") not in disabled_docs
+
+
+def test_roam_enabled_enforces_admins_headers_and_strict_widget_csp(docs):
+    route = docs["HTTPRoute", "roam"]["spec"]
     assert route["hostnames"] == ["roam.jomcgi.dev"]
     rules = {r["name"]: r for r in route["rules"]}
     assert set(rules) == {"widget-frame", "app"}
@@ -1501,8 +1504,8 @@ def test_roam_enabled_enforces_admins_headers_and_strict_widget_csp():
     assert "sandbox allow-scripts allow-modals" in wf_headers["Content-Security-Policy"]
     assert wf_resp["remove"] == ["Set-Cookie", "Access-Control-Allow-Origin"]
 
-    gateway = enabled_docs["SecurityPolicy", "edge-authentik-oidc"]["spec"]
-    policy = enabled_docs["SecurityPolicy", "roam-admins"]["spec"]
+    gateway = docs["SecurityPolicy", "edge-authentik-oidc"]["spec"]
+    policy = docs["SecurityPolicy", "roam-admins"]["spec"]
     assert policy["mergeType"] == "JSONMerge"
     assert "oidc" not in policy
     assert policy["authorization"]["defaultAction"] == "Deny"
@@ -1534,7 +1537,7 @@ def test_roam_enabled_enforces_admins_headers_and_strict_widget_csp():
     )
     assert policy["jwt"] == expected_jwt
 
-    egress = enabled_docs["CiliumNetworkPolicy", "proxy"]["spec"]["egress"]
+    egress = docs["CiliumNetworkPolicy", "proxy"]["spec"]["egress"]
     assert {
         "toEndpoints": [
             {

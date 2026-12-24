@@ -151,10 +151,9 @@ hindsight:
   contentSecurityPolicy: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 # Isolated Stage R0 Pi Roam host (templates/roam-route.yaml, projects/roam).
-# Staged off until PR 1 publishes the roam image/chart and PR 2 scales replicas
-# to 1 and publishes roam.jomcgi.dev on edge-tunnel.
+# Admins-only Authentik OIDC sign-in, strict widget frame CSP, zero pod egress.
 roam:
-  enabled: false
+  enabled: true
   hostname: roam.jomcgi.dev
   service: roam
   namespace: roam
