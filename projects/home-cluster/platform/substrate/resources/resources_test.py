@@ -1670,7 +1670,7 @@ def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
             }
         ],
     } in egress
-    # atenet-egress allows S3 pull-through caches bb-remote-asset:8981 and athens:3000.
+    # atenet-egress allows S3 pull-through caches bb-remote-asset:8981, oci-mirror:5000, and athens:3000.
     assert {
         "toEndpoints": [
             {
@@ -1681,6 +1681,17 @@ def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
             }
         ],
         "toPorts": [{"ports": [{"port": "8981", "protocol": "TCP"}]}],
+    } in egress
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "nativelink",
+                    "app.kubernetes.io/name": "oci-mirror",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "5000", "protocol": "TCP"}]}],
     } in egress
     assert {
         "toEndpoints": [

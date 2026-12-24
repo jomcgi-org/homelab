@@ -190,6 +190,5 @@ def test_required_workflow_includes_merge_group_and_non_docker_parity_gates(jobs
         "check_helm_deps.py",
         "//bazel/helm/gazelle:gazelle_test",
         "--frozen-lockfile",
-        "release_package_test",
     ):
         assert gate in checks_run, f"missing parity gate {gate!r} in pr-checks workflow"

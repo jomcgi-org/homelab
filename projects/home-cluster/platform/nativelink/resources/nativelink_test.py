@@ -42,6 +42,7 @@ def test_kustomize_renders_expected_resources(rendered):
     assert ("Deployment", "nativelink-worker") in objs
     assert ("Deployment", "nativelink-worker-trusted") in objs
     assert ("Deployment", "bb-remote-asset") in objs
+    assert ("Deployment", "oci-mirror") in objs
     assert ("Deployment", "athens") in objs
     assert ("Service", "nativelink") in objs
     assert ("Service", "nativelink-trusted") in objs
@@ -49,11 +50,13 @@ def test_kustomize_renders_expected_resources(rendered):
     assert ("Service", "nativelink-worker-api") in objs
     assert ("Service", "nativelink-pr-worker-api") in objs
     assert ("Service", "bb-remote-asset") in objs
+    assert ("Service", "oci-mirror") in objs
     assert ("Service", "athens") in objs
     assert ("CiliumNetworkPolicy", "nativelink") in objs
     assert ("CiliumNetworkPolicy", "nativelink-worker") in objs
     assert ("CiliumNetworkPolicy", "nativelink-worker-trusted") in objs
     assert ("CiliumNetworkPolicy", "bb-remote-asset") in objs
+    assert ("CiliumNetworkPolicy", "oci-mirror") in objs
     assert ("CiliumNetworkPolicy", "athens") in objs
     assert ("ResourceQuota", "nativelink") in objs
     assert ("LimitRange", "nativelink") in objs
@@ -78,6 +81,7 @@ def test_workloads_are_digest_pinned_restricted_and_on_bazel_rbe_nodes(rendered)
         ("Deployment", "nativelink-worker"),
         ("Deployment", "nativelink-worker-trusted"),
         ("Deployment", "bb-remote-asset"),
+        ("Deployment", "oci-mirror"),
         ("Deployment", "athens"),
     ):
         pod_spec = objs[key]["spec"]["template"]["spec"]
@@ -113,7 +117,11 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
         for doc in rendered
         if doc["kind"] == "ConfigMap"
     }
-    assert set(config_maps) == {"nativelink-config", "bb-remote-asset-config"}
+    assert set(config_maps) == {
+        "nativelink-config",
+        "bb-remote-asset-config",
+        "oci-mirror-config",
+    }
     data = config_maps["nativelink-config"]["data"]
     server_cfg = data["server.json5"]
     pr_worker_cfg = data["worker.json5"]
@@ -159,6 +167,20 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     assert "completenessChecking" in asset_cfg
     assert "pushAuthorizer: { allow: {} }" in asset_cfg
     assert "fetchAuthorizer: { allow: {} }" in asset_cfg
+
+    import json
+
+    mirror_cfg = json.loads(config_maps["oci-mirror-config"]["data"]["config.json"])
+    assert mirror_cfg["http"]["port"] == "5000"
+    assert "docker2s2" in mirror_cfg["http"]["compat"]
+    assert mirror_cfg["storage"]["gc"] is True
+    sync_regs = mirror_cfg["extensions"]["sync"]["registries"]
+    assert mirror_cfg["extensions"]["sync"]["enable"] is True
+    assert {r["urls"][0]: r["content"][0]["destination"] for r in sync_regs} == {
+        "https://registry-1.docker.io": "/dockerhub",
+        "https://ghcr.io": "/ghcr",
+    }
+    assert all(r["onDemand"] is True and r["tlsVerify"] is True for r in sync_regs)
 
     for cfg in (pr_worker_cfg, trusted_worker_cfg):
         for prop in (
@@ -408,20 +430,23 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
         in config_map["data"]["worker-trusted.json5"]
     )
 
-    # Server + 6 PR workers + 4 trusted workers + bb-remote-asset + athens must
-    # fit inside ResourceQuota with headroom for rolling updates.
+    # Server + 6 PR workers + 4 trusted workers + bb-remote-asset + oci-mirror +
+    # athens must fit inside ResourceQuota with headroom for rolling updates.
     asset = objs["Deployment", "bb-remote-asset"]
+    mirror = objs["Deployment", "oci-mirror"]
     athens = objs["Deployment", "athens"]
     server_res = server["spec"]["template"]["spec"]["containers"][0]["resources"]
     pr_res = pr_worker["spec"]["template"]["spec"]["containers"][0]["resources"]
     tr_res = trusted_worker["spec"]["template"]["spec"]["containers"][0]["resources"]
     asset_res = asset["spec"]["template"]["spec"]["containers"][0]["resources"]
+    mirror_res = mirror["spec"]["template"]["spec"]["containers"][0]["resources"]
     athens_res = athens["spec"]["template"]["spec"]["containers"][0]["resources"]
     total_lim_cpu = (
         _parse_cpu(server_res["limits"]["cpu"])
         + pr_worker["spec"]["replicas"] * _parse_cpu(pr_res["limits"]["cpu"])
         + trusted_worker["spec"]["replicas"] * _parse_cpu(tr_res["limits"]["cpu"])
         + asset["spec"]["replicas"] * _parse_cpu(asset_res["limits"]["cpu"])
+        + mirror["spec"]["replicas"] * _parse_cpu(mirror_res["limits"]["cpu"])
         + athens["spec"]["replicas"] * _parse_cpu(athens_res["limits"]["cpu"])
     )
     total_lim_mem = (
@@ -429,6 +454,7 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
         + pr_worker["spec"]["replicas"] * _parse_gi(pr_res["limits"]["memory"])
         + trusted_worker["spec"]["replicas"] * _parse_gi(tr_res["limits"]["memory"])
         + asset["spec"]["replicas"] * _parse_gi(asset_res["limits"]["memory"])
+        + mirror["spec"]["replicas"] * _parse_gi(mirror_res["limits"]["memory"])
         + athens["spec"]["replicas"] * _parse_gi(athens_res["limits"]["memory"])
     )
     assert total_lim_cpu <= _parse_cpu(quota["limits.cpu"])
@@ -538,7 +564,8 @@ def test_pull_through_cache_network_policies_are_strict_and_dns_matched(rendered
             for rule in fqdn_rules
         )
 
-    # bb-remote-asset reaches only nativelink:50053 internally (never :50052 or garage).
+    # bb-remote-asset reaches only nativelink:50053 and oci-mirror:5000
+    # internally (never :50052 or garage).
     asset_np = objs["CiliumNetworkPolicy", "bb-remote-asset"]["spec"]
     internal_asset = [
         rule
@@ -550,8 +577,46 @@ def test_pull_through_cache_network_policies_are_strict_and_dns_matched(rendered
         {
             "toEndpoints": [{"matchLabels": {"app.kubernetes.io/name": "nativelink"}}],
             "toPorts": [{"ports": [{"port": "50053", "protocol": "TCP"}]}],
+        },
+        {
+            "toEndpoints": [{"matchLabels": {"app.kubernetes.io/name": "oci-mirror"}}],
+            "toPorts": [{"ports": [{"port": "5000", "protocol": "TCP"}]}],
+        },
+    ]
+
+    # oci-mirror accepts HTTP only from bb-remote-asset and atenet-egress and
+    # fetches misses strictly from public Docker Hub and GHCR origins over 443.
+    mirror_np = objs["CiliumNetworkPolicy", "oci-mirror"]["spec"]
+    assert mirror_np["ingress"] == [
+        {
+            "fromEndpoints": [
+                {"matchLabels": {"app.kubernetes.io/name": "bb-remote-asset"}},
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app": "atenet-egress",
+                    }
+                },
+            ],
+            "toPorts": [{"ports": [{"port": "5000", "protocol": "TCP"}]}],
         }
     ]
+    assert not any("toEntities" in rule for rule in mirror_np["egress"])
+    mirror_fqdns = [
+        fqdn for rule in mirror_np["egress"] for fqdn in rule.get("toFQDNs", [])
+    ]
+    mirror_dns = [
+        entry
+        for rule in mirror_np["egress"]
+        for port in rule.get("toPorts", [])
+        for entry in port.get("rules", {}).get("dns", [])
+    ]
+    assert mirror_fqdns and mirror_dns == mirror_fqdns
+    assert {f["matchName"] for f in mirror_fqdns} >= {
+        "ghcr.io",
+        "registry-1.docker.io",
+        "auth.docker.io",
+    }
 
     # athens reaches only garage/garage:3900 internally and only Go proxy/sumdb externally.
     athens_np = objs["CiliumNetworkPolicy", "athens"]["spec"]

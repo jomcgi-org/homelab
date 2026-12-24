@@ -92,6 +92,10 @@ egress:
       ports:
         - 8981
     - hostnames:
+        - oci-mirror.nativelink.svc
+      ports:
+        - 5000
+    - hostnames:
         - athens.nativelink.svc
       ports:
         - 3000
@@ -147,10 +151,11 @@ seedRefresh:
 # checkpoint and upload RPCs), and retains the previous tag for rollback.
 tagRefresh:
   enabled: true
-  # Refresh every 2h now that garage-snapshots runs on dedicated storage
-  # (HOME-2588), keeping trusted AC_MAIN_STORE and Skyframe warm while avoiding
-  # overlapping 60m-deadline jobs and limiting per-tag 16 GiB worker unpack churn.
-  schedule: "58 */2 * * *"
+  # Check every 15m and trigger a refresh promptly when main has new commits
+  # and the runner pool is idle (runner-queue-cold preflight). No-ops skip in
+  # ~3s when main is unchanged, and active merge queues are undisturbed unless
+  # the warm tag is > 2h stale.
+  schedule: "*/15 * * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
   maintActorPrefix: bazel-tag-refresh-
@@ -195,6 +200,10 @@ tagRefresh:
         ports:
           - 8981
       - hostnames:
+          - oci-mirror.nativelink.svc
+        ports:
+          - 5000
+      - hostnames:
           - athens.nativelink.svc
         ports:
           - 3000
@@ -234,6 +243,13 @@ tagRefresh:
       - name: node-io-headroom
         minValue: 0.30
         query: 'min((1 - rate(container_pressure_io_stalled_seconds_total{id="/"}[5m])) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
+      # Refresh promptly when the runner pool is cold (only the 2 warm standbys
+      # active, 0 pending jobs), or force a refresh if the warm tag is >2h stale
+      # (including cold-start timestamp 0) so sustained queue bursts never starve
+      # tag freshness.
+      - name: runner-queue-cold
+        minValue: 1
+        query: '((max(ate_ci_runner_actors_active{job="ate-ci-runner",pool="bazel-rbe"}) <= bool 2) * (max(factory_worker_pool_demand{job="ate-ci-runner",pool="bazel-rbe",source="pending"}) == bool 0)) + ((time() - max(ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner",pool="bazel-rbe"})) > bool 7200)'
 
 networkPolicy:
   mode: cilium

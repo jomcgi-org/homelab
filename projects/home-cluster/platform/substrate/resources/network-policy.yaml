@@ -441,8 +441,9 @@ spec:
               protocol: TCP
             - port: "50052"
               protocol: TCP
-    # Bazel Remote Asset pull-through cache (bb-remote-asset, :8981 gRPC) and
-    # Athens Go module pull-through proxy (:3000 HTTP) backed by Garage S3 (HOME-2497).
+    # Bazel Remote Asset pull-through cache (bb-remote-asset, :8981 gRPC),
+    # Zot OCI pull-through mirror (oci-mirror, :5000 HTTP), and Athens Go
+    # module pull-through proxy (:3000 HTTP) backed by Garage S3 (HOME-2497).
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: nativelink
@@ -450,6 +451,14 @@ spec:
       toPorts:
         - ports:
             - port: "8981"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: nativelink
+            app.kubernetes.io/name: oci-mirror
+      toPorts:
+        - ports:
+            - port: "5000"
               protocol: TCP
     - toEndpoints:
         - matchLabels:
