@@ -10,13 +10,23 @@ cd "${BUILD_WORKSPACE_DIRECTORY:-$(git rev-parse --show-toplevel)}"
 TMPDIR_CHECK=$(mktemp -d)
 trap 'rm -rf "$TMPDIR_CHECK"' EXIT
 
-# Stub the private @mandoline_layer repository during graph queries so this
-# check never downloads private GHCR blobs or requires personal-namespace
-# credentials just to inspect workspace rdeps of //bazel/tools/mandoline:layer.
+# Stub heavy/private external repos during graph queries so this check never
+# downloads private GHCR blobs (@mandoline_layer) or triggers intsec_toolchain's
+# ~500 MB go-mod-download + tar repository rule just to inspect workspace rdeps
+# of //bazel/tools/mandoline:layer (external repos cannot depend on //...).
 MANDOLINE_STUB="$TMPDIR_CHECK/mandoline_layer_stub"
 mkdir -p "$MANDOLINE_STUB"
 : >"$MANDOLINE_STUB/REPO.bazel"
 printf '%s\n' 'exports_files(["layer.tar.gz"])' >"$MANDOLINE_STUB/BUILD.bazel"
+
+INTSEC_STUB="$TMPDIR_CHECK/intsec_toolchain_stub"
+mkdir -p "$INTSEC_STUB"
+: >"$INTSEC_STUB/REPO.bazel"
+cat >"$INTSEC_STUB/BUILD.bazel" <<'EOF'
+package(default_visibility = ["//visibility:public"])
+exports_files(["go.tar", "python.tar"])
+filegroup(name = "goproxy_layers", srcs = [])
+EOF
 
 # Retry `bazel query` on transient external/infrastructure exit codes.
 # Bazel exit codes: 32=REMOTE_ENVIRONMENTAL_ERROR, 34=REMOTE_ERROR,
@@ -33,7 +43,13 @@ bazel_query_retry() {
 	local stderr
 	while [ "$attempt" -le "$max" ]; do
 		stderr=$(mktemp "$TMPDIR_CHECK/stderr.XXXXXX")
-		if bazel query "$query" "--override_repository=+private_oci_layer+mandoline_layer=$MANDOLINE_STUB" 2>"$stderr"; then
+		if bazel query "$query" \
+			--noimplicit_deps \
+			--notool_deps \
+			--order_output=no \
+			"--override_repository=+private_oci_layer+mandoline_layer=$MANDOLINE_STUB" \
+			"--override_repository=+intsec_toolchain_layers+intsec_toolchain=$INTSEC_STUB" \
+			2>"$stderr"; then
 			rm -f "$stderr"
 			return 0
 		else

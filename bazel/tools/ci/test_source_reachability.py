@@ -102,6 +102,8 @@ def bazel_source_graph(repo: Path) -> str:
             "query",
             "--noshow_progress",
             "--ui_event_filters=-info",
+            "--noimplicit_deps",
+            "--notool_deps",
             "--output=xml",
             "--order_output=no",
             SOURCE_GRAPH_QUERY,

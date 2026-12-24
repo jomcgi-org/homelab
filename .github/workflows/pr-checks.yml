@@ -228,6 +228,7 @@ jobs:
               --
               //projects/...
               //bazel/...
+              -//bazel/tools/ci:shellcheck_test
               -//bazel/tools/mandoline/...
               -//projects/factory/mandoline:mandoline_test
               -//projects/factory/harness/...
@@ -326,12 +327,32 @@ jobs:
             parity_bg_pids[idx]=$!
           }
 
-          run_parity_gate "parity_tools_build" \
-            "${warm_bazel}" build "${common_nativelink_flags[@]}" \
-              --experimental_check_output_files --remote_download_toplevel \
-              //projects/home-cluster/platform/network-policy:consumer_dns_inventory \
-              //projects/factory/reviewer/cmd/check-invariants \
-              //bazel/tla:drift
+          # Build parity binaries only if missing on disk or their inputs changed
+          # since the warm seed commit (bazel-warm.sh pre-materializes them in 4b).
+          shellcheck_bin="$(find -L bazel-bin/external -path '*multitool*shellcheck*' -type f -perm /111 2>/dev/null | head -n 1 || true)"
+          need_parity_build=0
+          if [[ ! -x ./bazel-bin/projects/home-cluster/platform/network-policy/consumer_dns_inventory \
+            || ! -x ./bazel-bin/projects/factory/reviewer/cmd/check-invariants/check-invariants_/check-invariants \
+            || ! -x ./bazel-bin/bazel/tla/drift \
+            || -z "${shellcheck_bin}" ]]; then
+            need_parity_build=1
+          elif ! git diff --quiet "${seed_commit}" HEAD -- \
+            projects/home-cluster/platform/network-policy/ \
+            projects/factory/reviewer/cmd/check-invariants/ \
+            bazel/tla/ bazel/tools/tools.lock.json \
+            MODULE.bazel go.mod go.sum 2>/dev/null; then
+            need_parity_build=1
+          fi
+          if [[ "${need_parity_build}" -eq 1 ]]; then
+            run_parity_gate "parity_tools_build" \
+              "${warm_bazel}" build "${common_nativelink_flags[@]}" \
+                --experimental_check_output_files --remote_download_toplevel \
+                //projects/home-cluster/platform/network-policy:consumer_dns_inventory \
+                //projects/factory/reviewer/cmd/check-invariants \
+                //bazel/tla:drift \
+                @multitool//tools/shellcheck
+            shellcheck_bin="$(find -L bazel-bin/external -path '*multitool*shellcheck*' -type f -perm /111 2>/dev/null | head -n 1 || true)"
+          fi
 
           # Run bazel_sync_check before parallel/query gates so workspace files
           # stay immutable while queries and linters read the tree.
@@ -404,6 +425,41 @@ jobs:
 
           spawn_parity_gate "check_helm_deps" \
             python3 ./bazel/tools/format/helm_deps/check_helm_deps.py
+
+          # ShellCheck: run full-repo sweep on merge_group / workflow_dispatch
+          # (or when shellcheck_test.sh changes), and changed *.sh files only
+          # on pull_request — off bazel test's critical path in parallel.
+          run_full_shellcheck=0
+          changed_sh_files=()
+          if [[ "${EVENT_NAME}" != "pull_request" ]] \
+            || ! git diff --quiet "${merge_base}" HEAD -- bazel/tools/ci/shellcheck_test.sh 2>/dev/null; then
+            run_full_shellcheck=1
+          else
+            while IFS= read -r sh_file; do
+              [[ -n "${sh_file}" && -f "${sh_file}" ]] || continue
+              if [[ "${sh_file}" == */templates/* && -f "${sh_file%/templates/*}/Chart.yaml" ]]; then
+                continue
+              fi
+              changed_sh_files+=("${sh_file}")
+            done < <(git diff --name-only --diff-filter=ACMR "${merge_base}" HEAD -- '*.sh')
+          fi
+          if [[ "${run_full_shellcheck}" -eq 1 ]]; then
+            if [[ -n "${shellcheck_bin}" ]]; then
+              spawn_parity_gate "shellcheck" \
+                bash ./bazel/tools/ci/shellcheck_test.sh bazel/tools/ci/shellcheck_test.sh "${shellcheck_bin}"
+            else
+              run_parity_gate "shellcheck" \
+                "${warm_bazel}" test "${common_nativelink_flags[@]}" //bazel/tools/ci:shellcheck_test
+            fi
+          elif [[ "${#changed_sh_files[@]}" -gt 0 ]]; then
+            if [[ -n "${shellcheck_bin}" ]]; then
+              spawn_parity_gate "shellcheck" \
+                "${shellcheck_bin}" --external-sources --severity=warning --format=gcc -- "${changed_sh_files[@]}"
+            else
+              run_parity_gate "shellcheck" \
+                "${warm_bazel}" test "${common_nativelink_flags[@]}" //bazel/tools/ci:shellcheck_test
+            fi
+          fi
 
           # Run Bazel-server-bound parity gates sequentially in the foreground
           # while the background gates above execute concurrently.

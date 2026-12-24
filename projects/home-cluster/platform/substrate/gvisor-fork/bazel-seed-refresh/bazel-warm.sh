@@ -153,6 +153,7 @@ warm_rc=0
 	-- \
 	//projects/... \
 	//bazel/... \
+	-//bazel/tools/ci:shellcheck_test \
 	-//bazel/tools/mandoline/... \
 	-//projects/factory/mandoline:mandoline_test \
 	-//projects/factory/harness/... \
@@ -219,7 +220,8 @@ fi
 	//bazel/tla:drift \
 	//bazel/tools/format/invariants:check_invariants \
 	//bazel/tools/format/doc_links:check_doc_links \
-	//bazel/helm/gazelle:gazelle_test
+	//bazel/helm/gazelle:gazelle_test \
+	@multitool//tools/shellcheck
 
 # ---- 5. Record warm Skyframe JVM metadata for PR runner verification -----
 rm -rf "${warm_tmp}" "${warm_home}" "${out_root}"/*/sandbox
