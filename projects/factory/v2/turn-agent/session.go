@@ -132,6 +132,9 @@ func PrepareEphemeralConfigDir(workDir, workspaceDir, cli, staticConfigPath, ses
 
 // WriteClaudeMCPConfig writes an ephemeral Claude CLI --mcp-config JSON file
 // registering the cluster-internal session-mesh MCP server inside configDir.
+// Substrate's atenet-egress replaces existing headers via replace_headers, so
+// the config sends the x-mesh-authorization placeholder (never Authorization)
+// and holds zero real credentials.
 func WriteClaudeMCPConfig(configDir, meshURL string) (string, error) {
 	if strings.TrimSpace(configDir) == "" {
 		return "", errors.New("claude mcp config: empty config dir")
@@ -141,17 +144,22 @@ func WriteClaudeMCPConfig(configDir, meshURL string) (string, error) {
 	}
 	payload := struct {
 		MCPServers map[string]struct {
-			Type string `json:"type"`
-			URL  string `json:"url"`
+			Type    string            `json:"type"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers,omitempty"`
 		} `json:"mcpServers"`
 	}{
 		MCPServers: map[string]struct {
-			Type string `json:"type"`
-			URL  string `json:"url"`
+			Type    string            `json:"type"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers,omitempty"`
 		}{
 			"session-mesh": {
 				Type: "http",
 				URL:  meshURL,
+				Headers: map[string]string{
+					"x-mesh-authorization": actorJWTPlaceholder,
+				},
 			},
 		},
 	}
