@@ -70,12 +70,12 @@ jobs:
         id: checks
         env:
           EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           INPUT_REF: ${{ inputs.ref }}
           INPUT_BASE_REF: ${{ inputs.base_ref }}
           INPUT_TARGET: ${{ inputs.target }}
-          GHCR_READ_AUTH: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -149,20 +149,35 @@ jobs:
             base_spec="${INPUT_BASE_REF:-main}"
           fi
 
-          # Fetch base + head in a single round-trip when both refs resolve
-          # together; fall back to separate fetches for branch names or SHAs.
-          if git fetch --no-tags --depth=50 origin "${base_spec}" "${head_spec}" 2>/dev/null \
-            && base_sha="$(git rev-parse "${base_spec}^{commit}" 2>/dev/null)" \
-            && head_sha="$(git rev-parse "${head_spec}^{commit}" 2>/dev/null)"; then
-            :
-          else
-            git fetch --no-tags --depth=50 origin "${base_spec}" 2>/dev/null || \
-              git fetch --no-tags origin "${base_spec}"
-            base_sha="$(git rev-parse FETCH_HEAD)"
-            git fetch --no-tags --depth=50 origin "${head_spec}" 2>/dev/null || \
-              git fetch --no-tags origin "${head_spec}"
-            head_sha="$(git rev-parse FETCH_HEAD)"
+          # Fetch only missing base/head commits into the warm shallow /ws/.git
+          # checkout without ever falling back to an unshallow full-history fetch.
+          fetch_specs=()
+          if ! git cat-file -e "${base_spec}^{commit}" 2>/dev/null; then
+            fetch_specs+=("${base_spec}")
           fi
+          head_fetch_ref="${head_spec}"
+          if ! git cat-file -e "${head_spec}^{commit}" 2>/dev/null; then
+            fetch_specs+=("${head_spec}")
+          fi
+          if [[ "${#fetch_specs[@]}" -gt 0 ]]; then
+            if ! git fetch --no-tags --depth=10 origin "${fetch_specs[@]}" 2>/dev/null; then
+              if ! git cat-file -e "${base_spec}^{commit}" 2>/dev/null; then
+                git fetch --no-tags --depth=10 origin "${base_spec}" 2>/dev/null || \
+                  git fetch --no-tags --depth=50 origin "${base_spec}"
+              fi
+              if ! git cat-file -e "${head_spec}^{commit}" 2>/dev/null; then
+                if [[ -n "${PR_NUMBER:-}" ]]; then
+                  git fetch --no-tags --depth=10 origin "refs/pull/${PR_NUMBER}/head" 2>/dev/null || \
+                    git fetch --no-tags --depth=50 origin "${head_spec}"
+                else
+                  git fetch --no-tags --depth=10 origin "${head_spec}" 2>/dev/null || \
+                    git fetch --no-tags --depth=50 origin "${head_spec}"
+                fi
+              fi
+            fi
+          fi
+          base_sha="$(git rev-parse "${base_spec}^{commit}" 2>/dev/null || git rev-parse FETCH_HEAD)"
+          head_sha="$(git rev-parse "${head_spec}^{commit}" 2>/dev/null || git rev-parse FETCH_HEAD)"
           git update-ref refs/remotes/origin/main "${base_sha}"
 
           current_head="$(git rev-parse HEAD 2>/dev/null || true)"
@@ -172,8 +187,11 @@ jobs:
 
           merge_base=""
           if ! merge_base="$(git merge-base "${base_sha}" HEAD 2>/dev/null)"; then
-            git fetch --no-tags --deepen=200 origin "${base_spec}" "${head_spec}" || true
-            merge_base="$(git merge-base "${base_sha}" HEAD 2>/dev/null || echo "${base_sha}")"
+            git fetch --no-tags --deepen=50 origin "${base_spec}" "${head_fetch_ref}" 2>/dev/null || true
+            if ! merge_base="$(git merge-base "${base_sha}" HEAD 2>/dev/null)"; then
+              git fetch --no-tags --deepen=200 origin "${base_spec}" "${head_fetch_ref}" 2>/dev/null || true
+              merge_base="$(git merge-base "${base_sha}" HEAD 2>/dev/null || echo "${base_sha}")"
+            fi
           fi
           t_git=$(( $(date +%s) - t0 ))
 
@@ -183,35 +201,33 @@ jobs:
           export BAZEL_SYNC_DONE=1
           t_sync=$(( $(date +%s) - t0 ))
 
-          # Configure read-only GHCR auth from built-in GITHUB_TOKEN without
-          # requiring the docker CLI inside gVisor sandboxes.
-          if [[ -n "${GHCR_READ_AUTH:-}" ]]; then
-            mkdir -p "${HOME}/.docker"
-            chmod 700 "${HOME}/.docker"
-            python3 -c '
-          import base64, json, os
-          token = os.environ["GHCR_READ_AUTH"]
-          auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-          path = os.path.join(os.environ["HOME"], ".docker", "config.json")
-          with open(path, "w") as f:
-              json.dump({"auths": {"ghcr.io": {"auth": auth}}}, f)
-          os.chmod(path, 0o600)
-          '
-          fi
-
           # ---- 3. Prepare warm Bazel Skyframe JVM wrapper ------------------
-          # Defer `bazel info server_pid` until after `bazel test` so we avoid
-          # paying a separate ~20s Bazel invocation before tests start; we
-          # still fail closed below if the JVM PID differs from seed_pid.
+          # Match bazel-warm.sh's sanitized client environment via `env -i` so
+          # Starlark repository rules (rules_python, rules_oci, gazelle,
+          # rules_multitool) never see HOME/TMPDIR/GOPATH/PATH drift and stay
+          # cached in the warm Skyframe JVM. Keep Docker auth absent because
+          # private-GHCR harness targets are excluded from pr-checks.yml.
+          mkdir -p "${out_root}/.warm-home" "${out_root}/.warm-tmp"
           warm_bazel="/tmp/warm-bazel"
           cat > "${warm_bazel}" <<EOF
           #!/usr/bin/env bash
+          bazel_env=(
+            env -i
+            "HOME=${out_root}/.warm-home"
+            "TMPDIR=${out_root}/.warm-tmp"
+            "GOPATH=${out_root}/.warm-home/go"
+            "GOCACHE=${out_root}/.warm-home/go-build"
+            "USER=root"
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            "LANG=C.UTF-8"
+            "GOPROXY=\${WARM_BAZEL_GOPROXY:-}"
+          )
           # Keep bazel query's downloader_config and repo_env aligned with bazel
           # test so Skyframe never invalidates external repos between step 5 and
           # parity query gates (for example check_publishers).
           if [[ "\${1:-}" == "query" && -n "\${WARM_BAZEL_DOWNLOADER_CFG:-}" ]]; then
             shift
-            exec /usr/local/bin/bazel \
+            exec "\${bazel_env[@]}" /usr/local/bin/bazel \
               --nohome_rc \
               --max_idle_secs=0 \
               --host_jvm_args=-Xmx3g \
@@ -225,7 +241,7 @@ jobs:
               "--repo_env=GOPROXY=\${WARM_BAZEL_GOPROXY}" \
               "\$@"
           fi
-          exec /usr/local/bin/bazel \
+          exec "\${bazel_env[@]}" /usr/local/bin/bazel \
             --nohome_rc \
             --max_idle_secs=0 \
             --host_jvm_args=-Xmx3g \

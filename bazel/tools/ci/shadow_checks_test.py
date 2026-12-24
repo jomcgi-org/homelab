@@ -158,6 +158,29 @@ def test_checks_run_the_command_that_warmed_the_snapshot(jobs, tmp_path):
     assert checks == bazel_command(tmp_path, warm, "bazel_cmd=(", "|| warm_rc=")
 
 
+def test_warm_and_pr_share_sanitized_bazel_client_env(jobs):
+    """Both bazel-warm.sh and pr-checks.yml must invoke Bazel with identical
+    `env -i` client env vars so Starlark repo rules stay cached across boot."""
+    checks_run = step_by_name(
+        jobs["pr-checks"],
+        "Run PR checks on warm gVisor-fork Bazel runner",
+    )["run"]
+    warm = WARM.read_text()
+    for token in (
+        "env -i",
+        '"HOME=${out_root}/.warm-home"',
+        '"TMPDIR=${out_root}/.warm-tmp"',
+        '"GOPATH=${out_root}/.warm-home/go"',
+        '"GOCACHE=${out_root}/.warm-home/go-build"',
+        '"USER=root"',
+        '"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
+        '"LANG=C.UTF-8"',
+    ):
+        assert token in warm, f"missing {token!r} in bazel-warm.sh"
+        assert token in checks_run, f"missing {token!r} in pr-checks.yml"
+    assert ".docker/config.json" not in checks_run
+
+
 def test_required_workflow_includes_merge_group_and_non_docker_parity_gates(jobs):
     workflow = yaml.safe_load(WORKFLOW.read_text())
     on_block = workflow.get("on", workflow.get(True))
