@@ -1172,14 +1172,21 @@ func TestSessionMeshMCPConfigForClaudeAndCodex(t *testing.T) {
 		t.Fatalf("BuildCLICommand codex with session-mesh = (%q, %v, %v)", bin, args, err)
 	}
 	wantCfg := `mcp_servers.session_mesh.url="` + meshURL + `"`
-	var sawCodexMCP bool
+	wantHdr := `mcp_servers.session_mesh.http_headers.x-mesh-authorization="` + actorJWTPlaceholder + `"`
+	var sawCodexMCP, sawCodexHdr bool
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "-c" && args[i+1] == wantCfg {
 			sawCodexMCP = true
 		}
+		if args[i] == "-c" && args[i+1] == wantHdr {
+			sawCodexHdr = true
+		}
 	}
 	if !sawCodexMCP {
 		t.Fatalf("codex args missing -c %s: %q", wantCfg, args)
+	}
+	if !sawCodexHdr {
+		t.Fatalf("codex args missing -c %s: %q", wantHdr, args)
 	}
 
 	// Malformed SESSION_MESH_URL fails closed.
@@ -1247,8 +1254,9 @@ func TestSessionMeshMCPConfigForClaudeAndCodex(t *testing.T) {
 	}
 	var parsed struct {
 		MCPServers map[string]struct {
-			Type string `json:"type"`
-			URL  string `json:"url"`
+			Type    string            `json:"type"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
 		} `json:"mcpServers"`
 	}
 	if err := json.Unmarshal(rawCfg, &parsed); err != nil {
@@ -1257,5 +1265,14 @@ func TestSessionMeshMCPConfigForClaudeAndCodex(t *testing.T) {
 	sm := parsed.MCPServers["session-mesh"]
 	if sm.Type != "http" || sm.URL != meshURL {
 		t.Fatalf("unexpected mcp-config.json session-mesh entry: %+v", sm)
+	}
+	if got := sm.Headers["x-mesh-authorization"]; got != actorJWTPlaceholder {
+		t.Fatalf("mcp-config.json x-mesh-authorization = %q, want %q", got, actorJWTPlaceholder)
+	}
+	if _, hasAuth := sm.Headers["Authorization"]; hasAuth {
+		t.Fatalf("mcp-config.json must not set Authorization header: %+v", sm.Headers)
+	}
+	if _, hasAuthLower := sm.Headers["authorization"]; hasAuthLower {
+		t.Fatalf("mcp-config.json must not set authorization header: %+v", sm.Headers)
 	}
 }

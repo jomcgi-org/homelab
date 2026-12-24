@@ -161,7 +161,14 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 			return "", nil, err
 		}
 		if meshURL != "" {
-			args = append(args, "-c", fmt.Sprintf("mcp_servers.session_mesh.url=%q", meshURL))
+			// Substrate's atenet-egress replaces existing headers via
+			// replace_headers, so send the x-mesh-authorization placeholder
+			// (never Authorization) and hold zero real credentials.
+			args = append(
+				args,
+				"-c", fmt.Sprintf("mcp_servers.session_mesh.url=%q", meshURL),
+				"-c", fmt.Sprintf("mcp_servers.session_mesh.http_headers.x-mesh-authorization=%q", actorJWTPlaceholder),
+			)
 		}
 		if a.Model != "" {
 			args = append(args, "--model", a.Model)
