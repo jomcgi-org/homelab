@@ -110,13 +110,22 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: session-mesh
-  # Placeholder Secrets populated once by session-mesh-secret-init.
+  # Placeholder Secrets populated once by session-mesh-secret-init / factory-db-setup.
   ignoreDifferences:
     - kind: Secret
       name: mesh-dist-cookie
       jsonPointers: [/data]
     - kind: Secret
       name: mesh-reply-keys
+      jsonPointers: [/data]
+    - kind: Secret
+      name: mesh-charge-keys
+      jsonPointers: [/data]
+    - kind: Secret
+      name: mesh-charge-jwks
+      jsonPointers: [/data]
+    - kind: Secret
+      name: broker-meter-db
       jsonPointers: [/data]
   syncPolicy:
     managedNamespaceMetadata:

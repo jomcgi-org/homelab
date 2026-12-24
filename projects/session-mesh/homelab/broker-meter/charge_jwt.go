@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -91,7 +92,8 @@ func (c *chargeClaims) valid() bool {
 }
 
 type chargeVerifier struct {
-	url string
+	url  string
+	file string
 
 	mu         sync.Mutex
 	keys       map[string]ed25519.PublicKey
@@ -137,7 +139,34 @@ func newChargeVerifier(jwks []byte, url string) (*chargeVerifier, error) {
 	return v, nil
 }
 
+func newChargeVerifierFile(path string) (*chargeVerifier, error) {
+	v := &chargeVerifier{file: path}
+	keys, err := v.readFile()
+	if err != nil {
+		return nil, err
+	}
+	v.keys = keys
+	v.refreshAt = time.Now().Add(5 * time.Minute)
+	return v, nil
+}
+
+func (v *chargeVerifier) readFile() (map[string]ed25519.PublicKey, error) {
+	f, err := os.Open(v.file)
+	if err != nil {
+		return nil, errJWKS
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 1<<20+1))
+	if err != nil || len(data) > 1<<20 {
+		return nil, errJWKS
+	}
+	return parseJWKS(data)
+}
+
 func (v *chargeVerifier) fetch(ctx context.Context) (map[string]ed25519.PublicKey, error) {
+	if v.file != "" {
+		return v.readFile()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.url, nil)
 	if err != nil {
 		return nil, errJWKS
@@ -167,7 +196,7 @@ func (v *chargeVerifier) key(ctx context.Context, kid string) (ed25519.PublicKey
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	now := time.Now()
-	if v.url != "" && (!now.Before(v.refreshAt) || v.keys[kid] == nil) {
+	if (v.url != "" || v.file != "") && (!now.Before(v.refreshAt) || v.keys[kid] == nil) {
 		if now.Before(v.retryAfter) {
 			if !now.Before(v.refreshAt) {
 				return nil, errJWKS

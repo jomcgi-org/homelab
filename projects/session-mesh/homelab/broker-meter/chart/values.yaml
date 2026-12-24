@@ -1,0 +1,46 @@
+replicaCount: 1
+image:
+  repository: ghcr.io/jomcgi/homelab/projects/session-mesh/homelab/broker-meter
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets:
+  - name: ghcr-imagepull-secret
+service:
+  name: broker-meter
+  port: 50052
+tls:
+  serverSecretName: broker-meter-tls
+jwks:
+  secretName: mesh-charge-jwks
+  secretKey: jwks.json
+database:
+  secretName: broker-meter-db
+  secretKey: DATABASE_URL
+tokenReview:
+  url: "https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews"
+  audience: "session-mesh-meter"
+  brokerNamespace: "session-mesh"
+  brokerServiceAccount: "session-mesh-session-mesh"
+  kubeTokenExpirationSeconds: 3600
+defaultAtespace: ""
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi

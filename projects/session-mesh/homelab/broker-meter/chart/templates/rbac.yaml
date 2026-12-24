@@ -1,0 +1,27 @@
+# Minimal TokenReview RBAC so broker-meter can verify pod-bound projected
+# ServiceAccount tokens presented by session-mesh replicas.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: broker-meter-tokenreview
+  labels:
+    {{- include "broker-meter.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: broker-meter-tokenreview
+  labels:
+    {{- include "broker-meter.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: broker-meter-tokenreview
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.service.name }}
+    namespace: {{ .Release.Namespace }}

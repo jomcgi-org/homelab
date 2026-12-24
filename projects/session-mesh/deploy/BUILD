@@ -8,6 +8,11 @@ exports_files(
     visibility = ["//projects/session-mesh/chart:__pkg__"],
 )
 
+exports_files(
+    ["resources/secrets.yaml"],
+    visibility = ["//projects/factory/db:__pkg__"],
+)
+
 argocd_app(
     name = "session-mesh",
     chart = "projects/session-mesh/chart",

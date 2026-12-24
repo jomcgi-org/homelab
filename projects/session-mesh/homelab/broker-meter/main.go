@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -21,7 +24,7 @@ import (
 )
 
 type options struct {
-	listen, dsn, keys, atespace, token, holder, authFile, cert, key           string
+	listen, dsn, keys, jwksFile, atespace, token, holder, authFile, cert, key string
 	tokenReviewURL, kubeCA, kubeBearerFile, tokenAudience, brokerNS, brokerSA string
 	local                                                                     bool
 }
@@ -31,6 +34,7 @@ func (o *options) flags(fs *flag.FlagSet) {
 	fs.StringVar(&o.dsn, "dsn", "", "factory_broker_accounting PostgreSQL DSN")
 	fs.StringVar(&o.dsn, "postgres-dsn", "", "alias for --dsn")
 	fs.StringVar(&o.keys, "jwks-url", os.Getenv("MESH_CHARGE_JWKS_URL"), "dedicated mesh charge JWKS endpoint")
+	fs.StringVar(&o.jwksFile, "jwks-file", os.Getenv("MESH_CHARGE_JWKS_FILE"), "mounted public mesh charge JWKS file")
 	fs.StringVar(&o.atespace, "default-atespace", os.Getenv("MESH_DEFAULT_ATESPACE"), "atespace for actors without a signed zone")
 	fs.StringVar(&o.token, "auth-token", "", "single broker bearer token (prefer MESH_ADAPTER_AUTH_TOKEN)")
 	fs.StringVar(&o.holder, "holder-id", "", "holder bound to the single broker token")
@@ -65,17 +69,94 @@ func main() {
 	}
 }
 
+type serverTLSReloader struct {
+	certFile string
+	keyFile  string
+
+	mu        sync.Mutex
+	certPEM   []byte
+	keyPEM    []byte
+	serverCfg *tls.Config
+}
+
+func newServerTLSReloader(certFile, keyFile string) (*serverTLSReloader, error) {
+	if certFile == "" || keyFile == "" {
+		return nil, errors.New("missing tls cert or key")
+	}
+	r := &serverTLSReloader{certFile: certFile, keyFile: keyFile}
+	if _, err := r.reload(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *serverTLSReloader) reload() (*tls.Config, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	certPEM, err := os.ReadFile(r.certFile)
+	if err != nil {
+		return nil, err
+	}
+	keyPEM, err := os.ReadFile(r.keyFile)
+	if err != nil {
+		return nil, err
+	}
+	if r.serverCfg != nil && bytes.Equal(certPEM, r.certPEM) && bytes.Equal(keyPEM, r.keyPEM) {
+		return r.serverCfg, nil
+	}
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return nil, err
+	}
+	cfg := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert},
+	}
+	r.certPEM = certPEM
+	r.keyPEM = keyPEM
+	r.serverCfg = cfg
+	return cfg, nil
+}
+
+func (r *serverTLSReloader) getConfigForClient(*tls.ClientHelloInfo) (*tls.Config, error) {
+	cfg, err := r.reload()
+	if err == nil {
+		return cfg, nil
+	}
+	r.mu.Lock()
+	fallback := r.serverCfg
+	r.mu.Unlock()
+	if fallback != nil {
+		slog.Warn("meter TLS reload failed, retaining previous server certificate", "error", err)
+		return fallback, nil
+	}
+	return nil, err
+}
+
 func serve(ctx context.Context, o options) error {
 	if o.dsn == "" {
 		return errors.New("missing --dsn or FACTORY_V2_DSN")
 	}
-	u, err := url.Parse(o.keys)
-	if err != nil || (u.Scheme != "https" && !(o.local && u.Scheme == "http")) || u.Host == "" || u.User != nil {
-		return errors.New("invalid --jwks-url or MESH_CHARGE_JWKS_URL")
-	}
-	verifier, err := newChargeVerifier(nil, o.keys)
-	if err != nil {
-		return err
+	var verifier *chargeVerifier
+	switch {
+	case o.keys != "" && o.jwksFile != "":
+		return errors.New("specify only one of --jwks-url or --jwks-file")
+	case o.jwksFile != "":
+		var err error
+		verifier, err = newChargeVerifierFile(o.jwksFile)
+		if err != nil {
+			return fmt.Errorf("invalid --jwks-file or MESH_CHARGE_JWKS_FILE: %w", err)
+		}
+	default:
+		u, err := url.Parse(o.keys)
+		if err != nil || (u.Scheme != "https" && !(o.local && u.Scheme == "http")) || u.Host == "" || u.User != nil {
+			return errors.New("invalid --jwks-url or MESH_CHARGE_JWKS_URL")
+		}
+		verifier, err = newChargeVerifier(nil, o.keys)
+		if err != nil {
+			return err
+		}
 	}
 	var creds []credential
 	if o.authFile != "" {
@@ -112,11 +193,14 @@ func serve(ctx context.Context, o options) error {
 			return errors.New("insecure mode requires a loopback address")
 		}
 	} else {
-		transport, err := credentials.NewServerTLSFromFile(o.cert, o.key)
+		reloader, err := newServerTLSReloader(o.cert, o.key)
 		if err != nil {
 			return errors.New("valid --tls-cert and --tls-key required")
 		}
-		opts = append(opts, grpc.Creds(transport))
+		opts = append(opts, grpc.Creds(credentials.NewTLS(&tls.Config{
+			MinVersion:         tls.VersionTLS13,
+			GetConfigForClient: reloader.getConfigForClient,
+		})))
 	}
 	db, err := v2grants.Open(o.dsn)
 	if err != nil {
@@ -160,4 +244,69 @@ func serve(ctx context.Context, o options) error {
 			return nil
 		}
 	}
+}
+
+type serverTLSReloader struct {
+	certFile string
+	keyFile  string
+
+	mu        sync.Mutex
+	certPEM   []byte
+	keyPEM    []byte
+	serverCfg *tls.Config
+}
+
+func newServerTLSReloader(certFile, keyFile string) (*serverTLSReloader, error) {
+	if certFile == "" || keyFile == "" {
+		return nil, errors.New("missing tls cert or key")
+	}
+	r := &serverTLSReloader{certFile: certFile, keyFile: keyFile}
+	if _, err := r.reload(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *serverTLSReloader) reload() (*tls.Config, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	certPEM, err := os.ReadFile(r.certFile)
+	if err != nil {
+		return nil, err
+	}
+	keyPEM, err := os.ReadFile(r.keyFile)
+	if err != nil {
+		return nil, err
+	}
+	if r.serverCfg != nil && bytes.Equal(certPEM, r.certPEM) && bytes.Equal(keyPEM, r.keyPEM) {
+		return r.serverCfg, nil
+	}
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return nil, err
+	}
+	cfg := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert},
+	}
+	r.certPEM = certPEM
+	r.keyPEM = keyPEM
+	r.serverCfg = cfg
+	return cfg, nil
+}
+
+func (r *serverTLSReloader) getConfigForClient(*tls.ClientHelloInfo) (*tls.Config, error) {
+	cfg, err := r.reload()
+	if err == nil {
+		return cfg, nil
+	}
+	r.mu.Lock()
+	fallback := r.serverCfg
+	r.mu.Unlock()
+	if fallback != nil {
+		slog.Warn("meter TLS reload failed, retaining previous server certificate", "error", err)
+		return fallback, nil
+	}
+	return nil, err
 }

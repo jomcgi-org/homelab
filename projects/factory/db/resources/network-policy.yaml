@@ -66,6 +66,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-discord
             app.kubernetes.io/name: factory-observe
+        # session-mesh broker-meter ledger and FACT-12 accounting (factory_v2).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: broker-meter
         # Replication and pg_basebackup between instances.
         - matchLabels:
             cnpg.io/cluster: factory-db

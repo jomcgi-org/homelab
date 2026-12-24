@@ -80,7 +80,15 @@ defmodule Mesh.Supervisor do
   end
 
   def init(opts) do
-    {keys, opts} = Keyword.split(opts, [:reply_key, :reply_keys, :mesh_jwt_key, :mesh_jwt_keys])
+    {keys, opts} =
+      Keyword.split(opts, [
+        :reply_key,
+        :reply_keys,
+        :mesh_jwt_key,
+        :mesh_jwt_keys,
+        :charge_token_key,
+        :charge_token_keys
+      ])
     {audit_opts, opts} = Keyword.split(opts, [:spool_dir, :sink_fun])
     config = opts[:config]
     mailbox = config.adapters.mailbox_store

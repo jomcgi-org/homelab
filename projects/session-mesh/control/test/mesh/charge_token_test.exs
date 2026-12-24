@@ -199,3 +199,71 @@ defmodule Mesh.Meter.ChargeTokenTest do
     assert [%{status: :settled}] = Outbox.all_attempts(server: outbox)
   end
 end
+
+defmodule Mesh.Meter.ChargeTokenEnvTest do
+  use ExUnit.Case, async: false
+  alias Mesh.Keys
+  alias Mesh.Meter.ChargeToken
+
+  @tag :tmp_dir
+  test "shared charge_token keys load identically across replicas and serve JWKS only when meter is enabled",
+       %{tmp_dir: dir} do
+    claims = %{
+      jti: "j_1",
+      tenant_id: "t_1",
+      session_id: "s_1",
+      actor_uid: "a_1",
+      activation_id: "v_1",
+      request_id: "r_1",
+      trace_id: "tr_1",
+      subjects: [%{kind: "tenant", id: "t_1"}],
+      limits: [%{unit_kind: "provider_cash_exposure", max_units: 120}],
+      exp: System.system_time(:second) + 120
+    }
+
+    seed = :crypto.strong_rand_bytes(32)
+    path = Path.join(dir, "charge.json")
+    File.write!(path, Jason.encode!([%{"kid" => "c1", "key" => Base.encode64(seed)}]))
+
+    k1 = start_supervised!({Keys, name: nil, charge_token_keys: [{"c1", seed}]}, id: :ck1)
+    k2 = start_supervised!({Keys, name: nil, charge_token_keys: [{"c1", seed}]}, id: :ck2)
+    assert Keys.jwks(:charge_token, k1) == Keys.jwks(:charge_token, k2)
+    {:ok, token} = ChargeToken.mint(claims, keys_server: k1)
+    assert {:ok, %{jti: "j_1"}} = ChargeToken.verify(token, keys_server: k2)
+
+    prev = System.get_env("MESH_CHARGE_KEYS_FILE")
+    System.put_env("MESH_CHARGE_KEYS_FILE", path)
+
+    try do
+      k3 = start_supervised!({Keys, name: nil}, id: :ck3)
+      assert Keys.jwks(:charge_token, k3) == Keys.jwks(:charge_token, k1)
+      assert {:ok, %{jti: "j_1"}} = ChargeToken.verify(token, keys_server: k3)
+
+      bad_path = Path.join(dir, "bad.json")
+      File.write!(bad_path, "not valid")
+      System.put_env("MESH_CHARGE_KEYS_FILE", bad_path)
+      assert {:error, :invalid_charge_token_key} = Keys.start_link(name: nil)
+    after
+      if prev,
+        do: System.put_env("MESH_CHARGE_KEYS_FILE", prev),
+        else: System.delete_env("MESH_CHARGE_KEYS_FILE")
+    end
+
+    disabled = Mesh.Config.default()
+    enabled = put_in(disabled.extensions.meter.enabled, true)
+
+    conn_off =
+      Plug.Test.conn(:get, "/.well-known/mesh-charge-jwks.json")
+      |> Mesh.Router.call(config: disabled, keys_server: k1)
+
+    assert conn_off.status == 404
+
+    conn_on =
+      Plug.Test.conn(:get, "/.well-known/mesh-charge-jwks.json")
+      |> Mesh.Router.call(config: enabled, keys_server: k1)
+
+    assert conn_on.status == 200
+    assert Plug.Conn.get_resp_header(conn_on, "cache-control") == ["no-store"]
+    assert Jason.decode!(conn_on.resp_body) == Keys.jwks(:charge_token, k1)
+  end
+end

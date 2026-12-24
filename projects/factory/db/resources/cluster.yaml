@@ -72,9 +72,10 @@ spec:
       - host factory_v2 bosun_reader all reject
       - host factory_v2 bosun_gloves_reader all reject
       - host factory_v2 factory_reader all reject
-      # The broker uses only factory_v2. The live databases come from an older
-      # CloudNativePG, so PUBLIC can connect to them, also after a revoke.
+      # The broker and session-mesh meter use only factory_v2. The live databases
+      # come from an older CloudNativePG, so PUBLIC can connect to them, also after a revoke.
       - host factory_connector factory_broker_accounting all reject
+      - host factory_connector factory_mesh_meter all reject
   bootstrap:
     initdb:
       database: itsaplan
@@ -386,6 +387,19 @@ spec:
         connectionLimit: 8
         passwordSecret:
           name: factory-db-v2-intsec-login
+      # session-mesh broker-meter ledger + FACT-12 accounting functions on factory_v2.
+      - name: factory_mesh_meter
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 16
+        passwordSecret:
+          name: factory-db-mesh-meter-login
       # No program uses these roles, so none of them can log in (HOME-2515).
       # They stay because grants, row policies, connect entries or a database
       # depend on them. To use one again, restore its lines from the commit for
@@ -639,5 +653,7 @@ spec:
       - name: factory_v2_worker
         type: revoke
       - name: factory_broker_accounting
+        type: grant
+      - name: factory_mesh_meter
         type: grant
   databaseReclaimPolicy: retain

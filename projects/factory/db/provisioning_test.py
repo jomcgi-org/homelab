@@ -150,6 +150,13 @@ LOGINS = [
         "factory",
         "factory-db-v2-intsec",
     ),
+    # session-mesh broker-meter ledger + FACT-12 accounting (factory_v2).
+    (
+        "factory-db-mesh-meter-login",
+        "factory_mesh_meter",
+        "session-mesh",
+        "broker-meter-db",
+    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {
@@ -169,6 +176,7 @@ DATABASES = {
     "factory_discord_sql_1579434484175208529": "factory_discord_archive",
     "factory_v2_artifacts": "factory_v2",
     "factory_v2_intsec": "factory_v2",
+    "factory_mesh_meter": "factory_v2",
 }
 # No program uses these roles. The first two own a database.
 UNUSED = [
@@ -187,6 +195,7 @@ CLIENT_SECRETS = [
     "../../hindsight/resources/secrets.yaml",
     "../../hindsight-discord/resources/secrets.yaml",
     "discord/secrets.yaml",
+    "../../session-mesh/deploy/resources/secrets.yaml",
 ]
 
 
@@ -479,7 +488,8 @@ def test_connections_repair_a_stale_url_without_rotating_login(provisioning):
 
 @pytest.mark.parametrize("missing", ["Role", "update", "Secret"])
 @pytest.mark.parametrize(
-    "late", ["factory", "factory-discord", "hindsight", "hindsight-discord"]
+    "late",
+    ["factory", "factory-discord", "hindsight", "hindsight-discord", "session-mesh"],
 )
 def test_a_late_client_holds_back_no_other_client(provisioning, late, missing):
     script, api = provisioning
@@ -845,6 +855,10 @@ def test_factory_v2_database_and_rls_roles():
         ("factory", "factory-reviewer", "5432", False),
         ("factory-discord", "bosun-history", "5432", False),
         ("factory-discord", "bosun-requests", "5432", False),
+        ("session-mesh", "broker-meter", "5432", True),
+        ("session-mesh", "broker-meter", "8000", False),
+        ("session-mesh", "session-mesh", "5432", False),
+        ("other", "broker-meter", "5432", False),
     ],
 )
 def test_database_ingress_is_scoped(namespace, name, port, allowed):

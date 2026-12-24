@@ -35,8 +35,9 @@ defmodule Mesh.Keys do
   @impl true
   def init(opts) do
     with {:ok, reply} <- reply_ring(opts),
-         {:ok, jwt} <- jwt_ring(opts, reply) do
-      {:ok, %{reply_token: reply, mesh_jwt: jwt, charge_token: [generate(:charge_token)]}}
+         {:ok, jwt} <- jwt_ring(opts, reply),
+         {:ok, charge} <- charge_ring(opts) do
+      {:ok, %{reply_token: reply, mesh_jwt: jwt, charge_token: charge}}
     end
   end
 
@@ -144,6 +145,26 @@ defmodule Mesh.Keys do
       "x" => Base.url_encode64(public, padding: false),
       "d" => Base.url_encode64(seed, padding: false)
     })
+  end
+
+  defp charge_ring(opts) do
+    ring =
+      cond do
+        opts[:charge_token_keys] != nil -> opts[:charge_token_keys]
+        opts[:charge_token_key] != nil -> [opts[:charge_token_key]]
+        path = System.get_env("MESH_CHARGE_KEYS_FILE") -> path |> File.read!() |> parse_file()
+        true -> [generate(:charge_token)]
+      end
+
+    if valid_ring?(ring, &(seed?(&1) or is_struct(&1, JOSE.JWK))) do
+      {:ok, Enum.map(ring, fn {kid, key} -> {kid, signing_key(key)} end)}
+    else
+      {:stop, :invalid_charge_token_key}
+    end
+  rescue
+    _ -> {:stop, :invalid_charge_token_key}
+  catch
+    _, _ -> {:stop, :invalid_charge_token_key}
   end
 
   # Keep private material out of crash reports and supervisor diagnostics.

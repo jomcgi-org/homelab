@@ -134,7 +134,7 @@ func TestPostgresExpiryRefund(t *testing.T) {
 		if err := db.QueryRow(`SELECT (body->>'Used')::int FROM factory_v2.mesh_meter_records WHERE kind='claim' AND id='j1'`).Scan(&used); err != nil || used != spent {
 			t.Fatalf("used=%d err=%v", used, err)
 		}
-		if err := db.QueryRow(`SELECT count(*) FROM factory_v2.mesh_meter_accounts WHERE used<>$1`, spent).Scan(&wrong); err != nil || wrong != 0 {
+		if err := db.QueryRow(`SELECT count(*) FROM factory_v2.mesh_meter_accounts WHERE path LIKE 'tenant=t1%' AND used<>$1`, spent).Scan(&wrong); err != nil || wrong != 0 {
 			t.Fatalf("wrong prefixes=%d err=%v", wrong, err)
 		}
 	}

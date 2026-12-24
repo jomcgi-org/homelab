@@ -4,6 +4,10 @@ replyKeys:
   # Use the same key set on every replica.
   secretName: "mesh-reply-keys"
   secretKey: "keys.json"
+chargeKeys:
+  # Optional shared Ed25519 signing keys for mesh-charge+jwt tokens.
+  secretName: ""
+  secretKey: "keys.json"
 image:
   repository: ghcr.io/jomcgi-org/ate-mesh
   tag: "0.1.0"

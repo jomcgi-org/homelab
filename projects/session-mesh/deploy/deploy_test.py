@@ -88,6 +88,9 @@ def test_stage_1_live_applications_and_values():
     assert spec["ignoreDifferences"] == [
         {"kind": "Secret", "name": "mesh-dist-cookie", "jsonPointers": ["/data"]},
         {"kind": "Secret", "name": "mesh-reply-keys", "jsonPointers": ["/data"]},
+        {"kind": "Secret", "name": "mesh-charge-keys", "jsonPointers": ["/data"]},
+        {"kind": "Secret", "name": "mesh-charge-jwks", "jsonPointers": ["/data"]},
+        {"kind": "Secret", "name": "broker-meter-db", "jsonPointers": ["/data"]},
     ]
 
     bridge_app = yaml.safe_load(
@@ -150,7 +153,7 @@ def test_certificate_chains_isolate_distribution_from_bridge():
     bootstrap = "session-mesh-bootstrap"
     dist_ca = "session-mesh-dist-ca"
     bridge_ca = "session-mesh-bridge-ca"
-    assert len(specs) == 8
+    assert len(specs) == 9
     assert specs["Issuer", bootstrap] == {"selfSigned": {}}
 
     for ca in (dist_ca, bridge_ca):
@@ -185,6 +188,13 @@ def test_certificate_chains_isolate_distribution_from_bridge():
     assert bridge_cli["secretName"] == "session-mesh-runtime-client-tls"
     assert bridge_cli["usages"] == ["client auth"]
 
+    meter_srv = specs["Certificate", "broker-meter-tls"]
+    assert meter_srv["issuerRef"]["name"] == bridge_ca
+    assert meter_srv.get("isCA", False) is False
+    assert meter_srv["secretName"] == "broker-meter-tls"
+    assert meter_srv["dnsNames"] == ["broker-meter", "broker-meter.session-mesh.svc"]
+    assert meter_srv["usages"] == ["server auth"]
+
 
 def test_secrets_and_secret_init_are_scoped_and_idempotent():
     op_values = yaml.safe_load((DEPLOY / "onepassword/values.yaml").read_text())
@@ -206,18 +216,42 @@ def test_secrets_and_secret_init_are_scoped_and_idempotent():
 
     docs = list(yaml.safe_load_all((DEPLOY / "resources/secrets.yaml").read_text()))
     by_key = {(d["kind"], d["metadata"]["name"]): d for d in docs}
-    for name in ("mesh-dist-cookie", "mesh-reply-keys"):
+    for name in (
+        "mesh-dist-cookie",
+        "mesh-reply-keys",
+        "mesh-charge-keys",
+        "mesh-charge-jwks",
+    ):
         secret = by_key["Secret", name]
         assert (
             secret["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
             == "Delete=false"
         )
+    db_secret = by_key["Secret", "broker-meter-db"]
+    assert (
+        db_secret["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+        == "Prune=false,Delete=false"
+    )
+    db_role = by_key["Role", "factory-db-setup"]
+    assert db_role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": ["broker-meter-db"],
+            "verbs": ["get", "update"],
+        }
+    ]
     role = by_key["Role", "session-mesh-secret-init"]
     assert role["rules"] == [
         {
             "apiGroups": [""],
             "resources": ["secrets"],
-            "resourceNames": ["mesh-dist-cookie", "mesh-reply-keys"],
+            "resourceNames": [
+                "mesh-dist-cookie",
+                "mesh-reply-keys",
+                "mesh-charge-keys",
+                "mesh-charge-jwks",
+            ],
             "verbs": ["get", "update"],
         }
     ]
@@ -251,18 +285,47 @@ def test_secrets_and_secret_init_are_scoped_and_idempotent():
     assert len(parsed) == 1 and parsed[0]["kid"] == "k1"
     assert len(base64.b64decode(parsed[0]["key"])) == 32
 
+    # RFC 8032 section 7.1 test vector 1 verifies public key derivation bit-for-bit.
+    rfc_seed = bytes.fromhex(
+        "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+    )
+    rfc_pub = bytes.fromhex(
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    )
+    assert mod.ed25519_public_key(rfc_seed) == rfc_pub
+
+    charge_data, added_charge = mod.ensure_keys(
+        {}, {"keys.json": mod.generate_charge_keys_json}
+    )
+    assert added_charge == ["keys.json"]
+    charge_json = base64.b64decode(charge_data["keys.json"]).decode()
+    jwks = json.loads(mod.derive_charge_jwks_json(charge_json))
+    assert len(jwks["keys"]) == 1
+    pub_entry = jwks["keys"][0]
+    assert pub_entry["kid"] == "c1"
+    assert pub_entry["kty"] == "OKP"
+    assert pub_entry["crv"] == "Ed25519"
+    assert pub_entry["alg"] == "EdDSA"
+    assert pub_entry["use"] == "sig"
+    assert "d" not in pub_entry
+
 
 def _peers(rules, direction):
-    """Accept only one endpoint selector per rule and explicit port lists."""
+    """Accept only one endpoint or entity selector per rule and explicit port lists."""
     peers = {}
     for rule in rules:
-        assert set(rule) == {direction, "toPorts"}
-        (selector,) = rule[direction]
-        assert set(selector) == {"matchLabels"}
-        labels = selector["matchLabels"].copy()
-        namespace = labels.pop(POD_NAMESPACE)
-        (label,) = labels.items()
-        key = (namespace, *label)
+        if "toEntities" in rule and direction == "toEndpoints":
+            assert set(rule) == {"toEntities", "toPorts"}
+            (entity,) = rule["toEntities"]
+            key = ("entity", entity)
+        else:
+            assert set(rule) == {direction, "toPorts"}
+            (selector,) = rule[direction]
+            assert set(selector) == {"matchLabels"}
+            labels = selector["matchLabels"].copy()
+            namespace = labels.pop(POD_NAMESPACE)
+            (label,) = labels.items()
+            key = (namespace, *label)
         assert key not in peers
         (group,) = rule["toPorts"]
         assert set(group) == {"ports"}
@@ -338,5 +401,6 @@ def test_cilium_allows_only_internal_peers():
         "broker-meter": {
             ("factory", name, "factory-broker"): {("8080", "TCP")},
             ("factory-db", "cnpg.io/cluster", "factory-db"): {("5432", "TCP")},
+            ("entity", "kube-apiserver"): {("6443", "TCP")},
         },
     }
