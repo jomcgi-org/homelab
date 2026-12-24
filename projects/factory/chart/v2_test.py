@@ -842,7 +842,7 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
     chart_defaults = yaml.safe_load((_CHART / "values.yaml").read_text())
     assert chart_defaults["v2"]["review"]["shadowMode"] is True
     assert cfg["reviewCheckName"] == "factory review"
-    assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r9"
+    assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r10"
     assert cfg["reviewerAtespace"] == "factory-r-homelab-review"
     assert cfg["reviewerPool"] == "reviewer-v2"
     assert cfg["reviewerModel"] == "claude-sonnet-5-5"
