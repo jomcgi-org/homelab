@@ -38,6 +38,8 @@ filegroup(
         "kustomization.yaml",
         "//projects/session-mesh/homelab/ate-bridge/deploy:application.yaml",
         "//projects/session-mesh/homelab/ate-bridge/deploy:kustomization.yaml",
+        "//projects/session-mesh/homelab/broker-meter/deploy:application.yaml",
+        "//projects/session-mesh/homelab/broker-meter/deploy:kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],
 )
@@ -59,6 +61,7 @@ py_test(
         "resources/tls.yaml",
         "//projects/home-cluster/platform/onepassword:admission.yaml",
         "//projects/session-mesh/homelab/ate-bridge/deploy:application.yaml",
+        "//projects/session-mesh/homelab/broker-meter/deploy:application.yaml",
     ],
     deps = ["@pip//pyyaml"],
 )

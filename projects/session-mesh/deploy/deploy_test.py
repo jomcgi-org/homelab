@@ -1,4 +1,4 @@
-"""Guard the Stage 1 homelab Applications and their activation manifests."""
+"""Guard the homelab session-mesh Applications and their activation manifests."""
 
 import base64
 import importlib.util
@@ -21,13 +21,14 @@ def _load_secret_init():
     return module
 
 
-def test_stage_1_live_applications_and_values():
+def test_stage_2_live_applications_and_values():
     assert yaml.safe_load((DEPLOY / "kustomization.yaml").read_text()) == {
         "apiVersion": "kustomize.config.k8s.io/v1beta1",
         "kind": "Kustomization",
         "resources": [
             "application.yaml",
             "../homelab/ate-bridge/deploy",
+            "../homelab/broker-meter/deploy",
         ],
     }
     source = (DEPLOY / "application.yaml").read_text()
@@ -61,6 +62,10 @@ def test_stage_1_live_applications_and_values():
         "secretName": "mesh-reply-keys",
         "secretKey": "keys.json",
     }
+    assert values["chargeKeys"] == {
+        "secretName": "mesh-charge-keys",
+        "secretKey": "keys.json",
+    }
     assert values["cluster"] == {
         "dataRegion": "homelab-node1",
         "distributionTls": {
@@ -77,10 +82,20 @@ def test_stage_1_live_applications_and_values():
             "endpoint": "ate-bridge.session-mesh.svc:50051",
             "tlsSecretName": "session-mesh-runtime-client-tls",
             "tlsMtls": True,
-        }
+        },
+        "meter": {
+            "transport": "grpc",
+            "endpoint": "broker-meter.session-mesh.svc:50052",
+            "projectedTokenAudience": "session-mesh-meter",
+            "tlsSecretName": "session-mesh-runtime-client-tls",
+            "tlsMtls": False,
+        },
     }
     assert values["wedges"]["ingress"]["enabled"] is False
-    assert values["extensions"]["meter"]["enabled"] is False
+    assert values["extensions"]["meter"] == {
+        "enabled": True,
+        "outbox": {"persistent": True, "size": "1Gi"},
+    }
     assert values["networkPolicy"] == {"enabled": False}
     labels = spec["syncPolicy"]["managedNamespaceMetadata"]["labels"]
     assert labels["ate.dev/api-access"] == "true"
@@ -105,6 +120,15 @@ def test_stage_1_live_applications_and_values():
     assert bridge_app["spec"]["source"]["chart"] == "session-mesh-ate-bridge"
     assert bridge_app["spec"]["destination"]["namespace"] == NAMESPACE
     assert "managedNamespaceMetadata" not in bridge_app["spec"]["syncPolicy"]
+
+    meter_app = yaml.safe_load(
+        (DEPLOY.parent / "homelab/broker-meter/deploy/application.yaml").read_text()
+    )
+    assert meter_app["kind"] == "Application"
+    assert meter_app["metadata"]["name"] == "session-mesh-broker-meter"
+    assert meter_app["spec"]["source"]["chart"] == "session-mesh-broker-meter"
+    assert meter_app["spec"]["destination"]["namespace"] == NAMESPACE
+    assert "managedNamespaceMetadata" not in meter_app["spec"]["syncPolicy"]
 
 
 def test_homelab_grants_only_direct_coordination_edges():

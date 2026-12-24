@@ -154,7 +154,7 @@ if [[ -n ${APPLICATION_YAML:-} ]]; then
 	[[ $rendered_app != *'kind: ServiceMonitor'* ]]
 	"$YQ_BIN" -e 'select(.kind == "ConfigMap") | .data."mesh.yaml" | from_yaml | (
 		.wedges.ingress.enabled == false and
-		.extensions.meter.enabled == false
+		.extensions.meter.enabled == true
 	)' \
 		<<<"$rendered_app" >/dev/null
 	if grep -Eq '^kind: (Ingress|Gateway|HTTPRoute|GRPCRoute)$|^  (type: (NodePort|LoadBalancer)|externalIPs:)' <<<"$rendered_app"; then
