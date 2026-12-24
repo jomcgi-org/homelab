@@ -26,19 +26,46 @@
         verify_size: true,
         verify_hash: true,
         backend: {
-          compression: {
-            compression_algorithm: {
-              lz4: {},
+          // Keep small (<256 KiB) build metadata/intermediates on the fast
+          // local PVC so Bazel builds do not fan out thousands of tiny objects
+          // to single-node Garage S3. Keep compression inside the fast tier
+          // only so S3 receives ExactSize and uses single-request PutObject
+          // for blobs <5 MiB instead of 3-RTT multipart uploads.
+          size_partitioning: {
+            size: 262144,
+            lower_store: {
+              compression: {
+                compression_algorithm: {
+                  lz4: {},
+                },
+                backend: {
+                  filesystem: {
+                    content_path: "/var/lib/nativelink/cas-small/content",
+                    temp_path: "/var/lib/nativelink/cas-small/tmp",
+                    eviction_policy: {
+                      // 4 GiB hard LRU cap on compressed small CAS objects on local PVC.
+                      max_bytes: 4294967296,
+                    },
+                  },
+                },
+              },
             },
-            backend: {
+            upper_store: {
               fast_slow: {
                 fast: {
-                  filesystem: {
-                    content_path: "/var/lib/nativelink/cas/content",
-                    temp_path: "/var/lib/nativelink/cas/tmp",
-                    eviction_policy: {
-                      // 16 GiB hard LRU cap on compressed CAS objects on local PVC.
-                      max_bytes: 17179869184,
+                  compression: {
+                    compression_algorithm: {
+                      lz4: {},
+                    },
+                    backend: {
+                      filesystem: {
+                        content_path: "/var/lib/nativelink/cas/content",
+                        temp_path: "/var/lib/nativelink/cas/tmp",
+                        eviction_policy: {
+                          // 12 GiB hard LRU cap on compressed large CAS objects on local PVC.
+                          max_bytes: 12884901888,
+                        },
+                      },
                     },
                   },
                 },
@@ -52,17 +79,19 @@
                     bucket: "${BUCKET}",
                     access_key_id: "${AWS_ACCESS_KEY_ID}",
                     secret_access_key: "${AWS_SECRET_ACCESS_KEY}",
-                    key_prefix: "cas/",
+                    // Keep under Garage's cas/ 30-day lifecycle prefix while isolating
+                    // uncompressed ExactSize objects from prior LZ4-wrapped S3 keys.
+                    key_prefix: "cas/v2/",
                     // 25 days: 5-day safety buffer before Garage's 30-day lifecycle expiry.
                     consider_expired_after_s: 2160000,
-                    max_concurrent_requests: 64,
-                    max_concurrent_reads: 32,
+                    max_concurrent_requests: 16,
+                    max_concurrent_reads: 16,
                     retry: {
                       max_retries: 6,
                       delay: 0.3,
                       jitter: 0.5,
                     },
-                    multipart_max_concurrent_uploads: 8,
+                    multipart_max_concurrent_uploads: 4,
                   },
                 },
               },
@@ -108,8 +137,8 @@
             key_prefix: "asset-ac/",
             // Match CAS_MAIN_STORE expiry so asset references never outlive their blobs.
             consider_expired_after_s: 2160000,
-            max_concurrent_requests: 32,
-            max_concurrent_reads: 16,
+            max_concurrent_requests: 16,
+            max_concurrent_reads: 8,
             retry: {
               max_retries: 6,
               delay: 0.3,
