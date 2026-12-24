@@ -49,6 +49,13 @@ spec:
             - {{ printf "--jwt-audience=%s" .Values.ate.jwtAudience | quote }}
             - --jwt-ca-file=/var/run/secrets/ate-ca/trust-bundle.pem
             - {{ printf "--zone-map=%s" (.Values.zoneMap | toJson) | quote }}
+            {{- if and .Values.serviceCallers.enabled .Values.serviceCallers.callers }}
+            - {{ printf "--service-callers=%s" (.Values.serviceCallers.callers | toJson) | quote }}
+            - {{ printf "--service-token-audience=%s" .Values.serviceCallers.tokenAudience | quote }}
+            - {{ printf "--kube-tokenreview-url=%s" .Values.serviceCallers.kubeTokenReviewUrl | quote }}
+            - --kube-ca=/var/run/secrets/kube-api/ca.crt
+            - --kube-bearer-file=/var/run/secrets/kube-api/token
+            {{- end }}
             - {{ printf "--human-admin-zones=%s" .Values.humanAdminZones | quote }}
             - {{ printf "--template-map=%s" (.Values.templateMap | toJson) | quote }}
           ports:
@@ -79,6 +86,11 @@ spec:
             - name: ate-ca
               mountPath: /var/run/secrets/ate-ca
               readOnly: true
+            {{- if and .Values.serviceCallers.enabled .Values.serviceCallers.callers }}
+            - name: kube-api
+              mountPath: /var/run/secrets/kube-api
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tls
           secret:
@@ -106,3 +118,17 @@ spec:
                     matchLabels:
                       podcert.ate.dev/canarying: live
                   path: trust-bundle.pem
+        {{- if and .Values.serviceCallers.enabled .Values.serviceCallers.callers }}
+        - name: kube-api
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  expirationSeconds: {{ .Values.serviceCallers.kubeTokenExpirationSeconds | int }}
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+        {{- end }}

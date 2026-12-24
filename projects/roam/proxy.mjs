@@ -1,6 +1,12 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  unlinkSync,
+} from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -198,6 +204,16 @@ export function ensurePrivateSubdir(root, ...segments) {
   return current;
 }
 
+export function ensureGlobalAgentsFile(homeDir, sourcePath) {
+  if (!sourcePath || !existsSync(sourcePath)) return null;
+  const targetDir = ensurePrivateSubdir(homeDir, ".config", "pi");
+  const targetPath = path.join(targetDir, "AGENTS.md");
+  if (existsSync(targetPath)) unlinkSync(targetPath);
+  copyFileSync(sourcePath, targetPath);
+  chmodSync(targetPath, 0o444);
+  return targetPath;
+}
+
 async function probeUpstream(port) {
   return new Promise((resolve) => {
     const req = http.get(
@@ -232,9 +248,11 @@ async function main() {
 
   const xdgDataHome = path.join(dataRoot, "data");
   const xdgStateHome = path.join(dataRoot, "state");
+  const homeDir = process.env.HOME || "/tmp";
   ensurePrivateSubdir(dataRoot, "data", "pi", "pis");
   ensurePrivateSubdir(dataRoot, "state", "pi", "pis");
   ensurePrivateSubdir(cacheRoot, "pi", "pis");
+  ensureGlobalAgentsFile(homeDir, path.join(configHome, "pi", "AGENTS.md"));
 
   const piRoamBin =
     process.env.PI_ROAM_BIN ||
@@ -255,7 +273,7 @@ async function main() {
       stdio: "inherit",
       env: {
         ...process.env,
-        HOME: process.env.HOME || "/tmp",
+        HOME: homeDir,
         XDG_CONFIG_HOME: configHome,
         XDG_DATA_HOME: xdgDataHome,
         XDG_STATE_HOME: xdgStateHome,

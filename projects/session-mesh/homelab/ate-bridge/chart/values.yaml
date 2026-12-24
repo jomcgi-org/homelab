@@ -30,6 +30,13 @@ zoneMap:
   factory-discord-agent: discord_guild
   discord-explorer: discord_guild
   factory-intsec: intsec
+serviceCallers:
+  enabled: true
+  tokenAudience: "session-mesh-service"
+  kubeTokenReviewUrl: "https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews"
+  kubeTokenExpirationSeconds: 3600
+  callers:
+    roam-broker/roam-broker: roam_ui
 templateMap: {}
 podSecurityContext:
   runAsNonRoot: true

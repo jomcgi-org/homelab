@@ -185,6 +185,11 @@ func main() {
 	flag.StringVar(&jwt.Audience, "jwt-audience", os.Getenv("ACTOR_JWT_AUDIENCE"), "actor JWT audience")
 	flag.StringVar(&jwt.CAFile, "jwt-ca-file", os.Getenv("ACTOR_JWT_CA_FILE"), "actor JWT issuer CA bundle")
 	zones := flag.String("zone-map", "{}", "JSON object mapping atespaces to zones")
+	serviceCallers := flag.String("service-callers", "{}", "JSON object mapping namespace/serviceaccount to non-admin zones")
+	serviceAudience := flag.String("service-token-audience", "", "expected audience for projected service caller ServiceAccount tokens")
+	kubeTokenReviewURL := flag.String("kube-tokenreview-url", "", "Kubernetes TokenReview API URL for projected service caller tokens")
+	kubeCA := flag.String("kube-ca", "", "CA bundle for Kubernetes TokenReview API")
+	kubeBearerFile := flag.String("kube-bearer-file", "", "mounted bearer token file used to call Kubernetes TokenReview")
 	admins := flag.String("human-admin-zones", "human_operator", "comma-separated human-only policy zones")
 	templates := flag.String("template-map", "{}", "JSON object mapping zones to ATE template references")
 	flag.Parse()
@@ -199,6 +204,9 @@ func main() {
 	}
 	if err := json.Unmarshal([]byte(*zones), &cfg.ZoneMap); err != nil {
 		log.Fatalf("invalid --zone-map: %v", err)
+	}
+	if err := json.Unmarshal([]byte(*serviceCallers), &cfg.ServiceCallers); err != nil {
+		log.Fatalf("invalid --service-callers: %v", err)
 	}
 	if err := json.Unmarshal([]byte(*templates), &cfg.TemplateMap); err != nil {
 		log.Fatalf("invalid --template-map: %v", err)
@@ -228,6 +236,19 @@ func main() {
 	b, err := newBridge(cfg, ateapi.NewControlClient(conn), verifier)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if len(cfg.ServiceCallers) > 0 {
+		svcVerifier, err := newKubeServiceVerifier(kubeServiceVerifierConfig{
+			url:        *kubeTokenReviewURL,
+			caFile:     *kubeCA,
+			bearerFile: *kubeBearerFile,
+			audience:   *serviceAudience,
+			allowed:    cfg.ServiceCallers,
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+		b.serviceVerifier = svcVerifier
 	}
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {

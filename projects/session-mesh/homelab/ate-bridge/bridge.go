@@ -29,6 +29,7 @@ type Config struct {
 	TenantID        string
 	RouterBaseURL   string
 	ZoneMap         map[string]string
+	ServiceCallers  map[string]string
 	TemplateMap     map[string]*ateapi.ObjectRef
 	HumanAdminZones []string
 }
@@ -36,11 +37,12 @@ type Config struct {
 type bridge struct {
 	meshv1.UnimplementedRuntimeServiceServer
 	meshv1.UnimplementedProvisionerServiceServer
-	cfg      Config
-	control  ateapi.ControlClient
-	verifier TokenVerifier
-	flights  singleflight.Group
-	now      func() time.Time
+	cfg             Config
+	control         ateapi.ControlClient
+	verifier        TokenVerifier
+	serviceVerifier ServiceCallerVerifier
+	flights         singleflight.Group
+	now             func() time.Time
 
 	mu    sync.Mutex
 	byUID map[string]actor
@@ -67,6 +69,12 @@ func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier)
 	for space, zone := range cfg.ZoneMap {
 		if !validID(space) || !validID(zone) || strings.TrimSpace(zone) != zone || zone == "human_operator" || slices.Contains(cfg.HumanAdminZones, zone) {
 			return nil, fmt.Errorf("invalid or human-only actor zone for %q", space)
+		}
+	}
+	for caller, zone := range cfg.ServiceCallers {
+		ns, sa, ok := strings.Cut(caller, "/")
+		if !ok || !validID(ns) || !validID(sa) || !validID(zone) || strings.TrimSpace(zone) != zone || zone == "human_operator" || slices.Contains(cfg.HumanAdminZones, zone) {
+			return nil, fmt.Errorf("invalid or human-only service caller zone for %q", caller)
 		}
 	}
 	u, err := url.Parse(cfg.RouterBaseURL)
@@ -152,15 +160,22 @@ func (b *bridge) get(ctx context.Context, ref *ateapi.ObjectRef, uid string) (ac
 
 func (b *bridge) VerifyCaller(ctx context.Context, req *meshv1.VerifyCallerRequest) (*meshv1.VerifyCallerResponse, error) {
 	invalid := status.Error(codes.Unauthenticated, "invalid actor credential")
-	id, err := b.verifier.Verify(ctx, req.GetCredential())
-	if err != nil || req.GetCredential() == "" || id.ActorUID == "" || id.Atespace == "" || id.ActorName == "" {
+	raw := req.GetCredential()
+	if raw == "" {
+		return nil, invalid
+	}
+	id, err := b.verifier.Verify(ctx, raw)
+	if err != nil || id.ActorUID == "" || id.Atespace == "" || id.ActorName == "" {
+		if b.serviceVerifier != nil && len(b.cfg.ServiceCallers) > 0 {
+			return b.verifyServiceCaller(ctx, raw)
+		}
 		return nil, invalid
 	}
 	zone := b.cfg.ZoneMap[id.Atespace]
 	if zone == "" {
 		return nil, invalid
 	}
-	expiry, err := verifiedExpiry(req.GetCredential())
+	expiry, err := verifiedExpiry(raw)
 	if err != nil || !b.now().Before(expiry) {
 		return nil, invalid
 	}
@@ -183,6 +198,46 @@ func (b *bridge) VerifyCaller(ctx context.Context, req *meshv1.VerifyCallerReque
 			AttestedTopics: []*meshv1.Topic{
 				{Kind: "role", Key: zone, Source: meshv1.Topic_ATTESTED},
 				{Kind: "atespace", Key: a.space, Source: meshv1.Topic_ATTESTED},
+			},
+		},
+	}, nil
+}
+
+func (b *bridge) verifyServiceCaller(ctx context.Context, raw string) (*meshv1.VerifyCallerResponse, error) {
+	invalid := status.Error(codes.Unauthenticated, "invalid actor credential")
+	sc, err := b.serviceVerifier.VerifyService(ctx, raw)
+	if err != nil {
+		if status.Code(err) == codes.Unavailable {
+			return nil, err
+		}
+		return nil, invalid
+	}
+	key := sc.namespace + "/" + sc.serviceAccount
+	zone := b.cfg.ServiceCallers[key]
+	if zone == "" || zone == "human_operator" || slices.Contains(b.cfg.HumanAdminZones, zone) || !b.now().Before(sc.expiry) {
+		return nil, invalid
+	}
+	actorID := "svc:" + sc.namespace + ":" + sc.serviceAccount
+	activation := sc.podUID
+	if activation == "" {
+		activation = sc.podName
+	}
+	epoch := uint64(1)
+	return &meshv1.VerifyCallerResponse{
+		SessionEpoch: &epoch,
+		Principal: &meshv1.Principal{
+			TenantId: b.cfg.TenantID,
+			ActorId:  actorID,
+			Zone:     zone,
+			RuntimeBinding: &meshv1.RuntimeBinding{
+				ActorUid:     actorID,
+				ActivationId: activation,
+				RuntimeRef:   key + "/" + sc.podName,
+			},
+			ExpiresAt: timestamppb.New(sc.expiry),
+			AttestedTopics: []*meshv1.Topic{
+				{Kind: "role", Key: zone, Source: meshv1.Topic_ATTESTED},
+				{Kind: "service", Key: key, Source: meshv1.Topic_ATTESTED},
 			},
 		},
 	}, nil

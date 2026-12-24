@@ -53,6 +53,14 @@ broker:
 roam:
   namespace: roam
 
+sessionMesh:
+  enabled: true
+  namespace: session-mesh
+  serviceName: session-mesh-session-mesh
+  port: 4000
+  tokenAudience: session-mesh-service
+  tokenExpirationSeconds: 3600
+
 networkPolicy:
   cilium: true
 

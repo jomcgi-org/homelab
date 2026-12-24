@@ -14,6 +14,7 @@ import test from "node:test";
 import {
   buildWidgetCsp,
   createProxyServer,
+  ensureGlobalAgentsFile,
   ensurePrivateSubdir,
   isInvitePath,
   isWidgetFramePath,
@@ -222,7 +223,7 @@ test("ensurePrivateSubdir creates 0700 chain under a 0777 PVC mount", (t) => {
   }
 });
 
-test("pi.json keeps Coding app UI enabled while disabling host coding tools", () => {
+test("pi.json keeps Coding UI and MCP enabled while disabling host coding tools", () => {
   const cfg = JSON.parse(
     readFileSync(new URL("./pi.json", import.meta.url), "utf8"),
   );
@@ -232,6 +233,11 @@ test("pi.json keeps Coding app UI enabled while disabling host coding tools", ()
     false,
     "pi.coding is the workspace/session UI app and must stay enabled",
   );
+  assert.equal(
+    off.has("pi.mcp"),
+    false,
+    "pi.mcp must stay enabled for the cluster-internal ate-mesh server",
+  );
   for (const dangerous of [
     "pi.tools",
     "pi.terminals",
@@ -240,8 +246,35 @@ test("pi.json keeps Coding app UI enabled while disabling host coding tools", ()
     "pi.shell-env",
     "pi.radius",
     "pi.backup",
-    "pi.mcp",
   ]) {
     assert.equal(off.has(dangerous), true, `${dangerous} must stay disabled`);
   }
+});
+
+test("mcp.json points ate-mesh at roam-broker with zero credentials", () => {
+  const cfg = JSON.parse(
+    readFileSync(new URL("./mcp.json", import.meta.url), "utf8"),
+  );
+  assert.deepEqual(cfg, {
+    mcpServers: {
+      "ate-mesh": {
+        url: "http://roam-broker.roam-broker.svc:8080/mcp",
+      },
+    },
+  });
+});
+
+test("ensureGlobalAgentsFile installs read-only AGENTS.md in ~/.config/pi", (t) => {
+  const homeDir = mkdtempSync(path.join(os.tmpdir(), "roam-home-"));
+  t.after(() => rmSync(homeDir, { recursive: true, force: true }));
+  const sourcePath = new URL("./roam-agents.md", import.meta.url).pathname;
+
+  const target = ensureGlobalAgentsFile(homeDir, sourcePath);
+  assert.equal(target, path.join(homeDir, ".config", "pi", "AGENTS.md"));
+  assert.equal(statSync(target).mode & 0o7777, 0o444);
+  // Idempotent on container restart when target already exists as 0444.
+  assert.equal(ensureGlobalAgentsFile(homeDir, sourcePath), target);
+  const content = readFileSync(target, "utf8");
+  assert.ok(content.includes("#f85d2e"), "includes house Jasper focal token");
+  assert.ok(content.includes("ate-mesh"), "includes ate-mesh guidance");
 });

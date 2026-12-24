@@ -11,7 +11,6 @@
       "pi.onboarding",
       "pi.agent-to-agent",
       "pi.subagents",
-      "pi.mcp",
       "pi.shell-env",
       "pi.git",
       "pi.vcs",

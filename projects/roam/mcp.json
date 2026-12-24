@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "ate-mesh": {
+      "url": "http://roam-broker.roam-broker.svc:8080/mcp"
+    }
+  }
+}

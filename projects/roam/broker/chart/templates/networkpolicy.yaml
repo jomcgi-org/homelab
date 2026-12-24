@@ -26,4 +26,14 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+    {{- if .Values.sessionMesh.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.sessionMesh.namespace }}
+            app.kubernetes.io/name: session-mesh
+      toPorts:
+        - ports:
+            - port: {{ .Values.sessionMesh.port | quote }}
+              protocol: TCP
+    {{- end }}
 {{- end }}

@@ -15,10 +15,12 @@ filegroup(
 js_library(
     name = "runtime",
     srcs = [
+        "mcp.json",
         "models.json",
         "package.json",
         "pi.json",
         "proxy.mjs",
+        "roam-agents.md",
         ":plugin_files",
     ],
     deps = [
@@ -47,11 +49,24 @@ js_image_layer(
 pkg_tar(
     name = "pi_config_layer",
     srcs = [
+        "mcp.json",
         "models.json",
         "pi.json",
     ],
     mode = "0644",
     package_dir = "/etc/roam/pi/server/default",
+)
+
+pkg_tar(
+    name = "pi_agents_layer",
+    srcs = [
+        "roam-agents.md",
+    ],
+    mode = "0644",
+    package_dir = "/etc/roam/pi",
+    remap_paths = {
+        "roam-agents.md": "AGENTS.md",
+    },
 )
 
 pkg_tar(
@@ -70,6 +85,7 @@ apko_image(
     tars = [
         ":proxy_layer",
         ":pi_config_layer",
+        ":pi_agents_layer",
         ":pi_plugin_layer",
     ],
 )
