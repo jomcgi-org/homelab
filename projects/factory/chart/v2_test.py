@@ -1357,7 +1357,7 @@ def test_v2_session_mesh_pilot_wiring_and_intsec_isolation() -> None:
 
     # Homelab deploy enables session-mesh on author-runner and reviewer-runner only.
     docs = _render("v2.enabled=true")
-    expected_host = "session-mesh-session-mesh.session-mesh.svc.cluster.local"
+    expected_host = f"session-mesh-session-mesh.session-mesh{_FORBIDDEN_CLUSTER_SUFFIX}"
     expected_spaces = [
         "factory-r-homelab",
         "factory-r-homelab-review",
