@@ -678,8 +678,11 @@ def test_session_mesh_caller_wiring_and_unsafe_isolation() -> None:
 
     # Chart fails closed if discord-unsafe or factory-intsec is added.
     for forbidden in ("discord-unsafe", "factory-intsec"):
-        with pytest.raises(subprocess.CalledProcessError):
-            _render(
-                "bridge.sessionMesh.enabled=true",
-                f"bridge.sessionMesh.allowedAtespaces={{{forbidden}}}",
-            )
+        res = _helm(
+            "--set",
+            "bridge.sessionMesh.enabled=true",
+            "--set",
+            f"bridge.sessionMesh.allowedAtespaces={{{forbidden}}}",
+        )
+        assert res.returncode != 0, f"expected helm failure for {forbidden}"
+        assert forbidden in res.stderr
