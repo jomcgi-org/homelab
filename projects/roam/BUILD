@@ -2,6 +2,7 @@
 load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_image_layer", "js_library", "js_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@roam_npm//:defs.bzl", "npm_link_all_packages")
+load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("//bazel/tools/oci:apko_image.bzl", "apko_image")
 
 npm_link_all_packages(name = "node_modules")
@@ -42,12 +43,31 @@ js_image_layer(
     root = "/app",
 )
 
+pkg_tar(
+    name = "pi_config_layer",
+    srcs = ["pi.json"],
+    mode = "0644",
+    package_dir = "/etc/roam/pi/server/default",
+)
+
+pkg_tar(
+    name = "pi_plugin_layer",
+    srcs = [":plugin_files"],
+    mode = "0644",
+    package_dir = "/etc/roam/pi/plugins/homelab-edgeauth",
+    strip_prefix = "plugins/homelab-edgeauth",
+)
+
 apko_image(
     name = "image",
     arm64 = False,
     config = "apko.yaml",
     contents = "@roam_lock//:contents",
-    tars = [":proxy_layer"],
+    tars = [
+        ":proxy_layer",
+        ":pi_config_layer",
+        ":pi_plugin_layer",
+    ],
 )
 
 build_test(

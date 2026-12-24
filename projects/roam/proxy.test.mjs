@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import {
   buildWidgetCsp,
   createProxyServer,
+  ensurePrivateSubdir,
   isInvitePath,
   isWidgetFramePath,
   normalizeHost,
@@ -191,4 +195,23 @@ test("proxy forwards WebSocket upgrades with secret and rejects wrong host", asy
   assert.ok(upgraded.startsWith("HTTP/1.1 101"));
   assert.ok(upgraded.includes("X-Seen-Secret: ws-secret"));
   assert.ok(upgraded.includes("X-Seen-Proto: chord, pi.token.abc"));
+});
+
+test("ensurePrivateSubdir creates 0700 chain under a 0777 PVC mount", (t) => {
+  const pvcRoot = mkdtempSync(path.join(os.tmpdir(), "roam-pvc-"));
+  t.after(() => rmSync(pvcRoot, { recursive: true, force: true }));
+  chmodSync(pvcRoot, 0o777);
+
+  const root = path.join(pvcRoot, "roam");
+  const leaf = ensurePrivateSubdir(root, "data", "pi", "pis");
+
+  assert.equal(leaf, path.join(pvcRoot, "roam", "data", "pi", "pis"));
+  for (const dir of [
+    root,
+    path.join(root, "data"),
+    path.join(root, "data", "pi"),
+    leaf,
+  ]) {
+    assert.equal(statSync(dir).mode & 0o7777, 0o700, dir);
+  }
 });
