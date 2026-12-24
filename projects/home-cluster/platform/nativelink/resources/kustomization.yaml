@@ -11,6 +11,7 @@ resources:
   - worker.yaml
   - worker-trusted.yaml
   - remote-asset.yaml
+  - oci-mirror.yaml
   - athens.yaml
 
 configMapGenerator:
@@ -22,3 +23,6 @@ configMapGenerator:
   - name: bb-remote-asset-config
     files:
       - remote-asset.jsonnet
+  - name: oci-mirror-config
+    files:
+      - config.json=oci-mirror-config.json

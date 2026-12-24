@@ -495,12 +495,12 @@ jobs:
             "${warm_bazel}" run "${common_nativelink_flags[@]}" \
               //bazel/tools/format/doc_links:check_doc_links
 
-          if [[ "${EVENT_NAME}" == "merge_group" ]]; then
-            run_parity_gate "release_chart_tests" \
-              "${warm_bazel}" test "${common_nativelink_flags[@]}" \
-                //projects/factory/chart:release_package_test \
-                //projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test
-          fi
+          # Fast fixture chart tests (//projects/factory/chart:package_test and
+          # //projects/home-cluster/platform/otel-collector/chart:collector_optin_test)
+          # run in step 5 on every PR and merge_group. Heavy image-building
+          # release_package_test and release_collector_optin_test (~4,700 actions,
+          # 6-8m unwarmed) are deferred to BuildBuddy pre-publish on main
+          # (buildbuddy.yaml) so merge_group stays under 3m.
 
           # //bazel/... already tests //bazel/helm/gazelle:gazelle_test in step 5;
           # run it standalone only when workflow_dispatch narrowed INPUT_TARGET.

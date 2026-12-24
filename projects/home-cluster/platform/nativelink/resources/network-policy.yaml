@@ -9,7 +9,10 @@
 #     AC) and :50061 (TRUSTED_SCHEDULER) only.
 #   - nativelink: egress strictly to Garage S3 (:3900) for CAS/asset tiering.
 #   - bb-remote-asset: ingress strictly from atenet-egress (:8981); egress to
-#     nativelink (:50053), CoreDNS (:53) and declared HTTPS (:443) origins.
+#     nativelink (:50053), oci-mirror (:5000), CoreDNS (:53) and declared HTTPS
+#     (:443) origins.
+#   - oci-mirror: ingress strictly from bb-remote-asset and atenet-egress
+#     (:5000); egress to CoreDNS (:53) and Docker Hub / GHCR HTTPS (:443) only.
 #   - athens: ingress strictly from atenet-egress (:3000); egress to Garage S3
 #     (:3900), CoreDNS (:53) and Go proxy/sumdb HTTPS (:443) origins.
 apiVersion: cilium.io/v2
@@ -162,6 +165,13 @@ spec:
       toPorts:
         - ports:
             - port: "50053"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: oci-mirror
+      toPorts:
+        - ports:
+            - port: "5000"
               protocol: TCP
     - toEndpoints:
         - matchLabels:
@@ -318,6 +328,64 @@ spec:
         - matchName: proxy.golang.org
         - matchName: sum.golang.org
         - matchName: storage.googleapis.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+---
+# Zot OCI pull-through mirror: accepts HTTP pulls strictly from bb-remote-asset
+# and atenet-egress (:5000), and fetches misses only from public Docker Hub and
+# GHCR origins over HTTPS (:443).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  name: oci-mirror
+  namespace: nativelink
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: oci-mirror
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: bb-remote-asset
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "5000"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: ghcr.io
+              - matchName: pkg-containers.githubusercontent.com
+              - matchName: index.docker.io
+              - matchName: registry-1.docker.io
+              - matchName: auth.docker.io
+              - matchName: production.cloudflare.docker.com
+              - matchName: production.cloudfront.docker.com
+              - matchName: docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
+    - toFQDNs:
+        - matchName: ghcr.io
+        - matchName: pkg-containers.githubusercontent.com
+        - matchName: index.docker.io
+        - matchName: registry-1.docker.io
+        - matchName: auth.docker.io
+        - matchName: production.cloudflare.docker.com
+        - matchName: production.cloudfront.docker.com
+        - matchName: docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
       toPorts:
         - ports:
             - port: "443"

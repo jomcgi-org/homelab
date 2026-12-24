@@ -11,11 +11,12 @@ TMPDIR_CHECK=$(mktemp -d)
 trap 'rm -rf "$TMPDIR_CHECK"' EXIT
 
 # Stub heavy/private external repos during graph queries so this check never
-# downloads private GHCR blobs (@mandoline_layer), pulls multi-GB harness OCI
-# base images (@claude_harness_linux_amd64, @codex_harness_linux_amd64), or
-# triggers @intsec_toolchain's ~500 MB go-mod-download + tar repository rule
-# just to inspect workspace rdeps of //bazel/tools/mandoline:layer (external
-# repos cannot depend on //...). Use apparent names from MODULE.bazel so Bazel
+# downloads private GHCR blobs (@mandoline_layer), pulls multi-GB OCI base
+# images (@claude_harness_linux_amd64, @codex_harness_linux_amd64, @python_base*,
+# @pgvector_pg16_linux_amd64, @review_model_canary), or triggers
+# @intsec_toolchain's ~500 MB go-mod-download + tar repository rule just to
+# inspect workspace rdeps of //bazel/tools/mandoline:layer (external repos
+# cannot depend on //...). Use apparent names from MODULE.bazel so Bazel
 # resolves each to its exact canonical repo name and fails closed on typos.
 MANDOLINE_STUB="$TMPDIR_CHECK/mandoline_layer_stub"
 mkdir -p "$MANDOLINE_STUB"
@@ -31,23 +32,30 @@ exports_files(["go.tar", "python.tar"])
 filegroup(name = "goproxy_layers", srcs = [])
 EOF
 
-CLAUDE_HARNESS_STUB="$TMPDIR_CHECK/claude_harness_stub"
-mkdir -p "$CLAUDE_HARNESS_STUB"
-: >"$CLAUDE_HARNESS_STUB/REPO.bazel"
-cat >"$CLAUDE_HARNESS_STUB/BUILD.bazel" <<'EOF'
+OCI_STUB_FLAGS=()
+make_oci_stub() {
+	local repo_name="$1"
+	local stub_dir="$TMPDIR_CHECK/oci_stub_${repo_name}"
+	mkdir -p "$stub_dir"
+	: >"$stub_dir/REPO.bazel"
+	cat >"$stub_dir/BUILD.bazel" <<EOF
 package(default_visibility = ["//visibility:public"])
 exports_files(["index.json"])
-filegroup(name = "claude_harness_linux_amd64", srcs = [])
+filegroup(name = "${repo_name}", srcs = [])
 EOF
+	OCI_STUB_FLAGS+=("--override_repository=${repo_name}=${stub_dir}")
+}
 
-CODEX_HARNESS_STUB="$TMPDIR_CHECK/codex_harness_stub"
-mkdir -p "$CODEX_HARNESS_STUB"
-: >"$CODEX_HARNESS_STUB/REPO.bazel"
-cat >"$CODEX_HARNESS_STUB/BUILD.bazel" <<'EOF'
-package(default_visibility = ["//visibility:public"])
-exports_files(["index.json"])
-filegroup(name = "codex_harness_linux_amd64", srcs = [])
-EOF
+for oci_repo in \
+	claude_harness_linux_amd64 \
+	codex_harness_linux_amd64 \
+	python_base \
+	python_base_linux_amd64 \
+	python_base_linux_arm64_v8 \
+	pgvector_pg16_linux_amd64 \
+	review_model_canary; do
+	make_oci_stub "$oci_repo"
+done
 
 # Retry `bazel query` on transient external/infrastructure exit codes.
 # Bazel exit codes: 32=REMOTE_ENVIRONMENTAL_ERROR, 34=REMOTE_ERROR,
@@ -70,8 +78,7 @@ bazel_query_retry() {
 			--order_output=no \
 			"--override_repository=mandoline_layer=$MANDOLINE_STUB" \
 			"--override_repository=intsec_toolchain=$INTSEC_STUB" \
-			"--override_repository=claude_harness_linux_amd64=$CLAUDE_HARNESS_STUB" \
-			"--override_repository=codex_harness_linux_amd64=$CODEX_HARNESS_STUB" \
+			"${OCI_STUB_FLAGS[@]}" \
 			2>"$stderr"; then
 			rm -f "$stderr"
 			return 0
