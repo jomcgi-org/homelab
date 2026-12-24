@@ -75,7 +75,8 @@ def test_default_chart_is_staged_off_and_isolated():
         }
     ]
 
-    op_pull = docs["OnePasswordItem", "ghcr-imagepull-secret"]
+    op_pull = docs["OnePasswordItem", "ghcr-pull-secret"]
+    assert op_pull["type"] == "kubernetes.io/dockerconfigjson"
     assert op_pull["spec"]["itemPath"].split("/") == [
         "vaults",
         "k8s-homelab",

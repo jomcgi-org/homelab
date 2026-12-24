@@ -12,7 +12,7 @@ replicas: 0
 
 imagePullSecret:
   enabled: true
-  name: ghcr-imagepull-secret
+  name: ghcr-pull-secret
   vault: k8s-homelab
   item: ghcr-read-permissions
 
