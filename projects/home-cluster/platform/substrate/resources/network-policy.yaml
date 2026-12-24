@@ -418,6 +418,17 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+    # session-mesh's Stage 1 cluster-internal MCP coordination HTTP endpoint,
+    # authenticated by the actor JWT the gateway injects (audience session-mesh)
+    # and verified against ate-bridge (projects/session-mesh).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: session-mesh
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
     # hindsight-discord's MCP recall for the homelab Discord Hermes agent,
     # with the recall token the gateway injects (HOME-909;
     # projects/hindsight-discord).

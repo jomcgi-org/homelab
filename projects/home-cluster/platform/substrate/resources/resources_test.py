@@ -1217,7 +1217,7 @@ _FORK_OBJECTS = {
     ("Job", "ate-system", "code-runner-provision-9"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
-    ("Job", "ate-system", "factory-v2-fork-provision-14"),
+    ("Job", "ate-system", "factory-v2-fork-provision-15"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1563,7 +1563,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
     for job_name, cli_tag in (
         ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-9", _CODE_RUNNER_CLI_TAG),
-        ("factory-v2-fork-provision-14", _FACTORY_V2_PROVISION_CLI_TAG),
+        ("factory-v2-fork-provision-15", _FACTORY_V2_PROVISION_CLI_TAG),
     ):
         job = _one(docs, "Job", job_name)
         (cli,) = [
@@ -1747,6 +1747,31 @@ def test_atenet_egress_reaches_only_the_mcp_port_of_personal_mcp() -> None:
                 }
             ],
             "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    ]
+
+
+def test_atenet_egress_reaches_only_the_http_port_of_session_mesh() -> None:
+    # session-mesh exposes MCP coordination on port 4000 only; epmd (4369),
+    # Erlang distribution (9100), and bridge gRPC (50051/50052) stay closed.
+    egress = _one(_docs(), "CiliumNetworkPolicy", "atenet-egress")["spec"]["egress"]
+    namespace = "k8s:io.kubernetes.pod.namespace"
+    assert [
+        rule
+        for rule in egress
+        for peer in rule.get("toEndpoints", [])
+        if peer.get("matchLabels", {}).get(namespace) == "session-mesh"
+    ] == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        namespace: "session-mesh",
+                        "app.kubernetes.io/name": "session-mesh",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "4000", "protocol": "TCP"}]}],
         }
     ]
 
