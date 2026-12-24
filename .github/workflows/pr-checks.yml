@@ -123,10 +123,13 @@ jobs:
           rewrite ghcr\\.io/v2/(.*) http://oci-mirror.${nl_domain}:5000/v2/ghcr/\$1
           rewrite ghcr\\.io/v2/(.*) https://ghcr.io/v2/\$1
           EOF
+            export WARM_BAZEL_REMOTE_DOWNLOADER="grpc://bb-remote-asset.${nl_domain}:8981"
+            export WARM_BAZEL_DOWNLOADER_CFG="${downloader_cfg}"
+            export WARM_BAZEL_GOPROXY="${GOPROXY}"
             downloader_flags=(
-              "--experimental_remote_downloader=grpc://bb-remote-asset.${nl_domain}:8981"
-              "--downloader_config=${downloader_cfg}"
-              "--repo_env=GOPROXY=${GOPROXY}"
+              "--experimental_remote_downloader=${WARM_BAZEL_REMOTE_DOWNLOADER}"
+              "--downloader_config=${WARM_BAZEL_DOWNLOADER_CFG}"
+              "--repo_env=GOPROXY=${WARM_BAZEL_GOPROXY}"
             )
           fi
 
@@ -197,6 +200,24 @@ jobs:
           warm_bazel="/tmp/warm-bazel"
           cat > "${warm_bazel}" <<EOF
           #!/usr/bin/env bash
+          # Keep bazel query's downloader_config and repo_env aligned with bazel
+          # test so Skyframe never invalidates external repos between step 5 and
+          # parity query gates (for example check_publishers).
+          if [[ "\${1:-}" == "query" && -n "\${WARM_BAZEL_DOWNLOADER_CFG:-}" ]]; then
+            shift
+            exec /usr/local/bin/bazel \
+              --nohome_rc \
+              --max_idle_secs=0 \
+              --host_jvm_args=-Xmx3g \
+              --install_base="${install_base}" \
+              --output_user_root="${out_root}" \
+              query \
+              "--experimental_remote_downloader=\${WARM_BAZEL_REMOTE_DOWNLOADER}" \
+              --experimental_remote_downloader_local_fallback \
+              "--downloader_config=\${WARM_BAZEL_DOWNLOADER_CFG}" \
+              "--repo_env=GOPROXY=\${WARM_BAZEL_GOPROXY}" \
+              "\$@"
+          fi
           exec /usr/local/bin/bazel \
             --nohome_rc \
             --max_idle_secs=0 \
