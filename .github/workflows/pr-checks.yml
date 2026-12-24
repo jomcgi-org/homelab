@@ -320,10 +320,10 @@ jobs:
           fi
 
           # ---- 5b. Non-Docker PR/queue parity gates (buildbuddy.yaml) ------
-          # Batch-build all 5 Bazel parity binaries in one invocation (paying
-          # --experimental_check_output_files once instead of 5x), then run all
-          # non-Bazel gates in parallel alongside the sequential Bazel-query
-          # gates so total parity wall time drops from ~60-80s to ~10-15s.
+          # Batch-build missing or stale Bazel parity binaries in one invocation
+          # (paying --experimental_check_output_files once), then run materialized
+          # binary and script gates in parallel alongside the sequential
+          # Bazel-query gates.
           warm_bazel_bin="$(mktemp -d)"
           parity_dir="$(mktemp -d)"
           ln -s "${warm_bazel}" "${warm_bazel_bin}/bazel"
@@ -394,13 +394,19 @@ jobs:
             || ! -x ./bazel-bin/projects/factory/reviewer/cmd/check-invariants/check-invariants_/check-invariants \
             || ! -x ./bazel-bin/bazel/tla/drift \
             || ! -f ./bazel-bin/bazel/tla/.drift/bin/activate \
+            || ! -x ./bazel-bin/bazel/tools/format/invariants/check_invariants \
+            || ! -f ./bazel-bin/bazel/tools/format/invariants/.check_invariants/bin/activate \
+            || ! -x ./bazel-bin/bazel/tools/format/doc_links/check_doc_links \
+            || ! -f ./bazel-bin/bazel/tools/format/doc_links/.check_doc_links/bin/activate \
             || -z "${shellcheck_bin}" ]]; then
             need_parity_build=1
           elif ! git diff --quiet "${seed_commit}" HEAD -- \
             projects/home-cluster/platform/network-policy/ \
             projects/factory/reviewer/cmd/check-invariants/ \
-            bazel/tla/ bazel/tools/tools.lock.json \
-            MODULE.bazel go.mod go.sum 2>/dev/null; then
+            bazel/tla/ bazel/tools/format/invariants/ \
+            bazel/tools/format/doc_links/ bazel/tools/py_binary/ \
+            bazel/tools/tools.lock.json \
+            MODULE.bazel go.mod go.sum uv.lock 2>/dev/null; then
             need_parity_build=1
           fi
           if [[ "${need_parity_build}" -eq 1 ]]; then
@@ -410,6 +416,8 @@ jobs:
                 //projects/home-cluster/platform/network-policy:consumer_dns_inventory \
                 //projects/factory/reviewer/cmd/check-invariants \
                 //bazel/tla:drift \
+                //bazel/tools/format/invariants:check_invariants \
+                //bazel/tools/format/doc_links:check_doc_links \
                 @multitool//tools/shellcheck
             shellcheck_bin="$(find -L bazel-bin/external -path '*multitool*shellcheck*' -type f -perm /111 2>/dev/null | head -n 1 || true)"
           fi
@@ -486,6 +494,35 @@ jobs:
           spawn_parity_gate "check_helm_deps" \
             python3 ./bazel/tools/format/helm_deps/check_helm_deps.py
 
+          # Run materialized py_venv_binary gates in parallel. Running
+          # check_invariants directly also preserves PATH="${warm_bazel_bin}:${PATH}"
+          # (which warm_bazel's env -i strips), so its bazel query reuses the
+          # warm Skyframe JVM instead of extracting and starting a cold server.
+          if [[ -x ./bazel-bin/bazel/tools/format/invariants/check_invariants \
+            && -f ./bazel-bin/bazel/tools/format/invariants/.check_invariants/bin/activate ]]; then
+            spawn_parity_gate "format_invariants" \
+              env PATH="${warm_bazel_bin}:${PATH}" BUILD_WORKSPACE_DIRECTORY="${ws}" BUILD_WORKING_DIRECTORY="${ws}" \
+                ./bazel-bin/bazel/tools/format/invariants/check_invariants \
+                --base "${merge_base}" --target origin/main
+          else
+            run_parity_gate "format_invariants" \
+              env PATH="${warm_bazel_bin}:${PATH}" \
+                "${warm_bazel}" run "${common_nativelink_flags[@]}" \
+                //bazel/tools/format/invariants:check_invariants -- \
+                --base "${merge_base}" --target origin/main
+          fi
+
+          if [[ -x ./bazel-bin/bazel/tools/format/doc_links/check_doc_links \
+            && -f ./bazel-bin/bazel/tools/format/doc_links/.check_doc_links/bin/activate ]]; then
+            spawn_parity_gate "check_doc_links" \
+              env BUILD_WORKSPACE_DIRECTORY="${ws}" BUILD_WORKING_DIRECTORY="${ws}" \
+                ./bazel-bin/bazel/tools/format/doc_links/check_doc_links
+          else
+            run_parity_gate "check_doc_links" \
+              "${warm_bazel}" run "${common_nativelink_flags[@]}" \
+                //bazel/tools/format/doc_links:check_doc_links
+          fi
+
           # ShellCheck: run full-repo sweep on merge_group / workflow_dispatch
           # (or when shellcheck_test.sh changes), and changed *.sh files only
           # on pull_request — off bazel test's critical path in parallel.
@@ -542,16 +579,6 @@ jobs:
               exit 1
             fi
           '
-
-          run_parity_gate "format_invariants" \
-            env PATH="${warm_bazel_bin}:${PATH}" \
-              "${warm_bazel}" run "${common_nativelink_flags[@]}" \
-              //bazel/tools/format/invariants:check_invariants -- \
-              --base "${merge_base}" --target origin/main
-
-          run_parity_gate "check_doc_links" \
-            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
-              //bazel/tools/format/doc_links:check_doc_links
 
           # Fast fixture chart tests (//projects/factory/chart:package_test and
           # //projects/home-cluster/platform/otel-collector/chart:collector_optin_test)

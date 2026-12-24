@@ -1,7 +1,8 @@
 # gazelle:exclude check_doc_links.py
 # gazelle:exclude check_doc_links_test.py
 
-load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_library")
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 py_library(
@@ -11,9 +12,10 @@ py_library(
     deps = ["@pip//markdown_it_py"],
 )
 
-py_binary(
+py_venv_binary(
     name = "check_doc_links",
     srcs = ["check_doc_links.py"],
+    main = "check_doc_links.py",
     deps = ["@pip//markdown_it_py"],
 )
 

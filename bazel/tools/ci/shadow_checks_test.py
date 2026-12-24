@@ -215,3 +215,27 @@ def test_required_workflow_includes_merge_group_and_non_docker_parity_gates(jobs
         "--frozen-lockfile",
     ):
         assert gate in checks_run, f"missing parity gate {gate!r} in pr-checks workflow"
+
+
+def test_format_invariants_and_doc_links_run_from_prebuilt_binaries(jobs):
+    """format_invariants and check_doc_links must run directly from materialized
+    py_venv_binary outputs in parallel, with venv activation checks before
+    skipping parity_tools_build."""
+    checks_run = step_by_name(
+        jobs["pr-checks"],
+        "Run PR checks on warm gVisor-fork Bazel runner",
+    )["run"]
+    warm = WARM.read_text()
+    for target in (
+        "//bazel/tools/format/invariants:check_invariants",
+        "//bazel/tools/format/doc_links:check_doc_links",
+    ):
+        assert target in warm, f"missing pre-warm target {target!r} in bazel-warm.sh"
+        assert target in checks_run, f"missing build target {target!r} in pr-checks.yml"
+    for token in (
+        "./bazel-bin/bazel/tools/format/invariants/.check_invariants/bin/activate",
+        "./bazel-bin/bazel/tools/format/doc_links/.check_doc_links/bin/activate",
+        'spawn_parity_gate "format_invariants"',
+        'spawn_parity_gate "check_doc_links"',
+    ):
+        assert token in checks_run, f"missing {token!r} in pr-checks.yml"
