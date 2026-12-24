@@ -665,6 +665,7 @@ exports_files = ["orphan_sweep.go", "reconcile.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
 
 [go.packages."projects/factory/v2/worker/workflows"]
+test_shard_count = 3
 test_data = ["//projects/factory/v2/worker/testdata:golden_histories"]
 exports_files = ["scheduled_pass.go", "work_item.go", "workflows.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]

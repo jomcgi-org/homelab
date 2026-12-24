@@ -6,6 +6,8 @@ wiring (the conformance Job runs once, ForkSeed is on with no fork template)."""
 
 from __future__ import annotations
 
+import copy
+import functools
 import hashlib
 import http.server
 import importlib.util
@@ -35,14 +37,19 @@ _V3_TAR_SHA256 = "d98a32946bd3cf3962b71232868f0a758c22508e03cacd2de6c14902dd9879
 _V4_TAR_SHA256 = "9f1c0cd34a80b1048ce66af078d64359c27849782003212647ba9f286e86e9f4"
 
 
-def _kustomize(path: Path) -> list[dict]:
+@functools.cache
+def _kustomize_cached(path: Path) -> tuple[dict, ...]:
     out = subprocess.run(
         [os.environ["KUSTOMIZE_BIN"], "build", str(path)],
         capture_output=True,
         text=True,
         check=True,
     ).stdout
-    return [d for d in yaml.safe_load_all(out) if d]
+    return tuple(d for d in yaml.safe_load_all(out) if d)
+
+
+def _kustomize(path: Path) -> list[dict]:
+    return copy.deepcopy(list(_kustomize_cached(path)))
 
 
 def _docs() -> list[dict]:

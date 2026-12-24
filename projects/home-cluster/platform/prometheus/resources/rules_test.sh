@@ -5,6 +5,17 @@ set -euo pipefail
 promtool="$1"
 dir="$2"
 
+if [[ -n "${TEST_SHARD_STATUS_FILE:-}" ]]; then
+	: >"$TEST_SHARD_STATUS_FILE"
+fi
+total_shards="${TEST_TOTAL_SHARDS:-1}"
+shard_index="${TEST_SHARD_INDEX:-0}"
+if ((total_shards < 1 || shard_index < 0 || shard_index >= total_shards)); then
+	echo "invalid shard $shard_index/$total_shards" >&2
+	exit 1
+fi
+
+export LC_ALL=C
 shopt -s nullglob globstar
 rules=()
 tests=()
@@ -26,23 +37,32 @@ if ((${#rules[@]} == 0)); then
 	exit 1
 fi
 
-"$promtool" check rules "${rules[@]}"
+if ((shard_index == 0)); then
+	"$promtool" check rules "${rules[@]}"
+fi
 
-# One promtool for each test file, all at the same time.
+shard_tests=()
+for i in "${!tests[@]}"; do
+	if ((i % total_shards == shard_index)); then
+		shard_tests+=("${tests[$i]}")
+	fi
+done
+
+# One promtool for each test file in this shard, all at the same time.
 logs="${TEST_TMPDIR:-$(mktemp -d)}"
 pids=()
-for file in "${tests[@]}"; do
-	"$promtool" test rules "$file" >"$logs/$(basename "$file").log" 2>&1 &
+for i in "${!shard_tests[@]}"; do
+	"$promtool" test rules "${shard_tests[$i]}" >"$logs/$i.log" 2>&1 &
 	pids+=("$!")
 done
 failed=0
-for i in "${!tests[@]}"; do
+for i in "${!shard_tests[@]}"; do
 	if ! wait "${pids[$i]}"; then
 		failed=1
-		cat "$logs/$(basename "${tests[$i]}").log" >&2
+		cat "$logs/$i.log" >&2
 	fi
 done
 if ((failed)); then
 	exit 1
 fi
-echo "${#rules[@]} rule files, ${#tests[@]} test files: SUCCESS"
+echo "${#rules[@]} rule files, ${#shard_tests[@]}/${#tests[@]} test files (shard $((shard_index + 1))/${total_shards}): SUCCESS"

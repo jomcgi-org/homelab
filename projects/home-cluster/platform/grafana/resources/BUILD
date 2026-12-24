@@ -30,6 +30,7 @@ py_test(
         "@promtool_3_15_1_linux_amd64//:binary",
     ],
     env = {"PROMTOOL": "$(rootpath @promtool_3_15_1_linux_amd64//:binary)"},
+    shard_count = 4,
     target_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",

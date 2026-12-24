@@ -60,6 +60,7 @@ py_test(
     env = {
         "KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)",
     },
+    shard_count = 4,
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",
