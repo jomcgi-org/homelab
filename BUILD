@@ -39,6 +39,9 @@ npm_link_all_packages(name = "node_modules")
 # Standalone kind test scripts and vendored Helm subchart (not Bazel packages).
 # gazelle:exclude projects/home-cluster/platform/edge/tests/oidc
 # gazelle:exclude projects/home-cluster/platform/onepassword/chart/charts
+# Static filegroup subpackage (testdata/BUILD); prevent -r=false gazelle from
+# emitting an empty glob(["testdata/**"]) in ephemeral projects/factory/v2/worker/BUILD.
+# gazelle:exclude projects/factory/v2/worker/testdata
 
 # Custom gazelle binary with ArgoCD extensions
 gazelle_binary(
