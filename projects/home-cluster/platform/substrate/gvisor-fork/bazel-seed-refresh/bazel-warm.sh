@@ -147,7 +147,20 @@ fi
 BUILD_WORKSPACE_DIRECTORY="${ws}" HOMELAB_GAZELLE_BIN=/usr/bin/homelab-gazelle ./bazel/sync/sync-all.sh
 
 # ---- 4. Warm configured test graph + populate trusted NativeLink AC ------
+# Keep Bazel's client environment strictly identical between bazel-warm.sh and
+# pr-checks.yml via `env -i`. Any client-env drift (HOME, TMPDIR, GOPATH,
+# GOCACHE, USER, PATH) invalidates Starlark repository rules (rules_python,
+# rules_oci, gazelle_go_repository_tools, rules_multitool) on every PR boot.
 bazel_cmd=(
+	env -i
+	"HOME=${out_root}/.warm-home"
+	"TMPDIR=${out_root}/.warm-tmp"
+	"GOPATH=${out_root}/.warm-home/go"
+	"GOCACHE=${out_root}/.warm-home/go-build"
+	"USER=root"
+	"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	"LANG=C.UTF-8"
+	"GOPROXY=${GOPROXY:-}"
 	/usr/local/bin/bazel
 	--nohome_rc
 	--max_idle_secs=0
@@ -245,8 +258,8 @@ fi
 	@multitool//tools/shellcheck
 
 # ---- 5. Record warm Skyframe JVM metadata for PR runner verification -----
-rm -rf "${warm_tmp}" "${warm_home}" "${out_root}"/*/sandbox
 server_pid="$("${bazel_cmd[@]}" info server_pid | tail -n 1 | tr -d '[:space:]')"
+rm -rf "${warm_tmp}" "${warm_home}" "${out_root}"/*/sandbox
 printf '%s\n' "${server_pid}" >"${out_root}/.seed-server-pid"
 printf '%s\n' "${target_rev}" >"${out_root}/.seed-commit"
 du -h --max-depth=3 "${out_root}" 2>/dev/null | sort -h | tail -n 25 || true

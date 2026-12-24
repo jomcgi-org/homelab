@@ -55,15 +55,38 @@ EOF
 }
 
 for oci_repo in \
+	distroless_base \
+	distroless_base_linux_amd64 \
+	claude_harness \
 	claude_harness_linux_amd64 \
+	codex_harness \
 	codex_harness_linux_amd64 \
 	python_base \
 	python_base_linux_amd64 \
 	python_base_linux_arm64_v8 \
+	pgvector_pg16 \
 	pgvector_pg16_linux_amd64 \
 	review_model_canary; do
 	make_oci_stub "$oci_repo"
 done
+
+# Stub all apko lock repos (*_lock) referenced by apko_image targets so rdeps
+# over oci_push|apko_push never downloads hundreds of Alpine .apk http_file
+# repos just to prove no external repo depends on //bazel/tools/mandoline:layer.
+while IFS= read -r lock_repo; do
+	[[ -n "$lock_repo" ]] || continue
+	lock_stub="$TMPDIR_CHECK/apko_stub_${lock_repo}"
+	mkdir -p "$lock_stub"
+	: >"$lock_stub/REPO.bazel"
+	cat >"$lock_stub/BUILD.bazel" <<'EOF'
+package(default_visibility = ["//visibility:public"])
+filegroup(name = "contents", srcs = [])
+EOF
+	OCI_STUB_FLAGS+=("--override_repository=${lock_repo}=${lock_stub}")
+done < <(
+	grep -hoE 'name = "[a-z0-9_]+_lock"' MODULE.bazel bazel/generated.MODULE.bazel 2>/dev/null |
+		sed 's/^name = "//;s/"$//' | LC_ALL=C sort -u
+)
 
 # Retry `bazel query` on transient external/infrastructure exit codes.
 # Bazel exit codes: 32=REMOTE_ENVIRONMENTAL_ERROR, 34=REMOTE_ERROR,
