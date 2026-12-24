@@ -42,7 +42,14 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         factory.jomcgi.dev/agents: "true"
-        factory.jomcgi.dev/bazel-rbe: "true"
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              preference:
+                matchExpressions:
+                  - key: factory.jomcgi.dev/bazel-rbe
+                    operator: DoesNotExist
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -75,9 +82,9 @@ spec:
             - name: ATHENS_SINGLE_FLIGHT_TYPE
               value: memory
             - name: ATHENS_GOGET_WORKERS
-              value: "10"
+              value: "24"
             - name: ATHENS_PROTOCOL_WORKERS
-              value: "30"
+              value: "60"
             - name: ATHENS_GOGET_DIR
               value: /tmp
             - name: AWS_REQUEST_CHECKSUM_CALCULATION
@@ -135,11 +142,11 @@ spec:
             periodSeconds: 20
           resources:
             requests:
-              cpu: 100m
-              memory: 256Mi
+              cpu: 250m
+              memory: 512Mi
             limits:
-              cpu: "2"
-              memory: 2Gi
+              cpu: "4"
+              memory: 6Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -151,4 +158,5 @@ spec:
       volumes:
         - name: tmp
           emptyDir:
+            medium: Memory
             sizeLimit: 4Gi

@@ -1,16 +1,21 @@
 """Tests for the NativeLink platform manifests, LRU bounds and trust isolation."""
 
+import math
 import os
-from pathlib import Path
 import re
 import subprocess
+from pathlib import Path
 
 import pytest
 import yaml
 
 RESOURCES = Path(__file__).resolve().parent
 DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
-MAX_BYTES_RE = re.compile(r"max_bytes:\s*(\d+)")
+
+
+def _config(text):
+    # These JSON5 files use YAML flow syntax with full-line // comments.
+    return yaml.safe_load(re.sub(r"(?m)^ *//.*", "", text))
 
 
 @pytest.fixture(scope="module")
@@ -70,12 +75,8 @@ def test_namespace_enforces_pod_security_restricted(rendered):
     assert labels["pod-security.kubernetes.io/warn"] == "restricted"
 
 
-def test_workloads_are_digest_pinned_restricted_and_on_bazel_rbe_nodes(rendered):
+def test_workloads_are_digest_pinned_and_restricted(rendered):
     objs = _by_kind_name(rendered)
-    expected_selector = {
-        "factory.jomcgi.dev/agents": "true",
-        "factory.jomcgi.dev/bazel-rbe": "true",
-    }
     for key in (
         ("Deployment", "nativelink"),
         ("Deployment", "nativelink-worker"),
@@ -85,7 +86,38 @@ def test_workloads_are_digest_pinned_restricted_and_on_bazel_rbe_nodes(rendered)
         ("Deployment", "athens"),
     ):
         pod_spec = objs[key]["spec"]["template"]["spec"]
-        assert pod_spec["nodeSelector"] == expected_selector
+        selector = {"factory.jomcgi.dev/agents": "true"}
+        if key[1] == "nativelink":
+            selector["factory.jomcgi.dev/bazel-rbe"] = "true"
+        else:
+            affinity = pod_spec["affinity"]
+            preferred = "preferredDuringSchedulingIgnoredDuringExecution"
+            assert affinity["nodeAffinity"][preferred] == [
+                {
+                    "weight": 50,
+                    "preference": {
+                        "matchExpressions": [
+                            {
+                                "key": "factory.jomcgi.dev/bazel-rbe",
+                                "operator": "DoesNotExist",
+                            }
+                        ]
+                    },
+                }
+            ]
+            if key[1] != "athens":
+                assert affinity["podAntiAffinity"][preferred] == [
+                    {
+                        "weight": 100,
+                        "podAffinityTerm": {
+                            "topologyKey": "kubernetes.io/hostname",
+                            "labelSelector": objs[key]["spec"]["selector"],
+                        },
+                    }
+                ]
+            scratch = [v["emptyDir"] for v in pod_spec["volumes"] if "emptyDir" in v]
+            assert scratch and all(v["medium"] == "Memory" for v in scratch)
+        assert pod_spec["nodeSelector"] == selector
         assert pod_spec["automountServiceAccountToken"] is False
         pod_sc = pod_spec["securityContext"]
         assert pod_sc["runAsNonRoot"] is True
@@ -127,19 +159,33 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     pr_worker_cfg = data["worker.json5"]
     trusted_worker_cfg = data["worker-trusted.json5"]
 
-    server_caps = [int(m) for m in MAX_BYTES_RE.findall(server_cfg)]
-    assert server_caps == [4 * 1024**3, 12 * 1024**3, 1 * 1024**3, 256 * 1024**2]
-    assert sum(server_caps) < 18 * 1024**3
-
-    # CAS must cryptographically verify size and digest on write so untrusted
-    # PR uploads cannot store mismatched bytes under a content hash.
-    assert "verify_size: true" in server_cfg
-    assert "verify_hash: true" in server_cfg
-    assert "size_partitioning:" in server_cfg
-    assert "size: 262144," in server_cfg
-    assert "TRUSTED_SCHEDULER" in server_cfg
-    assert "PR_SCHEDULER" in server_cfg
-    assert "AC_ASSET_STORE" in server_cfg
+    server = _config(server_cfg)
+    stores = {store["name"]: store for store in server["stores"]}
+    verify = stores["CAS_MAIN_STORE"]["verify"]
+    assert verify["verify_size"] and verify["verify_hash"]
+    partition = verify["backend"]["size_partitioning"]
+    assert partition["size"] == 262144
+    small = partition["lower_store"]["fast_slow"]
+    large = partition["upper_store"]["fast_slow"]
+    ac = stores["AC_MAIN_STORE"]["fast_slow"]
+    asset = stores["AC_ASSET_STORE"]["fast_slow"]
+    assert small["fast"]["memory"]["eviction_policy"]["max_bytes"] == 2 * 1024**3
+    assert ac["fast"]["memory"]["eviction_policy"]["max_bytes"] == 512 * 1024**2
+    pvc_caps = [
+        tier["filesystem"]["eviction_policy"]["max_bytes"]
+        for tier in (
+            small["slow"]["compression"]["backend"],
+            large["fast"]["compression"]["backend"],
+            ac["slow"],
+            asset["fast"],
+        )
+    ]
+    assert pvc_caps == [4 * 1024**3, 12 * 1024**3, 1024**3, 256 * 1024**2]
+    assert sum(pvc_caps) < 18 * 1024**3
+    assert {
+        scheduler["name"]: scheduler["simple"]["allocation_strategy"]
+        for scheduler in server["schedulers"]
+    } == {"TRUSTED_SCHEDULER": "least_loaded", "PR_SCHEDULER": "least_loaded"}
     assert "read_only: true" in server_cfg
     assert "0.0.0.0:50052" in server_cfg
     assert "0.0.0.0:50053" in server_cfg
@@ -154,13 +200,16 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     assert 'key_prefix: "cas/v2/"' in server_cfg
     assert 'key_prefix: "asset-ac/"' in server_cfg
     assert "consider_expired_after_s: 2160000" in server_cfg
-    # NativeLink requires max_concurrent_reads < max_concurrent_requests on every S3 store.
-    s3_concurrencies = re.findall(
-        r"max_concurrent_requests:\s*(\d+),\s*max_concurrent_reads:\s*(\d+)",
-        server_cfg,
+    for store in (large, asset):
+        s3 = store["slow"]["experimental_cloud_object_store"]
+        assert s3["max_concurrent_requests"] == 32
+        assert s3["max_concurrent_reads"] == 24
+    assert (
+        large["slow"]["experimental_cloud_object_store"][
+            "multipart_max_concurrent_uploads"
+        ]
+        == 8
     )
-    assert len(s3_concurrencies) == 2
-    assert all(1 <= int(reads) < int(reqs) for reqs, reads in s3_concurrencies)
 
     asset_cfg = config_maps["bb-remote-asset-config"]["data"]["remote-asset.jsonnet"]
     assert "nativelink-asset.nativelink.svc:50053" in asset_cfg
@@ -192,8 +241,13 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
         ):
             assert prop in server_cfg
             assert prop in cfg
-        worker_caps = [int(m) for m in MAX_BYTES_RE.findall(cfg)]
-        assert worker_caps == [4 * 1024**3]
+        worker = _config(cfg)
+        local = worker["workers"][0]["local"]
+        assert local["max_inflight_tasks"] == 4
+        assert local["max_concurrent_input_downloads"] == 64
+        stores = {store["name"]: store for store in worker["stores"]}
+        fast = stores[local["cas_fast_slow_store"]]["fast_slow"]["fast"]
+        assert fast["filesystem"]["eviction_policy"]["max_bytes"] == 4 * 1024**3
         assert 'values: ["off"]' in cfg
         assert 'values: ["off", ""]' not in cfg
 
@@ -213,7 +267,7 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     # Trusted workers serve TRUSTED_SCHEDULER (:50061) and write AC (:50052).
     assert "grpc://nativelink-trusted:50052" in trusted_worker_cfg
     assert "grpc://nativelink-worker-api:50061" in trusted_worker_cfg
-    assert "upload_action_result" in trusted_worker_cfg
+    assert 'ac_store: "GRPC_AC_STORE"' in trusted_worker_cfg
 
 
 def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rendered):
@@ -370,25 +424,23 @@ def _parse_cpu(value: str) -> float:
     return float(value)
 
 
-def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
+def test_worker_scaling_spread_and_memory_volumes(rendered):
     objs = _by_kind_name(rendered)
     pr_worker = objs["Deployment", "nativelink-worker"]
     trusted_worker = objs["Deployment", "nativelink-worker-trusted"]
-    server = objs["Deployment", "nativelink"]
-    quota = objs["ResourceQuota", "nativelink"]["spec"]["hard"]
-
-    assert pr_worker["spec"]["replicas"] == 6
-    assert trusted_worker["spec"]["replicas"] == 4
+    assert pr_worker["spec"]["replicas"] == 12
+    assert trusted_worker["spec"]["replicas"] == 6
     for worker in (pr_worker, trusted_worker):
         rolling = worker["spec"]["strategy"]["rollingUpdate"]
-        assert rolling == {"maxSurge": 0, "maxUnavailable": 1}
+        assert rolling == {"maxSurge": 0, "maxUnavailable": 2}
 
         pod_spec = worker["spec"]["template"]["spec"]
         spread = pod_spec["topologySpreadConstraints"]
         assert len(spread) == 1
-        assert spread[0]["maxSkew"] == 1
+        assert spread[0]["maxSkew"] == 2
         assert spread[0]["topologyKey"] == "kubernetes.io/hostname"
-        assert spread[0]["whenUnsatisfiable"] == "DoNotSchedule"
+        assert spread[0]["whenUnsatisfiable"] == "ScheduleAnyway"
+        assert spread[0]["labelSelector"] == worker["spec"]["selector"]
 
         assert not pod_spec.get("shareProcessNamespace")
         worker_container = pod_spec["containers"][0]
@@ -409,7 +461,7 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
         }
 
         vols = {v["name"]: v for v in pod_spec["volumes"]}
-        assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) <= 16.0
+        assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) <= 8.0
         assert _parse_gi(vols["tmp"]["emptyDir"]["sizeLimit"]) <= 2.0
         assert vols["tmp"]["emptyDir"]["medium"] == "Memory"
         assert _parse_gi(vols["nativelink-bin"]["emptyDir"]["sizeLimit"]) <= 0.125
@@ -430,39 +482,49 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
         in config_map["data"]["worker-trusted.json5"]
     )
 
-    # Server + 6 PR workers + 4 trusted workers + bb-remote-asset + oci-mirror +
-    # athens must fit inside ResourceQuota with headroom for rolling updates.
-    asset = objs["Deployment", "bb-remote-asset"]
-    mirror = objs["Deployment", "oci-mirror"]
-    athens = objs["Deployment", "athens"]
-    server_res = server["spec"]["template"]["spec"]["containers"][0]["resources"]
-    pr_res = pr_worker["spec"]["template"]["spec"]["containers"][0]["resources"]
-    tr_res = trusted_worker["spec"]["template"]["spec"]["containers"][0]["resources"]
-    asset_res = asset["spec"]["template"]["spec"]["containers"][0]["resources"]
-    mirror_res = mirror["spec"]["template"]["spec"]["containers"][0]["resources"]
-    athens_res = athens["spec"]["template"]["spec"]["containers"][0]["resources"]
-    total_lim_cpu = (
-        _parse_cpu(server_res["limits"]["cpu"])
-        + pr_worker["spec"]["replicas"] * _parse_cpu(pr_res["limits"]["cpu"])
-        + trusted_worker["spec"]["replicas"] * _parse_cpu(tr_res["limits"]["cpu"])
-        + asset["spec"]["replicas"] * _parse_cpu(asset_res["limits"]["cpu"])
-        + mirror["spec"]["replicas"] * _parse_cpu(mirror_res["limits"]["cpu"])
-        + athens["spec"]["replicas"] * _parse_cpu(athens_res["limits"]["cpu"])
-    )
-    total_lim_mem = (
-        _parse_gi(server_res["limits"]["memory"])
-        + pr_worker["spec"]["replicas"] * _parse_gi(pr_res["limits"]["memory"])
-        + trusted_worker["spec"]["replicas"] * _parse_gi(tr_res["limits"]["memory"])
-        + asset["spec"]["replicas"] * _parse_gi(asset_res["limits"]["memory"])
-        + mirror["spec"]["replicas"] * _parse_gi(mirror_res["limits"]["memory"])
-        + athens["spec"]["replicas"] * _parse_gi(athens_res["limits"]["memory"])
-    )
-    assert total_lim_cpu <= _parse_cpu(quota["limits.cpu"])
-    assert total_lim_mem <= _parse_gi(quota["limits.memory"])
+
+def test_deployments_fit_namespace_quota_during_rollout(rendered):
+    objs = _by_kind_name(rendered)
+    quota = objs["ResourceQuota", "nativelink"]["spec"]["hard"]
+    totals = {"pods": 0}
+    for doc in rendered:
+        if doc["kind"] != "Deployment":
+            continue
+        spec = doc["spec"]
+        replicas = spec["replicas"]
+        strategy = spec.get("strategy", {})
+        if strategy.get("type", "RollingUpdate") == "RollingUpdate":
+            surge = strategy.get("rollingUpdate", {}).get("maxSurge", "25%")
+            if isinstance(surge, str):
+                surge = math.ceil(replicas * int(surge.removesuffix("%")) / 100)
+            replicas += surge
+        totals["pods"] += replicas
+        pod = spec["template"]["spec"]
+        for group in ("requests", "limits"):
+            for resource, parse in (("cpu", _parse_cpu), ("memory", _parse_gi)):
+                key = f"{group}.{resource}"
+                running = sum(
+                    parse(c["resources"][group][resource]) for c in pod["containers"]
+                )
+                init = max(
+                    (
+                        parse(c["resources"][group][resource])
+                        for c in pod.get("initContainers", [])
+                    ),
+                    default=0,
+                )
+                totals[key] = totals.get(key, 0) + replicas * max(running, init)
+    assert totals["pods"] <= int(quota["pods"])
+    for group in ("requests", "limits"):
+        assert totals[f"{group}.cpu"] <= _parse_cpu(quota[f"{group}.cpu"])
+        assert totals[f"{group}.memory"] <= _parse_gi(quota[f"{group}.memory"])
 
 
 def test_pull_through_caches_and_garage_secrets_wiring(rendered):
     objs = _by_kind_name(rendered)
+
+    for name in ("bb-remote-asset", "oci-mirror"):
+        assert objs["Deployment", name]["spec"]["replicas"] == 2
 
     # Garage Secrets are retained across prunes and writable only by garage/garage-init.
     for secret_name in ("nativelink-cas-s3", "go-mod-cache-s3"):
@@ -511,6 +573,8 @@ def test_pull_through_caches_and_garage_secrets_wiring(rendered):
     # Athens wires Garage S3 credentials (mapping AWS_ENDPOINT_URL -> AWS_ENDPOINT).
     athens_c = objs["Deployment", "athens"]["spec"]["template"]["spec"]["containers"][0]
     athens_env = {e["name"]: e for e in athens_c["env"]}
+    assert athens_env["ATHENS_GOGET_WORKERS"]["value"] == "24"
+    assert athens_env["ATHENS_PROTOCOL_WORKERS"]["value"] == "60"
     assert athens_env["ATHENS_STORAGE_TYPE"]["value"] == "s3"
     assert athens_env["AWS_FORCE_PATH_STYLE"]["value"] == "true"
     assert athens_env["ATHENS_DOWNLOAD_MODE"]["value"] == "sync"

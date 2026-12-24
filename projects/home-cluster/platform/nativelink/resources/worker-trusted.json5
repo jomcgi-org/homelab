@@ -51,6 +51,8 @@
   workers: [
     {
       local: {
+        max_inflight_tasks: 4,
+        max_concurrent_input_downloads: 64,
         worker_api_endpoint: {
           uri: "grpc://nativelink-worker-api:50061",
         },

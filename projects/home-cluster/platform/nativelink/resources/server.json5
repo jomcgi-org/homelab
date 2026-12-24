@@ -1,9 +1,8 @@
 // NativeLink v1.10.3 CAS + AC + isolated TRUSTED/PR schedulers + S3 tiering
 // (HOME-2495, HOME-2497).
-// Strict disk LRU caps keep total local PVC usage under 17.25 GiB on the
-// 20 GiB PVC (16 GiB LZ4 CAS + 1 GiB build AC + 256 MiB Remote Asset AC),
-// backed by Garage S3 (nativelink-cas) for durable warm external downloads
-// and build CAS spillover.
+// A 2.5 GiB RAM tier caches small CAS objects and build AC entries.
+// LRU caps total 17.25 GiB on the 20 GiB local-path PVC. Garage S3
+// backs large CAS objects and Remote Asset AC entries.
 //
 // Trust boundary:
 //   - CAS_MAIN_STORE wraps the backend in `verify` (verify_size + verify_hash)
@@ -26,25 +25,34 @@
         verify_size: true,
         verify_hash: true,
         backend: {
-          // Keep small (<256 KiB) build metadata/intermediates on the fast
-          // local PVC so Bazel builds do not fan out thousands of tiny objects
-          // to single-node Garage S3. Keep compression inside the fast tier
-          // only so S3 receives ExactSize and uses single-request PutObject
-          // for blobs <5 MiB instead of 3-RTT multipart uploads.
+          // Keep small objects local. Compress only PVC data so S3 gets
+          // ExactSize and can use a single PutObject for blobs under 5 MiB.
           size_partitioning: {
             size: 262144,
             lower_store: {
-              compression: {
-                compression_algorithm: {
-                  lz4: {},
-                },
-                backend: {
-                  filesystem: {
-                    content_path: "/var/lib/nativelink/cas-small/content",
-                    temp_path: "/var/lib/nativelink/cas-small/tmp",
+              fast_slow: {
+                fast: {
+                  memory: {
                     eviction_policy: {
-                      // 4 GiB hard LRU cap on compressed small CAS objects on local PVC.
-                      max_bytes: 4294967296,
+                      // 2 GiB hot in-RAM fast tier for small (<256 KiB) CAS objects.
+                      max_bytes: 2147483648,
+                    },
+                  },
+                },
+                slow: {
+                  compression: {
+                    compression_algorithm: {
+                      lz4: {},
+                    },
+                    backend: {
+                      filesystem: {
+                        content_path: "/var/lib/nativelink/cas-small/content",
+                        temp_path: "/var/lib/nativelink/cas-small/tmp",
+                        eviction_policy: {
+                          // 4 GiB hard LRU cap on compressed small CAS objects on local PVC.
+                          max_bytes: 4294967296,
+                        },
+                      },
                     },
                   },
                 },
@@ -84,14 +92,14 @@
                     key_prefix: "cas/v2/",
                     // 25 days: 5-day safety buffer before Garage's 30-day lifecycle expiry.
                     consider_expired_after_s: 2160000,
-                    max_concurrent_requests: 16,
-                    max_concurrent_reads: 8,
+                    max_concurrent_requests: 32,
+                    max_concurrent_reads: 24,
                     retry: {
                       max_retries: 6,
                       delay: 0.3,
                       jitter: 0.5,
                     },
-                    multipart_max_concurrent_uploads: 4,
+                    multipart_max_concurrent_uploads: 8,
                   },
                 },
               },
@@ -102,12 +110,24 @@
     },
     {
       name: "AC_MAIN_STORE",
-      filesystem: {
-        content_path: "/var/lib/nativelink/ac/content",
-        temp_path: "/var/lib/nativelink/ac/tmp",
-        eviction_policy: {
-          // 1 GiB hard LRU cap on action cache metadata.
-          max_bytes: 1073741824,
+      fast_slow: {
+        fast: {
+          memory: {
+            eviction_policy: {
+              // 512 MiB hot in-RAM Action Cache fast tier (write-through to PVC).
+              max_bytes: 536870912,
+            },
+          },
+        },
+        slow: {
+          filesystem: {
+            content_path: "/var/lib/nativelink/ac/content",
+            temp_path: "/var/lib/nativelink/ac/tmp",
+            eviction_policy: {
+              // 1 GiB hard LRU cap on action cache metadata.
+              max_bytes: 1073741824,
+            },
+          },
         },
       },
     },
@@ -137,8 +157,8 @@
             key_prefix: "asset-ac/",
             // Match CAS_MAIN_STORE expiry so asset references never outlive their blobs.
             consider_expired_after_s: 2160000,
-            max_concurrent_requests: 16,
-            max_concurrent_reads: 8,
+            max_concurrent_requests: 32,
+            max_concurrent_reads: 24,
             retry: {
               max_retries: 6,
               delay: 0.3,
@@ -153,6 +173,7 @@
     {
       name: "TRUSTED_SCHEDULER",
       simple: {
+        allocation_strategy: "least_loaded",
         supported_platform_properties: {
           cpu_count: "minimum",
           OSFamily: "exact",
@@ -165,6 +186,7 @@
     {
       name: "PR_SCHEDULER",
       simple: {
+        allocation_strategy: "least_loaded",
         supported_platform_properties: {
           cpu_count: "minimum",
           OSFamily: "exact",
