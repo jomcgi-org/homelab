@@ -85,7 +85,7 @@
                     // 25 days: 5-day safety buffer before Garage's 30-day lifecycle expiry.
                     consider_expired_after_s: 2160000,
                     max_concurrent_requests: 16,
-                    max_concurrent_reads: 16,
+                    max_concurrent_reads: 8,
                     retry: {
                       max_retries: 6,
                       delay: 0.3,
