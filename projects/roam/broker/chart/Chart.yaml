@@ -2,5 +2,5 @@ apiVersion: v2
 name: roam-broker
 description: Isolated cluster-internal model broker for Pi Roam
 type: application
-version: 0.1.0
+version: 0.1.1
 appVersion: "0.1.0"
