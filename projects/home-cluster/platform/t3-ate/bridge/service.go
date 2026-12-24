@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -291,16 +292,44 @@ func (m *MemoryThreadStore) GetHistory(_ context.Context, id string) ([]protocol
 // ActivateGrant -> ResumeActor with cold-start retry), and streaming live SSE
 // events from GET /v1/turns/{turn_id}/stream.
 type DirectATETurnRunner struct {
-	Artifacts          ArtifactsClient
-	Ate                AteController
-	ArtifactsURL       string
-	ArtifactsActorHost string
-	ArtifactsAudience  string
-	BrokerActorHost    string
-	ClusterDomain      string
-	ResumeTimeout      time.Duration
-	ResumeRetryBackoff time.Duration
-	Logger             *slog.Logger
+	Artifacts            ArtifactsClient
+	Ate                  AteController
+	ArtifactsURL         string
+	ArtifactsActorHost   string
+	ArtifactsAudience    string
+	BrokerActorHost      string
+	SessionMeshActorHost string
+	SessionMeshAtespaces []string
+	ClusterDomain        string
+	ResumeTimeout        time.Duration
+	ResumeRetryBackoff   time.Duration
+	Logger               *slog.Logger
+}
+
+func (r *DirectATETurnRunner) sessionMeshHost() string {
+	if h := strings.TrimSpace(r.SessionMeshActorHost); h != "" {
+		return h
+	}
+	return strings.TrimSpace(os.Getenv("T3_ATE_SESSION_MESH_ACTOR_HOST"))
+}
+
+func (r *DirectATETurnRunner) sessionMeshEnabledFor(atespace string) bool {
+	if r.sessionMeshHost() == "" {
+		return false
+	}
+	sp := strings.TrimSpace(atespace)
+	if sp == "" || sp == "factory-intsec" || len(r.SessionMeshAtespaces) == 0 {
+		return false
+	}
+	return slices.Contains(r.SessionMeshAtespaces, sp)
+}
+
+func (r *DirectATETurnRunner) sessionMeshURL() string {
+	hosts := expandClusterHosts(r.sessionMeshHost(), r.clusterDomain())
+	if len(hosts) == 0 {
+		return ""
+	}
+	return "http://" + hosts[0] + ":4000/mcp"
 }
 
 func (r *DirectATETurnRunner) artifactsActorHost() string {
@@ -370,7 +399,7 @@ func expandClusterHosts(host, clusterDomain string) []string {
 	return []string{h}
 }
 
-func (r *DirectATETurnRunner) buildEgressRules() []protocol.ActorEgressRuleSpec {
+func (r *DirectATETurnRunner) buildEgressRules(atespace string) []protocol.ActorEgressRuleSpec {
 	domain := r.clusterDomain()
 	aud := strings.TrimSpace(r.ArtifactsAudience)
 	if aud == "" {
@@ -410,6 +439,22 @@ func (r *DirectATETurnRunner) buildEgressRules() []protocol.ActorEgressRuleSpec 
 				},
 			},
 		})
+	}
+	if r.sessionMeshEnabledFor(atespace) {
+		if meshHosts := expandClusterHosts(r.sessionMeshHost(), domain); len(meshHosts) > 0 {
+			rules = append(rules, protocol.ActorEgressRuleSpec{
+				Hostnames: meshHosts,
+				Ports:     []int32{4000},
+				ReplaceHeaders: []protocol.ActorJWTHeaderSpec{
+					{
+						Header:            "x-mesh-authorization",
+						Prefix:            "Bearer ",
+						Audiences:         []string{"session-mesh"},
+						ExpirationSeconds: 900,
+					},
+				},
+			})
+		}
 	}
 	return rules
 }
@@ -499,6 +544,19 @@ func (r *DirectATETurnRunner) RunTurn(
 		return turnID, "", err
 	}
 
+	assignment := &TurnAssignmentSpec{
+		CLI:         agent.Harness,
+		Model:       agent.Model,
+		Prompt:      req.Text,
+		SessionID:   thread.ID,
+		Interactive: true,
+	}
+	if r.sessionMeshEnabledFor(agent.Atespace) {
+		if meshURL := r.sessionMeshURL(); meshURL != "" {
+			assignment.Env = map[string]string{"SESSION_MESH_URL": meshURL}
+		}
+	}
+
 	_, err := r.Artifacts.ReserveGrant(ctx, ReserveGrantRequest{
 		TurnID:         turnID,
 		WorkflowID:     thread.ID,
@@ -509,13 +567,7 @@ func (r *DirectATETurnRunner) RunTurn(
 		Generation:     thread.TurnGeneration,
 		Role:           agent.Name,
 		ModelAllowlist: []string{agent.Model},
-		Assignment: &TurnAssignmentSpec{
-			CLI:         agent.Harness,
-			Model:       agent.Model,
-			Prompt:      req.Text,
-			SessionID:   thread.ID,
-			Interactive: true,
-		},
+		Assignment:     assignment,
 	})
 	if err != nil {
 		return turnID, "", err
@@ -559,7 +611,7 @@ func (r *DirectATETurnRunner) RunTurn(
 		}
 		defer r.deleteActorBestEffort(agent.Atespace, thread.ActorName, actorUID)
 
-		if rules := r.buildEgressRules(); len(rules) > 0 {
+		if rules := r.buildEgressRules(agent.Atespace); len(rules) > 0 {
 			if err := r.Ate.CreateActorEgressPolicy(ctx, agent.Atespace, thread.ActorName, rules); err != nil {
 				return turnID, "", fmt.Errorf("%w: create actor egress policy %s/%s: %v", ErrUnavailable, agent.Atespace, thread.ActorName, err)
 			}

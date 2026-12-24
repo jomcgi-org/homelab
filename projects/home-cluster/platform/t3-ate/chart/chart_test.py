@@ -413,3 +413,24 @@ def test_ghcr_pull_secret_and_admission_allowlist() -> None:
     allow_cm = _one(admission_docs, "ConfigMap", "onepassword-allowed-items")
     allowed = allow_cm["data"]["t3-ate"].splitlines()
     assert item_path in allowed
+
+
+def test_session_mesh_flags_opt_in_and_enabled_in_deploy_values() -> None:
+    off_docs = _render(use_deploy_values=False)
+    off_args = _one(off_docs, "Deployment", "t3-ate-bridge", namespace="t3-ate")[
+        "spec"
+    ]["template"]["spec"]["containers"][0]["args"]
+    assert not any(a.startswith("--session-mesh-") for a in off_args)
+
+    on_docs = _render(use_deploy_values=True)
+    on_args = _one(on_docs, "Deployment", "t3-ate-bridge", namespace="t3-ate")["spec"][
+        "template"
+    ]["spec"]["containers"][0]["args"]
+    assert (
+        "--session-mesh-actor-host=session-mesh-session-mesh.session-mesh.svc"
+        in on_args
+    )
+    assert (
+        "--session-mesh-atespaces=factory-r-homelab,factory-r-homelab-review,factory-r-homelab-planner"
+        in on_args
+    )

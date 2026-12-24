@@ -20,11 +20,12 @@ import (
 
 // TurnAssignmentSpec matches factory-artifacts's assignment payload for interactive turns.
 type TurnAssignmentSpec struct {
-	CLI         string `json:"cli,omitempty"`
-	Model       string `json:"model,omitempty"`
-	Prompt      string `json:"prompt,omitempty"`
-	SessionID   string `json:"session_id,omitempty"`
-	Interactive bool   `json:"interactive,omitempty"`
+	CLI         string            `json:"cli,omitempty"`
+	Model       string            `json:"model,omitempty"`
+	Prompt      string            `json:"prompt,omitempty"`
+	SessionID   string            `json:"session_id,omitempty"`
+	Interactive bool              `json:"interactive,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
 }
 
 // ReserveGrantRequest reserves a direct-ATE turn grant on factory-artifacts.

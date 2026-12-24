@@ -32,6 +32,9 @@ temporal:
   port: 7233
   temporalNamespace: factory
 
+sessionMesh:
+  enabled: true
+
 operatorPool:
   enabled: true
   namespace: t3-operator
@@ -72,7 +75,7 @@ agents:
     description: Hot KVM seed-and-fork coding sandbox running Codex via Factory v2 WorkItemWorkflow.
     harness: codex
     model: gpt-6.3-astra
-    egressSummary: factory-artifacts + broker Codex relay
+    egressSummary: factory-artifacts + broker Codex relay + session-mesh MCP
     repoPatterns:
       - github.com/jomcgi-org/homelab
       - github.com/jomcgi/homelab
@@ -91,7 +94,7 @@ agents:
     description: Hot KVM seed-and-fork PR reviewer running Claude Code via PRReviewWorkflow.
     harness: claude
     model: claude-sonnet-5-5
-    egressSummary: factory-artifacts + broker Claude relay
+    egressSummary: factory-artifacts + broker Claude relay + session-mesh MCP
 
   - id: factory-r-homelab-planner/homelab-planner
     namespace: factory-r-homelab-planner
@@ -107,7 +110,7 @@ agents:
     description: Read-only planning analyst for jomcgi-org/homelab on scale-to-zero Systrap.
     harness: codex
     model: gpt-6.3-astra
-    egressSummary: factory-artifacts + broker Codex relay
+    egressSummary: factory-artifacts + broker Codex relay + session-mesh MCP
 
   - id: discord-explorer/explorer
     namespace: discord-explorer

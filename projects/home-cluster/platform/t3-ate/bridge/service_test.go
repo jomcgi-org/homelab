@@ -539,3 +539,64 @@ func TestSignedInUserIsTheOperator(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionMeshAllowlistGrantAndEgressPolicy(t *testing.T) {
+	art := &fakeArtifacts{events: []protocol.TurnEvent{{Type: protocol.EventDone}}}
+	ateCtl := &fakeAte{}
+	runner := &DirectATETurnRunner{
+		Artifacts:            art,
+		Ate:                  ateCtl,
+		ArtifactsURL:         "http://factory-artifacts.factory.svc:8080",
+		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc",
+		SessionMeshAtespaces: []string{"factory-r-homelab"},
+		ClusterDomain:        "example.test",
+	}
+	svc, err := NewService(testConfig(), NewMemoryThreadStore(), runner, ateCtl, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Allowlisted atespace (factory-r-homelab) gets SESSION_MESH_URL and x-mesh-authorization rule.
+	coderThread, err := svc.CreateThread(context.Background(), protocol.CreateThreadRequest{AgentID: "factory-r-homelab/coder-v2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RunTurn(context.Background(), coderThread.SessionID, protocol.TurnRequest{Text: "check peers"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	wantURL := "http://session-mesh-session-mesh.session-mesh.svc.example.test:4000/mcp"
+	if got := art.reserved[0].Assignment.Env["SESSION_MESH_URL"]; got != wantURL {
+		t.Fatalf("coder SESSION_MESH_URL = %q, want %q", got, wantURL)
+	}
+	coderRules := ateCtl.egressRules[0]
+	if len(coderRules) != 3 {
+		t.Fatalf("coder egress rules = %d, want 3 (artifacts + broker + session-mesh)", len(coderRules))
+	}
+	meshRule := coderRules[2]
+	wantHosts := []string{"session-mesh-session-mesh.session-mesh.svc.example.test", "session-mesh-session-mesh.session-mesh.svc"}
+	if !slices.Equal(meshRule.Hostnames, wantHosts) || !slices.Equal(meshRule.Ports, []int32{4000}) {
+		t.Fatalf("unexpected session-mesh rule: %+v", meshRule)
+	}
+	if len(meshRule.ReplaceHeaders) != 1 ||
+		meshRule.ReplaceHeaders[0].Header != "x-mesh-authorization" ||
+		meshRule.ReplaceHeaders[0].Prefix != "Bearer " ||
+		!slices.Equal(meshRule.ReplaceHeaders[0].Audiences, []string{"session-mesh"}) ||
+		meshRule.ReplaceHeaders[0].ExpirationSeconds != 900 {
+		t.Fatalf("unexpected session-mesh headers: %+v", meshRule.ReplaceHeaders)
+	}
+
+	// Non-allowlisted atespace (t3-operator) gets neither SESSION_MESH_URL nor session-mesh egress rule.
+	opThread, err := svc.CreateThread(context.Background(), protocol.CreateThreadRequest{AgentID: "t3-operator/t3-operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RunTurn(context.Background(), opThread.SessionID, protocol.TurnRequest{Text: "hello"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := art.reserved[1].Assignment.Env["SESSION_MESH_URL"]; got != "" {
+		t.Fatalf("t3-operator unexpectedly got SESSION_MESH_URL = %q", got)
+	}
+	if got := len(ateCtl.egressRules[1]); got != 2 {
+		t.Fatalf("t3-operator egress rules = %d, want 2 without session-mesh", got)
+	}
+}

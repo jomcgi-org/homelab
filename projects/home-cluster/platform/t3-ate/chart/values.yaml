@@ -50,6 +50,14 @@ ate:
   tokenAudience: api.ate-system.svc
   caSignerName: servicedns.podcert.ate.dev/identity
 
+sessionMesh:
+  enabled: false
+  host: session-mesh-session-mesh.session-mesh.svc
+  allowedAtespaces:
+    - factory-r-homelab
+    - factory-r-homelab-review
+    - factory-r-homelab-planner
+
 unixSocket:
   enabled: true
   hostDir: /run/t3-ate-bridge
