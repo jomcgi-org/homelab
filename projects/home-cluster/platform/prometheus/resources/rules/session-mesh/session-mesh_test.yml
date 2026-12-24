@@ -1,0 +1,141 @@
+rule_files:
+  - session-mesh.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: healthy session-mesh metrics fire no alerts
+    interval: 1m
+    input_series:
+      - series: 'session_mesh_audit_events_total{action="policy_reload",result="unavailable"}'
+        values: "0x10"
+      - series: 'session_mesh_revocation_cut_ms_bucket{le="10000"}'
+        values: "0+10x10"
+      - series: 'session_mesh_revocation_cut_ms_bucket{le="15000"}'
+        values: "0+10x10"
+      - series: 'session_mesh_revocation_cut_ms_bucket{le="30000"}'
+        values: "0+10x10"
+      - series: 'session_mesh_revocation_cut_ms_bucket{le="+Inf"}'
+        values: "0+10x10"
+      - series: 'session_mesh_idp_propagation_lag_ms{instance="mesh-0"}'
+        values: "2000x10"
+      - series: 'session_mesh_wake_circuit_open{instance="mesh-0"}'
+        values: "0x10"
+      - series: 'session_mesh_meter_reserve_total{unit_kind="usd_micros",result="unavailable"}'
+        values: "0x10"
+      - series: 'session_mesh_mcp_requests_total{tool="attach",status="429"}'
+        values: "0+60x10"
+      - series: 'session_mesh_ingress_requests_total{mode="proxy",status="429"}'
+        values: "0+60x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SessionMeshAuditOutage
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshRevocationCutSlow
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshIdpLagHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshWakeCircuitOpen
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshMeterLedgerOutage
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshOverloadHigh
+        exp_alerts: []
+
+  - name: degraded session-mesh metrics fire all alerts
+    interval: 1m
+    input_series:
+      - series: 'session_mesh_audit_events_total{action="policy_reload",result="unavailable"}'
+        values: "0+1x10"
+      - series: 'session_mesh_revocation_cut_ms_bucket{le="10000"}'
+        values: "0x10"
+      - series: 'session_mesh_revocation_cut_ms_bucket{le="15000"}'
+        values: "0x10"
+      - series: 'session_mesh_revocation_cut_ms_bucket{le="30000"}'
+        values: "0+10x10"
+      - series: 'session_mesh_revocation_cut_ms_bucket{le="+Inf"}'
+        values: "0+10x10"
+      - series: 'session_mesh_idp_propagation_lag_ms{instance="mesh-0"}'
+        values: "15000x10"
+      - series: 'session_mesh_wake_circuit_open{instance="mesh-0"}'
+        values: "1x10"
+      - series: 'session_mesh_meter_reserve_total{unit_kind="usd_micros",result="unavailable"}'
+        values: "0+1x10"
+      - series: 'session_mesh_mcp_requests_total{tool="attach",status="429"}'
+        values: "0+600x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SessionMeshAuditOutage
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              action: policy_reload
+              result: unavailable
+            exp_annotations:
+              summary: "The session-mesh audit sink was unavailable for policy_reload in the last 5 minutes"
+              action: "Check the session-mesh audit sink before retrying blocked administrative actions (MESH-12)."
+              threshold: "0"
+              graph: 'increase(session_mesh_audit_events_total{result="unavailable"}[5m])'
+              runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshAuditOutage"
+      - eval_time: 10m
+        alertname: SessionMeshRevocationCutSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The session-mesh p99 stream revocation time exceeds 15 seconds (MESH-8)"
+              action: "Check deny propagation and lease expiry on the session-mesh stream proxies."
+              threshold: "15000"
+              graph: "histogram_quantile(0.99, sum by (le) (rate(session_mesh_revocation_cut_ms_bucket[5m])))"
+              runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshRevocationCutSlow"
+      - eval_time: 10m
+        alertname: SessionMeshIdpLagHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Session-mesh identity provider updates lag by more than 10 seconds"
+              action: "Check ate-bridge and identity propagation lag on session-mesh brokers."
+              threshold: "10000"
+              graph: "max(session_mesh_idp_propagation_lag_ms)"
+              runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshIdpLagHigh"
+      - eval_time: 10m
+        alertname: SessionMeshWakeCircuitOpen
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A session-mesh broker has opened its wake circuit"
+              action: "Check the session-mesh provisioner for timeouts and failed wake calls."
+              threshold: "0"
+              graph: "max(session_mesh_wake_circuit_open)"
+              runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshWakeCircuitOpen"
+      - eval_time: 10m
+        alertname: SessionMeshMeterLedgerOutage
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              unit_kind: usd_micros
+              result: unavailable
+            exp_annotations:
+              summary: "The session-mesh meter ledger was unavailable for usd_micros reservations in the last 5 minutes"
+              action: "Check broker-meter and its PostgreSQL ledger connection before retrying reservations (MESH-10)."
+              threshold: "0"
+              graph: 'increase(session_mesh_meter_reserve_total{result="unavailable"}[5m])'
+              runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterLedgerOutage"
+      - eval_time: 10m
+        alertname: SessionMeshOverloadHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Session-mesh MCP and ingress return more than 5 HTTP 429 responses per second"
+              action: "Compare rejections by tool and ingress mode with rate lease decisions and active sessions."
+              threshold: "5"
+              graph: '(sum(rate(session_mesh_mcp_requests_total{status="429"}[5m])) or vector(0)) + (sum(rate(session_mesh_ingress_requests_total{status="429"}[5m])) or vector(0))'
+              runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshOverloadHigh"

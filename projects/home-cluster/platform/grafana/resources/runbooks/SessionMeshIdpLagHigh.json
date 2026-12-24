@@ -1,0 +1,13 @@
+{
+  "graph": "max(session_mesh_idp_propagation_lag_ms)",
+  "check": "max(session_mesh_idp_propagation_lag_ms)",
+  "condition": "le",
+  "limit": 10000,
+  "steps": "Check ate-bridge and identity propagation lag across session-mesh brokers in namespace session-mesh.",
+  "links": [
+    {
+      "label": "session-mesh architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/ARCHITECTURE.md"
+    }
+  ]
+}

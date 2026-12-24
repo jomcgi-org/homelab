@@ -1,0 +1,13 @@
+{
+  "graph": "max(session_mesh_wake_circuit_open)",
+  "check": "max(session_mesh_wake_circuit_open)",
+  "condition": "le",
+  "limit": 0,
+  "steps": "Check the session-mesh provisioner adapter (ate-bridge) and Substrate actor resume health for timeouts or failed wake calls.",
+  "links": [
+    {
+      "label": "session-mesh architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/ARCHITECTURE.md"
+    }
+  ]
+}

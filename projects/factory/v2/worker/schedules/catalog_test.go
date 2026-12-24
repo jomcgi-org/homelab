@@ -51,6 +51,9 @@ func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
 	if !strings.Contains(dm.StaticPrompt, "factory_mandoline_calls_total") {
 		t.Fatalf("delivery-metrics static prompt missing folded tool-guidance text")
 	}
+	if !strings.Contains(dm.StaticPrompt, "session_mesh") || dm.ActorTemplate != "planner-v2-r2" {
+		t.Fatalf("delivery-metrics missing session-mesh guidance or planner-v2-r2 template: template=%q", dm.ActorTemplate)
+	}
 	if !dm.FixVerdicts {
 		t.Fatal("delivery-metrics must have FixVerdicts enabled")
 	}

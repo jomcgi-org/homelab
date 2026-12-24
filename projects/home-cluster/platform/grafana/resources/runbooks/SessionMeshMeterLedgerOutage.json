@@ -1,0 +1,13 @@
+{
+  "graph": "increase(session_mesh_meter_reserve_total{result=\"unavailable\"}[5m])",
+  "check": "increase(session_mesh_meter_reserve_total{result=\"unavailable\"}[5m])",
+  "condition": "le",
+  "limit": 0,
+  "steps": "Check broker-meter pods, mTLS credentials, and PostgreSQL ledger connectivity before retrying metered reservations (MESH-10).",
+  "links": [
+    {
+      "label": "session-mesh architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/ARCHITECTURE.md"
+    }
+  ]
+}

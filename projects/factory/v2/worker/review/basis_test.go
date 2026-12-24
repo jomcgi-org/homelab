@@ -201,4 +201,7 @@ func TestBuildReviewPromptOmitsPRIdentity(t *testing.T) {
 	if !strings.Contains(prompt, "deadbeef1234") || !strings.Contains(prompt, "projects/factory/v2/worker/main.go") {
 		t.Fatalf("prompt missing expected commit or file info: %s", prompt)
 	}
+	if !strings.Contains(prompt, "## Live Session Mesh Coordination") || !strings.Contains(prompt, `"key":"deadbeef1234"`) {
+		t.Fatalf("prompt missing session-mesh coordination guidance: %s", prompt)
+	}
 }

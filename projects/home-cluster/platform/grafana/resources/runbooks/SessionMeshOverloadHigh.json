@@ -1,0 +1,13 @@
+{
+  "graph": "(sum(rate(session_mesh_mcp_requests_total{status=\"429\"}[5m])) or vector(0)) + (sum(rate(session_mesh_ingress_requests_total{status=\"429\"}[5m])) or vector(0))",
+  "check": "sum(rate(session_mesh_mcp_requests_total{status=\"429\"}[5m])) + (sum(rate(session_mesh_ingress_requests_total{status=\"429\"}[5m])) or vector(0)) or sum(rate(session_mesh_ingress_requests_total{status=\"429\"}[5m]))",
+  "condition": "le",
+  "limit": 5,
+  "steps": "Compare HTTP 429 rejections by tool and ingress mode with active sessions and rate lease decisions on the Session Mesh Grafana dashboard.",
+  "links": [
+    {
+      "label": "session-mesh architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/ARCHITECTURE.md"
+    }
+  ]
+}

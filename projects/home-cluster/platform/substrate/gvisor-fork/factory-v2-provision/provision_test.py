@@ -53,7 +53,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b"
     "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-17"
+_PROVISION_JOB = "factory-v2-fork-provision-18"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -176,9 +176,9 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "planner-v2",
             "factory-r-homelab-planner",
+            "planner-v2-r2",
             "planner-v2",
-            "planner-v2",
-            _CODEX_SEED_IMAGE,
+            _CODEX_SEED_IMAGE_R11,
         ),
         ("fable-v2", "factory-fable", "fable-v2", "fable-v2", _CODEX_SEED_IMAGE),
         (
