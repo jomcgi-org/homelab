@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -186,16 +186,16 @@ export function createProxyServer({
   return server;
 }
 
-function syncStaticAssets(piDir, appRoot) {
-  mkdirSync(path.join(piDir, "plugins"), { recursive: true });
-  const piJsonSrc =
-    process.env.PI_ROAM_CONFIG_FILE || path.join(appRoot, "pi.json");
-  cpSync(piJsonSrc, path.join(piDir, "pi.json"), { force: true });
-
-  const pluginSrc = path.join(appRoot, "plugins", "homelab-edgeauth");
-  const pluginDst = path.join(piDir, "plugins", "homelab-edgeauth");
-  rmSync(pluginDst, { recursive: true, force: true });
-  cpSync(pluginSrc, pluginDst, { recursive: true, force: true });
+export function ensurePrivateSubdir(root, ...segments) {
+  let current = root;
+  mkdirSync(current, { recursive: true, mode: 0o700 });
+  chmodSync(current, 0o700);
+  for (const segment of segments) {
+    current = path.join(current, segment);
+    mkdirSync(current, { recursive: true, mode: 0o700 });
+    chmodSync(current, 0o700);
+  }
+  return current;
 }
 
 async function probeUpstream(port) {
@@ -219,7 +219,9 @@ async function main() {
   const appRoot = path.dirname(fileURLToPath(import.meta.url));
   const listenPort = Number(process.env.PORT || "8799");
   const internalPort = Number(process.env.PI_ROAM_INTERNAL_PORT || "8798");
-  const piDir = process.env.PI_ROAM_DIR || "/data/pi";
+  const configHome = process.env.XDG_CONFIG_HOME || "/etc/roam";
+  const dataRoot = process.env.PI_ROAM_DATA_ROOT || "/data/roam";
+  const cacheRoot = process.env.PI_ROAM_CACHE_ROOT || "/tmp/roam-cache";
   const publicHost = normalizeHost(process.env.PI_ROAM_PUBLIC_HOST);
   const disableInvites = process.env.PI_ROAM_DISABLE_INVITES !== "false";
   const widgetLibsOrigin =
@@ -228,7 +230,11 @@ async function main() {
   const proxySecret =
     process.env.PI_ROAM_PROXY_NONCE || randomBytes(32).toString("hex");
 
-  syncStaticAssets(piDir, appRoot);
+  const xdgDataHome = path.join(dataRoot, "data");
+  const xdgStateHome = path.join(dataRoot, "state");
+  ensurePrivateSubdir(dataRoot, "data", "pi", "pis");
+  ensurePrivateSubdir(dataRoot, "state", "pi", "pis");
+  ensurePrivateSubdir(cacheRoot, "pi", "pis");
 
   const piRoamBin =
     process.env.PI_ROAM_BIN ||
@@ -244,12 +250,16 @@ async function main() {
   let ready = false;
   const child = spawn(
     process.execPath,
-    [piRoamBin, "server", "--dir", piDir, "--port", String(internalPort)],
+    [piRoamBin, "server", "--port", String(internalPort)],
     {
       stdio: "inherit",
       env: {
         ...process.env,
         HOME: process.env.HOME || "/tmp",
+        XDG_CONFIG_HOME: configHome,
+        XDG_DATA_HOME: xdgDataHome,
+        XDG_STATE_HOME: xdgStateHome,
+        XDG_CACHE_HOME: cacheRoot,
         PI_ROAM_PUBLIC_HOST: publicHost,
         PI_ROAM_PROXY_NONCE: proxySecret,
       },
