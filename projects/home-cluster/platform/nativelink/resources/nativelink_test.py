@@ -146,6 +146,17 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     assert 'key_prefix: "cas/v2/"' in server_cfg
     assert 'key_prefix: "asset-ac/"' in server_cfg
     assert "consider_expired_after_s: 2160000" in server_cfg
+    # NativeLink requires 1 <= max_concurrent_reads < max_concurrent_requests
+    # so streaming downloads cannot exhaust every S3 request permit.
+    req_caps = [
+        int(m) for m in re.findall(r"max_concurrent_requests:\s*(\d+)", server_cfg)
+    ]
+    read_caps = [
+        int(m) for m in re.findall(r"max_concurrent_reads:\s*(\d+)", server_cfg)
+    ]
+    assert len(req_caps) == len(read_caps) == 2
+    for req_cap, read_cap in zip(req_caps, read_caps, strict=True):
+        assert 1 <= read_cap < req_cap
 
     asset_cfg = config_maps["bb-remote-asset-config"]["data"]["remote-asset.jsonnet"]
     assert "nativelink-asset.nativelink.svc:50053" in asset_cfg
