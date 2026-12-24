@@ -67,7 +67,20 @@ if [[ ! -d "${ws}/.git" ]]; then
 	git -C "${ws}" remote add origin "${repo_url}"
 fi
 cd "${ws}"
-git fetch --no-tags --depth=50 origin "${target_rev}"
+fetch_ok=0
+for attempt in 1 2 3; do
+	if git fetch --no-tags --depth=50 origin "${target_rev}"; then
+		fetch_ok=1
+		break
+	fi
+	if ((attempt < 3)); then
+		sleep $((attempt * 2))
+	fi
+done
+if ((fetch_ok == 0)); then
+	echo "ERROR: git fetch origin ${target_rev} failed after 3 attempts" >&2
+	exit 1
+fi
 current_head="$(git rev-parse HEAD 2>/dev/null || true)"
 if [[ "${current_head}" != "${target_rev}" ]]; then
 	git checkout -q -f "${target_rev}"
