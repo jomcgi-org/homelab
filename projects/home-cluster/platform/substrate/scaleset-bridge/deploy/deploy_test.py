@@ -162,6 +162,9 @@ def test_refresh_trigger_renders_restricted_loopback_manifests() -> None:
     docs = [d for d in yaml.safe_load_all(out) if d]
     sts = _one(docs, "StatefulSet", "bazel-refresh-trigger")
     assert sts["metadata"]["namespace"] == "ate-system"
+    assert sts["metadata"]["annotations"]["argocd.argoproj.io/sync-options"] == (
+        "Replace=true,Force=true"
+    )
     assert sts["spec"]["replicas"] == 1
     pod_spec = sts["spec"]["template"]["spec"]
     assert pod_spec["automountServiceAccountToken"] is False
@@ -169,6 +172,9 @@ def test_refresh_trigger_renders_restricted_loopback_manifests() -> None:
     assert pod_spec["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
     (container,) = pod_spec["containers"]
     assert "@sha256:" in container["image"]
+    for probe_name in ("readinessProbe", "livenessProbe"):
+        cmd = container[probe_name]["exec"]["command"]
+        assert cmd[0] == "wget", f"{probe_name} should use lightweight wget, got {cmd}"
     assert container["securityContext"]["allowPrivilegeEscalation"] is False
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
     assert container["securityContext"]["capabilities"]["drop"] == ["ALL"]

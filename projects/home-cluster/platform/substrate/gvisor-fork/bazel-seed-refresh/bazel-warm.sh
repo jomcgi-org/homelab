@@ -40,7 +40,8 @@ if [[ "${nl_host}" == *.* ]]; then
 	nl_domain="${nl_host#*.}"
 	export GOPROXY="${GOPROXY:-http://athens.${nl_domain}:3000,https://proxy.golang.org,direct}"
 	downloader_cfg="${out_root}/.nativelink-downloader.cfg"
-	cat >"${downloader_cfg}" <<EOF
+	downloader_cfg_tmp="$(mktemp)"
+	cat >"${downloader_cfg_tmp}" <<EOF
 # Generated for in-cluster NativeLink pull-through caching (HOME-2497).
 rewrite ftp.gnu.org/(.*) https://ftpmirror.gnu.org/\$1
 rewrite (?:index|registry-1)\\.docker\\.io/v2/(.*) http://oci-mirror.${nl_domain}:5000/v2/dockerhub/\$1
@@ -48,6 +49,11 @@ rewrite (?:index|registry-1)\\.docker\\.io/v2/(.*) https://index.docker.io/v2/\$
 rewrite ghcr\\.io/v2/(.*) http://oci-mirror.${nl_domain}:5000/v2/ghcr/\$1
 rewrite ghcr\\.io/v2/(.*) https://ghcr.io/v2/\$1
 EOF
+	if ! cmp -s "${downloader_cfg_tmp}" "${downloader_cfg}" 2>/dev/null; then
+		mv -f "${downloader_cfg_tmp}" "${downloader_cfg}"
+	else
+		rm -f "${downloader_cfg_tmp}"
+	fi
 	downloader_flags=(
 		"--experimental_remote_downloader=grpc://bb-remote-asset.${nl_domain}:8981"
 		"--downloader_config=${downloader_cfg}"

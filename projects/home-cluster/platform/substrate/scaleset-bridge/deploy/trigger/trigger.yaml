@@ -63,6 +63,12 @@ metadata:
   namespace: ate-system
   labels:
     app.kubernetes.io/name: bazel-refresh-trigger
+  annotations:
+    # Stateless pod (zero PVCs) kept as a StatefulSet solely for the fixed
+    # bazel-refresh-trigger-0 name referenced by pods/portforward RBAC.
+    # Replace=true,Force=true lets ArgoCD recover if an OrderedReady pod ever
+    # deadlocks in CrashLoopBackOff on an older broken revision.
+    argocd.argoproj.io/sync-options: Replace=true,Force=true # ratchet-allow: force-sync (stateless StatefulSet with mutable spec.template; clears OrderedReady CrashLoopBackOff deadlocks)
 spec:
   serviceName: bazel-refresh-trigger
   replicas: 1
@@ -100,18 +106,22 @@ spec:
           readinessProbe:
             exec:
               command:
-                - python3
-                - -c
-                - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"
+                - wget
+                - -qO-
+                - -T
+                - "2"
+                - http://127.0.0.1:8080/healthz
             initialDelaySeconds: 2
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
             exec:
               command:
-                - python3
-                - -c
-                - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"
+                - wget
+                - -qO-
+                - -T
+                - "2"
+                - http://127.0.0.1:8080/healthz
             initialDelaySeconds: 5
             periodSeconds: 20
             timeoutSeconds: 5
