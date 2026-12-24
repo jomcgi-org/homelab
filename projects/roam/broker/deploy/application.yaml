@@ -1,6 +1,6 @@
 # Isolated cluster-internal model broker for Pi Roam (projects/roam/ARCHITECTURE.md).
-# Staged with replicas: 0 until PR 1 publishes the image and chart; PR 2 scales
-# replicas: 1 and wires Pi Roam's models.json and egress to roam-broker:8080.
+# Live at 1 replica in namespace roam-broker; admits Cilium ingress only from
+# roam/roam:8080 and egresses only to openrouter.ai:443.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -19,7 +19,7 @@ spec:
     helm:
       releaseName: roam-broker
       valuesObject:
-        replicas: 0
+        replicas: 1
   destination:
     server: https://kubernetes.default.svc
     namespace: roam-broker

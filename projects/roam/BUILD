@@ -15,6 +15,7 @@ filegroup(
 js_library(
     name = "runtime",
     srcs = [
+        "models.json",
         "package.json",
         "pi.json",
         "proxy.mjs",
@@ -45,7 +46,10 @@ js_image_layer(
 
 pkg_tar(
     name = "pi_config_layer",
-    srcs = ["pi.json"],
+    srcs = [
+        "models.json",
+        "pi.json",
+    ],
     mode = "0644",
     package_dir = "/etc/roam/pi/server/default",
 )
