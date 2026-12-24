@@ -29,9 +29,10 @@ def _render(*extra_args: str) -> dict[tuple[str, str], dict]:
 def test_default_chart_is_staged_off_and_hardened():
     docs = _render()
 
-    sts = docs["StatefulSet", "roam"]
-    assert sts["spec"]["replicas"] == 0
-    pod = sts["spec"]["template"]["spec"]
+    deploy = docs["Deployment", "roam"]
+    assert deploy["spec"]["replicas"] == 0
+    assert deploy["spec"]["strategy"] == {"type": "Recreate"}
+    pod = deploy["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
     assert pod["enableServiceLinks"] is False
     assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
@@ -44,11 +45,18 @@ def test_default_chart_is_staged_off_and_hardened():
     assert container["securityContext"]["capabilities"] == {"drop": ["ALL"]}
 
     env = {e["name"]: e["value"] for e in container["env"]}
+    assert env["XDG_CONFIG_HOME"] == "/etc/roam"
+    assert env["PI_ROAM_DATA_ROOT"] == "/data/roam"
+    assert env["PI_ROAM_CACHE_ROOT"] == "/tmp/roam-cache"
     assert env["PI_ROAM_PUBLIC_HOST"] == "roam.jomcgi.dev"
     assert env["PI_ROAM_DISABLE_INVITES"] == "true"
     assert env["PI_ROAM_ADMIN_GROUPS"] == "authentik Admins"
     assert env["PI_ROAM_ALLOWED_GROUPS"] == ""
     assert env["PI_ROAM_WIDGET_LIBS_ORIGIN"] == "https://artifact.jomcgi.dev/_lib/"
+
+    pvc = docs["PersistentVolumeClaim", "roam-data"]["spec"]
+    assert pvc["accessModes"] == ["ReadWriteOnce"]
+    assert pvc["storageClassName"] == "local-path"
 
     netpol = docs["CiliumNetworkPolicy", "roam"]["spec"]
     assert netpol["egress"] == []

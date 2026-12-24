@@ -5,7 +5,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for trust boundaries and component roles.
 
 ## Stage R0 scope
 
-- Runs a single-replica StatefulSet with a SQLite PVC, Wolfi `nodejs-26` (`26.15.1`), `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `automountServiceAccountToken: false`, and zero egress.
+- Runs a single-replica Deployment (`strategy: Recreate`) with a SQLite PVC, Wolfi `nodejs-26` (`26.15.1`), `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `automountServiceAccountToken: false`, and zero egress.
 - Connects zero model providers and disables `pi.radius`, `pi.ssh`, `pi.ports`, `pi.terminals`, `pi.coding`, `pi.mcp`, `pi.git`, `pi.vcs`, `pi.shell-env`, `pi.agent-to-agent`, `pi.subagents`, `pi.onboarding`, and `pi.debug`.
 - Authenticates browsers from Envoy Gateway's verified Authentik headers via the bundled `homelab.edgeauth` plugin (`authentik Admins` only in R0).
 - Tightens `/x/pi.html-widgets/frame/*` CSP to `connect-src 'none'` and allows pinned assets only from `https://artifact.jomcgi.dev/_lib/`.
