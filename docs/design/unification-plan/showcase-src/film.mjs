@@ -19,6 +19,8 @@
 //        In the dense form (state D): --at pan, a finger pulls the grid to its
 //        oldest end, then Newer. --at nudge, a tap on the first screen of a
 //        window of 643 px brings its answer into the window
+//        --at thread: a tap holds a square, its lines draw, a button of the row
+//        holds the next item, and a tap on its square releases it
 //   node film.mjs --state load      the console fills at the quiet level. With
 //        states-report plotted, its first chart fills. --state retry: a press
 //        on Try again. --state offline: the line at the top edge of the window,
@@ -32,8 +34,8 @@
 // width and --n in the name if they are not the default. A sheet strip is
 // ../evidence/motion-sheet-<open, close or drag>.webp, or motion-real-sheet-...
 // for the page real-work. The unit plot writes motion-real-grid-draw.webp and
-// motion-real-grid-scrub.webp, -pan.webp and -nudge.webp. A film of the states
-// writes motion-states-<state>.webp. Build first.
+// motion-real-grid-scrub.webp, -pan.webp, -nudge.webp and -thread.webp. A film
+// of the states writes motion-states-<state>.webp. Build first.
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -97,7 +99,7 @@ try {
   await tab.goto(`${pathToFileURL(path.join(ROOT, 'dist', `${direction}-${page}.html`))}${query}`, { waitUntil: 'load' });
   await tab.evaluate(() => document.fonts.ready);
 
-  const target = { chart: '.chart', route: 'ol.steps, ol.timeline', tabs: '.tabs', unfold: '[role=tabpanel]:not([hidden]) .row, .payload', dispatch: '.actionbar', scrub: '.chart', draw: '.chart[data-type=units]', drag: '.chart[data-type=units]', pan: '.chart[data-type=units]', table: '.table[data-bars]' }[at];
+  const target = { chart: '.chart', route: 'ol.steps, ol.timeline', tabs: '.tabs', unfold: '[role=tabpanel]:not([hidden]) .row, .payload', dispatch: '.actionbar', scrub: '.chart', draw: '.chart[data-type=units]', drag: '.chart[data-type=units]', pan: '.chart[data-type=units]', thread: '.chart[data-type=units]', table: '.table[data-bars]' }[at];
   if (target) {
     await tab.evaluate(async (sel, i) => {
       Motion.finish();
@@ -235,6 +237,33 @@ try {
     await tab.touchscreen.tap(...(await spot('.unit-row button:last-child')).slice(0, 2));
     await wait(900);
     await shoot('a press on Newer');
+  } else if (at === 'thread') {
+    // The clock stops in the task of each press, right after the kit.
+    await tab.evaluate(() => { window.stop = false; addEventListener('click', () => { if (window.stop) Motion.seek(0); }); });
+    const middle = (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+    /** A tap, its moves at these times, and the end. */
+    const press = async (spot, times, word) => {
+      await tab.evaluate(() => { window.stop = true; });
+      await tab.touchscreen.tap(...spot);
+      for (const ms of times) { await tab.evaluate((t) => { window.stop = false; Motion.seek(t); }, ms); await shoot(`${word}, ${ms} ms`); }
+      await tab.evaluate(() => Motion.finish());
+      await shoot(`${word}, at rest`);
+    };
+    /** The one ring of the held square. */
+    const ring = () => tab.$eval('.unit-now', middle);
+    // An item of the first screen with three links or more on each side.
+    const [key, spot] = await tab.evaluate(() => {
+      const { units } = document.querySelector('.chart[data-type=units]'), i = units.items.findIndex(({ links }, k) => k > 300 && [...links].filter((j) => j < k).length > 2 && [...links].filter((j) => j > k).length > 2);
+      units.show(i);
+      const r = document.querySelector('.unit-now').getBoundingClientRect();
+      units.show(-1);
+      return [units.items[i].key, [r.left + r.width / 2, r.top + r.height / 2]];
+    });
+    await shoot('before a tap');
+    await press(spot, [0, 60, 120, 180], `a tap on ${key}`);
+    const next = await tab.$$eval('.unit-links button', (all) => { const e = all.find((b) => { const r = b.getBoundingClientRect(); return r.left > 16 && r.right < innerWidth - 16; }), r = e.getBoundingClientRect(); return [e.textContent, [r.left + r.width / 2, r.top + r.height / 2]]; });
+    await press(next[1], [0, 120], `a press on ${next[0]}`);
+    await press(await ring(), [0, 60], 'a tap on it');
   } else if (at === 'nudge') {
     // The browser moves the page on its own clock. The film shows the start and
     // the end as they are, and two places of the way between them.
@@ -324,7 +353,7 @@ try {
   const sheet = await browser.newPage();
   const scale = (phone ? 240 : 480) / width;
   const cells = shots.map((s) => `<figure><figcaption>${s.label}</figcaption><img src="data:image/webp;base64,${s.data}" style="width:${Math.round(width * scale)}px"></figure>`).join('');
-  await sheet.setContent(`<!doctype html><style>body{margin:0;padding:12px;display:inline-grid;grid-template-columns:repeat(${at === 'steps' ? (phone ? 9 : 3) : phone ? 8 : 4},auto);gap:12px;background:#808080;font:600 14px system-ui;color:#fff}figure{margin:0}figcaption{margin-bottom:4px}img{display:block}</style>${cells}`);
+  await sheet.setContent(`<!doctype html><style>body{margin:0;padding:12px;display:inline-grid;grid-template-columns:repeat(${at === 'steps' ? (phone ? 9 : 3) : at === 'thread' ? 6 : phone ? 8 : 4},auto);gap:12px;background:#808080;font:600 14px system-ui;color:#fff}figure{margin:0}figcaption{margin-bottom:4px}img{display:block}</style>${cells}`);
   await sheet.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
   const box = await sheet.evaluate(() => { const r = document.body.getBoundingClientRect(); return { width: Math.ceil(r.width), height: Math.ceil(r.height) }; });
   await sheet.setViewport(box);

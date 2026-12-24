@@ -110,7 +110,7 @@
     const view = state.v;
     scrolls[view] = scrollY;
     // A picture or another page has other parts: start at the top.
-    if ((data.pictures || data.others) && change.d && change.d !== state.d) place = 0;
+    if ((data.pictures || data.others) && change.d && change.d !== state.d) toTop();
     take(change);
     const hash = `#${new URLSearchParams(state)}`;
     // A new view is a step in the history: Back returns from One to the grid.
@@ -240,6 +240,11 @@
   let serial = 0;
   /** The place in the page, shared by the frames of view One. */
   let place = 0;
+  /** A new page starts at its top. The frames of the page before it stay on
+      screen until the new ones are ready, and such a frame can still move: its
+      place is the place of another page, so render() takes its say away. */
+  let fresh = false;
+  const toTop = () => { place = 0; fresh = true; };
   /** id -> item */
   const live = new Map();
 
@@ -327,7 +332,7 @@
       item.content = m.height;
       fit();
     }
-    if (m.type === 'specimen:place' && state.v === 'one' && !item.box.closest('[data-pending]')) {
+    if (m.type === 'specimen:place' && state.v === 'one' && !item.past && !item.box.closest('[data-pending]')) {
       place = m.place;
       for (const other of live.values()) if (other !== item && !other.tall) tellFrame(other, { type: 'specimen:go', place });
     }
@@ -403,7 +408,7 @@
     };
     for (const { d, page, name, key, value } of cells) {
       const open = el('button', { type: 'button', className: 'open', ariaLabel: `Open ${name}` });
-      open.addEventListener('click', () => { place = 0; set({ [key]: value, v: 'one' }); });
+      open.addEventListener('click', () => { toTop(); set({ [key]: value, v: 'one' }); });
       const cell = el('div', { className: 'cell' }, cap(name, ''), frame(d, page, { still: true, plan }), open);
       cell.dataset[key] = value;
       if (key === 'd') cell.querySelector('.cap').lastChild.className = 'cap-mark';
@@ -444,7 +449,7 @@
     }
   }
   function choose(key, value) {
-    if (key === 'a') place = 0;
+    if (key === 'a') toTop();
     set({ [key]: value });
     if (key === 'v' || key === 'f') togglePanel(false);
     if (key === 'r') replay();
@@ -528,6 +533,7 @@
       // Only a new direction or page in view One can keep the old frame.
       const swap = one && drawn.split(',').slice(0, 5).join() === drawing.split(',').slice(0, 5).join();
       drawn = drawing;
+      if (fresh) for (const item of live.values()) item.past = true;
       document.querySelectorAll('.said').forEach((s) => s.replaceChildren());
       if (!swap) [...frames.children].forEach(discard);
       ({ one: viewOne, four: viewFour, ten: viewTen })[view]();
@@ -535,6 +541,7 @@
       pump();
       if (before !== view) scrollTo(0, one ? 0 : scrolls[view] ?? 0);
     }
+    fresh = false;
     for (const cell of frames.querySelectorAll('.cell[data-d], .cell[data-a]')) cell.toggleAttribute('data-current', (cell.dataset.d ?? state.d) === state.d && (cell.dataset.a ?? state.a) === state.a);
     const tones = themes();
     let i = 0;

@@ -18,7 +18,11 @@ issues, in two sets of colours, beside the bars of round six. Joe took the
 grid with the colours of B, on two conditions: it answers a touch, and it
 does not grow with the project (D20). A second pass of round seven holds
 both: the grid has a greatest height and a smallest square, a list that does
-not fit scrolls, and a touch brings its answer into sight. Round eight shows
+not fit scrolls, and a touch brings its answer into sight. Joe found that it
+looks great, and asked for a square to select and deselect, with a graph to
+its related things. A third pass builds that: a press holds a square, and a
+held issue shows lines to the issues that it is linked to (Joe's verdict is
+open). Round eight shows
 the states between: what a page says while its data loads, when there is
 none, when it is late, when the connection is off and when a part fails
 (D21, open). The
@@ -30,7 +34,7 @@ the plan.
 | File | Answers |
 | --- | --- |
 | [survey-round-8.html](survey-round-8.html) | What a page says while its data loads, when there is none, when it is late, offline or failed, and how a report with no server tells its age |
-| [survey-round-7.html](survey-round-7.html) | How the story shows its 1,367 issues in a compact grid: the colours, the bound, and a dense form that scrolls |
+| [survey-round-7.html](survey-round-7.html) | How the story shows its 1,367 issues in a compact grid: the colours, the bound, a dense form that scrolls, and a held square with its thread of linked issues |
 | [survey-round-6.html](survey-round-6.html) | How Survey holds on three real pages: the factory story, its work list with one issue, and a runbook |
 | [survey-round-5.html](survey-round-5.html) | How each chart form reads and answers a touch on a phone, at two densities |
 | [survey-round-4.html](survey-round-4.html) | Whether a work row opens in place or grows into a sheet of its own |
@@ -106,14 +110,14 @@ node showcase-src/verify.mjs survey --prove    # 35 planted faults: each check m
 node showcase-src/verify.mjs survey --charts   # the chart sheet, at both densities
 node showcase-src/verify.mjs survey --prove-charts   # 43 planted faults in the chart forms
 node showcase-src/verify.mjs survey --real     # the four real pages, against the facts of today
-node showcase-src/verify.mjs survey --prove-real     # 77 planted faults in the real pages
+node showcase-src/verify.mjs survey --prove-real     # 107 planted faults in the real pages
 node showcase-src/verify.mjs survey --states   # the states of the data, on a clock that the check turns
 node showcase-src/verify.mjs survey --prove-states   # 41 planted faults in the states
 node showcase-src/film.mjs story plotted --at steps   # a film strip of one move
 node showcase-src/film.mjs --sheet open        # a film strip of the sheet; also close and drag
 node showcase-src/film.mjs charts plotted --at scrub --n 3   # a drag on chart 3; also chart and table
 node showcase-src/film.mjs real-work --sheet open --row HOME-1244   # the sheet of a real row
-node showcase-src/film.mjs real-grid --at draw   # the grid draws; also drag, pan and nudge, for a finger on it
+node showcase-src/film.mjs real-grid --at draw   # the grid draws; also drag, pan, nudge and thread, for a finger on it
 node showcase-src/film.mjs --state load        # the console fills; also retry and offline
 ```
 
@@ -139,19 +143,19 @@ in order. Never edit `tokens/` by hand.
 | --- | --- |
 | Token gates: contrast of text, lines and fills, separation of the data hues, the hue rule, constancy across themes, the overprint colour ([report](tokens/gate-report.md)) | 1,972 measurements over 17 views, 0 hard failures, 0 warnings, 0 hue exceptions. The views are 9 directions, and 4 colourways each for Survey and Plate |
 | Self-test of the colour maths and the gates | 267 of 267 checks pass |
-| `verify.mjs`: overflow, 44 px targets, text size, contrast, dead space, fonts, the live block, reduced motion, same content | 178 states, 0 failures: 160 page states and 18 explorer states |
+| `verify.mjs`: overflow, 44 px targets, text size, contrast, dead space, fonts, the live block, the fixed action bar and its room at the end of the page, reduced motion, same content | 178 states, 0 failures: 160 page states and 18 explorer states |
 | `verify.mjs survey --motion`: each level ends in the Still page, the first phone screen keeps its reading budget, reduced motion gives Still | 52 states, 0 failures: 48 as chosen and 4 with the marks on the report. The end state differs from Still by 0 pixels |
 | `verify.mjs survey --story`: one current step at each scroll place, the state of the figure at each step, one move for each property on a fast scroll, the plain document in print, in a tall frame, in a low window and without script | 21 states, 0 failures: 17 as chosen and 4 with the marks. The pinned figure takes 43.9% of a phone window at most |
-| `verify.mjs survey --sheet`: what a sheet holds and where it stands, the first and the last frame of each move, the focus, the inert list, a move that an input turns round, the drag, an action, the cut at Still and with reduced motion, the time of each move, where the piece is off, each frame of round four and a sandboxed host | 55 states, 0 failures. The end of each move differs from the page at rest by 0 pixels. From the input to the last frame, the best of five tries or more, an open takes 245 to 279 ms and a close 207 to 237 ms |
+| `verify.mjs survey --sheet`: what a sheet holds and where it stands, the first and the last frame of each move, the focus, the inert list, a move that an input turns round, the drag, an action, the cut at Still and with reduced motion, the time of each move, where the piece is off, each frame of round four and a sandboxed host | 55 states, 0 failures. The end of each move differs from the page at rest by 0 pixels. From the input to the last frame, the best of five tries or more, an open takes 247 to 278 ms and a close 207 to 238 ms |
 | `verify.mjs survey --prove`: 35 faults, planted in the sheet piece one at a time | Each check saw its fault |
 | `verify.mjs survey --charts`: each figure against its own table at both densities: the fit and the size of each text, the length of each mark against its number, one scale across the panels, the gap, the order of the contrasts, the values rule, a tap, a sideways drag, a vertical drag, the sort, the keys, a window edge that cuts a plot, the draw against Still, reduced motion, the page without script, print, each frame of round five and a sandboxed host | 79 states, 0 failures. The lie factor is 0.999 to 1.036. At Plotted the end of the draw differs from Still by 0 pixels |
 | `verify.mjs survey --prove-charts`: 43 faults, planted in the chart forms one at a time | Each check saw its fault |
-| `verify.mjs survey --real`: each number, title and sentence of the four real pages against the snapshot and the units file of the page of today, the chart checks on each chart, long titles, the sheet of a real row, the page without script and in print, no request to the network, each frame of rounds six and seven and a sandboxed host. On the grid: each square against its item, the four marks, a touch, the keys, the key, the draw and the list in its fold. On its bound: the greatest height, the form that scrolls, a touch and a pull on it, the two buttons, the answer in sight, and a list of 20,000 items | 236 states, 0 failures. The lie factor is 1.000 to 1.044. At Plotted the end of each draw differs from Still by 0 pixels, and the grid draws in 699 to 711 ms. The sheet of HOME-1244 opens in 251 to 278 ms and closes in 213 to 236 ms. The check allows 240 ms for a close. On a phone a list of 2,000, of 5,000 and of 20,000 items gives one height: 258 px, and 125 px in the dense form |
-| `verify.mjs survey --prove-real`: 77 faults, planted in the real pages one at a time | Each check saw its fault |
+| `verify.mjs survey --real`: each number, title and sentence of the four real pages against the snapshot and the units file of the page of today, the chart checks on each chart, long titles, the sheet of a real row, the page without script and in print, no request to the network, each frame of rounds six and seven and a sandboxed host, and a step to the next state while the page still moves. On the grid: each square against its item, the four marks, a touch, the keys, the key, the draw and the list in its fold. On its bound: the greatest height, the form that scrolls, a touch and a pull on it, the two buttons, the answer in sight, and a list of 20,000 items. On a hold: a peek, a press with a mouse and with a finger, each way to let go, the rings, the lines and the row against the links of the list, an item with 40 links, and the time of each move | 285 states, 0 failures. The lie factor is 1.000 to 1.044. At Plotted the end of each draw differs from Still by 0 pixels, and the grid draws in 699 to 701 ms. The sheet of HOME-1244 opens in 246 to 277 ms and closes in 209 to 235 ms. The check allows 240 ms for a close. On a phone a list of 2,000, of 5,000 and of 20,000 items gives one height: 258 px, and 125 px in the dense form. With 20,000 items on a CPU four times slower, the longest task of the load takes 0.75 s, and no task takes more than 50 ms while the grid moves |
+| `verify.mjs survey --prove-real`: 107 faults, planted in the real pages one at a time | Each check saw its fault |
 | `verify.mjs survey --states`: the three pages of round eight in each state of their data, on a clock that the check turns: the place of each part while a page loads, the end page against the fresh page, the time of the word "Loading", the limit of 10 s, the age against the clock, one `warn` mark on a page, the line at the top edge and its 2 s after the connection is back, the cause and the button, the press in the next frame, the focus, a sentence for each empty part, the empty chart in its place, the draw of each chart, the report with no host, the page without script and in print, the cut at Still, the contrast, no long task on a CPU four times slower, each state of round eight and a sandboxed host | 108 states, 0 failures. While a page loads, the layout shift of the first screen is 0. A page that got its data differs from the fresh page by 0 pixels |
 | `verify.mjs survey --prove-states`: 41 faults, planted in the states one at a time | Each check saw its fault |
-| Relative links and anchors in this folder | 153 checked, 0 bad |
-| Mermaid diagrams | 10 of 10 parse and render |
+| Relative links and anchors in this folder | 156 checked, 0 bad |
+| Mermaid diagrams | 11 of 11 parse and render |
 
 What the checks do not cover:
 
@@ -169,8 +173,8 @@ What the checks do not cover:
   and in a sandboxed host. With `--charts` it touches the first chart in each
   frame of `survey-round-5.html` and in a sandboxed host. With `--real` it
   checks the start state, the pictures, a touch and a sheet in
-  `survey-round-6.html`, and the start state, a touch on the grid and each
-  step between the states in `survey-round-7.html`. It does both also in a
+  `survey-round-6.html`, and the start state, a hold on the grid with its
+  release, and each step between the states in `survey-round-7.html`. It does both also in a
   sandboxed host. With `--states` it checks the start state, Replay, each
   step between the six states, the connection and a press on Try again in
   `survey-round-8.html`, at three window sizes and in a sandboxed host. One-off scripts checked the rest of rounds two to six: the
@@ -180,7 +184,15 @@ What the checks do not cover:
   window sizes, dark, a tap, a pull and the Newer button in a specimen
   frame, and an old address that names a view the round does not have. They
   also compared 42 full pictures of the ten Survey pages before and after
-  the second pass: none differs. Those scripts are not in this folder.
+  the second pass: none differs. For the third pass they used a mouse and a
+  finger on the grid page: a peek, a hold, the way to the link, each way to
+  let go, a step in the row and the keys. They compared 54 full pictures of
+  the 13 Survey pages before and after it: only the 6 of the grid page
+  differ. For the two repairs that came with it, they measured the page of
+  20,000 items with each of the two `:has()` rules taken out, read the room
+  for the action bar and the pinned line against the build before, and
+  planted a page with no room for the bar: the check saw it. Those scripts
+  are not in this folder.
 - **The repository formatter.** These files did not go through `ci lint`.
   `showcase.html`, the seven round files and `tokens/out/` are generated, so a
   PR must exempt them from the formatter or format the sources.

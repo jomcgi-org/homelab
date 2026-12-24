@@ -590,17 +590,18 @@
 
   /** One figure and its finger, mouse and keys. where() gives the row under the
       pointer. show() returns the spoken words. An answer with a place of its own
-      stays until a tap outside. units.keep() holds its ring in view. */
+      can be held. units.keep() has its ring in view. */
   function follow(owner, area, { last, down, where, show, hide, step, stays, units }) {
-    let at = null, box, timer = 0, touch = null, rolled = -80;
-    const go = (i) => {
+    let at = null, held, box, timer = 0, touch = null, rolled = -80;
+    const go = (i, hold) => {
       clearTimeout(timer);
-      if (i === at || owner.closest('[data-load="loading"], [data-load="failed"]')) return;
+      if ((i === at && hold === held) || owner.closest('[data-load="loading"], [data-load="failed"]')) return;
       const fresh = at === null;
       if (fresh && !stays) owner.append(box = hidden(h('div', 'm-readout')));
       at = i;
-      voice.textContent = show(i, box, fresh);
+      held = hold;
       owner.dataset.scrub = '';
+      voice.textContent = show(i, held, box, fresh);
       // Its first place is not a move.
       if (fresh && box) for (const a of box.getAnimations()) a.finish();
     };
@@ -608,13 +609,13 @@
       clearTimeout(timer);
       touch = null;
       if (at === null) return;
-      at = null;
-      hide();
+      (hide ?? show)(-1, held);
+      at = held = null;
       box?.remove();
       delete owner.dataset.scrub;
       voice.textContent = '';
     };
-    const nearest = (e) => go(where(e, touch ?? e));
+    const nearest = (e, hold) => go(where(e, touch ?? e), hold);
     const letGo = () => { touch = null; clearTimeout(timer); if (!stays) timer = setTimeout(leave, 2500); };
     /** Brings the place of the answer into the window. */
     const see = () => {
@@ -623,25 +624,32 @@
       const { top, bottom } = rect(stays), by = Math.min(Math.floor(top), Math.max(0, Math.ceil(bottom - innerHeight)));
       if (by) scrollBy({ top: by, behavior: rank > 1 ? 'smooth' : 'instant' });
     };
+    const take = (to) => { go(to, stays); units?.keep?.(to); if (stays) see(); };
 
-    const on = (type, fn, capture) => area.addEventListener(type, (e) => e.target.closest('button') || fn(e), { capture, signal: bus.signal });
+    const hear = (el, type, fn, capture) => el.addEventListener(type, fn, { capture, signal: bus.signal }), on = (type, fn, capture) => hear(area, type, (e) => e.target.closest('button') || fn(e), capture);
     on('scroll', (e) => { rolled = e.timeStamp; }, true);
     // A tap that stops a scroll of the figure does not read it.
-    on('pointerdown', (e) => { if (finger(e) && e.timeStamp - rolled > 80) touch = { clientX: e.clientX, clientY: e.clientY, drag: false }; });
+    on('pointerdown', (e) => { if ((stays || finger(e)) && e.timeStamp - rolled > 80) touch = { clientX: e.clientX, clientY: e.clientY, drag: false }; });
     on('pointermove', (e) => {
-      if (!finger(e)) return nearest(e);
+      if (!finger(e)) return held || nearest(e);
       if (!touch) return;
       const dx = Math.abs(e.clientX - touch.clientX);
       if (dx > 6 && dx > Math.abs(e.clientY - touch.clientY)) touch.drag = !units?.keep;
       if (touch.drag) nearest(e);
     });
-    on('pointerup', (e) => { if (finger(e) && touch) { const { drag } = touch; nearest(e); units?.keep?.(at, 'auto'); letGo(); if (stays) timer = setTimeout(see, drag ? 0 : 400); } });
+    on('pointerup', (e) => { if (touch) { const { drag } = touch; if (held && !drag && where(e) === at) return leave(); nearest(e, stays); units?.keep?.(at, 'auto'); letGo(); if (stays) timer = setTimeout(see, drag ? 0 : 400); } });
     // The browser took the finger for a vertical scroll.
-    on('pointercancel', () => { if (at !== null) letGo(); touch = null; });
-    on('pointerleave', (e) => { if (!finger(e) && !stays) leave(); });
-    // After its click, a tap can move the page.
-    if (stays) on('click', see);
-    else on('blur', leave);
+    on('pointercancel', () => { if (at !== null) { go(at, stays); letGo(); } touch = null; });
+    on('pointerleave', (e) => { if (!finger(e) && !held) leave(); });
+    if (stays) {
+      // After its click, a tap can move the page.
+      on('click', see);
+      const press = (b) => { if (!b) return; if (b.value) take(+b.value); else leave(); area.focus({ preventScroll: true }); };
+      hear(stays, 'click', (e) => press(e.target.closest('button')));
+      hear(document, 'keydown', (e) => { if (e.key === 'Escape' && at !== null) press(e); });
+      // A finger can scroll from there.
+      hear(document, 'pointerup', (e) => { if (!owner.contains(e.target)) leave(); }, true);
+    } else on('blur', leave);
     on('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const key = (down && { ArrowDown: 'ArrowRight', ArrowUp: 'ArrowLeft' }[e.key]) || e.key;
@@ -649,9 +657,7 @@
       if (key === 'Escape' && at !== null) { e.preventDefault(); leave(); }
       if (to === undefined) return;
       e.preventDefault();
-      go(to);
-      units?.keep?.(to);
-      if (stays) see();
+      take(to);
     });
     area.tabIndex = 0;
     area.setAttribute('role', 'group');
@@ -697,7 +703,7 @@
         const p = flat ? e.clientY - rect(svg).top : e.clientX - rect(svg).left, far = spots().map((v) => Math.abs(v - p));
         return far.indexOf(Math.min(...far));
       },
-      show(i, box, fresh) {
+      show(i, _, box, fresh) {
         if (!svg?.isConnected) svg = svgs()[0];
         endDraw(chart);
         const spot = spots()[i], x = Math.round(spot - 0.5) + 0.5, [head, ...cells] = rows[i];
@@ -757,8 +763,15 @@
   const bindUnits = (chart) => follow(chart, $('.chart-plot', chart), {
     units: chart.units, stays: $('.unit-answer', chart),
     where: (e) => chart.units.at(e.clientX, e.clientY),
-    show(i) { endDraw(chart); return chart.units.show(i); },
-    hide: () => chart.units.show(-1),
+    show(i, held) {
+      endDraw(chart);
+      const lines = () => $$('.unit-line', chart), old = i < 0 ? lines() : [], words = chart.units.show(i, held);
+      if (held && rank > 1) {
+        $('.chart-front', chart).append(...old);
+        act(lines().map((el) => (i >= 0 && draws() ? anim(el, { strokeDasharray: [1, 1], strokeDashoffset: [1, 0] }, 240) : anim(el, { opacity: i < 0 ? [1, 0] : [0, 1] }, 120))), () => old.forEach((el) => el.remove())).chart = chart;
+      }
+      return words;
+    },
     // Up and Down go by one item, Left and Right by one column.
     step(key, i) {
       const { rows, last } = chart.units, by = { ArrowRight: rows, ArrowLeft: -rows, ArrowDown: 1, ArrowUp: -1 }[key], to = i + by;
@@ -780,7 +793,7 @@
         const at = parts.findIndex((el) => { const r = rect(el); return e.clientX < r.right && e.clientY < r.bottom; });
         return +(parts.length > 1 ? at >= value : at < 0);
       },
-      show(i, box) {
+      show(i, _, box) {
         parts.forEach((el, k) => el.toggleAttribute('data-snap', k >= value === !!i));
         box.replaceChildren(h('b', '', value), `${used} ·`, h('b', '', max - value), free);
         // On the line of the label, at its free end.
@@ -852,7 +865,7 @@
     $$('.meter').forEach(bindMeter);
     on(document, 'pieces:draw', redrawn);
     // A tap outside a chart ends its scrub. see() stops under a finger.
-    on(document, 'pointerdown', (e) => { scrollBy({ behavior: 'instant' }); for (const chart of scrubs.keys()) if (!chart.contains(e.target)) chart.leaveScrub(); }, { passive: true });
+    on(document, 'pointerdown', (e) => { scrollBy({ behavior: 'instant' }); for (const chart of scrubs.keys()) if (!chart.units && !chart.contains(e.target)) chart.leaveScrub(); }, { passive: true });
     on(window, 'beforeprint', finish);
     if (rank < 2) return;
 

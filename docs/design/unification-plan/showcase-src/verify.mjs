@@ -401,11 +401,15 @@ async function checkExplorer() {
   };
   const go = async (tab, hash, n) => { await tab.evaluate((h) => { location.hash = h; }, hash); await sleep(50); await ready(tab, n); };
 
-  /** The action bar is at the bottom of the specimen's viewport after a scroll. */
+  /** The action bar is at the bottom of the specimen's viewport after a scroll, and the last text of the page ends above it. */
   const stuck = async (tab, at) => (await specimenOf(tab, at)).evaluate(async () => {
+    const bar = () => document.querySelector('.actionbar').getBoundingClientRect();
+    scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+    await new Promise((r) => setTimeout(r, 200));
+    const under = Math.round(document.querySelector('.foot').getBoundingClientRect().bottom - bar().top);
     scrollTo(0, 500);
     await new Promise((r) => setTimeout(r, 200));
-    return { y: scrollY, gap: Math.round(innerHeight - document.querySelector('.actionbar').getBoundingClientRect().bottom), height: innerHeight, width: innerWidth };
+    return { y: scrollY, gap: Math.round(innerHeight - bar().bottom), under, height: innerHeight, width: innerWidth };
   });
 
   for (const [via, base] of Object.entries(bases)) for (const width of [360, 390, 1360]) for (const theme of THEMES) {
@@ -438,6 +442,7 @@ async function checkExplorer() {
     // The specimen is a real screen, and the action bar sticks to its bottom.
     const bar = await stuck(tab, 0);
     if (bar.gap !== 0 || bar.y !== 500) bad('action-bar', `${bar.gap} px above the bottom at scroll ${bar.y}`);
+    if (bar.under > 0) bad('action-bar', `at the end of the page the bar covers ${bar.under} px of the foot`);
     if (phone) {
       const box = await tab.evaluate(() => ({ chrome: document.querySelector('.bar').offsetHeight, page: document.documentElement.scrollHeight, bottom: Math.round(document.querySelector('.frame').getBoundingClientRect().bottom), window: innerHeight }));
       if (box.chrome > CHROME_MAX) bad('chrome', `the bar is ${box.chrome} px tall`);
@@ -2454,7 +2459,7 @@ const sortAt = (o) => (id, html, bad) => chartsSort(id, { html, ...o }, bad);
 const moveAt = (o) => (id, html, bad) => chartsMotion(id, { html, ...o }, bad);
 const hostAt = (o) => (id, html, bad, file) => chartsHost({ width: 390, height: 844, file, ...o }, bad);
 /** The line that ends a touch. Without it no tap reads. */
-const LIFT = "on('pointerup', (e) => { if (finger(e) && touch) { const { drag } = touch; nearest(e); units?.keep?.(at, 'auto'); letGo(); if (stays) timer = setTimeout(see, drag ? 0 : 400); } });";
+const LIFT = "on('pointerup', (e) => { if (touch) { const { drag } = touch; if (held && !drag && where(e) === at) return leave(); nearest(e, stays); units?.keep?.(at, 'auto'); letGo(); if (stays) timer = setTimeout(see, drag ? 0 : 400); } });";
 const CHART_BREAKS = [
   ['1', 'structure', 'a figure without its claim', [['<figcaption class="claim">Wednesday was the best day: 31 PRs merged</figcaption>', '']], readAt()],
   ['1', 'structure', 'a table that is too wide', [['.table[data-bars] th[data-bar] { width: 33%; }', '.table[data-bars] th[data-bar] { min-width: 210px; }']], readAt()],
@@ -2473,11 +2478,11 @@ const CHART_BREAKS = [
   ['5', 'values', 'every value on a pair of columns', [[' || (pair && sw.values)', '']], readAt()],
   ['5', 'values', 'a ranked bar without its value', [["      p.label('value', x0 + w + 8,", "      if (i !== 2) p.label('value', x0 + w + 8,"]], readAt({ state: 'B' })],
   ['5', 'values', 'no lowest value at "key"', [['add(Math.min(...all), []);', ''], ['.add(rows[0]);', ';']], readAt({ state: 'B' })],
-  ['6', 'touch', 'the readout of the wrong row', [['go(where(e, touch ?? e));', 'go(Math.max(0, where(e, touch ?? e) - 1));']], touchAt(1)],
+  ['6', 'touch', 'the readout of the wrong row', [['go(where(e, touch ?? e), hold);', 'go(Math.max(0, where(e, touch ?? e) - 1), hold);']], touchAt(1)],
   ['6', 'touch', 'a sideways drag that does nothing', [['if (touch.drag) nearest(e);', '']], touchAt(1)],
   ['6', 'touch', 'a vertical drag that starts a readout', [['if (dx > 6 && dx > Math.abs(e.clientY - touch.clientY)) touch.drag = !units?.keep;', 'touch.drag = true;'], ['.chart-plot, .meter { touch-action: pan-y;', '.chart-plot, .meter { touch-action: none;']], touchAt(1)],
   ['6', 'touch', 'a readout out of the window', [['Math.max(edge, Math.min(side, room))', 'side + 200']], touchAt(5)],
-  ['6', 'touch', 'a readout that stays after a tap outside', [['if (!chart.contains(e.target)) chart.leaveScrub();', 'void chart;'], ["on('blur', leave);", '']], touchAt(5)],
+  ['6', 'touch', 'a readout that stays after a tap outside', [['if (!chart.units && !chart.contains(e.target)) chart.leaveScrub();', 'void chart;'], ["on('blur', leave);", '']], touchAt(5)],
   ['6', 'touch', 'a meter that says the wrong count', [["h('b', '', max - value), free)", "h('b', '', max), free)"]], touchAt(7)],
   ['7', 'multiples', 'a line in one panel only', [['for (const s of svgs()) $(', 'for (const s of [svg]) $(']], touchAt(6)],
   ['7', 'multiples', 'heads that keep the touched value', [['for (const [el, was] of heads) el.textContent = was;', '']], touchAt(6)],
@@ -2517,7 +2522,7 @@ const REAL_COUNT = { 'real-runbook': 1, 'real-story': 6, 'real-work': 0, 'real-g
 
 /** The words that the rebuilt pages add: names of parts and of controls. None
     of them holds a number or says a fact. HOOKS.md "Real pages" lists them. */
-const OWN_WORDS = new Set(['issues by state', 'state', 'check', 'grant', 'window', 'updated', 'project', 'limit', 'past hour, every five minutes, utc', 'every five minutes, utc', 'the values on this page are test values. the limit and the steps are from the runbook.', 'test values', 'work', 'search by key or title', 'opened', 'merged', 'pull request', 'review rounds', 'what the reviewer read', 'time', 'number', 'touch a square to read its issue.', 'open', 'older', 'newer']);
+const OWN_WORDS = new Set(['issues by state', 'state', 'check', 'grant', 'window', 'updated', 'project', 'limit', 'past hour, every five minutes, utc', 'every five minutes, utc', 'the values on this page are test values. the limit and the steps are from the runbook.', 'test values', 'work', 'search by key or title', 'opened', 'merged', 'pull request', 'review rounds', 'what the reviewer read', 'time', 'number', 'touch a square to read its issue and see its links.', 'open', 'older', 'newer']);
 
 const plainText = (s) => String(s).replace(/`|\*\*|- \[.\] |### /g, '').replace(/ \u2014 /g, ', ').replace(/\s+/g, ' ').trim().toLowerCase();
 /** Every text of the snapshot, and each form in which a page prints a date.
@@ -2981,6 +2986,7 @@ async function checkReal(id) {
   await run('real', 'sandboxed host', { width: '390x700' }, (bad) => realHost({ width: 390, height: 844, sandbox: true, file: path.join(ROOT, 'dist', 'survey-round-6-artifact.html') }, bad));
   await checkUnits(id, run);
   if (!flags.has('--no-sheets') && !ONLY) { await realSheets(id); await unitSheets(id); }
+  if (ONLY?.source === 'thread sheet') await threadSheet(id);
   console.log(`${id} real: ${failures.length - from} failures`);
 }
 
@@ -3014,7 +3020,9 @@ async function realSheets(id) {
 /* ---- The unit plot --------------------------------------------------- */
 
 const ROUND7 = JSON.parse(await readFile(path.join(ROOT, 'round7.json'), 'utf8'));
-const UNITS = JSON.parse(await readFile(path.join(ROOT, 'content', 'real-units.json'), 'utf8')).units.map(([key, state, title, opened, merged]) => ({ key, state, title: title.replace(/ \u2014 /g, ', '), days: [`opened ${opened}`, ...(merged ? [`merged ${merged}`] : [])] }));
+const UNITS = JSON.parse(await readFile(path.join(ROOT, 'content', 'real-units.json'), 'utf8')).units.map(([key, state, title, opened, merged, links = []]) => ({ key, state, title: title.replace(/ \u2014 /g, ', '), days: [`opened ${opened}`, ...(merged ? [`merged ${merged}`] : [])], links, linked: new Set(links) }));
+for (const u of UNITS) for (const key of u.links) UNITS.find((v) => v.key === key).linked.add(u.key);
+const linkWords = (n) => `${n || 'No'} linked issue${n > 1 ? 's' : ''}`;
 const UNIT_PLOT = '.chart[data-type="units"]';
 /** B, C and D of round seven. The marks are the table of the brief: the form, and
     the role of the hue. */
@@ -3059,7 +3067,28 @@ function unitTools() {
     const row = chart().querySelector('.unit-row'), [older, newer] = $$('button', row);
     return { view: rect(view), at: view.scrollLeft, most: view.scrollWidth - view.clientWidth, y: scrollY, keys: $$('span', row).map(text), names: [text(older), text(newer)], off: [older.disabled, newer.disabled], buttons: [rect(older), rect(newer)], row: rect(row) };
   };
-  window.unit = { $$, chart, names, squares, answer, show, flow };
+  /** The links of the list, read in both directions: the places of the items. */
+  const links = () => {
+    const lis = $$('li', document.getElementById(chart().querySelector('table').dataset.list)), keys = lis.map((li) => li.querySelector('a').textContent), out = lis.map(() => new Set());
+    lis.forEach((li, i) => (li.dataset.links ?? '').split(' ').forEach((key) => { const j = keys.indexOf(key); if (j >= 0 && j !== i) { out[i].add(j); out[j].add(i); } }));
+    return out.map((set) => [...set].sort((a, b) => a - b));
+  };
+  /** The thread as drawn. A ring, a line end and a square count as the item under their middle. */
+  const thread = () => {
+    const svg = chart().querySelector('.chart-svg').getBoundingClientRect(), front = chart().querySelector('.chart-front'), marks = chart().querySelector('.chart-marks'), all = squares(), css = (el) => getComputedStyle(el), num = (v) => +(+v).toFixed(3);
+    const at = (x, y) => all.findIndex((s) => Math.abs(s.x + s.w / 2 - svg.left - x) < 1.1 && Math.abs(s.y + s.h / 2 - svg.top - y) < 1.1);
+    const boxes = (sel) => $$(sel, front).flatMap((p) => [...p.getAttribute('d').matchAll(/M(-?[\d.]+) (-?[\d.]+)h([\d.]+)v([\d.]+)h-([\d.]+)z/g)].map((m) => { const [x, y, w, h] = m.slice(1).map(Number); return { i: at(x + w / 2, y + h / 2), w }; }));
+    const lines = $$('.unit-line', front), row = chart().querySelector('.unit-links'), clear = chart().querySelector('.unit-clear'), answer = chart().querySelector('.unit-answer').getBoundingClientRect(), rect = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(num); };
+    return {
+      now: boxes('.unit-now')[0]?.i ?? -1, rings: boxes('.unit-ring').map((b) => b.i), ringWide: boxes('.unit-ring')[0]?.w, top: boxes('.unit').map((b) => b.i),
+      lines: lines.map((p) => { const [x0, y0, x1, y1] = p.getAttribute('d').match(/-?[\d.]+/g).map(Number); return [at(x0, y0), at(x1, y1)]; }), strokes: [...new Set($$('.unit-line, .unit-ring', front).map((p) => { const cs = css(p); return `${cs.strokeWidth} ${cs.opacity} ${cs.fill === 'none' ? 'open' : 'closed'}`; }))],
+      order: [...front.children].map((el) => ({ 'unit-line': 0, 'unit-now': 1, 'unit-ring': 1 }[el.getAttribute('class')] ?? 2)), share: num(css(marks).opacity), front: Math.min(1, +css(front).opacity, ...[...front.children].map((el) => +css(el).opacity)),
+      row: row && { text: row.textContent, buttons: $$('button', row).map((b) => ({ key: text(b), name: b.getAttribute('aria-label'), state: names()[b.dataset.state], rect: rect(b) })), self: [...row.children].findIndex((el) => el.matches('span')), rect: rect(row), over: row.scrollWidth - row.clientWidth, tall: row.scrollHeight - row.clientHeight },
+      clear: clear && { name: clear.getAttribute('aria-label'), rect: rect(clear), words: clear.textContent }, answer: [answer.left, answer.top, answer.right, answer.bottom], head: text(chart().querySelector('.unit-answer .unit-mark')), bounds: rect(chart().querySelector('.chart-plot')),
+      focus: chart().querySelector('.chart-plot').contains(document.activeElement),
+    };
+  };
+  window.unit = { $$, chart, names, squares, answer, show, flow, links, thread };
   // No link opens here: the check has no network. It counts the press.
   window.opened = [];
   document.addEventListener('click', (e) => { const a = e.target.closest?.('a'); if (a) { e.preventDefault(); window.opened.push(a.href); } }, true);
@@ -3158,7 +3187,7 @@ function unitSame(got, i, squares, how, bad, check = 'units-touch') {
   if (got.days.join() !== u.days.join()) say(`the days are ${got.days}`);
   if (got.link[0] !== `Open ${u.key}` || got.link[1] !== `https://jomcgi.dev/factory/issues/${u.key}` || got.link[2] < 43.9) say(`the link is ${got.link}`);
   if (!got.ring || Math.abs(got.ring[0] - s.x - s.w / 2) > 1 || Math.abs(got.ring[1] - s.y - s.h / 2) > 1 || got.ring[2] <= s.w + 6) say(`the ring is at ${got.ring}`);
-  if (got.voice !== [u.state, u.key, ...u.days, u.title].join(' · ').trim()) say(`the live region says "${got.voice}"`);
+  if (got.voice !== [u.state, u.key, ...u.days, linkWords(u.linked.size), u.title].join(' · ').trim()) say(`the live region says "${got.voice}"`);
 }
 
 /** 9.4. Touch, at a phone size. */
@@ -3182,6 +3211,7 @@ async function unitsTouch(id, o, bad) {
   // A finger beside the short last column, or beside the grid, gets the nearest square.
   const end = squares.at(-1), gap = (s, x, y) => Math.hypot(Math.max(s.x - x, 0, x - s.x - s.w), Math.max(s.y - y, 0, y - s.y - s.h)), foot = squares[rows - 1];
   if (end.y < foot.y) for (const [x, y] of [[end.x + 3, end.y + end.h + 5], [end.x + 5, foot.y + 3], [end.x + 1, (end.y + foot.y) / 2], [end.x + end.w + 5, end.y + 3], [squares[0].x + 40, foot.y + foot.h + 5]]) {
+    await tab.evaluate(() => unit.chart().leaveScrub());
     await tab.touchscreen.tap(x, y);
     const { key } = await read(), least = Math.min(...squares.map((s) => gap(s, x, y))), at = UNITS.findIndex((u) => u.key === key);
     if (at < 0 || gap(squares[at], x, y) > least + 1.5) bad('units-touch', `a tap beside the grid at ${Math.round(x)}, ${Math.round(y)} gives ${key}, ${at < 0 ? 'no square' : `${gap(squares[at], x, y).toFixed(1)} px away, not ${least.toFixed(1)}`}`);
@@ -3282,10 +3312,33 @@ async function unitsKeys(id, o, bad) {
   await tab.keyboard.up('Shift');
   await tab.keyboard.press('Escape');
   if ((await tab.evaluate(() => unit.answer())).open) bad('units-keys', 'Escape leaves the answer');
+  // Tab goes through the row, then to the control that releases. A key works on both.
+  const chain = await tab.evaluate(() => unit.links()), some = chain.findIndex((l, i) => l.length > 2 && i % rows < 3 && i < 9 * rows);
+  await press('Home', 0);
+  for (let i = rows; i <= some; i += rows) await tab.keyboard.press('ArrowRight');
+  for (let i = 0; i < some % rows; i++) await tab.keyboard.press('ArrowDown');
+  await settle(tab);
+  const names = await tab.evaluate(() => unit.$$('.unit-links button', unit.chart()).map((b) => b.getAttribute('aria-label'))), path = [];
+  for (let i = 0; i < names.length + 3; i++) { await tab.keyboard.press('Tab'); path.push(await tab.evaluate(() => { const a = document.activeElement; return getComputedStyle(a).outlineStyle === 'none' ? 'no focus ring' : a.getAttribute('aria-label') ?? a.textContent.trim(); })); }
+  const want = [`Open ${UNITS[some].key}`, ...names, 'Clear the selection'];
+  if (names.length !== chain[some].length || path.slice(path.indexOf(want[0])).slice(0, want.length).join('; ') !== want.join('; ')) bad('units-keys', `Tab goes to ${path.join('; ')}, not ${want.join('; ')}`);
+  await tab.$eval(`${UNIT_PLOT} .unit-links button`, (e) => e.focus());
+  await tab.keyboard.press('Enter');
+  await settle(tab);
+  let next = await tab.evaluate(() => ({ key: unit.answer().key, focus: unit.thread().focus }));
+  if (next.key !== UNITS[chain[some][0]].key || !next.focus) bad('units-keys', `Enter on the first button of the row gives ${next.key}${next.focus ? '' : ', and the focus is not on the plot'}`);
+  await tab.$eval(`${UNIT_PLOT} .unit-clear`, (e) => e.focus());
+  await tab.keyboard.press('Enter');
+  await settle(tab);
+  next = await tab.evaluate(() => ({ open: unit.answer().open, focus: unit.thread().focus }));
+  if (next.open || !next.focus) bad('units-keys', `Enter on the control to release leaves ${next.open ? 'the answer' : 'the focus out of the plot'}`);
+  await tab.evaluate(() => unit.show());
+  await calm(tab);
+  squares = await tab.evaluate(() => unit.squares());
   if (!phone) {
-    // A mouse reads as it moves, and the answer stays for the way to its link.
+    // A mouse reads as it moves, and a click holds the answer for the way to its link.
     const i = 40 * rows + 6;
-    await tab.mouse.move(squares[i].x + 4, squares[i].y + 4);
+    await tab.mouse.click(squares[i].x + 4, squares[i].y + 4);
     unitSame(await tab.evaluate(() => unit.answer()), i, squares, 'the mouse', bad, 'units-keys');
     const [x, y] = await tab.$eval(`${UNIT_PLOT} .unit-answer a`, (e) => { const r = e.getBoundingClientRect(); return [r.left + 20, r.top + 20]; });
     await tab.mouse.move(squares[0].x - 40, squares[0].y);
@@ -3361,6 +3414,21 @@ async function unitsMotion(id, o, bad) {
   await tab.close();
   return `${moves.length} draws, ${Math.round(clock)} ms, ${diff.count} pixels from Still`;
 }
+/** A mouse crosses the squares in view, then holds one with links. The tools of
+    this file read the whole list, so their own time does not count. */
+async function crossing(tab) {
+  await tab.evaluate(() => unit.chart().leaveScrub());
+  const [spot, end] = await tab.evaluate(() => {
+    const [left, , right] = unit.flow()?.view ?? [0, 0, innerWidth], { items } = unit.chart().units, all = unit.squares().map((s, i) => ({ ...s, n: items[i].li.dataset.links?.split(' ').length ?? 0 })).filter((s) => s.x > left + 6 && s.x + s.w < right - 6), at = (s) => [s.x + s.w / 2, s.y + s.h / 2];
+    return [at(all.toSorted((a, b) => b.n - a.n)[0]), [...at(all[0]), ...at(all.at(-1))]];
+  }), [x0, y0, x1, y1] = end;
+  await sleep(300);
+  await tab.evaluate(() => { window.long = [0]; });
+  for (let i = 0; i <= 60; i++) { await tab.mouse.move(x0 + ((x1 - x0) * i) / 60, (y0 + y1) / 2 + 40 * Math.sin(i / 4)); await sleep(12); }
+  await tab.mouse.click(...spot);
+  await sleep(500);
+  return tab.evaluate(() => ({ long: Math.max(...window.long), held: !!document.querySelector('.unit-clear') && document.querySelectorAll('.unit-line').length > 0 }));
+}
 async function unitsSpeed(id, o, bad) {
   // Another job on the machine can hold one run, so the best of three counts.
   const worst = [];
@@ -3378,12 +3446,283 @@ async function unitsSpeed(id, o, bad) {
     for (let i = 1; i <= 60; i++) { await tab.touchscreen.touchMove(a.x + 3 + ((z.x - a.x) * i) / 60, a.y + 20 + 40 * (1 - Math.cos(i / 4))); await sleep(12); }
     await tab.touchscreen.touchEnd();
     await sleep(300);
-    worst.push(await tab.evaluate(() => Math.max(...window.long)));
-    if (!await tab.evaluate(() => unit.answer().open)) bad('units-speed', 'the drag gives no answer');
+    const slide = await tab.evaluate(() => Math.max(...window.long)), { long, held } = await crossing(tab);
+    worst.push(Math.max(slide, long));
+    if (!await tab.evaluate(() => unit.answer().open) || !held) bad('units-speed', 'the drag or the hold gives no answer');
     await tab.close();
   }
   if (Math.min(...worst) > 50) bad('units-speed', `a task of ${worst.map(Math.round).join(', ')} ms during a drag`);
   return `the longest task over 50 ms: ${Math.min(...worst) || 'none'}`;
+}
+
+/* 11. Hold, and the thread. Each check reads the links from the list of the page. */
+
+const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const sorted = (list) => [...list].sort((a, b) => a - b);
+/** The middle of square i in the window. A grid that scrolls first brings it to
+    the middle of its view. */
+const placeOf = async (tab, i) => {
+  await tab.evaluate((k) => { const { view, at } = unit.flow() ?? {}; if (view) { const s = unit.squares()[k]; document.querySelector('.unit-view').scrollTo({ left: Math.round(at + s.x - (view[0] + view[2]) / 2), behavior: 'instant' }); } }, i);
+  // A press within 80 ms of a scroll stops the scroll and holds nothing.
+  await settle(tab);
+  await sleep(100);
+  return tab.evaluate((k) => { const s = unit.squares()[k]; return [s.x + s.w / 2, s.y + s.h / 2]; }, i);
+};
+/** The plot as it stands: the answer, the thread, the squares. */
+const plotOf = (tab) => tab.evaluate(() => ({ answer: unit.answer(), thread: unit.thread(), squares: unit.squares() }));
+/** A place on the claim, out of the chart. */
+const outside = (tab) => tab.$eval(UNIT_PLOT, (e) => { const r = e.closest('.figure').querySelector('.claim').getBoundingClientRect(); return [r.left + 60, r.top + 6]; });
+const crossOf = (thread) => { const [l, t, r, b] = thread.clear.rect; return [(l + r) / 2, (t + b) / 2]; };
+/** Squares in view with links in view, far from each other. */
+const someHeld = (tab) => tab.evaluate(() => {
+  const [left, , right] = unit.flow()?.view ?? [0, 0, innerWidth], all = unit.squares(), links = unit.links(), seen = (i) => all[i].x > left + 6 && all[i].x + all[i].w < right - 6;
+  const rich = links.flatMap((l, i) => (seen(i) && l.filter(seen).length > 1 ? [i] : [])), plain = all.flatMap((_, i) => (seen(i) ? [i] : []));
+  return { held: rich[0], other: rich.at(-1), five: [0.05, 0.3, 0.5, 0.7, 0.95].map((p) => plain[Math.round(p * (plain.length - 1))]) };
+});
+/** At rest: the hint, and no part of a thread. */
+function restSame({ answer, thread }, how, bad, check) {
+  if (answer.open || answer.ring || answer.voice || !OWN_WORDS.has(plainText(answer.hint)) || thread.lines.length || thread.rings.length || thread.top.length || thread.clear || thread.row || thread.share !== 1) bad(check, `${how}: it is not at rest, and says "${answer.hint || answer.key}"`);
+}
+/** The thread of item i, as the list links it. */
+function threadSame({ thread: t }, i, links, held, how, bad) {
+  const say = (check, detail) => bad(check, `${how}, ${UNITS[i]?.key ?? i}: ${detail}`), want = links[i], near = want.length > 12 ? sorted([...want].sort((a, b) => Math.abs(a - i) - Math.abs(b - i)).slice(0, 12)) : want;
+  if (t.now !== i || !sameList(sorted(t.rings), sorted(held ? [i, ...near] : near))) say('units-links', `the rings are on ${sorted(t.rings)}, and the list links ${near}`);
+  if (!sameList(sorted(t.lines.map((l) => l[1])), near) || t.lines.some((l) => l[0] !== i)) say('units-lines', `the lines go from ${[...new Set(t.lines.map((l) => l[0]))]} to ${sorted(t.lines.map((l) => l[1]))}, not from ${i} to ${near}`);
+  // A closed ring covers the end of its line, and the squares are over all.
+  if (!sameList(t.order, sorted(t.order)) || t.strokes.some((s) => s !== '1px 1 closed')) say('units-lines', `a line goes over a ring or a square: ${t.order.join('')}, ${t.strokes}`);
+  if (!sameList(sorted(t.top), sorted([i, ...near])) || t.front !== 1) say('units-focus', `at full strength are ${sorted(t.top)}, not ${sorted([i, ...near])}`);
+  if (held && near.length ? t.share < 0.25 || t.share > 0.4 : t.share !== 1) say('units-focus', `the other squares show at ${t.share}`);
+  if (!!t.clear !== held) say('units-hold', `it has ${t.clear ? 'a' : 'no'} control to release`);
+  if (t.clear) {
+    const { rect: [l, top, r, b], name, words } = t.clear;
+    if (r - l < 43.9 || b - top < 43.9 || t.answer[2] - r > 24 || r > t.answer[2] + 0.5 || top < t.answer[1] - 0.5 || top > t.answer[1] + 12 || name !== 'Clear the selection' || words) say('units-release', `the control is ${Math.round(r - l)} by ${Math.round(b - top)} px at ${l}, ${top}, with the name "${name}"`);
+  }
+  if ((t.head.match(/12 of \d+ linked/)?.[0] ?? '') !== (want.length > 12 ? `12 of ${want.length} linked` : '')) say('units-bound', `the answer says "${t.head}"`);
+  if (!t.row) return say('units-row', 'there is no row');
+  if (!near.length) { if (t.row.text !== 'No linked issue.' || t.row.buttons.length) say('units-row', `the row says "${t.row.text}"`); return; }
+  if (!sameList(t.row.buttons.map((b) => b.key), near.map((k) => UNITS[k].key)) || t.row.buttons.some((b, k) => b.state !== UNITS[near[k]].state || b.name !== `${b.key}, ${b.state}`)) say('units-row', `the buttons are ${t.row.buttons.map((b) => b.name).join('; ')}`);
+  if (t.row.self !== near.filter((k) => k < i).length) say('units-row', `the mark of the item itself is at place ${t.row.self}`);
+  if (t.row.buttons.some((b) => b.rect[3] - b.rect[1] < 43.9 || b.rect[2] - b.rect[0] < 43.9)) say('units-row', 'a button is under 44 px');
+  if (new Set(t.row.buttons.map((b) => b.rect[1])).size !== 1 || t.row.tall > 0) say('units-row', `the row has ${new Set(t.row.buttons.map((b) => b.rect[1])).size} lines`);
+}
+
+/** 11.1. A mouse: peek, hold and release. */
+async function unitsMouse(id, o, bad) {
+  const { tab, errors } = await openUnits(id, { ...o, level: 'quiet' }), say = (detail) => bad('units-hold', detail);
+  await tab.evaluate(() => unit.show());
+  await calm(tab);
+  const links = await tab.evaluate(() => unit.links()), { held, other, five } = await someHeld(tab);
+  const spot = (i) => tab.evaluate((k) => { const s = unit.squares()[k]; return [s.x + s.w / 2, s.y + s.h / 2]; }, i);
+  const at = async (i, isHeld, how, square = i) => { const got = await plotOf(tab); unitSame(got.answer, square, got.squares, how, bad, 'units-hold'); threadSame(got, square, links, isHeld, how, bad); return got; };
+  const click = async (i) => { await tab.mouse.click(...await spot(i)); await calm(tab); };
+  for (const i of five) { await tab.mouse.move(...await spot(i)); await at(i, false, 'a peek'); }
+  const y = await tab.evaluate(() => scrollY);
+  await sleep(600);
+  if (await tab.evaluate(() => scrollY) !== y) say('a peek moves the page');
+  await tab.mouse.move(...await outside(tab));
+  await settle(tab);
+  restSame(await plotOf(tab), 'the mouse goes out of the plot', bad, 'units-hold');
+
+  await click(held);
+  const first = await at(held, true, 'a click');
+  for (const i of five.filter((k) => k !== held)) { await tab.mouse.move(...await spot(i)); await settle(tab); await at(held, true, `the mouse over ${UNITS[i].key} in a hold`, held); }
+  const link = await tab.$eval(`${UNIT_PLOT} .unit-answer a.btn`, (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  await tab.mouse.move(...link, { steps: 8 });
+  await at(held, true, 'the mouse on the link', held);
+  await tab.mouse.click(...link);
+  if ((await tab.evaluate(() => window.opened.splice(0))).join() !== `https://jomcgi.dev/factory/issues/${UNITS[held].key}`) say('a click on the link does not go to the held item');
+  await at(held, true, 'after a click on the link', held);
+  if (first.answer.page !== (await plotOf(tab)).answer.page) bad('units-height', 'the page changes its height in a hold');
+
+  // Four ways to release, and a hold that moves.
+  const release = async (how, act, focus) => { await act(); await calm(tab); const got = await plotOf(tab); restSame(got, how, bad, 'units-release'); if (focus && !got.thread.focus) bad('units-release', `${how}: the focus is not on the plot`); };
+  await release('a click on the held square', () => click(held));
+  await click(held);
+  await release('Escape', () => tab.keyboard.press('Escape'), true);
+  await click(held);
+  await release('a click outside the figure', async () => tab.mouse.click(...await outside(tab)));
+  await click(held);
+  await release('the control', async () => tab.mouse.click(...crossOf((await plotOf(tab)).thread)), true);
+  await click(held);
+  await click(other);
+  await at(other, true, 'a click on another square');
+  errors.forEach((e) => bad('script', e));
+  await tab.close();
+}
+
+/** 11.2. A finger: the same, and a slide in the form that fits. */
+async function unitsTap(id, o, bad) {
+  const { tab, errors } = await openUnits(id, { ...o, level: 'quiet' });
+  await tab.evaluate(() => unit.show());
+  await calm(tab);
+  const links = await tab.evaluate(() => unit.links()), { held, other } = await someHeld(tab);
+  const tap = async (i) => { const s = (await plotOf(tab)).squares[i]; await tab.touchscreen.tap(s.x + s.w / 2, s.y + s.h / 2); await sleep(450); await calm(tab); };
+  const at = async (i, isHeld, how) => { const got = await plotOf(tab); unitSame(got.answer, i, got.squares, how, bad, 'units-hold'); threadSame(got, i, links, isHeld, how, bad); return got; };
+  const gone = async (how) => restSame(await plotOf(tab), how, bad, 'units-release');
+  await tap(held);
+  await at(held, true, 'a tap');
+  await tap(held);
+  await gone('a tap on the held square');
+  await tap(held);
+  await tap(other);
+  await at(other, true, 'a tap on another square');
+  await tab.touchscreen.tap(...await outside(tab));
+  await calm(tab);
+  await gone('a tap outside');
+  await tap(held);
+  await tab.touchscreen.tap(...crossOf((await plotOf(tab)).thread));
+  await calm(tab);
+  await gone('a tap on the control');
+  if (!(await plotOf(tab)).thread.focus) bad('units-release', 'after a tap on the control the focus is not on the plot');
+  if (!o.dense) {
+    const { squares } = await plotOf(tab), mid = (i) => [squares[i].x + 3, squares[i].y + 3], rows = squares.filter((s) => s.x === squares[0].x).length, way = [1, 7, 15, 24, 33].map((c) => c * rows + 4);
+    await tab.touchscreen.touchStart(...mid(way[0]));
+    for (const i of way.slice(1)) { await tab.touchscreen.touchMove(...mid(i)); await settle(tab); await at(i, false, 'a slide'); }
+    await tab.touchscreen.touchEnd();
+    await sleep(200);
+    await calm(tab);
+    await at(way.at(-1), true, 'the end of a slide');
+  }
+  errors.forEach((e) => bad('script', e));
+  await tab.close();
+}
+
+/** 11.3 to 11.6 and 11.10. Twelve items or more: links, lines, focus, row and contrast. */
+async function unitsThread(id, o, bad) {
+  const { tab, errors, phone } = await openUnits(id, { ...o, level: 'still' });
+  await tab.evaluate(() => unit.show());
+  await calm(tab);
+  const start = await plotOf(tab), { squares } = start, links = await tab.evaluate(() => unit.links()), written = await tab.evaluate(() => unit.$$('#issues li').map((li) => li.dataset.links ?? ''));
+  const wrong = UNITS.findIndex((u, i) => written[i] !== u.links.join(' ') || links[i].length !== u.linked.size);
+  if (wrong >= 0) bad('units-links', `the line of ${UNITS[wrong].key} links "${written[wrong]}", not "${UNITS[wrong].links.join(' ')}"`);
+  const last = UNITS.length - 1, rows = squares.filter((s) => s.x === squares[0].x).length, foot = Math.floor(last / rows) * rows, counts = links.map((l) => l.length), most = Math.max(...counts), older = (i) => links[i].filter((k) => k < i).length;
+  const mixed = counts.map((n, i) => i).filter((i) => older(i) > 2 && counts[i] - older(i) > 2);
+  const picks = [...new Set([0, last, foot, rows - 1, counts.indexOf(0), counts.indexOf(1), counts.indexOf(most), counts.lastIndexOf(most), mixed[0], mixed.at(-1), counts.lastIndexOf(3), UNITS.findIndex((u, i) => !u.title && counts[i]), UNITS.findIndex((u, i) => !u.title && !counts[i]), links.findIndex((l, i) => l.includes(i + 1)), counts.findIndex((n, i) => n && i < rows), counts.findLastIndex((n, i) => n && i > last - 3 * rows), links.findIndex((l) => l.length === 1 && l[0] === 0)])].filter((i) => i >= 0);
+  const kinds = [picks.length >= 12, picks.some((i) => !counts[i]), picks.some((i) => counts[i] === 1), picks.some((i) => i < rows && counts[i]), picks.some((i) => !UNITS[i].title)];
+  if (kinds.includes(false)) bad('units-links', `the sample lacks a kind: ${kinds}`);
+
+  const heights = new Set([`${start.answer.page} ${start.answer.box}`]), rest = await view(tab), away = await outside(tab), left = await tab.evaluate(() => unit.flow()?.at);
+  const press = async (i) => { const spot = await placeOf(tab, i); await (phone ? tab.touchscreen.tap(...spot) : tab.mouse.click(...spot)); await settle(tab); return spot; };
+  let over = 0, tested = 0;
+  for (const i of picks) {
+    await tab.mouse.move(...await placeOf(tab, i));
+    await settle(tab);
+    const peek = await plotOf(tab);
+    unitSame(peek.answer, i, peek.squares, 'a peek', bad, 'units-links');
+    threadSame(peek, i, links, false, 'a peek', bad);
+    await tab.mouse.move(...away);
+    await settle(tab);
+    const spot = await press(i), hold = await plotOf(tab), { thread: t } = hold;
+    unitSame(hold.answer, i, hold.squares, 'a hold', bad, 'units-links');
+    threadSame(hold, i, links, true, 'a hold', bad);
+    for (const a of [peek.answer, hold.answer]) heights.add(`${a.page} ${a.box}`);
+    if (t.row) over = Math.max(over, t.row.over);
+    // The picture: the linked squares have their colour, and the others a share of it.
+    if (counts[i] > 2) {
+      tested++;
+      const [from, , to] = (await tab.evaluate(() => unit.flow()?.view)) ?? [0, 0, 1e4], hues = await tab.evaluate(() => { const { rgba, ground } = window.charts, own = Object.fromEntries(unit.$$('.chart-marks .unit', unit.chart()).map((p) => [unit.names()[p.dataset.state], rgba(getComputedStyle(p).stroke).slice(0, 3)])); return { own, paper: rgba(ground(unit.chart().querySelector('.chart-plot'))).slice(0, 3), ink: rgba(getComputedStyle(unit.chart().querySelector('.unit-ring')).stroke).slice(0, 3) }; });
+      const seen = hold.squares.map((s, k) => ({ ...s, k })).filter((s) => s.x > from + 1 && s.x + s.w < to - 1), got = await coloursAt(await view(tab), seen.map((s) => [s.x, s.y + 2])), near = (a, b, by) => a.every((v, c) => Math.abs(v - b[c]) < by), full = new Set([i, ...links[i]]);
+      const pale = (state) => hues.own[state].map((v, c) => v * t.share + hues.paper[c] * (1 - t.share));
+      const weak = seen.filter((s, n) => full.has(s.k) && !near(got[n], hues.own[s.state], 6)), strong = seen.filter((s, n) => !full.has(s.k) && near(got[n], hues.own[s.state], 6)), faded = seen.filter((s, n) => !full.has(s.k) && near(got[n], pale(s.state), 6)).length;
+      if (weak.length || strong.length || faded < (seen.length - full.size) * 0.85) bad('units-focus', `a hold, ${UNITS[i].key}: ${weak.length} linked squares are weak, ${strong.length} others are at full strength, and ${faded} of ${seen.length} have the faded share`);
+      const least = await tab.evaluate((tones) => tones.map((c) => window.charts.ratio(`rgb(${tones[0]})`, `rgb(${c})`)), [hues.ink, hues.paper, ...Object.keys(hues.own).map(pale)]);
+      if (Math.min(...least.slice(1)) < 3) bad('units-contrast', `the ink has ${least.slice(1).map((v) => v.toFixed(2)).join(', ')} against the ground and the faded squares`);
+      // A filter leaves the thread at full strength.
+      if (tested === 1) {
+        const other = await tab.evaluate((state) => { const b = unit.$$('.unit-key button', unit.chart()).find((e) => unit.names()[e.dataset.state] !== state); b.click(); return unit.names()[b.dataset.state]; }, UNITS[links[i][0]].state);
+        threadSame(await plotOf(tab), i, links, true, `a hold with the filter ${other}`, bad);
+        await tab.evaluate((state) => unit.$$('.unit-key button', unit.chart()).find((e) => unit.names()[e.dataset.state] === state).click(), other);
+      }
+    }
+    await (phone ? tab.touchscreen.tap(...spot) : tab.mouse.click(...spot));
+    await tab.mouse.move(...away);
+    await tab.evaluate((x) => { document.activeElement.blur(); if (x !== undefined && x !== null) document.querySelector('.unit-view').scrollTo({ left: x, behavior: 'instant' }); }, left ?? null);
+    await settle(tab);
+    restSame(await plotOf(tab), `after the release of ${UNITS[i].key}`, bad, 'units-release');
+    const { count } = await pixels(await view(tab), rest);
+    if (count) bad('units-focus', `after the release of ${UNITS[i].key} ${count} pixels differ from the figure at rest`);
+  }
+  if (!tested) bad('units-focus', 'no pick has three links');
+  if (heights.size !== 1) bad('units-height', `the page and the answer have ${[...heights].join(', ')} px`);
+
+  // A press on a button of the row holds its item. The row can be longer than its place.
+  const full = counts.lastIndexOf(most), far = links.reduce((best, l, i) => (l.length && i - l[0] > best - links[best][0] ? i : best), full);
+  for (const [from, k] of [[full, 0], [full, most - 1], [far, 0]]) {
+    await tab.evaluate(() => unit.chart().leaveScrub());
+    await press(from);
+    await tab.evaluate((n) => unit.$$('.unit-links button', unit.chart())[n].scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }), k);
+    await settle(tab);
+    const [l, t, r, b] = (await plotOf(tab)).thread.row.buttons[k].rect;
+    await (phone ? tab.touchscreen.tap((l + r) / 2, (t + b) / 2) : tab.mouse.click((l + r) / 2, (t + b) / 2));
+    await settle(tab);
+    const got = await plotOf(tab), i = links[from][k], s = got.squares[i], [x0, , x1] = (await tab.evaluate(() => unit.flow()?.view)) ?? [0, 0, 1e4];
+    unitSame(got.answer, i, got.squares, 'a press in the row', bad, 'units-row');
+    threadSame(got, i, links, true, 'a press in the row', bad);
+    if (!got.thread.focus) bad('units-row', 'after a press in the row the focus is not on the plot');
+    if (s.x < x0 - 0.5 || s.x + s.w > x1 + 0.5) bad('units-row', `a press on ${UNITS[i].key}: its square is out of the view`);
+  }
+  errors.forEach((e) => bad('script', e));
+  await tab.close();
+  return `${picks.length} items, up to ${most} links, answer ${start.answer.box} px, a row goes over its place by up to ${over} px`;
+}
+
+/** 11.7. Forty links on one item of a copy. The plot draws the twelve nearest. */
+async function unitsForty(id, o, bad) {
+  const at = UNITS.length - 100, other = Array.from({ length: 40 }, (_, k) => UNITS[at + (k % 2 ? -1 : 1) * (2 * k + 3)].key).join(' ');
+  const { tab, errors } = await openUnits(id, { ...o, level: 'still', more: `new MutationObserver((_, eye) => { const ol = document.getElementById('issues'); if (!ol || !document.querySelector('body script')) return; eye.disconnect(); for (const li of ol.children) li.removeAttribute('data-links'); ol.children[${at}].dataset.links = '${other}'; }).observe(document, { childList: true, subtree: true });` });
+  await tab.evaluate(() => unit.show());
+  await calm(tab);
+  const links = await tab.evaluate(() => unit.links()), before = (await plotOf(tab)).answer;
+  if (links[at].length !== 40) bad('units-bound', `the copy has ${links[at].length} links`);
+  await tab.mouse.click(...await placeOf(tab, at));
+  await settle(tab);
+  const got = await plotOf(tab);
+  threadSame(got, at, links, true, 'forty links', bad);
+  if (got.thread.lines.length !== 12) bad('units-bound', `forty links give ${got.thread.lines.length} lines`);
+  if (got.answer.box !== before.box || got.answer.page !== before.page) bad('units-height', `with forty links the answer is ${got.answer.box} px high, not ${before.box}`);
+  errors.forEach((e) => bad('script', e));
+  await tab.close();
+  return got.thread.head;
+}
+
+/** 11.9. The moves of a hold at each level. A listener that runs after the kit
+    reads the page in the task of the press. */
+async function unitsHeld(id, o, bad) {
+  const say = (detail) => bad('units-moves', detail), cut = o.level === 'still' || !!o.features;
+  const spy = `window.spied = []; for (const type of ['pointerup', 'pointermove', 'click', 'keydown']) addEventListener(type, () => { if (!unit.chart()) return; const t = unit.thread(), all = document.getAnimations().filter((a) => unit.chart().contains(a.effect.target)); window.spied.push({ type, key: unit.answer().key, now: t.now, clear: !!t.clear, lines: t.lines.length, moves: all.map((a) => ({ line: a.effect.target.matches('.unit-line'), end: a.effect.getComputedTiming().endTime, loops: a.effect.getComputedTiming().iterations })) }); });`;
+  const run = async (more) => {
+    const { tab, errors } = await openUnits(id, { ...o, ...more, more: spy });
+    await tab.evaluate(async () => { await Motion.done; Motion.finish(); unit.show(); });
+    await calm(tab);
+    const { held, other } = await someHeld(tab), links = await tab.evaluate(() => unit.links()), spot = (i) => tab.evaluate((k) => { const s = unit.squares()[k]; return [s.x + s.w / 2, s.y + s.h / 2]; }, i);
+    const seen = [], shots = [], press = async (name, act) => { await tab.evaluate(() => { window.spied = []; }); await act(); seen.push({ name, spied: await tab.evaluate(() => window.spied) }); await sleep(400); await calm(tab); shots.push(await view(tab)); };
+    shots.push(await view(tab));
+    await press('peek', async () => tab.mouse.move(...await spot(held)));
+    await press('hold', async () => { await tab.mouse.down(); await tab.mouse.up(); });
+    await press('next', async () => tab.mouse.click(...await spot(other)));
+    await press('row', async () => { const [l, t, r, b] = await tab.evaluate(() => { const e = unit.$$('.unit-links button', unit.chart())[0]; e.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }); const q = e.getBoundingClientRect(); return [q.left, q.top, q.right, q.bottom]; }); await tab.mouse.click((l + r) / 2, (t + b) / 2); });
+    await press('release', async () => { await tab.mouse.click(...await outside(tab)); await tab.evaluate(() => document.activeElement.blur()); });
+    const loops = await tab.evaluate(() => document.getAnimations().length);
+    if (loops) say(`${loops} moves run after the release`);
+    errors.forEach((e) => bad('script', e));
+    await tab.close();
+    return { seen, shots, held, other, links };
+  };
+  const { seen, shots, held, other, links } = await run({}), end = {}, still = o.level === 'still' ? null : await run({ level: 'still', features: undefined });
+  for (const { name, spied } of seen) {
+    const last = { peek: 'pointermove', row: 'click' }[name] ?? 'pointerup', got = spied.find((s) => s.type === last), at = { peek: held, hold: held, next: other, row: links[other][0], release: -1 }[name];
+    if (!got) { say(`${name}: no event`); continue; }
+    if (got.now !== at || (at >= 0 && got.key !== UNITS[at].key) || got.clear !== !['peek', 'release'].includes(name)) say(`${name}: in the task of the press the answer is ${got.key}, and the ring is on ${got.now}`);
+    const moves = spied.flatMap((s) => s.moves), lines = moves.filter((m) => m.line), long = Math.max(0, ...moves.map((m) => m.end));
+    end[name] = Math.round(long);
+    if ((cut || name === 'peek') && moves.length) say(`${name} has ${moves.length} moves of ${long} ms`);
+    if (moves.some((m) => m.loops !== 1) || long > (o.level === 'quiet' ? 130 : 300)) say(`${name}: a move of ${long} ms`);
+    if (!cut && ['hold', 'next', 'row', 'release'].includes(name) && (!lines.length || (o.level === 'plotted' && name !== 'release' && Math.max(...lines.map((m) => m.end)) < 200))) say(`${name}: the lines have ${lines.length} moves`);
+  }
+  if (still) for (const [k, shot] of shots.entries()) { const { count } = await pixels(shot, still.shots[k]); if (count) say(`${['rest', ...seen.map((s) => s.name)][k]}: ${count} pixels differ from Still`); }
+  const back = await pixels(shots[0], shots.at(-1));
+  if (back.count) say(`after the release ${back.count} pixels differ from the start`);
+  return Object.entries(end).map(([name, ms]) => `${name} ${ms} ms`).join(', ');
 }
 
 /** 9.8. No script, and print. */
@@ -3392,7 +3731,7 @@ async function unitsPlain(id, o, bad) {
   const got = await tab.evaluate(() => {
     const fold = document.querySelector('details.units'), closed = !fold.open, seen = (e) => e.checkVisibility() && e.getBoundingClientRect().height > 1;
     fold.open = true;
-    return { closed, summary: fold.querySelector('summary').textContent.trim(), table: seen(document.querySelector('table[data-chart="units"]')), lines: [...fold.querySelectorAll('li')].map((li) => [li.querySelector('a')?.textContent, li.querySelector('a')?.href, seen(li), li.querySelector('b')?.textContent]), wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    return { closed, summary: fold.querySelector('summary').textContent.trim(), table: seen(document.querySelector('table[data-chart="units"]')), lines: [...fold.querySelectorAll('li')].map((li) => [li.querySelector('a')?.textContent, li.querySelector('a')?.href, seen(li), li.querySelector('b')?.textContent]), wide: document.documentElement.scrollWidth - document.documentElement.clientWidth, thread: document.querySelectorAll('.unit-line, .unit-ring, .unit-now, .unit-links, .unit-clear').length,
       // The list scrolls in its own box, and a line is a target of 44 px that its link fills.
       high: Math.round(fold.getBoundingClientRect().height), low: Math.min(...[...fold.querySelectorAll('li')].map((li) => li.getBoundingClientRect().height)),
       whole: (() => { const li = fold.querySelector('li'); li.scrollIntoView({ block: 'center' }); const r = li.getBoundingClientRect(); return document.elementFromPoint(r.right - 4, r.bottom - 4)?.closest('a') === li.querySelector('a'); })() };
@@ -3400,18 +3739,19 @@ async function unitsPlain(id, o, bad) {
   const miss = UNITS.findIndex((u, i) => got.lines[i]?.join() !== `${u.key},https://jomcgi.dev/factory/issues/${u.key},true,${u.state}`);
   if (got.lines.length !== UNITS.length || miss >= 0) bad('units-plain', `without script the fold has ${got.lines.length} lines, and line ${miss + 1} is ${got.lines[miss]}`);
   if (!got.closed || !got.table || got.summary !== `${UNITS.length} issues`) bad('units-plain', `without script: the table ${got.table ? 'shows' : 'is hidden'}, the fold "${got.summary}" is ${got.closed ? 'closed' : 'open'}`);
+  if (got.thread) bad('units-plain', `without script there are ${got.thread} parts of a thread`);
   if (got.wide > 0) bad('units-plain', `without script the open page is ${got.wide} px too wide`);
   if (got.high > 480) bad('units-plain', `without script the open fold is ${got.high} px high`);
   if (got.low < 44 || !got.whole) bad('units-plain', `a line of the fold is ${Math.round(got.low)} px high, and its link ${got.whole ? 'fills' : 'does not fill'} it`);
   await tab.close();
 
   const { tab: paper, errors } = await openUnits(id, { ...o, level: 'plotted' });
-  await paper.evaluate(() => { Motion.finish(); unit.show(); unit.chart().units.show(700); unit.$$('.unit-key button', unit.chart())[0].click(); dispatchEvent(new Event('beforeprint')); });
+  await paper.evaluate(() => { Motion.finish(); unit.show(); unit.chart().units.show(unit.links().findIndex((l) => l.length > 4), true); unit.$$('.unit-key button', unit.chart())[0].click(); dispatchEvent(new Event('beforeprint')); });
   await paper.emulateMediaType('print');
   await sleep(300);
   const print = await paper.evaluate(() => {
     const box = unit.chart(), marks = box.querySelector('.chart-marks');
-    return { squares: unit.squares().length, faint: unit.$$('.unit', marks).filter((p) => +getComputedStyle(p).opacity < 1).length, clip: getComputedStyle(marks).clipPath, answer: box.querySelector('.unit-answer').checkVisibility(), ring: box.querySelector('.unit-now')?.getBoundingClientRect().width > 0, shown: marks.checkVisibility(), over: Math.max(box.querySelector('.chart-svg').getBoundingClientRect().right - box.getBoundingClientRect().right, box.getBoundingClientRect().left - box.querySelector('.chart-svg').getBoundingClientRect().left),
+    return { squares: unit.squares().length, faint: [marks, ...unit.$$('.unit', marks)].filter((p) => +getComputedStyle(p).opacity < 1).length, clip: getComputedStyle(marks).clipPath, answer: box.querySelector('.unit-answer').checkVisibility(), ring: unit.$$('.unit-now, .unit-ring, .unit-line, .unit-links', box).some((e) => e.getBoundingClientRect().width > 0), shown: marks.checkVisibility(), over: Math.max(box.querySelector('.chart-svg').getBoundingClientRect().right - box.getBoundingClientRect().right, box.getBoundingClientRect().left - box.querySelector('.chart-svg').getBoundingClientRect().left),
       // A grid that scrolls on a screen stands whole on the sheet, with no button.
       cut: unit.$$('.unit-view', box).some((e) => getComputedStyle(e).overflowX !== 'visible' || getComputedStyle(e).clipPath !== 'none'), buttons: unit.$$('.unit-row button', box).filter((e) => e.checkVisibility()).length };
   });
@@ -3647,8 +3987,8 @@ async function unitsLoad(id, o, bad) {
     const { view: [left, top], at } = await tab.evaluate(() => { window.long = [0]; return unit.flow(); });
     for (const dx of [260, 260, -260]) await pull(tab, dx > 0 ? left + 20 : left + 300, top + 60, dx, 0);
     await sleep(300);
-    const got = await tab.evaluate(() => [Math.max(...window.long), unit.flow().at]);
-    if (Math.abs(at - got[1]) < 100) bad('units-load', `the grid moves from ${at} to ${got[1]} px`);
+    const pulled = await tab.evaluate(() => [Math.max(...window.long), unit.flow().at]), { long, held } = await crossing(tab), got = [Math.max(pulled[0], long), pulled[1]];
+    if (Math.abs(at - got[1]) < 100 || !held) bad('units-load', `the grid moves from ${at} to ${got[1]} px, and a click holds ${held ? 'a' : 'no'} square`);
     worst.push(got[0]);
     await tab.close();
   }
@@ -3684,17 +4024,27 @@ async function unitsHost(o, bad) {
       await sleep(250);
       const squares = await inner.evaluate(() => unit.squares()), box = await handle.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, scale: r.width / e.offsetWidth }; });
       const at = [box.x + (squares[i].x + squares[i].w / 2) * box.scale, box.y + (squares[i].y + squares[i].h / 2) * box.scale];
-      await (phone ? tab.touchscreen.tap(...at) : tab.mouse.move(...at));
+      await (phone ? tab.touchscreen.tap(...at) : tab.mouse.click(...at));
       await sleep(150);
       if (settled) { await sleep(700); return inner.evaluate(() => { const r = unit.chart().querySelector('.unit-answer').getBoundingClientRect(); return { open: unit.answer().key, top: r.top, bottom: r.bottom, high: innerHeight }; }); }
-      unitSame(await inner.evaluate(() => unit.answer()), i, squares, how, (c, d) => say(d));
+      const got = await plotOf(inner);
+      unitSame(got.answer, i, got.squares, how, (c, d) => say(d));
+      // It is held, and the cross lets it go. The page can move to the answer first.
+      await sleep(900);
+      const { clear } = (await plotOf(inner)).thread;
+      if (!clear) return say(`${how} does not hold`);
+      const cross = [box.x + ((clear.rect[0] + clear.rect[2]) / 2) * box.scale, box.y + ((clear.rect[1] + clear.rect[3]) / 2) * box.scale];
+      await (phone ? tab.touchscreen.tap(...cross) : tab.mouse.click(...cross));
+      await sleep(150);
+      const after = await inner.evaluate(() => ({ open: unit.answer().open, focus: unit.thread().focus }));
+      if (after.open || !after.focus) say(`${how}: the cross leaves ${after.open ? 'the answer' : 'the focus out of the plot'}`);
     };
     const step = async (by) => { await top.$eval(by > 0 ? '#next' : '#prev', (e) => e.click()); await ready(); };
     await ready();
     const view = await top.$eval('.seg[data-key="v"] [aria-pressed="true"]', (e) => e.value), open = await frames();
     if (phone) {
       if (view !== 'one') say(`it opens in view ${view}`);
-      await only('D', 'as it opens');
+      await only('B', 'as it opens');
     } else {
       const got = await Promise.all(open.map(what)), wide = await Promise.all(open.map(({ handle }) => handle.evaluate((e) => Math.round(e.getBoundingClientRect().width)))), tops = await Promise.all(open.map(({ handle }) => handle.evaluate((e) => Math.round(e.getBoundingClientRect().top))));
       const over = await top.evaluate(() => Math.max(document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll('.frame')].map((e) => Math.ceil(e.getBoundingClientRect().right - document.documentElement.clientWidth))));
@@ -3702,9 +4052,19 @@ async function unitsHost(o, bad) {
       if (new Set(tops).size !== 1 || wide.some((w) => w < 300) || over > 0) say(`the first screens are ${wide.join(', ')} px wide, at ${tops.join(', ')}, and ${over} px are cut`);
       await top.$eval('.seg[data-key="v"] button[value="one"]', (e) => e.click());
       await ready();
-      await only('D', 'in the One view');
+      await only('B', 'in the One view');
     }
     if ((await top.$$('.seg[data-key="a"] button')).length !== 1 || await top.$('.seg[data-key="v"] button[value="four"]')) say('the round has more than one page');
+    // Leave the reading place low: a change of state must not keep it.
+    const low = async () => { await (await frames())[0].inner.evaluate(() => scrollTo(0, 900)); await sleep(200); };
+    await touch((await frames())[0], 700, 'a touch in the frame at B');
+    await low();
+    await step(1);
+    await only('C', 'one step on');
+    await touch((await frames())[0], 1340, 'a touch in the frame at C');
+    await low();
+    await step(1);
+    await only('D', 'two steps on');
     const [frame] = await frames();
     if (phone) {
       // The page stands at its top: a tap brings its answer into the frame, and the round stays.
@@ -3722,31 +4082,29 @@ async function unitsHost(o, bad) {
     }
     // The grid stands between its ends now, and this square is in view there.
     await touch(frame, UNITS.length - 700, 'a touch in the frame at D');
-    // Leave the reading place low: a change of state must not keep it.
-    const low = async () => { await (await frames())[0].inner.evaluate(() => scrollTo(0, 900)); await sleep(200); };
+    await low();
+    // The page still moves when the reader steps on, as after a flick. The next page starts at its top all the same.
+    await frame.inner.evaluate(() => { let n = 0; setInterval(() => scrollTo({ top: 60 + Math.abs((n++ % 160) - 80) * 3, behavior: 'instant' }), 16); });
+    await sleep(100);
+    await step(1);
+    await only('A', 'three steps on');
     await low();
     await step(1);
-    await only('A', 'one step on');
-    await low();
-    await step(1);
-    await only('B', 'two steps on');
-    await touch((await frames())[0], 700, 'a touch in the frame at B');
-    await low();
-    await step(1);
-    await only('C', 'three steps on');
-    await touch((await frames())[0], 1340, 'a touch in the frame at C');
-    await low();
-    await step(1);
-    await only('D', 'four steps on');
+    await only('B', 'four steps on');
     await step(-1);
-    await only('C', 'one step back');
+    await only('A', 'one step back');
     errors.forEach((e) => bad('script', e));
   } finally { await tab.close(); server.close(); }
 }
 
 /** 9. Every check of the unit plot. run() counts and prints. */
 async function checkUnits(id, run) {
-  const page = 'real-grid';
+  const page = 'real-grid', holds = async (o, go) => {
+    await go('units, hold with a mouse', (bad) => unitsMouse(id, o, bad));
+    if (o.size !== '1360x900') await go('units, hold with a finger', (bad) => unitsTap(id, o, bad));
+    await go('units, forty links', (bad) => unitsForty(id, o, bad));
+    for (const [level, features] of [['still'], ['plotted', REDUCED], ['quiet'], ['plotted']]) await go(`units, hold at ${features ? 'reduced motion' : level}`, (bad) => unitsHeld(id, { ...o, level, features }, bad));
+  };
   for (const state of ['B', 'C']) for (const size of ['390x844', '1360x900', '360x740']) for (const theme of size === '360x740' ? ['light'] : THEMES) {
     const o = { ...UNIT_STATES[state], state, size, theme }, where = { width: size, theme }, go = (name, job) => run(page, `${state}, ${name}`, where, job);
     await go('units', (bad) => unitsRead(id, o, bad));
@@ -3757,7 +4115,9 @@ async function checkUnits(id, run) {
     if (state === 'C') continue;
     await go('units, keys', (bad) => unitsKeys(id, o, bad));
     await go('units, plotted', (bad) => unitsMotion(id, o, bad));
+    await go('units, thread', (bad) => unitsThread(id, o, bad));
     if (theme === 'dark') continue;
+    await holds(o, go);
     await go('units, quiet', (bad) => unitsMotion(id, { ...o, level: 'quiet' }, bad));
     await go('units, reduced motion', (bad) => unitsMotion(id, { ...o, level: 'still', features: REDUCED }, bad));
     if (size !== '1360x900') await go('units, a slow machine', (bad) => unitsSpeed(id, o, bad));
@@ -3770,7 +4130,9 @@ async function checkUnits(id, run) {
     if (phone) await go('units, flow', (bad) => unitsFlow(id, o, bad));
     if (phone) await go('units, touch in flow', (bad) => unitsPull(id, o, bad));
     await go('units, the key', (bad) => unitsKey(id, o, bad));
+    await go('units, thread', (bad) => unitsThread(id, o, bad));
     if (theme === 'dark') continue;
+    await holds(o, go);
     await go('units, keys', (bad) => unitsKeys(id, o, bad));
     await go('units, plotted', (bad) => unitsMotion(id, o, bad));
     await go('units, quiet', (bad) => unitsMotion(id, { ...o, level: 'quiet' }, bad));
@@ -3816,6 +4178,26 @@ async function unitSheets(id) {
   console.log(`evidence/${path.basename(file)} ${(data.length / 1000).toFixed(0)} kB`);
   desk.push({ label: 'B Grid, light', width: 1360, data: await shoot({ ...grid, theme: 'light', size: '1360x900' }, 1360, { x: 0, y: 0, width: 1360, height: 1500 }) });
   await sheet(path.join(EVIDENCE, `${id}-grid-desktop.webp`), desk, 1, 500_000);
+  await threadSheet(id);
+}
+/** The hold and its thread: rest, peek and hold on one item with older and later links. */
+async function threadSheet(id) {
+  const { B, D } = UNIT_STATES, shots = [], item = UNITS.findIndex((u) => u.key === 'HOME-1229');
+  for (const [label, o, how] of [['B, at rest', B, ''], ['B, a peek', B, 'peek'], ['B, a hold', B, 'hold'], ['D, the same hold', D, 'hold'], ['B, the hold, dark', { ...B, theme: 'dark' }, 'hold'], ['B, the hold at 1360 px', { ...B, size: '1360x900' }, 'hold']]) {
+    const size = o.size ?? '390x844', wide = size === '1360x900', { tab } = await openUnits(id, { ...o, size, level: 'still' });
+    await tab.setViewport({ ...CHART_SIZES[size], deviceScaleFactor: wide ? 1 : 2 });
+    await tab.evaluate(() => unit.show());
+    await calm(tab);
+    if (how) {
+      const spot = await placeOf(tab, item);
+      await (how === 'peek' ? tab.mouse.move(...spot) : wide ? tab.mouse.click(...spot) : tab.touchscreen.tap(...spot));
+      await settle(tab);
+    }
+    const clip = await tab.$eval(UNIT_PLOT, (e) => { const r = e.closest('.figure').getBoundingClientRect(); return { x: 0, y: Math.round(r.top + scrollY) - 12, width: innerWidth, height: innerWidth > 760 ? 470 : 660 }; });
+    shots.push({ label, width: wide ? 1360 : 390, data: await tab.screenshot({ type: 'webp', quality: 92, encoding: 'base64', clip, captureBeyondViewport: true }) });
+    await tab.close();
+  }
+  await sheet(path.join(EVIDENCE, `${id}-grid-thread.webp`), shots, 1, 500_000);
 }
 
 const factsAt = (page) => (id, html, bad) => realFacts(id, { ...realState(page), html }, bad);
@@ -3824,7 +4206,8 @@ const realRow = (size) => (id, html, bad) => sheetPass(id, { ...REAL_BOARD, pane
 const quietAt = (page) => (id, html, bad) => realQuiet(id, { ...realState(page), html }, bad);
 const realFile = (o) => (id, html, bad, file) => realHost({ width: 390, height: 844, file, ...o }, bad);
 const drawnAt = (page) => (id, html, bad) => chartsRead(id, { ...realState(page), level: 'still', size: '390x844', html }, bad);
-const unitAt = (job, { state = 'B', size = '390x844' } = {}) => (id, html, bad) => job(id, { ...UNIT_STATES[state], state, size, theme: 'light', html }, bad);
+const unitAt = (job, { state = 'B', size = '390x844', ...more } = {}) => (id, html, bad) => job(id, { ...UNIT_STATES[state], state, size, theme: 'light', html, ...more }, bad);
+const UNIT_WIDE = { size: '1360x900' };
 const sightAt = (more) => (id, html, bad) => unitsSight(id, { ...UNIT_STATES.B, size: '390x643', theme: 'light', level: 'quiet', html, ...more }, bad);
 const unitFile = (o) => (id, html, bad, file) => unitsHost({ width: 390, height: 844, file, ...o }, bad);
 /** Two neighbours with other states, near the middle. */
@@ -3854,7 +4237,7 @@ const REAL_BREAKS = [
   ['8', 'host', 'the grid does not open on a wide window', [['"startWide":"ten"', '"startWide":"one"', 'raw']], realFile({ width: 1440, height: 900 }), 'frame'],
   ['8', 'host', 'a picture without its text', [['alt="${esc(p.alt)}"', 'alt=""', 'raw']], realFile(), 'frame'],
   ['8', 'host', 'a picture without its line', [['<p>${esc(p.line)}</p>', '', 'raw']], realFile(), 'frame'],
-  ['8', 'host', 'a state that keeps the reading place', [['if ((data.pictures || data.others) && change.d && change.d !== state.d) place = 0;', '', 'raw']], realFile(), 'frame'],
+  ['8', 'host', 'a state that keeps the reading place', [['if ((data.pictures || data.others) && change.d && change.d !== state.d) toTop();', '', 'raw']], realFile(), 'frame'],
   ['8', 'host', 'a touch that does not work in a frame', [[LIFT, '']], realFile(), 'frame'],
   ['8', 'host', 'a row that opens no sheet in the sandboxed host', [['el.showModal();', '']], realFile({ sandbox: true }), 'artifact'],
   ['9.1', 'units-count', 'a square with the mark of another state', [['(it.state === state ? square(i)', "((i === 700 ? 'stopped' : it.state) === state ? square(i)"]], unitAt(unitsRead), 'real-grid'],
@@ -3868,7 +4251,7 @@ const REAL_BREAKS = [
   ['9.4', 'units-touch', 'a touch that answers with the square beside it', [['i = hold(x, end) * rows + hold(y, rows - 1);', 'i = hold(x, end) * rows + hold(y + 1, rows - 1);']], unitAt(unitsTouch), 'real-grid'],
   ['9.4', 'units-touch', 'a sideways drag that does nothing', [['if (touch.drag) nearest(e);', '']], unitAt(unitsTouch), 'real-grid'],
   ['9.4', 'units-touch', 'an answer that goes when the finger lifts', [['if (!stays) timer = ', 'timer = ']], unitAt(unitsTouch), 'real-grid'],
-  ['9.4', 'units-height', 'an answer as high as its title', [['grid-template: 24px 44px 44px / 1fr auto', 'grid-template: 24px auto 44px / 1fr auto']], unitAt(unitsTouch), 'real-grid'],
+  ['9.4', 'units-height', 'an answer as high as its title', [['grid-template: 24px 44px 44px 44px / 1fr auto', 'grid-template: 24px auto 44px 44px / 1fr auto']], unitAt(unitsTouch), 'real-grid'],
   ['9.5', 'units-keys', 'Right goes on by one square', [['ArrowRight: rows, ArrowLeft', 'ArrowRight: 1, ArrowLeft']], unitAt(unitsKeys), 'real-grid'],
   ['9.6', 'units-key', 'a press on the key that fades the wrong state', [["toggleAttribute('data-off', only && state !== only)", "toggleAttribute('data-off', only && state === only)"]], unitAt(unitsKey), 'real-grid'],
   ['9.7', 'units-motion', 'a draw that ends 1 px off', [['[data-motion="plotted"] {', '[data-motion="plotted"] .chart-marks { translate: 1px 0; }\n[data-motion="plotted"] {']], unitAt(unitsMotion), 'real-grid'],
@@ -3880,9 +4263,10 @@ const REAL_BREAKS = [
   ['9.8', 'units-plain', 'a line of the fold under 44 px', [['min-height: 44px; padding-block: 8px;', 'padding-block: 8px;']], unitAt(unitsPlain), 'real-grid'],
   ['9.8', 'units-plain', 'a link that does not fill its line', [['.units a::after { content: ""; position: absolute; inset: 0; }', '']], unitAt(unitsPlain), 'real-grid'],
   ['9.8', 'units-plain', 'an answer in print', [['.scroll-cue, .unit-answer, .unit-row { display: none; }', '.scroll-cue, .unit-row { display: none; }']], unitAt(unitsPlain), 'real-grid'],
-  ['9.9', 'host', 'the round file opens at A', [['"start":"dense"', '"start":"bars"', 'raw']], unitFile(), 'frame7'],
-  ['9.9', 'host', 'an entry that shows the page of A', [['data.others?.[d.pages?.[item.page.id]] ?? item.page', 'item.page', 'raw']], unitFile({ width: 1440, height: 900 }), 'frame7'],
-  ['9.9', 'host', 'a state that keeps the reading place', [['if ((data.pictures || data.others) && change.d && change.d !== state.d) place = 0;', '', 'raw']], unitFile(), 'frame7'],
+  ['9.9', 'host', 'the round file opens at A', [['"start":"grid"', '"start":"bars"', 'raw']], unitFile(), 'frame7'],
+  ['9.9', 'host', 'an entry that shows the page of A', [['data.others?.[d.pages?.[page.id]] ?? page;', 'page;', 'raw']], unitFile({ width: 1440, height: 900 }), 'frame7'],
+  ['9.9', 'host', 'a state that keeps the reading place', [['if ((data.pictures || data.others) && change.d && change.d !== state.d) toTop();', '', 'raw']], unitFile(), 'frame7'],
+  ['9.9', 'host', 'a page that still moves gives its place to the next page', [["state.v === 'one' && !item.past && !item.box", "state.v === 'one' && !item.box", 'raw']], unitFile(), 'frame7'],
   ['9.9', 'host', 'a touch that does not work in the sandboxed host', [[LIFT, '']], unitFile({ sandbox: true }), 'artifact7'],
   ['10.1', 'units-bound', 'a floor that does not hold', [['while (flow && pitch > 7)', 'while (flow && pitch > 3)']], unitAt(unitsBound, { state: 'D' }), 'real-grid'],
   ['10.1', 'units-bound', 'a grid that gets taller with its list', [['rows = Math.floor((sw.units + 1) / pitch);', 'rows = Math.floor((sw.units + 1 + last / 200) / pitch);']], unitAt(unitsBound, { state: 'B' }), 'real-grid'],
@@ -3896,7 +4280,7 @@ const REAL_BREAKS = [
   ['10.4', 'units-pull', 'a tap that ignores the scroll place', [['(Math.max(v.left, Math.min(cx, v.right - 1)) - r.left) / pitch', '(Math.max(v.left, Math.min(cx, v.right - 1)) - v.left) / pitch']], unitAt(unitsPull, { state: 'D' }), 'real-grid'],
   ['10.4', 'units-pull', 'a slide that reads in the grid that scrolls', [['touch.drag = !units?.keep;', 'touch.drag = true;']], unitAt(unitsPull, { state: 'D' }), 'real-grid'],
   ['10.4', 'units-pull', 'a grid that a finger cannot pull', [['.unit-view { overflow: auto hidden;', '.unit-view { overflow: hidden;']], unitAt(unitsPull, { state: 'D' }), 'real-grid'],
-  ['10.4', 'units-pull', 'a ring that the edge of the view cuts', [["nearest(e); units?.keep?.(at, 'auto'); letGo();", 'nearest(e); letGo();']], unitAt(unitsPull, { state: 'D' }), 'real-grid'],
+  ['10.4', 'units-pull', 'a ring that the edge of the view cuts', [["nearest(e, stays); units?.keep?.(at, 'auto'); letGo();", 'nearest(e, stays); letGo();']], unitAt(unitsPull, { state: 'D' }), 'real-grid'],
   ['10.5', 'units-keys', 'a square that a key takes out of the view', [['units?.keep?.(to);', '']], unitAt(unitsKeys, { state: 'D' }), 'real-grid'],
   ['10.7', 'units-motion', 'a draw of the whole list, not of the part in view', [["svg.closest('.unit-view') ?? ", '']], unitAt(unitsMotion, { state: 'D' }), 'real-grid'],
   ['10.8', 'units-sight', 'an answer that stays out of sight', [['if (by) scrollBy(', 'if (!by) scrollBy(']], sightAt(), 'real-grid'],
@@ -3906,8 +4290,37 @@ const REAL_BREAKS = [
   ['10.9', 'units-plain', 'a grid that is cut in print', [['.unit-view, .unit-view > svg { width: 100% !important;', '.unit-view, .unit-view > svg { width: auto;']], unitAt(unitsPlain, { state: 'D' }), 'real-grid'],
   ['10.9', 'units-plain', 'the buttons in print', [['.scroll-cue, .unit-answer, .unit-row { display: none; }', '.scroll-cue, .unit-answer { display: none; }']], unitAt(unitsPlain, { state: 'D' }), 'real-grid'],
   ['10.10', 'units-load', 'a scroll that costs 60 ms', [['view.onscroll = () => {', 'view.onscroll = () => { for (const end = performance.now() + 60; performance.now() < end;);']], (id, html, bad) => unitsLoad(id, { ...UNIT_STATES.D, size: '390x844', level: 'quiet', html }, bad), 'real-grid'],
-  ['10.11', 'host', 'the round file opens at B', [['"start":"dense"', '"start":"grid"', 'raw']], unitFile(), 'frame7'],
+  ['10.11', 'host', 'the round file opens at D', [['"start":"grid"', '"start":"dense"', 'raw']], unitFile(), 'frame7'],
   ['10.11', 'host', 'first screens that are too narrow', [['"gap":10', '"gap":24', 'raw']], unitFile({ width: 1280, height: 720 }), 'frame7'],
+  ['11.1', 'units-hold', 'a mouse that moves the answer while a square is held', [['return held || nearest(e);', 'return nearest(e);']], unitAt(unitsMouse, UNIT_WIDE), 'real-grid'],
+  ['11.1', 'units-hold', 'a link in the answer that goes to the square under the mouse', [['if (!finger(e)) return held || nearest(e);', "if (!finger(e) && held) $('a', stays).href = $('a', units.items[where(e)].li).href; if (!finger(e)) return held || nearest(e);"]], unitAt(unitsMouse, UNIT_WIDE), 'real-grid'],
+  ['11.1', 'units-hold', 'a peek that stays after the mouse leaves', [["on('pointerleave', (e) => { if (!finger(e) && !held) leave(); });", '']], unitAt(unitsMouse, UNIT_WIDE), 'real-grid'],
+  ['11.1', 'units-release', 'a control to release of 40 px', [['.unit-clear { grid-area: 1 / 2;', '.unit-clear { height: 40px; min-height: 0 !important; grid-area: 1 / 2;']], unitAt(unitsMouse, UNIT_WIDE), 'real-grid'],
+  ['11.1', 'units-release', 'a click on the held square that does nothing', [['if (held && !drag && where(e) === at) return leave();', '']], unitAt(unitsMouse, UNIT_WIDE), 'real-grid'],
+  ['11.1', 'units-release', 'an Escape that does nothing', [["if (key === 'Escape' && at !== null) { e.preventDefault(); leave(); }", ''], ["hear(document, 'keydown', (e) => { if (e.key === 'Escape' && at !== null) press(e); });", '']], unitAt(unitsMouse, UNIT_WIDE), 'real-grid'],
+  ['11.1', 'units-release', 'a control that loses the focus', [['area.focus({ preventScroll: true });', '']], unitAt(unitsMouse, UNIT_WIDE), 'real-grid'],
+  ['11.2', 'units-release', 'a tap outside that does nothing', [["hear(document, 'pointerup', (e) => { if (!owner.contains(e.target)) leave(); }, true);", '']], unitAt(unitsTap), 'real-grid'],
+  ['11.3', 'units-links', 'a ring on a square with no link', [["put('ring', (held ? all : near)", "put('ring', [...(held ? all : near), now + 3]"]], unitAt(unitsThread), 'real-grid'],
+  ['11.3', 'units-links', 'a link that is read in one direction only', [['links.add(to) && items[to].links.add(i)', 'links.add(to)']], unitAt(unitsThread), 'real-grid'],
+  ['11.3', 'units-links', 'a line of the list that lacks a link', [['data-links="HOME-879 HOME-898 HOME-904 HOME-907"', 'data-links="HOME-879 HOME-898 HOME-904"']], unitAt(unitsThread), 'real-grid'],
+  ['11.4', 'units-lines', 'a line that ends in the wrong square', [["put('line', `M${mid(now)}L${mid(i)}`)", "put('line', `M${mid(now)}L${mid(i + 1)}`)"]], unitAt(unitsThread), 'real-grid'],
+  ['11.4', 'units-lines', 'a line that goes over its rings', [['.unit-now, .unit-ring, .unit-line { fill: var(--chart-paper, var(--ground));', '.unit-now, .unit-ring, .unit-line { fill: none;']], unitAt(unitsThread), 'real-grid'],
+  ['11.5', 'units-focus', 'a fade in a peek', [["toggleAttribute('data-thread', held && near.length > 0)", "toggleAttribute('data-thread', near.length > 0)"]], unitAt(unitsThread), 'real-grid'],
+  ['11.5', 'units-focus', 'a fade for an item with no link', [["toggleAttribute('data-thread', held && near.length > 0)", "toggleAttribute('data-thread', !!held)"]], unitAt(unitsThread), 'real-grid'],
+  ['11.5', 'units-focus', 'no fade for an item whose one link is the first item', [["toggleAttribute('data-thread', held && near.length > 0)", "toggleAttribute('data-thread', held && !!near[0])"]], unitAt(unitsThread), 'real-grid'],
+  ['11.5', 'units-focus', 'a figure that differs from rest after a release', [['      p.front.replaceChildren();\n', "      p.front.replaceChildren();\n      if (now < 0 && units.was) S(p.front, 'path', { d: square(5, -1, pitch) });\n      units.was = now >= 0;\n"]], unitAt(unitsThread), 'real-grid'],
+  ['11.6', 'units-height', 'an answer place that grows with the row', [['grid-template: 24px 44px 44px 44px / 1fr auto', 'grid-template: 24px 44px 44px auto / 1fr auto']], unitAt(unitsThread), 'real-grid'],
+  ['11.6', 'units-row', 'a row that wraps', [['.unit-links { position: relative; display: flex;', '.unit-links { position: relative; display: flex; flex-wrap: wrap;']], unitAt(unitsThread), 'real-grid'],
+  ['11.6', 'units-row', 'a press in the row that leaves its square out of view', [['units?.keep?.(to);', '']], unitAt(unitsThread, { state: 'D' }), 'real-grid'],
+  ['11.7', 'units-bound', 'a plot that draws forty lines', [['.slice(0, 12)', '']], unitAt(unitsForty), 'real-grid'],
+  ['11.7', 'units-bound', 'an answer that does not say what the plot leaves out', [['n > 12 ? `12 of ${n} linked` : \'\'', "''"]], unitAt(unitsForty), 'real-grid'],
+  ['11.9', 'units-moves', 'lines that draw at Still', [['if (held && rank > 1) {', 'if (held) {']], unitAt(unitsHeld, { level: 'still' }), 'real-grid'],
+  ['11.9', 'units-moves', 'lines that take 600 ms', [['strokeDashoffset: [1, 0] }, 240)', 'strokeDashoffset: [1, 0] }, 600)']], unitAt(unitsHeld), 'real-grid'],
+  ['11.9', 'units-moves', 'old lines that stay after a release', [['() => old.forEach((el) => el.remove())', '() => {}']], unitAt(unitsHeld, { level: 'quiet' }), 'real-grid'],
+  ['11.10', 'units-contrast', 'a thread in the grey of the hollow squares', [['.unit-line { fill: var(--chart-paper, var(--ground)); stroke: var(--ink); }', '.unit-line { fill: var(--chart-paper, var(--ground)); stroke: var(--line); }']], unitAt(unitsThread), 'real-grid'],
+  ['11.12', 'units-plain', 'a fade in print', [['.unit[data-off], [data-thread] { opacity: 1; transition: none !important; }', '.unit[data-off] { opacity: 1; }']], unitAt(unitsPlain), 'real-grid'],
+  ['11.13', 'host', 'a cross that does nothing in a frame', [["hear(stays, 'click', (e) => press(e.target.closest('button')));", '']], unitFile(), 'frame7'],
+  ['11.13', 'host', 'the same in the sandboxed host', [["hear(stays, 'click', (e) => press(e.target.closest('button')));", '']], unitFile({ sandbox: true }), 'artifact7'],
 ];
 
 /* ---- Data states ------------------------------------------------------- */
@@ -4607,7 +5020,7 @@ const STATE_BREAKS = [
   ['7', 'state-late', 'an age that does not grow', [['timer = setTimeout(render, MIN - (old % MIN) + 1);', '{}']], stateAt(statesLate, { quick: true })],
   ['8', 'state-offline', 'an offline page where each part has a triangle', [['(off ? connection.since - at : old) >= fresh', 'off']], stateAt(statesOffline)],
   ['8', 'state-offline', 'a Sync line that scrolls away', [['.sync { position: fixed; inset: 0 0 auto;', '.sync { position: static; inset: 0 0 auto;']], stateAt(statesOffline)],
-  ['8', 'state-offline', 'a Sync line that covers a control', [['html:has([data-pin]) { scroll-padding-top: 48px; }', '']], stateAt(statesOffline)],
+  ['8', 'state-offline', 'a Sync line that covers a control', [[':root[data-pinned] { scroll-padding-top: 48px; }', '']], stateAt(statesOffline)],
   ['8', 'state-offline', 'a Sync line that leaves at once when the connection is back', [["!!(frame.dataset.sync === 'offline' || hold) &&", "frame.dataset.sync === 'offline' &&"]], stateAt(statesOffline)],
   ['8', 'state-offline', 'a Sync line that stays at the top edge of a live page', [['hold = 0; pin();', 'pin();']], stateAt(statesOffline)],
   ['9', 'state-failed', 'a failed part with no cause', [['why.textContent = cause;', '']], stateAt(statesFailed)],

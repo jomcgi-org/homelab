@@ -14,6 +14,10 @@ write block 2 (grammar).
    `var(--tint-focal)`, `var(--tint-comparison)` or `var(--tint-third)`.
 4. Every direction passes the UX contract (SPEC section 3).
 5. Animate transform and opacity only, 80 to 120 ms.
+6. Keep a `:has()` near its subject. On the root, the body or the page, a
+   `:has()` with a descendant step makes each change of the page cost a search
+   of the whole page. Use child steps (`:has(> .a > .b)`), or an attribute that
+   the script sets on the root. "Real pages" has the measurement.
 
 `directions/ink.css` and `directions/manual.css` are finished examples.
 
@@ -81,6 +85,7 @@ text on a sibling's plane, give the text its own `background` too.
 | `data-density` | `dense`, or absent. Lower charts, smaller gaps and key values only, for a page that a person opens many times a day. See "Charts on a phone" |
 | `data-units` | `open`, or absent. The colours of a unit plot. Absent: the work that is done has the focal hue. `open`: the open work has it, and the done work is grey. See "Charts on a phone" |
 | `data-case` | A case of `cases.json`, or absent. Only the sample host reads it. See "Data states" |
+| `data-pinned` | present while a Sync line is pinned at the top edge. `pieces.js` sets it. See "Data states" |
 | `data-embedded` | present on a tall specimen in the explorer grids, where the frame is as tall as its content. A viewport specimen (the One view) does not have it |
 
 Breakpoints: `max-width: 759px` is the phone form, `min-width: 760px` the
@@ -171,17 +176,21 @@ small multiples, in div.chart-plot:
 unit plot, in div.chart:
   div.unit-key > button.unit-mark[data-state][aria-pressed] > b  span
   div.chart-plot > svg.chart-svg
-    g.chart-marks > path.unit.unit-mark[data-state][data-off], one for each state
-    g.chart-front > path.unit-now  path.unit, the current square
+    g.chart-marks[data-thread] > path.unit.unit-mark[data-state][data-off], one for each state
+    g.chart-front > path.unit-line, one for each link  path.unit-now
+                    path.unit-ring, all the rings  path.unit, the current and the linked squares
     g.chart-text  > text.unit-end, the first and the last key
   a list that scrolls has this in div.chart-plot, and no text.unit-end:
     div.unit-view[tabindex="-1"] > svg.chart-svg, the scroller
     div.unit-row > button.btn, Older  span  span, the two keys  button.btn, Newer
   div.unit-answer > p, the hint; or
                     p.unit-mark > b  code    p.unit-title    p, the days    a.btn
+                    p.unit-links > button.unit-mark[value], a linked item
+                                   span.unit-mark, the item itself
+                    button.unit-clear, in a hold only
 the list of a unit plot, beside the table in the figure:
   details.units > summary
-                  ol > li.unit-mark[data-state] > a  b, the state  span, the title  small, a day
+                  ol > li.unit-mark[data-state][data-links] > a  b, the state  span, the title  small, a day
 
 table with bars:
   table.table[data-bars] > th[data-bar] > button.sort
@@ -307,6 +316,9 @@ section.section.live[data-sync="live|syncing|offline"]
 - The action bar is fixed where the page has a viewport of its own: the
   `dist/` page and the One view of the explorer. In the explorer grids
   (`data-embedded`) it stays in the flow.
+- A fixed bar needs 136 px of room at the end of the page. The body gets that
+  room only when the bar stands at `body > .page > .section > .section-body`,
+  as in the tree above. A bar at another depth covers the end of the page.
 
 ## Host seam
 
@@ -773,7 +785,7 @@ Touch needs a motion level: `still` or higher. The sort needs none.
 | Line with a range | The same | The same | "median 5 · range 2 to 8", or the text of the cell at a gap |
 | Ranked bars | A tap on a row | Up, Down, Home, End | The name and the value, over the top edge of the frame |
 | Small multiples | A tap or a sideways drag in a panel | Left, Right, Home, End | One line in every panel. The category is over the top edge, and each head has its value there |
-| Unit plot | A tap or a sideways drag. The nearest square answers. In a grid that scrolls a drag moves the grid, and only a tap answers | Left and Right by one column, Up and Down by one square, Home, End. Enter follows the link | Under the grid, in a place of fixed height: the state, the key, the days, the title on two lines at most, and a link. It stays after the finger lifts |
+| Unit plot | A tap or a sideways drag. The nearest square answers. In a grid that scrolls a drag moves the grid, and only a tap answers | Left and Right by one column, Up and Down by one square, Home, End. Enter follows the link | Under the grid, in a place of fixed height: the state, the key, the days, the title on two lines at most, a link, and the linked items. A tap or a click holds it. See "Peek, hold and release" |
 | Meter | A tap | Left, Right | "22 in use · 8 free" |
 | Table with bars | A tap on a head | Enter, Space | The rows slide in 200 ms, and cut at `still`. `aria-sort` and a live region give the order |
 
@@ -791,7 +803,7 @@ has the items.
 ```html
 <figure class="figure">
   <figcaption class="claim"><b>73%</b> 993 shipped of 1367 issues</figcaption>
-  <table class="table" data-chart="units" data-list="issues" data-hint="Touch a square to read its issue.">
+  <table class="table" data-chart="units" data-list="issues" data-hint="Touch a square to read its issue and see its links.">
     <caption>Issues by state</caption>
     <thead><tr><th scope="col">State</th><th scope="col" class="num">Issues</th></tr></thead>
     <tbody><tr data-state="running"><th scope="row">Working</th><td class="num">24</td></tr> ... </tbody>
@@ -800,7 +812,7 @@ has the items.
   <details class="units">
     <summary><span>1367 issues</span><span class="chev" aria-hidden="true"></span></summary>
     <ol id="issues">
-      <li class="unit-mark" data-state="shipped"><a href="...">HOME-2</a> <b>Shipped</b> <span>title</span> <small>opened 14 Nov</small> <small>merged 14 Nov</small></li>
+      <li class="unit-mark" data-state="shipped" data-links="HOME-7 HOME-12"><a href="...">HOME-2</a> <b>Shipped</b> <span>title</span> <small>opened 14 Nov</small> <small>merged 14 Nov</small></li>
       ...
     </ol>
   </details>
@@ -809,10 +821,14 @@ has the items.
 
 - `data-list` is the `id` of the list. `data-hint` is the text in the place of the
   answer before a touch. `data-state` joins a row and its items.
+- `data-links` on an item names other items of the same list, with a space
+  between two. A name is the text of the `a` of that item. The piece reads a link in both
+  directions, so write each link once. It ignores a name that is not in the list.
 - The rows of the table give the names and the order of the key. A press on an
   entry fades the other states, and a second press ends that.
-- Without script the reader gets the table and the fold. Print shows the grid,
-  without the place of the answer. A grid that scrolls takes the width of the
+- Without script the reader gets the table and the fold. A line of the fold does
+  not say its links in words. Print shows the grid, without the place of the
+  answer and without a thread. A grid that scrolls takes the width of the
   sheet in print, whole, without its row.
 - A line of the list has the mark and the name of its state, so the list says
   what the grid says. `class="unit-mark"` draws the mark.
@@ -854,12 +870,62 @@ A grid that scrolls:
 - costs no script for each square while it moves. The number of nodes does not
   change with the list.
 
+#### Peek, hold and release
+
+```mermaid
+stateDiagram-v2
+  Rest --> Peek: a mouse over a square, or a finger that slides
+  Peek --> Rest: the mouse leaves the plot
+  Rest --> Hold: a click, a tap or an arrow key
+  Peek --> Hold: a click, or the finger lifts
+  Hold --> Hold: another square, or a button of the row
+  Hold --> Rest: release
+```
+
+| State | The ring | The answer | The other squares |
+| --- | --- | --- | --- |
+| Rest | None | The hint | At full strength |
+| Peek | One line of 2 px | The item and its links | At full strength |
+| Hold | A line of 2 px and a line of 1 px, as the frames of Survey | The same, with a cross to release | 30% of their colour, if the item has a link |
+
+- In a hold a mouse that moves changes nothing, so the reader can go to the link.
+- Four things release: the held square again, Escape, a press outside the chart
+  and the cross. The cross is a button of 44 px with the name "Clear the
+  selection". After a press on it the focus is on the plot.
+- The ring and the answer change in the task of the press, at every level.
+- The place of the answer has one height for the hint and for each item, with
+  and without links. The page under it does not move.
+
+#### The thread
+
+The thread of an item is the item, its linked items and a straight line of 1 px
+to each. Time goes from left to right, so an older item is to the left.
+
+- A linked square has a ring of 1 px and keeps its full colour, also when a
+  press on the key fades its state. A line ends at the edges of its two rings.
+- The plot draws the 12 links that are nearest in the list. If an item has more,
+  the answer says "12 of 40 linked".
+- The row under the answer has the same items as buttons, in the order of the
+  list. The square with a ring is the item itself. A press on a button holds that
+  item and moves the focus to the plot. The row is one line. It scrolls sideways if it is
+  too long, and it opens with the item itself in the middle.
+- In a grid that scrolls, a line to a square out of view ends at the edge of the
+  view. A hold does not scroll the grid. A press on a button of the row does.
+- The live region gives the count: "3 linked issues". The words are the script's
+  own.
+
+| Change | `still` | `quiet` | `plotted`, `lively` |
+| --- | --- | --- | --- |
+| Peek | Cut | Cut | Cut |
+| The lines of a hold | Cut | Fade in, 120 ms | Each line draws from the held square, 240 ms |
+| The other squares, and a release | Cut | 120 ms | 120 ms |
+
 #### The answer in sight
 
-A tap, the end of a slide or a key can change the answer when its place is not
+A tap, a click, the end of a slide or a key can change the answer when its place is not
 whole in the window. The page then scrolls by the smallest amount that shows it.
 It scrolls smoothly from `quiet` on, and cuts at `still` and with reduced motion.
-It never moves under a finger, and a finger on the page stops it. In a frame only
+It never moves in a peek or under a finger, and a finger on the page stops it. In a frame only
 the document of the frame moves.
 
 #### Marks
@@ -923,6 +989,12 @@ node film.mjs charts plotted --at scrub --n 6 --rows "1 2 3 4 5"      # in the p
 - A square of a unit plot is 6 or 7 px on a phone, smaller than a finger. The ring
   and the answer say which one it is. A slide corrects it, or a second tap if
   the grid scrolls.
+- Two linked squares that are neighbours have no line between them, because
+  their rings touch.
+- A long row of linked items has no mark for the part that is out of view. A
+  button that is cut at the edge shows that the row goes on.
+- In dark the edge of a hollow square almost goes when a hold fades the grid.
+- Without script the links of a unit plot are not in the page as text.
 - The last column of a unit plot can end before the edge of its frame, because a
   pitch is a whole number: 60 px of 1,120 stay free in a wide window.
 - The words of a gap do not print if they are wider than the gap.
@@ -967,8 +1039,8 @@ node real.mjs real-story    # one page
 - Leave out a part that today's page does not have, such as a target.
 - The names of parts and controls are the page's own words. The list is
   `OWN_WORDS` in `verify.mjs`: "Issues by state", "Check", "Grant", "Window",
-  "Search by key or title", "Touch a square to read its issue." and some more. "Older"
-  and "Newer" are words of the unit plot. None of them holds a number.
+  "Search by key or title", "Touch a square to read its issue and see its links."
+  and some more. "Older" and "Newer" are words of the unit plot. None of them holds a number.
 - A row title prints in full. Put `<wbr>` after a slash or an underscore of a long
   path, so that a line ends there and not in a word.
 - Write each tab panel without `hidden`. The script hides the other panels, and
@@ -1006,7 +1078,9 @@ the sheet of facts.
 
 A variant can show another content page in the place of a page of the round:
 `"pages": {"real-story": "real-grid"}`. The page needs its line in `pageAttrs`. A change of state then also
-starts at the top. A round with one page has no view of all pages and no row of
+starts at the top. The page before it stays on screen until the new page is
+ready. It can still move then, as after a flick, and its place does not count.
+A round with one page has no view of all pages and no row of
 page tabs.
 
 ### Capture
@@ -1020,8 +1094,10 @@ after the other, with GET, at 390 by 844 and 2x, light and with reduced motion.
 It waits until the page says that all records are there. It writes the four pictures and
 `real-snapshot.json` in one run. `--runbook` is the address of a runbook server on
 this machine that has test values. The same run writes `real-units.json`: the key,
-the state, the title, the day it opened and the day it merged, for each issue in
-the order of the grid of `/factory`. The program takes a row out of the picture and
+the state, the title, the day it opened, the day it merged and the keys that it
+names, for each issue in the order of the grid of `/factory`. An issue names
+another one if the key stands in its title or in its description. Nothing else
+of a description goes into the file. The program takes a row out of the picture and
 the facts if its title holds a marker that this repository must not have, and
 the snapshot has the count. `--profile <dir>` keeps the browser cache between two
 runs. No other script uses the network for these pages.
@@ -1039,24 +1115,37 @@ machine.
 ### Verify and film
 
 ```sh
-node verify.mjs survey --real                  # the four pages and the two rounds, and 5 pictures
+node verify.mjs survey --real                  # the four pages and the two rounds, and 7 pictures
 node verify.mjs survey --real --only 'long'    # only the states whose line has this pattern
+node verify.mjs survey --real --only 'units, (hold|thread|forty)'   # only the hold and the thread
+node verify.mjs survey --real --only 'thread sheet'                 # only survey-grid-thread.webp
 node verify.mjs survey --real --before <dir>   # and compare the grid that fits with old shots
-node verify.mjs survey --prove-real            # plant 77 faults: each check must see its own
-node verify.mjs survey --prove-real --only 'proof (9|10)'   # only the faults of the unit plot
+node verify.mjs survey --prove-real            # plant 107 faults: each check must see its own
+node verify.mjs survey --prove-real --only 'proof (9|10|11)'   # only the faults of the unit plot
+node verify.mjs survey --prove-real --only 'proof 11'          # only the hold and the thread
 node film.mjs real-work --sheet open --row HOME-1244
 node film.mjs real-grid --at draw              # the unit plot draws
 node film.mjs real-grid --at drag              # a finger reads it. --units open for state C
 node film.mjs real-grid quiet --at pan         # state D: a pull to the oldest end, then Newer
 node film.mjs real-grid quiet --at nudge       # state D: a tap brings its answer into the window
+node film.mjs real-grid --at thread            # a hold, its lines, a press in the row, a release
 ```
 
 The checks of `--charts` and `--sheet` take a page and its attributes. The rules
 that belong to the chart sheet only are its count of figures, the length of a claim and the word
 "Source:". A real page keeps the words of today. The unit plot has its own checks
-of count, order, geometry, marks, touch, keys, key, motion and fallbacks. The
+of count, order, geometry, marks, touch, keys, key, hold, links, motion and
+fallbacks. The
 checks of the bound clone items of the list in the browser, up to 20,000. No file
 holds an issue that is not real.
+
+With 20,000 items on a CPU four times slower, the kit had two `:has()` rules
+that searched the whole page: one on the body, for the room of the action bar,
+and one on the root, for the pinned Sync line. The longest task of the load
+then took 2.9 s, and a pointer that crossed the grid gave tasks of about 80 ms.
+With one of the two rules the load took 1.9 s and the tasks 52 to 57 ms. With
+none the load takes 0.7 to 0.8 s, and no task takes more than 50 ms while the
+grid moves. Rule 6 comes from that.
 
 ### Known limits
 
@@ -1069,12 +1158,12 @@ holds an issue that is not real.
 - `/factory/work` has no record on the live site. The two lists of `/factory`
   are today's work list.
 - The rows of `real-work` are 33 of 1,367. The search finds only these rows.
-- The fold of `real-grid` has 1,367 lines, and the page has 418 kB of HTML. The
+- The fold of `real-grid` has 1,367 lines, and the page has 429 kB of HTML. The
   bound holds for the grid only: the HTML gets longer with the list.
 - In print a grid that scrolls has no keys at its two ends. A list of 20,000
   items prints with very small squares.
-- An answer stays if the reader then moves the grid, so its square can be out of
-  view.
+- An item stays held if the reader then moves the grid, so its square can be out
+  of view.
 - In Flight Deck at 360 px the two keys of the row almost touch.
 - Only HOME-1244 has its issue page. The sheet of each other row holds the facts
   of the list and is almost empty.
@@ -1175,8 +1264,9 @@ and as many `li.row` as a panel shows first.
 
 The Sync line says "Offline", "since 09:08", and the changes that wait. While the
 connection is off, `[data-pin]` stands on `section.live` when its head is over the
-window, and the line is fixed at the top edge, 40 px high. `scroll-padding-top` of
-48 px then keeps a control that gets the focus clear of it. Each part shows its
+window, and the line is fixed at the top edge, 40 px high. `pieces.js` then sets
+`data-pinned` on the root, and `scroll-padding-top` of 48 px keeps a control that
+gets the focus clear of the line. Each part shows its
 age in ink with no mark. Only a part that was late before the loss keeps its
 triangle. When the connection is back, the line says "Sending" and then "Live"
 at the top edge. It goes back to its place 2 s after its last news.

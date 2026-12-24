@@ -191,6 +191,10 @@ piece in both bindings, and a screenshot comparison keeps them equal.
 9. **Motion belongs to the piece.** A page declares no animation. The kit
    binds each move to a piece, and one root attribute selects the level
    (section 8.1).
+10. **A change costs its own part.** No style rule searches the whole page
+    when one part changes. A `:has()` on the root, the body or the page uses
+    child steps only, or the script sets an attribute on the root (section 13,
+    the list of a unit plot).
 
 ### 5.3 Catalog
 
@@ -541,7 +545,8 @@ colour rule: the interface is ink, and colour belongs to data.
 | Fill | Meter | The cells fill in order |
 | Pin | Presence, Ballot | A new person or choice drops in |
 | Scrub | Chart, Meter | A touch shows the value under the finger, on every chart form. Small multiples answer together. Every level has it |
-| Nudge | Unit plot | After a tap, the end of a slide or a key, the page scrolls by the smallest amount that shows the whole answer. It never moves under a finger |
+| Nudge | Unit plot | After a tap, a click, the end of a slide or a key, the page scrolls by the smallest amount that shows the whole answer. It never moves in a peek or under a finger |
+| Thread | Unit plot | A press holds a square. A line draws from it to each linked item in 240 ms, and the other squares fade in 120 ms. At Quiet the lines fade in. A release fades the squares back |
 | Sort | Table | The rows slide to their new order in 200 ms |
 | Step | Story | The scroll selects one step. The figure goes to the state of that step, forward or back |
 | Sheet | Rows | A row grows into a sheet of its own, and the sheet closes back into the row. It takes 240 ms to open and 200 ms to close, at Quiet and at Plotted (D18) |
@@ -844,10 +849,14 @@ in P1:
 - A unit plot answers a touch with its item, and the answer is in sight.
 - A unit plot has a greatest height, and its square has a smallest size. A
   list that does not fit scrolls. The plot does not grow with its list.
+- An answer with a link holds on a press, and a second press lets it go. A
+  pointer that only moves does not change a held answer.
+- For the one item that a reader holds, a chart can draw lines of 1 px in ink
+  to its linked items, and fade its other marks.
 
 The first mock did not hold the second rule. It kept its height with smaller
 squares, and after about 5,600 items it grew taller. The second pass of round
-seven holds both rules. The grid is 260 px high at most on a phone, and
+seven holds the first two rules. The grid is 260 px high at most on a phone, and
 130 px in a wide window and in the dense form. A square is 6 px or more. A
 list that does not fit scrolls sideways from its newest end, and a row under
 the grid moves it and names the first and the last issue in view. After a
@@ -855,6 +864,19 @@ touch the page moves until the whole answer shows. State D of the round shows
 the form that scrolls with the real list: 881 of the 1,367 issues are in view
 in 125 px. On a phone the grid of the story fits 1,850 issues, so it scrolls
 in about two weeks at the rate of today.
+
+Joe judged the second pass on the same day: it looks great, and the touch is
+slick. With a mouse the answer followed the pointer, so a reader could not
+reach its link. Joe asked for a square that a reader selects and deselects,
+and for a graph from one task to its related things. The third pass of round
+seven builds the third and the fourth rule. A tap or a click holds a square,
+and four things let it go: a press on it again, a cross in the answer,
+Escape, and a press outside the chart. A held issue shows its thread: a ring
+and a line for each linked issue, the other squares at 30%, and a row of
+buttons that walks the thread. An issue is linked to each issue whose key
+stands in its title or its description. Only the keys leave a description:
+Joe agreed to that for the private page of the round. Joe's verdict on the
+third pass is open.
 
 The other options were the grid with the colours of C, where only the open
 work has colour, and the bars alone. Before the mock, one more option was the
@@ -935,7 +957,8 @@ the landing page, runbooks, the join page and two Grimoire themes.
 | A sheet has one height | Round six: the sheet of a row with few facts is almost empty on a phone. Open. The sheet needs a height that follows its content, or the list must load the whole record |
 | A line has no time scale | Round six: a line puts its rows at equal steps, so a day that the data does not have takes no space. Open. The line form needs a time scale before P2 |
 | The grey of a unit plot | Round seven: the context grey of the Survey charts has 2.83:1 on the light ground, too weak for a ring of 1 px. The unit plot uses the line grey, with 4.03:1. That is more than the 3.17:1 of the Eosine pink, and the guide wants the focal data to have the most contrast. Open. P1 sets one grey for context marks, or a rule for thin marks |
-| The list of a unit plot | Round seven: the bound holds for the grid. The page still has one line of HTML for each item, about 300 bytes. With 20,000 items the load has one task of 1.5 s on a CPU four times slower. Open. A page with a long list needs a rule before P2: the newest part in the page, and the rest from a file |
+| The list of a unit plot | Round seven: the bound holds for the grid. The page still has one line of HTML for each item, about 300 bytes. With 20,000 items the load has one task of 0.7 to 0.8 s on a CPU four times slower. The same build took 1.9 s with one `:has()` rule that searched the whole page, and 2.9 s with two: rule 10 of section 5.2 comes from that. Open. A page with a long list needs a rule before P2: the newest part in the page, and the rest from a file |
+| The links of a unit plot | Round seven: a link is a key that the title or the description of an issue names. Such a link has no kind, and a mention can be wrong. 723 of the 1,367 issues have none. Open. A product page needs the links that the tracker keeps, and a word for the kind of each |
 | The frame of a list before its data | Round eight: the frame of a list that waits has the rows of the sample page, and a claim keeps its lines only if the page has them before the data. Open. A host that sends the page before its data must send the number of rows and the lines of each claim. The block contract needs that field before P4 |
 | The cause of a failure | Round eight: a failed part gives the words of the host, such as "The server gave an error (502)." They help the person who runs the server more than a reader. Open. The kit needs a short list of causes in the words of a reader before P2 |
 | A late list on a phone | Round eight: the age of a late list stands at the list, under the first screen, and the counts on its tabs are as old as its rows. Open. Rule 3 of section 8.2 keeps the mark at the part |
@@ -988,14 +1011,16 @@ the landing page, runbooks, the join page and two Grimoire themes.
 - **The unit plot.** [survey-round-7.html](survey-round-7.html) draws one
   square for each of 1,367 issues from a plain list, in 255 px on a phone.
   Its dense form is 125 px high and scrolls sideways, with 881 issues in
-  view. The form added 8.4 kB to the pieces and 2.2 kB to the motion layer.
-  With a fourth real page the real checks passed 236 states with 0 failures:
-  each square agrees with its item, and a touch, a pull, the keys, the two
-  buttons and the key give the facts of the list. On a phone a list of
-  20,000 items gives the height of a list of 2,000: 258 px, and 125 px in
-  the dense form. Each of 77 planted faults was seen by its check. On a
-  phone the story is 4,392 px long with the grid, and 3,686 px with the
-  dense grid.
+  view. A press holds a square, and a held issue shows a line to each issue
+  that it is linked to. The form added 10.9 kB to the pieces and 3.4 kB to
+  the motion layer. With a fourth real page the real checks passed 285 states
+  with 0 failures: each square agrees with its item, and a touch, a pull, the
+  keys, the two buttons and the key give the facts of the list. The rings,
+  the lines and the row of a thread agree with the links of the list. On a
+  phone a list of 20,000 items gives the height of a list of 2,000: 258 px,
+  and 125 px in the dense form. Each of 107 planted faults was seen by its
+  check. On a phone the story is 4,436 px long with the grid, and 3,730 px
+  with the dense grid.
 - **The data states.** [survey-round-8.html](survey-round-8.html) shows a
   console while its data loads, with no data, with late data, without a
   connection and with two failed parts, and a report with no host that tells

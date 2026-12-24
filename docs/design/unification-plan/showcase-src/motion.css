@@ -125,6 +125,7 @@
     :is([data-sync="syncing"] .sync-mark, .load[data-state="loading"]::before) { animation: m-pulse calc(900ms * var(--m-scale, 1)) ease-in-out infinite; }
 
     :is(.chart-svg :is(.bar, .point), .meter-cells i) { transition: opacity var(--t-fast); }
+    .chart-marks { transition: opacity calc(120ms * var(--m-scale, 1)); }
     :is(.m-hair, .m-readout) { transition: transform calc(90ms * var(--m-scale, 1)) var(--e-out); }
   }
 }

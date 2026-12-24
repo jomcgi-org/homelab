@@ -350,7 +350,9 @@ square for each of 1,367 issues, and on a phone that grid is about 1,000 px
 high. Here the same squares take 255 px, under the four counts. Joe took the
 grid on two conditions (D20), and a second pass built them: the grid has a
 greatest height at any number of issues, and a touch brings its answer into
-sight.
+sight. Joe found that the second pass looks great, and asked for two more
+things. A third pass built them: a reader can hold a square and let it go,
+and a held issue shows its thread, the issues that it is linked to.
 
 | State | The first part of the story shows |
 | --- | --- |
@@ -369,13 +371,16 @@ the four counts and a list of the issues, and no script.
 | The squares | Time goes from left to right. The oldest issue is at the top left, and the newest in the last column |
 | The marks | A full square reached its next stage, and a hollow one did not. The hue says if the work is open. B needs two hues and a grey, C one hue and a grey |
 | The key | The four counts stand over the grid, in the order of the page of today. Each is a button: a press fades the other states, and a second press ends that |
-| A touch | A tap or a sideways drag reads the grid, and a vertical drag scrolls the page. A ring marks the square. The answer stands under the grid in a place of fixed height: the state, the key, the days, the title on two lines at most, and a link to the issue page of the live site |
+| A peek | A mouse over the grid, or a finger that slides, reads each square on its way, and a vertical drag scrolls the page. A ring of one line marks the square. The answer stands under the grid in a place of fixed height: the state, the key, the days, the title on two lines at most, and a link to the issue page of the live site |
+| A hold | A tap or a click holds a square. Its ring gets a second line, and a cross shows in the answer. A mouse that moves then changes nothing, so the reader can reach the link. Four things let the square go: a press on it again, the cross, Escape, and a press outside the chart |
+| The thread | A held issue shows the issues that it is linked to. Each gets a ring and a straight line of 1 px in ink, and the other squares fade to 30% of their colour. Time goes from left to right, so older work is to the left. A peek shows the lines without the fade. The grid draws 12 lines at most, and the answer says so if an issue has more |
+| The row | The linked issues stand under the answer as buttons, in the order of the list, each with the mark of its state. A press holds that issue, so a reader walks a thread step by step. An issue with no link says "No linked issue." |
 | The bound | The grid is never higher than 260 px on a phone, and a square is never smaller than 6 px. A list that fits shows whole, with the largest square that fits. A longer list keeps squares of 6 px, opens at its newest end and scrolls sideways. A row under it has the buttons Older and Newer, and the keys of the first and the last issue in view |
-| A touch on a grid that scrolls | A sideways drag moves the grid, so only a tap reads. A tap at an edge of the view moves the grid by 6 px at most, so the ring shows whole |
-| The answer in sight | After a tap, the end of a slide or a key, the page moves by the smallest amount that shows the whole answer. It moves smoothly at Quiet and above, and never under a finger |
-| The keys | Left and Right go by one column, Up and Down by one square. Home and End go to the first and the last square, Enter follows the link, and Escape ends the answer. A grid that scrolls follows the current square |
-| The draw | At Plotted the grid draws once, from the oldest square to the newest, in 700 ms |
-| Without script | The table of the four counts, and a fold with one line for each issue: its state, its key as a link, its title and its days. The list scrolls in a box of 420 px |
+| A touch on a grid that scrolls | A sideways drag moves the grid, so only a tap reads, and the tap holds its square. A tap at an edge of the view moves the grid by 6 px at most, so the ring shows whole. A line to an issue out of view ends at the edge of the view. A press on that issue in the row brings it into view |
+| The answer in sight | After a tap, a click, the end of a slide or a key, the page moves by the smallest amount that shows the whole answer. It moves smoothly at Quiet and above, and never in a peek or under a finger |
+| The keys | Left and Right go by one column, Up and Down by one square. Home and End go to the first and the last square. A key holds the square that it reaches. Enter follows the link, and Escape lets the square go. A grid that scrolls follows the current square |
+| The draw | At Plotted the grid draws once, from the oldest square to the newest, in 700 ms. Each line of a thread draws from the held square in 240 ms. At Quiet the lines fade in over 120 ms, and at Still they cut |
+| Without script | The table of the four counts, and a fold with one line for each issue: its state, its key as a link, its title and its days. The list scrolls in a box of 420 px. A line does not say its links |
 
 | Window | A square | Columns by rows | The grid | Issues that fit | In the dense form |
 | --- | --- | --- | --- | --- | --- |
@@ -396,17 +401,19 @@ dark. More pictures show [the marks, six times larger](evidence/survey-grid-mark
 [the draw](evidence/motion-real-grid-draw.webp),
 [a finger on the grid](evidence/motion-real-grid-scrub.webp),
 [one height at 1,367, 5,000 and 20,000 items](evidence/survey-grid-bound.webp),
-[a pull to the oldest issue](evidence/motion-real-grid-pan.webp) and
-[the page as it moves to the answer](evidence/motion-real-grid-nudge.webp).
+[a pull to the oldest issue](evidence/motion-real-grid-pan.webp),
+[the page as it moves to the answer](evidence/motion-real-grid-nudge.webp),
+[the grid at rest, in a peek and in a hold](evidence/survey-grid-thread.webp) and
+[a hold, a step in the row and a release](evidence/motion-real-grid-thread.webp).
 
 **Where each state is better**, for a reader on a phone:
 
 | State | Better at | Weaker at |
 | --- | --- | --- |
 | A Bars | The four counts to scale: at one look, 993 is much more than 287. The story is 4,009 px long, and the next part starts 690 px down the page | The single issue. Nothing in this part opens one, and the signature of the page of today is gone |
-| B Grid | The whole project with its pattern. The work in review stands in the middle, the work of today at the right edge, and the stopped issues lie over the whole grid. A touch opens each issue. Pink means shipped here, and merged in the charts below | The length and the weight. The story is 4,392 px long, and the next part starts at 1,074 px. 993 pink squares are the loudest thing on the page. A square is smaller than a finger, so a reader slides to one issue |
+| B Grid | The whole project with its pattern. The work in review stands in the middle, the work of today at the right edge, and the stopped issues lie over the whole grid. A touch opens each issue, and a hold shows how far back its work goes. Pink means shipped here, and merged in the charts below | The length and the weight. The story is 4,436 px long, and the next part starts at 1,118 px. 993 pink squares are the loudest thing on the page. A square is smaller than a finger, so a reader slides to one issue. 723 issues have no linked issue, and the grid does not say which ones before a touch |
 | C Grid, ink | The question of what is open now: 87 squares with colour among 1,280 grey ones. The sheet is calmer | The headline. It says 993 shipped, and those squares are the quiet ones. Shipped and Stopped differ only by their form. Pink means open in the grid, and merged in the charts below it |
-| D Grid, dense | A page that a person opens many times a day. The newest issues stand first. The story is 3,686 px long, and the next part starts at 936 px | One exact issue. A square is 6 px, and a slide moves the grid, so a reader corrects a tap with a second tap. At the start 486 of the 1,367 issues are out of view |
+| D Grid, dense | A page that a person opens many times a day. The newest issues stand first. The story is 3,730 px long, and the next part starts at 980 px | One exact issue. A square is 6 px, and a slide moves the grid, so a reader corrects a tap with a second tap. At the start 486 of the 1,367 issues are out of view, so a thread can show only a part of its lines |
 
 **The creative lead recommends the grid, with the colours of B, for the
 story.** The chart rule of the house gives the leading colour to the claim,
@@ -421,6 +428,25 @@ got smaller as the list got longer, down to 3 px, and past about 5,600 issues
 the grid got taller. Its answer stood under the first screen of the app. The
 second pass holds both conditions. State D shows the form that scrolls, with
 the real list.
+
+**Joe judged the second pass on 2026-12-24: it looks great, and the touch is
+slick.** Joe named one fault and one wish. With a mouse the answer followed
+the pointer, so it changed on the way to its own link, and a reader could not
+press Open. The wish was a task that stands out, with a graph to its related
+things. The third pass gives the grid three states
+([diagram](showcase-src/HOOKS.md#peek-hold-and-release)) and the thread.
+
+| State | How a reader gets there | The grid shows |
+| --- | --- | --- |
+| Rest | The page opens, or a release | The hint in the place of the answer |
+| Peek | A mouse over a square, or a finger that slides | A ring of one line, the answer, and the lines of the thread |
+| Hold | A tap, a click or an arrow key | A ring of two lines, the answer with a cross, the thread, and the other squares at 30% |
+
+The grid shows one step of a thread: the issues that the held issue names,
+and the issues that name it. The links join 644 issues into 163 groups, and
+the largest group has 164 issues. A graph of a whole group would mark an
+eighth of the grid, so the row lets a reader walk a thread step by step.
+Joe's verdict on the third pass is open.
 
 **What the form asked of the kit.**
 
@@ -441,9 +467,17 @@ the real list.
 - A grid that scrolls needs the sideways drag. The motion layer read each
   such drag as a slide over the chart. Where a grid scrolls it now leaves the
   drag to the browser, and only a tap reads.
+- An answer with a link needs a hold. Each chart of the kit answers a mouse
+  that moves, and the unit plot is the first form with a link in its answer.
+  The other forms keep the answer that follows the pointer.
+- A thread needs lines in ink over the marks of a chart. The house rule holds:
+  the interface is ink, and colour is data. A line is 1 px, has no colour, and
+  shows only for the one item that a reader chose.
+- A link is one attribute on a line of the list, and the piece reads it in
+  both directions. The author writes each link once, and no script.
 
 The pieces grew by 6.4 kB and the motion layer by 1.2 kB. The second pass
-added 2.0 kB and 1.0 kB.
+added 2.0 kB and 1.0 kB, and the third pass 2.5 kB and 1.2 kB.
 
 The data of today has three oddities, and the grid copies them. 189 shipped
 issues have no merge day, and three stopped issues have one. No day in the
@@ -452,35 +486,63 @@ titles are left out of the files: three name a cluster node, and two a
 scratch path of a machine. Their squares keep the key, the state and the
 days.
 
-The round has seven limits. The grid is a copy of one moment and loads no
-data. At 1360 px the last 60 px of the frame stay free, because a square has
-a whole number of pixels. The answer still stands under the first screen of
-the app, so the first tap moves the page: by 191 px in D and by 311 px in B,
-in a frame 700 px high. In a grid that scrolls a slide does not read, so a
-reader corrects a tap with a second tap, and an answer stays when the reader
-moves the grid away from its square. The bound holds for the grid only: the
-fold has one line for each issue, and the page has 418 kB of HTML today. The
-hint says "Touch a square" also to a reader with a mouse. The checks ran in
-headless Chromium only, with no finger on glass and no screen reader: the
-feel of a pull is not tested, and a hand that comes from below can cover the
-answer while a finger slides.
+The links come from the capture that the round already had. An issue is
+linked to each issue of the grid whose key stands in its title or its
+description, and only those keys are in the files. 591 such mentions make 553
+links. 644 issues have a link and 723 have none. No issue has more than 10.
+
+The round has these limits:
+
+- **The data.** The grid is a copy of one moment and loads no data. A link is
+  a mention in the words of an issue: it has no kind, and a mention can be
+  wrong.
+- **The first tap.** The answer still stands under the first screen of the
+  app, so the first tap moves the page: by 178 px in D and by 298 px in B, in
+  a frame 700 px high.
+- **The place of the answer at rest.** It is 180 px high on a phone and holds
+  one line, the hint. It keeps that height so that the page under it does not
+  move at a touch.
+- **The thread.** Two linked issues that stand side by side have no line
+  between them, because their rings touch. A long row scrolls sideways, and
+  only a cut button says that it goes on. In dark the edge of a hollow square
+  almost goes when the grid fades.
+- **A grid that scrolls.** A slide does not read, so a reader corrects a tap
+  with a second tap. A held answer stays when the reader moves the grid away
+  from its square.
+- **The size.** The bound holds for the grid only: the fold has one line for
+  each issue, and the page has 429 kB of HTML today. At 1360 px the last
+  60 px of the frame stay free, because a square has a whole number of
+  pixels.
+- **The words.** The hint says "Touch a square" also to a reader with a
+  mouse. Without script a line of the fold does not say its links.
+- **The checks.** They ran in headless Chromium only, with no finger on glass
+  and no screen reader: the feel of a pull is not tested, and a hand that
+  comes from below can cover the answer while a finger slides. The checks of
+  the hold and the thread ran in B and D. C has the same script with other
+  colours.
 
 ### How to judge round seven
 
-1. **Open the file on the phone.** It starts at D Grid, dense. On a wide
-   screen it opens with the first screens of the four states side by side,
-   at phone size.
-2. **Pull the grid sideways**, to the oldest issue. Then press **Newer**
-   under it.
-3. **Tap a square.** The page moves until the whole answer shows, and
-   **Open** goes to the page of the issue on the live site.
-4. **Press In review** over the grid. Only those squares stay. Press it
+1. **Open the file on the phone.** It starts at B Grid: all 1,367 issues in
+   255 px. On a wide screen it opens with the first screens of the four
+   states side by side, at phone size.
+2. **Tap a square.** The grid holds it: a ring, its issue under the grid, and
+   a line to each issue that it is linked to. Tap other squares until one
+   has lines.
+3. **Press a button in the row** under the issue. The grid holds that issue,
+   and its row has the way back.
+4. **Let it go.** Tap the held square again, or press the cross.
+5. **Draw a finger over the grid.** Each square answers on the way, and the
+   grid holds the last one when the finger lifts.
+6. **Use a mouse**, if a computer is near. Move over the grid, click a
+   square, and go to **Open**: the answer stays. Escape lets the square go.
+7. **Press In review** over the grid. Only those squares stay. Press it
    again.
-5. **Step back to B** with the arrow: all issues in view, in 255 px. Draw a
-   finger over the grid.
-6. **Switch to dark.**
-7. **Say if the bound is right**: the size of the smallest square, the row
-   under the grid, and the move of the page to the answer.
+8. **Go to D** with the arrow. Pull the grid sideways to the oldest issue,
+   press **Newer** under it, and hold a square there.
+9. **Switch to dark.**
+10. **Say if the hold and the thread are right**: the ways to let go, the
+    lines, the fade and the row.
 
 ## Round eight: the states between
 
@@ -624,7 +686,7 @@ sample or real content, phone first.
 | --- | --- | --- | --- |
 | 1 | Motion | Joe's favourite sites feel clean because of how they move. Round one had almost no motion | Round two, ready now. Round three adds the story page |
 | 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five showed each chart form of the house at 390 px, at two densities. Joe took the split (D19) |
-| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six showed three live pages rebuilt in Survey, each beside a picture of the page of today. Joe found that all three hold. The next look was a compact grid for the story, and round seven shows it in four states. Joe took the grid with the colours of B (D20), and a second pass made it bounded |
+| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six showed three live pages rebuilt in Survey, each beside a picture of the page of today. Joe found that all three hold. The next look was a compact grid for the story, and round seven shows it in four states. Joe took the grid with the colours of B (D20), and a second pass made it bounded. A third pass lets a reader hold a square and see its thread of linked issues |
 | 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
 | 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Round eight, ready now: a console in five states and a report with no host, with the move between the states. Joe chose this look on 2026-12-24 |
 | 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |

@@ -631,15 +631,21 @@
       return i <= last ? i : end && x - end < y - 1 - (last % rows) ? i - rows : last;
     };
     units.paint = () => {
-      const { now, only = false } = units;
+      const { now, only = false, held, near } = units;
       states.forEach(({ state, button }, k) => {
         button.setAttribute('aria-pressed', state === only);
         p.marks.children[k].toggleAttribute('data-off', only && state !== only);
       });
+      p.marks.toggleAttribute('data-thread', held && near.length > 0);
       p.front.replaceChildren();
       if (now < 0) return;
-      S(p.front, 'path', { class: 'unit-now', d: square(now, -4, pitch + 7) });
-      draw(p.front, items[now].state, square(now));
+      const all = [now, ...near], put = (n, d) => S(p.front, 'path', { class: `unit-${n}`, pathLength: 1, d });
+      // Rings cover its ends.
+      const mid = (i) => [i / rows | 0, i % rows].map((v) => v * pitch + (pitch >> 1) - 0.5);
+      for (const i of near) put('line', `M${mid(now)}L${mid(i)}`);
+      put('now', square(now, -4, pitch + 7));
+      put('ring', (held ? all : near).map((i) => square(i, -1.5, pitch + 2)).join(''));
+      for (const i of all) draw(p.front, items[i].state, square(i));
     };
     units.paint();
     if (!flow) {
@@ -669,8 +675,12 @@
   }
   /** Its key is from the table, its answer from the list. */
   function initUnits(box, table) {
-    const items = $$('li', document.getElementById(table.dataset.list)).map((li) => ({ li, state: li.dataset.state, key: $('a', li).textContent }));
-    const key = h('div', 'unit-key'), answer = h('div', 'unit-answer'), hint = h('p', '', table.dataset.hint);
+    const items = $$('li', document.getElementById(table.dataset.list)).map((li) => ({ li, state: li.dataset.state, key: $('a', li).textContent, links: new Set() }));
+    // Links go both ways.
+    const place = new Map(items.map((it, i) => [it.key, i]));
+    items.forEach(({ li, links }, i) => li.dataset.links?.split(' ').forEach((name) => { const to = place.get(name) ?? i; if (to !== i) links.add(to) && items[to].links.add(i); }));
+    const key = h('div', 'unit-key'), answer = h('div', 'unit-answer'), hint = h('p', '', table.dataset.hint), clear = h('button', 'unit-clear');
+    clear.ariaLabel = 'Clear the selection';
     const marked = (tag, state, ...parts) => { const el = h(tag, 'unit-mark'); el.dataset.state = state; el.append(...parts); return el; };
     const states = $$('tbody tr', table).map((tr) => {
       const { state } = tr.dataset, [name, count] = [...tr.cells].map((c) => c.textContent), button = marked('button', state, h('b', '', count), h('span', '', name));
@@ -679,18 +689,22 @@
       return { state, name, button };
     });
     const units = box.units = {
-      items, states, last: items.length - 1, now: -1,
+      items, states, last: items.length - 1, now: -1, held: false, near: [],
       /** Shows an item, or the hint for -1. It returns the words to say. */
-      show(i) {
-        units.now = i;
-        units.paint();
+      show(i, held = false) {
+        const links = [...items[i]?.links ?? []], n = links.length, near = links.sort((a, b) => Math.abs(a - i) - Math.abs(b - i)).slice(0, 12);
+        Object.assign(units, { now: i, held, near }).paint();
         if (i < 0) return answer.replaceChildren(hint);
         const { li, state, key: id } = items[i], { name } = states.find((s) => s.state === state), title = $('span', li)?.textContent ?? '';
-        const open = $('a', li).cloneNode(), days = $$('small', li).map((el) => el.textContent);
-        open.className = 'btn';
-        open.append(`Open ${id}`);
-        answer.replaceChildren(marked('p', state, h('b', '', name), h('code', '', id)), h('p', 'unit-title', title), h('p', '', days.join('\n')), open);
-        return [name, id, ...days, title].join(' · ');
+        const count = `${n || 'No'} linked issue${n > 1 ? 's' : ''}`, row = h('p', 'unit-links', n ? '' : `${count}.`), self = marked('span', state);
+        if (n) row.append(...[i, ...near].sort((a, b) => a - b).map((k) => {
+          const { li, state, key } = items[k];
+          return k === i ? self : Object.assign(marked('button', state, key), { value: k, ariaLabel: `${key}, ${$('b', li).textContent}` });
+        }));
+        const open = Object.assign($('a', li).cloneNode(), { className: 'btn', textContent: `Open ${id}` }), days = $$('small', li).map((el) => el.textContent);
+        answer.replaceChildren(marked('p', state, h('b', '', name), h('code', '', id), n > 12 ? `12 of ${n} linked` : ''), h('p', 'unit-title', title), h('p', '', days.join('\n')), open, row, held ? clear : '');
+        requestAnimationFrame(() => { row.scrollLeft = self.offsetLeft - row.clientWidth / 2; });
+        return [name, id, ...days, count, title].join(' · ');
       },
     };
     answer.append(hint);
@@ -1021,6 +1035,8 @@
     });
   }
 
+  /** The live sections whose Sync line stands at the top edge now. */
+  const pinned = new Set();
   function initSync(frame, host) {
     const word = $('.sync-word', frame), detail = $('.sync-detail', frame);
     let rev = 128, acked = 0, hold = 0;
@@ -1040,7 +1056,14 @@
       pin();
     };
     // Offline, the line stays at the top edge while its section is in view.
-    const pin = () => frame.toggleAttribute('data-pin', !!(frame.dataset.sync === 'offline' || hold) && rect($('.live-head', frame)).top < 0 && rect(frame).bottom > 40);
+    // The root says that a line is pinned: its scroll padding keeps a control clear of it.
+    const pin = () => {
+      const on = !!(frame.dataset.sync === 'offline' || hold) && rect($('.live-head', frame)).top < 0 && rect(frame).bottom > 40;
+      frame.toggleAttribute('data-pin', on);
+      if (on) pinned.add(frame);
+      else pinned.delete(frame);
+      root.toggleAttribute('data-pinned', pinned.size > 0);
+    };
     addEventListener('scroll', pin, { passive: true });
     host.connection.subscribe(render);
     host.actions.subscribe(render);

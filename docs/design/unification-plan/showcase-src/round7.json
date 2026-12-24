@@ -2,7 +2,7 @@
  "base": "survey",
  "file": "survey-round-7",
  "title": "Survey, round seven: the grid of the story",
- "search": "An explorer of one page design, called Survey, on the factory story of jomcgi.dev. The first state shows the 1,367 issues of the project as one bar and four ranked bars. The second and the third state show them as a small grid with one square for each issue, in two sets of colours. The fourth state shows the newest issues in a lower grid that scrolls back to the first one. A touch on a square gives its issue. Choose a state (bars, grid, grid in ink, or dense grid), light or dark, and phone or desktop. The content is real, from 23 December 2026.",
+ "search": "An explorer of one page design, called Survey, on the factory story of jomcgi.dev, with real content from 23 December 2026. It shows the 1,367 issues of the project as bars, as a small grid with one square for each issue in two sets of colours, and as a lower grid that scrolls. A tap or a click on a square holds it: its issue stays under the grid, and lines go to the issues that it is linked to. Choose a state (bars, grid, grid in ink, or dense grid), light or dark, and phone or desktop.",
  "pages": ["real-story"],
  "pageAttrs": {
   "real-story": { "data-motion": "plotted" },
@@ -13,7 +13,7 @@
   "noun": "state",
   "plural": "states",
   "count": "four",
-  "start": "dense",
+  "start": "grid",
   "startWide": "ten",
   "gap": 10,
   "screens": true,
@@ -25,7 +25,7 @@
    "lineage": "Taken from"
   },
   "content": "Real content of jomcgi.dev, 23 December 2026.",
-  "gridNote": "First screens of one story in four states, at 390 px. Choose one to open it. In the three grids, touch a square."
+  "gridNote": "First screens of one story in four states, at 390 px. Choose one to open it. In the three grids, tap or click a square to hold it."
  },
  "variants": [
   {
@@ -37,7 +37,7 @@
    "moves": [
     "One bar shows the shipped share of all issues.",
     "Four ranked bars show the four states, the largest first. A tap on a bar says its count.",
-    "The next part, The numbers, starts 690 px down the page. With the grid it starts at 1,074 px."
+    "The next part, The numbers, starts 690 px down the page. With the grid it starts at 1,118 px."
    ],
    "bestFor": "The four counts. The bars are drawn to scale, so the reader sees that 993 is much more than 287.",
    "weakestAt": "The single issue. The bars do not show which issue is where, and nothing on this part of the page opens one. The signature of the page of today is gone.",
@@ -55,14 +55,17 @@
    "moves": [
     "Time goes from left to right. The newest issues stand in the last columns.",
     "A full square reached its next stage, a hollow square did not. Pink is shipped, blue is open, grey is stopped.",
-    "Touch a square, or draw a finger over the grid. The issue shows under the grid, with a link to its page.",
+    "A mouse, or a finger that slides, reads each square on its way. A tap or a click holds a square: its issue stays under the grid, and you can reach the link to its page.",
+    "A held square shows its thread: a ring and a line for each linked issue, while the other squares fade to 30%. Older issues are to the left, later ones to the right.",
+    "The row under the issue has the same linked issues as buttons. Press one to hold that issue, and walk the thread.",
+    "To let a square go, press it again, press the cross or Escape, or press outside the chart.",
     "Press a count over the grid to see only the squares of that state. Press it again to see all.",
     "On a phone the grid keeps this size: it is never higher than 260 px. From 1,851 issues it scrolls as D does."
    ],
-   "bestFor": "The whole project at one look, with its pattern. The work in review stands in the middle, the work of today at the right edge, and the stopped issues lie over the whole grid.",
-   "weakestAt": "The length and the weight. The story is 383 px longer than with the bars, and 993 pink squares are the loudest thing on the page. A square is 7 px, much smaller than a finger, so a reader who wants one issue must slide to it.",
-   "ruleChanges": "A chart can have one mark for each item. Four states then need two hues and a grey, each full or hollow.",
-   "type": "At 390 px the grid is 255 px high and the story is 4,392 px long. At 1360 px the grid is 129 px high.",
+   "bestFor": "The whole project at one look, with its pattern. The work in review stands in the middle, the work of today at the right edge, and the stopped issues lie over the whole grid. A held issue also shows how far back its work goes.",
+   "weakestAt": "The small square, and the issues with no thread. A square is 7 px, much smaller than a finger, so a reader who wants one issue must slide to it. 723 of the 1,367 issues have no linked issue, and nothing on the grid says which ones before a touch. The story is 427 px longer than with the bars, and 993 pink squares are the loudest thing on the page.",
+   "ruleChanges": "A chart can have one mark for each item. Four states then need two hues and a grey, each full or hollow. For the one item that a reader holds, the chart can draw straight lines in ink over its marks.",
+   "type": "At 390 px the grid is 255 px high and the story is 4,436 px long. At 1360 px the grid is 129 px high.",
    "lineage": "The grid of the page of today, which is about 1,000 px high on a phone, and the frame of the charts of round five."
   },
   {
@@ -75,7 +78,7 @@
    "moves": [
     "Pink marks the open work: a full square is in review, a hollow one is at work.",
     "Shipped is a full grey square, Stopped a hollow grey one.",
-    "Touch, keys, and the counts over the grid are the same as in B."
+    "The hold, the thread, the keys, and the counts over the grid are the same as in B."
    ],
    "bestFor": "The question of what is open now. The 87 open issues stand out from 1,280 finished ones at once.",
    "weakestAt": "The headline. It says 993 shipped, and here those squares are the quiet ones. Shipped and Stopped differ only by their form, so the two read slower than in B. Pink means open here, and shipped or merged in the charts below it.",
@@ -94,14 +97,15 @@
     "The grid keeps its height of 125 px at any number of issues, and a square is never smaller than 6 px.",
     "Pull the grid sideways to see older issues, or press Older and Newer under it. A press moves it by one view less one column, and today one press reaches HOME-2.",
     "The two keys between the buttons name the first and the last issue in view.",
-    "Tap a square to read its issue. If the answer is under the screen, the page moves up until you see all of it.",
+    "Tap a square to hold it and to see its thread, as in B. If the answer is under the screen, the page moves up until you see all of it.",
+    "A line to an issue out of view ends at the edge of the grid. Press that issue in the row, and the grid brings it into view.",
     "Press a count to see only the squares of that state, also in the part out of view.",
     "The other charts of the page are in their dense form too: lower, with key values only."
    ],
-   "bestFor": "A console. The newest issues stand in view first, and the next part of the page starts at 936 px. In B it starts at 1,074 px.",
-   "weakestAt": "One exact issue. A square is 6 px, and a slide moves the grid in this form, so a reader corrects a tap with a second tap. At the start 486 of the 1,367 issues are out of view.",
+   "bestFor": "A console. The newest issues stand in view first, and the next part of the page starts at 980 px. In B it starts at 1,118 px.",
+   "weakestAt": "One exact issue. A square is 6 px, and a slide moves the grid in this form, so a reader corrects a tap with a second tap. At the start 486 of the 1,367 issues are out of view, so a thread can show only a part of its lines.",
    "ruleChanges": "The same as B. A chart with one square for each item also gets a greatest height and a smallest square. If its list does not fit, it scrolls sideways.",
-   "type": "At 390 px the grid shows 49 columns of 18 squares, and the story is 3,686 px long. At 1360 px all issues fit, and the grid is 129 px high as in B.",
+   "type": "At 390 px the grid shows 49 columns of 18 squares, and the story is 3,730 px long. At 1360 px all issues fit, and the grid is 129 px high as in B.",
    "lineage": "Grid B, with the dense form of round five."
   }
  ]

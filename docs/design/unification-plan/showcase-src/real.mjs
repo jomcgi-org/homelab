@@ -156,7 +156,7 @@ ${ranked.map(([k, v]) => `            <tr><th scope="row">${k}</th><td class="nu
   // Each issue is one square of a unit plot, and one line of the list under it.
   const grid = `      <figure class="figure">
         <figcaption class="claim"><b>${s.project.label.split(' ')[0]}</b> ${s.project.label.split(' ').slice(1).join(' ')}</figcaption>
-        <table class="table" data-chart="units" data-list="issues" data-hint="Touch a square to read its issue.">
+        <table class="table" data-chart="units" data-list="issues" data-hint="Touch a square to read its issue and see its links.">
           <caption>Issues by state</caption>
           <thead><tr><th scope="col">State</th><th scope="col" class="num">Issues</th></tr></thead>
           <tbody>
@@ -167,7 +167,7 @@ ${Object.entries(s.states).map(([k, v]) => `            <tr data-state="${STATE[
         <details class="units">
           <summary><span>${f.work.total} issues</span><span class="chev" aria-hidden="true"></span></summary>
           <ol id="issues">
-${units.map(([key, state, title, opened, merged]) => `<li class="unit-mark" data-state="${STATE[state]}">${link(issueUrl(key), key)} <b>${state}</b>${title && ` <span>${path(title)}</span>`} <small>opened ${opened}</small>${merged ? ` <small>merged ${merged}</small>` : ''}</li>`).join('\n')}
+${units.map(([key, state, title, opened, merged, links]) => `<li class="unit-mark" data-state="${STATE[state]}"${links ? ` data-links="${links.join(' ')}"` : ''}>${link(issueUrl(key), key)} <b>${state}</b>${title && ` <span>${path(title)}</span>`} <small>opened ${opened}</small>${merged ? ` <small>merged ${merged}</small>` : ''}</li>`).join('\n')}
           </ol>
         </details>
       </figure>

@@ -33,20 +33,24 @@ for (let args = process.argv.slice(2); args.length;) options[args.shift().replac
 const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 /** content/real-units.json: one array for each square of the grid of today, in
-    its order. A title with a marker stays empty, and the file counts it. */
+    its order. A title with a marker stays empty, and the file counts it. An
+    issue is linked to each other issue of the grid whose key stands in its
+    title or its description. Only those keys leave the description. */
 async function writeUnits({ url, at, squares, record }) {
   let empty = 0;
+  const place = new Map(squares.map(([key], i) => [key, i]));
   const units = squares.map(([key, state]) => {
     const issue = record(key), find = (kind) => issue.timeline.findLast((e) => e.kind === kind), merged = find('merged');
     if (issue.state !== state) throw new Error(`${key} is ${state} in the grid and ${issue.state} in its record`);
     const title = MARKER.test(issue.title) ? '' : issue.title;
     if (!title) empty += 1;
-    return [key, state, title, day(issue.timeline.find((e) => e.kind === 'opened').at), ...(merged ? [day(merged.at)] : [])];
+    const links = [...new Set(`${issue.title}\n${issue.description}`.match(/\b[A-Z]+-\d+\b/g))].filter((k) => k !== key && place.has(k)).sort((a, b) => place.get(a) - place.get(b));
+    return [key, state, title, day(issue.timeline.find((e) => e.kind === 'opened').at), ...(merged || links.length ? [merged ? day(merged.at) : ''] : []), ...(links.length ? [links] : [])];
   });
-  const head = { note: `Written by capture.mjs. One array for each square of the grid at the address, in its order: key, state, title, day opened, day merged. A title with a marker of the content scan is empty.`, url, at, count: units.length, emptyTitles: empty };
+  const head = { note: `Written by capture.mjs. One array for each square of the grid at the address, in its order: key, state, title, day opened, day merged or empty, the keys of the issues that it names. A title with a marker of the content scan is empty.`, url, at, count: units.length, emptyTitles: empty };
   const text = `${JSON.stringify(head, null, 1).slice(0, -2)},\n "units": [\n${units.map((u) => JSON.stringify(u)).join(',\n')}\n]}\n`;
   await writeFile(path.join(ROOT, 'content', 'real-units.json'), text);
-  console.log(`real-units.json ${units.length} units, ${empty} empty titles, ${text.length} bytes; marker in ${MARKER.exec(text) ?? 'no text'}`);
+  console.log(`real-units.json ${units.length} units, ${empty} empty titles, ${units.reduce((n, u) => n + (u[5]?.length ?? 0), 0)} links, ${text.length} bytes; marker in ${MARKER.exec(text) ?? 'no text'}`);
 }
 
 if (options['units-from']) {

@@ -913,8 +913,10 @@ built.
   round with one page has no row of page tabs. A Bars is `real-story`. B Grid
   and C Grid, ink show `real-grid` in its place, and C has `data-units="open"`
   on the root. D Grid, dense shows it with `data-density="dense"` and the colours
-  of B: 881 of the 1,367 issues are in view at 390 px, and the grid scrolls. On a
-  phone the round starts in the One view at D. A wide window starts with the first
+  of B: 881 of the 1,367 issues are in view at 390 px, and the grid scrolls. A tap
+  or a click holds a square in each of the three grids: its answer stays, straight
+  lines go to its linked issues, and the other squares fade to 30%. On a
+  phone the round starts in the One view at B. A wide window starts with the first
   screens of the four states, each 300 px wide or more from 1280 px on. A change of state starts at the top of the page. `build.mjs` writes
   `../survey-round-7.html` and `dist/survey-round-7-artifact.html`.
 - **Round eight.** `round8.json` shows the states between, at six states. A Loads
@@ -1006,8 +1008,16 @@ pixels, the largest pitch that fits, and one height of the figure from 5,000 on.
 a grid that scrolls it checks the end where it opens, the two keys at each
 place, the two buttons, a pull, a tap at both ends, the keys and print. It
 checks that a tap brings its answer into a window of 643 px, and that the page
-stays if the answer is in view or a finger is down. `--prove-real` plants the
-faults for them.
+stays if the answer is in view or a finger is down.
+For the hold it checks a mouse that peeks, holds and goes to the link, a finger
+that taps and slides, each way to release, and the keys. It reads the links from
+the list of the page in both directions and compares the rings, the ends of the
+lines and the buttons of the row with them, on 14 items or more. It checks that
+the other squares show at the faded share in a hold only, that the ink has 3:1 on
+them, that a release gives back the figure at rest to the pixel, that the place
+of the answer has one height, and that 40 links give 12 lines. At each motion
+level it reads the page in the task of the press, and compares each end with the
+`still` page. `--prove-real` plants the faults for them.
 `verify.mjs <direction> --states` checks the states of the data on the three
 pages of round eight, with a clock that the check turns. While a page loads, each
 box of fixed height and all above it keeps its place, and the layout shift is 0.
