@@ -217,7 +217,7 @@ R is report, E is explainer, D is decision, C is console, I is inline graphic.
 | Rows | A list of records that open in place | `/factory` rows, Hindsight cards | C |
 | Action bar | The decision buttons, fixed to the bottom edge on a phone | Nothing shared today | D C |
 | Live frame, Presence, Sync, Ballot, Dispatch, Action log, Payload | Shared state and typed actions (section 6) | Nothing today | D C |
-| Empty, Loading, Stale, Failed | What is missing and what to do | Only `/factory` has "Did not load" | all |
+| Empty, Loading, Stale, Failed | The states of a part of the data: what is missing and what to do (section 8.2) | Only `/factory` has "Did not load" | all |
 
 The audit lists these as missing on every surface: a shared decision card, a
 chart footer, the loading and failed marks, a sideways-scroll cue and a phone
@@ -326,13 +326,24 @@ interface BlockHost<S> {
   identity: { me(): { id: string; name: string } | null; can(right: "edit" | "act"): boolean };
   state: {
     get(): S;
-    watch(fn: (state: S, meta: { pending: number; online: boolean }) => void): () => void;
+    watch(fn: (state: S, meta: { pending: number; online: boolean; offlineSince?: number }) => void): () => void;
     change(recipe: (draft: S) => void): Promise<void>;
   };
   presence: { watch(fn: (people: Person[]) => void): () => void; set(value: Json): void };
   actions: { send(action: { id: string; type: string; payload: Json }): Promise<"delivered"> };
+  parts: {
+    get(name: string): { status: "loading" | "ready" | "failed"; at?: number; cause?: string; tries: number };
+    watch(fn: (name: string) => void): () => void;
+    reload(name: string): void;
+  };
+  now(): number;
 }
 ```
+
+`parts` gives the state of each named part of the data, for section 8.2. `at`
+is the time of the data, and `offlineSince` the time of a lost connection.
+`now()` is the clock of the host, so an age is right on a device with a wrong
+clock.
 
 | Adapter | Runs | State | Actions | Identity |
 | --- | --- | --- | --- | --- |
@@ -495,7 +506,7 @@ Each rule sits in a piece, so an author cannot forget it. A gate proves it.
 | Motion inside the budgets of section 8.1; reduced motion gives the still page | Motion tokens; each move belongs to a piece | Lint: a page declares no animation. Render gate: section 8.1 |
 | Visible 2 px focus ring | `focus` role | Token gates; render gate |
 | Light and dark are equal | `light-dark()` in every role | Render gate runs both |
-| Loading, stale, failed and offline are designed | State pieces; Sync | Render gate with a failing fixture |
+| Loading, empty, late, failed and offline are designed (section 8.2) | Part; Sync | Render gate with a fixture for each state |
 
 ### 8.1 Motion
 
@@ -511,7 +522,7 @@ colour rule: the interface is ink, and colour belongs to data.
 | Level | Adds | A control | A data draw |
 | --- | --- | --- | --- |
 | Still | Nothing moves. It is the reduced-motion form of every level | 0 ms | 0 ms |
-| Quiet | Press, Slide, Unfold, Swap, Wash, Turn, Sheet, Sort | 200 ms | none |
+| Quiet | Press, Slide, Unfold, Swap, Wash, Turn, Sheet, Sort, Settle | 200 ms | none |
 | Plotted | Arrive, Count, Plot, Route, Fill, Pin | 220 ms | 700 ms |
 | Lively | Springs that go past the mark, Reveal on scroll, a reading route | 300 ms | 1.1 s |
 
@@ -534,6 +545,7 @@ colour rule: the interface is ink, and colour belongs to data.
 | Sort | Table | The rows slide to their new order in 200 ms |
 | Step | Story | The scroll selects one step. The figure goes to the state of that step, forward or back |
 | Sheet | Rows | A row grows into a sheet of its own, and the sheet closes back into the row. It takes 240 ms to open and 200 ms to close, at Quiet and at Plotted (D18) |
+| Settle | Part | A part that waited gets its data. Its frame stands, and the data fades in over 200 ms. At Plotted a chart draws when its own data comes. A message comes as Swap does, and an empty list closes to its sentence |
 
 Rules:
 
@@ -554,7 +566,8 @@ Rules:
 7. **Cheap properties first.** Transform, opacity, clip-path and stroke
    offset carry each move. A small mark can also change its colour: a meter
    cell, a changed word, the mark of a selection. Height moves only when a row
-   unfolds. Blur exists only at Lively, on the title, and it ends sharp.
+   unfolds or a list closes to its sentence. Blur exists only at Lively, on
+   the title, and it ends sharp.
 8. **Nothing lies under or over data**, except the scrub line or the ring of
    the current square while a reader uses it.
 9. **A story is a document first.** Without script, in print, in an inline
@@ -571,9 +584,48 @@ pages, [survey-round-3.html](survey-round-3.html) shows the story page,
 [survey-round-4.html](survey-round-4.html) shows the sheet,
 [survey-round-5.html](survey-round-5.html) shows the touch on each chart form
 and [survey-round-6.html](survey-round-6.html) shows Plotted and Quiet on
-three real pages.
+three real pages. [survey-round-8.html](survey-round-8.html) shows Settle.
 Joe chose the default on 2026-12-23 (D16): Plotted for a page that shares
 information, Quiet for a console.
+
+### 8.2 Data states
+
+The audit found a live page that answered a failed read with the words "Story
+not available.", with no cause and no button
+([U4](01-inventory-and-ux-audit.md#71-findings)). Only `/factory` has a mark
+for data that did not load. The kit gets one model for each page.
+
+**The rule.** A part of a page that gets its data together has a name and a
+state. The author writes the frame and one sentence, the host gives the
+state, and the kit shows it.
+
+| State | The part shows | The reader can |
+| --- | --- | --- |
+| Loading | Its frame. The word "Loading" comes after 400 ms | Use each other part |
+| Empty | One sentence of the author: what is not there | Read on. Nothing is broken |
+| Late | Its data, with a triangle and the age | Use the data |
+| Failed | The cause of the host and one button, "Try again" | Try again. Each other part works |
+
+Rules:
+
+1. **A part keeps its place.** A chart, a meter and a row of numbers have one
+   height in each state. A list is as high as its rows.
+2. **Data stays.** Late data and data without a connection stay on the page
+   and work.
+3. **One cause, one place.** A lost connection is the Sync line, and the line
+   stays in view. A late source is one mark at its part.
+4. **The words say what to do.** A failure has a cause and one button. A
+   state that needs no action has no button.
+5. **A quick load shows nothing.** A state word waits 400 ms.
+6. **A page with no host says its age.** The kit writes the age after the
+   date, with a mark when the page is older than its author allows.
+
+The prototype is in [pieces.js](showcase-src/pieces.js), and
+[HOOKS.md](showcase-src/HOOKS.md#data-states) has the contract and the state
+diagram. [survey-round-8.html](survey-round-8.html) shows a console in five
+states and a report with no host
+([the round](02-aesthetic-directions.md#round-eight-the-states-between)).
+Joe has not decided yet (D21).
 
 ## 9. Gates
 
@@ -613,7 +665,7 @@ Each phase ships by itself. A later phase does not block an earlier one.
 
 | Phase | Outcome | Main work | Exit check |
 | --- | --- | --- | --- |
-| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D20 | Read the showcase and the rounds on a phone. D1 and D16 to D20 are done | Decisions recorded in `docs/visuals.md` |
+| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D21 | Read the showcase and the rounds on a phone. D1 and D16 to D20 are done | Decisions recorded in `docs/visuals.md` |
 | P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
 | P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
 | P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
@@ -808,6 +860,17 @@ The other options were the grid with the colours of C, where only the open
 work has colour, and the bars alone. Before the mock, one more option was the
 bars at the top and the full grid of today further down the page.
 
+**D21. How does a page show the states of its data?**
+[Round eight](survey-round-8.html) shows the first option on a console and two
+reports ([how to judge it](02-aesthetic-directions.md#how-to-judge-round-eight)).
+1. The rules of section 8.2. Each part has its own state and keeps its place,
+   data stays, and one line gives a lost connection.
+2. The same rules, but a chart that is empty or failed closes to its message
+   as a list does. The page is shorter, and the parts under the chart move
+   when its data comes.
+3. One state for the whole page, as on the live site of today. It is the
+   least work, and one bad answer costs the page.
+
 ### Before P4
 
 **D7. When is Roam the default?**
@@ -873,6 +936,9 @@ the landing page, runbooks, the join page and two Grimoire themes.
 | A line has no time scale | Round six: a line puts its rows at equal steps, so a day that the data does not have takes no space. Open. The line form needs a time scale before P2 |
 | The grey of a unit plot | Round seven: the context grey of the Survey charts has 2.83:1 on the light ground, too weak for a ring of 1 px. The unit plot uses the line grey, with 4.03:1. That is more than the 3.17:1 of the Eosine pink, and the guide wants the focal data to have the most contrast. Open. P1 sets one grey for context marks, or a rule for thin marks |
 | The list of a unit plot | Round seven: the bound holds for the grid. The page still has one line of HTML for each item, about 300 bytes. With 20,000 items the load has one task of 1.5 s on a CPU four times slower. Open. A page with a long list needs a rule before P2: the newest part in the page, and the rest from a file |
+| The frame of a list before its data | Round eight: the frame of a list that waits has the rows of the sample page, and a claim keeps its lines only if the page has them before the data. Open. A host that sends the page before its data must send the number of rows and the lines of each claim. The block contract needs that field before P4 |
+| The cause of a failure | Round eight: a failed part gives the words of the host, such as "The server gave an error (502)." They help the person who runs the server more than a reader. Open. The kit needs a short list of causes in the words of a reader before P2 |
+| A late list on a phone | Round eight: the age of a late list stands at the list, under the first screen, and the counts on its tabs are as old as its rows. Open. Rule 3 of section 8.2 keeps the mark at the part |
 | Tabs without script | The console page of rounds one to five shows only one of its four tabs without script. The author contract now forbids it ([HOOKS.md](showcase-src/HOOKS.md#real-pages)). P2 fixes it in `house-3` |
 
 ## 14. What this folder already proves
@@ -930,4 +996,13 @@ the landing page, runbooks, the join page and two Grimoire themes.
   the dense form. Each of 77 planted faults was seen by its check. On a
   phone the story is 4,392 px long with the grid, and 3,686 px with the
   dense grid.
+- **The data states.** [survey-round-8.html](survey-round-8.html) shows a
+  console while its data loads, with no data, with late data, without a
+  connection and with two failed parts, and a report with no host that tells
+  its age. The states added 8.6 kB to the pieces, 2.1 kB to the motion layer
+  and 1.5 kB to the grammar of Survey. The state checks passed 108 states
+  with 0 failures, on a clock that the check turns. While a page loads, the
+  layout shift of the first screen is 0, and a page that got its data equals
+  the fresh page to the pixel. Each of 41 planted faults was seen by its
+  check.
 - **The choice.** Joe chose Survey from the showcase, on a phone (D1).

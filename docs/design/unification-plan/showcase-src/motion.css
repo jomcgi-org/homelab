@@ -122,7 +122,7 @@
     details[data-fold="close"] > summary .chev { transform: none; }
     :is(.tabs, .unit-view) { scroll-behavior: smooth; }
 
-    [data-sync="syncing"] .sync-mark { animation: m-pulse calc(900ms * var(--m-scale, 1)) ease-in-out infinite; }
+    :is([data-sync="syncing"] .sync-mark, .load[data-state="loading"]::before) { animation: m-pulse calc(900ms * var(--m-scale, 1)) ease-in-out infinite; }
 
     :is(.chart-svg :is(.bar, .point), .meter-cells i) { transition: opacity var(--t-fast); }
     :is(.m-hair, .m-readout) { transition: transform calc(90ms * var(--m-scale, 1)) var(--e-out); }

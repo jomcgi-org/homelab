@@ -86,7 +86,7 @@ button, input, select { font: inherit; color: inherit; letter-spacing: inherit; 
 }
 
 /* pieces.js sets this until the embedded fonts are ready: one paint, not two. */
-[data-fonts="wait"] .page { visibility: hidden; }
+[data-fonts="wait"] .page { visibility: hidden; opacity: 0; }
 
 /* ---- Page ---------------------------------------------------------- */
 
@@ -398,7 +398,7 @@ pre.code[data-title]::before { content: attr(data-title); display: block; font-w
 
 .state { --tone: var(--ink); display: inline-flex; align-items: center; gap: calc(var(--u) * 1.75); font-size: var(--fact-size); font-weight: 600; line-height: 1.4; }
 .state::before { content: ""; flex: none; width: var(--mark-size); height: var(--mark-size); background: var(--tone); -webkit-mask: var(--mark) center / contain no-repeat; mask: var(--mark) center / contain no-repeat; }
-[data-state="queued"] { --mark: var(--mark-queued); }
+:is([data-state="queued"], .load) { --mark: var(--mark-queued); }
 [data-state="running"] { --mark: var(--mark-running); }
 [data-state="review"] { --mark: var(--mark-review); }
 [data-state="merged"] { --mark: var(--mark-merged); }
@@ -565,6 +565,33 @@ details[open] > summary .chev { transform: rotate(180deg); }
 [data-sync="offline"] .sync { --tone: var(--warn); }
 [data-sync="offline"] .sync-mark { background: none; border-radius: 0; }
 
+/* ---- Data states: HOOKS.md ----------------------------------------- */
+
+/* What is data. Its frame stands without it, and it comes in with --data. */
+@property --data { syntax: "<number>"; inherits: true; initial-value: 1; }
+:where(.lede[data-part], [data-part] :is(.claim, .value, .delta, .gauge, .spark, .count, .readout, .meter-label, .meter-bar i, .chart :not(div, svg, g, .baseline, .fail *, .why), .row > * > *, .actlog > li > *, .payload, tbody *, .flow > *, .key, .steps > *, .timeline > *, .code)) { opacity: var(--data); visibility: var(--held, inherit); }
+[data-load="loading"], [data-part][data-load="failed"] { --held: hidden; }
+/* The state place: room for the longest age at the end of a line. */
+.load { float: right; justify-content: flex-end; min-width: 6.6rem; height: 1.4em; color: var(--ink); white-space: nowrap; }
+[data-load] .load { visibility: visible; }
+.state:not([data-state]) { font-weight: 400; &::before { content: none; } }
+
+.why, .fail { padding-block: 20px; }
+[data-part] .why:not([data-load="empty"] *) { display: none; }
+[data-part]:is([data-load="empty"], [data-load="failed"]) :is(ul, ol, .payload, .table-wrap, .flow, .key, .code) { display: none; }
+.fail { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+/* A drawn piece keeps its frame, and the message stands in it. */
+:has(> .fail) { position: relative; .baseline { visibility: hidden; } }
+:is(.chart, .meter, .stats) > .fail, .chart > .why { position: absolute; inset: 0; place-content: center; padding: 0; background: var(--ground); }
+.chart > .fail { flex-direction: column; background: none; }
+.chart > .why { display: grid; background: none; text-align: center; }
+/* An empty chart has no marks. Its frame and the lines of its claim stay. */
+[data-part][data-load="empty"] { :is(.claim, .chart) { --held: hidden; } .baseline { visibility: hidden; } }
+.meter > .fail { bottom: 2em; border: 1px solid; }
+
+@media screen { [data-pin] .sync { position: fixed; inset: 0 0 auto; z-index: 4; justify-self: stretch; justify-content: center; height: 40px; background: var(--surface); border-bottom: 1px solid var(--hairline); } }
+html:has([data-pin]) { scroll-padding-top: 48px; }
+
 /* Dispatch replaces the buttons that caused it: .dispatch + .actions[hidden] */
 .dispatch { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: calc(var(--u) * 2) calc(var(--u) * 4); min-height: 44px; }
 .dispatch-what { line-height: 1.4; }
@@ -684,6 +711,7 @@ details[open] > summary .chev { transform: rotate(180deg); }
 }
 
 @media print {
+  .load[data-state="loading"], .fail .btn { visibility: hidden; }
   .actionbar, .filterbar, .tabs, .scroll-cue, .unit-answer, .unit-row { display: none; }
   .unit-view, .unit-view > svg { width: 100% !important; height: auto; margin: 0; overflow: visible; }
   .unit[data-off] { opacity: 1; }

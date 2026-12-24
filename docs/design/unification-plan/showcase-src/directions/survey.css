@@ -544,3 +544,33 @@
   }
   [data-direction="survey"] .unit-answer { grid-template: 24px 24px / 1fr; }
 }
+
+/* Block 10: a sheet that is not yet filled in. Ink and hairlines only. */
+[data-direction="survey"] {
+  /* The ruled blank of a number, two digits wide. */
+  :is([data-load="loading"], [data-part][data-load="failed"]) :is(.value, .count) {
+    position: relative;
+    &::after { content: ""; position: absolute; left: 0; bottom: 0.2em; width: 2ch; border-bottom: 1px solid var(--line); visibility: visible; }
+  }
+  /* A ruled row has the usual height. */
+  [data-load="loading"] {
+    .row .state::before { --mark: var(--mark-queued); background: var(--edge); visibility: visible; }
+    .row-title { overflow: hidden; white-space: nowrap; }
+    .row-body, .actlog > li:nth-child(n + 3) { display: none; }
+  }
+  /* The state place, with the ring of the sync line. */
+  .load { translate: 0 2px; }
+  .load[data-state="loading"]::before { width: 9px; height: 9px; background: none; border: 2px solid; border-radius: 50%; mask: none; }
+  .source .load { min-width: 9.6rem; translate: 0; }
+  :has(> .load) { position: relative; }
+  time + .state { margin-right: 16px; }
+  .state + .why { padding-top: 4px; }
+  .section-head > .load { position: absolute; right: 2.2rem; min-width: 0; background: var(--ground); &:not(:empty) { padding-left: 8px; } }
+}
+@media (min-width: 760px) {
+  [data-direction="survey"] .grid .stats {
+    grid-template-columns: 1fr;
+    .stat { grid-template-columns: 20px 5.2rem 1fr; padding: 8px 0; border: 0; }
+    .stat + .stat { border-top: 1px solid var(--hairline); }
+  }
+}

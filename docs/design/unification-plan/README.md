@@ -18,7 +18,10 @@ issues, in two sets of colours, beside the bars of round six. Joe took the
 grid with the colours of B, on two conditions: it answers a touch, and it
 does not grow with the project (D20). A second pass of round seven holds
 both: the grid has a greatest height and a smallest square, a list that does
-not fit scrolls, and a touch brings its answer into sight. The
+not fit scrolls, and a touch brings its answer into sight. Round eight shows
+the states between: what a page says while its data loads, when there is
+none, when it is late, when the connection is off and when a part fails
+(D21, open). The
 [open decisions](03-unified-architecture-plan.md#12-decisions-for-joe) are in
 the plan.
 
@@ -26,6 +29,7 @@ the plan.
 
 | File | Answers |
 | --- | --- |
+| [survey-round-8.html](survey-round-8.html) | What a page says while its data loads, when there is none, when it is late, offline or failed, and how a report with no server tells its age |
 | [survey-round-7.html](survey-round-7.html) | How the story shows its 1,367 issues in a compact grid: the colours, the bound, and a dense form that scrolls |
 | [survey-round-6.html](survey-round-6.html) | How Survey holds on three real pages: the factory story, its work list with one issue, and a runbook |
 | [survey-round-5.html](survey-round-5.html) | How each chart form reads and answers a touch on a phone, at two densities |
@@ -39,7 +43,8 @@ the plan.
 
 `showcase.html` is one file of 1.9 MB. Rounds two to five are 0.5 to 0.6 MB
 each. Round six is 2.2 MB, because it holds four pictures of the pages of
-today. Round seven is 1.1 MB. No file loads anything from the network. Open
+today. Round seven is 1.1 MB and round eight 0.7 MB. No file loads anything
+from the network. Open
 them in a browser, or on a phone.
 
 ## Use the showcase
@@ -59,12 +64,13 @@ same state.
 Round two uses the same controls for its four levels, and adds **Replay** and
 **Speed**. [How to judge the levels](02-aesthetic-directions.md#how-to-judge-the-levels)
 has the steps. Round three uses them for its three states, round seven for
-its four, and rounds four to six for their two.
+its four, round eight for its six, and rounds four to six for their two.
 [How to judge round three](02-aesthetic-directions.md#how-to-judge-round-three),
 [How to judge round four](02-aesthetic-directions.md#how-to-judge-round-four),
 [How to judge round five](02-aesthetic-directions.md#how-to-judge-round-five),
-[How to judge round six](02-aesthetic-directions.md#how-to-judge-round-six)
-and [How to judge round seven](02-aesthetic-directions.md#how-to-judge-round-seven)
+[How to judge round six](02-aesthetic-directions.md#how-to-judge-round-six),
+[How to judge round seven](02-aesthetic-directions.md#how-to-judge-round-seven)
+and [How to judge round eight](02-aesthetic-directions.md#how-to-judge-round-eight)
 have the steps.
 
 ## Supporting files
@@ -73,8 +79,8 @@ have the steps.
 | --- | --- |
 | `tokens/` | The gated token file, the gate report, the per-direction stylesheets and the generated surface adapters |
 | `tools/` | The colour maths, the gates, the solver and the generators ([README](tools/README.md)) |
-| `showcase-src/` | The showcase source: pieces, the motion layer, the story piece, the sheet piece, ten content pages, one grammar file for each direction, the build and the checks. Four of the pages are real: `capture.mjs` reads them from the live site into `content/real-snapshot.json` and `content/real-units.json`, and `real.mjs` writes them from those files. [SPEC.md](showcase-src/SPEC.md) is the brief. [HOOKS.md](showcase-src/HOOKS.md) is the contract between the pieces and a direction |
-| `evidence/` | Screenshots of today's surfaces for the audit, contact sheets of the showcase, film strips of the moves (`motion-*.webp`), the pictures of today's pages for round six (`today-*.webp`), and the pictures of the grid of round seven (`survey-grid*.webp`) |
+| `showcase-src/` | The showcase source: pieces, the motion layer, the story piece, the sheet piece, thirteen content pages, one grammar file for each direction, the build and the checks. Four of the pages are real: `capture.mjs` reads them from the live site into `content/real-snapshot.json` and `content/real-units.json`, and `real.mjs` writes them from those files. Three pages show the states of their data: `cases.js` is their sample host, with the cases of `cases.json`. [SPEC.md](showcase-src/SPEC.md) is the brief. [HOOKS.md](showcase-src/HOOKS.md) is the contract between the pieces and a direction |
+| `evidence/` | Screenshots of today's surfaces for the audit, contact sheets of the showcase, film strips of the moves (`motion-*.webp`), the pictures of today's pages for round six (`today-*.webp`), the pictures of the grid of round seven (`survey-grid*.webp`), and the pictures of the states of round eight (`survey-states*.webp`) |
 | `_research/` | The Roam, Chord and Rex research note, and the audit's raw notes |
 
 The lineage of four directions comes from the
@@ -91,7 +97,7 @@ node tools/gates.mjs             # gate report; exit 1 on a hard failure
 node tools/emit.mjs              # stylesheets, adapters, token tables
 node tools/doc-tables.mjs        # token tables inside 02-aesthetic-directions.md
 node showcase-src/real.mjs       # the four real pages, from content/real-snapshot.json and real-units.json
-node showcase-src/build.mjs      # showcase.html and the six round files
+node showcase-src/build.mjs      # showcase.html and the seven round files
 node showcase-src/verify.mjs     # renders every direction, theme and width, and measures
 node showcase-src/verify.mjs survey --motion   # the motion layer, at each level
 node showcase-src/verify.mjs survey --story    # the story page
@@ -101,11 +107,14 @@ node showcase-src/verify.mjs survey --charts   # the chart sheet, at both densit
 node showcase-src/verify.mjs survey --prove-charts   # 43 planted faults in the chart forms
 node showcase-src/verify.mjs survey --real     # the four real pages, against the facts of today
 node showcase-src/verify.mjs survey --prove-real     # 77 planted faults in the real pages
+node showcase-src/verify.mjs survey --states   # the states of the data, on a clock that the check turns
+node showcase-src/verify.mjs survey --prove-states   # 41 planted faults in the states
 node showcase-src/film.mjs story plotted --at steps   # a film strip of one move
 node showcase-src/film.mjs --sheet open        # a film strip of the sheet; also close and drag
 node showcase-src/film.mjs charts plotted --at scrub --n 3   # a drag on chart 3; also chart and table
 node showcase-src/film.mjs real-work --sheet open --row HOME-1244   # the sheet of a real row
 node showcase-src/film.mjs real-grid --at draw   # the grid draws; also drag, pan and nudge, for a finger on it
+node showcase-src/film.mjs --state load        # the console fills; also retry and offline
 ```
 
 `capture.mjs` is the only script that uses the network. It reads the live
@@ -139,8 +148,10 @@ in order. Never edit `tokens/` by hand.
 | `verify.mjs survey --prove-charts`: 43 faults, planted in the chart forms one at a time | Each check saw its fault |
 | `verify.mjs survey --real`: each number, title and sentence of the four real pages against the snapshot and the units file of the page of today, the chart checks on each chart, long titles, the sheet of a real row, the page without script and in print, no request to the network, each frame of rounds six and seven and a sandboxed host. On the grid: each square against its item, the four marks, a touch, the keys, the key, the draw and the list in its fold. On its bound: the greatest height, the form that scrolls, a touch and a pull on it, the two buttons, the answer in sight, and a list of 20,000 items | 236 states, 0 failures. The lie factor is 1.000 to 1.044. At Plotted the end of each draw differs from Still by 0 pixels, and the grid draws in 699 to 711 ms. The sheet of HOME-1244 opens in 251 to 278 ms and closes in 213 to 236 ms. The check allows 240 ms for a close. On a phone a list of 2,000, of 5,000 and of 20,000 items gives one height: 258 px, and 125 px in the dense form |
 | `verify.mjs survey --prove-real`: 77 faults, planted in the real pages one at a time | Each check saw its fault |
-| Relative links and anchors in this folder | 132 checked, 0 bad |
-| Mermaid diagrams | 9 of 9 parse and render |
+| `verify.mjs survey --states`: the three pages of round eight in each state of their data, on a clock that the check turns: the place of each part while a page loads, the end page against the fresh page, the time of the word "Loading", the limit of 10 s, the age against the clock, one `warn` mark on a page, the line at the top edge and its 2 s after the connection is back, the cause and the button, the press in the next frame, the focus, a sentence for each empty part, the empty chart in its place, the draw of each chart, the report with no host, the page without script and in print, the cut at Still, the contrast, no long task on a CPU four times slower, each state of round eight and a sandboxed host | 108 states, 0 failures. While a page loads, the layout shift of the first screen is 0. A page that got its data differs from the fresh page by 0 pixels |
+| `verify.mjs survey --prove-states`: 41 faults, planted in the states one at a time | Each check saw its fault |
+| Relative links and anchors in this folder | 153 checked, 0 bad |
+| Mermaid diagrams | 10 of 10 parse and render |
 
 What the checks do not cover:
 
@@ -160,7 +171,9 @@ What the checks do not cover:
   checks the start state, the pictures, a touch and a sheet in
   `survey-round-6.html`, and the start state, a touch on the grid and each
   step between the states in `survey-round-7.html`. It does both also in a
-  sandboxed host. One-off scripts checked the rest of rounds two to six: the
+  sandboxed host. With `--states` it checks the start state, Replay, each
+  step between the six states, the connection and a press on Try again in
+  `survey-round-8.html`, at three window sizes and in a sandboxed host. One-off scripts checked the rest of rounds two to six: the
   start state, the attributes of each specimen, Replay, Speed, the picks
   line, and that the story runs in a specimen and in a hosted frame 620 px
   high or more. For round seven they checked the four states at four
@@ -169,10 +182,12 @@ What the checks do not cover:
   also compared 42 full pictures of the ten Survey pages before and after
   the second pass: none differs. Those scripts are not in this folder.
 - **The repository formatter.** These files did not go through `ci lint`.
-  `showcase.html`, the six round files and `tokens/out/` are generated, so a
+  `showcase.html`, the seven round files and `tokens/out/` are generated, so a
   PR must exempt them from the formatter or format the sources.
 - **The live host.** The live block runs on a simulated host. No test used a
-  real Roam session.
+  real Roam session. The states of round eight come from a sample host with a
+  list of cases: no test used a real server, a real loss of a connection or a
+  screen reader.
 
 ## Status of these files
 

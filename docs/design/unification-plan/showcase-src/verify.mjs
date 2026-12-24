@@ -13,7 +13,11 @@
 //   node verify.mjs survey --prove-charts  the same proof for the chart sheet
 //   node verify.mjs survey --real   the three real pages of round six
 //   node verify.mjs survey --prove-real  the same proof for them
-//   --only <pattern>                with --real: only the states whose line has it
+//   node verify.mjs survey --states the states between, of round eight: loads,
+//                                   empty, late, offline, failed and no host
+//   node verify.mjs survey --prove-states  the same proof for them
+//   --only <pattern>                with --real or --states: only the states
+//                                   whose line has it
 //   --before <dir>                  with --motion: also compare the page without
 //                                   data-motion with <page>-<width>-<theme>.png.
 //                                   With --real: also compare the unit plot that
@@ -26,11 +30,13 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { clockwork } from './clockwork.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const EVIDENCE = path.join(ROOT, '..', 'evidence');
 const REPORT = path.join(ROOT, 'verify-report.json');
 const PAGES = ['report', 'explainer', 'decision', 'console'];
+const STATES = ['states-console', 'states-report', 'states-static'];
 const REAL = ['real-runbook', 'real-story', 'real-work', 'real-grid'];
 const THEMES = ['light', 'dark'];
 /** The marks that a direction can switch on, for a second pass. */
@@ -61,7 +67,9 @@ const withChartProof = flags.has('--prove-charts');
 const withCharts = flags.has('--charts') || withChartProof;
 const withRealProof = flags.has('--prove-real');
 const withReal = flags.has('--real') || withRealProof;
-const withExplorer = !withMotion && !withStory && !withSheet && !withCharts && !withReal && (flags.has('--explorer') || !named.length);
+const withStatesProof = flags.has('--prove-states');
+const withStates = flags.has('--states') || withStatesProof;
+const withExplorer = !withMotion && !withStory && !withSheet && !withCharts && !withReal && !withStates && (flags.has('--explorer') || !named.length);
 
 const browserRoot = process.env.SHOWCASE_BROWSER_ROOT;
 if (!browserRoot) throw new Error('set SHOWCASE_BROWSER_ROOT; see HOOKS.md "Build and verify"');
@@ -1748,7 +1756,7 @@ const BREAKS = [
   ['16', 'pop', 'the ghost does not dissolve into its row', [["[el, 'opacity', 0, 1, null, last],", '']], pass(WIDE)],
 ];
 async function prove(id, page, breaks, specimenPage, round) {
-  const files = { page: path.join(ROOT, 'dist', `${id}-${specimenPage}.html`), ...Object.fromEntries(REAL.map((name) => [name, path.join(ROOT, 'dist', `${id}-${name}.html`)])), frame: path.join(ROOT, '..', `survey-round-${round}.html`), artifact: path.join(ROOT, 'dist', `survey-round-${round}-artifact.html`), frame7: path.join(ROOT, '..', 'survey-round-7.html'), artifact7: path.join(ROOT, 'dist', 'survey-round-7-artifact.html') };
+  const files = { page: path.join(ROOT, 'dist', `${id}-${specimenPage}.html`), ...Object.fromEntries([...REAL, ...STATES].map((name) => [name, path.join(ROOT, 'dist', `${id}-${name}.html`)])), frame: path.join(ROOT, '..', `survey-round-${round}.html`), artifact: path.join(ROOT, 'dist', `survey-round-${round}-artifact.html`), frame7: path.join(ROOT, '..', 'survey-round-7.html'), artifact7: path.join(ROOT, 'dist', 'survey-round-7-artifact.html'), frame8: path.join(ROOT, '..', 'survey-round-8.html'), artifact8: path.join(ROOT, 'dist', 'survey-round-8-artifact.html') };
   const broken = path.join(tmpdir(), `showcase-${page}-${process.pid}.html`);
   for (const [number, check, what, edits, job, kind = 'page'] of breaks) {
     if (ONLY && !ONLY.test(`proof ${number} ${check} ${what}`)) continue;
@@ -1756,7 +1764,7 @@ async function prove(id, page, breaks, specimenPage, round) {
     let html = await readFile(files[kind], 'utf8');
     for (const [from, to, raw] of edits) {
       // In the explorer the piece is a JSON string.
-      const [a, b] = !/^(frame|artifact)7?$/.test(kind) || raw ? [from, to] : [from, to].map((s) => JSON.stringify(s).slice(1, -1));
+      const [a, b] = !/^(frame|artifact)[78]?$/.test(kind) || raw ? [from, to] : [from, to].map((s) => JSON.stringify(s).slice(1, -1));
       if (!html.includes(a)) throw new Error(`the page has no "${from}"`);
       html = html.replace(a, () => b);
     }
@@ -3902,6 +3910,730 @@ const REAL_BREAKS = [
   ['10.11', 'host', 'first screens that are too narrow', [['"gap":10', '"gap":24', 'raw']], unitFile({ width: 1280, height: 720 }), 'frame7'],
 ];
 
+/* ---- Data states ------------------------------------------------------- */
+
+const ROUND8 = JSON.parse(await readFile(path.join(ROOT, 'round8.json'), 'utf8').catch(() => '{}'));
+const CASES = JSON.parse(await readFile(path.join(ROOT, 'cases.json'), 'utf8').catch(() => '{}'));
+const FILL_LEVELS = ['still', 'quiet', 'plotted', 'lively'];
+/** When the data of each part comes, in ms, in one case. */
+const plan = (page, name) => Object.fromEntries(Object.entries(CASES[page].cases[name].parts).map(([part, [step]]) => [part, step.after ?? 0]));
+
+/** Runs before the page. It reads the parts as a reader sees them. */
+function stateTools() {
+  const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+  const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const rgb = (css) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data]; };
+  const lum = (c) => c.slice(0, 3).map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => { const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+  const ground = (el) => { for (let e = el; e; e = e.parentElement) { const css = getComputedStyle(e).backgroundColor; if (rgb(css)[3] > 252) return css; } return 'white'; };
+  const shown = (el) => !!el && el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  /** The words that a sighted reader gets. */
+  const seen = (el) => { const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), out = []; while (walk.nextNode()) if (!walk.currentNode.parentElement.closest('.vh') && shown(walk.currentNode.parentElement)) out.push(walk.currentNode.data); return out.join(' ').replace(/\s+/g, ' ').trim(); };
+  const tone = (name) => { const probe = document.body.appendChild(document.createElement('i')); probe.style.color = `var(--${name})`; const css = getComputedStyle(probe).color; probe.remove(); return rgb(css).join(); };
+  /** The mark before the words: its colour, or null. */
+  const mark = (el) => {
+    const own = el.matches('.sync-mark'), cs = getComputedStyle(el, own ? null : '::before');
+    if ((!own && cs.content === 'none') || cs.display === 'none' || !shown(el)) return null;
+    const css = parseFloat(cs.borderTopWidth) ? cs.borderTopColor : cs.backgroundColor;
+    return { rgb: rgb(css).join(), shape: cs.maskImage === 'none' ? cs.borderRadius : cs.maskImage.slice(0, 400), ratio: ratio(css, ground(own ? el.parentElement : el)), loops: el.getAnimations({ subtree: true }).some((a) => a.effect.getComputedTiming().iterations === Infinity) };
+  };
+  const places = () => $$('.load, time + .state, [data-state].state:not(.row *, .meta *, [data-part] *)');
+  const read = () => Object.fromEntries([...new Set($$('[data-part]').map((e) => e.dataset.part))].map((name) => {
+    const boxes = $$(`[data-part="${name}"]`), place = boxes.map((b) => b.querySelector('.load')).find(Boolean);
+    const fail = boxes.map((b) => b.querySelector('.fail')).find(Boolean), btn = fail?.querySelector('button'), r = btn?.getBoundingClientRect();
+    return [name, {
+      load: boxes.map((b) => b.dataset.load ?? '').join(), busy: boxes.every((b) => b.ariaBusy === 'true'), idle: boxes.every((b) => b.ariaBusy !== 'true'), places: boxes.flatMap((b) => $$('.load', b)).length,
+      state: place?.dataset.state ?? '', words: place ? seen(place) : '', voice: place?.textContent ?? '', mark: place ? mark(place) : null, role: place?.role, inside: !!place && place.getBoundingClientRect().bottom > 0 && place.getBoundingClientRect().top < innerHeight,
+      one: place ? place.getClientRects().length === 1 && place.scrollWidth <= place.clientWidth + 1 : false,
+      cause: fail ? seen(fail.querySelector('p')) : '', button: btn ? { name: btn.textContent, voice: btn.ariaLabel ?? '', width: r.width, height: r.height } : null,
+      blank: boxes.flatMap((b) => $$('.value, .count', b)).some((e) => getComputedStyle(e, '::after').content !== 'none'),
+    }];
+  }));
+  const sync = () => { const el = document.querySelector('.sync'), r = el.getBoundingClientRect(); return { words: seen(el), left: r.left, top: r.top, right: r.right, bottom: r.bottom, wide: document.documentElement.clientWidth, whole: el.scrollWidth <= el.clientWidth + 1, mark: mark(el.querySelector('.sync-mark')) }; };
+  const warned = () => { const warn = tone('warn'); return [...$$('.load, time + .state'), ...$$('.sync-mark')].filter((e) => mark(e)?.rgb === warn).map((e) => e.className); };
+  /** The box of each block in the layout, without its moves. At Still it is the
+      exact box. A move makes its element an offset parent, and the sum of the
+      offsets can then differ by one pixel of rounding. */
+  const boxes = (exact) => {
+    const at = (el) => { if (exact) { const r = el.getBoundingClientRect(); return [r.left, r.top + scrollY, r.width, r.height].map((v) => +v.toFixed(2)); } let x = 0, y = 0; for (let e = el; e; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; } return [x, y, el.offsetWidth, el.offsetHeight]; };
+    const list = document.querySelector('[data-tabs][data-part]'), after = (el) => !!list && (list.contains(el) || !!(list.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const kinds = '.hero, .lede, .section-head, .live-head, [data-part], .claim, .chart, .chart-plot, .meter-cells, .meter-label, .stat, .source, .tabs, .filterbar, .readout, .foot';
+    return $$(kinds).map((el, i) => ({ key: `${i} ${el.className || el.tagName}${el.dataset.part ? ` of ${el.dataset.part}` : ''}`, box: at(el).join(), under: after(el) && !el.matches('.tabs, .filterbar, .readout, [data-tabs]') }));
+  };
+  let shift = 0;
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) shift += e.value; }).observe({ type: 'layout-shift', buffered: true }); } catch { /* not here */ }
+  window.states = { $$, read, sync, warned, boxes, shown, seen, mark, tone, ratio, ground, places, shift: () => shift };
+}
+
+const stateUrl = (id, o) => `${o.html ?? pathToFileURL(path.join(ROOT, 'dist', `${id}-${o.page ?? 'states-console'}.html`))}?${new URLSearchParams({ motion: o.level ?? 'still', theme: o.theme ?? 'light', ...(o.case ? { case: o.case } : {}), ...o.query })}`;
+/** Opens a page with a clock that the check turns, or with the clock of the device. */
+async function openState(id, o) {
+  const tab = await browser.newPage(), errors = [];
+  tab.on('pageerror', (e) => errors.push(String(e)));
+  tab.on('request', (r) => { if (/^https?:/.test(r.url())) errors.push(`a request to ${r.url()}`); });
+  await tab.setViewport({ deviceScaleFactor: 1, ...VIEWPORTS[o.size ?? 390] });
+  await tab.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: o.theme ?? 'light' }, ...(o.features ?? [])]);
+  if (o.script === false) await tab.setJavaScriptEnabled(false);
+  else {
+    if (!o.real) await tab.evaluateOnNewDocument(clockwork);
+    await tab.evaluateOnNewDocument(stateTools);
+  }
+  await tab.goto(stateUrl(id, o), { waitUntil: 'load' });
+  if (o.script !== false) await tab.waitForFunction(() => !document.documentElement.dataset.fonts, { polling: 20 });
+  const run = (ms, step) => tab.evaluate((t, s) => window.clockwork.run(t, s), ms, step);
+  return { tab, errors, run, to: (ms, step = 50) => tab.evaluate((t, s) => window.clockwork.run(t - window.clockwork.now, s), ms, step), read: () => tab.evaluate(() => window.states.read()) };
+}
+const closeState = async ({ tab, errors }, bad) => { errors.forEach((e) => bad('script', e)); await tab.close(); };
+/** The whole page, with no focus and no pointer on it. */
+async function restPicture(tab) {
+  await tab.mouse.move(0, 0);
+  await tab.evaluate(() => { document.activeElement?.blur(); scrollTo({ top: 0, behavior: 'instant' }); });
+  await sleep(120);
+  return full(tab);
+}
+const freshPage = {};
+/** The page with no case, at Still. */
+async function freshPicture(id, o) {
+  const key = [o.page, o.size, o.theme].join();
+  if (!freshPage[key]) {
+    const s = await openState(id, { page: o.page, size: o.size, theme: o.theme, level: 'still', case: 'none' });
+    await s.run(1200, 100);
+    freshPage[key] = await restPicture(s.tab);
+    await s.tab.close();
+  }
+  return freshPage[key];
+}
+async function sameEnd(id, s, o, bad) {
+  const was = await freshPicture(id, o), is = await restPicture(s.tab), diff = await pixels(was, is);
+  if (!diff.count && !diff.size) return;
+  bad('state-end', `${diff.count} pixels differ from the fresh page ${diff.size ?? ''}`);
+  // SHOWCASE_SHOTS=<folder> keeps the two pictures of a difference.
+  if (process.env.SHOWCASE_SHOTS) for (const [name, data] of [['fresh', was], ['end', is]]) await writeFile(path.join(process.env.SHOWCASE_SHOTS, `state-end-${o.size}-${o.theme}-${o.level}-${name}.png`), Buffer.from(data, 'base64'));
+}
+
+/** Checks 1 to 4, and 12: a page fills, and each step of its clock is read. */
+async function statesFill(id, o, bad) {
+  const page = o.page ?? 'states-console', times = plan(page, 'loads'), s = await openState(id, { ...o, page, case: 'loads' }), { tab } = s;
+  const last = Math.max(...Object.values(times));
+  const exact = o.level === 'still';
+  const first = await tab.evaluate((ex) => { const all = window.states.boxes(ex); window.film = []; window.clockwork.each = (now) => window.film.push({ now, boxes: window.states.boxes(ex), read: window.states.read(), text: window.states.$$('[data-part] :is(.value, .claim)').map((e) => e.textContent) }); return { boxes: all, read: window.states.read() }; }, exact);
+  for (const [part, p] of Object.entries(first.read)) if (!/loading/.test(p.load)) bad('state-words', `${part} does not wait in the first picture`);
+  await s.to(last + 1400, 10);
+  const got = await tab.evaluate((starts, room) => {
+    const out = { moved: {}, under: {}, flash: [], quiet: {}, idle: {}, came: {}, shift: window.states.shift() };
+    const home = Object.fromEntries(starts.map((b) => [b.key, b.box]));
+    for (const { now, boxes, read } of window.film) {
+      for (const b of boxes) if (b.box !== home[b.key] && (!room || b.box.split(',').some((v, i) => Math.abs(v - home[b.key].split(',')[i]) > room))) { if (b.under) (out.under[b.key] ??= new Set([home[b.key]])).add(b.box); else out.moved[b.key] ??= `${home[b.key]} to ${b.box} at ${now} ms`; }
+      for (const [part, p] of Object.entries(read)) {
+        const waits = /loading/.test(p.load), says = /Loading/.test(p.voice) && p.state === 'loading' && (!p.inside || (p.words && p.mark));
+        if (says) out.came[part] ??= now;
+        if (waits && !p.busy) out.quiet[part] ??= now;
+        if (!waits) { out.idle[part] ??= now; if (!p.idle) out.quiet[part] ??= now; }
+      }
+    }
+    out.under = Object.fromEntries(Object.entries(out.under).map(([k, v]) => [k, v.size - 1]));
+    return out;
+  }, first.boxes, exact ? 0 : 1);
+  for (const [key, how] of Object.entries(got.moved)) bad('state-place', `${key} goes from ${how}`);
+  for (const [key, n] of Object.entries(got.under)) if (n > 1) bad('state-place', `${key} under the list moves ${n} times`);
+  if (got.shift) bad('state-place', `the layout shift of the first screen is ${got.shift.toFixed(4)}`);
+  for (const [part, at] of Object.entries(times)) {
+    const came = got.came[part];
+    if (at < 400 && came !== undefined) bad('state-flash', `${part} says Loading at ${came} ms, and its data comes at ${at} ms`);
+    if (at > 450 && !(came <= 450)) bad('state-words', `${part} says Loading at ${came} ms`);
+    if (at > 450 && came < 390) bad('state-flash', `${part} says Loading at ${came} ms`);
+    if (got.quiet[part] !== undefined) bad('state-words', `${part} has the wrong aria-busy at ${got.quiet[part]} ms`);
+    if (Math.abs(got.idle[part] - at) > 20) bad('state-words', `${part} has its data at ${got.idle[part]} ms, not ${at}`);
+  }
+  await tab.evaluate(async () => { window.clockwork.each = null; for (let y = 0; y < document.documentElement.scrollHeight; y += 400) { scrollTo({ top: y, behavior: 'instant' }); await window.clockwork.run(120, 40); } await window.clockwork.run(3000, 50); });
+  await sameEnd(id, s, { ...o, page }, bad);
+  await closeState(s, bad);
+  return `${Object.keys(times).length} parts`;
+}
+
+/** Check 12: each chart of the report draws when its data comes. */
+async function statesDraw(id, o, bad) {
+  const times = plan('states-report', 'loads'), drawn = [];
+  for (const [part, at] of Object.entries(times)) {
+    const s = await openState(id, { ...o, page: 'states-report', case: 'loads', level: 'plotted' }), { tab } = s;
+    await tab.evaluate((name) => document.querySelector(`[data-part="${name}"]`).scrollIntoView({ block: 'center', behavior: 'instant' }), part);
+    await sleep(80);
+    await s.to(at - 10, 50);
+    const moves = () => tab.evaluate((name) => { const box = document.querySelector(`[data-part="${name}"]`); return { draws: document.getAnimations().filter((a) => a.playState !== 'finished' && box.contains(a.effect.target) && a.effect.target.closest('.chart') && !a.effect.target.matches('.load, .load *, .point')).length, last: document.getAnimations().filter((a) => a.playState !== 'finished' && box.contains(a.effect.target) && a.effect.target.matches('.point')).length, text: window.states.$$('.value', box).map((e) => window.states.seen(e)).join('|'), claim: +getComputedStyle(box).getPropertyValue('--data'), late: document.getAnimations().filter((a) => a.playState !== 'finished').map((a) => a.effect.target).filter((e) => box.contains(e) && e.matches('text') && e.textContent.trim()).map((e) => e.textContent.trim()) }; }, part);
+    if ((await moves()).draws) bad('state-draw', `${part} draws before its data`);
+    await s.to(at + 16, 16);
+    const start = await moves();
+    await s.to(at + 350, 10);
+    const read = await moves();
+    if (read.claim < 1 || read.late.length) bad('state-draw', `the text of ${part} is not whole after 350 ms: ${read.late.join(', ')}`);
+    await s.to(at + 712, 10);
+    const later = await moves();
+    await s.to(at + 870, 10);
+    // The last point of a line lands when the pen is there, in 160 ms more.
+    if ((await moves()).last) bad('state-draw', `a point of ${part} still moves 870 ms after its data`);
+    await s.to(at + 1000, 10);
+    const end = await moves();
+    await s.to(at + 2500, 50);
+    const rest = await moves();
+    if (part === 'numbers') { if (end.text !== rest.text) bad('state-draw', `the numbers say ${end.text} after 1 s, and ${rest.text} at rest`); }
+    else {
+      if (!start.draws) bad('state-draw', `${part} starts no draw in the frame after its data`);
+      if (later.draws) bad('state-draw', `${part} still draws 700 ms after its data`);
+      drawn.push(part);
+    }
+    await closeState(s, bad);
+  }
+  return `${drawn.length} charts`;
+}
+
+/** A state place that is empty moves nothing: each box has the place across and the size
+    of the page with no parts. Only a source line can be a line longer, for the room of the place. */
+async function statesFresh(id, o, bad) {
+  const file = path.join(ROOT, 'dist', `${id}-${o.page}.html`), plain = path.join(tmpdir(), `showcase-fresh-${process.pid}.html`);
+  await writeFile(plain, (await readFile(o.html ? fileURLToPath(o.html) : file, 'utf8')).replace(/ data-part="[a-z]+"/g, ''));
+  const boxes = async (html) => {
+    const s = await openState(id, { ...o, level: 'still', html, case: 'none' });
+    await s.run(1200, 100);
+    const all = await s.tab.evaluate(() => {
+      document.querySelectorAll('.why').forEach((e) => e.remove());
+      return [...document.querySelectorAll('main *')].filter((e) => !e.closest('svg, .load, .source') && e.getClientRects().length).map((e) => {
+        const r = e.getBoundingClientRect(), round = (n) => Math.round(n * 2) / 2;
+        return `${e.tagName.toLowerCase()}.${e.classList[0] ?? ''} "${e.textContent.trim().slice(0, 20)}" at ${round(r.left)}, ${round(r.width)} wide${e.querySelector('.source') ? '' : `, ${round(r.height)} high`}`;
+      });
+    });
+    await closeState(s, bad);
+    return all;
+  };
+  const without = await boxes(String(pathToFileURL(plain))), ours = await boxes(o.html), off = ours.filter((b, i) => b !== without[i]);
+  if (ours.length !== without.length || off.length) bad('state-fresh', `${off.length} boxes differ from the page with no parts: ${off[0]}, and there ${without[ours.indexOf(off[0])]}`);
+  await rm(plain, { force: true });
+}
+
+/** Check 5. */
+async function statesLimit(id, o, bad) {
+  const s = await openState(id, { ...o, case: 'silent' });
+  await s.to(9950, 50);
+  if (!/loading/.test((await s.read()).trend.load)) bad('state-limit', 'the load ends before 10 s');
+  await s.to(10100, 50);
+  const { trend } = await s.read();
+  if (trend.words !== 'Did not load' || trend.cause !== 'No answer in 10 s.') bad('state-limit', `at 10 s the part says "${trend.words}" and "${trend.cause}"`);
+  await closeState(s, bad);
+}
+
+/** The pictures of each plot and each row, as drawn. */
+async function dataPictures(tab) {
+  const clips = await tab.evaluate(() => { scrollTo({ top: 0, behavior: 'instant' }); return ['.lede', '.meter-cells', '.stats', '.chart-plot', '[role=tabpanel]:not([hidden]) ul, [role=tabpanel]:not([hidden]) .rows', '.actlog'].map((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { sel, clip: { x: Math.floor(r.left), y: Math.floor(r.top + scrollY), width: Math.ceil(r.width), height: Math.ceil(r.height) } }; }); });
+  await sleep(120);
+  const out = {};
+  for (const { sel, clip } of clips) out[sel] = await tab.screenshot({ type: 'png', encoding: 'base64', clip, captureBeyondViewport: true });
+  return out;
+}
+async function dataStays(id, s, o, bad) {
+  const f = await openState(id, { size: o.size, theme: o.theme, level: 'still', case: 'none' });
+  await f.run(1000, 100);
+  const [was, is] = [await dataPictures(f.tab), await dataPictures(s.tab)];
+  await f.tab.close();
+  for (const sel of Object.keys(was)) { const diff = await pixels(was[sel], is[sel]); if (diff.count || diff.size) bad('state-stays', `${sel} differs from the fresh page by ${diff.count} pixels ${diff.size ?? ''}`); }
+}
+
+/** Checks 6 and 7. */
+async function statesLate(id, o, bad) {
+  const s = await openState(id, { ...o, case: 'late' }), warn = await s.tab.evaluate(() => window.states.tone('warn'));
+  const look = async (minutes) => {
+    const all = await s.read(), { work } = all;
+    if (work.words !== `${minutes} min old` || work.voice !== `${minutes} min old, last update 09:08`) bad('state-late', `the part says "${work.voice}", and its data is ${minutes} min old`);
+    if (work.state !== 'blocked' || work.mark?.rgb !== warn) bad('state-late', `the mark is ${JSON.stringify(work.mark)}`);
+    if (work.load.split(',')[0] !== 'late' || work.role !== 'status' || !work.one) bad('state-late', `the state is "${work.load}", its role ${work.role}`);
+    for (const [name, p] of Object.entries(all)) if (name !== 'work' && (p.words || p.mark || p.load.replaceAll(',', ''))) bad('state-late', `${name} is fresh and says "${p.words}"`);
+    const marks = await s.tab.evaluate(() => window.states.warned());
+    if (marks.length !== 1) bad('state-late', `${marks.length} marks have the warn colour`);
+  };
+  await s.to(1200, 50);
+  await look(12);
+  if (!o.quick) await dataStays(id, s, o, bad);
+  await s.to(61_000, 500);
+  await look(13);
+  await closeState(s, bad);
+}
+
+/** Checks 6 and 8. */
+async function statesOffline(id, o, bad) {
+  const s = await openState(id, { ...o, case: 'offline' }), { tab } = s;
+  await s.to(1200, 50);
+  const all = await s.read(), home = await tab.evaluate(() => window.states.sync()), marks = await tab.evaluate(() => window.states.warned());
+  if (!/^Offline since 09:08, nothing waits$/.test(home.words)) bad('state-offline', `the line says "${home.words}"`);
+  for (const [name, p] of Object.entries(all)) if (p.words !== '12 min old' || p.mark || p.load.includes('late')) bad('state-offline', `${name} says "${p.words}" with ${p.mark ? 'a' : 'no'} mark`);
+  if (marks.length !== 1 || !/sync/.test(marks[0])) bad('state-offline', `the warn colour is on ${marks.join(', ') || 'nothing'}`);
+  await dataStays(id, s, o, bad);
+  await tab.evaluate(() => { const r = document.querySelector('.live').getBoundingClientRect(); scrollTo({ top: r.top + scrollY + r.height / 2 - innerHeight / 2, behavior: 'instant' }); });
+  await sleep(150);
+  const line = await tab.evaluate(() => window.states.sync());
+  if (Math.abs(line.top) > 0.5 || line.left > 0.5 || line.right < line.wide - 0.5 || line.bottom - line.top > 40.5 || !line.whole || line.words !== home.words) bad('state-offline', `in the middle of the section the line is at ${Math.round(line.top)} to ${Math.round(line.bottom)} px, "${line.words}"`);
+  // A control that gets the focus stands clear of the line, also upward.
+  const covered = await tab.evaluate(async () => {
+    const out = [], all = window.states.$$('.live :is(button, input, summary, a)').filter((e) => window.states.shown(e) && !e.closest('.sync')).reverse();
+    for (const e of all) {
+      e.focus();
+      e.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); });
+      const r = (e.closest('label') ?? e).getBoundingClientRect(), l = document.querySelector('.sync').getBoundingClientRect();
+      if (document.querySelector('[data-pin]') && r.top < l.bottom - 0.5 && r.bottom > l.top) out.push(`${e.tagName} ${e.textContent.trim().slice(0, 20)} at ${Math.round(r.top)}`);
+    }
+    return out;
+  });
+  if (covered.length) bad('state-offline', `the line covers ${covered[0]} and ${covered.length - 1} more`);
+  // Back: the line says Live at the top edge, and goes to its place 2 s later.
+  await tab.evaluate(() => { document.activeElement.blur(); const r = document.querySelector('.live').getBoundingClientRect(); scrollTo({ top: r.top + scrollY + r.height / 2 - innerHeight / 2, behavior: 'instant' }); });
+  await sleep(150);
+  await tab.evaluate(() => window.Pieces.setConnection('live'));
+  await s.run(1000, 25);
+  const said = await tab.evaluate(() => ({ ...window.states.sync(), pin: !!document.querySelector('[data-pin]') }));
+  if (!said.pin || !/^Live/.test(said.words) || Math.abs(said.top) > 0.5) bad('state-offline', `1 s after the connection is back the line says "${said.words}" at ${Math.round(said.top)} px${said.pin ? '' : ', not at the top edge'}`);
+  await s.run(1500, 25);
+  const back = await tab.evaluate(() => { const pin = !!document.querySelector('[data-pin]'); scrollTo({ top: 0, behavior: 'instant' }); return { ...window.states.sync(), pin }; });
+  if (back.pin || !/^Live/.test(back.words) || Math.abs(back.top - home.top) > 0.5) bad('state-offline', `2.5 s after the connection is back the line ${back.pin ? 'is still at the top edge and ' : ''}says "${back.words}" at ${back.top} px, not ${home.top}`);
+  await sameEnd(id, s, o, bad);
+  await closeState(s, bad);
+}
+
+/** Check 9, and 2 for the page that failed. */
+async function statesFailed(id, o, bad) {
+  const s = await openState(id, { ...o, case: 'failed' }), { tab } = s, badTone = await tab.evaluate(() => window.states.tone('bad'));
+  await s.to(1500, 25);
+  const says = (name, p, words) => {
+    if (p.words !== words || p.state !== 'failed' || p.mark?.rgb !== badTone || !p.one) bad('state-failed', `${name} says "${p.words}" with the mark ${JSON.stringify(p.mark)}`);
+    if (!/\S+ \S+.*\.$/.test(p.cause)) bad('state-failed', `${name} gives the cause "${p.cause}"`);
+    if (p.button?.name !== 'Try again' || p.button.height < 43.9 || p.button.width < 43.9) bad('state-failed', `the button of ${name} is ${JSON.stringify(p.button)}`);
+    else if (p.button.voice.length < 'Try again: '.length + 3) bad('state-failed', `the button of ${name} has the name "${p.button.voice}"`);
+  };
+  /** A press, and the form in the frame that comes next. */
+  const press = async (name) => {
+    const at = await tab.evaluate((n) => {
+      const btn = document.querySelector(`[data-part="${n}"] .fail button`);
+      btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+      btn.addEventListener('click', () => requestAnimationFrame(() => { window.pressed = { ...window.states.read()[n], focus: document.activeElement?.closest('[data-part]')?.dataset.part ?? document.activeElement?.tagName }; }), { capture: true, once: true });
+      const r = btn.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    }, name);
+    await sleep(80);
+    if (VIEWPORTS[o.size ?? 390].hasTouch) await tab.touchscreen.tap(...at); else await tab.mouse.click(...at);
+    await sleep(80);
+    const got = await tab.evaluate(() => window.pressed);
+    if (!got || !/loading/.test(got.load) || got.button || !got.busy) bad('state-press', `in the frame after the press ${name} is "${got?.load}"`);
+    if (got?.focus !== name) bad('state-focus', `after the press the focus is on ${got?.focus}`);
+  };
+  const first = await s.read();
+  says('trend', first.trend, 'Did not load');
+  says('log', first.log, 'Did not load');
+  for (const name of ['floor', 'work']) if (first[name].words || first[name].load.replaceAll(',', '')) bad('state-failed', `${name} works and says "${first[name].words}"`);
+  await press('log');
+  await s.run(1010, 25);
+  await s.run(400, 25);
+  says('log', (await s.read()).log, 'Did not load, 2 tries');
+  await press('log');
+  await s.run(1500, 25);
+  await press('trend');
+  await s.run(2600, 25);
+  const end = await s.read();
+  for (const [name, p] of Object.entries(end)) if (p.load.replaceAll(',', '') || p.words || p.button) bad('state-failed', `${name} says "${p.words}" after its data came`);
+  await sameEnd(id, s, o, bad);
+  await closeState(s, bad);
+}
+
+/** Where the chart of the console stands, and where the part under it starts. */
+const chartPlace = () => ['[data-part="trend"]', '[data-part="trend"] .chart', '.board'].map((q, i) => { const r = document.querySelector(q).getBoundingClientRect(); return `${Math.round(r.top + scrollY)}${i < 2 ? ` + ${Math.round(r.height)}` : ''}`; }).join(', ');
+
+/** Checks 10 and 11. */
+async function statesEmpty(id, o, bad) {
+  const s = await openState(id, { ...o, case: 'empty' }), { tab } = s;
+  await s.to(1500, 25);
+  const place = await tab.evaluate(chartPlace);
+  const got = await tab.evaluate(async () => {
+    const { $$, shown, seen } = window.states, out = [];
+    // A sentence in the frame of a chart is as high as the frame: chartPlace has that one.
+    const take = (name, el) => { const r = el?.getBoundingClientRect(); out.push({ name, words: shown(el) ? seen(el) : '', high: el?.closest('.chart') ? 0 : r?.height ?? 0 }); };
+    for (const name of ['trend', 'log']) take(name, document.querySelector(`[data-part="${name}"] .why`));
+    for (const tab of $$('[role=tab]')) { tab.click(); await window.clockwork.run(500, 50); take(tab.textContent.replace(/\d+/g, '').trim(), document.querySelector('[role=tabpanel]:not([hidden]) .why')); }
+    const cells = $$('.meter-cells i');
+    return { out, cells: cells.length, on: cells.filter((c) => 'on' in c.dataset).length, edge: cells.filter((c) => parseFloat(getComputedStyle(c).borderTopWidth) + parseFloat(getComputedStyle(c).outlineWidth) > 0 || getComputedStyle(c).boxShadow !== 'none').length, frame: getComputedStyle(document.querySelector('.meter-cells')).borderTopWidth, label: seen(document.querySelector('.meter-label')), meter: document.querySelector('.meter [role=meter], .meter[role=meter]')?.getAttribute('aria-valuenow') ?? document.querySelector('.meter').dataset.value, values: $$('.stat').map(seen), blank: Object.entries(window.states.read()).filter(([, p]) => p.blank).map(([n]) => n), marks: Object.values(window.states.read()).filter((p) => p.mark || p.words).length };
+  });
+  const said = new Map();
+  for (const { name, words, high } of got.out) {
+    if (!/^\S+( \S+){3,}\.$/.test(words)) bad('state-empty', `${name} says "${words}"`);
+    if (said.has(words)) bad('state-empty', `${name} says the same as ${said.get(words)}`);
+    said.set(words, name);
+    if (high > 175) bad('state-empty', `the message of ${name} is ${Math.round(high)} px high`);
+  }
+  if (got.cells !== 30 || got.on || !/^0 of 30/.test(got.label) || got.meter !== '0') bad('state-zero', `the meter says "${got.label}" with ${got.on} of ${got.cells} cells full`);
+  if (!got.values.some((v) => /Median wait/.test(v) && /\bnone\b/.test(v))) bad('state-zero', `the numbers say ${got.values.join(', ')}`);
+  if (got.blank.length) bad('state-zero', `a ruled blank stands in ${got.blank.join(', ')}`);
+  if (got.marks) bad('state-empty', `${got.marks} parts have a mark or words in the state place`);
+  await closeState(s, bad);
+  // The filter that finds nothing, on the fresh page.
+  const f = await openState(id, { ...o, case: 'none' });
+  await f.run(1000, 100);
+  // An empty chart keeps its frame: nothing under it moves when the data comes.
+  const full = await f.tab.evaluate(chartPlace);
+  if (place !== full) bad('state-empty', `the empty chart and the part under it stand at ${place}, and with data at ${full}`);
+  await f.tab.focus('input[type=search], .filterbar input:not([type=checkbox])');
+  await f.tab.keyboard.type('xyzxyz');
+  await f.run(400, 50);
+  const filter = () => f.tab.evaluate(() => { const box = document.querySelector('.empty:not([hidden])'), b = box?.querySelector('button'), r = b?.getBoundingClientRect(); return { words: box && window.states.shown(box) ? window.states.seen(box) : '', high: box?.getBoundingClientRect().height, name: b?.textContent, size: r?.height, rows: window.states.$$('[role=tabpanel]:not([hidden]) .row').filter(window.states.shown).length, text: document.querySelector('.filterbar input:not([type=checkbox])').value, focus: document.activeElement?.tagName, blank: Object.values(window.states.read()).some((p) => p.blank) }; });
+  const none = await filter();
+  if (none.rows || none.name !== 'Clear filter' || none.size < 43.9 || none.high > 175 || none.blank) bad('state-filter', `an empty filter shows ${JSON.stringify(none)}`);
+  await f.tab.evaluate(() => document.querySelector('.empty:not([hidden]) button')?.click());
+  await f.run(400, 50);
+  const clear = await filter();
+  if (clear.text || !clear.rows || clear.words || clear.focus === 'BODY') bad('state-filter', `after the press on Clear filter: ${JSON.stringify(clear)}`);
+  await closeState(f, bad);
+}
+
+/** Check 13. */
+async function statesStatic(id, o, bad) {
+  const look = async (now, words, warned) => {
+    const s = await openState(id, { ...o, page: 'states-static', query: { now }, case: 'aged' });
+    await s.to(1500, 50);
+    const got = await s.tab.evaluate(() => {
+      const { $$, seen, mark, tone, shown } = window.states;
+      const part = (sel) => { const box = document.querySelector(sel); return box && { words: [...box.children].filter((e) => !e.matches('.source')).map(seen).join(' ').trim(), button: !!box.querySelector('button'), mark: box.querySelector('.state') && mark(box.querySelector('.state'))?.rgb, plot: !!box.querySelector('.chart, table') }; };
+      return { warn: tone('warn'), bad: tone('bad'), ages: $$('time[data-fresh]').map((t) => { const w = t.nextElementSibling; return { place: t.closest('.hero') ? 'hero' : t.closest('.foot') ? 'foot' : 'page', words: w && shown(w) ? seen(w) : '', mark: w && mark(w) }; }), failed: part('[data-load="failed"]'), empty: part('[data-load="empty"]'), gap: $$('.chart text').some((t) => t.textContent.trim() === 'no data') };
+    });
+    if (got.ages.map((a) => a.place).join() !== 'hero,foot') bad('state-static', `the age stands in ${got.ages.map((a) => a.place).join() || 'no place'}`);
+    for (const a of got.ages) if (a.words !== words || (warned ? a.mark?.rgb !== got.warn : a.mark)) bad('state-static', `the ${a.place} says "${a.words}" with ${a.mark ? 'a' : 'no'} mark, not "${words}"`);
+    if (!/^No data .+\.$/.test(got.failed?.words) || got.failed.button || got.failed.mark !== got.bad || got.failed.plot) bad('state-static', `the figure with no data is ${JSON.stringify(got.failed)}`);
+    if (!/^No \S+ .+\.$/.test(got.empty?.words) || got.empty.button) bad('state-static', `the empty part is ${JSON.stringify(got.empty)}`);
+    if (!got.gap) bad('state-static', 'the gap in the line has no label');
+    await closeState(s, bad);
+  };
+  await look('2027-01-03T08:00Z', '12 days old', true);
+  await look('2026-12-24T09:00Z', '2 days old', false);
+  await look('2026-12-22T20:00Z', '', false);
+}
+
+/** Check 14, with no script. */
+async function statesPlain(id, o, bad) {
+  for (const page of ['states-console', 'states-report', 'states-static']) {
+    const s = await openState(id, { ...o, page, script: false, case: 'loads' });
+    // The page has no script, so the browser reads it through its own bridge.
+    const cdp = await s.tab.createCDPSession();
+    const { result } = await cdp.send('Runtime.evaluate', { returnByValue: true, expression: `(() => { const shown = (e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }); const all = (q) => [...document.querySelectorAll(q)]; return { parts: all('[data-part], figure, .stats').length, hidden: all('.claim, .value, .lede, figure table, .meter-label, time, .source').filter((e) => !shown(e) && !e.closest('[hidden]')).map((e) => e.className || e.tagName), cells: all('[data-part] td, .state, .why').filter(shown).length, words: document.body.innerText, wait: !!document.querySelector('[data-load="loading"]') }; })()` }).catch((e) => ({ result: { value: { hidden: [String(e)], words: '' } } }));
+    const got = result.value;
+    if (got.hidden.length) bad('state-plain', `${page} without script hides ${got.hidden.slice(0, 3).join(', ')}`);
+    if (page === 'states-static' && (!/22 Dec, 08:00 UTC/.test(got.words) || !/No data/.test(got.words) || !/No rollback/.test(got.words) || /days old/.test(got.words))) bad('state-plain', 'the report without script does not say its date and its missing parts');
+    await s.tab.close();
+  }
+}
+/** Check 14, in print. */
+async function statesPrint(id, o, bad) {
+  for (const name of ['loads', 'offline', 'failed']) {
+    const s = await openState(id, { ...o, case: name, level: 'quiet' });
+    await s.to(name === 'loads' ? 700 : 1600, 25);
+    if (name === 'offline') await s.tab.evaluate(() => scrollTo({ top: 900, behavior: 'instant' }));
+    await sleep(80);
+    await s.tab.emulateMediaType('print');
+    await sleep(80);
+    const got = await s.tab.evaluate(() => ({ loading: window.states.$$('.load').some((e) => window.states.seen(e) === 'Loading'), buttons: window.states.$$('.fail .btn').filter(window.states.shown).length, place: getComputedStyle(document.querySelector('.sync')).position }));
+    if (got.loading) bad('state-plain', 'the word Loading stands in print');
+    if (got.buttons) bad('state-plain', 'a button Try again stands in print');
+    if (got.place === 'fixed') bad('state-plain', 'the Sync line stands at the top edge in print');
+    await closeState(s, bad);
+  }
+}
+/** Check 14, at Still and with reduced motion. */
+async function statesCut(id, o, bad) {
+  for (const more of [{ level: 'still' }, { level: 'plotted', features: REDUCED }]) for (const page of ['states-console', 'states-report']) {
+    const s = await openState(id, { ...o, ...more, page, case: 'loads' });
+    const at = Object.values(plan(page, 'loads'));
+    await s.tab.evaluate(() => { window.moves = []; window.clockwork.each = (now) => { const all = document.getAnimations(); if (all.length) window.moves.push(`${all[0].effect.target.className} at ${now} ms`); }; });
+    await s.to(Math.max(...at) + 300, 10);
+    const moves = await s.tab.evaluate(() => window.moves);
+    if (moves.length) bad('state-cut', `with ${more.features ? 'reduced motion' : 'Still'} there is a move: ${moves[0]}`);
+    await closeState(s, bad);
+  }
+}
+
+/** Check 15. */
+async function statesContrast(id, o, bad) {
+  let least = [99, 99];
+  for (const [page, name, at] of [['states-console', 'loads', 700], ['states-console', 'late', 700], ['states-console', 'offline', 700], ['states-console', 'failed', 1600], ['states-static', 'aged', 700]]) {
+    const s = await openState(id, { ...o, page, case: name });
+    await s.to(at, 50);
+    const got = await s.tab.evaluate(() => {
+      const { $$, shown, seen, mark, ratio, ground } = window.states;
+      return [...$$('.load, time + .state, [data-load="failed"] > .state, .sync-mark, .sync-word, .sync-detail, .fail p, .why')].filter((e) => shown(e) && (seen(e) || e.matches('.sync-mark'))).map((e) => ({ name: e.className, words: e.matches('.sync-mark') ? 99 : ratio(getComputedStyle(e).color, ground(e)), mark: e.matches('.state, .sync-mark') ? mark(e)?.ratio ?? 99 : 99 }));
+    });
+    for (const g of got) {
+      least = [Math.min(least[0], g.mark), Math.min(least[1], g.words)];
+      if (g.mark < 3) bad('state-contrast', `a mark of ${g.name} has ${g.mark.toFixed(2)}:1 in ${name}`);
+      if (g.words < 4.5) bad('state-contrast', `the words of ${g.name} have ${g.words.toFixed(2)}:1 in ${name}`);
+    }
+    await closeState(s, bad);
+  }
+  return `marks ${least[0].toFixed(1)}:1 and words ${least[1].toFixed(1)}:1 at least`;
+}
+
+/** Check 16. The best of three: another job on the machine is not a task of the page. */
+async function statesLoad(id, o, bad) {
+  let best = Infinity;
+  for (let i = 0; i < 3 && best > 50; i++) {
+    const s = await openState(id, { ...o, real: true, case: 'loads' }), last = Math.max(...Object.values(plan(o.page, 'loads')));
+    const cdp = await s.tab.createCDPSession();
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    await sleep(150);
+    await s.tab.evaluate(() => { window.tasks = [0]; new PerformanceObserver((l) => window.tasks.push(...l.getEntries().map((e) => e.duration))).observe({ type: 'longtask' }); window.Motion.replay(); });
+    await sleep(last + 900);
+    best = Math.min(best, await s.tab.evaluate(() => Math.max(...window.tasks)));
+    await closeState(s, bad);
+  }
+  if (best > 50) bad('state-load', `a task of ${Math.round(best)} ms while the parts come, with a CPU four times slower`);
+  return best ? `longest task ${Math.round(best)} ms` : 'no task over 50 ms';
+}
+
+/** Check 17: the file of round eight, as a person uses it. */
+async function statesHost(o, bad) {
+  const body = await readFile(o.file ?? path.join(ROOT, '..', 'survey-round-8.html'));
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.end(req.url === '/host' ? '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0}iframe{display:block;border:0;width:390px;height:700px}</style><iframe id="host" src="/" sandbox="allow-scripts"></iframe>' : req.url === '/' ? body : '');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`, tab = await browser.newPage(), errors = [], phone = o.width < 760, say = (detail) => bad('state-host', detail);
+  try {
+    tab.on('pageerror', (e) => errors.push(String(e)));
+    tab.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.text() + m.location().url) && errors.push(m.text()));
+    tab.on('request', (r) => { if (/^https?:/.test(r.url()) && !r.url().startsWith(base)) errors.push(`a request to ${r.url()}`); });
+    await tab.evaluateOnNewDocument(stateTools);
+    await tab.setViewport({ deviceScaleFactor: 1, width: o.width, height: o.height, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+    await tab.goto(`${base}${o.sandbox ? '/host' : '/'}`, { waitUntil: 'load' });
+    const top = o.sandbox ? await (await tab.$('#host')).contentFrame() : tab.mainFrame();
+    const ready = async (n = 1) => { await top.waitForFunction((k) => document.querySelectorAll('.frame iframe[data-state="ready"]').length >= k && !document.querySelector('.set[data-pending]'), { timeout: 25000, polling: 50 }, n); };
+    const now = () => top.evaluate(() => ({ name: document.getElementById('pick-name').textContent, pages: !!document.querySelector('.pages').offsetHeight, ...Object.fromEntries([...document.querySelectorAll('.seg')].map((s) => [s.dataset.key, s.querySelector('[aria-pressed="true"]')?.value])) }));
+    const frames = async () => Promise.all((await top.$$('.frame iframe')).map(async (handle) => ({ handle, inner: await handle.contentFrame() })));
+    const about = ({ inner }) => inner.evaluate(() => ({ ...document.documentElement.dataset }));
+    const press = async ({ handle }, x, y) => {
+      const box = await handle.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, scale: r.width / e.offsetWidth }; });
+      const off = o.sandbox ? await tab.$eval('#host', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top]; }) : [0, 0];
+      const at = [off[0] + box.x + x * box.scale, off[1] + box.y + y * box.scale];
+      await (phone ? tab.touchscreen.tap(...at) : tab.mouse.click(...at));
+    };
+    const step = async (id) => { await top.$eval(id, (e) => e.click()); await sleep(200); await ready(); };
+    await ready(phone ? 1 : 6);
+    let [frame] = await frames();
+    const start = await now(), list = ROUND8.variants;
+    if (!/^A /.test(start.name) || start.a !== 'states-console' || !start.pages) say(`it opens at ${start.name}, ${start.a}`);
+    if (phone) {
+      if (start.v !== 'one' || (await frames()).length !== 1) say(`it opens in view ${start.v}`);
+      const d = await about(frame);
+      if (d.page !== 'states-console' || d.case !== 'loads' || d.motion !== 'quiet') say(`it opens with ${d.page}, ${d.case}, ${d.motion}`);
+    } else {
+      const all = await frames(), cells = await Promise.all(all.map(({ handle }) => handle.evaluate((e) => { const r = e.closest('.frame').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })));
+      if (start.v !== 'ten' || all.length !== 6) say(`it opens in view ${start.v} with ${all.length} frames`);
+      const seen = await Promise.all(all.map(about));
+      seen.forEach((d, i) => { if (d.case !== list[i].attrs['data-case']) say(`frame ${i + 1} shows the case ${d.case}`); });
+      const narrow = Math.min(...cells.map(([l, , r]) => r - l)), low = Math.max(...cells.map((x) => x[3])), right = Math.max(...cells.map((x) => x[2]));
+      if (narrow < 300 || low > o.height || right > o.width) say(`the first screens are ${Math.round(narrow)} px wide and end at ${Math.round(low)} of ${o.height} px`);
+      o.note?.(`first screens ${Math.round(narrow)} px wide, end at ${Math.round(low)} px`);
+      await top.$eval('.seg[data-key="v"] button[value="one"]', (e) => e.click());
+      await sleep(200);
+      await ready();
+      [frame] = await frames();
+    }
+    // Replay: the chart waits again.
+    await sleep(3200);
+    const trend = (f) => f.inner.evaluate(() => window.states.read().trend);
+    if ((await trend(frame)).load) say(`the chart of A does not come: "${(await trend(frame)).load}"`);
+    await top.$eval(phone ? '#replay-quick' : '#replay', (e) => e.click());
+    await sleep(250);
+    if (!/loading/.test((await trend(frame)).load)) say('Replay does not play the case again');
+    // The arrows go through the six states, and only A has a choice of a page.
+    for (const v of [...list.slice(1), list[0]]) {
+      await step('#next');
+      const got = await now(), d = await about((await frames())[0]);
+      if (got.name !== `${v.number} ${v.name}` || d.case !== v.attrs['data-case']) say(`an arrow gives ${got.name} with the case ${d.case}, not ${v.name}`);
+      if (got.pages !== (v.id === 'loads')) say(`the page tabs of ${v.name} are ${got.pages ? 'shown' : 'hidden'}`);
+      if (got.c !== (v.c ?? 'live')) say(`${v.name} has the connection ${got.c}`);
+      if (v.id !== 'offline') continue;
+      // A new theme keeps the case, and Live ends it.
+      await sleep(400);
+      await top.evaluate(() => document.querySelector('.seg[data-key="t"] [value="dark"]').click());
+      await sleep(400);
+      const line = async () => (await frames())[0].inner.evaluate(() => window.states.sync().words);
+      if (!/^Offline since 09:08/.test(await line())) say(`with another theme the line of D says "${await line()}"`);
+      await top.evaluate(() => document.querySelector('.seg[data-key="c"] [value="live"]').click());
+      await sleep(1500);
+      if (!/^Live/.test(await line())) say(`after Live the line of D says "${await line()}"`);
+      await top.evaluate(() => document.querySelector('.seg[data-key="t"] [value="light"]').click());
+    }
+    // Try again, with a finger or a pointer.
+    for (let i = 0; i < 4; i++) await step('#next');
+    await sleep(2200);
+    [frame] = await frames();
+    const at = await frame.inner.evaluate(() => { const b = document.querySelector('[data-part="trend"] .fail button'); b?.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = b?.getBoundingClientRect(); return r && [r.left + r.width / 2, r.top + r.height / 2]; });
+    if (!at) say('state E shows no button');
+    else {
+      await sleep(200);
+      await press(frame, ...at);
+      await sleep(200);
+      if (!/loading/.test((await trend(frame)).load)) say('Try again does nothing in the frame');
+      await sleep(1700);
+      if ((await trend(frame)).load) say('Try again does not bring the chart');
+    }
+    errors.forEach((e) => bad('script', e));
+  } finally { await tab.close(); server.close(); }
+}
+
+/** Two pieces that the console does not have. Any piece gets the general form. */
+const MORE_PIECES = `
+<section class="section"><div class="section-body">
+<figure class="figure" data-part="table" data-fresh="PT2M"><figcaption class="claim">Lock-file conflicts cost the most queue time</figcaption>
+<div class="table-wrap"><table class="table"><caption>Queue hours lost, by cause</caption><thead><tr><th scope="col">Cause</th><th scope="col" class="num">Hours</th></tr></thead><tbody>
+<tr><th scope="row">Lock-file conflicts</th><td class="num">6.2</td></tr><tr><th scope="row">Flaky test</th><td class="num">3.1</td></tr><tr><th scope="row">Rebase needed</th><td class="num">2.1</td></tr></tbody></table></div>
+<p class="why">No queue time was lost in this week.</p><p class="source">Source: merge queue events</p></figure>
+<figure class="figure" data-part="flow" data-fresh="PT2M"><figcaption class="claim">The guard reads each diff before it leaves the sandbox</figcaption>
+<ol class="flow"><li class="node" data-role="plain"><span class="node-name">Coder</span></li><li class="edge" data-role="focal"><span>pushes through</span></li><li class="node" data-role="focal"><span class="node-name">Push guard</span></li><li class="edge"><span>opens</span></li><li class="node" data-role="plain"><span class="node-name">Pull request</span></li></ol>
+<p class="why">No route is set. Add one in the settings of the project.</p><p class="source">Source: factory settings</p></figure>
+</div></section>`;
+/** One row for each piece and one column for each state, as crops. */
+async function piecesSheet(id) {
+  const file = path.join(EVIDENCE, `${id}-states-pieces.webp`), broken = path.join(tmpdir(), `showcase-pieces-${process.pid}.html`);
+  let html = await readFile(path.join(ROOT, 'dist', `${id}-states-console.html`), 'utf8');
+  const parts = ['floor', 'trend', 'work', 'log', 'table', 'flow'], each = (step) => ({ parts: Object.fromEntries(parts.map((p) => [p, [step]])) });
+  const cause = 'The server gave an error (502).', { html: zeros, data } = CASES['states-console'].cases.empty;
+  const cases = { 'states-console': { clock: CASES['states-console'].clock, cases: { loading: each({ after: 5000 }), empty: { html: zeros, data, ...each({ after: 1, none: true }) }, late: each({ at: '08:58', late: true }), failed: each({ after: 1, fail: cause }) } } };
+  const [before] = html.match(/const CASES = .*;\n/);
+  html = html.replace(before, () => `const CASES = ${JSON.stringify(cases)};\n`).replace(/<footer class="foot"/, (s) => MORE_PIECES + s);
+  if (!html.includes(MORE_PIECES)) throw new Error('the console has no place for the two pieces');
+  await writeFile(broken, html);
+  const rows = [['Stats', '.stats'], ['Meter', '.meter'], ['Chart', '[data-part="trend"]'], ['Table', '[data-part="table"]'], ['Rows', '.readout', '[role=tabpanel]:not([hidden])'], ['Tabs', '.tabs'], ['Action log', '[data-part="log"]'], ['Flow', '[data-part="flow"]']];
+  // Zero is a value: these two are never empty.
+  const none = new Set(['Stats empty', 'Meter empty']), shots = {};
+  for (const [name, at] of [['loading', 1000], ['empty', 600], ['late', 600], ['failed', 600]]) {
+    const s = await openState(id, { html: String(pathToFileURL(broken)), case: name });
+    await s.to(at, 50);
+    await s.tab.setViewport({ ...VIEWPORTS[390], deviceScaleFactor: 2 });
+    for (const [row, from, to = from] of rows) {
+      if (none.has(`${row} ${name}`)) continue;
+      const clip = await s.tab.evaluate((a, b) => { const [p, q] = [a, b].map((x) => document.querySelector(x).getBoundingClientRect()); return { x: 0, y: Math.floor(p.top + scrollY) - 8, width: 390, height: Math.min(420, Math.ceil(q.bottom - p.top) + 10) }; }, from, to);
+      shots[`${row} ${name}`] = { height: clip.height, data: await s.tab.screenshot({ type: 'webp', quality: 92, encoding: 'base64', clip, captureBeyondViewport: true }) };
+    }
+    await s.tab.close();
+  }
+  await rm(broken, { force: true });
+  const names = ['loading', 'empty', 'late', 'failed'], tab = await browser.newPage(), scale = 0.8;
+  await tab.setContent(`<!doctype html><style>body{margin:0;padding:16px;display:inline-grid;grid-template-columns:80px repeat(4,${390 * scale}px);gap:14px;background:#808080;font:600 14px system-ui;color:#fff;align-items:start}img{display:block;width:100%}</style><i></i>${names.map((n) => `<b>${n}</b>`).join('')}${rows.map(([row]) => `<b>${row}</b>${names.map((n) => (shots[`${row} ${n}`] ? `<img src="data:image/webp;base64,${shots[`${row} ${n}`].data}">` : '<span>none</span>')).join('')}`).join('')}`);
+  await tab.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+  const box = await tab.evaluate(() => { const r = document.body.getBoundingClientRect(); return { width: Math.ceil(r.width), height: Math.ceil(r.height) }; });
+  await tab.setViewport(box);
+  const bytes = await tab.screenshot({ type: 'webp', quality: 82 });
+  await writeFile(file, bytes);
+  await tab.close();
+  console.log(`evidence/${path.basename(file)} ${(bytes.length / 1000).toFixed(0)} kB`);
+}
+/** The first screens of the states, and the grey box of today beside state E. */
+async function stateSheets(id) {
+  // The age of state C stands 1,212 px down the page.
+  const clip = { x: 0, y: 0, width: 390, height: 1300 };
+  const shoot = async (label, page, name, at, theme = 'light', high = clip.height) => {
+    const s = await openState(id, { page, case: name, theme });
+    await s.to(at, 25);
+    await s.tab.setViewport({ ...VIEWPORTS[390], deviceScaleFactor: 2 });
+    await sleep(150);
+    const data = await s.tab.screenshot({ type: 'webp', quality: 92, encoding: 'base64', clip: { ...clip, height: high }, captureBeyondViewport: true });
+    await s.tab.close();
+    return { label, width: 390, data };
+  };
+  const console8 = 'states-console', shots = [];
+  for (const [label, page, name, at, theme] of [['Fresh', console8, 'none', 1200], ['A Loads, at 600 ms', console8, 'loads', 600], ['B Empty', console8, 'empty', 1500], ['C Late', console8, 'late', 1200], ['D Offline', console8, 'offline', 1200], ['E Failed', console8, 'failed', 1600], ['F No host', 'states-static', 'aged', 1200], ['A Loads, at 600 ms, dark', console8, 'loads', 600, 'dark'], ['E Failed, dark', console8, 'failed', 1600, 'dark']]) shots.push(await shoot(label, page, name, at, theme));
+  await sheet(path.join(EVIDENCE, `${id}-states.webp`), shots, 0.75, 600_000);
+  const today = await readFile(path.join(EVIDENCE, 'factory-unavailable-390-light.webp')).catch(() => null);
+  if (today) await sheet(path.join(EVIDENCE, `${id}-states-before-after.webp`), [{ label: 'Today: one part fails, and the page is empty', width: 390, data: today.toString('base64') }, await shoot('State E: one part fails, and the page works', console8, 'failed', 1600, 'light')], 0.9, 300_000);
+  await piecesSheet(id);
+}
+
+/** Every check of the data states. */
+async function checkStates(id) {
+  const from = failures.length;
+  const run = async (what, where, job) => {
+    if (ONLY && !ONLY.test(`${what} ${where.width} ${where.theme ?? ''}`)) return;
+    states++;
+    const n = failures.length;
+    const more = await job((check, detail) => fail({ direction: id, page: 'states', level: what, ...where }, check, detail)).catch((e) => fail({ direction: id, page: 'states', level: what, ...where }, 'script', String(e)));
+    console.log(`${id} states ${where.width} ${where.theme ?? ''} ${what}: ${typeof more === 'string' ? `${more}, ` : ''}${failures.length - n} failures`);
+  };
+  for (const size of [390, 1360]) for (const theme of THEMES) {
+    const where = { width: size, theme }, o = { size, theme };
+    for (const page of ['states-console', 'states-report']) for (const level of FILL_LEVELS) await run(`${page.slice(7)} loads, ${level}`, where, (bad) => statesFill(id, { ...o, page, level }, bad));
+    for (const page of ['states-console', 'states-report']) await run(`${page.slice(7)} fresh`, where, (bad) => statesFresh(id, { ...o, page }, bad));
+    await run('report draws', where, (bad) => statesDraw(id, o, bad));
+    await run('silent', where, (bad) => statesLimit(id, o, bad));
+    await run('late', where, (bad) => statesLate(id, { ...o, level: 'quiet' }, bad));
+    for (const level of ['still', 'quiet', 'plotted']) {
+      await run(`offline, ${level}`, where, (bad) => statesOffline(id, { ...o, level }, bad));
+      await run(`failed, ${level}`, where, (bad) => statesFailed(id, { ...o, level }, bad));
+    }
+    await run('empty', where, (bad) => statesEmpty(id, { ...o, level: 'quiet' }, bad));
+    await run('no host', where, (bad) => statesStatic(id, o, bad));
+    await run('no script', where, (bad) => statesPlain(id, o, bad));
+    await run('print', where, (bad) => statesPrint(id, o, bad));
+    await run('cut', where, (bad) => statesCut(id, o, bad));
+    await run('contrast', where, (bad) => statesContrast(id, o, bad));
+  }
+  for (const [page, level] of [['states-console', 'quiet'], ['states-report', 'plotted']]) for (const size of [390, 1360]) await run(`${page.slice(7)} slow CPU`, { width: size }, (bad) => statesLoad(id, { page, level, size }, bad));
+  if (id === 'survey') {
+    for (const [width, height] of [[390, 844], [1440, 900], [1280, 720]]) await run('round file', { width: `${width}x${height}` }, async (bad) => { let note; await statesHost({ width, height, note: (s) => { note = s; } }, bad); return note; });
+    await run('round file, sandboxed host', { width: '390x700' }, (bad) => statesHost({ width: 390, height: 844, sandbox: true, file: path.join(ROOT, 'dist', 'survey-round-8-artifact.html') }, bad));
+  }
+  if (!flags.has('--no-sheets') && !ONLY) await stateSheets(id);
+  console.log(`${id} states: ${failures.length - from} failures`);
+}
+
+const stateAt = (job, more) => (id, html, bad) => job(id, { size: 390, theme: 'light', level: 'quiet', html, ...more }, bad);
+const stateFile = (o) => (id, html, bad, file) => statesHost({ width: 390, height: 844, file, ...o }, bad);
+/** One fault for each check of the states, as BREAKS is for the sheet. */
+const STATE_BREAKS = [
+  ['1', 'state-place', 'a chart that moves 4 px when its data comes', [['</body>', '<style>[data-part="trend"]:not([data-load]) .chart { position: relative; top: 4px; }</style></body>']], stateAt(statesFill)],
+  ['1', 'state-place', 'a list that moves the page two times', [['</body>', '<style>[data-part="work"]:not([data-load]) { padding-bottom: 9px; } [data-part="log"]:not([data-load]) { margin-top: 7px; }</style></body>']], stateAt(statesFill)],
+  ['2', 'state-end', 'an end page that keeps its message', [['      note.remove();\n', '']], stateAt(statesFailed)],
+  ['2', 'state-end', 'an end page 1 px longer at each part', [["put(box, 'load', held ? status : empty ? 'empty' : late && 'late');", "put(box, 'load', held ? status : empty ? 'empty' : late && 'late'); if (held) box.held = true; else if (box.held) box.style.marginBottom = '1px';"]], stateAt(statesFill, { page: 'states-report', level: 'plotted' }), 'states-report'],
+  ['1', 'state-fresh', 'a state place that takes room when it is empty', [['.section-head > .load { position: absolute;', '.section-head > .load:not(:empty) { position: absolute;']], stateAt(statesFresh, { page: 'states-report' }), 'states-report'],
+  ['3', 'state-flash', 'Loading that shows at once', [['WAIT_MS = 400', 'WAIT_MS = 0']], stateAt(statesFill)],
+  ['4', 'state-words', 'a part that waits with no word', [["setTimeout(say, WAIT_MS, place, status, 'Loading')", '0']], stateAt(statesFill)],
+  ['4', 'state-words', 'a part that waits and is not busy', [["box.ariaBusy = status === 'loading' || null;", '']], stateAt(statesFill)],
+  ['5', 'state-limit', 'a load with no time limit', [['if (after < LIMIT) later(after, give);', 'if (after) later(after, give);']], stateAt(statesLimit)],
+  ['6', 'state-stays', 'rows that go blank while late', [['[data-load="loading"], [data-part][data-load="failed"] { --held: hidden; }', '[data-load="loading"], [data-part][data-load="failed"], [data-load="late"] { --held: hidden; }']], stateAt(statesLate)],
+  ['6', 'state-stays', 'a plot that goes blank while the connection is off', [['</body>', '<style>[data-part="trend"]:has(.load:not(:empty)) .chart-svg { visibility: hidden; }</style></body>']], stateAt(statesOffline)],
+  ['7', 'state-late', 'a late part with no age', [['(at && (late || off) ?', '(at && off ?']], stateAt(statesLate, { quick: true })],
+  ['7', 'state-late', 'an age that is 2 min wrong', [['const m = Math.floor(ms / MIN);', 'const m = Math.floor(ms / MIN) + 2;']], stateAt(statesLate, { quick: true })],
+  ['7', 'state-late', 'an age that does not grow', [['timer = setTimeout(render, MIN - (old % MIN) + 1);', '{}']], stateAt(statesLate, { quick: true })],
+  ['8', 'state-offline', 'an offline page where each part has a triangle', [['(off ? connection.since - at : old) >= fresh', 'off']], stateAt(statesOffline)],
+  ['8', 'state-offline', 'a Sync line that scrolls away', [['.sync { position: fixed; inset: 0 0 auto;', '.sync { position: static; inset: 0 0 auto;']], stateAt(statesOffline)],
+  ['8', 'state-offline', 'a Sync line that covers a control', [['html:has([data-pin]) { scroll-padding-top: 48px; }', '']], stateAt(statesOffline)],
+  ['8', 'state-offline', 'a Sync line that leaves at once when the connection is back', [["!!(frame.dataset.sync === 'offline' || hold) &&", "frame.dataset.sync === 'offline' &&"]], stateAt(statesOffline)],
+  ['8', 'state-offline', 'a Sync line that stays at the top edge of a live page', [['hold = 0; pin();', 'pin();']], stateAt(statesOffline)],
+  ['9', 'state-failed', 'a failed part with no cause', [['why.textContent = cause;', '']], stateAt(statesFailed)],
+  ['9', 'state-failed', 'a Try again of 40 px', [['</body>', '<style>.fail .btn { min-height: 0; height: 40px; }</style></body>']], stateAt(statesFailed)],
+  ['9', 'state-failed', 'a second try that says nothing new', [['tries > 1 ?', 'tries > 9 ?']], stateAt(statesFailed)],
+  ['9', 'state-press', 'a press that answers a frame late', [['      parts.reload(name);\n', '      requestAnimationFrame(() => parts.reload(name));\n']], stateAt(statesFailed)],
+  ['9', 'state-focus', 'a focus that falls to the body', [['      home.focus({ preventScroll: true });\n', '']], stateAt(statesFailed)],
+  ['10', 'state-empty', 'an empty part that says only "No data"', [['<p class="why">No slot was in use in the last hour.</p>', '<p class="why">No data</p>']], stateAt(statesEmpty)],
+  ['10', 'state-empty', 'an empty part 300 px high', [['</body>', '<style>.why { min-height: 300px; }</style></body>']], stateAt(statesEmpty)],
+  ['10', 'state-empty', 'an empty chart that closes to its sentence', [['</body>', '<style>[data-load="empty"] .chart-plot { display: none; } [data-load="empty"] .chart > .why { position: static; }</style></body>']], stateAt(statesEmpty)],
+  ['10', 'state-filter', 'a filter sentence without its button', [["'Clear filter'", "'Clear the filter'"]], stateAt(statesEmpty)],
+  ['11', 'state-zero', 'a ruled blank on a page with its data', [['</body>', '<style>.value::after { content: "" !important; }</style></body>']], stateAt(statesEmpty)],
+  ['12', 'state-draw', 'a chart that does not draw when its data comes', [['if (draws()) for (const [sel, build] of PARTS) for', 'if (false) for (const [sel, build] of PARTS) for']], stateAt(statesDraw), 'states-report'],
+  ['13', 'state-static', 'a static page with no age in the hero', [["$$('time[data-fresh]').forEach(", "$$('.foot time[data-fresh]').forEach("]], stateAt(statesStatic), 'states-static'],
+  ['13', 'state-static', 'an old page with no triangle', [["old >= span(time.dataset.fresh) ? 'blocked' : ''", "''"]], stateAt(statesStatic), 'states-static'],
+  ['14', 'state-cut', 'a loop at Still', [['</body>', '<style>@keyframes loop { 50% { opacity: 0.4; } } .load[data-state="loading"]::before { animation: loop 900ms infinite; }</style></body>']], stateAt(statesCut)],
+  ['14', 'state-plain', 'a button Try again in print', [['.load[data-state="loading"], .fail .btn { visibility: hidden; }', '']], stateAt(statesPrint)],
+  ['15', 'state-contrast', 'an age in light grey', [['</body>', '<style>.load { color: #9a9a9a; }</style></body>']], stateAt(statesContrast)],
+  ['16', 'state-load', 'a part that costs 60 ms to tell', [['return function render(news) {', 'return function render(news) { for (const end = performance.now() + 60; performance.now() < end;);']], stateAt(statesLoad, { page: 'states-console' })],
+  ['17', 'state-host', 'the round file opens at B', [['"start":"loads"', '"start":"empty"', 'raw']], stateFile(), 'frame8'],
+  ['17', 'state-host', 'first screens that the window cuts', [['"wide":3', '"wide":2', 'raw']], stateFile({ width: 1280, height: 720 }), 'frame8'],
+  ['17', 'state-host', 'a Replay that does not start the case again', [["['pieces:start']", "['pieces:never']"]], stateFile(), 'frame8'],
+  ['17', 'state-host', 'a state D that says Live', [['"c":"offline"', '"c":"live"', 'raw']], stateFile(), 'frame8'],
+  ['17', 'state-host', 'a Try again that does nothing in the sandboxed host', [['      parts.reload(name);\n', '']], stateFile({ sandbox: true }), 'artifact8'],
+];
+
 /* ---- Run ------------------------------------------------------------- */
 
 await mkdir(EVIDENCE, { recursive: true });
@@ -3915,7 +4647,9 @@ try {
     if (withChartProof) await prove(id, 'charts', CHART_BREAKS, 'charts', 5);
     if (withReal && !withRealProof) await checkReal(id);
     if (withRealProof) await prove(id, 'real', REAL_BREAKS, 'real-story', 6);
-    if (withMotion || withStory || withSheet || withCharts || withReal) continue;
+    if (withStates && !withStatesProof) await checkStates(id);
+    if (withStatesProof) await prove(id, 'states', STATE_BREAKS, 'states-console', 8);
+    if (withMotion || withStory || withSheet || withCharts || withReal || withStates) continue;
     const before = failures.length;
     await checkDirection(id);
     console.log(`${id}: ${failures.length - before} failures`);
@@ -3934,10 +4668,11 @@ if (withStory) report.story = { ...report.story, ...Object.fromEntries(ids.map((
 if (withSheet && !withProof) report.sheet = { ...report.sheet, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id && f.page === 'sheet') }])) };
 if (withCharts && !withChartProof) report.charts = { ...report.charts, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id && f.page === 'charts') }])) };
 if (withReal && !withRealProof) report.real = { ...report.real, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id && /^real/.test(f.page)) }])) };
-if (!withMotion && !withStory && !withSheet && !withCharts && !withReal) for (const id of ids) report.directions[id] = { states: 16, failures: failures.filter((f) => f.direction === id) };
+if (withStates && !withStatesProof && !ONLY) report.states = { ...report.states, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id && f.page === 'states') }])) };
+if (!withMotion && !withStory && !withSheet && !withCharts && !withReal && !withStates) for (const id of ids) report.directions[id] = { states: 16, failures: failures.filter((f) => f.direction === id) };
 if (withExplorer) report.explorer = { failures: failures.filter((f) => f.page === 'explorer') };
 report.content = { ...report.content, ...hashes };
-if (!withProof && !withChartProof && !withRealProof) await writeFile(REPORT, `${JSON.stringify(report, null, 1)}\n`);
+if (!withProof && !withChartProof && !withRealProof && !withStatesProof) await writeFile(REPORT, `${JSON.stringify(report, null, 1)}\n`);
 
 for (const f of failures) console.log(`FAIL ${f.direction ?? ''} ${f.page} ${f.width ?? ''} ${f.theme ?? ''}${f.level ? ` ${f.level}` : ''} [${f.check}] ${f.detail}`);
 console.log(`${states} states, ${failures.length} failures`);

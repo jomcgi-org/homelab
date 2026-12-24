@@ -71,7 +71,7 @@ text on a sibling's plane, give the text its own `background` too.
 | Attribute | Values |
 | --- | --- |
 | `data-direction` | your id |
-| `data-page` | `report`, `explainer`, `decision`, `console`, `story` in round three, `charts` in round five, `real-runbook`, `real-story` and `real-work` in round six, and `real-grid` in round seven |
+| `data-page` | `report`, `explainer`, `decision`, `console`, `story` in round three, `charts` in round five, `real-runbook`, `real-story` and `real-work` in round six, `real-grid` in round seven, and `states-console`, `states-report` and `states-static` in round eight |
 | `data-theme` | `light`, `dark`, or absent (follows the system) |
 | `data-colourway` | `jasper`, `peach`, `russet`, `eosine`. Plate has token values for it. Survey has them too, and uses them only with `data-colours="project"` |
 | `data-colours` | `project`, or absent. Survey only: the page takes the colourway of `data-colourway` |
@@ -80,6 +80,7 @@ text on a sibling's plane, give the text its own `background` too.
 | `data-rows` | `sheet`, or absent. A work row opens as a sheet of its own. See "Sheet" |
 | `data-density` | `dense`, or absent. Lower charts, smaller gaps and key values only, for a page that a person opens many times a day. See "Charts on a phone" |
 | `data-units` | `open`, or absent. The colours of a unit plot. Absent: the work that is done has the focal hue. `open`: the open work has it, and the done work is grey. See "Charts on a phone" |
+| `data-case` | A case of `cases.json`, or absent. Only the sample host reads it. See "Data states" |
 | `data-embedded` | present on a tall specimen in the explorer grids, where the frame is as tall as its content. A viewport specimen (the One view) does not have it |
 
 Breakpoints: `max-width: 759px` is the phone form, `min-width: 760px` the
@@ -310,9 +311,11 @@ section.section.live[data-sync="live|syncing|offline"]
 ## Host seam
 
 `pieces.js` talks to one interface: `identity`, `presence`, `state`,
-`actions`, `connection`, `dispatch()` and `undo()`. `LocalHost` is the static
-tier. `SimLiveHost` adds peers, an acknowledgement after about 900 ms and an
-offline queue. `window.Pieces` exposes `hosts`, `setTheme(theme)` and
+`actions`, `connection`, `parts`, `now()`, `dispatch()` and `undo()`.
+`LocalHost` is the static tier. `SimLiveHost` adds peers, an acknowledgement
+after about 900 ms and an offline queue. A page can give its own host:
+`window.piecesHost = ({ LocalHost, SimLiveHost, PEERS }) => host`, before
+`pieces.js`. "Data states" has the calls of `parts`. `window.Pieces` exposes `hosts`, `setTheme(theme)` and
 `setConnection("live" | "offline")` for tests.
 
 ## Additions in stage 2
@@ -479,6 +482,8 @@ them, except the first two.
 | `pieces:draw` event on `.chart`, bubbles | The chart has new marks |
 | `pieces:sort` event on a `table[data-sort]`, bubbles | The rows go to a new order in this task. The layer reads their places, then slides them |
 | `pieces:show` event on `document` | The fonts are ready and the page shows |
+| `pieces:load` event on `[data-part]`, bubbles | The part changes its state in this task. `detail` is `[before, after]`. See "Data states" |
+| `pieces:start` event on `document` | The motion layer sends it when a page arrives or plays again. A sample host starts its case |
 | `Pieces.placeCues()` | Puts the scroll cues in place again |
 | `Pieces.cuesIn(el)` | The scroll cues that belong to an element |
 | `--undo` on `.dispatch` | The length of the undo timer |
@@ -1076,4 +1081,181 @@ holds an issue that is not real.
 - A line puts its rows at equal steps. A day that the data does not have takes
   no space, and the burn-up of `real-story` has no 23 and no 27 November.
 - A row with an open sheet has no address of its own.
+- The checks ran in headless Chromium only.
+
+## Data states
+
+What a part shows while its data loads, when there is none, when it is late and
+when it fails. The page author writes the frame and the sentences. The host
+gives the state, and the kit shows it.
+
+```mermaid
+stateDiagram-v2
+  [*] --> loading
+  loading --> fresh: data
+  loading --> empty: no item
+  loading --> failed: an error, or 10 s
+  failed --> loading: Try again
+  fresh --> late: older than data-fresh
+  late --> fresh: new data
+```
+
+### Author contract
+
+| Attribute | On | Meaning |
+| --- | --- | --- |
+| `data-part="name"` | any container | The container shows this part of the data. More containers can have one name: they change together, and the first one with a line for it has the state place |
+| `data-fresh="PT2M"` | the same container, or a `time` | How long the data stays fresh: a number of minutes (`PT2M`), hours (`PT1H`) or days (`P7D`) |
+| `data-load` | the same container | `loading`, `empty`, `late` or `failed`. The kit sets it from the host. No attribute means fresh data. In a page with no host the author writes `empty` or `failed` |
+| `p.why` | in the container, or in each tab panel | The sentence for no data: what is not there and why. It shows only when the part is empty. The kit puts the sentence of a chart in the frame of the chart |
+
+```html
+<figure class="figure" data-part="trend" data-fresh="PT15M">
+  <figcaption class="claim">...</figcaption>
+  <table class="table" data-chart="line">...</table>
+  <p class="why">No slot was in use in the last hour.</p>
+  <p class="source">...</p>
+</figure>
+```
+
+Zero is a value: write 0. A number that does not exist is the word "none". Bind
+a list and the counts of its tabs as one part.
+
+### The state place and the words
+
+Each part has one `span.state.load`. The kit adds it to a line that the piece
+has, so no state adds a line or moves one. The room for its words is always there:
+a long source line can wrap one line sooner than on a page with no parts.
+
+| Piece | Where the state place stands |
+| --- | --- |
+| Board (tabs and rows) | At the right end of the line of `.readout` |
+| Meter, with the stats of the same part | At the right end of `.meter-label` |
+| Figure: chart, table, flow | At the right end of `.source` |
+| Action log | At the right end of `.log-title` |
+| A part with only a section head | Over the line of the head, at its right end |
+| A part with none of these | Its first line |
+
+| State | Mark | Words | In the body |
+| --- | --- | --- | --- |
+| `loading` | the ring of Syncing, ink, with a pulse | "Loading", after 400 ms | the frame |
+| `empty` | none | none | the sentence of `p.why`, in the frame of a chart or in place of a list |
+| `late` | triangle, `warn` | the age | the data, unchanged |
+| `failed` | cross, `bad` | "Did not load", then "Did not load, 2 tries" | `div.fail`: the cause of the host and a button "Try again" |
+
+The age is "<1 min old", "12 min old" up to 59 min, "3 h old" up to 47 h, then
+"12 days old". Assistive technology also gets the time: "12 min old, last update
+09:08". A state is a polite status. An age that only grows is not said again.
+
+A loading part has `aria-busy`. The name of "Try again" has the name of its part.
+A press moves the focus to the part, because the button goes.
+
+### The frames
+
+`--data` is the opacity of all that is data and `--held` its visibility. Both
+come from the container, so the frame stands: the plot border and the baseline of
+a chart, the cells of a meter, each label, the head row of a table.
+
+| Part | While it loads | When it is empty | When it failed |
+| --- | --- | --- | --- |
+| Stats, counts of tabs | a ruled blank of two digits | never: zero is a value | the ruled blank, and the message over the stats |
+| Meter | open cells, and its label line is blank | never: zero is a value | the message over the cells |
+| Chart | border and baseline. The claim keeps its lines and shows no text | border, with the sentence in it. The claim keeps its lines | border, with the message in it. The claim keeps its lines |
+| Rows, table, log | ruled rows, two in the log | closes to the sentence | closes to the message |
+| Flow and each other piece | its place, blank | closes to the sentence | closes to the message |
+
+A chart has one height in each state, so what stands under it never moves. A
+list has the height of its rows.
+
+The frame of a list has the rows of the HTML. A host that sends the page before
+its data must write the claim, or an empty claim of the right number of lines,
+and as many `li.row` as a panel shows first.
+
+### The connection
+
+The Sync line says "Offline", "since 09:08", and the changes that wait. While the
+connection is off, `[data-pin]` stands on `section.live` when its head is over the
+window, and the line is fixed at the top edge, 40 px high. `scroll-padding-top` of
+48 px then keeps a control that gets the focus clear of it. Each part shows its
+age in ink with no mark. Only a part that was late before the loss keeps its
+triangle. When the connection is back, the line says "Sending" and then "Live"
+at the top edge. It goes back to its place 2 s after its last news.
+
+### Settle
+
+Settle is the move from loading to data. `pieces.js` sends `pieces:load` on the
+container with `[before, after]` in `detail`, just before it changes the page.
+
+| Move | Still | Quiet | Plotted, Lively |
+| --- | --- | --- | --- |
+| Loading to data | a cut | a fade of 200 ms | the draw of the piece, and the fade for its text |
+| Loading to empty | a cut | a list closes in 200 ms. The sentence of a chart comes as the message of a failure does | as Quiet |
+| Loading to failed | a cut | Swap | as Quiet |
+| Try again | the same frame | the same frame | the same frame |
+| To late and back | a cut | Wash on the words. A value that changed washes | as Quiet |
+
+A chart out of view draws when the reader gets to it, as on any page.
+
+### A page with no host
+
+- `<time datetime="2026-12-22T08:00Z" data-fresh="P7D">` gets its age after it,
+  from one day on. After seven days the age has the triangle. Put it in the hero
+  and in the Foot. Without script the date stands alone.
+- A part that the author could not fill: `data-load="failed"`, then
+  `<p class="state" data-state="failed">No data</p>` and the cause in `p.why`.
+- A part with nothing in it: `data-load="empty"` and a `p.why` that names what was
+  looked for and the period.
+- A missing value in a series: a cell with "no data". The line has a gap and a
+  label.
+
+### The seam and the sample host
+
+`host.parts` has three calls. `get(name)` gives `{ status, at, cause, tries,
+write }`: the status is `loading`, `ready` or `failed`, `at` is the time of the
+data in ms, `cause` the words of a failure, and `write()` puts new data in the page.
+`subscribe(fn)` calls `fn(name)` after a change. `reload(name)` starts a new load
+in the same task. `host.now()` is the clock, and `host.connection.since` the time
+of a loss. `LocalHost` gives each part as ready, so a page with no host shows no
+state.
+
+`cases.js` is the host of the sample pages, and `cases.json` holds its data. The
+build puts both before `pieces.js` on a page that has cases, and nothing of them is
+in the kit. A page takes a case from `data-case` on the root or from `?case=`.
+`Motion.replay()` starts the case again.
+
+| In `cases.json` | Meaning |
+| --- | --- |
+| `clock` | The time at the start. It then runs on |
+| `parts` | One list of steps for each part: `after` (ms), `fail` (the cause), `none`, `at` (the time of the data), `late` (it stays late when the connection is back). A press takes the next step |
+| `off` | The time of a lost connection |
+| `html`, `data` | The values of a case, by selector |
+
+A part with no `at` gets the same data again each minute, so it stays fresh.
+`?now=` sets another time, and `?speed=` makes the loads faster.
+
+### Verify and film
+
+```sh
+node verify.mjs survey --states                  # the three pages and round eight, and 3 pictures
+node verify.mjs survey --states --only 'offline' # only the states whose line has this pattern
+node verify.mjs survey --prove-states            # plant 41 faults: each check must see its own
+node film.mjs --state load                       # the console fills, at the quiet level
+node film.mjs states-report plotted --state load # the report fills, and its chart draws
+node film.mjs --state retry                      # a press on Try again
+node film.mjs --state offline                    # the line at the top edge, then live again
+```
+
+`clockwork.mjs` gives a page a clock that the check turns: a timer and a move
+stand where the clock says, so a picture at 600 ms is the same on each machine.
+The check of long tasks uses the clock of the device.
+
+### Known limits
+
+- An empty list closes to its sentence, so what stands under it moves up.
+- The kit holds back data that is in the HTML. A host that writes new rows does
+  it in `write()`.
+- Only Survey has the ruled blank and the ruled rows. In the other nine
+  directions a part that loads has its frame and no more.
+- No sample page has a value that changes, so the wash of a changed value has no
+  picture.
 - The checks ran in headless Chromium only.

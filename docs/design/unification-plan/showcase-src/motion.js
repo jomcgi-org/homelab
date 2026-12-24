@@ -203,7 +203,7 @@
   function count(el, t0) {
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let node = walk.nextNode();
-    while (node && !/\d/.test(node.data)) node = walk.nextNode();
+    while (node && (!/\d/.test(node.data) || node.parentNode.closest('.load'))) node = walk.nextNode();
     if (!node) return null;
     const [, head, number, tail] = /^(\D*)(\d[\d.,]*)([^]*)$/.exec(node.data);
     const box = hidden(h('span', 'm-count')), keep = h('span', 'vh', node.data);
@@ -291,6 +291,8 @@
     const seenPx = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
     return seenPx > 0 && seenPx >= share * Math.min(r.height, innerHeight);
   };
+  /** A part with no data yet has nothing to draw. */
+  const ready = (el) => !el.closest('[data-load]:not([data-load="late"])');
   const partsOf = (section) => $$(':scope > :is(.section-head, .live-head, .scene), :scope > .section-body > *', section);
 
   function firstBlocks() {
@@ -325,7 +327,7 @@
     const gap = Math.min(T.gap, latest / Math.max(1, blocks.length - 1));
     const at = blocks.map((_, i) => i * gap);
     // Measure every part, then build: the page is laid out once.
-    const found = PARTS.flatMap(([sel, build]) => $$(sel).filter((el) => !seen.has(el) && el.checkVisibility()).map((el) => {
+    const found = PARTS.flatMap(([sel, build]) => $$(sel).filter((el) => !seen.has(el) && el.checkVisibility()).filter(ready).map((el) => {
       const i = blocks.findIndex((b) => b.contains(el));
       // A tall frame has no first screen of its own: the observer decides.
       const now = inView(el, 0.35) && (i >= 0 || !root.hasAttribute('data-embedded'));
@@ -369,6 +371,8 @@
 
   function arrive() {
     clearTimeout(late);
+    // The host of a sample page starts its loads now.
+    document.dispatchEvent(new CustomEvent('pieces:start'));
     if (!draws() || stage === 'gone') return Motion.done;
     if (stage === 'none') arm();
     stage = 'gone';
@@ -476,6 +480,35 @@
 
   const enter = (el) => act([fade(el, T.base, 0), anim(el, { transform: ['translateY(6px)', 'none'] }, T.base)]);
 
+  /** Settle: a part got its answer. pieces.js changes it in the task of this
+      event. The frame stands, and the data fades in or draws. */
+  function settle({ target: box, detail: [was, now] }) {
+    if (was !== 'loading') return;
+    const from = rect(box).height;
+    queueMicrotask(() => {
+      learn(box);
+      if (now === 'failed') return $$('.load, .fail', box).forEach(enter);
+      const why = [box, ...$$('[data-load="empty"]', box)].some((el) => el.matches('[data-load="empty"]') && el.checkVisibility());
+      if (why) {
+        // In the frame of a chart the sentence comes as a message does.
+        $$('.chart > .why', box).forEach(enter);
+        box.dataset.fold = 'close';
+        return act([anim(box, { height: [`${from}px`, `${rect(box).height}px`] }, T.base)], () => delete box.dataset.fold);
+      }
+      act([anim(box, { '--data': [0, 1] }, T.base, 0, 'ease-out')]);
+      // Each width has the text budget of a phone.
+      const { phone } = T;
+      T.phone = true;
+      if (draws()) for (const [sel, build] of PARTS) for (const el of $$(sel)) {
+        if (!box.contains(el) || seen.has(el) || waiting.has(el) || !el.checkVisibility()) continue;
+        const now = inView(el, 0.35), move = build(el, 0, now);
+        if (!move) continue;
+        if (now) { seen.add(el); move.go(); } else { waiting.set(el, { move: move.wait(), share: 0.35 }); eye.observe(el); }
+      }
+      T.phone = phone;
+    });
+  }
+
   function countdown(dispatch) {
     const bar = $('.dispatch-progress i', dispatch), time = parseFloat(dispatch.style.getPropertyValue('--undo'));
     if (!bar || !time) return;
@@ -488,15 +521,18 @@
     act([anim(el, { height: ['0px', `${el.getBoundingClientRect().height}px`] }, T.base), fade(el, T.base - 40, 40, 'ease-out')], () => delete el.dataset.fold);
   }
 
-  const WASH = '.act-status, .state, .sync-word, .readout, .row-facts';
+  const WASH = '.act-status, .state, .sync-word, .readout, .row-facts, [data-part] :is(.value, .count)';
   const words = new WeakMap(), washes = new WeakMap(), known = new WeakSet();
   const learn = (el = document) => {
     $$(WASH, el).forEach((e) => words.set(e, e.textContent));
     $$('li.who', el).forEach((e) => known.add(e));
   };
   function wash(el) {
+    if ($('.m-count', el)) return;
     const text = el.textContent, old = words.get(el);
     words.set(el, text);
+    // A state place answers when its part gets late, not at each minute.
+    if (el.matches('.load') && (old || el.dataset.state?.match('loading|failed'))) return;
     if (old === undefined || old === text || !el.checkVisibility()) return;
     washes.get(el)?.end();
     washes.set(el, act([anim(el, { backgroundColor: ['var(--highlight)', 'transparent'] }, rank === 2 ? 600 : 900, 0, 'ease-in-out')]));
@@ -559,7 +595,7 @@
     let at = null, box, timer = 0, touch = null, rolled = -80;
     const go = (i) => {
       clearTimeout(timer);
-      if (i === at) return;
+      if (i === at || owner.closest('[data-load="loading"], [data-load="failed"]')) return;
       const fresh = at === null;
       if (fresh && !stays) owner.append(box = hidden(h('div', 'm-readout')));
       at = i;
@@ -821,6 +857,7 @@
     if (rank < 2) return;
 
     on(document, 'pieces:sort', sorted);
+    on(document, 'pieces:load', settle);
     // iOS applies :active only when the page listens for touches.
     on(document, 'touchstart', () => {}, { passive: true });
     on(document, 'click', (e) => {

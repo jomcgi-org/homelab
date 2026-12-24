@@ -1,0 +1,146 @@
+<main class="page" data-page="report">
+  <header class="hero">
+    <p class="kicker" data-no="1"><span class="kicker-name">Weekly report</span> <span class="kicker-rev">rev 22 Dec</span></p>
+    <h1><em>148 PRs</em> merged; review rounds fell to <em>1.4 per PR</em></h1>
+    <p class="lede">Review rounds fell from 2.6 to 1.4 in five weeks. Conflicts on one shared lock file cost the most queue time.</p>
+    <dl class="meta">
+      <div data-k="period"><dt>Period</dt><dd>15–21 Dec 2026</dd></div>
+      <div data-k="state"><dt>State</dt><dd><span class="state" data-state="shipped">Healthy</span></dd></div>
+      <div data-k="as-of"><dt>As of</dt><dd><time datetime="2026-12-22T08:00Z" data-fresh="P7D">22 Dec, 08:00 UTC</time></dd></div>
+    </dl>
+    <ul class="roles" aria-label="Colour key">
+      <li data-role="focal">this week</li>
+      <li data-role="comparison">last week</li>
+      <li data-role="third">target</li>
+    </ul>
+  </header>
+
+  <div class="opening">
+    <section class="section numbers">
+      <div class="section-head quiet"><h2>By the numbers</h2><span class="head-fact">against last week</span></div>
+      <div class="section-body">
+        <dl class="stats">
+          <div class="stat lead">
+            <dt>PRs merged</dt>
+            <dd class="value">148</dd>
+            <dd class="delta" data-dir="up" data-tone="good">+23 on last week</dd>
+            <dd class="gauge" data-value="148" data-target="130" data-max="160">target 130</dd>
+            <dd class="spark" data-points="96 104 117 125 148"></dd>
+          </div>
+          <div class="stat">
+            <dt>Median review rounds</dt>
+            <dd class="value">1.4</dd>
+            <dd class="delta" data-dir="down" data-tone="good">−0.3, better</dd>
+            <dd class="gauge" data-value="1.4" data-target="1.5" data-max="3">target 1.5</dd>
+            <dd class="spark" data-points="2.6 2.1 1.9 1.7 1.4"></dd>
+          </div>
+          <div class="stat">
+            <dt>Queue ejections</dt>
+            <dd class="value">19</dd>
+            <dd class="delta" data-dir="up" data-tone="bad">+7, worse</dd>
+            <dd class="spark" data-points="9 11 10 12 19"></dd>
+          </div>
+          <div class="stat">
+            <dt>Build cache hit rate</dt>
+            <dd class="value">92%</dd>
+            <dd class="delta" data-dir="up" data-tone="good">+46 points, better</dd>
+            <dd class="gauge" data-value="92" data-target="85" data-max="100">target 85%</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <div class="split">
+      <section class="section">
+        <div class="section-head"><h2>Review rounds</h2><span class="head-fact">five weeks</span></div>
+        <div class="section-body">
+          <figure class="figure">
+            <figcaption class="claim">Review rounds per PR fell under the 1.5 target in week 51</figcaption>
+            <table class="table" data-chart="line" data-focal="Rounds" data-target="1.5" data-target-label="target 1.5">
+              <caption>Median review rounds per merged PR, by week</caption>
+              <thead><tr><th scope="col">Week</th><th scope="col" class="num">Rounds</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">W47</th><td class="num">2.6</td></tr>
+                <tr><th scope="row">W48</th><td class="num">2.1</td></tr>
+                <tr><th scope="row">W49</th><td class="num">no data</td></tr>
+                <tr><th scope="row">W50</th><td class="num">1.7</td></tr>
+                <tr><th scope="row">W51</th><td class="num">1.4</td></tr>
+              </tbody>
+            </table>
+            <p class="source">Source: factory delivery database · Median review rounds per merged PR · Weeks 47–51, 2026</p>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head"><h2>What moved the numbers</h2><span class="head-fact">three changes</span></div>
+        <div class="section-body">
+          <ol class="timeline">
+            <li><time datetime="2026-12-15">Mon 15 Dec</time><h3>Review blocks only on harm</h3><p>The severity rule now blocks a PR only if someone would be harmed.</p></li>
+            <li><time datetime="2026-12-17">Wed 17 Dec</time><h3>Lock file renders in the queue</h3><p>Conflicts stop at the source.</p></li>
+            <li><time datetime="2026-12-19">Fri 19 Dec</time><h3>Cache key fixed</h3><p>The hit rate rose from 46% to 92%.</p></li>
+          </ol>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <section class="section">
+    <div class="section-head"><h2>Merges and the queue</h2><span class="head-fact">15–21 Dec</span></div>
+    <div class="section-body">
+      <div class="grid two">
+        <figure class="figure" data-load="failed">
+          <p class="state" data-state="failed">No data</p>
+          <p class="why">The log of merges per day was not kept for the week of 8 Dec, so the two weeks cannot be compared.</p>
+          <p class="source">Source: factory delivery database · Merged PRs per day · 8–21 Dec 2026</p>
+        </figure>
+        <figure class="figure">
+          <figcaption class="claim">Lock-file conflicts cost 6.2 of 11.4 queue hours lost</figcaption>
+          <table class="table" data-chart="hbars" data-focal="Lock-file conflicts" data-unit="h">
+            <caption>Queue hours lost, by cause</caption>
+            <thead><tr><th scope="col">Cause</th><th scope="col" class="num">Hours lost</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Lock-file conflicts</th><td class="num">6.2</td></tr>
+              <tr><th scope="row">Flaky test retries</th><td class="num">2.1</td></tr>
+              <tr><th scope="row">Reviewer rate limit</th><td class="num">1.7</td></tr>
+              <tr><th scope="row">Base drift rebases</th><td class="num">0.9</td></tr>
+              <tr><th scope="row">Other</th><td class="num">0.5</td></tr>
+            </tbody>
+          </table>
+          <p class="source">Source: factory delivery database · Queue hours lost by cause · 15–21 Dec 2026</p>
+        </figure>
+      </div>
+      <aside class="callout" data-tone="warn">
+        <strong class="callout-title">Watch</strong>
+        <p>Queue ejections rose to 19. Twelve trace to one lock file. The fix merged on Wednesday; watch next week's count.</p>
+      </aside>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Rollbacks</h2><span class="head-fact">15–21 Dec</span></div>
+    <div class="section-body" data-load="empty">
+      <p class="why">No rollback between 15 and 21 Dec.</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Next</h2><span class="head-fact">one action</span></div>
+    <div class="section-body">
+      <dl class="spec">
+        <div><dt>Owner</dt><dd>Bosun</dd></div>
+        <div><dt>Action</dt><dd>Compare queue ejections for week 52 with this week's 19.</dd></div>
+        <div><dt>Due</dt><dd>Mon 28 Dec 2026</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <dl class="prov">
+      <div><dt>Source</dt><dd>Factory delivery database</dd></div>
+      <div><dt>Metric</dt><dd>Merged PRs, review rounds per PR, queue hours lost</dd></div>
+      <div><dt>As of</dt><dd><time datetime="2026-12-22T08:00Z" data-fresh="P7D">22 Dec 2026, 08:00 UTC</time></dd></div>
+      <div><dt>Made by</dt><dd>Bosun</dd></div>
+    </dl>
+  </footer>
+</main>

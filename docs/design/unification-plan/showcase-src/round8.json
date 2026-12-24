@@ -1,0 +1,194 @@
+{
+ "base": "survey",
+ "file": "survey-round-8",
+ "title": "Survey, round eight: the states between",
+ "search": "An explorer of one page design, called Survey, that shows what a page says while its data loads, when a list is empty, when the data is late, when the connection is off, and when a part fails. A sixth state shows a report that has no server and tells its age. Each state is a sample page that you can use: press Try again, clear a filter, or bring the connection back. Choose a state (loads, empty, late, offline, failed, or no host), light or dark, and phone or desktop. All content is sample content.",
+ "pages": [
+  "states-console",
+  "states-report"
+ ],
+ "pageAttrs": {
+  "states-console": {
+   "data-motion": "quiet"
+  },
+  "states-report": {
+   "data-motion": "plotted"
+  },
+  "states-static": {
+   "data-motion": "plotted"
+  }
+ },
+ "sheet": true,
+ "round": {
+  "noun": "state",
+  "plural": "states",
+  "count": "six",
+  "start": "loads",
+  "startWide": "ten",
+  "wide": 3,
+  "screens": true,
+  "store": "showcase-round8-shortlist",
+  "motion": true,
+  "labels": {
+   "moves": "What to press",
+   "ruleChanges": "Rule change it needs",
+   "type": "Length",
+   "lineage": "Taken from"
+  },
+  "content": "Sample pages. The numbers and the delays are invented.",
+  "gridNote": "First screens of one console in five states, and of a report that has no host. A loads one time: press Replay to see it again. Choose one to open it."
+ },
+ "variants": [
+  {
+   "id": "loads",
+   "number": "A",
+   "name": "Loads",
+   "attrs": {
+    "data-marks": "marker overprint",
+    "data-colours": "project",
+    "data-rows": "sheet",
+    "data-case": "loads"
+   },
+   "thesis": "Each part stands as a ruled sheet and fills in when its data comes. Nothing that the reader sees moves.",
+   "moves": [
+    "Press Replay to see it again. The numbers of the console come after 0.25 s, the chart after 1.2 s, the rows after 2.6 s.",
+    "The word Loading comes after 0.4 s, so the numbers never say it.",
+    "Press a tab or type a filter before the rows are there. Both work, and the rows then come in your view.",
+    "Open the Report tab. Its numbers roll in after 0.3 s, and each chart draws when its own data comes, the last one after 2.4 s.",
+    "In View, choose Speed to see the moves at half or a quarter of the speed. The data still comes at its own time."
+   ],
+   "bestFor": "A calm start. The console is 2,303 px long before its data and 2,303 px long after it.",
+   "weakestAt": "The first screen of a phone. It has all its numbers after 0.25 s, so a reader must scroll to the chart and press Replay to see the ruled sheet. A list with a new number of rows is weak too. Its frame has the rows of this sample page. A list that gets more or fewer rows moves what stands under it, one time. A claim over a chart keeps its lines only if the page knows them before the data.",
+   "ruleChanges": "A part has a name, a state and one place for its words. A load that ends in 0.4 s shows no word.",
+   "type": "At 390 px the console is 2,303 px long and the report 3,069 px. Loading takes no line of its own.",
+   "lineage": "The console and the report of round five. The ring is the mark of Syncing in the live line."
+  },
+  {
+   "id": "empty",
+   "number": "B",
+   "name": "Empty",
+   "attrs": {
+    "data-marks": "marker overprint",
+    "data-colours": "project",
+    "data-rows": "sheet",
+    "data-case": "empty"
+   },
+   "pages": {
+    "states-report": "states-console"
+   },
+   "thesis": "The data came, and there is nothing in it. Each empty part says what is not there, in one sentence.",
+   "moves": [
+    "Press each tab. Each of the four lists has a sentence of its own.",
+    "The meter says 0 of 30 with 30 open cells, because zero is a value. The median wait says none, because nothing waited.",
+    "To see the sentence of an empty filter, go to C, type xyz in the filter, and press Clear filter."
+   ],
+   "bestFor": "A quiet day. The reader sees that all is well and that nothing is broken.",
+   "weakestAt": "The lists. A list is as high as its rows, so an empty list closes to its sentence, and the page is 576 px shorter than on a full day. Three marks still stand beside three small numbers, and the page looks bare.",
+   "ruleChanges": "An empty part has no mark. An empty chart keeps its frame, and its sentence stands in it. A number that does not exist is the word none.",
+   "type": "At 390 px the console is 1,727 px long, 576 px less than with data. The chart is 186 px high, as on a full day.",
+   "lineage": "The sentence of an empty filter in the board of round three, now with a button."
+  },
+  {
+   "id": "late",
+   "number": "C",
+   "name": "Late",
+   "attrs": {
+    "data-marks": "marker overprint",
+    "data-colours": "project",
+    "data-rows": "sheet",
+    "data-case": "late"
+   },
+   "pages": {
+    "states-report": "states-console"
+   },
+   "thesis": "The page is live, but one source is 12 min behind. The rows stay, and a triangle over them gives their age.",
+   "moves": [
+    "Scroll to the line over the rows. The triangle and 12 min old stand at its right end. The age grows by one each minute.",
+    "Open a row, sort by a tab or use the filter. The old data works as before.",
+    "There is nothing to press for the age: the host tries again by itself."
+   ],
+   "bestFor": "Trust. The reader can use the data and knows how old it is.",
+   "weakestAt": "The first screen of a phone. The rows start 1,255 px down the page, and nothing at the top says that they are late. The counts on the tabs are as old as the rows, and the age stands 258 px under them.",
+   "ruleChanges": "Each part says how long its data is fresh. Past that time it is late.",
+   "type": "At 390 px the console is 2,303 px long, the same as with fresh data.",
+   "lineage": "The triangle of the state marks. The age stands in the line that already says how many rows are shown."
+  },
+  {
+   "id": "offline",
+   "number": "D",
+   "name": "Offline",
+   "c": "offline",
+   "attrs": {
+    "data-marks": "marker overprint",
+    "data-colours": "project",
+    "data-rows": "sheet",
+    "data-case": "offline"
+   },
+   "pages": {
+    "states-report": "states-console"
+   },
+   "thesis": "The page lost its connection 12 min ago. One line says so and stays in view, and each part gives its age in ink.",
+   "moves": [
+    "Scroll down. The line Offline, since 09:08 stays at the top edge of the page while the work is in view.",
+    "Open a row and choose an action. The line then says that one change waits.",
+    "In View, set the connection to Live. The change is sent and the ages go. The line says Live at the top edge for 2 s, and then goes back to its place."
+   ],
+   "bestFor": "A phone that loses its signal. All data stays, and there is one warning on the page and not five.",
+   "weakestAt": "The top edge. The line takes 40 px of a small screen for as long as the connection is off. The same age stands four times on the page.",
+   "ruleChanges": "While the connection is off, a late part has no mark of its own.",
+   "type": "At 390 px the console is 2,303 px long. The line at the top edge is 40 px high.",
+   "lineage": "The live line of round three, which said Offline but not since when."
+  },
+  {
+   "id": "failed",
+   "number": "E",
+   "name": "Failed",
+   "attrs": {
+    "data-marks": "marker overprint",
+    "data-colours": "project",
+    "data-rows": "sheet",
+    "data-case": "failed"
+   },
+   "pages": {
+    "states-report": "states-console"
+   },
+   "thesis": "The chart and the list of actions did not load. Each says why and has one button, and the rest of the page works.",
+   "moves": [
+    "Press Try again in the chart. The frame waits, and the chart comes after 1.2 s.",
+    "Press Try again under Actions. It fails one more time and then says 2 tries. The next press gets the list.",
+    "Press Replay to see both fail again. The chart waits 1.2 s before it fails."
+   ],
+   "bestFor": "A page with many sources. One bad answer costs one part and not the page.",
+   "weakestAt": "The cause. The server gave an error (502) helps the person who runs the server, and says little to a reader. The line of the claim stays blank over the failed chart. On a wide page the button stands alone in a large empty frame.",
+   "ruleChanges": "A chart that failed keeps its frame. A list that failed closes to its message.",
+   "type": "At 390 px the console is 2,186 px long, 117 px less than with data, because the list of actions closes.",
+   "lineage": "The live site of today shows one grey box with the words \"Story not available.\", and the page under it is empty. Here the part says it, and the page stays."
+  },
+  {
+   "id": "static",
+   "number": "F",
+   "name": "No host",
+   "attrs": {
+    "data-marks": "marker overprint",
+    "data-colours": "project",
+    "data-case": "aged"
+   },
+   "pages": {
+    "states-console": "states-static",
+    "states-report": "states-static"
+   },
+   "thesis": "A report that was written once and has no server. It is 12 days old, and it says so on the first screen.",
+   "moves": [
+    "There is nothing to press again. The author wrote what is missing, and the kit adds the age.",
+    "See the age beside the date at the top and again in the Foot. A triangle comes when the report is older than seven days.",
+    "The line of the first chart has a gap at week 49, with the words no data.",
+    "The figure with no data has a cross and a cause, and Rollbacks says that none was found."
+   ],
+   "bestFor": "A page that somebody finds in a search a month later.",
+   "weakestAt": "The age needs a script. Without it the date stands alone. The limit of seven days is a choice of the author, and nothing checks that it is right.",
+   "ruleChanges": "A date can say how long the page is fresh. A part can be empty or failed by hand.",
+   "type": "At 390 px the report is 2,939 px long.",
+   "lineage": "The report of round five. The gap in a line is a part of the chart kit since round five."
+  }
+ ]
+}

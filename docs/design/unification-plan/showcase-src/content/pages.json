@@ -8,5 +8,8 @@
   "real-story": { "tab": "Story", "title": "993 of 1367 issues shipped." },
   "real-grid": { "tab": "Story", "title": "993 of 1367 issues shipped." },
   "real-work": { "tab": "Work", "title": "Work in progress" },
-  "real-runbook": { "tab": "Runbook", "title": "FactoryCodexQuotaLow" }
+  "real-runbook": { "tab": "Runbook", "title": "FactoryCodexQuotaLow" },
+  "states-console": { "tab": "Console", "title": "Factory floor" },
+  "states-report": { "tab": "Report", "title": "Factory weekly" },
+  "states-static": { "tab": "Report", "title": "Factory weekly" }
 }

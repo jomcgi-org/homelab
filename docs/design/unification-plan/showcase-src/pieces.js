@@ -1,6 +1,7 @@
 /* Pieces: behaviour. One classic script, no dependency, no colour value.
    Part 1 is the host seam, part 2 the parts that JS draws (charts, gauges,
-   meters, code lines), part 3 the controls, part 4 the live blocks.
+   meters, code lines), part 3 the controls, part 4 the live blocks, part 5
+   the states of data.
    HOOKS.md lists every class this file adds. */
 (() => {
   'use strict';
@@ -11,8 +12,11 @@
     const el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text != null) el.textContent = text;
+    if (tag === 'button') el.type = tag;
     return el;
   };
+  const rect = (el) => el.getBoundingClientRect();
+  const put = (el, key, value) => { if (value) el.dataset[key] = value; else delete el.dataset[key]; };
   const params = new URLSearchParams(location.search);
 
   /* ==== 1. The host seam ==============================================
@@ -23,8 +27,13 @@
      host.connection.value / subscribe  "live" | "offline"
      host.dispatch({ type, payload })   -> { id, status }
      host.undo(id)                      only while the action is pending
+     host.now(), host.connection.since  the clock, the time of a loss, in ms
+     host.parts.get(name)               { status, at, cause, tries, write }
+                                        "loading" | "ready" | "failed"
+     host.parts.subscribe / reload      fn(name), and a new load at once
      A page talks to this interface only, so a real shared host can replace
-     the simulated one with no change to the page. */
+     the simulated one with no change to the page: window.piecesHost(kit)
+     returns it. */
 
   const UNDO_MS = 4000;
 
@@ -60,6 +69,8 @@
     };
     actions = { list: [], subscribe: (fn) => this.#actionBus.on(fn) };
     connection = { value: 'live', subscribe: () => () => {} };
+    now = () => Date.now();
+    parts = { get: () => ({ status: 'ready' }), subscribe: () => {}, reload: () => {} };
 
     setPeople(list) {
       this.#people = list;
@@ -70,7 +81,7 @@
       this.#actionBus.emit(action);
     }
     dispatch({ type, payload = {}, words = type }) {
-      const action = { id: this.#nextId++, type, payload, words, status: 'pending', wait: 'undo', actor: this.identity, at: new Date() };
+      const action = { id: this.#nextId++, type, payload, words, status: 'pending', wait: 'undo', actor: this.identity, at: new Date(this.now()) };
       this.actions.list.push(action);
       this.#actionBus.emit(action);
       action.timer = setTimeout(() => this.send(action), UNDO_MS);
@@ -572,7 +583,7 @@
     panels.style.setProperty('--panels', cols);
     box.replaceChildren(panels, scale);
     // Assistive technology reads the table.
-    for (const el of box.children) el.setAttribute('aria-hidden', 'true');
+    for (const el of box.children) el.ariaHidden = true;
     d.series.forEach((s, k) => {
       const role = s.name === d.focal ? 'focal' : 'ink', last = d.rows.findLastIndex((r) => known(r.values[k]));
       const panel = h('div', 'panel'), head = h('p', 'panel-head'), plot = h('div');
@@ -615,7 +626,7 @@
     units.keep = null;
     /** The item at a point of the window, or the nearest one. */
     units.at = (cx, cy) => {
-      const r = p.svg.getBoundingClientRect(), v = view.getBoundingClientRect(), x = (Math.max(v.left, Math.min(cx, v.right - 1)) - r.left) / pitch, y = (cy - r.top) / pitch;
+      const r = rect(p.svg), v = rect(view), x = (Math.max(v.left, Math.min(cx, v.right - 1)) - r.left) / pitch, y = (cy - r.top) / pitch;
       const hold = (v, top) => Math.max(0, Math.min(top, Math.floor(v))), i = hold(x, end) * rows + hold(y, rows - 1);
       return i <= last ? i : end && x - end < y - 1 - (last % rows) ? i - rows : last;
     };
@@ -741,7 +752,6 @@
     heads.forEach((th, k) => {
       const name = th.textContent.trim(), numeric = rows.some((tr) => known(number(tr, k)));
       const button = h('button', 'sort');
-      button.type = 'button';
       button.append(h('span', '', name));
       th.replaceChildren(button);
       button.addEventListener('click', () => {
@@ -769,7 +779,7 @@
     const cues = ['start', 'end'].map((edge) => {
       const cue = h('span', 'scroll-cue');
       Object.assign(cue.dataset, { edge, for: Object.entries(CUE_OF).find(([cls]) => el.classList.contains(cls))[1] });
-      cue.setAttribute('aria-hidden', 'true');
+      cue.ariaHidden = true;
       cue.hidden = true;
       document.body.append(cue);
       return cue;
@@ -786,7 +796,7 @@
     const place = () => {
       sync();
       if (el.dataset.scroll === 'none') return;
-      const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      const r = rect(el), cs = getComputedStyle(el);
       // The ground and ink that the content under the cue has.
       let g = el, ground = 'rgba(0, 0, 0, 0)';
       for (; g && /^(transparent|rgba\(.*, 0\))$/.test(ground); g = g.parentElement) ground = getComputedStyle(g).backgroundColor;
@@ -828,7 +838,7 @@
     fill.style.setProperty('--v', value / max);
     mark.style.setProperty('--t', target / max);
     scale.append(fill, mark);
-    scale.setAttribute('aria-hidden', 'true');
+    scale.ariaHidden = true;
     el.replaceChildren(scale, word);
   }
 
@@ -852,7 +862,7 @@
     const value = +el.dataset.value, max = +el.dataset.max;
     const cells = max <= 40;
     const box = h('div', cells ? 'meter-cells' : 'meter-bar');
-    box.setAttribute('aria-hidden', 'true');
+    box.ariaHidden = true;
     if (cells) {
       box.style.setProperty('--cells', max);
       for (let i = 0; i < max; i++) {
@@ -894,6 +904,7 @@
     function apply() {
       const panel = panelOf(current());
       const rows = $$('.row', panel);
+      for (const p of tabs.map(panelOf)) put(p, 'load', $('.why', p) && !$('.row', p) && 'empty');
       const text = filter.text.trim().toLowerCase();
       let shown = 0;
       for (const row of rows) {
@@ -902,10 +913,10 @@
         row.hidden = !ok;
         shown += ok;
       }
-      $('.empty', panel).hidden = shown > 0;
+      $('.empty', panel).hidden = shown > 0 || !rows.length;
       const { name, total } = panel.dataset;
       const filtered = filter.project || text || filter.needs;
-      readout.textContent = filtered ? `${name}: ${shown} of ${rows.length} rows match the filter.` : `${name}: ${rows.length} of ${total} shown.`;
+      readout.textContent = !rows.length ? `${name}: 0 items.` : filtered ? `${name}: ${shown} of ${rows.length} rows match the filter.` : `${name}: ${rows.length} of ${total} shown.`;
     }
     function select(tab, focus) {
       for (const t of tabs) {
@@ -936,13 +947,26 @@
       const tab = /^[1-9]$/.test(e.key) && tabs[e.key - 1];
       if (tab) { e.stopPropagation(); select(tab, true); }
     });
-    $$('[data-filter-project]', board).forEach((b) => b.addEventListener('click', () => {
-      $$('[data-filter-project]', board).forEach((o) => o.setAttribute('aria-pressed', o === b));
-      filter.project = b.dataset.filterProject;
+    const text = $('[data-filter-text]', board), needs = $('[data-filter-needs]', board), keys = $$('[data-filter-project]', board);
+    const project = (name) => {
+      keys.forEach((o) => o.setAttribute('aria-pressed', o.dataset.filterProject === name));
+      filter.project = name;
       apply();
-    }));
-    $('[data-filter-text]', board)?.addEventListener('input', (e) => { filter.text = e.target.value; apply(); });
-    $('[data-filter-needs]', board)?.addEventListener('change', (e) => { filter.needs = e.target.checked; apply(); });
+    };
+    keys.forEach((b) => b.addEventListener('click', () => project(b.dataset.filterProject)));
+    text?.addEventListener('input', (e) => { filter.text = e.target.value; apply(); });
+    needs?.addEventListener('change', (e) => { filter.needs = e.target.checked; apply(); });
+    for (const el of $$('.empty', board)) {
+      const button = h('button', 'btn', 'Clear filter');
+      button.onclick = () => {
+        if (text) text.value = filter.text = '';
+        if (needs) needs.checked = filter.needs = false;
+        project('');
+        panelOf(current()).focus({ preventScroll: true });
+      };
+      el.replaceChildren(...el.textContent.split(/(Clear the filter)/).map((part, i) => (i === 1 ? button : part)));
+    }
+    board.refresh = apply;
     // A page can leave every panel open: then no script shows them all.
     for (const t of tabs) panelOf(t).hidden = t !== current();
     apply();
@@ -953,18 +977,20 @@
   /** The page's own clock: it starts at data-clock, so a new action follows
       the actions the page was written with. */
   const clock = (frame) => {
+    if (!frame.dataset.clock) return hhmm;
     const [hours, minutes] = frame.dataset.clock.split(':').map(Number);
     const offset = Date.UTC(2026, 11, 22, hours, minutes) - Date.now();
-    return (at) => new Date(+at + offset).toISOString().slice(11, 16);
+    return (at) => hhmm(+at + offset);
   };
+  const hhmm = (at) => new Date(+at).toISOString().slice(11, 16);
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   function who({ id, name, kind, role, activity }) {
     const el = h('li', 'who');
     Object.assign(el.dataset, { who: id, kind, role });
-    if (activity) el.dataset.activity = activity;
+    put(el, 'activity', activity);
     const mark = h('span', 'who-mark', name[0]);
-    mark.setAttribute('aria-hidden', 'true');
+    mark.ariaHidden = true;
     el.append(mark, h('span', 'who-name', name), h('span', 'who-note', activity || role));
     return el;
   }
@@ -972,7 +998,6 @@
   function initPresence(frame, host) {
     const list = $('.presence', frame);
     const fold = h('button', 'btn presence-fold');
-    fold.type = 'button';
     fold.setAttribute('aria-expanded', 'false');
     fold.addEventListener('click', () => {
       const open = list.toggleAttribute('data-open');
@@ -987,8 +1012,7 @@
       people.forEach((person, i) => {
         const li = here.get(person.id) ?? who(person);
         const { activity, role } = person, note = $('.who-note', li), text = activity || role;
-        if (activity) li.dataset.activity = activity;
-        else delete li.dataset.activity;
+        put(li, 'activity', activity);
         if (note && note.textContent !== text) note.textContent = text;
         if (list.children[i] !== li) list.insertBefore(li, list.children[i] ?? null);
       });
@@ -999,19 +1023,25 @@
 
   function initSync(frame, host) {
     const word = $('.sync-word', frame), detail = $('.sync-detail', frame);
-    let rev = 128, acked = 0;
+    let rev = 128, acked = 0, hold = 0;
     const render = () => {
       const open = host.actions.list.filter((a) => a.status === 'sent' || a.wait === 'connection');
       const done = host.actions.list.filter((a) => a.status === 'acked').length;
       rev += done - acked;
       acked = done;
-      const offline = host.connection.value === 'offline';
+      const { value, since } = host.connection, offline = value === 'offline';
+      // Back from offline, the line says so at the top edge for 2 s after its last news.
+      if ((frame.dataset.sync === 'offline' && !offline) || hold) { clearTimeout(hold); hold = offline ? 0 : setTimeout(() => { hold = 0; pin(); }, 2000); }
       frame.dataset.sync = offline ? 'offline' : open.length ? 'syncing' : 'live';
       [word.textContent, detail.textContent] = offline
-        ? ['Offline', open.length ? `${plural(open.length, 'change')} wait${open.length === 1 ? 's' : ''}` : 'nothing waits']
+        ? ['Offline', `${since ? `since ${hhmm(since)}, ` : ''}${open.length ? `${plural(open.length, 'change')} wait${open.length === 1 ? 's' : ''}` : 'nothing waits'}`]
         : host.tier === 'local' ? ['This page only', '']
         : open.length ? ['Sending', plural(open.length, 'change')] : ['Live', `rev ${rev}`];
+      pin();
     };
+    // Offline, the line stays at the top edge while its section is in view.
+    const pin = () => frame.toggleAttribute('data-pin', !!(frame.dataset.sync === 'offline' || hold) && rect($('.live-head', frame)).top < 0 && rect(frame).bottom > 40);
+    addEventListener('scroll', pin, { passive: true });
     host.connection.subscribe(render);
     host.actions.subscribe(render);
     render();
@@ -1022,7 +1052,7 @@
   function initLog(frame, host) {
     const list = $('.actlog', frame);
     const payload = $('.payload code', frame);
-    const hhmm = clock(frame);
+    const time = clock(frame);
     const rows = new Map();
     const past = { 'decision.choose': 'Chooses', 'decision.ask': 'Asks Bosun to', 'work.approve': 'Approves', 'work.hold': 'Holds' };
     host.actions.subscribe((a) => {
@@ -1038,15 +1068,14 @@
         span.dataset.kind = a.actor.kind;
         span.append(...[...by.children].slice(0, 2));
         const words = `${past[a.type] ?? a.type} ${a.words.replace(/^\w+ /, '')}`;
-        row.append(span, h('code', 'act-type', a.type), h('span', 'act-words', words[0].toUpperCase() + words.slice(1)), h('span', 'act-status'), h('time', '', hhmm(a.at)));
+        row.append(span, h('code', 'act-type', a.type), h('span', 'act-words', words[0].toUpperCase() + words.slice(1)), h('span', 'act-status'), h('time', '', time(a.at)));
         rows.set(a.id, row);
         list.append(row);
         while (list.children.length > 5) list.firstElementChild.remove();
         setLines(payload, JSON.stringify({ type: a.type, payload: a.payload, actor: a.actor.id }));
       }
       row.dataset.status = a.status;
-      row.toggleAttribute('data-wait', !!a.wait);
-      if (a.wait) row.dataset.wait = a.wait;
+      put(row, 'wait', a.wait);
       $('.act-status', row).textContent = a.wait === 'connection' ? 'waits for connection' : a.wait === 'undo' ? 'pending, you can undo' : STATUS_WORDS[a.status];
       if (a.reply && !$('.act-reply', row)) row.append(h('p', 'act-reply', `Bosun: ${a.reply}`));
     });
@@ -1077,9 +1106,8 @@
       const what = h('p', 'dispatch-what');
       what.append(h('b', '', 'Send to Bosun:'), ` ${say}`);
       const undo = h('button', 'btn', 'Undo');
-      undo.type = 'button';
       const when = h('p', 'dispatch-when');
-      when.setAttribute('aria-hidden', 'true');
+      when.ariaHidden = true;
       const bar = h('span', 'dispatch-progress');
       const fill = h('i');
       bar.append(fill);
@@ -1116,8 +1144,7 @@
         undo.remove();
         when.remove();
         el.dataset.status = a.status;
-        if (a.wait === 'connection') el.dataset.wait = 'connection';
-        else delete el.dataset.wait;
+        put(el, 'wait', a.wait);
         const [head, rest] =
           a.wait === 'connection' ? ['Waits for the connection:', say]
           : a.status === 'sent' ? ['Sent to Bosun:', say]
@@ -1180,7 +1207,7 @@
   };
 
   function initLive(frame) {
-    const host = params.get('host') === 'local' ? new LocalHost() : new SimLiveHost(...PEERS[frame.dataset.actionsLog]);
+    const host = own ?? (params.get('host') === 'local' ? new LocalHost() : new SimLiveHost(...PEERS[frame.dataset.actionsLog]));
     initPresence(frame, host);
     initSync(frame, host);
     initLog(frame, host);
@@ -1190,15 +1217,99 @@
     return host;
   }
 
+  /* ==== 5. Data states: HOOKS.md ====================================== */
+
+  /** A shorter load shows no word. */
+  const WAIT_MS = 400, MIN = 60000;
+  /** "PT2M", "PT1H" or "P7D" in ms. */
+  const span = (text) => { const [, n, unit] = /^PT?(\d+)([DHM])$/.exec(text) ?? []; return n * { D: 1440, H: 60, M: 1 }[unit] * MIN || Infinity; };
+  const age = (ms) => {
+    const m = Math.floor(ms / MIN);
+    return `${m < 1 ? '<1 min' : m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} days`} old`;
+  };
+  function say(el, state, words = '', more = '') {
+    const same = (el.dataset.state ?? '') === state;
+    if (same && el.textContent === words + more) return;
+    // An age that grows by a minute is no news.
+    el.ariaLive = same ? 'off' : 'polite';
+    put(el, 'state', state);
+    el.replaceChildren(...(words && [words, h('span', 'vh', more)]));
+  }
+
+  function initPart(name, boxes, host) {
+    const { parts, connection } = host, place = h('span', 'state load'), LINE = '.readout, .meter-label, .source, .log-title, .section-head';
+    const home = boxes.find((box) => $(LINE, box)) ?? boxes[0], line = $(LINE, home), label = $('caption, .log-title, h2', home)?.textContent ?? name;
+    const fresh = Math.min(...boxes.map((box) => span(box.dataset.fresh)));
+    const frame = $('.chart, .stats', home) ?? home.closest('.meter, .stats');
+    const note = h('div', 'fail'), why = h('p'), again = h('button', 'btn', 'Try again');
+    let was, timer;
+    note.append(why, again);
+    again.ariaLabel = `Try again: ${label}`;
+    again.onclick = () => {
+      parts.reload(name);
+      if (home.tabIndex < 0) home.tabIndex = -1;
+      home.focus({ preventScroll: true });
+    };
+    place.role = 'status';
+    if (line?.matches('.readout, .log-title')) line.before(place);
+    else (line ?? home).prepend(place);
+
+    /** With no news from the host, a minute went by. */
+    return function render(news) {
+      const { status, at, cause, tries, write } = parts.get(name), off = connection.value === 'offline';
+      // Offline, a part is late only if it was late before.
+      const held = status !== 'ready', old = host.now() - at, late = !held && (off ? connection.since - at : old) >= fresh;
+      if (status !== was) {
+        for (const box of boxes) box.dispatchEvent(new CustomEvent('pieces:load', { bubbles: true, detail: [was, status] }));
+        write?.();
+        was = status;
+      }
+      for (const box of boxes) {
+        const none = $('.why', box), empty = none && !box.matches('[data-tabs]') && !$('li, tbody tr', box), cells = $('.meter-cells', box);
+        put(box, 'load', held ? status : empty ? 'empty' : late && 'late');
+        // An empty chart keeps its frame, and its sentence stands in it.
+        if (empty) $('.chart', box)?.append(none);
+        box.ariaBusy = status === 'loading' || null;
+        if (cells) [...cells.children].forEach((cell, i) => cell.toggleAttribute('data-on', !held && i < cells.parentNode.dataset.value));
+        box.refresh?.();
+      }
+      if (held && !news) return;
+      clearTimeout(timer);
+      note.remove();
+      if (status === 'failed') {
+        why.textContent = cause;
+        if (frame) frame.append(note);
+        else if (line?.matches('.source')) line.before(note);
+        else (line ?? place).after(note);
+        say(place, status, `Did not load${tries > 1 ? `, ${tries} tries` : ''}`);
+      } else if (held) {
+        say(place, '');
+        if (shown) timer = setTimeout(say, WAIT_MS, place, status, 'Loading');
+      } else {
+        say(place, late ? 'blocked' : '', ...(at && (late || off) ? [age(old), `, last update ${hhmm(at)}`] : []));
+        if (at) timer = setTimeout(render, MIN - (old % MIN) + 1);
+      }
+    };
+  }
+
+  /** From one day on, the age of a page stands after its date. */
+  function initAge(time, host) {
+    const word = h('span', 'state');
+    const tell = () => {
+      const old = host.now() - Date.parse(time.dateTime);
+      if (old >= 1440 * MIN) say(word, old >= span(time.dataset.fresh) ? 'blocked' : '', age(old));
+    };
+    time.after(' ', word);
+    tell();
+    setInterval(tell, MIN);
+  }
+
   /* ==== Start ========================================================= */
 
   function setTheme(theme) {
     const next = theme === 'light' || theme === 'dark' ? theme : undefined;
     if (root.dataset.theme === next) return;
-    const turn = () => {
-      if (next) root.dataset.theme = next;
-      else delete root.dataset.theme;
-    };
+    const turn = () => put(root, 'theme', next);
     // The motion layer may cross-fade the change.
     if (window.Motion?.change) window.Motion.change(turn);
     else turn();
@@ -1219,7 +1330,16 @@
   $$('.meter').forEach(initMeter);
   $$('pre.code').forEach(initCode);
   $$('[data-tabs]').forEach(initTabs);
+  const own = window.piecesHost?.({ LocalHost, SimLiveHost, PEERS });
+  let shown = false, post = null;
   const hosts = $$('.live').map(initLive);
+  const page = own ?? hosts[0] ?? new LocalHost(), bound = new Map();
+  $$('[data-part]').forEach(({ dataset: { part } }) => bound.has(part) || bound.set(part, initPart(part, $$(`[data-part="${part}"]`), page)));
+  const tellParts = (news) => bound.forEach((render) => render(news));
+  tellParts(true);
+  page.parts.subscribe((name) => bound.get(name)?.(true));
+  page.connection.subscribe(() => tellParts());
+  $$('time[data-fresh]').forEach((time) => initAge(time, page));
   const setConnection = (value) => hosts.forEach((host) => host.setConnection?.(value));
   if (params.get('connection') === 'offline') setConnection('offline');
   $$('.tabs, pre.code, .table-wrap').forEach(initScroll);
@@ -1227,11 +1347,11 @@
   document.addEventListener('toggle', placeCues, true);
   new MutationObserver(placeCues).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-colourway', 'data-direction'] });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', placeCues);
-  let shown = false, post = null;
   const show = () => {
     delete root.dataset.fonts;
     placeCues();
     shown = true;
+    tellParts(true);
     post?.();
     document.dispatchEvent(new CustomEvent('pieces:show'));
   };
@@ -1247,7 +1367,7 @@
       if ('connection' in e.data) setConnection(e.data.connection);
     });
     // No height before the page shows: the explorer drops the old specimen on it.
-    post = () => shown && parent.postMessage({ type: 'specimen:height', id, height: Math.ceil(document.body.getBoundingClientRect().height) }, '*');
+    post = () => shown && parent.postMessage({ type: 'specimen:height', id, height: Math.ceil(rect(document.body).height) }, '*');
     new ResizeObserver(post).observe(document.body);
     addEventListener('keydown', (e) => {
       if (e.defaultPrevented || e.target.matches('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;

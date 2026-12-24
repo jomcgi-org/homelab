@@ -482,6 +482,138 @@ answer while a finger slides.
 7. **Say if the bound is right**: the size of the smallest square, the row
    under the grid, and the move of the page to the answer.
 
+## Round eight: the states between
+
+[survey-round-8.html](survey-round-8.html) shows what a page says while its
+data loads, when there is none, when it is late, when the connection is off
+and when a part fails. A sixth state is a report that has no server. Joe
+chose this look on 2026-12-24. The audit found a live page that answered a
+failed read with one grey box and the words "Story not available.", with no
+cause and no button ([U4](01-inventory-and-ux-audit.md#71-findings)). The
+picture shows [that page beside state E](evidence/survey-states-before-after.webp).
+
+| State | The page | What the reader sees |
+| --- | --- | --- |
+| A Loads | The console, and the report | Each part stands as a ruled sheet and fills in when its data comes: the numbers after 0.25 s, the chart after 1.2 s, the rows after 2.6 s |
+| B Empty | The console | The data came, and there is nothing in it. Each empty part says what is not there, in one sentence |
+| C Late | The console | One source is 12 min behind. Its rows stay, and a triangle with the age stands over them |
+| D Offline | The console | The connection is off since 09:08. One line says so and stays in view, and each part gives its age in ink |
+| E Failed | The console | The chart and the list of actions did not load. Each says why and has one button, and the rest of the page works |
+| F No host | A report with no server | The report is 12 days old, and it says so on the first screen |
+
+Five rules hold in each state.
+
+1. **A part keeps its place.** A chart, a meter and a row of numbers have one
+   height in each state, so what stands under them never moves. A list is as
+   high as its rows.
+2. **Data stays.** Late data and data without a connection stay on the page
+   and work. Only a part that never got its data is blank.
+3. **One cause, one place.** A lost connection is one line for the page. A
+   late source is one mark at its part.
+4. **The words say what to do.** A failure gives its cause and one button,
+   "Try again". An empty part says what is not there. A late part needs no
+   action, so it has no button.
+5. **A quick load shows nothing.** The word "Loading" comes after 400 ms. A
+   part that has its data sooner never says it.
+
+An author names each part of the page that gets its data together
+(`data-part`), says how long that data stays fresh (`data-fresh`), and writes
+one sentence for the case that there is none (`p.why`). The host gives the
+state of each part, and the kit shows it
+([contract](showcase-src/HOOKS.md#data-states)). A page with no host has its
+states in the HTML.
+
+| State of a part | Mark | Words | A chart, a meter, the numbers | A list, a table |
+| --- | --- | --- | --- | --- |
+| Loading | A ring, after 400 ms | "Loading" | The frame: the border, open cells, and a ruled blank for each number | Ruled rows |
+| Empty | None | The sentence of the author | The sentence stands in the frame of the chart. Zero is a value: the meter shows 0 of 30, and a number that does not exist is the word "none" | Closes to the sentence |
+| Late | Triangle, `warn` | The age: "12 min old" | The data, unchanged | The data, unchanged |
+| Failed | Cross, `bad` | "Did not load", then the number of tries | The cause and the button stand in the frame | Closes to the cause and the button |
+
+Each part has one place for its mark and words, at the right end of a line
+that the piece already has. No state adds a line or moves one.
+
+| Part of the design | What it does |
+| --- | --- |
+| The frames | In Survey a number that waits is a ruled blank, and a row that waits is a ruled row with an open mark. The other nine directions show the frame of each part and no more |
+| The move | Settle is the move from loading to data. It is a cut at Still and a fade of 200 ms at Quiet. At Plotted the chart draws when its own data comes |
+| Try again | The loading frame shows in the frame after the press, and the focus goes to the part |
+| The age | "<1 min old", "12 min old", "3 h old", then "12 days old". It grows each minute. A screen reader also gets the time of the last update |
+| The line of the connection | While the connection is off, the Sync line stays at the top edge when its section is in view, 40 px high. It says since when, and how many changes wait. When the connection is back it says "Live" there for 2 s, and then goes back to its place |
+| A page with no host | The kit writes the age after the date, from one day on, with a triangle after the time that the author gave. A missing value is a gap in the line with the words "no data" |
+| Without script, and in print | Without script the page shows the data of its HTML and the states that the author wrote. A report then says its date and no age. Print leaves out the word "Loading", the button and the line at the top edge |
+
+The contact sheet shows
+[the first screens of the six states on a phone](evidence/survey-states.webp),
+with A and E in dark. More pictures show
+[each piece in each state](evidence/survey-states-pieces.webp),
+[the console as it fills](evidence/motion-states-load.webp),
+[the report as it fills and its chart draws](evidence/motion-states-load-plotted.webp),
+[a press on Try again](evidence/motion-states-retry.webp) and
+[the line at the top edge, and the connection back](evidence/motion-states-offline.webp).
+
+**Where each state is better**, for a reader on a phone:
+
+| State | Better at | Weaker at |
+| --- | --- | --- |
+| A Loads | A calm start. The console is 2,303 px long before its data and after it | The first screen of a phone has all its numbers after 0.25 s, so a reader scrolls to the chart and presses Replay to see the ruled sheet. A list that gets more or fewer rows than its frame moves what stands under it, one time |
+| B Empty | A quiet day. The reader sees that all is well and that nothing is broken. The chart keeps its 186 px | The lists close, so the console is 1,727 px long, 576 px less than with data. Three marks stand beside three small numbers, and the page looks bare |
+| C Late | Trust. The reader can use the data and knows how old it is | The first screen of a phone. The rows start far down the page, and nothing at the top says that they are late |
+| D Offline | A phone that loses its signal. All data stays, and the page has one warning and not five | The line takes 40 px of a small screen for as long as the connection is off. The same age stands four times on the page |
+| E Failed | A page with many sources. One bad answer costs one part and not the page | The cause. "The server gave an error (502)." helps the person who runs the server, and says little to a reader. The line of the claim stays blank over the failed chart |
+| F No host | A page that somebody finds in a search a month later | The age needs script. Without it the date stands alone. The author chooses the limit of seven days, and nothing checks it |
+
+**The creative lead recommends the five rules for each page that shows live
+data** (D21). The weakest state is C: on a phone the age of the rows stands
+under the first screen. A mark at the top of the page for each late part
+breaks rule 3, so the rule stays, and the tab counts of a late list are the
+open point.
+
+**What the round asked of the kit.**
+
+- The host seam got the state of each part (`parts`), a clock (`now()`) and
+  the time of a lost connection.
+- The sample pages have a host of their own, `cases.js`, with a list of cases.
+  It is 4.6 kB and no part of the kit.
+- An empty filter got a button, "Clear filter".
+- A chart keeps its frame when it is empty or failed. The first build closed
+  an empty chart to its sentence, and the list under it moved by 160 px.
+- The explorer got an entry with its own connection, and a wide start with
+  desktop first screens, three by two.
+
+The pieces grew by 8.6 kB, the motion layer by 2.1 kB and the
+grammar of Survey by 1.5 kB.
+
+The round has five limits. Only Survey has the ruled blank and the ruled
+rows. The frame of a list has the rows of the sample page: a real host must
+send the claim or its number of lines, and the number of rows, before the
+data. No sample page has a value that changes, so the wash of a changed value
+has no picture. In the wide start, state A plays one time and then looks like
+a fresh page. The checks ran in headless Chromium only, with no screen reader
+and no real loss of a connection.
+
+### How to judge round eight
+
+1. **Open the file on the phone.** It starts at A Loads, on the console. On a
+   wide screen it opens with the first screens of the six states, three by
+   two, in the desktop form.
+2. **Scroll to the chart and press Replay**, the round arrow in the top bar.
+   The frame waits, says "Loading", and the chart comes.
+3. **Open the Report tab** and press Replay. Each chart draws when its own
+   data comes.
+4. **Step to B** with the arrow, and press each tab of the list.
+5. **Step to C** and scroll to the rows. The triangle and the age stand over
+   them.
+6. **Step to D** and scroll down. The line stays at the top edge. Open a row
+   and press **Approve**: the line says that one change waits. Then open
+   **View** and set the connection to **Live**.
+7. **Step to E.** Press **Try again** in the chart, and then under Actions,
+   two times.
+8. **Step to F.** See the age beside the date, the gap in the first chart,
+   and the figure with no data.
+9. **Switch to dark.**
+10. **Say which states hold**, and which one needs more work.
+
 ## What to look at next
 
 Joe asked what else to look at. The list is in the order that the creative
@@ -494,7 +626,7 @@ sample or real content, phone first.
 | 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five showed each chart form of the house at 390 px, at two densities. Joe took the split (D19) |
 | 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six showed three live pages rebuilt in Survey, each beside a picture of the page of today. Joe found that all three hold. The next look was a compact grid for the story, and round seven shows it in four states. Joe took the grid with the colours of B (D20), and a second pass made it bounded |
 | 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
-| 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Each piece in its loading, empty, late and failed state, with the move between the states. Joe chose this as the next look on 2026-12-24. It is round eight |
+| 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Round eight, ready now: a console in five states and a report with no host, with the move between the states. Joe chose this look on 2026-12-24 |
 | 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |
 | 7 | Between pages | A list row that opens into its own page gives a site its sense of place | Round four showed the move inside one page, and Joe took the sheet (D18). A page for each item needs a shell with more than one page, so it comes with P3 |
 

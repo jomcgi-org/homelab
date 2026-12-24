@@ -1,0 +1,73 @@
+{
+ "states-console": {
+  "clock": "2026-12-22T09:20Z",
+  "cases": {
+   "loads": {
+    "parts": {
+     "floor": [{ "after": 250 }],
+     "trend": [{ "after": 1200 }],
+     "work": [{ "after": 2600 }],
+     "log": [{ "after": 250 }]
+    }
+   },
+   "empty": {
+    "html": {
+     ".lede": "<em>0 of 30</em> slots in use. <em>0 items</em> wait for you. Median wait <em>none</em>.",
+     ".meter-label": "<b>0 of 30</b> slots in use, 30 free",
+     ".stat:nth-child(1) .value": "0",
+     ".stat:nth-child(n + 2) .value": "none",
+     ".count": "0"
+    },
+    "data": {
+     ".meter": { "value": "0" },
+     "[role=tabpanel]": { "total": "0" }
+    },
+    "parts": {
+     "floor": [{ "after": 250 }],
+     "trend": [{ "after": 250, "none": true }],
+     "work": [{ "after": 250, "none": true }],
+     "log": [{ "after": 250, "none": true }]
+    }
+   },
+   "late": {
+    "parts": { "work": [{ "at": "09:08", "late": true }] }
+   },
+   "offline": {
+    "off": "09:08",
+    "parts": {
+     "floor": [{ "at": "09:08" }],
+     "trend": [{ "at": "09:08" }],
+     "work": [{ "at": "09:08" }],
+     "log": [{ "at": "09:08" }]
+    }
+   },
+   "failed": {
+    "parts": {
+     "trend": [{ "after": 1200, "fail": "The server gave an error (502)." }, { "after": 1200 }],
+     "log": [{ "after": 250, "fail": "The server gave an error (502)." }, { "after": 1000, "fail": "The server gave an error (502)." }, { "after": 1000 }]
+    }
+   },
+   "silent": {
+    "parts": { "trend": [{ "after": 60000 }] }
+   }
+  }
+ },
+ "states-report": {
+  "clock": "2026-12-22T09:20Z",
+  "cases": {
+   "loads": {
+    "parts": {
+     "numbers": [{ "after": 300 }],
+     "rounds": [{ "after": 1000 }],
+     "merges": [{ "after": 1800 }],
+     "queue": [{ "after": 2400 }]
+    }
+   }
+  }
+ },
+ "states-static": {
+  "cases": {
+   "aged": { "clock": "2027-01-03T08:00Z" }
+  }
+ }
+}

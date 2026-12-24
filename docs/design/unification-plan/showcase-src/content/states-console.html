@@ -1,0 +1,331 @@
+<main class="page" data-page="console">
+  <header class="hero">
+    <p class="kicker" data-no="4"><span class="kicker-name">Console</span> <span class="kicker-rev">rev 22 Dec</span></p>
+    <h1>Factory floor</h1>
+    <p class="lede" data-part="floor"><em>22 of 30</em> slots in use. <em>3 items</em> wait for you. Median wait <em>4 min</em>.</p>
+    <dl class="meta">
+      <div data-k="period"><dt>Shift</dt><dd>Tue 22 Dec</dd></div>
+      <div data-k="slots"><dt>Slots</dt><dd>30</dd></div>
+      <div data-k="projects"><dt>Projects</dt><dd>HOME, INTSEC, GRIM</dd></div>
+    </dl>
+    <ul class="roles" aria-label="Colour key">
+      <li data-role="focal">slots in use</li>
+    </ul>
+  </header>
+
+  <section class="section live" data-sync="live" data-actions-log="floor">
+    <header class="live-head">
+      <h2>Work</h2>
+      <div class="presence-box">
+        <ul class="presence" aria-label="Who is here">
+          <li class="who" data-who="you" data-kind="person" data-role="owner"><span class="who-mark" aria-hidden="true">Y</span><span class="who-name">You</span><span class="who-note">owner</span></li>
+          <li class="who" data-who="bosun" data-kind="agent" data-role="agent" data-activity="dispatching"><span class="who-mark" aria-hidden="true">B</span><span class="who-name">Bosun</span><span class="who-note">dispatching</span></li>
+          <li class="who" data-who="friend" data-kind="person" data-role="friend" data-activity="viewing Review"><span class="who-mark" aria-hidden="true">F</span><span class="who-name">Friend</span><span class="who-note">viewing Review</span></li>
+        </ul>
+      </div>
+      <p class="sync"><span class="sync-mark" aria-hidden="true"></span><span class="sync-word">Live</span><span class="sync-detail">rev 128</span></p>
+    </header>
+
+    <div class="section-body">
+      <div class="grid two">
+        <div class="section-body">
+          <div class="meter" data-part="floor" data-fresh="PT2M" data-value="22" data-max="30" data-unit="slots"><p class="meter-label"><b>22 of 30</b> slots in use, 8 free</p></div>
+          <dl class="stats strip" data-part="floor">
+            <div class="stat"><dt>Merged today</dt><dd class="value">31</dd></div>
+            <div class="stat"><dt>Median wait</dt><dd class="value">4 min</dd></div>
+            <div class="stat"><dt>Review rounds</dt><dd class="value">1.4</dd></div>
+          </dl>
+        </div>
+        <figure class="figure" data-part="trend" data-fresh="PT15M" data-density="dense">
+          <figcaption class="claim">Slots in use rose from 14 to 22 in an hour</figcaption>
+          <table class="table" data-chart="line" data-focal="Slots">
+            <caption>Slots in use, 08:05 to 09:05</caption>
+            <thead><tr><th scope="col">Time</th><th scope="col" class="num">Slots</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">08:05</th><td class="num">14</td></tr>
+              <tr><th scope="row">08:10</th><td class="num">14</td></tr>
+              <tr><th scope="row">08:15</th><td class="num">15</td></tr>
+              <tr><th scope="row">08:20</th><td class="num">17</td></tr>
+              <tr><th scope="row">08:25</th><td class="num">17</td></tr>
+              <tr><th scope="row">08:30</th><td class="num">18</td></tr>
+              <tr><th scope="row">08:35</th><td class="num">17</td></tr>
+              <tr><th scope="row">08:40</th><td class="num">19</td></tr>
+              <tr><th scope="row">08:45</th><td class="num">20</td></tr>
+              <tr><th scope="row">08:50</th><td class="num">20</td></tr>
+              <tr><th scope="row">08:55</th><td class="num">21</td></tr>
+              <tr><th scope="row">09:00</th><td class="num">22</td></tr>
+              <tr><th scope="row">09:05</th><td class="num">22</td></tr>
+            </tbody>
+          </table>
+          <p class="why">No slot was in use in the last hour.</p>
+          <p class="source">Slots in use, 08:05 to 09:05</p>
+        </figure>
+      </div>
+
+      <div class="board" data-tabs data-part="work" data-fresh="PT2M">
+        <div class="tabs" role="tablist" aria-label="Work by stage">
+          <button type="button" role="tab" id="tab-queue" aria-controls="panel-queue" aria-selected="false" tabindex="-1">Queue <span class="count">14</span></button>
+          <button type="button" role="tab" id="tab-running" aria-controls="panel-running" aria-selected="true">Running <span class="count">22</span></button>
+          <button type="button" role="tab" id="tab-review" aria-controls="panel-review" aria-selected="false" tabindex="-1">Review <span class="count">9</span></button>
+          <button type="button" role="tab" id="tab-merged" aria-controls="panel-merged" aria-selected="false" tabindex="-1">Merged today <span class="count">31</span></button>
+        </div>
+        <div class="filterbar">
+          <div class="seg" role="group" aria-label="Project">
+            <button type="button" aria-pressed="true" data-filter-project="">All</button>
+            <button type="button" aria-pressed="false" data-filter-project="HOME">HOME</button>
+            <button type="button" aria-pressed="false" data-filter-project="INTSEC">INTSEC</button>
+            <button type="button" aria-pressed="false" data-filter-project="GRIM">GRIM</button>
+          </div>
+          <label class="field"><span>Filter by title or id</span><input type="search" data-filter-text autocomplete="off" spellcheck="false" /></label>
+          <label class="toggle"><input type="checkbox" data-filter-needs /> <span>Needs you only</span></label>
+        </div>
+        <p class="readout" aria-live="polite">Running: 6 of 22 shown.</p>
+        <div role="tabpanel" id="panel-queue" aria-labelledby="tab-queue" data-name="Queue" data-total="14" tabindex="-1" hidden>
+          <ul class="rows">
+          <li class="row" data-id="INTSEC-481" data-project="INTSEC" data-needs="you">
+            <details>
+              <summary><span class="state" data-state="blocked">needs you</span><span class="row-id">INTSEC-481</span><span class="row-title">Scan: block secrets in a push</span><span class="row-facts">waits 3 h</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9604</dd></div><div><dt>Checks</dt><dd>passed</dd></div><div><dt>Last event</dt><dd>Coder asked which hosts to allow</dd></div><div><dt>Model tier</dt><dd>large</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="INTSEC-481" data-say="approve INTSEC-481">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="INTSEC-481" data-say="hold INTSEC-481">Hold</button><button type="button" class="btn" data-act="view.open" data-item="INTSEC-481" data-say="PR 9604">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="GRIM-212" data-project="GRIM">
+            <details>
+              <summary><span class="state" data-state="queued">queued</span><span class="row-id">GRIM-212</span><span class="row-title">Reader: keep scroll place on back</span><span class="row-facts">waits 6 min</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>none yet</dd></div><div><dt>Checks</dt><dd>not started</dd></div><div><dt>Last event</dt><dd>Triage set priority 2</dd></div><div><dt>Model tier</dt><dd>small</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="GRIM-212" data-say="approve GRIM-212">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="GRIM-212" data-say="hold GRIM-212">Hold</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="HOME-1914" data-project="HOME">
+            <details>
+              <summary><span class="state" data-state="queued">queued</span><span class="row-id">HOME-1914</span><span class="row-title">Alerts: group disk warnings by host</span><span class="row-facts">waits 4 min</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>none yet</dd></div><div><dt>Checks</dt><dd>not started</dd></div><div><dt>Last event</dt><dd>Triage set priority 2</dd></div><div><dt>Model tier</dt><dd>small</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="HOME-1914" data-say="approve HOME-1914">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="HOME-1914" data-say="hold HOME-1914">Hold</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="HOME-1916" data-project="HOME">
+            <details>
+              <summary><span class="state" data-state="queued">queued</span><span class="row-id">HOME-1916</span><span class="row-title">Docs: move the restore steps to a runbook</span><span class="row-facts">waits 3 min</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>none yet</dd></div><div><dt>Checks</dt><dd>not started</dd></div><div><dt>Last event</dt><dd>Triage set priority 3</dd></div><div><dt>Model tier</dt><dd>small</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="HOME-1916" data-say="approve HOME-1916">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="HOME-1916" data-say="hold HOME-1916">Hold</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="INTSEC-484" data-project="INTSEC">
+            <details>
+              <summary><span class="state" data-state="queued">queued</span><span class="row-id">INTSEC-484</span><span class="row-title">Audit: list tokens older than 90 days</span><span class="row-facts">waits 2 min</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>none yet</dd></div><div><dt>Checks</dt><dd>not started</dd></div><div><dt>Last event</dt><dd>Triage set priority 2</dd></div><div><dt>Model tier</dt><dd>medium</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="INTSEC-484" data-say="approve INTSEC-484">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="INTSEC-484" data-say="hold INTSEC-484">Hold</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="GRIM-215" data-project="GRIM">
+            <details>
+              <summary><span class="state" data-state="queued">queued</span><span class="row-id">GRIM-215</span><span class="row-title">Search: rank exact titles first</span><span class="row-facts">waits 1 min</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>none yet</dd></div><div><dt>Checks</dt><dd>not started</dd></div><div><dt>Last event</dt><dd>Triage set priority 3</dd></div><div><dt>Model tier</dt><dd>small</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="GRIM-215" data-say="approve GRIM-215">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="GRIM-215" data-say="hold GRIM-215">Hold</button></div>
+              </div>
+            </details>
+          </li>
+          </ul>
+          <p class="empty" hidden>No item in Queue matches. Clear the filter to see all 6.</p>
+          <p class="why">Nothing waits. New work comes from the tracker.</p>
+        </div>
+        <div role="tabpanel" id="panel-running" aria-labelledby="tab-running" data-name="Running" data-total="22" tabindex="-1">
+          <ul class="rows">
+          <li class="row" data-id="HOME-1893" data-project="HOME">
+            <details>
+              <summary><span class="state" data-state="running">running</span><span class="row-id">HOME-1893</span><span class="row-title">Healer: retry a dead session once</span><span class="row-facts">coder, 12 min, rounds 0</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9612</dd></div><div><dt>Checks</dt><dd>running</dd></div><div><dt>Last event</dt><dd>Coder pushed 2 files</dd></div><div><dt>Model tier</dt><dd>medium</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="HOME-1893" data-say="approve HOME-1893">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="HOME-1893" data-say="hold HOME-1893">Hold</button><button type="button" class="btn" data-act="view.open" data-item="HOME-1893" data-say="PR 9612">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="HOME-1911" data-project="HOME" data-needs="you">
+            <details>
+              <summary><span class="state" data-state="failed">checks red</span><span class="row-id">HOME-1911</span><span class="row-title">Storyboard: publish issue index</span><span class="row-facts">coder, 27 min</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9608</dd></div><div><dt>Checks</dt><dd>2 of 41 failed</dd></div><div><dt>Last event</dt><dd>Checks failed on the index test</dd></div><div><dt>Model tier</dt><dd>medium</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="HOME-1911" data-say="approve HOME-1911">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="HOME-1911" data-say="hold HOME-1911">Hold</button><button type="button" class="btn" data-act="view.open" data-item="HOME-1911" data-say="PR 9608">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="HOME-1905" data-project="HOME">
+            <details>
+              <summary><span class="state" data-state="running">running</span><span class="row-id">HOME-1905</span><span class="row-title">Cache: drop entries after 14 days</span><span class="row-facts">coder, 9 min, rounds 0</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9615</dd></div><div><dt>Checks</dt><dd>running</dd></div><div><dt>Last event</dt><dd>Coder started the tests</dd></div><div><dt>Model tier</dt><dd>small</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="HOME-1905" data-say="approve HOME-1905">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="HOME-1905" data-say="hold HOME-1905">Hold</button><button type="button" class="btn" data-act="view.open" data-item="HOME-1905" data-say="PR 9615">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="INTSEC-479" data-project="INTSEC">
+            <details>
+              <summary><span class="state" data-state="running">running</span><span class="row-id">INTSEC-479</span><span class="row-title">Gateway: log each blocked push</span><span class="row-facts">coder, 18 min, rounds 1</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9599</dd></div><div><dt>Checks</dt><dd>running</dd></div><div><dt>Last event</dt><dd>Coder answered one finding</dd></div><div><dt>Model tier</dt><dd>medium</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="INTSEC-479" data-say="approve INTSEC-479">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="INTSEC-479" data-say="hold INTSEC-479">Hold</button><button type="button" class="btn" data-act="view.open" data-item="INTSEC-479" data-say="PR 9599">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="GRIM-209" data-project="GRIM">
+            <details>
+              <summary><span class="state" data-state="running">running</span><span class="row-id">GRIM-209</span><span class="row-title">Map: load tiles near the edge first</span><span class="row-facts">coder, 6 min, rounds 0</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>none yet</dd></div><div><dt>Checks</dt><dd>not started</dd></div><div><dt>Last event</dt><dd>Coder read the ticket</dd></div><div><dt>Model tier</dt><dd>small</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="GRIM-209" data-say="approve GRIM-209">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="GRIM-209" data-say="hold GRIM-209">Hold</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="HOME-1908" data-project="HOME">
+            <details>
+              <summary><span class="state" data-state="running">running</span><span class="row-id">HOME-1908</span><span class="row-title">Queue: show why a PR left</span><span class="row-facts">coder, 22 min, rounds 1</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9601</dd></div><div><dt>Checks</dt><dd>running</dd></div><div><dt>Last event</dt><dd>Coder rebased on main</dd></div><div><dt>Model tier</dt><dd>medium</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="HOME-1908" data-say="approve HOME-1908">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="HOME-1908" data-say="hold HOME-1908">Hold</button><button type="button" class="btn" data-act="view.open" data-item="HOME-1908" data-say="PR 9601">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          </ul>
+          <p class="empty" hidden>No item in Running matches. Clear the filter to see all 6.</p>
+          <p class="why">No slot is in use. 30 are free.</p>
+        </div>
+        <div role="tabpanel" id="panel-review" aria-labelledby="tab-review" data-name="Review" data-total="9" tabindex="-1" hidden>
+          <ul class="rows">
+          <li class="row" data-id="HOME-1902" data-project="HOME">
+            <details>
+              <summary><span class="state" data-state="review">in review</span><span class="row-id">HOME-1902</span><span class="row-title">Queue: render the lock file at merge</span><span class="row-facts">round 2 of 6, 41 min</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9587</dd></div><div><dt>Checks</dt><dd>passed</dd></div><div><dt>Last event</dt><dd>Reviewer asked for one test</dd></div><div><dt>Model tier</dt><dd>large</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="HOME-1902" data-say="approve HOME-1902">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="HOME-1902" data-say="hold HOME-1902">Hold</button><button type="button" class="btn" data-act="view.open" data-item="HOME-1902" data-say="PR 9587">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="INTSEC-477" data-project="INTSEC" data-needs="you">
+            <details>
+              <summary><span class="state" data-state="blocked">needs you</span><span class="row-id">INTSEC-477</span><span class="row-title">Tokens: rotate the read key weekly</span><span class="row-facts">round 1 of 6, 1 h</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9590</dd></div><div><dt>Checks</dt><dd>passed</dd></div><div><dt>Last event</dt><dd>Reviewer wants an owner's yes</dd></div><div><dt>Model tier</dt><dd>large</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="INTSEC-477" data-say="approve INTSEC-477">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="INTSEC-477" data-say="hold INTSEC-477">Hold</button><button type="button" class="btn" data-act="view.open" data-item="INTSEC-477" data-say="PR 9590">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="HOME-1898" data-project="HOME">
+            <details>
+              <summary><span class="state" data-state="review">in review</span><span class="row-id">HOME-1898</span><span class="row-title">Steps: name the failed check</span><span class="row-facts">round 1 of 6, 8 min</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9606</dd></div><div><dt>Checks</dt><dd>passed</dd></div><div><dt>Last event</dt><dd>Reviewer started</dd></div><div><dt>Model tier</dt><dd>small</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="HOME-1898" data-say="approve HOME-1898">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="HOME-1898" data-say="hold HOME-1898">Hold</button><button type="button" class="btn" data-act="view.open" data-item="HOME-1898" data-say="PR 9606">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="GRIM-206" data-project="GRIM">
+            <details>
+              <summary><span class="state" data-state="review">in review</span><span class="row-id">GRIM-206</span><span class="row-title">Notes: save a draft when offline</span><span class="row-facts">round 1 of 6, 14 min</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9603</dd></div><div><dt>Checks</dt><dd>passed</dd></div><div><dt>Last event</dt><dd>Reviewer started</dd></div><div><dt>Model tier</dt><dd>medium</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="GRIM-206" data-say="approve GRIM-206">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="GRIM-206" data-say="hold GRIM-206">Hold</button><button type="button" class="btn" data-act="view.open" data-item="GRIM-206" data-say="PR 9603">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="HOME-1889" data-project="HOME">
+            <details>
+              <summary><span class="state" data-state="review">in review</span><span class="row-id">HOME-1889</span><span class="row-title">Backups: test one restore a week</span><span class="row-facts">round 3 of 6, 52 min</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9571</dd></div><div><dt>Checks</dt><dd>passed</dd></div><div><dt>Last event</dt><dd>Coder answered two findings</dd></div><div><dt>Model tier</dt><dd>medium</dd></div></dl>
+                <div class="actions"><button type="button" class="btn primary" data-act="work.approve" data-item="HOME-1889" data-say="approve HOME-1889">Approve</button><button type="button" class="btn" data-act="work.hold" data-item="HOME-1889" data-say="hold HOME-1889">Hold</button><button type="button" class="btn" data-act="view.open" data-item="HOME-1889" data-say="PR 9571">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          </ul>
+          <p class="empty" hidden>No item in Review matches. Clear the filter to see all 5.</p>
+          <p class="why">Nothing needs you. A PR comes here when its checks pass.</p>
+        </div>
+        <div role="tabpanel" id="panel-merged" aria-labelledby="tab-merged" data-name="Merged today" data-total="31" tabindex="-1" hidden>
+          <ul class="rows">
+          <li class="row" data-id="HOME-1877" data-project="HOME">
+            <details>
+              <summary><span class="state" data-state="merged">merged</span><span class="row-id">HOME-1877</span><span class="row-title">Cache: key by session</span><span class="row-facts">at 09:01</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9566</dd></div><div><dt>Checks</dt><dd>passed</dd></div><div><dt>Last event</dt><dd>Rolled out at 09:06</dd></div><div><dt>Model tier</dt><dd>medium</dd></div></dl>
+                <div class="actions"><button type="button" class="btn" data-act="view.open" data-item="HOME-1877" data-say="PR 9566">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="GRIM-201" data-project="GRIM">
+            <details>
+              <summary><span class="state" data-state="shipped">shipped</span><span class="row-id">GRIM-201</span><span class="row-title">Reader: larger line height on phones</span><span class="row-facts">at 08:52</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9562</dd></div><div><dt>Checks</dt><dd>passed</dd></div><div><dt>Last event</dt><dd>Rolled out at 08:58</dd></div><div><dt>Model tier</dt><dd>small</dd></div></dl>
+                <div class="actions"><button type="button" class="btn" data-act="view.open" data-item="GRIM-201" data-say="PR 9562">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="INTSEC-470" data-project="INTSEC">
+            <details>
+              <summary><span class="state" data-state="shipped">shipped</span><span class="row-id">INTSEC-470</span><span class="row-title">Scan: skip lock files over 1 MB</span><span class="row-facts">at 08:31</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9558</dd></div><div><dt>Checks</dt><dd>passed</dd></div><div><dt>Last event</dt><dd>Rolled out at 08:40</dd></div><div><dt>Model tier</dt><dd>small</dd></div></dl>
+                <div class="actions"><button type="button" class="btn" data-act="view.open" data-item="INTSEC-470" data-say="PR 9558">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="HOME-1884" data-project="HOME">
+            <details>
+              <summary><span class="state" data-state="merged">merged</span><span class="row-id">HOME-1884</span><span class="row-title">Triage: read the last three comments</span><span class="row-facts">at 08:05</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9555</dd></div><div><dt>Checks</dt><dd>passed</dd></div><div><dt>Last event</dt><dd>Rollout starts at 09:30</dd></div><div><dt>Model tier</dt><dd>small</dd></div></dl>
+                <div class="actions"><button type="button" class="btn" data-act="view.open" data-item="HOME-1884" data-say="PR 9555">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          <li class="row" data-id="HOME-1871" data-project="HOME">
+            <details>
+              <summary><span class="state" data-state="shipped">shipped</span><span class="row-id">HOME-1871</span><span class="row-title">Floor: count waiting items once</span><span class="row-facts">at 07:48</span><span class="chev" aria-hidden="true"></span></summary>
+              <div class="row-body">
+                <dl class="spec"><div><dt>PR</dt><dd>PR 9549</dd></div><div><dt>Checks</dt><dd>passed</dd></div><div><dt>Last event</dt><dd>Rolled out at 07:55</dd></div><div><dt>Model tier</dt><dd>small</dd></div></dl>
+                <div class="actions"><button type="button" class="btn" data-act="view.open" data-item="HOME-1871" data-say="PR 9549">Open PR</button></div>
+              </div>
+            </details>
+          </li>
+          </ul>
+          <p class="empty" hidden>No item in Merged today matches. Clear the filter to see all 5.</p>
+          <p class="why">No merge yet today. The first one shows here.</p>
+        </div>
+        <p class="live-note">Filters are yours. Actions are shared.</p>
+      </div>
+
+      <div class="log" data-part="log" data-fresh="PT15M">
+        <h3 class="log-title">Actions</h3>
+        <ol class="actlog" aria-live="polite">
+          <li data-status="acked"><span class="who" data-kind="person"><span class="who-mark" aria-hidden="true">F</span><span class="who-name">Friend</span></span><code class="act-type">work.approve</code><span class="act-words">Approves HOME-1877</span><span class="act-status">acknowledged</span><time>08:58</time></li>
+          <li data-status="acked"><span class="who" data-kind="agent"><span class="who-mark" aria-hidden="true">B</span><span class="who-name">Bosun</span></span><code class="act-type">work.start</code><span class="act-words">Starts GRIM-209</span><span class="act-status">acknowledged</span><time>09:02</time></li>
+        </ol>
+        <p class="why">No action yet today. Approve or Hold on a row shows here.</p>
+        <details class="payload">
+          <summary><span>Payload</span><span class="chev" aria-hidden="true"></span></summary>
+          <pre class="code" tabindex="0"><code>{"type":"work.approve","payload":{"item":"HOME-1877"},"actor":"friend"}</code></pre>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <dl class="prov">
+      <div><dt>Source</dt><dd>Factory delivery database</dd></div>
+      <div><dt>Metric</dt><dd>Work slots, waits, review rounds per PR</dd></div>
+      <div><dt>Period</dt><dd>Tue 22 Dec 2026</dd></div>
+      <div><dt>Made by</dt><dd>Bosun</dd></div>
+    </dl>
+  </footer>
+</main>

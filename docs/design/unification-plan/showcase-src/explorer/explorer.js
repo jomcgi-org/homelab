@@ -25,7 +25,9 @@
                    for its root. screens: on a wide screen every specimen
                    of view One is a viewport specimen that fits the window,
                    the desktop page too, for a piece that needs a window of
-                   its own.
+                   its own. wide: columns of desktop first screens that fit
+                   a wide window. An entry can have its connection: c,
+                   and one page: single.
 
    A specimen is one of two documents:
      viewport   a real screen: fixed size, its own scroll, a fixed action bar.
@@ -70,7 +72,7 @@
   const CHOICES = {
     d: data.directions.map((d) => [d.id, `${d.number} ${d.name}`]),
     a: data.pages.map((p) => [p.id, p.tab]),
-    v: [['one', 'One'], ...(data.pages.length > 1 ? [['four', data.pages.length === 3 ? 'Three pages' : 'Four pages']] : []), ['ten', ALL]],
+    v: [['one', 'One'], ...(data.pages.length > 2 ? [['four', data.pages.length === 3 ? 'Three pages' : 'Four pages']] : []), ['ten', ALL]],
     t: [['light', 'Light'], ['dark', 'Dark'], ['both', 'Both']],
     f: [['phone', 'Phone'], ['desktop', 'Desktop']],
     c: [['live', 'Live'], ['offline', 'Offline']],
@@ -97,13 +99,19 @@
     }
     return change;
   }
+  const entry = (id = state.d) => byId(data.directions, id);
+  function take(change) {
+    const { c } = entry(change.d);
+    if (c !== entry().c) state.c = c ?? 'live';
+    Object.assign(state, change);
+  }
   const scrolls = {};
   function set(change) {
     const view = state.v;
     scrolls[view] = scrollY;
     // A picture or another page has other parts: start at the top.
     if ((data.pictures || data.others) && change.d && change.d !== state.d) place = 0;
-    Object.assign(state, change);
+    take(change);
     const hash = `#${new URLSearchParams(state)}`;
     // A new view is a step in the history: Back returns from One to the grid.
     try { if (location.hash !== hash) history[view === state.v || hosted ? 'replaceState' : 'pushState'](null, '', hash); } catch { /* a srcdoc host: the state lasts for this visit */ }
@@ -111,7 +119,7 @@
   }
   function followHash() {
     scrolls[state.v] = scrollY;
-    Object.assign(state, readHash());
+    take(readHash());
     render();
   }
 
@@ -206,15 +214,17 @@
 
   const fontCss = (families) => families.flatMap((f) => data.fonts[f].map((face) => `@font-face{${face.css};src:url(data:font/woff2;base64,${face.data}) format("woff2")}`)).join('');
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  /** An entry can show another page under a tab. */
+  const shownAs = (d, page) => data.others?.[d.pages?.[page.id]] ?? page;
   function documentFor(item) {
-    const { id, d, tall } = item, page = data.others?.[d.pages?.[item.page.id]] ?? item.page, { css, grammar } = data.base ?? d;
+    const { id, d, tall } = item, page = shownAs(d, item.page), { css, grammar } = data.base ?? d;
     // A page can set an attribute again: a console keeps the quiet level.
     const more = Object.entries({ ...d.attrs, ...page.attrs }).map(([k, v]) => ` ${k}="${v}"`).join('') + (R.motion ? ' data-motion-hold' : '');
     const attrs = `lang="en" ${tall ? `data-embedded data-frame="${id}" ` : ''}data-direction="${d.base ?? d.id}" data-page="${page.id}" data-colourway="${page.colourway}" data-theme="${item.theme}"${more}`;
     // A phone has no scrollbar that takes width. In the full-screen phone view
     // a scroll must not pull the page that holds the frame.
     const screen = tall ? '' : `html{scrollbar-width:none;overscroll-behavior:${phoneForm.matches && !hosted ? 'contain' : 'auto'}}`;
-    const cfg = { id, picture: !!d.picture, viewport: !tall, offline: state.c === 'offline', place, rate: state.r };
+    const cfg = { id, picture: !!d.picture, viewport: !tall, offline: sentTo(item).connection === 'offline', place, rate: state.r };
     item.sent = sentTo(item);
     if (d.picture) {
       const parts = data.pictures[page.id].map((p) => `<section class="section"><p>${esc(p.line)}</p><img src="${p.src}" width="${p.width}" height="${p.height}" alt="${esc(p.alt)}"></section>`).join('');
@@ -256,7 +266,7 @@
       specimen has no height: it reports one. */
   function frame(d, page, { theme: tone = theme(), tall = false, eager = false, still = false, plan, onReady }) {
     const id = `f${++serial}`;
-    const iframe = el('iframe', { title: `${page.tab} in ${d.name}, ${tone}` });
+    const iframe = el('iframe', { title: `${shownAs(d, page).tab} in ${d.name}, ${tone}` });
     if (tall || still) iframe.setAttribute('scrolling', 'no');
     if (still) { iframe.inert = true; iframe.tabIndex = -1; }
     iframe.dataset.state = 'loading';
@@ -286,7 +296,7 @@
 
   const tellFrame = (item, message) => item.iframe.contentWindow?.postMessage(message, '*');
   /** What a live document follows by message. */
-  const sentTo = (item) => ({ theme: item.theme, connection: state.c, ...(R.motion ? { rate: state.r } : {}) });
+  const sentTo = (item) => ({ theme: item.theme, connection: item.d.id === state.d ? state.c : item.d.c ?? state.c, ...(R.motion ? { rate: state.r } : {}) });
   function update(item) {
     const now = sentTo(item);
     if (item.iframe.dataset.state !== 'ready' || Object.keys(now).every((k) => item.sent[k] === now[k])) return;
@@ -304,6 +314,8 @@
     }
   }
   function replay() {
+    const { c } = entry();
+    if (c) set({ c });
     for (const item of live.values()) if (item.arrived) tellFrame(item, { type: 'specimen:replay' });
   }
   addEventListener('message', ({ data: m, source }) => {
@@ -339,7 +351,7 @@
 
   /** One: the old specimen stays on screen until the new one is ready. */
   function viewOne() {
-    const d = byId(data.directions, state.d), page = byId(data.pages, state.a);
+    const d = entry(), page = byId(data.pages, state.a);
     const phone = phoneForm.matches, desk = state.f === 'desktop';
     const wide = desk && !phone, tall = wide && !R.screens;
     const tones = themes();
@@ -384,8 +396,11 @@
     grid.style.columnGap = `${gap}px`;
     const width = WIDTH[state.f], height = SCREEN[state.f];
     // A screen is never larger than life: its size is part of what the reader judges.
-    grid.style.setProperty('--cell', `${width}px`);
-    const plan = () => ({ width, height, scale: Math.min(1, (frames.clientWidth - gap * (cols - 1)) / cols / width) });
+    const plan = () => {
+      const most = R.wide && state.f === 'desktop' ? Math.max(0.23, (screenHeight() - 200) / 2 / height) : 1;
+      grid.style.setProperty('--cell', `${width * most}px`);
+      return { width, height, scale: Math.min(most, (frames.clientWidth - gap * (cols - 1)) / cols / width) };
+    };
     for (const { d, page, name, key, value } of cells) {
       const open = el('button', { type: 'button', className: 'open', ariaLabel: `Open ${name}` });
       open.addEventListener('click', () => { place = 0; set({ [key]: value, v: 'one' }); });
@@ -399,7 +414,7 @@
   /** Two columns on a phone, four in a wider column such as a host frame. */
   const phoneCols = () => (state.f === 'desktop' ? 1 : innerWidth >= 560 ? 4 : 2);
   function viewFour() {
-    const d = byId(data.directions, state.d);
+    const d = entry();
     if (phoneForm.matches) return index(data.pages.map((page) => ({ d, page, name: page.tab, key: 'a', value: page.id })), phoneCols());
     const strip = el('div', { className: 'strip' });
     const width = WIDTH[state.f], across = state.f === 'phone' ? 4 : 2;
@@ -414,7 +429,7 @@
   function viewTen() {
     const page = byId(data.pages, state.a);
     const n = data.directions.length;
-    const cols = phoneForm.matches ? Math.min(phoneCols(), n) : state.f === 'desktop' ? 2 : n <= 4 ? (innerWidth >= 1000 ? n : 2) : innerWidth >= 1100 ? 5 : 3;
+    const cols = phoneForm.matches ? Math.min(phoneCols(), n) : state.f === 'desktop' ? R.wide ?? 2 : n <= 4 ? (innerWidth >= 1000 ? n : 2) : innerWidth >= 1100 ? 5 : 3;
     index(data.directions.map((d) => ({ d, page, name: `${d.number} ${d.name}`, key: 'd', value: d.id })), cols);
   }
 
@@ -474,7 +489,7 @@
     }));
   }
   function renderSheet() {
-    const d = byId(data.directions, state.d), page = byId(data.pages, state.a);
+    const d = entry(), page = byId(data.pages, state.a);
     const name = `${d.number} ${d.name}`;
     const grid = state.v === 'ten' || (state.v === 'four' && phoneForm.matches);
     $('pick-name').textContent = name;
@@ -503,6 +518,7 @@
     }
     $('theme-quick').ariaLabel = `Switch to ${theme() === 'dark' ? 'light' : 'dark'}`;
     renderSheet();
+    bar.querySelector('.pages').hidden = entry().single;
 
     // What is on screen, except the theme and the connection: those go to the
     // live documents by message.
@@ -563,7 +579,7 @@
     return li;
   }));
   function showAbout(open) {
-    const d = byId(data.directions, state.d);
+    const d = entry();
     $('list-title').textContent = open ? number(d) : ALL;
     $('list-about').replaceChildren(el('p', { textContent: d.thesis }), facts(d));
     $('list-about').hidden = !open;
@@ -639,7 +655,7 @@
   new ResizeObserver(() => { fit(); renderSizes(); }).observe(bar);
   systemDark.addEventListener('change', render);
 
-  if (R.startWide && roomForBoth.matches) state.v = R.startWide;
-  Object.assign(state, readHash());
+  if (R.startWide && roomForBoth.matches) take({ v: R.startWide, f: R.wide ? 'desktop' : 'phone' });
+  take(readHash());
   render();
 })();

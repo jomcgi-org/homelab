@@ -83,8 +83,6 @@ ol { padding: 0; list-style: none; }
 .name { display: flex; align-items: center; gap: 8px; border-width: 1px 0; padding: 0 9px; font-weight: 600; text-align: left; }
 .name span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pages { grid-column: 1 / -1; }
-/* One page needs no choice of a page. */
-.pages:has(> :only-child) { display: none; }
 .pages button { flex: 1 1 0; padding: 0 4px; }
 /* The panel lies over the specimen, so the specimen keeps its size. */
 .tools { position: absolute; inset: 100% 0 auto; display: none; gap: 8px; padding: 12px 8px; background: var(--top); border-bottom: 1px solid var(--edge); }

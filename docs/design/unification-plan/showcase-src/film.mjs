@@ -19,6 +19,10 @@
 //        In the dense form (state D): --at pan, a finger pulls the grid to its
 //        oldest end, then Newer. --at nudge, a tap on the first screen of a
 //        window of 643 px brings its answer into the window
+//   node film.mjs --state load      the console fills at the quiet level. With
+//        states-report plotted, its first chart fills. --state retry: a press
+//        on Try again. --state offline: the line at the top edge of the window,
+//        then the connection comes back
 //   --rows "4 5 6"                with --at scrub: these rows, in this order
 //   --density dense               the dense form of the chart sheet
 //   --marks "marker overprint"    sets data-marks on the root
@@ -28,11 +32,13 @@
 // width and --n in the name if they are not the default. A sheet strip is
 // ../evidence/motion-sheet-<open, close or drag>.webp, or motion-real-sheet-...
 // for the page real-work. The unit plot writes motion-real-grid-draw.webp and
-// motion-real-grid-scrub.webp, -pan.webp and -nudge.webp. Build first.
+// motion-real-grid-scrub.webp, -pan.webp and -nudge.webp. A film of the states
+// writes motion-states-<state>.webp. Build first.
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { clockwork } from './clockwork.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const EVIDENCE = path.join(ROOT, '..', 'evidence');
@@ -46,7 +52,7 @@ while (args.length) {
   if (a.startsWith('--')) options[a.slice(2)] = args.shift();
   else words.push(a);
 }
-const [page = options.sheet ? 'console' : 'report', level = options.sheet ? 'quiet' : 'plotted'] = words;
+const [page = options.state ? 'states-console' : options.sheet ? 'console' : 'report', level = options.sheet || options.state ? 'quiet' : 'plotted'] = words;
 if (options.sheet && !['open', 'close', 'drag'].includes(options.sheet)) throw new Error('--sheet takes open, close or drag');
 // Two films are of state D, so their names do not say so.
 const dense = ['pan', 'nudge'].includes(options.at) ? 'dense' : options.density;
@@ -86,7 +92,8 @@ try {
     window.held = [];
     Element.prototype.animate = function (...args) { const a = animate.apply(this, args); if (window.hold) { a.pause(); a.currentTime = 0; window.held.push(a); } return a; };
   }, { 'data-rows': 'sheet', 'data-marks': options.marks ?? 'marker overprint', 'data-colours': 'project', ...(page === 'real-work' && { 'data-density': 'dense' }) });
-  const query = `?motion=${level}&theme=${theme}${at === 'arrive' ? '&hold=1' : ''}`;
+  if (options.state) await tab.evaluateOnNewDocument(clockwork);
+  const query = options.state ? `?motion=${level}&theme=${theme}&case=${{ load: 'loads', retry: 'failed', offline: 'offline' }[options.state]}` : `?motion=${level}&theme=${theme}${at === 'arrive' ? '&hold=1' : ''}`;
   await tab.goto(`${pathToFileURL(path.join(ROOT, 'dist', `${direction}-${page}.html`))}${query}`, { waitUntil: 'load' });
   await tab.evaluate(() => document.fonts.ready);
 
@@ -106,7 +113,34 @@ try {
 
   const shots = [];
   const shoot = async (label) => shots.push({ label, data: await tab.screenshot({ type: 'webp', quality: 92, encoding: 'base64' }) });
-  if (options.sheet) {
+  if (options.state) {
+    // The clock of the page stands still between two pictures.
+    await tab.waitForFunction(() => !document.documentElement.dataset.fonts, { polling: 20 });
+    const to = async (ms, label = `${ms} ms`) => { await tab.evaluate((t) => clockwork.run(t - clockwork.now), ms); await shoot(label); };
+    const see = (sel, block) => tab.evaluate(async (s, b) => { document.querySelector(s).scrollIntoView({ block: b, behavior: 'instant' }); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }, sel, block);
+    if (options.state === 'load' && level === 'plotted') {
+      await see('.numbers', 'start');
+      for (const ms of [250, 380, 460, 900, 1060, 1200, 1450, 1800]) await to(ms);
+    } else if (options.state === 'load') {
+      await see('.stats', 'start');
+      for (const ms of [100, 300, 460, 1180, 1280, 1420, 2680, 2900]) await to(ms);
+    } else if (options.state === 'retry') {
+      await see('[data-part="trend"]', 'center');
+      await to(1600, 'did not load');
+      const spot = await tab.$eval('[data-part="trend"] .fail button', (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+      await (phone ? tab.touchscreen.tap(...spot) : tab.mouse.click(...spot));
+      for (const [ms, label] of [[0, 'the press'], [200], [420], [1190], [1240], [1320], [1500]]) await to(1600 + ms, label ? `${label}, 0 ms` : `${ms} ms`);
+    } else {
+      await to(1000, 'the top of the page');
+      await see('[role=tabpanel]:not([hidden]) .row:nth-child(3)', 'center');
+      await to(1100, 'scrolled to the rows');
+      await tab.evaluate(() => window.Pieces.setConnection('live'));
+      // The line says Live at the top edge for 2 s, then goes back to its place.
+      for (const ms of [0, 400, 1900, 2100]) await to(1100 + ms, ms ? `${ms} ms` : 'the connection is back, 0 ms');
+      await tab.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+      await to(3400, 'the top again');
+    }
+  } else if (options.sheet) {
     const calm = () => tab.waitForFunction(() => !document.querySelector('.sheet-ghost') && document.getAnimations().every((a) => a.playState !== 'running'), { polling: 50 });
     // A real tap or click: a press by script turns the focus rings on.
     const click = async (sel) => {
@@ -300,7 +334,7 @@ try {
     if (data.length <= LIMIT) break;
   }
   const more = [direction !== 'survey' && direction, theme !== 'light' && theme, width !== 390 && width, options.marks && 'marks', options.density, options.units && 'ink', nth && options.n].filter(Boolean).map((x) => `-${x}`).join('');
-  const file = path.join(EVIDENCE, options.sheet ? `motion-${page === 'real-work' ? 'real-' : ''}sheet-${options.sheet}${more}.webp` : `motion-${page}-${page === 'real-grid' ? { drag: 'scrub' }[at] ?? at : `${level}-${at}`}${more}.webp`);
+  const file = path.join(EVIDENCE, options.state ? `motion-states-${options.state}${level === 'plotted' ? '-plotted' : ''}${more}.webp` : options.sheet ? `motion-${page === 'real-work' ? 'real-' : ''}sheet-${options.sheet}${more}.webp` : `motion-${page}-${page === 'real-grid' ? { drag: 'scrub' }[at] ?? at : `${level}-${at}`}${more}.webp`);
   await mkdir(EVIDENCE, { recursive: true });
   await writeFile(file, data);
   console.log(`${path.relative(path.join(ROOT, '..'), file)} ${box.width}×${box.height} q${quality} ${(data.length / 1000).toFixed(0)} kB`);

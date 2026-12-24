@@ -161,7 +161,8 @@ what they know. Each piece has one job.
 | Rows | `ul.rows` > `li.row` > `details` > `summary` (state, id, title, facts, chevron) + body (`dl.spec`, actions) | The summary is 44 px or more. One row open at a time is not required. |
 | Readout | `p.readout[aria-live=polite]` | The result of the last interaction, in a sentence. |
 | Action bar | `div.actionbar` | The decision buttons. Sticks to the bottom of the viewport on a phone with safe-area padding; sits inline on desktop. Recommended choice first. |
-| Empty | `p.empty` | Says what is empty and how to clear the filter. |
+| Empty | `p.empty` | Says that the filter found nothing, with the button "Clear filter". |
+| Part | `[data-part][data-fresh]`, with `p.why` for no data | One set of data that comes and ages together. It loads, is empty, late or failed. HOOKS.md "Data states". |
 
 **Live (Roam-style) block.** Joe's decision of 2026-12-22: behind auth,
 interactive content and artifacts run in a live shared host by default. The
@@ -185,6 +186,7 @@ the architecture plan describes:
 // host.presence.subscribe(fn)            list of participants and activity
 // host.state.get(path) / set(path, v) / subscribe(path, fn)   shared state
 // host.dispatch({ type, payload })       -> { id, status } ; status events
+// host.parts.get(name) / subscribe(fn) / reload(name)       the data of each part
 // LocalHost: state in memory, no peers, dispatch resolves locally (static tier)
 // SimLiveHost: scripted peers ("Friend", "Bosun"), acks after ~900 ms, offline queue
 ```
@@ -915,6 +917,16 @@ built.
   phone the round starts in the One view at D. A wide window starts with the first
   screens of the four states, each 300 px wide or more from 1280 px on. A change of state starts at the top of the page. `build.mjs` writes
   `../survey-round-7.html` and `dist/survey-round-7-artifact.html`.
+- **Round eight.** `round8.json` shows the states between, at six states. A Loads
+  has the console at `quiet` and the report at `plotted`. B Empty, C Late,
+  D Offline and E Failed show the console in one case each, and F No host shows a
+  report 12 days after its date. A state with one page has no row of page tabs. D
+  starts with the connection off, and Live in the View panel brings it back. On a
+  phone the round starts in the One view at A on the console. A wide window
+  starts with the first screens of the six states in the desktop form, three by
+  two, and the window cuts none: they are 453 px wide at 1440 by 900 and 348 px at
+  1280 by 720. `build.mjs` writes `../survey-round-8.html` and
+  `dist/survey-round-8-artifact.html`.
 - The explorer itself passes section 3 at 360 px.
 
 ## 9. Rule changes a direction needs (state them in the explorer)
@@ -996,6 +1008,19 @@ place, the two buttons, a pull, a tap at both ends, the keys and print. It
 checks that a tap brings its answer into a window of 643 px, and that the page
 stays if the answer is in view or a finger is down. `--prove-real` plants the
 faults for them.
+`verify.mjs <direction> --states` checks the states of the data on the three
+pages of round eight, with a clock that the check turns. While a page loads, each
+box of fixed height and all above it keeps its place, and the layout shift is 0.
+A page that got its data equals the page with no case to the pixel. A load under
+400 ms never says "Loading", a longer one says it by 450 ms, and a load ends
+after 10 s. An empty state place moves nothing on the page. The data of a late page and of an offline page has the pixels of the
+fresh page. It checks the age against the clock, one `warn` mark on the page, the
+line at the top edge and its 2 s after the connection is back, the cross with its
+cause and its button, the press in the next frame, the focus, a sentence for each
+empty part, the empty chart in its place, the draw of each chart,
+the report with no host, no script, print, the cut at `still`, the contrast, no
+task over 50 ms on a CPU four times slower, and the round file. `--prove-states`
+plants the faults for them.
 
 Write `verify-report.json` and a contact sheet per direction
 (`../evidence/showcase-<id>.webp`: the four pages at 390 px, light and dark)
