@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -213,5 +219,29 @@ test("ensurePrivateSubdir creates 0700 chain under a 0777 PVC mount", (t) => {
     leaf,
   ]) {
     assert.equal(statSync(dir).mode & 0o7777, 0o700, dir);
+  }
+});
+
+test("pi.json keeps Coding app UI enabled while disabling host coding tools", () => {
+  const cfg = JSON.parse(
+    readFileSync(new URL("./pi.json", import.meta.url), "utf8"),
+  );
+  const off = new Set(cfg.plugins?.off ?? []);
+  assert.equal(
+    off.has("pi.coding"),
+    false,
+    "pi.coding is the workspace/session UI app and must stay enabled",
+  );
+  for (const dangerous of [
+    "pi.tools",
+    "pi.terminals",
+    "pi.ssh",
+    "pi.ports",
+    "pi.shell-env",
+    "pi.radius",
+    "pi.backup",
+    "pi.mcp",
+  ]) {
+    assert.equal(off.has(dangerous), true, `${dangerous} must stay disabled`);
   }
 });

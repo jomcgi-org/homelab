@@ -3,10 +3,11 @@
     "updateChecks": false,
     "off": [
       "pi.radius",
+      "pi.backup",
       "pi.ssh",
       "pi.ports",
       "pi.terminals",
-      "pi.coding",
+      "pi.tools",
       "pi.onboarding",
       "pi.agent-to-agent",
       "pi.subagents",
