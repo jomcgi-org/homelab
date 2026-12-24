@@ -2,5 +2,5 @@ apiVersion: v2
 name: session-mesh-ate-bridge
 description: Homelab Agent Substrate RuntimeService bridge for session-mesh
 type: application
-version: 0.2.0
+version: 0.16.0
 appVersion: "0.1.0"
