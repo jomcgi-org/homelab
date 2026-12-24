@@ -16,9 +16,9 @@ spec:
       helm:
         releaseName: session-mesh
         valuesObject:
-          # Stage 1 live activation: 3-replica cluster-internal MCP coordination
-          # control plane over mTLS distribution + ate-bridge runtime adapter.
-          # Ingress wedge and metering extension stay disabled (zero external ingress).
+          # Stage 2 live activation: 3-replica cluster-internal MCP coordination
+          # control plane over mTLS distribution + ate-bridge runtime adapter
+          # + broker-meter Postgres metering extension. Ingress wedge stays disabled.
           replicaCount: 3
           imagePullSecrets:
             - name: ghcr-imagepull-secret
@@ -27,6 +27,9 @@ spec:
             minAvailable: 2
           replyKeys:
             secretName: "mesh-reply-keys"
+            secretKey: "keys.json"
+          chargeKeys:
+            secretName: "mesh-charge-keys"
             secretKey: "keys.json"
           cluster:
             dataRegion: "homelab-node1"
@@ -42,12 +45,21 @@ spec:
               endpoint: "ate-bridge.session-mesh.svc:50051"
               tlsSecretName: "session-mesh-runtime-client-tls"
               tlsMtls: true
+            meter:
+              transport: "grpc"
+              endpoint: "broker-meter.session-mesh.svc:50052"
+              projectedTokenAudience: "session-mesh-meter"
+              tlsSecretName: "session-mesh-runtime-client-tls"
+              tlsMtls: false
           wedges:
             ingress:
               enabled: false
           extensions:
             meter:
-              enabled: false
+              enabled: true
+              outbox:
+                persistent: true
+                size: "1Gi"
           networkPolicy:
             enabled: false
           policy:
