@@ -41,6 +41,7 @@ CLIENTS = {
             "https://artifact.jomcgi.dev/oauth2/callback",
             "https://hindsight.jomcgi.dev/oauth2/callback",
             "https://grimoire.jomcgi.dev/library/oauth2/callback",
+            "https://roam.jomcgi.dev/oauth2/callback",
         ],
     ),
     "factory-argocd": (

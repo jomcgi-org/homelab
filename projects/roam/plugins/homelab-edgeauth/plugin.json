@@ -1,0 +1,6 @@
+{
+  "name": "homelab.edgeauth",
+  "version": "0.1.0",
+  "title": "Authentik Edge Sign-In",
+  "description": "Signs browsers in from Envoy Gateway Authentik headers and advertises the Pi's public hostname."
+}

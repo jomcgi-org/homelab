@@ -1,0 +1,16 @@
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: edge-roam
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "roam.labels" . | nindent 4 }}
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: {{ .Values.edge.namespace }}
+  to:
+    - group: ""
+      kind: Service
+      name: {{ include "roam.fullname" . }}

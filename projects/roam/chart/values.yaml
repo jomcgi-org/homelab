@@ -1,0 +1,65 @@
+# Isolated Stage R0 Pi Roam host (projects/roam/ARCHITECTURE.md).
+# Staged with replicas: 0 until PR 1 publishes the image and chart.
+
+image:
+  # Overwritten at build time by helm_chart(images = ...): published charts
+  # deploy by digest, never by a hand-pinned digest in this file.
+  repository: ghcr.io/jomcgi/homelab/projects/roam
+  tag: latest
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicas: 0
+
+imagePullSecret:
+  enabled: true
+  name: ghcr-imagepull-secret
+  vault: k8s-homelab
+  item: ghcr-read-permissions
+
+service:
+  type: ClusterIP
+  port: 8799
+  targetPort: 8799
+
+roam:
+  publicHost: roam.jomcgi.dev
+  internalPort: 8798
+  disableInvites: true
+  adminGroups: "authentik Admins"
+  allowedGroups: ""
+  widgetLibsOrigin: "https://artifact.jomcgi.dev/_lib/"
+
+storage:
+  size: 5Gi
+  storageClassName: local-path
+
+edge:
+  namespace: edge
+  gatewayName: edge
+
+networkPolicy:
+  cilium: true
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 1Gi

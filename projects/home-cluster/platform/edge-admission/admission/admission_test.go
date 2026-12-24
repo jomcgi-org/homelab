@@ -123,6 +123,7 @@ var refused = slices.Concat([]row{
 	{t3Host, `{kind: GRPCRoute, metadata: {namespace: edge, name: t3}, spec: {hostnames: [t3.jomcgi.dev], ` + t3Parent + `}}`},
 	{"The T3 relay namespace may not create routes.", route("t3", "", "")},
 	{"The T3-to-ATE bridge namespace may not create routes.", route("t3-ate", "", "")},
+	{"The roam namespace may not create routes.", route("roam", "", "")},
 	{t3Backend, route("edge", "factory.jomcgi.dev", t3Relay)},
 	{t3Backend, route("edge, name: t3", "factory.jomcgi.dev", t3Relay)},
 	{t3Backend, route("edge, name: t3", "t3.jomcgi.dev", t3Parent+", "+strings.Replace(t3Relay, "8080", "80", 1))},
@@ -145,7 +146,7 @@ var refused = slices.Concat([]row{
 // hostnames breaks the rules that give each hostname and each namespace to the
 // other. A route with no hostnames would take every hostname of the listener.
 func hostnames() (rows []row) {
-	for _, host := range []string{"factory-auth", "factory-kube", "scotland-mcp", "github-hooks", "artifact", "hindsight", "grimoire"} {
+	for _, host := range []string{"factory-auth", "factory-kube", "scotland-mcp", "github-hooks", "artifact", "hindsight", "grimoire", "roam"} {
 		rows = append(rows, row{"Only the edge namespace may route " + host + ".jomcgi.dev.", route("elsewhere", "example.org, "+host+".jomcgi.dev", "")})
 	}
 	for _, rule := range []struct{ namespace, host, message string }{
@@ -509,7 +510,7 @@ func denied(err error, message string) bool {
 func TestEdgeAdmission(t *testing.T) {
 	policies := build(t, "EDGE_ADMISSION")
 	s := &server{t: t, config: startAPIServer(t), clients: map[string]client.Client{}}
-	for _, name := range []string{"elsewhere", "cfgate-system", "argocd", "factory", "factory-landing", "grafana", "grimoire", "t3", "t3-ate"} {
+	for _, name := range []string{"elsewhere", "cfgate-system", "argocd", "factory", "factory-landing", "grafana", "grimoire", "roam", "t3", "t3-ate"} {
 		if err := s.send(inline(t, "{kind: Namespace, metadata: {name: "+name+"}}", 0), false, false); err != nil {
 			t.Fatal(err)
 		}

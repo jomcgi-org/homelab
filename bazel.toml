@@ -217,6 +217,9 @@ allow_manual_build_files = [
     "projects/personal-mcp/BUILD",
     "projects/personal-mcp/chart/BUILD",
     "projects/personal-mcp/deploy/BUILD",
+    "projects/roam/BUILD",
+    "projects/roam/chart/BUILD",
+    "projects/roam/deploy/BUILD",
     "projects/scotland-connector/chart/BUILD",
     "projects/scotland-connector/deploy/BUILD",
     "projects/scotland-connector/factory/BUILD",
@@ -258,6 +261,7 @@ discord_render_lock = "//projects/factory/discord/render:apko.lock.json"
 factory_landing_lock = "//projects/factory-landing:apko.lock.json"
 itsaplan_web_lock = "//projects/factory/itsaplan-web:apko.lock.json"
 jomcgi_site_lock = "//projects/jomcgi-site:apko.lock.json"
+roam_lock = "//projects/roam:apko.lock.json"
 session_mesh_lock = "//projects/session-mesh/image:apko.lock.json"
 trips_lock = "//projects/trips/image:apko.lock.json"
 wolfi_busybox_base_lock = "//bazel/images/bases:busybox/apko.lock.json"

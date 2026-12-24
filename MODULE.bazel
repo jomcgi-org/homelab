@@ -434,6 +434,14 @@ npm.npm_translate_lock(
 )
 use_repo(npm, "npm")
 
+# Isolated lockfile for @earendil-works/pi-roam (pinned train; requires Node 26).
+npm.npm_translate_lock(
+    name = "roam_npm",
+    npmrc = "//:.npmrc",
+    pnpm_lock = "//projects/roam:pnpm-lock.yaml",
+)
+use_repo(npm, "roam_npm")
+
 # Node.js toolchain - required for production builds (vite site builds)
 # Expose the Linux and macOS arm64 repos packaged by node_tar.bzl.
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")

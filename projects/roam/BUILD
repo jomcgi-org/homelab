@@ -1,0 +1,56 @@
+# gazelle:ignore
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_image_layer", "js_library", "js_test")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@roam_npm//:defs.bzl", "npm_link_all_packages")
+load("//bazel/tools/oci:apko_image.bzl", "apko_image")
+
+npm_link_all_packages(name = "node_modules")
+
+filegroup(
+    name = "plugin_files",
+    srcs = glob(["plugins/homelab-edgeauth/**"]),
+)
+
+js_library(
+    name = "runtime",
+    srcs = [
+        "package.json",
+        "pi.json",
+        "proxy.mjs",
+        ":plugin_files",
+    ],
+    deps = [
+        ":node_modules/@earendil-works/pi-roam",
+    ],
+)
+
+js_binary(
+    name = "proxy",
+    data = [":runtime"],
+    entry_point = "proxy.mjs",
+)
+
+js_test(
+    name = "proxy_test",
+    data = [":runtime"],
+    entry_point = "proxy.test.mjs",
+)
+
+js_image_layer(
+    name = "proxy_layer",
+    binary = ":proxy",
+    root = "/app",
+)
+
+apko_image(
+    name = "image",
+    arm64 = False,
+    config = "apko.yaml",
+    contents = "@roam_lock//:contents",
+    tars = [":proxy_layer"],
+)
+
+build_test(
+    name = "image_build_test",
+    targets = [":image"],
+)

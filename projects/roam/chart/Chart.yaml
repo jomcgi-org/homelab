@@ -1,0 +1,16 @@
+apiVersion: v2
+name: roam
+description: Isolated Stage R0 Pi Roam host behind Envoy Gateway and Authentik.
+type: application
+version: 0.1.0
+appVersion: "1.11.0"
+maintainers:
+  - name: homelab
+keywords:
+  - pi-roam
+  - multiplayer
+  - widgets
+annotations:
+  org.opencontainers.image.source: "https://github.com/jomcgi/homelab"
+  org.opencontainers.image.url: "https://github.com/jomcgi/homelab"
+  org.opencontainers.image.licenses: "MPL-2.0"
