@@ -28,10 +28,8 @@
             content_path: "/var/lib/nativelink/cas/content",
             temp_path: "/var/lib/nativelink/cas/tmp",
             eviction_policy: {
-              // 4 GiB fast local CAS cache per worker pod (hardlinks into work/),
-              // fitting inside the 10 GiB work emptyDir with ample headroom for
-              // staging and outputs so large input trees (e.g. PyTorch/Rust)
-              // do not evict their own inputs mid-stage.
+              // The 8 GiB memory-backed work emptyDir holds up to 4 GiB
+              // of local CAS data plus staging files and action outputs.
               max_bytes: 4294967296,
             },
           },
@@ -47,6 +45,8 @@
   workers: [
     {
       local: {
+        max_inflight_tasks: 4,
+        max_concurrent_input_downloads: 64,
         worker_api_endpoint: {
           uri: "grpc://nativelink-pr-worker-api:50062",
         },

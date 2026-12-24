@@ -33,7 +33,7 @@ metadata:
   name: oci-mirror
   namespace: nativelink
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: oci-mirror
@@ -46,7 +46,22 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         factory.jomcgi.dev/agents: "true"
-        factory.jomcgi.dev/bazel-rbe: "true"
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              preference:
+                matchExpressions:
+                  - key: factory.jomcgi.dev/bazel-rbe
+                    operator: DoesNotExist
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: oci-mirror
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -82,11 +97,11 @@ spec:
             periodSeconds: 20
           resources:
             requests:
-              cpu: 100m
-              memory: 256Mi
+              cpu: 200m
+              memory: 512Mi
             limits:
-              cpu: "2"
-              memory: 1Gi
+              cpu: "4"
+              memory: 6Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -106,7 +121,9 @@ spec:
             name: oci-mirror-config
         - name: data
           emptyDir:
-            sizeLimit: 8Gi
+            medium: Memory
+            sizeLimit: 4Gi
         - name: tmp
           emptyDir:
+            medium: Memory
             sizeLimit: 1Gi

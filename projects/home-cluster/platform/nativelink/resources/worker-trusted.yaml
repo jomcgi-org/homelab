@@ -15,12 +15,12 @@ metadata:
   name: nativelink-worker-trusted
   namespace: nativelink
 spec:
-  replicas: 4
+  replicas: 6
   strategy:
     type: RollingUpdate
     rollingUpdate:
       maxSurge: 0
-      maxUnavailable: 1
+      maxUnavailable: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: nativelink-worker-trusted
@@ -33,15 +33,21 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         factory.jomcgi.dev/agents: "true"
-        factory.jomcgi.dev/bazel-rbe: "true"
       topologySpreadConstraints:
-        - maxSkew: 1
+        - maxSkew: 2
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: DoNotSchedule
+          whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: nativelink-worker-trusted
       affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              preference:
+                matchExpressions:
+                  - key: factory.jomcgi.dev/bazel-rbe
+                    operator: DoesNotExist
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
@@ -147,8 +153,8 @@ spec:
               cpu: 500m
               memory: 1Gi
             limits:
-              cpu: "4"
-              memory: 5Gi
+              cpu: "6"
+              memory: 10Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -178,7 +184,8 @@ spec:
             name: nativelink-config
         - name: work
           emptyDir:
-            sizeLimit: 16Gi
+            medium: Memory
+            sizeLimit: 8Gi
         - name: tmp
           emptyDir:
             medium: Memory

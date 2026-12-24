@@ -35,7 +35,7 @@ metadata:
   name: bb-remote-asset
   namespace: nativelink
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: bb-remote-asset
@@ -48,7 +48,22 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         factory.jomcgi.dev/agents: "true"
-        factory.jomcgi.dev/bazel-rbe: "true"
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              preference:
+                matchExpressions:
+                  - key: factory.jomcgi.dev/bazel-rbe
+                    operator: DoesNotExist
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: bb-remote-asset
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -83,11 +98,11 @@ spec:
             periodSeconds: 20
           resources:
             requests:
-              cpu: 100m
-              memory: 256Mi
+              cpu: 200m
+              memory: 512Mi
             limits:
-              cpu: "2"
-              memory: 1Gi
+              cpu: "4"
+              memory: 3Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -105,4 +120,5 @@ spec:
             name: bb-remote-asset-config
         - name: tmp
           emptyDir:
-            sizeLimit: 4Gi
+            medium: Memory
+            sizeLimit: 2Gi

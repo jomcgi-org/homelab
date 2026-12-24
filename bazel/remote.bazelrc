@@ -78,7 +78,7 @@ build:nativelink --remote_executor=grpc://127.0.0.1:50051
 build:nativelink --remote_cache=grpc://127.0.0.1:50051
 build:nativelink --disk_cache=
 build:nativelink --noreuse_sandbox_directories
-build:nativelink --jobs=24
+build:nativelink --jobs=48
 build:nativelink --remote_cache_compression
 build:nativelink --remote_download_minimal
 build:nativelink --remote_download_regex=.*/[.][^/]+/bin/python  # As in build:ci

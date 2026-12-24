@@ -13,15 +13,12 @@ metadata:
   name: nativelink-worker
   namespace: nativelink
 spec:
-  replicas: 6
+  replicas: 12
   strategy:
     type: RollingUpdate
     rollingUpdate:
-      # Delete one pod before scheduling its replacement so topologySpread
-      # (maxSkew: 1) always keeps an even split across agent nodes instead of
-      # surging onto one node and leaving an uneven 3/1 skew after rollout.
       maxSurge: 0
-      maxUnavailable: 1
+      maxUnavailable: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: nativelink-worker
@@ -34,15 +31,21 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         factory.jomcgi.dev/agents: "true"
-        factory.jomcgi.dev/bazel-rbe: "true"
       topologySpreadConstraints:
-        - maxSkew: 1
+        - maxSkew: 2
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: DoNotSchedule
+          whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: nativelink-worker
       affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              preference:
+                matchExpressions:
+                  - key: factory.jomcgi.dev/bazel-rbe
+                    operator: DoesNotExist
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
@@ -158,8 +161,8 @@ spec:
               cpu: 500m
               memory: 1Gi
             limits:
-              cpu: "4"
-              memory: 5Gi
+              cpu: "6"
+              memory: 10Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -189,7 +192,8 @@ spec:
             name: nativelink-config
         - name: work
           emptyDir:
-            sizeLimit: 16Gi
+            medium: Memory
+            sizeLimit: 8Gi
         - name: tmp
           emptyDir:
             medium: Memory
