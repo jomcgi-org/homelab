@@ -1159,7 +1159,7 @@ func TestInitWorkspaceFromShallowBaseBundle(t *testing.T) {
 }
 
 func TestSessionMeshMCPConfigForClaudeAndCodex(t *testing.T) {
-	meshURL := "http://session-mesh-session-mesh.session-mesh.svc.cluster.local:4000/mcp"
+	meshURL := "http://session-mesh.mesh.svc.example.test:4000/mcp"
 
 	// Codex receives -c mcp_servers.session_mesh.url="..." from assignment env.
 	bin, args, err := BuildCLICommand(&Assignment{

@@ -334,7 +334,7 @@ func TestSessionMeshConfigValidation(t *testing.T) {
 	valid := roles.Config{
 		Role:                 roles.RoleAuthorRunner,
 		TemporalAddress:      "127.0.0.1:7233",
-		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc.cluster.local",
+		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc.example.test",
 		SessionMeshAtespaces: []string{" factory-r-homelab ", "factory-r-homelab-planner"},
 	}
 	if err := valid.NormalizeAndValidate(); err != nil {
@@ -348,7 +348,7 @@ func TestSessionMeshConfigValidation(t *testing.T) {
 	intsecHost := roles.Config{
 		Role:                 roles.RoleIntsecRunner,
 		TemporalAddress:      "127.0.0.1:7233",
-		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc.cluster.local",
+		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc.example.test",
 	}
 	if err := intsecHost.NormalizeAndValidate(); err == nil {
 		t.Fatal("expected error when intsec-runner sets sessionMeshActorHost")

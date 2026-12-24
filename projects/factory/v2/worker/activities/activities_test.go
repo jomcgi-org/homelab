@@ -643,10 +643,10 @@ func TestSessionMeshGrantAndEgressPolicyAllowlist(t *testing.T) {
 	acts := &activities.RunnerActivities{
 		ATEClient:            ateapi.NewControlClient(conn),
 		ArtifactsURL:         artSrv.URL,
-		ArtifactsActorHost:   "factory-artifacts.factory.svc.cluster.local",
+		ArtifactsActorHost:   "factory-artifacts.factory.example.test",
 		ArtifactsAudience:    "factory-artifacts",
-		BrokerActorHost:      "factory-broker.factory.svc.cluster.local",
-		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc.cluster.local",
+		BrokerActorHost:      "factory-broker.factory.example.test",
+		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc.example.test",
 		SessionMeshAtespaces: []string{"factory-r-homelab", "factory-r-homelab-review"},
 		HTTPClient:           artSrv.Client(),
 	}
@@ -660,7 +660,7 @@ func TestSessionMeshGrantAndEgressPolicyAllowlist(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ReserveGrant allowlisted: %v", err)
 	}
-	wantURL := "http://session-mesh-session-mesh.session-mesh.svc.cluster.local:4000/mcp"
+	wantURL := "http://session-mesh-session-mesh.session-mesh.svc.example.test:4000/mcp"
 	if got := gotEnvs[0]["SESSION_MESH_URL"]; got != wantURL {
 		t.Fatalf("allowlisted SESSION_MESH_URL = %q, want %q", got, wantURL)
 	}
@@ -676,7 +676,7 @@ func TestSessionMeshGrantAndEgressPolicyAllowlist(t *testing.T) {
 	}
 	meshRule := rules[2].GetHttp()
 	wantHosts := []string{
-		"session-mesh-session-mesh.session-mesh.svc.cluster.local",
+		"session-mesh-session-mesh.session-mesh.svc.example.test",
 		"session-mesh-session-mesh.session-mesh.svc",
 	}
 	if got := meshRule.GetHostnames(); len(got) != 2 || got[0] != wantHosts[0] || got[1] != wantHosts[1] {
