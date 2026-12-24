@@ -1670,6 +1670,29 @@ def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
             }
         ],
     } in egress
+    # atenet-egress allows S3 pull-through caches bb-remote-asset:8981 and athens:3000.
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "nativelink",
+                    "app.kubernetes.io/name": "bb-remote-asset",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "8981", "protocol": "TCP"}]}],
+    } in egress
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "nativelink",
+                    "app.kubernetes.io/name": "athens",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "3000", "protocol": "TCP"}]}],
+    } in egress
 
 
 def test_atenet_egress_allows_factory_artifacts_endpoints() -> None:

@@ -28,6 +28,20 @@ export GOPATH="${warm_home}/go"
 export GOCACHE="${warm_home}/go-build"
 export USER="${USER:-root}"
 
+# Derive sibling S3 pull-through cache endpoints (bb-remote-asset:8981 and
+# athens:3000) from NATIVELINK_ENDPOINT when running in-cluster.
+downloader_flags=()
+nl_host="${endpoint#*://}"
+nl_host="${nl_host%%:*}"
+if [[ "${nl_host}" == *.* ]]; then
+	nl_domain="${nl_host#*.}"
+	export GOPROXY="${GOPROXY:-http://athens.${nl_domain}:3000,https://proxy.golang.org,direct}"
+	downloader_flags=(
+		"--experimental_remote_downloader=grpc://bb-remote-asset.${nl_domain}:8981"
+		"--repo_env=GOPROXY=${GOPROXY}"
+	)
+fi
+
 # ---- 1. Incremental git sync into /ws ------------------------------------
 if [[ ! -d "${ws}/.git" ]]; then
 	git init -q "${ws}"
@@ -86,6 +100,7 @@ if [[ ! -x /usr/bin/homelab-gazelle || "$(cat "${stamp_file}" 2>/dev/null || tru
 		--config=nativelink \
 		"--remote_executor=${endpoint}" \
 		"--remote_cache=${endpoint}" \
+		"${downloader_flags[@]}" \
 		--remote_download_toplevel \
 		--lockfile_mode=update \
 		--repository_cache= \
@@ -127,6 +142,7 @@ warm_rc=0
 	--config=nativelink \
 	"--remote_executor=${endpoint}" \
 	"--remote_cache=${endpoint}" \
+	"${downloader_flags[@]}" \
 	--build_tests_only \
 	--lockfile_mode=update \
 	--repository_cache= \
@@ -154,6 +170,7 @@ if [[ "${warm_rc}" -ne 0 && "${warm_rc}" -ne 3 ]]; then
 		--config=nativelink \
 		"--remote_executor=${endpoint}" \
 		"--remote_cache=${endpoint}" \
+		"${downloader_flags[@]}" \
 		--build_tests_only \
 		--lockfile_mode=update \
 		--repository_cache= \
@@ -191,6 +208,7 @@ fi
 	--config=nativelink \
 	"--remote_executor=${endpoint}" \
 	"--remote_cache=${endpoint}" \
+	"${downloader_flags[@]}" \
 	--remote_download_toplevel \
 	--lockfile_mode=update \
 	--repository_cache= \

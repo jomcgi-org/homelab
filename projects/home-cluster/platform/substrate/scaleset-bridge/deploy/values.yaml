@@ -87,6 +87,14 @@ egress:
         - nativelink.nativelink.svc
       ports:
         - 50051
+    - hostnames:
+        - bb-remote-asset.nativelink.svc
+      ports:
+        - 8981
+    - hostnames:
+        - athens.nativelink.svc
+      ports:
+        - 3000
 
 rbe:
   endpoint: grpc://nativelink.nativelink.svc:50051
@@ -182,6 +190,14 @@ tagRefresh:
           - nativelink-trusted.nativelink.svc
         ports:
           - 50052
+      - hostnames:
+          - bb-remote-asset.nativelink.svc
+        ports:
+          - 8981
+      - hostnames:
+          - athens.nativelink.svc
+        ports:
+          - 3000
   rbe:
     endpoint: grpc://nativelink-trusted.nativelink.svc:50052
   # Eagerly prune superseded tags from Substrate and S3 right after the new tag

@@ -441,6 +441,24 @@ spec:
               protocol: TCP
             - port: "50052"
               protocol: TCP
+    # Bazel Remote Asset pull-through cache (bb-remote-asset, :8981 gRPC) and
+    # Athens Go module pull-through proxy (:3000 HTTP) backed by Garage S3 (HOME-2497).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: nativelink
+            app.kubernetes.io/name: bb-remote-asset
+      toPorts:
+        - ports:
+            - port: "8981"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: nativelink
+            app.kubernetes.io/name: athens
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
     # git over HTTPS for factory repository bindings, with the broker-minted
     # token the gateway injects (EgressPolicy github-git).
     - toFQDNs:

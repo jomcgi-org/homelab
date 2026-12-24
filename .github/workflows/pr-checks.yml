@@ -88,6 +88,20 @@ jobs:
           gazelle="${HOMELAB_GAZELLE_BIN:-/usr/bin/homelab-gazelle}"
           endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be set by runner entrypoint}"
 
+          # Derive sibling S3 pull-through caches (bb-remote-asset:8981 and
+          # athens:3000) from NATIVELINK_ENDPOINT when running in-cluster.
+          downloader_flags=()
+          nl_host="${endpoint#*://}"
+          nl_host="${nl_host%%:*}"
+          if [[ "${nl_host}" == *.* ]]; then
+            nl_domain="${nl_host#*.}"
+            export GOPROXY="${GOPROXY:-http://athens.${nl_domain}:3000,https://proxy.golang.org,direct}"
+            downloader_flags=(
+              "--experimental_remote_downloader=grpc://bb-remote-asset.${nl_domain}:8981"
+              "--repo_env=GOPROXY=${GOPROXY}"
+            )
+          fi
+
           # The state job ran on another runner, and the last tag can go away in
           # between. Without the seed most packages have no BUILD file.
           if [[ -z "${seed_commit}" || ! -x "${gazelle}" ]]; then
@@ -193,6 +207,7 @@ jobs:
             --config=nativelink
             "--remote_executor=${endpoint}"
             "--remote_cache=${endpoint}"
+            "${downloader_flags[@]}"
             --build_tests_only
             --lockfile_mode=update
             --repository_cache=
@@ -245,6 +260,7 @@ jobs:
             --config=nativelink
             "--remote_executor=${endpoint}"
             "--remote_cache=${endpoint}"
+            "${downloader_flags[@]}"
             --lockfile_mode=update
             --repository_cache=
             --repo_contents_cache=
