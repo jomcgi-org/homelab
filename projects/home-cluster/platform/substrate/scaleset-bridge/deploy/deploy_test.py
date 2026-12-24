@@ -64,9 +64,9 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["runners"]["cpu"] == "4"
     assert values["runners"]["memory"] == "10Gi"
     assert values["runners"]["max"] == 7
-    assert values["runners"]["min"] == 2
+    assert values["runners"]["min"] == 4
     assert values["runners"]["perWorker"] == 1
-    assert values["runners"]["warmWorkers"] == 2
+    assert values["runners"]["warmWorkers"] == 4
 
     assert values["substrate"]["atespace"] == "bazel-rbe"
     assert values["substrate"]["tagPrefix"] == "bazel-rbe-t-"
@@ -108,6 +108,8 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert checks["runner-queue-cold"]["minValue"] == 1
     assert "ate_ci_runner_actors_active" in checks["runner-queue-cold"]["query"]
     assert "ate_ci_runner_warm_tag_timestamp_seconds" in checks["runner-queue-cold"]["query"]
+    assert "<= bool 5" in checks["runner-queue-cold"]["query"]
+    assert "> bool 2700" in checks["runner-queue-cold"]["query"]
     assert values["rbe"]["endpoint"] == "grpc://nativelink.nativelink.svc:50051"
 
     assert values["networkPolicy"]["mode"] == "cilium"

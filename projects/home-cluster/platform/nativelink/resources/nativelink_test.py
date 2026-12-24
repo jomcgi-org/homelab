@@ -231,7 +231,10 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     }
     assert all(r["onDemand"] is True and r["tlsVerify"] is True for r in sync_regs)
 
-    for cfg in (pr_worker_cfg, trusted_worker_cfg):
+    for cfg, cas_limit in (
+        (pr_worker_cfg, 3 * 1024**3),
+        (trusted_worker_cfg, 2 * 1024**3),
+    ):
         for prop in (
             "cpu_count",
             "OSFamily",
@@ -247,7 +250,7 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
         assert local["max_concurrent_input_downloads"] == 64
         stores = {store["name"]: store for store in worker["stores"]}
         fast = stores[local["cas_fast_slow_store"]]["fast_slow"]["fast"]
-        assert fast["filesystem"]["eviction_policy"]["max_bytes"] == 4 * 1024**3
+        assert fast["filesystem"]["eviction_policy"]["max_bytes"] == cas_limit
         assert 'values: ["off"]' in cfg
         assert 'values: ["off", ""]' not in cfg
 

@@ -6,7 +6,7 @@
 #
 # Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 4Gi worker/checkpoint
 # headroom so runsc checkpoint never OOMKills the pod) per pod.
-# HorizontalPodAutoscaler keeps 2 warm replicas and bursts up to 7 across
+# HorizontalPodAutoscaler keeps 4 warm replicas and bursts up to 7 across
 # dedicated Bazel worker nodes (128 GiB /var/lib/ate each; requests.memory: "7Gi"
 # and requests.cpu: "1200m" cap a 29 GiB worker at 3 pods and place up to 4 on
 # a 45 GiB worker alongside NativeLink workers without peak OOM risk).
@@ -67,9 +67,9 @@ metadata:
   labels:
     workload: bazel-rbe
 spec:
-  # Initial replicas is 2; HorizontalPodAutoscaler owns replicas (ignored by
+  # Start with 4 replicas. The HPA owns the replica count (ignored by
   # Argo CD in egress-scan/deploy/application.yaml).
-  replicas: 2
+  replicas: 4
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:97ca74cd2cabc3fd28ac67790ed3b1f25b7b4247709a316ff374a428822c420e
   sandboxClasses:
     - name: gvisor
@@ -103,7 +103,7 @@ spec:
         cpu: "1200m"
         memory: 7Gi
 ---
-# Scales WorkerPool/bazel-rbe from 2 warm replicas up to 7 (sized by memory
+# Scales WorkerPool/bazel-rbe from 4 warm replicas up to 7 (sized by memory
 # requests across dedicated worker nodes) on factory_worker_pool_workers_wanted
 # served by Prometheus Adapter.
 apiVersion: autoscaling/v2
@@ -118,7 +118,7 @@ spec:
     apiVersion: ate.dev/v1
     kind: WorkerPool
     name: bazel-rbe
-  minReplicas: 2
+  minReplicas: 4
   maxReplicas: 7
   metrics:
     - type: External

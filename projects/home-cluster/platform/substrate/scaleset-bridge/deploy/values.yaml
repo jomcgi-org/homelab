@@ -22,13 +22,12 @@ provider:
 runners:
   cpu: "4"
   memory: 10Gi
-  # Keep 2 pre-unpacked warm standby runners registered with GitHub for ~1-2s
-  # job pickup (avoiding 80-190s cold 15.8 GiB snapshot unpack waits on each
-  # PR) and burst up to 7 concurrent runners across dedicated Bazel workers.
+  # Keep 4 pre-unpacked warm standby runners so up to 4 concurrent PR or
+  # merge_group jobs start immediately. Burst to 7 runners on demand.
   max: 7
-  min: 2
+  min: 4
   perWorker: 1
-  warmWorkers: 2
+  warmWorkers: 4
   workDir: /tmp/runner-work
   # Allow cold-node download or concurrent 15 GiB snapshot unpacks under heavy
   # I/O without falsely timing out and triggering rollback deletes; warm
@@ -151,10 +150,8 @@ seedRefresh:
 # checkpoint and upload RPCs), and retains the previous tag for rollback.
 tagRefresh:
   enabled: true
-  # Check every 15m and trigger a refresh promptly when main has new commits
-  # and the runner pool is idle (runner-queue-cold preflight). No-ops skip in
-  # ~3s when main is unchanged, and active merge queues are undisturbed unless
-  # the warm tag is > 2h stale.
+  # Check main every 15 minutes. Skip unchanged revisions in about 3 seconds.
+  # The runner-queue-cold check permits refreshes under light load.
   schedule: "*/15 * * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
@@ -243,13 +240,13 @@ tagRefresh:
       - name: node-io-headroom
         minValue: 0.30
         query: 'min((1 - rate(container_pressure_io_stalled_seconds_total{id="/"}[5m])) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
-      # Refresh promptly when the runner pool is cold (only the 2 warm standbys
-      # active, 0 pending jobs), or force a refresh if the warm tag is >2h stale
-      # (including cold-start timestamp 0) so sustained queue bursts never starve
-      # tag freshness.
+      # Refresh with no pending jobs and at most 5 active runners, including
+      # the 4 warm standbys. This leaves at least 2 of 7 slots free. After
+      # 45 minutes (2700s), ignore queue load to keep the trusted action
+      # cache warm during sustained PR bursts.
       - name: runner-queue-cold
         minValue: 1
-        query: '((max(ate_ci_runner_actors_active{job="ate-ci-runner",pool="bazel-rbe"}) <= bool 2) * (max(factory_worker_pool_demand{job="ate-ci-runner",pool="bazel-rbe",source="pending"}) == bool 0)) + ((time() - max(ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner",pool="bazel-rbe"})) > bool 7200)'
+        query: '((max(ate_ci_runner_actors_active{job="ate-ci-runner",pool="bazel-rbe"}) <= bool 5) * (max(factory_worker_pool_demand{job="ate-ci-runner",pool="bazel-rbe",source="pending"}) == bool 0)) + ((time() - max(ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner",pool="bazel-rbe"})) > bool 2700)'
 
 networkPolicy:
   mode: cilium
