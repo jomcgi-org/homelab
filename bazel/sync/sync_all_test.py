@@ -150,3 +150,33 @@ def test_a_new_source_file_builds_the_binary_again(workspace: Workspace) -> None
     workspace.sync()
     workspace.write("bazel/helm/gazelle/new.go", "package gazelle\n")
     assert workspace.sync() == (2, 2)
+
+
+def test_targeted_gazelle_dirs_and_skip_modes(workspace: Workspace) -> None:
+    workspace.write(
+        "bazel/sync/bazel-sync",
+        """#!/usr/bin/env bash
+set -eu
+case "$1" in
+--check-go-stamp) [[ -e synced ]] ;;
+--seed-go)
+    touch bazel/generated.go_repo_config.WORKSPACE
+    if [[ -f gazelle_plan ]]; then
+        cat gazelle_plan
+    fi
+    ;;
+--post-gazelle) touch synced ;;
+esac
+""",
+        0o755,
+    )
+
+    workspace.write("gazelle_plan", "dirs\nprojects/a\nprojects/b\n")
+    assert workspace.sync() == (1, 1)
+    runs = (workspace.root / "runs").read_text().splitlines()
+    assert runs[-1].endswith("-lang=go,proto -r=false projects/a projects/b")
+
+    (workspace.root / "synced").unlink()
+    workspace.write("gazelle_plan", "skip\n")
+    assert workspace.sync() == (1, 1)
+    assert (workspace.root / "synced").is_file()

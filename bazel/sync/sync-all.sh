@@ -102,14 +102,39 @@ if ! kept_gazelle_is_stale && ./bazel/sync/bazel-sync --check-go-stamp; then
 	exit 0
 fi
 
-./bazel/sync/bazel-sync --seed-go
+gazelle_plan="$(./bazel/sync/bazel-sync --seed-go --print-gazelle-dirs)"
+gazelle_mode="full"
+gazelle_dirs=()
+if [[ -n "$gazelle_plan" ]]; then
+	first_line=1
+	while IFS= read -r line; do
+		if [[ "$first_line" -eq 1 ]]; then
+			gazelle_mode="$line"
+			first_line=0
+		elif [[ -n "$line" ]]; then
+			gazelle_dirs+=("$line")
+		fi
+	done <<<"$gazelle_plan"
+fi
 
-if [[ -f "$repo_config" ]] && gazelle_bin="$(resolve_gazelle_bin)"; then
-	BUILD_WORKSPACE_DIRECTORY="$workspace" \
-		"$gazelle_bin" update -bzlmod -repo_config "$repo_config" -lang=go,proto
+if [[ "$gazelle_mode" == "skip" ]]; then
+	:
+elif [[ "$gazelle_mode" == "dirs" && "${#gazelle_dirs[@]}" -gt 0 ]]; then
+	if [[ -f "$repo_config" ]] && gazelle_bin="$(resolve_gazelle_bin)"; then
+		BUILD_WORKSPACE_DIRECTORY="$workspace" \
+			"$gazelle_bin" update -bzlmod -repo_config "$repo_config" -lang=go,proto -r=false "${gazelle_dirs[@]}"
+	else
+		bazel_bin="$(bazel_cmd)"
+		"$bazel_bin" run //:gazelle --config=ci --remote_download_toplevel -- -lang=go,proto -r=false "${gazelle_dirs[@]}"
+	fi
 else
-	bazel_bin="$(bazel_cmd)"
-	"$bazel_bin" run //:gazelle --config=ci --remote_download_toplevel -- -lang=go,proto
+	if [[ -f "$repo_config" ]] && gazelle_bin="$(resolve_gazelle_bin)"; then
+		BUILD_WORKSPACE_DIRECTORY="$workspace" \
+			"$gazelle_bin" update -bzlmod -repo_config "$repo_config" -lang=go,proto
+	else
+		bazel_bin="$(bazel_cmd)"
+		"$bazel_bin" run //:gazelle --config=ci --remote_download_toplevel -- -lang=go,proto
+	fi
 fi
 
 ./bazel/sync/bazel-sync --post-gazelle --write-go-stamp
