@@ -203,3 +203,71 @@ func TestAnthropicMessagesNormalizesDoubleV1Path(t *testing.T) {
 		t.Fatalf("anthropic-version = %q, want 2023-06-01", seenVer)
 	}
 }
+
+func TestMCPProxyInjectsProjectedTokenAndStripsCallerAuth(t *testing.T) {
+	var seenAuth, seenProto, seenBody string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/mcp" {
+			http.NotFound(w, r)
+			return
+		}
+		seenAuth = r.Header.Get("Authorization")
+		seenProto = r.Header.Get("MCP-Protocol-Version")
+		raw, _ := io.ReadAll(r.Body)
+		seenBody = string(raw)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Mcp-Session-Id", "mesh-sess-1")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25"}}`)
+	}))
+	defer upstream.Close()
+
+	tokenPath := writeTempKey(t, "projected-sa-jwt-v1")
+	b, err := New(Config{
+		KeyFile:        writeTempKey(t, "or-key"),
+		AllowedModels:  []string{"anthropic/claude-sonnet-5.5"},
+		MCPUpstreamURL: upstream.URL + "/mcp",
+		MCPTokenFile:   tokenPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Browser Origin is still rejected on /mcp.
+	originReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	originReq.Header.Set("Origin", "https://evil.example")
+	rec := httptest.NewRecorder()
+	b.DataHandler().ServeHTTP(rec, originReq)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("Origin /mcp = %d, want 403", rec.Code)
+	}
+
+	// Valid MCP call overwrites Authorization with projected token and preserves MCP headers.
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	req.Header.Set("Authorization", "Bearer spoofed")
+	req.Header.Set("MCP-Protocol-Version", "2025-11-25")
+	rec = httptest.NewRecorder()
+	b.DataHandler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /mcp = %d, want 200", rec.Code)
+	}
+	if seenAuth != "Bearer projected-sa-jwt-v1" {
+		t.Fatalf("upstream auth = %q, want Bearer projected-sa-jwt-v1", seenAuth)
+	}
+	if seenProto != "2025-11-25" || !strings.Contains(seenBody, `"initialize"`) {
+		t.Fatalf("unexpected upstream request: proto=%q body=%q", seenProto, seenBody)
+	}
+	if rec.Header().Get("Mcp-Session-Id") != "mesh-sess-1" {
+		t.Fatalf("Mcp-Session-Id = %q, want mesh-sess-1", rec.Header().Get("Mcp-Session-Id"))
+	}
+
+	// Token rotation on disk is picked up on the next request without restart.
+	if err := os.WriteFile(tokenPath, []byte("projected-sa-jwt-v2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	b.DataHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)))
+	if rec.Code != http.StatusOK || seenAuth != "Bearer projected-sa-jwt-v2" {
+		t.Fatalf("rotated token failed: code=%d auth=%q", rec.Code, seenAuth)
+	}
+}

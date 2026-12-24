@@ -41,6 +41,14 @@ spec:
         - ports:
             - port: "4000"
               protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: roam-broker
+            app.kubernetes.io/name: roam-broker
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
   egress:
     - toEndpoints:
         - matchLabels:
@@ -120,6 +128,11 @@ spec:
       toPorts:
         - ports:
             - port: "8443"
+              protocol: TCP
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
               protocol: TCP
     - toEndpoints:
         - matchLabels:

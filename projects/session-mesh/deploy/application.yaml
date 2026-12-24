@@ -82,6 +82,18 @@ spec:
                   - from_zone: human_operator
                     to_zone: discord_guild
                     capabilities: [discover, ask, notify]
+                  - from_zone: roam_ui
+                    to_zone: coder
+                    capabilities: [discover, ask, notify]
+                  - from_zone: roam_ui
+                    to_zone: reviewer
+                    capabilities: [discover, ask, notify]
+                  - from_zone: roam_ui
+                    to_zone: agent_operator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: roam_ui
+                    to_zone: discord_guild
+                    capabilities: [discover, ask, notify]
                   # RFC 1.1 §6 accepts these audited, one-way write-downs.
                   - from_zone: intsec
                     to_zone: coder

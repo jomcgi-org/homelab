@@ -30,6 +30,8 @@ type Config struct {
 	UpstreamBaseURL   string
 	KeyFile           string
 	AllowedModels     []string
+	MCPUpstreamURL    string
+	MCPTokenFile      string
 	MaxRequestBytes   int64
 	MaxConcurrent     int
 	StreamIdleTimeout time.Duration
@@ -40,12 +42,16 @@ type Config struct {
 }
 
 // Broker serves OpenAI-compatible and Anthropic Messages endpoints backed by
-// OpenRouter, enforcing model allowlists and data_collection: deny.
+// OpenRouter, enforcing model allowlists and data_collection: deny, and
+// optionally proxies Streamable HTTP MCP calls to session-mesh using a
+// pod-bound projected ServiceAccount token.
 type Broker struct {
 	upstreamBase      string
 	keyFile           string
 	allowedList       []string
 	allowedSet        map[string]struct{}
+	mcpUpstreamURL    string
+	mcpTokenFile      string
 	maxRequestBytes   int64
 	streamIdleTimeout time.Duration
 	referer           string
@@ -119,11 +125,19 @@ func New(cfg Config) (*Broker, error) {
 		logger = slog.Default()
 	}
 
+	mcpURL := strings.TrimSpace(cfg.MCPUpstreamURL)
+	mcpTokenFile := strings.TrimSpace(cfg.MCPTokenFile)
+	if (mcpURL == "") != (mcpTokenFile == "") {
+		return nil, errors.New("roam-broker: MCPUpstreamURL and MCPTokenFile must both be set or both be empty")
+	}
+
 	return &Broker{
 		upstreamBase:      upstream,
 		keyFile:           cfg.KeyFile,
 		allowedList:       allowedList,
 		allowedSet:        allowedSet,
+		mcpUpstreamURL:    mcpURL,
+		mcpTokenFile:      mcpTokenFile,
 		maxRequestBytes:   maxBytes,
 		streamIdleTimeout: idle,
 		referer:           referer,
@@ -177,6 +191,9 @@ func (b *Broker) DataHandler() http.Handler {
 		case r.Method == http.MethodPost && (r.URL.Path == "/api/v1/v1/messages" || r.URL.Path == "/api/v1/messages"):
 			model, status := b.handleInference(w, r, "/v1/messages", true)
 			b.logCall(r, model, status, start)
+		case b.mcpUpstreamURL != "" && r.URL.Path == "/mcp" && (r.Method == http.MethodPost || r.Method == http.MethodGet || r.Method == http.MethodDelete):
+			status := b.handleMCP(w, r)
+			b.logCall(r, "session-mesh", status, start)
 		default:
 			writeJSONError(w, http.StatusNotFound, "not_found")
 			b.logCall(r, "", http.StatusNotFound, start)
@@ -195,7 +212,11 @@ func (b *Broker) logCall(r *http.Request, model string, status int, start time.T
 }
 
 func (b *Broker) readKey() (string, error) {
-	raw, err := os.ReadFile(b.keyFile)
+	return readTokenFile(b.keyFile)
+}
+
+func readTokenFile(path string) (string, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
@@ -204,6 +225,71 @@ func (b *Broker) readKey() (string, error) {
 		return "", errors.New("empty or invalid key")
 	}
 	return key, nil
+}
+
+func (b *Broker) handleMCP(w http.ResponseWriter, r *http.Request) int {
+	if enc := r.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
+		writeJSONError(w, http.StatusUnsupportedMediaType, "unsupported_content_encoding")
+		return http.StatusUnsupportedMediaType
+	}
+	var bodyReader io.Reader
+	var bodyLen int64
+	if r.Method == http.MethodPost {
+		body, err := readBoundedBody(r.Body, b.maxRequestBytes)
+		if errors.Is(err, errBodyTooLarge) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "request_too_large")
+			return http.StatusRequestEntityTooLarge
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "bad_request")
+			return http.StatusBadRequest
+		}
+		bodyReader = bytes.NewReader(body)
+		bodyLen = int64(len(body))
+	}
+
+	token, err := readTokenFile(b.mcpTokenFile)
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "mesh_token_unavailable")
+		return http.StatusServiceUnavailable
+	}
+
+	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, b.mcpUpstreamURL, bodyReader)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "upstream_request_error")
+		return http.StatusInternalServerError
+	}
+	if r.Method == http.MethodPost {
+		upReq.ContentLength = bodyLen
+		if ct := r.Header.Get("Content-Type"); ct != "" {
+			upReq.Header.Set("Content-Type", ct)
+		} else {
+			upReq.Header.Set("Content-Type", "application/json")
+		}
+	}
+	upReq.Header.Set("Authorization", "Bearer "+token)
+	for _, h := range []string{"Accept", "MCP-Protocol-Version", "Mcp-Session-Id", "Last-Event-ID"} {
+		if v := r.Header.Get(h); v != "" {
+			upReq.Header.Set(h, v)
+		}
+	}
+
+	resp, err := b.client.Do(upReq)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, "mesh_unreachable")
+		return http.StatusBadGateway
+	}
+	defer resp.Body.Close()
+
+	copyResponseHeaders(w.Header(), resp.Header)
+	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
+		w.Header().Set("Mcp-Session-Id", sid)
+	}
+	w.WriteHeader(resp.StatusCode)
+	if resp.StatusCode != http.StatusNoContent {
+		streamBody(w, resp.Body)
+	}
+	return resp.StatusCode
 }
 
 func (b *Broker) handleModelsUser(w http.ResponseWriter, r *http.Request) int {

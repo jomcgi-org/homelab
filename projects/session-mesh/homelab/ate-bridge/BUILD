@@ -7,6 +7,7 @@ go_library(
     srcs = [
         "bridge.go",
         "main.go",
+        "service_auth.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/session-mesh/homelab/ate-bridge",
     visibility = ["//visibility:private"],
@@ -32,7 +33,10 @@ go_binary(
 
 go_test(
     name = "ate_bridge_test",
-    srcs = ["bridge_test.go"],
+    srcs = [
+        "bridge_test.go",
+        "service_auth_test.go",
+    ],
     embed = [":ate_bridge_lib"],
     deps = [
         "//projects/factory/broker/actorjwt",

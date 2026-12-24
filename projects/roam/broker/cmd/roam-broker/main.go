@@ -42,6 +42,8 @@ func main() {
 		UpstreamBaseURL: envOr("OPENROUTER_UPSTREAM", broker.DefaultUpstreamBaseURL),
 		KeyFile:         envOr("OPENROUTER_KEY_FILE", "/var/run/secrets/openrouter/api-key"),
 		AllowedModels:   models,
+		MCPUpstreamURL:  envOr("SESSION_MESH_MCP_URL", ""),
+		MCPTokenFile:    envOr("SESSION_MESH_TOKEN_FILE", ""),
 		MaxConcurrent:   envIntOr("MAX_CONCURRENT", broker.DefaultMaxConcurrent),
 		Logger:          logger,
 	})

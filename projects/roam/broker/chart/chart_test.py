@@ -46,6 +46,12 @@ def test_default_chart_is_staged_off_and_isolated():
     assert pod["securityContext"]["runAsUser"] == 65532
     assert pod["securityContext"]["fsGroup"] == 65532
     assert pod["volumes"][0]["secret"]["defaultMode"] == 0o440
+    assert pod["volumes"][1]["name"] == "session-mesh-token"
+    assert pod["volumes"][1]["projected"]["defaultMode"] == 0o440
+    assert (
+        pod["volumes"][1]["projected"]["sources"][0]["serviceAccountToken"]["audience"]
+        == "session-mesh-service"
+    )
 
     (container,) = pod["containers"]
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
@@ -54,6 +60,11 @@ def test_default_chart_is_staged_off_and_isolated():
 
     env = {e["name"]: e["value"] for e in container["env"]}
     assert env["OPENROUTER_UPSTREAM"] == "https://openrouter.ai/api"
+    assert (
+        env["SESSION_MESH_MCP_URL"]
+        == "http://session-mesh-session-mesh.session-mesh.svc:4000/mcp"
+    )
+    assert env["SESSION_MESH_TOKEN_FILE"] == "/var/run/secrets/session-mesh/token"
     assert "anthropic/claude-sonnet-5.5" in env["ALLOWED_MODELS"].split(",")
 
     netpol = docs["CiliumNetworkPolicy", "roam-broker"]["spec"]
@@ -74,7 +85,18 @@ def test_default_chart_is_staged_off_and_isolated():
         {
             "toFQDNs": [{"matchName": "openrouter.ai"}],
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
-        }
+        },
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "session-mesh",
+                        "app.kubernetes.io/name": "session-mesh",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "4000", "protocol": "TCP"}]}],
+        },
     ]
 
     op_pull = docs["OnePasswordItem", "ghcr-pull-secret"]

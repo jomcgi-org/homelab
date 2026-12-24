@@ -12,6 +12,11 @@ for required in \
 	'kind: ServiceAccount' \
 	'kind: Service' \
 	'kind: Deployment' \
+	'kind: ClusterRole' \
+	'kind: ClusterRoleBinding' \
+	'resources: ["tokenreviews"]' \
+	'--service-token-audience=session-mesh-service' \
+	'--kube-tokenreview-url=https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews' \
 	'runAsNonRoot: true' \
 	'runAsUser: 65532' \
 	'readOnlyRootFilesystem: true' \

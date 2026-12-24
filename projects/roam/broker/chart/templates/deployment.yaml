@@ -54,6 +54,12 @@ spec:
               value: {{ .Values.broker.maxConcurrent | quote }}
             - name: ALLOWED_MODELS
               value: {{ join "," .Values.broker.allowedModels | quote }}
+            {{- if .Values.sessionMesh.enabled }}
+            - name: SESSION_MESH_MCP_URL
+              value: {{ printf "http://%s.%s.svc:%d/mcp" .Values.sessionMesh.serviceName .Values.sessionMesh.namespace (int .Values.sessionMesh.port) | quote }}
+            - name: SESSION_MESH_TOKEN_FILE
+              value: /var/run/secrets/session-mesh/token
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /readyz
@@ -74,6 +80,11 @@ spec:
             - name: openrouter-key
               mountPath: /var/run/secrets/openrouter
               readOnly: true
+            {{- if .Values.sessionMesh.enabled }}
+            - name: session-mesh-token
+              mountPath: /var/run/secrets/session-mesh
+              readOnly: true
+            {{- end }}
       volumes:
         - name: openrouter-key
           secret:
@@ -82,3 +93,13 @@ spec:
               - key: {{ .Values.openrouterSecret.key }}
                 path: api-key
             defaultMode: 0440
+        {{- if .Values.sessionMesh.enabled }}
+        - name: session-mesh-token
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.sessionMesh.tokenAudience | quote }}
+                  expirationSeconds: {{ .Values.sessionMesh.tokenExpirationSeconds | int }}
+                  path: token
+        {{- end }}

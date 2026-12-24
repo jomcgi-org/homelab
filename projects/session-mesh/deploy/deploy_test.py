@@ -123,6 +123,7 @@ def test_homelab_grants_only_direct_coordination_edges():
         "reviewer": {"coder"},
         "agent_operator": {"coder", "reviewer"},
         "human_operator": targets,
+        "roam_ui": targets,
         "intsec": targets,
     }
     grants = {}
@@ -366,7 +367,7 @@ def test_cilium_allows_only_internal_peers():
     meter = (NAMESPACE, name, "broker-meter")
     dns = ("kube-system", "k8s:k8s-app", "kube-dns")
     cluster = {("4000", "TCP"), ("4369", "TCP"), ("9100", "TCP")}
-    ingress, egress = {}, {}
+    ingress, egress, entity_egress = {}, {}, {}
     secret_init = None
     for policy in policies:
         assert policy["apiVersion"] == "cilium.io/v2"
@@ -388,7 +389,11 @@ def test_cilium_allows_only_internal_peers():
             continue
         assert role not in ingress
         ingress[role] = _peers(spec["ingress"], "fromEndpoints")
-        egress[role] = _peers(spec["egress"], "toEndpoints")
+        endpoint_rules = [r for r in spec["egress"] if "toEndpoints" in r]
+        entity_rules = [r for r in spec["egress"] if "toEndpoints" not in r]
+        if entity_rules:
+            entity_egress[role] = entity_rules
+        egress[role] = _peers(endpoint_rules, "toEndpoints")
         assert egress[role].pop(dns) == {("53", "TCP"), ("53", "UDP")}
 
     assert secret_init == {
@@ -407,9 +412,18 @@ def test_cilium_allows_only_internal_peers():
             mesh: cluster,
             ("ate-system", "app", "atenet-egress"): {("4000", "TCP")},
             ("prometheus", name, "prometheus"): {("4000", "TCP")},
+            ("roam-broker", name, "roam-broker"): {("4000", "TCP")},
         },
         "ate-bridge": {mesh: {("50051", "TCP")}},
         "broker-meter": {mesh: {("50052", "TCP")}},
+    }
+    assert entity_egress == {
+        "ate-bridge": [
+            {
+                "toEntities": ["kube-apiserver"],
+                "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
+            }
+        ]
     }
     assert egress == {
         NAMESPACE: {mesh: cluster, ate: {("50051", "TCP")}, meter: {("50052", "TCP")}},
