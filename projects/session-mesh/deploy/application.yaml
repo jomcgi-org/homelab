@@ -16,19 +16,32 @@ spec:
       helm:
         releaseName: session-mesh
         valuesObject:
-          # Stage 1 prep: publish updated session-mesh and ate-bridge charts and
-          # bootstrap TLS, secrets, and Cilium policies while scaled to zero so
-          # ArgoCD never starts active pods against 0.5.1. Follow-up activation
-          # scales to 3 replicas and enrolls ate-bridge once chart-version-bot
-          # writes back both published chart pins.
-          replicaCount: 0
+          # Stage 1 live activation: 3-replica cluster-internal MCP coordination
+          # control plane over mTLS distribution + ate-bridge runtime adapter.
+          # Ingress wedge and metering extension stay disabled (zero external ingress).
+          replicaCount: 3
+          imagePullSecrets:
+            - name: ghcr-imagepull-secret
           podDisruptionBudget:
-            enabled: false
+            enabled: true
+            minAvailable: 2
+          replyKeys:
+            secretName: "mesh-reply-keys"
+            secretKey: "keys.json"
           cluster:
             dataRegion: "homelab-node1"
             distributionTls:
-              enabled: false
+              enabled: true
               trustDomain: "mesh.local"
+              secretName: "mesh-dist-tls"
+              cookieSecretName: "mesh-dist-cookie"
+              cookieSecretKey: "cookie"
+          adapters:
+            runtime:
+              transport: "grpc"
+              endpoint: "ate-bridge.session-mesh.svc:50051"
+              tlsSecretName: "session-mesh-runtime-client-tls"
+              tlsMtls: true
           wedges:
             ingress:
               enabled: false

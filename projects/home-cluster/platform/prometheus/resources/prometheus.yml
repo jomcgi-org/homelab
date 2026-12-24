@@ -636,3 +636,27 @@ scrape_configs:
         action: keep
       - source_labels: [__meta_kubernetes_pod_name]
         target_label: pod
+
+  # Live session mesh control plane pods (Stage 1 internal coordination;
+  # session-mesh/deploy/resources/network-policy.yaml holds the target ingress rule).
+  - job_name: session-mesh
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [session-mesh]
+        selectors:
+          - role: pod
+            label: app.kubernetes.io/name=session-mesh
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_container_port_number]
+        regex: http;4000
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
