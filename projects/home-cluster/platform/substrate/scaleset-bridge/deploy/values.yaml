@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.15.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.16.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:

@@ -156,8 +156,22 @@ def test_non_source_references_do_not_mask_orphan():
 def test_queries_all_evaluated_bazel_test_types():
     assert reachability.TEST_QUERY == "tests(//...)"
     assert reachability.SOURCE_GRAPH_QUERY == (
-        "tests(//...) union deps(labels(srcs, tests(//...)))"
+        "let t = tests(//...) in $t union deps(labels(srcs, $t))"
     )
+
+
+def test_parse_query_graph_extracts_test_roots_in_single_query():
+    graph = reachability.parse_query_graph(
+        _xml(
+            _rule("//app:api_test", rule_class="py_test", srcs=("//app:api_test.py",)),
+            _rule("//app:helper", rule_class="py_library", srcs=("//app:helper.py",)),
+            _source("//app:api_test.py"),
+            _source("//app:helper.py"),
+        )
+    )
+
+    assert graph.test_roots == frozenset({"//app:api_test"})
+    assert reachability.find_orphans(["app/api_test.py"], graph.test_roots, graph) == ()
 
 
 def test_deleting_registration_makes_source_orphaned():

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 TEST_QUERY = "tests(//...)"
-SOURCE_GRAPH_QUERY = "tests(//...) union deps(labels(srcs, tests(//...)))"
+SOURCE_GRAPH_QUERY = "let t = tests(//...) in $t union deps(labels(srcs, $t))"
 
 
 class ReachabilityError(RuntimeError):
@@ -31,6 +31,7 @@ class QueryGraph:
 
     source_labels: frozenset[str]
     src_edges: dict[str, tuple[str, ...]]
+    test_roots: frozenset[str] = frozenset()
 
 
 def _run(
@@ -85,6 +86,8 @@ def bazel_test_roots(repo: Path) -> tuple[str, ...]:
             "query",
             "--noshow_progress",
             "--ui_event_filters=-info",
+            "--noimplicit_deps",
+            "--notool_deps",
             "--output=label",
             "--order_output=no",
             TEST_QUERY,
@@ -126,10 +129,14 @@ def parse_query_graph(xml: str) -> QueryGraph:
         if element.attrib.get("name", "").startswith("//")
     )
     src_edges: dict[str, tuple[str, ...]] = {}
+    test_roots: set[str] = set()
     for rule in root.findall("rule"):
         name = rule.attrib.get("name")
         if not name or not name.startswith("//"):
             continue
+        rule_class = rule.attrib.get("class", "")
+        if rule_class.endswith("_test") or rule.find("string[@name='size']") is not None:
+            test_roots.add(name)
         srcs = rule.find("list[@name='srcs']")
         if srcs is None:
             src_edges[name] = ()
@@ -139,7 +146,11 @@ def parse_query_graph(xml: str) -> QueryGraph:
             for label in srcs.findall("label")
             if label.attrib.get("value", "").startswith("//")
         )
-    return QueryGraph(source_labels=source_labels, src_edges=src_edges)
+    return QueryGraph(
+        source_labels=source_labels,
+        src_edges=src_edges,
+        test_roots=frozenset(test_roots),
+    )
 
 
 def _label_to_path(label: str) -> str | None:
@@ -210,9 +221,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         repo = repository_root(args.workspace)
         tracked = tracked_python_tests(repo)
-        roots = bazel_test_roots(repo)
         graph = parse_query_graph(bazel_source_graph(repo))
-        orphans = find_orphans(tracked, roots, graph)
+        orphans = find_orphans(tracked, graph.test_roots, graph)
     except ReachabilityError as error:
         print(f"test-source-reachability: ERROR: {error}", file=sys.stderr)
         return 2
