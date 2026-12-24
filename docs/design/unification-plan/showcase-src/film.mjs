@@ -14,6 +14,8 @@
 //        scene: the scroll from one scene to the next, --n 2 for the second.
 //        steps: each step at rest, in one strip
 //        and on the chart sheet: table, the bars grow and then a sort runs
+//   node film.mjs real-grid --at draw   the unit plot draws. --at drag: a finger
+//        reads it, with its answer. --units open gives the marks of state C
 //   --rows "4 5 6"                with --at scrub: these rows, in this order
 //   --density dense               the dense form of the chart sheet
 //   --marks "marker overprint"    sets data-marks on the root
@@ -22,7 +24,8 @@
 // It writes ../evidence/motion-<page>-<level>-<at>.webp, with the theme, the
 // width and --n in the name if they are not the default. A sheet strip is
 // ../evidence/motion-sheet-<open, close or drag>.webp, or motion-real-sheet-...
-// for the page real-work. Build first.
+// for the page real-work. The unit plot writes motion-real-grid-draw.webp and
+// motion-real-grid-scrub.webp. Build first.
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -64,10 +67,10 @@ try {
       window[name] = (fn, ms, ...more) => real((...a) => window.filmed || fn(...a), ms, ...more);
     }
   });
-  // The chart sheet has the marks and the colours of its round.
-  if (page === 'charts') await tab.evaluateOnNewDocument((all) => {
+  // The chart sheet and the unit plot have the marks and the colours of their round.
+  if (page === 'charts' || page === 'real-grid') await tab.evaluateOnNewDocument((all) => {
     new MutationObserver((_, eye) => { if (document.documentElement) { eye.disconnect(); for (const [k, v] of Object.entries(all)) document.documentElement.setAttribute(k, v); } }).observe(document, { childList: true });
-  }, { 'data-marks': 'marker overprint', 'data-colours': 'project', ...(options.density && { 'data-density': options.density }) });
+  }, { 'data-marks': 'marker overprint', 'data-colours': 'project', ...(page === 'real-grid' && { 'data-colourway': 'eosine' }), ...(options.density && { 'data-density': options.density }), ...(options.units && { 'data-units': options.units }) });
   if (options.marks) await tab.evaluateOnNewDocument((marks) => {
     new MutationObserver((_, eye) => { if (document.documentElement) { eye.disconnect(); document.documentElement.dataset.marks = marks; } }).observe(document, { childList: true });
   }, options.marks);
@@ -82,7 +85,7 @@ try {
   await tab.goto(`${pathToFileURL(path.join(ROOT, 'dist', `${direction}-${page}.html`))}${query}`, { waitUntil: 'load' });
   await tab.evaluate(() => document.fonts.ready);
 
-  const target = { chart: '.chart', route: 'ol.steps, ol.timeline', tabs: '.tabs', unfold: '[role=tabpanel]:not([hidden]) .row, .payload', dispatch: '.actionbar', scrub: '.chart', table: '.table[data-bars]' }[at];
+  const target = { chart: '.chart', route: 'ol.steps, ol.timeline', tabs: '.tabs', unfold: '[role=tabpanel]:not([hidden]) .row, .payload', dispatch: '.actionbar', scrub: '.chart', draw: '.chart[data-type=units]', drag: '.chart[data-type=units]', table: '.table[data-bars]' }[at];
   if (target) {
     await tab.evaluate(async (sel, i) => {
       Motion.finish();
@@ -157,6 +160,24 @@ try {
       await new Promise((r) => setTimeout(r, 300));
       await shoot(await tab.evaluate(() => [...document.querySelectorAll('body > [aria-live]')].map((e) => e.textContent).join('').slice(0, 34)));
     }
+  } else if (at === 'drag') {
+    const spots = await tab.evaluate(() => {
+      const { left, top } = document.querySelector('.chart[data-type=units] .chart-svg').getBoundingClientRect();
+      return [[2, 9], [9, 10], [15, 10], [22, 11], [29, 11], [36, 12], [41, 13]].map(([c, r]) => [left + c * 8 + 4, top + r * 8 + 4]);
+    });
+    await shoot('before a touch');
+    for (const [i, spot] of spots.entries()) {
+      await (i ? tab.touchscreen.touchMove(...spot) : tab.touchscreen.touchStart(...spot));
+      await new Promise((r) => setTimeout(r, 120));
+      if (i && i < 6) await shoot(`finger at ${Math.round(spot[0])}, ${Math.round(spot[1])}`);
+    }
+    await tab.touchscreen.touchEnd();
+    await new Promise((r) => setTimeout(r, 400));
+    await shoot('the finger lifts');
+    await tab.$eval('.unit-key button', (e) => e.click());
+    await shoot('a press on the key');
+  } else if (at === 'draw') {
+    for (const ms of [0, 100, 200, 300, 420, 540, 640, 1000]) { await tab.evaluate((t) => Motion.seek(t), ms); await shoot(`${ms} ms`); }
   } else if (at === 'table') {
     for (const ms of [0, 120, 240, 640]) { await tab.evaluate((t) => Motion.seek(t), ms); await shoot(`${ms} ms`); }
     await tab.evaluate(async () => { Motion.finish(); document.querySelectorAll('.table[data-bars] .sort')[1].click(); await null; await null; Motion.seek(0); });
@@ -234,8 +255,8 @@ try {
     data = await sheet.screenshot({ type: 'webp', quality });
     if (data.length <= LIMIT) break;
   }
-  const more = [direction !== 'survey' && direction, theme !== 'light' && theme, width !== 390 && width, options.marks && 'marks', options.density, nth && options.n].filter(Boolean).map((x) => `-${x}`).join('');
-  const file = path.join(EVIDENCE, options.sheet ? `motion-${page === 'real-work' ? 'real-' : ''}sheet-${options.sheet}${more}.webp` : `motion-${page}-${level}-${at}${more}.webp`);
+  const more = [direction !== 'survey' && direction, theme !== 'light' && theme, width !== 390 && width, options.marks && 'marks', options.density, options.units && 'ink', nth && options.n].filter(Boolean).map((x) => `-${x}`).join('');
+  const file = path.join(EVIDENCE, options.sheet ? `motion-${page === 'real-work' ? 'real-' : ''}sheet-${options.sheet}${more}.webp` : `motion-${page}-${page === 'real-grid' ? { drag: 'scrub' }[at] ?? at : `${level}-${at}`}${more}.webp`);
   await mkdir(EVIDENCE, { recursive: true });
   await writeFile(file, data);
   console.log(`${path.relative(path.join(ROOT, '..'), file)} ${box.width}×${box.height} q${quality} ${(data.length / 1000).toFixed(0)} kB`);

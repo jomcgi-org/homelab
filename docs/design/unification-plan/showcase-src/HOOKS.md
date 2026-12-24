@@ -71,7 +71,7 @@ text on a sibling's plane, give the text its own `background` too.
 | Attribute | Values |
 | --- | --- |
 | `data-direction` | your id |
-| `data-page` | `report`, `explainer`, `decision`, `console`, `story` in round three, `charts` in round five, and `real-runbook`, `real-story` and `real-work` in round six |
+| `data-page` | `report`, `explainer`, `decision`, `console`, `story` in round three, `charts` in round five, `real-runbook`, `real-story` and `real-work` in round six, and `real-grid` in round seven |
 | `data-theme` | `light`, `dark`, or absent (follows the system) |
 | `data-colourway` | `jasper`, `peach`, `russet`, `eosine`. Plate has token values for it. Survey has them too, and uses them only with `data-colours="project"` |
 | `data-colours` | `project`, or absent. Survey only: the page takes the colourway of `data-colourway` |
@@ -79,6 +79,7 @@ text on a sibling's plane, give the text its own `background` too.
 | `data-motion` | The motion level. See "Motion" |
 | `data-rows` | `sheet`, or absent. A work row opens as a sheet of its own. See "Sheet" |
 | `data-density` | `dense`, or absent. Lower charts, smaller gaps and key values only, for a page that a person opens many times a day. See "Charts on a phone" |
+| `data-units` | `open`, or absent. The colours of a unit plot. Absent: the work that is done has the focal hue. `open`: the open work has it, and the done work is grey. See "Charts on a phone" |
 | `data-embedded` | present on a tall specimen in the explorer grids, where the frame is as tall as its content. A viewport specimen (the One view) does not have it |
 
 Breakpoints: `max-width: 759px` is the phone form, `min-width: 760px` the
@@ -128,10 +129,11 @@ unitless or px.
 | `--chart-bar-size` | thickness of a horizontal bar; default 20 |
 | `--chart-height` | default 230 below 480 px of width, else 290 |
 | `--chart-panel-height` | the plot of one small multiple; default 72 below 480 px of width, else 96 |
+| `--chart-units-height` | the grid of a unit plot at most; default 260 below 600 px of width, else 130 |
 | `--chart-values` | `all` prints every value that fits. `key` prints the first, the last, the highest, the lowest and the focal value. If two values would touch, `all` falls back to `key`. With the switch a pair of columns prints its key values at both settings, so that its two names have room. A ranked bar prints each value at both. Without the switch columns and bars print as at `all`, and a line prints its two ends |
 | `--chart-ticks` | `few` keeps every second value line, where that ends on the last one |
 
-The last nine are additions to the SPEC list.
+The last ten are additions to the SPEC list.
 
 ## Chart DOM
 
@@ -142,7 +144,7 @@ measures the text.
 ```text
 figure.figure
   figcaption.claim
-  div.chart[data-type="line|bars|paired|hbars|multiples"]
+  div.chart[data-type="line|bars|paired|hbars|multiples|units"]
     div.chart-plot > svg.chart-svg
       g.chart-ground > path
       g.chart-grid   > line.gridline[data-style] line.axis-tick line.baseline line.target
@@ -164,6 +166,18 @@ small multiples, in div.chart-plot:
   div.panels > div.panel[data-role] > p.panel-head > span.panel-name  b.panel-value
                                       div > svg.chart-svg > path.range[data-role]
   p.chart-scale, or in div.panels if the last row has a free place
+
+unit plot, in div.chart:
+  div.unit-key > button.unit-mark[data-state][aria-pressed] > b  span
+  div.chart-plot > svg.chart-svg
+    g.chart-marks > path.unit.unit-mark[data-state][data-off], one for each state
+    g.chart-front > path.unit-now  path.unit, the current square
+    g.chart-text  > text.unit-end, the first and the last key
+  div.unit-answer > p, the hint; or
+                    p.unit-mark > b  code    p.unit-title    p, the days    a.btn
+the list of a unit plot, beside the table in the figure:
+  details.units > summary
+                  ol > li.unit-mark[data-state] > a  b, the state  span, the title  small, a day
 
 table with bars:
   table.table[data-bars] > th[data-bar] > button.sort
@@ -731,6 +745,7 @@ text above the table is `figcaption.claim`, and the text under it is
 | Pairs | `data-chart="paired"` with `data-focal` | Two series. `data-label` on a head gives the label, which stands on a leader over one bar of its series |
 | Ranked bars | `data-chart="hbars"` with `data-focal` | The author puts the rows in order |
 | Small multiples | `data-chart="multiples"` with `data-focal` | One panel for each column, all on one scale from zero. Each head has the name and the last value. A tint fills the place from the line down to zero. Two panels a row on a phone, and more from 150 px each. One line gives the scale, and it takes a free place in the last row if there is one |
+| Unit plot | `data-chart="units"` with `data-list` and `data-hint` | One square for each item of a list, column by column in the order of the list. See "Unit plot" |
 | Meter | `div.meter[data-value][data-max]` | `data-words="in use, free"` gives the two words of its answer |
 | Table with bars | `table.table[data-bars]`, `th[data-bar]`, `tr[data-focal]` | A number and its bar in one cell |
 | Sort | `data-sort` on that table | Each head is a button. The first press puts the largest number first, or A to Z. The second press reverses |
@@ -750,6 +765,7 @@ Touch needs a motion level: `still` or higher. The sort needs none.
 | Line with a range | The same | The same | "median 5 · range 2 to 8", or the text of the cell at a gap |
 | Ranked bars | A tap on a row | Up, Down, Home, End | The name and the value, over the top edge of the frame |
 | Small multiples | A tap or a sideways drag in a panel | Left, Right, Home, End | One line in every panel. The category is over the top edge, and each head has its value there |
+| Unit plot | A tap or a sideways drag. The nearest square answers | Left and Right by one column, Up and Down by one square, Home, End. Enter follows the link | Under the grid, in a place of fixed height: the state, the key, the days, the title on two lines at most, and a link. It stays after the finger lifts |
 | Meter | A tap | Left, Right | "22 in use · 8 free" |
 | Table with bars | A tap on a head | Enter, Space | The rows slide in 200 ms, and cut at `still`. `aria-sort` and a live region give the order |
 
@@ -757,6 +773,62 @@ A vertical drag scrolls the page. Escape or a tap outside ends an answer. A live
 region says each one. An answer stays 4 px or more inside the window, also if
 an edge of the window cuts its plot. Tab puts a plot 36 px or more from each
 edge of the window.
+
+### Unit plot
+
+A unit plot answers two questions that bars cannot: where in the order the states
+lie, and which item is where. The table has the count of each state, and a list
+has the items.
+
+```html
+<figure class="figure">
+  <figcaption class="claim"><b>73%</b> 993 shipped of 1367 issues</figcaption>
+  <table class="table" data-chart="units" data-list="issues" data-hint="Touch a square to read its issue.">
+    <caption>Issues by state</caption>
+    <thead><tr><th scope="col">State</th><th scope="col" class="num">Issues</th></tr></thead>
+    <tbody><tr data-state="running"><th scope="row">Working</th><td class="num">24</td></tr> ... </tbody>
+  </table>
+  <p class="source">One square for each issue, oldest first, newest on the right.</p>
+  <details class="units">
+    <summary><span>1367 issues</span><span class="chev" aria-hidden="true"></span></summary>
+    <ol id="issues">
+      <li class="unit-mark" data-state="shipped"><a href="...">HOME-2</a> <b>Shipped</b> <span>title</span> <small>opened 14 Nov</small> <small>merged 14 Nov</small></li>
+      ...
+    </ol>
+  </details>
+</figure>
+```
+
+- `data-list` is the `id` of the list. `data-hint` is the text in the place of the
+  answer before a touch. `data-state` joins a row and its items.
+- The rows of the table give the names and the order of the key. A press on an
+  entry fades the other states, and a second press ends that.
+- Without script the reader gets the table and the fold. Print shows the grid,
+  without the place of the answer.
+- A line of the list has the mark and the name of its state, so the list says
+  what the grid says. `class="unit-mark"` draws the mark.
+- The list scrolls in its own box of 420 px at most, so an open fold stays
+  short. A line is 44 px high or more, and its link takes the whole line.
+- The piece takes the largest whole pitch of 11 px or less that keeps the grid
+  under `--chart-units-height`. The gap is 1 px. Of 1,367 items: 8 px at 390, 7 px
+  at 360 and 10 px at 1360 px of window.
+- The grid is one path for each state. The piece finds the square under a finger
+  with arithmetic.
+
+A full square reached its next stage, and a hollow one did not. The hue says if
+the work is open. `--line` is the grey: gate G2 holds it at 3:1 or more on the
+ground in each direction. The `--context` of the Survey charts has 2.83:1 in
+light.
+
+| State | Form | `data-units` absent | `data-units="open"` |
+| --- | --- | --- | --- |
+| `shipped`, `merged` | Full | `--focal` | `--line` |
+| `stopped`, `failed` | Hollow | `--line` | `--line` |
+| `review` | Full | `--comparison` | `--focal` |
+| Each other state | Hollow | `--comparison` | `--focal` |
+
+At `plotted` and `lively` one clip draws the grid from the oldest square to the
+newest in 700 ms.
 
 ### Density
 
@@ -799,6 +871,10 @@ node film.mjs charts plotted --at scrub --n 6 --rows "1 2 3 4 5"      # in the p
   table bars start at zero.
 - A panel shares its scale with the others, so a small series is almost flat.
 - A pair of columns prints no value of its comparison series. A touch gives it.
+- A square of a unit plot is 6 or 7 px on a phone, smaller than a finger. The ring
+  and the answer say which one it is, and a slide corrects it.
+- The last column of a unit plot can end before the edge of its frame, because a
+  pitch is a whole number: 60 px of 1,120 stay free in a wide window.
 - The words of a gap do not print if they are wider than the gap.
 - A chart that answers a touch takes a sideways drag. A sideways scroll of the
   page cannot start on it.
@@ -808,13 +884,17 @@ node film.mjs charts plotted --at scrub --n 6 --rows "1 2 3 4 5"      # in the p
 
 Round six takes three pages that people use today and builds each one again with
 these pieces and the same facts: `real-runbook`, `real-story` and `real-work` in
-`content/`. The explorer shows a picture of today's page beside each one.
+`content/`. The explorer shows a picture of today's page beside each one. Round
+seven adds `real-grid`: `real-story` with a unit plot in place of the bar and the
+ranked bars of its first part.
 
 ```mermaid
 flowchart LR
   L[Live page] -->|capture.mjs| P[Picture in evidence/]
   L -->|capture.mjs| S[content/real-snapshot.json]
+  L -->|capture.mjs| U[content/real-units.json]
   S -->|real.mjs| C[content/real-*.html]
+  U -->|real.mjs| C
   P -->|build.mjs| R[Round file]
   C -->|build.mjs| R
   S -->|verify.mjs --real| V[Same facts]
@@ -823,20 +903,21 @@ flowchart LR
 
 ### Author contract
 
-`real.mjs` writes the three pages from the snapshot. Change a page there and
+`real.mjs` writes the four pages from the snapshot and the units file. Change a page there and
 run it again.
 
 ```sh
-node real.mjs               # the three pages
+node real.mjs               # the four pages
 node real.mjs real-story    # one page
 ```
 
-- Each number, title, label and sentence comes from `real-snapshot.json`. Copy a
+- Each number, title, label and sentence comes from `real-snapshot.json` or
+  `real-units.json`. Copy a
   text letter by letter. An em-dash becomes a comma or a colon.
 - Leave out a part that today's page does not have, such as a target.
 - The names of parts and controls are the page's own words. The list is
   `OWN_WORDS` in `verify.mjs`: "Issues by state", "Check", "Grant", "Window",
-  "Search by key or title" and some more. None of them holds a number.
+  "Search by key or title", "Touch a square to read its issue." and some more. None of them holds a number.
 - A row title prints in full. Put `<wbr>` after a slash or an underscore of a long
   path, so that a line ends there and not in a word.
 - Write each tab panel without `hidden`. The script hides the other panels, and
@@ -872,6 +953,11 @@ change of state then starts at the top of the page, because a picture and a page
 have no place in common. `round.content` replaces the words about the content in
 the sheet of facts.
 
+A variant can show another content page in the place of a page of the round:
+`"pages": {"real-story": "real-grid"}`. The page needs its line in `pageAttrs`. A change of state then also
+starts at the top. A round with one page has no view of all pages and no row of
+page tabs.
+
 ### Capture
 
 ```sh
@@ -882,34 +968,52 @@ It opens `/factory`, `/factory/work` and one issue page of `https://jomcgi.dev` 
 after the other, with GET, at 390 by 844 and 2x, light and with reduced motion.
 It waits until the page says that all records are there. It writes the four pictures and
 `real-snapshot.json` in one run. `--runbook` is the address of a runbook server on
-this machine that has test values. The program takes a row out of the picture and
+this machine that has test values. The same run writes `real-units.json`: the key,
+the state, the title, the day it opened and the day it merged, for each issue in
+the order of the grid of `/factory`. The program takes a row out of the picture and
 the facts if its title holds a marker that this repository must not have, and
 the snapshot has the count. `--profile <dir>` keeps the browser cache between two
 runs. No other script uses the network for these pages.
 
+```sh
+node capture.mjs --units-from <dir>    # real-units.json from a kept capture, with no network
+```
+
+The directory has `data.json`, each record that the page fetched by its path, and
+`story.html`, the DOM of the loaded page. A title with a marker is empty in
+`real-units.json`, its key and its state stay, and `emptyTitles` has the count.
+It is 5 of 1,367 now: three name a cluster node, and two a scratch path of a
+machine.
+
 ### Verify and film
 
 ```sh
-node verify.mjs survey --real                  # the three pages and the round, and 2 contact sheets
+node verify.mjs survey --real                  # the four pages and the two rounds, and 5 pictures
 node verify.mjs survey --real --only 'long'    # only the states whose line has this pattern
-node verify.mjs survey --prove-real            # plant 25 faults: each check must see its own
+node verify.mjs survey --prove-real            # plant 53 faults: each check must see its own
+node verify.mjs survey --prove-real --only 'proof 9'   # only the faults of the unit plot
 node film.mjs real-work --sheet open --row HOME-1244
+node film.mjs real-grid --at draw              # the unit plot draws
+node film.mjs real-grid --at drag              # a finger reads it. --units open for state C
 ```
 
 The checks of `--charts` and `--sheet` take a page and its attributes. The rules
 that belong to the chart sheet only are its count of figures, the length of a claim and the word
-"Source:". A real page keeps the words of today.
+"Source:". A real page keeps the words of today. The unit plot has its own checks
+of count, order, geometry, marks, touch, keys, key, motion and fallbacks.
 
 ### Known limits
 
 - The pages are a copy of one moment. They do not load data.
 - A commit hash of 40 letters breaks over two lines on a phone. The check for
-  long text lets a hash break and nothing else.
+  long text lets a hash break and nothing else. It reads the page at rest, and
+  the part of a text that a box cuts or scrolls away lies over nothing.
 - A value line stands on a whole pixel. A point lower than 11 px has the check
   of 1 px and no lie factor, because half a pixel is 5% of its height.
 - `/factory/work` has no record on the live site. The two lists of `/factory`
   are today's work list.
 - The rows of `real-work` are 33 of 1,367. The search finds only these rows.
+- The fold of `real-grid` has 1,367 lines, and the page has 418 kB of HTML.
 - Only HOME-1244 has its issue page. The sheet of each other row holds the facts
   of the list and is almost empty.
 - A line puts its rows at equal steps. A day that the data does not have takes

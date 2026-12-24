@@ -185,11 +185,14 @@
     });
   }
 
+  /** From the first item to the last: one clip, whatever the number is. */
+  const drawUnits = (svg, t0) => [wipe($('.chart-marks', svg), T.draw, t0, PEN)];
+
   function plot(chart, t0, now) {
     const svgs = $$('.chart-svg', chart);
     if (!svgs.length) return null;
     latest = now ? budget(0) - 20 : Infinity;
-    const draw = { line: drawLine, bars: drawBars, paired: drawBars, hbars: drawHBars, multiples: drawLine }[chart.dataset.type];
+    const draw = { line: drawLine, bars: drawBars, paired: drawBars, hbars: drawHBars, multiples: drawLine, units: drawUnits }[chart.dataset.type];
     return Object.assign(new Move(svgs.flatMap((svg) => draw(svg, t0))), { chart });
   }
   /** The bars of a table grow. The numbers are there. */
@@ -550,19 +553,20 @@
   const unsnap = (el) => $$('[data-snap]', el).forEach((e) => delete e.dataset.snap);
 
   /** One figure and its finger, mouse and keys. where() gives the row under the
-      pointer. show() returns the spoken words. */
-  function follow(owner, area, { last, down, where, show, hide }) {
+      pointer. show() returns the spoken words. An answer with a place of its own
+      stays until a tap outside. */
+  function follow(owner, area, { last, down, where, show, hide, step, stays }) {
     let at = null, box, timer = 0, touch = null;
     const go = (i) => {
       clearTimeout(timer);
       if (i === at) return;
       const fresh = at === null;
-      if (fresh) owner.append(box = hidden(h('div', 'm-readout')));
+      if (fresh && !stays) owner.append(box = hidden(h('div', 'm-readout')));
       at = i;
       voice.textContent = show(i, box, fresh);
       owner.dataset.scrub = '';
       // Its first place is not a move.
-      if (fresh) for (const a of box.getAnimations()) a.finish();
+      if (fresh && box) for (const a of box.getAnimations()) a.finish();
     };
     const leave = () => {
       clearTimeout(timer);
@@ -570,12 +574,12 @@
       if (at === null) return;
       at = null;
       hide();
-      box.remove();
+      box?.remove();
       delete owner.dataset.scrub;
       voice.textContent = '';
     };
     const nearest = (e) => go(where(e, touch ?? e));
-    const letGo = () => { touch = null; clearTimeout(timer); timer = setTimeout(leave, 2500); };
+    const letGo = () => { touch = null; clearTimeout(timer); if (!stays) timer = setTimeout(leave, 2500); };
 
     const on = (type, fn) => area.addEventListener(type, fn, { signal: bus.signal });
     on('pointerdown', (e) => { if (finger(e)) touch = { clientX: e.clientX, clientY: e.clientY, drag: false }; });
@@ -589,12 +593,12 @@
     on('pointerup', (e) => { if (finger(e) && touch) { nearest(e); letGo(); } });
     // The browser took the finger for a vertical scroll.
     on('pointercancel', () => { if (at !== null) letGo(); touch = null; });
-    on('pointerleave', (e) => { if (!finger(e)) leave(); });
-    on('blur', leave);
+    on('pointerleave', (e) => { if (!finger(e) && !stays) leave(); });
+    if (!stays) { on('blur', leave); }
     on('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const key = (down && { ArrowDown: 'ArrowRight', ArrowUp: 'ArrowLeft' }[e.key]) || e.key;
-      const to = { ArrowRight: at === null ? 0 : Math.min(last, at + 1), ArrowLeft: at === null ? last : Math.max(0, at - 1), Home: 0, End: last }[key];
+      const to = step ? step(key, at) : { ArrowRight: at === null ? 0 : Math.min(last, at + 1), ArrowLeft: at === null ? last : Math.max(0, at - 1), Home: 0, End: last }[key];
       if (key === 'Escape' && at !== null) { e.preventDefault(); leave(); }
       if (to === undefined) return;
       e.preventDefault();
@@ -700,6 +704,22 @@
     });
   }
 
+  /** A unit plot knows its items: see drawUnits in pieces.js. */
+  const bindUnits = (chart) => follow(chart, $('.chart-plot', chart), {
+    ...chart.units, stays: true,
+    where: (e) => chart.units.at(e.clientX, e.clientY),
+    show(i) { endDraw(chart); return chart.units.show(i); },
+    hide: () => chart.units.show(-1),
+    // Up and Down go by one item, Left and Right by one column.
+    step(key, i) {
+      const { rows, last } = chart.units, by = { ArrowRight: rows, ArrowLeft: -rows, ArrowDown: 1, ArrowUp: -1 }[key], to = i + by;
+      if (key === 'Enter') $('.unit-answer a', chart)?.click();
+      if (!by) return { Home: 0, End: last }[key];
+      if (i === null) return by > 0 ? 0 : last;
+      return to < 0 ? i : to <= last ? to : Math.floor(i / rows) < Math.floor(last / rows) ? last : i;
+    },
+  });
+
   /** A meter answers with its two counts in words. */
   function bindMeter(meter) {
     const parts = $$('i', meter), { value, max, words = 'in use, free' } = meter.dataset, [used, free] = words.split(', ');
@@ -779,7 +799,7 @@
     voice.setAttribute('aria-live', 'polite');
     voice.style.top = 0;
     document.body.append(voice);
-    $$('.chart').forEach(bindScrub);
+    $$('.chart').forEach((chart) => (chart.units ? bindUnits : bindScrub)(chart));
     $$('.meter').forEach(bindMeter);
     on(document, 'pieces:draw', redrawn);
     // A tap outside a chart ends its scrub.

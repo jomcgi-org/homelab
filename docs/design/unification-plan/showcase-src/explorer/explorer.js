@@ -14,6 +14,8 @@
      pictures      optional { page id: [{ src, width, height, line, alt }] }:
                    an entry with picture: true shows these in place of the
                    page, each under its line. A picture answers no touch.
+     others        optional { page id: page }: an entry with pages:
+                   { page id: other id } shows the other page under that tab.
      round         optional. Another list for the same shell: { noun, plural,
                    count, start, startWide, store, motion, labels, screens,
                    content }. content: what the note says of the content.
@@ -67,7 +69,7 @@
   const CHOICES = {
     d: data.directions.map((d) => [d.id, `${d.number} ${d.name}`]),
     a: data.pages.map((p) => [p.id, p.tab]),
-    v: [['one', 'One'], ['four', data.pages.length === 3 ? 'Three pages' : 'Four pages'], ['ten', ALL]],
+    v: [['one', 'One'], ...(data.pages.length > 1 ? [['four', data.pages.length === 3 ? 'Three pages' : 'Four pages']] : []), ['ten', ALL]],
     t: [['light', 'Light'], ['dark', 'Dark'], ['both', 'Both']],
     f: [['phone', 'Phone'], ['desktop', 'Desktop']],
     c: [['live', 'Live'], ['offline', 'Offline']],
@@ -98,8 +100,8 @@
   function set(change) {
     const view = state.v;
     scrolls[view] = scrollY;
-    // A picture has no parts in common with the page: start at the top.
-    if (data.pictures && change.d && change.d !== state.d) place = 0;
+    // A picture or another page has other parts: start at the top.
+    if ((data.pictures || data.others) && change.d && change.d !== state.d) place = 0;
     Object.assign(state, change);
     const hash = `#${new URLSearchParams(state)}`;
     // A new view is a step in the history: Back returns from One to the grid.
@@ -204,7 +206,7 @@
   const fontCss = (families) => families.flatMap((f) => data.fonts[f].map((face) => `@font-face{${face.css};src:url(data:font/woff2;base64,${face.data}) format("woff2")}`)).join('');
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   function documentFor(item) {
-    const { id, d, page, tall } = item, { css, grammar } = data.base ?? d;
+    const { id, d, tall } = item, page = data.others?.[d.pages?.[item.page.id]] ?? item.page, { css, grammar } = data.base ?? d;
     // A page can set an attribute again: a console keeps the quiet level.
     const more = Object.entries({ ...d.attrs, ...page.attrs }).map(([k, v]) => ` ${k}="${v}"`).join('') + (R.motion ? ' data-motion-hold' : '');
     const attrs = `lang="en" ${tall ? `data-embedded data-frame="${id}" ` : ''}data-direction="${d.base ?? d.id}" data-page="${page.id}" data-colourway="${page.colourway}" data-theme="${item.theme}"${more}`;

@@ -506,3 +506,29 @@
   /* A head stays on one line. The title of a sheet does not. */
   [data-direction="survey"] .sheet-title { white-space: normal; }
 }
+
+/* Block 9: the unit plot. Its frame is the frame of each other plot. The hues
+   of the marks are the roles of the kit, in the colourway of the project. */
+[data-direction="survey"] {
+  .page[data-page="real-grid"] { --sheet: "G"; }
+  /* The count of the claim leads, and the label is quiet. */
+  .claim:has(> b) { font-weight: 400; }
+  .claim b { font-weight: 700; }
+  .chart-svg .unit-end { font-weight: 600; fill: var(--ink2); }
+  .units li { border-top: 1px solid var(--hairline); }
+  .units ol { border-bottom: 1px solid var(--hairline); }
+  /* The answer is the plate of the frame, so its place reads before a touch. */
+  .unit-answer { margin: 0 calc(var(--out) * -1); padding: calc(var(--u) * 3) var(--out); background: var(--band); }
+  .unit-answer > :only-child { grid-row: 1 / -1; align-self: center; font: italic 400 16px / 24px var(--font-note); color: var(--ink2); }
+}
+@media (min-width: 760px) {
+  /* A wide sheet has the room for the answer in two lines. */
+  [data-direction="survey"] .unit-answer:has(.btn) {
+    grid-template: 24px 24px / 1fr auto auto;
+    column-gap: calc(var(--u) * 6);
+    > .unit-mark, > .unit-title { grid-column: 1; }
+    > .unit-title + p { grid-area: 1 / 2 / 3 / 3; }
+    > .btn { grid-area: 1 / 3 / 3 / 4; }
+  }
+  [data-direction="survey"] .unit-answer { grid-template: 24px 24px / 1fr; }
+}

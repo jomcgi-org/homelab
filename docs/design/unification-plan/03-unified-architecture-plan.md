@@ -525,7 +525,7 @@ colour rule: the interface is ink, and colour belongs to data.
 | Turn | Page | A theme change cross-fades |
 | Arrive | Hero and the first screen | The blocks come in, in reading order |
 | Count | Stats, Meter | Each digit rolls to its value |
-| Plot | Chart | A line draws with a pen. Bars grow from the baseline |
+| Plot | Chart | A line draws with a pen. Bars grow from the baseline. A unit plot draws from its oldest square to its newest |
 | Route | Steps, Timeline | The route runs from waypoint to waypoint. Survey's grammar |
 | Fill | Meter | The cells fill in order |
 | Pin | Presence, Ballot | A new person or choice drops in |
@@ -554,8 +554,8 @@ Rules:
    offset carry each move. A small mark can also change its colour: a meter
    cell, a changed word, the mark of a selection. Height moves only when a row
    unfolds. Blur exists only at Lively, on the title, and it ends sharp.
-8. **Nothing lies under or over data**, except the scrub line while a reader
-   uses it.
+8. **Nothing lies under or over data**, except the scrub line or the ring of
+   the current square while a reader uses it.
 9. **A story is a document first.** Without script, in print, in an inline
    host and in a low window each figure is whole and stands above its steps.
    Scrub is off while a step holds parts of the figure back.
@@ -612,7 +612,7 @@ Each phase ships by itself. A later phase does not block an earlier one.
 
 | Phase | Outcome | Main work | Exit check |
 | --- | --- | --- | --- |
-| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D20 | Read the showcase and the rounds on a phone. D1 and D16 to D19 are done. D20 waits for the mock of round seven | Decisions recorded in `docs/visuals.md` |
+| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D20 | Read the showcase and the rounds on a phone. D1 and D16 to D19 are done. D20 waits for his verdict on the mock of round seven | Decisions recorded in `docs/visuals.md` |
 | P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
 | P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
 | P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
@@ -642,7 +642,9 @@ decision before P1.
 
 One more case needs a ruling. The lifecycle dial on `/factory` uses four hues
 that no colourway lists (`palette.css:53-56`). The guide caps a chart at three.
-The dial either gets a row here or moves to a listed colourway.
+The dial either gets a row here or moves to a listed colourway. Round seven
+shows one way under the cap: four states as two hues and a grey, each full or
+hollow.
 
 ## 12. Decisions for Joe
 
@@ -774,19 +776,24 @@ choice brings these rules to `docs/visuals.md`, to record in P1:
 The other options were roomy on every page and dense on every page.
 
 **D20. Does the story get a compact grid of its issues?** On 2026-12-23 Joe
-chose **a mock first**: round seven shows a compact grid beside the bars,
-and then he decides. Today's story page
-opens with one square for each of 1,367 issues, and on a phone the grid is
-about 1,000 px high. [Round six](survey-round-6.html) gives the same four
-counts in 240 px, with one bar and four ranked bars, and it loses the single
-issue ([the question](02-aesthetic-directions.md#round-six-three-real-pages)).
-A grid is a ninth chart form for the kit: one mark for each item. Its four
-states need four marks, and the guide caps a chart at three hues (section 11),
-so the mock must tell the states apart by shape and tint.
-1. A compact grid: the four counts, and squares small enough for one phone
-   screen.
-2. The bars are enough.
-3. The bars at the top, and the full grid of today further down the page.
+chose **a mock first**, and [round seven](survey-round-7.html) is that mock
+([how to judge it](02-aesthetic-directions.md#how-to-judge-round-seven)).
+Today's story page opens with one square for each of 1,367 issues, and on a
+phone the grid is about 1,000 px high. [Round six](survey-round-6.html) gave
+the same four counts in 240 px, with one bar and four ranked bars, and it
+lost the single issue. Round seven keeps both: the four counts as a key, and
+the squares in 255 px. The grid is a ninth chart form for the kit, a unit
+plot: one mark for each item. Its four states stay under the cap of three
+hues (section 11), because a state is a hue and a form. The creative lead
+recommends option 1
+([why](02-aesthetic-directions.md#round-seven-the-grid-of-the-story)).
+1. The grid with the colours of B: shipped work has the leading colour. On a
+   console the same piece takes the colours of C.
+2. The grid with the colours of C: only the open work has colour.
+3. The bars are enough.
+
+Before the mock, one more option was the bars at the top and the full grid
+of today further down the page.
 
 ### Before P4
 
@@ -851,6 +858,7 @@ the landing page, runbooks, the join page and two Grimoire themes.
 | The showcase's live host is a simulation | It shows the states. It proves nothing about Roam |
 | A sheet has one height | Round six: the sheet of a row with few facts is almost empty on a phone. Open. The sheet needs a height that follows its content, or the list must load the whole record |
 | A line has no time scale | Round six: a line puts its rows at equal steps, so a day that the data does not have takes no space. Open. The line form needs a time scale before P2 |
+| The grey of a unit plot | Round seven: the context grey of the Survey charts has 2.83:1 on the light ground, too weak for a ring of 1 px. The unit plot uses the line grey, with 4.03:1. That is more than the 3.17:1 of the Eosine pink, and the guide wants the focal data to have the most contrast. Open. P1 sets one grey for context marks, or a rule for thin marks |
 | Tabs without script | The console page of rounds one to five shows only one of its four tabs without script. The author contract now forbids it ([HOOKS.md](showcase-src/HOOKS.md#real-pages)). P2 fixes it in `house-3` |
 
 ## 14. What this folder already proves
@@ -893,8 +901,15 @@ the landing page, runbooks, the join page and two Grimoire themes.
   live pages again from the same pieces and the facts of today: a story, a
   work list with one issue, and a runbook. Real text broke ten things in the
   kit. The fixes and four new parts added 1.8 kB to the pieces. The real
-  checks passed 107 states with 0 failures: each number, title and sentence
-  agrees with the snapshot of the page of today. Each of 25 planted faults was
-  seen by its check. On a phone the story is 4,009 px long, and the page of
-  today is 6,114 px.
+  checks of that round passed 107 states with 0 failures: each number, title
+  and sentence agrees with the snapshot of the page of today. Each of its 25
+  planted faults was seen by its check. On a phone the story is 4,009 px
+  long, and the page of today is 6,114 px.
+- **The unit plot.** [survey-round-7.html](survey-round-7.html) draws one
+  square for each of 1,367 issues from a plain list, in 255 px on a phone.
+  The form added 6.4 kB to the pieces and 1.2 kB to the motion layer. With a
+  fourth real page the real checks passed 190 states with 0 failures: each
+  square agrees with its item, and a touch, the keys and the key give the
+  facts of the list. Each of 53 planted faults was seen by its check. On a
+  phone the story is 4,392 px long with the grid.
 - **The choice.** Joe chose Survey from the showcase, on a phone (D1).

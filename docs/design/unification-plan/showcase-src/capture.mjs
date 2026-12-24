@@ -5,8 +5,11 @@
 // It opens three public pages of jomcgi.dev, one after the other, with GET
 // only, and one runbook page of the harness on the loopback address. The
 // browser cannot reach any other host. --keep also writes the raw data there.
+//   node capture.mjs --units-from <dir>
+// writes only content/real-units.json, from a folder that --keep wrote, with
+// no browser and no network.
 import { createRequire } from 'node:module';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,10 +25,41 @@ const LIMIT = 450_000;
 const ROWS = 8;
 /** The markers of the content scan (projects/jomcgi-site/posts/public_content.py)
     that a title can hold. A row with one stays out of the picture and the facts. */
-const MARKER = /\b(?:node|brick)-\d+\b|op:\/\/|\.svc\.cluster\.local|s3:\/\/|vaults\/[\w-]+\/items\/|\.internal\b|\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)(?:\.\d{1,3}){2}\b/;
+const MARKER = /\b(?:node|brick)-\d+\b|\/tmp\/claude-\d+|op:\/\/|\.svc\.cluster\.local|s3:\/\/|vaults\/[\w-]+\/items\/|\.internal\b|\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)(?:\.\d{1,3}){2}\b/;
 
 const options = {};
 for (let args = process.argv.slice(2); args.length;) options[args.shift().replace(/^--/, '')] = args.shift();
+
+const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/** content/real-units.json: one array for each square of the grid of today, in
+    its order. A title with a marker stays empty, and the file counts it. */
+async function writeUnits({ url, at, squares, record }) {
+  let empty = 0;
+  const units = squares.map(([key, state]) => {
+    const issue = record(key), find = (kind) => issue.timeline.findLast((e) => e.kind === kind), merged = find('merged');
+    if (issue.state !== state) throw new Error(`${key} is ${state} in the grid and ${issue.state} in its record`);
+    const title = MARKER.test(issue.title) ? '' : issue.title;
+    if (!title) empty += 1;
+    return [key, state, title, day(issue.timeline.find((e) => e.kind === 'opened').at), ...(merged ? [day(merged.at)] : [])];
+  });
+  const head = { note: `Written by capture.mjs. One array for each square of the grid at the address, in its order: key, state, title, day opened, day merged. A title with a marker of the content scan is empty.`, url, at, count: units.length, emptyTitles: empty };
+  const text = `${JSON.stringify(head, null, 1).slice(0, -2)},\n "units": [\n${units.map((u) => JSON.stringify(u)).join(',\n')}\n]}\n`;
+  await writeFile(path.join(ROOT, 'content', 'real-units.json'), text);
+  console.log(`real-units.json ${units.length} units, ${empty} empty titles, ${text.length} bytes; marker in ${MARKER.exec(text) ?? 'no text'}`);
+}
+
+if (options['units-from']) {
+  const from = (name) => readFile(path.join(path.resolve(options['units-from']), name), 'utf8');
+  const [html, data, pages] = [await from('story.html'), JSON.parse(await from('data.json')), JSON.parse(await from('pages.json'))];
+  const { issues } = data['/data/factory/manifest.json'];
+  await writeUnits({
+    url: `${SITE}/factory`, at: pages.story.at, record: (key) => data[`/data/factory/${issues[key]}`],
+    squares: [...html.matchAll(/<a\b[^>]* data-key="([^"]+)" data-state="([^"]+)"/g)].map((m) => [m[1], m[2]]),
+  });
+  process.exit(0);
+}
+
 if (!options.runbook) throw new Error('--runbook takes the address of the runbook harness; see HOOKS.md "Real pages"');
 
 const browserRoot = process.env.SHOWCASE_BROWSER_ROOT;
@@ -129,8 +163,6 @@ const listOf = ({ tab }, id) => tab.evaluate((sel) => {
     rows: [...part.querySelectorAll('.records li')].map((li) => ({ key: li.querySelector('.key').textContent, title: li.querySelector('.record-title').textContent, end: li.querySelector('.record-meta').textContent })),
   };
 }, id);
-const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-
 try {
   const out = {}, facts = { note: 'Written by capture.mjs. The pages real-runbook, real-story and real-work take each fact from this file.' };
 
@@ -164,6 +196,7 @@ try {
   // A date reads as the axis of today prints it.
   for (const f of facts.story.figures) for (const row of f.rows) row[0] = row[0].replace(/(?:Week of )?(\d{4}-\d\d-\d\d)/, (_, iso) => day(iso));
   if (keep) await writeFile(path.join(keep, 'story.html'), await story.tab.evaluate(() => document.documentElement.outerHTML));
+  const squares = await story.tab.evaluate(() => [...document.querySelectorAll('.floor-grid a[data-key]')].map((a) => [a.dataset.key, a.dataset.state]));
   // One tap shows the rows of the first list that the page holds back.
   await story.tab.evaluate(() => [...document.querySelectorAll('button')].find((b) => /^Show all/.test(b.textContent) && b.closest('section').querySelector('#work-in-progress')).click());
   const progress = await listOf(story, '#work-in-progress');
@@ -176,6 +209,7 @@ try {
   const manifest = fetched.get('/data/factory/manifest.json');
   const record = (key) => fetched.get(`/data/factory/${manifest.issues[key]}`);
   const all = Object.keys(manifest.issues).map(record);
+  await writeUnits({ url: story.url, at: story.at, squares, record });
   const rounds = (issue) => issue.timeline.filter((e) => e.kind === 'review').length;
   const key = options.issue ?? all.find((i) => i.state === 'Shipped' && i.pullRequests.length === 1 && rounds(i) >= 3 && !MARKER.test(JSON.stringify(i))).key;
   const number = (k) => Number(k.split('-')[1]);

@@ -1,8 +1,8 @@
-// Writes the three real pages of round six from content/real-snapshot.json:
-// content/real-runbook.html, real-story.html and real-work.html. Each fact of
-// a page comes from the snapshot that capture.mjs wrote. See HOOKS.md "Real
-// pages".
-//   node real.mjs               write the three pages
+// Writes the real pages of rounds six and seven from content/real-snapshot.json
+// and content/real-units.json: content/real-runbook.html, real-story.html,
+// real-grid.html and real-work.html. Each fact of a page comes from the files
+// that capture.mjs wrote. See HOOKS.md "Real pages".
+//   node real.mjs               write the four pages
 //   node real.mjs real-story    write only this page
 // Run it after a capture, then build.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -96,6 +96,7 @@ ${fives.map(([t, v]) => `              <tr><th scope="row">${clock(t)}</th><td c
 /* ---- parts that two pages share ---- */
 const STATE = { Working: 'running', 'In review': 'review', Shipped: 'shipped', Stopped: 'stopped' };
 const issueUrl = (key) => `https://jomcgi.dev/factory/issues/${key}`, prUrl = (n) => `https://github.com/jomcgi-org/homelab/pull/${n}`;
+const units = JSON.parse(readFileSync(`${C}real-units.json`, 'utf8')).units;
 const link = (url, text, cls = '') => `<a${cls ? ` class="${cls}"` : ''} href="${url}" target="_blank" rel="noopener">${text}</a>`;
 function row(r, body) {
   const facts = r.merged ? `merged ${r.merged}` : `opened ${r.opened}`;
@@ -139,7 +140,39 @@ ${table(fig, attrs, opts)}
   };
   const burn = num(0, 'Scope and delivery'), end = burn.rows.at(-1);
   const rowsOf = (state) => f.work.rows.filter((r) => r.state === state).slice(0, 5);
-  put('real-story', `<main class="page" data-page="real-story">
+  const bars = `      <div class="split">
+      <div class="meter" data-value="${s.states.Shipped}" data-max="${f.work.total}" data-unit="issues"><p class="meter-label"><b>${s.project.label.split(' ')[0]}</b> ${s.project.label.split(' ').slice(1).join(' ')}</p></div>
+      <figure class="figure">
+        <table class="table" data-chart="hbars" data-focal="Shipped">
+          <caption>Issues by state</caption>
+          <thead><tr><th scope="col">State</th><th scope="col" class="num">Issues</th></tr></thead>
+          <tbody>
+${ranked.map(([k, v]) => `            <tr><th scope="row">${k}</th><td class="num">${v}</td></tr>`).join('\n')}
+          </tbody>
+        </table>
+      </figure>
+      </div>
+`;
+  // Each issue is one square of a unit plot, and one line of the list under it.
+  const grid = `      <figure class="figure">
+        <figcaption class="claim"><b>${s.project.label.split(' ')[0]}</b> ${s.project.label.split(' ').slice(1).join(' ')}</figcaption>
+        <table class="table" data-chart="units" data-list="issues" data-hint="Touch a square to read its issue.">
+          <caption>Issues by state</caption>
+          <thead><tr><th scope="col">State</th><th scope="col" class="num">Issues</th></tr></thead>
+          <tbody>
+${Object.entries(s.states).map(([k, v]) => `            <tr data-state="${STATE[k]}"><th scope="row">${k}</th><td class="num">${v}</td></tr>`).join('\n')}
+          </tbody>
+        </table>
+        <p class="source">${s.grid}</p>
+        <details class="units">
+          <summary><span>${f.work.total} issues</span><span class="chev" aria-hidden="true"></span></summary>
+          <ol id="issues">
+${units.map(([key, state, title, opened, merged]) => `<li class="unit-mark" data-state="${STATE[state]}">${link(issueUrl(key), key)} <b>${state}</b>${title && ` <span>${path(title)}</span>`} <small>opened ${opened}</small>${merged ? ` <small>merged ${merged}</small>` : ''}</li>`).join('\n')}
+          </ol>
+        </details>
+      </figure>
+`;
+  for (const [name, project] of [['real-story', bars], ['real-grid', grid]]) put(name, `<main class="page" data-page="${name}">
   <header class="hero">
     <p class="kicker"><span class="kicker-name">Factory</span> <span class="kicker-rev">jomcgi.dev</span></p>
     <h1><em>${s.title.split(' issues')[0]}</em> issues shipped.</h1>
@@ -154,19 +187,7 @@ ${table(fig, attrs, opts)}
   <section class="section">
     <div class="section-head quiet"><h2>The project</h2></div>
     <div class="section-body">
-      <div class="split">
-      <div class="meter" data-value="${s.states.Shipped}" data-max="${f.work.total}" data-unit="issues"><p class="meter-label"><b>${s.project.label.split(' ')[0]}</b> ${s.project.label.split(' ').slice(1).join(' ')}</p></div>
-      <figure class="figure">
-        <table class="table" data-chart="hbars" data-focal="Shipped">
-          <caption>Issues by state</caption>
-          <thead><tr><th scope="col">State</th><th scope="col" class="num">Issues</th></tr></thead>
-          <tbody>
-${ranked.map(([k, v]) => `            <tr><th scope="row">${k}</th><td class="num">${v}</td></tr>`).join('\n')}
-          </tbody>
-        </table>
-      </figure>
-      </div>
-    </div>
+${project}    </div>
   </section>
 
   <section class="section">

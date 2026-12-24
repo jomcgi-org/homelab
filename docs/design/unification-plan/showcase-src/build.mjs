@@ -2,7 +2,7 @@
 // Builds ../showcase.html (one self-contained file), the standalone
 // specimens in dist/ and dist/showcase-artifact.html, the same explorer for a
 // host that frames it at a fixed size. Then one page for each later round
-// (round2.json to round6.json). See HOOKS.md "Build and verify".
+// (round2.json to round7.json). See HOOKS.md "Build and verify".
 //   node build.mjs            build everything
 //   node build.mjs ink manual write only the dist/ specimens of these directions
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -15,9 +15,9 @@ const read = (...p) => readFile(path.join(ROOT, ...p), 'utf8');
 
 const PAGES = ['report', 'explainer', 'decision', 'console'];
 /** Pages that only a later round shows. Each is built when its file exists. */
-const MORE_PAGES = ['story', 'charts', 'real-story', 'real-work', 'real-runbook'];
+const MORE_PAGES = ['story', 'charts', 'real-story', 'real-grid', 'real-work', 'real-runbook'];
 /** Plate keeps one colourway per project, shown here as one per page. */
-const COLOURWAY = { report: 'jasper', explainer: 'peach', decision: 'russet', console: 'eosine', story: 'jasper', charts: 'jasper', 'real-story': 'eosine', 'real-work': 'eosine', 'real-runbook': 'eosine' };
+const COLOURWAY = { report: 'jasper', explainer: 'peach', decision: 'russet', console: 'eosine', story: 'jasper', charts: 'jasper', 'real-story': 'eosine', 'real-grid': 'eosine', 'real-work': 'eosine', 'real-runbook': 'eosine' };
 
 const kebab = (s) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
@@ -153,7 +153,7 @@ await writeFile(path.join(ROOT, 'dist', 'showcase-artifact.html'), framed);
 /* A later round: the same shell with another list. Each entry is one
    direction with more attributes on its root, such as a level of motion. A
    round can name its own pages, attributes that one page adds, and pictures
-   that stand in place of a page. */
+   that stand in place of a page. An entry can show another page under a tab. */
 /** The size of a WebP picture, from its first bytes. */
 function sizeOf(b) {
   if (b.toString('latin1', 12, 16) === 'VP8X') return { width: b.readUIntLE(24, 3) + 1, height: b.readUIntLE(27, 3) + 1 };
@@ -166,16 +166,17 @@ const picturesOf = async (round) => Object.fromEntries(await Promise.all(Object.
   return { ...words, width: width / 2, height: height / 2, src: `data:image/webp;base64,${bytes.toString('base64')}` };
 }))])));
 const pageData = (id, attrs) => ({ id, ...pages[id], colourway: COLOURWAY[id], html: content[id], ...(attrs ? { attrs } : {}) });
-for (const file of ['round2.json', 'round3.json', 'round4.json', 'round5.json', 'round6.json']) {
+for (const file of ['round2.json', 'round3.json', 'round4.json', 'round5.json', 'round6.json', 'round7.json']) {
   const text = await optional(file);
   if (!text) continue;
   const round = JSON.parse(text);
   const base = directions.find((d) => d.id === round.base);
-  const ids = (round.pages ?? PAGES).filter((id) => content[id]);
+  const ids = (round.pages ?? PAGES).filter((id) => content[id]), others = [...new Set(round.variants.flatMap((v) => Object.values(v.pages ?? {})))];
   const roundData = {
     round: round.round,
     ...(round.pictures ? { pictures: await picturesOf(round) } : {}),
     pages: ids.map((id) => pageData(id, round.pageAttrs?.[id])),
+    ...(others.length ? { others: Object.fromEntries(others.map((id) => [id, pageData(id, round.pageAttrs?.[id])])) } : {}),
     directions: round.variants.map((v) => ({ ...v, base: base.id, fonts: base.fonts })),
     base: { css: strip(base.css), grammar: strip(base.grammar) },
     pieces: data.pieces,

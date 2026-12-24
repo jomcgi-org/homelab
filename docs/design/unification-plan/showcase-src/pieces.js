@@ -172,6 +172,7 @@
       panel: num('--chart-panel-height', el.clientWidth < 480 ? 72 : 96),
       values: cssVar(el, '--chart-values', ''),
       few: cssVar(el, '--chart-ticks', '') === 'few',
+      units: num('--chart-units-height', el.clientWidth < 600 ? 260 : 130),
     };
   }
 
@@ -595,7 +596,73 @@
     if (n % cols) panels.append(scale);
   }
 
-  const DRAW = { line: drawLine, bars: drawBars, paired: drawBars, hbars: drawHBars, multiples: drawPanels };
+  /** Unit plot: a square for each item, as large as the height lets it be. */
+  function drawUnits(box, d, W, sw) {
+    const { units } = box.parentNode, { items, states, last } = units, p = new Plot(box, W, { ...sw, ground: 'none' });
+    let pitch = 12, rows;
+    do rows = Math.ceil((last + 1) / Math.floor(W / --pitch)); while (pitch > 4 && rows * pitch - 1 > sw.units);
+    const end = Math.floor(last / rows), low = rows * pitch;
+    // An edge of 1 px. CSS fills the square or leaves it hollow.
+    const square = (i, at = 0.5, side = pitch - 2) => `M${Math.floor(i / rows) * pitch + at} ${(i % rows) * pitch + at}h${side}v${side}h${-side}z`;
+    const draw = (to, state, d) => S(to, 'path', { class: 'unit unit-mark', 'data-state': state, d });
+    for (const { state } of states) draw(p.marks, state, items.map((it, i) => (it.state === state ? square(i) : '')).join(''));
+    const name = (i, x, anchor) => S(p.text, 'text', { class: 'unit-end', x, y: low + 15, 'text-anchor': anchor }, items[i].key);
+    name(0, 0);
+    name(last, (end + 1) * pitch - 1, 'end');
+    p.finish(low + 20);
+    p.svg.style = `width: ${W}px; max-width: 100%; height: auto`;
+    units.rows = rows;
+    /** The item at a point of the window, or the nearest one. */
+    units.at = (cx, cy) => {
+      const r = p.svg.getBoundingClientRect(), x = (cx - r.left) / pitch, y = (cy - r.top) / pitch;
+      const hold = (v, top) => Math.max(0, Math.min(top, Math.floor(v))), i = hold(x, end) * rows + hold(y, rows - 1);
+      return i <= last ? i : end && x - end < y - 1 - (last % rows) ? i - rows : last;
+    };
+    units.paint = () => {
+      const { now, only = false } = units;
+      states.forEach(({ state, button }, k) => {
+        button.setAttribute('aria-pressed', state === only);
+        p.marks.children[k].toggleAttribute('data-off', only && state !== only);
+      });
+      p.front.replaceChildren();
+      if (now < 0) return;
+      S(p.front, 'path', { class: 'unit-now', d: square(now, -4, pitch + 7) });
+      draw(p.front, items[now].state, square(now));
+    };
+    units.paint();
+  }
+  /** Its key is from the table, its answer from the list. */
+  function initUnits(box, table) {
+    const items = $$('li', document.getElementById(table.dataset.list)).map((li) => ({ li, state: li.dataset.state, key: $('a', li).textContent }));
+    const key = h('div', 'unit-key'), answer = h('div', 'unit-answer'), hint = h('p', '', table.dataset.hint);
+    const marked = (tag, state, ...parts) => { const el = h(tag, 'unit-mark'); el.dataset.state = state; el.append(...parts); return el; };
+    const states = $$('tbody tr', table).map((tr) => {
+      const { state } = tr.dataset, [name, count] = [...tr.cells].map((c) => c.textContent), button = marked('button', state, h('b', '', count), h('span', '', name));
+      button.onclick = () => { units.only = units.only !== state && state; units.paint(); };
+      key.append(button);
+      return { state, name, button };
+    });
+    const units = box.units = {
+      items, states, last: items.length - 1, now: -1,
+      /** Shows an item, or the hint for -1. It returns the words to say. */
+      show(i) {
+        units.now = i;
+        units.paint();
+        if (i < 0) return answer.replaceChildren(hint);
+        const { li, state, key: id } = items[i], { name } = states.find((s) => s.state === state), title = $('span', li)?.textContent ?? '';
+        const open = $('a', li).cloneNode(), days = $$('small', li).map((el) => el.textContent);
+        open.className = 'btn';
+        open.append(`Open ${id}`);
+        answer.replaceChildren(marked('p', state, h('b', '', name), h('code', '', id)), h('p', 'unit-title', title), h('p', '', days.join('\n')), open);
+        return [name, id, ...days, title].join(' · ');
+      },
+    };
+    answer.append(hint);
+    box.prepend(key);
+    $('.chart-plot', box).after(answer);
+  }
+
+  const DRAW = { line: drawLine, bars: drawBars, paired: drawBars, hbars: drawHBars, multiples: drawPanels, units: drawUnits };
 
   const redraws = [];
   function initChart(table) {
@@ -607,6 +674,7 @@
     const keep = h('div', 'chart-table vh');
     box.append(plot, keep);
     keep.append(table);
+    if (data.type === 'units') initUnits(box, table);
     let last = 0;
     const draw = () => {
       const width = Math.floor(box.clientWidth);
