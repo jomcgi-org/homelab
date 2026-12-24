@@ -3,6 +3,8 @@ pull path, the egress scanner pilot and the microVM sandbox class."""
 
 from __future__ import annotations
 
+import copy
+import functools
 import json
 import os
 import re
@@ -33,14 +35,19 @@ _UPSTREAM_AMD64 = {
 _SPIKE_NS = "substrate-microvm-spike"
 
 
-def _docs() -> list[dict]:
+@functools.cache
+def _docs_cached() -> tuple[dict, ...]:
     out = subprocess.run(
         [os.environ["KUSTOMIZE_BIN"], "build", str(_HERE)],
         capture_output=True,
         text=True,
         check=True,
     ).stdout
-    return [d for d in yaml.safe_load_all(out) if d]
+    return tuple(d for d in yaml.safe_load_all(out) if d)
+
+
+def _docs() -> list[dict]:
+    return copy.deepcopy(list(_docs_cached()))
 
 
 def _scanner() -> dict:

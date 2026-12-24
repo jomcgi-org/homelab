@@ -104,6 +104,7 @@ py_test(
     ],
     imports = ["."],
     main = "backtest_test.py",
+    shard_count = 3,
     target_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",

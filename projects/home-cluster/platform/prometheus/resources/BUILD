@@ -36,6 +36,7 @@ sh_test(
     data = glob(["rules/**/*.yml"]) + [
         "@promtool_3_15_1_linux_amd64//:binary",
     ],
+    shard_count = 4,
 )
 
 py_test(

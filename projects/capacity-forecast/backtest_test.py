@@ -53,6 +53,15 @@ def backtest(model, use):
 
 
 def main(config, weights):
+    shard_status = os.environ.get("TEST_SHARD_STATUS_FILE")
+    if shard_status:
+        with open(shard_status, "a", encoding="utf-8"):
+            pass
+    total_shards = int(os.environ.get("TEST_TOTAL_SHARDS", "1"))
+    shard_index = int(os.environ.get("TEST_SHARD_INDEX", "0"))
+    if total_shards < 1 or not (0 <= shard_index < total_shards):
+        raise ValueError(f"invalid shard {shard_index}/{total_shards}")
+
     with TemporaryDirectory() as folder:
         os.symlink(os.path.abspath(config), f"{folder}/config.json")
         os.symlink(os.path.abspath(weights), f"{folder}/model.safetensors")
@@ -67,11 +76,14 @@ def main(config, weights):
         "daily": 40 * day + noise(draw, 0.9, 4),
     }
     worse = []
-    for name, use in cases.items():
+    for index, (name, use) in enumerate(cases.items()):
         # Whole pages around 400 MiB, and one sample in 20 is missing.
+        # Advance the RNG for every case so sharded runs score identical series.
         use = np.round((400 + use) * 256) * 4096
         use[draw.random(SIZE) < 0.05] = np.nan
         use[: WEEK - DAY] = np.nan
+        if index % total_shards != shard_index:
+            continue
         exceeded, loss = backtest(model, use)
         print(f"{name}: loss {loss:.3f} MiB, use above {exceeded:.1%} of budgets")
         if not loss <= LIMITS[name]:
