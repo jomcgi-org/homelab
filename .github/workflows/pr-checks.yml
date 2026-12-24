@@ -331,9 +331,7 @@ jobs:
               --experimental_check_output_files --remote_download_toplevel \
               //projects/home-cluster/platform/network-policy:consumer_dns_inventory \
               //projects/factory/reviewer/cmd/check-invariants \
-              //bazel/tla:drift \
-              //bazel/tools/format/invariants:check_invariants \
-              //bazel/tools/format/doc_links:check_doc_links
+              //bazel/tla:drift
 
           # Run bazel_sync_check before parallel/query gates so workspace files
           # stay immutable while queries and linters read the tree.
@@ -404,10 +402,6 @@ jobs:
           spawn_parity_gate "check_readme_structure" \
             python3 ./bazel/tools/format/readme_structure/check_readme_structure.py
 
-          spawn_parity_gate "check_doc_links" \
-            env BUILD_WORKSPACE_DIRECTORY="${ws}" BUILD_WORKING_DIRECTORY="${ws}" \
-              ./bazel-bin/bazel/tools/format/doc_links/check_doc_links
-
           spawn_parity_gate "check_helm_deps" \
             python3 ./bazel/tools/format/helm_deps/check_helm_deps.py
 
@@ -434,9 +428,14 @@ jobs:
           '
 
           run_parity_gate "format_invariants" \
-            env PATH="${warm_bazel_bin}:${PATH}" BUILD_WORKSPACE_DIRECTORY="${ws}" BUILD_WORKING_DIRECTORY="${ws}" \
-              ./bazel-bin/bazel/tools/format/invariants/check_invariants \
+            env PATH="${warm_bazel_bin}:${PATH}" \
+              "${warm_bazel}" run "${common_nativelink_flags[@]}" \
+              //bazel/tools/format/invariants:check_invariants -- \
               --base "${merge_base}" --target origin/main
+
+          run_parity_gate "check_doc_links" \
+            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
+              //bazel/tools/format/doc_links:check_doc_links
 
           if [[ "${EVENT_NAME}" == "merge_group" ]]; then
             run_parity_gate "release_chart_tests" \

@@ -79,7 +79,11 @@ spec:
             - name: ATHENS_PROTOCOL_WORKERS
               value: "30"
             - name: ATHENS_GOGET_DIR
-              value: /tmp/goget
+              value: /tmp
+            - name: AWS_REQUEST_CHECKSUM_CALCULATION
+              value: when_required
+            - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+              value: when_required
             - name: ATHENS_SUM_DBS
               value: https://sum.golang.org
             - name: ATHENS_GO_BINARY_ENV_VARS
