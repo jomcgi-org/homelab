@@ -32,6 +32,14 @@ exports_files(["go.tar", "python.tar"])
 filegroup(name = "goproxy_layers", srcs = [])
 EOF
 
+ITSAPLAN_STUB="$TMPDIR_CHECK/itsaplan_web_inputs_stub"
+mkdir -p "$ITSAPLAN_STUB"
+: >"$ITSAPLAN_STUB/REPO.bazel"
+cat >"$ITSAPLAN_STUB/BUILD.bazel" <<'EOF'
+package(default_visibility = ["//visibility:public"])
+exports_files(["upstream.tar.gz", "runtime/bin/bun"])
+EOF
+
 OCI_STUB_FLAGS=()
 make_oci_stub() {
 	local repo_name="$1"
@@ -78,6 +86,7 @@ bazel_query_retry() {
 			--order_output=no \
 			"--override_repository=mandoline_layer=$MANDOLINE_STUB" \
 			"--override_repository=intsec_toolchain=$INTSEC_STUB" \
+			"--override_repository=itsaplan_web_inputs=$ITSAPLAN_STUB" \
 			"${OCI_STUB_FLAGS[@]}" \
 			2>"$stderr"; then
 			rm -f "$stderr"
