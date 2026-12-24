@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
+import re
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -80,7 +82,7 @@ _HEADER_SUFFIXES = (".bazel", ".bzl", ".WORKSPACE")
 _SCANNED_NAMES = BUILD_FILENAMES | {IMAGE_MANIFEST_FILENAME, PY_MANIFEST_FILENAME}
 _SCANNED_SUFFIXES = (".py", *_GO_SOURCE_SUFFIXES, *_HEADER_SUFFIXES)
 GO_SYNC_STAMP_PATH = "bazel/.sync-go.stamp"
-_GO_SYNC_STAMP_VERSION = "v1"
+_GO_SYNC_STAMP_VERSION = "v2"
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,8 @@ class SyncResult:
     missing_allowlist_entries: tuple[str, ...]
     overlapping_allowlist_entries: tuple[str, ...]
     check_only: bool
+    gazelle_mode: str = "full"
+    gazelle_dirs: tuple[str, ...] = ()
 
     @property
     def closed_world_ok(self) -> bool:
@@ -179,6 +183,356 @@ def _is_excluded_py_dir(rel_dir: str, exclude_dirs: Sequence[str]) -> bool:
         if rel_dir == ex or rel_dir.startswith(f"{ex}/"):
             return True
     return False
+
+
+@functools.lru_cache(maxsize=None)
+def _doublestar_to_regex(pattern: str) -> re.Pattern[str]:
+    """Compile a Gazelle doublestar glob pattern to an anchored regex."""
+    parts: list[str] = ["\\A"]
+    idx = 0
+    length = len(pattern)
+    while idx < length:
+        if pattern.startswith("**/", idx):
+            parts.append("(?:.*/)?")
+            idx += 3
+        elif pattern.startswith("/**", idx):
+            parts.append("(?:/.*)?")
+            idx += 3
+        elif pattern.startswith("**", idx):
+            parts.append(".*")
+            idx += 2
+        elif pattern[idx] == "*":
+            parts.append("[^/]*")
+            idx += 1
+        elif pattern[idx] == "?":
+            parts.append("[^/]")
+            idx += 1
+        else:
+            parts.append(re.escape(pattern[idx]))
+            idx += 1
+    parts.append("\\Z")
+    return re.compile("".join(parts))
+
+
+def _collect_gazelle_exclusions(
+    root: Path,
+    scan: WorkspaceScan,
+    extra_builds: dict[str, str] | None = None,
+) -> tuple[list[tuple[str, str]], set[str], list[str]]:
+    """Collect # gazelle:exclude, # gazelle:ignore, and .bazelignore rules."""
+    bazelignore_prefixes: list[str] = []
+    bazelignore = root / ".bazelignore"
+    if bazelignore.is_file():
+        try:
+            for raw_line in bazelignore.read_text(encoding="utf-8").splitlines():
+                entry = raw_line.strip().strip("/")
+                if entry and not entry.startswith("#"):
+                    bazelignore_prefixes.append(entry)
+        except OSError:
+            pass
+
+    build_sources: dict[str, str] = {}
+    for rel_path in sorted(scan.build_files - scan.gazelle_go_files):
+        if extra_builds and rel_path in extra_builds:
+            continue
+        try:
+            build_sources[rel_path] = (root / rel_path).read_text(encoding="utf-8")
+        except OSError:
+            continue
+    if extra_builds:
+        for rel_path, content in sorted(extra_builds.items()):
+            if Path(rel_path).name in BUILD_FILENAMES:
+                build_sources[rel_path] = content
+
+    excludes: list[tuple[str, str]] = []
+    ignored_dirs: set[str] = set()
+    for rel_path, content in sorted(build_sources.items()):
+        rel_dir = Path(rel_path).parent.as_posix()
+        if rel_dir == ".":
+            rel_dir = ""
+        for line in content.splitlines():
+            stripped = line.strip()
+            if stripped == "# gazelle:ignore":
+                ignored_dirs.add(rel_dir)
+            elif stripped.startswith("# gazelle:exclude "):
+                pat = stripped[len("# gazelle:exclude ") :].strip()
+                if pat:
+                    excludes.append((rel_dir, pat))
+
+    return excludes, ignored_dirs, bazelignore_prefixes
+
+
+def _is_gazelle_excluded_dir(
+    rel_dir: str,
+    excludes: Sequence[tuple[str, str]],
+    ignored_dirs: set[str],
+    bazelignore_prefixes: Sequence[str],
+) -> bool:
+    """Return True when Gazelle skips rel_dir during a normal repo walk."""
+    if rel_dir in ignored_dirs:
+        return True
+    for prefix in bazelignore_prefixes:
+        if rel_dir == prefix or rel_dir.startswith(f"{prefix}/"):
+            return True
+    for base, pat in excludes:
+        norm_pat = pat.strip("/")
+        if norm_pat == ".":
+            if not base or rel_dir == base or rel_dir.startswith(f"{base}/"):
+                return True
+            continue
+        if base:
+            if rel_dir == base or not rel_dir.startswith(f"{base}/"):
+                continue
+            sub = rel_dir[len(base) + 1 :]
+        else:
+            if not rel_dir:
+                continue
+            sub = rel_dir
+        regex = _doublestar_to_regex(norm_pat)
+        segments = sub.split("/")
+        for idx in range(1, len(segments) + 1):
+            if regex.match("/".join(segments[:idx])):
+                return True
+    return False
+
+
+def _extract_go_package_name(path: Path) -> str | None:
+    """Return the Go package identifier declared in a .go file, or None."""
+    try:
+        handle = open(path, encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    in_block_comment = False
+    with handle:
+        for raw_line in handle:
+            line = raw_line
+            while True:
+                line = line.lstrip()
+                if not line:
+                    break
+                if in_block_comment:
+                    end = line.find("*/")
+                    if end == -1:
+                        line = ""
+                        break
+                    in_block_comment = False
+                    line = line[end + 2 :]
+                    continue
+                if line.startswith("//"):
+                    line = ""
+                    break
+                if line.startswith("/*"):
+                    in_block_comment = True
+                    line = line[2:]
+                    continue
+                break
+            if not line:
+                continue
+            if line.startswith(("package ", "package\t")):
+                rest = line[len("package") :].lstrip()
+                for sep in ("//", "/*", ";"):
+                    pos = rest.find(sep)
+                    if pos != -1:
+                        rest = rest[:pos]
+                tokens = rest.split()
+                return tokens[0] if tokens else None
+            return None
+    return None
+
+
+def _group_go_source_files_by_dir(
+    go_source_files: frozenset[str],
+) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {}
+    for rel_path in sorted(go_source_files):
+        rel_dir = Path(rel_path).parent.as_posix()
+        if rel_dir == ".":
+            rel_dir = ""
+        grouped.setdefault(rel_dir, []).append(rel_path)
+    return grouped
+
+
+def _collect_go_dir_packages(
+    root: Path,
+    scan: WorkspaceScan,
+) -> dict[str, list[str]]:
+    """Map each Go/proto directory to its sorted unique Go package names."""
+    grouped = _group_go_source_files_by_dir(scan.go_source_files)
+    result: dict[str, list[str]] = {}
+    for rel_dir in sorted(scan.go_source_dirs):
+        pkgs: set[str] = set()
+        for rel_path in grouped.get(rel_dir, ()):
+            if rel_path.endswith(".go") and not rel_path.endswith("_test.go"):
+                pkg_name = _extract_go_package_name(root / rel_path)
+                if pkg_name is not None:
+                    pkgs.add(pkg_name)
+        result[rel_dir] = sorted(pkgs)
+    return result
+
+
+def _compute_go_global_stamp(
+    root: Path,
+    config: SyncConfig,
+    scan: WorkspaceScan,
+) -> str:
+    """Hash repo-wide Gazelle Go/proto inputs that can affect any overridden package."""
+    h = hashlib.sha256()
+    h.update(f"global:{_GO_SYNC_STAMP_VERSION}\0".encode("utf-8"))
+
+    go_mod_path = root / "go.mod"
+    if go_mod_path.is_file():
+        h.update(b"go_mod\0" + go_mod_path.read_bytes() + b"\0")
+    repo_cfg = render_go_repo_config(
+        root, naming_conventions=config.go_repo_naming_conventions
+    )
+    h.update(b"go_repo_config\0" + (repo_cfg or "").encode("utf-8") + b"\0")
+
+    go_overrides_src = root / "bazel/sync/go_overrides.py"
+    if go_overrides_src.is_file():
+        h.update(b"go_overrides_py\0" + go_overrides_src.read_bytes() + b"\0")
+
+    bazelignore = root / ".bazelignore"
+    if bazelignore.is_file():
+        try:
+            h.update(b"bazelignore\0" + bazelignore.read_bytes() + b"\0")
+        except OSError:
+            pass
+
+    h.update(b"directives\0")
+    manual_builds = scan.build_files - scan.gazelle_go_files - scan.generated_files
+    for rel_path in sorted(manual_builds):
+        full_path = root / rel_path
+        rel_dir = Path(rel_path).parent.as_posix()
+        if rel_dir == ".":
+            rel_dir = ""
+        try:
+            raw = full_path.read_bytes()
+        except OSError:
+            continue
+        if rel_dir in scan.go_source_dirs:
+            h.update(b"B:" + rel_path.encode("utf-8") + b"\0" + raw + b"\0")
+        else:
+            directives = [
+                line.strip()
+                for line in raw.splitlines()
+                if line.lstrip().startswith(b"# gazelle:")
+            ]
+            if directives:
+                h.update(
+                    b"D:"
+                    + rel_path.encode("utf-8")
+                    + b"\0"
+                    + b"\n".join(directives)
+                    + b"\0"
+                )
+    return h.hexdigest()
+
+
+def _compute_go_override_package_hash(
+    root: Path,
+    pkg_dir: str,
+    override_table: dict[str, object],
+    dir_source_files: Sequence[str],
+) -> str | None:
+    """Hash one overridden Go package's config, local *.go/*.proto files, and BUILD."""
+    build_path = root / pkg_dir / "BUILD" if pkg_dir else root / "BUILD"
+    try:
+        build_bytes = build_path.read_bytes()
+    except OSError:
+        return None
+    h = hashlib.sha256()
+    h.update(f"pkg:{_GO_SYNC_STAMP_VERSION}\0".encode("utf-8"))
+    override_json = json.dumps(override_table, sort_keys=True, separators=(",", ":"))
+    h.update(b"override\0" + override_json.encode("utf-8") + b"\0")
+    h.update(b"sources\0")
+    for rel_path in sorted(dir_source_files):
+        try:
+            raw = (root / rel_path).read_bytes()
+        except OSError:
+            return None
+        h.update(rel_path.encode("utf-8") + b"\0" + raw + b"\0")
+    h.update(b"build\0" + build_bytes + b"\0")
+    return h.hexdigest()
+
+
+def _load_go_sync_state(root: Path) -> dict[str, object] | None:
+    """Load the v2 JSON Go sync stamp if present and structurally valid."""
+    stamp_file = root / GO_SYNC_STAMP_PATH
+    if not stamp_file.is_file():
+        return None
+    try:
+        data = json.loads(stamp_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("version") != _GO_SYNC_STAMP_VERSION:
+        return None
+    if not isinstance(data.get("stamp"), str) or not data["stamp"]:
+        return None
+    if not isinstance(data.get("global"), str):
+        return None
+    if not isinstance(data.get("go_dir_packages"), dict):
+        return None
+    if not isinstance(data.get("packages"), dict):
+        return None
+    return data
+
+
+def _find_clean_and_removed_overridden_go(
+    root: Path,
+    config: SyncConfig,
+    scan: WorkspaceScan,
+    expected_paths: frozenset[str],
+    allowlist: frozenset[str],
+) -> tuple[frozenset[str], frozenset[str]]:
+    """Return (clean_overridden_dirs, removed_override_builds) relative to last stamp."""
+    prev = _load_go_sync_state(root)
+    if prev is None:
+        return frozenset(), frozenset()
+
+    if prev["global"] != _compute_go_global_stamp(root, config, scan):
+        return frozenset(), frozenset()
+
+    prev_go_dirs = prev["go_dir_packages"]
+    assert isinstance(prev_go_dirs, dict)
+    curr_go_dirs = _collect_go_dir_packages(root, scan)
+    for rel_dir, prev_pkgs in prev_go_dirs.items():
+        if rel_dir not in curr_go_dirs or curr_go_dirs[rel_dir] != prev_pkgs:
+            return frozenset(), frozenset()
+
+    prev_packages = prev["packages"]
+    assert isinstance(prev_packages, dict)
+    dir_sources = _group_go_source_files_by_dir(scan.go_source_files)
+
+    clean_dirs: set[str] = set()
+    for pkg_dir, table in sorted(config.go_packages.items()):
+        build_rel = f"{pkg_dir}/BUILD"
+        if (
+            build_rel not in scan.gazelle_go_files
+            or build_rel not in scan.build_files
+            or build_rel in expected_paths
+            or build_rel in allowlist
+            or not _dir_has_go_sources(root / pkg_dir)
+        ):
+            continue
+        prev_hash = prev_packages.get(pkg_dir)
+        if not isinstance(prev_hash, str):
+            continue
+        curr_hash = _compute_go_override_package_hash(
+            root, pkg_dir, table, dir_sources.get(pkg_dir, ())
+        )
+        if curr_hash is not None and curr_hash == prev_hash:
+            clean_dirs.add(pkg_dir)
+
+    removed_override_builds: set[str] = set()
+    for prev_pkg_dir in prev_packages:
+        if isinstance(prev_pkg_dir, str) and prev_pkg_dir not in config.go_packages:
+            build_rel = f"{prev_pkg_dir}/BUILD"
+            if build_rel in scan.gazelle_go_files:
+                removed_override_builds.add(build_rel)
+
+    return frozenset(clean_dirs), frozenset(removed_override_builds)
 
 
 def scan_workspace(workspace: Path) -> WorkspaceScan:
@@ -458,6 +812,16 @@ def sync_workspace(
                 if raw_bytes != patched_bytes:
                     to_stamp[rel_path] = patched_bytes
 
+    clean_overridden_dirs: frozenset[str] = frozenset()
+    removed_override_builds: frozenset[str] = frozenset()
+    if seed_go:
+        clean_overridden_dirs, removed_override_builds = (
+            _find_clean_and_removed_overridden_go(
+                root, config, scan, expected_paths, allowlist
+            )
+        )
+    clean_overridden_builds = frozenset(f"{d}/BUILD" for d in clean_overridden_dirs)
+
     gazelle_go_files = scan.gazelle_go_files | frozenset(to_stamp)
     valid_gazelle_go_files = frozenset(
         path
@@ -466,7 +830,13 @@ def sync_workspace(
         and path not in expected_paths
         and path not in allowlist
         and _dir_has_go_sources((root / path).parent)
-        and not (seed_go and path in go_override_by_build)
+        and not (
+            seed_go
+            and (
+                (path in go_override_by_build and path not in clean_overridden_builds)
+                or path in removed_override_builds
+            )
+        )
     )
     stale_gazelle_go_files = frozenset(
         path
@@ -514,6 +884,26 @@ def sync_workspace(
     created.sort()
     updated = sorted([*updated, *to_stamp])
 
+    gazelle_mode = "full"
+    gazelle_dirs: tuple[str, ...] = ()
+    if seed_go and clean_overridden_dirs:
+        excludes, ignored_dirs, bazelignore_prefixes = _collect_gazelle_exclusions(
+            root, scan, extra_builds=expected
+        )
+        target_dirs = sorted(
+            (rel_dir or ".")
+            for rel_dir in scan.go_source_dirs
+            if rel_dir not in clean_overridden_dirs
+            and not _is_gazelle_excluded_dir(
+                rel_dir, excludes, ignored_dirs, bazelignore_prefixes
+            )
+        )
+        if target_dirs:
+            gazelle_mode = "dirs"
+            gazelle_dirs = tuple(target_dirs)
+        else:
+            gazelle_mode = "skip"
+
     result = SyncResult(
         created=tuple(created),
         updated=tuple(updated),
@@ -523,6 +913,8 @@ def sync_workspace(
         missing_allowlist_entries=missing_allowlist_entries,
         overlapping_allowlist_entries=overlapping_allowlist_entries,
         check_only=check,
+        gazelle_mode=gazelle_mode,
+        gazelle_dirs=gazelle_dirs,
     )
 
     if check or not result.closed_world_ok:
@@ -544,16 +936,12 @@ def sync_workspace(
     return result
 
 
-def compute_go_sync_stamp(
-    workspace: Path,
-    *,
-    config_path: Path | None = None,
+def _compute_go_sync_stamp_from_scan(
+    root: Path,
+    config: SyncConfig,
+    scan: WorkspaceScan,
 ) -> str:
     """Compute a hermetic SHA-256 stamp of all Gazelle Go/proto inputs and outputs."""
-    root = workspace.resolve()
-    config = load_config(root, config_path=config_path)
-    scan = scan_workspace(root)
-
     h = hashlib.sha256()
     h.update(f"version:{_GO_SYNC_STAMP_VERSION}\0".encode("utf-8"))
 
@@ -626,6 +1014,43 @@ def compute_go_sync_stamp(
     return h.hexdigest()
 
 
+def compute_go_sync_stamp(
+    workspace: Path,
+    *,
+    config_path: Path | None = None,
+) -> str:
+    """Compute a hermetic SHA-256 stamp of all Gazelle Go/proto inputs and outputs."""
+    root = workspace.resolve()
+    config = load_config(root, config_path=config_path)
+    scan = scan_workspace(root)
+    return _compute_go_sync_stamp_from_scan(root, config, scan)
+
+
+def _compute_go_sync_state(
+    root: Path,
+    config: SyncConfig,
+    scan: WorkspaceScan,
+) -> dict[str, object]:
+    dir_sources = _group_go_source_files_by_dir(scan.go_source_files)
+    packages: dict[str, str] = {}
+    for pkg_dir, table in sorted(config.go_packages.items()):
+        build_rel = f"{pkg_dir}/BUILD"
+        if build_rel not in scan.gazelle_go_files:
+            continue
+        pkg_hash = _compute_go_override_package_hash(
+            root, pkg_dir, table, dir_sources.get(pkg_dir, ())
+        )
+        if pkg_hash is not None:
+            packages[pkg_dir] = pkg_hash
+    return {
+        "version": _GO_SYNC_STAMP_VERSION,
+        "stamp": _compute_go_sync_stamp_from_scan(root, config, scan),
+        "global": _compute_go_global_stamp(root, config, scan),
+        "go_dir_packages": _collect_go_dir_packages(root, scan),
+        "packages": packages,
+    }
+
+
 def go_sync_stamp_matches(
     workspace: Path,
     *,
@@ -633,16 +1058,10 @@ def go_sync_stamp_matches(
 ) -> bool:
     """Return True when GO_SYNC_STAMP_PATH exists and matches current Go/proto state."""
     root = workspace.resolve()
-    stamp_file = root / GO_SYNC_STAMP_PATH
-    if not stamp_file.is_file():
+    recorded = _load_go_sync_state(root)
+    if recorded is None:
         return False
-    try:
-        recorded = stamp_file.read_text(encoding="utf-8").strip()
-    except OSError:
-        return False
-    if not recorded:
-        return False
-    return recorded == compute_go_sync_stamp(root, config_path=config_path)
+    return recorded["stamp"] == compute_go_sync_stamp(root, config_path=config_path)
 
 
 def write_go_sync_stamp(
@@ -652,9 +1071,15 @@ def write_go_sync_stamp(
 ) -> str:
     """Write the current Go/proto sync stamp (no-op write when unchanged)."""
     root = workspace.resolve()
-    stamp = compute_go_sync_stamp(root, config_path=config_path)
+    config = load_config(root, config_path=config_path)
+    scan = scan_workspace(root)
+    state = _compute_go_sync_state(root, config, scan)
+    stamp = state["stamp"]
+    assert isinstance(stamp, str)
     stamp_file = root / GO_SYNC_STAMP_PATH
-    desired = f"{stamp}\n".encode("utf-8")
+    desired = (json.dumps(state, sort_keys=True, separators=(",", ":")) + "\n").encode(
+        "utf-8"
+    )
     if stamp_file.is_file() and stamp_file.read_bytes() == desired:
         return stamp
     stamp_file.parent.mkdir(parents=True, exist_ok=True)
@@ -765,7 +1190,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--seed-go",
         action="store_true",
-        help="Delete stale ephemeral Go BUILD files and sync generated Bazel files before Gazelle.",
+        help="Delete stale or dirty ephemeral Go BUILD files and sync generated Bazel files before Gazelle.",
+    )
+    parser.add_argument(
+        "--print-gazelle-dirs",
+        action="store_true",
+        help="With --seed-go, print the Gazelle update plan (full, skip, or dirs) to stdout and the report to stderr.",
     )
     parser.add_argument(
         "--post-gazelle",
@@ -790,18 +1220,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.check and (
-        args.seed_go or args.post_gazelle or args.check_go_stamp or args.write_go_stamp
+        args.seed_go
+        or args.post_gazelle
+        or args.check_go_stamp
+        or args.write_go_stamp
+        or args.print_gazelle_dirs
     ):
         print(
             "bazel-sync: error: --check cannot be combined with --seed-go, "
-            "--post-gazelle, --check-go-stamp, or --write-go-stamp",
+            "--post-gazelle, --check-go-stamp, --write-go-stamp, or --print-gazelle-dirs",
             file=sys.stderr,
         )
         return 2
-    if args.check_go_stamp and (args.seed_go or args.post_gazelle):
+    if args.check_go_stamp and (
+        args.seed_go or args.post_gazelle or args.print_gazelle_dirs
+    ):
         print(
             "bazel-sync: error: --check-go-stamp cannot be combined with "
-            "--seed-go or --post-gazelle",
+            "--seed-go, --post-gazelle, or --print-gazelle-dirs",
+            file=sys.stderr,
+        )
+        return 2
+    if args.print_gazelle_dirs and (not args.seed_go or args.post_gazelle):
+        print(
+            "bazel-sync: error: --print-gazelle-dirs requires --seed-go without --post-gazelle",
             file=sys.stderr,
         )
         return 2
@@ -831,6 +1273,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     report = format_report(result)
+    if args.print_gazelle_dirs:
+        if report:
+            print(report, file=sys.stderr)
+        if not result.ok:
+            return 1
+        print(result.gazelle_mode, file=sys.stdout)
+        for rel_dir in result.gazelle_dirs:
+            print(rel_dir, file=sys.stdout)
+        return 0
+
     stream = sys.stdout if result.ok else sys.stderr
     if report:
         print(report, file=stream)

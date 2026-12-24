@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -2528,11 +2529,349 @@ go_library(
             for bad_flags in (
                 ["--check", "--check-go-stamp"],
                 ["--check", "--write-go-stamp"],
+                ["--check", "--print-gazelle-dirs"],
                 ["--check-go-stamp", "--seed-go"],
                 ["--check-go-stamp", "--post-gazelle"],
+                ["--check-go-stamp", "--print-gazelle-dirs"],
+                ["--print-gazelle-dirs"],
+                ["--seed-go", "--post-gazelle", "--print-gazelle-dirs"],
             ):
                 with redirect_stderr(io.StringIO()):
                     self.assertEqual(main(["--workspace", str(root), *bad_flags]), 2)
+
+    def test_seed_go_preserves_unchanged_overridden_go_builds_end_to_end(self) -> None:
+        def raw_go_build(pkg: str, srcs: Sequence[str]) -> str:
+            srcs_rendered = ", ".join(f'"{src}"' for src in srcs)
+            return (
+                'load("@rules_go//go:def.bzl", "go_library")\n'
+                "\n"
+                "go_library(\n"
+                f'    name = "{pkg}",\n'
+                f"    srcs = [{srcs_rendered}],\n"
+                f'    importpath = "github.com/example/demo/projects/{pkg}",\n'
+                '    visibility = ["//visibility:public"],\n'
+                ")\n"
+            )
+
+        def simulate_gazelle(root: Path, mode: str, dirs: Sequence[str]) -> None:
+            targets = (
+                sorted(
+                    p.parent.relative_to(root).as_posix()
+                    for p in root.rglob("*.go")
+                    if not p.relative_to(root)
+                    .as_posix()
+                    .startswith("bazel/tla/testdata/")
+                    and p.parent.relative_to(root).as_posix() != "projects/ignored"
+                )
+                if mode == "full"
+                else list(dirs)
+            )
+            for rel_dir in sorted(set(targets)):
+                go_files = sorted(
+                    p.name for p in (root / rel_dir).glob("*.go") if p.is_file()
+                )
+                if not go_files:
+                    continue
+                pkg = Path(rel_dir).name
+                build_path = root / rel_dir / "BUILD"
+                raw = raw_go_build(pkg, go_files)
+                if not build_path.is_file() or not build_path.read_text(
+                    encoding="utf-8"
+                ).endswith(raw):
+                    build_path.write_text(raw, encoding="utf-8")
+
+        def run_seed_with_plan(root: Path) -> tuple[str, list[str]]:
+            out = io.StringIO()
+            err = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = main(
+                    ["--workspace", str(root), "--seed-go", "--print-gazelle-dirs"]
+                )
+            self.assertEqual(rc, 0, err.getvalue())
+            lines = out.getvalue().splitlines()
+            self.assertTrue(lines)
+            return lines[0], lines[1:]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "bazel.toml",
+                """[sync]
+generated_module = "bazel/generated.MODULE.bazel"
+allow_manual_build_files = ["BUILD", "bazel/tla/BUILD", "projects/ignored/BUILD"]
+
+[go.packages."projects/alpha"]
+lib_testonly = true
+
+[go.packages."projects/beta"]
+lib_testonly = true
+exports_files = ["beta.go"]
+""",
+            )
+            _write(root, "BUILD", "# gazelle:prefix github.com/example/demo\n")
+            _write(root, "MODULE.bazel", 'module(name = "demo")\n')
+            _write(root, "go.mod", "module github.com/example/demo\n")
+            _write(root, "bazel/tla/BUILD", "# gazelle:exclude testdata\n")
+            _write(root, "bazel/tla/testdata/anchors/sample.go", "package anchors\n")
+            _write(root, "projects/ignored/BUILD", "# gazelle:ignore\n")
+            _write(root, "projects/ignored/ignored.go", "package ignored\n")
+            _write(root, "projects/alpha/alpha.go", "package alpha\n")
+            _write(root, "projects/beta/beta.go", "package beta\n")
+            _write(root, "projects/plain/plain.go", "package plain\n")
+
+            # Cold sync: no stamp yet -> full Gazelle mode, patches and writes v2 stamp.
+            mode, dirs = run_seed_with_plan(root)
+            self.assertEqual(mode, "full")
+            self.assertEqual(dirs, [])
+            simulate_gazelle(root, mode, dirs)
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        ["--workspace", str(root), "--post-gazelle", "--write-go-stamp"]
+                    ),
+                    0,
+                )
+            self.assertTrue(sync_workspace(root, check=True).ok)
+
+            alpha_build = root / "projects/alpha/BUILD"
+            beta_build = root / "projects/beta/BUILD"
+            old_ns = 1_700_000_000_000_000_000
+            os.utime(alpha_build, ns=(old_ns, old_ns))
+            os.utime(beta_build, ns=(old_ns, old_ns))
+            alpha_before = alpha_build.stat()
+            beta_before = beta_build.stat()
+
+            # 1. Editing an unrelated Go package keeps all overridden Go BUILD files
+            #    untouched (same inode, ctime, and mtime).
+            _write(root, "projects/plain/plain.go", "package plain\n// edited\n")
+            mode, dirs = run_seed_with_plan(root)
+            self.assertEqual(mode, "dirs")
+            self.assertEqual(dirs, ["projects/plain"])
+            self.assertTrue(alpha_build.is_file())
+            self.assertTrue(beta_build.is_file())
+            simulate_gazelle(root, mode, dirs)
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        ["--workspace", str(root), "--post-gazelle", "--write-go-stamp"]
+                    ),
+                    0,
+                )
+            self.assertEqual(alpha_build.stat().st_ino, alpha_before.st_ino)
+            self.assertEqual(alpha_build.stat().st_ctime_ns, alpha_before.st_ctime_ns)
+            self.assertEqual(alpha_build.stat().st_mtime_ns, alpha_before.st_mtime_ns)
+            self.assertEqual(beta_build.stat().st_ino, beta_before.st_ino)
+            self.assertEqual(beta_build.stat().st_ctime_ns, beta_before.st_ctime_ns)
+            self.assertEqual(beta_build.stat().st_mtime_ns, beta_before.st_mtime_ns)
+            self.assertTrue(sync_workspace(root, check=True).ok)
+
+            # 2. Editing one overridden package regenerates ONLY that package with an
+            #    updated mtime while keeping sibling overridden BUILD untouched.
+            _write(root, "projects/beta/extra.go", "package beta\n")
+            mode, dirs = run_seed_with_plan(root)
+            self.assertEqual(mode, "dirs")
+            self.assertEqual(dirs, ["projects/beta", "projects/plain"])
+            self.assertTrue(alpha_build.is_file())
+            self.assertFalse(beta_build.exists())
+            simulate_gazelle(root, mode, dirs)
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        ["--workspace", str(root), "--post-gazelle", "--write-go-stamp"]
+                    ),
+                    0,
+                )
+            self.assertIn('"extra.go"', beta_build.read_text(encoding="utf-8"))
+            self.assertGreater(beta_build.stat().st_mtime_ns, old_ns)
+            self.assertEqual(alpha_build.stat().st_ino, alpha_before.st_ino)
+            self.assertEqual(alpha_build.stat().st_ctime_ns, alpha_before.st_ctime_ns)
+            self.assertEqual(alpha_build.stat().st_mtime_ns, alpha_before.st_mtime_ns)
+            self.assertTrue(sync_workspace(root, check=True).ok)
+
+            # 3. Removing one [go.packages] override deletes and regenerates ONLY that
+            #    BUILD without stale overrides, while keeping alpha untouched.
+            _write(
+                root,
+                "bazel.toml",
+                """[sync]
+generated_module = "bazel/generated.MODULE.bazel"
+allow_manual_build_files = ["BUILD", "bazel/tla/BUILD", "projects/ignored/BUILD"]
+
+[go.packages."projects/alpha"]
+lib_testonly = true
+""",
+            )
+            mode, dirs = run_seed_with_plan(root)
+            self.assertEqual(mode, "dirs")
+            self.assertEqual(dirs, ["projects/beta", "projects/plain"])
+            self.assertTrue(alpha_build.is_file())
+            self.assertFalse(beta_build.exists())
+            simulate_gazelle(root, mode, dirs)
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        ["--workspace", str(root), "--post-gazelle", "--write-go-stamp"]
+                    ),
+                    0,
+                )
+            beta_text = beta_build.read_text(encoding="utf-8")
+            self.assertNotIn("testonly = True", beta_text)
+            self.assertNotIn("exports_files(", beta_text)
+            self.assertEqual(alpha_build.stat().st_ino, alpha_before.st_ino)
+            self.assertEqual(alpha_build.stat().st_ctime_ns, alpha_before.st_ctime_ns)
+            self.assertEqual(alpha_build.stat().st_mtime_ns, alpha_before.st_mtime_ns)
+            self.assertTrue(sync_workspace(root, check=True).ok)
+
+            # 4. Adding a new Go package and a *_test.go (package plain_test) file keeps
+            #    clean overridden BUILD untouched and targets the new directory.
+            _write(root, "projects/fresh/fresh.go", "package fresh\n")
+            _write(root, "projects/plain/plain_test.go", "package plain_test\n")
+            mode, dirs = run_seed_with_plan(root)
+            self.assertEqual(mode, "dirs")
+            self.assertEqual(
+                dirs, ["projects/beta", "projects/fresh", "projects/plain"]
+            )
+            simulate_gazelle(root, mode, dirs)
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        ["--workspace", str(root), "--post-gazelle", "--write-go-stamp"]
+                    ),
+                    0,
+                )
+            self.assertTrue((root / "projects/fresh/BUILD").is_file())
+            self.assertEqual(alpha_build.stat().st_ino, alpha_before.st_ino)
+            self.assertEqual(alpha_build.stat().st_ctime_ns, alpha_before.st_ctime_ns)
+            self.assertEqual(alpha_build.stat().st_mtime_ns, alpha_before.st_mtime_ns)
+            self.assertTrue(sync_workspace(root, check=True).ok)
+
+            # 5. Removing all *.go files deletes the stale Go BUILD and closed-world
+            #    checks still pass after sync.
+            (root / "projects/fresh/fresh.go").unlink()
+            mode, dirs = run_seed_with_plan(root)
+            self.assertEqual(mode, "full")
+            self.assertFalse((root / "projects/fresh/BUILD").exists())
+            simulate_gazelle(root, mode, dirs)
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        ["--workspace", str(root), "--post-gazelle", "--write-go-stamp"]
+                    ),
+                    0,
+                )
+            self.assertTrue(sync_workspace(root, check=True).ok)
+            # Only the gitignored stamp lives under bazel/ besides generated outputs.
+            hidden_bazel = sorted(
+                p.relative_to(root).as_posix()
+                for p in (root / "bazel").iterdir()
+                if p.name.startswith(".")
+            )
+            self.assertEqual(hidden_bazel, [GO_SYNC_STAMP_PATH])
+
+    def test_seed_go_global_invalidation_skip_mode_and_v1_stamp_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            go_build = self._make_go_workspace(root)
+
+            # Initial sync writes v2 stamp.
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        ["--workspace", str(root), "--post-gazelle", "--write-go-stamp"]
+                    ),
+                    0,
+                )
+
+            # When the only Go directory is a clean overridden package, --seed-go emits
+            # skip mode and leaves the BUILD untouched.
+            before = go_build.stat()
+            seeded = sync_workspace(root, seed_go=True)
+            self.assertTrue(seeded.ok)
+            self.assertEqual(seeded.deleted, ())
+            self.assertEqual(seeded.gazelle_mode, "skip")
+            self.assertEqual(seeded.gazelle_dirs, ())
+            self.assertEqual(go_build.stat().st_ino, before.st_ino)
+            self.assertEqual(go_build.stat().st_mtime_ns, before.st_mtime_ns)
+
+            # A legacy v1 plain-text stamp misses and triggers full re-seeding.
+            (root / GO_SYNC_STAMP_PATH).write_text("deadbeef\n", encoding="utf-8")
+            self.assertFalse(go_sync_stamp_matches(root))
+            v1_seed = sync_workspace(root, seed_go=True)
+            self.assertTrue(v1_seed.ok)
+            self.assertEqual(v1_seed.gazelle_mode, "full")
+            self.assertIn("projects/demo/BUILD", v1_seed.deleted)
+            self.assertFalse(go_build.exists())
+
+            # Restore and re-stamp, then verify a global go.mod change falls back to full.
+            self._make_go_workspace(root)
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        ["--workspace", str(root), "--post-gazelle", "--write-go-stamp"]
+                    ),
+                    0,
+                )
+            _write(
+                root,
+                "go.mod",
+                "module github.com/example/demo\n\nrequire github.com/google/uuid v1.7.0\n",
+            )
+            mod_seed = sync_workspace(root, seed_go=True)
+            self.assertTrue(mod_seed.ok)
+            self.assertEqual(mod_seed.gazelle_mode, "full")
+            self.assertIn("projects/demo/BUILD", mod_seed.deleted)
+
+            # Restore and re-stamp, then verify .bazelignore excludes directories from dirs.
+            self._make_go_workspace(root)
+            _write(root, ".bazelignore", "vendor_ignored\n")
+            _write(root, "vendor_ignored/sub/x.go", "package sub\n")
+            _write(root, "projects/other/other.go", "package other\n")
+            _write(
+                root,
+                "projects/other/BUILD",
+                f'{GAZELLE_GO_HEADER}\nload("@rules_go//go:def.bzl", "go_library")\n',
+            )
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        ["--workspace", str(root), "--post-gazelle", "--write-go-stamp"]
+                    ),
+                    0,
+                )
+            _write(root, "projects/other/other.go", "package other\n// changed\n")
+            ignore_seed = sync_workspace(root, seed_go=True)
+            self.assertTrue(ignore_seed.ok)
+            self.assertEqual(ignore_seed.gazelle_mode, "dirs")
+            self.assertEqual(ignore_seed.gazelle_dirs, ("projects/other",))
+
+            # Renaming a Go package declaration invalidates global and falls back to full.
+            _write(root, "projects/other/other.go", "package renamed\n")
+            rename_seed = sync_workspace(root, seed_go=True)
+            self.assertTrue(rename_seed.ok)
+            self.assertEqual(rename_seed.gazelle_mode, "full")
+            self.assertIn("projects/demo/BUILD", rename_seed.deleted)
+
+            # Tampering with an overridden Go BUILD on disk forces ONLY that package to re-seed.
+            self._make_go_workspace(root)
+            _write(root, "projects/other/other.go", "package other\n")
+            _write(
+                root,
+                "projects/other/BUILD",
+                f'{GAZELLE_GO_HEADER}\nload("@rules_go//go:def.bzl", "go_library")\n',
+            )
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        ["--workspace", str(root), "--post-gazelle", "--write-go-stamp"]
+                    ),
+                    0,
+                )
+            go_build.write_bytes(go_build.read_bytes() + b"# tampered\n")
+            tamper_seed = sync_workspace(root, seed_go=True)
+            self.assertTrue(tamper_seed.ok)
+            self.assertIn("projects/demo/BUILD", tamper_seed.deleted)
+            self.assertFalse(go_build.exists())
 
 
 if __name__ == "__main__":
