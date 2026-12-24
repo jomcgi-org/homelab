@@ -1,7 +1,8 @@
 # NativeLink v1.10.3 CAS, Action Cache and SimpleScheduler (HOME-2495, HOME-2497).
 # Disk usage is bounded by NativeLink's LRU eviction policies in server.json5
-# (16 GiB LZ4-compressed CAS + 1 GiB build AC + 256 MiB Remote Asset AC on a
-# 20 GiB local-path PVC), tiered to Garage S3 (nativelink-cas) via fast_slow.
+# (6 GiB local small CAS + 10 GiB S3-tiered large CAS + 1 GiB build AC +
+# 256 MiB Remote Asset AC on a 20 GiB local-path PVC), with >= 256 KiB CAS
+# objects and AC_ASSET_STORE tiered to Garage S3 (nativelink-cas).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -215,6 +216,11 @@ spec:
               containerPort: 50061
             - name: pr-worker-api
               containerPort: 50062
+          startupProbe:
+            tcpSocket:
+              port: grpc
+            periodSeconds: 5
+            failureThreshold: 36
           readinessProbe:
             tcpSocket:
               port: grpc
@@ -227,11 +233,11 @@ spec:
             periodSeconds: 20
           resources:
             requests:
-              cpu: 200m
-              memory: 512Mi
+              cpu: 500m
+              memory: 1Gi
             limits:
-              cpu: "2"
-              memory: 2Gi
+              cpu: "4"
+              memory: 4Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

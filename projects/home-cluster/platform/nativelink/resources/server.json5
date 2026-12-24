@@ -1,9 +1,9 @@
 // NativeLink v1.10.3 CAS + AC + isolated TRUSTED/PR schedulers + S3 tiering
 // (HOME-2495, HOME-2497).
 // Strict disk LRU caps keep total local PVC usage under 17.25 GiB on the
-// 20 GiB PVC (16 GiB LZ4 CAS + 1 GiB build AC + 256 MiB Remote Asset AC),
-// backed by Garage S3 (nativelink-cas) for durable warm external downloads
-// and build CAS spillover.
+// 20 GiB PVC (6 GiB <256 KiB local CAS + 10 GiB >=256 KiB S3-tiered CAS +
+// 1 GiB build AC + 256 MiB Remote Asset AC), backed by Garage S3
+// (nativelink-cas) for durable warm external downloads and large CAS objects.
 //
 // Trust boundary:
 //   - CAS_MAIN_STORE wraps the backend in `verify` (verify_size + verify_hash)
@@ -26,19 +26,46 @@
         verify_size: true,
         verify_hash: true,
         backend: {
-          compression: {
-            compression_algorithm: {
-              lz4: {},
-            },
-            backend: {
-              fast_slow: {
-                fast: {
+          size_partitioning: {
+            // Keep < 256 KiB compiler/action/metadata CAS blobs on local NVMe
+            // PVC only so high-concurrency builds never stall on tiny S3 RPCs;
+            // tier >= 256 KiB blobs (external dependency archives from
+            // bb-remote-asset, toolchains, large binaries) to Garage S3 with
+            // exact Content-Length (compression on local fast tier only).
+            size: 262144,
+            lower_store: {
+              compression: {
+                compression_algorithm: {
+                  lz4: {},
+                },
+                backend: {
                   filesystem: {
                     content_path: "/var/lib/nativelink/cas/content",
                     temp_path: "/var/lib/nativelink/cas/tmp",
                     eviction_policy: {
-                      // 16 GiB hard LRU cap on compressed CAS objects on local PVC.
-                      max_bytes: 17179869184,
+                      // 6 GiB hard LRU cap on compressed < 256 KiB CAS blobs on local PVC.
+                      max_bytes: 6442450944,
+                    },
+                  },
+                },
+              },
+            },
+            upper_store: {
+              fast_slow: {
+                fast: {
+                  compression: {
+                    compression_algorithm: {
+                      lz4: {},
+                    },
+                    backend: {
+                      filesystem: {
+                        content_path: "/var/lib/nativelink/cas-large/content",
+                        temp_path: "/var/lib/nativelink/cas-large/tmp",
+                        eviction_policy: {
+                          // 10 GiB hard LRU cap on compressed >= 256 KiB CAS blobs on local PVC.
+                          max_bytes: 10737418240,
+                        },
+                      },
                     },
                   },
                 },
@@ -52,17 +79,17 @@
                     bucket: "${BUCKET}",
                     access_key_id: "${AWS_ACCESS_KEY_ID}",
                     secret_access_key: "${AWS_SECRET_ACCESS_KEY}",
-                    key_prefix: "cas/",
+                    key_prefix: "cas-large/",
                     // 25 days: 5-day safety buffer before Garage's 30-day lifecycle expiry.
                     consider_expired_after_s: 2160000,
-                    max_concurrent_requests: 64,
-                    max_concurrent_reads: 32,
+                    max_concurrent_requests: 32,
+                    max_concurrent_reads: 16,
                     retry: {
                       max_retries: 6,
                       delay: 0.3,
                       jitter: 0.5,
                     },
-                    multipart_max_concurrent_uploads: 8,
+                    multipart_max_concurrent_uploads: 4,
                   },
                 },
               },
