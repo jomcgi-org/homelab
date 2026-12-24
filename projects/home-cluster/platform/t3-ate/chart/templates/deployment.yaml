@@ -76,6 +76,10 @@ spec:
             - --ate-ca-file=/var/run/secrets/ate-ca/trust-bundle.pem
             - --ate-token-file=/var/run/secrets/ate/token
             {{- end }}
+            {{- if .Values.sessionMesh.enabled }}
+            - {{ printf "--session-mesh-actor-host=%s" .Values.sessionMesh.host | quote }}
+            - {{ printf "--session-mesh-atespaces=%s" (join "," (.Values.sessionMesh.allowedAtespaces | default list)) | quote }}
+            {{- end }}
             {{- if .Values.unixSocket.enabled }}
             - {{ printf "--unix-socket=%s/%s" .Values.unixSocket.hostDir .Values.unixSocket.filename | quote }}
             - --unix-socket-mode=0660
