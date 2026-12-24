@@ -1,7 +1,8 @@
 # gazelle:exclude check_invariants.py
 # gazelle:exclude check_invariants_test.py
 
-load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_library")
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 exports_files(
@@ -19,9 +20,10 @@ py_library(
     deps = ["@pip//pyyaml"],
 )
 
-py_binary(
+py_venv_binary(
     name = "check_invariants",
     srcs = ["check_invariants.py"],
+    main = "check_invariants.py",
     deps = ["@pip//pyyaml"],
 )
 
