@@ -203,6 +203,12 @@ defmodule Mesh.XDS do
   defp duration(ms),
     do: "#{div(ms, 1_000)}.#{String.pad_leading(to_string(rem(ms, 1_000)), 3, "0")}s"
 
+  @doc """
+  Render the Envoy bootstrap. The listener binds loopback and trusts no
+  forwarding header by default. A pod sidecar sets `:bind_address` and counts
+  the proxies in front of it in `:xff_num_trusted_hops`. The admin listener and
+  both upstream clusters always stay on loopback.
+  """
   @spec envoy_bootstrap_yaml(:ext_authz | :rds, keyword()) :: String.t()
   def envoy_bootstrap_yaml(mode, opts \\ []) do
     if mode == :rds and not bootstrap_rds?(opts) do
@@ -212,6 +218,12 @@ defmodule Mesh.XDS do
     control = opts[:control_cluster] || "mesh_control"
     proxy = opts[:proxy_cluster] || "mesh_stream_proxy"
     control_port = opts[:control_port] || 4000
+    bind_address = opts[:bind_address] || "127.0.0.1"
+    xff_hops = opts[:xff_num_trusted_hops] || 0
+
+    unless is_integer(xff_hops) and xff_hops >= 0 do
+      raise ArgumentError, "xff_num_trusted_hops must be a non-negative integer"
+    end
 
     routes =
       routing(mode, opts, control, proxy)
@@ -227,7 +239,7 @@ defmodule Mesh.XDS do
       listeners:
         - name: mesh_ingress
           address:
-            socket_address: {address: 127.0.0.1, port_value: #{port(opts) || 8080}}
+            socket_address: {address: "#{bind_address}", port_value: #{port(opts) || 8080}}
           filter_chains:
             - filters:
               - name: envoy.filters.network.http_connection_manager
@@ -236,7 +248,7 @@ defmodule Mesh.XDS do
                   stat_prefix: mesh
                   codec_type: AUTO
                   use_remote_address: true
-                  xff_num_trusted_hops: 0
+                  xff_num_trusted_hops: #{xff_hops}
                   normalize_path: true
                   merge_slashes: true
                   path_with_escaped_slashes_action: REJECT_REQUEST

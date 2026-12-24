@@ -166,7 +166,7 @@ defmodule Mesh.OptInSup do
       ingress.enabled ->
         clients =
           if ingress.oidc_token_url,
-            do: [{Finch, name: opts[:oidc_finch] || Mesh.Ingress.Login.Finch}],
+            do: [{Finch, oidc_finch(opts)}],
             else: []
 
         clients ++ [
@@ -205,6 +205,21 @@ defmodule Mesh.OptInSup do
 
       true ->
         []
+    end
+  end
+
+  # A private CA replaces the public roots, so an in-cluster provider needs no
+  # internet egress. An unreadable file fails each request closed.
+  defp oidc_finch(opts) do
+    name = [name: opts[:oidc_finch] || Mesh.Ingress.Login.Finch]
+
+    case opts[:oidc_ca_file] || System.get_env("MESH_OIDC_CA_FILE") do
+      empty when empty in [nil, ""] ->
+        name
+
+      ca_file ->
+        tls = [verify: :verify_peer, cacertfile: ca_file]
+        name ++ [pools: %{default: [conn_opts: [transport_opts: tls]]}]
     end
   end
 

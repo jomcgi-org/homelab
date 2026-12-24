@@ -29,6 +29,13 @@ data:
         proxy_port: {{ $ingress.proxyPort | int }}
         sandbox_domain: {{ $ingress.sandboxDomain | quote }}
         interstitial_enabled: {{ $ingress.interstitialEnabled }}
+        mesh_issuer: {{ $ingress.meshIssuer | quote }}
+        {{- if or $ingress.oidcAuthorizeUrl $ingress.oidcTokenUrl $ingress.oidcJwksUrl $ingress.oidcIssuer $ingress.oidcClientId $ingress.oidcClientSecretEnv }}
+        {{- range $key := list "oidcAuthorizeUrl" "oidcTokenUrl" "oidcJwksUrl" "oidcIssuer" "oidcClientId" }}
+        {{ $key | snakecase }}: {{ required (printf "wedges.ingress.%s is required when OIDC is configured" $key) (index $ingress $key) | quote }}
+        {{- end }}
+        oidc_client_secret_env: {{ $ingress.oidcClientSecretEnv | default "MESH_OIDC_CLIENT_SECRET" | quote }}
+        {{- end }}
     extensions:
       rate_lease:
         enabled: {{ .Values.extensions.rateLease.enabled }}

@@ -9,6 +9,9 @@ and what it permits. A new client fails here until it has a row in CLIENTS.
 import os
 import subprocess
 from pathlib import Path
+from textwrap import indent
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -57,6 +60,13 @@ CLIENTS = {
         PROFILE,
         set(),
         ["https://factory-grafana.jomcgi.dev/login/generic_oauth"],
+    ),
+    "factory-session-mesh": (
+        "SESSION_MESH_OIDC_CLIENT_SECRET",
+        CODE,
+        ["openid", "mesh-claims"],
+        {"include_claims_in_id_token"},
+        ["https://mesh-auth.jomcgi.dev/.mesh/oauth/callback"],
     ),
     "factory-itsaplan": (
         "ITSAPLAN_OIDC_CLIENT_SECRET",
@@ -194,6 +204,27 @@ def test_client_contract(entries, client_id):
     ]
 
 
+def test_mesh_operator_claims_use_openid(entries):
+    assert clients(entries)["factory-session-mesh"]["include_claims_in_id_token"] is True
+    (claims,) = [e["attrs"] for e in of(entries, MAPPING) if e.get("id") == "mesh-claims"]
+    assert claims["scope_name"] == "openid"
+    user = SimpleNamespace(groups=Mock())
+    user.groups.all.return_value = [SimpleNamespace(name="factory-operators")]
+    context = {"request": SimpleNamespace(user=user)}
+    exec("def evaluate():\n" + indent(claims["expression"], "    "), context)
+    assert context["evaluate"]() == {
+        "tenant_id": "homelab",
+        "zone": "human_operator",
+        "groups": ["factory-operators"],
+    }
+
+    factory = yaml.safe_load((CHART / "values-factory.yaml").read_text())
+    annotations = factory["authentik"]["global"]["podAnnotations"]
+    assert "SESSION_MESH_OIDC_CLIENT_SECRET" in annotations[
+        "factory.jomcgi.dev/generated-secrets"
+    ].split(",")
+
+
 def test_operator_tokens_end_soon(entries):
     # A person who leaves a group keeps access until the token ends.
     for client_id in ("factory-edge", "factory-kubectl"):
@@ -240,6 +271,7 @@ def test_the_blueprints_leave_the_defaults_of_authentik_alone(entries):
     # Another identifier could select one of Authentik's own mappings.
     assert [entry["identifiers"] for entry in of(entries, MAPPING)] == [
         {"name": "factory-edge-profile"},
+        {"name": "factory-session-mesh-claims"},
         {"name": "grimoire-email"},
     ]
     # A binding to a flow of another file could skip a stage there.

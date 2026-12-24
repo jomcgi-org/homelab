@@ -23,6 +23,8 @@ EDGE_HOSTNAMES = (
     "github-hooks.jomcgi.dev",
     "grimoire.jomcgi.dev",
     "roam.jomcgi.dev",
+    "mesh-auth.jomcgi.dev",
+    "*.jomcgi.dev",
 )
 
 
@@ -102,6 +104,13 @@ def test_application_hostnames(route_specs, namespace, predicate):
     )
     validations = route_specs["ValidatingAdmissionPolicy"]["validations"]
     assert expected in {" ".join(v["expression"].split()) for v in validations}
+
+
+def test_session_mesh_cannot_create_routes(route_specs):
+    validations = route_specs["ValidatingAdmissionPolicy"]["validations"]
+    assert "request.namespace != 'session-mesh'" in {
+        v["expression"] for v in validations
+    }
 
 
 def test_t3_ate_admission_policies_enforced():

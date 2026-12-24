@@ -22,6 +22,9 @@ spec:
         {{- end }}
       ports:
         - port: http
+        {{- if .Values.wedges.ingress.envoySidecar.enabled }}
+        - port: envoy
+        {{- end }}
     {{- if .Values.cluster.distributionTls.enabled }}
     - from:
         - podSelector:

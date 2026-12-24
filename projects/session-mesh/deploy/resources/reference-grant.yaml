@@ -1,0 +1,16 @@
+# The edge's session-mesh HTTPRoutes (projects/home-cluster/platform/edge/chart)
+# may use only the Envoy sidecar Service, never the control Service on port 4000.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: edge-to-session-mesh-ingress
+  namespace: session-mesh
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: edge
+  to:
+    - group: ""
+      kind: Service
+      name: session-mesh-session-mesh-ingress

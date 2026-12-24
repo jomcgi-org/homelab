@@ -205,6 +205,7 @@ def test_factory_social_flows_and_application_grants():
             ],
         ),
         ("factory-auth.yaml", "argocd-app", [admins, operators]),
+        ("factory-session-mesh.yaml", "mesh-app", [admins, operators]),
         ("factory-grafana.yaml", "grafana-app", [admins, operators]),
         ("factory-itsaplan.yaml", "itsaplan-app", [admins, operators]),
         (

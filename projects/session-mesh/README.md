@@ -79,6 +79,15 @@ By default, label each `/mcp` client pod with `session-mesh.io/client: "true"`.
 Use `ext_authz` for deployed ingress. Local RDS tests require both `wedges.ingress.experimentalRds=true` and `wedges.ingress.localDevOnly=true`.
 Set `wedges.ingress.sandboxDomain` to a domain such as `apps.localhost` for these tests.
 
+### Run Envoy as a sidecar
+
+Set `wedges.ingress.enabled=true` and `wedges.ingress.envoySidecar.enabled=true`.
+The chart then adds Envoy to each pod and the Service `<fullname>-ingress` on `envoySidecar.port`.
+Set `envoySidecar.xffNumTrustedHops` to the number of proxies in front of Envoy that append to `X-Forwarded-For`. A wrong count puts all callers in one rate bucket or trusts a forged address.
+
+For browser sign-in, set the `wedges.ingress.oidc*` URLs, `oidcClientId` and `oidcClientSecretName`.
+For a provider behind a private CA, set `oidcCaTrustBundleName` to a ClusterTrustBundle.
+
 ### Configure regional Secrets
 
 In `mesh-dist-tls`, supply the shared cookie and the TLS files listed above.

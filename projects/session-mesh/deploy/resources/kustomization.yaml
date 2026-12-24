@@ -5,6 +5,7 @@ resources:
   - secrets.yaml
   - rbac.yaml
   - network-policy.yaml
+  - reference-grant.yaml
 configMapGenerator:
   - name: session-mesh-secret-init
     namespace: session-mesh

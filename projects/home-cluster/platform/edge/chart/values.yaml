@@ -160,6 +160,17 @@ roam:
   port: 8799
   widgetContentSecurityPolicy: "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://artifact.jomcgi.dev/_lib/; style-src 'unsafe-inline' https://artifact.jomcgi.dev/_lib/; img-src data: blob:; font-src data: https://artifact.jomcgi.dev/_lib/; media-src data: blob:; connect-src 'none'; worker-src blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-modals; frame-ancestors 'self'"
 
+# Stage 3 session-mesh ingress (templates/session-mesh-route.yaml).
+# PLAT-2 and PLAT-3 delegate sandbox sign-in to the mesh Envoy sidecar.
+# It uses fail-closed ext_authz and Authentik OIDC with PKCE on mesh-auth.
+sessionMesh:
+  enabled: false
+  authHostname: mesh-auth.jomcgi.dev
+  wildcardHostname: "*.jomcgi.dev"
+  service: session-mesh-session-mesh-ingress
+  namespace: session-mesh
+  port: 8080
+
 # The public GitHub webhook route (templates/github-hooks-route.yaml,
 # HOME-1096). Joe approved it with no sign-in on 2026-12-03, for POST to the
 # exact path from GitHub's hook ranges only.

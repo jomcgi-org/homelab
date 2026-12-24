@@ -21,6 +21,7 @@ COPIES = {
     ("factory", "factory-itsaplan-oidc"): "ITSAPLAN_OIDC_CLIENT_SECRET",
     ("grafana", "grafana-oidc"): "GRAFANA_OIDC_CLIENT_SECRET",
     ("edge", "grimoire-oidc-client"): "GRIMOIRE_OIDC_CLIENT_SECRET",
+    ("session-mesh", "mesh-oidc-client"): "SESSION_MESH_OIDC_CLIENT_SECRET",
 }
 # These can come from an Application that syncs after this one.
 LATE = list(COPIES)[2:]
@@ -192,7 +193,7 @@ def manifest(kind):
     return [doc for doc in docs if doc["kind"] == kind]
 
 
-# Other Applications hold the Roles in `factory` and `grafana`.
+# Other Applications hold the Roles in `factory`, `grafana` and `session-mesh`.
 @pytest.mark.parametrize("namespace", ["authentik", "edge", "argocd"])
 def test_the_job_can_change_only_these_secrets(namespace):
     (role,) = [r for r in manifest("Role") if r["metadata"]["namespace"] == namespace]

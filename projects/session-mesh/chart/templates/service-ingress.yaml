@@ -1,0 +1,18 @@
+{{- $envoy := .Values.wedges.ingress.envoySidecar }}
+{{- if $envoy.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "session-mesh.fullname" . }}-ingress
+  labels:
+    {{- include "session-mesh.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "session-mesh.selector" . | nindent 4 }}
+  ports:
+    # The ServiceMonitor selects every Service port named http, so keep this name.
+    - name: envoy
+      port: {{ $envoy.port }}
+      targetPort: envoy
+{{- end }}

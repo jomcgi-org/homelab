@@ -24,6 +24,10 @@ SERVERS = [
 
 @pytest.fixture(scope="module")
 def docs():
+    return render_edge()
+
+
+def render_edge(*args):
     result = subprocess.run(
         [
             os.environ["HELM_BIN"],
@@ -32,6 +36,7 @@ def docs():
             str(Path(__file__).parent),
             "--namespace",
             "edge",
+            *args,
         ],
         capture_output=True,
         text=True,
@@ -777,6 +782,8 @@ def test_edge_hostnames_are_owned_and_published():
         "grimoire.jomcgi.dev",
         "hindsight.jomcgi.dev",
         "roam.jomcgi.dev",
+        "mesh-auth.jomcgi.dev",
+        "*.jomcgi.dev",
     ):
         assert {
             "expression": "request.namespace == 'edge' || "
@@ -1209,6 +1216,12 @@ def test_proxy_network_policy_uses_auth_internal_without_cloudflare_hairpin(docs
                 },
                 {
                     "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "session-mesh",
+                        "app.kubernetes.io/name": "session-mesh",
+                    }
+                },
+                {
+                    "matchLabels": {
                         "k8s:io.kubernetes.pod.namespace": "home-assistant",
                         "app.kubernetes.io/name": "home-assistant",
                     }
@@ -1455,6 +1468,69 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
         ],
         "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
     } in egress
+
+
+def test_session_mesh_delegates_only_to_the_mesh_sidecar(docs):
+    route = ("HTTPRoute", "session-mesh")
+    policy = ("SecurityPolicy", "session-mesh-own-oidc")
+    proxy = ("CiliumNetworkPolicy", "proxy")
+    assert route not in docs and policy not in docs
+    enabled = render_edge("--set", "sessionMesh.enabled=true")
+    assert enabled[route]["metadata"]["namespace"] == "edge"
+    assert enabled[route]["spec"] == {
+        "parentRefs": [
+            {
+                "group": "gateway.networking.k8s.io",
+                "kind": "Gateway",
+                "name": "edge",
+                "sectionName": "http",
+            }
+        ],
+        "hostnames": ["mesh-auth.jomcgi.dev", "*.jomcgi.dev"],
+        "rules": [
+            {
+                "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
+                "timeouts": {"request": "0s", "backendRequest": "0s"},
+                "backendRefs": [
+                    {
+                        "group": "",
+                        "kind": "Service",
+                        "name": "session-mesh-session-mesh-ingress",
+                        "namespace": "session-mesh",
+                        "port": 8080,
+                        "weight": 1,
+                    }
+                ],
+            }
+        ],
+    }
+    assert enabled[policy]["metadata"]["namespace"] == "edge"
+    assert enabled[policy]["spec"] == {
+        "targetRefs": [
+            {
+                "group": "gateway.networking.k8s.io",
+                "kind": "HTTPRoute",
+                "name": "session-mesh",
+            }
+        ],
+        "authorization": {"defaultAction": "Allow"},
+    }
+    mesh = {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "session-mesh",
+                    "app.kubernetes.io/name": "session-mesh",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+    }
+    before = docs[proxy]["spec"]
+    after = deepcopy(enabled[proxy]["spec"])
+    assert mesh not in before["egress"]
+    after["egress"].remove(mesh)
+    assert after == before
 
 
 def test_roam_can_be_disabled():
