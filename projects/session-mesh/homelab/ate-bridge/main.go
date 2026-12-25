@@ -181,6 +181,7 @@ func main() {
 	serverName := flag.String("ate-api-server-name", os.Getenv("ATE_API_SERVER_NAME"), "ATE TLS server name (default target host)")
 	token := flag.String("ate-api-token-file", os.Getenv("ATE_API_TOKEN_FILE"), "projected ATE ServiceAccount token")
 	flag.StringVar(&cfg.RouterBaseURL, "router-base-url", os.Getenv("ATENET_ROUTER_URL"), "atenet router base URL")
+	flag.StringVar(&cfg.RouterMode, "router-mode", "path", "select the actor by UID in the path or by ate-target-actor header (path, header)")
 	flag.StringVar(&jwt.Issuer, "jwt-issuer", os.Getenv("ACTOR_JWT_ISSUER"), "actor JWT issuer")
 	flag.StringVar(&jwt.Audience, "jwt-audience", os.Getenv("ACTOR_JWT_AUDIENCE"), "actor JWT audience")
 	flag.StringVar(&jwt.CAFile, "jwt-ca-file", os.Getenv("ACTOR_JWT_CA_FILE"), "actor JWT issuer CA bundle")

@@ -45,6 +45,7 @@ spec:
             - {{ printf "--ate-api-server-name=%s" .Values.ate.apiServerName | quote }}
             - --ate-api-token-file=/var/run/secrets/ate/token
             - {{ printf "--router-base-url=%s" .Values.ate.routerBaseUrl | quote }}
+            - {{ printf "--router-mode=%s" .Values.ate.routerMode | quote }}
             - {{ printf "--jwt-issuer=%s" .Values.ate.jwtIssuer | quote }}
             - {{ printf "--jwt-audience=%s" .Values.ate.jwtAudience | quote }}
             - --jwt-ca-file=/var/run/secrets/ate-ca/trust-bundle.pem

@@ -12,6 +12,7 @@ for required in \
 	'kind: ServiceAccount' \
 	'kind: Service' \
 	'kind: Deployment' \
+	'--service-callers={\"factory/factory-broker\":\"llm_broker\",\"roam-broker/roam-broker\":\"roam_ui\"}' \
 	'--service-token-audience=session-mesh-service' \
 	'--kube-tokenreview-url=https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews' \
 	'runAsNonRoot: true' \
@@ -22,6 +23,8 @@ for required in \
 	'--tls-key=/etc/ate-bridge/tls/tls.key' \
 	'--tls-ca=/etc/ate-bridge/tls/ca.crt' \
 	'--ate-api-addr=dns:///api.ate-system.svc:443' \
+	'--router-base-url=https://atenet-router.ate-system.svc:443' \
+	'--router-mode=header' \
 	'--jwt-issuer=https://idp.ate-system.svc' \
 	'signerName: "servicedns.podcert.ate.dev/identity"' \
 	'audience: "api.ate-system.svc"' \
@@ -32,6 +35,12 @@ for required in \
 		exit 1
 	fi
 done
+
+path_rendered=$("$helm" template ate-bridge "$chart" --set-string "image.digest=$digest" --set-string ate.routerMode=path)
+if ! grep -Fq -- '--router-mode=path' <<<"$path_rendered"; then
+	echo 'Expected ate.routerMode to override the routing mode' >&2
+	exit 1
+fi
 
 if grep -Fq '.svc.''cluster.local' <<<"$rendered"; then
 	echo 'Use cluster-relative service names.' >&2
