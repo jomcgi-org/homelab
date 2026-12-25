@@ -7,7 +7,7 @@
 # Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 4Gi worker/checkpoint
 # headroom so runsc checkpoint never OOMKills the pod) per pod.
 # HorizontalPodAutoscaler keeps 4 warm replicas and bursts up to 7 across
-# dedicated Bazel worker nodes (128 GiB /var/lib/ate each; requests.memory: "7Gi"
+# dedicated Bazel worker nodes (176 GiB /var/lib/ate each; requests.memory: "7Gi"
 # and requests.cpu: "1200m" cap a 29 GiB worker at 3 pods and place up to 4 on
 # a 45 GiB worker alongside NativeLink workers without peak OOM risk).
 apiVersion: v1

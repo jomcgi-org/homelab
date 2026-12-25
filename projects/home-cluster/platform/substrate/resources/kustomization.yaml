@@ -179,10 +179,11 @@ patches:
   - path: patches/atelet-image-credentials.yaml
   # Allow a minute for new checkpoints to accumulate before uploading. After five
   # minutes the atelet can detach a checkpoint with a durable remote copy. Cap
-  # the node-local shared snapshot file cache at 12 GiB and the sandbox asset
-  # cache at 8 GiB (both default to 0 / unbounded) so retired multi-GiB tag
-  # snapshots and old EROFS rootfs bundles are LRU-evicted before filling
-  # /var/lib/ate.
+  # the node-local shared snapshot file cache at 24 GiB and the sandbox asset
+  # cache at 8 GiB (both default to 0 / unbounded). One warm Bazel tag snapshot
+  # is ~18 GiB, so 24 GiB (90% low-water = 21.6 GiB) keeps the active tag hot
+  # without thrashing while still LRU-evicting retired multi-GiB tags (36 GiB
+  # combined) and old EROFS rootfs bundles before filling /var/lib/ate.
   - target:
       kind: DaemonSet
       name: atelet
@@ -198,7 +199,7 @@ patches:
         value: --snapshot-detach-delay=5m
       - op: add
         path: /spec/template/spec/containers/0/args/-
-        value: --snapshot-cache-max-bytes=12884901888
+        value: --snapshot-cache-max-bytes=25769803776
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --sandbox-asset-cache-max-bytes=8589934592
