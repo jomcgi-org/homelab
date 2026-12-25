@@ -1,7 +1,7 @@
 # Phase 3: the sites, as small pull requests
 
 Read on 2026-12-25 from `origin/main` at `06ead15ac3`. Line numbers are from
-that commit. The pull requests of this phase are S01 to S33, and five that
+that commit. The pull requests of this phase are S01 to S43, and five that
 the work added: S04b, S20b, S20c, S27b and S27c. A number with P2 in front, such as
 P2-19, is a pull request of [phase 2](04-phase-2-pull-requests.md).
 
@@ -112,6 +112,7 @@ packages, so do not run it on a machine with a worn drive.
 delivery owner, with no fault from `projects/shared/design-system/check/`.
 "Revert" means: revert the commit. No pull request here touches a path under
 "Joe decides" of `REVIEW.md`, so **Gated** is "none" unless an entry says more.
+An entry that changes a page follows the fit of that page (section 8).
 
 ### Track A: foundations, no change of look
 
@@ -214,16 +215,12 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 #### S11. Show the data states of /factory with the shared part
 - **Problem:** `NotAvailable` and `LoadNotice` (`parts.tsx:49-71`) are local forms. Neither gives the age of the data.
 - **Goal:** Each part of `/factory` says what is missing, why and what to do.
-- **Changes:** Replace both in `Issue.tsx`, `Overview.tsx`, `Pages.tsx` and `Work.tsx`. Delete the local forms.
-- **Done when:** a test removes each data file and reads the reason; "Try again" keeps the reader's place; picture check of an empty and a failed page.
+- **Changes:** Replace both in `Issue.tsx`, `Overview.tsx`, `Pages.tsx` and `Work.tsx`. Delete the local forms. The notice of S35 takes the late form of the shared part.
+- **Done when:** a test removes each data file and reads the reason; "Try again" keeps the reader's place; picture check of an empty, a late and a failed page.
 - **Depends on:** S06, S10. **Parallel with:** S13 to S19. **Size:** medium. **Gated:** none.
 
 #### S12. Bring the /factory charts to the chart rules
-- **Problem:** The charts predate the chart rules of the guide. They need direct labels, a unit and a claim.
-- **Goal:** A reader learns the point of each chart without a legend.
-- **Changes:** `factory/Charts.tsx`, `factory/BurnUpPlot.tsx`, `DashboardChart.tsx` and `DashboardPlot.tsx`, with the `--data-*` names.
-- **Done when:** three hues or fewer in each chart; each has a title with its claim, a unit and a table; tick text is 12 px or more after scaling; picture check.
-- **Depends on:** S10. **Parallel with:** S11, S13 to S19. **Size:** medium. **Gated:** none.
+- **Replaced by S40 and S43.** The charts had a claim, direct labels and a table before this phase. What they lack is the fit: the focal colour on the mark that the claim is about, the marker, a source line, the draw and an answer to a touch.
 
 #### S13. Give /homelab one mark for each status
 - **Problem:** `homelab.css:222-247` has its own marks for five words. "Experiment" uses a dashed square with the shape of "Moving".
@@ -279,14 +276,14 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Goal:** The home page is the title sheet of the site in the Survey look. It keeps the readout, the press, the clock, the portrait and the scheme switch.
 - **Changes:** `home-page.tsx`, `home.css`, `home-data.ts` and their tests. `palette.css` loses the `--home-*` names and gets the times and curves of the kit, with a test that compares them. `docs/visuals.md` loses the exception, and the shared token tools lose its line.
 - **Done when:** no `--home-*` name is left; no text under 14 px, and each control takes a tap in 44 px on a phone; the title block answers a row in the frame of the input, with a mouse and with keys; a finger that scrolls shows no ink; picture check of `/` at 320, 390 and 1360 px in both schemes; Joe has judged the page on `next.jomcgi.dev`.
-- **Depends on:** S19. **Parallel with:** S11 to S18. **Size:** medium. **Gated:** it lands after the second promotion of `jomcgi.dev`, and `jomcgi.dev` gets it only after Joe's look on `next.jomcgi.dev`. The tracker has it as HOME-2699.
+- **Depends on:** S19. **Parallel with:** S11 to S18. **Size:** medium. **Gated:** `jomcgi.dev` gets it only after Joe's look on `next.jomcgi.dev`. It can land before the second promotion, because that promotion also waits for Joe (decision 8 of section 6b). The tracker has it as HOME-2699.
 
 #### S32. Make the issue grid of /factory the unit plot
 - **Problem:** The story opens with one square for each of 1,367 issues. On a phone the grid is about 1,000 px high, and it grows with its list. Joe chose a bounded grid that answers a touch (D20).
 - **Goal:** The grid has a greatest height. A square answers a press with its issue, and a held issue shows its linked issues.
-- **Changes:** A React form of the unit plot of P2-24 in the shared package, and its use in `web/src/factory/`. The four counts become the key of the plot. Delete the square code of the grid in `factory/page.css` and the names `--factory-review` and `--factory-stopped`.
+- **Changes:** A React form of the unit plot in the shared package, after the contract "Unit plot" of the prototype (`showcase-src/HOOKS.md`), and its use in `web/src/factory/`. P2-24 ports the plain form later, to the same contract. The four counts become the key of the plot. Delete the square code of the grid in `factory/page.css` and the names `--factory-review` and `--factory-stopped`.
 - **Done when:** the grid is 260 px high at most at 390 px, and 130 px at 1360 px; a square is 6 px or more; a list that does not fit scrolls from its newest end; a press holds an answer, and four things release it; the keyboard reaches each square; picture check of `/factory` with 1,367 and with 20,000 issues.
-- **Depends on:** S08, S10, P2-24. The thread also needs answer b3. **Parallel with:** S11 to S19. **Size:** large. Ship the bound and the hold first, and the thread second. **Gated:** none. **Collides with:** unpushed work on the public storyboard.
+- **Depends on:** S08, S10. The thread also needs answer b3. **Parallel with:** S11 to S19. **Size:** large. Ship the bound and the hold first, and the thread second. **Gated:** none. **Collides with:** unpushed work on the public storyboard.
 
 ### Track C: the factory landing page
 
@@ -412,6 +409,73 @@ The pull request that completes a surface also removes its Drift row
 (`docs/visuals.md:180`): S09 with S10 and S19, S08 with S11 and S12, S16, S17
 with S18, S20, S21, S23, S25, S26, and the last of S22, S27 and S30. #10937 edits this file too.
 
+### Track G: the fit of the Factory pages
+
+Section 8 has the fit. Live change for each site entry: as in track B.
+
+#### S35. Say the age of the Factory data
+- **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
+- **Goal:** A reader knows to which day the data goes, on `jomcgi.dev` too.
+- **Changes:** Two pull requests. (a) The publisher writes one sentence with the date into `story.notice` when its newest event is older than 48 hours. The site of today shows that notice on each page, so `jomcgi.dev` gets it with no promotion. (b) The site shows "Data to D" in place of the snapshot time, on a phone too. On late data, each sentence has the date in the place of "now".
+- **Done when:** with a clock of the test, fresh data has no notice and late data has one on each page; no sentence says "now" on late data; the notice holds a date and no word of an issue.
+- **Depends on:** S10 for (b). **Size:** two small. **Gated:** none. The publisher is a publication boundary, so an independent review reads (a).
+
+#### S36. Read factory v2 in the public story
+- **Problem:** No view of the schema `factory_v2` exists for the storyboard, so the story ends on 12 December (HOME-2498).
+- **Goal:** The story shows the work of today within 40 minutes.
+- **Changes:** A design first. Then the projections of the storyboard in the v2 database with the embargo of the Security project, the reader of the publisher, and the join with the history of v1.
+- **Done when:** the newest event of the story is less than one hour old while the factory works; an issue of the Security project and a row of another project never get to the bucket, with a test for each; the public schema has no new kind of data; an independent security review has read each pull request.
+- **Depends on:** nothing in this phase. The open findings of the earlier review of the storyboard come first. **Size:** large, with its own breakdown. **Gated:** a change to the statement of an invariant of the storyboard.
+
+#### S37. Turn on the issue index and the token measures of the story
+- **Problem:** The first visit reads each issue file, 1,367 in the capture of 23 December. Three token charts of Metrics are empty. Both wait for a flag of the publisher (HOME-1377, HOME-1941).
+- **Goal:** One file gives the list of the issues, and the token charts have data.
+- **Changes:** Both values of the publisher in one pull request, after a check that the site chart of `jomcgi.dev` knows both fields.
+- **Done when:** `verify-rollout.mjs` passes after the next copy; the first load of `/factory` asks for no issue file; the three token charts show data on `jomcgi.dev` and on `next.jomcgi.dev`.
+- **Depends on:** the first promotion, which is done. **Size:** small. **Gated:** none.
+
+#### S38. Give React the parts of a story page
+- **Problem:** The React package has State and Foot only. A story page needs the hero, the figure with its claim and source line, the key numbers and the section head of the kit, and the Plotted level.
+- **Goal:** A React page builds a story from shared parts, with the markup of the kit.
+- **Changes:** `Hero`, `Figure`, `Mark`, `Stats` and `Section` in the package. The level `data-motion` on the root of a React page, with the times of the kit, and one hook that starts the draw of a figure once, when 35% of it is in the window.
+- **Done when:** the React output equals the plain markup of the kit; both bindings have equal pictures; a figure draws once, and with less motion nothing moves; no inline style.
+- **Depends on:** S05, HOME-2677 and P2-13b. **Parallel with:** S39, S32. **Size:** medium. **Live change:** none. **Gated:** none.
+
+#### S39. Give React the sheet with an address
+- **Problem:** A row of Work opens a new page. The sheet of the prototype (D18) is plain script that moves elements, and it has no address.
+- **Goal:** An issue opens as a sheet over the page of the reader, and Back closes it.
+- **Changes:** `Sheet` in the package, after the contract "Sheet" of the prototype (`showcase-src/HOOKS.md`): the two poses, the moves of 240 ms and 200 ms, the drag on a phone, the focus and the keys. New is the address: the router of the caller opens and closes the sheet.
+- **Done when:** Back closes the sheet and the list keeps its place; the address of the sheet, opened from another site, gives the page of the issue; the focus goes back to the row; Escape and a drag of 30% of the window close it; with less motion each change is a cut.
+- **Depends on:** S05. **Parallel with:** S38, S32. **Size:** medium. **Live change:** none. **Gated:** none.
+
+#### S40. Tell Metrics in three chapters
+- **Problem:** Seven charts of equal weight stand in one column, with ink bars. Joe chose three chapters (decision 7 of section 6b).
+- **Goal:** A reader gets one claim for the page and one for each of Speed, Cost and Quality.
+- **Changes:** The Metrics page in `web/src/factory/` on the parts of S38: the hero with the marker and three key numbers, the three chapters, "How we count" and the foot. In `DashboardChart.tsx`, `DashboardPlot.tsx` and `BurnUpPlot.tsx`: the mark of the claim takes `--data-focal` and each other mark the context grey, a lead figure is 230 px high, and a rate over the weeks is a line.
+- **Done when:** each chapter has one lead figure and one calculated line of comment; the three measures of the last 7 days stand in their chapters; a chart draws once; no chart has more than three hues; picture check of Metrics, which also joins the page check.
+- **Depends on:** S10, S38. **Parallel with:** S41. **Size:** medium. **Gated:** none.
+
+#### S41. Make Work a console with the issue sheet
+- **Problem:** A row is 112 px high on a phone, and it opens a new page.
+- **Goal:** A reader scans twice as many issues and opens one without a loss of place.
+- **Changes:** `Work.tsx`, `Issue.tsx`, the rows of `parts.tsx` and the router of `factory-page.tsx`. A row has two lines. A link to an issue inside Factory opens the sheet of S39 with the content of the issue page, and the arrows go to the next issue of the list. The sheet has the route of the states of the issue, with the time in each state from its timeline.
+- **Done when:** a row is 64 px high or less at 390 px with a tap box of 44 px; Back closes the sheet at the same row; a reload of the address gives the page of the issue; the route agrees with the timeline; the Quiet level, with no draw; picture check of Work with a sheet open, which also joins the page check.
+- **Depends on:** S10, S39. **Parallel with:** S40. **Size:** medium. **Gated:** none.
+
+#### S42. Tell the Overview as a story
+- **Problem:** The Overview has a plain title, three numbers of equal weight and no word on how an issue gets from a brief to a merge.
+- **Goal:** A visitor reads the claim, sees its proof and follows one real issue.
+- **Changes:** The hero with the marker and the two counts, the unit plot of S32 as the proof, a figure "The way of one issue" from the timeline of the newest shipped issue, one roomy chart of merges for each week, the rows and the foot. The project page gets the same hero and its burn-up as a roomy figure.
+- **Done when:** the first screen at 390 px has the claim and the start of the plot; the way of the issue agrees with its timeline; each row and each square opens the sheet of S39; picture check of the Overview and of a project.
+- **Depends on:** S32, S38, S39. **Size:** medium. **Gated:** none.
+
+#### S43. Let a Factory chart answer
+- **Problem:** No Metrics chart answers a touch, a pointer or a key.
+- **Goal:** A reader gets the value of each mark, as on a kit page.
+- **Changes:** The contract Scrub of the kit README for the Astryx charts of the site: a peek with a mouse, a hold with a tap or a key, a release with Escape or a press outside, and one answer for each page.
+- **Done when:** touch, mouse and keys give the numbers of the table of each chart; a press ends a draw and then gets its answer; the plot has a name for assistive technology.
+- **Depends on:** S40. **Size:** medium. **Gated:** none.
+
 ## 4. Dependencies
 
 React surfaces:
@@ -433,8 +497,26 @@ flowchart LR
   S01 -->|gives colours| S20[S20 landing page]
 ```
 
-S07 follows S06. S15 needs S01, S02 and the end of #10824. S13 also needs S05.
-S32 needs S08, S10 and P2-24. S34 needs S19.
+The fit of the Factory pages:
+
+```mermaid
+flowchart LR
+  M[P2-13b marker] -->|gives the mark| S38[S38 story parts]
+  S38 --> S40[S40 Metrics chapters]
+  S40 --> S43[S43 chart answers]
+  S39[S39 sheet] --> S41[S41 Work console]
+  S32[S32 unit plot] --> S42[S42 Overview story]
+  S38 --> S42
+  S39 --> S42
+  S36[S36 v2 source] -->|gives data of today| FIT[Joe's look on next]
+  S40 --> FIT
+  S41 --> FIT
+  S42 --> FIT
+  FIT --> P2[second promotion]
+```
+
+S35 and S37 need no other entry of the fit. S07 follows S06. S15 needs S01, S02 and the end of #10824. S13 also needs S05.
+S32 needs S08 and S10. S34 needs S19.
 
 Server pages and Grimoire:
 
@@ -551,8 +633,9 @@ changes a look.
    ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2643#comment-38129)).
    A merge changes only `next.jomcgi.dev`. This thread raises the production
    pin (HOME-2499) three times: today's stage once before S08, so that the
-   look is the only change later; once after S08 to S10 and S19; once after
-   the other pages. Before each promotion it reads what else
+   look is the only change later; once for the Factory pages, after their
+   fit and Joe's look (decision 8); once after the other pages. Before each
+   promotion it reads what else
    `next.jomcgi.dev` holds. Work of another session with an open decision of
    its own makes the promotion wait. The other choices were one promotion at
    the end, each pull request as it merges, and a promotion by Joe. The first
@@ -574,9 +657,40 @@ changes a look.
    The page becomes a map sheet that keeps the typed readout, the rows that
    answer a press, the live clock and the portrait. The other choices were
    to bring the unit nearer to Survey and to keep it. This is S34. It ends
-   the exception "Home page hardware unit" and ruling 8 of S10. The second
-   promotion happens before S34 is on `main`. The third promotion takes S34
-   to `jomcgi.dev` only after Joe has judged the page on `next.jomcgi.dev`.
+   the exception "Home page hardware unit" and ruling 8 of S10. A promotion
+   takes S34 to `jomcgi.dev` only after Joe has judged the page on
+   `next.jomcgi.dev`.
+5. **Decided 2026-12-25: each page gets a fit.** Joe asked: "are we
+   reskinning these 1:1 or considering how they fit into our new paradigm?
+   (like narrative vs console and how best to display & interact with it)".
+   The answer was "Yes, fit each page"
+   ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2643#comment-38378)).
+   Each page gets a kind, and its layout, charts, motion and the way that
+   things open follow that kind. The entries that are built stay as the
+   base. The other choices were a fit for the Factory pages only, and to
+   finish the 1:1 pass first. Section 8 has the fit.
+6. **Decided 2026-12-25: Factory is a story and a console.** The answer was
+   "Story + console" (the same record). Overview and Metrics are a story.
+   Work, an issue and a session are a console: an issue opens as a sheet
+   over the list, and Back returns to the reader's place. The other choices
+   were all a story, and all a console.
+7. **Decided 2026-12-25: Metrics has three chapters.** The answer was "Three
+   chapters" (the same record): Speed, Cost and Quality. Each chapter has
+   one claim, a line of comment and its charts. A chart draws once when it
+   comes into view. The other choices were a scroll story, and to keep the
+   list of charts.
+8. **Decided 2026-12-25: the second promotion waits for the fit and for
+   Joe.** The answer was "After the fit and your OK" (the same record).
+   `jomcgi.dev` gets the Factory pages once, in their final form, after Joe
+   has judged them on `next.jomcgi.dev`. The other choice was a promotion
+   with the 1:1 look. This changes the order of decision 2.
+9. **Decided 2026-12-25: the content of a page is in scope.** Joe wrote: "if
+   the right data isn't there we can get it or rethink it"
+   ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2643#comment-38379)).
+   A fit can add data to a source, and it can drop a chart. Joe asked for
+   one feel on each surface, so the fit covers each surface of this phase.
+   The rules of the public story do not change: decision 3, and the rules
+   for an issue of the Security project.
 
 Two surfaces have no reader today, and this phase does not style them: the
 notes viewer has no deployment, and no runbook links to the revert review
@@ -596,7 +710,7 @@ page. S31 lists both with the reader "none". The cleanup of the v1 core
 | Risk | Control |
 | --- | --- |
 | The new palette lands before the new marks, and "In review" looks like "Shipped" | S09 depends on S08 |
-| A site change merges and nobody promotes it, so production falls further behind | Question a7 sets two promotions, each with a picture check |
+| A site change merges and nobody promotes it, so production falls further behind | Joe set three promotions (decision 2 of section 6b), each with a picture check |
 | The first promotion also carries more than 100 older chart versions | Promote the present stage once before S08, so the look is the only change |
 | Survey text is wider or taller than Inter and breaks a title on a phone | S10 checks each page at 390 px for broken words and overflow |
 | A kit class name meets an old rule of a page | The adopting pull request deletes the old rule, and a component loads its CSS only where it is used |
@@ -604,3 +718,116 @@ page. S31 lists both with the reader "none". The cleanup of the v1 core
 | The runbook page breaks and an operator has no steps in an incident | The style is in the page, with no other host, and tests cover the page without live data |
 | A style change opens a data path of the Hindsight viewer to the wrong member | S25 opens exact static paths only, with a test for each group |
 | Two Astryx versions render the shared package in different ways | S05 tests the package with both pinned versions |
+
+## 8. The fit of each page
+
+Until 2026-12-25 this phase gave each page the new marks, colours and type.
+No entry changed what a page says or how a reader moves in it. Decisions 5
+to 9 of section 6b add that step. S08 to S10, S18, S19 and S34 stay as the
+base.
+
+### a. What a fit states
+
+A fit comes before the brief of a page. It has seven statements:
+
+1. **Reader and job.** Who opens the page, from where, and for what.
+2. **Kind.** A story or a console, by the table "Page behaviour" of
+   `docs/visuals.md`.
+3. **What it says.** A story has claims, in the order that a reader needs
+   them. A console has tasks.
+4. **Data.** The source and the age of the data of each claim and task.
+   Data that is missing is added to the source, or the claim goes.
+5. **Display.** The layout, the form of each chart, and roomy or dense.
+6. **Interaction.** The motion level, what opens and how, touch, keys, and
+   where Back goes.
+7. **Data states.** Loading, empty, late and failed, for each part.
+
+### b. The kind of each page
+
+| Page | Kind | Decided by |
+| --- | --- | --- |
+| Factory: Overview, Metrics | Story | Joe, decision 6 |
+| Factory: Work, an issue, a session | Console | Joe, decision 6 |
+| Factory: a project | Story | The design lead: it is a chapter of the Overview |
+| Home | Title sheet | Joe, decision 4 |
+| Homelab, Engineering, the blog and a post | Story | The design lead. Joe saw the proposal |
+| Leaderboard, Stars, Hikes, Trips | Console | The design lead. Joe saw the proposal |
+
+A story page has the hero of the kit with its neatline, a claim as its
+title with the key numbers on the marker, sections with a head line, figures
+with a claim and a source line, the Plotted level and roomy charts. A
+console has a plain head, tools that stay in view, dense rows, the Quiet
+level and dense charts. The sample pages `report.html`, `real-story.html`
+and `real-work.html` of `showcase-src/content/` are the forms that Joe
+approved. `web/DESIGN.md` says that only the home page has a title block:
+S40 changes that sentence.
+
+### c. The Factory pages
+
+**Reader.** A visitor with a link, on a phone, who reads once: what is this,
+is it real, and how well does it work. Joe is the second reader. Joe's
+console is the front page behind the sign-in.
+
+**The way through the pages.** The Overview has the claim and its proof.
+Metrics says how well the factory works. Work is the evidence, with one row
+for each issue. An issue is one way from a brief to a merge. A session has
+the words of the agent.
+
+**Facts that the fit starts from.** A research pass read the site at
+`1d323b6ba8` and all other code at `f9ea56e0bf` on 2026-12-25. It ran no
+live request.
+
+1. The data ended with factory v1. The newest merge in the capture of
+   2026-12-23 is of 12 December. No page says so: the snapshot time is new
+   each cycle, and 87 issues count as "in progress now".
+2. The publisher writes no narrative, no chapter, no tool call, no diff, no
+   check and no queue event. The page code for them has no data.
+3. Three token charts are off by a flag, and the three measures of the last
+   7 days say "no data".
+4. The first visit reads each issue file, because the issue index is off.
+5. No Metrics chart answers a touch or a pointer. The floor answers no touch
+   and no key. A row opens a new page.
+6. Data that no page shows: the time between the events of an issue, which
+   issue took how long, which pull request had how many rounds, and the
+   links between issues.
+
+| Page | It says | Display | Interaction | Data |
+| --- | --- | --- | --- | --- |
+| Overview | "N of M issues shipped", with its proof: one square for each issue. Then what runs, how one issue got from its brief to its merge, and the pace | The hero with the marker. The unit plot. The figure "The way of one issue". One roomy chart of the merges of each week. Rows. The foot with the date of the data | Plotted. A square and a row open the issue as a sheet | The index, and the timeline of one issue |
+| Metrics | One claim for the page, then Speed, Cost and Quality | The hero with the marker and three key numbers, each a link to its chapter. A chapter has a head line, a lead figure of 230 px, its other figures in two columns on a wide window, and one line of comment that the page calculates. "How we count" stands last | Plotted: a chart draws once, at 35% in the window. A touch, a pointer and the keys read a value | The charts and `stats` of the story. The token charts need S37 |
+| A project | Its name, how far it is, and the burn-up | The hero, the meter, the burn-up as a roomy figure with the marker | Plotted | `Goal.burnUp` and the index |
+| Work | Each issue, to find and to open | A plain head. Search, order and state tabs stay in view. A row has two lines: mark and title, then key, state, project and date | Quiet. A row opens the issue as a sheet, and Back closes it at the same row. The arrows go to the next issue | The index |
+| An issue | One way: brief, sessions, reviews, merge | The sheet: state, key, title and facts. The route of its states, with the time in each. Pull requests, brief, history | Quiet. A sheet from a list, a page from a link of another site | The issue file |
+| A session | The words of the agent, turn by turn | A page. Dense turns, the turn links, folds | Quiet. Arrows and swipe as today | The session file |
+
+Three rules hold for each Factory page:
+
+- **Two counts, two words.** "Shipped" is a state of the board, and "merged"
+  is the merge of a factory pull request. In the capture, 993 issues are
+  shipped and 807 have a merge. A story page says both once. After that, one
+  word means one thing.
+- **The age.** Each page says to which day its data goes. When the newest
+  event is older than 48 hours, the page says so once under the tab bar, and
+  no part says "now".
+- **One way to open an issue.** A link to an issue inside Factory opens the
+  sheet over the page of the reader. The address is that of the issue, so a
+  link from another site opens the same content as a page.
+
+The fit publishes no new kind of data. Cost in dollars, tool calls, diffs,
+checks and queue events are in factory v2 and not in the public schema. Each
+of them is a decision for Joe.
+
+### d. The other pages and surfaces
+
+The facts are in the research report, part 3 and part 4. The fit of each
+page follows the Factory pages, in this order: the other pages of
+`jomcgi.dev`, the factory landing page, the server pages, Grimoire. Three
+facts set the content work:
+
+- The leaderboard shows a file of 2026-10-02 whose writer is deleted, and
+  its table of factory outcomes has no date.
+- Engineering is a copy of an old page. It describes systems that are
+  retired, and it does not say its age.
+- The landing page has no data source (HOME-2510), so it shows tool links
+  only.
+
