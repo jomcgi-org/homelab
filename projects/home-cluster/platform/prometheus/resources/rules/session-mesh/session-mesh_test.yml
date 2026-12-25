@@ -27,6 +27,21 @@ tests:
         values: "0+60x10"
       - series: 'session_mesh_ingress_requests_total{mode="proxy",status="429"}'
         values: "0+60x10"
+      # At the threshold, and an account without funds.
+      - series: 'broker_meter_account_remaining_microdollars{path="tenant=homelab"}'
+        values: "20000000x10"
+      - series: 'broker_meter_account_funded_microdollars{path="tenant=homelab"}'
+        values: "100000000x10"
+      - series: 'broker_meter_account_remaining_microdollars{path="tenant=homelab/zone=unfunded"}'
+        values: "0x10"
+      - series: 'broker_meter_account_funded_microdollars{path="tenant=homelab/zone=unfunded"}'
+        values: "0x10"
+      - series: 'broker_meter_rpc_requests_total{method="Reserve",code="ResourceExhausted"}'
+        values: "3x10"
+      - series: 'broker_meter_rpc_requests_total{method="Reserve",code="OK"}'
+        values: "0+10x10"
+      - series: "broker_meter_pending_usage_events"
+        values: "50x10"
     alert_rule_test:
       - eval_time: 10m
         alertname: SessionMeshAuditOutage
@@ -42,6 +57,15 @@ tests:
         exp_alerts: []
       - eval_time: 10m
         alertname: SessionMeshMeterLedgerOutage
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshMeterBudgetLow
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshMeterBudgetExhausted
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshMeterUsageBacklog
         exp_alerts: []
       - eval_time: 10m
         alertname: SessionMeshOverloadHigh
@@ -68,6 +92,19 @@ tests:
         values: "0+1x10"
       - series: 'session_mesh_mcp_requests_total{tool="attach",status="429"}'
         values: "0+600x10"
+      - series: 'broker_meter_account_remaining_microdollars{path="tenant=homelab/zone=coder"}'
+        values: "12500000x10"
+      - series: 'broker_meter_account_funded_microdollars{path="tenant=homelab/zone=coder"}'
+        values: "100000000x10"
+      - series: 'broker_meter_account_remaining_microdollars{path="tenant=homelab"}'
+        values: "60000000x10"
+      - series: 'broker_meter_account_funded_microdollars{path="tenant=homelab"}'
+        values: "100000000x10"
+      # The first refusal. The meter exports each code from its start.
+      - series: 'broker_meter_rpc_requests_total{method="Reserve",code="ResourceExhausted"}'
+        values: "0x8 4x2"
+      - series: "broker_meter_pending_usage_events"
+        values: "75x10"
     alert_rule_test:
       - eval_time: 10m
         alertname: SessionMeshAuditOutage
@@ -139,3 +176,49 @@ tests:
               threshold: "5"
               graph: '(sum(rate(session_mesh_mcp_requests_total{status="429"}[5m])) or vector(0)) + (sum(rate(session_mesh_ingress_requests_total{status="429"}[5m])) or vector(0))'
               runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshOverloadHigh"
+      # Low headroom and a backlog must last for five minutes.
+      - eval_time: 4m
+        alertname: SessionMeshMeterBudgetLow
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshMeterBudgetLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              path: tenant=homelab/zone=coder
+            exp_annotations:
+              summary: "tenant=homelab/zone=coder has $12.50 left to reserve, below the $20 threshold"
+              action: "Find the caller that spends this prefix. The meter refuses its calls at $0 until the next refill at 00:00 UTC."
+              threshold: "20"
+              graph: 'min(broker_meter_account_remaining_microdollars{path="tenant=homelab/zone=coder"}) / 1e6'
+              runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterBudgetLow"
+      - eval_time: 8m
+        alertname: SessionMeshMeterBudgetExhausted
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshMeterBudgetExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              method: Reserve
+              code: ResourceExhausted
+            exp_annotations:
+              summary: "broker-meter refused 4 reservations with ResourceExhausted in the last 5 minutes, above the threshold of 0"
+              action: "Compare the remaining budget of each account prefix with the limits of the turn grant and the charge token."
+              threshold: "0"
+              graph: 'sum(increase(broker_meter_rpc_requests_total{method="Reserve",code="ResourceExhausted"}[5m]))'
+              runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterBudgetExhausted"
+      - eval_time: 4m
+        alertname: SessionMeshMeterUsageBacklog
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshMeterUsageBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "75 committed usage events wait for delivery, above the threshold of 50"
+              action: "Read the broker-meter logs for usage delivery failures and check its PostgreSQL connection."
+              threshold: "50"
+              graph: "max(broker_meter_pending_usage_events)"
+              runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterUsageBacklog"

@@ -1,0 +1,17 @@
+{
+  "graph": "max(broker_meter_pending_usage_events)",
+  "check": "max(broker_meter_pending_usage_events)",
+  "condition": "le",
+  "limit": 50,
+  "steps": "1. The ledger holds these events and the spend is already recorded. Only their delivery to the usage log waits.\n\n2. Read the broker-meter logs for \"meter usage replay pending\" and \"meter usage delivery pending\".\nkubectl -n session-mesh logs deploy/broker-meter --since=15m\n\n3. Check the PostgreSQL connection of broker-meter to factory-db. The meter retries up to 64 events each second, so the backlog clears after the cause is gone.",
+  "links": [
+    {
+      "label": "Session Mesh dashboard",
+      "url": "https://factory-grafana.jomcgi.dev/d/session-mesh"
+    },
+    {
+      "label": "session-mesh architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/ARCHITECTURE.md"
+    }
+  ]
+}

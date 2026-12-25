@@ -150,7 +150,10 @@ configMapGenerator:
       - runbooks/FailedPodsPilingUp.json
       - runbooks/SessionMeshAuditOutage.json
       - runbooks/SessionMeshIdpLagHigh.json
+      - runbooks/SessionMeshMeterBudgetExhausted.json
+      - runbooks/SessionMeshMeterBudgetLow.json
       - runbooks/SessionMeshMeterLedgerOutage.json
+      - runbooks/SessionMeshMeterUsageBacklog.json
       - runbooks/SessionMeshOverloadHigh.json
       - runbooks/SessionMeshRevocationCutSlow.json
       - runbooks/SessionMeshWakeCircuitOpen.json
