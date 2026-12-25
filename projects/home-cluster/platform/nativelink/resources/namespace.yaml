@@ -19,7 +19,7 @@ spec:
   hard:
     pods: "40"
     requests.cpu: "24"
-    requests.memory: 48Gi
+    requests.memory: 64Gi
     limits.cpu: "220"
     limits.memory: 340Gi
     persistentvolumeclaims: "4"

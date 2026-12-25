@@ -15,7 +15,7 @@ metadata:
   name: nativelink-worker-trusted
   namespace: nativelink
 spec:
-  replicas: 6
+  replicas: 4
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -34,18 +34,17 @@ spec:
       nodeSelector:
         factory.jomcgi.dev/agents: "true"
       topologySpreadConstraints:
-        - maxSkew: 2
+        - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: nativelink-worker-trusted
       affinity:
         nodeAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 50
-              preference:
-                matchExpressions:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
                   - key: factory.jomcgi.dev/bazel-rbe
                     operator: DoesNotExist
         podAntiAffinity:
@@ -151,10 +150,10 @@ spec:
           resources:
             requests:
               cpu: 500m
-              memory: 1Gi
+              memory: 2Gi
             limits:
               cpu: "6"
-              memory: 10Gi
+              memory: 12Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
