@@ -213,10 +213,35 @@ def test_the_rule_in_words(monkeypatch, condition, words):
     assert fact(page, "Check") == ("Passed" if condition in ("le", "ge") else FAILED)
 
 
-def test_a_row_without_its_label_counts_but_does_not_show(monkeypatch):
-    page = render(monkeypatch, {"empty_label": "job"}, now=rows("1"))
-    assert fact(page, "Check") == "Passed"
+@pytest.mark.parametrize(("value", "head"), [("1", "Passed"), ("95", FAILED)])
+def test_a_row_without_its_label_counts_but_does_not_show(monkeypatch, value, head):
+    page = render(monkeypatch, {"empty_label": "job"}, now=rows(value))
+    assert fact(page, "Check") == head
     assert "<table" not in section(page, "Current check")[1]
+
+
+@pytest.mark.parametrize(
+    ("condition", "limit", "value", "cell"),
+    [
+        # The short form is on the other side of the limit, so the full one shows.
+        ("le", 86400, "86402", f'{FAILED} <span class="full">86402</span>'),
+        ("lt", 90, "89.999", '<span class="full">89.999</span>'),
+        ("ge", 0.95, "0.94999", f'{FAILED} <span class="full">0.94999</span>'),
+        ("gt", 90, "90.001", '<span class="full">90.001</span>'),
+        # The short form is on the same side.
+        ("le", 86400, "86512", f'{FAILED} <span title="86512">86510</span>'),
+        ("le", 86400, "12345", '<span title="12345">12340</span>'),
+        ("lt", 90, "NaN", f'{FAILED} <span title="NaN">NaN</span>'),
+        ("lt", 90, "+Inf", f'{FAILED} <span title="+Inf">+Inf</span>'),
+    ],
+)
+def test_a_value_shows_on_its_side_of_the_limit(
+    monkeypatch, condition, limit, value, cell
+):
+    book = {"condition": condition, "limit": limit}
+    page = render(monkeypatch, book, now=rows(value))
+    body = section(page, "Current check")[1]
+    assert re.findall(r"<td .*?>(.*?)</td>", body) == [cell]
 
 
 def test_the_head_and_the_foot(monkeypatch):
@@ -280,7 +305,8 @@ def test_a_long_label_can_wrap_and_stays_the_same(value):
     text, _ = read_text(html)
     assert text == f"pod={value}"
     assert set(re.findall("<.*?>", html)) == {"<wbr>"}
-    assert max(len(read_text(piece)[0]) for piece in pieces(html)) <= 24
+    # The room of a label beside its value at 320 px.
+    assert max(len(read_text(piece)[0]) for piece in pieces(html)) <= 12
 
 
 def test_a_label_can_wrap_after_each_sign():
@@ -361,6 +387,17 @@ def test_a_brace_group_is_a_placeholder_or_stays(monkeypatch, name):
     for group in re.findall(r"\{[^{}]*\}", APP.BOOKS[name]["steps"]):
         # The pattern is a literal, so a change of the server cannot change it.
         assert re.fullmatch(r"\{[A-Za-z_][A-Za-z0-9_]*\}", group) or group in text
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_no_command_has_a_backtick(name):
+    # Neither pattern of a command reads a quote or a backtick.
+    lines = APP.BOOKS[name]["steps"].split("\n")
+    wrong = [x for x in lines if "`" in x and APP.is_command(x.replace("`", "'"))]
+    assert not wrong, (
+        "The page shows a line with a backtick as prose, and a copy of it has no "
+        f"backtick. Write $(...) in the command: {wrong}"
+    )
 
 
 class Asked(dict):
@@ -505,6 +542,17 @@ def test_a_series_that_ended_has_no_value_now(monkeypatch):
     assert ">12:45</time>" in body
 
 
+@pytest.mark.parametrize("newest", ["+Inf", "NaN"])
+def test_the_value_of_now_is_the_newest_sample(monkeypatch, newest):
+    _, body = figures(monkeypatch, ["1", "2"], ["2", "1", newest])
+    captions = re.findall(r"</span> (.*?)</figcaption>", body)
+    # It breaks the rule, so its graph comes first.
+    assert captions == [
+        f"lowest 1, highest 2, now {newest}, limit 90",
+        "lowest 1, highest 2, now 2, limit 90",
+    ]
+
+
 def test_a_graph_with_many_series(monkeypatch):
     values = [["95", "10"]] * 27 + [["10", "95"]] * 3
     _, body = figures(monkeypatch, *values)
@@ -630,11 +678,33 @@ def test_the_page_loads_nothing_from_another_place(monkeypatch):
         assert all(url.startswith('"data:') for url in urls)
 
 
-def test_the_page_rules_use_the_roles_of_the_block():
+def own_rules():
+    """The selector and the declarations of each rule after the block."""
     block, own = APP.STYLE.split("/* kit-block:end */")
     assert "/* kit-block:begin base " in block
     own = re.sub(r"/\*.*?\*/", "", own, flags=re.S)
-    declarations = re.findall(r"([\w-]+):\s*([^;{}]+);", own)
+    return [
+        (" ".join(selector.split()), re.findall(r"([\w-]+):\s*([^;]+);", body))
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", own)
+    ]
+
+
+def test_the_steps_keep_their_spaces_and_wrap():
+    rules = {selector: dict(body) for selector, body in own_rules()}
+    assert rules[".book p"] == {"white-space": "pre-wrap"}
+    assert rules[".book .code"] == {"overflow": "visible"}
+    code = rules[".book .code code"]
+    assert code["white-space"] == "pre-wrap"
+    assert code["width"] == "auto"
+    # No other rule of the page gives a part a scroll of its own.
+    for selector, body in own_rules():
+        for name, value in body:
+            if name in ("overflow", "overflow-x", "overflow-y"):
+                assert value == "visible", selector
+
+
+def test_the_page_rules_use_the_roles_of_the_block():
+    declarations = [pair for _, body in own_rules() for pair in body]
     assert declarations
     paint = re.compile("color|background|border|outline|stroke|fill|shadow")
     for name, value in declarations:
@@ -647,6 +717,7 @@ def test_the_page_rules_use_the_roles_of_the_block():
         ):
             assert set(rest) <= {"solid"}, (name, value)
         if name.startswith("font"):
+            assert "calc" not in value, value
             # A weight, a line height, and a size that is large enough.
             for part in rest:
                 size = re.fullmatch(r"([\d.]+)rem", part)
