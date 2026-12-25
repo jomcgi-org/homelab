@@ -29,10 +29,9 @@ function rowsOf(at) {
     Date.parse(tr.dataset.at ?? tr.querySelector("time")?.dateTime),
   );
   const { range, unit, focal } = table.dataset;
-  const lower = (name) => name[0].toLowerCase() + name.slice(1);
   return rows.map((tr, i) => {
     const [name, ...cells] = [...tr.cells].map(text);
-    const say = (k) => `${lower(heads[k + 1])} ${cells[k]}`;
+    const say = (k) => `${heads[k + 1]} ${cells[k]}`;
     const y = svg.top + svg.height / 3;
     if (type === "line") {
       const points = boxes(".point").map(middle);
@@ -46,7 +45,7 @@ function rowsOf(at) {
     if (type === "bars")
       return {
         ...{ name, x: middle(boxes(".bar")[i]), y, rings: 0 },
-        words: `${name} · merged PRs ${cells[0]}`,
+        words: `${name} · ${say(0)}`,
       };
     if (type === "paired") {
       const [left, right] = ["comparison", "focal"].map(
@@ -83,7 +82,7 @@ function rowsOf(at) {
       heads: values.map(([, value]) => value),
       words: [
         name,
-        ...order.map(([k, value]) => `${lower(heads[k + 1])} ${value}`),
+        ...order.map(([k, value]) => `${heads[k + 1]} ${value}`),
       ].join(" · "),
       rings: cells.length,
     };
@@ -531,7 +530,7 @@ test("the page says a held answer and an answer of the keys, and no peek", async
   assert.equal(await tab.evaluate(() => globalThis.changes), 0);
   await tab.mouse.down();
   await tab.mouse.up();
-  assert.equal(await said(), "Sun · this week 9 · last week 10");
+  assert.equal(await said(), "Sun · This week 9 · Last week 10");
   await tab.keyboard.press("ArrowLeft");
   assert.equal(await said(), rows.at(-2).words);
   await tab.keyboard.press("Escape");
@@ -555,28 +554,28 @@ test("a new drawing keeps a held answer, with the numbers of now", async () => {
   const words = async () => (await page.answer())?.words;
   const hold = async () => {
     await page.tap((await page.rows(LINE))[1]);
-    assert.equal(await words(), "W48 · rounds 2.4");
+    assert.equal(await words(), "W48 · Rounds 2.4");
   };
   await page.tap(row);
-  assert.equal(await words(), "W48 · rounds 2.1");
+  assert.equal(await words(), "W48 · Rounds 2.1");
   await table
     .locator("tbody td")
     .nth(1)
     .evaluate((td) => {
       td.textContent = "2.4";
     });
-  assert.equal(await words(), "W48 · rounds 2.4");
-  assert.equal((await page.answer()).said, "W48 · rounds 2.4");
+  assert.equal(await words(), "W48 · Rounds 2.4");
+  assert.equal((await page.answer()).said, "W48 · Rounds 2.4");
   assert.deepEqual(await tab.evaluate(placeFaults), []);
   await tab.setViewportSize({ width: 700, height: 844 });
   await tab.waitForFunction(
     () => +document.querySelector(".chart-svg").getAttribute("width") > 400,
   );
-  assert.equal(await words(), "W48 · rounds 2.4");
+  assert.equal(await words(), "W48 · Rounds 2.4");
 
   // The row keeps its answer when it moves, and takes it away when it goes.
   await table.evaluate((e) => e.tBodies[0].rows[0].remove());
-  assert.equal(await words(), "W48 · rounds 2.4");
+  assert.equal(await words(), "W48 · Rounds 2.4");
   await table.evaluate((e) => e.tBodies[0].rows[0].remove());
   assert.equal(await page.answer(), null);
   await tab.reload();
@@ -677,5 +676,57 @@ test("each drawing sends kit:draw, and the first one too", async () => {
   assert.deepEqual(await seen(), [
     ["chart", keys, false, undefined, undefined, true],
   ]);
+  await page.close();
+});
+
+test("a range is said once, with the series that has it", async () => {
+  const page = await open({ width: 1360 });
+  const { tab } = page;
+  await tab
+    .locator(".chart table")
+    .nth(RANGE)
+    .evaluate((table) => {
+      const [, median] = table.tHead.rows[0].cells;
+      const target = median.cloneNode();
+      median.dataset.label = "median";
+      target.dataset.label = "target";
+      target.textContent = "Target";
+      median.after(target);
+      for (const tr of table.tBodies[0].rows) {
+        const cell = tr.cells[1].cloneNode();
+        cell.textContent = "6";
+        tr.cells[1].after(cell);
+      }
+    });
+  await page.plot(RANGE).focus();
+  await tab.keyboard.press("Home");
+  assert.equal(
+    (await page.answer()).words,
+    "12 Dec · Median 9 · range 4 to 14 · Target 6",
+  );
+  await page.close();
+});
+
+test("a plot with no data has no role and no label, until it has data", async () => {
+  const page = await open(
+    {},
+    PART.replaceAll('data-part="a"', 'data-part="a" data-load="loading"'),
+  );
+  const state = () =>
+    page
+      .plot(LINE)
+      .evaluate((plot) =>
+        ["role", "aria-label", "tabindex"].map((name) =>
+          plot.hasAttribute(name),
+        ),
+      );
+  assert.deepEqual(await state(), [false, false, false]);
+  await page.tab
+    .locator(".figure")
+    .first()
+    .evaluate((figure) => {
+      delete figure.dataset.load;
+    });
+  assert.deepEqual(await state(), [true, true, true]);
   await page.close();
 });

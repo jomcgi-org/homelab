@@ -112,13 +112,14 @@ Add the form to the table in `src/pieces/chart.css`, and a hard table to
 ## Touch
 
 A reader puts a finger, a mouse or the arrow keys on a chart and gets the numbers
-of that row. They are the texts of the cells of its table. An author writes
-nothing for it. A table with bars and a meter have no touch.
+of that row. They are the texts of the cells of its table, and a series has the
+text of its column head. An author writes nothing for it. A table with bars and
+a meter have no touch.
 
 | Form | Finger or mouse | Keys | The answer |
 | --- | --- | --- | --- |
 | Line, columns, pairs | A tap, or a sideways drag | Left, Right, Home, End | A hair at the row, a ring on each point, and a box with the name of the row and each series |
-| Line with a range | The same | The same | The box also has the range: "median 5 · range 2 to 8". At a gap it has the words of the cell |
+| Line with a range | The same | The same | The box also has the range, once, with its series: "Median 5 · range 2 to 8". At a gap it has the words of the cell |
 | Ranked bars | A tap on a row. A mouse can also drag down | Up, Down, Home, End | The row keeps its ink, and the other rows step back |
 | Small multiples | A tap, or a sideways drag in a panel | Left, Right, Home, End | A hair in each panel, and its number in its head. The name of the row stands at the top of the hair |
 

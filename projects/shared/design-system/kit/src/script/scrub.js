@@ -19,9 +19,6 @@ const RING = [8, 4];
 
 const known = Number.isFinite;
 const textOf = (element) => element.textContent.replace(/\s+/g, " ").trim();
-/** "Median" gives "median", and "PRs merged" stays. */
-const lower = (name) =>
-  /^.\p{Lu}/u.test(name) ? name : name.charAt(0).toLowerCase() + name.slice(1);
 const boxOf = (element) => {
   const { x, y, width, height } = element.getBBox();
   return { x0: x, x1: x + width, y0: y, y1: y + height };
@@ -33,7 +30,9 @@ const nearest = (places, at) => {
 };
 
 /** What an answer says after the name of its row, the focal series first. A
-    part is a series: `name` and `text`, the text of its cell, and `more`. */
+    part is a series: `name`, the text of its column head as the author wrote it,
+    and `text`, the text of its cell. `more` is the range, which the focal series
+    has. */
 function partsOf({ data, places }, i) {
   const row = data.rows[i];
   const [low, high] = row.endTexts;
@@ -44,10 +43,13 @@ function partsOf({ data, places }, i) {
       const bare = places.down || (gap && row.texts.length === 1);
       return {
         gap,
-        name: bare ? "" : lower(data.names[k]),
+        name: bare ? "" : data.names[k],
         role: bare ? "" : places.role?.(i, k),
         text: places.text?.(i, k) ?? row.texts[k],
-        more: row.ends.some(known) ? `range ${low} to ${high}` : "",
+        more:
+          k === data.focal && row.ends.some(known)
+            ? `range ${low} to ${high}`
+            : "",
       };
     });
 }
@@ -359,11 +361,13 @@ Kit.piece("body", (body) => {
     drawings.set(chart, event.detail);
     if (first) bind(chart, area);
     if (places && !voice.isConnected) body.append(voice);
+    // A plot with no touch has no role, so it takes no label.
     const claim = chart.closest(".figure")?.querySelector(".claim");
-    area.setAttribute(
-      "aria-label",
-      textOf(claim ?? chart.querySelector("caption") ?? chart),
-    );
+    if (area.hasAttribute("role"))
+      area.setAttribute(
+        "aria-label",
+        textOf(claim ?? chart.querySelector("caption") ?? chart),
+      );
     if (answer?.chart !== chart) return;
     const { i, name, panel, held } = answer;
     const rows = places && !paper ? data.rows : [];
