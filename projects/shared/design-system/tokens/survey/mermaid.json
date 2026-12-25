@@ -1,7 +1,7 @@
 {
   "theme": "modern",
   "themeVariables": {
-    "fontFamily": "Inter, \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
+    "fontFamily": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
     "fontSize": 15,
     "background": "#FFFFFF",
     "primaryColor": "#FFFFFF",

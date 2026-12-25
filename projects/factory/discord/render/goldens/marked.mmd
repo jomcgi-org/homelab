@@ -1,0 +1,6 @@
+flowchart TD
+  A[Request] --> B{In cache?}
+  B -->|yes| C[Serve the copy]:::focal
+  B -->|no| D[Ask the origin]:::compare
+  C --> E[Reply]
+  D --> E

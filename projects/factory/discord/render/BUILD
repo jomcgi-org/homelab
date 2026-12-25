@@ -14,13 +14,21 @@ exports_files([
     "Cargo.toml",
 ])
 
+# The token source generates these files. src/theme.rs embeds them.
+HOUSE_THEME = [
+    "//projects/shared/design-system:tokens/survey/mermaid.json",
+    "//projects/shared/design-system:tokens/survey/tokens.flat.json",
+    "//projects/shared/design-system:tokens/survey/vega-lite.json",
+]
+
 rust_binary(
     name = "factory-discord-render",
     srcs = [
         "src/main.rs",
         "src/table.rs",
+        "src/theme.rs",
     ],
-    compile_data = glob(["theme/*.json"]),
+    compile_data = HOUSE_THEME,
     crate_name = "factory_discord_render",
     edition = "2021",
     deps = [
@@ -56,10 +64,13 @@ pkg_tar(
 )
 
 pkg_tar(
-    name = "inter_fonts",
-    srcs = ["@discord_render_inter//:fonts"],
+    name = "source_fonts",
+    srcs = [
+        "@discord_render_source_sans//:fonts",
+        "@discord_render_source_serif//:fonts",
+    ],
     mode = "0644",
-    package_dir = "/usr/share/fonts/truetype/inter",
+    package_dir = "/usr/share/fonts/truetype/source",
 )
 
 pkg_tar(
@@ -83,8 +94,14 @@ py_test(
         "fidelity.py",
         "fidelity_test.py",
     ],
-    data = glob(["goldens/*"]) + [":image"],
-    env = {"IMAGE_LAYOUT": "$(rootpath :image)"},
+    data = glob([
+        "goldens/*",
+        "src/*.rs",
+    ]) + [":image"] + HOUSE_THEME,
+    env = {
+        "HOUSE_THEME": " ".join(["$(rootpath %s)" % file for file in HOUSE_THEME]),
+        "IMAGE_LAYOUT": "$(rootpath :image)",
+    },
     imports = ["."],
     target_compatible_with = [
         "@platforms//os:linux",
@@ -98,7 +115,8 @@ tar(
         "goldens/LICENSE",
         "@discord_render_emoji_license//file",
         "@discord_render_fonts//:LICENSE",
-        "@discord_render_inter//:LICENSE.txt",
+        "@discord_render_source_sans_license//file",
+        "@discord_render_source_serif//:LICENSE.md",
         "@discord_render_vl_convert//:bin/LICENSE",
         "@discord_render_vl_convert//:bin/thirdparty_font.md",
         "@discord_render_vl_convert//:bin/thirdparty_javascript.md",
@@ -107,7 +125,8 @@ tar(
     mtree = [
         "./usr/share/doc/mmdr/LICENSE type=file content=$(execpath goldens/LICENSE) mode=0644 uid=0 gid=0 time=1672560000",
         "./usr/share/doc/dejavu/LICENSE type=file content=$(execpath @discord_render_fonts//:LICENSE) mode=0644 uid=0 gid=0 time=1672560000",
-        "./usr/share/doc/inter/LICENSE type=file content=$(execpath @discord_render_inter//:LICENSE.txt) mode=0644 uid=0 gid=0 time=1672560000",
+        "./usr/share/doc/source-sans/LICENSE type=file content=$(execpath @discord_render_source_sans_license//file) mode=0644 uid=0 gid=0 time=1672560000",
+        "./usr/share/doc/source-serif/LICENSE type=file content=$(execpath @discord_render_source_serif//:LICENSE.md) mode=0644 uid=0 gid=0 time=1672560000",
         "./usr/share/doc/noto-emoji/LICENSE type=file content=$(execpath @discord_render_emoji_license//file) mode=0644 uid=0 gid=0 time=1672560000",
     ] + [
         "./usr/share/doc/vl-convert/%s type=file content=$(execpath @discord_render_vl_convert//:bin/%s) mode=0644 uid=0 gid=0 time=1672560000" % (file, file)
@@ -130,7 +149,7 @@ apko_image(
         ":executables",
         ":emoji_fonts",
         ":fonts",
-        ":inter_fonts",
+        ":source_fonts",
         ":font_config",
         ":licenses",
     ],

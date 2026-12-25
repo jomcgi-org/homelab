@@ -2,13 +2,13 @@
 // The renderer writes every element itself and escapes all text, so the
 // drawing holds no reference to anything outside it.
 
+use crate::theme;
 use serde_json::Value;
 
 const MAX_COLUMNS: usize = 12;
 const MAX_ROWS: usize = 100;
 const MAX_CELL_CHARS: usize = 1000;
 
-const FONT: &str = "Inter, 'Noto Color Emoji', 'DejaVu Sans', sans-serif";
 const SIZE: f64 = 14.0;
 const LINE: f64 = 20.0;
 const PAD_X: f64 = 14.0;
@@ -85,8 +85,8 @@ fn parse(body: &[u8]) -> Option<Table> {
     })
 }
 
-// width estimates a character's advance in Inter at SIZE px. It errs wide,
-// so text stays inside its cell.
+// width estimates a character's advance in Source Sans 3 at SIZE px, from the
+// wider of its weights 400 and 600. It errs wide, so text stays inside its cell.
 fn width(c: char) -> f64 {
     let em = match c {
         '\u{200D}' | '\u{FE00}'..='\u{FE0F}' | '\u{0300}'..='\u{036F}' => 0.0,
@@ -98,12 +98,13 @@ fn width(c: char) -> f64 {
         | '\u{AC00}'..='\u{D7A3}'
         | '\u{F900}'..='\u{FAFF}'
         | '\u{FF00}'..='\u{FF60}' => 1.3,
-        ' ' => 0.28,
-        'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => 0.32,
-        'f' | 'r' | 't' | 'I' | '(' | ')' | '[' | ']' | '-' => 0.42,
-        'm' | 'w' | 'M' | 'W' => 0.9,
-        'A'..='Z' => 0.7,
-        '0'..='9' => 0.62,
+        ' ' => 0.22,
+        'i' | 'l' | 'j' | 'I' | '.' | ',' | ':' | ';' | '\'' | '|' => 0.3,
+        'f' | 'r' | 't' | '(' | ')' | '[' | ']' | '-' | '!' | '/' => 0.39,
+        'm' | 'w' | 'M' | 'W' | '@' | '%' | '\u{2014}' => 0.92,
+        '\u{2026}' => 1.0,
+        'A'..='Z' | '&' => 0.7,
+        '0'..='9' => 0.54,
         c if c.is_ascii() => 0.58,
         _ => 0.7,
     };
@@ -188,20 +189,23 @@ pub fn svg(body: &[u8]) -> Option<String> {
     let table_height = header_height + row_heights.iter().sum::<f64>();
     let (w, h) = (table_width + 2.0 * MARGIN, table_height + 2.0 * MARGIN);
 
-    let mut out = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0}" height="{h:.0}" viewBox="0 0 {w:.0} {h:.0}"><rect width="100%" height="100%" fill="#FFFFFF"/><defs><clipPath id="card"><rect x="{MARGIN}" y="{MARGIN}" width="{table_width:.1}" height="{table_height:.1}" rx="10"/></clipPath></defs><g clip-path="url(#card)" font-family="{FONT}" font-size="{SIZE}"><rect x="{MARGIN}" y="{MARGIN}" width="{table_width:.1}" height="{header_height:.1}" fill="#F1F5F9"/>"##
+    let (ground, ink, ink2, hairline) = (
+        theme::colour("surface"),
+        theme::colour("ink"),
+        theme::colour("ink2"),
+        theme::colour("hairline"),
     );
-    let mut y = MARGIN + header_height;
-    for (index, row_height) in row_heights.iter().enumerate() {
-        if index % 2 == 1 {
-            out += &format!(
-                r##"<rect x="{MARGIN}" y="{y:.1}" width="{table_width:.1}" height="{row_height:.1}" fill="#F8FAFC"/>"##
-            );
-        }
-        out += &format!(
-            r##"<rect x="{MARGIN}" y="{y:.1}" width="{table_width:.1}" height="1" fill="#E2E8F0"/>"##
-        );
+    let mut out = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0}" height="{h:.0}" viewBox="0 0 {w:.0} {h:.0}"><rect width="100%" height="100%" fill="{ground}"/><g font-family="{}" font-size="{SIZE}">"#,
+        escape(theme::text_font())
+    );
+    // One line under the header and under each row.
+    let mut y = MARGIN;
+    for row_height in std::iter::once(&header_height).chain(&row_heights) {
         y += row_height;
+        out += &format!(
+            r#"<rect x="{MARGIN}" y="{y:.1}" width="{table_width:.1}" height="1" fill="{hairline}"/>"#
+        );
     }
     let mut draw = |cells: &[Vec<String>], top: f64, header: bool| {
         let mut x = MARGIN;
@@ -212,9 +216,9 @@ pub fn svg(body: &[u8]) -> Option<String> {
                 Align::Right => ("end", x + widths[column] - PAD_X),
             };
             let (weight, color) = if header {
-                ("600", "#334155")
+                ("600", ink2)
             } else {
-                ("400", "#0F172A")
+                ("400", ink)
             };
             for (n, line) in lines.iter().enumerate() {
                 let baseline = top + PAD_Y + LINE * n as f64 + 15.0;
@@ -232,9 +236,7 @@ pub fn svg(body: &[u8]) -> Option<String> {
         draw(row, top, false);
         top += row_height;
     }
-    out += &format!(
-        r##"</g><rect x="{MARGIN}" y="{MARGIN}" width="{table_width:.1}" height="{table_height:.1}" rx="10" fill="none" stroke="#CBD5E1"/></svg>"##
-    );
+    out += "</g></svg>";
     Some(out)
 }
 

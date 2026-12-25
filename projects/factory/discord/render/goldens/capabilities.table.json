@@ -2,7 +2,7 @@
   "columns": ["Capability", "Status", "Notes"],
   "align": ["left", "center", "left"],
   "rows": [
-    ["Mermaid diagrams", "✅", "House theme, Inter, 2x raster"],
+    ["Mermaid diagrams", "✅", "House theme, pinned fonts"],
     ["Vega-Lite charts", "✅", "Inline data only"],
     [
       "Markdown tables",

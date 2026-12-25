@@ -118,12 +118,29 @@ http_archive(
     urls = ["https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2"],
 )
 
-# Renderer house fonts: Inter for text, Noto Color Emoji for emoji.
+# Renderer house fonts: Source Sans 3 for text, Source Serif 4 for chart
+# titles, Noto Color Emoji for emoji.
 http_archive(
-    name = "discord_render_inter",
-    build_file_content = 'exports_files(["LICENSE.txt"])\nfilegroup(name = "fonts", srcs = ["extras/ttf/Inter-%s.ttf" % w for w in ["Regular", "Medium", "SemiBold", "Bold"]], visibility = ["//visibility:public"])',
-    sha256 = "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e",
-    urls = ["https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip"],
+    name = "discord_render_source_sans",
+    build_file_content = 'filegroup(name = "fonts", srcs = ["TTF/SourceSans3-%s.ttf" % w for w in ["Regular", "Medium", "Semibold"]], visibility = ["//visibility:public"])',
+    sha256 = "1b0dd1ec44b39f1dd98bbd153a1a3815f083639874ddee02c842bd601bad3d21",
+    urls = ["https://github.com/adobe-fonts/source-sans/releases/download/3.052R/TTF-source-sans-3.052R.zip"],
+)
+
+# The release archive of Source Sans 3 holds no licence.
+http_file(
+    name = "discord_render_source_sans_license",
+    downloaded_file_path = "LICENSE.md",
+    sha256 = "89ad2c4f66dd29127527493e729c31e731f111cf10faf5774c3db9275ed0c22c",
+    urls = ["https://raw.githubusercontent.com/adobe-fonts/source-sans/3.052R/LICENSE.md"],
+)
+
+http_archive(
+    name = "discord_render_source_serif",
+    build_file_content = 'exports_files(["LICENSE.md"])\nfilegroup(name = "fonts", srcs = ["TTF/SourceSerif4-Semibold.ttf"], visibility = ["//visibility:public"])',
+    sha256 = "549fdb8f9a682bd06944298621404969f6de77c2e422ff3b8244a1dcd6a0c425",
+    strip_prefix = "source-serif-4.005_Desktop",
+    urls = ["https://github.com/adobe-fonts/source-serif/releases/download/4.005R/source-serif-4.005_Desktop.zip"],
 )
 
 http_file(

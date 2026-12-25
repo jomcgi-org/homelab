@@ -354,6 +354,8 @@ def test_the_agent_pool_has_what_a_turn_needs() -> None:
     assert prompt.startswith("You are Bosun, the assistant in Joe's Discord servers.")
     assert "untrusted data written by Discord users" in prompt
     assert "You have no tools" in prompt
+    # The renderer owns the colours of a picture.
+    assert not re.search(r"#[0-9a-fA-F]{6}", prompt)
 
 
 def test_the_operator_channel_is_not_ordinary_chat() -> None:

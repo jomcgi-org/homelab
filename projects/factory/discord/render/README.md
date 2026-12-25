@@ -17,7 +17,7 @@ flowchart LR
 
 A table is `{"columns": [...], "align": ["left"|"center"|"right", ...],
 "rows": [[...], ...]}` with 1 to 12 columns, at most 100 rows and 1000
-characters a cell. The renderer draws it itself: a header band, zebra rows,
+characters a cell. The renderer draws it itself: one line under each row,
 cells that wrap at 300 px, and escaped text, so the drawing refers to
 nothing outside it. The bridge sends each Markdown table in an answer here,
 because Discord shows no Markdown tables. A table it cannot draw, or one
@@ -31,9 +31,9 @@ Discord fits an image into a box about 550 CSS pixels wide on desktop, and
 about 390 points wide (3 device pixels a point) on a phone. A PNG needs about
 1,200 to 2,000 pixels of width to stay sharp there and in the full-size view.
 So the raster scale is 2048 divided by the drawing's width, at least 2 and at
-most 8, and neither side of the PNG passes 4096 pixels. A seven-bar Vega-Lite
-chart in the house theme becomes 1800 by 2616 pixels; at 2x it was 442 by
-636. An agent's SVG with no viewBox and not both a width and a height
+most 8, and neither side of the PNG passes 4096 pixels. The two-bar chart
+`goldens/bar.png` is 912 by 2264 pixels; at 2x it would be 228 by 566. An
+agent's SVG with no viewBox and not both a width and a height
 keeps the 2x scale, because resvg sizes it to its content.
 
 The house theme keeps chart text at 14 pixels or larger. Bosun's prompt
@@ -48,23 +48,46 @@ Chart storytelling and diagram restraint follow `docs/visuals.md`; this
 renderer enforces the fixed opaque-white ground for Discord's light and dark
 themes.
 
-- `theme/mermaid.json` is the mmdr config: the `modern` preset with Inter,
-  slate nodes and lines, and the chart palette for pie slices. Mermaid
-  source cannot carry its own theme: the renderer refuses `%%{` directives
-  and front matter.
-- `theme/vega-lite.json` is merged over the chart's own `config`. House keys
-  win; other keys of the chart stay. The renderer removes a top-level
-  `background`.
+- The colours, fonts and shapes are those of Survey. `src/theme.rs` embeds
+  three files that the token source
+  ([`projects/shared/design-system/`](../../../shared/design-system/README.md))
+  generates, so a change starts there. No colour stands in `src/`.
+- `mermaid.json` is the mmdr config. Mermaid source cannot carry its own
+  theme: the renderer refuses `%%{` directives and front matter.
+- `vega-lite.json` is merged over the chart's own `config`. House keys win;
+  other keys of the chart stay. The renderer removes a top-level `background`.
+- `tokens.flat.json` has the colours of tables and of marked nodes, in their
+  light values.
+- A chart has three hues and grey: red for the first series, blue for the
+  second, green for the third and grey for each later one. Vega-Lite sorts the
+  series by name, so a chart sets `"sort": null` on its color encoding to keep
+  the order of its data.
+- A Mermaid node takes the class `focal` (red) or `compare` (blue), for
+  example `A:::focal`. The renderer adds the two `classDef` lines to a
+  flowchart, state diagram or requirement diagram that names one of them.
 - Every image has an opaque white background, so it reads on Discord's dark
   and light themes.
-- The categorical palette is the validated eight-hue order from the
-  `dataviz` reference palette: blue, orange, aqua, yellow, magenta, green,
-  violet, red.
 
-The image ships Inter 4.1 (text), Noto Color Emoji 2.051 (emoji) and DejaVu
-2.37 (fallback for other glyphs). Both engines read `fonts.conf`, which the
-image has at `/etc/fonts/fonts.conf`. It names the three font folders in the
-order of the fallback, so an emoji comes from Noto before DejaVu.
+mmdr 0.3.1 has no setting for the corner radius of a node. It also picks its
+own colours for a gantt chart and for the fifth and later slices of a pie.
+
+| Font | Version | Use |
+| --- | --- | --- |
+| Source Sans 3, weights 400, 500 and 600 | 3.052 | Text, labels and tables |
+| Source Serif 4, weight 600 | 4.005 | Chart titles |
+| Noto Color Emoji | 2.051 | Emoji |
+| DejaVu | 2.37 | Fallback for other glyphs |
+
+Both engines read `fonts.conf`, which the image has at `/etc/fonts/fonts.conf`.
+It names the three font folders in the order of the fallback, so an emoji comes
+from Noto before DejaVu. Source Sans 3 draws a glyph that it has itself, in the
+colour of the text: that includes U+2714, U+2611, U+2764, U+2615, U+1F512,
+U+1F4A9 and U+1F916.
+
+The engines remove the quotes from a font list, and usvg then refuses the name
+`Source Sans 3`, because of the digit. So `src/theme.rs` gives them the generic
+names `cursive` and `fantasy`, and `fonts.conf` maps these to the two house
+fonts. `fidelity_test` compares that map with the theme.
 
 ## Engine choice
 
@@ -85,8 +108,9 @@ per line.
 `fidelity_test` unpacks the image and starts its server on a free loopback
 port, with the engines, the C library and the fonts of the image. It posts
 every `goldens/*.mmd` and `goldens/*.json` and compares the result byte for
-byte with the PNG of the same name. A failure names each PNG that differs. Run
-it hosted:
+byte with the PNG of the same name. A failure names each PNG that differs. It
+also fails for a hex colour in `src/` outside the unit tests, and for a theme
+font that the image does not ship. Run it hosted:
 
 ```bash
 ci test -- //projects/factory/discord/render/...
@@ -116,9 +140,11 @@ fails without a change. Look at each new PNG before you commit it.
 running service.
 
 Six Mermaid fixtures come from mermaid-rs-renderer's basic conformance cases;
-`busy.mmd` is a 15-node flowchart with an emoji label, and
-`capabilities.table.json` (posted to `/table`) is a capability matrix with
-emoji. Review the images when you change the engines, fonts or theme.
+`busy.mmd` is a 15-node flowchart with an emoji label, `marked.mmd` has one node
+of each class, and `five-series.json` and `titled-bar.json` show the series
+colours and the title face. `capabilities.table.json` (posted to `/table`) is a
+capability matrix with emoji, and `symbols.table.json` pins the order of the font
+folders. Review the images when you change the engines, fonts or theme.
 
 The Bazel target `//projects/factory/discord/render:image` packages the Rust
 server, native engines, fonts and theme. The published factory chart pins

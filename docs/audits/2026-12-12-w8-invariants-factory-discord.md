@@ -760,9 +760,9 @@ The index includes process wiring, storage adapters, manifests, UI inputs and fi
 
 - [render/src/table.rs:2](../../projects/factory/discord/render/src/table.rs#L2-L6).
 
-- [render/theme/mermaid.json:1](../../projects/factory/discord/render/theme/mermaid.json#L1-L5).
+- [render/theme/mermaid.json:1](https://github.com/jomcgi-org/homelab/blob/746fb0a7def8f26c107b19d4f64887d033207a36/projects/factory/discord/render/theme/mermaid.json#L1-L5).
 
-- [render/theme/vega-lite.json:1](../../projects/factory/discord/render/theme/vega-lite.json#L1-L5).
+- [render/theme/vega-lite.json:1](https://github.com/jomcgi-org/homelab/blob/746fb0a7def8f26c107b19d4f64887d033207a36/projects/factory/discord/render/theme/vega-lite.json#L1-L5).
 
 - [replies.go:28](../../projects/factory/discord/replies.go#L28-L32).
 
