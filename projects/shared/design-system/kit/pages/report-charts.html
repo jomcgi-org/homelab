@@ -386,6 +386,176 @@
               </p>
             </figure>
           </div>
+          <figure class="figure">
+            <figcaption class="claim">
+              Review took 29 of 49 minutes in week 47, and 14 of 31 in week 51
+            </figcaption>
+            <table
+              class="table"
+              data-chart="multiples"
+              data-focal="Review"
+              data-unit="min"
+            >
+              <caption>
+                Median minutes per stage, by week
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Week</th>
+                  <th scope="col" class="num" data-label="Claim">Claim</th>
+                  <th scope="col" class="num" data-label="Build">Build</th>
+                  <th scope="col" class="num" data-label="Check">Check</th>
+                  <th scope="col" class="num" data-label="Review">Review</th>
+                  <th scope="col" class="num" data-label="Land">Land</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">W47</th>
+                  <td class="num">1</td>
+                  <td class="num">9</td>
+                  <td class="num">8</td>
+                  <td class="num">29</td>
+                  <td class="num">2</td>
+                </tr>
+                <tr>
+                  <th scope="row">W48</th>
+                  <td class="num">1</td>
+                  <td class="num">8</td>
+                  <td class="num">7</td>
+                  <td class="num">24</td>
+                  <td class="num">2</td>
+                </tr>
+                <tr>
+                  <th scope="row">W49</th>
+                  <td class="num">1</td>
+                  <td class="num">9</td>
+                  <td class="num">8</td>
+                  <td class="num">20</td>
+                  <td class="num">1</td>
+                </tr>
+                <tr>
+                  <th scope="row">W50</th>
+                  <td class="num">1</td>
+                  <td class="num">8</td>
+                  <td class="num">7</td>
+                  <td class="num">17</td>
+                  <td class="num">1</td>
+                </tr>
+                <tr>
+                  <th scope="row">W51</th>
+                  <td class="num">1</td>
+                  <td class="num">8</td>
+                  <td class="num">7</td>
+                  <td class="num">14</td>
+                  <td class="num">1</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="source">
+              Source: factory delivery database&nbsp;· Median minutes per
+              stage&nbsp;· Weeks&nbsp;47&#8288;–&#8288;51,&nbsp;2026
+            </p>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Against a whole</h2>
+          <span class="head-fact">how full</span>
+        </div>
+        <div class="section-body">
+          <figure class="figure">
+            <figcaption class="claim">
+              The floor ran at 73% of its slots, with 8 free
+            </figcaption>
+            <div class="meter" data-value="22" data-max="30" data-unit="slots">
+              <p class="meter-label"><b>22 of 30</b> slots in use</p>
+            </div>
+            <p class="source">
+              Source: factory delivery database&nbsp;· Work slots in use&nbsp;·
+              22&nbsp;Dec&nbsp;2026,&nbsp;08:00&nbsp;UTC
+            </p>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Exact numbers</h2>
+          <span class="head-fact">by kind of work</span>
+        </div>
+        <div class="section-body">
+          <figure class="figure">
+            <figcaption class="claim">
+              Dependency bumps merged the most PRs, 41, in the fewest review
+              rounds, 1.0
+            </figcaption>
+            <div
+              class="table-wrap"
+              tabindex="0"
+              role="region"
+              aria-label="Six kinds of work"
+            >
+              <table class="table" data-bars data-sort>
+                <thead>
+                  <tr>
+                    <th scope="col">Work</th>
+                    <th scope="col" class="num" data-bar aria-sort="descending">
+                      Merged PRs
+                    </th>
+                    <th scope="col" class="num">Review rounds</th>
+                    <th scope="col" class="num" data-bar>Median wait</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr data-focal>
+                    <th scope="row">Deps</th>
+                    <td class="num">41</td>
+                    <td class="num">1.0</td>
+                    <td class="num">2</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Fix</th>
+                    <td class="num">38</td>
+                    <td class="num">1.5</td>
+                    <td class="num">4</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Feature</th>
+                    <td class="num">31</td>
+                    <td class="num">1.9</td>
+                    <td class="num">6</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Docs</th>
+                    <td class="num">17</td>
+                    <td class="num">1.1</td>
+                    <td class="num">3</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Infra</th>
+                    <td class="num">12</td>
+                    <td class="num">1.8</td>
+                    <td class="num">7</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Test</th>
+                    <td class="num">9</td>
+                    <td class="num">1.3</td>
+                    <td class="num">4</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="readout" role="status" aria-live="polite"></p>
+            <p class="source">
+              Source: factory delivery database&nbsp;· Merged PRs, median review
+              rounds and median wait in minutes&nbsp;·
+              15&#8288;–&#8288;21&nbsp;Dec&nbsp;2026
+            </p>
+          </figure>
         </div>
       </section>
 
@@ -399,7 +569,7 @@
             <dt>Metric</dt>
             <dd>
               Merged PRs, review rounds per PR, wait before work, queue hours
-              lost
+              lost, minutes per stage, work slots in use
             </dd>
           </div>
           <div>

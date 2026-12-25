@@ -1,0 +1,29 @@
+/* Meter: how much of a whole is in use. In a figure:
+
+     div.meter[data-value="22"][data-max="30"][data-unit="slots"]
+       p.meter-label      "22 of 30 slots in use, 8 free", with the number in b
+
+   The words are the content: the page holds them, and a screen reader gets
+   only them. They must say the value and the unit. The script draws the meter
+   over the words. With whole numbers and 40 units or fewer, each unit is a
+   cell, in rows of 15. Else the meter is one bar from zero. The console says
+   why a meter has no drawing. */
+.meter {
+  /* The largest side of a cell is 32 px. */
+  max-width: 482px;
+}
+.meter-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: calc(var(--u) * 2);
+}
+.meter-svg.whole {
+  height: 14px;
+}
+.meter-label {
+  font-variant-numeric: tabular-nums;
+}
+.meter-label b {
+  font-weight: 600;
+}

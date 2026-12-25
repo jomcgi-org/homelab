@@ -35,6 +35,7 @@ function readTable(table, form) {
       at: Date.parse(tr.dataset.at ?? tr.querySelector("time")?.dateTime),
       text: texts[focal],
       values: own.map((k) => values[k]),
+      texts: own.map((k) => texts[k]),
       ends: range.map((k) => values[k]),
     };
   });
@@ -46,6 +47,7 @@ function readTable(table, form) {
     range,
     labels: own.map((k) => heads[k].dataset.label),
     focal: own.indexOf(focal),
+    named: Boolean(set.focal),
     focalRow: focalRow ? row(focalRow) : null,
     unit: set.unit,
     target: set.target && {

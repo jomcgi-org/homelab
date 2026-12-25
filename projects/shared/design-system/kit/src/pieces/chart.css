@@ -18,6 +18,8 @@
    | paired     | Two columns for each row   | data-focal-at (a row)             |
    | hbars      | A bar for each row, in the | data-focal (a row and no series)  |
    |            | order of the table         |                                   |
+   | multiples  | A panel for each series,   | data-focal (a series), data-unit  |
+   |            | on one scale from zero     |                                   |
 
    data-focal names the series that the claim is about. data-label on a head is
    the name that the drawing prints, and two series need it. data-unit follows

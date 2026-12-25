@@ -86,6 +86,25 @@ const HARD = {
       ["Other", null, 0],
     ],
   ),
+  "seven panels with long names": chartPage(
+    'data-chart="multiples" data-focal="Review" data-unit="minutes"',
+    [
+      "Claim",
+      "Wait for a free reviewer now",
+      "Build",
+      "Review",
+      "Integration tests",
+      "Merge queue",
+      "Land and tell the owner",
+    ].map((name) => `data-label="${name}">${name}`),
+    [
+      ["1 December", null, 31, 40, "1,210.5", 800, "no data", 0, 64],
+      ["2 December", null, 42, "none", "900", 760, "no data", 0, 53],
+      ["3 December", null, 42, 90, "1,100", "–", "80", 0, "no data"],
+      ["4 December", null, 31, 70, "1,040", 610, "no data", 0, "no data"],
+      ["5 December", null, 53, 60, "1,345.25", 540, "75", 0, "no data"],
+    ],
+  ),
   "numbers under zero": chartPage(
     'data-chart="line"',
     [">Change"],
@@ -144,6 +163,9 @@ function chartsOf() {
         .map((e) => e.getAttribute("d"))
         .join(""),
       bands: all(".range").map((e) => e.getAttribute("d")),
+      roles: all(".range").map((e) => e.dataset.role),
+      floors: own(".baseline", "x1", "x2", "y1"),
+      tops: own(".gridline", "y1").flat(),
       inside: [svg.left, svg.top, svg.right, svg.bottom],
       labels: all("svg text").map((e) => {
         const { left, top, right, bottom } = e.getBoundingClientRect();
@@ -207,8 +229,32 @@ test("a row with no value breaks the line and the band", async () => {
 const PAGES = { [REPORT]: REPORT, ...HARD };
 const WIDTHS = [390, 1360];
 
+/** The panels of small multiples: the height of each number over zero, in px,
+    in the order of the rows, and the height of the whole scale. */
+const panelsOf = ({ bands, floors, tops, rows }) =>
+  bands.map((band, k) => {
+    const runs = band.split("M").slice(1).map(pairsOf);
+    const zero = runs[0][0][1];
+    for (const run of runs)
+      for (const [, y] of [run[0], run.at(-1)])
+        assert.equal(y, zero, "a panel starts at zero");
+    assert.ok(Math.abs(floors[k][2] - zero) <= 1, "zero is the axis");
+    return {
+      width: floors[k][1] - floors[k][0],
+      left: floors[k][0],
+      full: zero - tops[k],
+      heights: runs.flatMap((run) => run.slice(1, -1).map(([, y]) => zero - y)),
+      values: rows.map((row) => row[k]).filter(Number.isFinite),
+    };
+  });
+const scaleOf = ({ texts }) =>
+  texts
+    .filter(({ name }) => name === "scale")
+    .map(({ text }) => text.replaceAll("\u00a0", " "))
+    .join(" ");
+
 test("each mark has a lie factor of 0.95 to 1.05", async () => {
-  const seen = { bars: 0, points: 0, bands: 0, pairs: 0, ranks: 0 };
+  const seen = { bars: 0, points: 0, bands: 0, pairs: 0, ranks: 0, panels: 0 };
   for (const [name, page] of Object.entries(PAGES))
     for (const width of WIDTHS)
       for (const chart of await draw(page, { width })) {
@@ -254,6 +300,19 @@ test("each mark has a lie factor of 0.95 to 1.05", async () => {
             if (value) check("ranks", width * scale, value);
             else assert.equal(width, 0);
           });
+          continue;
+        }
+        if (chart.type === "multiples") {
+          const high = Number(
+            /, 0 to ([\d,]+)/.exec(scaleOf(chart))[1].replaceAll(",", ""),
+          );
+          for (const { full, heights, values } of panelsOf(chart)) {
+            assert.equal(heights.length, values.length);
+            heights.forEach((height, i) => {
+              if (values[i]) check("panels", (height / full) * high, values[i]);
+              else assert.equal(height, 0);
+            });
+          }
           continue;
         }
         if (chart.type === "bars") {
@@ -324,6 +383,7 @@ test("the report prints every value and names what it draws", async () => {
     has(2, "9, 8, 7, 6, 5, 4, 4 min, 12 Dec, 21 Dec");
     has(3, "24, 27, 31, 18, 12, 9, Mon, Sun, this week 148, last week 125");
     has(4, "6.2 hours, 2.1, 1.7, 0.9, 0.5, Lock-file conflicts, Other");
+    has(5, "Claim, Build, Check, Review, Land, 1, 8, 7, 14 min");
   }
 });
 
@@ -361,10 +421,11 @@ async function spoken(options) {
 test("a screen reader gets each table once, and no drawing", async () => {
   const drawn = await spoken({ script: true });
   const plain = await spoken({ script: false });
-  assert.deepEqual([drawn.drawings, drawn.tables], [5, 0]);
-  assert.deepEqual([plain.drawings, plain.tables], [0, 5]);
-  assert.equal(drawn.spokenTables, 5);
-  assert.equal(plain.spokenTables, 5);
+  // The table with bars is no chart, and it stays in sight.
+  assert.deepEqual([drawn.drawings, drawn.tables], [6, 1]);
+  assert.deepEqual([plain.drawings, plain.tables], [0, 7]);
+  assert.equal(drawn.spokenTables, 7);
+  assert.equal(plain.spokenTables, 7);
   assert.ok(plain.texts.includes("no data"));
   assert.deepEqual(drawn.texts, plain.texts);
 });
@@ -589,6 +650,65 @@ test("a ranked bar has its whole name and its value, and one has the unit", asyn
     assert.equal(lines.length > 1, width === 390);
     assert.ok(lines.slice(0, -1).every((line) => line.endsWith("/")));
   }
+});
+
+const SEVEN = HARD["seven panels with long names"];
+
+test("the panels share one scale, and a phone has two in a row", async () => {
+  for (const page of [REPORT, SEVEN])
+    for (const width of WIDTHS) {
+      const chart = (await draw(page, { width })).at(-1);
+      const panels = panelsOf(chart);
+      const seen = new Map();
+      let shared = 0;
+      panels.forEach(({ heights, values }, k) =>
+        values.forEach((value, i) => {
+          const other = seen.get(value) ?? { k, height: heights[i] };
+          assert.ok(
+            Math.abs(heights[i] - other.height) < 0.05,
+            `${width} px: ${value} has two heights`,
+          );
+          shared += other.k !== k;
+          seen.set(value, other);
+        }),
+      );
+      assert.ok(shared, "one value is in two panels");
+      for (const { width: wide } of panels) assert.ok(wide >= 148, `${wide}`);
+      const lanes = new Set(panels.map(({ left }) => left)).size;
+      const wide = page === REPORT ? 5 : 4;
+      assert.equal(lanes, width === 390 ? 2 : wide);
+      assert.equal(chart.texts.filter(({ name }) => name === "tick").length, 0);
+    }
+});
+
+test("a panel has its whole name, its last number and the words of its gap", async () => {
+  for (const width of WIDTHS) {
+    const chart = (await draw(SEVEN, { width })).at(-1);
+    const of = (kind) => chart.texts.filter(({ name }) => name === kind);
+    assert.equal(
+      of("series-label")
+        .map(({ text }) => text)
+        .join(" "),
+      chart.heads.slice(1).join(" "),
+    );
+    assert.deepEqual(
+      of("value").map(({ text }) => text),
+      ["53", "60", "1,345.25", "540 minutes", "75", "0", "53"],
+    );
+    assert.deepEqual(
+      chart.roles,
+      chart.heads.slice(1).map((name) => (name === "Review" ? "focal" : "ink")),
+    );
+    assert.equal(
+      scaleOf(chart),
+      "Each panel: 1 December to 5 December, 0 to 1,500 minutes",
+    );
+    const gaps = of("gap").map(({ text }) => text);
+    assert.ok(gaps.includes("no data") && gaps.includes("–"), gaps.join());
+    assert.equal(chart.bands[4].split("M").length - 1, 2);
+  }
+  const [plain] = await draw(SEVEN.replace(' data-focal="Review"', ""));
+  assert.deepEqual([...new Set(plain.roles)], ["focal"]);
 });
 
 test("the frames of a pair start and end on one line, and each source follows", async () => {

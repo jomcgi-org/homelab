@@ -1,0 +1,116 @@
+/* Table with bars, and a table that sorts. The table stays in sight:
+
+     div.table-wrap[tabindex="0"][role="region"][aria-label]     table.css
+       table.table[data-bars][data-sort]
+         thead > tr > th[scope="col"]
+                      th.num[scope="col"][data-bar][aria-sort="descending"]
+         tbody > tr[data-focal] > th[scope="row"], td.num
+     p.readout[role="status"][aria-live="polite"]                readout.css, empty
+
+   data-bars: each number of a column with data-bar gets a bar from zero, in
+   proportion to the largest number of the column. A cell with no number keeps
+   its words and has no bar. data-focal is the row that the claim is about.
+   With no such row, each bar has the focal hue.
+
+   data-sort: each head becomes a button, so it holds words only. The first
+   press puts the largest number first, or the names from A to Z, and the next
+   press turns the order. A row with no number in the column stays last. Rows
+   with the same number keep the order of the author. If the author's order is
+   a sort, aria-sort on that head says so, and the first press there turns it.
+   The readout says the result. data-sort is not for table.stack, which hides
+   its head on a phone.
+
+   Each of the two works alone. Without script the table is plain. */
+.table[data-bars] tbody tr:not([data-focal]) th {
+  font-weight: 400;
+}
+.table tr[data-focal] > * {
+  font-weight: 600;
+}
+/* Words in the place of a number never have the weight of a value. */
+.table td.gap {
+  font-weight: 400;
+  color: var(--ink2);
+}
+/* Each bar of a column has the same length to fill, and the numbers before it
+   end on one line. So each bar starts at one zero line. */
+.cell-bar {
+  width: clamp(48px, 14cqi, 120px);
+  height: 12px;
+  margin-left: calc(var(--u) * 2);
+  vertical-align: -1px;
+}
+.table[data-sort] thead th {
+  padding-block: 0;
+  vertical-align: bottom;
+}
+.sort {
+  --hang: calc(var(--u) * 3.5);
+  width: 100%;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0 var(--hang) 0 0;
+  font: inherit;
+  line-height: 1.25;
+  text-align: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+/* Two ways: the column can sort. One way: it does. The mark hangs in the
+   padding and takes no room in the line, so it stays beside its word. */
+.sort::after,
+.num > .sort::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 12px;
+  margin: 0 calc(var(--hang) * -1) 0 calc(var(--hang) - 8px);
+  vertical-align: -1px;
+  background: currentColor;
+  -webkit-mask: var(--mark-sort) center / contain no-repeat;
+  mask: var(--mark-sort) center / contain no-repeat;
+}
+/* The words of a head end over the numbers, so there the mark is before them. */
+.num > .sort {
+  padding: 0 0 0 var(--hang);
+}
+.num > .sort::before {
+  margin: 0 calc(var(--hang) - 8px) 0 calc(var(--hang) * -1);
+}
+.num > .sort::after {
+  content: none;
+}
+[aria-sort] > .sort {
+  --mark-sort: var(--mark-sorted);
+  color: var(--ink);
+}
+[aria-sort="ascending"] > .sort::after,
+[aria-sort="ascending"] > .sort::before {
+  transform: scaleY(-1);
+}
+/* The box of a table cuts what is outside it, so it has room for the ring of a
+   head. The table keeps its edges. */
+.table-wrap:has(> .table[data-sort]) {
+  --reach: 4px;
+  min-width: min(100% + 2 * var(--reach), var(--measure) + 2 * var(--reach));
+  max-width: calc(100% + 2 * var(--reach));
+  margin-inline: calc(var(--reach) * -1);
+  padding: var(--reach) var(--reach) 0;
+}
+.table-wrap + .readout:not(:empty) {
+  margin-top: calc(var(--u) * 3);
+}
+@media print {
+  .sort,
+  .num > .sort {
+    min-height: 0;
+    padding: 0;
+  }
+  .sort::after,
+  .num > .sort::before {
+    content: none;
+  }
+}
