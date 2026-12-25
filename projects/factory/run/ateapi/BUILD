@@ -11,7 +11,6 @@ go_library(
     srcs = [
         "ateapi.pb.go",
         "ateapi_grpc.pb.go",
-        "fork.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/run/ateapi",
     # keep
@@ -31,10 +30,7 @@ go_library(
 
 go_test(
     name = "ateapi_test",
-    srcs = [
-        "ateapi_test.go",
-        "fork_test.go",
-    ],
+    srcs = ["ateapi_test.go"],
     embed = [":ateapi"],
     deps = [
         "@org_golang_google_protobuf//encoding/protowire",

@@ -69,26 +69,6 @@ def _wave(doc: dict) -> int:
     return int(annotations.get("argocd.argoproj.io/sync-wave", "0"))
 
 
-def test_postgres_purges_orphaned_seeds_before_v110_api_rollout() -> None:
-    docs = _docs()
-    postgres = _one(docs, "StatefulSet", "postgres")
-    assert _wave(postgres) == -1
-    assert _wave(_one(docs, "Deployment", "ate-api-server")) == 0
-    containers = postgres["spec"]["template"]["spec"]["containers"]
-    (db,) = [c for c in containers if c["name"] == "postgres"]
-    script = db["lifecycle"]["postStart"]["exec"]["command"][-1]
-    seed = "name ~ '^seed-[0-9a-f]{16}$'"
-    assert (
-        "IF EXISTS (SELECT 1 FROM information_schema.tables "
-        "WHERE table_schema = 'substrate' AND table_name = 'actors') "
-        "AND NOT EXISTS (SELECT 1 FROM information_schema.tables "
-        "WHERE table_schema = 'substrate' AND table_name = 'external_volumes') THEN "
-        "DELETE FROM substrate.worker_assignments "
-        f"WHERE actor_uid IN (SELECT uid FROM substrate.actors WHERE {seed}); "
-        f"DELETE FROM substrate.actors WHERE {seed}; END IF;"
-    ) in " ".join(script.split())
-
-
 def _atelet(docs: list[dict]) -> dict:
     return _one(docs, "DaemonSet", "atelet")["spec"]["template"]["spec"]
 
@@ -949,7 +929,6 @@ _FORK_OBJECTS = {
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
     ("Job", "ate-system", "factory-v2-fork-provision-20"),
-    ("Job", "ate-system", "substrate-v110-fork-drain"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1061,41 +1040,6 @@ def test_gvisor_fork_slice_is_wired() -> None:
         for c in pod["containers"]
     )
     assert max(init, main) <= 256
-
-
-def test_v110_fork_drain_runs_before_the_sync_under_live_policies() -> None:
-    # ActorStatus.fork moved to another protobuf field in v1.1.0, so the fork
-    # objects must go while the old API server serves (gvisor-fork/v110-drain-job.yaml).
-    docs = _docs()
-    job = _one(docs, "Job", "substrate-v110-fork-drain")
-    assert job["metadata"]["annotations"] == {
-        "argocd.argoproj.io/hook": "PreSync",
-        "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
-    }
-    pod = job["spec"]["template"]
-    # These two policies are live before this sync. A policy of its own is not.
-    labels = pod["metadata"]["labels"]
-    egress = _one(docs, "CiliumNetworkPolicy", "factory-v2-fork-provision")["spec"]
-    assert egress["endpointSelector"]["matchLabels"] == labels
-    admit = _one(
-        docs, "CiliumNetworkPolicy", "ate-api-server-factory-v2-fork-provision"
-    )["spec"]
-    (rule,) = admit["ingress"]
-    assert rule["fromEndpoints"] == [{"matchLabels": labels}]
-    # The new CLI is the build of the control plane that this sync rolls out.
-    clis = {
-        v["name"]: v["image"]["reference"]
-        for v in pod["spec"]["volumes"]
-        if "image" in v
-    }
-    provision = _one(docs, "Job", "factory-v2-fork-provision-20")
-    (current,) = [
-        v["image"]["reference"]
-        for v in provision["spec"]["template"]["spec"]["volumes"]
-        if v["name"] == "cli"
-    ]
-    assert clis["cli-new"] == current
-    assert f":{_FORK_TAG}@" not in clis["cli-old"]
 
 
 def test_engine_provisioning_is_not_wired() -> None:

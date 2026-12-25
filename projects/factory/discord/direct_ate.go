@@ -763,8 +763,8 @@ func (r *DirectATERunner) actorEnded(ctx context.Context, atespace, actorName st
 		return nil
 	case st.GetState() == ateapi.ActorState_ACTOR_STATE_CRASHED:
 		return &AgentUnavailable{Step: "actor crashed", Err: errors.New("before the turn was done")}
-	case st.EffectiveFork().GetExitTime() != nil:
-		return &AgentUnavailable{Step: "actor exited", Err: fmt.Errorf("code %d before the turn was done", st.EffectiveFork().GetExitCode())}
+	case st.GetFork().GetExitTime() != nil:
+		return &AgentUnavailable{Step: "actor exited", Err: fmt.Errorf("code %d before the turn was done", st.GetFork().GetExitCode())}
 	}
 	return nil
 }
