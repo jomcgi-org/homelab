@@ -1,6 +1,6 @@
 defmodule Mesh.Router do
   use Plug.Router
-  alias Mesh.{MCP, Metrics, Runtime, RouteSync, StreamProxy, XDS}
+  alias Mesh.{MCP, Metrics, Runtime, RouteSync, StreamProxy}
   alias Mesh.Ingress.{Browser, ExtAuthz, Hostname, Login}
   alias Mesh.Meter.{Mint, Service}
 
@@ -132,7 +132,7 @@ defmodule Mesh.Router do
     ingress(conn, :wake)
   end
 
-  # The public listener answers 404 for these three paths. See Mesh.XDS.
+  # The public listener answers 404 for these three paths. See Mesh.Ingress.EnvoyBootstrap.
   post "/.mesh/meter/charge-token" do
     meter(conn, :session_mesh_meter_charge_tokens_total, &charge_token/3)
   end
@@ -155,10 +155,6 @@ defmodule Mesh.Router do
 
   match "/.mesh/*rest" do
     send_resp(conn, 404, "")
-  end
-
-  post "/v3/:resource" when resource == "discovery:routes" do
-    ingress(conn, :rds)
   end
 
   match _ do
@@ -257,27 +253,6 @@ defmodule Mesh.Router do
   catch
     :exit, {:noproc, _} -> send_resp(conn, 503, "unavailable")
     :exit, {:timeout, _} -> send_resp(conn, 503, "unavailable")
-  end
-
-  defp dispatch_ingress(conn, :rds, opts) do
-    # Envoy 1.40 includes its extension catalogue (~77 KiB) in the node metadata.
-    with true <- XDS.rds_enabled?(opts),
-         {:ok, json, conn} <- read_body(conn, length: 262_144),
-         {:ok, request} when is_map(request) <- Jason.decode(json) do
-      # The next REST poll reports the version the client accepted.
-      :telemetry.execute([:mesh, :rds, :request], %{monotonic_time: System.monotonic_time()}, %{
-        version: request["version_info"] || request["versionInfo"],
-        xds: opts[:xds]
-      })
-
-      case XDS.handle_rds_request(request, opts) do
-        {:ok, response} -> json(conn, {200, response})
-        :not_modified -> send_resp(conn, 304, "")
-      end
-    else
-      mode when mode in [:ext_authz, false] -> send_resp(conn, 404, "")
-      _ -> send_resp(conn, 400, "")
-    end
   end
 
   defp dispatch_ingress(conn, :authz, opts) do

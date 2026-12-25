@@ -25,7 +25,7 @@ spec:
         {{- if .Values.wedges.ingress.envoySidecar.enabled }}
         - port: envoy
         {{- end }}
-    {{- if .Values.cluster.distributionTls.enabled }}
+    {{- if include "session-mesh.distributed" . }}
     - from:
         - podSelector:
             matchLabels:

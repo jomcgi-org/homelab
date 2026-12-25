@@ -1,7 +1,7 @@
 # Also load the shared Envoy harness when running this file by itself.
 Code.require_file("envoy_integration_test.exs", __DIR__)
 
-defmodule Mesh.IngressBakeoffTest do
+defmodule Mesh.IngressConvergenceTest do
   use ExUnit.Case
   import Mesh.EnvoyFixture
   alias Mesh.{RouteSync, StreamProxy}
@@ -13,29 +13,9 @@ defmodule Mesh.IngressBakeoffTest do
   test "three RouteSync replicas converge without resetting established Envoy streams", %{
     tmp_dir: dir
   } do
-    static = measure(__MODULE__.Static, :ext_authz, dir)
-    dynamic = measure(__MODULE__.Dynamic, :rds, dir)
-
-    for {size, baseline} <- static do
-      rds = Map.fetch!(dynamic, size)
-      delta = Map.new(rds.warm_us, fn {p, latency} -> {p, latency - baseline.warm_us[p]} end)
-
-      IO.puts(
-        Jason.encode!(%{
-          routes: size,
-          replicas: 3,
-          ext_authz: baseline,
-          rds: rds,
-          warm_delta_us: delta
-        })
-      )
-    end
-  end
-
-  defp measure(namespace, mode, dir) do
-    ctx = setup_mesh(namespace, mode, dir)
-    writer = replica(namespace, Writer, ctx)
-    follower = replica(namespace, Follower, ctx)
+    ctx = setup_mesh(__MODULE__, dir)
+    writer = replica(__MODULE__, Writer, ctx)
+    follower = replica(__MODULE__, Follower, ctx)
     nodes = [ctx.opts, writer, follower]
     eventually(fn -> Enum.all?(nodes, &(map_size(RouteSync.version_vector(&1).owners) == 3)) end)
     streams = for _ <- 1..3, do: events(ctx)
@@ -44,22 +24,13 @@ defmodule Mesh.IngressBakeoffTest do
       for {first, size} <- [{2, 100}, {101, 1_000}, {1_001, 3_000}], into: %{} do
         for n <- first..size, do: publish(ctx, writer, n, 1)
         eventually(fn -> Enum.all?(nodes, &(length(RouteSync.list_routes(&1)) == size)) end)
-        # Churn unrelated routes at 20 updates/s. The last write is our
-        # barrier, so coalesced RDS snapshots need only ACK the final vector.
+        # Churn unrelated routes at 20 updates/s.
         for n <- 2..5 do
           publish(ctx, writer, n, div(size, 100) + 1)
           Process.sleep(50)
         end
 
         {route, start} = barrier(ctx, writer, follower, div(size, 100) + 1)
-        # Static Envoy has no discovery ACK. Its first successful probe
-        # measures visibility. For RDS measure the actual version echo too.
-        ack_us =
-          if mode == :rds do
-            ack(ctx.opts)
-            System.monotonic_time(:microsecond) - start
-          end
-
         assert request(ctx, auth(), "/", route.hostname).status == 200
         visible_us = System.monotonic_time(:microsecond) - start
 
@@ -79,7 +50,6 @@ defmodule Mesh.IngressBakeoffTest do
 
         {size,
          %{
-           publish_to_ack_us: ack_us,
            publish_to_probe_us: visible_us,
            warm_us: percentiles(samples),
            stream_resets: 0
@@ -88,7 +58,7 @@ defmodule Mesh.IngressBakeoffTest do
 
     :ok = StreamProxy.expire_lease(ctx.opts[:stream_proxy])
     for ref <- streams, do: assert_receive({^ref, {:error, _}}, 2_000)
-    measurements
+    IO.puts(Jason.encode!(measurements))
   end
 
   # Limit the subscription to this update so bulk setup does not fill

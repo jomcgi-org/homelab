@@ -2,7 +2,6 @@ defmodule Mesh.OptInSup do
   @moduledoc "Each enabled extension gets its own supervisor. Disabled features have no children."
   use Supervisor
   alias Mesh.Adapter.{ProvisionerGRPC, ProvisionerStub}
-  alias Mesh.Frontend.{ACP, Room}
   alias Mesh.Meter.{Broker, Outbox}
   alias Mesh.{Provisioner, RateLease, RouteSync, ServicePool}
 
@@ -19,11 +18,11 @@ defmodule Mesh.OptInSup do
     opts = Keyword.put(opts, :config, config)
     endpoint = config.adapters.provisioner.endpoint
     configured = not is_nil(endpoint) or not is_nil(opts[:provisioner_adapter])
-    provisioners = if configured, do: [provisioner(opts)], else: []
+    provisioners = if configured or config.extensions.acp.enabled, do: [provisioner(opts)], else: []
 
     extensions =
       for {feature, %{enabled: true}} <- config.extensions do
-        feature(feature, workers(feature, opts, configured))
+        feature(feature, workers(feature, opts))
       end
 
     Supervisor.init(routes(opts) ++ provisioners ++ extensions,
@@ -33,30 +32,15 @@ defmodule Mesh.OptInSup do
     )
   end
 
-  defp workers(:acp, opts, configured) do
-    # Without a configured adapter only ACP needs the local provisioner.
-    local = if configured, do: [], else: [provisioner(opts)]
+  defp workers(feature, opts) when feature in [:acp, :room],
+    do: [Mesh.Frontend.worker(feature, opts)]
 
-    acp = [
-      name: opts[:acp] || ACP,
-      provisioner: opts[:provisioner] || Provisioner,
-      actor_resolver: opts[:actor_resolver],
-      runtime: Mesh.Runtime.adapter(opts)
-    ]
-
-    local ++ [{ACP, acp ++ frontend_opts(opts)}]
-  end
-
-  defp workers(:room, opts, _) do
-    [{Room, [name: opts[:room] || Room] ++ frontend_opts(opts)}]
-  end
-
-  defp workers(:service_pool, opts, _) do
+  defp workers(:service_pool, opts) do
     pool = Keyword.take(opts, [:pg, :config, :table, :keys_server, :max_inflight_per_worker])
     [{ServicePool, Keyword.put(pool, :name, opts[:service_pool] || ServicePool)}]
   end
 
-  defp workers(:rate_lease, opts, _) do
+  defp workers(:rate_lease, opts) do
     lease = opts[:config].extensions.rate_lease
 
     options =
@@ -72,7 +56,7 @@ defmodule Mesh.OptInSup do
     [{RateLease, options}]
   end
 
-  defp workers(:meter, opts, _) do
+  defp workers(:meter, opts) do
     config = opts[:config]
     outbox = opts[:meter_outbox] || Outbox
     broker = opts[:meter_broker] || Broker
@@ -109,14 +93,6 @@ defmodule Mesh.OptInSup do
     if Regex.match?(~r/\A[A-Za-z0-9_.-]{1,128}\z/, id),
       do: id,
       else: Base.url_encode64(:crypto.hash(:sha256, id), padding: false)
-  end
-
-  defp frontend_opts(opts) do
-    [
-      route_sync: opts[:route_sync] || RouteSync,
-      route_table: opts[:route_table] || :mesh_route_sync,
-      policy_table: opts[:table] || :mesh_policy_store
-    ]
   end
 
   defp provisioner(opts) do
@@ -159,53 +135,55 @@ defmodule Mesh.OptInSup do
   end
 
   defp routes(opts) do
-    ingress = opts[:config].wedges.ingress
-    extensions = opts[:config].extensions
+    config = opts[:config]
+    ingress = config.wedges.ingress
+    extensions = config.extensions
 
-    cond do
-      ingress.enabled ->
-        clients =
-          if ingress.oidc_token_url,
-            do: [{Finch, oidc_finch(opts)}],
-            else: []
+    if ingress.enabled or extensions.acp.enabled or extensions.room.enabled or
+         config.adapters.route_store.backend != :runtime_derived do
+      sync =
+        Keyword.merge(opts,
+          name: opts[:route_sync] || RouteSync,
+          route_table: opts[:route_table] || :mesh_route_sync,
+          lease_ttl_ms: opts[:lease_ttl_ms] || ingress.lease_ttl_ms,
+          sandbox_domain: opts[:sandbox_domain] || ingress.sandbox_domain
+        )
 
-        clients ++ [
-          {Mesh.XdsSup, Keyword.put(opts, :name, opts[:xds_sup] || Mesh.XdsSup)},
-          isolated(Mesh.Ingress.Login,
-            name: opts[:ingress_login] || Mesh.Ingress.Login,
-            auth_host: ingress.auth_host,
-            pg: opts[:pg] || :mesh_pg,
-            mesh_issuer: ingress.mesh_issuer,
-            keys_server: opts[:keys_server] || Mesh.Keys
-          ),
-          isolated(
-            Mesh.Ingress.WakeGate,
-            Keyword.put(opts, :name, opts[:wake_gate] || Mesh.Ingress.WakeGate)
-          ),
-          isolated(
-            Mesh.StreamProxy,
-            Keyword.merge(opts,
-              name: opts[:stream_proxy] || Mesh.StreamProxy,
-              lease_ttl_ms: ingress.lease_ttl_ms,
-              auto_renew: true
-            )
-          )
-        ]
-
-      # ACP and Room subscribe to revocations even without an ingress listener.
-      extensions.acp.enabled or extensions.room.enabled ->
-        [
-          {RouteSync,
-           name: opts[:route_sync] || RouteSync,
-           route_table: opts[:route_table] || :mesh_route_sync,
-           pg: opts[:pg] || :mesh_pg,
-           lease_ttl_ms: ingress.lease_ttl_ms,
-           sandbox_domain: ingress.sandbox_domain}
-        ]
-
-      true ->
-        []
+      [{RouteSync, sync} | ingress_workers(ingress, opts)]
+    else
+      []
     end
+  end
+
+  defp ingress_workers(%{enabled: false}, _opts), do: []
+
+  defp ingress_workers(ingress, opts) do
+    clients =
+      if ingress.oidc_token_url,
+        do: [{Finch, oidc_finch(opts)}],
+        else: []
+
+    clients ++ [
+      isolated(Mesh.Ingress.Login,
+        name: opts[:ingress_login] || Mesh.Ingress.Login,
+        auth_host: ingress.auth_host,
+        pg: opts[:pg] || :mesh_pg,
+        mesh_issuer: ingress.mesh_issuer,
+        keys_server: opts[:keys_server] || Mesh.Keys
+      ),
+      isolated(
+        Mesh.Ingress.WakeGate,
+        Keyword.put(opts, :name, opts[:wake_gate] || Mesh.Ingress.WakeGate)
+      ),
+      isolated(
+        Mesh.StreamProxy,
+        Keyword.merge(opts,
+          name: opts[:stream_proxy] || Mesh.StreamProxy,
+          lease_ttl_ms: ingress.lease_ttl_ms,
+          auto_renew: true
+        )
+      )
+    ]
   end
 
   # A private CA replaces the public roots, so an in-cluster provider needs no

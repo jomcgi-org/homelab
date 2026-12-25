@@ -288,16 +288,6 @@ defmodule Mesh.RouteSync do
 
   def version_vector(opts \\ []), do: get(table(opts), :vector)
 
-  # Each component can only increase. The fixed-width sum gives lexical order,
-  # while the digest distinguishes incomparable vectors with the same sum.
-  def encode_version(%{owners: owners, tombstone_version: version} = vector) do
-    total = version + map_size(owners) + Enum.sum(Map.values(owners))
-    digest = :crypto.hash(:sha256, :erlang.term_to_binary(vector, [:deterministic]))
-
-    String.pad_leading(Integer.to_string(total), 32, "0") <>
-      "-" <> Base.url_encode64(digest, padding: false)
-  end
-
   def snapshot_chunks(opts \\ []),
     do: Enum.chunk_every(list_routes(opts), opts[:chunk_size] || 256)
 

@@ -24,6 +24,7 @@ spec:
   publishNotReadyAddresses: true
   selector:
     {{- include "session-mesh.selector" . | nindent 4 }}
+  {{- if include "session-mesh.distributed" . }}
   ports:
     - name: epmd
       port: {{ .Values.service.epmdPort }}
@@ -31,3 +32,4 @@ spec:
     - name: distribution
       port: {{ .Values.service.distPort }}
       targetPort: distribution
+  {{- end }}

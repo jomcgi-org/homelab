@@ -1,6 +1,14 @@
 {{- $ingress := .Values.wedges.ingress }}
-{{- if and (eq $ingress.mode "rds") (not (and (eq $ingress.experimentalRds true) (eq $ingress.localDevOnly true))) }}
-{{- fail "wedges.ingress.mode rds requires both wedges.ingress.experimentalRds and wedges.ingress.localDevOnly" }}
+{{- if ne $ingress.mode "ext_authz" }}
+{{- fail "wedges.ingress.mode must be ext_authz" }}
+{{- end }}
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- range $name := list "acp" "room" }}
+{{- $frontend := index $.Values.extensions $name }}
+{{- if and $frontend.enabled (ne $frontend.allowNonHaMultiReplica true) }}
+{{- fail (printf "extensions.%s uses single-node ETS. Set replicaCount=1 or extensions.%s.allowNonHaMultiReplica=true" $name $name) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- $upstream := $ingress.upstreamTls }}
 {{- if $upstream.enabled }}
@@ -43,7 +51,6 @@ data:
       ingress:
         enabled: {{ $ingress.enabled }}
         mode: {{ $ingress.mode | quote }}
-        experimental_rds: {{ $ingress.experimentalRds }}
         local_dev_only: {{ $ingress.localDevOnly }}
         auth_host: {{ $ingress.authHost | quote }}
         proxy_port: {{ $ingress.proxyPort | int }}

@@ -13,6 +13,12 @@ defmodule Mesh.DurableStoresTest do
       on_exit(fn -> if old, do: System.put_env(key, old), else: System.delete_env(key) end)
     end
 
+    refute Node.alive?()
+    first = start_supervised!({Mesh.Keys, name: nil}, id: :first_keys)
+    second = start_supervised!({Mesh.Keys, name: nil}, id: :second_keys)
+    assert {_, <<_::256>> = seed} = Mesh.Keys.current_key(:reply_token, first)
+    refute elem(Mesh.Keys.current_key(:reply_token, second), 1) == seed
+
     assert {:stop, :missing_shared_reply_key} = Mesh.Keys.init(require_shared_reply_key: true)
     assert {:ok, _} =
              Mesh.Keys.init(require_shared_reply_key: true, reply_key: {"test", :crypto.strong_rand_bytes(32)})

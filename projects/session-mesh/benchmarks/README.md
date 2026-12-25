@@ -44,13 +44,13 @@ For another deployment, set `MESH_MCP_URL`, `MESH_CREDENTIAL` and `--target`. Gr
 Use `--samples` and `--timeout` to change the default 20 trials and 60-second deadline.
 Report the unseen percentage separately. Percentiles include only observed actions. Compare against NATS `allow_responses`.
 
-## Compare ingress modes
+## Measure ingress latency
 
-Run each combination of `ext_authz` and `rds` with 100, 1000 and 3000 routes.
+Run `ext_authz` with 100, 1000 and 3000 routes.
 Keep the listener, upstream and hardware fixed. Allow at least 8192 open files per process.
 
 ```bash
-export MESH_INGRESS_MODE=ext_authz ROUTES=100
+export ROUTES=100
 docker compose -f examples/docker-compose.yml up --build --force-recreate -d --wait
 docker compose -f examples/docker-compose.yml exec -T -e MESH_CREDENTIAL=dev-coder \
   -e STREAMS=2000 -e DURATION_S=60 session-mesh \
@@ -67,8 +67,8 @@ Set `ENVOY_URL`, `ENVOY_ADMIN`, `MESH_CREDENTIAL` and `HOSTS_FILE` (one sandbox 
 Keep the admin listener private. Use a local tunnel if needed.
 
 For the cluster run, publish 10 to 50 changes per second from the route owner.
-Record each publication and the first RDS poll that reports its accepted version.
-Compare the warm p99 with static Envoy. Require a delta below 5 ms, publication-to-ACK p99 below 2 seconds and zero resets.
+Time each publication until a probe through Envoy first observes the change.
+Report warm p99 latency, publication-to-probe p99 latency and stream resets.
 Run separate gRPC and WebSocket workloads. The script covers HTTP and SSE.
 
 ## Run the 24-hour soak

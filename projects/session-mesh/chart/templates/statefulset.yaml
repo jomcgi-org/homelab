@@ -1,5 +1,10 @@
 {{- $tls := .Values.cluster.distributionTls }}
-{{- if and (gt (int .Values.replicaCount) 0) $tls.enabled (not .Values.replyKeys.secretName) }}
+{{- $distributed := include "session-mesh.distributed" . }}
+{{- $replyKeys := .Values.replyKeys.secretName }}
+{{- if and $distributed (eq $replyKeys nil) }}
+{{- $replyKeys = "mesh-reply-keys" }}
+{{- end }}
+{{- if and (gt (int .Values.replicaCount) 0) $distributed (not $replyKeys) }}
 {{- fail "replyKeys.secretName is required when distribution TLS is enabled and replicaCount is positive" }}
 {{- end }}
 {{- $meter := .Values.extensions.meter }}
@@ -47,9 +52,9 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      {{- if or $tls.enabled $envoy.enabled }}
+      {{- if or $distributed $envoy.enabled }}
       initContainers:
-        {{- if $tls.enabled }}
+        {{- if $distributed }}
         - name: distribution
           image: {{ $image | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
@@ -97,7 +102,7 @@ spec:
           command: ["/opt/session_mesh/bin/session_mesh", "eval"]
           args:
             - |
-              yaml = Mesh.XDS.envoy_bootstrap_yaml(:ext_authz,
+              yaml = Mesh.Ingress.EnvoyBootstrap.yaml(
                 bind_address: "0.0.0.0",
                 port: {{ $envoy.port | int }},
                 control_port: {{ .Values.service.port | int }},
@@ -127,7 +132,7 @@ spec:
             preStop:
               exec:
                 # Both paths run the application's prep_stop drain.
-                {{- if $tls.enabled }}
+                {{- if $distributed }}
                 # Clear the pinned distribution port and peer sync config so the
                 # ephemeral stop client does not collide with the running node.
                 command:
@@ -142,8 +147,10 @@ spec:
                 {{- end }}
           ports:
             - { name: http, containerPort: {{ .Values.service.port }} }
+            {{- if $distributed }}
             - { name: epmd, containerPort: {{ .Values.service.epmdPort }} }
             - { name: distribution, containerPort: {{ .Values.service.distPort }} }
+            {{- end }}
           env:
             - name: ERL_CRASH_DUMP_BYTES
               value: "0"
@@ -151,7 +158,7 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            {{- if .Values.replyKeys.secretName }}
+            {{- if $replyKeys }}
             - name: MESH_REPLY_KEYS_FILE
               value: /etc/mesh/reply/keys.json
             {{- end }}
@@ -203,7 +210,7 @@ spec:
               value: /tmp/reltmp
             - name: ELIXIR_ERL_OPTIONS
               value: "+fnu"
-            {{- if $tls.enabled }}
+            {{- if $distributed }}
             - name: POD_NAME
               valueFrom:
                 fieldRef:
@@ -215,7 +222,7 @@ spec:
             - name: RELEASE_COOKIE
               valueFrom:
                 secretKeyRef:
-                  name: {{ $tls.cookieSecretName | default $tls.secretName | quote }}
+                  name: {{ include "session-mesh.cookieSecretName" . | quote }}
                   key: {{ $tls.cookieSecretKey | default "cookie" | quote }}
             - name: ERL_EPMD_ADDRESS
               valueFrom:
@@ -243,7 +250,7 @@ spec:
           livenessProbe:
             httpGet: { path: /healthz, port: http }
           volumeMounts:
-            {{- if .Values.replyKeys.secretName }}
+            {{- if $replyKeys }}
             - { name: reply-keys, mountPath: /etc/mesh/reply, readOnly: true }
             {{- end }}
             {{- if .Values.chargeKeys.secretName }}
@@ -268,7 +275,7 @@ spec:
             {{- end }}
             - { name: config, mountPath: /etc/mesh, readOnly: true }
             - { name: tmp, mountPath: /tmp }
-            {{- if $tls.enabled }}
+            {{- if $distributed }}
             - { name: tls, mountPath: /etc/mesh/tls, readOnly: true }
             {{- end }}
             {{- if $meter.enabled }}
@@ -305,10 +312,10 @@ spec:
             - { name: envoy-config, mountPath: /etc/envoy, readOnly: true }
         {{- end }}
       volumes:
-        {{- if .Values.replyKeys.secretName }}
+        {{- if $replyKeys }}
         - name: reply-keys
           secret:
-            secretName: {{ .Values.replyKeys.secretName | quote }}
+            secretName: {{ $replyKeys | quote }}
             defaultMode: 0440
             items:
               - key: {{ required "replyKeys.secretKey is required" .Values.replyKeys.secretKey | quote }}
@@ -410,10 +417,10 @@ spec:
             name: {{ include "session-mesh.fullname" . }}
         - name: tmp
           emptyDir: {}
-        {{- if $tls.enabled }}
+        {{- if $distributed }}
         - name: tls
           secret:
-            secretName: {{ $tls.secretName }}
+            secretName: {{ required "cluster.distributionTls.secretName is required" $tls.secretName | quote }}
             defaultMode: 0440
         {{- end }}
         {{- if and $meter.enabled (not $meter.outbox.persistent) }}
