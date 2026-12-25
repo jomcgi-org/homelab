@@ -6,6 +6,9 @@
 
 /** A draw starts when this share of its part is in the window. */
 const SHARE = 0.35;
+/** In a frame that is higher than the screen, this height of the part is enough,
+    in px. */
+const IN_FRAME = 160;
 /** The draw of one chart ends in this time. This and each other time is in ms. */
 const LONGEST = 1000;
 /** The time of the pen, from the first point of a line to its last. */
@@ -338,6 +341,15 @@ function inWindow(element) {
   return element.checkVisibility() && bottom > 0 && top < innerHeight;
 }
 
+/** The height of a part that must be in the window before its draw starts. The
+    page can stand in a frame that is as high as its content. Then nothing says
+    how high the window of the reader is, but it is not higher than the screen. */
+function enoughOf({ height }) {
+  const most = screen.availHeight;
+  const enough = SHARE * Math.min(height, innerHeight, most);
+  return innerHeight > most ? Math.min(enough, IN_FRAME) : enough;
+}
+
 /** The draw of each chart form, by its name in data-chart. */
 const FORMS = {
   line: lines,
@@ -425,9 +437,8 @@ Kit.piece(':root[data-motion="plotted"]', (root) => {
     for (const entry of entries) {
       const { target, intersectionRect, boundingClientRect } = entry;
       const state = draws.get(target);
-      const enough = SHARE * Math.min(boundingClientRect.height, innerHeight);
       if (state.stage !== "waits" || !entry.isIntersecting) continue;
-      if (intersectionRect.height < enough) continue;
+      if (intersectionRect.height < enoughOf(boundingClientRect)) continue;
       state.stage = "runs";
       eye.unobserve(target);
       state.own.go();
@@ -449,14 +460,10 @@ Kit.piece(':root[data-motion="plotted"]', (root) => {
   document.addEventListener("kit:draw", ({ target: chart, detail }) => {
     const { type } = chart.dataset;
     const form = FORMS[type];
-    const { places, paper } = detail;
+    const { places } = detail;
     if (!form) return;
+    // A drawing for paper goes on too, and then motion.js ends each move.
     put(chart, places && ((layer) => form({ ...detail, type }, layer)));
-    // Paper shows the end.
-    if (places && paper) {
-      draws.get(chart).own?.end();
-      draws.get(chart).stage = "done";
-    }
   });
   // The script makes the bars of a table and the drawing of a meter too, so the
   // reader did not see them. The number and the route are in the page before it.
@@ -494,12 +501,19 @@ Kit.piece(':root[data-motion="plotted"]', (root) => {
   });
 
   root.addEventListener("kit:motion", ({ detail }) => {
-    // The page of a reader who now wants motion is there: it does not arrive.
-    if (motion === null && detail)
-      for (const animation of document.getAnimations())
-        if (animation.animationName === "arrive") animation.finish();
     motion = detail;
     for (const [element, state] of draws) arm(element, state);
+  });
+
+  // Arrive is the first paint only. When the blocks of the load are there, or if
+  // none of them moves now, its rule goes off for each later block.
+  const arrivals = document
+    .getAnimations()
+    .filter(({ animationName }) => animationName === "arrive");
+  Promise.allSettled(arrivals.map(({ finished }) => finished)).then(() => {
+    const off = new CSSStyleSheet();
+    off.replaceSync(':root[data-motion="plotted"] { --arrive: none; }');
+    document.adoptedStyleSheets.push(off);
   });
 
   /** The draw of the plot under an event, if it is not done. */
