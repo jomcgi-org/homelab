@@ -22,7 +22,8 @@ resources:
   - upstream/role.yaml
   - upstream/sandboxconfig-validation.yaml
   - upstream/sandboxconfig-gvisor.yaml
-  - upstream/ate-otel-config.yaml
+  - ate-otel-config.yaml
+  - ate-api-server-envvars.yaml
   - upstream/ate-api-server.yaml
   - upstream/ate-idp-server.yaml
   # Holds the ate-system Namespace and the ate-client ServiceAccount too.
@@ -58,19 +59,6 @@ components:
   - egress-scan
 
 configMapGenerator:
-  # The settings ate-setup writes for ate-api-server. The generated names change
-  # with the content, so a change rolls the API server. Its database roles,
-  # schema and token issuer have no default: it exits when one is missing. An
-  # empty transfer account is right on S3, which has no credential exchange.
-  - name: ate-api-server-envvars
-    namespace: ate-system
-    literals:
-      - ATE_API_SNAPSHOT_LOCATION=s3://ate-snapshots/
-      - ATE_API_SNAPSHOT_TRANSFER_SERVICE_ACCOUNT=
-      - ATE_API_POSTGRES_READ_WRITE_ROLE=substrate_readwrite
-      - ATE_API_POSTGRES_OWNER_ROLE=substrate_owner
-      - ATE_API_POSTGRES_SCHEMA=substrate
-      - ATE_API_ACTOR_JWT_ISSUER=https://idp.ate-system.svc
   - name: ate-api-config
     namespace: ate-system
     literals:
@@ -155,8 +143,6 @@ patches:
         name: not-used
         annotations:
           argocd.argoproj.io/sync-options: Prune=false,Delete=false
-  # No OTLP push.
-  - path: patches/otel-config.yaml
   - path: patches/ate-api-server.yaml
   - path: patches/atelet.yaml
   # Upstream sets no resources on these two.
@@ -320,7 +306,7 @@ patches:
                   requests:
                     memory: 48Mi
   # ate-setup adds the issuer; the IdP server exits without one. It must equal
-  # ATE_API_ACTOR_JWT_ISSUER above.
+  # ATE_API_ACTOR_JWT_ISSUER in ate-api-server-envvars.yaml.
   - target:
       kind: Deployment
       name: ate-idp-server

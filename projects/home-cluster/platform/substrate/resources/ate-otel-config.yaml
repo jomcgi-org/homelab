@@ -1,0 +1,14 @@
+# Leave the endpoint unset to keep the atelet relay off. The controller
+# passes the ATE_WORKER_ settings to workers. Prometheus can still scrape /metrics.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ate-otel-config
+  namespace: ate-system
+data:
+  OTEL_TRACES_EXPORTER: "none"
+  OTEL_METRICS_EXPORTER: "none"
+  OTEL_LOGS_EXPORTER: "none"
+  ATE_WORKER_OTEL_TRACES_EXPORTER: "none"
+  ATE_WORKER_OTEL_METRICS_EXPORTER: "none"
+  ATE_WORKER_OTEL_LOGS_EXPORTER: "none"
