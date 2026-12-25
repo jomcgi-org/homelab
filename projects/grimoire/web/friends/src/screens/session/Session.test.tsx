@@ -44,11 +44,7 @@ describe("Session", () => {
   it("shows the story with who can see each entry", async () => {
     openApp(dm, path);
     // The identity read now precedes the cold session chunk import.
-    const feed = await screen.findByRole(
-      "list",
-      { name: "Session feed" },
-      { timeout: 2_000 },
-    );
+    const feed = await screen.findByRole("list", { name: "Session feed" });
     expect(
       within(feed).getByText("Rain hammers the shutters of the Gilded Eel."),
     ).toBeTruthy();
