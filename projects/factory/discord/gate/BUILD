@@ -57,9 +57,13 @@ js_run_binary(
 js_library(
     name = "src",
     srcs = [
+        "answer.mjs",
+        "child.mjs",
         "gate.mjs",
+        "group.mjs",
         "policy.txt",
         "processes.mjs",
+        "worker.mjs",
         ":lib",
     ],
     deps = [CHECK],
@@ -71,13 +75,31 @@ js_binary(
     entry_point = "main.mjs",
 )
 
+# The parent with a made-up child, so it needs no browser.
+js_test(
+    name = "child_test",
+    size = "medium",
+    data = [
+        "fake.mjs",
+        "main.mjs",
+        ":src",
+    ],
+    entry_point = "child.test.mjs",
+    node_options = [
+        "--test",
+        "--test-isolation=none",
+    ],
+    target_compatible_with = LINUX_AMD64,
+)
+
 js_test(
     name = "gate_test",
-    size = "medium",
+    size = "large",
     data = [
         CHECK,
         EDGE_VALUES,
         KIT_PAGE,
+        "main.mjs",
         ":src",
     ],
     entry_point = "gate.test.mjs",
