@@ -62,10 +62,16 @@ func (f *directATEFactory) runner(pool discord.DirectAtePool, prefix string, tim
 
 // defaultRunner answers the turns of each server that has no agent of its own.
 // It alone gets the pool's place-bound MCP servers, because only its turns carry
-// the place that such a server needs (Bridge.Turn).
+// the place that such a server needs (Bridge.Turn). A turn with their tools has
+// more steps, so it gets more time.
+// invariant: HOME-2683-1
 func (f *directATEFactory) defaultRunner(pool discord.DirectAtePool) *discord.DirectATERunner {
-	r := f.runner(pool, "agent", 5*time.Minute)
-	r.MCPServers = pool.PlaceMCPServers()
+	servers, timeout := pool.PlaceMCPServers(), 5*time.Minute
+	if len(servers) != 0 {
+		timeout = 10 * time.Minute
+	}
+	r := f.runner(pool, "agent", timeout)
+	r.MCPServers = servers
 	return r
 }
 

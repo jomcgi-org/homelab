@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/discord"
 )
@@ -146,6 +147,25 @@ func TestOnlyTheDefaultRunnerGetsAPlaceBoundServer(t *testing.T) {
 	} {
 		if got := mcpServersOf(t, c.agent); !slices.Equal(got, c.want) {
 			t.Errorf("%s: MCP servers %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A turn with the tools of a place-bound server can take ten minutes. personal-mcp
+// gives a default turn no tool, so the turn keeps its five minutes.
+func TestADefaultTurnWithToolsGetsMoreTime(t *testing.T) {
+	for _, c := range []struct {
+		servers []string
+		want    time.Duration
+	}{
+		{nil, 5 * time.Minute},
+		{[]string{"personal-mcp"}, 5 * time.Minute},
+		{[]string{"bosun-artifacts"}, 10 * time.Minute},
+		{[]string{"personal-mcp", "bosun-artifacts"}, 10 * time.Minute},
+	} {
+		r := (&directATEFactory{}).defaultRunner(discord.DirectAtePool{Atespace: "a", Pool: "p", MCPServers: c.servers})
+		if r.Timeout != c.want {
+			t.Errorf("%q: %s, want %s", c.servers, r.Timeout, c.want)
 		}
 	}
 }

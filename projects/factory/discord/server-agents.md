@@ -1,8 +1,9 @@
 # Per-server Discord agents
 
 [Bosun](../../bosun/ARCHITECTURE.md) replaced the runtime of this design. Its
-turns run in direct ATE actors on the v2 Claude and Codex seed images, and
-have no MCP tools until HOME-2501 ships. The kagent Agents, the Hermes image
+turns run in direct ATE actors on the v2 Claude and Codex seed images. No turn
+has MCP tools yet, because no pool names the artifact server (see "Wiring").
+The kagent Agents, the Hermes image
 and the `discord-*.yaml` chart templates below are not on `main`
 ([archive](../../../docs/archive.md)). The bridge stays live, so its rules
 for messages, actions and memory still apply. The bosun chart can deploy the
@@ -1349,13 +1350,23 @@ render fails if the list is empty, or if it names an unknown pool or a pool that
 is off. The egress gateway already reaches the service on 8080
 (`../../home-cluster/platform/substrate/resources/network-policy.yaml`).
 
-These values give a turn no tool. A turn also needs the egress rule to the
-service, which the bridge adds when the `agent` pool has
-`mcpServers: [bosun-artifacts]` (`mcp_servers.go`). Only a turn of the default
-runner gets it: a server in `bridge.policy.serverAgents` does not. If another
-pool names the service, the bridge logs a warning at its start and adds no rule.
-No pool names the service yet. The last part is a `claude` command that loads the MCP server
-(`direct_ate_turn.go` turns tools off).
+These values give a turn no tool. The `agent` pool also needs
+`mcpServers: [bosun-artifacts]` (`mcp_servers.go`). Each turn of the default
+runner that has a place then gets the egress rule to the service, and a `claude`
+command with the tools. A server in `bridge.policy.serverAgents` gets neither. If
+another pool names the service, the bridge logs a warning at its start and adds
+neither. No pool names the service yet.
+
+| Part of the turn (`direct_ate_turn.go`) | With the tools | Without them |
+| --- | --- | --- |
+| `--mcp-config` | One JSON argument with the URL of the service, from a fixed map. The header holds a fixed word, and the gateway puts the actor JWT in its place | Absent |
+| `--allowedTools` | `put`, `template`, `list` and `delete`, by name. A new tool of the service needs a change in `mcp_servers.go` | Absent |
+| `ENABLE_TOOL_SEARCH` | `false`: tool search needs a built-in tool, and `--tools ""` removes each of these | Absent |
+| `--max-turns` | 8 | 1 |
+| Time | 10 minutes, for each turn of the default runner | 5 minutes |
+
+When Claude Code ends at the step limit, the user reads the general failure line,
+although a page can exist. The turn agent does not send the bridge the reason.
 
 ### Visual style (HOME-909)
 

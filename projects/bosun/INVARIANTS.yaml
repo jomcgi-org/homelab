@@ -104,3 +104,11 @@ invariants:
   - projects/factory/discord/artifacts/limits.go
   test: //projects/factory/discord/artifacts:artifacts_test
   state: live
+- id: HOME-2683-1
+  statement: Only a default turn that has a place gets an MCP server in its command, with the four artifact tools allowed by name. The server entry comes from a fixed map, never from Discord text.
+  mechanism:
+  - projects/factory/discord/cmd/discord-bridge/operator.go
+  - projects/factory/discord/direct_ate_turn.go
+  - projects/factory/discord/mcp_servers.go
+  test: //projects/factory/discord:discord_test
+  state: live
