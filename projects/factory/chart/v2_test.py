@@ -71,7 +71,11 @@ def test_v2_disabled_by_default_renders_zero_v2_objects() -> None:
     assert chart_defaults["v2"]["enabled"] is False
     assert chart_defaults["broker"]["v2Grants"]["enabled"] is False
 
-    docs = _render("v2.enabled=false", "broker.v2Grants.enabled=false")
+    docs = _render(
+        "v2.enabled=false",
+        "broker.v2Grants.enabled=false",
+        "broker.meshMeter.enabled=false",
+    )
     v2_docs = [
         (d["kind"], d["metadata"]["name"])
         for d in docs
@@ -622,8 +626,10 @@ def test_broker_mesh_meter_is_opt_in() -> None:
     # invariant: FACT-12
     defaults = yaml.safe_load((_CHART / "values.yaml").read_text())
     assert defaults["broker"]["meshMeter"]["enabled"] is False
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    assert deploy["broker"]["meshMeter"]["enabled"] is True
     grants = ("v2.enabled=true", "broker.v2Grants.enabled=true")
-    off = _render(*grants)
+    off = _render(*grants, "broker.meshMeter.enabled=false")
     on = _render(*grants, "broker.meshMeter.enabled=true")
 
     def pod(docs: list[dict[str, Any]]) -> dict[str, Any]:
