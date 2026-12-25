@@ -301,7 +301,6 @@ exclude_dirs = [
     "projects/home-cluster/platform/substrate/gvisor-fork/latency",
     "projects/home-cluster/platform/substrate/gvisor-fork/x5",
     "projects/home-cluster/platform/substrate/gvisor-fork/xgates",
-    "projects/home-cluster/platform/substrate/resources/microvm-actor-spike",
     "projects/home-cluster/platform/substrate/resources/microvm-assets",
     "projects/session-mesh/deploy/resources",
 ]

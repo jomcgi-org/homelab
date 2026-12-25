@@ -39,13 +39,6 @@ spec:
               protocol: TCP
     # The objectstore-plugin sidecar: snapshots, and the actor JWT issuer's
     # OIDC discovery for its credential exchange.
-    - toEndpoints:
-        - matchLabels:
-            app: rustfs
-      toPorts:
-        - ports:
-            - port: "9000"
-              protocol: TCP
     # Snapshots and staged assets in Garage's S3 API (ate-snapshots bucket):
     # the two-copy Garage before the cutover, the snapshot Garage after it.
     - toEndpoints:
@@ -133,13 +126,6 @@ spec:
               protocol: TCP
             # The snapshot credential exchange.
             - port: "8445"
-              protocol: TCP
-    - toEndpoints:
-        - matchLabels:
-            app: rustfs
-      toPorts:
-        - ports:
-            - port: "9000"
               protocol: TCP
     # Snapshots and staged assets in Garage's S3 API (ate-snapshots bucket):
     # the two-copy Garage before the cutover, the snapshot Garage after it.
@@ -655,51 +641,6 @@ spec:
             - port: "6443"
               protocol: TCP
 ---
-# The snapshot store: reached by the objectstore-plugin sidecars and the
-# bucket, microVM asset and actor spike Jobs; it reaches nothing.
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: rustfs
-  namespace: ate-system
-spec:
-  endpointSelector:
-    matchLabels:
-      app: rustfs
-  ingress:
-    - fromEndpoints:
-        - matchExpressions:
-            - key: app
-              operator: In
-              values:
-                - ate-api-server
-                - atelet
-                - rustfs-bucket-init
-                - microvm-assets-init
-                - microvm-actor-spike
-      toPorts:
-        - ports:
-            - port: "9000"
-              protocol: TCP
----
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: rustfs-bucket-init
-  namespace: ate-system
-spec:
-  endpointSelector:
-    matchLabels:
-      app: rustfs-bucket-init
-  egress:
-    - toEndpoints:
-        - matchLabels:
-            app: rustfs
-      toPorts:
-        - ports:
-            - port: "9000"
-              protocol: TCP
----
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -752,30 +693,4 @@ spec:
       toPorts:
         - ports:
             - port: "8443"
-              protocol: TCP
----
-# The one-time copy of golden tags, staged assets and agent snapshots into the
-# snapshot Garage at the cutover (projects/home-cluster/README.md, "Snapshot
-# store"). Its PreSync Job runs before the sync applies anything, so this
-# policy must exist before the Job does.
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: snapshot-store-copy
-  namespace: ate-system
-spec:
-  endpointSelector:
-    matchLabels:
-      app: snapshot-store-copy
-  egress:
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: garage
-            app.kubernetes.io/name: garage
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: garage-snapshots
-            app.kubernetes.io/name: garage
-      toPorts:
-        - ports:
-            - port: "3900"
               protocol: TCP

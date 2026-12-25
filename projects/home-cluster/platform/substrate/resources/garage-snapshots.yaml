@@ -1,9 +1,5 @@
-# The ate-snapshots bucket in Garage, the replacement for rustfs
-# (snapshot-store.yaml). garage-init (projects/home-cluster/platform/garage) fills
-# this Secret with the bucket's key pair, the S3 endpoint and the region: it
-# needs the empty Secret to exist, and a Role to read and update it. The
-# snapshot sidecars and the asset Jobs read the key from it once they move
-# from snapshot-store-credentials.
+# garage-init fills this Secret for the two-copy Garage. Keep the bucket
+# and its grant for rollback (README "Snapshot store").
 #
 # Argo CD never prunes the Secret, and the substrate Application ignores its
 # data (egress-scan/deploy/application.yaml).

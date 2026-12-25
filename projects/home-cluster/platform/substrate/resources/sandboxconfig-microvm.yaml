@@ -4,7 +4,7 @@
 # release this install renders (kagent-dev/substrate v1.0.1), whose amd64
 # sha256 values these are.
 #
-# atelet fetches the four assets through its objectstore plugin from rustfs,
+# atelet fetches the four assets through its objectstore plugin from Garage,
 # at digest-keyed paths in the snapshot bucket. They stay outside the
 # /atespaces/ snapshot prefix, which the plugin refuses to serve as assets.
 # microvm-assets.yaml stages them there; microvm-assets/assets.json holds the

@@ -31,7 +31,7 @@
 # (ateApi.authorization.bootstrapOwners in ../values/substrate.yaml), so it
 # grants nobody anything. It reaches the ate API (443) and the Kubernetes API
 # (kubectl-ate lists the ClusterTrustBundles that verify the API's
-# certificate). It needs no rustfs: kubectl-ate comes from the fork build as an
+# certificate). kubectl-ate comes from the fork build as an
 # image volume. The image is built by .github/workflows/substrate-fork-images.yml
 # (PR #8584).
 apiVersion: batch/v1

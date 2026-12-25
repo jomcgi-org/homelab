@@ -996,23 +996,10 @@ ate-snapshots`. The endpoint is `http://garage.garage-snapshots.svc:3900`.
 
 #### Cutover
 
-1. Merge the store PR. ArgoCD starts the snapshot Garage, and garage-init
-   applies its layout and fills `ate-snapshots-rf1-s3`. Do the check above.
-2. Merge the cutover PR. It points the snapshot sidecars and the asset Jobs
-   at the snapshot Garage. Before the change, its PreSync Job
-   `snapshot-store-copy` copies golden tags, staged assets and the actors of
-   other agents to the new bucket. The keys stay the same, so snapshot URIs
-   stay valid. It does not copy coder and reviewer actor snapshots: those
-   suspended sessions start again. It writes `cutover/copy-done` in the new
-   bucket when it is done, and later syncs copy nothing. If the copy fails,
-   the sync fails and Substrate stays on the two-copy Garage.
-3. In the two-copy Garage, garage-init deletes the coder and reviewer
-   actor snapshots (`RETIRED` in `garage_init.py`) 6 hours after their
-   upload, within its sweep budget on each run. Golden tags and assets
-   stay, so the rollback below still works (Joe, 2026-12-04, HOME-1696).
-   After two days without restore errors, a PR removes the copy Job; a
-   later PR removes that bucket and its grant. No step deletes objects by
-   hand.
+The copy to the snapshot Garage finished (HOME-136). The marker
+`cutover/copy-done` records completion. The two-copy Garage keeps golden
+tags and assets for rollback. Its garage-init deletes retired coder and
+reviewer snapshots after 6 hours, within its sweep budget (HOME-1696).
 
 #### Rollback
 
@@ -1020,7 +1007,7 @@ Revert the cutover PR, and set `RETIRED = {}` in `garage_init.py` in the same
 revert: otherwise garage-init deletes the new snapshots in the two-copy
 Garage after 6 hours. The sidecars use the two-copy Garage again. Sessions
 that suspended after the cutover start again. If a golden tag made after the
-cutover is missing there, add the copy Job back in the revert with
+cutover is missing there, restore the copy Job and its network policies with
 the endpoints and key Secrets of its `source` and `target` remotes swapped.
 
 ## Postgres
@@ -1185,28 +1172,6 @@ kubectl -n substrate-microvm-spike get workerpool,pods -o wide # Ready on a KVM 
 
 Delete the WorkerPool and the namespace by hand to remove the spike; the
 namespace patch in `resources/kustomization.yaml` stops ArgoCD pruning it.
-
-#### Actor smoke test
-
-`microvm-actor-spike.yaml` is a one-off Job (wave 2) that runs as
-`ate-system/ate-client`, an owner the ate API already authorizes, so no one
-gets a new grant. It authenticates with a projected token for the audience
-`api.ate-system.svc` and drives `kubectl-ate` (v1.0.1, staged in rustfs): it
-waits for a `microvm-spike` worker, builds the golden snapshot of a Python
-HTTP-server template (256Mi guest), starts an actor, suspends it and restores it, then
-deletes all of it. Each phase is timed, and two `hold` windows (90 s) are for
-sampling the worker pod's memory from outside:
-
-```bash
-kubectl -n ate-system logs -f job/microvm-actor-spike-3 | grep '^SPIKE '
-kubectl -n substrate-microvm-spike top pod      # during each hold line
-```
-
-The log holds `worker_wait`, `golden_build`, `create_actor`, `first_start`,
-`suspend` and `restore` in seconds, and a `summary` line with `result=ok`. It
-sends the actor no request: that needs a router certificate this account lacks.
-To run again, change the run suffix in the Job's name; to remove the test, read
-the log, then delete the Job file and its kustomization entries.
 
 ### gVisor sandbox fork
 
@@ -2587,7 +2552,7 @@ users, on node-1, are:
 | `~/.cache/bazel/disk_cache` | 8.5 GB | Cache. Remove it below |
 | `/tmp/claude-1000/<project>/<session>` session scratch | 22 GB | Remove it below, only for a finished session |
 | Agent worktrees under `repos/homelab/.claude/worktrees` | 14 GB | Not a cache. A person decides with `git worktree list` |
-| local-path volumes under `/var/lib/rancher/k3s/storage` (rustfs, Garage, databases) | varies | Not a cache. Ask first |
+| local-path volumes under `/var/lib/rancher/k3s/storage` (retired volumes, Garage, databases) | varies | Not a cache. Ask first |
 
 Remove caches only. For each step, check that no process uses the data first.
 
