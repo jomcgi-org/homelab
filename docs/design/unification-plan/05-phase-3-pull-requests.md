@@ -1,9 +1,9 @@
 # Phase 3: the sites, as small pull requests
 
 Read on 2026-12-25 from `origin/main` at `06ead15ac3`. Line numbers are from
-that commit. The pull requests of this phase are S01 to S32. A number with P2 in
-front, such as P2-19, is a pull request of
-[phase 2](04-phase-2-pull-requests.md).
+that commit. The pull requests of this phase are S01 to S32, and three that
+the work added: S20b, S20c and S27b. A number with P2 in front, such as
+P2-19, is a pull request of [phase 2](04-phase-2-pull-requests.md).
 
 A research pass cut this list from the code and from the open pull requests.
 It ran no build, no test and no live site. The design lead then added S32 and
@@ -124,7 +124,7 @@ delivery owner, with no fault from `projects/shared/design-system/check/`.
 #### S02. Check built site pages with the shared page check
 - **Problem:** The site tests do not measure text size, touch size or dead space. No test keeps pictures of the pages.
 - **Goal:** CI measures each main page and shows its pictures.
-- **Changes:** Add `web/house-browser.mjs` and a target beside `home_browser_test` (`web/BUILD:192-207`). Use `checkPage` with the fixtures of `projects/factory-storyboard/fixtures`. Store today's faults in a list that can only shrink. Add 1360 px to `preview-shots.mjs:23-26`.
+- **Changes:** Add `web/house-browser.mjs` and a target beside `home_browser_test` (`web/BUILD:192-207`). Use `checkUrl`, a new entry of the check library for a page that its caller serves, with the fixtures of `projects/factory-storyboard/fixtures`. Store today's faults in a list that can only shrink (`web/house-faults.json`). Add 1360 px to `preview-shots.mjs:23-26`.
 - **Done when:** the test fails on a planted 11 px label; a fault that is fixed but still listed fails; four PNG files exist for each page; the present page tests still pass.
 - **Depends on:** nothing (P2-03 is on `main`). **Parallel with:** S01, S03. **Size:** medium. **Live change:** none. **Gated:** none. **Collides with:** #10944 changes `check/`, so rebase if its interface moves.
 
@@ -138,7 +138,7 @@ delivery owner, with no fault from `projects/shared/design-system/check/`.
 #### S04. Write small style blocks for server pages from the kit
 - **Problem:** Four server pages need a few pieces, not the whole kit. Hand copies are how the five old copies began.
 - **Goal:** One script writes a named set of pieces into a marked block, and a test finds drift.
-- **Changes:** `kit/build.mjs` gives a function for a set of pieces without `base.css` and `fonts.css`. Add `kit/blocks.mjs` with the list of readers, after `projects/roam/tokens.mjs:22-70`. The list starts with one fixture.
+- **Changes:** `kit/build.mjs` gives a function for a set of pieces. A block can ask for `base.css`, and never for `fonts.css`. Add `kit/blocks.mjs`. It has no list of readers (ruling 7 of section 6a): the begin marker of a block names its pieces, and a Bazel test in the package of each reader compares the block with a fresh build. The kit holds one fixture.
 - **Done when:** the fixture block equals a fresh build; a changed byte fails; a block has no element rule and no URL to another host; `kit.css` does not change.
 - **Depends on:** P2-15 (#10943) and P2-16 (#10944), which edit the same `BUILD` and `build.mjs`. **Parallel with:** S01 to S03. **Size:** medium. **Live change:** none. **Gated:** none.
 
@@ -268,6 +268,20 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Done when:** no colour value is left in `src/` outside the copy; `csp.test.tsx` passes; a contrast test covers the 13 names; `App.tsx` has no diff; picture check with the test data of `App.test.tsx`.
 - **Depends on:** S01. **Parallel with:** all. **Size:** small. **Gated:** none. **Live change:** colours, corners and fonts of `factory.jomcgi.dev` at the merge. Revert. **Collides with:** unpushed work on this page. `server.mjs` holds an invariant, so do not touch it.
 
+#### S20b. Give the controls of the landing page the form of controls
+- **Problem:** The Astryx reset removes the frame and the fill of a plain `button`. The four kinds of button on the page read as text, and their focus ring is the 1 px ring of the browser.
+- **Goal:** Each button looks like something to press, and each link and button has the focus ring of the house.
+- **Changes:** `App.tsx` uses the Astryx `Button`. A task with choices is a record that opens, with a caret. The first choice is filled in ink, and the others have a frame. The pager has framed buttons. `page.css` gets one focus rule.
+- **Done when:** each button is 44 px high or more at 390 px; a test names each control; picture check; the Drift row loses the focus ring.
+- **Depends on:** S20. **Size:** small. **Gated:** none. **Live change:** the controls of `factory.jomcgi.dev`. Revert. The tracker has it as HOME-2649.
+
+#### S20c. Give each stand-alone link of the landing page a 44 px touch target
+- **Problem:** At 390 px a link to an issue is 24 px high, a pull request link is 21 px and a tool link is 28 px. The page check counts a link outside running text as a control.
+- **Goal:** A thumb hits each link.
+- **Changes:** `page.css` gives each such link real height, at the phone width and for a coarse pointer. The text keeps its size.
+- **Done when:** each link and button is 44 px high or more at 390 px with a touch screen; the wide layout does not change; picture check.
+- **Depends on:** S20b. **Size:** small. **Gated:** none. **Live change:** the phone layout of `factory.jomcgi.dev`. Revert. The tracker has it as HOME-2660.
+
 ### Track D: server pages
 
 #### S21. Move the runbook pages to Survey and fix them for a phone
@@ -320,6 +334,13 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** A new output of `tools/emit.mjs` with `[light, dark]` pairs for `defineTheme`. `sheetTheme.ts` imports it and sets the fonts and 2 px corners. Compile the three theme files again.
 - **Done when:** no hex in `sheetTheme.ts`; S03 passes; `rules.test.ts` passes; System, Light and Dark still work; picture check with the fixture preview of the lobby, a session, a character sheet and the search.
 - **Depends on:** S01, S03. **Parallel with:** S20 to S26, S29. **Size:** medium. **Gated:** none. **Live change:** all of `grimoire.jomcgi.dev`. Revert. **Collides with:** unpushed Grimoire work.
+
+#### S27b. Leave no Astryx default colour in the friends theme
+- **Problem:** After S27 the compiled theme has 22 colours of the house and 87 defaults of Astryx: blue for information, blue rings, and greys with no blue in them. Its small text is 13 px.
+- **Goal:** A colour that the app can show comes from a house role, and no text is under 14 px.
+- **Changes:** More pairs in the theme output of `tools/emit.mjs`, expressions for layers and rings in `sheetTheme.ts`, and a test on the compiled theme with a recorded list of the names that stay with Astryx (ruling 8 of section 6a).
+- **Done when:** the test fails for a colour that is no house value and is not on the list; no font size token is under 0.875rem; picture check of the views of S27 and of each changed group; the Drift row loses the blue and the 13 px text.
+- **Depends on:** S27. **Size:** medium. **Gated:** none. **Live change:** all of `grimoire.jomcgi.dev`. Revert. The tracker has it as HOME-2662.
 
 #### S28. Use the shared state marks in a Grimoire session
 - **Problem:** `Session.tsx:256-260` uses an Astryx `StatusDot`. The dot has one shape, and only its colour and the word beside it change.
@@ -442,6 +463,18 @@ S28 also needs S06. S31 waits for each pull request that changes a look.
    move into Roam in phase 4, or for a cache rule in that server.
 6. **S32 is new.** D20 names the grid of the story. The P3 row of the plan
    does not list it.
+7. **A style block has no central list of readers.** The begin marker of a
+   block names its pieces. A Bazel test in the package of each reader compares
+   the block with a fresh build, so a new reader changes no file of the kit. A
+   block can ask for `base`, and never for the fonts.
+8. **An Astryx theme leaves no default colour.** Information has no hue: it
+   takes `ink2` as a fill and `band` as a muted fill. Text on a state fill
+   takes the text of a filled button. A grey takes a house neutral, and
+   disabled text takes `context`. A translucent layer is a mix of the ink, and
+   a ring takes the line, the action or a state role. The scrim, the syntax
+   colours and the nine hue families stay with Astryx, on a recorded list.
+   The site palette of S01 has the same gap for `jomcgi.dev` and the landing
+   page, and no pull request of this list closes it yet.
 
 ### b. Only Joe can decide
 
