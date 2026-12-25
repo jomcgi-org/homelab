@@ -1,9 +1,9 @@
 /* Table: div.table-wrap[tabindex="0"][role="region"][aria-label] >
-   table.table[.stack] with td.num for a number. With .stack each row becomes
-   a record on a narrow page, and each td needs a data-label. The table is as
-   wide as the text, and prose wraps in its cell. A table whose numbers and
-   longest words need more room grows to the width of the page, and then it
-   scrolls in its box. */
+   table.table[.stack] with td.num for a number and td.prose for a sentence.
+   With .stack each row becomes a record on a narrow page, and each td needs a
+   data-label. The table is as wide as the text, and prose wraps in its cell. A
+   table whose numbers and longest words need more room grows to the width of
+   the page, and then it scrolls in its box. */
 .table-wrap {
   width: min-content;
   min-width: min(100%, var(--measure));
@@ -47,6 +47,11 @@
 .table :is(td.num, .state) {
   white-space: nowrap;
 }
+/* Next to many numbers, a sentence keeps the room for a few words in a line. */
+.table td.prose {
+  box-sizing: content-box;
+  min-width: 22ch;
+}
 /* A link that is a direct child of its cell is alone in it, so it is a
    control. Links in two rows stay 8 px apart. */
 .table :is(th, td) > a {
@@ -89,6 +94,9 @@
     }
     .table.stack tbody th {
       grid-column: 1 / -1;
+    }
+    .table.stack td.prose {
+      min-width: 0;
     }
     /* Records are far apart, so a link keeps the line of its record. */
     .table.stack :is(th, td) > a {

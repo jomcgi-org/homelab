@@ -57,10 +57,11 @@ media query.
    the Foot.
 3. Give each `div.table-wrap` a `tabindex`, a `role` and an `aria-label`. Use
    `table.stack` with a `data-label` on each `td` for records, and a plain table
-   for a comparison of numbers. A table is as wide as the text, and prose wraps in
-   its cell. A `td.num` never breaks on a screen. When the numbers and the
-   longest words need more room, the table grows to the width of the page, and
-   then it scrolls in its box.
+   for a comparison of numbers. A number takes `td.num`, and a sentence takes
+   `td.prose`. A table is as wide as the text, and prose wraps in its cell. A
+   `td.num` never breaks on a screen. When the numbers and the longest words need
+   more room, the table grows to the width of the page, and then it scrolls in
+   its box.
 4. Put a link alone in a cell or in a `dd` as its direct child. The kit then
    gives it 44 by 44 px. Put a sentence with a link in a `p`.
 5. Give a `dl.stats` two to four numbers. A value has at most nine characters,
