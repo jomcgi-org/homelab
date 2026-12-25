@@ -74,9 +74,66 @@ functions, `TOOLS` in `chart.js`. A form can also set:
 | `focal` | With `"row"`, `data-focal` names a row and no series |
 | `faults(data)` | More checks, each a pair: is it wrong, and the words for the console |
 
+To answer a touch, `draw` returns the places of its rows, in the px of the
+drawing. A form that returns nothing has no touch:
+
+```js
+return {
+  // For each row: its place on the axis of the rows, and what it drew.
+  rows: data.rows.map((row, i) => ({ at: x(i), marks: [bar], points: [] })),
+  // The role of series k in row i, for its mark in the answer.
+  role: (i, k) => "focal",
+};
+```
+
+| Member | Says |
+| --- | --- |
+| `rows[i].marks` | The columns or bars of the row. Those of the other rows step back |
+| `rows[i].points` | A ring goes around each `{ x, y, role, mark }`. `mark` is the circle of the point, if it has one |
+| `text(i, k)` | The text of a cell, when the drawing adds a unit to it |
+| `down` | `true`: the rows go down the drawing. The answer has no hair and no box |
+| `panels` | For each series `{ x, width, top, y0, y1, value }`: its panel, the ends of its hair, and the text that takes its number. `at` starts at `x` |
+
+After each drawing, and in the same task, `div.chart` sends `kit:draw`, which
+bubbles. A new drawing removes what a script added to the old one, so add it
+again at this event. Its `detail` has:
+
+| Member | Holds |
+| --- | --- |
+| `plot` | The drawing and its helpers: `svg`, its groups `grid`, `marks`, `front` and `text`, and its size `W` and `H` |
+| `data` | The table as `draw` got it, or `null` for a part with no data |
+| `places` | What `draw` returned, or `undefined` |
+| `paper` | `true` for the drawing for paper |
+
 The file can load before `chart.js`. At its top level it only registers.
 Add the form to the table in `src/pieces/chart.css`, and a hard table to
 `HARD` in `test/chart.browser.test.mjs`.
+
+## Touch
+
+A reader puts a finger, a mouse or the arrow keys on a chart and gets the numbers
+of that row. They are the texts of the cells of its table. An author writes
+nothing for it. A table with bars and a meter have no touch.
+
+| Form | Finger or mouse | Keys | The answer |
+| --- | --- | --- | --- |
+| Line, columns, pairs | A tap, or a sideways drag | Left, Right, Home, End | A hair at the row, a ring on each point, and a box with the name of the row and each series |
+| Line with a range | The same | The same | The box also has the range: "median 5 · range 2 to 8". At a gap it has the words of the cell |
+| Ranked bars | A tap on a row. A mouse can also drag down | Up, Down, Home, End | The row keeps its ink, and the other rows step back |
+| Small multiples | A tap, or a sideways drag in a panel | Left, Right, Home, End | A hair in each panel, and its number in its head. The name of the row stands at the top of the hair |
+
+- **Peek.** A mouse that moves over a plot shows the nearest row, and the answer
+  leaves with the mouse. While an answer is held, no chart of the page peeks.
+- **Hold.** A click, a tap, a drag or a key holds the answer. No timer ends it. A
+  click on another row moves it.
+- **Release.** A click or a tap on the held row or outside the chart, or Escape.
+  An answer of the keys also leaves when the focus leaves the plot.
+- **Scroll.** A finger that goes up or down scrolls the page, also on ranked bars,
+  and changes no answer.
+- **One answer.** A page has one answer at a time.
+- **Words.** `p.chart-status` says a held answer to a screen reader, and no peek.
+- **New data.** A held answer stays at its row in a new drawing. It leaves when
+  the row or the data is gone, and for paper.
 
 ## Add a page
 

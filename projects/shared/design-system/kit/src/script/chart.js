@@ -42,6 +42,7 @@ function readTable(table, form) {
       values: own.map((k) => values[k]),
       texts: own.map((k) => texts[k]),
       ends: range.map((k) => values[k]),
+      endTexts: range.map((k) => texts[k]),
     };
   });
   const row = (name) => rows.findIndex((each) => each.name === name);
@@ -50,6 +51,7 @@ function readTable(table, form) {
     type: set.chart,
     rows,
     range,
+    names: own.map((k) => names[k]),
     labels: own.map((k) => heads[k].dataset.label),
     focal: own.indexOf(focal),
     named: Boolean(set.focal),
@@ -335,8 +337,10 @@ function drawLine(p, d) {
 
   // More points and values than this hide the line.
   const many = rows.length > 20;
+  const roleOf = (k) => (k === focal ? "focal" : "comparison");
+  const points = rows.map(() => []);
   for (const k of other < 0 ? [focal] : [other, focal]) {
-    const role = { "data-role": k === focal ? "focal" : "comparison" };
+    const role = { "data-role": roleOf(k) };
     const runs = runsOf(rows, (row) => [row.values[k]]);
     const last = runs.at(-1).at(-1);
     const path = runs
@@ -345,15 +349,18 @@ function drawLine(p, d) {
     p.add(p.marks, "path", { class: "series-line", ...role, d: path });
     // One day between two gaps has no line, so it keeps its point.
     for (const run of runs)
-      for (const i of run)
+      for (const i of run) {
+        const point = { x: x(i), y: y(rows[i].values[k]), role: roleOf(k) };
+        points[i].push(point);
         if (!many || i === last || run.length === 1)
-          p.add(p.marks, "circle", {
+          point.mark = p.add(p.marks, "circle", {
             class: "point",
             ...role,
-            cx: x(i),
-            cy: y(rows[i].values[k]),
+            cx: point.x,
+            cy: point.y,
             r: i === last ? POINT * 1.25 : POINT,
           });
+      }
   }
 
   // The words of a gap stand on the way of the line, if they fit.
@@ -427,6 +434,10 @@ function drawLine(p, d) {
     ({ i, y1 }) => i === note?.row && y1 < y(values[i]),
   );
   if (over) leader.setAttribute("y2", (over.y0 - 1).toFixed(2));
+  return {
+    role: (i, k) => roleOf(k),
+    rows: points.map((own, i) => ({ at: x(i), points: own })),
+  };
 }
 
 function drawColumns(p, { rows, focalRow }) {
@@ -447,7 +458,7 @@ function drawColumns(p, { rows, focalRow }) {
     const width = slot * FILL;
     const left = x(i) - width / 2;
     const over = y(values[i]);
-    p.add(p.marks, "rect", {
+    const mark = p.add(p.marks, "rect", {
       class: "bar",
       "data-role": role(i),
       x: left,
@@ -455,7 +466,7 @@ function drawColumns(p, { rows, focalRow }) {
       width,
       height: p.floor - over,
     });
-    return { i, x0: left, x1: left + width, y0: over, y1: p.floor };
+    return { i, mark, x0: left, x1: left + width, y0: over, y1: p.floor };
   });
   p.values(rows, {
     all: filled,
@@ -467,6 +478,8 @@ function drawColumns(p, { rows, focalRow }) {
       !bars.some((bar) => bar.i !== i && touch(label, bar)),
     role,
   });
+  const marks = (i) => bars.filter((bar) => bar.i === i).map((bar) => bar.mark);
+  return { role, rows: rows.map((_, i) => ({ at: x(i), marks: marks(i) })) };
 }
 
 Kit.charts.set("line", { series: 2, dated: true, draw: drawLine });
@@ -511,18 +524,24 @@ Kit.piece("table[data-chart]", (table) => {
   let seen = 0;
   /** The width and the height of the last drawing with data. */
   let last = [];
-  const draw = (width) => {
+  const draw = (width, paper = false) => {
     plot.replaceChildren();
     // A box in a closed part of the page has no width yet.
     if (!width) return;
     const p = new Plot(plot, width);
+    let places;
     if (data) {
-      form.draw(p, data, TOOLS);
+      places = form.draw(p, data, TOOLS);
       last = [width, p.H];
-      return;
+    } else {
+      if (last[0] === width) p.resize(last[1]);
+      p.line(p.grid, "baseline", 0, p.floor + 0.5, width, p.floor + 0.5);
     }
-    if (last[0] === width) p.resize(last[1]);
-    p.line(p.grid, "baseline", 0, p.floor + 0.5, width, p.floor + 0.5);
+    const detail = { plot: p, data, places, paper };
+    // The pieces that come after this one also hear of the first drawing.
+    queueMicrotask(() =>
+      box.dispatchEvent(new CustomEvent("kit:draw", { bubbles: true, detail })),
+    );
   };
   const fit = () => draw((seen = box.clientWidth));
   const size = new ResizeObserver(() => {
@@ -553,7 +572,7 @@ Kit.piece("table[data-chart]", (table) => {
   change();
   // The first drawing can have the sizes of a system font.
   document.fonts.addEventListener("loadingdone", change);
-  addEventListener("beforeprint", () => seen && draw(PAPER));
+  addEventListener("beforeprint", () => seen && draw(PAPER, true));
   addEventListener("afterprint", fit);
 
   // A host can write the table later, and change the state of the part.

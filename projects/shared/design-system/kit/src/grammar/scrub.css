@@ -1,0 +1,45 @@
+/* An answer is ink on the surface, and only its marks have a hue. */
+.chart-plot:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.hair {
+  stroke: var(--ink);
+}
+.ring {
+  fill: var(--surface);
+  stroke: var(--focal);
+}
+.ring[data-role="comparison"] {
+  stroke: var(--comparison);
+}
+.ring[data-role="ink"] {
+  stroke: var(--context);
+}
+.scrub-box {
+  fill: var(--surface);
+  stroke: var(--ink);
+  rx: var(--r-control);
+}
+.scrub-mark {
+  fill: var(--focal);
+}
+.scrub-mark[data-role="comparison"] {
+  fill: var(--comparison);
+}
+.scrub-mark[data-role="ink"] {
+  fill: var(--context);
+}
+.chart-svg .scrub text {
+  stroke: none;
+}
+.chart-svg :is(.scrub-name, .scrub-number) {
+  font-weight: 600;
+}
+.chart-svg .scrub-gap {
+  fill: var(--ink2);
+}
+/* The row of ranked bars that answers keeps its ink. */
+.chart[data-type="hbars"][data-scrub] text:not([data-own]) {
+  fill: var(--ink2);
+}

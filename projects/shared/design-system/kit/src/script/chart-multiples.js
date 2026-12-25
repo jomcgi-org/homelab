@@ -34,18 +34,21 @@ function drawPanels(p, d, { known, stepFor }) {
     const role = {
       "data-role": !d.named || k === focal ? "focal" : "ink",
     };
-    const text = rows[last].texts[k];
-    const value =
-      role["data-role"] === "focal" && unit ? `${text} ${unit}` : text;
+    const texts = values.map((v, i) => {
+      const own = role["data-role"] === "focal" && unit && known(v);
+      return rows[i].texts[k] + (own ? ` ${unit}` : "");
+    });
     const width = (words) => p.measure("series-label", words, role).w;
-    const taken = p.measure("value", value, role).w + 10;
+    // The head has room for the text of each row: a touch puts it there.
+    const taken =
+      Math.max(...texts.map((text) => p.measure("value", text, role).w)) + 10;
     const word = Math.max(...name.split(" ").map(width));
     return {
       name,
       values,
       last,
       role,
-      value,
+      texts,
       width,
       taken,
       least: word + taken,
@@ -71,19 +74,20 @@ function drawPanels(p, d, { known, stepFor }) {
     return (bottom += GAP + head + UNDER + tall);
   });
 
-  panels.forEach(({ values, last, role, value, lines }, k) => {
+  const pace = (wide - POINT - 2) / (rows.length - 1 || 1);
+  const points = rows.map(() => []);
+  const plots = panels.map(({ values, last, role, texts, lines }, k) => {
     const left = (k % columns) * (wide + GAP);
     const lane = Math.floor(k / columns);
     const top = lane ? floors[lane - 1] + GAP : 0;
     const floor = floors[lane] - 1;
-    const x = (i) =>
-      left + 1 + ((wide - POINT - 2) * i) / (rows.length - 1 || 1);
+    const x = (i) => left + 1 + pace * i;
     const y = (v) => floor - (v / hi) * (tall - 1);
 
     lines.forEach((line, n) =>
       p.label("series-label", left, top + 15 + LINE * n, line, role),
     );
-    p.label("value", left + wide, top + 15, value, {
+    const value = p.label("value", left + wide, top + 15, texts[last], {
       ...role,
       "text-anchor": "end",
     });
@@ -117,14 +121,18 @@ function drawPanels(p, d, { known, stepFor }) {
     });
     // One row between two gaps has no line, so it keeps a point.
     for (const run of filled)
-      if (run.length === 1 || run.includes(last))
-        p.add(p.marks, "circle", {
-          class: "point",
-          ...role,
-          cx: x(run.at(-1)),
-          cy: y(values[run.at(-1)]),
-          r: run.includes(last) ? POINT : POINT * 0.8,
-        });
+      for (const i of run) {
+        const point = { x: x(i), y: y(values[i]), role: role["data-role"] };
+        points[i].push(point);
+        if (i === run.at(-1) && (run.length === 1 || i === last))
+          point.mark = p.add(p.marks, "circle", {
+            class: "point",
+            ...role,
+            cx: point.x,
+            cy: point.y,
+            r: i === last ? POINT : POINT * 0.8,
+          });
+      }
 
     // The words of a gap stand in it, if they fit.
     values.forEach((v, i) => {
@@ -141,6 +149,8 @@ function drawPanels(p, d, { known, stepFor }) {
       });
       if (!gap.w || gap.w > to - from - 8) gap.element.remove();
     });
+    const plot = { x: left, width: wide, y0: y(hi), y1: floor };
+    return { ...plot, top, value: value.element };
   });
 
   // The scale, once. A free place in the last row takes it.
@@ -159,6 +169,11 @@ function drawPanels(p, d, { known, stepFor }) {
     p.label("scale", from, end - LINE * (said.length - 1 - n), text),
   );
   p.resize(free ? bottom : end + 6);
+  return {
+    text: (i, k) => panels[k].texts[i],
+    panels: plots,
+    rows: points.map((own, i) => ({ at: 1 + pace * i, points: own })),
+  };
 }
 
 Kit.charts.set("multiples", { series: 12, zero: true, draw: drawPanels });

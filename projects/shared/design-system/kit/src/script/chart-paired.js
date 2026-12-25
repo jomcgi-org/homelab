@@ -150,15 +150,24 @@ function drawPaired(p, d, { FILL, known, touch, stepFor, keyRows }) {
       width: x1 - x0,
       height: p.floor - y0,
     });
-  for (const { k, x0, x1, y0 } of columns) bar(roleOf(k), x0, x1, y0);
+  const marks = rows.map(() => []);
+  for (const { i, k, x0, x1, y0 } of columns)
+    marks[i].push(bar(roleOf(k), x0, x1, y0));
   for (const right of columns.filter((each) => each.k === 1)) {
     const left = columns.find((each) => each.i === right.i && each.k === 0);
-    if (left) bar("both", right.x0, left.x1, Math.max(left.y0, right.y0));
+    if (left)
+      marks[right.i].push(
+        bar("both", right.x0, left.x1, Math.max(left.y0, right.y0)),
+      );
   }
   for (const { k, x, left, base, line } of places ?? []) {
     p.line(p.front, "leader", x, line.y0 - 2, x, line.y1);
     p.label("series-label", left, base, names[k].text, names[k].role);
   }
+  return {
+    role: (i, k) => roleOf(k),
+    rows: marks.map((own, i) => ({ at: middle(i), marks: own })),
+  };
 }
 
 Kit.charts.set("paired", {
