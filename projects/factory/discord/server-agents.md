@@ -1265,6 +1265,10 @@ flowchart TB
 - `reason=bucket_full` says that the bucket of all servers is at its quota. An
   operator must then raise the quota or remove files.
 - The lock is in one pod. In a rollout, two pods can each pass one write.
+- A limit is exact, so a refusal tells a caller how full a folder is. A turn in an
+  open channel can store private files until one is refused, and so learn how many
+  private files its server holds. It learns no name and no content, and nothing of
+  another server.
 - The files of a server that leaves the allowlist stay under its two prefixes. They
   use room of the bucket, and no limit counts them.
 
