@@ -19,11 +19,11 @@ h2 {
 .section-head::after {
   content: var(--sheet) counter(section);
   order: 2;
-  font: 400 14px / 1 var(--font-mono);
+  font: 400 0.875rem / 1 var(--font-mono);
 }
 .head-fact {
   order: 1;
-  font: italic 400 16px / 1.3 var(--font-note);
+  font: italic 400 1rem / 1.3 var(--font-note);
 }
 /* A narrow head has two rows, and the fact stands under the name. */
 @container page (width < 760px) {

@@ -9,5 +9,5 @@
   background: color-mix(in srgb, var(--tone) 11%, var(--ground));
 }
 .callout p {
-  font: italic 400 17px / 1.5 var(--font-note);
+  font: italic 400 1.0625rem / 1.5 var(--font-note);
 }

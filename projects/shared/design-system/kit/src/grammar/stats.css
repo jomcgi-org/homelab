@@ -16,8 +16,7 @@
   border-top: var(--rule) solid var(--hairline);
 }
 @container page (width >= 1080px) {
-  .stat + .stat {
-    padding-left: calc(var(--u) * 6);
+  .stats > .stat {
     border-top: 0;
     border-left: var(--rule) solid var(--edge);
   }

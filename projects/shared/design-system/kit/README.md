@@ -6,7 +6,7 @@ reader loads it yet.
 
 ```mermaid
 flowchart LR
-  tokens["tokens/survey/house.css"] -->|layer tokens, byte for byte| css[kit.css]
+  tokens["tokens/survey/roles.css"] -->|layer tokens, byte for byte| css[kit.css]
   pieces["src/pieces/"] -->|layer pieces| css
   grammar["src/grammar/"] -->|layer grammar| css
   script["src/script/"] -->|one scope for each file| js[kit.js]
@@ -55,25 +55,36 @@ media query.
    the Foot.
 3. Give each `div.table-wrap` a `tabindex`, a `role` and an `aria-label`. Use
    `table.stack` with a `data-label` on each `td` for records, and a plain table
-   for a comparison of numbers.
+   for a comparison of numbers. A table is as wide as the text. When its cells
+   need more room to stay on one line, it grows to the width of the page, and
+   then it scrolls in its box.
 4. Put a link alone in a cell or in a `dd` as its direct child. The kit then
    gives it 44 by 44 px. Put a sentence with a link in a `p`.
+5. Give a `dl.stats` two to four numbers. A value has at most nine characters,
+   such as `12,345.67`, and the lead value at most seven, such as `123,456`. A
+   value never breaks. When four long numbers do not fit in one row, they stand
+   two by two. A browser without `flex-wrap: balance` shows three and one.
 
 ## Rules
 
 - **Cascade.** The order is `tokens`, `pieces`, `grammar`. A rule of a later
   layer wins at each specificity.
-- **One language.** A page needs no attribute on its root.
+- **One language.** A page needs no attribute. It may set `data-theme` on its
+  root, and `data-colourway` on its root or on a part.
 - **Class names are a contract.** Keep them when you change a piece.
 - **No colour literal** in `src/` or `pages/`. Read a role, such as
-  `var(--ink)`. `src/pieces/roles.css` gives the role names to the names of
-  `house.css`.
+  `var(--ink)`. The [token README](../README.md#roles) lists the roles.
 - **No inline style.** A page has no `style` attribute and no `<style>` block,
   and the script sets no style.
-- **Theme.** The page follows the colour scheme of the reader, as `house.css`
-  sets it.
-- **Fonts.** The four files load from `https://artifact.jomcgi.dev/_lib/`. Text
-  shows in a system font until they are ready.
+- **Theme.** The page follows the colour scheme of the reader. `data-theme`
+  with `light` or `dark` holds it in one.
+- **Text size.** Each size of text is in `rem`, so it follows the setting of the
+  reader. Spaces, rules, marks and the side of a control are in px.
+- **Emphasis.** Italic serif is for a comment, such as the lede. Emphasis in
+  prose is weight: `em` is upright and semibold.
+- **Fonts.** The four font files stand beside `kit.css`, with the names of
+  [`libs.bzl`](../../../factory/discord/libs/libs.bzl). A page links the kit by
+  its full URL. Text shows in a system font until the files are ready.
 
 ## States
 
@@ -89,10 +100,3 @@ Failed take a colour.
 | `failed` | Failed | Cross |
 | `merged` | Merged | Disc |
 | `shipped` | Shipped | Flag |
-
-## Limits
-
-- `house.css` has no name for the roles `onFocal`, `onComparison`, `onThird`,
-  `highlight`, `onHighlight`, the tints and `overprint`. A piece that needs one
-  needs a change of the token files first.
-- `--line` is the hairline in `house.css` and the 3:1 line in the kit.

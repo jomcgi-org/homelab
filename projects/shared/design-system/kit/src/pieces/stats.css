@@ -1,10 +1,16 @@
 /* Stats: dl.stats > div.stat[.lead] > dt, dd.value, dd.delta. Two to four
-   numbers. The value stands before its name, and the delta under the name. */
+   numbers. The value stands before its name, and the delta under the name.
+   The widest value sets the column of the values, so all names share an edge. */
+.stats {
+  display: grid;
+  grid-template-columns: 20px minmax(5.4rem, auto) minmax(0, 1fr);
+  column-gap: calc(var(--u) * 2);
+}
 .stat {
   display: grid;
-  grid-template-columns: 20px 5.4rem minmax(0, 1fr);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  column-gap: calc(var(--u) * 2);
   padding-block: calc(var(--u) * 2);
 }
 .stat::before {
@@ -19,6 +25,7 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
   line-height: 1.1;
+  white-space: nowrap;
 }
 .stat.lead .value {
   font-size: var(--value-lead-size);
@@ -26,7 +33,7 @@
 .stat dt {
   grid-area: 1 / 3;
   align-self: end;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
   line-height: 1.35;
 }
@@ -42,19 +49,40 @@
   align-self: center;
 }
 
-/* Four numbers side by side need this width for their names. */
+/* One row of equal parts. A part never gets less than its value and a readable
+   name, so long numbers make a second row: two by two, or three and one in a
+   browser that does not balance the rows. */
 @container page (width >= 1080px) {
   .stats {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-    column-gap: calc(var(--u) * 6);
+    /* The room of the line before a part. At the start of a row the line and
+       its room stand outside the text edge, and the clip hides the line. */
+    --room: calc(var(--u) * 6);
+    display: flex;
+    flex-wrap: wrap;
+    flex-wrap: wrap balance;
+    gap: var(--room) calc(var(--room) + var(--rule));
+    margin-left: calc(var(--room) * -1);
+    overflow-x: clip;
   }
   .stat {
-    grid-template-columns: 14px auto minmax(0, 1fr);
+    flex: 1 1 calc(var(--room) + var(--rule));
+    grid-template-columns: 14px auto minmax(min-content, 1fr);
+    column-gap: calc(var(--u) * 2);
+    margin-left: calc(var(--rule) * -1);
     padding-block: 0;
+    padding-left: var(--room);
+  }
+  .stat:first-child {
+    flex-basis: calc((var(--room) + var(--rule)) * 2);
+  }
+  /* The middle line stands at one place in both rows. */
+  .stat:nth-child(even) {
+    max-width: calc(50% - var(--room));
   }
   .stat.lead {
-    grid-template-columns: 24px auto minmax(0, 1fr);
+    grid-template-columns: 24px auto minmax(min-content, 1fr);
+  }
+  .stat :is(dt, .delta) {
+    min-width: 6rem;
   }
 }
