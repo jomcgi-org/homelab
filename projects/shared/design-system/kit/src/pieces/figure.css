@@ -13,7 +13,8 @@
   text-wrap: balance;
 }
 /* em holds the key numbers of the claim. The marker under them is that of the
-   title (grammar/hero.css). */
+   title (grammar/hero.css). The text font has 0.065em more under its baseline
+   than the title font, so the stops are that much higher. */
 .claim em {
   --stroke: light-dark(
     color-mix(in oklab, var(--focal) 24%, var(--surface)),
@@ -23,12 +24,17 @@
   padding-inline: 0.12em;
   background: linear-gradient(
     to top,
-    transparent 0.1em,
-    var(--stroke) 0.1em 0.52em,
-    transparent 0.52em
+    transparent 0.165em,
+    var(--stroke) 0.165em 0.585em,
+    transparent 0.585em
   );
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
+}
+@media (forced-colors: active) {
+  .claim em {
+    background: none;
+  }
 }
 .claim + * {
   margin-top: calc(var(--u) * 4);
