@@ -26,13 +26,52 @@ const FONTS = new Map(
   }),
 );
 
-/** What an app has of its own: its fonts and its rules for plain elements.
- * They stand in a layer before the parts, as the reset of an app does. */
-const APP = `@layer app {\n${read("kit/src/pieces/fonts.css")}${read("kit/src/pieces/base.css")}}\n`;
+const FACES = read("kit/src/pieces/fonts.css");
+/** What each host gives the parts: a font, the ground and the room. */
+const HOST = `${FACES}
+  body {
+    margin: 0;
+    font: 400 var(--read-size) / var(--read-leading) var(--font-text);
+    color: var(--ink);
+    background: var(--ground);
+  }`;
+const HOSTS = {
+  // The rules of the kit for plain elements, in a layer before the parts.
+  base: `@layer app {\n${FACES}${read("kit/src/pieces/base.css")}}\n`,
+  // Each element of the parts has the defaults of the browser.
+  plain: HOST,
+  // The rules of the Astryx reset that reach an element of the parts.
+  astryx: `@layer reset, astryx-base, astryx-theme;
+    @layer reset {
+      :where(h1, h2, h3, h4, h5, h6, p, blockquote, figure, pre, dl, dd) {
+        margin: 0;
+      }
+      :where(a) {
+        color: inherit;
+        text-decoration: inherit;
+      }
+    }
+    ${HOST}`,
+};
+type Theme = "light" | "dark";
 /** The room around the parts, the same in both pages. */
 const ROOM = "main { padding: 16px; --section-gap: 24px; }";
 
 const STYLE = read("react/src/parts.css");
+/** The style with a Foot that leaves its margins and its links to the host. */
+const LEANING = STYLE.replace(
+  /(\.prov(?: dd)? \{[^}]*?) +margin: 0;\n/g,
+  "$1",
+).replace(/ +\.prov a \{[^}]*\}\n/, "");
+/** The faults of that style. A browser has a link colour for each theme. */
+const lost = (host: "plain" | "astryx", theme: Theme) =>
+  host === "astryx"
+    ? ["line of a: none"]
+    : [
+        "margin of dl: 14px 0px",
+        "margin of dd: 0px 0px 0px 40px",
+        `colour of a: ${theme === "light" ? "rgb(0, 0, 238)" : "rgb(158, 158, 255)"}`,
+      ];
 const KIT: string = build()["kit.css"];
 const PLAIN = plainParts(STATES);
 const REACT = renderToStaticMarkup(
@@ -54,22 +93,41 @@ afterAll(async () => {
   rmSync(folder, { recursive: true, force: true });
 });
 
+/** What a host changes in the elements of a Foot. It runs in the page. */
+function footFaults() {
+  const faults: string[] = [];
+  const see = (name: string, value: string, wanted: string) => {
+    if (value !== wanted) faults.push(`${name}: ${value}`);
+  };
+  for (const list of document.querySelectorAll(".prov, .prov dd"))
+    see(`margin of ${list.localName}`, getComputedStyle(list).margin, "0px");
+  for (const link of document.querySelectorAll(".prov dd > a")) {
+    const { color, textDecorationLine } = getComputedStyle(link);
+    see("line of a", textDecorationLine, "underline");
+    see("colour of a", color, getComputedStyle(link.parentElement!).color);
+  }
+  return [...new Set(faults)];
+}
+
 /** Opens two pages side by side: the plain markup with the kit on the left,
- * and the parts with the style of the package on the right. */
-async function sideBySide(theme: "light" | "dark", right = REACT, css = STYLE) {
+ * and the parts in a host with the style of the package on the right. */
+async function sideBySide(
+  theme: Theme,
+  { host = "base" as keyof typeof HOSTS, parts = REACT, css = STYLE } = {},
+) {
   const pages = new Map([
     ["/left", pageOf(KIT, PLAIN)],
-    ["/right", pageOf(APP + css, right)],
+    ["/right", pageOf(HOSTS[host] + css, parts)],
     [
       "/",
       `<!doctype html><html lang="en"><head><title>Both</title><style>
         body { margin: 0; display: flex; gap: 20px; background: #808080; }
-        iframe { width: ${WIDTH}px; height: 400px; border: 0; }
+        iframe { width: ${WIDTH}px; height: 440px; border: 0; }
       </style></head><body><iframe src="/left"></iframe><iframe src="/right"></iframe></body></html>`,
     ],
   ]);
   const context = await browser.newContext({
-    viewport: { width: 2 * WIDTH + 20, height: 400 },
+    viewport: { width: 2 * WIDTH + 20, height: 440 },
     colorScheme: theme,
     deviceScaleFactor: 2,
   });
@@ -107,19 +165,28 @@ async function sideBySide(theme: "light" | "dark", right = REACT, css = STYLE) {
       (state) => getComputedStyle(state, "::before").maskImage,
     ),
   );
+  const faults = await frames[1]?.evaluate(footFaults);
   await context.close();
-  return { equal: left.equals(picture), both, marks: marks ?? [] };
+  return {
+    equal: left.equals(picture),
+    both,
+    marks: marks ?? [],
+    faults: faults ?? [],
+  };
 }
 
-const out = process.env.TEST_UNDECLARED_OUTPUTS_DIR;
+/** Keeps a picture with the outputs of the test. */
+function keep(name: string, picture: Buffer) {
+  const out = process.env.TEST_UNDECLARED_OUTPUTS_DIR;
+  if (!out) return;
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, `${name}.png`), picture);
+}
 
 for (const theme of ["light", "dark"] as const) {
   test(`the parts have the picture of the kit, ${theme}`, async () => {
     const { equal, both, marks } = await sideBySide(theme);
-    if (out) {
-      mkdirSync(out, { recursive: true });
-      writeFileSync(join(out, `side-by-side-${theme}.png`), both);
-    }
+    keep(`side-by-side-${theme}`, both);
     expect(equal, "the two pictures differ").toBe(true);
 
     expect(marks).toHaveLength(7);
@@ -130,10 +197,20 @@ for (const theme of ["light", "dark"] as const) {
   test(`the comparison sees one changed value, ${theme}`, async () => {
     const style = STYLE.replace("--mark-size: 14px", "--mark-size: 13px");
     expect(style).not.toBe(STYLE);
-    expect((await sideBySide(theme, REACT, style)).equal).toBe(false);
+    expect((await sideBySide(theme, { css: style })).equal).toBe(false);
 
     const word = REACT.replace(">Queued<", ">Queue<");
     expect(word).not.toBe(REACT);
-    expect((await sideBySide(theme, word)).equal).toBe(false);
+    expect((await sideBySide(theme, { parts: word })).equal).toBe(false);
   });
+
+  for (const host of ["plain", "astryx"] as const)
+    test(`the Foot gives its elements their look, ${host}, ${theme}`, async () => {
+      const { both, faults } = await sideBySide(theme, { host });
+      keep(`host-${host}-${theme}`, both);
+      expect(faults).toEqual([]);
+
+      const without = await sideBySide(theme, { host, css: LEANING });
+      expect(without.faults).toEqual(lost(host, theme));
+    });
 }

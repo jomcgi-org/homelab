@@ -63,19 +63,16 @@ nothing else.
    import { Foot, State } from "@homelab/design-system-react";
    ```
 
-The app gives these things, because the CSS has no rule for a plain element:
+A part gives its own elements all of their look. The app gives the page around
+them:
 
 | The app gives | Without it |
 | --- | --- |
-| `margin: 0` on `dl` and `dd` | The values of the Foot stand 40 px to the right |
-| Its own look of a link | A link in the Foot has the look of the browser |
 | `container: page / inline-size` on an element around the Foot | The Foot keeps two columns on a wide page |
 | `--section-gap` on an element around the Foot | The Foot has no space above it |
 | A font, and `var(--ink)` on `var(--ground)` | The words have the font and the colour of the app |
 | `img-src data:` in its content policy | A state has no mark |
-
-The reset of Astryx gives the first one. It also takes the line of a link away, so
-the app sets that line again.
+| The styles of Astryx, when it has them, before the import of this package | A layer that is named later wins, so the reset of Astryx takes the line of a link away |
 
 A rule of the app with no cascade layer wins over the package. So the app has no
 rule of its own for the classes `state`, `foot` and `prov`.
@@ -111,6 +108,6 @@ rule of its own for the classes `state`, `foot` and `prov`.
 | Target | Fails when |
 | --- | --- |
 | `:test` | The markup, a key or a word differs from the kit, a rule above does not hold, or a Vite app cannot build with the package |
-| `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, at 390 px, light or dark, or two states have the same mark |
+| `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, at 390 px, light or dark, two states have the same mark, or a link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx |
 | `:style_block_test` | The block differs from the sources of the kit |
 | `:typecheck` | The types are wrong, or a state that does not exist compiles |

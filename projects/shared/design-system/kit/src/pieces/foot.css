@@ -9,12 +9,19 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: calc(var(--u) * 3) calc(var(--u) * 5);
+  margin: 0;
 }
 .prov dt {
   color: var(--ink2);
 }
 .prov dd {
+  margin: 0;
   font-weight: 600;
+}
+.prov a {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
 }
 /* A link that is a direct child of dd is alone in it, so it is a control.
    Its room reaches over the line above and below it. */

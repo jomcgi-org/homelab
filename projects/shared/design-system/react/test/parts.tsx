@@ -25,15 +25,15 @@ export const FACTS: Fact[] = [
 
 /** A page has each state in a line of its own, then the Foot. */
 export const plainParts = (states: [string, string][]) =>
-  states.map((state) => `<p>${stateMarkup(...state)}</p>`).join("") +
+  states.map((state) => `<div>${stateMarkup(...state)}</div>`).join("") +
   FOOT_MARKUP;
 
 export const ReactParts = ({ states }: { states: StateKey[] }) => (
   <>
     {states.map((state) => (
-      <p key={state}>
+      <div key={state}>
         <State state={state} />
-      </p>
+      </div>
     ))}
     <Foot facts={FACTS} />
   </>
