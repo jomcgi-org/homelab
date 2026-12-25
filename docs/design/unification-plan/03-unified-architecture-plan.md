@@ -722,6 +722,10 @@ The first four rows are in the guide today. On 2026-12-25 Joe accepted the
 next three: each is a host that we cannot restyle. P1 adds them to the guide.
 Grimoire is no exception: Joe chose that it takes Survey (D13).
 
+The row "Home page hardware unit" ends when S34 of P3 lands. On 2026-12-25
+Joe chose a redraw of the home page in Survey that keeps its interactions
+([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2699#comment-38350)).
+
 The dial has four hues that no colourway lists (`palette.css:53-56`), and the
 guide caps a chart at three. Joe allowed that for this dial (HOME-1811). Only
 a comment in `palette.css` records it, so P1 also adds its row to the guide.

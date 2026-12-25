@@ -156,7 +156,7 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 - **Goal:** Charts draw once, numbers count once, and a touch reads a value.
 - **Changes:** Port Arrive, Count, Plot, Route, Fill, Settle and Scrub from `motion.js`.
 - **Done when:** first-screen text reads within 350 ms and numbers are final within 1 s; the end state equals Still; touch, mouse and keys give the table's numbers; print and the checks use Still.
-- **Depends on:** 08, 11, 12. **Parallel with:** 14 to 18. **Size:** three pull requests. Scrub is the first one (HOME-2642). The draws of the charts follow it (HOME-2656), and then the draws of the rest of the page (HOME-2657).
+- **Depends on:** 08, 11, 12. **Parallel with:** 14 to 18. **Size:** three pull requests. Scrub is the first one (HOME-2642). The draws of the charts follow it (HOME-2656), and then the draws of the rest of the page (HOME-2657). HOME-2657 lands after HOME-2677: the old rule for the kit's own look drops the `@keyframes` of Arrive, so its test fails on the kit of `main`.
 - **Live change:** none. **Gated:** none.
 
 #### 14. Write the artifact brief for the five archetypes
@@ -396,7 +396,9 @@ Rulings of the design lead:
 
 The service change and the bridge change landed through #10979 on 2026-12-25, with the invariant `HOME-2675-1`.
 
-An independent security review read both on 2026-12-25. Its verdict was "land" for both, with nine findings ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2675#comment-38161)). Eight got a repair on #10979. The ninth is a gate for entry 20, with a choice for Joe (HOME-2681): a turn recalls memories of each channel of its server, so text of a channel that some members cannot read can reach a page for all members.
+An independent security review read both on 2026-12-25. Its verdict was "land" for both, with nine findings ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2675#comment-38161)). Eight got a repair on #10979. The ninth is a gate for entry 20 (HOME-2681): a turn recalled memories of each channel of its server, so text of a channel that some members cannot read could reach a page for all members.
+
+Joe decided on 2026-12-25: "Filter the recall" ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2681#comment-38344)). A turn in a channel that every member can read recalls only memories of such channels. A turn in a private place keeps the whole bank of its server. A turn with no place recalls only its own channel. This replaces the decision of 2026-11-26 for those turns, and it also closes the same path in a chat answer. The change is #11003 with the invariant `HOME-2681-1`. It gets its own independent security review before it lands.
 
 A second review read the repairs. Its verdict was "land", with one finding that must be closed before entry 20 ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2675#comment-38167)). The bridge signed `private` also for a channel that it did not know. So a turn in an open channel that started with no gateway session could list, replace and delete the private files of that channel. The repair is a third pull request, #10983, with the invariant `HOME-2675-2`. HOME-2675 stays open until it lands.
 

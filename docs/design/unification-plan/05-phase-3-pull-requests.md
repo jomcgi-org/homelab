@@ -274,6 +274,13 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Done when:** no text under 14 px; the `--home-*` lines have no diff; `home_browser_test` passes; picture check of `/`.
 - **Depends on:** S10. **Parallel with:** S11 to S18. **Size:** small. **Gated:** none. **Collides with:** unpushed work on "the landing page", if that means this page. The tracker has it as HOME-2695.
 
+#### S34. Redraw the home page as a Survey sheet
+- **Problem:** The hardware unit of the home page has its own colours, fonts and shapes, and it no longer fits the other pages. Joe chose a redraw that keeps the interactions (decision 4 of section 6b).
+- **Goal:** The home page is the title sheet of the site in the Survey look. It keeps the readout, the press, the clock, the portrait and the scheme switch.
+- **Changes:** `home-page.tsx`, `home.css`, `home-data.ts` and their tests. `palette.css` loses the `--home-*` names and gets the times and curves of the kit, with a test that compares them. `docs/visuals.md` loses the exception, and the shared token tools lose its line.
+- **Done when:** no `--home-*` name is left; no text under 14 px, and each control takes a tap in 44 px on a phone; the title block answers a row in the frame of the input, with a mouse and with keys; a finger that scrolls shows no ink; picture check of `/` at 320, 390 and 1360 px in both schemes; Joe has judged the page on `next.jomcgi.dev`.
+- **Depends on:** S19. **Parallel with:** S11 to S18. **Size:** medium. **Gated:** it lands after the second promotion of `jomcgi.dev`, and `jomcgi.dev` gets it only after Joe's look on `next.jomcgi.dev`. The tracker has it as HOME-2699.
+
 #### S32. Make the issue grid of /factory the unit plot
 - **Problem:** The story opens with one square for each of 1,367 issues. On a phone the grid is about 1,000 px high, and it grows with its list. Joe chose a bounded grid that answers a touch (D20).
 - **Goal:** The grid has a greatest height. A square answers a press with its issue, and a held issue shows its linked issues.
@@ -427,7 +434,7 @@ flowchart LR
 ```
 
 S07 follows S06. S15 needs S01, S02 and the end of #10824. S13 also needs S05.
-S32 needs S08, S10 and P2-24.
+S32 needs S08, S10 and P2-24. S34 needs S19.
 
 Server pages and Grimoire:
 
@@ -455,7 +462,7 @@ changes a look.
 | --- | --- | --- |
 | Images in Discord on white | `projects/factory/discord/render/` and `alert-relay/graph.go:137` | S26 keeps the white ground and uses light values only |
 | Blog figures, Haynes register | `docs/posts/README.md`, `docs/posts/figures/figlib.py` | S17 changes text size and tier colours. Outlines, callouts and key tables stay |
-| Home page hardware unit | `web/src/palette.css:66-75`, `home.css` | S01 removes `--home-*` from the generator. S09, S10 and S19 show no diff on those lines |
+| Home page hardware unit, until S34 lands | `web/src/palette.css:66-75`, `home.css` | S01 removes `--home-*` from the generator. S09, S10 and S19 show no diff on those lines. S34 ends the exception |
 | Portrait ramps of the home page | `web/src/palette.css:76-95` | Image colours. No pull request touches them |
 | Maps and the effort ramp of hikes | `web/src/palette.css:104-108`, `stars-map.tsx`, `hikes/` | S15 changes the list only, not the map |
 | Lifecycle dial, four hues | `web/src/palette.css:53-57`, `components/LifecycleDial.tsx` | S01 removes `--dial-*` from the generator |
@@ -560,6 +567,16 @@ changes a look.
    or a description. No other word of a description leaves it. The other
    choices were only the keys that a title names, and no thread on the
    public page.
+4. **Decided 2026-12-25: the home page is redrawn in Survey and keeps its
+   interactions.** Joe wrote: "interactions on it are nice but it doesn't
+   really fit with everything else". The answer was "Redraw in Survey"
+   ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2699#comment-38350)).
+   The page becomes a map sheet that keeps the typed readout, the rows that
+   answer a press, the live clock and the portrait. The other choices were
+   to bring the unit nearer to Survey and to keep it. This is S34. It ends
+   the exception "Home page hardware unit" and ruling 8 of S10. The second
+   promotion happens before S34 is on `main`. The third promotion takes S34
+   to `jomcgi.dev` only after Joe has judged the page on `next.jomcgi.dev`.
 
 Two surfaces have no reader today, and this phase does not style them: the
 notes viewer has no deployment, and no runbook links to the revert review
