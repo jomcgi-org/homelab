@@ -38,6 +38,25 @@ h1 {
   grid-area: 2 / 1;
   margin-block: calc(var(--u) * 5) calc(var(--u) * 4);
 }
+/* The marker: a stroke of the focal hue under the key numbers of the title. A
+   phrase that wraps has it on each line. figure.css has the same stroke for a
+   claim, because a block can hold one of the two files alone. */
+.hero h1 em {
+  --stroke: light-dark(
+    color-mix(in oklab, var(--focal) 24%, var(--surface)),
+    color-mix(in oklab, var(--focal) 30%, var(--surface))
+  );
+  margin-inline: -0.12em;
+  padding-inline: 0.12em;
+  background: linear-gradient(
+    to top,
+    transparent 0.1em,
+    var(--stroke) 0.1em 0.52em,
+    transparent 0.52em
+  );
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
 .lede {
   grid-area: 3 / 1;
   max-width: 46ch;

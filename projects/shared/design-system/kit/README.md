@@ -265,7 +265,9 @@ A pen is a finger here, and a pen that hovers is a mouse. A pinch zooms the page
 
 1. Copy `pages/report-text.html`.
 2. Write a claim with its numbers in `h1`, and the source and the as-of date in
-   the Foot.
+   the Foot. Put the key numbers of the claim in `<em>`: one or two phrases, a few
+   words each. The kit draws the marker under them. Do the same in the claim of
+   a figure.
 3. Give each `div.table-wrap` a `tabindex`, a `role` and an `aria-label`. Use
    `table.stack` with a `data-label` on each `td` for records, and a plain table
    for a comparison of numbers. A number takes `td.num`, and a sentence takes
@@ -397,7 +399,8 @@ holds the two default themes for the tests.
 - **Text size.** Each size of text is in `rem`, so it follows the setting of the
   reader. Spaces, rules, marks and the side of a control are in px.
 - **Emphasis.** Italic serif is for a comment, such as the lede. Emphasis in
-  prose is weight: `em` is upright and semibold.
+  prose is weight: `em` is upright and semibold. In the title of the hero and in the
+  claim of a figure, `em` also has the marker.
 - **Fonts.** The four font files stand beside `kit.css`, with the names of
   [`libs.bzl`](../../../factory/discord/libs/libs.bzl). A page links the kit by
   its full URL. Text shows in a system font until the files are ready.
