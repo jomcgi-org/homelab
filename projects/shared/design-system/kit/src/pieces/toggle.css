@@ -1,0 +1,36 @@
+/* Toggle: label.toggle > input[type="checkbox"], span. The whole label takes
+   a tap. */
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 2.5);
+  min-width: var(--tap);
+  min-height: var(--tap);
+  cursor: pointer;
+}
+.toggle > input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  appearance: none;
+  background: var(--surface);
+  border: var(--rule) solid var(--ink);
+  border-radius: var(--r-control);
+  cursor: pointer;
+}
+.toggle > input:checked {
+  background: var(--select);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.toggle > input:checked::before {
+  content: "";
+  display: block;
+  height: 100%;
+  background: var(--on-action);
+  -webkit-mask: var(--mark-check) center / 14px no-repeat;
+  mask: var(--mark-check) center / 14px no-repeat;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
