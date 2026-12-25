@@ -1,0 +1,230 @@
+// Unit checks for colour.mjs, checks.mjs and search.mjs.
+//   node tools/selftest.mjs
+import * as c from "./colour.mjs";
+import { check, OVERPRINT, overprintOf, tintsOf } from "./checks.mjs";
+import { textOn } from "./search.mjs";
+
+let failed = 0;
+let count = 0;
+const ok = (name, pass, got) => {
+  count += 1;
+  if (pass) return;
+  failed += 1;
+  console.error(`FAIL ${name}: got ${JSON.stringify(got)}`);
+};
+const near = (name, got, want, tol) =>
+  ok(
+    name,
+    [got].flat().every((x, i) => Math.abs(x - [want].flat()[i]) <= tol),
+    got,
+  );
+
+// WCAG contrast
+near("black on white", c.contrast("#000000", "#ffffff"), 21, 1e-9);
+near("order does not matter", c.contrast("#ffffff", "#000000"), 21, 1e-9);
+near("house ink", c.contrast("#16161a", "#fbfbfa"), 17.4, 0.05);
+near("house muted ink", c.contrast("#63636b", "#fbfbfa"), 5.7, 0.05);
+near("#767676 on white", c.contrast("#767676", "#ffffff"), 4.54, 0.005);
+
+// OKLab reference values for the sRGB primaries (Ottosson 2020)
+near("OKLab red", c.hexToLab("#ff0000"), [0.628, 0.225, 0.126], 5e-4);
+near("OKLab green", c.hexToLab("#00ff00"), [0.866, -0.234, 0.179], 6e-4);
+near("OKLab blue", c.hexToLab("#0000ff"), [0.452, -0.032, -0.312], 5e-4);
+near("OKLab white", c.hexToLab("#ffffff"), [1, 0, 0], 1e-4);
+near("OKLCH red hue", c.hexToLch("#ff0000")[2], 29.23, 0.02);
+near("distance black to white", c.distance("#000000", "#ffffff"), 1, 1e-4);
+
+// Round trips over a coarse cube
+const steps = [0, 17, 64, 128, 200, 255];
+const hex2 = (n) => n.toString(16).padStart(2, "0");
+for (const r of steps)
+  for (const g of steps)
+    for (const b of steps) {
+      const hex = `#${hex2(r)}${hex2(g)}${hex2(b)}`;
+      const back = c.lchToHex(c.hexToLch(hex));
+      const off = Math.max(
+        ...c
+          .hexToRgb(back)
+          .map((x, i) => Math.abs(x - c.hexToRgb(hex)[i]) * 255),
+      );
+      ok(`round trip ${hex}`, off <= 1.01, back);
+    }
+
+// Gamut mapping keeps lightness and hue and lands in gamut
+const [L, C, h] = c.fitChroma([0.7, 0.4, 150]);
+ok("fitChroma keeps L and h", L === 0.7 && h === 150 && C < 0.4 && C > 0.1, [
+  L,
+  C,
+  h,
+]);
+ok("fitChroma is in gamut", c.inGamut(c.labToLinear(c.lchToLab([L, C, h]))), C);
+
+// Machado matrices: each row sums to 1, so greys stay grey
+for (const [name, m] of Object.entries(c.MACHADO)) {
+  for (const row of m)
+    near(
+      `${name} row sum`,
+      row.reduce((a, b) => a + b),
+      1,
+      2e-6,
+    );
+  near(
+    `${name} keeps greys apart as normal vision does`,
+    c.distance("#333333", "#cccccc", name),
+    c.distance("#333333", "#cccccc"),
+    1e-4,
+  );
+}
+ok(
+  "protan and deutan bring red and green closer",
+  ["protan", "deutan"].every(
+    (v) =>
+      c.distance("#d04030", "#409040", v) <
+      0.7 * c.distance("#d04030", "#409040"),
+  ),
+);
+ok(
+  "tritan brings blue and green closer",
+  c.distance("#0080c0", "#009080", "tritan") < c.distance("#0080c0", "#009080"),
+);
+
+// Hue helpers and mixing
+near("hue gap wraps", c.hueGap(350, 10), 20, 1e-9);
+ok(
+  "hot arc wraps",
+  c.inArc(350, 345, 62) &&
+    c.inArc(10, 345, 62) &&
+    !c.inArc(100, 345, 62) &&
+    !c.inArc(340, 345, 62),
+);
+ok(
+  "mix ends and middle",
+  c.mix("#000000", "#ffffff", 0) === "#000000" &&
+    c.mix("#000000", "#ffffff", 1) === "#ffffff" &&
+    c.mix("#000000", "#ffffff", 0.5) === "#808080",
+);
+
+// The gates must catch a bad palette, and text choice must pick the better side
+const good = {
+  ground: "#ffffff",
+  surface: "#ffffff",
+  band: "#f1f1f1",
+  ink: "#131315",
+  ink2: "#55555b",
+  line: "#77777d",
+  edge: "#b9b9bb",
+  hairline: "#e2e2e2",
+  good: "#22633f",
+  bad: "#a82323",
+  warn: "#8c4517",
+  focal: "#f85c31",
+  comparison: "#2c82e1",
+  third: "#9148ac",
+  onFocal: "#131315",
+  onComparison: "#131315",
+  onThird: "#ffffff",
+  action: "#131315",
+  onAction: "#ffffff",
+  select: "#131315",
+  focus: "#131315",
+  inverse: "#131315",
+  onInverse: "#ffffff",
+  onInverse2: "#c4c4c6",
+  highlight: "#fde7df",
+  onHighlight: "#131315",
+};
+const failing = (patch) =>
+  new Set(
+    check({ id: "t", light: { ...good, ...patch }, dark: good })
+      .filter((r) => r.status === "fail")
+      .map((r) => r.gate),
+  );
+ok("a good palette passes", failing({}).size === 0, [...failing({})]);
+for (const [gate, patch] of [
+  [1, { ink2: "#8a8a90" }],
+  [2, { focus: "#cccccc" }],
+  [3, { warn: "#d08040" }],
+  [4, { third: "#e0c0f0" }],
+  [5, { onThird: "#131315" }],
+  [6, { onInverse2: "#444444" }],
+  [7, { comparison: "#e05028" }],
+  [8, { focal: "#555555" }],
+  [10, { comparison: "#9148ac" }],
+  [11, { ink2: "#77777d" }],
+])
+  ok(`gate ${gate} catches a bad value`, failing(patch).has(gate), [
+    ...failing(patch),
+  ]);
+const yellow = check({
+  id: "t",
+  light: { ...good, focal: "#b08a00" },
+  dark: good,
+}).filter((r) => r.status === "exception");
+ok(
+  "gate 9 reports a yellow focal as an exception",
+  yellow.length === 1 && yellow[0].gate === 9,
+  yellow,
+);
+ok(
+  "text on a dark plane is light",
+  textOn("#9148ac", good) === "#ffffff",
+  textOn("#9148ac", good),
+);
+ok(
+  "tints stay near the ground",
+  c.distance(tintsOf(good).tintFocal, good.ground) < 0.05,
+);
+
+// Overprint: the hue between the two inks, darker than both, and a gate on it
+const over = c.hexToLch(overprintOf(good, "light"));
+const [inkA, inkB] = [c.hexToLch(good.focal), c.hexToLch(good.comparison)];
+near(
+  "overprint is a step darker than the darker ink",
+  over[0],
+  Math.min(inkA[0], inkB[0]) - OVERPRINT.light,
+  0.004,
+);
+ok(
+  "overprint hue is between the inks",
+  c.hueGap(over[2], inkA[2]) < c.hueGap(inkA[2], inkB[2]) &&
+    c.hueGap(over[2], inkB[2]) < c.hueGap(inkA[2], inkB[2]),
+  over,
+);
+near(
+  "overprint hue is half way on the shorter arc",
+  c.hueGap(over[2], inkA[2]),
+  c.hueGap(inkA[2], inkB[2]) / 2,
+  1.5,
+);
+ok("overprint keeps its chroma", over[1] > 0.17, over);
+ok(
+  "overprint does not depend on the order",
+  c.overprint("#f85c31", "#2c82e1", 0.13, 0.22) ===
+    c.overprint("#2c82e1", "#f85c31", 0.13, 0.22),
+);
+const printed = (patch) =>
+  new Set(
+    check({
+      id: "t",
+      overprint: true,
+      light: { ...good, ...patch },
+      dark: good,
+    })
+      .filter((r) => r.status === "fail")
+      .map((r) => r.gate),
+  );
+ok("gate 12 passes a good pair of inks", !printed({}).has(12), [
+  ...printed({}),
+]);
+ok(
+  "gate 12 catches inks too dark to print over",
+  printed({ comparison: "#020208" }).has(12),
+  [...printed({ comparison: "#020208" })],
+);
+ok(
+  "gate 12 applies only where a direction asks",
+  !failing({ comparison: "#020208" }).has(12),
+);
+
+console.log(`${count - failed} of ${count} checks pass`);
+process.exit(failed ? 1 : 0);

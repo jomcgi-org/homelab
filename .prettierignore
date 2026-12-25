@@ -47,3 +47,7 @@ projects/grimoire/web/friends/src/api/schema.ts
 
 # Compiled by `astryx theme build` from sheetTheme.ts in the same directory.
 projects/grimoire/web/friends/src/theme/sheet.*
+
+# Written by the design system tools and compared with a fresh run byte for
+# byte (//projects/shared/design-system:drift_test).
+projects/shared/design-system/tokens/**

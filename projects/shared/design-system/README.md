@@ -1,0 +1,149 @@
+# Design system
+
+The house colour tokens, the gates that check them and the files that the
+tools generate from them. The house direction is Survey. No surface loads a
+generated file yet.
+
+Design and reasons:
+[the design system plan](https://github.com/jomcgi-org/homelab/blob/ee6e7a40ea9bf4f70b241645dea813e021fdc823/docs/design/unification-plan/03-unified-architecture-plan.md)
+(section 4 for the tokens, section 12 for Joe's decisions).
+
+```mermaid
+flowchart LR
+  seed[seed.json] -->|solve.mjs repairs failing values| tokens[tokens/tokens.json]
+  tokens -->|gates.mjs measures| report[tokens/gate-report.md]
+  tokens -->|emit.mjs maps names| out[tokens/survey/ and token-tables.md]
+```
+
+## Quickstart
+
+Run the commands from this folder. The tools need Node and no packages. CI
+uses Node 24.
+
+```bash
+node tools/selftest.mjs   # the colour maths, and that each gate catches a bad value
+node tools/solve.mjs      # seed.json to tokens/tokens.json
+node tools/gates.mjs      # writes tokens/gate-report.md; exit code 1 on a hard failure
+node tools/emit.mjs       # writes tokens/survey/ and tokens/token-tables.md
+node tools/drift.mjs      # compares tokens/ with a fresh run
+```
+
+`node tools/house.mjs` checks the colour claims of `docs/visuals.md` and prints
+the result. It is a manual check. CI does not run it.
+
+## Change a colour
+
+1. Edit `seed.json`. Do not edit a file in `tokens/`.
+2. Run `solve.mjs`, `gates.mjs` and `emit.mjs`, in that order.
+3. Read "Changes from the seed" in `tokens/gate-report.md`. It lists each value
+   that the solver moved.
+4. Commit `seed.json` and `tokens/` together.
+
+A new hue needs Joe's decision (`docs/visuals.md`, "Carry forward"). To change
+the floor of a gate, edit `tools/checks.mjs`.
+
+`solve.mjs` starts from the seed on each run and adds 1 to `revision` when the
+content changes. It repairs a value in this order:
+
+1. If a base value fails, it takes the nearest colour that passes: first by
+   lightness, then by chroma, then by hue within 6 degrees.
+2. If `focal` and `comparison` are too close, it moves one of them. It prefers
+   the move that keeps the text on that plane, then the shorter move.
+3. If text on a plane is under 4.5:1, it takes the ink or the paper of the
+   direction. It takes pure black or white only when neither reaches 4.5:1.
+
+It does not move the hues of a colourway. If a gate still fails, it writes
+nothing and exits with code 1.
+
+## Roles
+
+A role names a job. Each role has a light and a dark value.
+`tokens/token-tables.md` lists the values, and `roles` in `seed.json` has one
+line about each role.
+
+| Group | Roles |
+| --- | --- |
+| Planes | `ground`, `surface`, `band`, `inverse`, `highlight` |
+| Ink | `ink`, `ink2`, `onInverse`, `onInverse2`, `onHighlight` |
+| Lines | `line`, `edge`, `hairline` |
+| State | `good`, `bad`, `warn` |
+| Data | `focal`, `comparison`, `third`, and `onFocal`, `onComparison`, `onThird` for the text on them |
+| Interface | `action`, `onAction`, `select`, `focus` |
+| Derived | `tintFocal`, `tintComparison`, `tintThird`, `overprint` |
+
+The interface is ink, so `action`, `select` and `focus` have the value of
+`ink`. Colour appears only in data.
+
+`solve.mjs` computes the derived roles. A tint is its hue at 8% over the
+ground. `overprint` fills the part of a column that two series share. Its hue
+is half way between `focal` and `comparison`, and it is darker than both.
+
+## Colourways
+
+A colourway replaces the three data hues for one project. The other roles do
+not change. Survey has its own hues and four listed colourways: `jasper`,
+`peach`, `russet` and `eosine`. In `tokens/survey/roles.css`, a colourway
+applies when the root has both attributes:
+
+```html
+<html data-direction="survey" data-colours="project" data-colourway="peach">
+```
+
+The other generated files carry Survey's own hues.
+
+## Gates
+
+`gates.mjs` measures Survey and its four colourways, in light and dark.
+Contrast is WCAG 2.x. Distance is Euclidean in OKLab. Hue and chroma are OKLCH.
+"Each vision type" is normal vision, protanopia, deuteranopia and tritanopia
+(Machado, Oliveira and Fernandes, 2009, severity 1.0).
+
+| Gate | Measures | Hard floor |
+| --- | --- | --- |
+| 1 | Text ink on `ground`, `surface` and `band` | `ink` 7:1, `ink2` 5:1 |
+| 2 | `line` and `focus` on `ground` and `surface` | 3:1 |
+| 3 | `good`, `bad` and `warn` on `ground` and `surface` | 4.5:1 |
+| 4 | Data hues on `ground` and `surface` | 3:1 |
+| 5 | Text on a data hue, on `action` and on `highlight` | 4.5:1 |
+| 6 | Text on `inverse` | `onInverse` 7:1, `onInverse2` 4.5:1 |
+| 7 | Distance from `focal` to `comparison`, for each vision type | 0.10 |
+| 8 | Distance from `focal` to `ink`, and the chroma of `focal` | 0.10 and 0.08 |
+| 9 | The hue arc of each data hue | None. A hue outside its arc is a stated exception |
+| 10 | Hue change of a data role between light and dark | 20 degrees at most |
+| 11 | Text ink and status words on each tint | `ink` 7:1, `ink2` 5:1, status 4.5:1 |
+| 12 | Distance from `overprint` to `focal` and to `comparison`, for each vision type | 0.10 |
+
+A warning does not fail a run. Three targets give one: `onHighlight` under 7:1,
+`focal` to `comparison` under 0.14 in normal vision, and `third` under 0.04
+from its nearest hue.
+
+The report also has soft gates. The main one is hierarchy: `focal` stands out
+from the ground more than `line`, `edge` and `hairline` do. The four colourways
+miss it on the light ground. It does not fail a run.
+
+`emit.mjs` also fails when a light data hue is under 3:1 on opaque white, which
+is the ground of a Discord image.
+
+## Generated files
+
+`tokens/survey/` has one file for each surface.
+
+| File | Surface |
+| --- | --- |
+| `roles.css` | Any page: every role and colourway as custom properties |
+| `house.css` | Bosun artifacts, in the names of `house-2.css` |
+| `astryx-palette.css` | `jomcgi.dev`, in the names of its `palette.css` |
+| `vega-lite.json` | Inline Discord charts |
+| `mermaid.json` | Inline Discord diagrams |
+| `t3-bridge.css` | HTML in a chat host, which owns the ground and the neutrals |
+| `tokens.flat.json` | A host that injects role values as data |
+
+## CI checks
+
+| Target | Fails when |
+| --- | --- |
+| `:selftest` | The colour maths is wrong, or a gate misses a bad value |
+| `:gates_test` | A value in `tokens/tokens.json` misses a hard floor |
+| `:drift_test` | A file in `tokens/` differs from a fresh run by one byte, is missing, or has no generator |
+
+Run them on BuildBuddy with `ci test -- //projects/shared/design-system/...`.
