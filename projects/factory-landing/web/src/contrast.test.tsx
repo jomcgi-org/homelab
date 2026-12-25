@@ -142,7 +142,7 @@ describe("the stylesheets", () => {
       ),
     ].filter(
       ([, , value]) =>
-        !/^(?:\d+px solid )?var\(--(?:color|focus-outline-color)[\w-]*\)$/.test(
+        !/^(?:\d+px solid )?var\(--(?:color-[\w-]+|focus-outline-color)\)$/.test(
           value!.trim(),
         ),
     );
