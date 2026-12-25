@@ -287,7 +287,7 @@ with the factory fixtures and an invented forecast.
 flowchart LR
   B[Built site and fixtures] --> C[Shared page check]
   C -->|faults of today| D{Equal to house-faults.json?}
-  C -->|52 PNG files| O[Undeclared test outputs]
+  C -->|68 PNG files| O[Undeclared test outputs]
   D -->|a new fault| F[Fails: fix the page]
   D -->|a listed fault is gone| R[Fails: remove the line]
   D -->|yes| P[Passes]
@@ -309,8 +309,12 @@ When the test fails, it prints each difference and then the full new list. Copy
 that list to the file only when it lost lines. Take it from a hosted run: the
 fonts or the browser of another machine can give other heights.
 
-The page list is in [house-browser.mjs](web/house-browser.mjs). These pages are
-not in it:
+The page list is in [house-browser.mjs](web/house-browser.mjs). Each chapter of
+the homelab walkthrough has a line there, with its `#` address.
+`web:walkthrough_browser_test` opens each state of each chapter at 320, 390 and
+1360 px, and it allows no fault except the size of the brand link. It also
+fails when a label of the service map lies over another mark, or when the active
+box is out of view. These pages are not in the list:
 
 | Page | Reason |
 | --- | --- |

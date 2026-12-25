@@ -72,7 +72,7 @@
   background: var(--color-background-surface);
   color: var(--color-text-secondary);
   font: inherit;
-  font-size: 0.84rem;
+  font-size: 0.875rem;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -101,12 +101,12 @@
 
 .wt-chapter-num {
   font-family: var(--font-family-code);
-  font-size: 0.74rem;
+  font-size: 0.875rem;
 }
 
 .wt-deck-counter {
   font-family: var(--font-family-code);
-  font-size: 0.82rem;
+  font-size: 0.875rem;
   color: var(--color-text-secondary);
   flex-shrink: 0;
 }
@@ -172,7 +172,7 @@
 .wt-hero-meta time {
   color: var(--color-text-secondary);
   font-family: var(--font-family-code);
-  font-size: 0.84rem;
+  font-size: 0.875rem;
 }
 
 .wt-hero-meta .blog-tags {
@@ -192,7 +192,7 @@
   background: var(--color-background-muted);
   color: var(--color-text-secondary);
   font-family: var(--font-family-code);
-  font-size: 0.76rem;
+  font-size: 0.875rem;
   text-decoration: none;
 }
 
@@ -237,12 +237,9 @@
 }
 
 .wt-pillar-stat {
-  font-family: var(--font-family-code);
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--dial-connector);
+  color: var(--color-text-secondary);
 }
 
 .wt-pillar-title {
@@ -290,7 +287,7 @@
 
 .wt-hero-hint {
   font-family: var(--font-family-code);
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   color: var(--color-text-secondary);
 }
 
@@ -377,11 +374,8 @@
 }
 
 .wt-journey-kind {
-  font-family: var(--font-family-code);
-  font-size: 0.68rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
   color: var(--color-text-secondary);
 }
 
@@ -393,17 +387,16 @@
   font-size: 0.88rem;
   font-weight: 600;
   line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
 }
 
 /* Split-pane Cluster Service Map workspace */
 .wt-map-workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 24rem;
+  /* The inspector gives room to the drawing down to a window of 1280px. */
+  grid-template-columns:
+    minmax(0, 1fr)
+    clamp(19.5rem, calc(100vw - 61rem), 23rem);
   align-items: stretch;
 }
 
@@ -430,7 +423,7 @@
   border-bottom: 1px solid var(--color-border);
   background: var(--color-background-muted);
   font-family: var(--font-family-code);
-  font-size: 0.74rem;
+  font-size: 0.875rem;
   color: var(--color-text-secondary);
 }
 
@@ -469,26 +462,26 @@
   flex: 1;
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 0.65rem 0.8rem;
+  padding-block: 0.65rem;
   overflow-x: auto;
   min-width: 0;
   background: var(--color-background-surface);
 }
 
+/* The drawing is never smaller than its viewBox, so its text stays 14px. In a
+ * narrow frame it scrolls sideways. */
 .wt-map-svg {
   display: block;
-  width: 100%;
-  min-width: 640px;
+  flex: 1 0 914px;
+  min-width: 0;
   max-height: 28rem;
   height: auto;
 }
 
 .wt-zone-label {
-  font-family: var(--font-family-code);
-  font-size: 10px;
+  font-family: var(--font-family-body);
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.08em;
   fill: var(--color-text-secondary);
 }
 
@@ -499,10 +492,9 @@
 }
 
 .wt-boundary-label {
-  font-family: var(--font-family-code);
-  font-size: 9.5px;
+  font-family: var(--font-family-body);
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.06em;
   fill: var(--color-text-secondary);
 }
 
@@ -607,7 +599,7 @@
 
 .wt-node-title {
   font-family: var(--font-family-body);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   fill: var(--color-text-primary);
 }
@@ -617,8 +609,8 @@
 }
 
 .wt-node-sub {
-  font-family: var(--font-family-code);
-  font-size: 10px;
+  font-family: var(--font-family-body);
+  font-size: 14px;
   fill: var(--color-text-secondary);
 }
 
@@ -638,8 +630,8 @@
 }
 
 .wt-node-badge-text {
-  font-family: var(--font-family-code);
-  font-size: 10px;
+  font-family: var(--font-family-body);
+  font-size: 14px;
   font-weight: 700;
   fill: var(--color-text-primary);
 }
@@ -668,7 +660,7 @@
 
 .wt-inspector-controls {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
@@ -677,7 +669,7 @@
 
 .wt-step-count {
   font-family: var(--font-family-code);
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--color-text-primary);
   white-space: nowrap;
@@ -697,7 +689,7 @@
   background: var(--color-background-surface);
   color: var(--color-text-primary);
   font: inherit;
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -731,10 +723,10 @@
 
 .wt-inspector-tagline {
   margin: 0;
-  font-size: 0.82rem;
+  font-size: 0.875rem;
   line-height: 1.38;
   color: var(--color-text-secondary);
-  min-height: 2.3rem;
+  min-height: 2.45rem;
 }
 
 .wt-inspector-card {
@@ -745,7 +737,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  min-height: 14.25rem;
+  min-height: 15rem;
 }
 
 .wt-step-title {
@@ -762,7 +754,7 @@
   flex-wrap: wrap;
   align-content: flex-start;
   gap: 0.3rem;
-  min-height: 3.1rem;
+  min-height: 3.4rem;
 }
 
 .wt-chip {
@@ -773,14 +765,14 @@
   border: 1px solid var(--color-border-emphasized);
   background: var(--color-background-muted);
   font-family: var(--font-family-code);
-  font-size: 0.72rem;
+  font-size: 0.875rem;
   line-height: 1.3;
   color: var(--color-text-primary);
 }
 
 .wt-step-body {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   line-height: 1.42;
   color: var(--color-text-primary);
 }
@@ -803,12 +795,9 @@
   border: 1px solid var(--color-border);
   background: var(--color-background-surface);
   color: var(--color-text-secondary);
-  font-family: var(--font-family-code);
-  font-size: 0.74rem;
+  font-size: 0.875rem;
   line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: left;
   cursor: pointer;
   transition:
     border-color 140ms ease,
@@ -920,7 +909,7 @@
 
 .wt-rail-num {
   font-family: var(--font-family-code);
-  font-size: 0.76rem;
+  font-size: 0.875rem;
   color: var(--color-text-secondary);
   flex-shrink: 0;
 }
@@ -990,11 +979,8 @@
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  font-family: var(--font-family-code);
-  font-size: 0.72rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   margin-bottom: 0.55rem;
   color: var(--color-text-secondary);
 }
@@ -1030,8 +1016,7 @@
 
 .wt-wall p {
   margin: 0;
-  font-family: var(--font-family-code);
-  font-size: 0.76rem;
+  font-size: 0.875rem;
   line-height: 1.4;
   color: var(--color-text-secondary);
 }
@@ -1062,7 +1047,7 @@
   border: 1px solid var(--lb-fail);
   background: var(--color-background-surface);
   font-family: var(--font-family-code);
-  font-size: 0.78rem;
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--color-text-primary);
 }
@@ -1070,7 +1055,7 @@
 .wt-attack-attempt {
   margin: 0;
   font-family: var(--font-family-code);
-  font-size: 0.84rem;
+  font-size: 0.875rem;
   line-height: 1.4;
   min-height: 1.2rem;
   color: var(--color-text-secondary);
@@ -1172,7 +1157,7 @@
 
 .wt-node-card-role {
   font-family: var(--font-family-code);
-  font-size: 0.74rem;
+  font-size: 0.875rem;
   color: var(--color-text-secondary);
   margin-bottom: 0.45rem;
 }
@@ -1182,7 +1167,7 @@
   align-items: center;
   gap: 0.35rem;
   font-family: var(--font-family-code);
-  font-size: 0.76rem;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
@@ -1301,8 +1286,9 @@
 .wt-bar-meta {
   display: flex;
   justify-content: space-between;
+  gap: 0.5rem;
   font-family: var(--font-family-code);
-  font-size: 0.76rem;
+  font-size: 0.875rem;
   color: var(--color-text-primary);
 }
 
@@ -1415,7 +1401,7 @@
   background: var(--color-background-surface);
   color: var(--color-text-primary);
   font: inherit;
-  font-size: 0.86rem;
+  font-size: 0.875rem;
   font-weight: 500;
   cursor: pointer;
   transition:
@@ -1452,7 +1438,7 @@
 
 .wt-footer-hint {
   font-family: var(--font-family-code);
-  font-size: 0.76rem;
+  font-size: 0.875rem;
   color: var(--color-text-secondary);
   text-align: center;
 }
@@ -1470,5 +1456,58 @@
 
   .wt-footer-hint {
     display: none;
+  }
+
+  /* Each control takes a tap in a box of 44px. */
+  .wt-back-link,
+  .wt-chapter-btn,
+  .wt-btn,
+  .wt-dot-btn,
+  .wt-rail-btn,
+  .wt-seg-btn,
+  .wt-footer-btn {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .wt-step-list {
+    min-height: 11.75rem;
+  }
+
+  .wt-back-link {
+    display: inline-flex;
+    align-items: center;
+    margin-block: -0.5rem;
+  }
+
+  /* The tap box of a tag is larger than its border. */
+  .wt-hero-meta .blog-tags {
+    row-gap: 1.1rem;
+  }
+
+  .wt-hero-meta .blog-tags a {
+    position: relative;
+  }
+
+  .wt-hero-meta .blog-tags a::after {
+    content: "";
+    position: absolute;
+    inset: -0.6rem -0.175rem;
+  }
+}
+
+/* The smallest phones: two chapters, and the two words of a state, stay on one
+ * line. */
+@media (max-width: 22.5rem) {
+  .wt-chapter-btn {
+    padding-inline: 0.45rem;
+  }
+
+  .wt-walls {
+    padding-inline: 1rem;
+  }
+
+  .wt-wall {
+    padding-inline: 0.7rem;
   }
 }
