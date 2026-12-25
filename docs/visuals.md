@@ -2,16 +2,17 @@
 
 ## Scope
 
-This guide sets what a chart, diagram or data graphic must achieve on screen so it spends the reader's attention wisely. It does not choose libraries or components.
+This guide sets what a chart, diagram or data graphic must achieve on screen so it spends the reader's attention wisely. It also sets how a page behaves and which house values it uses. It does not choose libraries or components.
 
-One house language applies to every page and artifact; see Colour. Each surface keeps its token file, components and renderer rules, which implement that language. Follow this guide for storytelling, data integrity, diagram restraint, colour and perceptual gates, and follow the owning surface guide for delivery mechanics:
+One house language, Survey, applies to every page and artifact; see Colour. The surfaces move to it in phases, and Carry forward says which token file a surface uses today. Follow this guide for storytelling, data integrity, diagram restraint, page behaviour, colour and perceptual gates, and follow the owning surface guide for delivery mechanics:
 
 | Surface | Owning guide | Surface mechanics |
 | --- | --- | --- |
 | Repo docs and PRs | `docs/writing.md`, `docs/agents/pull-requests.md` | GitHub Mermaid syntax and `(new)` labels on PR diffs. |
 | `jomcgi.dev` web UI | `projects/jomcgi-site/web/DESIGN.md` | Astryx components, `projects/jomcgi-site/web/src/palette.css` tokens, CI contrast checks. |
 | Bosun HTML artifacts | `projects/factory/discord/artifacts/brief.md` | `projects/factory/discord/libs/house/house-2.css` tokens, Lucide icons, artifact linter. |
-| Bosun inline Discord images | `projects/factory/discord/render/README.md` | Opaque `#FFFFFF` renderer theme, `<= 10` nodes, `<= 600 px` logical width. |
+| Bosun inline Discord images | `projects/factory/discord/render/README.md` | Opaque `#FFFFFF` renderer theme, `<= 600 px` logical width, and a tighter limit of `<= 10` nodes. |
+| Roam widgets | `projects/roam/skills/multiplayer-widget.md` | From P4, each signed-in interactive artifact runs here, with a static copy. The frame can open no connection, so a widget carries its token block inline. |
 | Blog figures | `docs/posts/README.md` | Haynes workshop-manual SVGs, fixed memory-tier tones and `Key \| Part` tables. |
 
 ## Story
@@ -53,42 +54,69 @@ Apply the same restraint to flows, architecture, state transitions and ownership
 
 Every mark and word must carry meaning or help read it; erase anything else. Tufte calls the surviving share the data-ink ratio.
 
-- **Erase chrome, keep data.** Remove borders, card frames, shadows, gradients, glow halos, pill badges, hatching and duplicate chrome (legends beside direct labels, badges repeating callouts, eyebrows repeating footers, subtitles repeating titles). Keep direct value labels on key points (such as a marked peak) so no mark is a mystery dot.
+- **Erase chrome, keep data.** Remove borders, card frames, shadows, gradients, glow halos, pill badges, hatching, patterns under data and duplicate chrome (legends beside direct labels, badges repeating callouts, eyebrows repeating footers, subtitles repeating titles). Keep direct value labels on key points (such as a marked peak) so no mark is a mystery dot.
 - **Keep labels short and bound.** Keep direct labels and callouts to 1–4 words on one line. Place series labels at the line endpoint or touching the mark, never floating inside an unrelated box. In small multiples, aligned panel headers with an inline colour or weight swatch satisfy direct labelling. Follow `docs/writing.md` brevity inside visuals.
-- **Order contrast by importance.** Contrast against the ground must follow: `focal data > target / threshold > context series > axes and gridlines`. No structural line, target line or context series may exceed the focal data's contrast on either light or dark mode.
+- **Order marks by importance.** Distance from the ground must follow: `focal data > targets and context series > axes > gridlines`, in light and in dark. Gate 4 has the measure. A focal mark is also at least 1.5 times the stroke weight of a context line.
 - **Label directly.** Put names on or beside their marks. Use a legend only as a last resort, because it makes the eye travel. Blog exploded-view figures keep their `Key | Part` callout table per `docs/posts/README.md`.
 - **Repeat instead of overloading.** When series or categories multiply, use small multiples: one small design repeated on a shared scale.
-- **Type floor and screen fit.** Keep text at `>= 12 px` everywhere, and `>= 14 px` for reading facts and chat raster images. Prefer dense graphics to sparse ones and wide to tall (about 50% wider than tall on desktop) with no dead space. Keep containers fluid (`width: 100%` with a `max-width`), use responsive SVGs (`viewBox` with `width: 100%; height: auto`), let titles wrap (never `white-space: nowrap`), and keep text legible down to phone width (`360–390 px`).
+- **Type floor and screen fit.** Text is `14 px` or more. Chart tick labels can be `12 px`, and nothing is smaller. The size counts on screen, after an SVG scales. Prefer dense graphics to sparse ones and wide to tall (about 50% wider than tall on desktop) with no dead space. Keep containers fluid (`width: 100%` with a `max-width`), use responsive SVGs (`viewBox` with `width: 100%; height: auto`), let titles wrap (never `white-space: nowrap`), and keep text legible down to phone width (`360–390 px`).
 - **Edit.** Draft, remove one more decorative mark or redundant phrase, and check that the claim still reads cleanly.
+
+## Page behaviour
+
+A page shares information, or it is a console that a person opens many times a day. The kind of page sets its motion and its chart density.
+
+| Page | Motion | A chart on a phone |
+| --- | --- | --- |
+| Shares information: report, explainer, decision, story | **Plotted.** The data draws once, in 700 ms. | **Roomy.** 230 px high. It prints every value that fits. |
+| Console | **Quiet.** A control moves in 200 ms or less. The data does not draw. | **Dense.** 150 px high. It prints the first, last, highest, lowest and focal values. A touch gives the others. |
+
+- **Motion.** Each move belongs to a piece of the house kit, and a page author writes no animation. A control answers in the same frame, and a move never blocks input. The text of the first phone screen reads within 350 ms, and each number is final within 1 s. Nothing loops, except a sync mark and an undo countdown. Reduced motion gives the still page, and each level ends in that same page.
+- **Sheet.** A work row opens its own sheet. The sheet grows from the row in 240 ms and closes back into it in 200 ms. It has an address, so a link opens it and Back closes it. Without script, in print and in an inline host, the row unfolds in place.
+- **Unit plot.** A plot with one mark for each of many items is a compact grid, interactive and bounded.
+  - **Bound.** The grid is at most 260 px high on a phone, and 130 px in a wide window or on a console. A square is 6 px or more. A list that does not fit scrolls sideways, and the plot does not grow with its data.
+  - **Hold.** A touch shows the item, with the whole answer in view. A press holds a square, and a second press lets it go. A pointer that only moves does not change a held answer.
+  - **Thread.** For the held item, a line of 1 px in ink runs to each linked item, and the other squares fade.
+  - **States.** A state is a hue and a form (full or hollow), so four states stay under the cap of three hues.
+- **Data states.** Each part of a page has its own data state, and the other parts keep working. A part keeps its place in each state. Late or offline data stays on the page and works. One line gives a lost connection. A page with no live source says its age.
+
+| State | The part shows |
+| --- | --- |
+| Loading | Its frame. The word "Loading" comes after 400 ms. |
+| Empty | One sentence that says what is not there. |
+| Late | Its data, with a triangle and the age. |
+| Failed | The cause and one button, "Try again". |
 
 ## Colour
 
-Every page and artifact uses one house language. The neutral layer is fixed. The interface is ink. Colour appears only in data, from a listed colourway. Joe set these rules on 2026-12-05 ([record](https://github.com/jomcgi-org/homelab/pull/9632)).
+Every page and artifact uses one house language, Survey. The neutral layer is fixed. The interface is ink. Colour appears only in data, from a listed colourway. Joe set these rules on 2026-12-05 ([record](https://github.com/jomcgi-org/homelab/pull/9632)), and chose Survey and the rules that came with it by 2026-12-25 ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2598#comment-37503)).
 
 ### House layer
 
-These values are the same on every surface. Each token sets its light and dark value together.
+These values are the target of every surface. The source is `projects/shared/design-system/`, and each token sets its light and dark value together. A ratio is the contrast against the ground.
 
-| Role | Light | Dark |
-| --- | --- | --- |
-| Ground | `#fbfbfa` | `#101012` |
-| Raised surface | `#ffffff` | `#17171a` |
-| Primary ink | `#16161a` (17.4:1) | `#ededf0` (16.3:1) |
-| Muted ink (ticks, footer) | `#63636b` (5.7:1) | `#a3a3ab` (7.6:1) |
-| Target / context line | `#86868c` (3.5:1) | `#7c7c84` (4.6:1) |
-| Axis / edge | `#c2c1bf` (1.7:1) | `#525359` (2.5:1) |
-| Hairline / gridline | `#e4e4e0` (1.2:1) | `#2a2a2f` (1.3:1) |
-| Good | `#24613e` | `#8dd5a6` |
-| Bad | `#ad2424` | `#ff9999` |
-| Warning | `#904218` | `#efb68f` |
+| Role | Token | Light | Dark |
+| --- | --- | --- | --- |
+| Ground | `ground` | `#fcfcfa` | `#0d1420` |
+| Raised surface | `surface` | `#ffffff` | `#131c2b` |
+| Band (header strip, code, zebra row) | `band` | `#eef3f8` | `#18243a` |
+| Primary ink | `ink` | `#14181f` (17.3:1) | `#e8eef6` (15.8:1) |
+| Muted ink (ticks, footer) | `ink2` | `#4d5663` (7.2:1) | `#a4b3c6` (8.6:1) |
+| Control edge, never a data mark | `line` | `#73808f` (3.9:1) | `#7f8fa6` (5.6:1) |
+| Context series, target line, hollow mark | `context` | `#838f9d` (3.2:1) | `#7f8fa6` (5.6:1) |
+| Axis / edge | `edge` | `#a9b8c9` (2.0:1) | `#44546b` (2.4:1) |
+| Hairline / gridline | `hairline` | `#dbe4ee` (1.3:1) | `#223046` (1.4:1) |
+| Good | `good` | `#1e6a40` | `#86d6a6` |
+| Bad | `bad` | `#ab2330` | `#ff9aa2` |
+| Warning | `warn` | `#8a4a12` | `#f0b98a` |
 
-- **Type.** Inter for text, the system monospace stack for code.
-- **Shape.** Hairlines separate content. Corners are 6 px on controls and 10 px on containers. Shadows are off.
-- **Status.** Good, bad and warning mean state and never carry a data series. A status mark always has an icon or a word, because a hot focal colour sits near Bad on the dark ground.
+- **Type.** Source Sans 3 for text and labels. Source Serif 4 for titles and, in italic, for commentary: ledes, notes and chart annotations. JetBrains Mono for code. Spaced capitals stand only on a section kicker.
+- **Shape.** Hairlines separate content. Every corner is 2 px. Shadows are off. The one frame is the neatline, a thin line inside a thicker one, around the hero and each figure.
+- **Status.** Good, bad and warning mean state and never carry a data series. A status mark always has a shape and a word, because the focal hue sits near Bad. A work state is Queued, Running, In review, Blocked, Failed, Merged or Shipped. Only Blocked (warning) and Failed (bad) take a colour.
 
 ### Ink interface
 
-Buttons, links, picks, the current step and key words are ink. Weight, position and an underline give emphasis. A colourway hue never colours a control or body text.
+The interface has no hue. Buttons, links, picks, the current step and key words are ink. Weight, position and an underline give emphasis. A colourway hue never colours a control or body text. The tokens `action`, `select` and `focus` are primary ink. Every control shows a visible 2 px focus ring in `focus`.
 
 ### Colour roles
 
@@ -98,24 +126,31 @@ Buttons, links, picks, the current step and key words are ink. Weight, position 
 | Focal | The one series, point or diagram path the claim is about | The hot hue of the colourway. Everything else stays ink. |
 | Comparison | The series the focal is measured against | The colourway's comparison hue. |
 | Third | One more named series | The colourway's third hue, always with a direct label. |
-| Tint (optional) | A value band (target zone or uncertainty range) | Faint wash (6–10%) of ink or the focal hue. Never a gradient, and never an encoded value. |
+| Tint (optional) | A wash that means something: a target zone, an uncertainty range, a boundary in a flow | A data hue at 8% (`tintFocal`, `tintComparison`, `tintThird`). Never a gradient, and never an encoded value. |
 
 Focal plus ink is the normal case. Add Comparison and Third only when the claim compares named series.
 
+Survey has three marks of its own:
+
+- **Marker.** A wash of the focal hue lies under the key numbers of the claim.
+- **Overprint.** Two series that share a column print at full strength. The shared part takes `overprint`, the hue between the two and darker than both. It is never the colour of a series.
+- **Project colourway.** Each project can take a listed colourway as the colour of its map sheet.
+
 ### Colourways
 
-A colourway is one hot focal hue and two cool companions, taken from a Sanzo Wada combination and tuned for an emissive screen. Wada supplies the hue relationship; lightness and chroma are set for the house grounds, so the values differ from the printed ones.
+A colourway is one hot focal hue and two cool companions. Survey is the default: route red, map blue and woodland green. The other four come from a Sanzo Wada combination and are tuned for an emissive screen. Wada supplies the hue relationship; lightness and chroma are set for the house grounds, so the values differ from the printed ones.
 
 | Colourway | Wada No. | Focal (light / dark) | Comparison (light / dark) | Third (light / dark) |
 | --- | --- | --- | --- | --- |
-| Jasper (default) | 155 | `#f85d2e` / `#f99073` | Indigo `#3767cb` / `#5a89e6` | Sea green `#2f938a` / `#39b7ac` |
+| Survey (default) | none | `#d92e44` / `#ff7384` | Map blue `#2a6fd1` / `#6aa5f7` | Woodland green `#23804e` / `#4ab47f` |
+| Jasper | 155 | `#f85d2e` / `#f99073` | Indigo `#3767cb` / `#5a89e6` | Sea green `#2f938a` / `#39b7ac` |
 | Peach | 274 | `#f85c31` / `#f99175` | Blue `#2c82e1` / `#62a4f4` | Mauve `#9148ac` / `#af6cc9` |
 | Russet | 345 | `#f75c43` / `#f98f7c` | Blue violet `#7355c3` / `#9078de` | Venice green `#2d938d` / `#3ab7af` |
 | Eosine | 314 | `#f7577d` / `#f98b9e` | Blue `#3269cd` / `#568ae6` | Madder violet `#b759b3` / `#d47dcf` |
 
-- **One colourway per project.** A project names its colourway in its token file or design doc. A page that spans projects uses Jasper.
-- **Fills, not text.** Every hue has at least `3:1` contrast on its ground. The focal hues are below `4.5:1` on the light ground, so labels are ink beside a colour swatch.
-- **Measured separation.** Focal and Comparison are at least `0.14` apart in OKLab in every colourway, on both grounds, under normal vision and Machado (2009) protanopia, deuteranopia and tritanopia. The Third hue is `0.04` to `0.10` from its nearest neighbour, which is why it needs a direct label.
+- **One colourway per project.** A project that takes one of the other four names it in its token file or design doc. A project that names none uses Survey, and so does a page that spans projects.
+- **Fills, not text.** Every hue has at least `3:1` contrast on the ground and the raised surface. The focal hues of the four Wada colourways are below `3:1` on the light band, so data stays off the band. They are below `4.5:1` on the light ground, so labels are ink beside a colour swatch in every colourway.
+- **Measured separation.** Focal and Comparison are at least `0.14` apart in OKLab in every colourway, on both grounds, under normal vision and Machado (2009) protanopia, deuteranopia and tritanopia. Under the weakest vision type the Third hue is `0.04` to `0.10` from its nearest neighbour, which is why it needs a direct label.
 
 **To add a colourway.** Joe decides each addition. Take a Wada combination and keep its hues. Use one hot hue (OKLCH `345°` to `62°`) and two cool hues (`150°` to `335°`), at least `40°` apart. Do not use a yellow-family hue (`62°` to `150°`) as a fill: at `3:1` on the light ground it turns olive. Set the focal hue to the lightest value that keeps `3:1` on the light ground at about 90% of the sRGB chroma limit, and step each companion `0.07` darker in OKLCH lightness. On the dark ground start the focal at lightness `0.76`. Then run the gates.
 
@@ -127,41 +162,61 @@ A colourway is one hot focal hue and two cool companions, taken from a Sanzo Wad
 
 ### Gates
 
-A colour that carries data must pass all of these. Structural and context Ink stay below focal contrast and rely on stroke weight, dash style and direct labels.
+A colour that carries data must pass all of these. Structural and context marks stay nearer to the ground than the focal hue, and rely on stroke weight, dash style and direct labels.
 
-1. **Contrast.** At least `3:1` against the ground for a fill, line or point. Text is ink.
+1. **Contrast.** At least `3:1` against the ground and the raised surface for a fill, line or point. Text is ink.
 2. **Separation.** Focal and Comparison stay at least `0.10` apart in OKLab under normal vision and under Machado (2009) simulated protanopia, deuteranopia and tritanopia at full severity. The Third hue may be closer when its series has a direct label.
 3. **Focal clarity.** The Focal hue stays at least `0.10` apart in OKLab from primary ink and keeps OKLCH chroma at least `0.08`, so it reads as colour.
-4. **Hierarchy.** Focal data has higher contrast against the ground than any target line, context series or gridline.
+4. **Hierarchy.** The measure is OKLab distance from the ground and from the raised surface, because WCAG contrast ignores chroma. The focal hue is farther than `context`, `edge` and `hairline`. A focal mark is at least 1.5 times the stroke weight of a context line.
 5. **Redundancy.** Colour is never the only carrier. A direct label, position, stroke weight, dash style or shape says the same thing.
 6. **Constancy.** One entity keeps one hue across both themes and across every graphic in the story.
 7. **Cap.** Three hues. Beyond that, use small multiples, or ink with one focal hue.
-8. **Source.** Use the house layer and one listed colourway, never colours picked from memory.
+8. **Source.** Load the house layer and one listed colourway from the token source. A surface under Drift loads its own token file. Never type a colour from memory.
 
 **Order comes from lightness, not hue.** Hues have no natural order while shades of grey do. For sequential quantities, derive an OKLCH lightness ramp from the Focal hue in one direction: light to dark on the light ground, and dark to light on the dark ground, so larger values keep higher contrast. For values around a midpoint, use the Focal and Comparison hues with a neutral ink centre, mapped symmetrically so equal magnitudes share lightness.
 
 ### Carry forward
 
-- **New work.** A new page, artifact or renderer uses the house layer, the ink interface and one listed colourway.
-- **Changed work.** A change to the colours, type or shape of a surface listed under Drift moves that surface toward this guide. It does not add a further variant.
+The surfaces move to this guide in phases: P1 the token source and this guide, P2 the Bosun artifacts, P3 the sites, P4 Roam, P5 the removal of the old files. The PR that completes the move of a surface removes its row under Drift.
+
+- **A surface under Drift.** Until its phase lands, it keeps the token file that it loads today, and its owning guide wins where the two guides disagree. Use that token file. Do not copy values from this guide by hand.
+- **A new surface, and one that has moved.** It loads the generated tokens of `projects/shared/design-system/` and follows this guide.
+- **Changed work.** A change to the colours, type or shape of a surface under Drift moves that surface toward this guide. It does not add a further variant.
 - **New values.** A new palette, hue, font or corner radius needs Joe's decision before it merges.
 
-**Drift.** These surfaces differ from this guide today. No migration is scheduled; each converges when it is next changed.
+**Drift.** These surfaces differ from this guide today.
 
-| Surface | Difference |
-| --- | --- |
-| Bosun artifacts (`projects/factory/discord/libs/house/house-2.css`, `projects/factory/discord/artifacts/brief.md`) | Blue interface accent; eight series colours (`--s1` to `--s8`). |
-| `jomcgi.dev` (`projects/jomcgi-site/web/src/palette.css`) | Blue focus and in-review state; data palettes (`--lb-provider-*`, `--color-stars-*`) outside the colourways. |
-| Bosun notes viewer (`projects/factory/discord/notesview/static/notes.css`) | Hand-copied neutrals and a separate blue. |
-| Bosun inline Discord images (`projects/factory/discord/render/theme/`) | Slate ink and a separate series palette. |
-| Factory landing page (`projects/factory-landing/web/src/palette.css`) | Serif headings, square corners, navy and amber accent. |
+| Surface | Difference | Phase |
+| --- | --- | --- |
+| Bosun artifacts (`libs/house/house-2.css`, `artifacts/brief.md` and `artifacts/mcp.go` in `projects/factory/discord/`) | Blue interface accent; eight series colours; pills, shadows and an eyebrow; Schibsted Grotesk; two answers on what a page can load. | P2 |
+| Bosun inline Discord images (`projects/factory/discord/render/`, node colours in `projects/bosun/chart/values.yaml`) | Slate ink; eight series colours; no phone layout. | P2 |
+| Alert graphs (`projects/factory/alert-relay/graph.go`) | Colour literals; bitmap font; no title or unit. | P2 |
+| Inline HTML in a chat reply | Each reply picks its own colours. | P2 |
+| `jomcgi.dev` (`projects/jomcgi-site/web/src/palette.css`, `DESIGN.md`) | Inter; 6 and 10 px corners; blue focus; data palettes outside the colourways; a 12 px floor beside a 14 px one. | P3 |
+| `jomcgi.dev/factory` (`projects/jomcgi-site/web/src/factory/`) | Blue in-review state; one mark for an unread and a stopped issue. | P3 |
+| Engineering diagrams (`projects/jomcgi-site/web/src/diagrams/`) | Boxes outlined in ink; capitals. | P3 |
+| Blog posts (`projects/jomcgi-site/web/hub/`, `docs/posts/README.md`) | 11 px figure labels; capitals; memory tiers in ink and status colours. | P3 |
+| Factory landing page (`projects/factory-landing/web/src/palette.css`) | Serif headings, square corners, navy and amber accent. | P3, then into Roam in P4 |
+| Bosun notes viewer (`projects/factory/discord/notesview/static/notes.css`) | Hand-copied neutrals and a separate blue. | P3 |
+| Hindsight viewer (`projects/factory/discord/hindsightview/static/app.css`) | Hand-copied neutrals and Jasper; no focus outline on its fields. | P3 |
+| Runbook pages (`projects/home-cluster/platform/grafana/resources/runbooks/server.py`) | Hand-copied technical-drawing palette; capitals. | P3 |
+| Grimoire friends app, corpus and join page (`projects/grimoire/`) | Three hand copies of the technical-drawing palette. | P3 |
+| Broker login and revert review pages (`projects/factory/broker/grant/`, `projects/factory/connector/cmd/connector/`) | No styles. | P3 |
+| Roam widgets (`projects/roam/`) | Old neutrals and Jasper, typed into the skill and the agent file. | P4 |
+| Old Bosun pages (`projects/factory/discord/libs/house/house-1.css`) | The first house file. The pages are rewritten onto `house-3`, then the file goes. | P5 |
+| Design notes (`.impeccable.md`) | An archive that sends new work to a retired page system, and says that nothing enforces colour tokens. | P5 |
+| The surfaces under Exceptions | The look of their host, or a register of their own. | None |
 
 **Exceptions.** These differences are deliberate and stay.
 
 - Discord inline images keep an opaque `#FFFFFF` ground, because Discord shows one image on its light and dark themes.
-- Blog figures keep the Haynes workshop-manual register (`docs/posts/README.md`).
+- Blog figures keep the Haynes workshop-manual register (`docs/posts/README.md`). The text floor and the status rule still apply to them from P3.
 - The `jomcgi.dev` home page draws a hardware unit with its own `--home-*` tokens.
 - A map follows its map style.
+- Host-themed surfaces keep the look of their host: GitHub Mermaid, Discord replies and embeds, Grafana, Home Assistant and the itsaplan patch. Claim titles, node limits, edge verbs and state words still apply.
+- A chat frame keeps the ground and neutrals of its host. The house data hues pass `3:1` on that ground.
+- Roam's own page controls keep Roam's look.
+- The lifecycle dial (`jomcgi.dev/factory/models`) keeps four hues of its own, one over the cap ([HOME-1811](https://factory-plan.jomcgi.dev/factory/issue/HOME-1811)). Each has `3:1` on its grounds and a word beside it.
 
 ## Check
 
@@ -172,8 +227,8 @@ A visual ships only when every answer is yes.
 3. **Truth.** Do marks match the data (zero baseline for bars, constant scales, gaps shown) or live code/architecture?
 4. **Context.** Are source, metric, units and as-of date stated once in a compact footer (for charts), with no repeated subtitle or eyebrow?
 5. **Ink.** Are decorations, gradients, legends, unnecessary tints and duplicate chrome gone, while key points still carry their exact values?
-6. **Labels & fit.** Is every series, node or cause named in 1–4 words directly at its mark (or small-multiple header), with text `>= 12 px` (`>= 14 px` in chat rasters), no dead space, and no clipping down to `360–390 px`?
-7. **Hierarchy.** Does the focal data or changed path have higher contrast than targets, context and gridlines in both light and dark mode?
-8. **Gates.** Do colours come from the house layer and one listed colourway, with ink for the interface, and pass contrast, separation and focal clarity on every ground used?
+6. **Labels & fit.** Is every series, node or cause named in 1–4 words directly at its mark (or small-multiple header), with text `>= 14 px` (`>= 12 px` for chart ticks), no dead space, and no clipping down to `360–390 px`?
+7. **Hierarchy.** Is the focal data or changed path farther from the ground in OKLab than targets, context, axes and gridlines, in light and in dark, with at least 1.5 times the stroke weight of a context line?
+8. **Gates.** Do colours come from the token file that Carry forward names, and pass contrast, separation and focal clarity on every ground used? On a new or moved surface, is the interface ink and is there one listed colourway?
 9. **Grey.** Does the claim still read in greyscale?
 10. **Visual check.** For rendered HTML/SVG or web UI changes, did you inspect screenshots with real data at phone (`390 px`) and desktop widths in both light and dark mode?
