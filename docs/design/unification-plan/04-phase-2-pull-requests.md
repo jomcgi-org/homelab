@@ -4,6 +4,8 @@ A research agent wrote this breakdown on 2026-12-25 for the delivery of [the pla
 
 The design lead checked section 0 against the code and the live cluster on the same day: the turn command has no tools, the cluster has no `bosun-artifacts` workload, `house-2.css` answers 200 and `house-3.css` answers 404. Section 5a has the design answers. Section 5b is open for Joe.
 
+The tracker has phase 2 as HOME-2607. Pull requests 01, 02 and 03 are HOME-2608, HOME-2609 and HOME-2610, and the decision of section 5b is HOME-2611. Phase 1 was in review on that day, as pull requests #10907 (the token source) and #10906 (the guide).
+
 ## 0. Read this first: the pipeline is off
 
 The plan assumes that Bosun publishes pages today. It does not.
@@ -214,7 +216,8 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 - **Goal:** In one server, Bosun makes a page, reads its screenshots, repairs it and posts the link.
 - **Changes:** Add `bosun-artifacts` to `projects/factory/discord/mcp_servers.go:19-21`. Give the turn an MCP config, a list of allowed tools and more than one turn (`direct_ate_turn.go:50-60`). Give the homelab pool a model and a prompt (`projects/bosun/deploy/values.yaml:105-114`). Route the server to it with `serverAgents` in the bridge policy (`projects/factory/discord/policy.go:22-23`). Correct the prompt's "You have no tools" for that pool only.
 - **Done when:** the built-in tools stay off, by test; the default pool's command is unchanged, by test; one real page passes at 390 px with its screenshots in the turn record; a bad page is repaired in the same turn; the spend stays under the 2 USD cap.
-- **Depends on:** Joe's answer (5b), 18, 19. **Parallel with:** 21 to 26. **Size:** medium.
+- **Depends on:** Joe's answer (5b), 18, 19, HOME-2501. **Parallel with:** 21 to 26. **Size:** medium.
+- **Tickets that exist:** HOME-2501 owns the MCP configuration of a Bosun turn. Only the server that an atespace is named for gets the MCP servers of its pool (HOME-1936, `projects/factory/discord/mcp_servers.go:23-31`). HOME-2502 has the same route for Joe's server, and its choice about `personal-mcp` is Joe's. Read both before the brief for 20. Land HOME-2501 first, or do its work in 20 and close it there.
 - **Live change:** yes, in one server. Remove the server from the pool's list to go back. **Gated:** yes, if it edits the text or a live test of `HOME-2535-1` (`projects/bosun/INVARIANTS.yaml:46-51`).
 
 ### Track E: images in chat
@@ -314,7 +317,7 @@ flowchart LR
   f19 --> add[24, 25, 26]
 ```
 
-20 also needs Joe's answer. 21, 22 and 23 stand outside both graphs: 21 needs only the tokens, 22 needs 21, and 23 needs the tokens, the guide and 06.
+20 also needs Joe's answer and HOME-2501. 21, 22 and 23 stand outside both graphs: 21 needs only the tokens, 22 needs 21, and 23 needs the tokens, the guide and 06.
 
 After the tokens, the longest path has eight steps: 03, 05, 06, 07, 12, 13, 19 and 20.
 
@@ -364,10 +367,10 @@ The design lead answered these on 2026-12-25. Each is a routine design choice in
 
 ### b. Only Joe can decide
 
-**Does Bosun get its artifact tools back, and where?** The v2 cutover removed them. The choice to restore lost features or remove the idle pools is still open. The exit check of phase 2 needs an answer. Only 20 waits for it.
+**Does Bosun get its artifact tools back, and where?** The v2 cutover removed them. The choice to restore lost features or remove the idle pools is still open. The exit check of phase 2 needs an answer. Only 20 waits for it. The tracker has the question as HOME-2611.
 
-1. **Joe's own server first (recommended).** The homelab pool has its own atespace, so the service can admit one server. The other servers follow after a week of good pages.
-2. **All servers at once.** They share one atespace today, and the model names the server in the call (`artifacts/artifacts.go:69-77`). The service cannot check it, so text in one server could write a page into another. This needs a new check first.
+1. **Joe's own server first (recommended).** The homelab pool has its own atespace, so the service can admit one server. This follows the rule of HOME-1936: only the server that an atespace is named for gets MCP servers. The other servers follow after a week of good pages.
+2. **All servers at once.** They share one atespace today, and the model names the server in the call (`artifacts/artifacts.go:69-77`). The service cannot check it, so text in one server could write a page into another. This breaks the rule of HOME-1936 and needs a new check first.
 3. **No tools. Bosun writes a page as a fenced block, and the bridge puts it.** This keeps the turn as it is. Bosun does not see its screenshots, so the exit check must change.
 4. **No Bosun pages in phase 2.** The kit serves pages that sessions make through CI. The service stays off until Roam.
 
@@ -382,7 +385,6 @@ If the answer is 1 or 2, `HOME-2535-1` can stay true, because it forbids Claude 
 - If the back button and a `#` address work for a sheet in that sandbox.
 - The host variables of the chat bridge. T3 Code's tool text names most of them. No file in the repository does.
 - How many published pages load `house-1` or `house-2`.
-- The merge state of phase 1. I found no open pull request, and `projects/shared/design-system/` was not on main.
 
 ## 6. Risks that the plan does not list
 
@@ -400,3 +402,4 @@ If the answer is 1 or 2, `HOME-2535-1` can stay true, because it forbids Claude 
 | A strict lint refuses a good page | Each fault names its rule. Count refusals by rule in the first week |
 | A put with a fault removes a good live page | 17 checks first, so the old page stays |
 | Two agents edit the bosun values file at the same time | 01, 04, 18, 20, 21 and 22 touch it. Land them one at a time |
+| 20 repeats work that HOME-2501 owns, or turns on the route of HOME-2502 before Joe decides it | Read both tickets and the state of main before the brief for 20 |
