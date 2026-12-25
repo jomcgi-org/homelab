@@ -6,12 +6,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { contrast } from "../../tools/colour.mjs";
 import { HOSTS } from "./chat-host.mjs";
-import { RULES, SHARES, strokeOf, VIEWS } from "./marker.mjs";
+import { DEEPER, EDGES, LOOKS, SHARES, strokeOf, VIEWS } from "./marker.mjs";
 
 const THEMES = ["light", "dark"];
 
 test("the title and the claim have one stroke", () => {
-  assert.equal(RULES[".claim em"], RULES[".hero h1 em"]);
+  assert.equal(LOOKS[".claim em"], LOOKS[".hero h1 em"]);
+  // The stops count from the end of the box, which is lower in the text font.
+  assert.deepEqual(
+    EDGES[".claim em"].map((edge) => edge.toFixed(3)),
+    EDGES[".hero h1 em"].map((edge) => (edge + DEEPER).toFixed(3)),
+  );
   assert.deepEqual(SHARES, { light: 0.24, dark: 0.3 });
 });
 

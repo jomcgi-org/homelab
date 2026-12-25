@@ -23,6 +23,29 @@ export const RULES = Object.fromEntries(
   }),
 );
 
+const STOPS =
+  /transparent ([\d.]+)em,\s+var\(--stroke\) \1em ([\d.]+)em,\s+transparent \2em/;
+
+/** Where the stroke starts and ends in each rule, in em over the end of the box. */
+export const EDGES = Object.fromEntries(
+  Object.entries(RULES).map(([selector, rule]) => [
+    selector,
+    STOPS.exec(rule).slice(1).map(Number),
+  ]),
+);
+
+/** The rules without their stops. */
+export const LOOKS = Object.fromEntries(
+  Object.entries(RULES).map(([selector, rule]) => [
+    selector,
+    rule.replace(STOPS, ""),
+  ]),
+);
+
+/** How much more the text font has under its baseline than the title font, in
+    em. marker.browser.test.mjs measures it. */
+export const DEEPER = 0.065;
+
 /** The share of the focal hue in each theme, from the rule of the title. */
 export const SHARES = Object.fromEntries(
   [
