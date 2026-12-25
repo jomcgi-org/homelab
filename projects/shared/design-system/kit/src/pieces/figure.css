@@ -1,0 +1,53 @@
+/* Figure: figure.figure > figcaption.claim, a chart, p.source. The claim is the
+   finding in 8 to 14 words, with its numbers. The source line holds the
+   source, the metric, the units and the dates. Two figures side by side on a
+   wide page: div.grid.two > figure.figure. */
+:where(.figure) {
+  margin: 0;
+}
+.claim {
+  max-width: 56ch;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.claim + * {
+  margin-top: calc(var(--u) * 4);
+}
+.source {
+  margin-top: calc(var(--u) * 3);
+  font-size: var(--fact-size);
+  line-height: 1.45;
+  color: var(--ink2);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(var(--u) * 10);
+}
+.section-body > :is(.figure, .grid) + :is(.figure, .grid) {
+  margin-top: calc(var(--u) * 10);
+}
+/* The frames start on one line, also when one claim is longer. */
+@container page (width >= 760px) {
+  .grid.two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 calc(var(--u) * 20);
+  }
+  .grid.two > .figure:has(> .chart) {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    align-items: start;
+  }
+  .grid.two .claim {
+    align-self: end;
+  }
+}
+@media print {
+  .figure {
+    break-inside: avoid;
+  }
+}
