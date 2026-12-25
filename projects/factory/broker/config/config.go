@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -128,38 +127,29 @@ type V2Grants struct {
 // meter, which adds the tenant and atespace budgets. Only the environment sets
 // it, because an older broker refuses a config file with an unknown key.
 type MeshMeter struct {
-	Endpoint       string // host:port of the meter
-	ChargeTokenURL string // mints one charge token for each call
-	CAFile         string // verifies the meter
-	TokenFile      string // projected token with the audience of the meter
-	MintTokenFile  string // projected token with the audience of the session mesh
-	Tenant         string
-	Holder         string // pod name, which the meter checks against the token
+	URL       string // of the admit and settle endpoints of the session mesh
+	TokenFile string // projected token with the audience of the session mesh
+	Tenant    string
 }
 
 // Enabled reports whether v2 calls go through the session mesh meter.
-func (m MeshMeter) Enabled() bool { return m.Endpoint != "" || m.ChargeTokenURL != "" }
+func (m MeshMeter) Enabled() bool { return m.URL != "" }
 
 func (c Config) validateMeshMeter() error {
 	m := c.MeshMeter
 	if !m.Enabled() {
 		return nil
 	}
-	for _, value := range []string{m.Endpoint, m.ChargeTokenURL, m.CAFile, m.TokenFile, m.MintTokenFile, m.Tenant, m.Holder} {
-		if value == "" {
-			return errors.New("the mesh meter needs MESH_METER_ENDPOINT, MESH_CHARGE_TOKEN_URL, MESH_METER_CA_FILE, MESH_METER_TOKEN_FILE, MESH_CHARGE_TOKEN_AUTH_FILE, MESH_METER_TENANT and POD_NAME")
-		}
+	if m.TokenFile == "" || m.Tenant == "" {
+		return errors.New("the mesh meter needs MESH_METER_URL, MESH_CHARGE_TOKEN_AUTH_FILE and MESH_METER_TENANT")
 	}
 	if c.V2Grants.DatabaseURL == "" {
 		return errors.New("the mesh meter needs the v2 grants database")
 	}
-	if host, port, err := net.SplitHostPort(m.Endpoint); err != nil || host == "" || port == "" {
-		return errors.New("MESH_METER_ENDPOINT must be host:port")
-	}
-	mint, err := url.Parse(m.ChargeTokenURL)
-	if err != nil || (mint.Scheme != "http" && mint.Scheme != "https") || mint.Host == "" || mint.Path == "" ||
-		mint.User != nil || mint.RawQuery != "" || mint.Fragment != "" {
-		return errors.New("MESH_CHARGE_TOKEN_URL must be an HTTP URL with a path")
+	mesh, err := url.Parse(m.URL)
+	if err != nil || (mesh.Scheme != "http" && mesh.Scheme != "https") || mesh.Host == "" || mesh.Path == "" ||
+		mesh.User != nil || mesh.RawQuery != "" || mesh.Fragment != "" {
+		return errors.New("MESH_METER_URL must be an HTTP URL with a path")
 	}
 	return nil
 }
@@ -373,17 +363,18 @@ func Load(path string, getenv func(string) string) (Config, error) {
 		"GITHUB_PRIVATE_KEY_FILE":   &cfg.GitHub.PrivateKeyFile,
 		"FACTORY_V2_DB_URL":         &cfg.V2Grants.DatabaseURL,
 
-		"MESH_METER_ENDPOINT":         &cfg.MeshMeter.Endpoint,
-		"MESH_CHARGE_TOKEN_URL":       &cfg.MeshMeter.ChargeTokenURL,
-		"MESH_METER_CA_FILE":          &cfg.MeshMeter.CAFile,
-		"MESH_METER_TOKEN_FILE":       &cfg.MeshMeter.TokenFile,
-		"MESH_CHARGE_TOKEN_AUTH_FILE": &cfg.MeshMeter.MintTokenFile,
+		"MESH_METER_URL":              &cfg.MeshMeter.URL,
+		"MESH_CHARGE_TOKEN_AUTH_FILE": &cfg.MeshMeter.TokenFile,
 		"MESH_METER_TENANT":           &cfg.MeshMeter.Tenant,
-		"POD_NAME":                    &cfg.MeshMeter.Holder,
 	} {
 		if v := strings.TrimSpace(getenv(key)); v != "" {
 			*target = v
 		}
+	}
+	if cfg.MeshMeter.URL == "" {
+		// An older chart names only the mint, which has the same parent path.
+		mint := strings.TrimSpace(getenv("MESH_CHARGE_TOKEN_URL"))
+		cfg.MeshMeter.URL = strings.TrimSuffix(mint, "/charge-token")
 	}
 	if cfg.Namespace == "" {
 		cfg.Namespace = strings.TrimSpace(getenv("POD_NAMESPACE"))

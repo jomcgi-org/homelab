@@ -644,34 +644,20 @@ def test_broker_mesh_meter_is_opt_in() -> None:
     # The switch adds to the pod and the policy and changes nothing else.
     added = {k: v for k, v in env(on).items() if k not in env(off)}
     assert env(off).items() <= env(on).items()
-    assert added.pop("POD_NAME")["valueFrom"] == {
-        "fieldRef": {"fieldPath": "metadata.name"}
-    }
     assert {k: v["value"] for k, v in added.items()} == {
-        "MESH_METER_ENDPOINT": "broker-meter.session-mesh.svc:50052",
-        "MESH_CHARGE_TOKEN_URL": "http://session-mesh-session-mesh.session-mesh.svc:4000/.mesh/meter/charge-token",
+        "MESH_METER_URL": "http://session-mesh-session-mesh.session-mesh.svc:4000/.mesh/meter",
         "MESH_METER_TENANT": "homelab",
-        "MESH_METER_CA_FILE": "/run/mesh-meter/ca.crt",
-        "MESH_METER_TOKEN_FILE": "/run/mesh-meter/meter-token",
         "MESH_CHARGE_TOKEN_AUTH_FILE": "/run/mesh-meter/mesh-token",
     }
     (volume,) = [v for v in pod(on)["volumes"] if v not in pod(off)["volumes"]]
     assert volume["projected"]["sources"] == [
         {
             "serviceAccountToken": {
-                "audience": "session-mesh-meter",
-                "expirationSeconds": 3600,
-                "path": "meter-token",
-            }
-        },
-        {
-            "serviceAccountToken": {
                 "audience": "session-mesh-service",
                 "expirationSeconds": 3600,
                 "path": "mesh-token",
             }
-        },
-        {"clusterTrustBundle": {"name": "session-mesh-bridge-ca", "path": "ca.crt"}},
+        }
     ]
     assert {
         "name": volume["name"],
@@ -684,13 +670,12 @@ def test_broker_mesh_meter_is_opt_in() -> None:
                 {
                     "matchLabels": {
                         "k8s:io.kubernetes.pod.namespace": "session-mesh",
-                        "app.kubernetes.io/name": app,
+                        "app.kubernetes.io/name": "session-mesh",
                     }
                 }
             ],
-            "toPorts": [{"ports": [{"port": port, "protocol": "TCP"}]}],
+            "toPorts": [{"ports": [{"port": "4000", "protocol": "TCP"}]}],
         }
-        for app, port in (("session-mesh", "4000"), ("broker-meter", "50052"))
     ]
     assert (
         _one(on, "ConfigMap", "factory-broker")["data"]

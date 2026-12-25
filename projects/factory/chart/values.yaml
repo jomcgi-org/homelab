@@ -73,18 +73,14 @@ broker:
     enabled: false
     dbSecret: factory-db-v2-broker-accounting
     defaultEstimateMicros: 50000
-  # Settle v2 calls through the session mesh meter, which adds the tenant and
+  # Settle v2 calls through the session mesh, whose meter adds the tenant and
   # atespace budgets to v2Grants. Before the switch the mesh must list the zone
-  # of the broker in extensions.meter.chargeTokenMintZones, the meter must list
-  # its ServiceAccount in tokenReview.brokerCallers, and the trust bundle must
-  # exist: without it the broker pod does not start.
+  # of the broker in extensions.meter.chargeTokenMintZones.
   meshMeter:
     enabled: false
     tenant: homelab
     namespace: session-mesh
-    meter: { service: broker-meter, port: 50052, tokenAudience: session-mesh-meter }
     mesh: { service: session-mesh-session-mesh, port: 4000, tokenAudience: session-mesh-service }
-    caTrustBundle: session-mesh-bridge-ca
   resources:
     requests:
       cpu: 50m

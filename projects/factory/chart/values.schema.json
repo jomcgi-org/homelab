@@ -138,9 +138,7 @@
             "enabled": { "type": "boolean" },
             "tenant": { "type": "string", "minLength": 1 },
             "namespace": { "type": "string", "minLength": 1 },
-            "meter": { "$ref": "#/$defs/meshService" },
-            "mesh": { "$ref": "#/$defs/meshService" },
-            "caTrustBundle": { "type": "string", "minLength": 1 }
+            "mesh": { "$ref": "#/$defs/meshService" }
           }
         },
         "resources": { "type": "object" }

@@ -65,7 +65,7 @@ spec:
     {{- end }}
     {{- with $b.meshMeter }}
     {{- if .enabled }}
-    # Charge tokens from the session mesh, and leases from its meter.
+    # Admission and settlement of v2 calls at the session mesh.
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .namespace }}
@@ -73,14 +73,6 @@ spec:
       toPorts:
         - ports:
             - port: {{ .mesh.port | quote }}
-              protocol: TCP
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .namespace }}
-            app.kubernetes.io/name: broker-meter
-      toPorts:
-        - ports:
-            - port: {{ .meter.port | quote }}
               protocol: TCP
     {{- end }}
     {{- end }}
