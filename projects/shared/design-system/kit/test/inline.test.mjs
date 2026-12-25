@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { check, viewsOf } from "../../tools/checks.mjs";
+import { contrast, mix } from "../../tools/colour.mjs";
 import { SOURCES, TOKENS } from "../build.mjs";
 import { BRIDGE, inline, LIMIT } from "../inline.mjs";
 import { HOSTS, NAMES } from "./chat-host.mjs";
@@ -45,12 +46,37 @@ test("the bridge has each role, from the host or with its two house values", () 
   );
   const own = Object.fromEntries(rootOf(roles));
   for (const [name, value] of Object.entries(bridge)) {
-    const host = /^var\(--([\w-]+)\)$/.exec(value)?.[1];
-    if (host)
+    const read = [...value.matchAll(/var\(--([\w-]+)\)/g)].map((m) => m[1]);
+    for (const host of read)
       for (const { variables } of Object.values(HOSTS))
         assert.ok(host in variables, `${name} reads --${host}`);
-    else assert.equal(value, own[name], name);
+    if (!read.length) assert.equal(value, own[name], name);
   }
+});
+
+/** The colour of a bridge value on a host: one variable, or a mix of two. */
+function colourOn(value, variables) {
+  const one = /^var\(--([\w-]+)\)$/.exec(value);
+  if (one) return variables[one[1]];
+  const [, top, share, under] =
+    /^color-mix\(in srgb, var\(--([\w-]+)\) (\d+)%, var\(--([\w-]+)\)\)$/.exec(
+      value,
+    );
+  return mix(variables[under], variables[top], share / 100);
+}
+
+test("a hairline shows on the card and on the ground of both hosts", () => {
+  for (const { variables } of Object.values(HOSTS)) {
+    const hairline = colourOn(bridge["--hairline"], variables);
+    for (const ground of [variables.card, variables.background]) {
+      const ratio = contrast(hairline, ground);
+      const line = `${hairline} on ${ground}: ${ratio.toFixed(2)}`;
+      assert.ok(ratio >= 1.2 && ratio < 1.6, line);
+    }
+  }
+  // The border of the dark host is too faint for a gridline.
+  const { border, card } = HOSTS.dark.variables;
+  assert.ok(contrast(border, card) < 1.1);
 });
 
 test("the kit and the host share one name, the mono font", () => {
@@ -66,10 +92,10 @@ test("the data colours and the state words pass their gates on both hosts", () =
   const ofHost = (scheme) =>
     Object.fromEntries(
       Object.entries(bridge)
-        .filter(([, value]) => value.startsWith("var(") && !/font/.test(value))
+        .filter(([, value]) => value.includes("var(") && !/font/.test(value))
         .map(([name, value]) => [
           name.slice(2),
-          HOSTS[scheme].variables[value.slice(6, -1)],
+          colourOn(value, HOSTS[scheme].variables),
         ]),
     );
   const views = viewsOf(JSON.parse(read("../tokens/tokens.json")));
