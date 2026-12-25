@@ -4,176 +4,145 @@ package meshmeter
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"strings"
 	"time"
-
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/backoff"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/keepalive"
-
-	"github.com/jomcgi/homelab/projects/factory/broker/config"
 )
-
-func dial(cfg config.MeshMeter) (*grpc.ClientConn, error) {
-	if _, err := loadCA(cfg.CAFile); err != nil {
-		return nil, err
-	}
-	return grpc.NewClient(cfg.Endpoint,
-		grpc.WithTransportCredentials(caFile{credentials.NewTLS(nil), cfg.CAFile}),
-		grpc.WithPerRPCCredentials(tokenFile(cfg.TokenFile)),
-		grpc.WithNoProxy(),
-		grpc.WithDisableServiceConfig(),
-		// The default waits up to two minutes before it connects again.
-		grpc.WithConnectParams(grpc.ConnectParams{
-			Backoff:           backoff.Config{BaseDelay: 100 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: 2 * time.Second},
-			MinConnectTimeout: callLimit,
-		}),
-		// A gRPC server refuses pings more often than each five minutes. The
-		// timeout also closes a connection that no longer carries packets.
-		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 6 * time.Minute, Timeout: callLimit}),
-	)
-}
-
-func loadCA(path string) (*x509.CertPool, error) {
-	pem, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read the meter CA: %w", err)
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, errors.New("the meter CA file has no certificate")
-	}
-	return pool, nil
-}
-
-// caFile verifies the meter with the CA file as it is at each handshake, so a
-// new CA needs no restart.
-type caFile struct {
-	credentials.TransportCredentials
-	path string
-}
-
-func (c caFile) ClientHandshake(ctx context.Context, authority string, conn net.Conn) (net.Conn, credentials.AuthInfo, error) {
-	pool, err := loadCA(c.path)
-	if err != nil {
-		return nil, nil, err
-	}
-	return credentials.NewTLS(&tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}).ClientHandshake(ctx, authority, conn)
-}
-
-func (c caFile) Clone() credentials.TransportCredentials {
-	return caFile{c.TransportCredentials.Clone(), c.path}
-}
-
-// tokenFile sends the projected token as it is at each call. The kubelet
-// replaces the file before the token expires.
-type tokenFile string
-
-func (f tokenFile) read() (string, error) {
-	raw, err := os.ReadFile(string(f))
-	if err != nil {
-		return "", fmt.Errorf("read the projected token: %w", err)
-	}
-	token := strings.TrimSpace(string(raw))
-	if token == "" {
-		return "", errors.New("the projected token is empty")
-	}
-	return token, nil
-}
-
-func (f tokenFile) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
-	token, err := f.read()
-	if err != nil {
-		return nil, err
-	}
-	return map[string]string{"authorization": "Bearer " + token}, nil
-}
-
-func (tokenFile) RequireTransportSecurity() bool { return true }
-
-func mintClient() *http.Client {
-	return &http.Client{
-		// No proxy: the request carries a service credential.
-		Transport:     &http.Transport{MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
 
 type subject struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id"`
 }
 
-type unitLimit struct {
-	UnitKind string `json:"unit_kind"`
-	MaxUnits uint64 `json:"max_units"`
+type costBasis struct {
+	Model            string `json:"model"`
+	CredentialSource string `json:"credential_source"`
 }
 
-type mintRequest struct {
-	Subjects     []subject   `json:"subjects"`
-	Limits       []unitLimit `json:"limits"`
-	ActorUID     string      `json:"actor_uid"`
-	ActivationID string      `json:"activation_id"`
-	SessionID    string      `json:"session_id"`
-	RequestID    string      `json:"request_id"`
-	TraceID      string      `json:"trace_id"`
-	TTLSeconds   int         `json:"ttl_seconds"`
+type admitRequest struct {
+	Subjects       []subject `json:"subjects"`
+	UnitKind       string    `json:"unit_kind"`
+	EstimatedUnits int64     `json:"estimated_units"`
+	RequestID      string    `json:"request_id"`
+	ActorUID       string    `json:"actor_uid"`
+	ActivationID   string    `json:"activation_id"`
+	SessionID      string    `json:"session_id"`
+	TraceID        string    `json:"trace_id"`
+	CostBasis      costBasis `json:"cost_basis"`
+	TTLSeconds     int       `json:"ttl_seconds"`
 }
 
-// mintToken gets the charge token of c from the session mesh. A token that is
-// not used reserves nothing, so a failure leaves nothing to undo.
-func (m *Meter) mintToken(ctx context.Context, c *call) error {
-	credential, err := tokenFile(m.mintTokenFile).read()
+type admission struct {
+	Allowed      bool   `json:"allowed"`
+	Handle       string `json:"handle"`
+	GrantedUnits int64  `json:"granted_units"`
+}
+
+type tokens struct {
+	Input  int64 `json:"input_tokens"`
+	Cached int64 `json:"cached_tokens"`
+	Output int64 `json:"output_tokens"`
+}
+
+// settleRequest names the call by its handle, or by the request ID of an
+// admission without an answer.
+type settleRequest struct {
+	Handle         string  `json:"handle,omitempty"`
+	IdempotencyKey string  `json:"idempotency_key,omitempty"`
+	ActualUnits    *int64  `json:"actual_units"`
+	Uncertain      bool    `json:"uncertain"`
+	Tokens         *tokens `json:"tokens,omitempty"`
+}
+
+// statusError is an answer of the session mesh other than 200.
+type statusError struct {
+	action, body string
+	code         int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("session mesh %s: status %d: %q", e.action, e.code, e.body)
+}
+
+// answered returns the status of an answer, and zero without one.
+func answered(err error) int {
+	var status *statusError
+	if errors.As(err, &status) {
+		return status.code
+	}
+	return 0
+}
+
+// final reports an answer that no retry can change. A server error and a lost
+// answer say nothing about what the session mesh holds.
+func final(err error) bool {
+	code := answered(err)
+	return code != 0 && code < http.StatusInternalServerError
+}
+
+func httpClient() *http.Client {
+	return &http.Client{
+		// No proxy: the request carries a service credential.
+		Transport:     &http.Transport{MaxIdleConnsPerHost: 8, MaxConnsPerHost: 64, IdleConnTimeout: 30 * time.Second},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// errCredential ends a request before it is sent.
+var errCredential = errors.New("the projected token is not readable")
+
+// credential reads the projected token as it is at each call. The kubelet
+// replaces the file before the token expires.
+func credential(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errCredential, err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return "", fmt.Errorf("%w: it is empty", errCredential)
+	}
+	return token, nil
+}
+
+func (m *Meter) post(ctx context.Context, action string, in, out any) error {
+	token, err := credential(m.tokenFile)
 	if err != nil {
 		return err
-	}
-	in := mintRequest{
-		Limits:   []unitLimit{{unitKind, c.units}},
-		ActorUID: c.actor.ActorUID, ActivationID: c.actor.ActorUID, SessionID: c.actor.ActorName,
-		RequestID: c.id, TraceID: c.traceID, TTLSeconds: int(leaseTime.Seconds()),
-	}
-	for _, s := range m.subjects(c) {
-		in.Subjects = append(in.Subjects, subject{s.Kind, s.Id})
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.mintURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.url+"/"+action, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+credential)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := m.mint.Do(req)
+	resp, err := m.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("mint a charge token: %w", err)
+		return fmt.Errorf("session mesh %s: %w", action, err)
 	}
 	defer resp.Body.Close()
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
-		return fmt.Errorf("mint a charge token: %w", err)
+		return fmt.Errorf("session mesh %s: %w", action, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		// The session mesh answers with a fixed reason, never with input.
-		return fmt.Errorf("mint a charge token: status %d: %.200q", resp.StatusCode, answer)
+		return &statusError{action: action, code: resp.StatusCode, body: string(answer[:min(len(answer), 200)])}
 	}
-	var out struct {
-		ChargeToken string `json:"charge_token"`
+	if out == nil {
+		return nil
 	}
-	if err := json.Unmarshal(answer, &out); err != nil || out.ChargeToken == "" {
-		return errors.New("mint a charge token: the answer has no token")
+	if err := json.Unmarshal(answer, out); err != nil {
+		return fmt.Errorf("session mesh %s: the answer is not JSON", action)
 	}
-	c.token = out.ChargeToken
 	return nil
 }

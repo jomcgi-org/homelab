@@ -55,8 +55,9 @@ settle before it stops. [Settlement](v2grants/settle.go)
 ### Budgets of the session mesh meter
 
 `broker.meshMeter.enabled` (off by default) sends the reservations of v2 calls
-through `broker-meter`. The meter adds a tenant and an atespace budget to the
-limits of the grant, and uses the same `factory_v2` functions.
+to the session mesh. Its meter, `broker-meter`, adds a tenant and an atespace
+budget to the limits of the grant, and uses the same `factory_v2` functions.
+The session mesh owns the reservation, its journal and each retry at the meter.
 [Client](meshmeter/meter.go)
 
 ```mermaid
@@ -65,20 +66,20 @@ sequenceDiagram
   participant S as session-mesh
   participant M as broker-meter
   participant P as provider
-  B->>S: POST /.mesh/meter/charge-token
-  S-->>B: mesh-charge+jwt, one hour
-  B->>M: Reserve the estimate
-  B->>M: Settle, not final: register the attempt
+  B->>S: POST /.mesh/meter/admit, with the estimate
+  S->>M: Reserve, then register the attempt
+  S-->>B: handle
   B->>P: model call
-  B->>M: Settle, final: cost, or uncertain
+  B->>S: POST /.mesh/meter/settle: handle, and cost or uncertain
+  S->>M: Settle, final
 ```
 
-| Result | What the broker does |
+| Result | What happens |
 | --- | --- |
 | A budget, the grant or its concurrency has no room | 429 with reason `budget_exceeded` |
-| The mesh or the meter does not answer in 5 seconds | 503, and no provider call |
-| A settle gets no answer | Tries again in the background for up to one hour, and in the drain after SIGTERM |
-| The cost is above the estimate | Charges the rest as a second reservation. If the budget refuses it for two minutes, the broker logs the cost and drops it |
+| The mesh does not answer in 5 seconds, or its meter is away | 503, and no provider call. The broker releases in the background what the mesh may hold |
+| A settle gets no answer or a 5xx | The broker tries again in the background for up to one hour, and in the drain after SIGTERM |
+| The cost is above the estimate | The session mesh charges the rest as a second reservation and keeps it in its journal until the meter confirms it |
 | The broker stops without a drain | The meter ends the lease after one hour and counts the estimate as spent |
 
 Before you turn it on:
@@ -90,6 +91,5 @@ Before you turn it on:
    with zero never refills.
 2. Map the ServiceAccount of the broker to a mesh zone in `ate-bridge`, and list
    that zone in `extensions.meter.chargeTokenMintZones` of `session-mesh`.
-3. List the ServiceAccount in `tokenReview.brokerCallers` of `broker-meter`.
-4. Check that the ClusterTrustBundle `session-mesh-bridge-ca` exists. Without it
-   the broker pod does not start.
+3. Check that the live `session-mesh` serves `/.mesh/meter/admit`. An older
+   version answers 404, and then each v2 call ends with a 503.

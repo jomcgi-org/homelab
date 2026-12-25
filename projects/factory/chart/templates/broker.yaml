@@ -404,23 +404,12 @@ spec:
             {{- end }}
             {{- if $meter.enabled }}
             # Environment, not config.yaml: an older broker refuses unknown keys.
-            - name: MESH_METER_ENDPOINT
-              value: {{ printf "%s.%s.svc:%d" $meter.meter.service $meter.namespace (int $meter.meter.port) | quote }}
-            - name: MESH_CHARGE_TOKEN_URL
-              value: {{ printf "http://%s.%s.svc:%d/.mesh/meter/charge-token" $meter.mesh.service $meter.namespace (int $meter.mesh.port) | quote }}
+            - name: MESH_METER_URL
+              value: {{ printf "http://%s.%s.svc:%d/.mesh/meter" $meter.mesh.service $meter.namespace (int $meter.mesh.port) | quote }}
             - name: MESH_METER_TENANT
               value: {{ $meter.tenant | quote }}
-            - name: MESH_METER_CA_FILE
-              value: /run/mesh-meter/ca.crt
-            - name: MESH_METER_TOKEN_FILE
-              value: /run/mesh-meter/meter-token
             - name: MESH_CHARGE_TOKEN_AUTH_FILE
               value: /run/mesh-meter/mesh-token
-            # The meter binds each lease to the pod in the projected token.
-            - name: POD_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
             {{- end }}
           ports:
             - name: relay
@@ -505,16 +494,9 @@ spec:
           projected:
             sources:
               - serviceAccountToken:
-                  audience: {{ $meter.meter.tokenAudience | quote }}
-                  expirationSeconds: 3600
-                  path: meter-token
-              - serviceAccountToken:
                   audience: {{ $meter.mesh.tokenAudience | quote }}
                   expirationSeconds: 3600
                   path: mesh-token
-              - clusterTrustBundle:
-                  name: {{ $meter.caTrustBundle | quote }}
-                  path: ca.crt
         {{- end }}
         {{- if $github }}
         - name: github-app

@@ -339,7 +339,6 @@ func TestV2GrantsConfig(t *testing.T) {
 func TestMeshMeterConfig(t *testing.T) {
 	env := map[string]string{
 		"FACTORY_V2_DB_URL": "postgres://factory_broker_accounting@127.0.0.1/factory_v2",
-		"POD_NAME":          "broker-0",
 	}
 	load := func() (Config, error) {
 		return Load(write(t, "broker.yaml", "namespace: factory\n"), func(k string) string { return env[k] })
@@ -347,29 +346,16 @@ func TestMeshMeterConfig(t *testing.T) {
 	if cfg, err := load(); err != nil || cfg.MeshMeter.Enabled() {
 		t.Fatalf("the mesh meter must be off by default: %+v, %v", cfg.MeshMeter, err)
 	}
-	for k, v := range map[string]string{
-		"MESH_METER_ENDPOINT":         "broker-meter.session-mesh.svc:50052",
-		"MESH_CHARGE_TOKEN_URL":       "http://session-mesh.session-mesh.svc:4000/.mesh/meter/charge-token",
-		"MESH_METER_CA_FILE":          "/ca",
-		"MESH_METER_TOKEN_FILE":       "/meter",
-		"MESH_CHARGE_TOKEN_AUTH_FILE": "/mint",
-	} {
-		env[k] = v
-	}
-	want := MeshMeter{
-		Endpoint: env["MESH_METER_ENDPOINT"], ChargeTokenURL: env["MESH_CHARGE_TOKEN_URL"],
-		CAFile: "/ca", TokenFile: "/meter", MintTokenFile: "/mint", Tenant: "homelab", Holder: "broker-0",
-	}
+	const mesh = "http://session-mesh.session-mesh.svc:4000/.mesh/meter"
+	env["MESH_METER_URL"] = mesh
+	env["MESH_CHARGE_TOKEN_AUTH_FILE"] = "/mesh"
+	want := MeshMeter{URL: mesh, TokenFile: "/mesh", Tenant: "homelab"}
 	if cfg, err := load(); err != nil || cfg.MeshMeter != want {
 		t.Fatalf("mesh meter = %+v, %v, want %+v", cfg.MeshMeter, err, want)
 	}
 	for key, bad := range map[string][]string{
-		"MESH_METER_ENDPOINT":         {"", "broker-meter", ":50052", "https://broker-meter:50052"},
-		"MESH_CHARGE_TOKEN_URL":       {"", "http://mesh:4000", "mesh:4000/path", "http://u:p@mesh/path", "http://mesh/path?x=1"},
-		"MESH_METER_CA_FILE":          {""},
-		"MESH_METER_TOKEN_FILE":       {""},
+		"MESH_METER_URL":              {"http://mesh:4000", "mesh:4000/path", "http://u:p@mesh/path", "http://mesh/path?x=1"},
 		"MESH_CHARGE_TOKEN_AUTH_FILE": {""},
-		"POD_NAME":                    {""},
 		"FACTORY_V2_DB_URL":           {""},
 	} {
 		good := env[key]
@@ -380,5 +366,20 @@ func TestMeshMeterConfig(t *testing.T) {
 			}
 		}
 		env[key] = good
+	}
+
+	// During a rollout the pod can still have the environment of the old chart.
+	delete(env, "MESH_METER_URL")
+	for k, v := range map[string]string{
+		"MESH_CHARGE_TOKEN_URL": mesh + "/charge-token",
+		"MESH_METER_ENDPOINT":   "broker-meter.session-mesh.svc:50052",
+		"MESH_METER_CA_FILE":    "/ca",
+		"MESH_METER_TOKEN_FILE": "/meter",
+		"POD_NAME":              "broker-0",
+	} {
+		env[k] = v
+	}
+	if cfg, err := load(); err != nil || cfg.MeshMeter != want {
+		t.Fatalf("mesh meter of the old chart = %+v, %v, want %+v", cfg.MeshMeter, err, want)
 	}
 }

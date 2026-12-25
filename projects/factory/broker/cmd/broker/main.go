@@ -155,10 +155,7 @@ func run(logger *slog.Logger) error {
 			}
 			var grants v2Grants = store
 			if cfg.MeshMeter.Enabled() {
-				meter, err := meshmeter.New(cfg.MeshMeter, store, logger)
-				if err != nil {
-					return fmt.Errorf("mesh meter: %w", err)
-				}
+				meter := meshmeter.New(cfg.MeshMeter, store, logger)
 				defer meter.Close()
 				grants = meter
 			}
