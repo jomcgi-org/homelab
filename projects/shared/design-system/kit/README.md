@@ -619,6 +619,10 @@ The value of a column or a bar fades in at the end of its growth.
   the roll ends.
 - **No script for Arrive.** It is a rule of `motion.css`, so it runs at the first
   paint. A page whose script did not come arrives too.
+- **Arrive runs once.** When the first arrival ends, the script turns the rule off
+  with one sheet in `document.adoptedStyleSheets`. A block that a host adds, puts
+  in or shows later is there at once. On a page with no script such a block
+  arrives.
 - **What the reader has seen stays.** The script draws a chart and a meter, so
   they always start empty. A number or a route is in the page before the script.
   If it is in the window when the script starts after the first paint, it stays as
@@ -626,6 +630,9 @@ The value of a column or a bar fades in at the end of its growth.
 - **When.** A draw starts when 35% of its part is in the window. A part that is
   higher than the window starts when it fills 35% of the window. Until then the
   part has its frame and no marks. A page in a hidden tab starts when it shows.
+- **In a frame.** In a frame that is higher than the screen, a draw starts when
+  160 px of its part are in view, or 35% of the part or of the screen if that is
+  less.
 - **Once.** A part draws once in a view of the page. A new width or new data does
   not draw it again. A new drawing during the draw goes on from the same time, for
   example when a font comes late. A part with no data has no draw, and its chart

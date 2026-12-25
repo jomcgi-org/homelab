@@ -113,14 +113,17 @@
 
   &[data-motion="plotted"] {
     /* Arrive: the blocks of the first screen come in reading order, the h1
-       first. It needs no script. The last one is there at 350 ms. */
+       first. It needs no script. The last one is there at 350 ms. After that
+       plotted.js gives the name "none", so no later block arrives. */
+    --arrive: arrive;
     @media (prefers-reduced-motion: no-preference) {
       .hero > *,
       .section:nth-of-type(-n + 2) > .section-head,
       .section:nth-of-type(-n + 2)
         > .section-body
         > :not(.answer, .why, .fail, .chart) {
-        animation: arrive var(--m-base) var(--e-out) var(--at, 150ms) backwards;
+        animation: var(--m-base) var(--e-out) var(--at, 150ms) backwards;
+        animation-name: var(--arrive);
 
         /* With no animation here, the page would arrive again after paper. */
         @media print {

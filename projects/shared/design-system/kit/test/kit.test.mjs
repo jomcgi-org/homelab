@@ -115,8 +115,16 @@ test("src/ and pages/ have no colour literal and no inline style", () => {
   for (const folder of ["pieces", "grammar"])
     for (const file of SOURCES[folder])
       assert.deepEqual(cssFaults(read(`src/${folder}/${file}`)), [], file);
+  // plotted.js turns Arrive off with one sheet, and nothing else sets a style.
+  const known = {
+    "plotted.js": ["the script sets a style: adoptedStyleSheets"],
+  };
   for (const file of SOURCES.script)
-    assert.deepEqual(scriptFaults(read(`src/script/${file}`)), [], file);
+    assert.deepEqual(
+      scriptFaults(read(`src/script/${file}`)),
+      known[file] ?? [],
+      file,
+    );
   assert.ok(pages.length);
   for (const [file, html] of pages)
     assert.deepEqual(pageFaults(html), [], file);
