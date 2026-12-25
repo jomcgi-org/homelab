@@ -97,6 +97,24 @@ numbers:
 
 A Bazel test adds `//projects/shared/design-system/check` to its `data`.
 
+### The picture of the phone
+
+Chromium draws a picture that is higher than its window without the touch
+screen, so `hover: none` and `pointer: coarse` do not match in it. So on the
+phone, the window gets the height of the page for one picture, and then its own
+height again. The screenshots, the `screens` and `dead-space` use that picture.
+
+These pages keep a picture without the touch styles:
+
+- A page that changes its height with the window, such as one with `vh`. The
+  window grows once, and the library does not follow the page.
+- In `checkPage`, a page that is wider than the window or higher than 30,000 px.
+  Its window does not grow.
+
+`checkPage` first takes the picture without the touch styles and collects the
+faults of the checks from `console` on. So an image or an error that only the
+higher window brings is no fault.
+
 ### A page with files of its own
 
 `checkPage` takes one HTML text and refuses each file that is not a library.
@@ -128,10 +146,9 @@ The checks, the states, the result and the options `fonts`, `tick`,
   when it resolves, so a page can load its data first. The time limit of the
   state includes it.
 - `maxFaults` replaces the bound of 200 faults.
-- On the phone, the window gets the height of the page for the picture.
-  Chromium draws a picture that is higher than its window without the touch
-  screen, so `hover: none` and `pointer: coarse` do not match in it. A page
-  whose height follows the window (`vh`) keeps the picture of `checkPage`.
+- The checks from `console` on also have the faults that the higher window of
+  [the picture of the phone](#the-picture-of-the-phone) brings.
+- The window of a page over 30,000 px grows to the height of its picture.
 
 A fault has these fields:
 
@@ -211,8 +228,6 @@ These parts of a page are exempt:
   for a reader can break without a hyphen here, and then it is a fault.
 - Chromium does not break a path after a slash by itself. A `wbr` element after
   the slash lets it break there.
-- The phone picture of `checkPage`, and so its `dead-space` check, does not have
-  the styles of `hover: none` and `pointer: coarse`. The other checks have them.
 - An animation that a script draws frame by frame has no end that the library
   can find. The library measures it where it is.
 
