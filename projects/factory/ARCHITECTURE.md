@@ -299,7 +299,7 @@ HOME-1458). No v2 turn has it, because no turn reaches `factory-run`
 No factory turn reads or writes Hindsight (HOME-1717). Bosun has a separate
 instance ([hindsight-discord](../hindsight-discord/README.md)). Both instances
 run Hindsight 1.2.1. They embed text with `mongodb/voyage-4-large` and rank a
-recall with `typesafe/jev-1.14`, both through OpenRouter.
+recall with `typesafe/jev-1.16`, both through OpenRouter.
 [Factory memory](memory.md) has the bank configuration, the
 [recovery](memory.md#memory-recovery) steps and the steps to embed the bank
 again.

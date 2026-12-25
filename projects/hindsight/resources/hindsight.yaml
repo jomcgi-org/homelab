@@ -171,7 +171,7 @@ spec:
                   key: api-key
             - name: HINDSIGHT_API_EMBEDDINGS_OPENAI_EXTRA_BODY
               value: '{"provider": {"data_collection": "deny"}}'
-            # Decision model: TypeSafe Jev 1.14 through OpenRouter's System
+            # Decision model: TypeSafe Jev 1.16 through OpenRouter's System
             # One endpoint (<base>/v1/systemone), on the same key. It ranks
             # recall and settles consolidation, reflect and page judgments
             # (HOME-182). No local fallback: a recall fails while it is
@@ -181,7 +181,7 @@ spec:
             - name: HINDSIGHT_API_DECISION_MODEL_BASE_URL
               value: https://openrouter.ai/api
             - name: HINDSIGHT_API_DECISION_MODEL_MODEL
-              value: typesafe/jev-1.14
+              value: typesafe/jev-1.16
             - name: HINDSIGHT_API_DECISION_MODEL_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -305,7 +305,7 @@ spec:
             - name: EMBEDDINGS_EXTRA_BODY
               value: '{"provider": {"data_collection": "deny"}}'
             - name: DECISION_MODEL
-              value: typesafe/jev-1.14
+              value: typesafe/jev-1.16
             - name: DECISION_MODEL_BASE_URL
               value: https://openrouter.ai/api
           securityContext:
