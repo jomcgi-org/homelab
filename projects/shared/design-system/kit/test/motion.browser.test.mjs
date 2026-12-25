@@ -57,6 +57,8 @@ async function ready({ page, target, twice }, options, html = page) {
     await control.click();
     await settled(tab);
   }
+  // Sort and Wash move only what is near the window.
+  await control.scrollIntoViewIfNeeded();
   return { tab, control };
 }
 
@@ -199,6 +201,19 @@ test("the script sets no style and adds no element", async () => {
   }
 });
 
+/** The transform of a control under a real press. A transition that starts
+    gives a matrix from its first moment, so no time of the test counts. */
+async function pressOf(tab, control) {
+  await control.scrollIntoViewIfNeeded();
+  await control.hover();
+  await tab.mouse.down();
+  const transform = await control.evaluate(
+    (element) => getComputedStyle(element).transform,
+  );
+  await tab.mouse.up();
+  return transform;
+}
+
 test("without a level, and with reduced motion, nothing moves", async () => {
   for (const [name, input] of Object.entries(INPUTS))
     for (const [why, options, html] of [
@@ -207,14 +222,7 @@ test("without a level, and with reduced motion, nothing moves", async () => {
     ]) {
       const { tab, control } = await ready(input, options, html);
       await watch(tab);
-      // A real press, held down, then its click.
-      await control.scrollIntoViewIfNeeded();
-      await control.hover();
-      await tab.mouse.down();
-      const count = () => tab.evaluate(() => document.getAnimations().length);
-      assert.equal(await count(), 0, `${name}, ${why}: press`);
-      await tab.mouse.up();
-      assert.equal(await count(), 0, `${name}, ${why}: click`);
+      assert.equal(await pressOf(tab, control), "none", `${name}, ${why}`);
       const { moves } = await clicked(control);
       assert.deepEqual(moves, [], `${name}, ${why}`);
       assert.deepEqual(await tab.evaluate(() => globalThis.seen), [], name);
@@ -248,25 +256,63 @@ test("the setting of the reader counts while the page is open", async () => {
   assert.deepEqual(await marks(tab), []);
   assert.deepEqual((await clicked(control)).moves, []);
   assert.equal(await tab.locator("details[open]").count(), 0);
+  // The words that changed in the meantime are not a change now.
+  await watch(tab);
+  await tab.evaluate(() => {
+    for (const state of document.querySelectorAll(".state"))
+      state.textContent = "Merged";
+  });
   await set("no-preference");
+  await tab
+    .locator(".state")
+    .first()
+    .evaluate((element) => {
+      element.append("");
+    });
+  assert.deepEqual(await tab.evaluate(() => globalThis.seen), []);
   assert.equal((await clicked(control)).moves.length, 3);
 });
 
 test("a level that does not exist is Still, and the console says so", async () => {
-  const tab = await openPage("<!doctype html><title>Empty</title>", {
-    motion: true,
-  });
-  const errors = [];
-  tab.on("console", (message) => errors.push(message.text()));
-  await tab.setContent(
-    read("console.html").replace('data-motion="quiet"', 'data-motion="loud"'),
-  );
-  await tab.locator('[role="tab"]').first().waitFor();
-  const { moves } = await clicked(tab.locator('[role="tab"]').nth(1));
-  assert.deepEqual(moves, []);
-  assert.deepEqual(errors, [
-    'data-motion="loud" is not one of: quiet, plotted',
-  ]);
+  for (const level of ["loud", ""]) {
+    const tab = await openPage("<!doctype html><title>Empty</title>", {
+      motion: true,
+    });
+    const errors = [];
+    tab.on("console", (message) => errors.push(message.text()));
+    await tab.setContent(
+      read("console.html").replace(
+        'data-motion="quiet"',
+        `data-motion="${level}"`,
+      ),
+    );
+    const item = tab.locator('[role="tab"]').nth(1);
+    await item.waitFor();
+    assert.equal(await pressOf(tab, item), "none", level);
+    assert.equal(
+      await pressOf(tab, tab.locator(`${ROW}:visible`).first()),
+      "none",
+      level,
+    );
+    const { moves } = await clicked(tab.locator('[role="tab"]').first());
+    assert.deepEqual(moves, []);
+    assert.deepEqual(errors, [
+      `data-motion="${level}" is not one of: quiet, plotted`,
+    ]);
+  }
+});
+
+test("a page whose stylesheet has no tokens of motion is Still", async () => {
+  const html = read("console.html").replace(/<link rel="stylesheet".*?>/, "");
+  assert.doesNotMatch(html, /stylesheet/);
+  const tab = await openPage(html, { motion: true });
+  await watch(tab);
+  const row = tab.locator("details").first();
+  for (const open of [true, false, true, false]) {
+    await row.locator("summary").click();
+    assert.equal(await row.evaluate((element) => element.open), open);
+  }
+  assert.deepEqual(await tab.evaluate(() => globalThis.seen), []);
 });
 
 test("print ends each move", async () => {
@@ -297,6 +343,53 @@ test("the watchdog ends a move that does not end", async () => {
     assert.deepEqual(await marks(tab), [], name);
     await tab.context().close();
   }
+});
+
+test("the watchdog ends a wash, and a word that goes leaves no mark", async () => {
+  for (const [how, act, wait] of [
+    ["paused", () => {}, true],
+    ["hidden", (element) => (element.hidden = true)],
+    ["out of the page", (element) => element.remove()],
+  ]) {
+    const tab = await openPage("console.html", { motion: true, stopped: true });
+    const state = await tab.locator(".state").first().elementHandle();
+    const washed = () => state.evaluate((e) => "wash" in e.dataset);
+    await state.evaluate(async (element) => {
+      element.textContent = "Merged";
+      for (let i = 0; i < 9; i++) await null;
+      for (const animation of element.getAnimations()) animation.pause();
+    });
+    assert.equal(await washed(), true, how);
+    await state.evaluate(act);
+    if (wait) {
+      await tab.clock.runFor(1150);
+      assert.equal(await washed(), true, `${how}: it still waits`);
+    }
+    await tab.clock.runFor(wait ? 100 : 1250);
+    assert.equal(await washed(), false, how);
+    assert.deepEqual(await marks(tab), [], how);
+  }
+});
+
+test("a control that goes during its move leaves no mark", async () => {
+  for (const name of ["a tab", "a row that opens", "a row that closes"])
+    for (const act of [(e) => (e.hidden = true), (e) => e.remove()]) {
+      const { tab, control } = await ready(INPUTS[name], { stopped: true });
+      const own = await control.evaluateHandle(
+        (element) => element.closest("details") ?? element,
+      );
+      const left = () =>
+        own.evaluate((e) =>
+          ["fold", "slide"].filter((key) => key in e.dataset),
+        );
+      await clicked(control, 50);
+      assert.equal((await left()).length, 1, name);
+      await own.evaluate(act);
+      await tab.clock.runFor(900);
+      assert.deepEqual(await left(), [], name);
+      assert.deepEqual(await marks(tab), [], name);
+      await tab.context().close();
+    }
 });
 
 /** Runs in the page: the left end and the width of the rule of the pick. */
@@ -336,6 +429,21 @@ test("the rule starts over the old item, and a second pick turns it", async () =
     });
     const half = await tab.evaluate(ruleOf, list);
     assert.ok(half.left > start.left + 10, "the rule is on its way");
+    // The item under the rule still takes the press on its bottom edge.
+    const under = await tab.evaluate(
+      ([left, items]) => {
+        const all = [...document.querySelectorAll(items)];
+        const { bottom } = all[0].getBoundingClientRect();
+        const hit = document.elementFromPoint(left, bottom - 2.5);
+        const below = all.find((each) => {
+          const box = each.getBoundingClientRect();
+          return box.left <= left && left < box.right;
+        });
+        return hit === below && !hit.hasAttribute("data-slide");
+      },
+      [half.left + 1, `${list} > *`],
+    );
+    assert.ok(under, `${list}: the rule takes the press`);
     await clicked(item(3), 0);
     const turned = await tab.evaluate(ruleOf, list);
     near(turned.left, half.left, 3, `${list}, second pick`);
@@ -373,6 +481,137 @@ test("a press on a row that moves turns it round from its height", async () => {
   assert.equal(await height(), closed);
 });
 
+test("a press on a row that closes opens it again", async () => {
+  const { tab, control } = await ready(INPUTS["a row that closes"], {
+    stopped: true,
+  });
+  const row = tab.locator("details").nth(1);
+  const height = () => row.evaluate((e) => e.getBoundingClientRect().height);
+  const full = await height();
+  await clicked(control, 30);
+  const half = await height();
+  assert.ok(half < full - 20);
+  const { now } = await clicked(control, 0);
+  assert.deepEqual([now.open, now.fold], [true, "open"]);
+  near(await height(), half, 0.1, "the row goes on from its height");
+  await tab.evaluate(() =>
+    document.getAnimations().forEach((animation) => animation.play()),
+  );
+  await settled(tab);
+  assert.equal(await row.evaluate((element) => element.open), true);
+  assert.equal(await height(), full);
+  assert.deepEqual(await marks(tab), []);
+});
+
+test("a row whose body grows ends its move at its full height", async () => {
+  const { tab, control } = await ready(INPUTS["a row that opens"], {
+    stopped: true,
+  });
+  const row = tab.locator("details").nth(1);
+  // The move stands still, so only the new content can end it.
+  await clicked(control, 50);
+  await row.locator(".row-body").evaluate((body) => {
+    const more = document.createElement("p");
+    more.textContent = "A host fills the row late.";
+    body.append(more);
+  });
+  await settled(tab);
+  assert.deepEqual(await marks(tab), []);
+  const parts = await row.evaluate((element) =>
+    [element, ...element.children].map((e) => e.getBoundingClientRect().height),
+  );
+  near(parts[0], parts[1] + parts[2], 0.1, "the full height");
+});
+
+test("a row that goes down in a sort comes from above", async () => {
+  const { tab, control } = await ready(INPUTS["a sort"]);
+  const tops = () =>
+    tab
+      .locator("table[data-sort] tbody tr")
+      .evaluateAll((rows) =>
+        Object.fromEntries(
+          rows.map((row) => [
+            row.cells[0].textContent.trim(),
+            row.getBoundingClientRect().top + scrollY,
+          ]),
+        ),
+      );
+  const start = await tops();
+  await clicked(control, 50);
+  const half = await tops();
+  await tab.evaluate(() =>
+    document.getAnimations().forEach((animation) => animation.finish()),
+  );
+  await settled(tab);
+  const end = await tops();
+  let moved = 0;
+  for (const [name, top] of Object.entries(half)) {
+    if (start[name] === end[name]) assert.equal(top, end[name], name);
+    else {
+      const [low, high] = [start[name], end[name]].sort((a, b) => a - b);
+      assert.ok(top > low && top < high, `${name}: ${low}, ${top}, ${high}`);
+      moved += 1;
+    }
+  }
+  assert.equal(moved, 2);
+});
+
+/** A page with a list and a table of 2,000 rows each. A row has three states. */
+const LONG = hostPage(
+  `<h1>Long</h1><div class="table-wrap"><table class="table" data-sort>
+    <thead><tr><th scope="col" class="num">Place</th></tr></thead><tbody>
+    ${Array.from({ length: 2000 }, (_, i) => `<tr><td class="num">${i}</td></tr>`).join("")}
+    </tbody></table></div><ul class="rows">
+    ${`<li class="row"><details><summary>${'<span class="state" data-state="queued">Queued</span>'.repeat(3)}</summary></details></li>`.repeat(2000)}
+  </ul>`,
+).replace("<html ", '<html data-motion="quiet" ');
+
+test("of 2,000 rows only the ones near the window move", async () => {
+  const tab = await openPage(LONG, { motion: true });
+  /** Changes the rows, and returns what moves before the next paint. */
+  const near = (act) =>
+    tab.evaluate(async (what) => {
+      if (what === "sort") document.querySelector(".sort").click();
+      else
+        for (const state of document.querySelectorAll(".state"))
+          state.textContent = "Running";
+      for (let i = 0; i < 9; i++) await null;
+      const moving = document.getAnimations();
+      const targets = moving.map((animation) => animation.effect.target);
+      const rows = [...document.querySelectorAll("tbody tr")];
+      const { top } = rows[0].getBoundingClientRect();
+      const far = rows[1200].getBoundingClientRect();
+      for (const animation of moving) animation.finish();
+      const seen = targets.map((e) => e.getBoundingClientRect().top);
+      return {
+        count: moving.length,
+        far: targets.includes(rows[1200]),
+        off: far.top - rows[1200].getBoundingClientRect().top,
+        shift: top - rows[0].getBoundingClientRect().top,
+        most: Math.max(...seen.map((y) => y / innerHeight)),
+      };
+    }, act);
+  const sort = await near("sort");
+  assert.ok(sort.count > 20 && sort.count <= 100, `${sort.count} rows`);
+  assert.deepEqual([sort.far, sort.off], [false, 0]);
+  assert.ok(sort.shift > 1000, "the first row comes from the far end");
+  await settled(tab);
+
+  assert.equal((await near("wash")).count, 0, "the list is far below");
+  await settled(tab);
+  await tab.evaluate(() => {
+    for (const state of document.querySelectorAll(".state"))
+      state.textContent = "Queued";
+    document.querySelector(".rows").scrollIntoView();
+  });
+  await settled(tab);
+  const wash = await near("wash");
+  // Three states in each row: more than 100 of them are near the window.
+  assert.equal(wash.count, 100);
+  assert.ok(wash.most < 2, "within one window height below");
+  assert.deepEqual(await marks(tab), []);
+});
+
 test("of two inputs in 50 ms the second one stands", async () => {
   /** Two clicks, 30 ms apart, and then the end of the moves. */
   async function two(page, first, second) {
@@ -381,6 +620,7 @@ test("of two inputs in 50 ms the second one stands", async () => {
       async ([one, other]) => {
         const at = ([selector, n]) => document.querySelectorAll(selector)[n];
         const target = at(other);
+        target.scrollIntoView({ block: "center" });
         at(one).click();
         await new Promise((done) => setTimeout(done, 30));
         target.click();
@@ -454,6 +694,116 @@ test("a control gives 3% under the finger, and its edge takes the press", async 
   }
 });
 
+test("a press on the edge of a button is a click, and not outside it", async () => {
+  const tab = await openPage("decision.html", { width: 1360, motion: true });
+  const buttons = tab.locator(".actionbar [data-option]");
+  // The first button is the chosen one, with a border of 2 px.
+  await buttons.first().click();
+  for (const [n, border] of ["2px", "1px"].entries()) {
+    const button = buttons.nth(n);
+    await button.scrollIntoViewIfNeeded();
+    await tab.mouse.move(0, 0);
+    await settled(tab);
+    await button.evaluate((element) => {
+      globalThis.clicks = 0;
+      // The page does not take the answer, so the button keeps its border.
+      element.addEventListener(
+        "click",
+        (event) => {
+          event.stopImmediatePropagation();
+          clicks += 1;
+        },
+        { capture: true },
+      );
+    });
+    assert.equal(
+      await button.evaluate((e) => getComputedStyle(e).borderTopWidth),
+      border,
+    );
+    const { x, y, width, height } = await button.boundingBox();
+    const middle = [x + width / 2, y + height / 2];
+    let want = 0;
+    for (const [px, py, ox, oy] of [
+      [x + 0.5, middle[1], -2, 0],
+      [x + width - 0.5, middle[1], 2, 0],
+      [middle[0], y + 0.5, 0, -2],
+      [middle[0], y + height - 0.5, 0, 2],
+    ]) {
+      await tab.mouse.move(px, py);
+      await tab.mouse.down();
+      await settled(tab);
+      const outside = await button.evaluate(
+        (element, [left, top]) =>
+          element.contains(document.elementFromPoint(left, top)),
+        [px + ox, py + oy],
+      );
+      assert.equal(outside, false, `${border}: 1.5 px outside`);
+      await tab.mouse.up();
+      want += 1;
+      assert.equal(
+        await tab.evaluate(() => globalThis.clicks),
+        want,
+        `${border}: ${[ox, oy]}`,
+      );
+      await settled(tab);
+    }
+  }
+});
+
+test("a disabled control does not get smaller and has no press area", async () => {
+  const tab = await openPage("decision.html", { width: 1360, motion: true });
+  const button = tab.locator(".actionbar [data-option]").nth(1);
+  await button.evaluate((element) => (element.disabled = true));
+  await button.scrollIntoViewIfNeeded();
+  const { x, y, width, height } = await button.boundingBox();
+  await tab.mouse.move(x + width / 2, y + height / 2);
+  await tab.mouse.down();
+  const look = await button.evaluate((element) => [
+    element.matches(":active"),
+    getComputedStyle(element).transform,
+    getComputedStyle(element, "::after").content,
+  ]);
+  assert.deepEqual(look, [true, "none", "none"]);
+  await tab.mouse.up();
+});
+
+test("a link in a summary gets its click, and the row does not turn", async () => {
+  const tab = await openPage("console.html", { width: 1360, motion: true });
+  const summary = tab.locator(ROW).nth(1);
+  await summary.evaluate((element) => {
+    const link = document.createElement("a");
+    link.href = "#there";
+    link.textContent = "GRIM-212";
+    element.querySelector(".row-id").replaceChildren(link);
+    globalThis.clicks = 0;
+    link.addEventListener("click", () => (clicks += 1));
+  });
+  const { x, y, width, height } = await summary.locator("a").boundingBox();
+  // The middle, and the end that a smaller row would take from the pointer.
+  for (const [n, left] of [x + width / 2, x + 1.5].entries()) {
+    await tab.mouse.move(left, y + height / 2);
+    await tab.mouse.down();
+    await settled(tab);
+    await tab.mouse.up();
+    assert.equal(await tab.evaluate(() => globalThis.clicks), n + 1);
+  }
+  assert.equal(await tab.locator("details[open]").count(), 0);
+
+  // The press area of a row lies under its words.
+  const title = summary.locator(".row-title");
+  const box = await title.boundingBox();
+  await tab.mouse.move(box.x + 30, box.y + box.height / 2);
+  await tab.mouse.down();
+  await settled(tab);
+  const on = await tab.evaluate(
+    ([left, top]) => document.elementFromPoint(left, top).className,
+    [box.x + 30, box.y + box.height / 2],
+  );
+  assert.equal(on, "row-title");
+  await tab.mouse.up();
+  assert.equal(await tab.locator("details[open]").count(), 1);
+});
+
 const PART = (load) =>
   hostPage(
     `<h1>Floor</h1><section class="section" data-part="numbers" data-fresh="PT15M" ${load}>
@@ -494,6 +844,9 @@ test("a value that changes washes, and the first data does not", async () => {
   for (const [what, args, want] of [
     ["the first data", ["31", { "data-load": null, ...at(1) }], []],
     ["another number", ["32"], value],
+    ["the same number with spaces", ["\n  32 "], []],
+    ["no words", ["  "], []],
+    ["the first words of an empty place", ["32"], []],
     ["the same number", ["32"], []],
     ["a part that loads", [null, { "data-load": "loading" }], []],
     ["a value that comes before its state", ["33"], []],
@@ -506,10 +859,60 @@ test("a value that changes washes, and the first data does not", async () => {
     assert.deepEqual(await tab.evaluate(write, args), want, what);
   assert.deepEqual(await marks(tab), []);
 
+  // The ground of the state place covers the line of the section head.
+  await tab.evaluate(write, [null, at(1)]);
+  const place = tab.locator(".section-head > .load");
+  const look = await tab.evaluate(async (time) => {
+    const part = document.querySelector("[data-part]");
+    part.setAttribute("data-at", time);
+    for (let i = 0; i < 9; i++) await null;
+    const load = document.querySelector(".section-head > .load");
+    const { backgroundClip, paddingLeft } = getComputedStyle(load);
+    const { left, width } = load.getBoundingClientRect();
+    return {
+      on: "wash" in load.dataset,
+      backgroundClip,
+      paddingLeft,
+      left,
+      width,
+    };
+  }, at(16)["data-at"]);
+  await settled(tab);
+  const rest = await place.evaluate((element) => {
+    const { left, width } = element.getBoundingClientRect();
+    return { left, width };
+  });
+  assert.deepEqual(look, {
+    on: true,
+    backgroundClip: "border-box",
+    paddingLeft: "8px",
+    ...rest,
+  });
+
   // A page that starts with its data washes nothing at the start.
   const full = await openPage(PART(""), { motion: true });
   assert.deepEqual(await full.evaluate(write, [null]), []);
   assert.deepEqual(await full.evaluate(write, ["5"]), value);
+});
+
+test("the age of the page does not wash when it grows", async () => {
+  const tab = await openPage(
+    hostPage(
+      `<h1>Floor</h1><p>As of <time datetime="2026-12-20T08:00Z" data-fresh="P7D">20 Dec</time></p>`,
+    ).replace("<html ", '<html data-motion="quiet" '),
+    { motion: true, stopped: true },
+  );
+  const age = tab.locator("time + .state");
+  assert.equal(await age.textContent(), "2 days old");
+  await watch(tab);
+  for (const [days, words] of [
+    [1, "3 days old"],
+    [6, "9 days old"],
+  ]) {
+    await tab.clock.fastForward(days * 24 * 60 * 60_000);
+    assert.equal(await age.textContent(), words);
+  }
+  assert.deepEqual(await tab.evaluate(() => globalThis.seen), []);
 });
 
 test("a state and a readout wash, and a hidden word does not", async () => {
@@ -529,6 +932,8 @@ test("a state and a readout wash, and a hidden word does not", async () => {
   assert.deepEqual(await washes(state("#stage-running"), "Merged"), []);
   assert.deepEqual(await washes(state("#stage-queue"), "Running"), ["state"]);
   await settled(tab);
+  // The facts of a row hold an age, so a host writes them each minute.
+  assert.deepEqual(await washes(".row-facts >> nth=0", "waits 4 h"), []);
   // The first words of the readout, and then the same words for two rows.
   assert.deepEqual(await washes('.seg > [value="HOME"]'), []);
   assert.deepEqual(await washes('.seg > [value="GRIM"]'), []);

@@ -10,13 +10,14 @@ const LEVELS = ["quiet", "plotted"];
 const WASH = 600;
 /** The watchdog ends a move this long after its time. */
 const LATE = 600;
+/** The most elements that move for one input. Each other one cuts to its end. */
+const MOST = 100;
 
 /** The words that wash. An age that only grows is not one of them: the state
     place of a part washes in `told`, and the age of a page never does. */
 const WORDS = [
   ".state:not(.load, time + .state)",
   ".readout",
-  ".row-facts",
   "[data-part] :is(.value, .count)",
 ].join();
 /** A part in one of these states does not show its words. */
@@ -24,7 +25,9 @@ const NO_DATA = ["loading", "empty", "failed"]
   .map((load) => `[data-load="${load}"]`)
   .join();
 
+/** The times are numbers of ms. */
 let tokens;
+/** Returns whether the stylesheet has each token. An old one can have none. */
 function readTokens(root) {
   const read = (name) => getComputedStyle(root).getPropertyValue(name).trim();
   tokens = {
@@ -33,6 +36,9 @@ function readTokens(root) {
     out: read("--e-out"),
     tint: read("--tint-focal"),
   };
+  return Object.values(tokens).every(
+    (token) => token !== "" && !Number.isNaN(token),
+  );
 }
 
 /** The moves that run, and the last move of each element. */
@@ -60,6 +66,20 @@ function move(element, play, after) {
   Promise.all(animations.map((a) => a.finished)).then(own.end, () => {});
 }
 const endAll = () => running.forEach((own) => own.end());
+
+/** How far a box is from the middle of the window. A box that is more than the
+    height of the window outside it is out of sight. */
+const farOf = ({ top, bottom }) =>
+  bottom < -innerHeight || top > 2 * innerHeight
+    ? Infinity
+    : Math.abs(top + bottom - innerHeight) / 2;
+/** Of the pairs of an item and its distance, the items that move. */
+const inSight = (pairs) =>
+  pairs
+    .filter(([, far]) => far < Infinity)
+    .sort(([, a], [, b]) => a - b)
+    .slice(0, MOST)
+    .map(([item]) => item);
 
 /** The heavy rule of an item: its place on the screen, and the scale that a
     press gives to the item. */
@@ -124,6 +144,12 @@ function unfold(details) {
   const height = details.getBoundingClientRect().height;
   const shown = details.open ? getComputedStyle(body).opacity : 0;
   const turn = (turnOf(mark) + (up ? 180 : 0) + 360) % 360;
+  let size;
+  // A chart or a host can fill the body late. The goal is wrong then, so the
+  // row goes to its full height at once.
+  const sizes = new ResizeObserver(() => {
+    if (body.getBoundingClientRect().height !== size) last.get(details).end();
+  });
   const play = () => {
     details.open = true;
     details.dataset.fold = up ? "close" : "open";
@@ -131,6 +157,8 @@ function unfold(details) {
     const goal = up
       ? getComputedStyle(summary).height
       : `${details.getBoundingClientRect().height}px`;
+    size = body.getBoundingClientRect().height;
+    if (!up) sizes.observe(body);
     const time = up ? tokens.base * 0.8 : tokens.base;
     // A row that closes keeps its last frame until it is really closed.
     const timing = { duration: time, easing: tokens.out, fill: "both" };
@@ -147,6 +175,7 @@ function unfold(details) {
     ];
   };
   move(details, play, () => {
+    sizes.disconnect();
     delete details.dataset.fold;
     if (up) details.open = false;
   });
@@ -162,30 +191,31 @@ const enter = (element) =>
   ]);
 
 /** Sort: the rows go to their new places from where they are now. The table
-    moves them in the task of this event, after it. */
+    moves them in the task of this event, after it. A row that leaves the window
+    moves too, so the first frame is the page before the sort. */
 function sorted({ target: table }) {
-  const topOf = (row) => row.getBoundingClientRect().top;
-  const before = new Map(
-    [...table.tBodies[0].rows].map((row) => [row, topOf(row)]),
-  );
-  queueMicrotask(() =>
-    move(table, () =>
-      [...before]
-        .map(([row, top]) => [row, top - topOf(row)])
-        .filter(([, way]) => way)
-        .map(([row, way]) =>
-          row.animate(
-            { transform: [`translateY(${way}px)`, "none"] },
-            { duration: tokens.base, easing: tokens.out },
-          ),
-        ),
-    ),
-  );
+  const boxOf = (row) => row.getBoundingClientRect();
+  const before = [...table.tBodies[0].rows].map((row) => [row, boxOf(row)]);
+  const play = () => {
+    const moved = before
+      .map(([row, was]) => [row, was, boxOf(row)])
+      .filter(([, was, now]) => was.top !== now.top)
+      .map(([row, was, now]) => [
+        [row, was.top - now.top],
+        Math.min(farOf(was), farOf(now)),
+      ]);
+    return inSight(moved).map(([row, way]) =>
+      row.animate(
+        { transform: [`translateY(${way}px)`, "none"] },
+        { duration: tokens.base, easing: tokens.out },
+      ),
+    );
+  };
+  queueMicrotask(() => move(table, play));
 }
 
 /** Wash: a tint on the words that fades. */
 function tint(element) {
-  if (!element?.checkVisibility({ visibilityProperty: true })) return;
   const play = () => {
     element.dataset.wash = "";
     // With no last keyframe the tint fades to the ground that is there.
@@ -199,14 +229,32 @@ function tint(element) {
   move(element, play, () => delete element.dataset.wash);
 }
 
+/** The elements that changed in this task. All of them are read before the
+    first one moves, so the browser computes the page once. */
+const changes = new Set();
+function toTint(element) {
+  if (!changes.size)
+    queueMicrotask(() => {
+      const shown = [...changes].filter((each) =>
+        each.checkVisibility({ visibilityProperty: true }),
+      );
+      changes.clear();
+      inSight(
+        shown.map((each) => [each, farOf(each.getBoundingClientRect())]),
+      ).forEach(tint);
+    });
+  changes.add(element);
+}
+
 /** The last words of each element, but not the words of a part with no data.
     So the first data of a part finds no words before it. */
-const known = new WeakMap();
+let known;
 function wash(element) {
   if (element.closest(NO_DATA)) return;
-  const [before, now] = [known.get(element), element.textContent];
+  const now = element.textContent.replace(/\s+/g, " ").trim();
+  const before = known.get(element);
   known.set(element, now);
-  if (before && before !== now) tint(element);
+  if (before && now && before !== now) toTint(element);
 }
 const wordsIn = (element) => element.querySelectorAll(WORDS);
 
@@ -215,7 +263,8 @@ function told({ target: part, detail: { from, to } }) {
   wordsIn(part).forEach(wash);
   if (from !== "fresh" || to !== "late") return;
   const home = part.matches(".section-body") ? part.parentElement : part;
-  tint(home.querySelector(":scope > .load, :scope > * > .load"));
+  const place = home.querySelector(":scope > .load, :scope > * > .load");
+  if (place) toTint(place);
 }
 
 /** Answers what the pieces and a host changed, before the page paints. */
@@ -239,9 +288,13 @@ function changed(records) {
   words.forEach(wash);
 
   for (const [element, [name, old]] of before) {
-    if (!element.checkVisibility()) continue;
     if (name === "hidden") {
-      if (old !== null && element.closest(".actionbar")) enter(element);
+      if (
+        old !== null &&
+        element.closest(".actionbar") &&
+        element.checkVisibility()
+      )
+        enter(element);
       continue;
     }
     const picked = (item) => item.getAttribute(name) === "true";
@@ -250,7 +303,7 @@ function changed(records) {
     const from = [...list.children].find(
       (item) => before.get(item)?.[1] === "true" && !picked(item),
     );
-    if (from) slide(from, element);
+    if (from && element.checkVisibility()) slide(from, element);
   }
 }
 
@@ -265,9 +318,10 @@ function pressed(event) {
   unfold(control.parentElement);
 }
 
-/** Turns the moves on. Returns the function that ends them and turns them off. */
+/** Turns the moves on. Returns the function that ends them and turns them off.
+    Without its tokens the page is Still. */
 function start(root) {
-  readTokens(root);
+  if (!readTokens(root)) return;
   const off = new AbortController();
   const on = (target, type, listener) =>
     target.addEventListener(type, listener, { signal: off.signal });
@@ -277,6 +331,8 @@ function start(root) {
   on(window, "beforeprint", endAll);
   // Safari on a phone shows :active only on a page that listens for a touch.
   on(document, "touchstart", () => {});
+  // The words that changed while the layer was off are not a change.
+  known = new WeakMap();
   wordsIn(document).forEach(wash);
   const watch = new MutationObserver(changed);
   watch.observe(document.body, {

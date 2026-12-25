@@ -1,8 +1,8 @@
 /* Motion: html[data-motion="quiet"] or html[data-motion="plotted"]. The README
-   has the levels and the moves ("Motion"). A page with no data-motion does not
-   change. Each move ends in the page of today, so no rule here changes a page
-   at rest. motion.js reads the tokens as numbers: give a time in ms. */
-[data-motion] {
+   has the levels and the moves ("Motion"). Without one of the two values a page
+   does not change. Each move ends in the page of today, so no rule here changes
+   a page at rest. motion.js reads the tokens as numbers: give a time in ms. */
+:is([data-motion="quiet"], [data-motion="plotted"]) {
   --m-press: 90ms;
   --m-fast: 140ms;
   --m-base: 200ms;
@@ -37,11 +37,9 @@
     0.998,
     1
   );
-}
 
-/* Press. Paper and a reader who wants less motion have none of it. */
-@media screen and (prefers-reduced-motion: no-preference) {
-  [data-motion]
+  /* Press. Paper and a reader who wants less motion have none of it. */
+  @media screen and (prefers-reduced-motion: no-preference) {
     :is(
       .btn,
       .seg > button,
@@ -49,56 +47,67 @@
       .sort,
       .row > details > summary
     ) {
-    transition: transform var(--m-base) var(--e-spring);
-  }
-  [data-motion]
+      transition: transform var(--m-base) var(--e-spring);
+    }
+    /* The border of a control at rest. */
+    :is(.btn, .seg > button) {
+      --press-edge: var(--rule);
+    }
+    .actionbar .btn[aria-pressed="true"] {
+      --press-edge: var(--rule-strong);
+    }
+    /* A link in a summary has a press of its own, and it must not move away
+       from the finger. */
     :is(
-      .btn,
-      .seg > button,
-      .tabs > [role="tab"],
-      .sort,
-      .row > details > summary
-    ):active:not(:disabled) {
-    transform: scale(var(--m-press-scale));
-    transition: transform var(--m-press) var(--e-out);
+        .btn,
+        .seg > button,
+        .tabs > [role="tab"],
+        .sort,
+        .row > details > summary
+      ):active:not(:disabled, :has(:is(a, button, input, label):active)) {
+      transform: scale(var(--m-press-scale));
+      transition: transform var(--m-press) var(--e-out);
+
+      /* The smaller control keeps the area that takes the press, so a press on
+         its edge is a click too: its border box at rest, under its content.
+         Each control has one of the two pseudo-elements free. */
+      &:is(.btn, .num > .sort)::after,
+      &:not(.btn, .num > .sort)::before {
+        all: unset;
+        content: "";
+        position: absolute;
+        z-index: -1;
+        inset: calc(
+          (1 - 1 / var(--m-press-scale)) * 50% - var(--press-edge, 0px) /
+            var(--m-press-scale)
+        );
+      }
+    }
   }
-  /* The smaller control keeps the area that takes the press, so a press on its
-     edge is a click too. Each control has one of the two free. */
-  [data-motion] :is(.btn, .num > .sort):active::after,
-  [data-motion]
-    :is(
-      .seg > button,
-      .tabs > [role="tab"],
-      :not(.num) > .sort,
-      .row > details > summary
-    ):active::before {
-    all: unset;
-    content: "";
-    position: absolute;
-    inset: -1.6%;
+
+  /* Slide: the rule of the new pick starts over the old one. It stands over the
+     ground of the buttons on its way, and it takes no press from them. */
+  :is(.tabs > [role="tab"], .seg > button)::after {
+    transform-origin: 0 0;
+    pointer-events: none;
   }
-}
+  [data-slide] {
+    z-index: 1;
+  }
 
-/* Slide: the rule of the new pick starts over the old one. It stands over the
-   ground of the buttons on its way. */
-[data-motion] :is(.tabs > [role="tab"], .seg > button)::after {
-  transform-origin: 0 0;
-}
-[data-motion] [data-slide] {
-  z-index: 1;
-}
+  /* Unfold. The clip has no side, because a body reaches into the margin. */
+  [data-fold] {
+    overflow-y: clip;
+  }
+  [data-fold="close"] > summary > .chev {
+    rotate: none;
+  }
 
-/* Unfold. The clip has no side, because a body reaches into the margin. */
-[data-motion] [data-fold] {
-  overflow-y: clip;
-}
-[data-motion] [data-fold="close"] > summary > .chev {
-  rotate: none;
-}
-
-/* Wash: the tint is as wide as the words. */
-[data-motion] [data-wash] {
-  justify-self: start;
-  width: fit-content;
-  background-clip: content-box;
+  /* Wash: the tint is as wide as the words. The state place in a section head
+     keeps the ground of its padding, from grammar/part.css. */
+  [data-wash] {
+    justify-self: start;
+    width: fit-content;
+    background-clip: content-box;
+  }
 }
