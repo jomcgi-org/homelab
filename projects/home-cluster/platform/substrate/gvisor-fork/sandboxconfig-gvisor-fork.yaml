@@ -12,7 +12,7 @@
 # configRef gvisor-fork (kvm-pool.yaml, code-runner-pool.yaml, coder-v2-pool.yaml,
 # reviewer-v2-pool.yaml) uses this one.
 #
-# atelet fetches the tarball through its objectstore plugin from rustfs, at a
+# atelet fetches the tarball through its objectstore plugin from Garage, at a
 # digest-keyed path outside /atespaces/. gvisor-assets-job.yaml stages it there
 # from the release that assets.json names and repacks it so runsc sits at the top
 # of the archive. The key ends in .tar because atelet reads the archive format

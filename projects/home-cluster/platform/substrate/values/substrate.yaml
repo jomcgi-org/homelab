@@ -18,8 +18,6 @@ atelet:
 
 # Snapshots live in the ate-snapshots bucket of the one-copy snapshot Garage
 # (garage-snapshots namespace, HOME-136; resources/garage-snapshots.yaml).
-# The chart's bundled rustfs stays off. resources/snapshot-store.yaml still runs
-# the old rustfs, kept for rollback until it is removed.
 rustfs:
   enabled: false
 ateApi:

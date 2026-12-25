@@ -4,7 +4,6 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # The Jobs' scripts and pins run in containers, not under Bazel; the test reads
 # them through the glob below.
 # gazelle:exclude microvm-assets
-# gazelle:exclude microvm-actor-spike
 
 exports_files(
     ["network-policy.yaml"],
@@ -39,7 +38,6 @@ py_test(
     data = glob([
         "*.yaml",
         "egress-scan/*.yaml",
-        "microvm-actor-spike/*",
         "microvm-assets/*",
         "patches/*.yaml",
         "upstream/**",

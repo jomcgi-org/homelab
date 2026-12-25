@@ -1,7 +1,7 @@
 """Fetch the microVM sandbox assets and tools that the asset bucket still lacks.
 
 Runs in the microvm-assets-init Job between the key listing and the upload
-(snapshot-store.yaml's sibling, microvm-assets.yaml). It reads assets.json,
+(microvm-assets.yaml). It reads assets.json,
 skips every asset and tool whose key is already in /work/existing.txt,
 downloads the rest from the official releases, checks each against its pinned
 sha256 and leaves the verified bytes at /work/assets/<sha256>. The tools are

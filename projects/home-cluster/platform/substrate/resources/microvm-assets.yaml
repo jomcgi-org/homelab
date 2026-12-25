@@ -1,11 +1,8 @@
 # Stages the microVM sandbox assets (sandboxconfig-microvm.yaml) and the
 # kubectl-ate CLI (assets.json "tools") in Garage.
 #
-# A Sync hook in wave 1: it runs after the wave-0 resources (rustfs and its
-# bucket Job) and finishes before the wave-2 one-off Jobs that run the CLI it
-# stages (microvm-actor-spike.yaml). A failed download blocks only those Jobs,
-# because every other resource is wave 0 and already applied. Recreated on each
-# sync because a Job's pod template is immutable. Three steps share one volume:
+# Argo CD recreates this Sync hook in wave 1 after the wave-0 resources.
+# Three steps share one volume:
 #   list   the keys already under the asset prefix (aws-cli)
 #   fetch  every pinned asset that is not there, from the official GitHub
 #          releases, checked against its sha256 (microvm-assets/stage.py)

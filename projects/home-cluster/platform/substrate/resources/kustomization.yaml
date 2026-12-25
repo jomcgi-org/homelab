@@ -37,13 +37,9 @@ resources:
   - upstream/substrate/ate-system-networkpolicies.yaml
   - upstream/postgres.yaml
   - api-server-config.yaml
-  - snapshot-store.yaml
   - garage-snapshots.yaml
-  # The PreSync copy into the snapshot Garage at the cutover (HOME-136).
-  - snapshot-store-copy.yaml
   - sandboxconfig-microvm.yaml
   - microvm-assets.yaml
-  - microvm-actor-spike.yaml
   - microvm-spike.yaml
   # gVisor sandbox fork (README "gVisor sandbox fork"): wired, but the worker
   # holds no seed, the conformance Job is suspended and no template sets
@@ -74,12 +70,6 @@ configMapGenerator:
     files:
       - assets.json=microvm-assets/assets.json
       - stage.py=microvm-assets/stage.py
-  # The actor smoke test and its template (microvm-actor-spike.yaml).
-  - name: microvm-actor-spike
-    namespace: ate-system
-    files:
-      - spike.py=microvm-actor-spike/spike.py
-      - template.yaml=microvm-actor-spike/template.yaml
   # The bundled PostgreSQL's roles and schema (pkg/postgressetup).
   - name: postgres-setup
     namespace: ate-system
