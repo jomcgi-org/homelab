@@ -175,11 +175,16 @@ func fit(s string, room int) string {
 	return string([]rune(s)[:max(0, room/glyphW-3)]) + "..."
 }
 
-// number writes at most four significant digits, and an exponent only from one million.
+// number writes at most four significant digits, with a comma for the thousands
+// and an exponent only from one million.
 func number(v float64) string {
 	short := strconv.FormatFloat(v, 'g', 4, 64)
 	if rounded, err := strconv.ParseFloat(short, 64); err == nil && math.Abs(rounded) < 1e6 {
-		return strconv.FormatFloat(rounded, 'f', -1, 64)
+		short = strconv.FormatFloat(rounded, 'f', -1, 64)
+		// Four significant digits leave no fraction from one thousand.
+		if i := len(short) - 3; math.Abs(rounded) >= 1000 {
+			short = short[:i] + "," + short[i:]
+		}
 	}
 	return short
 }
@@ -348,10 +353,26 @@ func render(g chart) ([]byte, error) {
 	nowX, nowY := x(last.t)+gap, y(last.v)-glyphH/2
 	if limited {
 		text := fit("threshold "+value(g.threshold), right-left-2*glyphW)
-		textX, limitY := right-glyphW-textWidth(text), y(g.threshold)
+		limitY := y(g.threshold)
+		// crossed counts the pixels of a series or of the start line under the
+		// label and its white edge.
+		crossed := func(textX int) (n int) {
+			for yy := limitY - glyphH - 1; yy <= limitY; yy++ {
+				for xx := textX - 1; xx <= textX+textWidth(text); xx++ {
+					if c := img.RGBAAt(xx, yy); c != white && c != p.hairline && c != p.ink2 {
+						n++
+					}
+				}
+			}
+			return n
+		}
+		textX := left + glyphW
+		if end := right - glyphW - textWidth(text); crossed(end) < crossed(textX) {
+			textX = end
+		}
 		label(img, textX, limitY-glyphH, text, p.ink2)
 		// A focal series that ends early can have its value on this label.
-		if nowX < right && nowX+textWidth(now) > textX && nowY < limitY && nowY > limitY-2*glyphH {
+		if nowX < textX+textWidth(text)+glyphW && nowX+textWidth(now)+glyphW > textX && nowY < limitY && nowY > limitY-2*glyphH {
 			nowY = limitY + 2
 			if limitY > (top+bottom)/2 {
 				nowY = limitY - 2*glyphH

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -146,9 +147,9 @@ func TestGraphGolden(t *testing.T) {
 	}
 }
 
-// count gives how often the image has the text in this colour, with each unit
-// as 2 by 2 pixels.
-func count(img image.Image, text string, c color.RGBA) (n int) {
+// find gives each place where the image has the text in this colour, with each
+// unit as 2 by 2 pixels.
+func find(img image.Image, text string, c color.RGBA) (places []image.Point) {
 	size := img.Bounds().Size()
 	inked := make([]bool, size.X*size.Y)
 	for i := range inked {
@@ -170,11 +171,11 @@ func count(img image.Image, text string, c color.RGBA) (n int) {
 	for y := range size.Y - 25 {
 		for x := range size.X - 12*len(text) + 1 {
 			if at(x, y) {
-				n++
+				places = append(places, image.Pt(x, y))
 			}
 		}
 	}
-	return n
+	return places
 }
 
 func TestGraphSaysWhatItShows(t *testing.T) {
@@ -195,7 +196,7 @@ func TestGraphSaysWhatItShows(t *testing.T) {
 			fiveGraph(t), []string{"namespace=factory, pod=api-2", "and 4 other series"}, []string{"threshold 1 s"},
 		},
 		"no annotation": {
-			threeGraph(t), []string{"QueueGrows", "20360", "queue=author", "queue=retry", "queue=review"}, []string{"20360", "2000"},
+			threeGraph(t), []string{"QueueGrows", "20,360", "queue=author", "queue=retry", "queue=review"}, []string{"20,360", "2,000"},
 		},
 		"long text ends in the image": {
 			longGraph(t),
@@ -206,12 +207,12 @@ func TestGraphSaysWhatItShows(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			img := decode(t, tc.raw)
 			for _, text := range tc.ink {
-				if count(img, text, p.ink) != 1 {
+				if len(find(img, text, p.ink)) != 1 {
 					t.Errorf("%q is not in the image in ink", text)
 				}
 			}
 			for _, text := range tc.ink2 {
-				if count(img, text, p.ink2) != 1 {
+				if len(find(img, text, p.ink2)) != 1 {
 					t.Errorf("%q is not in the image in the second ink", text)
 				}
 			}
@@ -219,6 +220,74 @@ func TestGraphSaysWhatItShows(t *testing.T) {
 				for x := range 2 * margin {
 					if r, g, b, _ := img.At(759-x, y).RGBA(); min(r, g, b) != 0xffff {
 						t.Fatalf("the right margin is not empty at %d, %d", 759-x, y)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The label of the threshold takes the end of its line that no series and no
+// start line crosses.
+func TestThresholdLabelIsFree(t *testing.T) {
+	p, err := parseRoles(rolesJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := func(value func(float64) float64, started time.Duration) []byte {
+		return graphOf(t, alert{
+			Annotations: map[string]string{"graph_unit": "%", "threshold": "90"}, StartsAt: windowEnd.Add(-started),
+		}, testSeries{pod("store-0"), value})
+	}
+	steady := func(v float64) func(float64) float64 { return func(float64) float64 { return v } }
+	until := func(end float64, value func(float64) float64) func(float64) float64 {
+		return func(m float64) float64 {
+			if m > end {
+				return math.NaN()
+			}
+			return value(m)
+		}
+	}
+	for name, tc := range map[string]struct {
+		raw   []byte
+		text  string
+		right bool
+		now   string
+	}{
+		"threshold": {thresholdGraph(t), "threshold 85 %", false, "92.93 %"},
+		"five":      {fiveGraph(t), "threshold 1 s", false, "1.757 s"},
+		"long":      {longGraph(t), "threshold 90 %", false, "91.48 %"},
+		"no line at either end": {limit(steady(40), 3*time.Hour), "threshold 90 %", false, "40 %"},
+		"a series falls through the threshold": {
+			limit(func(m float64) float64 { return 91 - m*m/2800 }, 6*time.Hour), "threshold 90 %", true, "44.71 %",
+		},
+		"the start line is at the left end": {limit(steady(40), 5*time.Hour), "threshold 90 %", true, "40 %"},
+		// The last value would stand on the label.
+		"the series ends before the left label": {limit(until(1, func(m float64) float64 { return 40 + 51*m }), 3*time.Hour), "threshold 90 %", false, "91 %"},
+		"the series ends before the right label": {
+			limit(until(240, func(m float64) float64 { return 91 - 50*math.Sin(m*math.Pi/240) }), 5*time.Hour),
+			"threshold 90 %", true, "91 %",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			img := decode(t, tc.raw)
+			places := find(img, tc.text, p.ink2)
+			if len(places) != 1 {
+				t.Fatalf("%q is in the image %d times", tc.text, len(places))
+			}
+			if right := places[0].X > img.Bounds().Dx()/2; right != tc.right {
+				t.Errorf("the label is at the right end: %t, want %t", right, tc.right)
+			}
+			if len(find(img, tc.now, p.ink)) != 1 {
+				t.Errorf("the last value %q cannot be read", tc.now)
+			}
+			// The box has a white edge of one unit.
+			box := image.Rect(-2, -2, 12*len(tc.text)+2, 28).Add(places[0])
+			for y := box.Min.Y; y < box.Max.Y; y++ {
+				for x := box.Min.X; x < box.Max.X; x++ {
+					c := color.RGBAModel.Convert(img.At(x, y)).(color.RGBA)
+					if slices.Contains([]color.RGBA{p.ink, p.focal, p.comparison, p.third, p.context}, c) {
+						t.Fatalf("a line crosses the label at %d, %d", x, y)
 					}
 				}
 			}
@@ -254,8 +323,8 @@ func TestFocalFirst(t *testing.T) {
 
 func TestNumber(t *testing.T) {
 	for v, want := range map[float64]string{
-		0: "0", 90: "90", 0.123456: "0.1235", 20360: "20360", 123456: "123500", -1234.5: "-1234",
-		0.00001234: "0.00001234", 999999: "1e+06", 1234567: "1.235e+06",
+		0: "0", 90: "90", 0.123456: "0.1235", 1.7568: "1.757", 999: "999", -999: "-999", 999.96: "1,000",
+		2000: "2,000", 20360: "20,360", 123456: "123,500", 999900: "999,900", -1234.5: "-1,234", 0.00001234: "0.00001234", 999999: "1e+06", 1234567: "1.235e+06",
 	} {
 		if got := number(v); got != want {
 			t.Errorf("%v: got %s, want %s", v, got, want)

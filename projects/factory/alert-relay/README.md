@@ -55,7 +55,8 @@ optional annotations describe the values:
 The image shows the highest, the lowest and the last value, the start of the
 alert and the `threshold` of the rule. The thick line in the focal hue is the
 series that shares the most labels with the alert. With more than three series,
-the others are grey, and the key gives their count.
+the others are grey, and the key gives their count. The label of the threshold
+stands at the end of its line that fewer lines cross.
 
 The image has two pixels for each unit of its layout, because a phone shows it
 at half of its size. Its ground is white, because Discord shows one image on its
