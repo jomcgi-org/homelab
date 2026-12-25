@@ -348,6 +348,29 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Identity, error) {
 	return Identity{Subject: c.Subject, Atespace: c.Actor.Atespace, ActorName: c.Actor.ActorName, ActorUID: c.Actor.ActorUID}, nil
 }
 
+// VerifyAudiences is Verify, and it also returns each audience of the token. A
+// token that Verify rejects gives the same error and no audience.
+func (v *Verifier) VerifyAudiences(ctx context.Context, raw string) (Identity, []string, error) {
+	id, err := v.Verify(ctx, raw)
+	if err != nil {
+		return Identity{}, nil, err
+	}
+	// The signature that Verify checked covers the segment that this reads.
+	var c claims
+	if err := decodeSegment(strings.Split(raw, ".")[1], &c); err != nil {
+		return Identity{}, nil, reject(ReasonMalformed)
+	}
+	var list []string
+	if json.Unmarshal(c.Audience, &list) == nil {
+		return id, list, nil
+	}
+	var one string
+	if json.Unmarshal(c.Audience, &one) != nil {
+		return Identity{}, nil, reject(ReasonAudience)
+	}
+	return id, []string{one}, nil
+}
+
 func unix(seconds float64) time.Time {
 	return time.Unix(0, 0).Add(time.Duration(seconds * float64(time.Second)))
 }
