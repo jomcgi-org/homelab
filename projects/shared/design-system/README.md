@@ -18,6 +18,12 @@ flowchart LR
   tokens -->|emit.mjs maps names| out[tokens/survey/ and token-tables.md]
 ```
 
+React parts have folders of their own. [`react/`](react/README.md) holds the
+pieces of the kit that Astryx lacks. `astryx/` is the place of the house theme for
+Astryx, and it does not exist yet. The tokens, the tools, the kit and the check
+import nothing from these two folders, and `react/` imports nothing from
+`astryx/`. `//projects/shared/design-system/react:test` asserts both.
+
 ## Quickstart
 
 Run the commands from this folder. The tools need Node and no packages. CI

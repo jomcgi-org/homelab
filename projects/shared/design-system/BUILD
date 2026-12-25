@@ -29,6 +29,16 @@ js_library(
     visibility = ["//projects/shared/design-system/kit:__pkg__"],
 )
 
+# The test of the React package asserts that no file here imports it.
+js_library(
+    name = "sources",
+    srcs = ["seed.json"] + glob([
+        "tokens/**",
+        "tools/**",
+    ]),
+    visibility = ["//projects/shared/design-system/react:__pkg__"],
+)
+
 # The files that projects/roam copies into its guidance and its proof widget.
 js_library(
     name = "roam_tokens",

@@ -1,0 +1,116 @@
+# React parts
+
+The pieces of the [kit](../kit/README.md) that a React page needs and that
+Astryx does not have: `State` and `Foot`. One import gives the markup of the kit
+and its look. No app uses the package yet.
+
+```mermaid
+flowchart LR
+  kit["kit/ (markup and CSS)"] -->|copied block, held by a test| react["react/ (this package)"]
+  react -->|one import| app[A React app]
+  react -->|one import| roam[A Roam plugin]
+```
+
+## What belongs here
+
+| Belongs here | Goes elsewhere |
+| --- | --- |
+| A piece of the kit that Astryx lacks, as a React component | A look, or a change of one: the [kit](../kit/README.md) |
+| The type of what a caller can say, such as the seven states | A theme for Astryx: `astryx/` beside this folder |
+| | A component that only one app needs: that app |
+
+Joe decided on 2026-12-25 that the shared React parts live here
+([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2643#comment-38114)).
+
+## State
+
+A state of work: its mark and its word. `state` takes a key of the table
+[States](../kit/README.md#states), and the word comes with it.
+
+```tsx
+<State state="review" />
+```
+
+## Foot
+
+The source, the metric, the as-of date and the author, once for the page. A
+value is text, one link or one `time` element.
+
+```tsx
+<Foot
+  facts={[
+    { name: "Source", value: <a href="/runs">The list of runs</a> },
+    {
+      name: "As of",
+      value: <time dateTime="2026-12-22">22 December 2026</time>,
+    },
+  ]}
+/>
+```
+
+Both components pass `className`, `id` and `aria-*` to their root element, and
+nothing else.
+
+## Add it to an app
+
+1. Add `"@homelab/design-system-react": "workspace:*"` to the `dependencies` of
+   the app, and update `pnpm-lock.yaml`.
+2. Add `:node_modules/@homelab/design-system-react` to the `deps` of the app in
+   its `BUILD`.
+3. Import from the package. The import loads the CSS too:
+
+   ```tsx
+   import { Foot, State } from "@homelab/design-system-react";
+   ```
+
+The app gives these things, because the CSS has no rule for a plain element:
+
+| The app gives | Without it |
+| --- | --- |
+| `margin: 0` on `dl` and `dd` | The values of the Foot stand 40 px to the right |
+| Its own look of a link | A link in the Foot has the look of the browser |
+| `container: page / inline-size` on an element around the Foot | The Foot keeps two columns on a wide page |
+| `--section-gap` on an element around the Foot | The Foot has no space above it |
+| A font, and `var(--ink)` on `var(--ground)` | The words have the font and the colour of the app |
+| `img-src data:` in its content policy | A state has no mark |
+
+The reset of Astryx gives the first one. It also takes the line of a link away, so
+the app sets that line again.
+
+A rule of the app with no cascade layer wins over the package. So the app has no
+rule of its own for the classes `state`, `foot` and `prov`.
+
+## Rules
+
+- **Imports.** The token source, the tools, the kit and the check read nothing
+  from `react/` or `astryx/`. This package reads nothing from `astryx/`, and
+  `react` is its only dependency.
+- **Look.** `src/parts.css` is one [block](../kit/README.md#blocks) of the kit
+  and nothing else. The source has no colour, no font and no `style`. If a look
+  is wrong, repair the kit and write the block again.
+
+## Add a part
+
+1. Write `src/<Name>.tsx` with the markup in the comment of the piece in
+   `kit/src/pieces/`. Give its root the result of `rootProps`.
+2. Export it in `src/index.ts`.
+3. Add the name of the piece to the marker in `src/parts.css`. From the root of
+   the repository, run:
+
+   ```bash
+   node projects/shared/design-system/kit/blocks.mjs --write projects/shared/design-system/react/src/parts.css
+   ```
+
+4. Add its plain markup and its React form to `test/parts.tsx`, and a test to
+   `test/markup.test.tsx`.
+
+## Tests
+
+`ci test -- //projects/shared/design-system/react/...` runs them on BuildBuddy.
+
+| Target | Fails when |
+| --- | --- |
+| `:test` | The markup, a key or a word differs from the kit, a rule above does not hold, or a Vite app cannot build with the package |
+| `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, at 390 px, light or dark, or two states have the same mark |
+| `:style_block_test` | The block differs from the sources of the kit |
+| `:typecheck` | The types are wrong, or a state that does not exist compiles |
