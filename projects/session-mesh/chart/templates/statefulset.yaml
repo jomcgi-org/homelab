@@ -6,6 +6,8 @@
 {{- $projectedToken := .Values.adapters.meter.projectedTokenAudience }}
 {{- $ingress := .Values.wedges.ingress }}
 {{- $envoy := $ingress.envoySidecar }}
+{{- $upstream := $ingress.upstreamTls }}
+{{- $upstreamClient := and $upstream.enabled (or $upstream.clientPodCertificate.enabled $upstream.clientSecretName) }}
 {{- if and $envoy.enabled (not $ingress.enabled) }}
 {{- fail "wedges.ingress.envoySidecar.enabled requires wedges.ingress.enabled" }}
 {{- end }}
@@ -258,6 +260,12 @@ spec:
             {{- if $ingress.oidcCaTrustBundleName }}
             - { name: oidc-ca, mountPath: /etc/mesh/oidc-ca, readOnly: true }
             {{- end }}
+            {{- if $upstream.enabled }}
+            - { name: upstream-ca, mountPath: /var/run/mesh-upstream-ca, readOnly: true }
+            {{- end }}
+            {{- if $upstreamClient }}
+            - { name: upstream-cert, mountPath: /var/run/mesh-upstream-cert, readOnly: true }
+            {{- end }}
             - { name: config, mountPath: /etc/mesh, readOnly: true }
             - { name: tmp, mountPath: /tmp }
             {{- if $tls.enabled }}
@@ -346,6 +354,52 @@ spec:
               - clusterTrustBundle:
                   name: {{ $ingress.oidcCaTrustBundleName | quote }}
                   path: ca.crt
+        {{- end }}
+        {{- if $upstream.enabled }}
+        - name: upstream-ca
+          {{- if $upstream.caSecretName }}
+          secret:
+            secretName: {{ $upstream.caSecretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ required "wedges.ingress.upstreamTls.caSecretKey is required" $upstream.caSecretKey | quote }}
+                path: ca.crt
+          {{- else }}
+          projected:
+            defaultMode: 0440
+            sources:
+              - clusterTrustBundle:
+                  {{- with $upstream.caTrustBundle }}
+                  {{- if .name }}
+                  name: {{ .name | quote }}
+                  {{- else }}
+                  signerName: {{ .signerName | quote }}
+                  # An absent selector would match no bundle.
+                  labelSelector:
+                    {{- toYaml .labelSelector | nindent 20 }}
+                  {{- end }}
+                  {{- end }}
+                  path: trust-bundle.pem
+          {{- end }}
+        {{- end }}
+        {{- if $upstreamClient }}
+        - name: upstream-cert
+          {{- if $upstream.clientSecretName }}
+          secret:
+            secretName: {{ $upstream.clientSecretName | quote }}
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+          {{- else }}
+          projected:
+            defaultMode: 0440
+            sources:
+              - podCertificate:
+                  signerName: {{ $upstream.clientPodCertificate.signerName | quote }}
+                  keyType: {{ $upstream.clientPodCertificate.keyType | quote }}
+                  credentialBundlePath: credential-bundle.pem
+          {{- end }}
         {{- end }}
         {{- if $envoy.enabled }}
         - name: envoy-config

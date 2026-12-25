@@ -20,6 +20,7 @@ defmodule Mesh.RouteSync do
     owner_actor_uid: nil,
     owner_zone: nil,
     activation_id: nil,
+    runtime_ref: nil,
     upstream_url: nil,
     endpoint_name: nil,
     endpoint_verified_at_ms: nil,
@@ -162,6 +163,7 @@ defmodule Mesh.RouteSync do
       {:ok,
        Map.merge(route, %{
          activation_id: id,
+         runtime_ref: Map.get(binding, :runtime_ref),
          upstream_url: unless(parked, do: url),
          parked: parked,
          endpoint_verified_at_ms: started
@@ -207,7 +209,9 @@ defmodule Mesh.RouteSync do
     grant(left) == grant(right)
   end
 
-  defp grant(route), do: Map.delete(route, :endpoint_verified_at_ms)
+  # A grant from before :runtime_ref existed names no runtime target.
+  defp grant(route),
+    do: route |> Map.delete(:endpoint_verified_at_ms) |> Map.put_new(:runtime_ref, nil)
 
   @doc "Verify the wake binding and replace only the parked grant that initiated it."
   def refresh_wake(route, response, opts) do

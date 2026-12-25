@@ -125,6 +125,95 @@ defmodule Mesh.ConfigTest do
     end
   end
 
+  test "the upstream target header is off by default and normalized" do
+    ingress = Config.default().wedges.ingress
+    assert ingress.upstream_target_header == nil
+    assert ingress.upstream_tls == %{ca_file: nil, cert_file: nil, key_file: nil, server_name: nil}
+
+    for {value, expected} <- [
+          {nil, nil},
+          {"", nil},
+          {"X-Target-Actor", "x-target-actor"},
+          {String.duplicate("a", 64), String.duplicate("a", 64)}
+        ] do
+      assert {:ok, config} = Config.validate(%{wedges: %{ingress: %{upstream_target_header: value}}})
+      assert config.wedges.ingress.upstream_target_header == expected
+      assert Config.validate(config) == {:ok, config}
+    end
+
+    for value <- [
+          " ",
+          "-target",
+          "target_actor",
+          "target actor",
+          "target:",
+          "target\r\nx-evil",
+          "target\n",
+          ":path",
+          String.duplicate("a", 65),
+          42,
+          true,
+          "Host",
+          "connection",
+          "Authorization",
+          "cookie",
+          "transfer-encoding",
+          "te",
+          "content-length",
+          "proxy-authorization",
+          "sec-websocket-key",
+          "x-forwarded-for",
+          "X-Mesh-Route-Id"
+        ] do
+      assert {:error, ["invalid value for wedges.ingress.upstream_target_header"]} ==
+               Config.validate(%{wedges: %{ingress: %{upstream_target_header: value}}})
+    end
+  end
+
+  test "upstream TLS accepts a bundle or a key pair and rejects a key alone" do
+    validate = fn tls -> Config.validate(%{wedges: %{ingress: %{upstream_tls: tls}}}) end
+
+    assert {:ok, config} =
+             Config.from_yaml("""
+             wedges:
+               ingress:
+                 upstream_target_header: x-target-actor
+                 upstream_tls:
+                   ca_file: /run/ca/trust-bundle.pem
+                   cert_file: /run/cert/credential-bundle.pem
+                   server_name: router.team.svc
+             """)
+
+    assert config.wedges.ingress.upstream_tls == %{
+             ca_file: "/run/ca/trust-bundle.pem",
+             cert_file: "/run/cert/credential-bundle.pem",
+             key_file: nil,
+             server_name: "router.team.svc"
+           }
+
+    assert {:ok, _} = validate.(%{})
+    assert {:ok, _} = validate.(%{ca_file: "/ca"})
+    assert {:ok, _} = validate.(%{cert_file: "/crt", key_file: "/key"})
+
+    assert {:error, ["ingress.upstream_tls.key_file requires cert_file"]} =
+             validate.(%{ca_file: "/ca", key_file: "/key"})
+
+    for tls <- [
+          nil,
+          "/ca",
+          %{ca_file: ""},
+          %{ca_file: 1},
+          %{cert_file: " "},
+          %{cert_file: "/crt", key_file: false},
+          %{server_name: "bad name"},
+          %{server_name: "https://router"},
+          %{server_name: "a..b"},
+          %{insecure: true}
+        ] do
+      assert {:error, [_ | _]} = validate.(tls)
+    end
+  end
+
   test "opt-ins have no children by default and one independent supervisor per enabled feature" do
     sup = start_supervised!({OptInSup, name: nil})
     assert Supervisor.which_children(sup) == []

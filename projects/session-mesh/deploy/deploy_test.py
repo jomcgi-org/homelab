@@ -515,6 +515,7 @@ def test_cilium_allows_only_internal_peers():
             edge: {("10443", "TCP")},
             ate: {("50051", "TCP")},
             meter: {("50052", "TCP")},
+            ("ate-system", "app", "atenet-router"): {("8443", "TCP")},
         },
         "ate-bridge": {
             ("ate-system", "app", "ate-api-server"): {("443", "TCP")},

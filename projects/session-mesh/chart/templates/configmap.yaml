@@ -2,6 +2,26 @@
 {{- if and (eq $ingress.mode "rds") (not (and (eq $ingress.experimentalRds true) (eq $ingress.localDevOnly true))) }}
 {{- fail "wedges.ingress.mode rds requires both wedges.ingress.experimentalRds and wedges.ingress.localDevOnly" }}
 {{- end }}
+{{- $upstream := $ingress.upstreamTls }}
+{{- if $upstream.enabled }}
+{{- $bundle := $upstream.caTrustBundle }}
+{{- $client := $upstream.clientPodCertificate }}
+{{- if not $ingress.enabled }}
+{{- fail "wedges.ingress.upstreamTls.enabled requires wedges.ingress.enabled" }}
+{{- end }}
+{{- if ne (len (compact (list $bundle.name $bundle.signerName $upstream.caSecretName))) 1 }}
+{{- fail "wedges.ingress.upstreamTls needs exactly one of caTrustBundle.name, caTrustBundle.signerName and caSecretName" }}
+{{- end }}
+{{- if and $bundle.labelSelector (not $bundle.signerName) }}
+{{- fail "wedges.ingress.upstreamTls.caTrustBundle.labelSelector requires signerName" }}
+{{- end }}
+{{- if and $client.enabled $upstream.clientSecretName }}
+{{- fail "wedges.ingress.upstreamTls accepts clientPodCertificate or clientSecretName, not both" }}
+{{- end }}
+{{- if and $client.enabled (not (and $client.signerName $client.keyType)) }}
+{{- fail "wedges.ingress.upstreamTls.clientPodCertificate requires signerName and keyType" }}
+{{- end }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -35,6 +55,22 @@ data:
         {{ $key | snakecase }}: {{ required (printf "wedges.ingress.%s is required when OIDC is configured" $key) (index $ingress $key) | quote }}
         {{- end }}
         oidc_client_secret_env: {{ $ingress.oidcClientSecretEnv | default "MESH_OIDC_CLIENT_SECRET" | quote }}
+        {{- end }}
+        {{- with $ingress.upstreamTargetHeader }}
+        upstream_target_header: {{ . | quote }}
+        {{- end }}
+        {{- if $upstream.enabled }}
+        upstream_tls:
+          ca_file: /var/run/mesh-upstream-ca/{{ if $upstream.caSecretName }}ca.crt{{ else }}trust-bundle.pem{{ end }}
+          {{- if $upstream.clientPodCertificate.enabled }}
+          cert_file: /var/run/mesh-upstream-cert/credential-bundle.pem
+          {{- else if $upstream.clientSecretName }}
+          cert_file: /var/run/mesh-upstream-cert/tls.crt
+          key_file: /var/run/mesh-upstream-cert/tls.key
+          {{- end }}
+          {{- with $upstream.serverName }}
+          server_name: {{ . | quote }}
+          {{- end }}
         {{- end }}
     extensions:
       rate_lease:

@@ -15,7 +15,7 @@ flowchart LR
 
 | Component | Role | Code | Pin | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
-| `control` | Elixir/OTP coordination, policy, session, ingress, and broker control plane | `projects/session-mesh/control` | Elixir 1.18.4 / OTP 27.3.4.16 | HTTP `/mcp`, `/.mesh/*`, sandbox proxy traffic | Ed25519 signing keys, AEAD reply key, SPIFFE dist TLS |
+| `control` | Elixir/OTP coordination, policy, session, ingress, and broker control plane | `projects/session-mesh/control` | Elixir 1.18.4 / OTP 27.3.4.16 | HTTP `/mcp`, `/.mesh/*`, sandbox proxy traffic | Ed25519 signing keys, AEAD reply key, SPIFFE dist TLS, optional upstream client certificate |
 | `proto` | Versioned `mesh.v1` gRPC contracts (`Runtime`, `Provisioner`, `Meter`) | `projects/session-mesh/proto` | protoc 35.1 | None (schema only) | None |
 | `adapters` | Out-of-process Go gRPC servers (`substrate`, `kubernetes`, `meter`) | `projects/session-mesh/adapters` | Go 1.27.5 / gRPC 1.86.0 | Caller credentials forwarded for verification | Runtime/K8s API token (env), Postgres DSN (optional) |
 | `homelab` | `ate-bridge` maps Substrate actors to mesh principals. `broker-meter` connects spend reservations and settlements to `factory-broker`. | `projects/session-mesh/homelab` | `mesh.v1` | Actor credentials and charge tokens | Substrate and broker credentials at activation |

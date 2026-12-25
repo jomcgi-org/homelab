@@ -3,17 +3,27 @@ defmodule Mesh.StreamProxyTest do
   alias Mesh.{Adapter.Stub, Config, DevIngress, RouteSync, StreamProxy, TestSupport}
   alias Mesh.Ingress.{Hostname, Login}
 
+  @target "x-target-actor"
+  @router "router.example.test"
+  @p384 [key: {:namedCurve, :secp384r1}, digest: :sha384]
+
   setup tags do
-    {:ok, config} =
-      Config.validate(%{
-        wedges: %{
-          ingress: %{
-            enabled: true,
-            local_dev_only: true,
-            lease_ttl_ms: tags[:lease_ttl_ms] || 20_000
-          }
-        }
-      })
+    ingress = %{
+      enabled: true,
+      local_dev_only: true,
+      lease_ttl_ms: tags[:lease_ttl_ms] || 20_000
+    }
+
+    ingress =
+      if tags[:mtls],
+        do:
+          Map.merge(ingress, %{
+            upstream_target_header: @target,
+            upstream_tls: tls_config(tags.mtls, tags.tmp_dir)
+          }),
+        else: ingress
+
+    {:ok, config} = Config.validate(%{wedges: %{ingress: ingress}})
 
     opts =
       Mesh.Supervisor.names(__MODULE__) ++
@@ -247,6 +257,240 @@ defmodule Mesh.StreamProxyTest do
       {:ok, bytes} = :gen_tcp.recv(socket, 0, 2_000)
       read_request(socket, data <> bytes)
     end
+  end
+
+  # Records what a shared mTLS router receives, then answers like the sandbox.
+  defmodule Router do
+    import Plug.Conn
+
+    def init(opts), do: opts
+
+    def call(conn, {observer, header}) do
+      send(observer, {:routed, get_http_protocol(conn), get_req_header(conn, header)})
+      DevIngress.Sandbox.call(conn, [])
+    end
+  end
+
+  defp tls_config(mode, dir) do
+    files = %{
+      ca_file: Path.join(dir, "trust-bundle.pem"),
+      cert_file: Path.join(dir, "credential-bundle.pem"),
+      server_name: @router
+    }
+
+    if mode == :separate,
+      do: %{files | cert_file: Path.join(dir, "tls.crt")} |> Map.put(:key_file, Path.join(dir, "tls.key")),
+      else: files
+  end
+
+  defp issue(root, name, key \\ @p384) do
+    san = {:Extension, {2, 5, 29, 17}, false, [dNSName: String.to_charlist(name)]}
+    leaf = :public_key.pkix_test_data(%{root: root, peer: [extensions: [san]] ++ key})
+    {type, der} = leaf[:key]
+    # Kubernetes writes PKCS#8 keys.
+    {:PrivateKeyInfo, _, _} =
+      pkcs8 = :public_key.pem_entry_encode(:PrivateKeyInfo, :public_key.der_decode(type, der))
+
+    %{cert: {:Certificate, leaf[:cert], :not_encrypted}, key: {type, der, :not_encrypted}, pkcs8: pkcs8}
+  end
+
+  defp write_pem(ctx, name, entries),
+    do: File.write!(Path.join(ctx.tmp_dir, name), :public_key.pem_encode(entries))
+
+  defp ca(root), do: {:Certificate, root.cert, :not_encrypted}
+
+  defp router(ctx, options \\ []) do
+    root = :public_key.pkix_test_root_cert(~c"Mesh Test CA", @p384)
+    server = issue(root, options[:server_name] || @router)
+    client = issue(root, "mesh.example.test")
+    {type, der, _} = server.key
+
+    transport = [
+      cert: elem(server.cert, 1),
+      key: {type, der},
+      cacerts: [root.cert],
+      verify: :verify_peer,
+      fail_if_no_peer_cert: true,
+      log_level: :none
+    ]
+
+    listener =
+      start_supervised!(
+        {Bandit,
+         plug: {Router, {self(), @target}},
+         scheme: :https,
+         ip: {127, 0, 0, 1},
+         port: 0,
+         startup_log: false,
+         http_2_options: [enabled: options[:http2] != false],
+         thousand_island_options: [transport_options: transport]},
+        id: :router
+      )
+
+    write_pem(ctx, "trust-bundle.pem", [ca(root)])
+    write_pem(ctx, "credential-bundle.pem", [client.pkcs8, client.cert])
+    write_pem(ctx, "tls.crt", [client.cert])
+    write_pem(ctx, "tls.key", [client.key])
+    {:ok, {_, port}} = ThousandIsland.listener_info(listener)
+
+    route =
+      Map.merge(ctx.route, %{
+        route_epoch: 2,
+        runtime_ref: "space/app",
+        upstream_url: "https://127.0.0.1:#{port}"
+      })
+
+    {:ok, route} = RouteSync.put_route(route, ctx.opts)
+    %{root: root, client: client, route: route}
+  end
+
+  defp get_status(ctx, extra \\ []) do
+    Finch.build(:get, ctx.url <> "/echo", headers(ctx) ++ extra)
+    |> Finch.request!(__MODULE__.Client)
+    |> Map.fetch!(:status)
+  end
+
+  for {http2, protocol} <- [{true, :"HTTP/2"}, {false, :"HTTP/1.1"}] do
+    @tag :tmp_dir
+    @tag mtls: :combined, http2: http2, protocol: protocol
+    test "mTLS over #{protocol} replaces a spoofed target with the runtime binding", ctx do
+      router(ctx, http2: ctx.http2)
+      protocol = ctx.protocol
+
+      for spoof <- [
+            [],
+            [{@target, "other/victim"}],
+            [{"X-Target-Actor", "other/victim"}, {@target, "other/second"}],
+            [{@target, "other/victim"}, {"connection", @target}]
+          ] do
+        assert get_status(ctx, spoof) == 200
+        assert_receive {:routed, ^protocol, ["space/app"]}
+      end
+    end
+  end
+
+  @tag :tmp_dir
+  @tag mtls: :separate
+  test "mTLS accepts a separate certificate and SEC1 key file", ctx do
+    router(ctx)
+    assert get_status(ctx) == 200
+    assert_receive {:routed, _, ["space/app"]}
+  end
+
+  @tag :tmp_dir
+  @tag mtls: :combined
+  test "each connect reads the rotated bundle, whatever its key type", ctx do
+    %{root: root} = router(ctx)
+
+    for key <- [
+          [key: {:rsa, 2048, 65_537}, digest: :sha256],
+          [key: {:namedCurve, :ed25519}, digest: :sha384],
+          @p384
+        ] do
+      client = issue(root, "mesh.example.test", key)
+      write_pem(ctx, "credential-bundle.pem", [client.cert, client.pkcs8])
+      assert get_status(ctx) == 200
+      assert_receive {:routed, _, ["space/app"]}
+    end
+  end
+
+  @tag :tmp_dir
+  @tag mtls: :combined
+  test "mTLS fails closed on missing, malformed or untrusted files and recovers", ctx do
+    %{root: root, client: client} = router(ctx)
+    other = :public_key.pkix_test_root_cert(~c"Other CA", @p384)
+    stranger = issue(other, "mesh.example.test")
+    broken = {:Certificate, "not a certificate", :not_encrypted}
+    valid = %{"trust-bundle.pem" => [ca(root)], "credential-bundle.pem" => [client.pkcs8, client.cert]}
+
+    for {file, content} <- [
+          {"trust-bundle.pem", nil},
+          {"trust-bundle.pem", []},
+          {"trust-bundle.pem", [broken]},
+          {"trust-bundle.pem", [ca(other)]},
+          {"credential-bundle.pem", nil},
+          {"credential-bundle.pem", []},
+          {"credential-bundle.pem", [client.cert]},
+          {"credential-bundle.pem", [client.pkcs8]},
+          {"credential-bundle.pem", [client.pkcs8, broken]},
+          {"credential-bundle.pem", [client.pkcs8, stranger.pkcs8, client.cert]},
+          {"credential-bundle.pem", [stranger.pkcs8, stranger.cert]}
+        ] do
+      if content,
+        do: write_pem(ctx, file, content),
+        else: File.rm!(Path.join(ctx.tmp_dir, file))
+
+      assert {file, content, get_status(ctx)} == {file, content, 502}
+      refute_received {:routed, _, _}
+      write_pem(ctx, file, valid[file])
+    end
+
+    assert get_status(ctx) == 200
+  end
+
+  @tag :tmp_dir
+  @tag mtls: :combined
+  test "mTLS refuses a server certificate for another name", ctx do
+    router(ctx, server_name: "other.example.test")
+    assert get_status(ctx) == 502
+    refute_received {:routed, _, _}
+  end
+
+  @tag :tmp_dir
+  @tag mtls: :combined
+  test "a route without a usable runtime binding never reaches the router", ctx do
+    %{route: route} = router(ctx)
+
+    for {ref, epoch} <- Enum.with_index([nil, "", "a\r\nx-evil: 1", "a\nb", "a\0b", "a b", 7], 3) do
+      {:ok, _} = RouteSync.put_route(%{route | runtime_ref: ref, route_epoch: epoch}, ctx.opts)
+      assert {ref, get_status(ctx, [{@target, "other/victim"}])} == {ref, 502}
+      refute_received {:routed, _, _}
+    end
+  end
+
+  @tag :tmp_dir
+  @tag mtls: :combined
+  test "a WebSocket upgrade crosses mTLS with the runtime target", ctx do
+    router(ctx)
+
+    {:ok, socket} =
+      :gen_tcp.connect({127, 0, 0, 1}, URI.parse(ctx.url).port, [
+        :binary,
+        active: false,
+        packet: :line
+      ])
+
+    :ok =
+      :gen_tcp.send(socket, [
+        "GET /ws HTTP/1.1\r\nHost: #{ctx.route.hostname}\r\nX-Mesh-Authorization: Bearer a\r\n",
+        "X-Target-Actor: other/victim\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n",
+        "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+      ])
+
+    assert {:ok, "HTTP/1.1 101" <> _} = :gen_tcp.recv(socket, 0, 5_000)
+    assert_receive {:routed, :"HTTP/1.1", ["space/app"]}
+    skip_headers(socket)
+    :ok = :inet.setopts(socket, packet: :raw)
+    # A masked text frame carrying "ok".
+    :ok = :gen_tcp.send(socket, <<129, 130, 1, 2, 3, 4, 110, 105>>)
+    assert {:ok, <<129, 2, "ok">>} = :gen_tcp.recv(socket, 4, 2_000)
+    :ok = StreamProxy.expire_lease(ctx.server)
+    assert {:error, :closed} = :gen_tcp.recv(socket, 0, 2_000)
+  end
+
+  defp skip_headers(socket) do
+    case :gen_tcp.recv(socket, 0, 2_000) do
+      {:ok, "\r\n"} -> :ok
+      {:ok, _} -> skip_headers(socket)
+    end
+  end
+
+  test "a caller's own headers pass unchanged when no target header is configured", ctx do
+    result =
+      Finch.build(:get, ctx.url <> "/echo", headers(ctx) ++ [{@target, "caller"}])
+      |> Finch.request!(__MODULE__.Client)
+
+    assert Jason.decode!(result.body)["headers"][@target] == "caller"
   end
 
   test "principal denial only cuts its own viewer, tenant denial cuts the rest", ctx do
