@@ -9,6 +9,8 @@ flowchart LR
   Proxy -->|"X-Roam-Proxy-Secret (127.0.0.1:8798)"| Roam["pi-roam 1.11.0 (Node 26, SQLite PVC)"]
   Roam --- Plugin["homelab.edgeauth plugin"]
   Roam -->|"HTTP :8080 (models.json + mcp.json, zero raw keys)"| Broker["roam-broker (ns: roam-broker)"]
+  Roam -.->|"SQLite PVC, read-only"| Backup["roam-backup CronJob"]
+  Backup -->|"S3 :3900 (key for one bucket)"| Garage["Garage bucket roam-backups"]
   Broker -->|"HTTPS :443 (allowlist + data_collection:deny)"| OR["openrouter.ai"]
   Broker -->|"HTTP :4000 /mcp (projected SA JWT, zone roam_ui)"| Mesh["session-mesh (ns: session-mesh)"]
 ```
@@ -18,6 +20,7 @@ flowchart LR
 | Component | Code | Role | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- |
 | `proxy.mjs` | `projects/roam/proxy.mjs` | Exposes `0.0.0.0:8799`, `/healthz`, `/readyz`, enforces `Host`, disables invites, tightens widget frame CSP (`connect-src 'none'`), and supervises `pi-roam` on `127.0.0.1:8798`. | HTTP and WebSocket traffic from `edge-proxy` | Per-boot random `PI_ROAM_PROXY_NONCE` (pod-local only) |
+| `backup.mjs` | `projects/roam/backup.mjs` | Runs in the CronJobs of `chart/templates/backup.yaml` with the image of the host. Copies the stores of the running host with SQLite's backup API, checks a copy, and stages it for the next start ([README](README.md#backup-and-restore)). | Stores that the host wrote | None. The `rclone` container beside it holds a Garage key for `roam-backups` only: read-write for the backup, read-only for the restore and its drill. No container has both a key and the volume. |
 | `plugins` | `projects/roam/plugins` | `homelab.edgeauth` advertises `PI_ROAM_PUBLIC_HOST`, redirects signed-out browsers to `/_pi-roam/sign-in/authentik/`, maps verified Edge headers to Pi Roam sign-ins, checks `LinkOpened`, and exposes `revoke-authentik`. | Request headers from proxy | None (verifies `PI_ROAM_PROXY_NONCE`) |
 | `broker` | `projects/roam/broker` | Isolated Go cluster-internal broker in namespace `roam-broker` (`replicas: 1`). Enforces OpenRouter model allowlist and `provider.data_collection: deny`, proxies Streamable HTTP `/mcp` to `session-mesh` with a pod-bound projected ServiceAccount token (`roam_ui`), and admits Cilium ingress from `roam` only. | JSON inference and MCP calls from `roam` | `factory-discord-llm` (OpenRouter key) and projected `session-mesh-service` SA token |
 | `chart` | `projects/roam/chart` | Single-replica Deployment (`strategy: Recreate`) with `local-path` SQLite PVC, `automountServiceAccountToken: false`, `readOnlyRootFilesystem: true`, Cilium NetworkPolicy (ingress from `edge-proxy:8799`, egress only to `roam-broker:8080`), and `ReferenceGrant` for `edge`. | None | GHCR pull secret only |
@@ -26,6 +29,7 @@ flowchart LR
 
 ## Trust boundaries
 
+- **Backups stay apart:** The backup pods have their own ServiceAccount and Cilium policy, and may dial only the Garage S3 API. The Roam pod holds no Garage key and cannot reach Garage.
 - **Edge and broker only:** Only `edge/edge-proxy` may reach `roam:8799`, and `roam` may dial only `roam-broker/roam-broker:8080` (zero internet egress, zero raw provider keys, zero Kubernetes API access).
 - **No unsandboxed agents:** Pi Roam ships without agent sandboxing in `1.11.0`, so `/etc/pi/pi.json` (Linux device policy) hard-denies `pi.tools` (`read`/`write`/`edit`/`bash`), terminals, SSH, Radius, and backup plugins, and locks `pi.mcp.server` to the administrator-listed `ate-mesh` HTTP endpoint (`make: "listed"`, blocking `stdio` MCP servers). Model providers load from the `pi` config layer (`/etc/roam/pi/server/default/models.json`) because the admin layer rejects literal non-secret placeholder keys and `pi.shell-env` is denied; Cilium default-deny egress still confines all model traffic strictly to `roam-broker` under a curated allowlist and `provider.data_collection: deny`, and live coordination bridges through `roam-broker/mcp` into `session-mesh` under the non-admin `roam_ui` zone (cannot reach `intsec`).
 - **Built-in guidance:** Read-only `AGENTS.md`, `skills/` (`multiplayer-widget`, `ate-mesh`), and slash-command `prompts/` (`/widget`, `/redesign`, `/mesh`, `/board`) are baked into `/etc/roam/pi/` and mirrored into `~/.config/pi/` on boot by `proxy.mjs`.

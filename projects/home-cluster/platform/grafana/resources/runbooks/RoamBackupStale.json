@@ -1,0 +1,13 @@
+{
+  "graph": "(time() - (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace=\"roam\",cronjob=\"roam-backup\"}) or max by (namespace, cronjob) (kube_cronjob_created{namespace=\"roam\",cronjob=\"roam-backup\"}))) / 3600",
+  "check": "(time() - (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace=\"roam\",cronjob=\"roam-backup\"}) or max by (namespace, cronjob) (kube_cronjob_created{namespace=\"roam\",cronjob=\"roam-backup\"}))) / 3600",
+  "condition": "lt",
+  "limit": 48.0,
+  "steps": "1. Find the newest backup Job.\nkubectl -n roam get jobs --sort-by=.metadata.creationTimestamp\n\n2. Read the log of the copy, then the log of the upload.\nkubectl -n roam logs job/<newest {cronjob} Job> -c snapshot\nkubectl -n roam logs job/<newest {cronjob} Job> -c backup\n\n3. If the pod waits in CreateContainerConfigError, check that garage-init filled the Secret roam-backups-s3.\n\n4. If the upload waits, check that Garage is up.\n\n5. Start a backup now. Its success clears the alert.\nkubectl -n roam create job --from=cronjob/roam-backup roam-backup-manual",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/roam/README.md#backup-and-restore"
+    }
+  ]
+}

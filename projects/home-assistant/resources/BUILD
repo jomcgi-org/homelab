@@ -16,6 +16,15 @@ filegroup(
     visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
 )
 
+# The Roam chart ships the same backup.sh, and its test runs that with the fake.
+exports_files(
+    [
+        "backup.sh",
+        "fake_rclone.sh",
+    ],
+    visibility = ["//projects/roam/chart:__pkg__"],
+)
+
 py_library(
     name = "resources",
     srcs = [

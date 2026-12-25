@@ -24,6 +24,7 @@ filegroup(
         "//projects/home-assistant/resources:__pkg__",
         "//projects/home-cluster/platform/authentik/resources:__pkg__",
         "//projects/home-cluster/platform/backup-mirror/chart:__pkg__",
+        "//projects/roam/chart:__pkg__",
     ],
 )
 

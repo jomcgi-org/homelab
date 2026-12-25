@@ -10,6 +10,8 @@ groups:
             or absent(kube_cronjob_created{namespace="temporal-db-drill",cronjob="temporal-db-restore"})
             or absent(kube_cronjob_created{namespace="home-assistant",cronjob="backup-home-assistant"})
             or absent(kube_cronjob_created{namespace="home-assistant",cronjob="backup-zigbee2mqtt"})
+            or absent(kube_cronjob_created{namespace="roam",cronjob="roam-backup"})
+            or absent(kube_cronjob_created{namespace="roam",cronjob="roam-restore-drill"})
           )
           and on () (up{job="kube-state-metrics"} == 1)
         for: 15m

@@ -22,6 +22,7 @@
   "home-assistant-backups": {},
   "nativelink-cas": {},
   "roadworks": { "factory-public": "read", "hikes": "readwrite" },
+  "roam-backups": {},
   "sepa": { "hikes": "readwrite" },
   "stars-forecast": { "factory-public": "read", "stars-forecast": "readwrite" },
   "stars-state": { "stars-forecast": "readwrite" },

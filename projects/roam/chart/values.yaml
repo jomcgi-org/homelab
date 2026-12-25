@@ -34,6 +34,33 @@ storage:
   size: 5Gi
   storageClassName: local-path
 
+# Daily copies of the stores to Garage (templates/backup.yaml, README.md,
+# "Backup and restore").
+backup:
+  bucket: roam-backups
+  # Written by garage-init: one key that writes, for the backup only, and one
+  # that only reads.
+  writeSecret: roam-backups-s3
+  readSecret: roam-backups-read-s3
+  keepDays: 30
+  # rclone 1.76.0 (the same digest as the Home Assistant backup).
+  image:
+    repository: docker.io/rclone/rclone
+    digest: sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+  resources:
+    rclone:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+    stores:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+
 edge:
   namespace: edge
   gatewayName: edge

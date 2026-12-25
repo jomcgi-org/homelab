@@ -23,6 +23,16 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: roam
+  # garage-init writes the two backup keys.
+  ignoreDifferences:
+    - kind: Secret
+      namespace: roam
+      name: roam-backups-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: roam
+      name: roam-backups-read-s3
+      jsonPointers: [/data]
   syncPolicy:
     managedNamespaceMetadata:
       labels:

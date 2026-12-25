@@ -64,6 +64,7 @@ BUCKETS = [
     "bosun-libs",
     "bosun-notes",
     "home-assistant-backups",
+    "roam-backups",
     "nativelink-cas",
     "go-mod-cache",
 ]
@@ -99,6 +100,10 @@ GRANTS = [
     ("bosun-notes", "factory-discord", "bosun-notes-viewer-s3", "read"),
     # Nightly Home Assistant and Zigbee2MQTT volume archives.
     ("home-assistant-backups", "home-assistant", "home-assistant-backups-s3"),
+    # Daily copies of the Pi Roam stores (projects/roam/chart). The restore and
+    # its weekly drill only read.
+    ("roam-backups", "roam", "roam-backups-s3"),
+    ("roam-backups", "roam", "roam-backups-read-s3", "read"),
     # Daily copy-only off-cluster R2 mirror (projects/home-cluster/platform/backup-mirror).
     ("factory-db-backups", "backup-mirror", "backup-mirror-factory-db-s3", "read"),
     ("temporal-db-backups", "backup-mirror", "backup-mirror-temporal-db-s3", "read"),
@@ -148,6 +153,7 @@ LIMITS = {
     "temporal-db-backups": None,
     # A refused archive is a night without a backup. Its Jobs keep 30 days.
     "home-assistant-backups": None,
+    "roam-backups": None,
     # Sandbox snapshots, in both Garages. They come and go by tens of GiB
     # within hours, and a session whose snapshot is refused starts again. Choose
     # a limit from the sizes that each run prints.

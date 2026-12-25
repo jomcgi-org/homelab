@@ -14,7 +14,8 @@ or else the latest run that had started 2 hours ago.
   time can lie in the suspension.
 - These CronJobs have an alert of their own: `backup-home-assistant` and
   `backup-zigbee2mqtt` ([home-assistant-backups](home-assistant-backups.md)),
-  and `factory-db-restore` ([factory-db-drill](factory-db-drill.md)).
+  `factory-db-restore` ([factory-db-drill](factory-db-drill.md)) and
+  `roam-backup` ([roam-backups](roam-backups.md)).
 - A run that needs more than 2 hours alerts while it works. Give such a job an
   alert of its own.
 
