@@ -467,7 +467,7 @@ does not fit. It prepares waiting children in batches of `POOL_BATCH`. The
 defaults are K of 2 and 4, so a run needs 5 children and the resized pool.
 
 The harness cannot split the control plane into hops, because the fork path
-writes no phase log and the traces are off (`resources/patches/otel-config.yaml`). A split needs
+writes no phase log and the traces are off (`resources/ate-otel-config.yaml`). A split needs
 the `ateapi` step spans sent to a collector for one run.
 
 Read the result with these rules:

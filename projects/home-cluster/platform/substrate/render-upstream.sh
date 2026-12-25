@@ -10,6 +10,8 @@
 # gateways (resources/atenet-router.yaml and resources/atenet-egress.yaml) are
 # not copied: this cluster owns them, because the release's gateways have no
 # networkAuthorization rule for the callers of the router.
+# This cluster also owns resources/ate-otel-config.yaml. Skip the upstream
+# file because it only sets the GKE collector endpoint.
 # Generated key material comes from projects/home-cluster/bootstrap-substrate.sh.
 #
 # Fork overlay (gVisor sandbox fork). The ateapi, atecontroller and atelet
@@ -59,7 +61,6 @@ MANIFESTS=(
 	manifests/ate-install/ate-controller.yaml
 	manifests/ate-install/ate-idp-server.yaml
 	manifests/ate-install/atelet.yaml
-	manifests/ate-install/ate-otel-config.yaml
 	manifests/ate-install/ate-system-networkpolicies.yaml
 	manifests/ate-install/sandboxconfig-gvisor.yaml
 	manifests/ate-install/sandboxconfig-validation.yaml

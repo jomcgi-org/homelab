@@ -1295,17 +1295,6 @@ def test_control_plane_and_atelet_run_the_fork_images_by_digest() -> None:
             assert "@sha256:" in image, key
 
 
-def _generated(docs: list[dict], prefix: str) -> str:
-    """The name of a generated ConfigMap: the prefix and a content hash."""
-    (name,) = [
-        d["metadata"]["name"]
-        for d in docs
-        if d["kind"] == "ConfigMap"
-        and d["metadata"]["name"].rpartition("-")[0] == prefix
-    ]
-    return name
-
-
 def _container(kind: str, workload: str, name: str) -> dict:
     pod = _one(_docs(), kind, workload)["spec"]["template"]["spec"]
     (found,) = [
@@ -1346,7 +1335,7 @@ def test_the_settings_upstreams_installer_fills_in_are_set() -> None:
     )
 
     # The IdP server publishes the issuer the API server signs for.
-    settings = _one(docs, "ConfigMap", _generated(docs, "ate-api-server-envvars"))
+    settings = _one(docs, "ConfigMap", "ate-api-server-envvars")
     issuer = settings["data"]["ATE_API_ACTOR_JWT_ISSUER"]
     idp = _container("Deployment", "ate-idp-server", "ate-idp-server")
     assert f"--issuer={issuer}" in idp["args"]

@@ -1,0 +1,14 @@
+# The API server requires the database roles, schema and token issuer.
+# S3 needs no transfer account because it has no credential exchange.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ate-api-server-envvars
+  namespace: ate-system
+data:
+  ATE_API_SNAPSHOT_LOCATION: "s3://ate-snapshots/"
+  ATE_API_SNAPSHOT_TRANSFER_SERVICE_ACCOUNT: ""
+  ATE_API_POSTGRES_READ_WRITE_ROLE: "substrate_readwrite"
+  ATE_API_POSTGRES_OWNER_ROLE: "substrate_owner"
+  ATE_API_POSTGRES_SCHEMA: "substrate"
+  ATE_API_ACTOR_JWT_ISSUER: "https://idp.ate-system.svc"
