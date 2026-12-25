@@ -104,7 +104,7 @@ token, and its `count` is the number of broken tokens.
 | `contrast` | Text against the colour that the page shows behind it. Each background colour and each opacity from the element to the root counts, so a translucent layer and a box that fades with its text count too. In a drawing, each filled shape under the centre of the text counts too, also for HTML in a `foreignObject` | 4.5:1. From 24 px, or 18.66 px bold: 3:1 |
 | `dead-space` | The tallest band of rows with one flat colour in the full page, at 390 px only | 211 px |
 | `clipped` | Text that a box hides, and SVG text past the edge of its drawing | No part cut |
-| `broken-word` | HTML text with a line break inside a number, or between two letters or digits of a word. A number has separators, a sign or a unit sign, such as "18,402" or "−4.5%". A break after a hyphen or a slash, at a soft hyphen, at a `wbr` element or at a hyphen that the browser adds is no fault | A number: no break. A word of 20 characters or fewer: no break. A longer word, such as a URL, can break |
+| `broken-word` | HTML text with a line break inside a number, or between two letters or digits of a word. A number has separators, a sign or a unit sign, such as "18,402" or "−4.5%". Digits that only signs join are one number too, such as the date 2026-12-25, the range 15–21 or the part 22/30. In a word, a break after a hyphen or a slash, at a soft hyphen, at a `wbr` element or at a hyphen that the browser adds is no fault. In a number, only a soft hyphen, a zero-width space or a `wbr` element makes a place for a break | A number: no break. A word of 20 characters or fewer: no break. A longer word, such as a URL, can break |
 | `fonts` | Each family that the caller names has a loaded face | Loaded |
 | `console` | Script errors and console errors | None |
 | `csp` | Violations of the policy | None |
@@ -141,8 +141,9 @@ These parts of a page are exempt:
 - `broken-word` reads one text node at a time. It does not see a break inside a
   word that has an element in it, in a form field or in generated text. It does
   not see a break beside another sign, such as after the dot of `kit.css`, or a
-  break in text that a transform turns by 90 degrees. A hyphen between digits is
-  no separator, so the date 2026-12-25 can break after a hyphen.
+  break in text that a transform turns by 90 degrees.
+- A browser breaks the date 2026-12-25 after a hyphen. `white-space: nowrap`, or
+  a word joiner (U+2060) after each hyphen, keeps it on one line.
 - The browser has no hyphenation dictionary. A word that `hyphens: auto` divides
   for a reader can break without a hyphen here, and then it is a fault.
 - Chromium does not break a path after a slash by itself. A `wbr` element after

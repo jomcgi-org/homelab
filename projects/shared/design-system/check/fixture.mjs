@@ -254,9 +254,9 @@ export const PASSING = [
     ...narrow(68, '<p class="narrow">reports/Weekly</p>'),
   },
   {
-    name: "a date that breaks after a hyphen",
+    name: "a date that breaks where its author put a place for it",
     lines: true,
-    ...narrow(60, '<p class="narrow">2026-12-25</p>'),
+    ...narrow(60, '<p class="narrow">2026-\u200b12-\u200b25</p>'),
   },
   {
     name: "Japanese text that breaks between two signs",
@@ -687,6 +687,20 @@ export const PLANTED = [
     ...narrow(120, '<p class="narrow">123,456,789,012,345,678,901</p>'),
     element: 'p.narrow "123,456,789,012,345,678,901"',
     value: /^123,456,789,012,345,678,901$/,
+  },
+  {
+    name: "a date that breaks after a hyphen",
+    check: "broken-word",
+    ...narrow(60, '<p class="narrow">2026-12-25</p>'),
+    element: 'p.narrow "2026-12-25"',
+    value: /^2026-12-25$/,
+  },
+  {
+    name: "a part of a whole that breaks after its slash",
+    check: "broken-word",
+    ...narrow(24, '<p class="narrow">22/30</p>'),
+    element: 'p.narrow "22/30"',
+    value: /^22\/30$/,
   },
   {
     name: "a word of 20 characters that breaks",

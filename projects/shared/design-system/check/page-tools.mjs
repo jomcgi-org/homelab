@@ -333,8 +333,7 @@ export function pageTools({ width, phone, tick, limits }) {
 
   // A run without white space. A space that does not break is part of it.
   const TOKEN = /(?:\S|[\u00a0\u202f\u2007\ufeff])+/g;
-  // A sign, digits with separators, and a unit sign. A hyphen or a slash
-  // between digits is no separator here: a line can break after it.
+  // A sign, digits with separators, and a unit sign.
   const NUMBER =
     /(?:(?<![\p{L}\p{N}])[-+\u2212\u2013\u00b1~\u2248<>\u2264\u2265\p{Sc}]+|\p{Sc})?\p{Nd}+(?:[.,:'\u2019\u00a0\u202f\u2007]+\p{Nd}+)*(?:[\u00a0\u202f]?[%\u2030\u00b0\p{Sc}])?/gu;
   // A line can break between any two signs of these scripts.
@@ -342,6 +341,8 @@ export function pageTools({ width, phone, tick, limits }) {
     /^(?![\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Hang}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}])[\p{L}\p{M}\p{N}]$/u;
   /** Signs that take no room: a soft hyphen and the zero-width ones. */
   const UNSEEN = /[\u00ad\u200b-\u200d\u2060\ufeff]/g;
+  /** The two of them that an author puts where a line can break. */
+  const OPENED = /[\u00ad\u200b]/;
 
   const measured = document.createRange();
   function rectsIn(node, start, end) {
@@ -360,8 +361,11 @@ export function pageTools({ width, phone, tick, limits }) {
   const wraps = (rects, upright) =>
     rects.some((r, i) => i && !onOneLine(rects[i - 1], r, upright));
 
-  /** Whether a line ends inside a word or a number of this token. */
-  function breaksInside(node, start, token, upright) {
+  /**
+   * Whether a line ends inside a word or a number of this token. A token that
+   * is `whole` is one number, so it has no place for a break.
+   */
+  function breaksInside(node, start, token, upright, whole) {
     const numbers = [...token.matchAll(NUMBER)];
     const inNumber = (at) =>
       numbers.some(
@@ -377,7 +381,8 @@ export function pageTools({ width, phone, tick, limits }) {
         // A hyphen that the browser adds has its box with the sign after it.
         const hyphen = !onOneLine(rects[0], box, upright);
         const inWord = JOINED.test(before) && JOINED.test(sign);
-        if (!hyphen && (inWord || inNumber(at))) return true;
+        const inWhole = whole && !OPENED.test(before);
+        if (!hyphen && (inWord || inNumber(at) || inWhole)) return true;
       }
       line = box ?? line;
       before = sign;
@@ -399,11 +404,11 @@ export function pageTools({ width, phone, tick, limits }) {
         const end = index + token.length;
         if (!wraps(rectsIn(node, index, end), upright)) continue;
         const text = token.replace(UNSEEN, "");
-        const number =
-          text.replace(NUMBER, "").replace(/\p{P}/gu, "") === "" &&
-          text.match(NUMBER)?.length === 1;
+        // Digits that only signs join are one number: a date or a range.
+        const rest = text.replace(NUMBER, "");
+        const number = rest !== text && rest.replace(/\p{P}/gu, "") === "";
         if (!number && [...text].length > limits.word) continue;
-        if (breaksInside(node, index, token, upright))
+        if (breaksInside(node, index, token, upright, number))
           broken.push({ text, number });
       }
     }
