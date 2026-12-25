@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 )
 
 // gated is an artifact service with a made-up gate. No call leaves the process,
@@ -82,12 +83,8 @@ func (a answer) lines() []string { return strings.Split(a.text(), "\n") }
 
 func (g *gated) put(args map[string]any) answer {
 	g.t.Helper()
-	all := map[string]any{"server": guild, "channel": channel}
-	for k, v := range args {
-		all[k] = v
-	}
-	params, _ := json.Marshal(map[string]any{"name": "put", "arguments": all})
-	result, err := json.Marshal(g.handler.call(context.Background(), actorjwt.Identity{Subject: "actor"}, params))
+	params, _ := json.Marshal(map[string]any{"name": "put", "arguments": args})
+	result, err := json.Marshal(g.handler.call(context.Background(), actorjwt.Identity{Subject: "actor"}, turnplace.Place{Folder: guild, Channel: channel}, params))
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -507,7 +504,7 @@ func TestTheGateGetsThePageAndNothingOfTheCaller(t *testing.T) {
 	mcp := httptest.NewServer(g.handler)
 	defer mcp.Close()
 
-	res := call(t, mcp.URL, "put", map[string]any{"server": guild, "channel": channel, "path": "a.html", "content": goodPage})
+	res := call(t, mcp.URL, "put", map[string]any{"path": "a.html", "content": goodPage})
 	if res["isError"] != false || len(res["content"].([]any)) != 9 || g.stored() != goodPage {
 		t.Fatalf("%.500v", res)
 	}

@@ -402,7 +402,7 @@ func TestBlockStoresNoPageWithAFault(t *testing.T) {
 	put := func(path, content string) (string, map[string]any) {
 		t.Helper()
 		calls.Store(0)
-		res := call(t, srv.URL, "put", map[string]any{"server": guild, "channel": channel, "path": path, "content": content})
+		res := call(t, srv.URL, "put", map[string]any{"path": path, "content": content})
 		return res["content"].([]any)[0].(map[string]any)["text"].(string), res
 	}
 	object := func(path string) string { return string(fake.objects[guild+"/"+channel+"/"+path].body) }

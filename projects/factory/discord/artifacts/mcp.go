@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 )
 
 // Versions are the MCP revisions served, newest first. The server is
@@ -31,9 +32,10 @@ const (
 	codeInvalidParams  = -32602
 )
 
-// Verifier checks the actor JWT Substrate's egress gateway injects.
+// Verifier checks the actor JWT Substrate's egress gateway injects, and returns
+// its audiences. One of them names the place of the turn (turnplace).
 type Verifier interface {
-	Verify(ctx context.Context, raw string) (actorjwt.Identity, error)
+	VerifyAudiences(ctx context.Context, raw string) (actorjwt.Identity, []string, error)
 }
 
 // Handler serves the MCP endpoint.
@@ -68,11 +70,12 @@ const pageRule = "HTML runs sandboxed with an opaque origin and no network. Scri
 	"the pages of the template tool. Everything else is in the page itself, an image as a data: URL. No other address " +
 	"loads: no CDN, no other artifact and no remote URL. "
 
-const instructions = "Publish files for Joe and give him the link. put writes one file under the Discord server and channel of the " +
-	"current message and returns its https://artifact.jomcgi.dev URL. With the current message's server ID, every member of " +
-	"that server can open it; with server private, only Joe can. Use private when Joe asks for a private file or the file " +
-	"holds a direct message or text from a channel that some members cannot read. " +
-	pageRule + "A page cannot keep cookies or storage. list and delete work in the same server and channel. " +
+const instructions = "Publish files for Joe and give him the link. put writes one file and returns its https://artifact.jomcgi.dev URL. " +
+	"put, list and delete work in the place of the current message: its Discord server and channel. The service knows that place, " +
+	"so give no ID. Every member of the server can open a file. With private true, only Joe can open it. Use private true when " +
+	"Joe asks for a private file, or when the file holds text that some members of the server cannot read. When not every member " +
+	"can read the current channel, and in a direct message, the service keeps each file private by itself. " +
+	pageRule + "A page cannot keep cookies or storage. list and delete find a private file only with private true. " +
 	"Only when Joe asks for a share link for people outside the server, end your answer with a fenced share block, for example " +
 	"```share\n{\"path\": \"report.html\", \"ttl\": \"24h\"}\n``` (a file of this channel; ttl 1m to 7d, 24h by default). " +
 	"You cannot make the link: the bridge asks Joe to confirm with a reaction, then posts it."
@@ -96,7 +99,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	id, err := h.Verifier.Verify(r.Context(), raw)
+	id, audiences, err := h.Verifier.VerifyAudiences(r.Context(), raw)
 	if err != nil {
 		reason := "invalid"
 		var je *actorjwt.Error
@@ -106,6 +109,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Log.Warn("caller rejected", "reason", reason)
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	place, err := h.place(audiences)
+	if err != nil {
+		h.Log.Warn("caller rejected", "reason", err.Error())
+		h.write(w, http.StatusForbidden, response{JSONRPC: "2.0", Error: &rpcError{codeInvalidRequest, "the token names no place of this service"}})
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
@@ -132,7 +141,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	result, rerr := h.dispatch(r.Context(), id, req)
+	result, rerr := h.dispatch(r.Context(), id, place, req)
 	if rerr != nil {
 		h.write(w, http.StatusOK, response{JSONRPC: "2.0", ID: req.ID, Error: rerr})
 		return
@@ -140,7 +149,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, response{JSONRPC: "2.0", ID: req.ID, Result: result})
 }
 
-func (h *Handler) dispatch(ctx context.Context, id actorjwt.Identity, req request) (any, *rpcError) {
+// errServer refuses a place whose server is not allowed. Like the reasons of
+// turnplace, it is a fixed word for the log.
+var errServer = errors.New("server_not_allowed")
+
+// place returns the place that a verified token names. Nothing else gives a
+// call its server and channel.
+func (h *Handler) place(audiences []string) (turnplace.Place, error) {
+	p, err := turnplace.FromAudiences(audiences)
+	if err != nil {
+		return turnplace.Place{}, err
+	}
+	if !h.Store.serves(p.Folder) {
+		return turnplace.Place{}, errServer
+	}
+	return p, nil
+}
+
+func (h *Handler) dispatch(ctx context.Context, id actorjwt.Identity, place turnplace.Place, req request) (any, *rpcError) {
 	switch req.Method {
 	case "initialize":
 		var p struct {
@@ -164,12 +190,12 @@ func (h *Handler) dispatch(ctx context.Context, id actorjwt.Identity, req reques
 	case "tools/list":
 		return map[string]any{"tools": Tools}, nil
 	case "tools/call":
-		return h.call(ctx, id, req.Params), nil
+		return h.call(ctx, id, place, req.Params), nil
 	}
 	return nil, &rpcError{codeMethodNotFound, "Method not found: " + req.Method}
 }
 
-func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMessage) any {
+func (h *Handler) call(ctx context.Context, id actorjwt.Identity, place turnplace.Place, raw json.RawMessage) any {
 	var p struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
@@ -186,8 +212,8 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 	case "put":
 		var a PutArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
-			key = a.Server + "/" + a.Channel + "/" + a.Path
-			out, err = h.Store.Put(ctx, a)
+			key = a.in(place).Prefix() + a.Path
+			out, err = h.Store.Put(ctx, place, a)
 		}
 	case "template":
 		var a struct {
@@ -197,16 +223,16 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 			out, err = templateResult(a.Example)
 		}
 	case "list":
-		var a Place
+		var a Visibility
 		if err = strictDecode(p.Arguments, &a); err == nil {
-			key = a.Server + "/" + a.Channel + "/"
-			out, err = h.Store.List(ctx, a)
+			key = a.in(place).Prefix()
+			out, err = h.Store.List(ctx, place, a)
 		}
 	case "delete":
 		var a DeleteArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
-			key = a.Server + "/" + a.Channel + "/" + a.Path
-			out, err = h.Store.Delete(ctx, a)
+			key = a.in(place).Prefix() + a.Path
+			out, err = h.Store.Delete(ctx, place, a)
 		}
 	default:
 		return toolError("Unknown tool: " + p.Name)
@@ -282,8 +308,7 @@ type Tool struct {
 	Annotations map[string]any  `json:"annotations"`
 }
 
-const placeSchema = `"server":{"type":"string","pattern":"^([0-9]{15,21}|private)$","description":"Discord server (guild) ID of the current message, so the members of that server can open the file; or private, so only Joe can."},` +
-	`"channel":{"type":"string","pattern":"^[0-9]{15,21}$","description":"Discord channel ID of the current message."}`
+const privateSchema = `"private":{"type":"boolean","default":false,"description":"True works with the private files of this channel, which only Joe can open. False works with the files that every member of the server can open. When not every member can read this channel, all its files are private and this changes nothing."}`
 
 const pathSchema = `"path":{"type":"string","maxLength":200,"description":"File path under the channel, e.g. report.html or charts/q3.png. Letters, digits, '.', '_', '-'; up to 5 segments; extension .html .md .txt .csv .json .svg or .png."}`
 
@@ -334,14 +359,14 @@ func templateResult(example string) (any, error) {
 var Tools = []Tool{
 	{
 		Name: "put",
-		Description: fmt.Sprintf("Publish one file and return its URL for Joe. Replaces a file at the same path. At most %d bytes. "+
+		Description: fmt.Sprintf("Publish one file of this Discord channel and return its URL for Joe. Every member of the server can open it; with private true, only Joe can. Replaces a file at the same path. At most %d bytes. "+
 			pageRule+"Start each new HTML page from the template tool and follow its brief. put checks an HTML page for faults: a missing /_lib/house-N.css link, an old house version, emoji, a :root rule with its own colour variables, or colour literals (hex or rgb()) in styles or chart specs. A page with a fault can be refused: the answer is then an error that names each fault, and the page is not stored. A page that is stored with a fault has warnings in its result. Fix each fault and put the page again. "+
 			"With the render gate on, put also opens a page of the design kit in a browser and measures it at 390 and 1360 px, light and dark. A page with a fault is not stored: the answer starts with NOT STORED, and each line has the state, the check, the element, the measured value and the limit. The answer has pictures of the page. Look at each picture before you post the link. "+
 			"PNG content is base64 with encoding base64; other types are UTF-8 text.", MaxBytes),
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` + placeSchema + `,` + pathSchema + `,` +
+		InputSchema: json.RawMessage(`{"type":"object","properties":{` + pathSchema + `,` + privateSchema + `,` +
 			`"content":{"type":"string","description":"File content."},` +
 			`"encoding":{"type":"string","enum":["utf-8","base64"],"default":"utf-8"}},` +
-			`"required":["server","channel","path","content"],"additionalProperties":false}`),
+			`"required":["path","content"],"additionalProperties":false}`),
 		Annotations: map[string]any{"title": "Publish an artifact", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
 	},
 	{
@@ -352,14 +377,14 @@ var Tools = []Tool{
 	},
 	{
 		Name:        "list",
-		Description: "List the files published in this Discord channel, with their URLs.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` + placeSchema + `},"required":["server","channel"],"additionalProperties":false}`),
+		Description: "List the files published in this Discord channel, with their URLs. With private true, list its private files.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{` + privateSchema + `},"additionalProperties":false}`),
 		Annotations: map[string]any{"title": "List artifacts", "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
 	},
 	{
 		Name:        "delete",
-		Description: "Delete one published file in this Discord channel.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` + placeSchema + `,` + pathSchema + `},"required":["server","channel","path"],"additionalProperties":false}`),
+		Description: "Delete one published file in this Discord channel. With private true, delete one of its private files.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{` + pathSchema + `,` + privateSchema + `},"required":["path"],"additionalProperties":false}`),
 		Annotations: map[string]any{"title": "Delete an artifact", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
 	},
 }

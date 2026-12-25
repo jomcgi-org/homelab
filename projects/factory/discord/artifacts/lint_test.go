@@ -155,7 +155,7 @@ func TestPutReturnsWarningsAndStoresTheFile(t *testing.T) {
 	srv, fake := setup(t)
 	put := func(path, content string) []any {
 		t.Helper()
-		res := call(t, srv.URL, "put", map[string]any{"server": guild, "channel": channel, "path": path, "content": content})
+		res := call(t, srv.URL, "put", map[string]any{"path": path, "content": content})
 		if res["isError"] != false {
 			t.Fatalf("put %s failed: %v", path, res)
 		}

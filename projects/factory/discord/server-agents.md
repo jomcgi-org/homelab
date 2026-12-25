@@ -999,11 +999,12 @@ then admits them to that server's folder:
 | Every other path | `authentik Admins` only |
 
 A member sees no other host: the gateway-wide policy admits only
-`authentik Admins` and `factory-operators`. Bosun files a page under the
-current message's server ID. It uses `private` when Joe asks for a private
-file, or when the file holds a direct message or text from a channel that
-some members cannot read. The folder is per server, not per channel: every
-member of the server can open every file in it.
+`authentik Admins` and `factory-operators`. The service takes the folder and
+the channel of each call from the caller's token ("The place of a call" below).
+With `private: true`, a call works in `private/<channel-id>/` of the same
+channel. Bosun uses it when Joe asks for a private file, or when the file holds
+text that some members cannot read. The folder is per server, not per channel:
+every member of the server can open every file in it.
 
 ```mermaid
 sequenceDiagram
@@ -1044,7 +1045,7 @@ flowchart LR
 | Control | Where |
 | --- | --- |
 | Only actors of the pools in `pages.pools` call the tools: actor JWT with audience `bosun-artifacts`, atespace in `ACTOR_JWT_ATESPACES` | `artifacts/mcp.go`, broker's `actorjwt`, `projects/bosun/chart/templates/pages.yaml` |
-| Files go under `<server>/<channel>/` or `private/<channel>/`; the server must be a `bridge.policy.guilds` key or `private`, the channel a snowflake | `artifacts/artifacts.go` |
+| Files go under `<server>/<channel>/` or `private/<channel>/` of the one place that the token names; the server must be a `bridge.policy.guilds` key | `artifacts/mcp.go`, `turnplace/turnplace.go` |
 | Discord sign-in sets the `discord-<server-id>` groups (blueprint groups marked `discord_server_id`) from the `guilds` scope; it adds and removes them at each sign-in | Authentik `factory-social.yaml`, `factory-auth.yaml` |
 | The edge token's `groups` claim holds only the groups the edge checks | Authentik `factory-auth.yaml` `factory-edge-profile` |
 | One route rule and SecurityPolicy per server folder; each merges into the gateway sign-in and allows only its group and `authentik Admins`; default deny | edge `artifact-route.yaml` |
@@ -1167,15 +1168,16 @@ design system with Joe's architecture diagram and a chart.
 artifact into a PNG for Discord is deferred (HOME-909). Bosun posts
 the artifact's link with a one-line summary.
 
-**Trust limit.** The edge enforces the folders, but the caller picks the
-folder. One homelab session answers Joe in all four servers
-(`servers: all`), so the actor JWT names the homelab atespace for every
-turn. The JWT does not carry the server or channel, so the caller states
-them, and the server allowlist bounds them. A wrong or injected server ID
-puts a file in another server's folder. This is safe while only Joe
-triggers Bosun (`bridge.policy.users: operator`): Joe asked for the file
-and reads where it went. Before Bosun answers other people, the bridge must
-bind the server to the turn.
+**The place of a call (HOME-2675).** The edge enforces the folders, and the
+actor JWT names the place of the turn. The place is one audience of the token:
+`bosun-place:<server-id>/<channel-id>` or `bosun-place:private/<channel-id>`
+(`turnplace/`). The tools have no argument for a server or a channel, so text in
+a message cannot send a file to another place. The argument `private` can only
+make a file less visible. A token with no place, two places, a bad place or a
+server that is not in `bridge.policy.guilds` gets a 403 before a tool runs. The
+log line `caller rejected` has the reason: `no_place`, `many_places`,
+`bad_place` or `server_not_allowed`. The bridge does not sign a place yet, so the
+service refuses each call.
 
 **Add a server.** Add the guild ID in all three lists, in one PR;
 `//projects/home-cluster/platform/authentik/chart:discord_server_groups_test` checks that they

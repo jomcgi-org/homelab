@@ -42,6 +42,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//projects/factory/broker/actorjwt",
+        "//projects/factory/discord/turnplace",
         "@org_golang_x_net//html",
     ],
 )
@@ -53,6 +54,7 @@ go_test(
         "gate_test.go",
         "kit_lint_test.go",
         "lint_test.go",
+        "place_test.go",
         "share_test.go",
         "sigv4_test.go",
     ],
@@ -67,7 +69,10 @@ go_test(
         "LIB_NAMES": " ".join(LIBS.keys()),
         "SELFTEST_PAGE": "$(rootpath //projects/factory/discord/libs:selftest/architecture.html)",
     },
-    deps = ["//projects/factory/broker/actorjwt"],
+    deps = [
+        "//projects/factory/broker/actorjwt",
+        "//projects/factory/discord/turnplace",
+    ],
 )
 
 # The brief for the templates of the kit. The kit tests it, and nothing embeds
