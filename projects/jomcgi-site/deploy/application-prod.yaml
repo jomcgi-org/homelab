@@ -23,7 +23,7 @@ spec:
     # Rollback: lower this pin and change nothing else. Use a chart that prod
     # served before, not below 0.165.6: the Factory pages of an older one can
     # reject the live data. README.md "Rollback" has the details.
-    targetRevision: 0.170.1
+    targetRevision: 0.275.13
     helm:
       releaseName: jomcgi-site-prod
       valuesObject:
