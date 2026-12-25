@@ -25,6 +25,11 @@
   text-decoration-thickness: 2px;
 }
 
+.factory-page :is(a, button):focus-visible {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: 2px;
+}
+
 .factory-head {
   display: flex;
   flex-wrap: wrap;
@@ -106,6 +111,74 @@
   color: var(--color-text-secondary);
 }
 
+/* An Astryx button keeps its label on one line. A task and a choice can be
+ * long, so these buttons grow and wrap. */
+.decision-row,
+.decision-choices button,
+.pager button {
+  height: auto;
+  min-height: 2.75rem;
+  justify-content: flex-start;
+  font-size: 1rem;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+/* A record that opens. The caret starts at the edge of the list. */
+.decision-row {
+  flex: 1 1 22rem;
+  align-items: baseline;
+  max-width: none;
+  margin: -0.5rem 0 0 -0.5rem;
+  padding: 0.625rem 0.5rem;
+  font-weight: inherit;
+}
+
+@media (hover: hover) {
+  .decision-row:hover {
+    background: var(--color-background-muted);
+  }
+}
+
+.caret {
+  color: var(--color-text-secondary);
+  translate: 0 2px;
+}
+
+[aria-expanded="true"] .caret {
+  rotate: 90deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .caret {
+    transition: rotate var(--duration-fast);
+  }
+}
+
+/* The choices take their own line, under the date of the task. */
+.decision-choices {
+  flex-basis: 100%;
+  order: 1;
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-2);
+  margin-block: var(--spacing-2);
+}
+
+.framed {
+  border: 1px solid var(--color-border-emphasized);
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  margin-top: var(--spacing-2);
+  font-variant-numeric: tabular-nums;
+}
+
 .detail {
   flex-basis: 100%;
   display: flex;
@@ -154,21 +227,17 @@
     padding-left: 0;
   }
 
+  .decision-row {
+    flex-basis: 100%;
+    margin-right: -0.5rem;
+  }
+
+  .decision-choices {
+    order: 0;
+    justify-items: stretch;
+  }
+
   .factory-tools {
     grid-template-columns: 1fr 1fr;
   }
-}
-
-.factory-list button {
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: start;
-  padding: 0.6rem;
-}
-
-.decision-choices {
-  display: grid;
-  gap: var(--spacing-2);
-  margin-block: var(--spacing-2);
 }

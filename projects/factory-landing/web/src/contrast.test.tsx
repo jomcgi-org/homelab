@@ -138,11 +138,13 @@ describe("the stylesheets", () => {
     // A colour property takes a token, so a colour name cannot hide in one.
     const typed = [
       ...page.matchAll(
-        /[;{\s]((?:color|background|border|outline|fill|stroke)[a-z-]*)\s*:\s*([^;}]+)/g,
+        /[;{\s]((?:color|background|border|outline(?!-offset)|fill|stroke)[a-z-]*)\s*:\s*([^;}]+)/g,
       ),
     ].filter(
       ([, , value]) =>
-        !/^(?:\d+px solid )?var\(--color-[\w-]+\)$/.test(value!.trim()),
+        !/^(?:\d+px solid )?var\(--(?:color|focus-outline-color)[\w-]*\)$/.test(
+          value!.trim(),
+        ),
     );
     expect(typed.map(([, property]) => property)).toEqual([]);
   });
