@@ -1,4 +1,5 @@
-// The marks of the states on the built Factory pages, in Chromium (HOME-2680).
+// The marks of the states and the ring of the search field on the built Factory
+// pages, in Chromium (HOME-2680).
 // CI target :factory_browser_test.
 // Usage: node factory-browser.mjs <dist> <folder of the factory fixtures>
 import assert from "node:assert/strict";
@@ -141,6 +142,36 @@ test("the marks of a list share one left edge", async () => {
   assert.ok(rows.some(([fact]) => !fact.startsWith("Merged ")));
   for (const list of [rows, short])
     assert.equal(new Set(list.map(([, left]) => left)).size, 1, `${list}`);
+});
+
+test("the search field has one focus ring and keeps its size", async () => {
+  for (const width of [390, 1360]) {
+    const { rest, focus } = await look(
+      "/factory/work",
+      { width, shows: ".work-fields input" },
+      () => {
+        const input = document.querySelector(".work-fields input");
+        const box = input.closest(".astryx-text-input");
+        const read = () => {
+          // The component moves to its focus colours over a short time.
+          for (const move of box.getAnimations()) move.finish();
+          const { borderColor, boxShadow, outlineStyle, outlineWidth } =
+            getComputedStyle(box);
+          const { x, y, width, height } = box.getBoundingClientRect();
+          return {
+            input: getComputedStyle(input).outlineStyle,
+            ring: outlineStyle === "none" ? "none" : outlineWidth,
+            box: [borderColor, boxShadow, x, y, width, height].join(" "),
+          };
+        };
+        const rest = read();
+        input.focus();
+        return { rest, focus: read() };
+      },
+    );
+    assert.equal(rest.ring, "none");
+    assert.deepEqual(focus, { input: "none", ring: "2px", box: rest.box });
+  }
 });
 
 test("the key has the square of each state in the floor", async () => {

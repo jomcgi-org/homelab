@@ -167,7 +167,7 @@ is the ground of a Discord image.
 | --- | --- |
 | `roles.css` | Any page, and the token layer of the [kit](kit/README.md): every role and colourway as custom properties |
 | `house.css` | Bosun artifacts, in the names of `house-2.css` |
-| `astryx-palette.css` | The sites (`jomcgi.dev`, the factory landing page), in the names of the `palette.css` of `jomcgi.dev`. `jomcgi.dev` has a checked copy, `projects/jomcgi-site/web/src/palette.generated.css`, and `palette_test` fails when it differs |
+| `astryx-palette.css` | The sites (`jomcgi.dev`, the factory landing page), in the names of the `palette.css` of `jomcgi.dev`. Each site has a checked copy: `projects/jomcgi-site/web/src/palette.generated.css`, with the test `//projects/jomcgi-site/web:palette_test`, and `projects/factory-landing/web/src/palette.generated.css`, with the test `//projects/factory-landing/web:palette_test` |
 | `astryx-theme.json` | An app with its own Astryx theme: a `[light, dark]` pair for each colour name of `defineTheme`. The Grimoire friends app has a copy |
 | `vega-lite.json` | Inline Discord charts, embedded by the [renderer](../../factory/discord/render/README.md) |
 | `mermaid.json` | Inline Discord diagrams, embedded by the renderer |
