@@ -19,3 +19,24 @@ func TestAnUnknownLintModeStopsTheService(t *testing.T) {
 		}
 	}
 }
+
+func TestAGateWithNoAddressStopsTheService(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	// With no storage setting, a good gate setting stops at the next setting.
+	t.Setenv("AWS_ENDPOINT_URL", "")
+	for _, c := range []struct{ mode, address, stops string }{
+		{"", "", ""},
+		{"off", "", ""},
+		{"block", "http://gate:8080", ""},
+		{"block", "", "GATE_URL"},
+		{"block", "gate:8080", "GATE_URL"},
+		{"warn", "http://gate:8080", "GATE_MODE"},
+	} {
+		t.Setenv("GATE_MODE", c.mode)
+		t.Setenv("GATE_URL", c.address)
+		err := run(log)
+		if err == nil || strings.Contains(err.Error(), "GATE_") != (c.stops != "") || !strings.Contains(err.Error(), c.stops) {
+			t.Errorf("GATE_MODE %q, GATE_URL %q: %v", c.mode, c.address, err)
+		}
+	}
+}

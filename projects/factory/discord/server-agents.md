@@ -1113,6 +1113,39 @@ a `GOMEMLIMIT` under that limit. No page links `house-3` yet.
 | `warn` (default) | Stored | The page's URL, and `warnings` |
 | `block` | Not stored, and the file at that path stays | An error with the name and the text of each fault |
 
+The lint reads the source, so it cannot see a chart that runs out of its box or
+a text that is cut. With `GATE_MODE=block`, `put` also sends a page to the
+[render gate](gate/README.md), which measures it in a browser
+(`artifacts/gate.go`). Only a page that links `house-3` and has no lint fault goes
+there. Each other file is stored as before.
+
+```mermaid
+flowchart LR
+  put[put, a kit page] --> lint{Lint}
+  lint -->|a fault| lintmode[As LINT_MODE says]
+  lint -->|no fault| gate{Render gate}
+  gate -->|faults| notstored[NOT STORED, fault lines, pictures]
+  gate -->|no fault| store[Store] --> stored[Stored, URL, pictures]
+  gate -->|no answer| again[Error: not stored, call put again]
+```
+
+| Setting | Values |
+| --- | --- |
+| `GATE_MODE` | `off` (default): no call to the gate. `block`: a kit page with a fault is not stored, and the file at that path stays |
+| `GATE_URL` | The address of the gate, such as `http://gate:8080`. The service does not start with `block` and no address |
+
+- A refused page is a normal result with `stored: false`, because a client can
+  drop the pictures of an error. It has at most 30 fault lines of 300 characters.
+- A result has four pictures at most, all in the light theme: the first three
+  windows at 390 px and the first one at 1360 px. A picture over 320 KiB, or over
+  the sum of 800 KiB, is left out, and the text names it.
+- One `put` takes at most 55 seconds, and one call to the gate 45 seconds. After a
+  503 or a refused connection in the first 10 seconds, `put` tries once more.
+- When the check did not run, the log line `page not checked` has the status and
+  the reason. No log line has a word of the page.
+
+No chart sets the two values, because nothing deploys the gate yet.
+
 ```mermaid
 flowchart LR
   N[npm tarballs, sha256 in MODULE.bazel] --> I[connector image, /usr/share/bosun-libs]

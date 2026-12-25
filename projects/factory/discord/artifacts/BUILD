@@ -23,6 +23,7 @@ go_library(
     name = "artifacts",
     srcs = [
         "artifacts.go",
+        "gate.go",
         "kit_lint.go",
         "lint.go",
         "mcp.go",
@@ -49,6 +50,7 @@ go_test(
     name = "artifacts_test",
     srcs = [
         "artifacts_test.go",
+        "gate_test.go",
         "kit_lint_test.go",
         "lint_test.go",
         "share_test.go",
