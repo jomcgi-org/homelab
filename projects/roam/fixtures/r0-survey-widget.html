@@ -63,11 +63,9 @@
         display: grid;
         gap: 16px;
       }
-      .card {
-        background: var(--surface);
-        border: 1px solid var(--hairline);
-        border-radius: 2px;
-        padding: 16px;
+      .part + .part {
+        border-top: 1px solid var(--hairline);
+        padding-top: 16px;
       }
       .kicker {
         margin: 0 0 4px;
@@ -144,7 +142,7 @@
   </head>
   <body>
     <main>
-      <section class="card">
+      <section class="part">
         <p class="kicker">Survey · Stage R0 Conformance</p>
         <h1 id="headline">0 votes across 2 options</h1>
         <div class="row">
@@ -154,7 +152,7 @@
         </div>
       </section>
 
-      <section class="card">
+      <section class="part">
         <p class="kicker">Keyed Shared Decision (BlockHost → pi.state)</p>
         <div class="row" style="margin-top: 10px">
           <button class="btn" type="button" data-option="survey">
@@ -168,7 +166,7 @@
         <p class="muted" id="tally">No votes recorded yet.</p>
       </section>
 
-      <section class="card">
+      <section class="part">
         <p class="kicker">Action State Seam (Idle → Armed → Sent)</p>
         <div class="row" style="margin-top: 10px">
           <button class="btn" type="button" id="dispatch-btn">

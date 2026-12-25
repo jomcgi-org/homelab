@@ -83,7 +83,7 @@ Design rules:
 - **Ink interface:** Buttons, tabs, inputs, links and active states are ink. A primary button is `--on-action` on `--action`. The current pick takes `--select`, with weight or an underline. Every control shows a `2px` focus ring in `--focus`. A hue never colours a control.
 - **Data hues:** `--focal` is the one series that the claim is about. Context series, targets and hollow marks take `--context`, axes `--edge` and gridlines `--hairline`. Text on a data hue takes its `--on-*` value. Labels beside a mark are ink.
 - **Survey marks:** `--highlight` lies under the key numbers of the claim, with text in `--on-highlight`. A `--tint-*` marks a target zone, a range or a boundary. `--overprint` fills the part of a column that two series share.
-- **Shape and type:** Hairlines (`1px solid var(--hairline)`) separate content. Every corner is `2px`. No shadows, gradients, glow halos or pill badges. Titles take `--font-display`, text `--font-text`, notes `--font-note` in italic and code `--font-mono`.
+- **Shape and type:** Hairlines (`1px solid var(--hairline)`) separate content. A section starts at a hairline and has no card frame. Every corner is `2px`. No shadows, gradients, glow halos or pill badges. Titles take `--font-display`, text `--font-text`, notes `--font-note` in italic and code `--font-mono`.
 - **Data storytelling:** Title with one tight claim (`8–14` words). Label series directly beside marks instead of legends. Start bars at zero. Use `font-variant-numeric: tabular-nums` on numbers.
 
 ## 3. Live multiplayer state (`pi.state`, `pi.presence`, `pi.send`)
