@@ -1363,7 +1363,7 @@ neither. No pool names the service yet.
 | `--allowedTools` | `put`, `template`, `list` and `delete`, by name. A new tool of the service needs a change in `mcp_servers.go` | Absent |
 | `ENABLE_TOOL_SEARCH` | `false`: tool search needs a built-in tool, and `--tools ""` removes each of these | Absent |
 | `--max-turns` | 8 | 1 |
-| Time | 10 minutes, for each turn of the default runner | 5 minutes |
+| Time | 10 minutes for each turn of the default runner, when its pool names the service | 5 minutes for the default runner, when its pool does not name the service. Each other runner keeps its own limit |
 
 When Claude Code ends at the step limit, the user reads the general failure line,
 although a page can exist. The turn agent does not send the bridge the reason.
