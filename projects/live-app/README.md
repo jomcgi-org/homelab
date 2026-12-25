@@ -14,7 +14,7 @@ LIVE_APP_KIT_DIR=/tmp/live-app-kit LIVE_APP_DIR=/tmp/live-app/app \
   LIVE_APP_ALLOW_ALL_ADMIN=true node projects/live-app/server.mjs
 ```
 
-Open `http://127.0.0.1:8080`. Edit `/tmp/live-app/app/public/index.html`, and the page loads again. The tests run on BuildBuddy:
+Open `http://127.0.0.1:8080`. Edit `/tmp/live-app/app/public/index.html`, and the page loads again. The tests and OCI image (`//projects/live-app:image`, Wolfi `nodejs-26` + `git`, listening on port `80` for `atenet-router`) run on BuildBuddy:
 
 ```bash
 ci test -- //projects/live-app/...
