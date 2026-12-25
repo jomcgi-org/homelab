@@ -94,9 +94,12 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
         "ITSAPLAN_KEY",
         "ITSAPLAN_URL",
         "PUBLIC_PROJECT",
+        "PUBLISH_ISSUE_INDEX",
         "PUBLISH_REVIEW_DETAIL",
         "PUBLISH_USAGE_STATS",
     }
+    assert env["PUBLISH_ISSUE_INDEX"]["value"] == "true"
+    assert env["PUBLISH_USAGE_STATS"]["value"] == "true"
     # The CronJob can run before that PostSync bootstrap. An optional
     # reference lets the pod start, and the publisher then skips the cycle.
     assert env["ITSAPLAN_KEY"]["valueFrom"] == {

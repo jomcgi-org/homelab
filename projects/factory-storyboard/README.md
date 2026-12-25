@@ -304,7 +304,7 @@ across public shipped issues.
 ### Token usage
 
 `PUBLISH_USAGE_STATS` adds token metrics to the story (HOME-1941). The chart
-stages it off. The metrics cover the coder runs in the view
+turns it on. The metrics cover the coder runs in the view
 `storyboard_run_usage`. That view has no reviewer runs. It also has no
 Factory v2 runs (HOME-2498), so the metrics end with the v1 connector, which
 was removed on 2026-12-15. A run uses its input tokens plus its output tokens,
@@ -326,18 +326,14 @@ ended without a report is not in them, and the view does not show such a call.
 
 The story has no run ID, cohort arm, prompt, response or call record.
 
-To turn the metrics on:
+The site rejects a story with an unknown field or unit, so an older site shows
+no story at all. `jomcgi.dev` accepts the token metrics and the `issues` index
+since site chart 0.275.13. The [rollout verifier](./verify-rollout.mjs) must
+list the three token series for each host.
 
-1. Promote a `jomcgi-site` chart with this schema to `jomcgi.dev`. The site
-   rejects a story with an unknown field or unit, so an older site shows no
-   story at all.
-2. Set `PUBLISH_USAGE_STATS` to `"true"` in `chart/values.yaml`.
-3. After the next site refresh, run the [rollout verifier](./verify-rollout.mjs).
-   Each host must list the three token series. Then open
-   `https://jomcgi.dev/factory/metrics`.
-
-Before you roll `jomcgi.dev` back past that chart, set the flag to `"false"`.
-Then wait until the verifier lists no token series for `jomcgi.dev`.
+Before you roll `jomcgi.dev` back below that chart, set `PUBLISH_USAGE_STATS`
+and `PUBLISH_ISSUE_INDEX` to `"false"` in `chart/values.yaml`. Then wait until
+the verifier lists no token series for `jomcgi.dev`.
 
 ## Generated narrative
 

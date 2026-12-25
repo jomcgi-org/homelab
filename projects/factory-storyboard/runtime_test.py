@@ -1163,3 +1163,23 @@ def test_v2_direct_narrative_payload(monkeypatch):
         lambda req, timeout: BytesIO(json.dumps(payload).encode()),
     )
     assert runtime.narrative.invoke("https://example.test", {}, "attempt") == payload
+
+
+def test_cycle_with_the_index_and_the_token_measures(monkeypatch, full_cycle):
+    usage_store(monkeypatch, {4: [(1000, 750, 50)], 5: [(200, 150, 5), None]})
+    monkeypatch.setenv("PUBLISH_ISSUE_INDEX", "true")
+    monkeypatch.setenv("PUBLISH_USAGE_STATS", "true")
+    # full_cycle checks each written object against the snapshot schema.
+    story = full_cycle(FINISHED, board((3, 1, [7]), (4, 1, []), (5, 1, [])))
+    written = {
+        call.kwargs["Key"]: call.kwargs["Body"]
+        for call in sys.modules["boto3"].client().put_object.call_args_list
+    }
+    published = json.loads(written["manifest.json"])["issues"]
+    assert sorted(published) == ["HOME-4", "HOME-5"]
+    assert sorted(entry["issueKey"] for entry in story["issues"]) == sorted(published)
+    assert {name: len(story["charts"][name]) for name in USAGE_CHARTS} == {
+        "tokensPerShippedIssue": 1,
+        "weeklyCacheHitRate": 1,
+        "tokensByModel": 1,
+    }
