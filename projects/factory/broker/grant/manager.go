@@ -5,6 +5,7 @@ package grant
 
 import (
 	"context"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -568,19 +569,81 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// loginStyle is a marked block of the house kit, then the rules that only the
+// login page needs: projects/shared/design-system/kit/README.md, "Blocks".
+//
+//go:embed login.css
+var loginStyle string
+
 func loginPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Frame-Options", "DENY")
-	_, _ = w.Write([]byte(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Codex login</title>
-<h1>Codex login</h1><button id="start">Start</button><p id="state" role="status"></p>
-<a id="verify" target="_blank" rel="noreferrer"></a> <strong id="code"></strong>
+	_, _ = w.Write([]byte(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Codex login</title>
+<style>` + loginStyle + `</style>
+<main class="page">
+<header class="hero"><p class="kicker"><span class="kicker-name">Factory broker</span></p>
+<h1>Codex login</h1><p id="state" class="lede" role="status"></p></header>
+<dl class="spec">
+<div hidden><dt>Account</dt><dd id="account"></dd></div>
+<div hidden><dt>Grant</dt><dd><span id="grant"></span><p id="recovery"></p></dd></div>
+<div hidden><dt>Token ends</dt><dd><time id="ends"></time></dd></div>
+<div hidden><dt>Last refresh</dt><dd><time id="refreshed"></time></dd></div>
+<div hidden><dt>Plan</dt><dd id="plan"></dd></div>
+</dl>
+<div class="actions"><button id="start" class="btn primary">Start login</button></div>
+<section id="pending" aria-label="Link and code" hidden>
+<p>Open the link, enter the code there, then come back to this page.</p>
+<a id="verify" target="_blank" rel="noreferrer"></a>
+<strong id="code"></strong>
+</section>
+</main>
 <script>
+// A state that is not in these lists shows as the server sent it.
+const logins = new Map([
+  ['none', 'No login is in progress.'],
+  ['pending', 'Pending'],
+  ['persistence_pending', 'Not saved'],
+  ['granted', 'Granted'],
+  ['failed', 'Failed'],
+]);
+const grants = new Map([
+  ['present', 'Stored'],
+  ['login_required', 'Login required'],
+  ['refresh_blocked', 'Refresh blocked'],
+  ['missing', 'None stored'],
+  ['error', 'Could not read the grant'],
+]);
+// An equal text stays, so a poll does not drop a selection or say it again.
+function say(node, text = '') {
+  if (node.textContent !== text) node.textContent = text;
+}
+function fact(node, text) {
+  say(node, text);
+  node.closest('.spec > div').hidden = !text;
+}
+function moment(node, value) {
+  const at = new Date(value);
+  // The server sends the year 1 for a time that it does not have.
+  const known = at > 0;
+  node.dateTime = known ? value : '';
+  fact(node, known ? at.toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '');
+}
+function facts(data) {
+  fact(account, data.account);
+  fact(grant, grants.get(data.grant_state) || data.grant_state);
+  say(recovery, data.recovery);
+  moment(ends, data.expires_at);
+  moment(refreshed, data.last_refresh);
+  fact(plan, data.plan_type);
+}
 async function update() {
   try {
     const data = await (await fetch('login')).json();
-    state.textContent = [data.login, data.detail, data.account].filter(Boolean).join(' · ');
-    if (data.login !== 'pending') { verify.textContent = ''; code.textContent = ''; }
-  } catch { state.textContent = 'Could not read login status.'; }
+    if (!data.login) throw Error();
+    say(state, [logins.get(data.login) || data.login, data.detail].filter(Boolean).join(': '));
+    facts(data);
+    if (data.login !== 'pending') { pending.hidden = true; verify.textContent = ''; code.textContent = ''; }
+  } catch { say(state, 'Could not read login status.'); facts({}); }
 }
 start.onclick = async () => {
   start.disabled = true;
@@ -590,10 +653,10 @@ start.onclick = async () => {
     if (!response.ok && response.status !== 409) throw Error();
     if (data.verification_url && new URL(data.verification_url).protocol === 'https:') {
       verify.href = data.verification_url; verify.textContent = data.verification_url;
-      code.textContent = data.user_code;
+      code.textContent = data.user_code; pending.hidden = !data.user_code;
     }
     await update();
-  } catch { state.textContent = 'Could not start login.'; }
+  } catch { say(state, 'Could not start login.'); }
   finally { start.disabled = false; }
 };
 update(); setInterval(update, 5000);
