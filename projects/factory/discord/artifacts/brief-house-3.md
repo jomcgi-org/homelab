@@ -1,6 +1,6 @@
 Design brief for artifact pages (house-3)
 
-A page answers one question for one reader, who opens it on a phone first. Pick the archetype from the question, call the template tool with its name, and replace the content of that page. Keep the head exactly as it is, but for the title: one link to the kit style sheet and one script. Add no other file, style or script.
+A page answers one question for one reader, who opens it on a phone first. Pick the archetype from the question, call the template tool with its name, and replace the content of that page. Keep the head exactly as it is, but for the title: one link to the kit style sheet and one script. Keep data-motion on the html element: the kit reads from it how much the page moves. Add no other file, style or script.
 
 Pick the archetype:
 - "What happened, and is it good?" A status update, an incident review, test evidence, a before-and-after proof. (report)

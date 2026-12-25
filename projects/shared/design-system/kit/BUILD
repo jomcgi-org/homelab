@@ -78,10 +78,12 @@ EDGE_VALUES = "//projects/home-cluster/platform/edge/chart:values.yaml"
 
 FONTS = {name: file for name, file in LIBS.items() if name.endswith(".woff2")}
 
-# The pages and the pieces in headless Chromium.
+# The pages and the pieces in headless Chromium. One process runs each file in
+# turn, so the target has the long time limit.
 js_test(
     name = "kit_browser_test",
     size = "medium",
+    timeout = "long",
     args = ["$(rootpath %s)" % file for file in BROWSER_TESTS[1:]],
     data = TEST_FILES + [
         EDGE_VALUES,

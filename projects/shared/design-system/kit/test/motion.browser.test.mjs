@@ -264,7 +264,7 @@ test("the setting of the reader counts while the page is open", async () => {
   });
   await set("no-preference");
   await tab
-    .locator(".state")
+    .locator(".row .state")
     .first()
     .evaluate((element) => {
       element.append("");
@@ -352,7 +352,9 @@ test("the watchdog ends a wash, and a word that goes leaves no mark", async () =
     ["out of the page", (element) => element.remove()],
   ]) {
     const tab = await openPage("console.html", { motion: true, stopped: true });
-    const state = await tab.locator(".state").first().elementHandle();
+    // The first state of the page is the place of its age, which has no word.
+    const row = tab.locator(".row .state").first();
+    const state = await row.elementHandle();
     const washed = () => state.evaluate((e) => "wash" in e.dataset);
     await state.evaluate(async (element) => {
       element.textContent = "Merged";
