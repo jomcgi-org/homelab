@@ -20,8 +20,9 @@
    is the name that the drawing prints, and two lines need it. data-unit
    follows the last value of a line. Each row of a line has a date: a time
    element, or data-at. A cell with no number is a gap, and its words stand in
-   the gap if they fit. The two columns of data-range make a band. Over 20
-   rows, a line prints its key values only, and no points.
+   the gap if they fit. On a phone they do not fit, so the source line of the
+   figure also names the gap. The two columns of data-range make a band. Over
+   20 rows, a line prints its key values only, and no points.
 
    Without script the reader gets the table. With script the table is for a
    screen reader, and the drawing is hidden from it. A table that the script
