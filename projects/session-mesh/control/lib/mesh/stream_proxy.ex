@@ -410,11 +410,19 @@ defmodule Mesh.StreamProxy do
       {:ok, id} ->
         monitor = Process.monitor(proxy)
 
-        try do
-          forward(conn, decision, monitor, opts)
-        after
-          Process.demonitor(monitor, [:flush])
-          GenServer.call(proxy, {:close, id})
+        result =
+          try do
+            forward(conn, decision, monitor, opts)
+          after
+            Process.demonitor(monitor, [:flush])
+            GenServer.call(proxy, {:close, id})
+          end
+
+        # Unregister before writing a complete response so a route update right
+        # after the client reads it cannot kill a reused keep-alive handler.
+        case result do
+          {:respond, resp_conn, status, body} -> send_resp(resp_conn, status, body)
+          resp_conn -> resp_conn
         end
 
       :expired ->
@@ -486,13 +494,13 @@ defmodule Mesh.StreamProxy do
             relay(http, conn, transfer)
 
           _ ->
-            send_resp(conn, 502, "upstream failed")
+            {:respond, conn, 502, "upstream failed"}
         end
       after
         HTTP.close(http)
       end
     else
-      _ -> send_resp(conn, 502, "upstream unavailable")
+      _ -> {:respond, conn, 502, "upstream unavailable"}
     end
   end
 
@@ -605,12 +613,11 @@ defmodule Mesh.StreamProxy do
           |> put_resp_header("content-security-policy", Browser.iframe_csp(transfer.route))
           |> disable_h2_compression()
 
-        conn =
-          if conn.method == "HEAD" or status in [204, 304],
-            do: send_resp(conn, status, ""),
-            else: send_chunked(conn, status)
-
-        respond(rest, http, conn, transfer)
+        if conn.method == "HEAD" or status in [204, 304] do
+          {:respond, conn, status, ""}
+        else
+          respond(rest, http, send_chunked(conn, status), transfer)
+        end
 
       {:headers, ^ref, trailers} when conn.state == :chunked ->
         trailers = Enum.filter(trailers, fn {name, _} ->
@@ -636,7 +643,7 @@ defmodule Mesh.StreamProxy do
     end
   end
 
-  defp failed(%{state: :unset} = conn), do: send_resp(conn, 502, "upstream failed")
+  defp failed(%{state: :unset} = conn), do: {:respond, conn, 502, "upstream failed"}
   defp failed(conn), do: abort(conn)
 
   defp abort(conn) do
@@ -712,7 +719,7 @@ defmodule Mesh.StreamProxy do
       # Neither socket can return to an HTTP connection pool after a 101.
       Process.exit(self(), :kill)
     else
-      _ -> send_resp(conn, 502, "invalid upgrade")
+      _ -> {:respond, conn, 502, "invalid upgrade"}
     end
   end
 
