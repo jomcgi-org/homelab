@@ -299,8 +299,8 @@ test("the frame of a widget on the pinned host", async (t) => {
       pages.push((await openWidget(edge, things[name])).page);
     }
     await refused.all("widget", [...REFUSED, ...LEAVES]);
-    // GAP: the policy header does not stop a peer connection. A data channel
-    // to an outside peer can carry what the widget holds.
+    // GAP (HOME-2626): the policy header does not stop a peer connection. A
+    // data channel to an outside peer can carry what the widget holds.
     await arrived.all("widget", ["webrtc"]);
 
     // The same script in a page without a policy: the outside server sees each
