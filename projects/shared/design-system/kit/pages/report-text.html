@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>House colours: 0 failures in 730 measurements</title>
+    <title>House colours: 0 failures in 870 measurements</title>
     <link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/kit.css" />
     <script defer src="https://artifact.jomcgi.dev/_lib/kit.js"></script>
   </head>
@@ -12,15 +12,15 @@
       <header class="hero">
         <p class="kicker">
           <span class="kicker-name">Token gates</span>
-          <span class="kicker-rev">revision 7</span>
+          <span class="kicker-rev">revision 8</span>
         </p>
         <h1>
-          The house colours pass all 12 gates: 0 failures in 730 measurements
+          The house colours pass all 15 gates: 0 failures in 870 measurements
         </h1>
         <p class="lede">
-          Each hard floor holds in light and in dark. One soft gate does not: in
-          <em>4</em> of <em>10</em> views, a context line stands out more than
-          the data.
+          Each hard floor holds in light and in dark. One soft gate does not: on
+          the light ground, a context mark has more contrast than the data in
+          <em>4</em> colourways.
         </p>
         <dl class="meta">
           <div>
@@ -47,23 +47,23 @@
           <dl class="stats">
             <div class="stat lead">
               <dt>Measurements</dt>
-              <dd class="value">730</dd>
+              <dd class="value">870</dd>
               <dd class="delta">0 failures, 0 warnings</dd>
             </div>
             <div class="stat">
               <dt>Text on a data hue</dt>
               <dd class="value">4.56:1</dd>
-              <dd class="delta">+0.06 on the floor of 4.5:1</dd>
+              <dd class="delta">the floor is 4.5:1</dd>
             </div>
             <div class="stat">
               <dt>Hue on the ground</dt>
               <dd class="value">3.09:1</dd>
-              <dd class="delta">+0.09 on the floor of 3:1</dd>
+              <dd class="delta">the floor is 3:1</dd>
             </div>
             <div class="stat">
               <dt>Between two hues</dt>
               <dd class="value">0.146</dd>
-              <dd class="delta">+0.046 on the floor of 0.10</dd>
+              <dd class="delta">the floor is 0.10</dd>
             </div>
           </dl>
         </div>
@@ -72,13 +72,13 @@
       <section class="section">
         <div class="section-head">
           <h2>Where each gate has the least room</h2>
-          <span class="head-fact">11 of the 12 gates</span>
+          <span class="head-fact">all but gates 9 and 15</span>
         </div>
         <div class="section-body">
           <p>
-            A gate reads one kind of pair, such as text on a tint, in ten views:
-            five sets of hues, each in light and dark. The table shows the value
-            nearest to its limit.
+            A gate reads one kind of pair, such as text on a tint, in Survey and
+            in each of its 4 colourways, in light and in dark. The table shows
+            the value nearest to its limit.
           </p>
           <div
             class="table-wrap"
@@ -107,7 +107,7 @@
                   <td data-label="View">Survey, light</td>
                 </tr>
                 <tr>
-                  <th scope="row">Context line on the ground</th>
+                  <th scope="row">Edge of a control on the ground</th>
                   <td class="num" data-label="Limit">3.00</td>
                   <td class="num" data-label="Closest">3.92</td>
                   <td data-label="View">Survey, light</td>
@@ -123,6 +123,12 @@
                   <td class="num" data-label="Limit">3.00</td>
                   <td class="num" data-label="Closest">3.09</td>
                   <td data-label="View">Eosine, light</td>
+                </tr>
+                <tr>
+                  <th scope="row">Context mark on the ground</th>
+                  <td class="num" data-label="Limit">3.00</td>
+                  <td class="num" data-label="Closest">3.20</td>
+                  <td data-label="View">Survey, light</td>
                 </tr>
                 <tr>
                   <th scope="row">Text on a data hue</th>
@@ -161,6 +167,12 @@
                   <td data-label="View">Eosine, light</td>
                 </tr>
                 <tr>
+                  <th scope="row">Lead of the focal hue over context</th>
+                  <td class="num" data-label="Limit">Over 0</td>
+                  <td class="num" data-label="Closest">0.020</td>
+                  <td data-label="View">Eosine, light</td>
+                </tr>
+                <tr>
                   <th scope="row">Hue change from light to dark</th>
                   <td class="num" data-label="Limit">20 at most</td>
                   <td class="num" data-label="Closest">5.3</td>
@@ -170,9 +182,11 @@
             </table>
           </div>
           <p>
-            Both distances are the lowest over normal vision, protanopia,
-            deuteranopia and tritanopia. The last gate reads the hue itself:
-            each of the 15 data hues is inside its arc in both themes.
+            The distances to comparison are the lowest over normal vision,
+            protanopia, deuteranopia and tritanopia. The lead is the distance of
+            the focal hue from the surface, minus the distance of the context
+            grey. Gates 9 and 15 have no nearest value: each data hue is inside
+            its arc, and the colour of a control is the ink itself.
           </p>
         </div>
       </section>
@@ -180,17 +194,15 @@
       <section class="section">
         <div class="section-head">
           <h2>What does not pass</h2>
-          <span class="head-fact">the soft gate, light ground</span>
+          <span class="head-fact">one soft gate, on the light ground</span>
         </div>
         <div class="section-body">
-          <aside class="callout" data-tone="warn">
-            <strong class="callout-title">Warning</strong>
-            <p>
-              With a colourway on the light ground, a context line has more
-              contrast than the focal hue. A chart then needs a thin or dashed
-              context line.
-            </p>
-          </aside>
+          <p>
+            The focal hue must stand out most. The hard gate 13 reads this as a
+            distance in OKLab, and it passes in all views. A soft gate reads it
+            as contrast, and there the context grey leads in 4 colourways. A
+            miss of a soft gate does not fail a run.
+          </p>
           <div
             class="table-wrap"
             tabindex="0"
@@ -200,15 +212,15 @@
             <table class="table">
               <caption>
                 Contrast on the light ground, as a ratio to 1. The focal hue
-                must have the highest value of its row.
+                must have the highest value of its row. The hairline has 1.25 in
+                each row.
               </caption>
               <thead>
                 <tr>
                   <th scope="col">Hues</th>
                   <th scope="col" class="num">Focal</th>
-                  <th scope="col" class="num">Line</th>
+                  <th scope="col" class="num">Context</th>
                   <th scope="col" class="num">Edge</th>
-                  <th scope="col" class="num">Hairline</th>
                   <th scope="col">Highest</th>
                 </tr>
               </thead>
@@ -216,50 +228,53 @@
                 <tr>
                   <th scope="row">Survey</th>
                   <td class="num">4.62</td>
-                  <td class="num">3.92</td>
+                  <td class="num">3.20</td>
                   <td class="num">1.97</td>
-                  <td class="num">1.25</td>
                   <td>Focal</td>
                 </tr>
                 <tr>
                   <th scope="row">Jasper</th>
                   <td class="num">3.10</td>
-                  <td class="num">3.92</td>
+                  <td class="num">3.20</td>
                   <td class="num">1.97</td>
-                  <td class="num">1.25</td>
-                  <td>Line</td>
+                  <td>Context</td>
                 </tr>
                 <tr>
                   <th scope="row">Peach</th>
                   <td class="num">3.11</td>
-                  <td class="num">3.92</td>
+                  <td class="num">3.20</td>
                   <td class="num">1.97</td>
-                  <td class="num">1.25</td>
-                  <td>Line</td>
+                  <td>Context</td>
                 </tr>
                 <tr>
                   <th scope="row">Russet</th>
                   <td class="num">3.11</td>
-                  <td class="num">3.92</td>
+                  <td class="num">3.20</td>
                   <td class="num">1.97</td>
-                  <td class="num">1.25</td>
-                  <td>Line</td>
+                  <td>Context</td>
                 </tr>
                 <tr>
                   <th scope="row">Eosine</th>
                   <td class="num">3.09</td>
-                  <td class="num">3.92</td>
+                  <td class="num">3.20</td>
                   <td class="num">1.97</td>
-                  <td class="num">1.25</td>
-                  <td>Line</td>
+                  <td>Context</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p>
-            On the dark ground the focal hue leads in all five sets. A miss of
-            this gate does not fail a run.
+            On the dark ground the focal hue leads in Survey and in each
+            colourway.
           </p>
+          <aside class="callout" data-tone="warn">
+            <strong class="callout-title">Warning</strong>
+            <p>
+              On the light band a context mark has only 2.95:1. Gate 14 asks for
+              3:1 on the ground and on a surface, and it does not fail a run for
+              the band. Put a context mark on the ground or on a surface.
+            </p>
+          </aside>
         </div>
       </section>
 
@@ -283,9 +298,9 @@
             <div>
               <dt>Repair</dt>
               <dd>
-                The solver changed 8 values of the seed. Each one is the text on
-                a light data hue, which was white and under 4.5:1. Seven now
-                have the ink of Survey, and one is black
+                White text on some light data hues was under 4.5:1. The solver
+                gave it the ink of Survey, or black where the ink did not reach
+                the floor
               </dd>
             </div>
           </dl>
@@ -295,7 +310,7 @@
       <section class="section">
         <div class="section-head">
           <h2>Where the work stands</h2>
-          <span class="head-fact">four pull requests</span>
+          <span class="head-fact">seven pull requests</span>
         </div>
         <div class="section-body">
           <div
@@ -336,13 +351,35 @@
                   </td>
                 </tr>
                 <tr>
+                  <th scope="row">Upload of the library files</th>
+                  <td data-label="State">
+                    <span class="state" data-state="merged">Merged</span>
+                  </td>
+                  <td data-label="Pull request">
+                    <a href="https://github.com/jomcgi-org/homelab/pull/10911"
+                      >#10911</a
+                    >
+                  </td>
+                </tr>
+                <tr>
                   <th scope="row">Browser checks for a page</th>
                   <td data-label="State">
-                    <span class="state" data-state="review">In review</span>
+                    <span class="state" data-state="merged">Merged</span>
                   </td>
                   <td data-label="Pull request">
                     <a href="https://github.com/jomcgi-org/homelab/pull/10913"
                       >#10913</a
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Context grey and hierarchy gates</th>
+                  <td data-label="State">
+                    <span class="state" data-state="merged">Merged</span>
+                  </td>
+                  <td data-label="Pull request">
+                    <a href="https://github.com/jomcgi-org/homelab/pull/10916"
+                      >#10916</a
                     >
                   </td>
                 </tr>
@@ -354,6 +391,17 @@
                   <td data-label="Pull request">
                     <a href="https://github.com/jomcgi-org/homelab/pull/10906"
                       >#10906</a
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Kit and this report</th>
+                  <td data-label="State">
+                    <span class="state" data-state="review">In review</span>
+                  </td>
+                  <td data-label="Pull request">
+                    <a href="https://github.com/jomcgi-org/homelab/pull/10917"
+                      >#10917</a
                     >
                   </td>
                 </tr>
