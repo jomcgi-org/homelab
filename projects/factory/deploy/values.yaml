@@ -26,6 +26,8 @@ broker:
       reasoningEffort: xhigh
   v2Grants:
     enabled: true
+  meshMeter:
+    enabled: true
   allowedAtespaces:
     - factory-r-homelab-planner
     - factory-memory-audit
