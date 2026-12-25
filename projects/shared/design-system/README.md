@@ -1,8 +1,9 @@
 # Design system
 
 The house colour tokens, the gates that check them and the files that the
-tools generate from them. The house direction is Survey. No surface loads a
-generated file yet. [`kit/`](kit/README.md) builds the shared stylesheet and
+tools generate from them. The house direction is Survey. The kit reads
+`roles.css`, and Roam has copies of three generated files.
+[`kit/`](kit/README.md) builds the shared stylesheet and
 script for a page from them.
 
 Design and reasons:
