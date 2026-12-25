@@ -1,3 +1,5 @@
+load("//projects/shared/design-system/kit:blocks.bzl", "kit_block_test")
+
 exports_files(
     ["INVARIANTS.yaml"],
     visibility = [
@@ -17,4 +19,11 @@ exports_files(
 exports_files(
     ["ARCHITECTURE.md"],
     visibility = ["//projects/home-cluster/platform/garage/resources:__pkg__"],
+)
+
+# The style of the broker login page holds a block of the house kit. This test
+# fails when the block differs from the sources of the kit.
+kit_block_test(
+    name = "broker_login_style_block_test",
+    src = "//projects/factory/broker/grant:login.css",
 )

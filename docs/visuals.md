@@ -204,7 +204,7 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 | Runbook pages (`projects/home-cluster/platform/grafana/resources/runbooks/server.py`) | Hand-copied technical-drawing palette; capitals. | P3 |
 | Grimoire friends app (`projects/grimoire/web/friends/`) | Names the Survey fonts but loads no font file; blue tags and banners for information; 13 px small text. | P3 |
 | Grimoire corpus and join page (`projects/grimoire/`) | Two hand copies of the technical-drawing palette. | P3 |
-| Broker login and revert review pages (`projects/factory/broker/grant/`, `projects/factory/connector/cmd/connector/`) | No styles. | P3 |
+| Revert review page (`projects/factory/connector/cmd/connector/`) | No styles. No page links to it. | P3 |
 | Old Bosun pages (`projects/factory/discord/libs/house/house-1.css`) | The first house file. The pages are rewritten onto `house-3`, then the file goes. | P5 |
 | Design notes (`.impeccable.md`) | An archive that sends new work to a retired page system, and says that nothing enforces colour tokens. | P5 |
 | The surfaces under Exceptions | The look of their host, or a register of their own. | None |
