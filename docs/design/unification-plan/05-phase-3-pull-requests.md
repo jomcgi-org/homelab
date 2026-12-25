@@ -1,13 +1,13 @@
 # Phase 3: the sites, as small pull requests
 
 Read on 2026-12-25 from `origin/main` at `06ead15ac3`. Line numbers are from
-that commit. The pull requests of this phase are S01 to S32, and five that
+that commit. The pull requests of this phase are S01 to S33, and five that
 the work added: S04b, S20b, S20c, S27b and S27c. A number with P2 in front, such as
 P2-19, is a pull request of [phase 2](04-phase-2-pull-requests.md).
 
 A research pass cut this list from the code and from the open pull requests.
-It ran no build, no test and no live site. The design lead then added S32 and
-the rulings of section 6. Phase 3 is the P3 row of
+It ran no build, no test and no live site. The design lead then added S32,
+S33 and the rulings of section 6. Phase 3 is the P3 row of
 [the plan](03-unified-architecture-plan.md).
 
 ## 1. Today
@@ -152,9 +152,9 @@ delivery owner, with no fault from `projects/shared/design-system/check/`.
 #### S05. Add the shared React package with State and Foot
 - **Problem:** React pages have no shared place for a piece that Astryx lacks. Each page then builds its own state mark.
 - **Goal:** One package gives State and Foot with the markup of the kit.
-- **Changes:** New `projects/shared/design-system-react/` with components, the piece CSS from S04, tests and a workspace entry in `pnpm-workspace.yaml`. No app uses it yet.
+- **Changes:** New `projects/shared/design-system/react/` with components, the piece CSS from S04, tests and a workspace entry in `pnpm-workspace.yaml`. No app uses it yet.
 - **Done when:** the React output equals the plain markup of the kit README; a browser test shows both bindings with equal pictures; no inline `style`; the seven state words have seven marks.
-- **Depends on:** S04 and answer b1. **Parallel with:** S01 to S03. **Size:** medium. **Live change:** none. **Gated:** none. **Collides with:** #10480 and #10410 in `pnpm-lock.yaml`.
+- **Depends on:** S04. **Parallel with:** S01 to S03. **Size:** medium. **Live change:** none. **Gated:** none. **Collides with:** #10480 and #10410 in `pnpm-lock.yaml`.
 
 #### S06. Add Callout and the data states in React
 - **Problem:** Empty, loading, stale and failed parts look different on each page. `kit.js` cannot serve them in React.
@@ -169,6 +169,13 @@ delivery owner, with no fault from `projects/shared/design-system/check/`.
 - **Changes:** `Compare` in the package, and a catalog page that the browser test reads.
 - **Done when:** the catalog lists each export; an export without an entry fails; Compare reads well at 390 px; the picture comparison passes.
 - **Depends on:** S06. **Parallel with:** S08 to S31. **Size:** medium. **Live change:** none. **Gated:** none. No site page needs Compare today, so this can come last in the track.
+
+#### S33. Give Astryx one house theme in the shared folder
+- **Problem:** The house theme for Astryx is `sheetTheme.ts` of the Grimoire friends app. `jomcgi.dev` and the landing page have their own palette files, with the gap of HOME-2663.
+- **Goal:** Each Astryx app compiles one theme source.
+- **Changes:** New `projects/shared/design-system/astryx/` with the theme source that S27, S27b and S27c built, and its tests. The friends app imports it and compiles it with its own Astryx version.
+- **Done when:** the three compiled theme files of the friends app have no diff; the check of S03 and the test of S27b pass from the new place; a test fails when the token source, the kit, the check or the tools import from `react/` or `astryx/`.
+- **Depends on:** S27c. **Parallel with:** S05 to S07. **Size:** medium. **Live change:** none. **Gated:** none. **Collides with:** unpushed Grimoire work. HOME-2663 then has one place to repair: the site and the landing page compile the same source in a later pull request.
 
 ### Track B: jomcgi.dev
 
@@ -430,7 +437,8 @@ flowchart LR
   S29 --> S30[S30 corpus cleanup]
 ```
 
-S28 also needs S06. S31 waits for each pull request that changes a look.
+S28 also needs S06. S33 needs S27c. S31 waits for each pull request that
+changes a look.
 
 ## 5. What must not change
 
@@ -493,20 +501,26 @@ S28 also needs S06. S31 waits for each pull request that changes a look.
    hairline and stands still. The scrim, the syntax colours and the nine hue
    families stay with Astryx, on a recorded list. The site palette of S01 has
    the same gap for `jomcgi.dev` and the landing page (HOME-2663).
+9. **The shared folder has two framework parts.** `react/` holds the parts
+   that Astryx lacks, with the markup of the kit and no Astryx import, so a
+   Roam plugin can use them. `astryx/` holds the one house theme for Astryx:
+   the colour pairs from the token source, the type, the corners and the
+   component rules of S27b and S27c. Each app compiles that theme with its own
+   pinned Astryx version, and S03 compares the result. The token source, the
+   kit, the check and the tools import nothing from the two folders, and a
+   test holds that.
 
 ### b. Only Joe can decide
 
-1. **Can the shared React components be a package of their own?**
-   `web/AGENTS.md` says "Do not add a second component library without Joe's
-   decision". D6 keeps framework code out of
-   `projects/shared/design-system/`. This blocks S05 to S14, S16 to S19, S28
-   and S32. The other 16 can go on.
-   - **A new folder `projects/shared/design-system-react/` (recommended).** It
-     holds only what Astryx lacks. Grimoire can use it now, and Roam plugins
-     in phase 4.
-   - `web/src/components/`, as `DESIGN.md:59` says. Grimoire and Roam then
-     cannot share it cleanly.
-   - No shared React components. Each app uses the class names of the kit.
+1. **Decided 2026-12-25: the shared React parts live in
+   `projects/shared/design-system/react/`, and the house theme for Astryx in
+   `projects/shared/design-system/astryx/`.** Joe's answer was
+   "projects/shared/design-system/{react,astryx}"
+   ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2643#comment-38114)).
+   It is the decision that `web/AGENTS.md` asks for before a second component
+   library. The folder holds the package `check/` already, so both follow its
+   pattern. Ruling 9 of section a keeps the token source and the kit free of
+   framework code. This opens S05 to S14, S16 to S19, S28 and S32.
 2. **When does `jomcgi.dev` take the new look?** A merge changes only
    `next.jomcgi.dev`. The promotion is Joe's choice (HOME-2499).
    - **Three promotions (recommended):** today's stage once before S08, so
