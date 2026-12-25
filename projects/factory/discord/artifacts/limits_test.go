@@ -397,6 +397,24 @@ func TestALockHoldsOneFolder(t *testing.T) {
 		if err := l.put(other, "a.txt", 1); err != nil {
 			t.Errorf("after the lock: %v", err)
 		}
+
+		// A private put from an open channel writes into the private folder, so
+		// it waits for the lock of that folder before it reads the store.
+		unlock, err = l.lock(t.Context(), privatePlace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.calls = nil
+		wait, stop := context.WithTimeout(t.Context(), 5*time.Second)
+		defer stop()
+		private := PutArgs{Visibility: Visibility{Private: true}, Path: "b.txt", Content: "x"}
+		if _, err := l.Put(wait, openPlace, private); !errors.Is(err, context.DeadlineExceeded) || len(l.calls) != 0 {
+			t.Errorf("a private put from an open channel that waits: %v, calls %q", err, l.calls)
+		}
+		unlock()
+		if _, err := l.Put(t.Context(), openPlace, private); err != nil {
+			t.Errorf("after the lock of the private folder: %v", err)
+		}
 	})
 }
 
