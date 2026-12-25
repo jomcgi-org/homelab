@@ -71,7 +71,7 @@ media query.
    without `flex-wrap: balance` shows three and one.
 
 The tests take each file of `pages/`. A page passes the page checks in four
-states, shows all of its text without script, and prints as dark text on white
+states, shows its text without script ("Rules"), and prints as dark text on white
 in the width of A4.
 
 ## Add a test
@@ -110,6 +110,11 @@ assert.deepEqual(await faultsOf("report-text.html"), []);
   `var(--ink)`. The [token README](../README.md#roles) lists the roles.
 - **No inline style.** A page has no `style` attribute and no `<style>` block,
   and the script sets no style.
+- **Script text.** Script may write text only in a drawing (`svg` or
+  `aria-hidden="true"`), in a control (`button`, `summary`, `select`, `label` or
+  `role="tab"`) and in a readout of the action of the reader (`output` or
+  `role="status"`). Every other word that shows with script also shows without
+  it, so a page holds the data of a drawing as a table.
 - **Theme.** The page follows the colour scheme of the reader. `data-theme`
   with `light` or `dark` holds it in one.
 - **Text size.** Each size of text is in `rem`, so it follows the setting of the

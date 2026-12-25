@@ -13,8 +13,15 @@ const pages = readdirSync(new URL("../pages/", import.meta.url))
 const planted = (body, head = "") =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Planted</title><link rel="stylesheet" href="${KIT_CSS}">${head}</head><body><main class="page">${body}</main></body></html>`;
 
+/** Where script may write text: a drawing, a control and a readout. */
+const SCRIPT_TEXT = [
+  'svg, [aria-hidden="true"]',
+  'button, summary, select, label, [role="tab"]',
+  'output, [role="status"]',
+].join();
+
 /** Runs in the page: each piece of text that shows, in page order. */
-function shownText() {
+function shownText(except) {
   const folded = (element) => {
     for (let e = element; e; e = e.parentElement) {
       const { width, height } = e.getBoundingClientRect();
@@ -31,6 +38,7 @@ function shownText() {
     const parent = walker.currentNode.parentElement;
     if (
       text &&
+      !(except && parent.closest(except)) &&
       parent.checkVisibility({
         opacityProperty: true,
         visibilityProperty: true,
@@ -42,14 +50,14 @@ function shownText() {
   return found;
 }
 
-/** The text that shows only with script, one line for each piece. */
+/** The text that wrongly shows only with script, one line for each piece. */
 async function scriptOnlyText(page) {
   const lines = [];
   for (const width of [390, 1360]) {
     const texts = [];
     for (const script of [true, false]) {
       const tab = await openPage(page, { width, script });
-      texts.push(await tab.evaluate(shownText));
+      texts.push(await tab.evaluate(shownText, script ? SCRIPT_TEXT : ""));
       await tab.context().close();
     }
     const left = [...texts[1]];
@@ -179,6 +187,44 @@ test("planted: text of 12 px", async () => {
 test("planted: a paragraph that only script writes", async () => {
   const page = planted(
     "<p>Always here</p><p id='late'></p><script>late.textContent = 'Late words'</script>",
+  );
+  assert.deepEqual(await scriptOnlyText(page), [
+    "390: only with script: Late words",
+    "1360: only with script: Late words",
+  ]);
+});
+
+test("planted: script text in a drawing, a control and a readout", async () => {
+  const places = [
+    "<svg width='200' height='30'><text y='20'></text></svg>",
+    "<div aria-hidden='true'><span></span></div>",
+    "<button></button>",
+    "<details open><summary></summary></details>",
+    "<label></label>",
+    "<div role='tab'></div>",
+    "<output></output>",
+    "<p role='status'></p>",
+  ];
+  const write = (fill) =>
+    `<p>Always here</p>${places.join("")}<select></select><script>
+      for (const e of document.querySelectorAll("text, span, button, summary, label, [role], output")) e.textContent = "Late words";
+      document.querySelector("select").append(new Option("Late words"));
+      ${fill}</script>`;
+  assert.deepEqual(await scriptOnlyText(planted(write(""))), []);
+  // The page shows the words, so the test did not pass on an empty page.
+  const tab = await openPage(planted(write("")));
+  const shown = await tab.evaluate(shownText, "");
+  await tab.context().close();
+  assert.equal(
+    shown.filter((text) => text === "Late words").length >= places.length,
+    true,
+    shown.join(),
+  );
+});
+
+test("planted: script text in a plain div of a figure", async () => {
+  const page = planted(
+    "<p>Always here</p><figure><div id='late'></div></figure><script>late.textContent = 'Late words'</script>",
   );
   assert.deepEqual(await scriptOnlyText(page), [
     "390: only with script: Late words",
