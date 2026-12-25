@@ -1050,7 +1050,8 @@ flowchart LR
 | The edge token's `groups` claim holds only the groups the edge checks | Authentik `factory-auth.yaml` `factory-edge-profile` |
 | One route rule and SecurityPolicy per server folder; each merges into the gateway sign-in and allows only its group and `authentik Admins`; default deny | edge `artifact-route.yaml` |
 | Extensions `.html .md .txt .csv .json .svg .png`; the type comes from the extension; at most 2 MiB; PNG checked by magic bytes; Markdown served as plain text | `artifacts/artifacts.go` |
-| Bucket quota 2 GiB and 20,000 objects; website access on this bucket and `bosun-libs` only | `garage_init.py` `WEBSITES` |
+| Each server has a limit for its open folder and one for its private folder ("The limits of a server" below) | `artifacts/limits.go`, `projects/bosun/chart/values.yaml` `pages.limits` |
+| Bucket quota 2 GiB and 20,000 objects for all servers; website access on this bucket and `bosun-libs` only | `garage_init.py` `WEBSITES` |
 | Every response: `Content-Security-Policy: sandbox allow-scripts allow-popups` with fetch directives that allow only inline and `data:` content, and scripts from `https://artifact.jomcgi.dev/_lib/`, `nosniff`, `Referrer-Policy: no-referrer`, `CORP: same-origin`; `Set-Cookie` and `Access-Control-Allow-Origin` removed; `Cookie` and `Authorization` not sent to Garage | edge `artifact-route.yaml` |
 | Only the edge proxy reaches Garage's port 3902; only the egress gateway reaches the service | Cilium policies |
 
@@ -1229,12 +1230,58 @@ One point is open and must be closed before a turn gets the tools: a turn in an
 open channel recalls memories from each channel of the server, so that text can
 reach a page that all members can open.
 
+**The limits of a server (HOME-2678).** Each server has two folders, and each
+folder has its own limits. So a server that is full does not stop another server,
+and private files do not stop open pages:
+
+| Folder | Key of a file | Default limit |
+| --- | --- | --- |
+| Open | `<server-id>/<channel-id>/<path>` | 192 MiB and 2,000 files |
+| Private | `private/<server-id>/<channel-id>/<path>` | 128 MiB and 1,000 files |
+
+The limits are `pages.limits` in `projects/bosun/chart/values.yaml`. Six servers
+with the defaults fit into the quota of the bucket. Before a seventh server or a
+higher limit, raise that quota (`garage_init.py` `WEBSITES`).
+
+```mermaid
+flowchart TB
+  put[put, after the lint and the gate] --> lock[Lock the folder]
+  lock --> count[List the folder: bytes and files]
+  count -->|no answer| error[Storage error]
+  count --> grow{Over a limit, and does the put make it grow?}
+  grow -->|yes| refused[Refused: the limits, not the use]
+  grow -->|no| write[Write]
+```
+
+- `put` refuses a new file over the limit of files, and a file that makes the folder
+  grow over the limit of bytes. In a folder over its limit, a file of the same size
+  or a smaller one can replace a file, and `delete` works.
+- The listing stops at the first file over the limit of files. Such a folder is full,
+  so no file in it can grow.
+- To read the use of a server, find its last `put` in the log of `bosun-artifacts`:
+  `tool ok`, or `tool refused` with `reason=folder_full`. The line has `folder`
+  (`server` or `private`), `server`, `bytes`, `files`, `maxBytes` and `maxFiles`. With
+  `more=true` the listing stopped, so the folder holds more than the line says.
+- `reason=bucket_full` says that the bucket of all servers is at its quota. An
+  operator must then raise the quota or remove files.
+- The lock is in one pod. In a rollout, two pods can each pass one write.
+- The files of a server that leaves the allowlist stay under its two prefixes. They
+  use room of the bucket, and no limit counts them.
+
+While a channel is open, no tool can delete a private file that was made there. An
+operator has two ways to get that room back. Nobody tested them:
+
+1. Close the channel for one member or role. The next turn there can list and delete
+   the private files of the channel.
+2. Delete the keys under `private/<server-id>/<channel-id>/` with an S3 client. Only
+   Secret `bosun-artifacts-s3` in `factory-discord` has the write key, and the network
+   policy of Garage admits only the pods that it names.
+
 **Add a server.** Add the guild ID in all three lists, in one PR;
 `//projects/home-cluster/platform/authentik/chart:discord_server_groups_test` checks that they
 match:
 
-1. `projects/factory/deploy/values.yaml` `discord.bridge.policy.guilds`
-   (a Joe-gated path).
+1. `projects/bosun/deploy/values.yaml` `bridge.policy.guilds`.
 2. `projects/home-cluster/platform/authentik/chart/factory-blueprints/factory-auth.yaml`: a
    `discord-<id>` group with attribute `discord_server_id: "<id>"`, and its
    `edge-app` policy binding.
