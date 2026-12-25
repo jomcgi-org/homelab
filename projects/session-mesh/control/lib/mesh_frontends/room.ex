@@ -1,5 +1,7 @@
 defmodule Mesh.Frontend.Room do
   @moduledoc """
+  Optional application frontend. Room membership lives in single-node ETS. A worker restart loses it. Replicas do not share rooms.
+
   Owners publish to an ETS snapshot of their room. Only membership changes
   run in the server. Fan-out checks live deny records before each delivery.
   """

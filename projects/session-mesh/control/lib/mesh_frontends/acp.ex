@@ -1,5 +1,7 @@
 defmodule Mesh.Frontend.ACP do
   @moduledoc """
+  Optional application frontend. Thread state lives in single-node ETS. A worker restart loses it. Replicas do not share threads.
+
   User threads retain their turns across suspension. The durable actor key
   owns the current binding and the FIFO of prompts waiting for a restore.
   A local actor transport can receive prompts via the optional actor_pid.

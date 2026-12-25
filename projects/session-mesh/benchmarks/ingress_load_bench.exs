@@ -7,12 +7,11 @@ defmodule IngressLoad do
   alias Mint.HTTP
 
   def run do
-    mode = System.get_env("MESH_INGRESS_MODE", "ext_authz")
     routes = number("ROUTES", 100)
     streams = number("STREAMS", 2000)
     seconds = number("DURATION_S", 60)
-    true = mode in ["ext_authz", "rds"] and routes in [100, 1000, 3000]
-    verify_envoy!(mode, routes)
+    true = routes in [100, 1000, 3000]
+    verify_envoy!()
     hosts = hosts(routes)
     url = URI.new!(System.get_env("ENVOY_URL", "http://127.0.0.1:8080"))
     scheme = Map.fetch!(%{"http" => :http, "https" => :https}, url.scheme)
@@ -79,7 +78,7 @@ defmodule IngressLoad do
     resets = opened - Enum.count(results, &(&1 == :ok))
 
     report = %{
-      mode: mode,
+      mode: "ext_authz",
       envoy: "1.40.2",
       routes: routes,
       streams: streams,
@@ -112,22 +111,16 @@ defmodule IngressLoad do
     :json.decode(body)
   end
 
-  defp verify_envoy!(mode, routes) do
+  defp verify_envoy!() do
     unless admin("/server_info")["version"] =~ "/1.40.2/", do: raise("expected Envoy 1.40.2")
-    key = if mode == "rds", do: "dynamic_route_configs", else: "static_route_configs"
-
     hosts =
       for config <- admin("/config_dump")["configs"],
           %{"route_config" => %{"name" => "mesh_routes", "virtual_hosts" => hosts}} <-
-            config[key] || [],
+            config["static_route_configs"] || [],
           host <- hosts,
           do: host["name"]
 
-    valid =
-      if mode == "rds", do: length(hosts -- ["unmapped"]) == routes, else: hosts == ["sandbox"]
-
-    unless valid,
-      do: raise("Envoy route configuration does not match MESH_INGRESS_MODE and ROUTES")
+    unless hosts == ["sandbox"], do: raise("expected the static sandbox route")
   end
 
   defp hosts(routes) do

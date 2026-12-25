@@ -1,0 +1,88 @@
+{{- if include "session-mesh.distributed" . }}
+{{- $tls := .Values.cluster.distributionTls }}
+{{- $auto := $tls.autoProvision }}
+{{- $name := include "session-mesh.fullname" . }}
+{{- if or $auto.enabled $auto.certManager.enabled }}
+{{- $ca := printf "%s-dist-ca" $name }}
+{{- if or (eq $tls.secretName $ca) (eq (include "session-mesh.cookieSecretName" .) $ca) }}
+{{- fail "distribution CA needs a dedicated Secret" }}
+{{- end }}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $name }}-bootstrap
+  labels:
+    {{- include "session-mesh.labels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $ca }}
+  labels:
+    {{- include "session-mesh.labels" . | nindent 4 }}
+spec:
+  isCA: true
+  commonName: {{ $ca }}
+  duration: 87600h
+  renewBefore: 8760h
+  secretName: {{ $ca }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    kind: Issuer
+    name: {{ $name }}-bootstrap
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $ca }}
+  labels:
+    {{- include "session-mesh.labels" . | nindent 4 }}
+spec:
+  ca:
+    secretName: {{ $ca }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}-dist-tls
+  labels:
+    {{- include "session-mesh.labels" . | nindent 4 }}
+spec:
+  secretName: {{ $tls.secretName | quote }}
+  duration: 2160h
+  renewBefore: 720h
+  uris:
+    - {{ printf "spiffe://%s/region/%s/node" $tls.trustDomain .Values.cluster.dataRegion | quote }}
+  usages: ["server auth", "client auth"]
+  privateKey:
+    algorithm: Ed25519
+  issuerRef:
+    kind: Issuer
+    name: {{ $ca }}
+{{- end }}
+{{- if or $auto.enabled $auto.cookie.enabled }}
+{{- $cookie := include "session-mesh.cookieSecretName" . }}
+{{- $key := $tls.cookieSecretKey | default "cookie" }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $cookie }}
+{{- $value := index ($existing.data | default dict) $key }}
+{{- if and $existing (not $value) }}
+{{- fail (printf "existing cookie Secret %s needs a non-empty %s key" $cookie $key) }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $cookie | quote }}
+  labels:
+    {{- include "session-mesh.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  {{ $key | quote }}: {{ $value | default (randAlphaNum 64 | b64enc) | quote }}
+{{- end }}
+{{- end }}

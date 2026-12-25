@@ -13,7 +13,6 @@ defmodule Mesh.Config do
                 enabled: false,
                 mode: :ext_authz,
                 proxy_port: 4001,
-                experimental_rds: false,
                 endpoint_ttl_ms: 5_000,
                 oidc_authorize_url: nil,
                 oidc_token_url: nil,
@@ -102,8 +101,6 @@ defmodule Mesh.Config do
 
     errors =
       for {valid, message} <- [
-            {ingress.mode != :rds or (ingress.experimental_rds and ingress.local_dev_only),
-             "ingress.mode rds requires experimental_rds and local_dev_only"},
             {valid_oidc?(ingress), "incomplete or insecure ingress OIDC configuration"},
             {not ingress.enabled or ingress.local_dev_only or external_host?(ingress.auth_host),
              "ingress.auth_host must be a non-local DNS name"},
@@ -186,7 +183,7 @@ defmodule Mesh.Config do
     end)
   end
 
-  defp field("wedges.ingress.mode", value, _), do: enum(value, [:ext_authz, :rds])
+  defp field("wedges.ingress.mode", value, _), do: enum(value, [:ext_authz])
 
   defp field("wedges.ingress.upstream_target_header", "", _), do: {:ok, nil}
 

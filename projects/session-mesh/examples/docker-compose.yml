@@ -11,7 +11,6 @@ services:
       MESH_METER_DATA_DIR: /var/lib/mesh/outbox
       MESH_METER_AUTH_TOKEN: ${MESH_DEV_METER_TOKEN}
       ERL_CRASH_DUMP_BYTES: "0"
-      MESH_INGRESS_MODE: ${MESH_INGRESS_MODE:-ext_authz}
       ROUTES: ${ROUTES:-100}
     ports:
       - "127.0.0.1:4000:4000"

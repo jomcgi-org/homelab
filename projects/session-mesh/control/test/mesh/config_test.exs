@@ -25,8 +25,7 @@ defmodule Mesh.ConfigTest do
     wedges:
       ingress:
         enabled: true
-        mode: rds
-        experimental_rds: true
+        mode: ext_authz
         local_dev_only: true
         endpoint_ttl_ms: 0
         auth_host: auth.example.net
@@ -48,7 +47,7 @@ defmodule Mesh.ConfigTest do
     assert {:ok, config} = Config.from_yaml(yaml)
     assert {:ok, ^config} = Config.load_yaml(path)
     assert config.cluster.data_region == "eu-west-1"
-    assert config.wedges.ingress.mode == :rds
+    assert config.wedges.ingress.mode == :ext_authz
     assert config.wedges.ingress.endpoint_ttl_ms == 0
     assert config.wedges.ingress.interstitial_enabled
     assert config.adapters.runtime.transport == :grpc
@@ -104,8 +103,7 @@ defmodule Mesh.ConfigTest do
           %{extensions: %{meter: %{charge_token_mint_zones: ["broker", "broker"]}}},
           %{extensions: %{room: %{enabled: "true"}}},
           %{wedges: %{ingress: %{mode: "router"}}},
-          %{wedges: %{ingress: %{mode: :rds, experimental_rds: true}}},
-          %{wedges: %{ingress: %{mode: :rds, local_dev_only: true}}},
+          %{wedges: %{ingress: %{mode: :unsupported, local_dev_only: true}}},
           %{wedges: %{ingress: %{endpoint_ttl_ms: -1}}},
           %{wedges: %{ingress: %{oidc_client_id: "missing-provider"}}},
           %{wedges: %{ingress: %{sandbox_domain: "https://bad.domain/"}}},
@@ -223,7 +221,7 @@ defmodule Mesh.ConfigTest do
 
     enabled = start_supervised!({OptInSup, name: nil, config: config}, id: :enabled)
     children = Supervisor.which_children(enabled)
-    assert Enum.sort(for {id, _, :supervisor, _} <- children, do: id) == [:acp, :room]
+    assert Enum.sort(for {id, _, :supervisor, _} <- children, do: id) == [:acp, :provisioner, :room]
     {:room, room, _, _} = List.keyfind(children, :room, 0)
     {:acp, acp, _, _} = List.keyfind(children, :acp, 0)
     assert room != acp

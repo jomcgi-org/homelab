@@ -527,17 +527,12 @@ defmodule Mesh.ReviewIngressFrontendsTest do
     assert [] == Room.members(owner, "same", opts)
   end
 
-  test "listener defaults, production host, experimental RDS and DSN redaction" do
+  test "listener defaults, production host and DSN redaction" do
     ingress = %{enabled: true, auth_host: "auth.example.net"}
     for host <- ["auth.localhost", "AUTH.LOCALHOST", "localhost", "127.0.0.1", "bad/domain"] do
       assert {:error, _} = Config.validate(%{wedges: %{ingress: %{ingress | auth_host: host}}})
     end
 
-    rds = Map.put(ingress, :mode, :rds)
-    assert {:error, _} = Config.validate(%{wedges: %{ingress: rds}})
-    rds = Map.put(rds, :experimental_rds, true)
-    assert {:error, _} = Config.validate(%{wedges: %{ingress: rds}})
-    assert {:ok, _} = Config.validate(%{wedges: %{ingress: Map.put(rds, :local_dev_only, true)}})
     dsn = "postgres://user:secret@db.example.net/mesh"
     store = %{backend: :postgres, dsn: dsn}
 

@@ -33,10 +33,8 @@ defmodule Mesh.Supervisor do
           :meter_broker,
           :wakes,
           :wake_tasks,
-          :xds_sup,
           :route_sync,
           :route_table,
-          :xds,
           :ingress_login,
           :oidc_finch,
           :wake_gate,
@@ -56,26 +54,8 @@ defmodule Mesh.Supervisor do
 
   @impl true
   def init({:extensions, opts, store}) do
-    # RouteSync must read the journal before XDS or a frontend can subscribe.
-    # OptInSup normally starts a standalone RouteSync only for ACP and Room.
+    # Open the journal before RouteSync restores routes and accepts subscribers.
     {:ok, {flags, children}} = OptInSup.init(opts)
-    ingress = opts[:config].wedges.ingress
-
-    children =
-      if ingress.enabled do
-        children
-      else
-        sync =
-          Keyword.merge(opts,
-            name: opts[:route_sync] || Mesh.RouteSync,
-            route_table: opts[:route_table] || :mesh_route_sync,
-            sandbox_domain: ingress.sandbox_domain,
-            lease_ttl_ms: ingress.lease_ttl_ms
-          )
-
-        [Mesh.RouteSync.child_spec(sync) | Enum.reject(children, &(&1.id == Mesh.RouteSync))]
-      end
-
     {:ok, {flags, [Route.child_spec(store) | children]}}
   end
 

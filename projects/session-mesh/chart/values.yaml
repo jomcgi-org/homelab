@@ -1,8 +1,8 @@
 replicaCount: 3
 terminationGracePeriodSeconds: 60
 replyKeys:
-  # Use the same key set on every replica.
-  secretName: "mesh-reply-keys"
+  # With distribution, default to mesh-reply-keys. Otherwise use a temporary key.
+  secretName: null
   secretKey: "keys.json"
 chargeKeys:
   # Optional shared Ed25519 signing keys for mesh-charge+jwt tokens.
@@ -31,20 +31,24 @@ cluster:
   netTicktimeMs: 10000
   revocationBoundMs: 30000
   distributionTls:
-    enabled: true
+    # auto enables mutual TLS only for two or more replicas. A boolean overrides it.
+    enabled: "auto"
     trustDomain: "mesh.local"
     # Supply tls.crt, tls.key and ca.crt for this region.
     secretName: "mesh-dist-tls"
-    # Optional separate Secret for the shared Erlang cookie (defaults to secretName).
+    # Manual installs default to secretName. Provisioning uses <fullname>-dist-cookie.
     cookieSecretName: ""
     cookieSecretKey: "cookie"
+    # Enable both resources, or select each separately. Certificates need cert-manager.
+    autoProvision:
+      enabled: false
+      certManager: { enabled: false }
+      cookie: { enabled: false }
 wedges:
   coordination: { enabled: true }
   ingress:
     enabled: false
     mode: "ext_authz"
-    # RDS is experimental. Local development requires a .localhost sandbox domain.
-    experimentalRds: false
     localDevOnly: false
     authHost: "auth.example.net"
     proxyPort: 4001
@@ -112,8 +116,9 @@ wedges:
           memory: 256Mi
 extensions:
   rateLease: { enabled: false, refreshMs: 5000, ttlMs: 20000 }
-  acp: { enabled: false }
-  room: { enabled: false }
+  # Each frontend keeps local ETS state. Extra replicas do not share it.
+  acp: { enabled: false, allowNonHaMultiReplica: false }
+  room: { enabled: false, allowNonHaMultiReplica: false }
   servicePool: { enabled: false }
   meter:
     enabled: false

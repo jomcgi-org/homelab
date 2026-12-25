@@ -34,6 +34,8 @@ expect_failure() {
 
 defaults=$("$helm" template test "$chart")
 check_manifest "$defaults"
+[[ $defaults != *'kind: Secret'* && $defaults != *'cert-manager.io/'* ]]
+[[ $defaults == *'secretName: "mesh-dist-tls"'* ]]
 [[ $defaults == *'terminationGracePeriodSeconds: 60'* && $defaults == *'preStop:'* ]]
 [[ $defaults == *'exec /opt/session_mesh/bin/session_mesh stop'* ]]
 [[ $defaults == *'ERL_FLAGS="-proto_dist inet_tls -ssl_dist_optfile /tmp/ssl_dist.conf -epmd_port 4369"'* ]]
@@ -57,6 +59,59 @@ grep -A3 'name: MESH_HOLDER_ID' <<<"$defaults" | grep -F 'fieldPath: metadata.na
 [[ $defaults != *outbox* && $defaults == *'endpoint: null'* ]]
 [[ $(grep -Ec 'image: "ghcr\.io/jomcgi-org/ate-mesh:[^"]+"' <<<"$defaults") == 2 ]]
 
+# A single replica can start with no cluster credentials.
+single=$("$helm" template test "$chart" --set replicaCount=1)
+[[ $single == *'replicas: 1'* && $single == *'kill -TERM 1'* ]]
+grep -A1 'name: RELEASE_DISTRIBUTION' <<<"$single" | grep -F 'value: none' >/dev/null
+for absent in 'initContainers:' 'name: tls' 'secretName:' 'secretKeyRef:' 'name: reply-keys' \
+	'MESH_REPLY_KEYS_FILE' 'RELEASE_COOKIE' 'RELEASE_NODE' 'ERL_EPMD' 'inet_tls' \
+	'epmd' 'name: distribution' 'port: distribution' 'kind: PodDisruptionBudget'; do
+	[[ $single != *"$absent"* ]]
+done
+single_key=$("$helm" template test "$chart" --set replicaCount=1 --set replyKeys.secretName=single-keys)
+[[ $single_key == *'secretName: "single-keys"'* && $single_key != *'RELEASE_COOKIE'* ]]
+forced=$("$helm" template test "$chart" --set replicaCount=1 --set cluster.distributionTls.enabled=true)
+[[ $forced == *'RELEASE_COOKIE'* && $forced == *'MESH_REPLY_KEYS_FILE'* && $forced != *'kind: PodDisruptionBudget'* ]]
+expect_failure 'must be auto, true or false' --set cluster.distributionTls.enabled=invalid
+
+auto=cluster.distributionTls.autoProvision
+ha=$("$helm" template test "$chart" --set "$auto.enabled=true" \
+	--set cluster.dataRegion=north --set cluster.distributionTls.trustDomain=example.org \
+	--set cluster.distributionTls.secretName=regional-tls)
+check_manifest "$ha"
+[[ $(grep -c '^kind: Issuer$' <<<"$ha") == 2 && $(grep -c '^kind: Certificate$' <<<"$ha") == 2 ]]
+[[ $ha == *'selfSigned: {}'* && $ha == *'isCA: true'* && $ha == *'usages: ["server auth", "client auth"]'* ]]
+[[ $(grep -Fc 'secretName: "regional-tls"' <<<"$ha") == 2 ]]
+[[ $(grep -Fc 'name: test-session-mesh-bootstrap' <<<"$ha") == 2 ]]
+[[ $(grep -Fc 'secretName: test-session-mesh-dist-ca' <<<"$ha") == 2 ]]
+[[ $ha == *'"spiffe://example.org/region/north/node"'* ]]
+[[ $(grep -c '^kind: Secret$' <<<"$ha") == 1 && $ha == *'helm.sh/resource-policy: keep'* ]]
+[[ $(grep -Fc 'name: "test-session-mesh-dist-cookie"' <<<"$ha") == 2 ]]
+grep -Eq '^  "cookie": "[A-Za-z0-9+/]{86}=="$' <<<"$ha"
+cert_only=$("$helm" template test "$chart" --set "$auto.certManager.enabled=true" \
+	--set cluster.distributionTls.cookieSecretName=external-cookie)
+[[ $cert_only == *'kind: Certificate'* && $cert_only != *'kind: Secret'* ]]
+grep -A4 'name: RELEASE_COOKIE' <<<"$cert_only" | grep -F 'name: "external-cookie"' >/dev/null
+cookie_only=$("$helm" template test "$chart" --set "$auto.cookie.enabled=true" \
+	--set cluster.distributionTls.cookieSecretName=shared-cookie --set cluster.distributionTls.cookieSecretKey=session)
+[[ $cookie_only != *'cert-manager.io/'* && $cookie_only == *'kind: Secret'* ]]
+[[ $(grep -Fc 'name: "shared-cookie"' <<<"$cookie_only") == 2 ]]
+[[ $cookie_only == *'key: "session"'* && $cookie_only == *'  "session": '* ]]
+expect_failure 'distribution CA needs a dedicated Secret' --set "$auto.enabled=true" \
+	--set cluster.distributionTls.secretName=test-session-mesh-dist-ca
+expect_failure 'requires separate cookie and TLS Secrets' --set "$auto.enabled=true" \
+	--set cluster.distributionTls.cookieSecretName=mesh-dist-tls
+[[ $("$helm" template test "$chart" --set "$auto.enabled=true" --set replicaCount=1) == "$single" ]]
+
+for frontend in acp room; do
+	flag="extensions.$frontend"
+	expect_failure "$flag.allowNonHaMultiReplica=true" --set "$flag.enabled=true"
+	"$helm" template test "$chart" --set "$flag.enabled=true" --set replicaCount=1 >/dev/null
+	"$helm" template test "$chart" --set "$flag.enabled=true" --set "$flag.allowNonHaMultiReplica=true" >/dev/null
+done
+expect_failure 'extensions.room.allowNonHaMultiReplica=true' --set extensions.acp.enabled=true \
+	--set extensions.acp.allowNonHaMultiReplica=true --set extensions.room.enabled=true
+
 # HTTP clients must never gain access to the BEAM ports.
 policy=$("$helm" template test "$chart" --show-only templates/networkpolicy.yaml)
 [[ $policy == *'session-mesh.io/client: "true"'* ]]
@@ -77,14 +132,8 @@ if [[ -n ${YQ_BIN:-} ]]; then
 	' <<<"$policy" >/dev/null
 fi
 
-rds_error='requires both wedges.ingress.experimentalRds and wedges.ingress.localDevOnly'
-expect_failure "$rds_error" --set wedges.ingress.mode=rds
-expect_failure "$rds_error" --set wedges.ingress.mode=rds --set wedges.ingress.experimentalRds=true
-expect_failure "$rds_error" --set wedges.ingress.mode=rds --set wedges.ingress.localDevOnly=true
-rds=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
-	--set wedges.ingress.enabled=true --set wedges.ingress.mode=rds --set wedges.ingress.experimentalRds=true \
-	--set wedges.ingress.localDevOnly=true --set wedges.ingress.sandboxDomain=apps.localhost)
-[[ $rds == *'mode: "rds"'* && $rds == *'experimental_rds: true'* && $rds == *'local_dev_only: true'* ]]
+expect_failure 'wedges.ingress.mode must be ext_authz' --set wedges.ingress.mode=unknown
+[[ $defaults == *'mode: "ext_authz"'* ]]
 
 expect_failure 'adapters.runtime.tlsSecretName is required' --set adapters.runtime.tlsMtls=true
 adapters=$("$helm" template test "$chart" --show-only templates/statefulset.yaml \
@@ -158,6 +207,10 @@ if [[ -n ${APPLICATION_YAML:-} ]]; then
 	rendered_app=$("$YQ_BIN" -e '(.spec.sources[0].helm.valuesObject // .spec.source.helm.valuesObject)' "$APPLICATION_YAML" |
 		"$helm" template session-mesh "$chart" --namespace session-mesh -f - --set-string "image.digest=$digest")
 	[[ $rendered_app != *'kind: ServiceMonitor'* ]]
+	[[ $rendered_app != *'kind: Secret'* && $rendered_app != *'cert-manager.io/'* ]]
+	[[ $rendered_app == *'replicas: 3'* && $rendered_app == *'mode: "ext_authz"'* ]]
+	[[ $rendered_app == *'secretName: "mesh-dist-tls"'* && $rendered_app == *'secretName: "mesh-reply-keys"'* ]]
+	grep -A4 'name: RELEASE_COOKIE' <<<"$rendered_app" | grep -F 'name: "mesh-dist-cookie"' >/dev/null
 	"$YQ_BIN" -e 'select(.kind == "ConfigMap") | .data."mesh.yaml" | from_yaml | (
 		.wedges.ingress.enabled == true and
 		.extensions.meter.enabled == true
@@ -173,6 +226,7 @@ full=$("$helm" template test "$chart" --set wedges.ingress.enabled=true \
 	--set wedges.ingress.authHost=login.example.org --set wedges.ingress.proxyPort=4111 \
 	--set replyKeys.secretName=regional-keys --set replyKeys.secretKey=current.json \
 	--set extensions.rateLease.enabled=true --set extensions.acp.enabled=true \
+	--set extensions.acp.allowNonHaMultiReplica=true --set extensions.room.allowNonHaMultiReplica=true \
 	--set extensions.room.enabled=true --set extensions.servicePool.enabled=true \
 	--set extensions.meter.enabled=true)
 check_manifest "$full"
@@ -309,7 +363,7 @@ sidecar=$("$helm" template test "$chart" --set wedges.ingress.enabled=true \
 	--set wedges.ingress.envoySidecar.adminPort=9902 --set wedges.ingress.envoySidecar.xffNumTrustedHops=2 \
 	--set wedges.ingress.proxyPort=4111 --set service.port=4100 --set-string "image.digest=$digest")
 check_manifest "$sidecar"
-for line in 'Mesh.XDS.envoy_bootstrap_yaml(:ext_authz,' 'bind_address: "0.0.0.0",' 'port: 8181,' \
+for line in 'Mesh.Ingress.EnvoyBootstrap.yaml(' 'bind_address: "0.0.0.0",' 'port: 8181,' \
 	'control_port: 4100,' 'proxy_port: 4111,' 'admin_port: 9902,' 'xff_num_trusted_hops: 2)' \
 	'File.write!("/etc/envoy/envoy.yaml", yaml)'; do
 	[[ $sidecar == *"$line"* ]]

@@ -45,7 +45,7 @@ The last request uses Envoy 1.40.2 and the gRPC runtime fixture.
 | `MESH_CONTROL_URL`                   | Base URL of the running control plane                                                     | Resolve live actors for `mesh explain`                     |
 | `x-mesh-authorization`               | `Bearer <credential>` on `POST /mcp` and sandbox requests                                 | Authenticate the caller with `RuntimeService.VerifyCaller` |
 | `MESH_METER_DATA_DIR`                | Writable directory per broker                                                             | Keep the attempt journal across restarts                   |
-| `cluster.distributionTls.secretName` | Kubernetes Secret with `tls.crt`, `tls.key`, `ca.crt` and `cookie`                        | Authenticate OTP peers in one region                       |
+| `cluster.distributionTls.secretName` | Regional Secret with `tls.crt`, `tls.key` and `ca.crt`                                    | Authenticate peers in one region                           |
 | `replyKeys.secretName`               | Kubernetes Secret with the shared key set in `keys.json`                                  | Verify reply tokens across replicas                        |
 
 ## Operate
@@ -66,22 +66,37 @@ Run `mix deps.get`, `mix test`, then `mix escript.build` from `control/`.
 
 ### Deploy the control plane
 
-1. Build or select an image with the release and OTP. Set its repository and tag in [the chart values](chart/values.yaml).
-2. Create `mesh-dist-tls` and `mesh-reply-keys` in the release namespace. Use one release per region.
-3. Set `adapters.runtime.endpoint`, the adapter Secrets and `policy.tenants` in a values file. The default policy grants no access.
-4. Run `helm upgrade --install mesh ./chart -f my-values.yaml`.
-5. Check `kubectl rollout status statefulset/mesh-session-mesh`.
+Select a release image in [the chart values](chart/values.yaml).
+For a single replica, run the following commands without creating any Secrets.
 
-The [chart](chart/) starts three replicas. Only release peers can reach EPMD and the distribution port.
+```bash
+helm upgrade --install mesh ./chart --set replicaCount=1
+kubectl rollout status statefulset/mesh-session-mesh
+```
+
+With one replica, the chart disables peer connections and omits the disruption budget.
+The in-memory mailbox uses a temporary reply key. A restart invalidates outstanding reply tokens.
+Set `replyKeys.secretName` to keep the key across restarts.
+
+For a regional deployment, the chart defaults to three replicas.
+[Configure the regional Secrets](#configure-regional-secrets) before you install or scale up.
+Set `adapters.runtime.endpoint`, the adapter Secrets and `policy.tenants` in a values file.
+Run `helm upgrade --install mesh ./chart -f my-values.yaml`. The default policy grants no access.
+
+Only release peers can reach the distribution ports.
 HTTP accepts peers and pods in the same namespace that match `networkPolicy.httpClientSelector`.
 By default, label each `/mcp` client pod with `session-mesh.io/client: "true"`.
 
-Use `ext_authz` for deployed ingress. Local RDS tests require both `wedges.ingress.experimentalRds=true` and `wedges.ingress.localDevOnly=true`.
-Set `wedges.ingress.sandboxDomain` to a domain such as `apps.localhost` for these tests.
+### Run optional frontends
+
+Enable `extensions.acp.enabled` for user threads or `extensions.room.enabled` for room events.
+Use one replica. Each frontend keeps its own ETS state on one node. A worker restart loses that state.
+For multiple replicas, set `extensions.acp.allowNonHaMultiReplica=true` or `extensions.room.allowNonHaMultiReplica=true` for each enabled frontend.
+Each replica still has independent threads and room membership. Neither frontend supports failover.
 
 ### Run Envoy as a sidecar
 
-Set `wedges.ingress.enabled=true` and `wedges.ingress.envoySidecar.enabled=true`.
+Envoy checks requests with `ext_authz`. Set `wedges.ingress.enabled=true` and `wedges.ingress.envoySidecar.enabled=true`.
 The chart then adds Envoy to each pod and the Service `<fullname>-ingress` on `envoySidecar.port`.
 Set `envoySidecar.xffNumTrustedHops` to the number of proxies in front of Envoy that append to `X-Forwarded-For`. A wrong count puts all callers in one rate bucket or trusts a forged address.
 
@@ -102,11 +117,21 @@ The proxy reads the files on each connection, so rotation needs no restart. A mi
 
 ### Configure regional Secrets
 
-In `mesh-dist-tls`, supply the shared cookie and the TLS files listed above.
-Issue one SPIFFE URI SAN per certificate, such as `spiffe://mesh.local/region/eu-west-1/node`.
-Set `cluster.distributionTls.enabled=false` only for isolated tests.
+Use one release per region. The chart enables distribution above one replica.
+Set `cluster.distributionTls.enabled=true` to force it on a single replica.
 
-In `mesh-reply-keys`, store the same `keys.json` on all replicas.
+For Helm installs with cert-manager, set `cluster.distributionTls.autoProvision.enabled=true`.
+The chart creates a regional CA, a client and server certificate, and a separate cookie Secret.
+To provision only one part, enable `autoProvision.certManager.enabled` or `autoProvision.cookie.enabled` under `cluster.distributionTls`.
+With either option, `cookieSecretName` defaults to `<fullname>-dist-cookie`.
+Helm reuses the cookie on upgrades and retains the Secret on uninstall.
+Offline renderers cannot look up a previous cookie. For GitOps, supply the cookie separately and leave cookie generation off.
+
+For manual setup, put the TLS files in `mesh-dist-tls`.
+Issue one SPIFFE URI SAN per certificate, such as `spiffe://mesh.local/region/eu-west-1/node`.
+Supply `cookie` in the same Secret or set `cluster.distributionTls.cookieSecretName` to a separate Secret.
+
+With either setup, supply the same `keys.json` to all replicas in `mesh-reply-keys`.
 Use `{"keys": [{"kid": "v1", "key": "<base64-32B>"}]}` or one `kid:base64` pair per line.
 Give each key a unique ID and generate 32 random bytes with `openssl rand -base64 32`.
 You can clear `replyKeys.secretName` only with zero replicas or distribution disabled.
@@ -265,7 +290,7 @@ The local CLI starts a separate session registry and cannot see live actors.
 
 ### Run benchmarks
 
-Follow the [benchmark guide](benchmarks/README.md) to measure model actions, compare ingress modes and run the 24-hour soak.
+Follow the [benchmark guide](benchmarks/README.md) to time model actions and ingress requests, then run the 24-hour soak.
 
 ## Troubleshooting
 
