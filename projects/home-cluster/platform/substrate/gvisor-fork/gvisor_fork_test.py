@@ -2539,7 +2539,50 @@ def test_drain_removes_every_fork_object_and_nothing_else(tmp_path: Path) -> Non
         "runner-1",
     ]
     assert done.stdout.splitlines()[-1] == (
-        "DRAIN event=summary drained_templates=2 drained_actors=5 result=ok"
+        "DRAIN event=summary drained_templates=2 drained_actors=5 "
+        "orphaned_seeds_for_postgres=0 result=ok"
+    )
+
+
+def _seed(name: str, state: str) -> dict:
+    return {
+        "metadata": {"atespace": "review", "name": name},
+        "actorTemplate": {"atespace": "review", "name": "removed"},
+        "status": {"state": state, "fork": {"role": "FORK_ROLE_SEED"}},
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "state"),
+    [
+        ("seed-0123456789abcdef", "ACTOR_STATE_RUNNING"),
+        ("seed-0123456789abcdef", "ACTOR_STATE_RESUMING"),
+        ("seed-0123456789abcdef0", "ACTOR_STATE_CRASHED"),
+    ],
+)
+def test_drain_blocks_active_or_unexpected_seeds(
+    tmp_path: Path, name: str, state: str
+) -> None:
+    initial = _drain_state(actorTemplates=[], actors=[_seed(name, state)])
+    done, calls, _ = _run_drain(tmp_path, initial, wait="1")
+    assert done.returncode == 1, done.stdout
+    assert "not drained" in done.stdout and name in done.stdout
+    assert not any(" delete " in call for call in calls)
+
+
+def test_drain_hands_off_only_remaining_orphans(tmp_path: Path) -> None:
+    initial = _drain_state()
+    seeds = [
+        _seed(f"seed-{i:016x}", f"ACTOR_STATE_{state}")
+        for i, state in enumerate(["CRASHED", "SUSPENDED", "DELETING"])
+    ]
+    initial["actors"].extend(seeds)
+    done, _, final = _run_drain(tmp_path, initial)
+    assert done.returncode == 0, done.stdout
+    assert final["actors"][-3:] == seeds
+    assert done.stdout.splitlines()[-1] == (
+        "DRAIN event=summary drained_templates=2 drained_actors=5 "
+        "orphaned_seeds_for_postgres=3 result=ok"
     )
 
 
