@@ -290,7 +290,7 @@ filegroup(
 """,
     sha256 = "ed94d41cc67e392ea45e370345eb491b0fdc21387f1aaaefcf8e2e6c85089e1d",
     strip_prefix = "external-secrets",
-    urls = ["https://github.com/external-secrets/external-secrets/releases/download/helm-chart-2.15.0/external-secrets-2.15.0.tgz"],
+    urls = ["https://github.com/external-secrets/external-secrets/releases/download/v3.0.0/external-secrets-2.15.0.tgz"],
 )
 
 # Kubernetes strict schemas for //bazel/helm:chart_admissibility_test. Fetch only
