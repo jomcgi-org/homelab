@@ -1,10 +1,11 @@
 // Command bosun-libs uploads the pinned browser libraries that artifact
 // pages load from https://artifact.jomcgi.dev/_lib/ to the bosun-libs
-// Garage bucket. The factory chart runs it as a PostSync Job; Bosun's
+// Garage bucket. The bosun chart runs it as a PostSync Job; Bosun's
 // artifact tools hold no key for this bucket.
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io/fs"
@@ -87,14 +88,23 @@ func run(log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		// A library file's name carries its version, so the same name and
-		// size is the same file. Pages are small and always rewritten.
 		// Published pages pin a library file's hash, so a changed file
-		// under the same name would break them: it needs a new name.
-		if size, ok := stored[key]; ok && size != int64(len(body)) && versioned(key) {
-			return fmt.Errorf("%s: the stored file differs; publish a new version under a new name", key)
-		}
-		if size, ok := stored[key]; ok && size == int64(len(body)) && versioned(key) {
+		// under a stored name would break them: it needs a new name. A
+		// changed file can have the stored size, so compare the content.
+		// Pages are small and always rewritten.
+		// invariant: HOME-2608-1
+		if size, ok := stored[key]; ok && versioned(key) {
+			same := size == int64(len(body))
+			if same {
+				current, err := s3.Get(ctx, key)
+				if err != nil {
+					return fmt.Errorf("%s: %w", key, err)
+				}
+				same = bytes.Equal(current, body)
+			}
+			if !same {
+				return fmt.Errorf("%s: the stored file differs; publish a new version under a new name", key)
+			}
 			log.Info("unchanged", "key", key)
 			return nil
 		}
