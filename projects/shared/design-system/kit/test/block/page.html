@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The nightly copy failed</title>
+    <link rel="stylesheet" href="page.css" />
+  </head>
+  <body>
+    <main class="page">
+      <h1>The nightly copy failed after 3 tries</h1>
+      <p>
+        The last good copy is from 04:00 on the day before. The next try starts
+        at 04:00.
+      </p>
+      <dl class="spec">
+        <div>
+          <dt>Copy</dt>
+          <dd><span class="state" data-state="failed">Failed</span></dd>
+        </div>
+        <div>
+          <dt>Check</dt>
+          <dd><span class="state" data-state="blocked">Blocked</span></dd>
+        </div>
+        <div>
+          <dt>Report</dt>
+          <dd><span class="state" data-state="queued">Queued</span></dd>
+        </div>
+        <div>
+          <dt>Size</dt>
+          <dd>41.2 GB in 1,204 files</dd>
+        </div>
+      </dl>
+      <aside class="callout" data-tone="warn">
+        <strong class="callout-title">Warning</strong>
+        <p>A new try writes over the part that the last one copied.</p>
+      </aside>
+      <aside class="callout">
+        <strong class="callout-title">Note</strong>
+        <p>The copy reads the source and does not change it.</p>
+      </aside>
+      <div class="actions">
+        <button class="btn primary" type="button">Try again</button>
+        <a class="btn" href="#log">Read the log</a>
+        <button class="btn" type="button" disabled>Stop</button>
+      </div>
+    </main>
+  </body>
+</html>
