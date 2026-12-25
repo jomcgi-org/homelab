@@ -1886,7 +1886,7 @@ the operator exception in `operator.go`; Joe checks it against HOME-162.
 | 2 | One dedicated model key for Bosun | One dedicated key per server agent, each with its own limit |
 | 3 | The agent has no tools; the bridge is the only Hindsight client | Per-server MCP allowlist, read-only by default; the agent recalls its own bank through the gateway |
 | 4 | A turn's context is the tagged message and its channel's memory | The server's persistent session also carries earlier turns in that server |
-| 5 | Recall reads one channel's tag (ingest already amended retain, HOME-833) | Recall is server-wide inside the server's bank (HOME-904). Decided: Joe chose this on 2026-11-26, told that it can show private-channel text to members who cannot see that channel. Only a turn in a private place still has this scope. A turn in an open channel recalls only open channels, and a turn with no place only its own channel (HOME-2681) |
+| 5 | Recall reads one channel's tag (ingest already amended retain, HOME-833) | Recall is server-wide inside the server's bank (HOME-904). Decided: Joe chose this on 2026-11-26, told that it can show private-channel text to members who cannot see that channel. Only a turn in a private place still has this scope. A turn in an open channel recalls only open channels, and a turn with no place only its own channel ([Joe's decision of 2026-12-25](https://factory-plan.jomcgi.dev/factory/issue/HOME-2681#comment-38344)) |
 | 6 | Replies ping nobody | Same |
 | 7 | User, guild and global turn limits | Same, plus a token and tool-call budget per turn |
 | 8 | Server allowlist; one bank per server | Same, plus one atespace and identity per server |
@@ -1936,7 +1936,6 @@ Each decision names the rule that needs Joe.
 | HOME-162 rule changes | HOME-162 is Joe's contract | Accept the table in section 6; accept it without rule 3 (no agent tools yet); keep Bosun |
 | Model key per server | HOME-162 rule 2 | One OpenRouter key and limit per server; one shared key with bridge limits only |
 | Recall as a tool | HOME-915, "Recall as a tool" | Bind the bank to the session at the gateway; one Agent per server; bind now with the prompt rule only |
-| Private channels in recall (follow-up) | HOME-904 | Tag non-public channels at ingest and leave them out of server-wide recall; keep server-wide recall as decided |
 | Session scope | HOME-162 rule 4 | One session per server; one session per channel (one actor each) |
 | First server | HOME-905 scope | homelab only; homelab and a second server together |
 
