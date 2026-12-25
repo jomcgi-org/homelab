@@ -34,6 +34,10 @@
   outline: 2px solid var(--focus-outline-color);
   outline-offset: 2px;
 }
+/* The map clips what is outside it. */
+.hikes-map canvas:focus-visible {
+  outline-offset: -2px;
+}
 .hikes-page summary {
   min-height: 44px;
   padding-block: 0.5rem;

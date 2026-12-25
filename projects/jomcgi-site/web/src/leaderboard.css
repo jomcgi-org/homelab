@@ -139,6 +139,11 @@ html:has(.lb-notice > *) {
   display: inline-flex;
   flex-wrap: wrap;
 }
+/* The group clips its corners, so a ring outside a button would be cut. This
+ * one is inside, clear of the line under the pressed button. */
+.lb-page .seg button:focus-visible {
+  outline-offset: -6px;
+}
 .lb-page .seg button + button {
   border-left: 1px solid var(--color-border-emphasized);
 }
