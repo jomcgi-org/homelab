@@ -264,8 +264,8 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 #### S20. Load the Survey tokens on the factory landing page
 - **Problem:** `factory-landing/web/src/palette.css:5-24` is a hand copy with navy and amber. The page moves into Roam in phase 4 (D11).
 - **Goal:** The page has house colours and keeps its layout.
-- **Changes:** The same generated file and drift test as S09. Set the corners to 2 px and use the font names of the kit with system fonts behind them, so no font file ships. In `page.css:40-45`, remove the capitals. Change no component.
-- **Done when:** no hex is left in `src/`; `csp.test.tsx` passes; a contrast test covers the 13 names; `App.tsx` has no diff; picture check with the test data of `App.test.tsx`.
+- **Changes:** A copy of the generated palette with a drift test. Set the corners to 2 px and use the font names of the kit with system fonts behind them, so no font file ships. In `page.css:40-45`, remove the capitals. Give each link an underline, because ink is also the colour of a link. Change no component.
+- **Done when:** no colour value is left in `src/` outside the copy; `csp.test.tsx` passes; a contrast test covers the 13 names; `App.tsx` has no diff; picture check with the test data of `App.test.tsx`.
 - **Depends on:** S01. **Parallel with:** all. **Size:** small. **Gated:** none. **Live change:** colours, corners and fonts of `factory.jomcgi.dev` at the merge. Revert. **Collides with:** unpushed work on this page. `server.mjs` holds an invariant, so do not touch it.
 
 ### Track D: server pages
@@ -308,9 +308,9 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 #### S26. Draw the alert graphs with house values
 - **Problem:** `graph.go:138-177` has its own colours, four series hues, no title and no unit. The guide lists it under P2, but no pull request of phase 2 covers it.
 - **Goal:** An alert image in Discord says what it shows and uses house hues.
-- **Changes:** A Go output in `tools/emit.mjs` with the light values, and `graph.go`. Keep the white ground, which is an exception.
-- **Done when:** no colour value is typed in `graph.go`; more than three series use ink and direct labels; the image has a title and a unit; text is readable at 380 px; two example images are in the pull request.
-- **Depends on:** S01 (same file). **Parallel with:** all. **Size:** medium. **Gated:** none. **Live change:** new alert images only. Revert.
+- **Changes:** A copy of `tokens.flat.json` in the folder of the service, with a drift test, and `graph.go`. The generator gets no new output. A rule gives the title and the unit in two new annotations, `graph_title` and `graph_unit`. Both are optional, and this pull request changes no rule file. Keep the white ground, which is an exception.
+- **Done when:** no colour value is typed in `graph.go`; the series of the alert has the focal hue and its last value; with more than three series, each other series is in the context grey and one key row gives their count; the image has a title, and a unit when the rule gives one; text is readable at 380 px; four golden images are in the pull request.
+- **Depends on:** none. **Parallel with:** all. **Size:** medium. **Gated:** none. **Live change:** new alert images only. Revert.
 
 ### Track E: Grimoire
 
@@ -386,8 +386,7 @@ flowchart LR
   S04 -->|gives roles| S24[S24 Hindsight tokens]
   S24 --> S25[S25 Hindsight pieces]
   P19[P2-19 house-3] -->|gives files| S25
-  S01[S01 palette] -->|same generator| S26[S26 alert graphs]
-  S01 --> S27[S27 friends theme]
+  S01[S01 palette] --> S27[S27 friends theme]
   S03[S03 theme check] -->|guards output| S27
   S27 --> S28[S28 session state]
   S04 --> S29[S29 corpus tokens]
@@ -436,9 +435,11 @@ S28 also needs S06. S31 waits for each pull request that changes a look.
    gives. The brief of each pull request has the details.
 4. **No stored golden picture for a page.** Pictures are outputs of a test,
    and the delivery owner reads them. The catalog of S07 can store one.
-5. **The factory landing page loads the Survey fonts,** as S10 does for the
-   site. D13 says that the page takes Survey, and Survey has its type. The
-   brief of S20 replaces "system fonts" with this.
+5. **The factory landing page names the Survey fonts and loads no font
+   file.** Its server sends `Cache-Control: no-store` for each file, so a
+   browser would fetch 212 KB of fonts again at each view. That server holds
+   an invariant, and S20 does not change it. The font files wait for the
+   move into Roam in phase 4, or for a cache rule in that server.
 6. **S32 is new.** D20 names the grid of the story. The P3 row of the plan
    does not list it.
 
@@ -480,7 +481,6 @@ page. S31 lists both with the reader "none". The cleanup of the v1 core
 
 - **Unpushed work.** Other sessions have local branches for the landing page, the public storyboard, Grimoire and Scotland. I see only open pull requests. Ask those sessions before S08, S19, S20, S22 and S27.
 - **Live state.** I opened no site. I read from the code that the corpus and the notes viewer are off and that the landing page has no status source.
-- **The Astryx CLI in CI.** I did not run it. S03 assumes that it gives equal bytes on each run.
 - **Test targets in Go folders.** Some Go folders have no `BUILD` file on `main`, because a tool makes it. I did not check how a drift test reads the files of S23, S24 and S26 there.
 - **Style layers.** The kit uses `@layer` and so does Astryx. I did not test the order of both on one page. S05 must test it.
 - **Sizes.** All sizes are estimates from line counts.

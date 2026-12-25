@@ -156,7 +156,7 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 - **Goal:** Charts draw once, numbers count once, and a touch reads a value.
 - **Changes:** Port Arrive, Count, Plot, Route, Fill, Settle and Scrub from `motion.js`.
 - **Done when:** first-screen text reads within 350 ms and numbers are final within 1 s; the end state equals Still; touch, mouse and keys give the table's numbers; print and the checks use Still.
-- **Depends on:** 08, 11, 12. **Parallel with:** 14 to 18. **Size:** medium, close to the limit. If it is larger, move Scrub to its own pull request.
+- **Depends on:** 08, 11, 12. **Parallel with:** 14 to 18. **Size:** two pull requests. Scrub is the first one (HOME-2642), and the Plotted level follows it.
 - **Live change:** none. **Gated:** none.
 
 #### 14. Write the artifact brief for the five archetypes
@@ -185,6 +185,14 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 - **Depends on:** 03. **Parallel with:** 04 to 15. **Size:** medium.
 - **Live change:** none. **Gated:** none.
 
+#### 16b. Run each check of the render gate in its own process
+- **Problem:** The gate of 16 measures a page in the process of the service. A page that blocks that process, fills its memory or breaks an answer of the browser library stops the service for each caller. The README of the gate lists these pages under "Known gaps".
+- **Goal:** A page can end only its own check.
+- **Changes:** A parent process has the HTTP server, the queue, the limits and the log, and loads no browser library. It starts one child process for each check and reads one bounded answer from it. A check that passes a time or memory limit, or that ends its child, returns a named fault with status 200.
+- **Done when:** each hostile page of the review of 16 returns a named fault and the next call passes, by test with a real browser; `/healthz` answers while a check runs; the pull request gives the start cost of a child.
+- **Depends on:** 16. **Parallel with:** 17. **Size:** medium.
+- **Live change:** none. **Gated:** none. The tracker has it as HOME-2646.
+
 #### 17. Refuse a failing page in put and return its screenshots
 - **Problem:** The author never sees the page. The tool result holds text only (`artifacts/mcp.go:219-224`).
 - **Goal:** `put` stores a page only after the gate passes, and returns the screenshots as MCP image content.
@@ -198,7 +206,7 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 - **Goal:** The service runs with both gates on `block` before anything can call it.
 - **Changes:** New `projects/bosun/chart/templates/gate.yaml`. Copy the egress deny of `templates/render.yaml:20-21`, and the gVisor class and `/dev/shm` volume of `03a9ee777b^:projects/factory/chart/templates/discord-browser.yaml`. Start from the site check's memory values (`projects/jomcgi-site/chart/values.yaml:76-104`). Set the flag of 04 and both modes.
 - **Done when:** the pod has no egress, no token and a read-only root; only the artifact service can reach it; a probe from another pod fails; both Deployments are Ready; memory stays under the limit for ten pages.
-- **Depends on:** 04, 17. **Parallel with:** 06 to 14. **Size:** small.
+- **Depends on:** 04, 16b, 17. **Parallel with:** 06 to 14. **Size:** small.
 - **Live change:** two new pods, and no caller. Set the flag to false to go back. **Gated:** none. Update `docs/THREAT-MODEL.md`.
 
 ### Track D: switch over
@@ -307,7 +315,9 @@ flowchart LR
   k05[05 text report] --> g15[15 lint]
   g15 --> g17[17 put uses gate]
   g16 --> g17
+  g16 --> g16b[16b process for each check]
   d04 --> g18[18 deploy and block]
+  g16b --> g18
   g17 --> g18
   kit[13 and 14] --> f19[19 freeze house-3]
   d01 --> f19
