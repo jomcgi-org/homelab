@@ -762,3 +762,152 @@ def test_the_library_job_can_be_turned_off() -> None:
         docs = _render(off, use_deploy_values=True)
         assert _hooks(docs) == []
         assert not any(d["metadata"]["name"] == "bosun-libs" for d in docs)
+
+
+_PAGES_ON = ("pages.enabled=true", "pages.pools={agent}")
+
+
+def test_the_artifact_service_is_off() -> None:
+    renders = (
+        _render(),
+        _render(use_deploy_values=True),
+        # Without the bridge there is no caller.
+        _render(*_PAGES_ON, "bridge.enabled=false", use_deploy_values=True),
+    )
+    for docs in renders:
+        assert not any(d["metadata"]["name"] == "bosun-artifacts" for d in docs)
+        assert "bosun-artifacts-s3" not in yaml.safe_dump_all(docs)
+
+
+def test_the_artifact_service_runs_when_it_is_on() -> None:
+    docs = _render(*_PAGES_ON, "bridge.image.digest=sha256:abc", use_deploy_values=True)
+    ours = [d for d in docs if d["metadata"]["name"] == "bosun-artifacts"]
+    assert sorted(d["kind"] for d in ours) == [
+        "CiliumNetworkPolicy",
+        "Deployment",
+        "Service",
+    ]
+    assert {d["metadata"]["namespace"] for d in ours} == {"factory-discord"}
+
+    svc = _one(docs, "Service", "bosun-artifacts")
+    assert svc["spec"] == {
+        "selector": {"app.kubernetes.io/name": "bosun-artifacts"},
+        "ports": [{"name": "http", "port": 8080, "targetPort": "http"}],
+    }
+
+    deploy = _one(docs, "Deployment", "bosun-artifacts")
+    assert deploy["spec"]["replicas"] == 1
+    template = deploy["spec"]["template"]
+    assert template["metadata"]["labels"] == svc["spec"]["selector"]
+    pod = template["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["enableServiceLinks"] is False
+    assert "serviceAccountName" not in pod
+    assert pod["securityContext"] == {
+        "runAsNonRoot": True,
+        "runAsUser": 65532,
+        "runAsGroup": 65532,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    (container,) = pod["containers"]
+    assert container["command"] == ["/usr/local/bin/bosun-artifacts"]
+    assert container["ports"] == [{"name": "http", "containerPort": 8080}]
+    assert container["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    assert container["resources"] == {
+        "requests": {"cpu": "10m", "memory": "32Mi"},
+        "limits": {"memory": "128Mi"},
+    }
+    # The bridge image carries the command.
+    bridge, _ = _bridge(docs)
+    assert container["image"] == bridge["containers"][0]["image"]
+    assert container["image"].endswith("@sha256:abc")
+
+    # No other object of the chart names the bucket's key.
+    assert container["envFrom"] == [{"secretRef": {"name": "bosun-artifacts-s3"}}]
+    others = [d for d in docs if d is not deploy]
+    assert "bosun-artifacts-s3" not in yaml.safe_dump_all(others)
+
+
+def test_the_artifact_service_admits_the_actors_of_the_named_pools() -> None:
+    docs = _render(
+        "pages.enabled=true",
+        "pages.pools={homelab,agent}",
+        "pages.lintMode=block",
+        use_deploy_values=True,
+    )
+    policy, pools = _policy(docs), _policy_pools(docs)
+    deploy = _one(docs, "Deployment", "bosun-artifacts")
+    (container,) = deploy["spec"]["template"]["spec"]["containers"]
+    assert {item["name"]: item["value"] for item in container["env"]} == {
+        "ADDR": ":8080",
+        "ARTIFACT_BASE_URL": "https://artifact.jomcgi.dev",
+        # The servers and the atespaces are those of the bridge's policy.
+        "ARTIFACT_SERVERS": ",".join(sorted(policy["guilds"])),
+        "ACTOR_JWT_ISSUER": "https://idp.ate-system.svc",
+        "ACTOR_JWT_AUDIENCE": "bosun-artifacts",
+        "ACTOR_JWT_CA_FILE": "/run/substrate-servicedns/trust-bundle.pem",
+        "ACTOR_JWT_ATESPACES": ",".join(
+            sorted(pools[key]["atespace"] for key in ("agent", "homelab"))
+        ),
+        "LINT_MODE": "block",
+    }
+    # The notes vault stays off.
+    rendered = yaml.safe_dump_all(docs)
+    assert "NOTES_" not in rendered
+    assert "GLOVES_OFF_ATESPACES" not in rendered
+
+
+def test_the_artifact_service_reaches_only_the_store_and_the_issuer() -> None:
+    docs = _render(*_PAGES_ON, use_deploy_values=True)
+    cnp = _one(docs, "CiliumNetworkPolicy", "bosun-artifacts")
+
+    def peer(namespace: str, label: str, value: str) -> list[dict[str, Any]]:
+        labels = {"k8s:io.kubernetes.pod.namespace": namespace, label: value}
+        return [{"matchLabels": labels}]
+
+    def port(number: str) -> list[dict[str, Any]]:
+        return [{"ports": [{"port": number, "protocol": "TCP"}]}]
+
+    assert cnp["spec"] == {
+        "endpointSelector": {
+            "matchLabels": {"app.kubernetes.io/name": "bosun-artifacts"}
+        },
+        "ingress": [
+            {
+                "fromEndpoints": peer("ate-system", "app", "atenet-egress"),
+                "toPorts": port("8080"),
+            }
+        ],
+        "egress": [
+            {
+                "toEndpoints": peer("garage", "app.kubernetes.io/name", "garage"),
+                "toPorts": port("3900"),
+            },
+            {
+                "toEndpoints": peer("ate-system", "app", "ate-idp-server"),
+                "toPorts": port("8443"),
+            },
+        ],
+    }
+
+
+def test_wrong_values_of_the_artifact_service_fail_the_render() -> None:
+    for sets, message in (
+        ((), "pages.pools is empty"),
+        (("pages.pools={nope}",), 'pages.pools: "nope" is no pool'),
+        (
+            ("pages.pools={agent}", "pools.agent.enabled=false"),
+            'pages.pools: pool "agent" is off',
+        ),
+        (("pages.pools={agent}", "pages.lintMode=loud"), 'pages.lintMode: "loud"'),
+    ):
+        args = [
+            arg for item in ("pages.enabled=true", *sets) for arg in ("--set", item)
+        ]
+        res = _helm("--values", str(_DEPLOY_VALUES), *args)
+        assert res.returncode != 0, sets
+        assert message in res.stderr

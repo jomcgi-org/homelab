@@ -1,0 +1,193 @@
+{{- /*
+The artifact service (projects/factory/discord/artifacts, command
+projects/factory/discord/cmd/bosun-artifacts): an MCP server that puts, lists
+and deletes files in the bosun-artifacts Garage bucket. The edge serves the
+files at https://artifact.jomcgi.dev. It is off (pages.enabled).
+
+This chart uses the name `artifacts` for the factory's turn event service, so
+the values are `pages`. The objects keep the name bosun-artifacts, because the
+network policies of Garage and of Substrate name it.
+
+Callers. Substrate's egress gateway injects an actor JWT with the audience
+bosun-artifacts. The service verifies it against the issuer's keys, and admits
+an actor only if the token's atespace is in ACTOR_JWT_ATESPACES. The bridge
+creates each actor in the atespace of its pool, which is the pool's
+`namespace`. So the list holds the namespaces of the pools in pages.pools.
+
+The bucket's key is in this pod only: garage-init fills Secret
+bosun-artifacts-s3 (projects/factory/buckets/resources/discord.yaml). The
+service also has notes tools, which stay off because no NOTES_ variable is set.
+*/}}
+{{- $b := .Values.bridge }}
+{{- $p := .Values.pages | default dict }}
+{{- if and $b.enabled $p.enabled }}
+{{- $ns := $b.namespace }}
+{{- $name := "bosun-artifacts" }}
+{{- if not $p.pools }}
+{{- fail "pages.pools is empty: with pages.enabled, name each pool whose turns may call the artifact service" }}
+{{- end }}
+{{- $atespaces := list }}
+{{- range $key := $p.pools }}
+{{- $key = toString $key }}
+{{- $pool := index $.Values.pools $key }}
+{{- if not $pool }}
+{{- fail (printf "pages.pools: %q is no pool of this chart (pools)" $key) }}
+{{- end }}
+{{- if not $pool.enabled }}
+{{- fail (printf "pages.pools: pool %q is off (pools.%s.enabled)" $key $key) }}
+{{- end }}
+{{- $atespaces = append $atespaces $pool.namespace }}
+{{- end }}
+{{- if not (has $p.lintMode (list "warn" "block")) }}
+{{- fail (printf "pages.lintMode: %q is neither warn nor block" (toString $p.lintMode)) }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  replicas: {{ ternary 0 1 (not (empty .Values.paused)) }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.imagePullSecret.enabled }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.name }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp
+          image: {{ include "bosun.imageRef" $b.image | quote }}
+          imagePullPolicy: {{ $b.image.pullPolicy }}
+          command: [/usr/local/bin/bosun-artifacts]
+          # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL,
+          # AWS_REGION and BUCKET.
+          envFrom:
+            - secretRef:
+                name: bosun-artifacts-s3
+          env:
+            - name: ADDR
+              value: ":8080"
+            - name: ARTIFACT_BASE_URL
+              value: {{ $p.baseURL | quote }}
+            # The servers of the bridge's policy.
+            - name: ARTIFACT_SERVERS
+              value: {{ keys ($b.policy.guilds | default dict) | sortAlpha | join "," | quote }}
+            - name: ACTOR_JWT_ISSUER
+              value: {{ .Values.substrate.actorJwtIssuer | quote }}
+            - name: ACTOR_JWT_AUDIENCE
+              value: {{ $name }}
+            - name: ACTOR_JWT_CA_FILE
+              value: /run/substrate-servicedns/trust-bundle.pem
+            - name: ACTOR_JWT_ATESPACES
+              value: {{ $atespaces | uniq | sortAlpha | join "," | quote }}
+            - name: LINT_MODE
+              value: {{ $p.lintMode }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          resources:
+            {{- toYaml $p.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: substrate-servicedns
+              mountPath: /run/substrate-servicedns
+              readOnly: true
+      volumes:
+        # Substrate's service-DNS trust bundle, to verify the certificate of
+        # the actor JWT issuer. The service does not start without it.
+        - name: substrate-servicedns
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: {{ .Values.substrate.caSignerName | quote }}
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
+{{- if .Values.networkPolicy.cilium }}
+---
+# In: only Substrate's egress gateway. Out: Garage's S3 API and the actor JWT
+# issuer. DNS is the cluster baseline's.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: "3900"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: ate-idp-server
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+{{- end }}
+{{- end }}
