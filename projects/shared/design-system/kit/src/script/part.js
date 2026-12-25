@@ -18,6 +18,8 @@ const CAUSES = new Map([
 const NO_CAUSE = "The cause is not known.";
 
 const LOADS = ["loading", "empty", "failed"];
+/** Each element with a state of its own. Another value of data-load is none. */
+const OWNER = ["[data-part]", ...LOADS.map((l) => `[data-load="${l}"]`)].join();
 /** The values that an attribute can have: how to read one, and their forms. */
 const FORMS = {
   "data-load": [
@@ -27,7 +29,7 @@ const FORMS = {
   "data-cause": [(text) => CAUSES.get(text), [...CAUSES.keys()].join(", ")],
   "data-fresh": [spanOf, "a time span such as PT15M, PT1H or P7D"],
   "data-at": [timeOf, "a time such as 2026-12-22T09:08Z"],
-  datetime: [timeOf, "a date such as 2026-12-22 or 2026-12-22T08:00Z"],
+  datetime: [dateOf, "a date such as 2026-12-22 or 2026-12-22T08:00Z"],
 };
 
 function spanOf(text) {
@@ -36,12 +38,28 @@ function spanOf(text) {
   return count && count * (unit === "H" ? HOUR : MINUTE);
 }
 
-/** A date, or a time with its zone. Each other text gives undefined. */
+/** The number of a day on the calendar. The browser reads 30 February as a day
+    of March, and here it gives undefined. */
+function dayOf(text) {
+  const [, year, month, day] = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text) ?? [];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== +day) return;
+  return date / DAY;
+}
+
+/** A time with its zone. Each other text gives undefined. */
 function timeOf(text) {
-  const form =
-    /^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d))?$/;
-  const time = form.test(text) ? Date.parse(text) : NaN;
+  const [, day] =
+    /^(.{10})T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.exec(text) ??
+    [];
+  const time = dayOf(day) === undefined ? NaN : Date.parse(text);
   return Number.isNaN(time) ? undefined : time;
+}
+
+/** A date with no time is a day, and not a moment. */
+function dateOf(text) {
+  const [day, at] = [dayOf(text), timeOf(text)];
+  return (day ?? at) === undefined ? undefined : { day, at };
 }
 
 /** Gives a function that reads an attribute of the element. A value with no
@@ -74,6 +92,13 @@ function ageOf(ms) {
   return `${Math.floor(days / year)} years old`;
 }
 
+/** The age of a day, on the calendar of the reader. */
+function daysSince(day) {
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return today / DAY - day;
+}
+
 const two = (number) => String(number).padStart(2, "0");
 /** The time on the clock of the reader, such as "09:08". */
 function clockOf(ms) {
@@ -81,10 +106,18 @@ function clockOf(ms) {
   return `${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
-/** Calls each function now, and again each minute. */
+/** Calls each function now, again each minute, and when the page shows again:
+    the timers stand still while a device sleeps. */
 const ticks = [];
 function eachMinute(tell) {
-  if (!ticks.length) setInterval(() => ticks.forEach((tick) => tick()), MINUTE);
+  if (!ticks.length) {
+    const all = () => ticks.forEach((tick) => tick());
+    setInterval(all, MINUTE);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) all();
+    });
+    addEventListener("pageshow", all);
+  }
   ticks.push(tell);
   tell();
 }
@@ -96,12 +129,17 @@ function placeOf(className) {
   return place;
 }
 
-/** Writes a state and its words. `more` is for assistive technology only. */
-function say(place, state, words = "", more = "") {
+/** The date of the age that a place shows. */
+const dates = new WeakMap();
+/** Writes a state and its words. `more` is for assistive technology only, and
+    `date` is the date of an age. */
+function say(place, state, words = "", more = "", date = undefined) {
   const same = (place.dataset.state ?? "") === state;
+  const grows = same && date !== undefined && dates.get(place) === date;
+  dates.set(place, date);
   if (same && place.textContent === words + more) return;
   // An age that only grows is not said again.
-  place.setAttribute("aria-live", same ? "off" : "polite");
+  place.setAttribute("aria-live", grows ? "off" : "polite");
   if (state) place.dataset.state = state;
   else delete place.dataset.state;
   place.textContent = words;
@@ -140,11 +178,20 @@ function watchPart(part, update) {
 
 Kit.piece("[data-part]", (part) => {
   const read = readerOf(part, `Part "${part.dataset.part}"`);
-  /** An element of this part, and not of a part in it. */
-  const own = (selector) =>
-    [...part.querySelectorAll(selector)].find(
-      (element) => element.closest("[data-part]") === part,
+  /** The elements of this part, and not of an element with a state in it. */
+  const all = (selector) =>
+    [...part.querySelectorAll(selector)].filter(
+      (element) => element.closest(OWNER) === part,
     );
+  const own = (selector) => all(selector)[0];
+  /** A drawing that keeps its place. A tab and a row can be closed. */
+  const frame = (selector) =>
+    all(selector).find(
+      (element) => !part.contains(element.closest(".board, .rows")),
+    );
+  /** Puts a message in a board where it shows with each tab. */
+  const toBoard = (board, message) =>
+    board.insertBefore(message, board.querySelector(":scope > section"));
   const place = placeOf("state load");
   const home = part.matches(".section-body") ? part.parentElement : part;
   const line = home.querySelector(
@@ -184,17 +231,18 @@ Kit.piece("[data-part]", (part) => {
 
   /** Puts the note where the data stood. */
   function open() {
-    if (note.isConnected) return;
-    const frame = own(".chart") ?? own(".stats");
-    if (frame) frame.append(note);
-    else if (part.matches(".board"))
-      part.querySelector(":scope > section").before(note);
+    if (part.contains(note)) return;
+    const drawn = frame(".chart") ?? frame(".stats");
+    const board = part.matches(".board") ? part : own(".board");
+    if (drawn) drawn.append(note);
+    else if (board) toBoard(board, note);
     else if (line?.matches(".source")) line.before(note);
     else (part.querySelector(":scope > .section-body") ?? part).prepend(note);
   }
-  function close() {
-    if (note.contains(document.activeElement)) focusPart();
-    note.remove();
+  /** Takes the note or its button away. The focus in it goes to the part. */
+  function take(element) {
+    if (element.contains(document.activeElement)) focusPart();
+    element.remove();
   }
 
   /** The value of data-load before this one, and the failures in a row. */
@@ -217,12 +265,15 @@ Kit.piece("[data-part]", (part) => {
       say(place, "");
       // An empty chart keeps its frame, and the sentence stands in it.
       const sentence = own(".why");
-      if (sentence) own(".chart")?.append(sentence);
+      const board = sentence?.closest(".board");
+      if (!sentence) return;
+      if (frame(".chart")) frame(".chart").append(sentence);
+      else if (part.contains(board)) toBoard(board, sentence);
     },
     failed() {
       why.textContent = read("data-cause") ?? NO_CAUSE;
       again.setAttribute("aria-label", `Try again: ${nameOf()}`);
-      if (!part.hasAttribute("data-retry")) again.remove();
+      if (!part.hasAttribute("data-retry")) take(again);
       else if (!again.isConnected) note.append(again);
       open();
       say(
@@ -237,6 +288,7 @@ Kit.piece("[data-part]", (part) => {
         "late",
         ageOf(Date.now() - at),
         `, last update ${clockOf(at)}`,
+        at,
       ),
     fresh: () => say(place, ""),
   };
@@ -252,9 +304,7 @@ Kit.piece("[data-part]", (part) => {
     const from = was;
     was = state;
     if (state !== "loading") clearTimeout(timer);
-    if (state !== "failed") close();
-    if (state === "loading") part.setAttribute("aria-busy", "true");
-    else part.removeAttribute("aria-busy");
+    if (state !== "failed") take(note);
     show[state](from, at);
     if (from && from !== state)
       part.dispatchEvent(
@@ -274,9 +324,12 @@ Kit.piece("time[datetime][data-fresh]", (time) => {
   const place = placeOf("state");
   time.after(" ", place);
   eachMinute(() => {
-    const old = Date.now() - read("datetime");
-    const late = old > read("data-fresh");
-    if (old >= DAY) say(place, late ? "late" : "", ageOf(old));
+    const { day, at } = read("datetime") ?? {};
+    const days = daysSince(day);
+    const old = day === undefined ? Date.now() - at : days * DAY;
+    const state = old > read("data-fresh") ? "late" : "";
+    const words = days === 1 ? "1 day old" : ageOf(old);
+    if (old >= DAY) say(place, state, words, "", day ?? at);
     else say(place, "");
   });
 });

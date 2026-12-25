@@ -12,8 +12,19 @@ export const hostPage = (body, script = SCRIPT) =>
   ${script}</head>
   <body><main class="page">${body}</main></body></html>`;
 
-const head = (name, fact) =>
+export const head = (name, fact) =>
   `<div class="section-head"><h2>${name}</h2><span class="head-fact">${fact}</span></div>`;
+
+/** What the figure of the slots says when it is empty. */
+export const NO_SLOT = "No slot was in use between 05:00 and 09:00.";
+
+/** Five rows for the figure of the slots. */
+export const SLOTS = [14, 15, 17, 20, 22]
+  .map(
+    (slots, i) =>
+      `<tr><th scope="row"><time datetime="2026-12-22T0${5 + i}:00Z">0${5 + i}:00</time></th><td class="num">${slots}</td></tr>`,
+  )
+  .join("");
 
 /** The figure of the slots. `more` is more attributes of the figure. */
 export const figure = (more = 'data-load="loading"', rows = "") =>
@@ -22,7 +33,7 @@ export const figure = (more = 'data-load="loading"', rows = "") =>
     <table class="table" data-chart="line"><caption>Slots in use, by hour</caption>
       <thead><tr><th scope="col">Hour</th><th scope="col" class="num">Slots</th></tr></thead>
       <tbody>${rows}</tbody></table>
-    <p class="why">No slot was in use between 05:00 and 09:00.</p>
+    <p class="why">${NO_SLOT}</p>
     <p class="source">Source: slot counter · Slots in use at the full hour · 05:00 to 09:00, 22 Dec 2026</p>
   </figure>`;
 
@@ -55,16 +66,20 @@ export const floor = (more = 'data-load="loading"', script = undefined) =>
     script,
   );
 
-/** A board with two stages, a filter and a readout. */
-export const board = (more = 'data-load="loading"') =>
-  `<div class="board" data-part="stages" data-fresh="PT2M" ${more}>
+/** A board with two stages, a filter and a readout. `drawn` is what stands in
+    the first tab before its list. */
+export const board = (
+  more = 'data-load="loading"',
+  { part = 'data-part="stages"', drawn = "" } = {},
+) =>
+  `<div class="board" ${part} data-fresh="PT2M" ${more}>
     <div class="tabs" role="tablist" aria-label="Work by stage" hidden></div>
     <div class="filterbar" hidden><label class="field"><span>Filter by title or id</span>
       <input type="text" data-filter="text" autocomplete="off"></label></div>
     <p class="readout" role="status" aria-live="polite"></p>
     ${["Queue", "Running"]
       .map(
-        (name) => `<section id="${name}"><h3>${name}</h3>
+        (name, i) => `<section id="${name}"><h3>${name}</h3>${i ? "" : drawn}
       <ul class="rows">${'<li class="row"></li>'.repeat(3)}</ul>
       <p class="empty" hidden>No row matches. <button type="button" class="btn">Clear</button></p></section>`,
       )

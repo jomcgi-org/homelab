@@ -2,7 +2,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { faultsOf, NOW, openPage } from "./browser.mjs";
-import { board, figure, floor, hostPage, KIT_JS, writeData } from "./host.mjs";
+import {
+  board,
+  figure,
+  floor,
+  head,
+  hostPage,
+  KIT_JS,
+  NO_SLOT,
+  SLOTS,
+  writeData,
+} from "./host.mjs";
 
 const PAGE = "report-states.html";
 const WIDTHS = [390, 1360];
@@ -80,7 +90,6 @@ const stateOf = (tab, name) =>
       role: place.getAttribute("role"),
       live: place.getAttribute("aria-live"),
       mark: mark.content === "none" ? null : `${marks.join()} ${tone}`,
-      busy: box.getAttribute("aria-busy"),
       texts: shown(".claim, .row-title, .why, .fail > p, .fail > .btn"),
       lines: shown(".series-line").length,
       baseline: shown(".baseline").length,
@@ -118,10 +127,11 @@ test("a line chart and a list show each state: words, mark and body", async () =
       state: "loading",
       words: "Loading",
       mark: "queued ink",
-      busy: "true",
       texts: [],
     };
     check(chart, { ...loading, lines: 0, baseline: 1 });
+    // The state place is in the part, and a change in a busy part can be lost.
+    assert.equal(await tab.locator("[aria-busy]").count(), 0);
     check(list, loading);
     const { frame } = chart;
     const { rows } = list;
@@ -136,7 +146,6 @@ test("a line chart and a list show each state: words, mark and body", async () =
       words: "42 min old",
       spoken: "42 min old, last update 11:18",
       mark: "blocked warn",
-      busy: null,
     };
     check(chart, { ...late, lines: 1, frame, texts: [CLAIM] });
     check(list, { ...late, texts: TITLES, rows });
@@ -147,7 +156,6 @@ test("a line chart and a list show each state: words, mark and body", async () =
     const empty = { ...place, state: undefined, spoken: "", mark: null };
     check(chart, {
       ...empty,
-      busy: null,
       texts: ["No slot was in use between 05:00 and 09:00."],
       lines: 0,
       baseline: 0,
@@ -167,7 +175,6 @@ test("a line chart and a list show each state: words, mark and body", async () =
       state: "failed",
       words: "Did not load",
       mark: "failed bad",
-      busy: null,
       texts: ["The source did not answer in time.", "Try again"],
     };
     check(chart, { ...failed, lines: 0, baseline: 0, frame });
@@ -476,7 +483,12 @@ test("Try again has the name of its part, sends one event and moves the focus", 
   await set(tab, "trend", { "data-load": "failed" });
   assert.equal((await stateOf(tab, "trend")).words, "Did not load, 2 tries");
   await tab.getByRole("button", { name: "Try again: Slots" }).click();
-  assert.equal((await stateOf(tab, "trend")).words, "Did not load, 3 tries");
+  // The host set two states in one task, so the state is the same as before.
+  const third = await stateOf(tab, "trend");
+  assert.deepEqual(
+    [third.words, third.live],
+    ["Did not load, 3 tries", "polite"],
+  );
   assert.equal(await focus(), "trend");
 
   // Data between two failures starts the count again.
@@ -488,7 +500,14 @@ test("Try again has the name of its part, sends one event and moves the focus", 
   await tab.emulateMedia({ media: "print" });
   assert.equal(await tab.getByRole("button").count(), 0, "no button on paper");
   // The figure has no row of this page, so its table has a fault for a moment.
-  assert.ok(errors.length <= 1, errors.join("\n"));
+  assert.equal(errors.length, 1, errors.join("\n"));
+  assert.match(errors[0], /Slots in use, by hour.*a series with no number/);
+
+  // The button goes, and the reader does not lose the place in the page.
+  await tab.emulateMedia({ media: "screen" });
+  await tab.getByRole("button", { name: "Try again: Work" }).focus();
+  await set(tab, "work", { "data-retry": null });
+  assert.equal(await focus(), "work");
 });
 
 test("a chart follows its table and the state of its part", async () => {
@@ -508,7 +527,6 @@ test("a chart follows its table and the state of its part", async () => {
     () => (document.querySelector("tbody td").firstChild.data = "21"),
   );
   assert.notEqual(await line(), drawn);
-  // The section around the figure is a part too: its state counts.
   await tab.evaluate(() => {
     for (const cell of document.querySelectorAll("tbody td"))
       cell.textContent = "none";
@@ -520,6 +538,237 @@ test("a chart follows its table and the state of its part", async () => {
   await set(tab, "trend", { "data-load": "empty" });
   assert.equal(await tab.locator(".chart .baseline").count(), 1);
   assert.equal(errors.length, 1);
+});
+
+/** A section that is a part. */
+const outer = (body, more = "") =>
+  `<section class="section" data-part="outer" ${more}>${head("Slots", "today")}
+    <div class="section-body">${body}</div></section>`;
+
+test("a chart follows the state of a part around its own part", async () => {
+  const { tab, errors } = await open(hostPage(outer(figure("", SLOTS))));
+  const line = tab.locator(".series-line");
+  assert.equal(await line.count(), 1);
+  for (const load of ["loading", "empty", "failed"]) {
+    await set(tab, "outer", { "data-load": load });
+    assert.equal(await line.count(), 0, load);
+    await set(tab, "outer", { "data-load": null });
+    assert.equal(await line.count(), 1, load);
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("a figure that a host takes out and puts back has the right drawing", async () => {
+  const { tab, errors } = await open(hostPage(outer(figure("", SLOTS))));
+  const drawn = () =>
+    tab.evaluate(async () => {
+      for (const _ of [1, 2, 3]) await new Promise(requestAnimationFrame);
+      return document.querySelector(".series-line")?.getAttribute("d");
+    });
+  const first = await drawn();
+  // `frames` is how long the figure is out: some frames, or none.
+  const out = (change, frames) =>
+    tab.evaluate(
+      async ([change, frames, rows]) => {
+        const figure = document.querySelector("figure");
+        const home = figure.parentElement;
+        const body = figure.querySelector("tbody");
+        const wait = async () => {
+          for (let i = 0; i < 5; i++) await null;
+          for (let i = 0; i < frames; i++)
+            await new Promise(requestAnimationFrame);
+        };
+        figure.remove();
+        if (change === "state") figure.dataset.load = "loading";
+        if (change === "outer") home.parentElement.dataset.load = "loading";
+        if (change === "rows") body.replaceChildren();
+        if (change === "other") body.querySelector("td").textContent = "19";
+        await wait();
+        home.append(figure);
+        await wait();
+        delete figure.dataset.load;
+        delete home.parentElement.dataset.load;
+        if (change === "rows") body.innerHTML = rows;
+      },
+      [change, frames, SLOTS],
+    );
+  for (const frames of [0, 3])
+    for (const change of ["none", "state", "outer"]) {
+      await out(change, frames);
+      assert.equal(await drawn(), first, `${change}, ${frames}`);
+      assert.deepEqual(errors, [], `${change}, ${frames}`);
+    }
+  // The table is back for some frames before its rows, so it has its one fault.
+  await out("rows", 3);
+  assert.equal(await drawn(), first);
+  assert.equal(errors.length, 1, errors.join("\n"));
+  assert.match(errors.pop(), /a series with no number/);
+  await out("other", 0);
+  const other = await drawn();
+  assert.ok(other && other !== first);
+
+  // Rows that go and come while the figure is out are no fault.
+  await tab.evaluate(async (rows) => {
+    const figure = document.querySelector("figure");
+    const home = figure.parentElement;
+    const body = figure.querySelector("tbody");
+    figure.remove();
+    body.replaceChildren();
+    for (let i = 0; i < 5; i++) await null;
+    body.innerHTML = rows;
+    for (let i = 0; i < 5; i++) await null;
+    home.append(figure);
+  }, SLOTS);
+  assert.equal(await drawn(), first);
+  assert.equal(await tab.locator(".chart").count(), 1);
+  assert.deepEqual(errors, []);
+});
+
+test("a value of data-load with no meaning hides no data", async () => {
+  const { tab, errors } = await open(floor());
+  await tab.evaluate(writeData, { at: NOW });
+  for (const name of ["numbers", "trend", "work"]) {
+    await set(tab, name, { "data-load": "loading" });
+    await set(tab, name, { "data-load": "ready" });
+  }
+  const chart = await stateOf(tab, "trend");
+  assert.deepEqual([chart.texts, chart.lines], [[CLAIM], 1]);
+  assert.deepEqual((await stateOf(tab, "work")).texts, TITLES);
+  const values = await tab
+    .locator(".stat .value")
+    .evaluateAll((all) =>
+      all.map((e) => e.checkVisibility({ visibilityProperty: true })),
+    );
+  assert.deepEqual(values, [true, true, true]);
+  assert.equal(errors.length, 3, errors.join("\n"));
+  for (const name of ["numbers", "trend", "work"])
+    assert.equal(
+      errors.filter((e) => e.startsWith(`Part "${name}": data-load="ready"`))
+        .length,
+      1,
+    );
+});
+
+/** The texts of the selector that have a box and that the reader sees. */
+const boxed = (tab, selector) =>
+  tab.locator(selector).evaluateAll((all) =>
+    all
+      .filter((e) => {
+        const { width, height } = e.getBoundingClientRect();
+        const seen = e.checkVisibility({ visibilityProperty: true });
+        return seen && width > 1 && height > 1;
+      })
+      .map((e) => e.textContent),
+  );
+
+test("the sentence shows when its owner is empty, and nothing around it waits", async () => {
+  const EMPTY = 'data-load="empty"';
+  const inPart = (more) => figure(more);
+  const fixed = (more) =>
+    `<figure class="figure" ${more}><p class="why">${NO_SLOT}</p></figure>`;
+  const middle = (more, body) =>
+    `<div class="board" data-part="middle" ${more}><section><h3>Tab</h3>${body}</section></div>`;
+  const cases = [
+    ["a part with its data", outer(inPart(EMPTY)), true],
+    ["a part with its data, static", outer(fixed(EMPTY)), true],
+    ["no part", inPart(EMPTY), true],
+    ["no part, static", fixed(EMPTY), true],
+    ["no part, a static figure that failed", fixed('data-load="failed"'), true],
+    ["a static figure that failed", outer(fixed('data-load="failed"')), true],
+    ["a part that loads", outer(inPart(EMPTY), 'data-load="loading"'), false],
+    ["loads, static", outer(fixed(EMPTY), 'data-load="loading"'), false],
+    ["a part that failed", outer(inPart(EMPTY), 'data-load="failed"'), false],
+    ["an empty part, with data", outer(inPart(""), EMPTY), false],
+    ["an empty part, empty", outer(inPart(EMPTY), EMPTY), true],
+    ["three deep", outer(middle("", inPart(EMPTY))), true],
+    [
+      "three deep, the first loads",
+      outer(middle("", inPart(EMPTY)), 'data-load="loading"'),
+      false,
+    ],
+    [
+      "three deep, the second is empty",
+      outer(middle(EMPTY, inPart("")), ""),
+      false,
+    ],
+  ];
+  for (const script of [undefined, ""])
+    for (const [name, body, shows] of cases) {
+      const { tab } = await open(hostPage(body, script));
+      assert.deepEqual(
+        await boxed(tab, ".why"),
+        shows ? [NO_SLOT] : [],
+        `${name}, ${script ?? "with script"}`,
+      );
+      await tab.context().close();
+    }
+});
+
+test("the message of each container shows, also with a chart in a tab", async () => {
+  const plain = figure("", SLOTS)
+    .replace(/data-part="trend" data-fresh="PT15M"/, "")
+    .replace(/<p class="why">.*<\/p>/, "");
+  const why = `<p class="why">No item is in work.</p>`;
+  const part = 'data-part="box" data-retry';
+  const rows = `<ul class="rows"><li class="row"></li></ul>`;
+  const section = (body) =>
+    `<section class="section" ${part}>${head("Work", "today")}<div class="section-body">${body}${why}</div></section>`;
+  const inner = (body) =>
+    `<section class="section">${head("Work", "today")}<div class="section-body" ${part}>${body}${why}</div></section>`;
+  const tabs = board("", { part: "", drawn: plain }).replace(why, "");
+  const inTab = board("", { part, drawn: plain + why }).replace(
+    /<p class="why">(?!.*<ul).*<\/p>\s*<\/div>$/s,
+    "</div>",
+  );
+  const cases = {
+    figure: figure(part, SLOTS).replace(/data-part="trend"/, ""),
+    "section with a list": section(rows),
+    "section with a chart": section(plain),
+    "section with a board": section(tabs),
+    "body with a list": inner(rows),
+    "body with a chart": inner(plain),
+    "body with a board": inner(tabs),
+    board: board("", { part }),
+    "board with a chart": board("", { part, drawn: plain }),
+    "board with its sentence in a tab": inTab,
+  };
+  for (const width of WIDTHS)
+    for (const [name, body] of Object.entries(cases)) {
+      const { tab, errors } = await open(hostPage(body), { width });
+      const sentence = name === "figure" ? NO_SLOT : "No item is in work.";
+      assert.equal(await tab.locator(".why").count(), 1, name);
+      const each = async (want) => {
+        const all = await tab.getByRole("tab").count();
+        for (let i = 0; i < Math.max(all, 1); i++) {
+          if (all) await tab.getByRole("tab").nth(i).click();
+          assert.deepEqual(
+            await boxed(tab, ".why, .fail > *"),
+            want,
+            `${name}, tab ${i}, ${width} px`,
+          );
+        }
+      };
+      const failed = ["The source has a fault.", "Try again"];
+      // The second round starts with the second tab.
+      for (const _ of [1, 2]) {
+        await set(tab, "box", {
+          "data-load": "failed",
+          "data-cause": "source",
+        });
+        await each(failed);
+        if (name.includes("board"))
+          assert.equal(
+            await tab.locator(".board > .fail + section").count(),
+            1,
+          );
+        await set(tab, "box", { "data-load": "empty" });
+        await each([sentence]);
+        await set(tab, "box", { "data-load": null });
+        await each([]);
+      }
+      assert.deepEqual(errors, [], name);
+      await tab.context().close();
+    }
 });
 
 test("a board keeps its filter, and counts no row of an empty part", async () => {
@@ -552,16 +801,31 @@ test("a board keeps its filter, and counts no row of an empty part", async () =>
 test("a value that the kit cannot read gives one error with the forms", async () => {
   const page =
     hostPage(`<p><time datetime="22 Dec" data-fresh="a week">22 Dec</time></p>
+    <p><time datetime="2026-02-30" data-fresh="P7D">30 Feb</time></p>
     ${figure('data-load="loading" data-at="09:08"').replace("PT15M", "15 min")}`);
   const { tab, errors } = await open(page, { stopped: true });
   await tab.clock.runFor(3 * MINUTE);
-  assert.equal(errors.length, 4, errors.join("\n"));
+  assert.equal(errors.length, 5, errors.join("\n"));
+  assert.deepEqual(await tab.locator("time + .state").allTextContents(), [
+    "",
+    "",
+  ]);
   await set(tab, "trend", { "data-load": "late" });
   assert.match(errors.pop(), /data-load="late".*loading, empty, failed/);
+  // A part has a time and no day, and 30 February is no day.
+  await set(tab, "trend", {
+    "data-load": null,
+    "data-at": "2026-12-20",
+    "data-fresh": "PT1H",
+  });
+  assert.match(errors.pop(), /data-at="2026-12-20".*2026-12-22T09:08Z/);
+  assert.match(errors.pop(), /a series with no number/);
+  assert.equal((await stateOf(tab, "trend")).spoken, "");
   for (const form of [
     /data-at="09:08".*2026-12-22T09:08Z/,
     /data-fresh="15 min".*PT15M, PT1H or P7D/,
     /datetime="22 Dec".*2026-12-22/,
+    /datetime="2026-02-30".*2026-12-22/,
     /data-fresh="a week".*P7D/,
   ])
     assert.equal(errors.filter((text) => form.test(text)).length, 1, form);
@@ -634,6 +898,62 @@ test("the hero and the foot say the age of the page from one day on", async () =
       }
       await tab.context().close();
     }
+});
+
+test("a date with no time is a day on the calendar of the reader", async () => {
+  const page = hostPage(
+    `<p><time datetime="2026-12-25" data-fresh="P7D">25 December</time></p>`,
+  );
+  for (const [zone, now, words, state] of [
+    // 17:00 on the day itself, and the last and the first minute of a day.
+    ["America/Los_Angeles", "2026-12-26T01:00Z", "", ""],
+    ["America/Los_Angeles", "2026-12-26T07:59Z", "", ""],
+    ["America/Los_Angeles", "2026-12-26T08:00Z", "1 day old", ""],
+    ["America/Los_Angeles", "2027-01-02T07:59Z", "7 days old", ""],
+    ["America/Los_Angeles", "2027-01-02T08:00Z", "8 days old", "late"],
+    ["Pacific/Auckland", "2026-12-24T11:00Z", "", ""],
+    ["Pacific/Auckland", "2026-12-25T10:59Z", "", ""],
+    ["Pacific/Auckland", "2026-12-25T11:00Z", "1 day old", ""],
+    ["Pacific/Auckland", "2027-01-01T10:59Z", "7 days old", ""],
+    ["Pacific/Auckland", "2027-01-01T11:00Z", "8 days old", "late"],
+  ]) {
+    const { tab, errors } = await open(page, { zone, now });
+    assert.deepEqual(
+      await agesOf(tab),
+      [[words, state, state === "late", words ? 1 : 0]],
+      `${zone}, ${now}`,
+    );
+    assert.deepEqual(errors, []);
+    await tab.context().close();
+  }
+});
+
+test("each age is new when the page shows again", async () => {
+  const { tab } = await open(
+    floor("").replace(
+      "The end of the page",
+      `<time datetime="2026-12-22T08:00Z" data-fresh="P7D">22 Dec</time>`,
+    ),
+  );
+  await set(tab, "trend", { "data-at": NOW });
+  const later = Date.parse(NOW);
+  for (const [days, type, target] of [
+    [2, "visibilitychange", "document"],
+    [12, "pageshow", "window"],
+  ]) {
+    await tab.clock.setFixedTime(later + days * DAY);
+    // The event, and no timer, gives the age: both are read in one task.
+    const words = await tab.evaluate(
+      ([type, target]) => {
+        globalThis[target].dispatchEvent(new Event(type));
+        return [".source > .load", "time[data-fresh] + .state"].map(
+          (place) => document.querySelector(place).firstChild?.textContent,
+        );
+      },
+      [type, target],
+    );
+    assert.deepEqual(words, [`${days} days old`, `${days} days old`], type);
+  }
 });
 
 test("in a pair, a figure with no data keeps the lines of its peer", async () => {

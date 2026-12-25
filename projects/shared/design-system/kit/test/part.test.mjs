@@ -4,10 +4,10 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const { ageOf, spanOf, timeOf, CAUSES, NO_CAUSE } = new Function(
+const { ageOf, spanOf, timeOf, dateOf, CAUSES, NO_CAUSE } = new Function(
   "Kit",
   `${read("../src/script/part.js")}
-  return { ageOf, spanOf, timeOf, CAUSES, NO_CAUSE };`,
+  return { ageOf, spanOf, timeOf, dateOf, CAUSES, NO_CAUSE };`,
 )({ piece() {} });
 
 const MINUTE = 60_000;
@@ -44,11 +44,22 @@ test("a span and a time have the forms of the README", () => {
     assert.equal(spanOf(text), undefined, text);
   assert.equal(timeOf("2026-12-22T09:08Z"), Date.UTC(2026, 11, 22, 9, 8));
   assert.equal(timeOf("2026-12-22T10:08+01:00"), timeOf("2026-12-22T09:08Z"));
-  assert.equal(timeOf("2026-12-22"), Date.UTC(2026, 11, 22));
   // A time with no zone is another moment on each device.
   for (const text of ["", "09:08", "22 Dec 2026", "2026-12-22T09:08"])
-    assert.equal(timeOf(text), undefined, text);
-  assert.equal(timeOf("2026-13-45"), undefined);
+    for (const read of [timeOf, dateOf])
+      assert.equal(read(text), undefined, text);
+
+  // A date with no time is a day, and it is no time.
+  assert.equal(timeOf("2026-12-22"), undefined);
+  assert.deepEqual(dateOf("2026-12-22"), {
+    day: Date.UTC(2026, 11, 22) / DAY,
+    at: undefined,
+  });
+  assert.equal(dateOf("2026-12-22T09:08Z").at, timeOf("2026-12-22T09:08Z"));
+  assert.ok(dateOf("2028-02-29"));
+  for (const day of ["2026-02-30", "2027-02-29", "2026-13-05", "2026-00-10"])
+    for (const text of [day, `${day}T09:08Z`])
+      assert.equal(dateOf(text), undefined, text);
 });
 
 test("no sentence of a cause has a number or an error", () => {
