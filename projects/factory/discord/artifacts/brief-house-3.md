@@ -83,7 +83,8 @@ Pieces (the templates show them in use):
 - aside.callout[data-tone="note|good|warn|bad"] > strong.callout-title, p
 - div.table-wrap[tabindex="0"][role="region"][aria-label] > table.table[.stack]
 - div.code-box > p.code-title, pre.code[tabindex="0"][role="region"][aria-labelledby] > code
-- span.state[data-state], button.btn[.primary] (one primary in a page), div.seg[role="group"] > button[aria-pressed], label.toggle > input, span, label.field > span, input or select
+- span.state[data-state="queued|running|review|blocked|failed|merged|shipped"] holds the word of its state. The word of review is In review
+- button.btn[.primary] (one primary in a page), div.seg[role="group"] > button[aria-pressed], label.toggle > input, span, label.field > span, input or select
 - footer.foot > dl.prov > div > dt, dd
 
 Before you put the page, check it: the claim has a number, each figure has a claim and a source line, each state has its word, and the first phone screen shows what this brief names for its archetype.

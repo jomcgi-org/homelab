@@ -66,15 +66,18 @@
               <li class="edge"><span>opens</span></li>
               <li class="node"><span class="node-name">Pull request</span></li>
               <li class="edge"><span>triggers</span></li>
-              <li class="node"><span class="node-name">CI checks</span></li>
-              <li class="edge"><span>requests</span></li>
               <li class="node">
                 <span class="node-no">3</span>
+                <span class="node-name">CI checks</span>
+              </li>
+              <li class="edge"><span>requests</span></li>
+              <li class="node">
+                <span class="node-no">4</span>
                 <span class="node-name">Reviewer</span>
               </li>
               <li class="edge"><span>enqueues</span></li>
               <li class="node">
-                <span class="node-no">4</span>
+                <span class="node-no">5</span>
                 <span class="node-name">Merge queue</span>
               </li>
               <li class="edge"><span>syncs</span></li>
@@ -108,12 +111,19 @@
                 <tr>
                   <th scope="row"><span class="node-no">3</span></th>
                   <td class="prose">
+                    <b>CI checks.</b> Pass a head only when its affected tests
+                    pass.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="node-no">4</span></th>
+                  <td class="prose">
                     <b>Reviewer.</b> Reads the current head. A new push needs a
                     new review.
                   </td>
                 </tr>
                 <tr>
-                  <th scope="row"><span class="node-no">4</span></th>
+                  <th scope="row"><span class="node-no">5</span></th>
                   <td class="prose">
                     <b>Merge queue.</b> Tests the change on top of main before
                     it lands.

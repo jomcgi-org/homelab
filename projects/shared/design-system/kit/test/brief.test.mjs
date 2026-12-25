@@ -121,6 +121,8 @@ test("the states and the chart forms of the brief are those of the kit", () => {
     all(brief, new RegExp(`\\[${name}="([\\w|]+)"\\]`, "g")).flatMap((value) =>
       value.split("|"),
     );
+  const marks = /span\.state\[data-state="([\w|]+)"\]/.exec(brief)[1];
+  assert.deepEqual(marks.split("|"), Object.keys(STATES));
   const inCss = all(css, /\[data-state="(\w+)"\]/g);
   assert.ok(values("data-state").includes("next"));
   assert.deepEqual(
