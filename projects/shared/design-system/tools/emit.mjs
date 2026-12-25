@@ -104,7 +104,8 @@ const HOUSE_GONE = [
   ],
 ];
 
-// --- Adapter: jomcgi.dev (palette.css names) ---------------------------------
+// --- Adapter: the sites (the names of palette.css in jomcgi.dev) -------------
+// A name of a recorded exception never comes in here: selftest.mjs checks it.
 const ASTRYX = [
   ["color-accent", "action"],
   ["color-on-accent", "onAction"],
@@ -122,36 +123,31 @@ const ASTRYX = [
   ["color-blog-success", "good"],
   ["color-blog-warning", "warn"],
   ["lb-fail", "bad"],
-  ["lb-provider-1", "focal", "the provider the claim is about"],
-  ["lb-provider-2", "comparison"],
-  ["lb-provider-3", "third"],
-  ["factory-review", "ink", "blue today; the state's shape and word carry it"],
-  ["factory-stopped", "context", "a hollow mark in the issue grid"],
-  ["dial-bug", "focal"],
-  ["dial-edge", "edge"],
-  ["home-edge", "edge"],
-  ["home-line", "hairline"],
-  ["home-glass", "inverse", "fixed dark today; inverse may flip"],
-  ["home-glass-text", "onInverse"],
-  ["home-glass-dim", "onInverse2"],
+  ["data-focal", "focal", "new; the series that the claim is about"],
+  ["data-comparison", "comparison", "new"],
+  ["data-third", "third", "new"],
   ["color-context", "context", "new; context series, target line, hollow mark"],
 ];
 const ASTRYX_NONE = [
   [
-    "--lb-provider-4 to --lb-provider-8",
-    "over the three-hue cap; direct-label ink series or small multiples",
+    "--lb-provider-*",
+    "one provider is the focal series; each other one has its name on the mark",
+  ],
+  [
+    "--factory-review, --factory-stopped",
+    "a state is a mark with its word, and no colour of its own",
   ],
   [
     "--color-stars-low, -mid, -high",
     "a sequence; derive an OKLCH lightness ramp from focal",
   ],
   [
-    "--dial-connector, --dial-reviewer, --dial-substrate",
-    "a recorded four-hue exception for one dial",
+    "--dial-*",
+    "the lifecycle dial, a recorded exception with four hues; keep its values",
   ],
   [
-    "--home-housing, --home-panel-muted, --home-green, --home-green-ink, --home-mask",
-    "home page hardware unit, a recorded exception",
+    "--home-*",
+    "the hardware unit of the home page, a recorded exception; keep its values",
   ],
   ["--portrait-*", "image ramps, not interface colour"],
   ["--hikes-effort-*", "follows the map style, a recorded exception"],
@@ -484,11 +480,13 @@ for (const [id, d] of Object.entries(tokens.directions)) {
   write(
     `${id}/astryx-palette.css`,
     adapterCss(d, id, {
-      title: "jomcgi.dev colour tokens in the names palette.css uses today",
+      title:
+        "Site colour tokens in the names palette.css of jomcgi.dev uses today",
       selector: '[data-astryx-theme="neutral"]',
       map: ASTRYX,
       gone: ASTRYX_NONE,
-      goneTitle: "Names with no canonical equivalent:",
+      goneTitle:
+        "Names that this file leaves to a site, and what to do with them:",
     }),
   );
   json(`${id}/vega-lite.json`, vegaLite(d.light));

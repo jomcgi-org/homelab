@@ -24,7 +24,7 @@ Run the commands from this folder. The tools need Node and no packages. CI
 uses Node 24.
 
 ```bash
-node tools/selftest.mjs   # the colour maths, and that each gate catches a bad value
+node tools/selftest.mjs   # the colour maths, one bad value for each gate, the names of the site palette
 node tools/solve.mjs      # seed.json to tokens/tokens.json
 node tools/gates.mjs      # writes tokens/gate-report.md; exit code 1 on a hard failure
 node tools/emit.mjs       # writes tokens/survey/ and tokens/token-tables.md
@@ -161,7 +161,7 @@ is the ground of a Discord image.
 | --- | --- |
 | `roles.css` | Any page, and the token layer of the [kit](kit/README.md): every role and colourway as custom properties |
 | `house.css` | Bosun artifacts, in the names of `house-2.css` |
-| `astryx-palette.css` | `jomcgi.dev`, in the names of its `palette.css` |
+| `astryx-palette.css` | The sites (`jomcgi.dev`, the factory landing page, Grimoire), in the names of the `palette.css` of `jomcgi.dev`. No site loads it yet |
 | `vega-lite.json` | Inline Discord charts, embedded by the [renderer](../../factory/discord/render/README.md) |
 | `mermaid.json` | Inline Discord diagrams, embedded by the renderer |
 | `t3-bridge.css` | A figure in a T3 Code chat reply. `inline.mjs` of the [kit](kit/README.md#a-figure-in-a-chat-frame) reads it. The host owns the ground, the text, the states and the font |
@@ -174,6 +174,15 @@ is the ground of a Discord image.
 run `node projects/roam/tokens.mjs --write` from the repository root.
 `//projects/roam:tokens_test` fails when a copy differs.
 
+`astryx-palette.css` holds the interface colours (`--color-*` and
+`--focus-outline-color`), `--lb-fail`, and the data colours `--data-focal`,
+`--data-comparison`, `--data-third` and `--color-context`. It leaves these names
+to a site: `--home-*`, `--dial-*` and `--hikes-effort-*` (recorded exceptions),
+`--portrait-*`, `--color-stars-*`, `--factory-*`, `--lb-provider-*`, and the
+fonts, corners and shadows. The comment in the file says what to do with each
+one. A site takes a checked copy from `:site_palette`, with a test that fails
+when the copy differs, as `projects/roam/tokens.mjs` does.
+
 The font stacks come from `fonts` in `seed.json`. `emit.mjs` reads them there,
 so a new stack does not raise the revision. The Roam files carry them whole. The
 two Discord files take the first family of `text` and `display`, then the fonts
@@ -183,7 +192,7 @@ of `imageFallback`: a static image has only the fonts that the renderer ships.
 
 | Target | Fails when |
 | --- | --- |
-| `:selftest` | The colour maths is wrong, a gate misses a bad value, or the solver moves the wrong role |
+| `:selftest` | The colour maths is wrong, a gate misses a bad value, the solver moves the wrong role, or the site palette defines a name that it leaves to a site |
 | `:gates_test` | A value in `tokens/tokens.json` misses a hard floor, or a floor in `checks.mjs` differs from `RULE` |
 | `:guide_test` | A value or a contrast figure in a colour table of `docs/visuals.md` differs from `tokens/tokens.json`, the table has no row for a role or a colourway that it must show, or the check misses a planted fault |
 | `:drift_test` | A file in `tokens/` differs from a fresh run by one byte, is missing, or has no generator |

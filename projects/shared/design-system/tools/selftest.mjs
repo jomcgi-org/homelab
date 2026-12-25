@@ -1,5 +1,7 @@
-// Unit checks for colour.mjs, checks.mjs and search.mjs.
+// Unit checks for colour.mjs, checks.mjs and search.mjs, and for the names in
+// the generated site palette.
 //   node tools/selftest.mjs
+import fs from "node:fs";
 import * as c from "./colour.mjs";
 import { check, OVERPRINT, overprintOf, tintsOf, viewsOf } from "./checks.mjs";
 import { textOn } from "./search.mjs";
@@ -352,6 +354,48 @@ ok(
   "gate 12 applies only where a direction asks",
   !failing({ comparison: "#020208" }).has(12),
 );
+
+// The site palette defines no name that a site keeps for itself. The comment of
+// the file lists those names, so only a declaration counts.
+const namesIn = (css) =>
+  [
+    ...css
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .matchAll(/(?<![\w-])(--[\w-]+)\s*:/g),
+  ].map((match) => match[1]);
+const keptBySite = (css) =>
+  namesIn(css).filter((name) =>
+    /^--(home|dial|portrait|hikes|factory|lb-provider)-/.test(name),
+  );
+const sitePalette = fs.readFileSync(
+  new URL("../tokens/survey/astryx-palette.css", import.meta.url),
+  "utf8",
+);
+ok(
+  "the site palette has the text colour and the data hues",
+  ["color-text-primary", "data-focal", "data-comparison", "data-third"].every(
+    (name) => namesIn(sitePalette).includes(`--${name}`),
+  ),
+  namesIn(sitePalette),
+);
+ok(
+  "the site palette leaves each exception to the site",
+  keptBySite(sitePalette).length === 0,
+  keptBySite(sitePalette),
+);
+for (const name of [
+  "--home-glass",
+  "--dial-bug",
+  "--portrait-red-0",
+  "--hikes-effort-0",
+  "--factory-review",
+  "--lb-provider-1",
+]) {
+  const found = keptBySite(
+    sitePalette.replace(/\}\s*$/, `  ${name}: #14233a;\n}\n`),
+  );
+  ok(`the site palette check finds ${name}`, found.includes(name), found);
+}
 
 console.log(`${count - failed} of ${count} checks pass`);
 process.exit(failed ? 1 : 0);
