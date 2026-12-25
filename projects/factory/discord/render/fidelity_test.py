@@ -1,9 +1,12 @@
 """Run the fidelity suite and the theme checks against the renderer's image."""
 
+from collections import namedtuple
+from functools import cache
 import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -46,24 +49,78 @@ def layout(route, spec):
     return width, min(map(float, re.findall(r'font-size="([\d.]+)', svg)))
 
 
+Box = namedtuple("Box", "left top right bottom text")
+
+
+@cache
+def advances(face):
+    """Returns the width of each ASCII character of a font of the image, in em."""
+    font = (ROOT / f"usr/share/fonts/truetype/source/{face}.ttf").read_bytes()
+
+    def read(form, at):
+        return struct.unpack_from(">" + form, font, at)
+
+    tables = {}
+    for n in range(read("H", 4)[0]):
+        tag, _, at, _ = read("4sIII", 12 + 16 * n)
+        tables[tag.decode()] = at
+    em = read("H", tables["head"] + 18)[0]
+    measured = read("H", tables["hhea"] + 34)[0]
+    # The Macintosh table of the characters is a plain list (format 6).
+    (at,) = (
+        tables["cmap"] + offset
+        for n in range(read("H", tables["cmap"] + 2)[0])
+        for platform, _, offset in [read("HHI", tables["cmap"] + 4 + 8 * n)]
+        if platform == 1
+    )
+    kind, _, _, first, count = read("5H", at)
+    assert kind == 6, face
+    glyphs = read(f"{count}H", at + 10)
+    return {
+        chr(first + n): read("H", tables["hmtx"] + 4 * min(glyph, measured - 1))[0] / em
+        for n, glyph in enumerate(glyphs)
+        if first + n < 128
+    }
+
+
+def text_width(node, text):
+    weight = node.get("font-weight", "400")
+    face = {"bold": "Semibold", "600": "Semibold", "500": "Medium"}.get(weight)
+    face = f"SourceSans3-{face or 'Regular'}"
+    if node.get("font-family").startswith("fantasy"):
+        face = "SourceSerif4-Semibold"
+    size = float(node.get("font-size").removesuffix("px"))
+    return size * sum(advances(face).get(c, 1) for c in text)
+
+
 def drawn(role):
-    """Yields each text of a role in the last chart: x of its two ends, text."""
+    """Returns the box of each text that a role shows in the last chart."""
+    boxes = []
 
-    def walk(node, left, inside):
-        move = re.match(r"translate\(([-\d.]+)", node.get("transform", ""))
-        left += float(move[1]) if move else 0
+    def walk(node, x, y, inside):
+        move = node.get("transform", "")
+        at = re.match(r"translate\(([-\d.]+),([-\d.]+)\)", move)
+        if at:
+            x, y = x + float(at[1]), y + float(at[2])
         inside = inside or role in node.get("class", "").split()
-        if inside and node.tag.endswith("}text"):
-            # Source Sans 3 at 14 px: a digit has 7 px, and a letter 6.6 px.
-            narrow = sum(c in ".,' il" for c in node.text)
-            width = 7 * (len(node.text) - narrow) + 3.5 * narrow
-            start = {"start": 0, "middle": width / 2, "end": width}
-            left -= start[node.get("text-anchor")]
-            yield left, left + width, node.text
+        # Vega keeps a label that it hides, with no opacity.
+        if inside and node.tag.endswith("}text") and node.get("opacity") != "0":
+            lines = [line.text or "" for line in node] or [node.text or ""]
+            size = float(node.get("font-size").removesuffix("px"))
+            width = max(text_width(node, line) for line in lines)
+            before = {"start": 0, "middle": width / 2, "end": width}
+            left = -before[node.get("text-anchor")]
+            box = (left, -0.8 * size, left + width, 0.2 * size)
+            box = (*box[:3], box[3] + (size + 2) * (len(lines) - 1))
+            if re.search(r"rotate\((-90|270)\)", move):  # Upright, from the bottom.
+                box = (box[1], -box[2], box[3], -box[0])
+            left, top, right, bottom = box
+            boxes.append(Box(x + left, y + top, x + right, y + bottom, " ".join(lines)))
         for child in node:
-            yield from walk(child, left, inside)
+            walk(child, x, y, inside)
 
-    return list(walk(ElementTree.parse(DRAWING).getroot(), 0, False))
+    walk(ElementTree.parse(DRAWING).getroot(), 0, 0, False)
+    return boxes
 
 
 def plot_width():
@@ -72,7 +129,29 @@ def plot_width():
     return float(re.search(r'class="background"[^>]* d="M[^h]*h([\d.]+)', root)[1])
 
 
+def golden(name):
+    return json.loads((fidelity.GOLDENS / name).read_text())
+
+
 class PhoneLayout(unittest.TestCase):
+    def assert_text_is_inside(self):
+        """Fails for a title or a name of the last chart that leaves the image."""
+        root = ElementTree.parse(DRAWING).getroot()
+        width, height = map(float, root.get("viewBox").split()[2:])
+        titles = ("title", "axis-title", "legend-title")
+        for role in (*titles, "axis-label", "legend-label"):
+            for box in drawn(f"role-{role}"):
+                self.assertGreaterEqual(min(box.left, box.top), 0, box)
+                self.assertLessEqual(box.right, width, box)
+                self.assertLessEqual(box.bottom, height, box)
+                if role in titles:
+                    self.assertNotIn("\N{HORIZONTAL ELLIPSIS}", box.text)
+
+    def draw(self, chart):
+        width, _ = layout("/vega-lite", json.dumps(chart).encode())
+        self.assertEqual(width, LAYOUT)
+        self.assert_text_is_inside()
+
     def test_goldens_fit_a_phone(self):
         readme = Path(__file__).with_name("README.md").read_text()
         section = readme.split("### Wider than a phone\n")[1].split("\n#")[0]
@@ -87,8 +166,10 @@ class PhoneLayout(unittest.TestCase):
                 continue
             with self.subTest(golden=path.name):
                 self.assertGreaterEqual(text * PHONE / width, SMALLEST)
-                if route == "/vega-lite" and drawn("role-legend"):
-                    self.assertGreaterEqual(plot_width(), PLOT)
+                if route == "/vega-lite":
+                    self.assert_text_is_inside()
+                    if drawn("role-legend"):
+                        self.assertGreaterEqual(plot_width(), PLOT)
         # A new wide golden needs a reason in README.md, and one that fits
         # needs none.
         self.assertEqual(wide, named)
@@ -115,14 +196,10 @@ class PhoneLayout(unittest.TestCase):
 
     def test_legends(self):
         def draw(name, change=lambda chart: None):
-            chart = json.loads((fidelity.GOLDENS / name).read_text())
+            chart = golden(name)
             change(chart)
-            self.assertEqual(
-                layout("/vega-lite", json.dumps(chart).encode())[0], LAYOUT
-            )
-            ends = [end for _, end, _ in drawn("role-legend")]
-            self.assertLessEqual(max(ends), LAYOUT)
-            return plot_width(), {text for *_, text in drawn("role-legend-label")}
+            self.draw(chart)
+            return plot_width(), {box.text for box in drawn("role-legend-label")}
 
         def long_rows(chart):
             encoding = chart["encoding"]
@@ -134,6 +211,17 @@ class PhoneLayout(unittest.TestCase):
         def beside(chart):
             chart["encoding"]["color"]["legend"] = {"orient": "right", "columns": 2}
 
+        text = "'The engine that draws the ' + datum.{} + ' of each request'"
+
+        def made_by_legend(chart):
+            legend = {"labelExpr": text.format("label")}
+            chart["encoding"]["color"]["legend"] = legend
+
+        def made_by_transform(chart):
+            chart["transform"] = [{"calculate": text.format("s"), "as": "made"}]
+            chart["encoding"]["color"]["field"] = "made"
+            chart["encoding"]["y"]["axis"] = {"orient": "right"}
+
         plot, _ = draw("line.json")
         names = {"Mermaid drawing step", "Vega-Lite chart step"}
         # Long names take nothing from the plot, and none is cut.
@@ -143,14 +231,80 @@ class PhoneLayout(unittest.TestCase):
         self.assertLess(draw("line.json", beside)[0], plot)
         # Long names on the y axis leave a narrow plot, and the legend still fits.
         self.assertEqual(draw("long-names.json", long_rows)[1], names)
+        # Names that the renderer cannot read end inside the image.
+        for change in (made_by_legend, made_by_transform):
+            self.assertEqual(len(draw("long-names.json", change)[1]), 2)
+
+    def test_titles(self):
+        def lines(role):
+            texts = [node for node in ElementTree.parse(DRAWING).iter()]
+            groups = [n for n in texts if role in n.get("class", "").split()]
+            return [len(text) for group in groups for text in group if len(text)]
+
+        chart = golden("long-rows.json")
+        self.draw(chart)
+        self.assertEqual(lines("role-axis-title"), [2])
+        # The same for a title that Vega-Lite makes from the field, and for one
+        # that two layers share.
+        x = chart["encoding"]["x"]
+        name = x.pop("title")
+        x["field"] = name
+        for row in chart["data"]["values"]:
+            row[name] = row["m"]
+        self.draw(chart)
+        self.assertEqual(lines("role-axis-title"), [2])
+        chart["layer"] = [{"mark": chart.pop("mark")}, {"mark": "tick"}]
+        self.draw(chart)
+        self.assertEqual(lines("role-axis-title"), [2])
+        self.draw(golden("legend-title.json"))
+        self.assertEqual(lines("role-legend-title"), [2])
+
+    def test_every_name_shows(self):
+        def names():
+            return [
+                box.text for box in drawn("role-axis-label") if box.text[-1] in ")e"
+            ]
+
+        # The names come from a transform, so the renderer cannot count them.
+        chart = golden("made-names.json")
+        self.draw(chart)
+        self.assertEqual(len(names()), len(chart["data"]["values"]))
+        # Level names that do not fit beside each other stand upright.
+        places = ["Edinburgh", "Stirling", "Urquhart", "Culzean", "Dunvegan"]
+        view = golden("bar.json")
+        view["data"] = {"values": [{"n": f"{one} Castle", "v": 2} for one in places]}
+        x = {"field": "n", "type": "nominal", "axis": {"labelAngle": 0}}
+        y = {"field": "v", "type": "quantitative"}
+        self.draw(view | {"width": 600, "encoding": {"x": x, "y": y}})
+        self.assertEqual(len(names()), len(places))
+
+    def test_a_chart_of_more_views_keeps_its_names(self):
+        chart = golden("long-names.json")
+        for row in chart["data"]["values"]:
+            row["s"] = row["s"].replace("step", "process")
+        chart["encoding"]["row"] = {"field": "h"}
+        layout("/vega-lite", json.dumps(chart).encode())
+        self.assert_text_is_inside()
+        names = {"Mermaid drawing process", "Vega-Lite chart process"}
+        self.assertEqual({box.text for box in drawn("role-legend-label")}, names)
+
+    def test_dates_break_between_them(self):
+        layout("/table", (fidelity.GOLDENS / "dates.table.json").read_bytes())
+        texts = re.findall(r"<text[^>]*>([^<]*)", DRAWING.read_text())
+        # A table that drops to rows does not show the name of its first column.
+        self.assertEqual(texts[:3], ["Route", "Sailings", "Oban"])
+        dates = texts[3:]
+        self.assertGreater(len(dates), 1)
+        self.assertEqual([line[-1] for line in dates[:-1]], [","] * (len(dates) - 1))
 
     def test_axis_labels_do_not_touch(self):
         layout("/vega-lite", (fidelity.GOLDENS / "line.json").read_bytes())
-        labels = [label for label in drawn("role-axis-label") if "." in label[2]]
+        labels = [label for label in drawn("role-axis-label") if "." in label.text]
         self.assertGreater(len(labels), 3)
         labels.sort()
-        for (_, end, name), (start, _, after) in zip(labels, labels[1:]):
-            self.assertGreaterEqual(start - end, LABEL_GAP, f"{name} and {after}")
+        for one, next_one in zip(labels, labels[1:]):
+            gap = next_one.left - one.right
+            self.assertGreaterEqual(gap, LABEL_GAP, f"{one.text} and {next_one.text}")
 
 
 class HouseTheme(unittest.TestCase):

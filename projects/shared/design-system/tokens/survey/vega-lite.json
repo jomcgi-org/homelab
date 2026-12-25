@@ -28,15 +28,20 @@
     "tickColor": "#A9B8C9",
     "gridColor": "#DBE4EE",
     "labelPadding": 6,
-    "titlePadding": 8,
-    "labelSeparation": 8
+    "titlePadding": 8
   },
   "axisX": {
-    "grid": false,
-    "titleLimit": 260
+    "grid": false
+  },
+  "axisQuantitative": {
+    "labelSeparation": 8
+  },
+  "axisTemporal": {
+    "labelSeparation": 8
   },
   "axisDiscrete": {
-    "labelOverlap": true
+    "labelOverlap": true,
+    "labelSeparation": 4
   },
   "legend": {
     "labelFont": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
@@ -48,7 +53,7 @@
     "symbolType": "circle",
     "orient": "bottom",
     "columns": 2,
-    "labelLimit": 125,
+    "labelLimit": 160,
     "titleLimit": 300,
     "titleOrient": "top",
     "layout": {

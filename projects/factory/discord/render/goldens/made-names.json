@@ -1,0 +1,74 @@
+{
+  "data": {
+    "values": [
+      {
+        "job": "job 0",
+        "minutes": 9
+      },
+      {
+        "job": "job 1",
+        "minutes": 4
+      },
+      {
+        "job": "job 2",
+        "minutes": 12
+      },
+      {
+        "job": "job 3",
+        "minutes": 7
+      },
+      {
+        "job": "job 4",
+        "minutes": 3
+      },
+      {
+        "job": "job 5",
+        "minutes": 15
+      },
+      {
+        "job": "job 6",
+        "minutes": 8
+      },
+      {
+        "job": "job 7",
+        "minutes": 6
+      },
+      {
+        "job": "job 8",
+        "minutes": 11
+      },
+      {
+        "job": "job 9",
+        "minutes": 5
+      },
+      {
+        "job": "job 10",
+        "minutes": 2
+      },
+      {
+        "job": "job 11",
+        "minutes": 10
+      }
+    ]
+  },
+  "transform": [
+    {
+      "calculate": "datum.job + ' (min)'",
+      "as": "label"
+    }
+  ],
+  "mark": "bar",
+  "encoding": {
+    "y": {
+      "field": "label",
+      "type": "nominal",
+      "sort": "-x",
+      "title": null
+    },
+    "x": {
+      "field": "minutes",
+      "type": "quantitative",
+      "title": "Minutes"
+    }
+  }
+}

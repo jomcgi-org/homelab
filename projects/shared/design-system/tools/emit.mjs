@@ -241,23 +241,23 @@ function vegaLite(t) {
       gridColor: up(t.hairline),
       labelPadding: 6,
       titlePadding: 8,
-      // Numbers that stand closer than this leave some out.
-      labelSeparation: 8,
     },
-    // A longer title would push the plot out of a chart with a fixed width.
-    axisX: { grid: false, titleLimit: 260 },
-    // Names that would overlap leave some out. Vega-Lite does it for numbers.
-    axisDiscrete: { labelOverlap: true },
+    axisX: { grid: false },
+    // Labels that stand closer than labelSeparation leave some out. Vega-Lite
+    // gives a name on a y axis 20 px, and all of them must show there.
+    axisQuantitative: { labelSeparation: 8 },
+    axisTemporal: { labelSeparation: 8 },
+    axisDiscrete: { labelOverlap: true, labelSeparation: 4 },
     legend: {
       ...text,
       labelColor: ink2,
       titleColor: ink2,
       symbolType: "circle",
-      // Under the plot, so that the plot has the whole width of a phone. Two
-      // columns of this limit, with their symbols, fit under a plot of 300 px.
+      // Under the plot, so that the plot has the whole width of a phone. The
+      // renderer of the Discord images sets smaller limits for that width.
       orient: "bottom",
       columns: 2,
-      labelLimit: 125,
+      labelLimit: 160,
       titleLimit: 300,
       titleOrient: "top",
       layout: { bottom: legendRow, top: legendRow },

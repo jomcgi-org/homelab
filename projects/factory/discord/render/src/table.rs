@@ -19,7 +19,7 @@ const MARGIN: f64 = 12.0;
 // A cell wraps at this text width, also when the table has room.
 const MAX_TEXT: f64 = 300.0;
 // A cell does not wrap at a smaller text width than this.
-const MIN_TEXT: f64 = 64.0;
+pub const MIN_TEXT: f64 = 64.0;
 // A word of this many characters does not break inside.
 const WHOLE_WORD: usize = 12;
 // How much narrower each try to fit the columns is. It ends at MIN_TEXT.
@@ -129,15 +129,23 @@ pub fn text_width(text: &str) -> f64 {
     text.chars().map(width).sum()
 }
 
-// is_number tells whether at least half of a word is digits, as in 12,431,
-// 40% and 2026-12-25T07:02:11Z.
+// is_number tells whether at least half of a word is digits, with no letter
+// between them, as in 12,431, 40% and 2026-12-25. The T of a time such as
+// 2026-12-25T07:02:11Z is no such letter.
 fn is_number(word: &str) -> bool {
-    let digits = word.chars().filter(char::is_ascii_digit).count();
-    digits > 0 && 2 * digits >= word.chars().count()
+    let is_digit = |c: char| c.is_ascii_digit();
+    let (Some(first), Some(last)) = (word.find(is_digit), word.rfind(is_digit)) else {
+        return false;
+    };
+    let inside = &word[first..=last];
+    let letters: String = inside.chars().filter(|c| c.is_alphabetic()).collect();
+    let digits = inside.chars().filter(char::is_ascii_digit).count();
+    2 * digits >= word.chars().count()
+        && (letters.is_empty() || (letters == "T" && inside.contains(':')))
 }
 
 fn is_month(word: &str) -> bool {
-    let word = word.trim_end_matches([',', '.']).to_ascii_lowercase();
+    let word = word.trim_end_matches([',', ';', '.']).to_ascii_lowercase();
     [
         "january", "february", "march", "april", "may", "june", "july", "august", "september",
         "october", "november", "december",
@@ -146,24 +154,31 @@ fn is_month(word: &str) -> bool {
     .any(|month| word == *month || word == month[..3] || word == "sept")
 }
 
-// words splits text at its spaces. A date such as 25 December 2026 is one
-// word: a month with the numbers beside it.
+// words splits text at its spaces. A month and the day or the year beside it
+// are one word, as in 25 December or Dec 25. A comma or a semicolon ends a word,
+// so a list of dates can break between them.
 fn words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
-    let mut last = "";
+    // The word before, when it can still become a date.
+    let mut open = "";
     for word in text.split(' ').filter(|word| !word.is_empty()) {
-        let date = (is_month(last) && is_number(word)) || (is_number(last) && is_month(word));
+        let date = (is_month(open) && is_number(word)) || (is_number(open) && is_month(word));
         match words.last_mut() {
             Some(before) if date => *before = format!("{before} {word}"),
             _ => words.push(word.to_string()),
         }
-        last = word;
+        open = if date || word.ends_with([',', ';']) {
+            ""
+        } else {
+            word
+        };
     }
     words
 }
 
 // wrap breaks text into lines no wider than limit: at spaces where it can,
-// inside a word where it must. A newline in the text always breaks.
+// inside a word where it must, after a hyphen if the word has one there. A
+// newline in the text always breaks.
 pub fn wrap(text: &str, limit: f64) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
@@ -186,15 +201,22 @@ pub fn wrap(text: &str, limit: f64) -> Vec<String> {
                 used = needed;
                 continue;
             }
-            // Only a word that is wider than a line breaks inside.
+            // Only a word that is wider than a line breaks inside. hyphen is the
+            // end of the last hyphen in the line, in bytes and in px.
+            let mut hyphen = None;
             for c in word.chars() {
                 let needed = width(c);
                 if used + needed > limit && !line.is_empty() {
-                    lines.push(std::mem::take(&mut line));
-                    used = 0.0;
+                    let (end, before) = hyphen.take().unwrap_or((line.len(), used));
+                    let rest = line.split_off(end);
+                    lines.push(std::mem::replace(&mut line, rest));
+                    used -= before;
                 }
                 line.push(c);
                 used += needed;
+                if c == '-' && line.len() > 1 {
+                    hyphen = Some((line.len(), used));
+                }
             }
         }
         lines.push(line);
@@ -487,7 +509,7 @@ mod tests {
         assert_eq!(wrap("a\nb", MAX_TEXT), vec!["a", "b"]);
         assert_eq!(
             wrap("Due 25 December 2026, late", 130.0),
-            vec!["Due", "25 December 2026,", "late"]
+            vec!["Due 25 December", "2026, late"]
         );
     }
 
@@ -532,7 +554,7 @@ mod tests {
     fn a_wrapped_column_keeps_its_floor() {
         // Short words need less than the floor, a number or a date needs more.
         assert!(narrowest("a b c") < MIN_TEXT);
-        for whole in ["1,234,567,890.12", "2026-12-25T07:02:11Z", "25 December 2026"] {
+        for whole in ["1,234,567,890.12", "2026-12-25T07:02:11Z", "25 September"] {
             assert_eq!(narrowest(&format!("{whole} or so")), text_width(whole));
             let table = table(&["A", "B", "C"], &[&[whole, NOTE, "yes"]]);
             let limits = limits(&table).unwrap();
@@ -543,6 +565,37 @@ mod tests {
         // Only a longer word breaks inside.
         assert_eq!(narrowest("reconciliation"), 0.0);
         assert_eq!(wrap("deployment", narrowest("deployment")).len(), 1);
+    }
+
+    #[test]
+    fn a_list_of_dates_breaks_between_its_dates() {
+        let dates = "Jan 5, Feb 9, Mar 2, Apr 6, May 4, Jun 1, Jul 6, Aug 3";
+        let table = table(&["Route", "Sailings"], &[&["Oban", dates]]);
+        let limits = limits(&table).unwrap();
+        let lines = wrap(dates, limits[1]);
+        assert!(lines.len() > 1);
+        for line in &lines[..lines.len() - 1] {
+            assert!(line.ends_with(','), "{line}");
+        }
+        for (text, whole) in [
+            ("5 Jan 9 Feb", vec!["5 Jan", "9 Feb"]),
+            ("Dec 25, 2026", vec!["Dec 25,", "2026"]),
+            ("12 May; 3 June", vec!["12 May;", "3 June"]),
+            ("May 2026 or so", vec!["May 2026", "or", "so"]),
+        ] {
+            assert_eq!(words(text), whole);
+        }
+    }
+
+    #[test]
+    fn a_word_with_letters_between_its_digits_is_no_number() {
+        for number in ["92%", "4", "1,204,331", "\u{2212}4.5", "2026-12-25", "12ms"] {
+            assert!(is_number(number), "{number}");
+        }
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        assert!(!is_number(id));
+        assert_eq!(wrap(id, 200.0), vec!["550e8400-e29b-41d4-a716-", "446655440000"]);
+        assert_eq!(wrap(id, 1000.0), vec![id]);
     }
 
     #[test]

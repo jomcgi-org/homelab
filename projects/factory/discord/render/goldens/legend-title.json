@@ -1,0 +1,66 @@
+{
+  "data": {
+    "values": [
+      {
+        "week": 1,
+        "Kind of the maintenance job in the cluster of the house": "Build",
+        "runs": 4
+      },
+      {
+        "week": 2,
+        "Kind of the maintenance job in the cluster of the house": "Build",
+        "runs": 7
+      },
+      {
+        "week": 3,
+        "Kind of the maintenance job in the cluster of the house": "Build",
+        "runs": 5
+      },
+      {
+        "week": 4,
+        "Kind of the maintenance job in the cluster of the house": "Build",
+        "runs": 9
+      },
+      {
+        "week": 1,
+        "Kind of the maintenance job in the cluster of the house": "Data",
+        "runs": 2
+      },
+      {
+        "week": 2,
+        "Kind of the maintenance job in the cluster of the house": "Data",
+        "runs": 3
+      },
+      {
+        "week": 3,
+        "Kind of the maintenance job in the cluster of the house": "Data",
+        "runs": 6
+      },
+      {
+        "week": 4,
+        "Kind of the maintenance job in the cluster of the house": "Data",
+        "runs": 4
+      }
+    ]
+  },
+  "mark": "line",
+  "encoding": {
+    "x": {
+      "field": "week",
+      "type": "ordinal",
+      "title": "Week",
+      "axis": {
+        "labelAngle": 0
+      }
+    },
+    "y": {
+      "field": "runs",
+      "type": "quantitative",
+      "title": "Runs"
+    },
+    "color": {
+      "field": "Kind of the maintenance job in the cluster of the house",
+      "type": "nominal"
+    }
+  }
+}
