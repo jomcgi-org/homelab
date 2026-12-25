@@ -64,7 +64,6 @@ pkg_tar(
     srcs = [
         "admin-pi.json",
         "mcp.json",
-        "models.json",
     ],
     mode = "0644",
     package_dir = "/etc/pi",

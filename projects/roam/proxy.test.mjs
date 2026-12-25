@@ -318,9 +318,9 @@ test("admin-pi.json enforces device policy locking plugins, MCP, and providers",
     make: "listed",
     allow: [{ url: "http://roam-broker.roam-broker.svc:8080/mcp" }],
   });
-  assert.deepEqual(policy.kinds["pi.providers.model-provider"], {
-    make: "listed",
-  });
+  // Admin models.json forbids literal apiKey strings and pi.shell-env is denied,
+  // so model providers stay in the pi config layer (egress is locked to roam-broker by Cilium).
+  assert.equal(policy.kinds["pi.providers.model-provider"], undefined);
 });
 
 test("ensureGlobalPromptAssets mirrors AGENTS.md, skills, and slash-command prompts", (t) => {

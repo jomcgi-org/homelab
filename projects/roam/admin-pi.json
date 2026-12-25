@@ -32,9 +32,6 @@
           "url": "http://roam-broker.roam-broker.svc:8080/mcp"
         }
       ]
-    },
-    "pi.providers.model-provider": {
-      "make": "listed"
     }
   }
 }
