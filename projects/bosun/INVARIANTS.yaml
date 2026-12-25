@@ -90,3 +90,10 @@ invariants:
   - projects/factory/discord/turnplace/turnplace.go
   test: //projects/factory/discord:discord_test
   state: live
+- id: HOME-2675-2
+  statement: The bridge signs the folder `private` only for a channel that some member cannot read by what the current gateway session sent. A turn in a channel whose permissions the bridge does not know gets no token for a place-bound server.
+  mechanism:
+  - projects/factory/discord/mcp_servers.go
+  - projects/factory/discord/places.go
+  test: //projects/factory/discord:discord_test
+  state: live

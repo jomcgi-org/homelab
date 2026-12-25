@@ -745,7 +745,10 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	}
 	// One value for the whole turn: its egress rule and its share block name the
 	// same place, also when the channel closes while the turn runs.
-	place := b.Places.turnPlace(m.GuildID, m.ChannelID)
+	place, unknown := b.Places.turnPlace(m.GuildID, m.ChannelID)
+	if unknown != "" {
+		b.Log.InfoContext(ctx, "the turn has no place", "reason", unknown, "guild", m.GuildID, "channel", m.ChannelID)
+	}
 	start := time.Now()
 	attempt := 0
 	switch {

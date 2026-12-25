@@ -573,6 +573,7 @@ func TestAGlovesOffShareCarriesTheFooter(t *testing.T) {
 	b, _, _, _, rep := glovesBridge(t, "here\n```share\n{\"path\": \"spicy.html\"}\n```")
 	b.Share = &Sharing{BaseURL: "https://artifact.jomcgi.dev", Signer: &fakeSigner{}}
 	b.Config.Guilds[shareGuild] = Guild{}
+	b.Places = openPlaces(shareGuild, shareChannel)
 	at := func(m Message) Message {
 		m.GuildID, m.ChannelID = shareGuild, shareChannel
 		return m

@@ -54,7 +54,8 @@ func (p DirectAtePool) mcpServers(placeBound bool) []string {
 }
 
 // turnPlaceKey holds the place of a turn in the context of that turn. No
-// runner or actor keeps it: each turn has its own context and its own actor.
+// runner or actor keeps it: each turn has its own context and its own actor. The
+// empty place says that the bridge does not know the place.
 type turnPlaceKey struct{}
 
 func withTurnPlace(ctx context.Context, p turnplace.Place) context.Context {
@@ -62,13 +63,19 @@ func withTurnPlace(ctx context.Context, p turnplace.Place) context.Context {
 }
 
 // audiences are the audiences of the actor JWT for a call to the server in the
-// turn of ctx. A turn without a place gets none from a place-bound server.
+// turn of ctx. A place-bound server has none, and so no rule, in a turn whose
+// place the bridge does not know. A context that holds no place value at all is a
+// fault in the wiring, so it is an error.
 // invariant: HOME-2675-1
+// invariant: HOME-2675-2
 func (s mcpServer) audiences(ctx context.Context) ([]string, error) {
 	if !s.placeBound {
 		return []string{s.audience}, nil
 	}
-	p, _ := ctx.Value(turnPlaceKey{}).(turnplace.Place)
+	p, ok := ctx.Value(turnPlaceKey{}).(turnplace.Place)
+	if ok && p == (turnplace.Place{}) {
+		return nil, nil
+	}
 	place, err := p.Audience()
 	if err != nil {
 		return nil, err

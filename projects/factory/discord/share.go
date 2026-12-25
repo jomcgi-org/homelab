@@ -40,7 +40,7 @@ type ShareRequest struct {
 	Path string
 	TTL  time.Duration
 	// Place is the place of the turn (Places.turnPlace). Turn sets it, and a
-	// Path without a folder is in it.
+	// Path without a folder is in it. A turn with no place shares nothing.
 	Place turnplace.Place
 }
 

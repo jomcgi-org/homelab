@@ -651,6 +651,9 @@ func (r *DirectATERunner) ensureActorEgressPolicy(ateCtx context.Context, atespa
 		if err != nil {
 			return fmt.Errorf("discord: actor %s/%s: the turn has no place for MCP server %q: %w", atespace, actorName, name, err)
 		}
+		if len(audiences) == 0 {
+			continue // The bridge does not know the place of the turn.
+		}
 		rules = append(rules, server.egressRule(domain, audiences))
 	}
 	if r.sessionMeshEnabledFor(atespace) {
