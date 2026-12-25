@@ -13,6 +13,7 @@ flowchart LR
   page -->|libraries under /_lib/| lib[Local folder]
   page -->|each other HTTP or WebSocket request| refused[Refused and reported]
   page -->|WebRTC peer connection| inert[Inert object, reported]
+  page -->|prefetch or preconnect| proxy[Proxy address where nothing listens]
   page -->|measurements| report[Faults and PNG files]
 ```
 
@@ -79,7 +80,19 @@ for (const fault of faults) console.log(faultLine(fault));
   values file.
 
 When a state fails, the error has its `state`, and a `result` with the states
-before it. The `name` of the error is `TimeoutError` after a time limit.
+before it. When the page is the reason, `check` names it: `time-limit`,
+`navigation` (the page left its address or loaded again) or `crash`. The `name`
+of the error is `TimeoutError` after a time limit.
+
+A page cannot fill the result with its texts. `BOUNDS` in `check.mjs` has the
+numbers:
+
+- Each text in a fault has at most 500 characters.
+- A state keeps 50 different console messages, 50 policy violations and 50
+  refused addresses. One more fault of that check has the count of the rest.
+- A result has at most 200 faults. One more fault, `too-many-faults`, has the
+  count of the rest.
+- A picture has the width of the window and at most 30,000 px of the height.
 
 A Bazel test adds `//projects/shared/design-system/check` to its `data`.
 
@@ -99,7 +112,7 @@ A fault has these fields:
 `count` is the number of elements with the same tag, classes and value.
 `element` names the first of them. A fault with no element of its own, such as a
 script error, names `html`. The order is stable: by state, then by check, then
-by place in the page. The last three checks sort by text.
+by place in the page. The checks from `console` on sort by text.
 
 `broken-word` gives one fault for each element. Its `value` is the first broken
 token, and its `count` is the number of broken tokens.
@@ -120,6 +133,8 @@ token, and its `count` is the number of broken tokens.
 | `console` | Script errors and console errors | None |
 | `csp` | Violations of the policy | None |
 | `network` | Requests that the library did not serve, and WebRTC peer connections | None |
+| `popup` | Windows that the page opens. The library closes each one | None |
+| `page-height` | The height of the page. A higher page has no `dead-space` check | 30,000 px |
 
 These parts of a page are exempt:
 
@@ -131,7 +146,7 @@ These parts of a page are exempt:
 | `broken-word` | A break between two signs of Chinese, Japanese, Korean, Thai, Lao, Khmer or Burmese | A line can break there |
 | `overflow`, `touch`, `broken-word` | A box wholly left of the page or above it, and a fixed box wholly outside the window | No scroll can show it: a skip link or a closed drawer |
 | `dead-space` | A page that is at most 16 px taller than the window | No reader scrolls past a gap. The 16 px are the default margins of the body |
-| All but `fonts`, `console`, `csp` and `network` | A box of 1 px or less, and what is in it | It is for a screen reader or in a closed fold |
+| All but `fonts` and the checks from `console` on | A box of 1 px or less, and what is in it | It is for a screen reader or in a closed fold |
 
 ## What it does not measure
 

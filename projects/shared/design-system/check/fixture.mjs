@@ -85,6 +85,12 @@ const narrow = (width, body) => ({
  */
 export const PASSING = [
   {
+    name: "a page of 30,000 px",
+    css: "body { margin: 0; padding: 0; } .long { height: 30000px; background: linear-gradient(#fff, #888); }",
+    base: '<div class="long"></div>',
+    body: "",
+  },
+  {
     name: "light text on a dark translucent layer",
     css: ".veil { background: rgb(0 0 0 / 0.85); color: #fff; }",
     body: '<p class="veil">Veiled words</p>',
@@ -766,5 +772,21 @@ export const PLANTED = [
     </script>`,
     element: "html",
     value: /^WebRTC peer connection$/,
+  },
+  {
+    name: "a script that opens a window",
+    check: "popup",
+    body: '<script>open("about:blank")</script>',
+    element: "html",
+    value: /^a new window$/,
+  },
+  {
+    name: "a page of 30,001 px",
+    check: "page-height",
+    css: "body { margin: 0; padding: 0; } .long { height: 30001px; }",
+    base: '<div class="long"></div>',
+    body: "",
+    element: "html",
+    value: /^30001 px$/,
   },
 ];

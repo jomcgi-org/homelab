@@ -121,12 +121,16 @@ export function pageTools({ width, phone, tick, limits }) {
       .filter((r) => r.width > 0.5 && r.height > 0.5);
   }
   /** The sides of the smallest box around all of these. */
-  const joined = (boxes) => ({
-    left: Math.min(...boxes.map((r) => r.left)),
-    right: Math.max(...boxes.map((r) => r.right)),
-    top: Math.min(...boxes.map((r) => r.top)),
-    bottom: Math.max(...boxes.map((r) => r.bottom)),
-  });
+  const joined = (boxes) =>
+    boxes.reduce(
+      (a, { left, right, top, bottom }) => ({
+        left: Math.min(a.left, left),
+        right: Math.max(a.right, right),
+        top: Math.min(a.top, top),
+        bottom: Math.max(a.bottom, bottom),
+      }),
+      { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity },
+    );
 
   /** Fixed to the window, itself or with a box around it. */
   function pinned(el) {
@@ -745,8 +749,10 @@ export function pageTools({ width, phone, tick, limits }) {
   const pageHeight = () =>
     Math.min(
       root.scrollHeight,
-      Math.max(...elements.map((el) => el.getBoundingClientRect().bottom)) +
-        scrollY,
+      elements.reduce(
+        (low, el) => Math.max(low, el.getBoundingClientRect().bottom),
+        -Infinity,
+      ) + scrollY,
     );
   /** The smallest element across the middle of a blank band. */
   function atBand({ top, height }) {
@@ -771,14 +777,18 @@ export function pageTools({ width, phone, tick, limits }) {
     atBand,
     pageHeight,
     named: (url) => describe(askedFor(url)),
-    violations: () =>
-      (globalThis.pageCheckViolations ?? []).map((violation) => ({
-        value: violation.value,
-        element: describe(
-          violation.target instanceof Element
-            ? violation.target
-            : askedFor(violation.url),
-        ),
-      })),
+    violations: () => {
+      const more = globalThis.pageCheckMoreViolations;
+      return (globalThis.pageCheckViolations ?? [])
+        .map((violation) => ({
+          value: violation.value,
+          element: describe(
+            violation.target instanceof Element
+              ? violation.target
+              : askedFor(violation.url),
+          ),
+        }))
+        .concat(more ? { value: `${more} more`, element: kind(root) } : []);
+    },
   };
 }
