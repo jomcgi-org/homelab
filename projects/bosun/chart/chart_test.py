@@ -771,18 +771,29 @@ def test_the_library_job_can_be_turned_off() -> None:
 
 
 _PAGES_ON = ("pages.enabled=true", "pages.pools={agent}")
+_GATE_BLOCK = ("pages.lintMode=block", "pages.gateMode=block")
+_GATE_ON = (*_PAGES_ON, *_GATE_BLOCK)
 
 
-def test_the_artifact_service_is_off() -> None:
+def test_the_artifact_service_and_the_gate_are_off() -> None:
     renders = (
         _render(),
         _render(use_deploy_values=True),
+        # The gate does not run without the service.
+        _render(*_GATE_BLOCK),
+        _render(*_GATE_BLOCK, "pages.enabled=false", use_deploy_values=True),
         # Without the bridge there is no caller.
-        _render(*_PAGES_ON, "bridge.enabled=false", use_deploy_values=True),
+        _render(*_GATE_ON, "bridge.enabled=false", use_deploy_values=True),
     )
     for docs in renders:
-        assert not any(d["metadata"]["name"] == "bosun-artifacts" for d in docs)
-        assert "bosun-artifacts-s3" not in yaml.safe_dump_all(docs)
+        rendered = yaml.safe_dump_all(docs)
+        assert "bosun-artifacts" not in rendered
+        assert "bosun-gate" not in rendered
+
+
+def test_the_deploy_values_do_not_turn_the_artifact_service_on() -> None:
+    values = yaml.safe_load(_DEPLOY_VALUES.read_text())
+    assert "pages" not in values
 
 
 def test_the_artifact_service_runs_when_it_is_on() -> None:
@@ -824,8 +835,8 @@ def test_the_artifact_service_runs_when_it_is_on() -> None:
         "capabilities": {"drop": ["ALL"]},
     }
     assert container["resources"] == {
-        "requests": {"cpu": "10m", "memory": "32Mi"},
-        "limits": {"memory": "128Mi"},
+        "requests": {"cpu": "10m", "memory": "64Mi"},
+        "limits": {"memory": "256Mi"},
     }
     # The bridge image carries the command.
     bridge, _ = _bridge(docs)
@@ -860,6 +871,7 @@ def test_the_artifact_service_admits_the_actors_of_the_named_pools() -> None:
             sorted(pools[key]["atespace"] for key in ("agent", "homelab"))
         ),
         "LINT_MODE": "block",
+        "GOMEMLIMIT": "200MiB",
     }
     # The notes vault stays off.
     rendered = yaml.safe_dump_all(docs)
@@ -867,36 +879,185 @@ def test_the_artifact_service_admits_the_actors_of_the_named_pools() -> None:
     assert "GLOVES_OFF_ATESPACES" not in rendered
 
 
-def test_the_artifact_service_reaches_only_the_store_and_the_issuer() -> None:
-    docs = _render(*_PAGES_ON, use_deploy_values=True)
-    cnp = _one(docs, "CiliumNetworkPolicy", "bosun-artifacts")
+def _peer(namespace: str, label: str, value: str) -> list[dict[str, Any]]:
+    labels = {"k8s:io.kubernetes.pod.namespace": namespace, label: value}
+    return [{"matchLabels": labels}]
 
-    def peer(namespace: str, label: str, value: str) -> list[dict[str, Any]]:
-        labels = {"k8s:io.kubernetes.pod.namespace": namespace, label: value}
-        return [{"matchLabels": labels}]
 
-    def port(number: str) -> list[dict[str, Any]]:
-        return [{"ports": [{"port": number, "protocol": "TCP"}]}]
+def _port(number: str) -> list[dict[str, Any]]:
+    return [{"ports": [{"port": number, "protocol": "TCP"}]}]
 
-    assert cnp["spec"] == {
+
+def test_the_artifact_service_reaches_only_the_store_the_issuer_and_the_gate() -> None:
+    def policy_of(*sets: str) -> dict[str, Any]:
+        docs = _render(*sets, use_deploy_values=True)
+        return _one(docs, "CiliumNetworkPolicy", "bosun-artifacts")["spec"]
+
+    spec = policy_of(*_PAGES_ON)
+    assert spec == {
         "endpointSelector": {
             "matchLabels": {"app.kubernetes.io/name": "bosun-artifacts"}
         },
         "ingress": [
             {
-                "fromEndpoints": peer("ate-system", "app", "atenet-egress"),
-                "toPorts": port("8080"),
+                "fromEndpoints": _peer("ate-system", "app", "atenet-egress"),
+                "toPorts": _port("8080"),
             }
         ],
         "egress": [
             {
-                "toEndpoints": peer("garage", "app.kubernetes.io/name", "garage"),
-                "toPorts": port("3900"),
+                "toEndpoints": _peer("garage", "app.kubernetes.io/name", "garage"),
+                "toPorts": _port("3900"),
             },
             {
-                "toEndpoints": peer("ate-system", "app", "ate-idp-server"),
-                "toPorts": port("8443"),
+                "toEndpoints": _peer("ate-system", "app", "ate-idp-server"),
+                "toPorts": _port("8443"),
             },
+        ],
+    }
+
+    gated = policy_of(*_GATE_ON)
+    to_the_gate = {
+        "toEndpoints": _peer("factory-discord", "app.kubernetes.io/name", "bosun-gate"),
+        "toPorts": _port("8080"),
+    }
+    assert gated == {**spec, "egress": [*spec["egress"], to_the_gate]}
+
+
+def _artifact_env(docs: list[dict[str, Any]]) -> dict[str, str]:
+    deploy = _one(docs, "Deployment", "bosun-artifacts")
+    (container,) = deploy["spec"]["template"]["spec"]["containers"]
+    return {item["name"]: item["value"] for item in container["env"]}
+
+
+def test_the_gate_does_not_run_with_gate_mode_off() -> None:
+    for sets in (_PAGES_ON, (*_PAGES_ON, "pages.gateMode=off")):
+        docs = _render(*sets, use_deploy_values=True)
+        assert not {"GATE_MODE", "GATE_URL"} & set(_artifact_env(docs))
+        assert "bosun-gate" not in yaml.safe_dump_all(docs)
+
+
+def test_the_artifact_service_calls_the_service_of_the_gate() -> None:
+    docs = _render(*_GATE_ON, use_deploy_values=True)
+    svc = _one(docs, "Service", "bosun-gate")
+    (port,) = svc["spec"]["ports"]
+    name, namespace = svc["metadata"]["name"], svc["metadata"]["namespace"]
+    gated = _artifact_env(docs)
+    assert gated.pop("GATE_MODE") == "block"
+    # The client adds the path.
+    assert gated.pop("GATE_URL") == f"http://{name}.{namespace}.svc:{port['port']}"
+    # The gate changes no other setting.
+    off = _render(*_PAGES_ON, "pages.lintMode=block", use_deploy_values=True)
+    assert gated == _artifact_env(off)
+
+
+# invariant: HOME-2682-1
+def test_the_gate_admits_only_the_artifact_service_and_reaches_nothing() -> None:
+    docs = _render(*_GATE_ON, use_deploy_values=True)
+    cnp = _one(docs, "CiliumNetworkPolicy", "bosun-gate", namespace="factory-discord")
+    # The policy exists before the pod starts.
+    assert cnp["metadata"]["annotations"] == {"argocd.argoproj.io/sync-wave": "-1"}
+    assert cnp["spec"] == {
+        "endpointSelector": {"matchLabels": {"app.kubernetes.io/name": "bosun-gate"}},
+        "egressDeny": [{"toEntities": ["all"]}],
+        "ingress": [
+            {
+                "fromEndpoints": _peer(
+                    "factory-discord", "app.kubernetes.io/name", "bosun-artifacts"
+                ),
+                "toPorts": _port("8080"),
+            }
+        ],
+    }
+    # The policy selects the pod of the gate, and its caller is the service.
+    for name in ("bosun-gate", "bosun-artifacts"):
+        template = _one(docs, "Deployment", name)["spec"]["template"]
+        assert template["metadata"]["labels"] == {"app.kubernetes.io/name": name}
+
+
+# invariant: HOME-2682-1
+def test_the_gate_pod_is_isolated() -> None:
+    docs = _render(
+        *_GATE_ON, "pages.gate.image.digest=sha256:def", use_deploy_values=True
+    )
+    ours = [d for d in docs if d["metadata"]["name"] == "bosun-gate"]
+    assert sorted(d["kind"] for d in ours) == [
+        "CiliumNetworkPolicy",
+        "Deployment",
+        "Service",
+    ]
+    assert _one(docs, "Service", "bosun-gate")["spec"] == {
+        "selector": {"app.kubernetes.io/name": "bosun-gate"},
+        "ports": [{"name": "http", "port": 8080, "targetPort": "http"}],
+    }
+
+    spec = _one(docs, "Deployment", "bosun-gate", namespace="factory-discord")["spec"]
+    assert spec["replicas"] == 1
+    assert "strategy" not in spec
+
+    def probe(**settings: int) -> dict[str, Any]:
+        return {"httpGet": {"path": "/healthz", "port": "http"}, **settings}
+
+    # The whole pod, so a token, a Secret, a ConfigMap, an environment or another
+    # volume fails here.
+    assert spec["template"]["spec"] == {
+        "runtimeClassName": "gvisor",
+        "affinity": {
+            "nodeAffinity": {
+                "requiredDuringSchedulingIgnoredDuringExecution": {
+                    "nodeSelectorTerms": [
+                        {
+                            "matchExpressions": [
+                                {
+                                    "key": "factory.jomcgi.dev/agents",
+                                    "operator": "In",
+                                    "values": ["true"],
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        },
+        "imagePullSecrets": [{"name": "ghcr-imagepull-secret"}],
+        "automountServiceAccountToken": False,
+        "enableServiceLinks": False,
+        "securityContext": {
+            "runAsNonRoot": True,
+            "runAsUser": 65532,
+            "runAsGroup": 65532,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
+        "containers": [
+            {
+                "name": "gate",
+                "image": "ghcr.io/jomcgi/homelab/projects/factory/discord/gate"
+                "@sha256:def",
+                "imagePullPolicy": "IfNotPresent",
+                "ports": [{"name": "http", "containerPort": 8080}],
+                "startupProbe": probe(periodSeconds=5, failureThreshold=36),
+                "readinessProbe": probe(periodSeconds=10),
+                "livenessProbe": probe(
+                    periodSeconds=10, timeoutSeconds=5, failureThreshold=3
+                ),
+                "resources": {
+                    "requests": {"cpu": "50m", "memory": "512Mi"},
+                    "limits": {"cpu": "2", "memory": "3Gi"},
+                },
+                "securityContext": {
+                    "allowPrivilegeEscalation": False,
+                    "readOnlyRootFilesystem": True,
+                    "capabilities": {"drop": ["ALL"]},
+                },
+                "volumeMounts": [
+                    {"name": "tmp", "mountPath": "/tmp"},
+                    {"name": "shm", "mountPath": "/dev/shm"},
+                ],
+            }
+        ],
+        "volumes": [
+            {"name": "tmp", "emptyDir": {"medium": "Memory", "sizeLimit": "1Gi"}},
+            {"name": "shm", "emptyDir": {"medium": "Memory", "sizeLimit": "256Mi"}},
         ],
     }
 
@@ -910,6 +1071,18 @@ def test_wrong_values_of_the_artifact_service_fail_the_render() -> None:
             'pages.pools: pool "agent" is off',
         ),
         (("pages.pools={agent}", "pages.lintMode=loud"), 'pages.lintMode: "loud"'),
+        (("pages.pools={agent}", "pages.gateMode=warn"), 'pages.gateMode: "warn"'),
+        # A bare off in YAML is false.
+        (("pages.pools={agent}", "pages.gateMode=false"), 'pages.gateMode: "false"'),
+        (
+            ("pages.pools={agent}", "pages.lintMode=warn", "pages.gateMode=block"),
+            "pages.gateMode block needs pages.lintMode block",
+        ),
+        # The gate never runs without the policy that denies its egress.
+        (
+            ("pages.pools={agent}", *_GATE_BLOCK, "networkPolicy.cilium=false"),
+            "pages.gateMode block needs networkPolicy.cilium",
+        ),
     ):
         args = [
             arg for item in ("pages.enabled=true", *sets) for arg in ("--set", item)

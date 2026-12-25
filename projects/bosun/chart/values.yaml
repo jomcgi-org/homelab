@@ -156,12 +156,35 @@ pages:
   baseURL: https://artifact.jomcgi.dev
   # warn or block: what the service does with a page that has a lint fault.
   lintMode: warn
+  # "off" or "block", in quotes, because YAML reads a bare off as false. With
+  # block, the chart also runs the render gate (templates/gate.yaml), and the
+  # service stores a kit page only after the gate finds no fault. It needs
+  # `lintMode: block` and `networkPolicy.cilium: true`.
+  gateMode: "off"
+  gate:
+    image:
+      repository: ghcr.io/jomcgi/homelab/projects/factory/discord/gate
+      tag: "0.1.0"
+      digest: ""
+      pullPolicy: IfNotPresent
+    # The memory limit has room for a full /tmp and /dev/shm, which count in it.
+    # The CPU limit is a control for the script of a page.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 512Mi
+      limits:
+        cpu: "2"
+        memory: 3Gi
+  # GOMEMLIMIT of the service: the Go runtime frees memory before the pod reaches
+  # its limit. An answer of the gate has up to 34 MiB.
+  goMemLimit: 200MiB
   resources:
     requests:
       cpu: 10m
-      memory: 32Mi
+      memory: 64Mi
     limits:
-      memory: 128Mi
+      memory: 256Mi
 
 # Five scale-to-zero Systrap direct-ATE pools for Bosun.
 # Initial WorkerPool spec.replicas is 1 (unless paused) so Kubernetes
