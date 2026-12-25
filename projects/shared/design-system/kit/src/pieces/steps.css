@@ -1,6 +1,40 @@
 /* Steps: ol.steps > li[data-state="done|now|next"] > h3, p, span.step-state.
    Three to six steps. The span has the word of the state: Done, Now or Next.
    The step that is now also takes aria-current="step". */
+/* The look that a page with base.css gives these elements too. */
+:where(.steps) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: break-word;
+}
+:where(.steps > li) {
+  text-wrap: pretty;
+}
+:where(.steps > li > :is(h3, p)) {
+  box-sizing: border-box;
+}
+:where(.steps > li > h3) {
+  margin: 0;
+  font-size: var(--read-size);
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+:where(.steps > li > p) {
+  margin: 0;
+  text-wrap: pretty;
+}
+:where(.steps a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.steps a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .steps {
   --side: 1.75rem;
   /* From the mark to the line, over the outer ring of the current step. */
@@ -18,6 +52,7 @@
   grid-area: 1 / 1;
   display: grid;
   place-items: center;
+  box-sizing: border-box;
   width: var(--side);
   height: var(--side);
   font-size: var(--fact-size);

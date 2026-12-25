@@ -1,4 +1,27 @@
 /* Spec rows: dl.spec > div > dt, dd. */
+/* The look that a page with base.css gives these elements too. */
+:where(.spec) {
+  overflow-wrap: break-word;
+}
+:where(.spec > div) {
+  box-sizing: border-box;
+}
+:where(.spec, .spec :is(dd, p)) {
+  margin: 0;
+}
+:where(.spec :is(dd, p)) {
+  text-wrap: pretty;
+}
+:where(.spec a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.spec a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .spec > div {
   display: grid;
   grid-template-columns: 6.5rem minmax(0, 1fr);

@@ -3,6 +3,41 @@
    ul.cons > li. Two to four options. The recommended one is first, with
    .pick and the word Recommended. The choice of the reader sets data-chosen
    on its option (actionbar.css). */
+/* The look that a page with base.css gives these elements too. */
+:where(.compare) {
+  overflow-wrap: break-word;
+}
+:where(.option, .option-key, .option li) {
+  box-sizing: border-box;
+}
+:where(.pick-word, .option-sub) {
+  margin: 0;
+  text-wrap: pretty;
+}
+:where(.option h3) {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+:where(.pros, .cons) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+:where(.option li) {
+  text-wrap: pretty;
+}
+:where(.option a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.option a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .option {
   min-width: 0;
 }

@@ -96,6 +96,10 @@
     --measure: 68ch;
     --tap: 44px;
   }
+  :where(p.state) {
+    margin: 0;
+    text-wrap: pretty;
+  }
   .state {
     --tone: var(--ink);
     display: inline-flex;
@@ -144,6 +148,23 @@
   .state[data-state="stopped"] {
     --mark: var(--mark-stopped);
     --tone: var(--ink2);
+  }
+  :where(.foot) {
+    box-sizing: border-box;
+    overflow-wrap: break-word;
+  }
+  :where(.prov p) {
+    margin: 0;
+  }
+  :where(.prov :is(dd, p)) {
+    text-wrap: pretty;
+  }
+  :where(.prov dd > a) {
+    box-sizing: border-box;
+  }
+  :where(.prov a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
   .foot {
     margin-top: calc(var(--section-gap) * 1.2);

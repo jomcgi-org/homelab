@@ -16,6 +16,25 @@
    The filter bar, the readout and the lists are optional: a board with only
    the tab row and its sections has tabs with no count. A section with no id
    gets one. */
+/* The look that a page with base.css gives these elements too. */
+:where(.board) {
+  overflow-wrap: break-word;
+}
+:where(.tabs, .tabs > [role="tab"]) {
+  box-sizing: border-box;
+}
+:where(.board > section > h3) {
+  margin: 0;
+  font-size: var(--read-size);
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+:where(.tabs > [role="tab"]:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .board {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

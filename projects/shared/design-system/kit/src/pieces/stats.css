@@ -1,6 +1,20 @@
 /* Stats: dl.stats > div.stat[.lead] > dt, dd.value, dd.delta. Two to four
    numbers. The value stands before its name, and the delta under the name.
    The widest value sets the column of the values, so all names share an edge. */
+/* The look that a page with base.css gives these elements too. */
+:where(.stats) {
+  overflow-wrap: break-word;
+}
+:where(.stat, .stat :is(dt, dd)) {
+  box-sizing: border-box;
+}
+:where(.stats, .stats dd) {
+  margin: 0;
+}
+:where(.stats dd) {
+  text-wrap: pretty;
+}
+
 .stats {
   display: grid;
   grid-template-columns: 20px minmax(5.4rem, auto) minmax(0, 1fr);
