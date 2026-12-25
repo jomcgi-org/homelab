@@ -129,30 +129,6 @@ func TestDelivery(t *testing.T) {
 	}
 }
 
-func TestGraphGolden(t *testing.T) {
-	got, err := render([]series{{"job=worker", []sample{{0, 2}, {60, 3}, {9000, 5}, {21600, 3}}}, {"job=api", []sample{{0, 1}, {21600, 2}}}}, 0, 9000, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if os.Getenv("UPDATE_GOLDEN") == "1" {
-		if err := os.WriteFile("testdata/graph.png", got, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want, err := os.ReadFile("testdata/graph.png")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := png.Decode(bytes.NewReader(want))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := png.Decode(bytes.NewReader(got))
-	if err != nil || !reflect.DeepEqual(a, b) {
-		t.Fatal("graph differs from golden")
-	}
-}
-
 func TestEmbedLimits(t *testing.T) {
 	long := strings.Repeat("🔥", 4097)
 	a := alert{Annotations: map[string]string{"summary": long, "action": long, "runbook": "https://example.org"}}

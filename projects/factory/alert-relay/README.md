@@ -41,6 +41,31 @@ GET /metrics exposes alert_relay_deliveries_total by outcome (delivered,
 failed or skipped), counted once per alert in each incoming batch and once per
 notice of a Prometheus outage.
 
+## Graph
+
+An alert whose rule has the annotation `graph` posts with an image of the last
+six hours of that query. If the image fails, the alert posts without it. Two
+optional annotations describe the values:
+
+| Annotation | Effect | Without it |
+| --- | --- | --- |
+| `graph_title` | The title of the image | The label `alertname` |
+| `graph_unit` | A short unit after each value, such as `%` or `s` | Numbers only |
+
+The image shows the highest, the lowest and the last value, the start of the
+alert and the `threshold` of the rule. The thick line in the focal hue is the
+series that shares the most labels with the alert. With more than three series,
+the others are grey, and the key gives their count.
+
+The image has two pixels for each unit of its layout, because a phone shows it
+at half of its size. Its ground is white, because Discord shows one image on its
+light and dark themes.
+
+`roles.json` is a copy of `tokens/survey/tokens.flat.json` in
+`projects/shared/design-system/`. A test fails when the two files differ. To
+update the copy, copy that file over it. A new colour changes the images in
+`testdata/`: the golden test prints each new image as base64.
+
 ## Prometheus outages
 
 No rule can fire while Prometheus is down, so the relay watches it. The relay
