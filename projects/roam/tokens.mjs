@@ -15,7 +15,7 @@ const source = path.join(here, "../shared/design-system/tokens/survey");
 
 // The blocks that a file must hold.
 const BLOCKS = {
-  "roam-agents.md": ["roam-widget.md"],
+  "roam-agents.md": ["roam-widget.md", "roam-widget.css"],
   "skills/multiplayer-widget.md": ["roam-widget.css", "roam-colourways.md"],
   "fixtures/r0-survey-widget.html": ["roam-widget.css"],
 };
