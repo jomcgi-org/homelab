@@ -103,6 +103,21 @@ const a = [];
 for (;;) a.push(new Uint8Array(1e8).fill(1));
 </script></html>"""
 
+# A part of the memory of a drawing is shared, and the gate does not count that.
+DRAWINGS = b"""<!doctype html><html lang="en"><title>Draw</title><body><script>
+for (;;) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 2000;
+  c.getContext("2d").fillRect(0, 0, 2000, 2000);
+  document.body.append(c);
+}
+</script></body></html>"""
+
+# The browser tool throws for this one where nothing can catch it.
+THROWS = b"""<!doctype html><html lang="en"><title>Throw</title><script>
+console.log(...Array(100001).fill(0));
+</script></html>"""
+
 
 def test_the_image_checks_a_page_without_a_network():
     layout = Path(os.environ["GATE_IMAGE"])
@@ -125,8 +140,9 @@ def test_the_image_checks_a_page_without_a_network():
                 "--read-only",
                 "--cap-drop=ALL",
                 "--security-opt=no-new-privileges",
-                "--memory=2g",
-                "--memory-swap=2g",
+                "--memory=3g",
+                "--memory-swap=3g",
+                "--pids-limit=512",
                 # The browser unpacks into /tmp and starts there.
                 "--tmpfs=/tmp:rw,exec,nosuid,size=1g,uid=65532,gid=65532",
                 image,
@@ -164,26 +180,41 @@ def test_the_image_checks_a_page_without_a_network():
             while not healthy():
                 assert time.monotonic() < deadline, "no browser in 60 seconds"
                 time.sleep(0.5)
-            start = time.monotonic()
-            status, report = call("POST /check?screens=1", page)
-            print(f"one call in the image: {time.monotonic() - start:.1f} s")
-            assert status == 200
-            assert report["lines"] == []
-            assert len(report["screens"]) == 4
-            status, report = call("POST /check?screens=0", HOSTILE)
-            assert status == 200
-            assert report["lines"] == [
-                "390 light memory-limit: html: stopped (limit: 768 MiB)"
-            ]
-            status, report = call("POST /check?screens=1", page)
-            assert status == 200
-            assert report["lines"] == []
+
+            def clean():
+                start = time.monotonic()
+                status, report = call("POST /check?screens=1", page)
+                print(f"one call in the image: {time.monotonic() - start:.1f} s")
+                assert status == 200
+                assert report["lines"] == []
+                assert len(report["screens"]) == 4
+
+            files = inside("ls -A /tmp/render-gate")
+            for _ in range(3):
+                clean()
+            for html, line in [
+                (HOSTILE, "memory-limit: html: stopped (limit: 768 MiB)"),
+                (DRAWINGS, "memory-limit: html: stopped (limit: 768 MiB)"),
+                (THROWS, "crash: html: the check ended (limit: an answer)"),
+            ]:
+                status, report = call("POST /check?screens=0", html)
+                assert status == 200
+                assert report["lines"] == [f"390 light {line}"]
+                clean()
+            # No browser is left, also none that waits for its parent.
+            names = inside("cat /proc/[0-9]*/comm").decode().split("\n")
+            print("processes:", names)
+            assert not [name for name in names if "chrom" in name or "head" in name]
+            assert inside("ls -A /tmp/render-gate") == files
+            for name_ in ["memory.peak", "pids.peak"]:
+                print(name_, inside(f"cat /sys/fs/cgroup/{name_} || true"))
+            print("files:", inside("du -sk /tmp"))
             # The engine sends SIGKILL after 10 seconds, with exit code 137.
             run([docker, "stop", name], env=env)
             state = run(
                 [docker, "inspect", "--format={{.State.ExitCode}}", name], env=env
             )
-            assert state.strip() != b"137"
+            assert state.strip() == b"0"
         finally:
             logs = subprocess.run(
                 [docker, "logs", name], env=env, capture_output=True, check=False
