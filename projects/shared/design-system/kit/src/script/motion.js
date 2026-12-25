@@ -372,7 +372,7 @@ Kit.piece(":root[data-motion]", (root) => {
     stop?.();
     stop = calm.matches ? undefined : start(root);
     // plotted.js draws with these. With `null` the page is Still.
-    const detail = stop ? { move, tokens, most: MOST } : null;
+    const detail = stop ? { move, tokens, most: MOST, NO_DATA } : null;
     root.dispatchEvent(new CustomEvent("kit:motion", { detail }));
   };
   calm.addEventListener("change", follow);
