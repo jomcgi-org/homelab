@@ -205,13 +205,14 @@ func TestAnthropicMessagesNormalizesDoubleV1Path(t *testing.T) {
 }
 
 func TestMCPProxyInjectsProjectedTokenAndStripsCallerAuth(t *testing.T) {
-	var seenAuth, seenProto, seenBody string
+	var seenAuth, seenMeshAuth, seenProto, seenBody string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/mcp" {
 			http.NotFound(w, r)
 			return
 		}
 		seenAuth = r.Header.Get("Authorization")
+		seenMeshAuth = r.Header.Get("X-Mesh-Authorization")
 		seenProto = r.Header.Get("MCP-Protocol-Version")
 		raw, _ := io.ReadAll(r.Body)
 		seenBody = string(raw)
@@ -242,17 +243,30 @@ func TestMCPProxyInjectsProjectedTokenAndStripsCallerAuth(t *testing.T) {
 		t.Fatalf("Origin /mcp = %d, want 403", rec.Code)
 	}
 
-	// Valid MCP call overwrites Authorization with projected token and preserves MCP headers.
+	// GET and DELETE /mcp answer 405 with Allow: POST for stateless Streamable HTTP clients.
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		rec = httptest.NewRecorder()
+		b.DataHandler().ServeHTTP(rec, httptest.NewRequest(method, "/mcp", nil))
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
+			t.Fatalf("%s /mcp = %d (Allow=%q), want 405 (Allow=POST)", method, rec.Code, rec.Header().Get("Allow"))
+		}
+	}
+
+	// Valid MCP call sends X-Mesh-Authorization, strips caller Authorization, and preserves MCP headers.
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
-	req.Header.Set("Authorization", "Bearer spoofed")
+	req.Header.Set("Authorization", "Bearer spoofed.jwt.value")
+	req.Header.Set("X-Mesh-Authorization", "Bearer spoofed")
 	req.Header.Set("MCP-Protocol-Version", "2025-11-25")
 	rec = httptest.NewRecorder()
 	b.DataHandler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /mcp = %d, want 200", rec.Code)
 	}
-	if seenAuth != "Bearer projected-sa-jwt-v1" {
-		t.Fatalf("upstream auth = %q, want Bearer projected-sa-jwt-v1", seenAuth)
+	if seenAuth != "" {
+		t.Fatalf("upstream Authorization = %q, want empty", seenAuth)
+	}
+	if seenMeshAuth != "Bearer projected-sa-jwt-v1" {
+		t.Fatalf("upstream X-Mesh-Authorization = %q, want Bearer projected-sa-jwt-v1", seenMeshAuth)
 	}
 	if seenProto != "2025-11-25" || !strings.Contains(seenBody, `"initialize"`) {
 		t.Fatalf("unexpected upstream request: proto=%q body=%q", seenProto, seenBody)
@@ -267,7 +281,7 @@ func TestMCPProxyInjectsProjectedTokenAndStripsCallerAuth(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	b.DataHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)))
-	if rec.Code != http.StatusOK || seenAuth != "Bearer projected-sa-jwt-v2" {
-		t.Fatalf("rotated token failed: code=%d auth=%q", rec.Code, seenAuth)
+	if rec.Code != http.StatusOK || seenMeshAuth != "Bearer projected-sa-jwt-v2" {
+		t.Fatalf("rotated token failed: code=%d meshAuth=%q", rec.Code, seenMeshAuth)
 	}
 }

@@ -349,8 +349,17 @@ test("ensureGlobalPromptAssets mirrors AGENTS.md, skills, and slash-command prom
   }
 
   const homeDir = path.join(root, "home");
+  mkdirSync(homeDir, { mode: 0o755 });
+  chmodSync(homeDir, 0o755);
   const installed = ensureGlobalPromptAssets(homeDir, srcPi);
   assert.equal(installed.length, 7);
+  // Leaves an existing shared HOME mount (like /tmp) untouched to avoid EPERM.
+  assert.equal(statSync(homeDir).mode & 0o7777, 0o755);
+  assert.equal(statSync(path.join(homeDir, ".config")).mode & 0o7777, 0o700);
+  assert.equal(
+    statSync(path.join(homeDir, ".config", "pi")).mode & 0o7777,
+    0o700,
+  );
   // Idempotent on restart when existing targets are 0444.
   assert.equal(ensureGlobalPromptAssets(homeDir, srcPi).length, 7);
 

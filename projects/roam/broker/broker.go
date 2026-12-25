@@ -228,24 +228,25 @@ func readTokenFile(path string) (string, error) {
 }
 
 func (b *Broker) handleMCP(w http.ResponseWriter, r *http.Request) int {
+	// session-mesh serves stateless JSON-RPC over POST /mcp only. Returning 405
+	// on GET/DELETE tells Streamable HTTP clients (pi-mcp) there is no SSE stream.
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return http.StatusMethodNotAllowed
+	}
 	if enc := r.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
 		writeJSONError(w, http.StatusUnsupportedMediaType, "unsupported_content_encoding")
 		return http.StatusUnsupportedMediaType
 	}
-	var bodyReader io.Reader
-	var bodyLen int64
-	if r.Method == http.MethodPost {
-		body, err := readBoundedBody(r.Body, b.maxRequestBytes)
-		if errors.Is(err, errBodyTooLarge) {
-			writeJSONError(w, http.StatusRequestEntityTooLarge, "request_too_large")
-			return http.StatusRequestEntityTooLarge
-		}
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, "bad_request")
-			return http.StatusBadRequest
-		}
-		bodyReader = bytes.NewReader(body)
-		bodyLen = int64(len(body))
+	body, err := readBoundedBody(r.Body, b.maxRequestBytes)
+	if errors.Is(err, errBodyTooLarge) {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "request_too_large")
+		return http.StatusRequestEntityTooLarge
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "bad_request")
+		return http.StatusBadRequest
 	}
 
 	token, err := readTokenFile(b.mcpTokenFile)
@@ -254,20 +255,19 @@ func (b *Broker) handleMCP(w http.ResponseWriter, r *http.Request) int {
 		return http.StatusServiceUnavailable
 	}
 
-	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, b.mcpUpstreamURL, bodyReader)
+	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, b.mcpUpstreamURL, bytes.NewReader(body))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "upstream_request_error")
 		return http.StatusInternalServerError
 	}
-	if r.Method == http.MethodPost {
-		upReq.ContentLength = bodyLen
-		if ct := r.Header.Get("Content-Type"); ct != "" {
-			upReq.Header.Set("Content-Type", ct)
-		} else {
-			upReq.Header.Set("Content-Type", "application/json")
-		}
+	upReq.ContentLength = int64(len(body))
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		upReq.Header.Set("Content-Type", ct)
+	} else {
+		upReq.Header.Set("Content-Type", "application/json")
 	}
-	upReq.Header.Set("Authorization", "Bearer "+token)
+	// session-mesh rejects JWTs in Authorization and reads X-Mesh-Authorization.
+	upReq.Header.Set("X-Mesh-Authorization", "Bearer "+token)
 	for _, h := range []string{"Accept", "MCP-Protocol-Version", "Mcp-Session-Id", "Last-Event-ID"} {
 		if v := r.Header.Get(h); v != "" {
 			upReq.Header.Set(h, v)
