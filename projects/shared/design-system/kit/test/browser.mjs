@@ -66,7 +66,8 @@ const TYPES = { ".css": "text/css", ".js": "text/javascript" };
  * Opens a file of `pages/` or the text of a page, and waits for its fonts.
  * Returns the Playwright page. The browser closes it after the last test.
  * The page reads the time `now`. With `stopped`, its timers stand still too,
- * and only the test moves them, with `clock.runFor` of the page.
+ * and only the test moves them, with `clock.runFor` of the page. `zone` is the
+ * time zone of the reader.
  */
 export async function openPage(
   page,
@@ -76,6 +77,7 @@ export async function openPage(
     script = true,
     now = NOW,
     stopped = false,
+    zone = "UTC",
   } = {},
 ) {
   const context = await (
@@ -85,7 +87,7 @@ export async function openPage(
     colorScheme: theme,
     javaScriptEnabled: script,
     reducedMotion: "reduce",
-    timezoneId: "UTC",
+    timezoneId: zone,
   });
   if (stopped) {
     await context.clock.install({ time: now });

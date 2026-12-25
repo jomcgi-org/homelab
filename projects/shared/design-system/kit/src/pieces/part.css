@@ -97,9 +97,21 @@
 .figure > .state:has(+ .why) {
   display: flex;
 }
-/* A host can write the sentence before it is true. */
-[data-part]:not([data-load="empty"]) .why {
-  display: none;
+/* A host can write the sentence before it is true. So it shows when the nearest
+   element with a state is empty, and no part around that one loads or failed.
+   A static figure that failed has its cause in p.why. */
+[data-part] {
+  --why: none;
+}
+:is([data-load="empty"], [data-load="failed"]:not([data-part])) {
+  --why: block;
+}
+[data-part]:is([data-load="loading"], [data-load="failed"])
+  :is([data-load="empty"], [data-load="failed"]) {
+  --why: none;
+}
+.why {
+  display: var(--why, block);
 }
 .fail {
   display: flex;
@@ -131,8 +143,9 @@
   flex-wrap: nowrap;
 }
 
-/* With no data, the frame stands and what comes from the data does not show. */
-[data-part][data-load]
+/* With no data, the frame stands and what comes from the data does not show. An
+   unknown value of data-load is no state, here and in the scripts. */
+[data-part]:is([data-load="loading"], [data-load="empty"], [data-load="failed"])
   :is(
     .claim,
     .value,
@@ -153,12 +166,18 @@
   ) {
   visibility: hidden;
 }
-[data-part][data-load] .empty {
+[data-part]:is([data-load="loading"], [data-load="empty"], [data-load="failed"])
+  .empty {
   display: none;
 }
 
 /* A claim keeps two lines, because most claims have two on a phone. */
-.figure[data-part][data-load] > .claim {
+.figure[data-part]:is(
+    [data-load="loading"],
+    [data-load="empty"],
+    [data-load="failed"]
+  )
+  > .claim {
   min-height: 2lh;
 }
 
@@ -236,8 +255,13 @@
     :has(.chart)
   )
   > :is(.claim, .table),
-.board[data-part][data-load="failed"] > section,
-.board[data-part][data-load="empty"] > section:not(:has(.why)),
+:is(.board[data-part][data-load="failed"], [data-part][data-load="failed"] .board)
+  > section,
+/* Without script a tab can hold the sentence of its board. */
+:is(.board[data-part][data-load="empty"], [data-part][data-load="empty"] .board)
+  > section:not(
+    :has(.why:not(.board [data-part]:not([data-load="empty"]) .why))
+  ),
 [data-part][data-load="empty"] .stats {
   display: none;
 }
@@ -248,19 +272,27 @@
 /* In a pair, a figure with no data starts where a claim stands, and its source
    line follows the frame beside it. */
 @container page (width >= 760px) {
-  .grid.two > .figure[data-load]:not([data-part]) {
+  .grid.two
+    > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part]) {
     display: grid;
     grid-row: span 3;
     grid-template-rows: subgrid;
     align-items: start;
   }
-  .grid.two > .figure[data-load]:not([data-part]) > :is(.state, .why) {
+  .grid.two
+    > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
+    > :is(.state, .why) {
     grid-area: 1 / 1 / 3 / 2;
   }
-  .grid.two > .figure[data-load]:not([data-part]) > .state + .why {
+  .grid.two
+    > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
+    > .state
+    + .why {
     padding-top: calc(var(--fact-size) * 1.4);
   }
-  .grid.two > .figure[data-load]:not([data-part]) > .source {
+  .grid.two
+    > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
+    > .source {
     grid-row: 3;
   }
 }

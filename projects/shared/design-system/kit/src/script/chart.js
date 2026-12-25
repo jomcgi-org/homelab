@@ -9,6 +9,11 @@ const FOOT = 30;
 /** The width of a drawing for paper: A4 with the margins of print.css. */
 const PAPER = 640;
 
+/** A part with no data to draw: part.js has the same three values. */
+const NO_DATA = ["loading", "empty", "failed"]
+  .map((load) => `[data-load="${load}"]`)
+  .join();
+
 const known = Number.isFinite;
 const textOf = (element) => element.textContent.replace(/\s+/g, " ").trim();
 /** "1,234", "92%" and a minus sign give a number. Other words give NaN. */
@@ -486,15 +491,15 @@ Kit.piece("table[data-chart]", (table) => {
   let fault;
   /** Reads the table, and puts the drawing in its place or takes it away. */
   const read = () => {
-    data = table.closest("[data-load]") ? null : readTable(table, form);
+    data = table.closest(NO_DATA) ? null : readTable(table, form);
     const found = data ? faultOf(data, form) : undefined;
     // An error on the console is a fault of the page checks.
     if (found && found !== fault)
       console.error(`Chart "${textOf(table.caption ?? table)}": ${found}`);
     fault = found;
     if (fault) {
-      if (box.isConnected) box.replaceWith(table);
-    } else if (!box.isConnected) {
+      if (keep.contains(table)) box.replaceWith(table);
+    } else if (!keep.contains(table)) {
       table.before(box);
       keep.append(table);
     }
@@ -518,15 +523,28 @@ Kit.piece("table[data-chart]", (table) => {
     p.line(p.grid, "baseline", 0, p.floor + 0.5, width, p.floor + 0.5);
   };
   const fit = () => draw((seen = box.clientWidth));
+  const size = new ResizeObserver(() => {
+    if (!seen) change();
+    // A drawing for paper can change the height of the box, and it stays.
+    else if (box.clientWidth !== seen) fit();
+  });
   const change = () => {
-    read();
-    fit();
+    // A host can take the figure out, write in it and put it back.
+    if (table.isConnected) {
+      read();
+      fit();
+    } else seen = 0;
+    // What has no width now is read again when it gets one. Only a new
+    // observation reports a width that is the same as before.
+    const shown = keep.contains(table) ? box : table;
+    if (shown.clientWidth) return;
+    size.unobserve(shown);
+    size.observe(shown);
   };
+  size.observe(box);
   change();
-  // A drawing for paper can change the height of the box, and it stays.
-  new ResizeObserver(() => box.clientWidth !== seen && fit()).observe(box);
   // The first drawing can have the sizes of a system font.
-  document.fonts.addEventListener("loadingdone", fit);
+  document.fonts.addEventListener("loadingdone", change);
   addEventListener("beforeprint", () => seen && draw(PAPER));
   addEventListener("afterprint", fit);
 
