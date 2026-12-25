@@ -226,7 +226,7 @@ function mirrorReadOnlyTree(sourceDir, targetDir) {
 
 export function ensureGlobalAgentsFile(homeDir, sourcePath) {
   if (!sourcePath || !existsSync(sourcePath)) return null;
-  const targetDir = ensurePrivateSubdir(homeDir, ".config", "pi");
+  const targetDir = ensurePrivateSubdir(path.join(homeDir, ".config"), "pi");
   const targetPath = path.join(targetDir, "AGENTS.md");
   if (existsSync(targetPath)) unlinkSync(targetPath);
   copyFileSync(sourcePath, targetPath);
@@ -244,7 +244,11 @@ export function ensureGlobalPromptAssets(homeDir, sourcePiDir) {
   for (const subdir of ["skills", "prompts"]) {
     const srcDir = path.join(sourcePiDir, subdir);
     if (existsSync(srcDir)) {
-      const dstDir = ensurePrivateSubdir(homeDir, ".config", "pi", subdir);
+      const dstDir = ensurePrivateSubdir(
+        path.join(homeDir, ".config"),
+        "pi",
+        subdir,
+      );
       installed.push(...mirrorReadOnlyTree(srcDir, dstDir));
     }
   }
