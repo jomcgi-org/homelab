@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { openPage } from "./browser.mjs";
+import { chartPage, day, HARD } from "./hard-charts.mjs";
 
 const REPORT = "report-charts.html";
 const WIDTHS = [390, 1360];
@@ -177,6 +178,15 @@ function placeFaults() {
       )
         faults.push("a ring is off its point");
   return faults;
+}
+
+/** Runs in the page: waits until it has the same scroll place in two frames. */
+async function stillPage() {
+  let was;
+  for (let n = 0; n < 120 && was !== scrollY; n += 1) {
+    was = scrollY;
+    await new Promise(requestAnimationFrame);
+  }
 }
 
 /** A page with its answer, and with a finger. */
@@ -363,7 +373,7 @@ test("a vertical drag scrolls the page and changes no answer", async () => {
   for (const at of ALL) {
     const area = page.plot(at);
     const action = await area.evaluate((e) => getComputedStyle(e).touchAction);
-    assert.equal(action, "pan-y");
+    assert.equal(action, "pan-y pinch-zoom");
     const [row, other] = await page.rows(at);
     const up = (from) => ({ x: from.x + 5, y: from.y - 120 });
     const before = await scrolled();
@@ -372,6 +382,7 @@ test("a vertical drag scrolls the page and changes no answer", async () => {
     // The browser took the finger, so this is a real scroll.
     assert.ok((await scrolled()) > before + 60, `chart ${at} scrolls`);
 
+    await tab.evaluate(stillPage);
     const [, held] = await page.rows(at);
     assert.equal(held.name, other.name);
     await page.tap(held);
@@ -728,5 +739,594 @@ test("a plot with no data has no role and no label, until it has data", async ()
       delete figure.dataset.load;
     });
   assert.deepEqual(await state(), [true, true, true]);
+  await page.close();
+});
+
+/** Runs in the page: what of the answer leaves the drawing or its box, the
+    texts of the box, and the places of the hairs. */
+function boxFaults() {
+  const chart = document.querySelector(".chart[data-scrub]");
+  const svg = chart.querySelector("svg").getBoundingClientRect();
+  const box = chart.querySelector(".scrub-box")?.getBoundingClientRect();
+  const out = (inner, outer) =>
+    inner.left < outer.left - 0.5 ||
+    inner.right > outer.right + 0.5 ||
+    inner.top < outer.top - 0.5 ||
+    inner.bottom > outer.bottom + 0.5;
+  const faults = [];
+  if (box && out(box, svg))
+    faults.push(`the box goes from ${box.left} to ${box.right}`);
+  for (const text of chart.querySelectorAll(
+    ".scrub text, .scrub-number, .scrub-gap",
+  ))
+    if (out(text.getBoundingClientRect(), box))
+      faults.push(`"${text.textContent}" is not in the box`);
+  return {
+    faults,
+    wide: document.documentElement.scrollWidth,
+    texts: [...chart.querySelectorAll(".scrub text")].map((e) => e.textContent),
+    hairs: [...chart.querySelectorAll(".hair")].map((e) => {
+      const [x, y] = e.getAttribute("d").slice(1).split("V")[0].split(" ");
+      return { x: svg.left + +x, y: svg.top + +y + 1 };
+    }),
+  };
+}
+
+/** One word that is wider than each side of a hair in the middle. */
+const WORD = chartPage(
+  'data-chart="bars"',
+  [">rebases/after/a/merge/to/the/branch"],
+  [day(1, 5), day(2, 7), day(3, 6), day(4, 2), day(5, 4)],
+);
+
+test("the box of each hard chart stays in the drawing, with all its words", async () => {
+  let wrapped = 0;
+  for (const [name, html] of Object.entries({ ...HARD, WORD })) {
+    const page = await open({}, html);
+    const { tab } = page;
+    for (const width of WIDTHS) {
+      await tab.setViewportSize({ width, height: 900 });
+      await tab.waitForFunction(() => {
+        const svg = document.querySelector(".chart-svg");
+        return +svg.getAttribute("width") === svg.closest(".chart").clientWidth;
+      });
+      const wide = await tab.evaluate(
+        () => document.documentElement.scrollWidth,
+      );
+      const check = async (where) => {
+        const seen = await tab.evaluate(boxFaults);
+        assert.deepEqual(seen.faults, [], where);
+        assert.equal(seen.wide, wide, where);
+        return seen;
+      };
+      const down = await tab.locator('[data-type="hbars"]').count();
+      const rows = await tab.locator("tbody tr").count();
+      const places = [];
+      await page.plot(0).focus();
+      for (let i = 0; i < rows; i += 1) {
+        await tab.keyboard.press(down ? "ArrowDown" : "ArrowRight");
+        const where = `${name}, ${width} px, row ${i}`;
+        const { texts, hairs } = await check(where);
+        const { said } = await page.answer();
+        // Each word is there, in the order of the status.
+        const words = (text) => text.replace(/[\s·]+/g, " ").trim();
+        if (hairs.length === 1)
+          assert.equal(words(texts.join(" ")), words(said), where);
+        // More lines than a line for the row, each series and its range.
+        const lines = said.split(" · ").length;
+        if (hairs.length === 1 && texts.length > lines) wrapped += 1;
+        if (hairs.length > 1) places.push(...hairs);
+      }
+      await tab.keyboard.press("Escape");
+      // The keys start in the first panel, and the mouse goes to each one.
+      for (const { x, y } of places) {
+        await tab.mouse.move(x, y);
+        await check(`${name}, ${width} px, a panel at ${x} ${y}`);
+      }
+    }
+    await page.close();
+  }
+  assert.ok(wrapped > 1, "a box has a name in two lines");
+});
+
+test("a second finger and a cancel give back the answer before a drag", async () => {
+  const page = await open();
+  const words = async () => (await page.answer())?.words;
+  const rows = await page.rows(LINE);
+  const at = ({ x, y }) => [x, y];
+  const loseCapture = () =>
+    page.plot(LINE).evaluate((e) => {
+      for (let id = 0; id < 100; id += 1)
+        if (e.hasPointerCapture(id)) e.releasePointerCapture(id);
+    });
+  const ends = {
+    "a second finger": async (finger) => {
+      await page.touch("touchStart", finger, [finger[0], finger[1] + 60]);
+      const now = await words();
+      // The first finger changes nothing more, and neither lift is a tap.
+      await page.touch("touchMove", at(rows[3]), [finger[0], finger[1] + 60]);
+      assert.equal(await words(), now);
+      await page.touch("touchEnd");
+    },
+    "a cancel": () => page.touch("touchCancel"),
+    "a lost capture": async () => {
+      await loseCapture();
+      await page.touch("touchMove", at(rows[3]));
+      await page.touch("touchEnd");
+    },
+  };
+  for (const [name, stop] of Object.entries(ends)) {
+    // A drag with no answer before it.
+    await page.touch("touchStart", at(rows[0]));
+    await page.touch("touchMove", at(rows[2]));
+    assert.equal(await words(), rows[2].words, name);
+    await stop(at(rows[2]));
+    assert.equal(await page.answer(), null, name);
+
+    // A held answer is there before the drag, and it is held again.
+    await page.tap(rows[1]);
+    await page.touch("touchStart", at(rows[0]));
+    await page.touch("touchMove", at(rows[2]));
+    assert.equal(await words(), rows[2].words, name);
+    await stop(at(rows[2]));
+    const back = await page.answer();
+    assert.equal(back?.words, rows[1].words, name);
+    assert.equal(back.said, rows[1].words, name);
+
+    // A press with no drag changes nothing. Here the mouse loses its capture.
+    if (name === "a lost capture") {
+      await page.tab.mouse.move(...at(rows[3]));
+      await page.tab.mouse.down();
+      await page.tab.mouse.move(rows[3].x + 2, rows[3].y);
+      await loseCapture();
+      await page.tab.mouse.move(rows[3].x + 3, rows[3].y);
+      await page.tab.mouse.up();
+    } else {
+      await page.touch("touchStart", at(rows[3]));
+      await stop(at(rows[3]));
+    }
+    assert.equal(await words(), rows[1].words, name);
+    await page.tap(rows[1]);
+    assert.equal(await page.answer(), null, `${name}: the next tap is a tap`);
+  }
+  await page.close();
+});
+
+test("a pinch on a chart zooms the page and gives no answer", async () => {
+  const page = await open();
+  const { tab } = page;
+  const cdp = await tab.context().newCDPSession(tab);
+  // Only the page of a phone zooms.
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    ...{ width: 390, height: 844, deviceScaleFactor: 1, mobile: true },
+  });
+  const [, , { x, y }] = await page.rows(LINE);
+  const fingers = (off) => [
+    [x - off, y],
+    [x + off, y],
+  ];
+  await page.touch("touchStart", ...fingers(20));
+  for (let off = 30; off < 100; off += 10)
+    await page.touch("touchMove", ...fingers(off));
+  await page.touch("touchEnd");
+  assert.ok((await tab.evaluate(() => visualViewport.scale)) > 1.5);
+  assert.equal(await page.answer(), null);
+  await page.close();
+});
+
+test("another pointer does not change a press", async () => {
+  const page = await open({ width: 1360 });
+  const { tab } = page;
+  const { mouse } = tab;
+  const words = async () => (await page.answer())?.words;
+  const rows = await page.rows(LINE);
+  await page.touch("touchStart", [rows[0].x, rows[0].y]);
+  await page.touch("touchMove", [rows[2].x, rows[2].y]);
+  await mouse.move(rows[4].x, rows[4].y);
+  assert.equal(await words(), rows[2].words, "a mouse over the same plot");
+  await page.touch("touchMove", [rows[1].x, rows[1].y]);
+  assert.equal(await words(), rows[1].words, "the finger still drags");
+  await page.touch("touchEnd");
+  assert.equal(await words(), rows[1].words);
+  await page.close();
+});
+
+test("a mouse that is up again ends a press with no lift", async () => {
+  const page = await open({ width: 1360 });
+  const { tab } = page;
+  const { mouse } = tab;
+  const rows = await page.rows(LINE);
+  const cdp = await tab.context().newCDPSession(tab);
+  await mouse.move(rows[0].x, rows[0].y);
+  await mouse.down();
+  for (const { x, y, words: own } of [rows[2], rows[3]]) {
+    await cdp.send("Input.dispatchMouseEvent", {
+      ...{ type: "mouseMoved", x, y, button: "none", buttons: 0 },
+    });
+    const got = await page.answer();
+    assert.equal(got?.words, own);
+    assert.equal(got.said, "", "a peek");
+  }
+  await mouse.up();
+  await mouse.move(OUTSIDE.x, OUTSIDE.y);
+  assert.equal(await page.answer(), null);
+  await page.close();
+});
+
+test("a pen scrolls as a finger does, and peeks as a mouse does", async () => {
+  const page = await open();
+  const { tab } = page;
+  const cdp = await tab.context().newCDPSession(tab);
+  const pen = (type, { x, y }, buttons) =>
+    cdp.send("Input.dispatchMouseEvent", {
+      ...{ type, x, y, buttons, clickCount: 1, pointerType: "pen" },
+      button: buttons || type === "mouseReleased" ? "left" : "none",
+    });
+  const rows = await page.rows(RANKED);
+  await pen("mouseMoved", rows[1], 0);
+  assert.equal((await page.answer())?.words, rows[1].words);
+  await pen("mouseMoved", OUTSIDE, 0);
+  assert.equal(await page.answer(), null);
+  await pen("mousePressed", rows[0], 1);
+  for (const row of rows.slice(1, 4)) {
+    await pen("mouseMoved", row, 1);
+    assert.equal(await page.answer(), null);
+  }
+  await pen("mouseReleased", rows[3], 0);
+  assert.equal(await page.answer(), null);
+  await pen("mousePressed", rows[2], 1);
+  await pen("mouseReleased", rows[2], 0);
+  assert.equal((await page.answer())?.words, rows[2].words);
+  await page.close();
+});
+
+const small = (rows, heads = ["Build", "Test"]) =>
+  chartPage(
+    'data-chart="multiples"',
+    heads.map((name) => `data-label="${name}">${name}`),
+    rows,
+  );
+
+test("an answer goes to the last panel when its own is gone", async () => {
+  const page = await open({}, small([day(1, 3, 4), day(2, 5, 6)]));
+  const { tab } = page;
+  const edges = () =>
+    tab.evaluate(() => {
+      const { left, width, top } = document
+        .querySelector(".chart-svg")
+        .getBoundingClientRect();
+      return { x: left + width - 4, y: top + 60 };
+    });
+  const drop = () =>
+    tab.evaluate(() => {
+      for (const row of document.querySelectorAll("tr")) row.cells[2].remove();
+    });
+  const place = await edges();
+  await page.tap(place);
+  assert.equal((await page.answer()).said, "2 Dec · Build 5 · Test 6");
+  // A drag in that panel goes on too, and so does the lift of a press.
+  await page.touch("touchStart", [place.x, place.y]);
+  await drop();
+  const got = await page.answer();
+  assert.deepEqual([got.said, got.hairs], ["2 Dec · Build 5", 1]);
+  await page.touch("touchMove", [place.x - 300, place.y]);
+  assert.equal((await page.answer()).said, "1 Dec · Build 3");
+  await page.touch("touchEnd");
+  await tab.keyboard.press("Escape");
+  assert.equal(await page.answer(), null);
+  await page.close();
+});
+
+test("a fault in an answer leaves nothing of it", async () => {
+  const page = await open(
+    {},
+    PART.replace(
+      '<link rel="stylesheet"',
+      `<script>document.addEventListener("kit:draw", ({ detail }) => {
+         const { role } = detail.places;
+         detail.places.role = (i, k) => {
+           if (i === 2) throw new Error("planted");
+           return role?.(i, k);
+         };
+       }, true);</script><link rel="stylesheet"`,
+    ),
+  );
+  const { tab } = page;
+  const errors = [];
+  tab.on("pageerror", ({ message }) => errors.push(message));
+  const rows = await page.rows(LINE);
+  await page.tap(rows[1]);
+  assert.equal((await page.answer()).said, rows[1].words);
+  await page.tap(rows[2]);
+  assert.deepEqual(errors, ["planted"]);
+  assert.equal(await page.answer(), null);
+  assert.equal(await tab.locator(".chart-status").textContent(), "");
+  await page.tap(rows[3]);
+  assert.equal((await page.answer()).said, rows[3].words);
+  await page.close();
+});
+
+test("the lift of a press reads its row again", async () => {
+  const page = await open({}, PART);
+  const errors = [];
+  page.tab.on("pageerror", ({ message }) => errors.push(message));
+  const rows = await page.rows(COLUMNS);
+  const { x, y } = rows.at(-1);
+  await page.touch("touchStart", [x, y]);
+  await page.tab
+    .locator(".chart table")
+    .nth(COLUMNS)
+    .evaluate((table) => table.tBodies[0].rows[6].remove());
+  await page.touch("touchEnd");
+  assert.deepEqual(errors, []);
+  assert.equal((await page.answer())?.words, rows.at(-2).words);
+  await page.close();
+});
+
+test("an answer leaves with the drawing of its chart", async () => {
+  const page = await open(
+    {},
+    PART.replace(
+      '<figure class="figure" data-part="a">',
+      '<div id="fold"><figure class="figure" data-part="a">',
+    ).replace("</figure>", "</figure></div>"),
+  );
+  const { tab } = page;
+  // The status is empty, and another chart peeks.
+  const gone = async (name) => {
+    await tab.waitForFunction(
+      () => !document.querySelector(".chart-status").textContent,
+      null,
+      { timeout: 2000 },
+    );
+    assert.equal(await page.answer(), null, name);
+    const [row] = await page.rows((await tab.locator(".chart").count()) - 1);
+    await tab.mouse.move(row.x, row.y);
+    assert.ok(await page.answer(), `${name}: another chart peeks`);
+    await tab.mouse.move(OUTSIDE.x, OUTSIDE.y);
+    assert.equal(await page.answer(), null, name);
+  };
+  const hold = async () => {
+    const [, row] = await page.rows(LINE);
+    await page.tap(row);
+    assert.equal((await page.answer()).said, row.words);
+  };
+  const drawings = () => tab.locator("#fold .chart-svg").count();
+  const frames = () =>
+    tab.evaluate(async () => {
+      for (const _ of [1, 2, 3]) await new Promise(requestAnimationFrame);
+    });
+
+  await hold();
+  const cells = await tab.locator("#fold td").allTextContents();
+  const write = (texts) =>
+    tab.locator("#fold td").evaluateAll((all, to) => {
+      all.forEach((td, i) => (td.textContent = to[i]));
+    }, texts);
+  await write(cells.map(() => "none"));
+  assert.ok(await tab.locator("#fold table").isVisible());
+  await gone("no number");
+  await write(cells);
+  await frames();
+  assert.equal(await drawings(), 1);
+  assert.equal(await page.answer(), null, "it does not come back");
+
+  await hold();
+  const fold = (closed) =>
+    tab.locator("#fold").evaluate((e, to) => (e.hidden = to), closed);
+  await fold(true);
+  await gone("a closed part");
+  await fold(false);
+  await frames();
+  assert.equal(await drawings(), 1);
+  assert.equal(await page.answer(), null, "it does not come back");
+
+  await hold();
+  await tab.locator("#fold").evaluate((e) => e.remove());
+  await gone("a chart that a host takes away");
+  await page.close();
+});
+
+test("a cell that is not there is a gap with the words no data", async () => {
+  const two = ['data-label="build">Build', 'data-label="test">Test'];
+  const cases = {
+    line: ['data-focal="Build"', two, [day(1, 3, 4), day(2, 5), day(3, 6, 7)]],
+    bars: ["", [">Build"], [day(1, 3), day(2), day(3, 6)]],
+    paired: [
+      'data-focal="Build"',
+      two,
+      [day(1, 3, 4), day(2, 5), day(3, 6, 7)],
+    ],
+    hbars: ["", [">Build"], [day(1, 3), day(2), day(3, 6)]],
+    multiples: ["", two, [day(1, 3, 4), day(2, 5), day(3, 6, 7)]],
+  };
+  const range = [
+    'data-focal="Build" data-range="Low High"',
+    [">Build", ">Low", ">High"],
+    [day(1, 3, 2, 4), day(2, 5, 3), day(3, 6, 5, 7)],
+  ];
+  const single = "2 Dec · no data";
+  const said = { bars: single, hbars: single };
+  const seen = async (type, [attributes, heads, rows]) => {
+    const html = chartPage(`data-chart="${type}" ${attributes}`, heads, rows);
+    const page = await open({}, html);
+    await page.plot(0).focus();
+    await page.tab.keyboard.press("Home");
+    const key = type === "hbars" ? "ArrowDown" : "ArrowRight";
+    await page.tab.keyboard.press(key);
+    const answer = await page.answer();
+    const texts = await page.tab.locator("svg text").allTextContents();
+    await page.close();
+    for (const text of [...texts, answer.said])
+      assert.doesNotMatch(text, /undefined|NaN/, type);
+    return answer.said;
+  };
+  for (const [type, parts] of Object.entries(cases))
+    assert.equal(
+      await seen(type, parts),
+      said[type] ?? "2 Dec · Build 5 · Test no data",
+      type,
+    );
+  assert.equal(
+    await seen("line", range),
+    "2 Dec · Build 5 · range 3 to no data",
+  );
+});
+
+test("a held answer stays at its own row, also with a twin of its name", async () => {
+  const rows = [
+    ["Mon", null, 1],
+    ["Tue", null, 2],
+    ["Mon", null, 3],
+    ["Wed", null, 4],
+  ];
+  const page = await open({}, chartPage('data-chart="bars"', [">PRs"], rows));
+  const { tab } = page;
+  await page.plot(0).focus();
+  await tab.keyboard.press("End");
+  await tab.keyboard.press("ArrowLeft");
+  assert.equal((await page.answer()).said, "Mon · PRs 3");
+  const change = (work) => tab.locator("tbody").evaluate(work);
+  await change((body) => {
+    const row = body.rows[1].cloneNode(true);
+    row.cells[0].textContent = "Sun";
+    row.cells[1].textContent = "7";
+    body.prepend(row);
+  });
+  assert.equal((await page.answer()).said, "Mon · PRs 3");
+  // With one Monday, the second one is gone.
+  await change((body) => body.rows[3].remove());
+  assert.equal(await page.answer(), null);
+  await page.close();
+
+  // Two rows of a line have one name, and each has its date.
+  const dated = [
+    ["Mon", "2026-12-07", 1],
+    ["Mon", "2026-12-14", 2],
+    ["Mon", "2026-12-21", 3],
+  ];
+  const line = await open({}, chartPage('data-chart="line"', [">PRs"], dated));
+  await line.plot(0).focus();
+  await line.tab.keyboard.press("End");
+  await line.tab.keyboard.press("ArrowLeft");
+  assert.equal((await line.answer()).said, "Mon · PRs 2");
+  await line.tab
+    .locator("tbody")
+    .evaluate((body) => void body.rows[0].remove());
+  assert.equal((await line.answer()).said, "Mon · PRs 2");
+  await line.close();
+});
+
+test("a drawing of many rows measures 24 texts of a panel or less", async () => {
+  const heads = Array.from({ length: 12 }, (_, k) => `Series ${k + 1}`);
+  const rows = Array.from({ length: 365 }, (_, i) => [
+    `Day ${i + 1}`,
+    null,
+    ...heads.map((_, k) => (((i + 1) * (k + 7919)) % 9000) + 1),
+  ]);
+  const page = await open(
+    {},
+    small(rows, heads).replace(
+      '<link rel="stylesheet"',
+      `<script>globalThis.sums = { drawings: 0, measures: 0 };
+       const { getBBox } = SVGGraphicsElement.prototype;
+       SVGGraphicsElement.prototype.getBBox = function () {
+         // A text that is only measured is at the point (0, 0).
+         if (this.matches(".value") && this.getAttribute("x") === "0" &&
+             this.getAttribute("y") === "0") sums.measures += 1;
+         return getBBox.call(this);
+       };
+       document.addEventListener("kit:draw", () => (sums.drawings += 1));
+       </script><link rel="stylesheet"`,
+    ),
+  );
+  const { drawings, measures } = await page.tab.evaluate(() => globalThis.sums);
+  assert.ok(drawings > 0 && measures > 0);
+  assert.ok(measures <= drawings * 12 * 24, `${measures} in ${drawings}`);
+  await page.close();
+});
+
+/** Puts in `globalThis.kept` whether the page kept the default of each key. */
+const watchKeys = (tab) =>
+  tab.evaluate(() => {
+    globalThis.kept = [];
+    addEventListener("keydown", (event) =>
+      globalThis.kept.push(`${event.key} ${!event.defaultPrevented}`),
+    );
+  });
+const keptOf = (tab) => tab.evaluate(() => globalThis.kept.splice(0).join());
+
+test("Escape releases a held answer, and leaves each other Escape alone", async () => {
+  const page = await open({ width: 1360 });
+  const { tab } = page;
+  const { mouse, keyboard } = tab;
+  const words = async () => (await page.answer())?.words;
+  const rows = await page.rows(LINE);
+  await watchKeys(tab);
+  await keyboard.press("Escape");
+  assert.equal(await keptOf(tab), "Escape true", "no answer");
+  await mouse.move(rows[1].x, rows[1].y);
+  await keyboard.press("Escape");
+  assert.equal(await keptOf(tab), "Escape true", "a peek");
+  assert.equal(await words(), rows[1].words);
+
+  await mouse.down();
+  await mouse.up();
+  await tab.evaluate(() =>
+    document.body.addEventListener("keydown", (e) => e.preventDefault(), {
+      once: true,
+    }),
+  );
+  await keyboard.press("Escape");
+  assert.equal(await words(), rows[1].words, "a dialog used this Escape");
+  await keptOf(tab);
+  await keyboard.press("Escape");
+  assert.equal(await keptOf(tab), "Escape false");
+  assert.equal(await page.answer(), null);
+
+  // In a drag, the answer leaves until the lift.
+  await mouse.click(rows[4].x, rows[4].y);
+  await mouse.move(rows[0].x, rows[0].y);
+  await mouse.down();
+  await mouse.move(rows[2].x, rows[2].y);
+  assert.equal(await words(), rows[2].words);
+  await keyboard.press("Escape");
+  assert.equal(await page.answer(), null);
+  await mouse.move(rows[3].x, rows[3].y);
+  assert.equal(await page.answer(), null, "the press shows no answer again");
+  await mouse.up();
+  assert.equal(await page.answer(), null, "the lift is no tap");
+  await mouse.move(rows[1].x, rows[1].y);
+  assert.equal(await words(), rows[1].words, "a move is a peek again");
+  await page.close();
+});
+
+test("an arrow key at an end keeps its default, so the page scrolls", async () => {
+  const page = await open();
+  const { tab } = page;
+  await watchKeys(tab);
+  for (const [at, on, back] of [
+    [RANKED, "ArrowDown", "ArrowUp"],
+    [LINE, "ArrowRight", "ArrowLeft"],
+  ]) {
+    const rows = await page.rows(at);
+    await page.plot(at).focus();
+    for (const [key, want, i] of [
+      ["Home", false, 0],
+      [back, true, 0],
+      ["Home", false, 0],
+      [on, false, 1],
+      ["End", false, rows.length - 1],
+      ["End", false, rows.length - 1],
+      [on, true, rows.length - 1],
+      [back, false, rows.length - 2],
+    ]) {
+      await tab.keyboard.press(key);
+      assert.equal(await keptOf(tab), `${key} ${want}`, `chart ${at}`);
+      assert.equal((await page.answer()).words, rows[i].words);
+    }
+    await tab.keyboard.press("Escape");
+    await keptOf(tab);
+  }
   await page.close();
 });

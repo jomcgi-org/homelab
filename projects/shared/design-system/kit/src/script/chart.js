@@ -14,6 +14,9 @@ const NO_DATA = ["loading", "empty", "failed"]
   .map((load) => `[data-load="${load}"]`)
   .join();
 
+/** The text of a cell that a row does not have. */
+const NO_CELL = "no data";
+
 const known = Number.isFinite;
 const textOf = (element) => element.textContent.replace(/\s+/g, " ").trim();
 /** "1,234", "92%" and a minus sign give a number. Other words give NaN. */
@@ -33,7 +36,8 @@ function readTable(table, form) {
   const focal = set.focal && !inRow ? names.indexOf(set.focal) : own[0];
   const focalRow = inRow ? set.focal : set.focalAt;
   const rows = [...(table.tBodies[0]?.rows ?? [])].map((tr) => {
-    const [name, ...texts] = [...tr.cells].map(textOf);
+    const [name = "", ...cells] = [...tr.cells].map(textOf);
+    const texts = heads.map((_, k) => cells[k] ?? NO_CELL);
     const values = texts.map(numberOf);
     return {
       name,
@@ -168,6 +172,18 @@ class Plot {
   }
   width(name, text) {
     return this.measure(name, text).w;
+  }
+  /** The words of a text in lines of `room` px or less. A word that is wider
+      has its own line. */
+  lines(name, text, room, attributes) {
+    const lines = [];
+    for (const word of text.split(" ")) {
+      const longer = lines.length && `${lines.at(-1)} ${word}`;
+      if (longer && this.measure(name, longer, attributes).w <= room)
+        lines[lines.length - 1] = longer;
+      else lines.push(word);
+    }
+    return lines;
   }
   /** The value lines and the axis. `y` gives the place of a value. Returns
       the left edge of the plot. */
@@ -513,7 +529,11 @@ Kit.piece("table[data-chart]", (table) => {
       console.error(`Chart "${textOf(table.caption ?? table)}": ${found}`);
     fault = found;
     if (fault) {
-      if (keep.contains(table)) box.replaceWith(table);
+      if (keep.contains(table)) {
+        // The box takes its drawing away while the page still hears of it.
+        draw(0);
+        box.replaceWith(table);
+      }
     } else if (!keep.contains(table)) {
       table.before(box);
       keep.append(table);
@@ -524,10 +544,16 @@ Kit.piece("table[data-chart]", (table) => {
   let seen = 0;
   /** The width and the height of the last drawing with data. */
   let last = [];
+  const send = (detail) =>
+    box.dispatchEvent(new CustomEvent("kit:draw", { bubbles: true, detail }));
   const draw = (width, paper = false) => {
+    const drawn = plot.firstChild;
     plot.replaceChildren();
     // A box in a closed part of the page has no width yet.
-    if (!width) return;
+    if (!width) {
+      if (drawn) send({ plot: null, data: null, places: undefined, paper });
+      return;
+    }
     const p = new Plot(plot, width);
     let places;
     if (data) {
@@ -539,9 +565,7 @@ Kit.piece("table[data-chart]", (table) => {
     }
     const detail = { plot: p, data, places, paper };
     // The pieces that come after this one also hear of the first drawing.
-    queueMicrotask(() =>
-      box.dispatchEvent(new CustomEvent("kit:draw", { bubbles: true, detail })),
-    );
+    queueMicrotask(() => send(detail));
   };
   const fit = () => draw((seen = box.clientWidth));
   const size = new ResizeObserver(() => {

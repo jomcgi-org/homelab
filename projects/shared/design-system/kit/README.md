@@ -100,14 +100,20 @@ again at this event. Its `detail` has:
 
 | Member | Holds |
 | --- | --- |
-| `plot` | The drawing and its helpers: `svg`, its groups `grid`, `marks`, `front` and `text`, and its size `W` and `H` |
-| `data` | The table as `draw` got it, or `null` for a part with no data |
+| `plot` | The drawing and its helpers: `svg`, its groups `grid`, `marks`, `front` and `text`, and its size `W` and `H`. `null` when the chart lost its drawing |
+| `data` | The table as `draw` got it, or `null` for a part with no data and for a lost drawing |
 | `places` | What `draw` returned, or `undefined` |
 | `paper` | `true` for the drawing for paper |
 
+A chart loses its drawing when its table has a fault, for example no number, and
+when its part closes. `div.chart` then sends the event while it is still in the
+page. When a host takes the whole chart out of the page, only a listener on
+`div.chart` hears it. A script that starts after the first drawing does not get
+the event of that drawing.
+
 The file can load before `chart.js`. At its top level it only registers.
 Add the form to the table in `src/pieces/chart.css`, and a hard table to
-`HARD` in `test/chart.browser.test.mjs`.
+`HARD` in `test/hard-charts.mjs`.
 
 ## Touch
 
@@ -116,25 +122,36 @@ of that row. They are the texts of the cells of its table, and a series has the
 text of its column head. An author writes nothing for it. A table with bars and
 a meter have no touch.
 
-| Form | Finger or mouse | Keys | The answer |
+| Form | Finger, pen or mouse | Keys | The answer |
 | --- | --- | --- | --- |
 | Line, columns, pairs | A tap, or a sideways drag | Left, Right, Home, End | A hair at the row, a ring on each point, and a box with the name of the row and each series |
 | Line with a range | The same | The same | The box also has the range, once, with its series: "Median 5 · range 2 to 8". At a gap it has the words of the cell |
 | Ranked bars | A tap on a row. A mouse can also drag down | Up, Down, Home, End | The row keeps its ink, and the other rows step back |
 | Small multiples | A tap, or a sideways drag in a panel | Left, Right, Home, End | A hair in each panel, and its number in its head. The name of the row stands at the top of the hair |
 
+A pen is a finger here, and a pen that hovers is a mouse. A pinch zooms the page.
+
 - **Peek.** A mouse that moves over a plot shows the nearest row, and the answer
   leaves with the mouse. While an answer is held, no chart of the page peeks.
 - **Hold.** A click, a tap, a drag or a key holds the answer. No timer ends it. A
   click on another row moves it.
 - **Release.** A click or a tap on the held row or outside the chart, or Escape.
-  An answer of the keys also leaves when the focus leaves the plot.
+  Escape does nothing to a peek. An answer of the keys also leaves when the focus
+  leaves the plot.
 - **Scroll.** A finger that goes up or down scrolls the page, also on ranked bars,
-  and changes no answer.
+  and changes no answer. At the last row, the arrow key that goes on scrolls the
+  page, and so does the one that goes back at the first row.
+- **Cancel.** A second finger ends a drag, and the answer before the drag comes
+  back. A drag that the browser cancels does the same.
 - **One answer.** A page has one answer at a time.
 - **Words.** `p.chart-status` says a held answer to a screen reader, and no peek.
-- **New data.** A held answer stays at its row in a new drawing. It leaves when
-  the row or the data is gone, and for paper.
+- **Room.** The box stays in the drawing, beside the hair. The names break into
+  lines when they have no room.
+- **New data.** A held answer stays at its row in a new drawing. A row is the same
+  when it has the same name and date. Of rows with one name and date, the first
+  stays the first, and the second stays the second. The answer leaves when the
+  row, the data or the drawing is gone, and for paper. It does not come back.
+- **No cell.** A cell that a row does not have is a gap with the words "no data".
 
 ## Add a page
 
