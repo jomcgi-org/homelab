@@ -333,6 +333,59 @@ def section_steps(page):
     return page[start : page.index("</div></section>", start)]
 
 
+COUNTS = ("{8}", "{4}", "{12}")
+COUNT_BOOKS = ("NodeDiskCritical", "NodeDiskFilling", "NodeDiskPressure")
+
+
+@pytest.mark.parametrize("params", [{}, {"node": ["demo"], "8": ["x"]}])
+@pytest.mark.parametrize("name", COUNT_BOOKS)
+def test_a_regex_count_stays_as_the_book_has_it(monkeypatch, name, params):
+    answer(monkeypatch)
+    text, _ = read_text(section_steps(APP.runbook_page(name, params).decode()))
+    for count in COUNTS:
+        in_book = APP.BOOKS[name]["steps"].count(count)
+        assert text.count(count) == in_book > 0
+
+
+@pytest.mark.parametrize("name", COUNT_BOOKS)
+def test_a_link_cannot_fill_a_regex_count(monkeypatch, name):
+    answer(monkeypatch)
+    pages = [get(path)[2].decode() for path in (f"/{name}", f"/{name}?8=x&4=y&12=z")]
+    assert section_steps(pages[0]) == section_steps(pages[1])
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_a_brace_group_is_a_placeholder_or_stays(monkeypatch, name):
+    answer(monkeypatch)
+    text, _ = read_text(section_steps(APP.runbook_page(name, {}).decode()))
+    for group in re.findall(r"\{[^{}]*\}", APP.BOOKS[name]["steps"]):
+        # The pattern is a literal, so a change of the server cannot change it.
+        assert re.fullmatch(r"\{[A-Za-z_][A-Za-z0-9_]*\}", group) or group in text
+
+
+class Asked(dict):
+    """Label values that keep the names that fill asks for."""
+
+    def __init__(self):
+        super().__init__()
+        self.names = []
+
+    def get(self, name):
+        self.names.append(name)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_a_book_has_each_placeholder_except_a_number(name):
+    book = APP.BOOKS[name]
+    links = [link[key] for link in book.get("links", []) for key in ("label", "url")]
+    for text in (book["steps"], *links):
+        asked = Asked()
+        APP.fill(text, asked)
+        # The pattern of the time when a count was a placeholder too.
+        names = re.findall(r"\{(\w+)\}", text)
+        assert asked.names == [n for n in names if not re.fullmatch("[0-9]+", n)]
+
+
 def commands(name):
     return read_text(APP.steps_html(APP.BOOKS[name]["steps"]))[1]
 
