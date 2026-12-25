@@ -20,9 +20,9 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: jomcgi-site
-    # Rollback: lower this pin and change nothing else. Use a chart that prod
-    # served before, not below 0.165.6: the Factory pages of an older one can
-    # reject the live data. README.md "Rollback" has the details.
+    # Rollback: lower only this pin, to a chart that prod served before, never
+    # below 0.165.6. Before you go below 0.275.13, turn off two flags of the
+    # Factory publisher. README.md "Rollback" has the steps.
     targetRevision: 0.275.13
     helm:
       releaseName: jomcgi-site-prod

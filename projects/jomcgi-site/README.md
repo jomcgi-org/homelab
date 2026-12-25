@@ -48,10 +48,15 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
 - **Rollback.** Lower `targetRevision` in `deploy/application-prod.yaml` to a
   chart that prod served before, and change nothing else. The deploy Job
   publishes the older Worker, then the edge Job applies the older routes. A
-  section that the older Worker lacks answers 404. Do not go below 0.165.6:
-  the Factory pages of an older chart can reject the live data
-  (`projects/factory-storyboard/chart/values.yaml`). While the Scotland API
-  cache is on, go to its staged image first (see "Scotland API cache" below).
+  section that the older Worker lacks answers 404. The Factory publisher
+  writes the issue index and the token measures. Chart 0.275.13 is the lowest
+  one confirmed to read both. On a chart that cannot read them, the Overview
+  and Metrics pages say "Story not available." Before you go below 0.275.13,
+  turn off `PUBLISH_ISSUE_INDEX` and `PUBLISH_USAGE_STATS` in
+  `projects/factory-storyboard/chart/values.yaml`. Then wait for one publisher
+  cycle and one site copy, about 40 minutes. Never go below 0.165.6. While
+  the Scotland API cache is on, go to its staged image first (see "Scotland
+  API cache" below).
   Leave `edge.serveRoutes` on: with it off, the edge Job deletes all routes of
   `jomcgi-site`, and every jomcgi.dev path fails, because its old origin, the
   hub, is retired (HOME-262). Removing the Application does not delete the
@@ -613,8 +618,8 @@ A bar with Overview, Work and Metrics stays at the top of every factory page
   "merged" (a pull request event) differ, with the counts. Three charts show
   the tokens of the coding agents: per merged issue, from the cache in each
   week, and by model. Each one says how many issues or runs have a
-  measurement, and a week without one is a gap. They are empty until the
-  publisher sends the token fields (HOME-1941).
+  measurement, and a week without one is a gap. The publisher sends the
+  token fields (HOME-1941). Without them, the charts are empty.
 - **Project.** Its progress, its scope chart and its count for each state.
   The floor is on the Overview only and the scope chart is here only.
 - **Issue.** The state and dates, what the last review said, the pull
@@ -635,9 +640,9 @@ The reader uses `projects/factory-storyboard/schema` and polls each minute.
 The story's `issues` index lists every published issue with its state and
 dates, so the Overview and Work pages read three objects, and an issue page
 reads its own record and transcripts. A snapshot without the index makes the
-reader read every issue object. A site build from before the index rejects
-a story that holds it, so the publisher writes the index only after the
-prod pin includes this reader (HOME-1377). The reader runs at most 16 object
+reader read every issue object. The publisher writes the index (HOME-1377).
+A site build from before the index rejects that story (see "Rollback"
+above). The reader runs at most 16 object
 reads at once and tries a busy or failing read three times: the host answered a burst
 of several hundred reads with HTTP 429, and the pages then counted a partial
 set. Every count now comes from the one index. An issue whose record did not
