@@ -306,8 +306,11 @@ function putAnswer(chart, drawn, i, panel, undo) {
       for (const box of plot.svg.querySelectorAll(".scrub")) box.remove();
     });
     const under = drawBox(plot, hair(left), room, own, name, shown);
-    // A text that shows in part can be read as another number.
-    for (const { element } of under) mark(element, "under");
+    // A text that shows in part can be read as another number. Its leader has
+    // nothing to point from then.
+    for (const { element } of under)
+      for (const hidden of [element, plot.leaders.get(element)])
+        if (hidden) mark(hidden, "under");
   }
 
   return [name, ...parts.map(wordsOf)].join(" \u00b7 ");

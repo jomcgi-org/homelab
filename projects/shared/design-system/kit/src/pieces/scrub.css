@@ -7,6 +7,7 @@
            .chart-grid > path.hair     under the marks
            .chart-marks > circle.ring[data-role], .bar[data-own], .point[data-own]
            .chart-text > [data-under]  a text that the box covers
+           .chart-front > .leader[data-under]  the leader of such a text
            g.scrub > rect.scrub-box, text.scrub-name, rect.scrub-mark, text
      p.chart-status[role="status"]     one for the page, for a screen reader
 
@@ -33,7 +34,8 @@
 .chart[data-scrub] :is(.bar, .point):not([data-own]) {
   opacity: 0.35;
 }
-.chart-text > [data-under] {
+.chart-text > [data-under],
+.chart-front > .leader[data-under] {
   visibility: hidden;
 }
 .chart-status {

@@ -136,6 +136,8 @@ class Plot {
     this.resize(width < 480 ? 230 : 290);
     for (const name of ["grid", "marks", "front", "text"])
       this[name] = this.add(this.svg, "g", { class: `chart-${name}` });
+    /** The leader of a text, by the element of the text. */
+    this.leaders = new Map();
   }
   /** Sets the height of the drawing. */
   resize(height) {
@@ -410,9 +412,11 @@ function drawLine(p, d) {
   if (note) {
     const base = Math.max(16, noteY());
     const dot = x(note.row);
-    taken.push(p.label("note", noteX, base, note.text));
+    const said = p.label("note", noteX, base, note.text);
+    taken.push(said);
     const foot = y(values[note.row]) - POINT - 4;
     leader = p.line(p.front, "leader", dot, base + 7, dot, foot);
+    p.leaders.set(said.element, leader);
   }
 
   /** Whether the other line goes through a box. */

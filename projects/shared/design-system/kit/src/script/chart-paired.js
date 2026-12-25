@@ -161,8 +161,15 @@ function drawPaired(p, d, { FILL, known, touch, stepFor, keyRows }) {
       );
   }
   for (const { k, x, left, base, line } of places ?? []) {
-    p.line(p.front, "leader", x, line.y0 - 2, x, line.y1);
-    p.label("series-label", left, base, names[k].text, names[k].role);
+    const leader = p.line(p.front, "leader", x, line.y0 - 2, x, line.y1);
+    const name = p.label(
+      "series-label",
+      left,
+      base,
+      names[k].text,
+      names[k].role,
+    );
+    p.leaders.set(name.element, leader);
   }
   return {
     role: (i, k) => roleOf(k),
