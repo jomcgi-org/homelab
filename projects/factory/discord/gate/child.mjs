@@ -2,7 +2,7 @@
 import { spawn as start } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { readReport, stateLine, STATES, stopped } from "./answer.mjs";
-import { endAll, members, memoryOf } from "./processes.mjs";
+import { endAll, members, memoryOf, systemMemory } from "./processes.mjs";
 
 const MIB = 1024 * 1024;
 
@@ -51,16 +51,23 @@ async function before(deadline, promise) {
 }
 
 /**
- * Starts a child for one page. `done` gives its report, its exit code and its
- * count of bytes on stderr, after each of its processes ended. `left` is true
- * when one did not end in time. `done` rejects only when no child starts.
- * `end` ends the child.
+ * Starts a child for one page. `done` gives its report, its exit code, its
+ * count of bytes on stderr and what the watch saw of its memory, after each of
+ * its processes ended. `left` is true when one did not end in time. `done`
+ * rejects only when no child starts. `end` ends the child. With `judge: false`
+ * the watch measures the memory and never ends the child.
  */
 export function startChild(
   request,
-  { command, limits, call, proc, unwatched, spawn = start },
+  { command, limits, call, proc, unwatched, judge = true, spawn = start },
 ) {
   const [file, ...args] = command;
+  let idle = null; // the memory of the system without the child
+  try {
+    idle = systemMemory(proc);
+  } catch {
+    // A look says so, if the child needs this number.
+  }
   const child = spawn(file, [...args, String(process.pid)], {
     detached: true, // the leader of a group
     stdio: "pipe",
@@ -88,6 +95,8 @@ export function startChild(
   let answer = null; // the line of the answer
   let fault = null; // the reason for which the parent ends the child
   let stderr = 0;
+  // What the looks found: the measure, and the largest values.
+  const memory = { measure: "none", used: 0, limit: 0, resident: 0, count: 0 };
 
   /** The parent needs no more of the child. The first reason stays. */
   const finish = (line, reason) => {
@@ -136,15 +145,38 @@ export function startChild(
     );
   }
 
+  /**
+   * Chooses the measure at the first look that finds resident memory. The child
+   * keeps it, because `system` on Linux is the memory of the node, and a check
+   * must never end for that. There a process that just started can have no
+   * shared part yet, so the parent, which always has one on Linux, counts too.
+   */
+  function choose(pids) {
+    const { shared } = memoryOf([...pids, process.pid], proc);
+    memory.measure = shared ? "processes" : "system";
+    memory.limit = limits.memory + (shared ? 0 : limits.shared);
+  }
+
   /** Looks at the memory of the child and of each process below it. */
   function look() {
     let used;
     try {
-      used = memoryOf(members(child.pid, proc, known), proc);
+      const pids = members(child.pid, proc, known);
+      const { resident, shared } = memoryOf(pids, proc);
+      memory.resident = Math.max(memory.resident, resident);
+      memory.count = Math.max(memory.count, pids.length);
+      if (memory.measure === "none") {
+        if (!resident) return;
+        choose(pids);
+      }
+      if (memory.measure === "processes") used = resident - shared;
+      else if (idle === null) return unwatched();
+      else used = systemMemory(proc) - idle;
     } catch {
       return unwatched();
     }
-    if (used.bytes > limits.memory + (used.whole ? limits.shared : 0))
+    memory.used = Math.max(memory.used, used);
+    if (judge && used > memory.limit)
       end("memory-limit", "stopped", `${limits.memory / MIB} MiB`);
   }
 
@@ -167,7 +199,7 @@ export function startChild(
     // A child that ended by itself can have its answer still in the stream.
     await before(deadline, closed);
     const code = ended?.code ?? null;
-    return { code, stderr, left: !gone, report: report() };
+    return { code, stderr, memory, left: !gone, report: report() };
   }
   return {
     done: run(),

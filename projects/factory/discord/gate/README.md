@@ -93,8 +93,8 @@ as a pass.
 - A page that links `kit.css` or `house-3.css` must load each font family of that
   file. Another page has no such check. `house-3.css` is not in the image yet. A
   later pull request adds it.
-- `GET /healthz` is 503 until the first check of the service passed, and 200
-  after that. It never waits for a child.
+- `GET /healthz` is 503 until both runs of the [start check](#start-check) ended
+  well, and 200 after that. It never waits for a child.
 
 ## Limits
 
@@ -121,7 +121,7 @@ whose browser did not start yet gets the first state.
 | `crash`, value "the page ended" | The tab or the browser ended | The same |
 | `not-measured`, with the name of the error | The measurement failed | The same |
 | `time-limit`, for the page | The child passed its time | This one fault and no screens |
-| `memory-limit` | The child and the processes below it have more than 768 MiB | This one fault and no screens |
+| `memory-limit` | The check has more memory than its [measure](#memory) allows. The limit in the text is always 768 MiB | This one fault and no screens |
 | `crash`, value "the check ended" | The child ended with no complete answer | This one fault and no screens |
 | `not-measured`, limit "a report" or "24 MiB" | The answer has a wrong shape or is too long | This one fault and no screens |
 | `page-height` | The page is higher than 30,000 px | The full report. The screens are the first windows |
@@ -132,32 +132,78 @@ The parent reads the answer of a child as data of a page. It reads at most
 its bound. The library cuts each text of a page to 500 characters and gives 200
 faults at most. Its README has the numbers.
 
-The parent reads the memory from `/proc` four times each second. It counts the
-resident memory without the part that the processes can share. A page of the kit
-has 250 to 370 MiB, and one of 29,000 px has 470 MiB. A system that gives 0 for
-the shared part gets 768 MiB more. This is for gVisor, and no test ran there.
-When `/proc` cannot be read, the log says `no memory watch` once and the gate
-goes on. It then ends only the group of a child.
+The program exits with code 1 in two cases: the start check fails, or a process
+that the parent knows is still there 3 seconds after the end of its check. The
+library gives one start of a browser 30 seconds. At SIGTERM the program takes no
+new call, ends the child that runs and exits with 0.
 
-At its start the parent checks a small page of its own, which also unpacks the
-browser. The program exits with code 1 in two cases: that check fails or takes
-more than 60 seconds, or a process that the parent knows is still there 3 seconds
-after the end of its check. The library gives one start of a browser 30 seconds.
-At SIGTERM the program takes no new call, ends the child that runs and exits
-with 0.
+### Memory
+
+The parent reads the memory from `/proc` four times each second. It has two
+measures, and chooses one for each child at the first look that finds resident
+memory.
+
+| Measure | When | What it counts | Limit |
+| --- | --- | --- | --- |
+| `processes` | The system tells the shared part of a process, as Linux does | The resident memory of the child and each process below it, without the shared part | 768 MiB |
+| `system` | The shared part is 0 for each process of the check and for the parent, as under gVisor | The memory in use (`MemTotal` minus `MemFree`) now, minus that at the start of the child | 1,536 MiB |
+
+By `processes`, a page of the kit has 250 to 370 MiB, and one of 29,000 px has
+470 MiB. Under gVisor the resident memory of a process is the size of its mapped
+ranges, so a sum of it says nothing about the use. `/proc/meminfo` there is the
+use of this one pod, and the gate runs one check at a time, so the growth belongs
+to that check. On Linux `/proc/meminfo` is the use of the node, so no check is
+judged by it.
+
+When a look cannot read the numbers that its measure needs, the log says
+`no memory watch` once and the gate goes on. When `/proc` has no list of
+processes, the parent ends only the group of a child.
+
+### Start check
+
+At its start the parent checks a small page of its own two times. The two runs
+take 86 seconds at most, with the end of their processes.
+
+```mermaid
+stateDiagram-v2
+  state "Run 1: 60 s, no memory limit, unpacks the browser" as one
+  state "Run 2: 20 s, the limits of a call" as two
+  state "Ready, with the watch" as ready
+  state "Ready, no child ends for its memory" as open
+  state "Exit with code 1" as failed
+  [*] --> one
+  one --> two: no fault
+  one --> failed: a fault or no screen
+  two --> ready: no fault
+  two --> open: only memory-limit
+  two --> failed: another fault or no screen
+```
+
+The page is the gate's own, so a stop for memory in run 2 shows a wrong measure.
+An exit for it would repeat at each start and hold each rollout of Bosun. The
+memory limit of the pod stays in force.
 
 ## Known gaps
 
 - A page that takes memory faster than the watch reads it can end the pod. The
   kubelet starts it again.
-- The watch does not count shared memory. An honest page of 29,000 px has 500 MiB
-  of it. The memory limit of the pod has room for this.
+- The measure `processes` does not count shared memory. An honest page of
+  29,000 px has 500 MiB of it. The memory limit of the pod has room for this.
+- No test runs under gVisor. The tests of the measure `system` use a made-up
+  `/proc`, so the first start in the cluster is the proof. The log lines of the
+  start check have its numbers.
+- gVisor frees the memory of a check a short time after its processes end. A check
+  that starts in that time has a start value that is too high, so it can take that
+  much more before the watch ends it.
+- Neither measure has the files that a page makes the browser write to `/tmp` and
+  not map. Only the size limit of `/tmp` bounds them.
 - The parent finds the group of the child, each process below it, and each process
   that one of its looks found before. A process that leaves the group and loses its
   parent between two looks stays. A page needs a fault of the browser to start
   one.
-- The log has the exit code of a child only for the first check, and the number of
-  bytes on its stderr. Their text can hold words of a page, so it is dropped.
+- The log has the exit code of a child only when the start check fails, and the
+  number of bytes on its stderr. Their text can hold words of a page, so it is
+  dropped.
 
 ## What the image holds
 
@@ -167,11 +213,22 @@ with 0.
   [edge values](../../../home-cluster/platform/edge/chart/values.yaml). The build
   writes it, and a test compares the two.
 
-The log has one JSON line for each call to `/check`: the size, the time, the
-count of faults, the result and the number of bytes that the child wrote to
-stderr. It has no word of the page. A 499 is a caller that left before its check
-started. A caller that leaves while its check runs changes nothing: the check runs
-to its end, and the log has the normal result.
+## The log
+
+Each line is JSON with fixed words and numbers. No line has a word of a page. The
+memory is in MiB, rounded up.
+
+| Line | Fields |
+| --- | --- |
+| Each call to `/check` | `bytes` of the page, `faults`, `result`, `stderr` (bytes that the child wrote there), `memory` (the largest value of the check by its measure) and `ms`. A call with no check has only some of them |
+| Each run of the start check | `run` (1 or 2), `ms`, `measure` (`processes`, `system`, or `none` when no look found memory), `memory`, `resident` (the largest sum of resident memory, with the shared part) and `processes` (the largest count) |
+| `"event": "no memory watch"`, once | `memory` and `limit` when run 2 passed its memory limit. No other field when a number cannot be read |
+
+A `memory` of 0 says that no look measured the check. A 499 is a caller that left
+before its check started. A caller that leaves while its check runs changes
+nothing: the check runs to its end, and the log has the normal result.
+
+## The browser file
 
 The browser is a packed file in the image. It unpacks into `render-gate` in the
 folder of `TMPDIR`, and the program empties that folder at its start. An unpack
@@ -191,16 +248,18 @@ without its own sandbox. The pull request that deploys the gate takes this list:
   shared volume.
 - A read-only root. A `/tmp` with a size limit that is empty at each start and
   allows execution. `image_test` runs with 1 GiB.
-- A memory limit of 3 GiB: 640 MiB for the parent, 768 MiB for `LIMITS.memory`
-  and a margin of 1.6 GiB. `child_test` holds the parent under its number with
-  the largest answer that passes. The margin is for the shared memory of the browser, its
-  files in `/tmp` (220 MiB) and what a page takes between two looks of the watch.
-  `image_test` runs with this number. If the pod reaches it first, the kernel can
-  end the service and not only the tab.
+- A memory limit of 3 GiB (3,072 MiB). `image_test` runs with this number. If the
+  pod reaches it first, the kernel can end the service and not only the tab. The
+  worst case of the measure `system` is 2,396 MiB: 640 MiB for the parent,
+  220 MiB for the files that run 1 leaves in `/tmp`, and 1,536 MiB for one check
+  at its limit. `child_test` holds the parent under its number with the largest
+  answer that passes. The other 676 MiB are for gVisor itself and for what a page
+  takes between two looks. They do not hold a page that also fills `/tmp`: with
+  its full 1 GiB the sum is 3,200 MiB, which is over the limit of the pod.
 - A CPU limit and a process limit. `image_test` runs with 512 processes, and
   threads count.
-- `/healthz` for startup, readiness and liveness. The startup probe needs
-  60 seconds. The liveness probe needs a timeout of 5 seconds, because the parent
+- `/healthz` for startup, readiness and liveness. The startup probe needs more
+  than 86 seconds, and the chart gives 180. The liveness probe needs a timeout of 5 seconds, because the parent
   can hold its loop for half a second while it reads a large answer.
 - An alert on restarts.
 
@@ -209,7 +268,8 @@ without its own sandbox. The pull request that deploys the gate takes this list:
 `ci test -- //projects/factory/discord/gate/...` runs the tests on BuildBuddy.
 
 - `child_test` runs the parent with a made-up child and no browser: wrong
-  answers, limits, the queue and the stop.
+  answers, limits, the queue, the stop and, with a made-up `/proc`, the two
+  measures of the memory.
 - `gate_test` starts the program with a real browser. A clean page follows each
   hostile page.
 - `image_test` starts the image in Docker with no network and a read-only root.

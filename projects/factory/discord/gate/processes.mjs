@@ -54,9 +54,9 @@ export function members(leader, proc = "/proc", known = new Map()) {
 }
 
 /**
- * The memory of these processes in bytes, without the part that a process can
- * share. `whole` is true when the system does not tell that part. Then the sum
- * has it, once for each process.
+ * The memory of these processes in bytes: the sum of what is resident, and the
+ * part of it that a process can share. gVisor gives 0 for that part, and its
+ * resident part is the size of the mapped ranges and not the memory in use.
  */
 export function memoryOf(pids, proc = "/proc") {
   let resident = 0;
@@ -70,7 +70,23 @@ export function memoryOf(pids, proc = "/proc") {
       // It ended.
     }
   }
-  return { bytes: resident - shared, whole: resident > 0 && !shared };
+  return { resident, shared };
+}
+
+/**
+ * The memory that the whole system uses, in bytes. Under gVisor the system is
+ * the sandbox of this pod. On Linux it is the node. It throws when `proc` does
+ * not tell the number.
+ */
+export function systemMemory(proc = "/proc") {
+  // One read has both fields, because gVisor can raise the total.
+  const text = readFileSync(`${proc}/meminfo`, "latin1");
+  const [total, free] = ["MemTotal", "MemFree"].map((name) =>
+    Number(new RegExp(`^${name}: *(\\d+) kB$`, "m").exec(text)?.[1]),
+  );
+  const used = (total - free) * 1024;
+  if (!Number.isFinite(used)) throw new Error("meminfo has no such number");
+  return used;
 }
 
 /** Kills a process, or a group. It gives false when there is none. */

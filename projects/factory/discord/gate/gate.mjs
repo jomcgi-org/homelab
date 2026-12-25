@@ -7,6 +7,7 @@ import { faultLine, stopOf } from "./answer.mjs";
 import { startChild } from "./child.mjs";
 
 const MIB = 1024 * 1024;
+const inMib = (bytes) => Math.ceil(bytes / MIB);
 
 /** Times are in milliseconds, and memory is in bytes. */
 export const LIMITS = {
@@ -22,7 +23,7 @@ export const LIMITS = {
   state: 10_000,
   /** One child, with the start of its browser. */
   call: 20_000,
-  /** The first child, which also unpacks the browser. */
+  /** The first child of the start check, which also unpacks the browser. */
   start: 60_000,
   /** From the end of a check to the end of each process of its child. */
   close: 3_000,
@@ -31,7 +32,10 @@ export const LIMITS = {
    * A page of the kit has 250 to 370 MiB, and one of 29,000 px has 470 MiB.
    */
   memory: 768 * MIB,
-  /** More, on a system that does not tell what the processes share. */
+  /**
+   * More, on a system that does not tell what the processes share. The measure
+   * there is the growth of the whole system, which has the shared part.
+   */
   shared: 768 * MIB,
   /** The time between two looks at the memory. */
   every: 250,
@@ -49,7 +53,7 @@ export const LIMITS = {
 };
 
 /**
- * The page of the first check. It needs the browser, the policy, the library
+ * The page of the start check. It needs the browser, the policy, the library
  * folder and each font of the kit.
  */
 export const FIRST_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Start</title><link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/kit.css"></head><body><p>Ready</p></body></html>`;
@@ -98,7 +102,7 @@ function reply(response, status, body, headers = {}) {
 }
 
 /**
- * Makes the server and starts its first check. The caller calls
+ * Makes the server and begins its start check. The caller calls
  * `server.listen`. `folder` holds the files of the image. `temporary` is the
  * folder of the browser, which has no other user. The options after it are for
  * the tests.
@@ -121,7 +125,7 @@ export function createGate({
   let closed = false;
   let places = 0; // calls that run or wait
   let running = null;
-  let kept = null; // what the first check leaves in the temporary folder
+  let kept = null; // what the first child leaves in the temporary folder
 
   // One job at a time, in the order of the calls.
   let last = Promise.resolve();
@@ -131,10 +135,10 @@ export function createGate({
     return done;
   };
 
-  let watched = true;
-  function unwatched() {
-    if (watched) log(JSON.stringify({ event: "no memory watch" }));
-    watched = false;
+  let told = false;
+  function unwatched(numbers) {
+    if (!told) log(JSON.stringify({ event: "no memory watch", ...numbers }));
+    told = true;
   }
 
   /** Removes the files of a browser that was killed. */
@@ -148,7 +152,7 @@ export function createGate({
   }
 
   /** Runs in turn: the result of one child. */
-  async function measure(html, screens, call) {
+  async function measure(html, screens, call, judge) {
     if (closed) throw new Refusal(503, "the service stops", RETRY);
     const request = {
       folder,
@@ -165,6 +169,7 @@ export function createGate({
       proc,
       spawn,
       unwatched,
+      judge,
     });
     try {
       const result = await running.done;
@@ -176,18 +181,54 @@ export function createGate({
     }
   }
 
+  let judge = true; // the watch can end a child
+
+  /**
+   * One run of the start check. It gives null when the run passed, or the
+   * reason why it did not.
+   */
+  async function startRun(run) {
+    const start = performance.now();
+    // The first child unpacks the browser, so its memory is not that of a check.
+    const { report, code, stderr, memory } = await measure(
+      FIRST_PAGE,
+      1,
+      run === 1 ? max.start : max.call,
+      run > 1,
+    );
+    const { measure: name, used, limit, resident, count } = memory;
+    const line = {
+      run,
+      ms: Math.round(performance.now() - start),
+      measure: name,
+      memory: inMib(used),
+      resident: inMib(resident),
+      processes: count,
+    };
+    log(JSON.stringify(line));
+    const { faults, screens } = report;
+    if (!faults.length && screens.length) return null;
+    if (run > 1 && faults.length === 1 && stopOf(report) === "memory-limit") {
+      // The page is the gate's own, so the measure is wrong here and not the
+      // page. An exit would only repeat this at each start. The memory limit of
+      // the pod stays.
+      judge = false;
+      unwatched({ memory: inMib(used), limit: inMib(limit) });
+      return null;
+    }
+    const lines = faults.map(faultLine).join(", ");
+    return `${lines} (exit code ${code}, ${stderr} bytes on stderr)`;
+  }
+
   /** Proves that a browser starts here, and unpacks it for the next checks. */
   async function first() {
-    let why;
-    try {
-      const { report, code, stderr } = await measure(FIRST_PAGE, 1, max.start);
-      ready = !report.faults.length && report.screens.length > 0;
-      const lines = report.faults.map(faultLine).join(", ");
-      why = `${lines} (exit code ${code}, ${stderr} bytes on stderr)`;
-    } catch (error) {
-      why = error.message;
+    for (const run of [1, 2]) {
+      const why = await startRun(run).catch((error) => error.message);
+      if (closed) return;
+      if (why !== null)
+        return fatal(`the first check failed in run ${run}: ${why}`);
     }
-    if (!ready && !closed) fatal(`the first check failed: ${why}`);
+    ready = true;
   }
 
   /** The result of one page, or a 503 when its turn does not come in time. */
@@ -202,7 +243,7 @@ export function createGate({
         clearTimeout(timer);
         if (!waits) return null;
         if (request.socket.destroyed) throw gone();
-        return measure(html, screens, max.call);
+        return measure(html, screens, max.call, judge);
       }).then(resolve, reject);
     });
   }
@@ -223,7 +264,7 @@ export function createGate({
       const body = await readBody(request, max.body);
       if (!body) throw new Refusal(413, `the limit is ${max.body} bytes`);
       line.bytes = body.length;
-      const { report, stderr } = await queued(
+      const { report, stderr, memory } = await queued(
         request,
         body.toString("utf8"),
         Number(asked),
@@ -231,6 +272,7 @@ export function createGate({
       line.faults = report.faults.length;
       line.result = stopOf(report) ?? "checked";
       line.stderr = stderr;
+      line.memory = inMib(memory.used);
       return { ...report, lines: report.faults.map(faultLine) };
     } finally {
       places -= 1;
