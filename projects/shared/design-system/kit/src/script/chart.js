@@ -18,13 +18,15 @@ const numberOf = (text) =>
 const touch = (a, b, room = 0) =>
   a.x0 < b.x1 + room && b.x0 < a.x1 + room && a.y0 < b.y1 && b.y0 < a.y1;
 
-function readTable(table) {
+function readTable(table, form) {
   const set = table.dataset;
   const heads = [...(table.tHead?.rows[0]?.cells ?? [])].slice(1);
   const names = heads.map(textOf);
   const range = set.range?.split(" ").map((name) => names.indexOf(name)) ?? [];
   const own = [...heads.keys()].filter((k) => !range.includes(k));
-  const focal = set.focal ? names.indexOf(set.focal) : own[0];
+  const inRow = form?.focal === "row";
+  const focal = set.focal && !inRow ? names.indexOf(set.focal) : own[0];
+  const focalRow = inRow ? set.focal : set.focalAt;
   const rows = [...(table.tBodies[0]?.rows ?? [])].map((tr) => {
     const [name, ...texts] = [...tr.cells].map(textOf);
     const values = texts.map(numberOf);
@@ -37,14 +39,14 @@ function readTable(table) {
     };
   });
   const row = (name) => rows.findIndex((each) => each.name === name);
-  if (set.chart === "line") rows.sort((a, b) => a.at - b.at);
+  if (form?.dated) rows.sort((a, b) => a.at - b.at);
   return {
     type: set.chart,
     rows,
     range,
     labels: own.map((k) => heads[k].dataset.label),
     focal: own.indexOf(focal),
-    focalRow: set.focalAt ? row(set.focalAt) : null,
+    focalRow: focalRow ? row(focalRow) : null,
     unit: set.unit,
     target: set.target && {
       value: +set.target,
@@ -55,13 +57,12 @@ function readTable(table) {
 }
 
 /** Why a table has no drawing, or undefined. */
-function faultOf(d) {
+function faultOf(d, form) {
   const { type, rows, range, labels, focal, focalRow, note, target } = d;
-  const line = type === "line";
+  if (!form) return `data-chart="${type}" is no form of the kit`;
   const found = [
-    [!DRAW[type], `data-chart="${type}" is no form of the kit`],
     [
-      !labels.length || labels.length > (line ? 2 : 1),
+      !labels.length || labels.length > (form.series ?? 1),
       "no series, or too many",
     ],
     [
@@ -77,16 +78,17 @@ function faultOf(d) {
         ![0, 2].includes(range.length),
       "an attribute names a row or a column that is not there",
     ],
-    [line && !rows.every((row) => known(row.at)), "a row with no date"],
+    [form.dated && !rows.every((row) => known(row.at)), "a row with no date"],
     [
       note && !known(rows[note.row]?.values[focal]),
       "a note on a row with no number",
     ],
     [target && !known(target.value), "a target that is no number"],
     [
-      !line && rows.some((row) => row.values.some((value) => value < 0)),
+      form.zero && rows.some((row) => row.values.some((value) => value < 0)),
       "a column under zero",
     ],
+    ...(form.faults?.(d) ?? []),
   ];
   return found.find(([wrong]) => wrong)?.[1];
 }
@@ -113,18 +115,22 @@ function keyRows(values, focal = -1) {
 class Plot {
   constructor(box, width) {
     this.W = width;
-    this.H = width < 480 ? 230 : 290;
-    /** The y of the axis. */
-    this.floor = this.H - FOOT;
-    const svg = this.add(box, "svg", {
+    this.svg = this.add(box, "svg", {
       class: "chart-svg",
       width,
-      height: this.H,
-      viewBox: `0 0 ${width} ${this.H}`,
       "aria-hidden": "true",
     });
+    this.resize(width < 480 ? 230 : 290);
     for (const name of ["grid", "marks", "front", "text"])
-      this[name] = this.add(svg, "g", { class: `chart-${name}` });
+      this[name] = this.add(this.svg, "g", { class: `chart-${name}` });
+  }
+  /** Sets the height of the drawing. */
+  resize(height) {
+    this.H = height;
+    /** The y of the axis. */
+    this.floor = height - FOOT;
+    this.svg.setAttribute("height", height);
+    this.svg.setAttribute("viewBox", `0 0 ${this.W} ${height}`);
   }
   add(parent, tag, attributes, text = "") {
     const element = document.createElementNS(NS, tag);
@@ -145,10 +151,14 @@ class Plot {
     const box = { x0: b.x, x1: b.x + b.width, y0: b.y, y1: b.y + b.height };
     return { element, w: b.width, ...box };
   }
-  width(name, text) {
-    const { element, w } = this.label(name, 0, 0, text);
+  /** The box of a text around the point (0, 0), and its width `w`. */
+  measure(name, text, attributes) {
+    const { element, ...box } = this.label(name, 0, 0, text, attributes);
     element.remove();
-    return w;
+    return box;
+  }
+  width(name, text) {
+    return this.measure(name, text).w;
   }
   /** The value lines and the axis. `y` gives the place of a value. Returns
       the left edge of the plot. */
@@ -452,11 +462,17 @@ function drawColumns(p, { rows, focalRow }) {
   });
 }
 
-const DRAW = { line: drawLine, bars: drawColumns };
+Kit.charts.set("line", { series: 2, dated: true, draw: drawLine });
+Kit.charts.set("bars", { zero: true, draw: drawColumns });
+
+/** What a form in a file of its own gets beside the plot and the data. */
+const TOOLS = { FILL, known, touch, stepFor, keyRows };
 
 Kit.piece("table[data-chart]", (table) => {
-  const data = readTable(table);
-  const fault = faultOf(data);
+  // The file of a form can come before or after this one, so read the map now.
+  const form = Kit.charts.get(table.dataset.chart);
+  const data = readTable(table, form);
+  const fault = faultOf(data, form);
   // An error on the console is a fault of the page checks.
   if (fault) {
     console.error(`Chart "${textOf(table.caption ?? table)}": ${fault}`);
@@ -474,18 +490,19 @@ Kit.piece("table[data-chart]", (table) => {
   box.append(plot, keep);
   keep.append(table);
 
-  let drawn = 0;
+  /** The width of the box at its last drawing. */
+  let seen = 0;
   const draw = (width) => {
-    drawn = width;
     plot.replaceChildren();
     // A box in a closed part of the page has no width yet.
-    if (width) DRAW[data.type](new Plot(plot, width), data);
+    if (width) form.draw(new Plot(plot, width), data, TOOLS);
   };
-  const fit = () => draw(box.clientWidth);
+  const fit = () => draw((seen = box.clientWidth));
   fit();
-  new ResizeObserver(() => box.clientWidth !== drawn && fit()).observe(box);
+  // A drawing for paper can change the height of the box, and it stays.
+  new ResizeObserver(() => box.clientWidth !== seen && fit()).observe(box);
   // The first drawing can have the sizes of a system font.
   document.fonts.addEventListener("loadingdone", fit);
-  addEventListener("beforeprint", () => drawn && draw(PAPER));
+  addEventListener("beforeprint", () => seen && draw(PAPER));
   addEventListener("afterprint", fit);
 });

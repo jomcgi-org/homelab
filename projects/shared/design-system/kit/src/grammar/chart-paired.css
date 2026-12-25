@@ -1,0 +1,8 @@
+/* The strip that both columns of a pair share. It is darker than each of them,
+   and it is never the only mark of a value. */
+.bar[data-role="comparison"] {
+  fill: var(--comparison);
+}
+.bar[data-role="both"] {
+  fill: var(--overprint);
+}

@@ -1,8 +1,10 @@
 // The charts: their scale, their gaps and their labels. Each reads the drawing
 // in the browser, and takes the scale from the numbers on the axis.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { faultsOf, openPage } from "./browser.mjs";
+import { faultsOf, libDir, openPage } from "./browser.mjs";
 import { KIT_CSS } from "./rules.mjs";
 
 const REPORT = "report-charts.html";
@@ -56,6 +58,34 @@ const HARD = {
       day(i + 1, (900 + ((i * 7919) % 14_000)).toLocaleString("en")),
     ),
   ),
+  "long numbers in pairs": chartPage(
+    'data-chart="paired" data-focal="Now" data-focal-at="8 Dec"',
+    [
+      'data-label="this week 148,220">Now',
+      'data-label="last week 125,904">Then',
+    ],
+    Array.from({ length: 14 }, (_, i) =>
+      day(
+        i + 1,
+        i === 4 ? "none" : (900 + ((i * 7919) % 14_000)).toLocaleString("en"),
+        (900 + ((i * 7919 + 5200) % 14_000)).toLocaleString("en"),
+      ),
+    ),
+  ),
+  "ranked bars with long names": chartPage(
+    'data-chart="hbars" data-focal="Conflicts on the one lock file that each service of the repository shares" data-unit="queue hours"',
+    [">Hours"],
+    [
+      [
+        "Conflicts on the one lock file that each service of the repository shares",
+        null,
+        "12,345.67",
+      ],
+      ["a/path/with/no/space/that/is/longer/than/a/phone.test.mjs", null, 7100],
+      ["Rebases after a merge to the main branch", null, "no data"],
+      ["Other", null, 0],
+    ],
+  ),
   "numbers under zero": chartPage(
     'data-chart="line"',
     [">Change"],
@@ -79,12 +109,33 @@ function chartsOf() {
     const perPx =
       (ticks.at(-1) - ticks[0]) / (lines[0] - lines[lines.length - 1]);
     const svg = chart.querySelector("svg").getBoundingClientRect();
+    const table = chart.querySelector("table");
     return {
       type: chart.dataset.type,
+      heads: all("thead th").map((th) => th.textContent.trim()),
+      focal: table.dataset.focal,
+      names: all("tbody th").map((th) => th.textContent.trim()),
+      cells: all("tbody tr").map((tr) =>
+        [...tr.cells].map((cell) => cell.textContent.trim()),
+      ),
+      axis: own(".baseline", "x1").flat(),
+      leaders: own(".leader", "x1", "y2"),
+      marks: all(".bar").map((e) => {
+        const [x, y, width, height] = ["x", "y", "width", "height"].map(
+          (name) => +e.getAttribute(name),
+        );
+        return { role: e.dataset.role, x, y, width, height };
+      }),
+      texts: all("svg text").map((e) => {
+        const { x, y, width, height } = e.getBBox();
+        const name = e.getAttribute("class");
+        return { name, text: e.textContent, x, y, width, height };
+      }),
       rows: all("tbody tr").map((tr) =>
         [...tr.cells].slice(1).map((cell) => number(cell.textContent)),
       ),
-      zero: ticks[0],
+      // Ranked bars have no numbers on their axis, and start at zero.
+      zero: ticks[0] ?? 0,
       perPx,
       floor: lines[0],
       points: own('.point[data-role="focal"]', "cx", "cy"),
@@ -157,7 +208,7 @@ const PAGES = { [REPORT]: REPORT, ...HARD };
 const WIDTHS = [390, 1360];
 
 test("each mark has a lie factor of 0.95 to 1.05", async () => {
-  const seen = { bars: 0, points: 0, bands: 0 };
+  const seen = { bars: 0, points: 0, bands: 0, pairs: 0, ranks: 0 };
   for (const [name, page] of Object.entries(PAGES))
     for (const width of WIDTHS)
       for (const chart of await draw(page, { width })) {
@@ -172,6 +223,39 @@ test("each mark has a lie factor of 0.95 to 1.05", async () => {
           seen[kind] += 1;
         };
         const rows = chart.rows.filter(([value]) => Number.isFinite(value));
+        if (chart.type === "paired") {
+          assert.equal(zero, 0, "columns start at zero");
+          for (const k of [0, 1]) {
+            const focal = chart.heads[k + 1] === chart.focal;
+            const own = chart.marks.filter(
+              ({ role }) => role === (focal ? "focal" : "comparison"),
+            );
+            const numbers = chart.rows
+              .map((row) => row[k])
+              .filter(Number.isFinite);
+            assert.equal(own.length, numbers.length);
+            own.forEach(({ y, height }, i) => {
+              assert.ok(Math.abs(y + height - floor) <= 1, "from the axis");
+              check("pairs", height * perPx, numbers[i]);
+            });
+          }
+          continue;
+        }
+        if (chart.type === "hbars") {
+          // No axis has numbers here: one scale holds for all the bars.
+          const sum = (list) => list.reduce((a, b) => a + b, 0);
+          const wide = chart.marks.map((mark) => mark.width);
+          const scale = sum(rows.flat()) / sum(wide);
+          assert.equal(wide.length, chart.rows.length);
+          chart.marks.forEach(({ x, width }, i) => {
+            const at = chart.axis[i] ?? chart.axis[0];
+            assert.ok(Math.abs(x - at) <= 1, "bars start at zero");
+            const [value] = chart.rows[i];
+            if (value) check("ranks", width * scale, value);
+            else assert.equal(width, 0);
+          });
+          continue;
+        }
         if (chart.type === "bars") {
           assert.equal(zero, 0, "columns start at zero");
           assert.equal(chart.bars.length, rows.length);
@@ -238,6 +322,8 @@ test("the report prints every value and names what it draws", async () => {
     has(0, "2.6, 2.1, 1.9, 1.7, 1.4, target 1.5, severity rule narrowed");
     has(1, "24, 27, 31, 18, 12, 9, Mon, Tue, Wed, Thu, Fri, Sat, Sun");
     has(2, "9, 8, 7, 6, 5, 4, 4 min, 12 Dec, 21 Dec");
+    has(3, "24, 27, 31, 18, 12, 9, Mon, Sun, this week 148, last week 125");
+    has(4, "6.2 hours, 2.1, 1.7, 0.9, 0.5, Lock-file conflicts, Other");
   }
 });
 
@@ -275,10 +361,10 @@ async function spoken(options) {
 test("a screen reader gets each table once, and no drawing", async () => {
   const drawn = await spoken({ script: true });
   const plain = await spoken({ script: false });
-  assert.deepEqual([drawn.drawings, drawn.tables], [3, 0]);
-  assert.deepEqual([plain.drawings, plain.tables], [0, 3]);
-  assert.equal(drawn.spokenTables, 3);
-  assert.equal(plain.spokenTables, 3);
+  assert.deepEqual([drawn.drawings, drawn.tables], [5, 0]);
+  assert.deepEqual([plain.drawings, plain.tables], [0, 5]);
+  assert.equal(drawn.spokenTables, 5);
+  assert.equal(plain.spokenTables, 5);
   assert.ok(plain.texts.includes("no data"));
   assert.deepEqual(drawn.texts, plain.texts);
 });
@@ -294,7 +380,7 @@ test("the focal line has 1.5 times the weight of the target", async () => {
   );
   assert.ok(line / target >= 1.5, `${line} and ${target}`);
   const roles = await tab
-    .locator(".bar")
+    .locator('[data-type="bars"] .bar')
     .evaluateAll((bars) => bars.map((bar) => bar.dataset.role));
   assert.deepEqual(roles, "ink ink focal ink ink ink ink".split(" "));
 });
@@ -307,7 +393,11 @@ test("paper gets a drawing of its own width, and the screen gets its own back", 
     ["beforeprint", "640"],
     ["afterprint", screen],
   ]) {
-    await tab.evaluate((name) => dispatchEvent(new Event(name)), event);
+    // The box can get another height, and a resize shows one frame later.
+    await tab.evaluate(async (name) => {
+      dispatchEvent(new Event(name));
+      for (const _ of [1, 2]) await new Promise(requestAnimationFrame);
+    }, event);
     assert.equal(await width(), want);
   }
   assert.notEqual(screen, "640");
@@ -335,6 +425,10 @@ test("a table with a fault stays on the page, and the console says why", async (
     ],
     [chartPage('data-chart="bars"', heads, rows), /no series, or too many/],
     [chartPage('data-chart="line"', heads, rows), /no data-label/],
+    [chartPage('data-chart="paired"', heads, rows), /no data-label/],
+    [one('data-chart="paired"'), /a pair needs two series/],
+    [one('data-chart="hbars" data-focal="A"'), /not there/],
+    [one('data-chart="hbars"', [day(1, 3), day(2, -4)]), /under zero/],
   ];
   for (const [page, reason] of cases) {
     const tab = await openPage("<!doctype html><title>Empty</title>");
@@ -348,6 +442,138 @@ test("a table with a fault stays on the page, and the console says why", async (
     assert.ok(await tab.locator("table").isVisible());
     assert.equal(await tab.locator(".chart").count(), 0);
     await tab.context().close();
+  }
+});
+
+test("a form in a file of its own draws, before chart.js and after it", async () => {
+  const js = readFileSync(join(libDir, "kit.js"), "utf8");
+  const scope = '(() => {\n"use strict";\n';
+  // It draws the highest value of the table with what its arguments give.
+  const form = `${scope}Kit.charts.set("planted", {
+    draw(plot, { rows }, { keyRows }) {
+      const [top] = keyRows(rows.map((row) => row.values[0]));
+      plot.label("value", 20, 40, rows[top].text);
+    } });})();\n`;
+  const second = js.indexOf(scope, 1);
+  const early = js.slice(0, second) + form + js.slice(second);
+  assert.ok(early.indexOf('"planted"') < early.indexOf("table[data-chart]"));
+  for (const body of [early, js + form]) {
+    const tab = await openPage("<!doctype html><title>Empty</title>");
+    const errors = [];
+    tab.on("console", (message) => errors.push(message.text()));
+    await tab.route(KIT_JS, (route) =>
+      route.fulfill({ contentType: "text/javascript", body }),
+    );
+    const rows = [day(1, 5), day(2, 7), day(3, 6)];
+    await tab.setContent(chartPage('data-chart="planted"', [">Wait"], rows));
+    await tab.waitForFunction(() => globalThis.Kit);
+    await tab.evaluate(() => document.fonts.ready.then(() => {}));
+    assert.deepEqual(errors, []);
+    assert.deepEqual(await tab.locator("svg text").allTextContents(), ["7"]);
+    assert.equal(await tab.locator(".chart-table > table").count(), 1);
+    await tab.context().close();
+  }
+});
+
+test("a value and a name of a pair stand at a column of their series", async () => {
+  let values = 0;
+  for (const page of [REPORT, HARD["long numbers in pairs"]])
+    for (const width of WIDTHS) {
+      const chart = (await draw(page, { width })).find(
+        ({ type }) => type === "paired",
+      );
+      const { texts, marks, leaders, cells, focal, heads } = chart;
+      const of = (name) => marks.filter(({ role }) => role === name);
+      const filled = cells
+        .map((row) => row[heads.indexOf(focal)])
+        .filter((cell) => /^\d/.test(cell));
+      const printed = texts.filter(({ name }) => name === "value");
+      assert.ok(printed.length);
+      for (const { text, x, y, width: w, height } of printed) {
+        const near = of("focal").some(
+          (bar, i) =>
+            filled[i] === text &&
+            Math.abs(y + height - bar.y) < 14 &&
+            x > bar.x - Math.max(9, w / 2) &&
+            x + w < bar.x + bar.width + Math.max(9, w / 2),
+        );
+        assert.ok(near, `${width} px: ${text}`);
+        for (const bar of marks)
+          assert.ok(
+            x >= bar.x + bar.width ||
+              x + w <= bar.x ||
+              y + height <= bar.y + 0.5,
+            `${width} px: ${text} is on a column`,
+          );
+        values += 1;
+      }
+      assert.equal(leaders.length, 2);
+      leaders.forEach(([x, foot], k) => {
+        const role = heads[k + 1] === focal ? "focal" : "comparison";
+        const at = of(role).some(
+          (bar) =>
+            x > bar.x &&
+            x < bar.x + bar.width &&
+            bar.y > foot &&
+            bar.y - foot < 30,
+        );
+        assert.ok(at, `${width} px: the leader of ${heads[k + 1]}`);
+      });
+      // A strip for each row with two numbers, and as high as the lower one.
+      const strips = of("both");
+      assert.equal(strips.length, filled.length);
+      for (const strip of strips) {
+        const over = marks.filter(
+          (bar) =>
+            bar.role !== "both" &&
+            bar.x < strip.x + strip.width / 2 &&
+            bar.x + bar.width > strip.x + strip.width / 2,
+        );
+        assert.equal(over.length, 2);
+        const low = Math.max(...over.map((bar) => bar.y));
+        assert.ok(Math.abs(strip.y - low) < 0.05);
+        assert.ok(Math.abs(strip.width / over[0].width - 0.42) < 0.01);
+      }
+    }
+  assert.ok(values > 14);
+});
+
+test("a pair with no place for its names says so on the console", async () => {
+  const tab = await openPage("<!doctype html><title>Empty</title>");
+  const errors = [];
+  tab.on("console", (message) => errors.push(message.text()));
+  const long = "a name that is much too long for the width of a phone";
+  await tab.setContent(
+    chartPage(
+      'data-chart="paired"',
+      [`data-label="${long}">Now`, 'data-label="then">Then'],
+      [day(1, 3, 4), day(2, 4, 5)],
+    ),
+  );
+  await tab.locator(".chart .bar").first().waitFor({ state: "attached" });
+  assert.match(errors[0], /^No place for the names a name that/);
+  await tab.context().close();
+});
+
+test("a ranked bar has its whole name and its value, and one has the unit", async () => {
+  const [name] = Object.keys(HARD).filter((key) => key.startsWith("ranked"));
+  for (const width of WIDTHS) {
+    const [{ texts, names, marks }] = await draw(HARD[name], { width });
+    const of = (kind) => texts.filter((each) => each.name === kind);
+    const whole = (words) => words.join("").replace(/\s/g, "");
+    const labels = of("bar-label");
+    assert.equal(whole(labels.map(({ text }) => text)), whole(names));
+    assert.deepEqual(
+      of("value").map(({ text }) => text),
+      ["12,345.67 queue hours", "7100", "no data", "0"],
+    );
+    assert.deepEqual(
+      marks.map(({ role }) => role),
+      ["focal", "ink", "ink", "ink"],
+    );
+    // On a phone the names stand over their bars.
+    assert.equal(labels.length > names.length, width === 390);
+    assert.equal(marks[0].x === 0, width === 390);
   }
 });
 
