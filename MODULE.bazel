@@ -482,7 +482,9 @@ node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
 node.toolchain(node_version = "24.24.0")
 
 # Only for //projects/roam:backup_test, which starts the pinned pi-roam host.
-# pi-roam needs Node 26.15.1 or newer, and rules_nodejs does not list it.
+# pi-roam needs Node 26.15.1 or newer, and rules_nodejs does not list it. The
+# Roam image has its own pin (projects/roam/apko.yaml and its lock): change
+# the two together.
 node.toolchain(
     name = "nodejs26",
     node_repositories = {

@@ -53,6 +53,11 @@ function listStores(dir) {
   ].filter((store) => existsSync(path.join(dir, store)));
 }
 
+// Two lists of stores name the same stores, in any order.
+function sameStores(a, b) {
+  return [...a].sort().join("\n") === [...b].sort().join("\n");
+}
+
 function openReadOnly(file, options) {
   const url = pathToFileURL(file);
   for (const option of options) url.searchParams.set(option, "1");
@@ -135,7 +140,8 @@ export async function snapshot(dataRoot, target) {
     return copied;
   };
   // The server store first. A session made after it is then only an unknown
-  // folder in the copy, and the server store names no session without a store.
+  // folder in the copy. A session that the host deletes after it is still
+  // named in the copied server store, and its own store is left out below.
   if (!(await copy(SERVER_STORE))) {
     throw new Error(`no ${SERVER_STORE} in ${source}`);
   }
@@ -162,7 +168,7 @@ export function verify(dir) {
   const manifest = JSON.parse(readFileSync(path.join(dir, MANIFEST), "utf8"));
   const found = listStores(dir);
   if (found[0] !== SERVER_STORE) throw new Error(`${dir} has no server store`);
-  if (found.join() !== [...manifest.stores].sort().join()) {
+  if (!sameStores(found, manifest.stores)) {
     throw new Error(`the stores in ${dir} are not those of its ${MANIFEST}`);
   }
   for (const store of found) checkStore(path.join(dir, store));
@@ -187,8 +193,21 @@ export function stage(dir, dataRoot) {
     chmodSync(file, 0o600);
     checkStore(file);
   }
-  writeFileSync(path.join(staged, ".complete"), "", { mode: 0o600 });
+  markStaged(staged, manifest.stores);
   return manifest;
+}
+
+// The last step of a stage. The host drops an unmarked staged/ folder when it
+// starts. A start during the copy leaves only the stores that came after it,
+// and the mark would then make the host take a part of the copy.
+export function markStaged(staged, stores) {
+  if (!sameStores(listStores(staged), stores)) {
+    throw new Error(
+      `${staged} does not hold each store of the copy, because the host started during the stage; run the stage again`,
+    );
+  }
+  ensurePrivateSubdir(staged, "workers");
+  writeFileSync(path.join(staged, ".complete"), "", { mode: 0o600 });
 }
 
 async function main([command, dir]) {

@@ -34,7 +34,7 @@ import {
   AgentConversation,
   SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
-import { hostDataDir, snapshot, stage, verify } from "./backup.mjs";
+import { hostDataDir, markStaged, snapshot, stage, verify } from "./backup.mjs";
 
 const run = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -363,9 +363,9 @@ test("a copy during writes holds whole transactions, from a read-only volume", a
   }
 });
 
-function idleHost(t) {
+function idleHost(t, sessions = ["s1"]) {
   const dataRoot = tempDir(t);
-  for (const store of ["server", "workers/s1"]) {
+  for (const store of ["server", ...sessions.map((s) => `workers/${s}`)]) {
     const dir = path.join(hostDataDir(dataRoot), store);
     mkdirSync(dir, { recursive: true });
     const db = new DatabaseSync(path.join(dir, "store.sqlite"));
@@ -399,6 +399,28 @@ test("verify and stage refuse a copy that is not whole", async (t) => {
       assert.equal(existsSync(hostDataDir(target)), false);
     });
   }
+});
+
+test("verify accepts session names that sort in two ways", async (t) => {
+  // As a name, "a" comes before "a-b". As a path, "a-b/" comes before "a/".
+  const copy = path.join(tempDir(t), "copy");
+  await snapshot(idleHost(t, ["a", "a-b"]), copy);
+  assert.equal(verify(copy).stores.length, 3);
+});
+
+test("stage does not mark a folder that lost a store", async (t) => {
+  // A host that starts during a stage drops the folder, and the stage then
+  // makes it again with only the stores that it had not copied yet.
+  const copy = path.join(tempDir(t), "copy");
+  const { stores } = await snapshot(idleHost(t), copy);
+  const target = tempDir(t);
+  stage(copy, target);
+  const staged = path.join(hostDataDir(target), "staged");
+  assert.equal(existsSync(path.join(staged, ".complete")), true);
+  rmSync(path.join(staged, ".complete"));
+  rmSync(path.join(staged, "server"), { recursive: true });
+  assert.throws(() => markStaged(staged, stores), /does not hold each store/);
+  assert.equal(existsSync(path.join(staged, ".complete")), false);
 });
 
 test("snapshot fails when the volume has no server store", async (t) => {

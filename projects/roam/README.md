@@ -25,7 +25,7 @@ The host keeps one SQLite store for the server and one for each session. Three C
 | CronJob | When (UTC) | What it does |
 | --- | --- | --- |
 | `roam-backup` | Daily, 03:45 | Copies the stores to `roam/roam-<time>.tar.gz`. After the upload it deletes the archives older than 30 days. |
-| `roam-restore-drill` | Sunday, 07:15 | Reads the newest archive back and checks each store in it. |
+| `roam-restore-drill` | Sunday, 07:15 | Reads the newest archive back and checks each store in it. It starts no host. |
 | `roam-restore` | Only by hand | Puts an archive on the volume. The host takes it at its next start. |
 
 ```mermaid
@@ -41,6 +41,8 @@ flowchart LR
 
 `RoamBackupStale` fires after 48 hours without a copy. `CronJobNotSucceeding` fires when a drill fails.
 
+The weekly drill proves that the newest archive can be read and that each store in it is sound. It does not check the age or the content of the archive, so an archive of an empty host passes. The test `backup_test` in CI starts the pinned host from a copy and reads the state of a widget.
+
 An archive does not hold:
 
 - The search index and the logs. The host makes the index again.
@@ -52,13 +54,22 @@ Garage has the only copy. The [off-site mirror](../home-cluster/platform/backup-
 
 You need an operator kubeconfig. A restore drops the changes that people made after the copy.
 
-1. If the volume still works, copy its state first: `kubectl -n roam create job --from=cronjob/roam-backup roam-backup-before`. Then restore an older archive by its name, as shown below.
-2. After a lost volume, let the Roam pod start once. The new volume binds to the node of that pod.
+A staged restore stays armed. After `stage ok`, each start of the host applies the archive: a restart by hand, a new chart version or a moved pod. The host then deletes its old stores and keeps no copy of them. Do steps 3 to 5 in one sitting, or cancel the restore as shown below.
+
+1. If the volume still works, copy its state first: `kubectl -n roam create job --from=cronjob/roam-backup roam-backup-before`. Wait for the line `uploaded:` in `kubectl -n roam logs job/roam-backup-before -c backup`. The upload can wait up to 10 hours for Garage, and step 5 deletes the state that it copies. Then restore an older archive by its name, as shown below.
+2. After a lost volume, let the Roam pod start once. The new volume binds to the node of that pod. After the loss of the node itself, the claim `roam-data` stays bound to that node and the Roam pod stays Pending. Then remove the claim first: delete the Jobs that use it (`kubectl -n roam delete jobs --all`), each pod that still names the lost node (`kubectl -n roam delete pod <name> --force`) and the claim (`kubectl -n roam delete pvc roam-data`). Argo CD makes the claim again. These steps for a lost node are not proven on the cluster.
 3. Start the restore of the newest archive: `kubectl -n roam create job --from=cronjob/roam-restore restore-1`.
 4. Wait for `stage ok` in `kubectl -n roam logs job/restore-1 -c stage`. The host still runs on its old state.
 5. Restart the host: `kubectl -n roam delete pod -l app.kubernetes.io/name=roam`. It replaces all its stores with those of the archive.
 6. Open `roam.jomcgi.dev` and look for a session that you know.
 7. Delete the Job: `kubectl -n roam delete job restore-1`.
+
+To cancel a staged restore, remove the staged folder before the host starts again. The image has no shell, so use its Node:
+
+```sh
+kubectl -n roam exec deploy/roam -- /usr/bin/node -e \
+  'require("node:fs").rmSync("/data/roam/data/pi/pis/default/staged", { recursive: true, force: true })'
+```
 
 The newest archive can hold the wrong state, for example after step 1 or after a start with an empty volume. The log of the newest `roam-backup` Job lists every archive. To restore one of them, replace step 3 with this command:
 
