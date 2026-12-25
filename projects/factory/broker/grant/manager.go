@@ -606,9 +606,10 @@ const logins = new Map([
   ['failed', 'Failed'],
 ]);
 // The detail that the server sends with this state is for a client of the API.
-// The page names the button.
+// The page names the button. A later save in the background does not change
+// this state, so the text is true before and after it.
 const whole = new Map([
-  ['persistence_pending', 'Not saved: press Start login to save the credentials again.'],
+  ['persistence_pending', 'Not confirmed: the first save failed. Press Start login to save the credentials or to confirm that they are saved.'],
 ]);
 const grants = new Map([
   ['present', 'Stored'],
