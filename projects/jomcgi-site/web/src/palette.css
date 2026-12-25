@@ -8,27 +8,13 @@
   font-display: swap;
 }
 
-/* Sheet palette and typography, copied as values so this app stands alone.
- * The pinned neutral theme supplies the built component CSS and spacing.
+/* The names that only this site has: data palettes, recorded exceptions, fonts,
+ * corners and shadows. The interface colours are in palette.generated.css, a
+ * checked copy of the Survey tokens, so this app stands alone. The pinned
+ * neutral theme supplies the built component CSS and spacing.
  */
 [data-astryx-theme="neutral"] {
-  --color-accent: light-dark(#16161a, #ededf0);
-  --color-on-accent: light-dark(#ffffff, #101012);
-  --color-text-accent: light-dark(#16161a, #ededf0);
-  --color-icon-accent: light-dark(#16161a, #ededf0);
-  --color-background-body: light-dark(#fbfbfa, #101012);
-  --color-background-surface: light-dark(#ffffff, #17171a);
-  --color-background-card: light-dark(#ffffff, #17171a);
-  --color-background-muted: light-dark(#f2f2ef, #1d1d21);
-  --color-text-primary: light-dark(#16161a, #ededf0);
-  --color-text-secondary: light-dark(#63636b, #a3a3ab);
-  --color-border: light-dark(#e4e4e0, #2a2a2f);
-  --color-border-emphasized: light-dark(#86868c, #7c7c84);
-  --focus-outline-color: light-dark(#2f6bff, #7da2ff);
-  --color-blog-success: light-dark(#24613e, #8dd5a6);
-  --color-blog-warning: light-dark(#904218, #efb68f);
   --font-family-code: ui-monospace, SFMono-Regular, Menlo, monospace;
-  --lb-fail: light-dark(#ad2424, #ff9999);
   --lb-provider-1: light-dark(#2a78d6, #3987e5);
   --lb-provider-2: light-dark(#c74d20, #df693c);
   --lb-provider-3: light-dark(#11845b, #199e70);
@@ -40,11 +26,10 @@
   --color-stars-low: light-dark(#155e75, #67e8f9);
   --color-stars-mid: light-dark(#854d0e, #fde047);
   --color-stars-high: light-dark(#9f1239, #fda4af);
-  /* The site: a near-white page, hairlines, ink for text and links. Blue is
-   * the one accent. In the floor of Factory and its key it marks work in
-   * review, and as an outline running work; grey outlines stopped work. It
-   * marks no label of a state. Both marks meet 3:1 on every background, and
-   * the key gives each its name. */
+  /* The floor of Factory and its key, until a unit plot replaces the floor.
+   * Blue marks work in review, and as an outline running work; grey outlines
+   * stopped work. Neither marks the label of a state. Both meet 3:1 on every
+   * background, and the key gives each its name. */
   --factory-review: light-dark(#2f6bff, #5b8cff);
   --factory-stopped: light-dark(#85858c, #77777f);
   /* The lifecycle dial (docs/visuals.md). Cool hues name the owner of an

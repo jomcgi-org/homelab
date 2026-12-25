@@ -1,6 +1,7 @@
 import "@astryxdesign/core/reset.css";
 import "@astryxdesign/core/astryx.css";
 import "@astryxdesign/theme-neutral/theme.css";
+import "./palette.generated.css";
 import "./palette.css";
 import "./site.css";
 import type { ReactNode } from "react";
