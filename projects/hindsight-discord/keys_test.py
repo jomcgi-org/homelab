@@ -499,7 +499,7 @@ def test_models_are_the_factory_hindsight_models_on_the_dedicated_key():
     }
     assert env["HINDSIGHT_API_DECISION_MODEL_PROVIDER"] == "typesafe"
     assert env["HINDSIGHT_API_DECISION_MODEL_BASE_URL"] == "https://openrouter.ai/api"
-    assert env["HINDSIGHT_API_DECISION_MODEL_MODEL"] == "typesafe/jev-1.14"
+    assert env["HINDSIGHT_API_DECISION_MODEL_MODEL"] == "typesafe/jev-1.16"
     assert env["HINDSIGHT_API_DECISION_MODEL_API_KEY"] == key
     assert env["HINDSIGHT_API_RERANKER_PROVIDER"] == "rrf"
     assert "HINDSIGHT_API_RECALL_DECISION_MODEL_FALLBACK" not in env

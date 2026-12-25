@@ -340,7 +340,7 @@ def test_embeddings_use_voyage_through_openrouter_with_a_data_policy():
 
 
 def test_a_decision_model_ranks_recall_and_no_local_model_loads():
-    # HOME-182: Jev 1.14 through OpenRouter's System One endpoint, on the
+    # HOME-182: Jev 1.16 through OpenRouter's System One endpoint, on the
     # shared key; no reranker model and no local fallback (Joe on #8147,
     # comment 6949878652).
     (deployment,) = [
@@ -350,7 +350,7 @@ def test_a_decision_model_ranks_recall_and_no_local_model_loads():
     env = {e["name"]: e.get("value", e.get("valueFrom")) for e in container["env"]}
     assert env["HINDSIGHT_API_DECISION_MODEL_PROVIDER"] == "typesafe"
     assert env["HINDSIGHT_API_DECISION_MODEL_BASE_URL"] == "https://openrouter.ai/api"
-    assert env["HINDSIGHT_API_DECISION_MODEL_MODEL"] == "typesafe/jev-1.14"
+    assert env["HINDSIGHT_API_DECISION_MODEL_MODEL"] == "typesafe/jev-1.16"
     assert env["HINDSIGHT_API_DECISION_MODEL_API_KEY"] == {
         "secretKeyRef": {"name": "hindsight-openrouter", "key": "api-key"}
     }
@@ -519,7 +519,7 @@ def test_preflight_stops_the_sync_on_a_bad_key_model_or_stored_rows(monkeypatch)
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     monkeypatch.setenv("EMBEDDINGS_MODEL", "mongodb/voyage-4-large")
-    monkeypatch.setenv("DECISION_MODEL", "typesafe/jev-1.14")
+    monkeypatch.setenv("DECISION_MODEL", "typesafe/jev-1.16")
     monkeypatch.setenv("DECISION_MODEL_BASE_URL", "https://openrouter.ai/api")
     monkeypatch.setenv("DATABASE_URL", "postgres://unused")
     monkeypatch.setattr(script, "decision_endpoints", lambda key, model: ["typesafe"])
@@ -562,7 +562,7 @@ def test_preflight_stops_the_sync_on_a_bad_key_model_or_stored_rows(monkeypatch)
         raise SystemExit(f"The decision model {model} refused: HTTP 404")
 
     monkeypatch.setattr(script, "decision_answers", refused)
-    with pytest.raises(SystemExit, match="decision model typesafe/jev-1.14 refused"):
+    with pytest.raises(SystemExit, match="decision model typesafe/jev-1.16 refused"):
         script.main()
 
     # Joe accepted two variants of one provider, because no preference can pin
