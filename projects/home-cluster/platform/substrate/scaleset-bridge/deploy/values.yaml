@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.6.0.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.7.1.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -35,6 +35,9 @@ runners:
   spawnTimeout: 300s
   wakeupTimeoutSeconds: 300
   reapInterval: 15s
+  # Qualified with substrate.clusterDomain for gVisor sandboxes that lack K8s DNS search domains.
+  extraEnv:
+    NATIVELINK_ENDPOINT: grpc://nativelink.nativelink.svc:50051
 
 substrate:
   ateApiEndpoint: api.ate-system.svc:443
@@ -48,7 +51,6 @@ substrate:
   # produced by tagRefresh (falling back to the base template golden snapshot).
   tagPrefix: bazel-rbe-t-
   actorPrefix: gh-bazel-
-  dispatchMode: dispatch
   # Qualify short .svc hostnames for gVisor sandboxes that lack K8s DNS search domains.
   clusterDomain: cluster.local
 
@@ -98,9 +100,6 @@ egress:
         - athens.nativelink.svc
       ports:
         - 3000
-
-rbe:
-  endpoint: grpc://nativelink.nativelink.svc:50051
 
 workerPool:
   # WorkerPool/bazel-rbe and its HPA stay in gvisor-fork/bazel-rbe-pool.yaml
@@ -213,8 +212,8 @@ tagRefresh:
           - athens.nativelink.svc
         ports:
           - 3000
-  rbe:
-    endpoint: grpc://nativelink-trusted.nativelink.svc:50052
+  extraEnv:
+    NATIVELINK_ENDPOINT: grpc://nativelink-trusted.nativelink.svc:50052
   # Eagerly prune superseded tags from Substrate and S3 right after the new tag
   # passes /healthz (pruneTags still skips any tag referenced by active actors).
   keepTags: 1
@@ -225,12 +224,12 @@ tagRefresh:
   tagWait: "5m"
   scheduleTimeout: "15m"
   activeDeadlineSeconds: 4500
-  # Native cold-queue gate (ate-ci-runner 0.6.0): sums live local active runner
+  # Native cold-queue gate (ate-ci-runner 0.7.1): sums live local active runner
   # actors in Substrate with any sibling releases sharing the pool via
   # Prometheus, allowing a refresh at <= 5 active runners (leaving >= 2 of 7
   # slots free alongside the 4 warm standbys), or forcing a refresh once the
-  # newest ready tag exceeds 45m so sustained PR bursts never starve trusted
-  # Action Cache freshness.
+  # newest ready tag exceeds 45m or drifts from active workers' sandbox runtime
+  # so sustained PR bursts never starve trusted Action Cache freshness.
   coldQueue:
     enabled: true
     maxIdleRunners: 5
@@ -241,11 +240,11 @@ tagRefresh:
   # >= 25% free on its root filesystem (strictly below the 78% NodeDiskCritical
   # threshold and well above kubelet's 10% DiskPressure floor, supporting both
   # LVM and raw NVMe root partitions while excluding small /boot mounts), and
-  # <= 70% sustained 5m root I/O stall (io headroom >= 0.30 on dedicated
-  # non-etcd CI workers, avoiding false skips from normal 15 GiB snapshot unpack
+  # <= 85% sustained 5m root I/O stall (io headroom >= 0.15 on dedicated
+  # non-etcd CI workers, avoiding catch-22 deadlocks during cold-Bazel I/O
   # bursts while still halting on severe thrashing). Capacity is coordinated by
-  # ate-ci-runner 0.5.13 yielding one runner slot while a maintenance actor is
-  # active so tag-refresh is not starved behind a PR backlog.
+  # ate-ci-runner 0.7.1 actively evicting an idle standby runner when a
+  # maintenance or verify actor needs a slot.
   preflight:
     prometheusUrl: http://prometheus.prometheus.svc:9090
     timeout: "10s"
@@ -257,7 +256,7 @@ tagRefresh:
         minValue: 0.25
         query: 'min(min by (node) ((container_fs_limit_bytes{id="/",device=~"/dev/mapper/ubuntu--vg-ubuntu--lv|/dev/nvme0n1p2"} - container_fs_usage_bytes{id="/",device=~"/dev/mapper/ubuntu--vg-ubuntu--lv|/dev/nvme0n1p2"}) / (container_fs_limit_bytes{id="/",device=~"/dev/mapper/ubuntu--vg-ubuntu--lv|/dev/nvme0n1p2"} > 50e9)) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
       - name: node-io-headroom
-        minValue: 0.30
+        minValue: 0.15
         query: 'min((1 - rate(container_pressure_io_stalled_seconds_total{id="/"}[5m])) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
 
 networkPolicy:
