@@ -6,9 +6,11 @@ Authentik sign-in before serving it. ArgoCD lives at
 `factory-argocd.jomcgi.dev` and keeps its own OIDC sign-in behind the edge.
 
 `web/` is an independent Vite/React package, with Astryx core and the neutral
-theme pinned to 0.7.11. Its local stylesheet carries the sheet palette and
-typography values. The app and image have no monolith build inputs. From
-`web/`:
+theme pinned to 0.7.11. `web/src/palette.generated.css` is a copy of the
+[generated site palette](../shared/design-system/tokens/survey/astryx-palette.css),
+and `palette_test` fails when the two differ. `web/src/palette.css` has the
+font, corner and shadow values. The app and image have no monolith build
+inputs. From `web/`:
 
 ```sh
 pnpm build
