@@ -16,7 +16,7 @@ flowchart LR
 | Belongs here | Goes elsewhere |
 | --- | --- |
 | A piece of the kit that Astryx lacks, as a React component | A look, or a change of one: the [kit](../kit/README.md) |
-| The type of what a caller can say, such as the seven states | A theme for Astryx: `astryx/` beside this folder |
+| The type of what a caller can say, such as the nine states | A theme for Astryx: `astryx/` beside this folder |
 | | A component that only one app needs: that app |
 
 Joe decided on 2026-12-25 that the shared React parts live here

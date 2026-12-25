@@ -36,7 +36,8 @@ Rules:
 - One series or one row is focal: the one that the claim is about. At most three series have a colour, and each has its name on the drawing.
 - Bars and columns start at zero. A missing value is a cell with the words "no data", never a zero.
 - A flow has at most 12 nodes, a verb on each edge and one focal node. For more, use steps. A flow takes the full width, not a half of div.grid.two.
-- A state is a mark with its word: Queued, Running, In review, Blocked, Failed, Merged or Shipped. Use these words only. A data-state stands only on .state and on a step.
+- A state is a mark with its word: Queued, Running, In review, Merging, Merged, Shipped, Blocked, Failed or Stopped. Use these words only. A data-state stands only on .state and on a step.
+- Merging: approved, and in the merge queue. Stopped: the work ended before it shipped, and nothing failed. A blocked item still waits. A stopped item does not.
 - A change has a sign and words, such as "+23 on last week". The recommended option says "Recommended". Colour is never the only carrier.
 - Text is short. A callout has one or two sentences. An option has at most five points for it and five against it.
 - A table has a thead with th scope="col". A number is td.num, and a sentence is td.prose. For records on a phone, use table.stack with data-label on each td.
@@ -83,7 +84,7 @@ Pieces (the templates show them in use):
 - aside.callout[data-tone="note|good|warn|bad"] > strong.callout-title, p
 - div.table-wrap[tabindex="0"][role="region"][aria-label] > table.table[.stack]
 - div.code-box > p.code-title, pre.code[tabindex="0"][role="region"][aria-labelledby] > code
-- span.state[data-state="queued|running|review|blocked|failed|merged|shipped"] holds the word of its state. The word of review is In review
+- span.state[data-state="queued|running|review|merging|merged|shipped|blocked|failed|stopped"] holds the word of its state. The word of review is In review
 - button.btn[.primary] (one primary in a page), div.seg[role="group"] > button[aria-pressed], label.toggle > input, span, label.field > span, input or select
 - footer.foot > dl.prov > div > dt, dd
 

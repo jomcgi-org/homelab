@@ -130,6 +130,8 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"state-word", kit, `<ol class="steps"><li data-state="late"><span class="step-state">Late</span></li></ol>`, `<ol><li data-state="late">x</li></ol>`},
 		{"state-word", kit, `<ol class="steps"><li data-state="failed"><span class="step-state">Failed</span></li></ol>`, `<ol class="steps"><li data-state="now"><span class="step-state">Now</span></li></ol>`},
 		{"state-word", kit, `<span class="state" data-state="done">Done</span>`, `<span class="state" data-state="shipped">Shipped</span>`},
+		{"state-word", kit, `<span class="state" data-state="merge">Merge</span>`, `<span class="state" data-state="merging">Merging</span>`},
+		{"state-word", kit, `<span class="state" data-state="cancelled">Cancelled</span>`, `<span class="state" data-state="stopped">Stopped</span>`},
 		{"state-word", kit, `<ol class="steps"><li data-state="done"><h3>Build</h3></ol>`, `<ol class="steps"><li data-state="done"><h3>Build</h3><span class="step-state">Done</span></ol>`},
 	} {
 		oneFault(t, c.page(c.bad), c.rule)
@@ -246,7 +248,7 @@ func TestAFaultTextShowsAGoodPage(t *testing.T) {
 		}
 	}
 	text := oneFault(t, kitPageWith(`<span class="state" data-state="failed"></span>`), "state-word")
-	if state := example(text, `<span .*</span>`); len(rulesOf(kitPageWith(state))) != 0 || !strings.Contains(text, "values: blocked, failed, merged, queued, review, running, shipped.") {
+	if state := example(text, `<span .*</span>`); len(rulesOf(kitPageWith(state))) != 0 || !strings.Contains(text, "values: blocked, failed, merged, merging, queued, review, running, shipped, stopped.") {
 		t.Errorf("state: text %q", text)
 	}
 	for _, link := range []string{

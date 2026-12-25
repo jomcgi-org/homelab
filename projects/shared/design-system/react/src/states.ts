@@ -3,10 +3,12 @@ export const WORDS = {
   queued: "Queued",
   running: "Running",
   review: "In review",
-  blocked: "Blocked",
-  failed: "Failed",
+  merging: "Merging",
   merged: "Merged",
   shipped: "Shipped",
+  blocked: "Blocked",
+  failed: "Failed",
+  stopped: "Stopped",
 } as const;
 
 export type StateKey = keyof typeof WORDS;
