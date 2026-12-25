@@ -24,9 +24,22 @@ const boxOf = (element) => {
   return { x0: x, x1: x + width, y0: y, y1: y + height };
 };
 const meet = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const panelsOf = (places) => places.panels?.length ?? 1;
 const nearest = (places, at) => {
   const far = places.map((place) => Math.abs(place - at));
   return far.indexOf(Math.min(...far));
+};
+
+/** The rows with the name and the date of `row`, by their index. */
+const twinsOf = (rows, { name, at }) =>
+  [...rows.keys()].filter(
+    (i) => rows[i].name === name && Object.is(rows[i].at, at),
+  );
+/** What finds row `i` again in a new drawing: its name, its date, and its place
+    among the rows that have both. */
+const keyOf = (rows, i) => {
+  const { name, at } = rows[i];
+  return { name, at, nth: twinsOf(rows, rows[i]).indexOf(i) };
 };
 
 /** What an answer says after the name of its row, the focal series first. A
@@ -95,10 +108,45 @@ function writeBox(plot, lines) {
   return { group, w, h };
 }
 
+/** The lines of a box in `room` px, with a break between two words. A number
+    stays beside the last word of its name if it fits there. */
+function wrap(plot, title, parts, room) {
+  // One px is for the sum of the rounded widths.
+  const inner = room - 2 * PAD - 1;
+  const lines = plot
+    .lines("scrub-name", title, inner)
+    .map((words) => [{ title: words }]);
+  for (const { role, gap, name, text, more } of parts) {
+    const wide = inner - (role ? MARK + 6 : 0);
+    const kind = gap ? "scrub-gap" : "scrub-number";
+    const own = name
+      ? plot.lines("scrub-part", name, wide).map((words) => ({ name: words }))
+      : [];
+    const last = own.at(-1);
+    const beside =
+      last &&
+      plot.width("scrub-part", `${last.name}\u00a0`) + plot.width(kind, text) <=
+        wide;
+    if (beside) Object.assign(last, { text, gap });
+    else
+      for (const words of plot.lines(kind, text, wide))
+        own.push({ text: words, gap });
+    if (more)
+      for (const words of plot.lines("scrub-part", more, wide))
+        own.push({ more: words });
+    // A later line starts under the first letter of the name.
+    own.forEach((line, n) =>
+      lines.push([{ ...line, [n ? "inset" : "role"]: role }]),
+    );
+  }
+  return lines;
+}
+
 /** Puts a box beside the hair at `x`, in the room of the panel. It never covers
-    `own`, the marks of its row. From the forms and the sides that have room, it
-    takes the first one that covers no other text, or the fewest. Returns the box
-    and the texts that it covers. */
+    `own`, the marks of its row. From the forms and the sides that stay in the
+    drawing, it takes the first one that covers no other text, or the fewest.
+    With no such form, the box moves into the drawing and can stand on the hair.
+    Returns the box and the texts that it covers. */
 function drawBox(plot, x, room, own, title, parts) {
   const texts = [...plot.text.children].map((element) => {
     // A line of text is higher than its letters.
@@ -114,41 +162,80 @@ function drawBox(plot, x, room, own, title, parts) {
     [[head], ...parts.map((part) => [part])],
     [[head], ...apart],
   ].slice(0, parts.length ? 3 : 1);
+  /** The box with these lines at one side, and `from`, its edge at the hair. */
+  const place = (side, lines) => {
+    const { group, w, h } = writeBox(plot, lines);
+    const low = Math.max(0, Math.floor(plot.H - h) - 1);
+    const y0 = Math.min(Math.round(room.y0), low) + 0.5;
+    const at = (from) => {
+      const x0 = side > 0 ? from : from - w;
+      return { x0, x1: x0 + w, y0, y1: y0 + h };
+    };
+    let from = x + side * GAP;
+    // The far edge of each mark that it meets, and then again.
+    for (let mark; (mark = own.find((each) => meet(at(from), each)));)
+      from = side > 0 ? mark.x1 + NEAR : mark.x0 - NEAR;
+    const box = at(from);
+    const under = texts.filter((text) => meet(box, text));
+    const cost =
+      under.length + (box.x0 < room.x0 || box.x1 > room.x1 ? 100 : 0);
+    const out = Math.max(0, -box.x0) + Math.max(0, box.x1 - plot.W);
+    return { group, box, w, from, under, cost, out };
+  };
   const tries = forms.flatMap((lines) =>
-    [1, -1].map((side) => {
-      const { group, w, h } = writeBox(plot, lines);
-      const y0 = Math.round(room.y0) + 0.5;
-      const at = (from) => {
-        const x0 = side > 0 ? from : from - w;
-        return { x0, x1: x0 + w, y0, y1: y0 + h };
-      };
-      let box = at(x + side * GAP);
-      // The far edge of each mark that it meets, and then again.
-      for (let mark; (mark = own.find((each) => meet(box, each)));)
-        box = at(side > 0 ? mark.x1 + NEAR : mark.x0 - NEAR);
-      const under = texts.filter((text) => meet(box, text));
-      const out = (x0, x1) => box.x0 < x0 || box.x1 > x1;
-      const cost =
-        under.length +
-        (out(room.x0, room.x1) ? 100 : 0) +
-        (out(0, plot.W) ? 1000 : 0);
-      return { group, box, under, cost };
-    }),
+    [1, -1].map((side) => place(side, lines)),
   );
-  const [best, ...rest] = tries.sort((a, b) => a.cost - b.cost);
-  for (const { group } of rest) group.remove();
-  const { x0, y0 } = best.box;
-  best.group.setAttribute("transform", `translate(${x0.toFixed(2)} ${y0})`);
-  return { group: best.group, under: best.under };
+  // The last form has the room of the wider side. A mark of the row can take a
+  // part of that room, and then the lines break again.
+  const side = x > plot.W / 2 ? -1 : 1;
+  for (let from = x + side * GAP; ;) {
+    const wide = side > 0 ? plot.W - from : from;
+    const last = place(side, wrap(plot, title, parts, wide));
+    if (!last.out || side * (last.from - from) <= 0) {
+      tries.push(last);
+      break;
+    }
+    last.group.remove();
+    from = last.from;
+  }
+
+  const inside = tries.filter(({ out }) => !out);
+  const [best] = inside.length
+    ? inside.sort((a, b) => a.cost - b.cost)
+    : tries.sort((a, b) => a.out - b.out);
+  for (const { group } of tries) if (group !== best.group) group.remove();
+  const { box, w } = best;
+  if (best.out) {
+    box.x0 = Math.min(Math.max(box.x0, 0), plot.W - w);
+    box.x1 = box.x0 + w;
+    best.under = texts.filter((text) => meet(box, text));
+  }
+  best.group.setAttribute(
+    "transform",
+    `translate(${box.x0.toFixed(2)} ${box.y0})`,
+  );
+  return best.under;
 }
 
-/** Draws the answer of row `i`, and returns the function that takes it away. */
+/** Draws the answer of row `i`. Returns its words, and the function that takes
+    it away. */
 function drawAnswer(chart, drawn, i, panel) {
+  const undo = [];
+  const clear = () => undo.forEach((back) => back());
+  try {
+    return { words: putAnswer(chart, drawn, i, panel, undo), clear };
+  } catch (error) {
+    clear();
+    throw error;
+  }
+}
+
+/** Draws the answer of row `i` and returns its words. `undo` gets a function for
+    each change. */
+function putAnswer(chart, drawn, i, panel, undo) {
   const { plot, data, places } = drawn;
   const { at, marks = [], points = [] } = places.rows[i];
-  const undo = [];
   const keep = (element) => undo.push(() => element.remove());
-
   const mark = (element, key) => {
     element.dataset[key] = "";
     undo.push(() => delete element.dataset[key]);
@@ -215,24 +302,27 @@ function drawAnswer(chart, drawn, i, panel) {
     const room = { x0: left, x1: left + width, y0 };
     // The heads of the panels have the numbers.
     const shown = places.panels ? [] : parts;
-    const box = drawBox(plot, hair(left), room, own, name, shown);
-    keep(box.group);
+    undo.push(() => {
+      for (const box of plot.svg.querySelectorAll(".scrub")) box.remove();
+    });
+    const under = drawBox(plot, hair(left), room, own, name, shown);
     // A text that shows in part can be read as another number.
-    for (const { element } of box.under) mark(element, "under");
+    for (const { element } of under) mark(element, "under");
   }
 
-  return {
-    words: [name, ...parts.map(wordsOf)].join(" \u00b7 "),
-    clear: () => undo.forEach((back) => back()),
-  };
+  return [name, ...parts.map(wordsOf)].join(" \u00b7 ");
 }
 
 // The page has one answer at a time, so one piece has the charts of the page.
 Kit.piece("body", (body) => {
   /** The last drawing of each chart: the detail of its kit:draw. */
   const drawings = new WeakMap();
-  /** `held` is false for a peek, and else "pointer" or "keys". */
+  /** The answer of the page: `{ chart, i, key, panel, held, clear }`. `held` is
+      false for a peek, and else "pointer" or "keys". */
   let answer = null;
+  /** The pointer that is down on a plot, from its `id` and `type` to its lift.
+      `before` is the answer at its start. `drag` says that it changes the
+      answer, and `ended` that it changes nothing more. */
   let press = null;
   const voice = document.createElement("p");
   voice.className = "chart-status";
@@ -251,11 +341,35 @@ Kit.piece("body", (body) => {
     const same = answer?.chart === chart && answer.held === held;
     if (same && answer.i === i && answer.panel === panel) return;
     answer?.clear();
-    const drawn = drawings.get(chart);
-    const { name } = drawn.data.rows[i];
-    const made = drawAnswer(chart, drawn, i, panel);
-    answer = { chart, i, name, panel, held, clear: made.clear };
-    say(held ? made.words : "");
+    answer = null;
+    let words = "";
+    try {
+      const drawn = drawings.get(chart);
+      const made = drawAnswer(chart, drawn, i, panel);
+      const key = keyOf(drawn.data.rows, i);
+      answer = { chart, i, key, panel, held, clear: made.clear };
+      if (held) words = made.words;
+    } finally {
+      say(words);
+    }
+  }
+  /** Shows an earlier answer in the last drawing of its chart, or none when that
+      drawing does not have the row. */
+  function showAgain(earlier) {
+    const { chart, key, panel, held } = earlier ?? {};
+    const { data, places, paper } = drawings.get(chart) ?? {};
+    const rows = places && !paper ? data.rows : [];
+    const i = twinsOf(rows, key ?? {})[key?.nth];
+    if (i === undefined) release();
+    // A new drawing can have fewer panels.
+    else show(chart, i, Math.min(panel, panelsOf(places) - 1), held);
+  }
+
+  /** Ends the press with no tap. A drag gives back the answer before it. */
+  function end() {
+    const { drag, before } = press;
+    Object.assign(press, { drag: false, ended: true });
+    if (drag) showAgain(before);
   }
 
   /** The row at a pointer. A drag stays in the panel in which it started. */
@@ -275,7 +389,8 @@ Kit.piece("body", (body) => {
         off(y, each.top, each.y1),
       ),
     );
-    const panel = from ?? far.indexOf(Math.min(...far));
+    const near = from ?? far.indexOf(Math.min(...far));
+    const panel = Math.min(near, far.length - 1);
     return { i: nearest(ats, x - places.panels[panel].x), panel };
   }
 
@@ -284,47 +399,57 @@ Kit.piece("body", (body) => {
     area.setAttribute("role", "group");
     const ready = () => Boolean(drawings.get(chart).places);
     const mine = () => answer?.chart === chart;
-    const finger = (event) => event.pointerType === "touch";
-    const peek = (event) => {
-      const { i, panel } = placeOf(chart, event);
-      show(chart, i, panel, false);
-    };
+    const own = (event) =>
+      press?.chart === chart && press.id === event.pointerId;
 
     area.addEventListener("pointerdown", (event) => {
+      const { pointerId: id, pointerType: type, clientX, clientY } = event;
+      if (press) {
+        end();
+        // Two fingers are a gesture of the browser. A new first pointer of the
+        // same type shows that the page did not get the lift.
+        if (!event.isPrimary || type !== press.type) return;
+        press = null;
+      }
       if (!ready() || !event.isPrimary || event.button) return;
-      area.setPointerCapture(event.pointerId);
-      const { clientX, clientY } = event;
-      press = { chart, clientX, clientY, ...placeOf(chart, event) };
+      area.setPointerCapture(id);
+      const { panel } = placeOf(chart, event);
+      press = { chart, id, type, clientX, clientY, panel, before: answer };
     });
     area.addEventListener("pointermove", (event) => {
-      if (!ready() || !event.isPrimary) return;
-      if (press?.chart !== chart) {
+      const mouse = event.pointerType === "mouse";
+      // The page did not get the lift of this mouse.
+      if (press?.id === event.pointerId && mouse && !event.buttons)
+        press = null;
+      if (!ready()) return;
+      if (!press) {
         // A held answer stays, in this chart and in each other one.
-        if (!finger(event) && !answer?.held) peek(event);
+        if (event.pointerType === "touch" || answer?.held) return;
+        const { i, panel } = placeOf(chart, event);
+        show(chart, i, panel, false);
         return;
       }
-      const [dx, dy] = ["clientX", "clientY"].map((key) =>
-        Math.abs(event[key] - press[key]),
-      );
+      if (!own(event) || press.ended) return;
       if (!press.drag) {
+        const [dx, dy] = ["clientX", "clientY"].map((key) =>
+          Math.abs(event[key] - press[key]),
+        );
         if (Math.max(dx, dy) <= DRAG) return;
-        // The browser scrolls the page with a finger that goes up or down.
-        if (finger(event) && dy >= dx) press = null;
-        else press.drag = true;
+        // The browser scrolls the page with a finger or a pen that goes up or
+        // down.
+        if (!mouse && dy >= dx) return end();
+        press.drag = true;
       }
-      if (!press) return;
       const { i, panel } = placeOf(chart, event, press.panel);
       show(chart, i, panel, "pointer");
     });
-    area.addEventListener("pointerup", () => {
-      if (press?.chart !== chart) return;
-      const { drag, i, panel } = press;
-      press = null;
-      if (drag || !ready()) return;
+    area.addEventListener("pointerup", (event) => {
+      if (!own(event)) return;
+      if (press.drag || press.ended || !ready()) return;
+      const { i, panel } = placeOf(chart, event, press.panel);
       if (mine() && answer.held && answer.i === i) release();
       else show(chart, i, panel, "pointer");
     });
-    area.addEventListener("pointercancel", () => (press = null));
     area.addEventListener("pointerleave", () => {
       if (mine() && !answer.held) release();
     });
@@ -344,22 +469,33 @@ Kit.piece("body", (body) => {
         End: last,
       }[event.key];
       if (to === undefined) return;
-      event.preventDefault();
+      // At an end, the arrow that goes on scrolls the page.
+      const stays = event.key.startsWith("Arrow") && to === at;
+      if (!stays) event.preventDefault();
       show(chart, to, mine() ? answer.panel : 0, "keys");
     });
     area.addEventListener("blur", () => {
       // A window that loses the focus keeps the plot as its active element.
-      if (mine() && answer.held === "keys" && document.activeElement !== area)
-        release();
+      if (document.activeElement === area) return;
+      const { before } = press ?? {};
+      if (before?.chart === chart && before.held === "keys")
+        press.before = null;
+      if (mine() && answer.held === "keys") release();
     });
   }
 
-  document.addEventListener("kit:draw", (event) => {
-    const [chart, { data, places, paper }] = [event.target, event.detail];
+  function drawn({ target: chart, detail }) {
+    const { places, paper } = detail;
     const area = chart.querySelector(".chart-plot");
     const first = places && !area.hasAttribute("tabindex");
-    drawings.set(chart, event.detail);
-    if (first) bind(chart, area);
+    drawings.set(chart, detail);
+    if (first) {
+      bind(chart, area);
+      // An event of a chart that is out of the page does not reach the document.
+      chart.addEventListener("kit:draw", (event) => {
+        if (!chart.isConnected) drawn(event);
+      });
+    }
     if (places && !voice.isConnected) body.append(voice);
     // A plot with no touch has no role, so it takes no label.
     const claim = chart.closest(".figure")?.querySelector(".claim");
@@ -368,25 +504,37 @@ Kit.piece("body", (body) => {
         "aria-label",
         textOf(claim ?? chart.querySelector("caption") ?? chart),
       );
+    // With its rows gone, an answer does not come back.
+    if ((!places || paper) && press?.before?.chart === chart)
+      press.before = null;
     if (answer?.chart !== chart) return;
-    const { i, name, panel, held } = answer;
-    const rows = places && !paper ? data.rows : [];
-    const to =
-      rows[i]?.name === name ? i : rows.findIndex((row) => row.name === name);
-    if (to < 0) release();
-    else {
-      answer.clear();
-      answer = null;
-      show(chart, to, panel, held);
-    }
-  });
+    const was = answer;
+    answer.clear();
+    answer = null;
+    showAgain(was);
+  }
+  document.addEventListener("kit:draw", drawn);
+  for (const type of ["pointercancel", "lostpointercapture"])
+    document.addEventListener(type, (event) => {
+      // After a lift, the press is gone.
+      if (press?.id !== event.pointerId) return;
+      end();
+      press = null;
+    });
   document.addEventListener("pointerup", (event) => {
-    if (answer?.held && !event.button && !answer.chart.contains(event.target))
-      release();
+    const { ended } = press ?? {};
+    if (press?.id === event.pointerId) press = null;
+    // The lift of a scroll or of a second finger is no tap outside.
+    if (press || ended || !event.isPrimary || event.button) return;
+    if (answer?.held && !answer.chart.contains(event.target)) release();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !answer) return;
+    if (event.key !== "Escape" || event.defaultPrevented || !answer?.held)
+      return;
     event.preventDefault();
-    release();
+    if (press?.drag) {
+      press.before = null;
+      end();
+    } else release();
   });
 });

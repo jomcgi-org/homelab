@@ -12,8 +12,8 @@
 
    README.md, "Touch", has the rules. */
 .chart-plot {
-  /* A finger that goes up or down scrolls the page. */
-  touch-action: pan-y;
+  /* A finger that goes up or down scrolls the page, and two fingers zoom it. */
+  touch-action: pan-y pinch-zoom;
   -webkit-tap-highlight-color: transparent;
   /* A drag of a mouse reads the chart and selects no text. */
   user-select: none;

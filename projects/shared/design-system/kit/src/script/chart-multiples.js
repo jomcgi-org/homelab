@@ -9,17 +9,8 @@ const LINE = 20;
 const UNDER = 10;
 /** The half width of the last point. */
 const POINT = 5;
-
-/** The words of a text in lines of `room` px or less. */
-function linesOf(text, room, width) {
-  const lines = [];
-  for (const word of text.split(" ")) {
-    const longer = lines.length && `${lines.at(-1)} ${word}`;
-    if (longer && width(longer) <= room) lines[lines.length - 1] = longer;
-    else lines.push(word);
-  }
-  return lines;
-}
+/** The most texts of a panel that it measures. */
+const MOST = 24;
 
 function drawPanels(p, d, { known, stepFor }) {
   const { rows, focal, unit } = d;
@@ -38,18 +29,21 @@ function drawPanels(p, d, { known, stepFor }) {
       const own = role["data-role"] === "focal" && unit && known(v);
       return rows[i].texts[k] + (own ? ` ${unit}` : "");
     });
-    const width = (words) => p.measure("series-label", words, role).w;
-    // The head has room for the text of each row: a touch puts it there.
-    const taken =
-      Math.max(...texts.map((text) => p.measure("value", text, role).w)) + 10;
-    const word = Math.max(...name.split(" ").map(width));
+    // The head has room for the text of each row: a touch puts it there. The
+    // digits have one width, so of many texts the longest are the widest.
+    const longest = [...new Set(texts)]
+      .sort((a, b) => b.length - a.length)
+      .slice(0, MOST);
+    const widest = (kind, all) =>
+      Math.max(...all.map((text) => p.measure(kind, text, role).w));
+    const taken = widest("value", longest) + 10;
+    const word = widest("series-label", name.split(" "));
     return {
       name,
       values,
       last,
       role,
       texts,
-      width,
       taken,
       least: word + taken,
     };
@@ -65,7 +59,12 @@ function drawPanels(p, d, { known, stepFor }) {
     console.error(`No place for the names ${d.labels.join(", ")}`);
   const wide = (p.W - GAP * (columns - 1)) / columns;
   for (const panel of panels)
-    panel.lines = linesOf(panel.name, wide - panel.taken, panel.width);
+    panel.lines = p.lines(
+      "series-label",
+      panel.name,
+      wide - panel.taken,
+      panel.role,
+    );
   // The plots of one lane start on one line, under its longest name.
   let bottom = -GAP;
   const floors = Array.from({ length: lanes }, (_, lane) => {
@@ -158,11 +157,11 @@ function drawPanels(p, d, { known, stepFor }) {
   const from = free * (wide + GAP);
   const names = [rows[0].name, rows.at(-1).name].join(" to ");
   const high = `0 to ${hi.toLocaleString("en")}${unit ? ` ${unit}` : ""}`;
-  const said = linesOf(
+  const said = p.lines(
+    "scale",
     // The numbers of the scale stay on one line.
     `Each panel: ${names}, ${high.replaceAll(" ", "\u00a0")}`,
     p.W - from,
-    (words) => p.width("scale", words),
   );
   const end = free ? bottom - 6 : bottom + GAP + 6 + LINE * (said.length - 1);
   said.forEach((text, n) =>
