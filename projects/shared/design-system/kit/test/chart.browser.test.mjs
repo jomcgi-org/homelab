@@ -565,7 +565,11 @@ test("a ranked bar has its whole name and its value, and one has the unit", asyn
     assert.equal(whole(labels.map(({ text }) => text)), whole(names));
     assert.deepEqual(
       of("value").map(({ text }) => text),
-      ["12,345.67 queue hours", "7100", "no data", "0"],
+      ["12,345.67 queue hours", "7100", "0"],
+    );
+    assert.deepEqual(
+      of("gap").map(({ text }) => text),
+      ["no data"],
     );
     assert.deepEqual(
       marks.map(({ role }) => role),
@@ -573,7 +577,59 @@ test("a ranked bar has its whole name and its value, and one has the unit", asyn
     );
     // On a phone the names stand over their bars.
     assert.equal(labels.length > names.length, width === 390);
-    assert.equal(marks[0].x === 0, width === 390);
+    // A name with no space breaks after a slash, and not in a word.
+    const path = names.find((each) => each.includes("/"));
+    const lines = labels.map(({ text }) => text);
+    lines.splice(
+      0,
+      lines.findIndex((text) => text.includes("/")),
+    );
+    while (lines.join("").length > path.length) lines.pop();
+    assert.equal(lines.join(""), path);
+    assert.equal(lines.length > 1, width === 390);
+    assert.ok(lines.slice(0, -1).every((line) => line.endsWith("/")));
+  }
+});
+
+test("the frames of a pair start and end on one line, and each source follows", async () => {
+  const tab = await openPage(REPORT, { width: 1360 });
+  const pairs = await tab.evaluate(() =>
+    [...document.querySelectorAll(".grid.two")].map((pair) =>
+      [...pair.querySelectorAll(":scope > .figure")].map((figure) => {
+        const frame = figure
+          .querySelector(".chart-plot")
+          .getBoundingClientRect();
+        const drawing = figure
+          .querySelector(".chart-svg")
+          .getBoundingClientRect();
+        const source = figure.querySelector(".source").getBoundingClientRect();
+        return {
+          top: frame.top,
+          bottom: frame.bottom,
+          height: drawing.height,
+          lean: drawing.top - frame.top - (frame.bottom - drawing.bottom),
+          gap: source.top - frame.bottom,
+        };
+      }),
+    ),
+  );
+  await tab.context().close();
+  const near = (a, b) => Math.abs(a - b) < 0.75;
+  // One pair of the page has a drawing that is shorter than the other one.
+  assert.ok(pairs.some(([a, b]) => Math.abs(a.height - b.height) > 40));
+  for (const [a, b] of pairs) {
+    assert.ok(
+      near(a.top, b.top) && near(a.bottom, b.bottom),
+      "one frame is longer",
+    );
+    assert.ok(
+      near(a.gap, b.gap) && a.gap < 20,
+      "a source line is far from its frame",
+    );
+    assert.ok(
+      near(a.lean, 0) && near(b.lean, 0),
+      "a drawing is not in the middle",
+    );
   }
 });
 
