@@ -1,13 +1,18 @@
 /* Figure: figure.figure > figcaption.claim, a chart, p.source. The claim is the
-   finding in 8 to 14 words, with its numbers. The source line holds the
-   source, the metric, the units and the dates. Two figures side by side on a
-   wide page: div.grid.two > figure.figure. */
+   finding in 8 to 14 words, with its numbers. An em in it holds the key
+   numbers. The source line holds the source, the metric, the units and the
+   dates. Two figures side by side on a wide page: div.grid.two >
+   figure.figure. */
 /* The look that a page with base.css gives these elements too. */
 :where(.figure) {
   overflow-wrap: break-word;
 }
 :where(.claim) {
   box-sizing: border-box;
+}
+:where(.claim em) {
+  font-style: normal;
+  font-weight: 600;
 }
 :where(.source) {
   margin: 0;

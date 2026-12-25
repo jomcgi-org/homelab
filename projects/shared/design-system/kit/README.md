@@ -121,11 +121,12 @@ for running text gives that text more:
 | Piece | Place | The piece gives |
 | --- | --- | --- |
 | `page` | A `p`, `ul` or `ol` with no class, and an `h3`, in `div.section-body` | The space between them, the markers of the list, a link |
-| `hero` | `p.lede` | An `em`, a link |
+| `hero` | The `h1` and `p.lede` | An `em`, a link |
 | `callout` | Its `p` | No margin, a link |
 | `spec`, `foot`, `table` | A `dd` or a cell | No margin on a `p`, a link |
 | `compare` | `p.option-sub` and the `li` | A link |
 | `steps`, `timeline` | The `p` | A link |
+| `figure` | `figcaption.claim` | An `em` |
 | `figure`, `key`, `rows`, `part` | `p.source`, `td.prose`, a row and `p.more`, `p.why` | A link |
 
 A link has the colour of its text, a line and the focus ring of the kit.

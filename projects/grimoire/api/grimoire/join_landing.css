@@ -246,6 +246,10 @@
   :where(.kicker, .lede, .meta dd) {
     text-wrap: pretty;
   }
+  :where(.hero h1 em) {
+    font-style: normal;
+    font-weight: 600;
+  }
   :where(.hero a) {
     color: inherit;
     text-decoration-line: underline;
