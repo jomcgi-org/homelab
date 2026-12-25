@@ -111,9 +111,62 @@
     background-clip: content-box;
   }
 
-  /* Plotted: a column grows from its foot, a bar from its left end, and a point
-     from its middle. */
   &[data-motion="plotted"] {
+    /* Arrive: the blocks of the first screen come in reading order, the h1
+       first. It needs no script. The last one is there at 350 ms. */
+    @media (prefers-reduced-motion: no-preference) {
+      .hero > *,
+      .section:nth-of-type(-n + 2) > .section-head,
+      .section:nth-of-type(-n + 2)
+        > .section-body
+        > :not(.answer, .why, .fail, .chart) {
+        animation: arrive var(--m-base) var(--e-out) var(--at, 150ms) backwards;
+
+        /* With no animation here, the page would arrive again after paper. */
+        @media print {
+          animation-duration: 0s;
+          animation-delay: 0s;
+        }
+      }
+    }
+    .hero > h1 {
+      --at: 0ms;
+    }
+    .hero > .kicker {
+      --at: 30ms;
+    }
+    .hero > .lede {
+      --at: 60ms;
+    }
+    .hero > .meta {
+      --at: 90ms;
+    }
+    .section:nth-of-type(1) > .section-head {
+      --at: 120ms;
+    }
+
+    /* Count: the digits of a number that rolls. They are no text of the page. */
+    .roll {
+      overflow-y: clip;
+    }
+    .roll > span {
+      position: relative;
+      display: inline-block;
+      white-space: pre;
+
+      &::before {
+        content: attr(data-text);
+      }
+      &[data-way]::after {
+        content: attr(data-way);
+        position: absolute;
+        bottom: 100%;
+        left: 0;
+      }
+    }
+
+    /* A column grows from its foot, a bar from its left end, and a point from
+       its middle. */
     .chart-marks,
     .bar {
       transform-box: fill-box;
@@ -123,5 +176,12 @@
       transform-box: fill-box;
       transform-origin: center;
     }
+  }
+}
+/* A block of the first screen comes from 6 px under its place. */
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
   }
 }
