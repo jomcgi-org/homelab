@@ -1,0 +1,154 @@
+/* Flow: figure.figure > figcaption.claim, ol.flow, table.key. The list
+   starts and ends with a node, and an edge stands between two nodes. It
+   has at most 12 nodes.
+     li.node[data-role="focal|future"] > span.node-no, span.node-name,
+       span.node-note. One node is focal, and its note says why it matters.
+     li.edge > span, the verb.
+     li.group[aria-label] > ol, a boundary with nodes and edges of its own.
+   The parts run from top to bottom. On a wide page they run from left to right
+   and wrap. A boundary with more than three nodes keeps its own from top to
+   bottom. */
+.flow,
+.group > ol {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.node {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  align-content: center;
+  column-gap: calc(var(--u) * 2);
+  min-height: 44px;
+  padding: calc(var(--u) * 2) calc(var(--u) * 3);
+}
+.node-no {
+  grid-row: 1 / span 2;
+}
+.node :is(.node-name, .node-note) {
+  grid-column: 2;
+  line-height: 1.35;
+}
+.node > .node-name:first-child,
+.node > .node-name:first-child + .node-note {
+  grid-column: 1 / -1;
+}
+
+/* An edge: a line (::before), its arrow head (::after) and its verb. Both are
+   borders, because paper leaves out a background. */
+.edge {
+  --line-at: calc(var(--u) * 5);
+  position: relative;
+  display: grid;
+  align-items: center;
+  min-height: 2.5rem;
+  padding-left: calc(var(--line-at) + var(--u) * 4);
+  font-size: var(--fact-size);
+  line-height: 1.2;
+}
+.edge::before,
+.edge::after {
+  content: "";
+  position: absolute;
+  border: 0 solid transparent;
+}
+.edge::before {
+  inset: 0 auto 6px var(--line-at);
+  border-left: var(--rule-strong) solid var(--edge);
+}
+.edge::after {
+  bottom: 0;
+  left: calc(var(--line-at) + var(--rule-strong) / 2 - 5px);
+  border-width: 8px 5px 0;
+  border-top-color: var(--edge);
+}
+
+.group {
+  padding: calc(var(--u) * 2) calc(var(--u) * 3) calc(var(--u) * 3);
+}
+.group::before {
+  content: attr(aria-label);
+  /* The list item has this name already, so it is silent here. */
+  content: attr(aria-label) / "";
+  display: block;
+  margin-bottom: calc(var(--u) * 2);
+  font-size: var(--fact-size);
+  line-height: 1.35;
+}
+
+/* The claim of a figure that holds a flow. */
+.figure:has(> .flow) {
+  margin: 0;
+}
+.figure:has(> .flow) > .claim {
+  max-width: 56ch;
+  margin-bottom: calc(var(--u) * 4);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+/* Left to right. The columns are pairs of a node and an edge, and a boundary
+   fills an odd number of them. So each row starts with a node, and the arrow
+   at the end of a row points on to the next one. The widths are in rem, so they
+   follow the text size of the reader. */
+@container page (width >= 47.5rem) {
+  .flow {
+    grid-template-columns: repeat(3, auto minmax(5.5rem, 1fr));
+    row-gap: calc(var(--u) * 6);
+    align-items: center;
+  }
+  .group:has(> ol > :nth-child(3)) {
+    grid-column: span 3;
+  }
+  .group:has(> ol > :nth-child(5)) {
+    grid-column: span 5;
+  }
+  .group:has(> ol > :nth-child(6)) {
+    grid-column: auto;
+  }
+  .group:not(:has(> ol > :nth-child(6))) {
+    position: relative;
+    display: grid;
+    grid-template-columns: subgrid;
+    padding-block: calc(var(--u) * 9);
+  }
+  .group:not(:has(> ol > :nth-child(6)))::before {
+    position: absolute;
+    top: calc(var(--u) * 2);
+    left: calc(var(--u) * 3);
+  }
+  .group:not(:has(> ol > :nth-child(6))) > ol {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+  }
+  /* The verb stands over the line. */
+  :is(.flow, .group:not(:has(> ol > :nth-child(6))) > ol) > .edge {
+    grid-template-rows: 1fr 1fr;
+    min-height: 3.5rem;
+    padding: 0 calc(var(--u) * 2);
+    text-align: center;
+  }
+  :is(.flow, .group:not(:has(> ol > :nth-child(6))) > ol) > .edge > span {
+    align-self: end;
+    padding-bottom: calc(var(--u) * 1.5);
+  }
+  :is(.flow, .group:not(:has(> ol > :nth-child(6))) > ol) > .edge::before {
+    inset: calc(50% - var(--rule-strong) / 2) 10px auto calc(var(--u) * 1);
+    border-width: var(--rule-strong) 0 0;
+    border-top-color: var(--edge);
+  }
+  :is(.flow, .group:not(:has(> ol > :nth-child(6))) > ol) > .edge::after {
+    inset: calc(50% - 5px) calc(var(--u) * 1) auto auto;
+    border-width: 5px 0 5px 8px;
+    border-color: transparent;
+    border-left-color: var(--edge);
+  }
+}
+@container page (width >= 67.5rem) {
+  .flow {
+    grid-template-columns: repeat(4, auto minmax(5.5rem, 1fr));
+  }
+}

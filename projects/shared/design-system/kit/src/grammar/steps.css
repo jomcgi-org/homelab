@@ -1,0 +1,55 @@
+/* A route in ink. Done is a full disc, now is a double ring, and next is a
+   dashed ring. The way still to go is dashed too. Only the current step has
+   weight. */
+.steps > li::before {
+  border: var(--rule) solid var(--ink);
+  border-radius: 50%;
+}
+.steps > li[data-state="done"]::before {
+  color: var(--ground);
+  background: var(--ink);
+  /* A browser leaves out a background on paper, and this one is the mark. */
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.steps > li[data-state="now"]::before {
+  font-weight: 600;
+  border-width: var(--rule-strong);
+  outline: var(--rule-strong) solid var(--ink);
+  outline-offset: 2px;
+}
+.steps > li[data-state="next"]::before {
+  border-color: var(--line);
+  border-style: dashed;
+}
+.steps > li::after {
+  border: 0 solid var(--edge);
+  border-left-width: var(--rule-strong);
+}
+.steps > li:not([data-state="done"])::after {
+  border-style: dashed;
+}
+.steps > li:not([data-state="now"]) > h3 {
+  font-weight: 400;
+}
+.steps > li > p {
+  font: italic 400 var(--read-size) / 1.5 var(--font-note);
+}
+.step-state {
+  color: var(--ink2);
+}
+.steps > li[data-state="now"] > .step-state {
+  font-weight: 600;
+  color: var(--ink);
+}
+@container page (width >= 67.5rem) {
+  .steps > li::after {
+    border-width: var(--rule-strong) 0 0;
+  }
+}
+
+@media print {
+  .steps > li {
+    break-inside: avoid;
+  }
+}

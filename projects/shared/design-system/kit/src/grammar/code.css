@@ -1,0 +1,5 @@
+.code {
+  background: var(--band);
+  border: var(--rule) solid var(--edge);
+  border-radius: var(--r-control);
+}

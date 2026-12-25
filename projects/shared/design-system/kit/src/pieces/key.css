@@ -1,0 +1,36 @@
+/* Key: table.key > thead (Key, Part), tbody > tr > th[scope="row"] >
+   span.node-no, td.prose. It stands under a flow and gives each number its
+   part. The head is for assistive technology. */
+.key {
+  width: 100%;
+  max-width: var(--measure);
+  margin-top: calc(var(--u) * 4);
+  border-collapse: collapse;
+  font-size: var(--fact-size);
+  line-height: 1.45;
+}
+.key thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.key tbody :is(th, td) {
+  padding: calc(var(--u) * 2) 0;
+  text-align: left;
+  vertical-align: baseline;
+  border-bottom: var(--rule) solid var(--hairline);
+}
+.key tbody th {
+  width: 2.25rem;
+}
+.key td.prose {
+  text-wrap: pretty;
+}
+
+@media print {
+  .key tr {
+    break-inside: avoid;
+  }
+}

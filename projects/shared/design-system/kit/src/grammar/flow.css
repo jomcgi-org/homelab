@@ -1,0 +1,55 @@
+/* The flow stands in a neatline, as each figure does. A node is ink on the
+   ground. The focal one has a thicker border in its hue, and a heavier name. */
+.flow {
+  margin-inline: calc(var(--out) * -1);
+  padding: calc(var(--u) * 5) calc(var(--out) - var(--rule-strong));
+  border: var(--rule-strong) solid var(--ink);
+  outline: var(--rule) solid var(--line);
+  outline-offset: -6px;
+}
+.node {
+  border: var(--rule) solid var(--line);
+  border-radius: var(--r-control);
+}
+.node[data-role="future"] {
+  border-style: dashed;
+}
+.node[data-role="focal"] {
+  border: var(--rule-strong) solid var(--focal);
+}
+.node[data-role="focal"] .node-name {
+  font-weight: 600;
+}
+.node-note {
+  font: italic 400 0.9375rem / 1.35 var(--font-note);
+}
+/* The number of a callout: the same mark on the node and in the key. */
+.node-no {
+  display: inline-grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  font-size: var(--fact-size);
+  font-weight: 600;
+  line-height: 1;
+  border: var(--rule) solid var(--ink);
+  border-radius: 50%;
+}
+.edge {
+  color: var(--ink2);
+}
+.group {
+  border: var(--rule) solid var(--edge);
+  border-radius: var(--r-control);
+}
+.group::before {
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+@media print {
+  .node,
+  .group {
+    break-inside: avoid;
+  }
+}

@@ -1,0 +1,22 @@
+/* Each event is a dot, as a spot height is, on a hairline. */
+.timeline > li::before {
+  border-radius: 50%;
+  background: var(--ink);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.timeline > li::after {
+  border-left: var(--rule) solid var(--hairline);
+}
+.timeline time {
+  color: var(--ink2);
+}
+.timeline > li > p {
+  font: italic 400 var(--read-size) / 1.5 var(--font-note);
+}
+
+@media print {
+  .timeline > li {
+    break-inside: avoid;
+  }
+}
