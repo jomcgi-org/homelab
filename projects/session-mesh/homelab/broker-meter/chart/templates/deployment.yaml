@@ -39,6 +39,9 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - {{ printf "--listen=:%d" (int .Values.service.port) | quote }}
+            {{- if .Values.metrics.enabled }}
+            - {{ printf "--metrics-listen=:%d" (int .Values.metrics.port) | quote }}
+            {{- end }}
             - --tls-cert=/etc/broker-meter/tls/tls.crt
             - --tls-key=/etc/broker-meter/tls/tls.key
             - --jwks-file=/etc/broker-meter/jwks/jwks.json
@@ -64,6 +67,11 @@ spec:
             - name: grpc
               containerPort: {{ .Values.service.port }}
               protocol: TCP
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
           readinessProbe:
             tcpSocket:
               port: grpc

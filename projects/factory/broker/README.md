@@ -85,7 +85,9 @@ Before you turn it on:
 
 1. Fund `tenant=<tenant>` and `tenant=<tenant>/atespace=<atespace>` in
    `factory_v2.mesh_meter_accounts` with a new migration for each atespace that
-   makes model calls. A missing row refuses the call. A budget does not refill.
+   makes model calls. A missing row refuses the call. Set `daily_budget` too:
+   `broker-meter` tops up the row to that amount once per UTC day, and a row
+   with zero never refills.
 2. Map the ServiceAccount of the broker to a mesh zone in `ate-bridge`, and list
    that zone in `extensions.meter.chargeTokenMintZones` of `session-mesh`.
 3. List the ServiceAccount in `tokenReview.brokerCallers` of `broker-meter`.

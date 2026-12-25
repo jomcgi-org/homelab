@@ -34,7 +34,11 @@ var (
 	modelName      = regexp.MustCompile("^[a-zA-Z0-9_./:-]{1,256}$")
 )
 
-const cash = "provider_cash_exposure"
+const (
+	cash = "provider_cash_exposure"
+	// refillEvery bounds how often a sweep asks the ledger for a refill.
+	refillEvery = time.Minute
+)
 
 type bridge struct {
 	meshv1.UnimplementedMeterServiceServer
@@ -44,6 +48,10 @@ type bridge struct {
 	sink            UsageSink
 	now             func() time.Time
 	auth            callers
+	metrics         *meterMetrics
+	// refillTried is the time of the last refill call. Only sweep uses it, and
+	// one goroutine runs every sweep.
+	refillTried time.Time
 }
 
 type claim struct {
@@ -80,7 +88,7 @@ func newBridge(store LedgerStore, verifier *chargeVerifier, atespace string, sin
 			return slog.Default().Handler().Handle(ctx, record)
 		}
 	}
-	return &bridge{store: store, verifier: verifier, defaultAtespace: atespace, sink: sink, now: time.Now}
+	return &bridge{store: store, verifier: verifier, defaultAtespace: atespace, sink: sink, now: time.Now, metrics: newMeterMetrics()}
 }
 
 func validSubjects(path []*meshv1.Subject) bool {
@@ -416,9 +424,32 @@ func (r *reservation) expire(tx ledgerTx) error {
 	return r.save(tx)
 }
 
+// refill has its own transaction and only logs a failure. The migration that
+// adds the refill function can land after this binary, and that must not stop
+// the start or the refund of expired leases.
+func (b *bridge) refill(ctx context.Context, now time.Time) {
+	day := func(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour) }
+	if now.Sub(b.refillTried) < refillEvery && day(now).Equal(day(b.refillTried)) {
+		return
+	}
+	b.refillTried = now
+	var n int
+	err := b.store.update(ctx, func(tx ledgerTx) error {
+		var err error
+		n, err = tx.refill(now)
+		return err
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "meter budget refill pending", "error", err)
+		return
+	}
+	b.metrics.refills.Add(float64(n))
+}
+
 func (b *bridge) sweep(ctx context.Context) error {
 	now := b.now()
 	b.verifier.prune(now)
+	b.refill(ctx, now)
 	return b.store.update(ctx, func(tx ledgerTx) error {
 		ids, err := tx.due(now)
 		if err != nil {
@@ -529,6 +560,7 @@ func (b *bridge) Settle(ctx context.Context, q *meshv1.SettleRequest) (*meshv1.S
 	if err != nil {
 		return nil, err
 	}
+	b.metrics.countTokens(events)
 	b.deliverUsage(ctx, events)
 	if replyErr != nil {
 		return nil, replyErr
@@ -686,6 +718,7 @@ func (b *bridge) EmitUsage(ctx context.Context, req *meshv1.EmitUsageRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	b.metrics.countTokens(out)
 	b.deliverUsage(ctx, out)
 	return &meshv1.EmitUsageResponse{}, nil
 }

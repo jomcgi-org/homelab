@@ -32,6 +32,9 @@ type memoryTx struct {
 	reserves, active, limit int
 	closed                  []debit
 	deny                    bool
+	refills                 []time.Time
+	refilled                int
+	refillErr               error
 	reserveErr, settleErr   error
 }
 
@@ -127,6 +130,18 @@ func (t *memoryTx) prune(now time.Time) error {
 		}
 	}
 	return nil
+}
+
+func (t *memoryTx) refill(now time.Time) (int, error) {
+	if t.refillErr != nil {
+		return 0, t.refillErr
+	}
+	t.refills = append(t.refills, now)
+	return t.refilled, nil
+}
+
+func (s *memoryLedger) snapshot(context.Context) (ledgerSnapshot, error) {
+	return ledgerSnapshot{}, unavailable
 }
 
 func (s *memoryLedger) deliver(ctx context.Context, id string, sink UsageSink) (bool, error) {
