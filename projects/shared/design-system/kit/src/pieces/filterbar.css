@@ -1,0 +1,30 @@
+/* Filter bar: div.filterbar[hidden] in a div.board (tabs.css). It holds one of
+   each, and each one is a filter:
+
+     div.seg[data-filter="<key>"]         button[value=""] shows all, and it is
+                                          pressed at the start
+     label.field > input[data-filter="text"][autocomplete="off"]
+     label.toggle > input[data-filter="<key>"][value][autocomplete="off"]
+
+   A row matches a key when its data-<key> attribute has the value. It matches
+   the text when its id or its title holds it. A filter is the view of one
+   reader: it applies to each tab, and it is in memory only. */
+.filterbar {
+  display: grid;
+  gap: calc(var(--u) * 3);
+}
+.filterbar[hidden] {
+  display: none;
+}
+@container page (width >= 760px) {
+  .filterbar {
+    grid-template-columns: auto minmax(14rem, 1fr) auto;
+    align-items: end;
+    gap: calc(var(--u) * 6);
+  }
+}
+@media print {
+  .filterbar {
+    display: none;
+  }
+}

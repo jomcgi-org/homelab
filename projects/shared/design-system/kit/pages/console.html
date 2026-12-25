@@ -1,0 +1,910 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Factory floor</title>
+    <link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/kit.css" />
+    <script defer src="https://artifact.jomcgi.dev/_lib/kit.js"></script>
+  </head>
+  <body>
+    <main class="page">
+      <header class="hero">
+        <p class="kicker">
+          <span class="kicker-name">Console</span>
+          <span class="kicker-rev">rev 22 Dec</span>
+        </p>
+        <h1>Factory floor</h1>
+        <p class="lede">
+          <em>22 of 30</em> slots in use. <em>3 items</em> wait for you. Median
+          wait <em>4 min</em>.
+        </p>
+        <dl class="meta">
+          <div>
+            <dt>Shift</dt>
+            <dd>Tue 22 Dec</dd>
+          </div>
+          <div>
+            <dt>Slots</dt>
+            <dd>8 of 30 free</dd>
+          </div>
+          <div>
+            <dt>As of</dt>
+            <dd>09:20 UTC</dd>
+          </div>
+        </dl>
+      </header>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Today</h2>
+          <span class="head-fact">since 00:00 UTC</span>
+        </div>
+        <div class="section-body">
+          <dl class="stats">
+            <div class="stat lead">
+              <dt>Merged today</dt>
+              <dd class="value">31</dd>
+            </div>
+            <div class="stat">
+              <dt>Median wait</dt>
+              <dd class="value">4 min</dd>
+            </div>
+            <div class="stat">
+              <dt>Review rounds</dt>
+              <dd class="value">1.4</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Work</h2>
+          <span class="head-fact">four stages</span>
+        </div>
+        <div class="section-body">
+          <p>
+            This page shows five or six items of each stage. In total, 14 wait
+            in the queue, 22 run, 9 are in review and 31 merged today. Open a
+            row to see its PR, its checks and its last event.
+          </p>
+          <div class="board">
+            <div
+              class="tabs"
+              role="tablist"
+              aria-label="Work by stage"
+              hidden
+            ></div>
+            <div class="filterbar" hidden>
+              <div
+                class="seg"
+                role="group"
+                aria-label="Project"
+                data-filter="project"
+              >
+                <button type="button" aria-pressed="true" value="">All</button>
+                <button type="button" aria-pressed="false" value="HOME">
+                  HOME
+                </button>
+                <button type="button" aria-pressed="false" value="INTSEC">
+                  INTSEC
+                </button>
+                <button type="button" aria-pressed="false" value="GRIM">
+                  GRIM
+                </button>
+              </div>
+              <label class="field">
+                <span>Filter by title or id</span>
+                <input
+                  type="text"
+                  data-filter="text"
+                  autocomplete="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                />
+              </label>
+              <label class="toggle">
+                <input
+                  type="checkbox"
+                  value="you"
+                  data-filter="needs"
+                  autocomplete="off"
+                />
+                <span>Needs you only</span>
+              </label>
+            </div>
+            <p class="readout" role="status" aria-live="polite"></p>
+            <section id="stage-queue">
+              <h3>Queue</h3>
+              <ul class="rows">
+                <li class="row" data-project="INTSEC" data-needs="you">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="blocked">Blocked</span>
+                      <span class="row-id">INTSEC-481</span>
+                      <span class="row-title"
+                        >Scan: block secrets in a push</span
+                      >
+                      <span class="row-facts">needs you, waits 3 h</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9604</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Passed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Coder asked which hosts to allow</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Large</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="GRIM">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="queued">Queued</span>
+                      <span class="row-id">GRIM-212</span>
+                      <span class="row-title"
+                        >Reader: keep scroll place on back</span
+                      >
+                      <span class="row-facts">waits 6 min</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>None yet</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Not started</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Triage set priority 2</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Small</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="HOME">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="queued">Queued</span>
+                      <span class="row-id">HOME-1914</span>
+                      <span class="row-title"
+                        >Alerts: group disk warnings by host</span
+                      >
+                      <span class="row-facts">waits 4 min</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>None yet</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Not started</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Triage set priority 2</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Small</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="HOME">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="queued">Queued</span>
+                      <span class="row-id">HOME-1916</span>
+                      <span class="row-title"
+                        >Docs: move the restore steps to a runbook</span
+                      >
+                      <span class="row-facts">waits 3 min</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>None yet</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Not started</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Triage set priority 3</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Small</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="INTSEC">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="queued">Queued</span>
+                      <span class="row-id">INTSEC-484</span>
+                      <span class="row-title"
+                        >Audit: list tokens older than 90 days</span
+                      >
+                      <span class="row-facts">waits 2 min</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>None yet</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Not started</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Triage set priority 2</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Medium</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="GRIM">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="queued">Queued</span>
+                      <span class="row-id">GRIM-215</span>
+                      <span class="row-title"
+                        >Search: rank exact titles first</span
+                      >
+                      <span class="row-facts">waits 1 min</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>None yet</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Not started</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Triage set priority 3</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Small</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+              </ul>
+              <p class="empty" hidden>
+                No row in Queue matches the filter.
+                <button type="button" class="btn">Clear filter</button>
+              </p>
+            </section>
+            <section id="stage-running">
+              <h3>Running</h3>
+              <ul class="rows">
+                <li class="row" data-project="HOME">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="running">Running</span>
+                      <span class="row-id">HOME-1893</span>
+                      <span class="row-title"
+                        >Healer: retry a dead session once</span
+                      >
+                      <span class="row-facts">coder, 12 min, 0 rounds</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9612</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Running</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Coder pushed 2 files</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Medium</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="HOME" data-needs="you">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="failed">Failed</span>
+                      <span class="row-id">HOME-1911</span>
+                      <span class="row-title"
+                        >Storyboard: publish issue index</span
+                      >
+                      <span class="row-facts"
+                        >needs you, checks red, coder, 27 min</span
+                      >
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9608</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>2 of 41 failed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Checks failed on the index test</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Medium</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="HOME">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="running">Running</span>
+                      <span class="row-id">HOME-1905</span>
+                      <span class="row-title"
+                        >Cache: drop entries after 14 days</span
+                      >
+                      <span class="row-facts">coder, 9 min, 0 rounds</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9615</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Running</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Coder started the tests</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Small</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="INTSEC">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="running">Running</span>
+                      <span class="row-id">INTSEC-479</span>
+                      <span class="row-title"
+                        >Gateway: log each blocked push</span
+                      >
+                      <span class="row-facts">coder, 18 min, 1 round</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9599</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Running</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Coder answered one finding</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Medium</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="GRIM">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="running">Running</span>
+                      <span class="row-id">GRIM-209</span>
+                      <span class="row-title"
+                        >Map: load tiles near the edge first</span
+                      >
+                      <span class="row-facts">coder, 6 min, 0 rounds</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>None yet</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Not started</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Coder read the ticket</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Small</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="HOME">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="running">Running</span>
+                      <span class="row-id">HOME-1908</span>
+                      <span class="row-title">Queue: show why a PR left</span>
+                      <span class="row-facts">coder, 22 min, 1 round</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9601</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Running</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Coder rebased on main</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Medium</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+              </ul>
+              <p class="empty" hidden>
+                No row in Running matches the filter.
+                <button type="button" class="btn">Clear filter</button>
+              </p>
+            </section>
+            <section id="stage-review">
+              <h3>Review</h3>
+              <ul class="rows">
+                <li class="row" data-project="HOME">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="review">In review</span>
+                      <span class="row-id">HOME-1902</span>
+                      <span class="row-title"
+                        >Queue: render the lock file at merge</span
+                      >
+                      <span class="row-facts">round 2 of 6, 41 min</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9587</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Passed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Reviewer asked for one test</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Large</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="INTSEC" data-needs="you">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="blocked">Blocked</span>
+                      <span class="row-id">INTSEC-477</span>
+                      <span class="row-title"
+                        >Tokens: rotate the read key weekly</span
+                      >
+                      <span class="row-facts"
+                        >needs you, round 1 of 6, 1 h</span
+                      >
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9590</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Passed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Reviewer wants an owner's yes</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Large</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="HOME">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="review">In review</span>
+                      <span class="row-id">HOME-1898</span>
+                      <span class="row-title"
+                        >Steps: name the failed check</span
+                      >
+                      <span class="row-facts">round 1 of 6, 8 min</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9606</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Passed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Reviewer started</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Small</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="GRIM">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="review">In review</span>
+                      <span class="row-id">GRIM-206</span>
+                      <span class="row-title"
+                        >Notes: save a draft when offline</span
+                      >
+                      <span class="row-facts">round 1 of 6, 14 min</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9603</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Passed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Reviewer started</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Medium</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="HOME">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="review">In review</span>
+                      <span class="row-id">HOME-1889</span>
+                      <span class="row-title"
+                        >Backups: test one restore a week</span
+                      >
+                      <span class="row-facts">round 3 of 6, 52 min</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9571</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Passed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Coder answered two findings</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Medium</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+              </ul>
+              <p class="empty" hidden>
+                No row in Review matches the filter.
+                <button type="button" class="btn">Clear filter</button>
+              </p>
+            </section>
+            <section id="stage-merged">
+              <h3>Merged today</h3>
+              <ul class="rows">
+                <li class="row" data-project="HOME">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="merged">Merged</span>
+                      <span class="row-id">HOME-1877</span>
+                      <span class="row-title">Cache: key by session</span>
+                      <span class="row-facts">at 09:14</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9566</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Passed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Rollout started at 09:18</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Medium</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="GRIM">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="shipped">Shipped</span>
+                      <span class="row-id">GRIM-201</span>
+                      <span class="row-title"
+                        >Reader: larger line height on phones</span
+                      >
+                      <span class="row-facts">at 08:52</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9562</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Passed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Rolled out at 08:58</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Small</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="INTSEC">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="shipped">Shipped</span>
+                      <span class="row-id">INTSEC-470</span>
+                      <span class="row-title"
+                        >Scan: skip lock files over 1 MB</span
+                      >
+                      <span class="row-facts">at 08:31</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9558</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Passed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Rolled out at 08:40</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Small</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="HOME">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="merged">Merged</span>
+                      <span class="row-id">HOME-1884</span>
+                      <span class="row-title"
+                        >Triage: read the last three comments</span
+                      >
+                      <span class="row-facts">at 08:05</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9555</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Passed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Rollout starts at 09:30</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Small</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+                <li class="row" data-project="HOME">
+                  <details>
+                    <summary>
+                      <span class="state" data-state="shipped">Shipped</span>
+                      <span class="row-id">HOME-1871</span>
+                      <span class="row-title"
+                        >Floor: count waiting items once</span
+                      >
+                      <span class="row-facts">at 07:48</span>
+                      <span class="chev" aria-hidden="true"></span>
+                    </summary>
+                    <div class="row-body">
+                      <dl class="spec">
+                        <div>
+                          <dt>PR</dt>
+                          <dd>9549</dd>
+                        </div>
+                        <div>
+                          <dt>Checks</dt>
+                          <dd>Passed</dd>
+                        </div>
+                        <div>
+                          <dt>Last event</dt>
+                          <dd>Rolled out at 07:55</dd>
+                        </div>
+                        <div>
+                          <dt>Model tier</dt>
+                          <dd>Small</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </details>
+                </li>
+              </ul>
+              <p class="empty" hidden>
+                No row in Merged today matches the filter.
+                <button type="button" class="btn">Clear filter</button>
+              </p>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <footer class="foot">
+        <dl class="prov">
+          <div>
+            <dt>Source</dt>
+            <dd>Factory delivery database</dd>
+          </div>
+          <div>
+            <dt>Metric</dt>
+            <dd>Work slots, waits, review rounds per PR</dd>
+          </div>
+          <div>
+            <dt>As of</dt>
+            <dd>
+              <time datetime="2026-12-22T09:20Z"
+                >22 December 2026, 09:20 UTC</time
+              >
+            </dd>
+          </div>
+          <div>
+            <dt>Made by</dt>
+            <dd>Bosun</dd>
+          </div>
+        </dl>
+      </footer>
+    </main>
+  </body>
+</html>

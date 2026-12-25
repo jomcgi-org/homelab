@@ -1,0 +1,94 @@
+/* Board and tabs: the work of a console, one section for each tab.
+
+     div.board
+       div.tabs[role="tablist"][aria-label][hidden]    empty
+       div.filterbar[hidden]                           filterbar.css
+       p.readout[role="status"][aria-live="polite"]    readout.css, empty
+       section[id]                                     one for each tab
+         h3                                            the name of the tab
+         ul.rows, p.empty[hidden]                      rows.css
+
+   Without script the page shows each section, one under the other. The script
+   makes a tab from each heading, shows the tab row and the filter bar, and
+   shows the panel of one tab. The count of a tab is the number of its rows on
+   the page, such as "6". With a filter it is "3 of 6". */
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(var(--u) * 4);
+}
+/* Without script the sections stand one under the other. */
+.board > section + section:not([role]) {
+  margin-top: calc(var(--u) * 6);
+}
+.board > section > h3 {
+  margin-bottom: calc(var(--u) * 2);
+}
+/* The line keeps its place while it is empty, so the first filter moves no
+   row. */
+.board > .readout {
+  min-height: 1lh;
+}
+.filterbar[hidden] + .readout {
+  display: none;
+}
+/* On a phone the toggle before it has room of its own. */
+@container page (width < 760px) {
+  .board > .readout {
+    margin-top: calc(var(--u) * -2);
+  }
+}
+
+/* A row that is too long scrolls in its own box. It never wraps. */
+.tabs {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs[hidden] {
+  display: none;
+}
+.tabs > [role="tab"] {
+  position: relative;
+  flex: none;
+  min-width: var(--tap);
+  min-height: calc(var(--tap) + var(--u));
+  padding: 0 calc(var(--u) * 4);
+  font: 500 1rem / 1.2 var(--font-text);
+  white-space: nowrap;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+/* The box of the row cuts a ring outside the tab. */
+.tabs > [role="tab"]:focus-visible {
+  outline-offset: -2px;
+}
+.tabs > [aria-selected="true"] {
+  font-weight: 600;
+}
+.tabs > [aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-bottom: 4px solid var(--select);
+}
+.count {
+  margin-left: calc(var(--u) * 1);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Paper has no tabs, so it shows each section with its heading. */
+@media print {
+  .tabs,
+  .board > .readout {
+    display: none;
+  }
+  .board > section[hidden],
+  .board > section > h3[hidden] {
+    display: block;
+  }
+}
