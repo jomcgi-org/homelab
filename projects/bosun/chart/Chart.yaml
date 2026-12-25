@@ -2,5 +2,5 @@ apiVersion: v2
 name: bosun
 description: Standalone Bosun Discord bridge and scale-to-zero Systrap direct-ATE worker pools
 type: application
-version: 0.140.0
+version: 0.145.4
 appVersion: "2.0.0"
