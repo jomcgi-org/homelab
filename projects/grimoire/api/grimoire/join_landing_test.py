@@ -347,6 +347,17 @@ def test_messages_are_escaped_into_the_page():
     assert 'history.replaceState(null,"",location.pathname);' in page
 
 
+def test_the_resume_link_is_the_main_action_of_a_failed_form_post():
+    resume = '<p><a class="btn primary" href="/join/accept">Sign in to continue</a></p>'
+    page = join_landing.landing("x", enabled=False, sign_in=True).body.decode()
+    # The other primary button stands in the actions, and no script shows them.
+    assert '<div id="actions" hidden>' in page
+    assert page.count(resume) == 1
+    assert page.index(resume) < page.index("Close invitation")
+    page = join_landing.landing("x", enabled=False).body.decode()
+    assert "Sign in to continue" not in page
+
+
 # --- the style --------------------------------------------------------------
 
 

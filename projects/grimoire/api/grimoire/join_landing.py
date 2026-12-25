@@ -321,7 +321,11 @@ def landing(
 ) -> HTMLResponse:
     nonce = base64.b64encode(secrets.token_bytes(18)).decode()
     script = _SCRIPT if enabled else _CLEAR_FRAGMENT
-    resume = '<p><a href="/join/accept">Sign in to continue</a></p>' if sign_in else ""
+    resume = (
+        '<p><a class="btn primary" href="/join/accept">Sign in to continue</a></p>'
+        if sign_in
+        else ""
+    )
     page = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -344,12 +348,12 @@ def landing(
         '<input id="enrollment-invitation" type="hidden" name="invitation_id">'
         "<p>New to Grimoire? Create an account with the invited email, then return here to accept.</p>"
         '<button class="btn">Create account</button></form></div>'
-        '<form method="POST" action="/join">'
+        f'{resume}<form method="POST" action="/join">'
         '<input type="hidden" name="action" value="cancel">'
         '<button class="btn">Close invitation</button></form>'
         "<noscript><p>JavaScript is needed to open the private part of this link. "
         "Enable it, then open the original invitation again.</p></noscript>"
-        f'{resume}<p><a href="/join">Return to invitation</a></p></main>'
+        '<p><a href="/join">Return to invitation</a></p></main>'
         f'<script nonce="{nonce}">{script}</script></body></html>'
     )
     return HTMLResponse(
