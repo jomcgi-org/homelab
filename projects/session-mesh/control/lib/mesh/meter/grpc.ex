@@ -26,7 +26,8 @@ defmodule Mesh.Meter.GRPC do
     options = [
       adapter: GRPC.Client.Adapters.Mint,
       connect_timeout: timeout,
-      adapter_opts: [transport_opts: [timeout: timeout, nodelay: true]]
+      # Without retries the channel stays closed after the ledger restarts.
+      adapter_opts: [transport_opts: [timeout: timeout, nodelay: true], retry: 1_000_000]
     ]
 
     with endpoint when is_binary(endpoint) <- opts[:endpoint],

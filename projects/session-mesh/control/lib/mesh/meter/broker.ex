@@ -1,29 +1,43 @@
 defmodule Mesh.Meter.Broker do
   @moduledoc """
-  One stable holder of prepaid ledger reservations. The server serializes
-  admission and settlement. The caller runs the upstream operation so a slow
-  call cannot block drain. Only trusted broker code may supply verified claims.
+  One stable holder of prepaid ledger reservations. The broker verifies each
+  call, removes duplicates and sends the ledger work to one worker per bucket
+  key. It never waits for the ledger itself, so a slow call of one subject
+  cannot hold up another. Only trusted broker code may supply verified claims.
 
   The meter records the attempt and its maximum cost before each dispatch.
   The broker forwards :bucket_pct (1..25) to the ledger when configured.
-  Provider callbacks receive the validated spec and must enforce its token
-  limits. Legacy zero-argument callbacks without a configured or explicit
-  limit have an 8,192-token ceiling.
+
+  Two interfaces share this path:
+
+    * execute_call/3 runs the upstream operation in the calling process. An
+      attempt whose caller dies stays held. Provider callbacks receive the
+      validated spec and must enforce its token limits. Legacy zero-argument
+      callbacks without a configured or explicit limit have an 8,192-token
+      ceiling.
+    * admit_attempt/2 and settle_attempt/3 serve another service, which makes
+      the provider call itself. No process has to live between the two. Each
+      attempt has its own claim, and the end of its token bounds its lease.
   """
   use GenServer
+  require Logger
   alias Mesh.Metrics
-  alias Mesh.Meter.{ChargeToken, Outbox}
+  alias Mesh.Meter.{Bucket, Channel, ChargeToken, Ledger, Outbox, Recovery}
 
   @legacy_token_ceiling 8_192
+  @sweep_ms 5_000
+  # Ledger calls of one sweep at a time.
+  @parallel 16
+  @charge_max_ms 3_600_000
+  @stop_ms 4_000
+  @cash "provider_cash_exposure"
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
 
   def execute_call(spec, upstream_fun, opts \\ []) do
-    server = opts[:broker] || opts[:meter_broker] || opts[:server] || __MODULE__
-
-    case GenServer.call(server, {:admit, spec, is_function(upstream_fun, 0)}, :infinity) do
+    case GenServer.call(server(opts), {:admit, spec, is_function(upstream_fun, 0)}, :infinity) do
       {:dispatch, broker, attempt, spec} ->
         result = run_upstream(upstream_fun, spec)
         GenServer.call(broker, {:complete, attempt, result}, :infinity)
@@ -33,9 +47,62 @@ defmodule Mesh.Meter.Broker do
     end
   end
 
+  @doc """
+  Reserves and authorizes one attempt of another service. The spec has a
+  :charge_token, :idempotency_key, :unit_kind, :estimated_units, :cost_basis and
+  :ttl_seconds. A cost basis without token counts is valid for cash exposure
+  only, because the estimate is then the ceiling.
+
+  A repeated request returns the first admission. A request with other content
+  under the same key is a conflict.
+  """
+  @spec admit_attempt(map(), keyword()) :: {:ok, map()} | {:error, atom()}
+  def admit_attempt(spec, opts \\ []),
+    do: GenServer.call(server(opts), {:admit_attempt, spec}, :infinity)
+
+  @doc """
+  Settles an attempt of admit_attempt/2 for the tenant in opts[:tenant_id].
+
+  The outcome has :actual_units, :uncertain and :tokens. Without a cost, an
+  uncertain call keeps its estimate, and any other call was never dispatched
+  and costs nothing. A cost above the estimate becomes a second charge, which
+  the journal keeps until the ledger takes it.
+
+  The journal has the outcome before this function returns :ok, also when the
+  ledger is down. A repeated outcome returns the first receipt.
+  """
+  @spec settle_attempt(String.t(), map(), keyword()) :: {:ok, map()} | {:error, atom()}
+  def settle_attempt(attempt_id, outcome, opts \\ []) do
+    with {:ok, outcome} <- outcome(outcome) do
+      tenant = Keyword.fetch!(opts, :tenant_id)
+      GenServer.call(server(opts), {:settle_attempt, attempt_id, tenant, outcome}, :infinity)
+    end
+  end
+
+  @doc "The attempt ID that a tenant gets for one idempotency key, on each node."
+  def attempt_id(tenant_id, idempotency_key),
+    do: Ledger.derived_id({:attempt, tenant_id, idempotency_key})
+
   def drain(server \\ __MODULE__), do: GenServer.call(server, :drain, :infinity)
   def flush_all(server \\ __MODULE__), do: GenServer.call(server, :flush, :infinity)
   def recover_outbox(server \\ __MODULE__), do: GenServer.call(server, :recover, :infinity)
+
+  defp server(opts), do: opts[:broker] || opts[:meter_broker] || opts[:server] || __MODULE__
+
+  defp outcome(outcome) do
+    units = outcome[:actual_units]
+    uncertain = outcome[:uncertain] || false
+    tokens = outcome[:tokens] || %{}
+
+    cond do
+      not is_boolean(uncertain) or not is_map(tokens) -> {:error, :invalid_usage}
+      uncertain and not is_nil(units) -> {:error, :invalid_usage}
+      uncertain -> {:ok, %{units: :uncertain, tokens: tokens}}
+      is_nil(units) -> {:ok, %{units: 0, tokens: tokens}}
+      is_integer(units) and units >= 0 -> {:ok, %{units: units, tokens: tokens}}
+      true -> {:error, :invalid_usage}
+    end
+  end
 
   @impl true
   def init(opts) do
@@ -58,56 +125,100 @@ defmodule Mesh.Meter.Broker do
       |> Keyword.merge(opts[:adapter_opts] || [])
       |> Keyword.put(:holder_id, holder)
 
-    state = %{
+    # The settings that each worker and recovery gets.
+    config = %{
       holder: holder,
       adapter: adapter,
-      rpc: rpc,
       metrics: Keyword.take(opts, [:metrics_table]),
-      owns_channel: adapter == Mesh.Meter.GRPC and is_nil(rpc[:channel]),
       outbox: [server: opts[:outbox] || Outbox],
       token_opts: Keyword.take(opts, [:keys_server, :invalidated_jtis]),
       duration: opts[:max_call_duration_ms] || 5_000,
       ttl: opts[:ttl_seconds] || 30,
       bucket_pct: opts[:bucket_pct],
-      ceiling: opts[:max_token_ceiling],
       target: opts[:bucket_target_units] || 1_000,
       step: opts[:watermark_step_units] || 1,
       fallback: opts[:outage_fallback_units] || 0,
-      draining: false,
-      current: %{},
-      buckets: %{},
-      cache: %{}
+      # Reservation ID and the process that alone may settle it.
+      live: :ets.new(:mesh_meter_live, [:set, :public])
     }
 
-    if ChargeToken.opaque_id?(state.holder) and
-         (is_nil(state.bucket_pct) or state.bucket_pct in 1..25) and
+    state = %{
+      config: config,
+      rpc: rpc,
+      ceiling: opts[:max_token_ceiling],
+      channel: nil,
+      draining: false,
+      # Results of execute_call/3 by credential and idempotency key.
+      cache: %{},
+      # Attempts of admit_attempt/2 by attempt ID.
+      attempts: %{},
+      # Bucket key => %{pid, jobs}, and the reverse.
+      workers: %{},
+      pids: %{},
+      # Job reference => {bucket key, what to do with the result}.
+      jobs: %{},
+      # Jobs for many workers, a few at a time.
+      batches: %{},
+      # The one recovery that runs, and the callers that wait for the next one.
+      recovery: nil,
+      waiting: [],
+      # Charge ID => %{due, delay} for the overage that the ledger has not taken.
+      charges: %{}
+    }
+
+    if ChargeToken.opaque_id?(holder) and
+         (is_nil(config.bucket_pct) or config.bucket_pct in 1..25) and
          (is_nil(state.ceiling) or (is_integer(state.ceiling) and state.ceiling > 0)) and
-         Enum.all?([state.target, state.step, state.ttl], &(is_integer(&1) and &1 > 0)) and
-         Enum.all?([state.duration, state.fallback], &(is_integer(&1) and &1 >= 0)) do
-      Process.send_after(self(), :sweep, 5_000)
-      {:ok, connect(state)}
+         Enum.all?([config.target, config.step, config.ttl], &(is_integer(&1) and &1 > 0)) and
+         Enum.all?([config.duration, config.fallback], &(is_integer(&1) and &1 >= 0)) do
+      Process.send_after(self(), :sweep, @sweep_ms)
+
+      if adapter == Mesh.Meter.GRPC and is_nil(rpc[:channel]),
+        do: {:ok, connect(state)},
+        else: {:ok, state}
     else
       {:stop, :invalid_broker_options}
     end
   end
 
-  defp connect(%{owns_channel: true} = state) do
-    case Mesh.Meter.GRPC.connect(state.rpc) do
-      {:ok, channel} -> %{state | rpc: Keyword.put(state.rpc, :channel, channel)}
-      _ -> %{state | rpc: Keyword.delete(state.rpc, :channel)}
+  defp connect(state) do
+    {:ok, pid} = Channel.start_link(self(), state.rpc)
+    %{state | channel: pid}
+  end
+
+  @impl true
+  def handle_info({:done, pid, ref, result, live?}, state) do
+    case Map.pop(state.jobs, ref) do
+      {nil, _} ->
+        {:noreply, state}
+
+      {{key, tag}, jobs} ->
+        state = %{state | jobs: jobs} |> job_done(key, pid, live?)
+        {:noreply, result(tag, result, state)}
     end
   end
 
-  defp connect(state), do: state
+  def handle_info({:recovered, pid, totals, charges}, %{recovery: %{pid: pid}} = state),
+    do: {:noreply, recovered(state, totals, charges)}
 
-  @impl true
+  def handle_info({:channel, pid, nil}, %{channel: pid} = state),
+    do: {:noreply, %{state | rpc: Keyword.delete(state.rpc, :channel)}}
+
+  def handle_info({:channel, pid, channel}, %{channel: pid} = state),
+    do: {:noreply, %{state | rpc: Keyword.put(state.rpc, :channel, channel)}}
+
   def handle_info(:sweep, state) do
+    Process.send_after(self(), :sweep, @sweep_ms)
     now = System.system_time(:second)
     cache = Map.reject(state.cache, fn {_, v} -> Map.has_key?(v, :result) and v.exp <= now end)
-    state = if state.owns_channel and is_nil(state.rpc[:channel]), do: connect(state), else: state
-    {_, state} = sweep(%{state | cache: cache})
-    Process.send_after(self(), :sweep, 5_000)
-    {:noreply, state}
+
+    attempts =
+      Map.reject(state.attempts, fn {_, a} ->
+        a.status in [:open, :done] and a.exp + Recovery.grace_s() < now
+      end)
+
+    state = %{state | cache: cache, attempts: attempts}
+    {:noreply, if(state.recovery, do: state, else: recover(state, [], :due))}
   end
 
   def handle_info({:DOWN, ref, :process, _, _}, state) do
@@ -119,28 +230,94 @@ defmodule Mesh.Meter.Broker do
     end
   end
 
-  def handle_info({:EXIT, pid, _}, state) do
-    case state.rpc[:channel] do
-      %{adapter_payload: %{conn_pid: ^pid}} -> {:noreply, connect(state)}
-      _ -> {:noreply, state}
-    end
+  def handle_info({:EXIT, pid, _}, %{channel: pid} = state),
+    do: {:noreply, connect(%{state | rpc: Keyword.delete(state.rpc, :channel)})}
+
+  def handle_info({:EXIT, pid, reason}, %{recovery: %{pid: pid}} = state) do
+    Logger.error("meter recovery ended: #{inspect(reason)}")
+    :ets.match_delete(state.config.live, {:_, pid})
+    {:noreply, recovered(state, Recovery.zero(), [])}
   end
+
+  def handle_info({:EXIT, pid, reason}, %{pids: pids} = state) when is_map_key(pids, pid) do
+    # The journal still has the attempts of this worker. Recovery closes them.
+    Logger.error("meter worker ended: #{inspect(reason)}")
+    :ets.match_delete(state.config.live, {:_, pid})
+    {key, pids} = Map.pop(pids, pid)
+    {lost, jobs} = Map.split_with(state.jobs, fn {_, {owner, _}} -> owner == key end)
+    state = %{state | pids: pids, jobs: jobs, workers: Map.delete(state.workers, key)}
+
+    state =
+      Enum.reduce(lost, state, fn {_, {_, tag}}, state ->
+        result(tag, {:error, :ledger_unavailable}, state)
+      end)
+
+    {:noreply, state}
+  end
+
+  def handle_info(_, state), do: {:noreply, state}
 
   @impl true
   def terminate(reason, state) do
-    if reason in [:normal, :shutdown] and not state.draining, do: close_all(state)
-    if state.owns_channel and state.rpc[:channel], do: GRPC.Stub.disconnect(state.rpc[:channel])
+    deadline = System.monotonic_time(:millisecond) + @stop_ms
+
+    if reason in [:normal, :shutdown] and not state.draining do
+      refs =
+        for {_, %{pid: pid}} <- state.workers, into: MapSet.new() do
+          ref = make_ref()
+          Bucket.run(pid, ref, :close, state.rpc)
+          ref
+        end
+
+      await_closed(refs, deadline)
+    end
+
+    # No process of the broker may outlive it, because the next one takes over
+    # its journal.
+    helpers = for %{pid: pid} when is_pid(pid) <- [state.recovery], do: pid
+    stop_all(Map.keys(state.pids) ++ helpers, :kill, deadline)
+    stop_all(List.wrap(state.channel), :shutdown, deadline)
+  end
+
+  defp await_closed(refs, deadline) do
+    if MapSet.size(refs) > 0 do
+      receive do
+        {:done, _, ref, _, _} -> await_closed(MapSet.delete(refs, ref), deadline)
+        {:EXIT, _, reason} when reason not in [:normal, :shutdown] -> :ok
+      after
+        remaining(deadline) -> :ok
+      end
+    end
+  end
+
+  defp stop_all(pids, reason, deadline) do
+    monitors = for pid <- pids, do: {pid, Process.monitor(pid)}
+    for pid <- pids, do: Process.exit(pid, reason)
+
+    for {pid, ref} <- monitors do
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _} -> :ok
+      after
+        remaining(deadline) + 500 -> :ok
+      end
+    end
+
     :ok
   end
 
+  defp remaining(deadline), do: max(0, deadline - System.monotonic_time(:millisecond))
+
   @impl true
+  def handle_call({:admit_attempt, _}, _, %{draining: true} = state),
+    do: {:reply, {:error, :draining}, state}
+
   def handle_call({:admit, _, _}, _, %{draining: true} = state),
     do: {:reply, {:error, :draining}, state}
 
-  def handle_call({:admit, spec, legacy}, {caller, _} = from, state) do
+  def handle_call({:admit, spec, legacy}, from, state) do
     unit = spec[:unit_kind] || "customer_credits"
 
-    with {:ok, claims} <- credentials(spec, state.token_opts),
+    with {:ok, claims} <- credentials(spec, state.config.token_opts),
          {:ok, cap} <- limit(claims, unit, spec[:estimated_units]),
          {:ok, spec} <- check_ceiling(spec, state.ceiling, legacy) do
       key = cache_key(spec)
@@ -155,7 +332,11 @@ defmodule Mesh.Meter.Broker do
           {:reply, {:error, :invalid_request_hash}, state}
 
         nil ->
-          admit(state, spec, key, caller, claims, unit, cap)
+          entry = %{hash: hash, waiters: [], exp: claims.exp, monitor: nil}
+          state = if key, do: put_in(state.cache[key], entry), else: state
+          call = %{spec: spec, claims: claims, unit: unit, cap: cap, cache_key: key}
+          bucket = {claims.subjects, unit, claims.jti}
+          {:noreply, dispatch(state, bucket, {:admit, call}, {:admit, key, from, spec})}
 
         %{hash: ^hash, result: result} ->
           {:reply, result, state}
@@ -171,30 +352,363 @@ defmodule Mesh.Meter.Broker do
     end
   end
 
-  def handle_call({:complete, attempt, result}, _, state) do
-    {reply, state} = finish(state, attempt, result)
-    {:reply, reply, complete_cache(state, attempt.cache_key, reply)}
+  def handle_call({:complete, attempt, result}, from, state) do
+    bucket = {attempt.subjects, attempt.unit_kind, attempt.jti}
+    job = {:complete, attempt, result}
+    {:noreply, dispatch(state, bucket, job, {:complete, attempt.cache_key, from})}
   end
 
-  def handle_call(:drain, _, state) do
-    {count, state} = close_all(%{state | draining: true})
+  def handle_call({:admit_attempt, spec}, from, state) do
+    unit = spec[:unit_kind]
 
-    unresolved =
-      for %{status: :in_flight} = a <- Outbox.pending_attempts(state.outbox), do: a.attempt_id
+    with {:ok, claims} <- credentials(spec, state.config.token_opts),
+         {:ok, cap} <- limit(claims, unit, spec[:estimated_units]),
+         {:ok, spec} <- service_basis(spec, state.ceiling),
+         :ok <- service_request(spec) do
+      id = attempt_id(claims.tenant_id, spec.idempotency_key)
+      spec = Map.put(spec, :request_hash, request_hash(spec, claims))
+      hash = spec.request_hash
 
-    {:reply, {:ok, %{settled_reservations: count, unresolved_attempts: unresolved}}, state}
+      case state.attempts[id] do
+        nil ->
+          bucket = {claims.subjects, unit, claims.jti}
+
+          entry = %{
+            status: :admitting,
+            tenant: claims.tenant_id,
+            hash: hash,
+            bucket: bucket,
+            exp: claims.exp,
+            admission: %{
+              attempt_id: id,
+              granted_units: spec.estimated_units,
+              expires_at: claims.exp
+            },
+            admits: [from],
+            settles: []
+          }
+
+          call = %{id: id, spec: spec, claims: claims, unit: unit, cap: cap}
+          state = put_in(state.attempts[id], entry)
+          {:noreply, dispatch(state, bucket, {:admit_attempt, call}, {:admit_attempt, id})}
+
+        %{hash: ^hash, status: :admitting} ->
+          {:noreply, update_in(state.attempts[id].admits, &[from | &1])}
+
+        %{hash: ^hash, status: :open, admission: admission} ->
+          {:reply, {:ok, admission}, state}
+
+        _ ->
+          {:reply, {:error, :conflict}, state}
+      end
+    else
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
   end
 
-  def handle_call(:flush, _, state) do
-    {_, state} = close_all(state)
+  def handle_call({:settle_attempt, id, tenant, outcome}, from, state) do
+    case state.attempts[id] do
+      nil ->
+        # Another broker process admitted it. Only the journal can know it.
+        entry = %{
+          status: :open,
+          tenant: tenant,
+          hash: nil,
+          bucket: {:attempt, id},
+          exp: System.system_time(:second),
+          admission: nil,
+          admits: [],
+          settles: []
+        }
 
-    {:reply, if(map_size(state.buckets) == 0, do: :ok, else: {:error, :ledger_unavailable}),
-     state}
+        {:noreply, settle(put_in(state.attempts[id], entry), id, from, outcome)}
+
+      %{tenant: ^tenant} ->
+        {:noreply, settle(state, id, from, outcome)}
+
+      _ ->
+        {:reply, {:error, :not_found}, state}
+    end
   end
 
-  def handle_call(:recover, _, state) do
-    {totals, state} = sweep(state)
-    {:reply, {:ok, totals}, state}
+  def handle_call(:drain, from, state) do
+    jobs = for {key, _} <- state.workers, do: {key, :close}
+
+    finish = fn totals, state ->
+      unresolved =
+        for %{status: :in_flight} = a <- Outbox.pending_attempts(state.config.outbox),
+            do: a.attempt_id
+
+      reply = %{settled_reservations: totals.closed, unresolved_attempts: unresolved}
+      GenServer.reply(from, {:ok, reply})
+      state
+    end
+
+    {:noreply, batch(%{state | draining: true}, jobs, %{closed: 0, left: 0}, finish)}
+  end
+
+  def handle_call(:flush, from, state) do
+    jobs = for {key, _} <- state.workers, do: {key, :close}
+
+    finish = fn totals, state ->
+      reply = if totals.left == 0, do: :ok, else: {:error, :ledger_unavailable}
+      GenServer.reply(from, reply)
+      state
+    end
+
+    {:noreply, batch(state, jobs, %{closed: 0, left: 0}, finish)}
+  end
+
+  def handle_call(:recover, from, %{recovery: nil} = state),
+    do: {:noreply, recover(state, [from], :all)}
+
+  def handle_call(:recover, from, state),
+    do: {:noreply, %{state | waiting: [from | state.waiting]}}
+
+  # A recovery replays the journal first and then sweeps all workers.
+  defp recover(state, callers, charges) do
+    parent = self()
+    ctx = Map.put(state.config, :rpc, state.rpc)
+
+    pid =
+      spawn_link(fn ->
+        totals = Recovery.run(ctx, self())
+        ids = for charge <- Outbox.charges(ctx.outbox), do: charge.charge_id
+        send(parent, {:recovered, self(), totals, ids})
+      end)
+
+    %{state | recovery: %{pid: pid, callers: callers, charges: charges}}
+  end
+
+  defp recovered(%{recovery: %{callers: callers, charges: mode}} = state, totals, ids) do
+    # Another process must not match this recovery any more.
+    state = %{state | recovery: %{state.recovery | pid: nil}}
+    now = System.monotonic_time(:millisecond)
+    new = for id <- ids, not is_map_key(state.charges, id), into: %{}, do: {id, charge(now)}
+    state = %{state | charges: Map.merge(state.charges, new)} |> gauge()
+
+    due =
+      for {id, %{due: due, running: false}} <- state.charges,
+          not state.draining and (mode == :all or due <= now),
+          do: {{:charge, id}, {:charge, id}}
+
+    sweeps = for {key, _} <- state.workers, do: {key, :sweep}
+
+    batch(state, sweeps ++ due, totals, fn totals, state ->
+      for from <- callers, do: GenServer.reply(from, {:ok, totals})
+      state = %{state | recovery: nil}
+
+      case state.waiting do
+        [] -> state
+        waiting -> recover(%{state | waiting: []}, waiting, :all)
+      end
+    end)
+  end
+
+  defp charge(now), do: %{due: now, delay: @sweep_ms, running: false}
+
+  defp gauge(state) do
+    pending = map_size(state.charges)
+    metrics = state.config.metrics
+    Metrics.set_gauge(:session_mesh_meter_overage_pending, pending, %{}, metrics)
+    state
+  end
+
+  # Runs jobs of many workers, and calls finish with the sum of their results.
+  defp batch(state, jobs, totals, finish) do
+    ref = make_ref()
+    {now, later} = Enum.split(jobs, @parallel)
+
+    if now == [] do
+      finish.(totals, state)
+    else
+      entry = %{todo: later, running: length(now), totals: totals, finish: finish}
+      state = put_in(state.batches[ref], entry)
+      Enum.reduce(now, state, &batch_job(&2, ref, &1))
+    end
+  end
+
+  defp batch_job(state, ref, {key, {:charge, id} = job}) do
+    new = charge(System.monotonic_time(:millisecond))
+    entry = Map.put(state.charges[id] || new, :running, true)
+    state = put_in(state.charges[id], entry)
+    dispatch(state, key, job, {:charge, id, {:batch, ref}})
+  end
+
+  defp batch_job(state, ref, {key, job}), do: dispatch(state, key, job, {:batch, ref})
+
+  defp dispatch(state, key, job, tag) do
+    {pid, state} = worker(state, key)
+    ref = make_ref()
+    Bucket.run(pid, ref, job, state.rpc)
+    state = update_in(state.workers[key].jobs, &(&1 + 1))
+    put_in(state.jobs[ref], {key, tag})
+  end
+
+  defp worker(state, key) do
+    case state.workers[key] do
+      %{pid: pid} ->
+        {pid, state}
+
+      nil ->
+        {:ok, pid} = Bucket.start_link(state.config)
+        workers = Map.put(state.workers, key, %{pid: pid, jobs: 0})
+        {pid, %{state | workers: workers, pids: Map.put(state.pids, pid, key)}}
+    end
+  end
+
+  defp job_done(state, key, pid, live?) do
+    case state.workers[key] do
+      %{jobs: 1} when not live? ->
+        GenServer.cast(pid, :stop)
+        %{state | workers: Map.delete(state.workers, key), pids: Map.delete(state.pids, pid)}
+
+      _ ->
+        update_in(state.workers[key].jobs, &(&1 - 1))
+    end
+  end
+
+  # What each finished job means for its callers.
+  defp result({:admit, key, {caller, _} = from, spec}, {:ok, attempt}, state) do
+    GenServer.reply(from, {:dispatch, self(), attempt, spec})
+    if key, do: put_in(state.cache[key].monitor, Process.monitor(caller)), else: state
+  end
+
+  defp result({:admit, key, from, _}, error, state) do
+    GenServer.reply(from, error)
+
+    if key do
+      {entry, cache} = Map.pop(state.cache, key)
+      Enum.each(entry.waiters, &GenServer.reply(&1, error))
+      %{state | cache: cache}
+    else
+      state
+    end
+  end
+
+  defp result({:complete, key, from}, reply, state) do
+    state = complete_cache(state, key, reply)
+    GenServer.reply(from, reply)
+    state
+  end
+
+  defp result({:admit_attempt, id}, :ok, state) do
+    entry = state.attempts[id]
+    Enum.each(entry.admits, &GenServer.reply(&1, {:ok, entry.admission}))
+    # A caller that gave up can settle before its admission is complete.
+    state = put_in(state.attempts[id], %{entry | status: :open, admits: [], settles: []})
+    resume(state, id, entry.settles)
+  end
+
+  defp result({:admit_attempt, id}, error, state) do
+    {entry, attempts} = Map.pop(state.attempts, id)
+    Enum.each(entry.admits, &GenServer.reply(&1, error))
+    for {from, _} <- entry.settles, do: GenServer.reply(from, {:error, :not_found})
+    %{state | attempts: attempts}
+  end
+
+  defp result({:settle, id, from, outcome}, {:settled, receipt, charge}, state) do
+    entry = state.attempts[id]
+    done = Map.merge(entry, %{status: :done, units: outcome.units, receipt: receipt, settles: []})
+    state = state |> put_in([:attempts, id], done) |> resume(id, entry.settles)
+
+    if charge do
+      now = System.monotonic_time(:millisecond)
+      state = put_in(state.charges[charge], %{charge(now) | running: true}) |> gauge()
+      # The next call of the same caller must not meet a slot that this charge
+      # holds. So the first try runs before the reply.
+      if state.draining do
+        GenServer.reply(from, {:ok, receipt})
+        put_in(state.charges[charge].running, false)
+      else
+        tag = {:charge, charge, {:receipt, from, receipt}}
+        dispatch(state, {:charge, charge}, {:charge, charge}, tag)
+      end
+    else
+      GenServer.reply(from, {:ok, receipt})
+      state
+    end
+  end
+
+  defp result({:settle, id, from, _}, error, state) do
+    GenServer.reply(from, error)
+    entry = state.attempts[id]
+    for {from, _} <- entry.settles, do: GenServer.reply(from, error)
+
+    if entry.admission,
+      do: put_in(state.attempts[id], %{entry | status: :open, settles: []}),
+      else: %{state | attempts: Map.delete(state.attempts, id)}
+  end
+
+  defp result({:charge, id, next}, result, state) do
+    state =
+      if result == :ok do
+        %{state | charges: Map.delete(state.charges, id)}
+      else
+        now = System.monotonic_time(:millisecond)
+        %{delay: delay} = state.charges[id] || charge(now)
+        next_delay = min(delay * 2, @charge_max_ms)
+        entry = %{due: now + delay, delay: next_delay, running: false}
+        put_in(state.charges[id], entry)
+      end
+
+    state = gauge(state)
+
+    case next do
+      {:batch, _} = tag ->
+        result(tag, Recovery.zero(), state)
+
+      {:receipt, from, receipt} ->
+        GenServer.reply(from, {:ok, receipt})
+        state
+    end
+  end
+
+  defp result({:batch, ref}, result, state) do
+    batch = state.batches[ref]
+    totals = sum(batch.totals, result)
+
+    case batch do
+      %{todo: [job | todo]} ->
+        batch = %{batch | todo: todo, totals: totals}
+        batch_job(put_in(state.batches[ref], batch), ref, job)
+
+      %{running: 1, finish: finish} ->
+        finish.(totals, %{state | batches: Map.delete(state.batches, ref)})
+
+      %{running: n} ->
+        put_in(state.batches[ref], %{batch | running: n - 1, totals: totals})
+    end
+  end
+
+  # A worker that died leaves its reservations to the journal.
+  defp sum(totals, {:error, _}), do: totals
+  defp sum(totals, result), do: Map.merge(totals, result, fn _, a, b -> a + b end)
+
+  defp settle(state, id, from, %{units: units} = outcome) do
+    case state.attempts[id] do
+      %{status: :open, bucket: bucket, tenant: tenant} ->
+        state = put_in(state.attempts[id].status, :settling)
+        job = {:settle, id, tenant, outcome}
+        dispatch(state, bucket, job, {:settle, id, from, outcome})
+
+      %{status: :done, units: ^units, receipt: receipt} ->
+        GenServer.reply(from, {:ok, receipt})
+        state
+
+      %{status: :done} ->
+        GenServer.reply(from, {:error, :conflict})
+        state
+
+      _ ->
+        update_in(state.attempts[id].settles, &[{from, outcome} | &1])
+    end
+  end
+
+  defp resume(state, id, settles) do
+    settles
+    |> Enum.reverse()
+    |> Enum.reduce(state, fn {from, outcome}, state -> settle(state, id, from, outcome) end)
   end
 
   defp cache_key(%{idempotency_key: key} = spec) when not is_nil(key) do
@@ -208,57 +722,18 @@ defmodule Mesh.Meter.Broker do
   defp complete_cache(state, nil, _), do: state
 
   defp complete_cache(state, key, result) do
-    %{hash: hash, waiters: waiters, exp: exp, monitor: monitor} = state.cache[key]
-    Process.demonitor(monitor, [:flush])
-    Enum.each(waiters, &GenServer.reply(&1, result))
-    put_in(state.cache[key], %{hash: hash, result: result, exp: exp})
-  end
+    case state.cache[key] do
+      %{waiters: waiters, monitor: monitor} = entry ->
+        Process.demonitor(monitor, [:flush])
+        Enum.each(waiters, &GenServer.reply(&1, result))
+        put_in(state.cache[key], %{hash: entry.hash, result: result, exp: entry.exp})
 
-  defp admit(state, spec, key, caller, claims, unit, cap) do
-    units = spec.estimated_units
-    id = random_id()
+      # The caller died while its worker still settled the measured result.
+      %{result: _} ->
+        put_in(state.cache[key].result, result)
 
-    with {:ok, bucket, state} <- reserve(state, spec, claims, unit, cap),
-         {:ok, bucket} <- authorize(state, bucket, units, id) do
-      attempt = %{
-        attempt_id: id,
-        reservation_id: bucket.reservation_id,
-        fencing_epoch: bucket.fencing_epoch,
-        authorized_through_units: bucket.authorized_through_units,
-        settle_seq: bucket.settle_seq,
-        jti: claims.jti,
-        subjects: claims.subjects,
-        unit_kind: unit,
-        worst_case_units: units,
-        request_hash: spec[:request_hash],
-        session_id: claims.session_id,
-        trace_id: claims.trace_id,
-        actor_uid: claims.actor_uid,
-        activation_id: claims.activation_id,
-        model: spec.cost_basis.model,
-        workload_asserted: claims.workload_asserted,
-        cache_key: key
-      }
-
-      :ok = Outbox.record_attempt(attempt, state.outbox)
-      bucket = %{bucket | allocated: bucket.allocated + units}
-      state = put_in(state.buckets[bucket.reservation_id], bucket)
-
-      state =
-        if key,
-          do:
-            put_in(state.cache[key], %{
-              hash: attempt.request_hash,
-              waiters: [],
-              exp: claims.exp,
-              monitor: Process.monitor(caller)
-            }),
-          else: state
-
-      {:reply, {:dispatch, self(), attempt, spec}, state}
-    else
-      {:error, reason, state} -> {:reply, {:error, reason}, state}
-      {:error, reason} -> {:reply, {:error, reason}, state}
+      nil ->
+        state
     end
   end
 
@@ -291,124 +766,44 @@ defmodule Mesh.Meter.Broker do
 
   defp check_ceiling(_, _, _), do: {:error, :invalid_cost_basis}
 
-  defp reserve(state, spec, claims, unit, cap) do
-    key = {claims.subjects, unit, claims.jti}
-    current = state.buckets[state.current[key]]
+  # A service that prices its calls itself has a ceiling in cash. It can leave
+  # out the token counts, but only one of them has no meaning.
+  defp service_basis(%{cost_basis: %{model: model} = basis} = spec, configured)
+       when is_binary(model) and model != "" do
+    counts = Map.take(basis, [:input_tokens_est, :max_output_tokens])
 
     cond do
-      current && (current.cap != cap or current.request_hash != spec[:request_hash]) ->
-        {:error, :conflict}
-
-      current && current.retry ->
-        {:error, :ledger_unavailable}
-
-      current && current.allocated + spec.estimated_units <= current.granted_units &&
-        current.cost_basis == spec.cost_basis && fresh(current, state) == :ok ->
-        {:ok, current, state}
-
-      true ->
-        state = retire(state, current)
-
-        params = %{
-          request_id: random_id(),
-          holder_id: state.holder,
-          subjects: claims.subjects,
-          jti: claims.jti,
-          jti_cap: cap,
-          unit_kind: unit,
-          cost_basis: spec.cost_basis,
-          min_units: spec.estimated_units,
-          requested_units: min(cap, max(state.target, spec.estimated_units)),
-          request_hash: spec[:request_hash],
-          bucket_pct: state.bucket_pct,
-          ttl_seconds: state.ttl
-        }
-
-        case rpc(state, :reserve, params, spec[:charge_token]) do
-          {:ok, grant} when grant.granted_units >= spec.estimated_units ->
-            bucket = %{
-              key: key,
-              # Keep the verified credential with its grant, never in the outbox or channel.
-              charge_token: spec[:charge_token],
-              cap: cap,
-              request_hash: params.request_hash,
-              cost_basis: params.cost_basis,
-              reservation_id: grant.reservation_id,
-              fencing_epoch: grant.fencing_epoch,
-              granted_units: grant.granted_units,
-              expires_at_ms: expiry(grant),
-              authorized_through_units: 0,
-              spent_units: 0,
-              settle_seq: 0,
-              allocated: 0,
-              open: %{},
-              retry: nil,
-              pending: []
-            }
-
-            state = put_in(state.current[key], grant.reservation_id)
-            state = put_in(state.buckets[grant.reservation_id], bucket)
-            {:ok, bucket, state}
-
-          {:ok, _} ->
-            {:error, :insufficient_funds, state}
-
-          {:error, reason} ->
-            {:error, reason, state}
-        end
+      counts == %{} and spec.unit_kind == @cash -> {:ok, spec}
+      map_size(counts) == 2 and is_nil(configured) -> with_counts(spec, counts)
+      true -> check_ceiling(spec, configured, false)
     end
   end
 
-  defp retire(state, nil), do: state
+  defp service_basis(_, _), do: {:error, :invalid_cost_basis}
 
-  defp retire(state, bucket) do
-    state = %{state | current: Map.delete(state.current, bucket.key)}
-    if map_size(bucket.open) == 0, do: close(state, bucket), else: state
+  defp with_counts(spec, counts) do
+    if Enum.all?(Map.values(counts), &(is_integer(&1) and &1 in 0..0xFFFFFFFFFFFFFFFF)),
+      do: {:ok, spec},
+      else: {:error, :invalid_cost_basis}
   end
 
-  defp fresh(bucket, state) do
-    if System.system_time(:millisecond) + state.duration < bucket.expires_at_ms,
-      do: :ok,
-      else: {:error, :lease_expired}
-  end
-
-  defp expiry(%{expires_at_ms: ms}) when is_integer(ms), do: ms
-
-  defp expiry(%{expires_at: %{seconds: s} = timestamp}),
-    do: s * 1000 + div(Map.get(timestamp, :nanos, 0), 1_000_000)
-
-  defp expiry(%{expires_at: %DateTime{} = dt}), do: DateTime.to_unix(dt, :millisecond)
-  defp expiry(_), do: 0
-
-  defp authorize(state, bucket, units, id) do
-    required = bucket.allocated + units
-
-    if fresh(bucket, state) != :ok do
-      {:error, :lease_expired, retire(state, bucket)}
-    else
-      watermark =
-        if required <= bucket.authorized_through_units do
-          bucket.authorized_through_units
-        else
-          target = max(required + state.fallback, bucket.authorized_through_units + state.step)
-          min(bucket.granted_units, target)
-        end
-
-      candidate = %{bucket | open: Map.put(bucket.open, id, units)}
-
-      case settle(state, candidate, settlement(candidate, watermark, false)) do
-        {:ok, updated} ->
-          if fresh(updated, state) == :ok,
-            do: {:ok, updated},
-            else: {:error, :lease_expired, retire(state, %{updated | open: bucket.open})}
-
-        {:error, :fenced} ->
-          {:error, :fenced, forget(state, bucket)}
-
-        {:error, reason} ->
-          {:error, reason, state}
-      end
+  defp service_request(spec) do
+    cond do
+      not ChargeToken.opaque_id?(spec[:idempotency_key]) -> {:error, :invalid_request}
+      not is_binary(spec[:charge_token]) -> {:error, :invalid_token}
+      not (is_integer(spec[:ttl_seconds]) and spec.ttl_seconds > 0) -> {:error, :invalid_ttl}
+      true -> :ok
     end
+  end
+
+  # A retry has a new token, so its ID and its end are no part of the request.
+  defp request_hash(spec, claims) do
+    request = {
+      Map.take(spec, [:unit_kind, :estimated_units, :cost_basis, :ttl_seconds]),
+      Map.drop(claims, [:jti, :exp])
+    }
+
+    :crypto.hash(:sha256, :erlang.term_to_binary(request, [:deterministic]))
   end
 
   defp run_upstream(fun, spec) do
@@ -438,299 +833,4 @@ defmodule Mesh.Meter.Broker do
 
     {:ok, response, units, usage}
   end
-
-  defp finish(state, attempt, {:ok, response, units, usage})
-       when is_integer(units) and units >= 0 and units <= attempt.worst_case_units and
-              is_map(usage) do
-    raw_tokens = Map.get(usage, :tokens, usage)
-
-    tokens =
-      Map.take(if(is_map(raw_tokens), do: raw_tokens, else: %{}), [
-        :input_tokens,
-        :output_tokens,
-        :cached_tokens,
-        :reasoning_tokens
-      ])
-
-    event =
-      attempt
-      |> Map.take([:attempt_id, :subjects, :session_id, :trace_id, :actor_uid, :activation_id])
-      |> Map.merge(%{usage_event_id: random_id(), tokens: Map.put(tokens, :model, attempt.model)})
-
-    :ok = Outbox.complete_attempt(attempt.attempt_id, units, event, state.outbox)
-
-    # Settlement retries carry cumulative totals. Count each completed attempt once.
-    Metrics.inc(
-      :session_mesh_meter_units_spent_total,
-      %{unit_kind: attempt.unit_kind},
-      units,
-      state.metrics
-    )
-
-    receipt = %{
-      response: response,
-      charged_units: units,
-      attempt_id: attempt.attempt_id,
-      usage_event_id: event.usage_event_id
-    }
-
-    state =
-      case state.buckets[attempt.reservation_id] do
-        nil ->
-          # Drain already finalized the reservation with this attempt held.
-          recover(state)
-          state
-
-        bucket ->
-          bucket = %{
-            bucket
-            | spent_units: bucket.spent_units + units,
-              pending: [event | bucket.pending],
-              open: Map.delete(bucket.open, attempt.attempt_id)
-          }
-
-          state = put_in(state.buckets[bucket.reservation_id], bucket)
-
-          cond do
-            map_size(bucket.open) == 0 and
-                (bucket.allocated == bucket.granted_units or
-                   state.current[bucket.key] != bucket.reservation_id) ->
-              close(state, bucket)
-
-            state.step == 1 or bucket.allocated == bucket.authorized_through_units ->
-              flush_bucket(state, bucket, :partial)
-
-            true ->
-              state
-          end
-      end
-
-    {{:ok, receipt}, state}
-  end
-
-  # An unknown outcome must stay held. No provider usage can be inferred from
-  # an exception, a lost response or an invalid measurement.
-  defp finish(state, _, {:error, reason}) when is_atom(reason), do: {{:error, reason}, state}
-  defp finish(state, _, _), do: {{:error, :invalid_usage}, state}
-
-  defp close_all(state) do
-    count = map_size(state.buckets)
-    state = Enum.reduce(Map.values(state.buckets), state, &close(&2, &1))
-    {count - map_size(state.buckets), state}
-  end
-
-  defp close(state, bucket), do: flush_bucket(state, bucket, :close)
-
-  defp flush_bucket(state, bucket, mode) do
-    {_, state} = flush_bucket(state, bucket, mode, %{recovered: 0, late_debits: 0})
-    state
-  end
-
-  # A sequence identifies the entire request, including final and open attempts.
-  # Keep the original payload even if another call completes before the retry.
-  defp flush_bucket(state, bucket, mode, totals) do
-    idle = map_size(bucket.open) == 0
-    final = mode == :close or (mode == :sweep and idle and bucket.pending == [])
-    request = bucket.retry || settlement(bucket, bucket.authorized_through_units, final)
-    n = length(request.usage_events)
-
-    case settle(state, bucket, request) do
-      {:ok, updated} ->
-        totals = %{totals | recovered: totals.recovered + n}
-
-        cond do
-          request.final ->
-            {totals, forget(state, updated)}
-
-          updated.pending != [] or mode == :close or (mode == :sweep and idle) ->
-            flush_bucket(state, updated, mode, totals)
-
-          true ->
-            {totals, put_in(state.buckets[bucket.reservation_id], updated)}
-        end
-
-      {:error, :fenced} ->
-        {%{recovered: totals.recovered + n, late_debits: totals.late_debits + n},
-         forget(state, bucket)}
-
-      {:error, _} ->
-        {totals, put_in(state.buckets[bucket.reservation_id], %{bucket | retry: request})}
-    end
-  end
-
-  defp forget(state, bucket) do
-    :ok = Outbox.retire_reservation(bucket.reservation_id, bucket.fencing_epoch, state.outbox)
-
-    current =
-      if state.current[bucket.key] == bucket.reservation_id,
-        do: Map.delete(state.current, bucket.key),
-        else: state.current
-
-    %{state | current: current, buckets: Map.delete(state.buckets, bucket.reservation_id)}
-  end
-
-  defp settlement(bucket, watermark, final) do
-    %{
-      reservation_id: bucket.reservation_id,
-      fencing_epoch: bucket.fencing_epoch,
-      settle_seq: bucket.settle_seq + 1,
-      spent_units: bucket.spent_units,
-      authorized_through_units: watermark,
-      final: final,
-      usage_events: Enum.reverse(bucket.pending),
-      unresolved_attempt_ids: Enum.sort(Map.keys(bucket.open)),
-      unresolved_worst_case_units: bucket.open
-    }
-  end
-
-  defp settle(state, bucket, request) do
-    case rpc(state, :settle, request, bucket.charge_token) do
-      {:ok, ack}
-      when ack.settle_seq == request.settle_seq and
-             ack.authorized_through_units == request.authorized_through_units and
-             ack.final == request.final ->
-        acknowledge(state, request)
-
-        {:ok,
-         %{
-           bucket
-           | settle_seq: ack.settle_seq,
-             authorized_through_units: ack.authorized_through_units,
-             expires_at_ms: expiry(ack),
-             retry: nil,
-             pending: Enum.drop(bucket.pending, -length(request.usage_events))
-         }}
-
-      {:ok, _} ->
-        {:error, :invalid_ack}
-
-      {:error, :fenced} ->
-        acknowledge(state, request)
-        {:error, :fenced}
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp acknowledge(_, %{usage_events: [], final: false}), do: :ok
-  defp acknowledge(state, request) do
-    :ok = Outbox.acknowledge(request, state.outbox)
-  end
-
-  # Batch tails and transient failures must settle even if traffic stops.
-  defp sweep(state) do
-    totals = recover(state)
-
-    Enum.reduce(state.buckets, {totals, state}, fn
-      {_, %{pending: [], retry: nil, open: open}}, acc when map_size(open) > 0 ->
-        acc
-
-      {_, bucket}, {totals, state} ->
-        flush_bucket(state, bucket, :sweep, totals)
-    end)
-  end
-
-  # Replay all counters for the reservation, including earlier acknowledged
-  # charges. Only pending events need retransmission. Keep unknown calls held.
-  defp recover(state) do
-    {checkpoints, attempts} = Outbox.recovery_state(state.outbox)
-
-    # A partially used bucket may have only a checkpoint after compaction.
-    groups = Enum.group_by(attempts, &{&1.reservation_id, &1.fencing_epoch})
-
-    Map.new(checkpoints, fn {key, _} -> {key, []} end)
-    |> Map.merge(groups)
-    |> Enum.reduce(%{recovered: 0, late_debits: 0}, fn {{id, epoch}, attempts}, totals ->
-      attempts = Enum.sort_by(attempts, & &1.attempt_id)
-      pending = for a <- attempts, a.status == :finished, do: a.usage_event
-      open =
-        for a <- attempts, a.status == :in_flight, into: %{},
-          do: {a.attempt_id, a.worst_case_units}
-
-      checkpoint = Map.get(checkpoints, {id, epoch}, %{settled_units: 0, settled_seq: 0})
-
-      if attempts == [] and checkpoint[:final] == true do
-        :ok = Outbox.retire_reservation(id, epoch, state.outbox)
-      end
-
-      if Map.has_key?(state.buckets, id) or (pending == [] and checkpoint[:final] == true) do
-        totals
-      else
-        last_seq = Enum.reduce(attempts, checkpoint.settled_seq, &max(Map.get(&1, :settle_seq, 0), &2))
-
-        watermark =
-          Enum.reduce(attempts, checkpoint[:watermark] || checkpoint.settled_units, fn a, acc ->
-            max(Map.get(a, :authorized_through_units, 0), acc)
-          end)
-
-        request = %{
-          reservation_id: id,
-          fencing_epoch: epoch,
-          settle_seq: last_seq + length(attempts) + 1,
-          spent_units: checkpoint.settled_units + Enum.sum_by(attempts, & &1.actual_units),
-          authorized_through_units: watermark,
-          usage_events: pending,
-          unresolved_attempt_ids: Enum.sort(Map.keys(open)),
-          unresolved_worst_case_units: open,
-          final: true
-        }
-
-        case rpc(state, :settle, request) do
-          {:ok, %{final: true, settle_seq: seq, authorized_through_units: ^watermark}}
-          when seq > last_seq and seq <= request.settle_seq ->
-            # The ledger echoes its committed sequence after an ACK is lost.
-            acknowledge(state, %{request | settle_seq: seq})
-            :ok = Outbox.retire_reservation(id, epoch, state.outbox)
-            %{totals | recovered: totals.recovered + length(pending)}
-
-          {:error, :fenced} ->
-            # MeterService records pre-dispatch events before reporting a stale epoch.
-            acknowledge(state, request)
-            :ok = Outbox.retire_reservation(id, epoch, state.outbox)
-
-            %{
-              recovered: totals.recovered + length(pending),
-              late_debits: totals.late_debits + length(pending)
-            }
-
-          _ ->
-            totals
-        end
-      end
-    end)
-  end
-
-  defp rpc(state, method, params, token \\ nil) do
-    opts = if token, do: Keyword.put(state.rpc, :charge_token, token), else: state.rpc
-    reply = invoke(state.adapter, method, params, opts)
-
-    result =
-      case reply do
-        {:ok, _} -> :ok
-        {:error, reason} -> reason
-      end
-
-    case method do
-      :reserve ->
-        labels = %{unit_kind: params.unit_kind, result: result}
-        Metrics.inc(:session_mesh_meter_reserve_total, labels, 1, state.metrics)
-
-      :settle ->
-        Metrics.inc(:session_mesh_meter_settle_total, %{result: result}, 1, state.metrics)
-    end
-
-    reply
-  end
-
-  defp invoke(adapter, method, params, opts) do
-    case apply(adapter, method, [params, opts]) do
-      {:error, reason} when reason in [:unavailable, :timeout] -> {:error, :ledger_unavailable}
-      other -> other
-    end
-  catch
-    :exit, _ -> {:error, :ledger_unavailable}
-  end
-
-  defp random_id, do: Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
 end

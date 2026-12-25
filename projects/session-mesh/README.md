@@ -144,9 +144,77 @@ The broker reads `MESH_METER_AUTH_TOKEN_FILE` on each RPC, taking precedence ove
 Configure the homelab `broker-meter` with `--kube-tokenreview-url`, `--kube-ca`, `--kube-bearer-file`, `--token-audience`, `--broker-namespace`, and `--broker-service-account` so it validates each projected token and binds the caller exclusively to its `authentication.kubernetes.io/pod-name` holder identity.
 The standalone `meter-adapter` accepts a single shared bearer.
 
-### Mint charge tokens for an external broker
+### Meter the provider calls of an external service
 
 A service that calls the LLM provider itself can meter its calls without the session API.
+It admits each call before it goes to the provider, and settles it after.
+
+```mermaid
+sequenceDiagram
+  participant C as caller
+  participant A as replica A
+  participant B as replica B
+  participant M as meter
+  C->>A: POST /.mesh/meter/admit
+  A->>M: Reserve, then register the attempt
+  A-->>C: handle
+  C->>C: provider call
+  C->>B: POST /.mesh/meter/settle with the handle
+  B->>A: forward to the owner in the handle
+  A->>M: Settle, final
+```
+
+1. Enable `extensions.meter.enabled` and list the caller's zone in `extensions.meter.chargeTokenMintZones`. An empty list refuses every caller.
+2. Send `POST /.mesh/meter/admit` with the runtime credential of the service in `Authorization: Bearer` or `x-mesh-authorization`, not in both.
+3. Keep the `handle` of the answer. Call the provider only after a 200.
+4. Send `POST /.mesh/meter/settle` with the handle and the cost.
+
+```json
+{
+  "subjects": [{ "kind": "tenant", "id": "example" }],
+  "unit_kind": "provider_cash_exposure",
+  "estimated_units": 50000,
+  "request_id": "call-1",
+  "actor_uid": "uid-1",
+  "activation_id": "uid-1",
+  "session_id": "session-1",
+  "trace_id": "trace-1",
+  "cost_basis": { "model": "model-1", "credential_source": "provider-1" },
+  "ttl_seconds": 3600
+}
+```
+
+```json
+{
+  "handle": "...",
+  "actual_units": 41000,
+  "uncertain": false,
+  "tokens": { "input_tokens": 900, "output_tokens": 200, "cached_tokens": 0, "reasoning_tokens": 0 }
+}
+```
+
+| Settlement | Charge |
+| --- | --- |
+| `actual_units` up to the estimate | The cost. The rest goes back to the budget |
+| `actual_units` above the estimate | The estimate, then the rest as a second reservation. The journal of the owner keeps the rest until the meter confirms it |
+| `uncertain: true` | The estimate stays held as an uncertain cost |
+| Neither | Nothing. Use this when the call never reached the provider |
+
+| Status | Meaning |
+| --- | --- |
+| 402 | The budget refuses the admission: `{"allowed": false, "reason": "budget_exceeded"}` |
+| 404 | No connected replica has the attempt |
+| 409 | The same key with another request, or an attempt that has another settlement |
+| 503 | The meter or the owner of the attempt is away. Send the same request again |
+
+Both requests are idempotent. The key is `idempotency_key`, or `request_id` without one.
+A caller that lost the answer of an admission can settle with `idempotency_key` in place of the handle.
+`ttl_seconds` is optional, from 5 to 3600, and must outlast the provider call.
+The public listener answers 404 for these paths.
+
+### Mint charge tokens for an external broker
+
+A service with its own meter client can mint a charge token and call the meter itself.
 
 1. Enable `extensions.meter.enabled` and list the caller's zone in `extensions.meter.chargeTokenMintZones`. An empty list refuses every caller.
 2. Send `POST /.mesh/meter/charge-token` with the runtime credential of the service in `Authorization: Bearer` or `x-mesh-authorization`, not in both.
