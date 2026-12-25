@@ -3,10 +3,12 @@ package artifacts
 import (
 	"encoding/json"
 	"fmt"
+	"iter"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The lint finds the faults of an HTML page that leaves the house design
@@ -67,6 +69,30 @@ func (e lintError) rules() []string {
 	return names
 }
 
+// matches gives the matches of re one at a time. A page can have a million, so
+// a rule never keeps them all. After each match the search starts again on the
+// rest of the text, so no expression here can depend on the text before it.
+func matches(re *regexp.Regexp, text string) iter.Seq[[]string] {
+	return func(yield func([]string) bool) {
+		for {
+			at := re.FindStringSubmatchIndex(text)
+			if at == nil {
+				return
+			}
+			m := make([]string, len(at)/2)
+			for i := range m {
+				if at[2*i] >= 0 {
+					m[i] = text[at[2*i]:at[2*i+1]]
+				}
+			}
+			if !yield(m) {
+				return
+			}
+			text = text[at[1]:]
+		}
+	}
+}
+
 // houseLink matches a <link> to any house-N stylesheet under /_lib/.
 var houseLink = regexp.MustCompile(`(?is)<link\b[^>]*\bhref\s*=\s*["']?/_lib/house-[0-9]+\.css(?:["'\s>?#]|/>)`)
 
@@ -104,8 +130,13 @@ var colourValue = regexp.MustCompile(`(?i)^\s*(?:#[0-9a-f]{3,8}\b|(?:rgba?|hsla?
 // sizeSuffix marks a palette-like name that holds a size, not a colour.
 var sizeSuffix = regexp.MustCompile(`(?i)-(?:size|width|weight|height|radius|gap|font|family|line|leading|spacing)$`)
 
-// maxNamed is how many offending items a fault names.
-const maxNamed = 5
+const (
+	// maxNamed is how many offending items a fault names.
+	maxNamed = 5
+
+	// maxAnswer is the most bytes that the texts of one answer have.
+	maxAnswer = 16 << 10
+)
 
 const (
 	noHouseLink = `The page does not link the house stylesheet. Keep the <link rel="stylesheet" href="/_lib/house-N.css"> tag from the template tool's page.`
@@ -114,10 +145,29 @@ const (
 	emojiTextKit = "The page contains emoji (%s). Use a word or a state mark."
 )
 
+// linting lets one page into the lint at a time, because one tag of MaxBytes
+// can need much of the memory of the pod.
+var linting sync.Mutex
+
 // lintPage returns the faults of one HTML page. A panic in the lint is a fault
 // too, so put always has an answer.
 func lintPage(page string) []fault {
-	return guard(func() []fault { return findFaults(page) })
+	linting.Lock()
+	defer linting.Unlock()
+	return bound(guard(func() []fault { return findFaults(page) }))
+}
+
+// bound keeps the texts of one answer under maxAnswer, also when a rule puts too
+// much of the page in its text.
+func bound(faults []fault) []fault {
+	const line = "%d more faults are not shown. Fix these first."
+	size := len(line) + 20
+	for i, f := range faults {
+		if size += len(f.text); size > maxAnswer {
+			return append(faults[:i:i], fault{"more-faults", fmt.Sprintf(line, len(faults)-i)})
+		}
+	}
+	return faults
 }
 
 func guard(find func() []fault) (faults []fault) {
@@ -158,19 +208,18 @@ func findFaults(page string) []fault {
 	return faults
 }
 
-// staleHouse returns the distinct house files older than newestHouse that
-// the page references.
+// staleHouse returns up to maxNamed distinct house files older than newestHouse
+// that the page references.
 func staleHouse(page string) []string {
-	var old []string
-	seen := map[string]bool{}
-	for _, m := range houseRef.FindAllStringSubmatch(page, -1) {
+	var old named
+	for m := range matches(houseRef, page) {
 		n, err := strconv.Atoi(m[1])
-		name := strings.TrimPrefix(m[0], "/_lib/")
-		if err != nil || n >= newestHouse || seen[name] {
+		if err != nil || n >= newestHouse {
 			continue
 		}
-		seen[name] = true
-		old = append(old, name)
+		if old.add(clip(strings.TrimPrefix(m[0], "/_lib/"))); len(old) == maxNamed {
+			break
+		}
 	}
 	return old
 }
@@ -209,18 +258,15 @@ func isEmoji(r rune) bool {
 
 // rootPalette returns up to maxNamed colour variables that :root rules set.
 func rootPalette(page string) []string {
-	var names []string
-	seen := map[string]bool{}
-	for _, rule := range rootRule.FindAllStringSubmatch(page, -1) {
-		for _, decl := range customProp.FindAllStringSubmatch(rule[1], -1) {
+	var names named
+	for rule := range matches(rootRule, page) {
+		for decl := range matches(customProp, rule[1]) {
 			name, value := decl[1], decl[2]
 			palette := paletteName.MatchString(name) && !sizeSuffix.MatchString(name)
-			if (!palette && !colourValue.MatchString(value)) || seen[name] {
+			if !palette && !colourValue.MatchString(value) {
 				continue
 			}
-			seen[name] = true
-			names = append(names, name)
-			if len(names) == maxNamed {
+			if names.add(clip(name)); len(names) == maxNamed {
 				return names
 			}
 		}
@@ -238,8 +284,7 @@ var (
 	mermaidLine = regexp.MustCompile(`(?im)^\s*(?:style|classDef|linkStyle)\b.*$`)
 	// colourAttr matches a style attribute or an SVG or HTML paint attribute.
 	colourAttr = regexp.MustCompile(`(?is)\s(style|fill|stroke|stop-color|flood-color|lighting-color|color|bgcolor)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-	cssRule    = regexp.MustCompile(`([^{}]*)\{([^{}]*)\}`)
-	cssDecl    = regexp.MustCompile(`([A-Za-z-][A-Za-z0-9_-]*)\s*:\s*([^;]*)`)
+	declName   = regexp.MustCompile(`[A-Za-z-][A-Za-z0-9_-]*\s*:`)
 	cssURL     = regexp.MustCompile(`(?i)url\([^)]*\)`)
 	// colourLiteral matches a hex colour or the start of an rgb()-style
 	// colour function.
@@ -247,6 +292,41 @@ var (
 	// wholeColour matches a value that is one colour literal.
 	wholeColour = regexp.MustCompile(`(?i)^\s*(?:#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(.*\))\s*$`)
 )
+
+// cssRules gives the selector and the body of each CSS rule that holds no other
+// rule. A small page can have a million, so it copies nothing.
+func cssRules(css string) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		selector, isOpen := "", false
+		for {
+			at := strings.IndexAny(css, "{}")
+			if at < 0 {
+				return
+			}
+			text, brace := css[:at], css[at]
+			css = css[at+1:]
+			if brace == '}' && isOpen && !yield(selector, text) {
+				return
+			}
+			selector, isOpen = text, brace == '{'
+		}
+	}
+}
+
+// cssValues gives the name and the value of each declaration.
+func cssValues(body string) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		for decl := range strings.SplitSeq(body, ";") {
+			// Only a value with one of these can have a colour literal.
+			if !strings.ContainsAny(decl, "#(") {
+				continue
+			}
+			if at := declName.FindStringIndex(decl); at != nil && !yield(decl[at[0]:at[1]], decl[at[1]:]) {
+				return
+			}
+		}
+	}
+}
 
 // colourLiterals returns up to maxNamed distinct colour literals the page
 // sets, in a stable order.
@@ -258,6 +338,7 @@ func colourLiterals(page string) []string {
 		if strings.HasSuffix(lit, "(") {
 			lit += "…)"
 		}
+		lit = clip(lit)
 		key := strings.ToLower(lit)
 		if seen[key] || len(found) == maxNamed {
 			return
@@ -268,30 +349,37 @@ func colourLiterals(page string) []string {
 	// The search for a tag is much faster than the expression, and most pages
 	// do not have each tag.
 	lower := strings.ToLower(page)
-	blocks := func(re *regexp.Regexp, tag string) [][]string {
+	blocks := func(re *regexp.Regexp, tag string) iter.Seq[[]string] {
 		if !strings.Contains(lower, tag) {
-			return nil
+			return func(func([]string) bool) {}
 		}
-		return re.FindAllStringSubmatch(page, -1)
+		return matches(re, page)
 	}
 	scan := func(text string) {
-		for _, lit := range colourLiteral.FindAllString(cssURL.ReplaceAllString(text, ""), -1) {
-			add(lit)
-		}
-	}
-	for _, block := range blocks(styleBlock, "<style") {
-		for _, rule := range cssRule.FindAllStringSubmatch(block[1], -1) {
-			root := rootRule.MatchString(rule[0])
-			for _, decl := range cssDecl.FindAllStringSubmatch(rule[2], -1) {
-				// The private palette warning already names :root variables.
-				if root && strings.HasPrefix(decl[1], "--") {
-					continue
-				}
-				scan(decl[2])
+		for lit := range matches(colourLiteral, cssURL.ReplaceAllString(text, "")) {
+			if add(lit[0]); len(found) == maxNamed {
+				return
 			}
 		}
 	}
-	for _, attr := range colourAttr.FindAllStringSubmatch(page, -1) {
+	for block := range blocks(styleBlock, "<style") {
+		for selector, body := range cssRules(block[1]) {
+			root := strings.Contains(selector, ":root")
+			for name, value := range cssValues(body) {
+				// The private palette warning already names :root variables.
+				if root && strings.HasPrefix(name, "--") {
+					continue
+				}
+				if scan(value); len(found) == maxNamed {
+					return found
+				}
+			}
+		}
+	}
+	for attr := range matches(colourAttr, page) {
+		if len(found) == maxNamed {
+			return found
+		}
 		value := attr[2] + attr[3]
 		if !strings.EqualFold(attr[1], "style") {
 			if wholeColour.MatchString(value) {
@@ -299,16 +387,18 @@ func colourLiterals(page string) []string {
 			}
 			continue
 		}
-		for _, decl := range cssDecl.FindAllStringSubmatch(value, -1) {
-			scan(decl[2])
+		for _, v := range cssValues(value) {
+			scan(v)
 		}
 	}
-	for _, pre := range blocks(mermaidPre, "<pre") {
-		for _, line := range mermaidLine.FindAllString(pre[1], -1) {
-			scan(line)
+	for pre := range blocks(mermaidPre, "<pre") {
+		for line := range matches(mermaidLine, pre[1]) {
+			if scan(line[0]); len(found) == maxNamed {
+				return found
+			}
 		}
 	}
-	for _, script := range blocks(jsonScript, "<script") {
+	for script := range blocks(jsonScript, "<script") {
 		var spec any
 		if json.Unmarshal([]byte(script[1]), &spec) == nil {
 			specColours(spec, add)

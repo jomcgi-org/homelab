@@ -70,7 +70,7 @@ const layer = (name, css) => `@layer ${name} {\n${css}}\n`;
 const joined = (folder) =>
   SOURCES[folder].map((file) => read(`src/${folder}/${file}`)).join("\n");
 
-/** The classes and the `data-state` values that a page can use. */
+/** The classes that a page can use, and the `data-state` values of a state and of a step. */
 function wordsOf(css) {
   // A comment and a mask can hold a dot before a letter, such as "libs.bzl".
   const rules = css.replace(/\/\*[\s\S]*?\*\/|url\(".*?"\)/g, "");
@@ -78,7 +78,8 @@ function wordsOf(css) {
     [...new Set([...rules.matchAll(pattern)].map((match) => match[1]))].sort();
   return {
     classes: all(/\.([a-z][\w-]*)/g),
-    states: all(/\[data-state="([\w-]+)"\]/g),
+    states: all(/\.state\[data-state="([\w-]+)"\]/g),
+    steps: all(/\.steps > li\[data-state="([\w-]+)"\]/g),
   };
 }
 

@@ -31,7 +31,7 @@ node build.mjs out
 ```
 
 It writes `out/kit.css`, `out/kit.js` and `out/kit-words.json`, the class names
-and the states of the stylesheet. The
+and the values of a state and of a step in the stylesheet. The
 [page lint of the artifact service](../../../factory/discord/artifacts/kit_lint.go)
 reads that list. Do not check the three files in. The Bazel
 target is `//projects/shared/design-system/kit:kit`. The tests run on

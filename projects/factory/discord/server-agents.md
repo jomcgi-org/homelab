@@ -1093,17 +1093,20 @@ six rules take the place of the colour rules (`artifacts/kit_lint.go`):
 
 - its own style: a `style`, another stylesheet, an `svg`, or an old tag or
   attribute that sets a look;
-- its own script: a script, an event attribute, a `javascript:` address, or an
-  element that loads another page;
+- its own script: a script, text in the house script, an event attribute, a
+  `javascript:` address, or an element that loads another page;
 - a class that the kit does not have;
 - a figure with no claim, unless `data-load` says that it has no data;
 - a figure with no source line, unless it holds a flow;
 - a `.state` or a step with no word, or with a value that the kit does not have.
 
 These rules read the tokens of the page in one pass and build no tree. They
-refuse a page with more than 512 elements inside each other. After a tag in a
-wrong order they do not judge the content of a figure or a state. The lint runs
-before the storage call in each mode. No page links `house-3` yet.
+refuse a page with more than 512 elements inside each other, or with a tag of
+more than 256 attributes. After a tag in a wrong order they do not judge the
+content of a figure or a state. The lint runs before the storage call in each
+mode, for one page at a time, and an answer has at most 16 KiB of fault texts.
+Before the service is turned on, its pod needs a memory limit above 128 MiB and
+a `GOMEMLIMIT` under that limit. No page links `house-3` yet.
 
 | `LINT_MODE` | A page with a fault | Answer of `put` |
 | --- | --- | --- |
