@@ -68,8 +68,10 @@ async function start({ spawn: make = spawn, ...options } = {}) {
     origin,
     close: gate.close,
     async healthy() {
-      while ((await health()) !== 200)
+      while ((await health()) !== 200) {
+        assert.deepEqual(fatal, []);
         await new Promise((done) => setTimeout(done, 20));
+      }
     },
     async post(name, { query = "", type = "text/html" } = {}) {
       const response = await fetch(`${origin}/check${query}`, {
@@ -82,6 +84,59 @@ async function start({ spawn: make = spawn, ...options } = {}) {
     },
   };
 }
+
+/**
+ * A folder in the place of /proc, for a made-up system. It has each live child,
+ * and `memory(n)` gives the memory of the child n in MiB: the fields `resident`
+ * and `shared` of its statm, and what it `grows` the memory of the system.
+ * `meminfo` makes the text of that file from the memory in use.
+ */
+function system(name, memory, { meminfo = MEMINFO } = {}) {
+  const proc = join(root, name);
+  mkdirSync(proc);
+  const use = (mib) => {
+    const text = meminfo(mib);
+    if (text !== null) writeFileSync(join(proc, "meminfo"), text);
+  };
+  const statm = (pid, { resident, shared = 0 }) => {
+    const pages = [9e6, resident * 256, shared * 256, 0, 0, 0, 0];
+    mkdirSync(join(proc, `${pid}`), { recursive: true });
+    writeFileSync(join(proc, `${pid}`, "statm"), `${pages.join(" ")}\n`);
+  };
+  const IDLE = 500;
+  use(IDLE);
+  let count = 0;
+  return {
+    proc,
+    use,
+    statm,
+    limits: { every: 5 },
+    spawn: (...args) => {
+      const child = spawn(...args);
+      const one = memory(++count);
+      statm(child.pid, one);
+      writeFileSync(
+        join(proc, `${child.pid}`, "stat"),
+        `${child.pid} (node) S 1 ${child.pid}${" 0".repeat(20)}`,
+      );
+      use(IDLE + (one.grows ?? 0));
+      child.once("exit", () => {
+        rmSync(join(proc, `${child.pid}`), { recursive: true });
+        use(IDLE);
+      });
+      return child;
+    },
+  };
+}
+const MEMINFO = (mib) =>
+  `MemTotal:        3145728 kB\nMemFree:         ${String((3072 - mib) * 1024).padStart(8)} kB\nMemAvailable:           0 kB\n`;
+/** The lines of a log, without the time of each. */
+const untimed = (log) =>
+  log.map((line) => {
+    const { ms, ...rest } = JSON.parse(line);
+    if ("run" in rest || "result" in rest) assert.ok(Number.isSafeInteger(ms));
+    return rest;
+  });
 
 let gate;
 before(async () => {
@@ -338,11 +393,13 @@ test("a child that the signal to its group misses ends too", async () => {
 test("a process that does not end stops the service at one deadline", async () => {
   const proc = join(root, "proc");
   mkdirSync(proc);
+  // The second run of the start check has the limit of a call too.
+  const call = 5_000;
   const close = 4_000;
   let deaf = false;
   const other = await start({
     proc,
-    limits: { call: 1_000, close },
+    limits: { call, close },
     spawn: (...args) => {
       const child = spawn(...args);
       if (deaf) {
@@ -370,7 +427,7 @@ test("a process that does not end stops the service at one deadline", async () =
     const time = performance.now() - begin;
     assert.deepEqual(other.fatal, ["a process of a check did not end"]);
     // The waits share the deadline, so they take it once and not three times.
-    assert.ok(time >= 1_000 + close - 100 && time < 1_000 + 2 * close);
+    assert.ok(time >= call + close - 100 && time < call + 2 * close);
   } finally {
     await other.close();
   }
@@ -382,6 +439,22 @@ test("a call takes less than the 45 seconds that its caller waits", () => {
   assert.ok(sum < 45, `${sum}`);
   const readme = readFileSync(new URL("README.md", import.meta.url), "utf8");
   assert.ok(readme.includes(`${sum} seconds at most`), `${sum}`);
+});
+
+test("the start check has room in the time of the startup probe", () => {
+  const { start, call, close } = LIMITS;
+  const sum = (start + call + 2 * close) / 1_000;
+  assert.ok(sum < 180, `${sum}`);
+  const readme = readFileSync(new URL("README.md", import.meta.url), "utf8");
+  assert.ok(readme.includes(`take ${sum} seconds at most`), `${sum}`);
+});
+
+test("the documented worst case of the memory is the sum of the limits", () => {
+  const FILES = 220; // what run 1 leaves in the temporary folder
+  const sum = PARENT + FILES + (LIMITS.memory + LIMITS.shared) / MIB;
+  assert.ok(sum < 3_072, `${sum}`);
+  const readme = readFileSync(new URL("README.md", import.meta.url), "utf8");
+  assert.ok(readme.includes(`${sum.toLocaleString("en")} MiB`), `${sum}`);
 });
 
 test("a child that writes single bytes takes no more than the bytes", async () => {
@@ -433,7 +506,8 @@ test("a spawn without streams is a failure of the service", async () => {
     assert.equal((await other.post("good")).status, 500);
     full = false;
     assert.equal((await other.post("good")).status, 200);
-    assert.match(other.log[0], /"result":500,"error":"EMFILE"/);
+    // The two runs of the start check have the first lines.
+    assert.match(other.log[2], /"result":500,"error":"EMFILE"/);
     assert.deepEqual(other.fatal, []);
   } finally {
     await other.close();
@@ -516,8 +590,9 @@ test("the log counts the bytes on stderr and has no word of them", async () => {
   await gate.post("value Private words");
   await gate.post("x", { type: "text/plain" });
   const lines = gate.log.map((line) => {
-    const { ms, ...rest } = JSON.parse(line);
+    const { ms, memory, ...rest } = JSON.parse(line);
     assert.equal(typeof ms, "number");
+    assert.equal(typeof memory, rest.result === 415 ? "undefined" : "number");
     return rest;
   });
   assert.deepEqual(lines, [
@@ -544,6 +619,197 @@ test("a system without /proc has no watch, and says so once", async () => {
   }
 });
 
+test("without the shared part, the resident sum ends no child", async () => {
+  // gVisor gives such a sum for each check of a browser.
+  const other = await start(
+    system("honest", () => ({ resident: 6_000, grows: 300 })),
+  );
+  try {
+    await other.healthy();
+    await goodAfter(other);
+    const run = {
+      measure: "system",
+      memory: 300,
+      resident: 6_000,
+      processes: 1,
+    };
+    assert.deepEqual(untimed(other.log), [
+      { run: 1, ...run },
+      { run: 2, ...run },
+      { bytes: 11, faults: 0, result: "checked", stderr: 0, memory: 300 },
+    ]);
+  } finally {
+    await other.close();
+  }
+});
+
+test("without the shared part, the growth of the system ends a child", async () => {
+  const most = (LIMITS.memory + LIMITS.shared) / MIB;
+  const grows = [300, 300, most + 1, most];
+  const other = await start(
+    system("growth", (n) => ({ resident: 10, grows: grows[n - 1] })),
+  );
+  try {
+    await other.healthy();
+    const { status, body } = await other.post("endless");
+    assert.equal(status, 200);
+    assert.deepEqual(body.faults.length, 1);
+    assert.match(
+      body.lines[0],
+      /^390 \w+ memory-limit: html: stopped \(limit: 768 MiB\)$/,
+    );
+    await goodAfter(other);
+    const calls = untimed(other.log).slice(2);
+    assert.deepEqual(
+      calls.map(({ result, memory }) => [result, memory]),
+      [
+        ["memory-limit", most + 1],
+        ["checked", most],
+      ],
+    );
+  } finally {
+    await other.close();
+  }
+});
+
+test("a stop for memory in run 2 of the start check ends the watch", async () => {
+  const other = await start(
+    system("wrong", (n) => ({ resident: 10, grows: n === 1 ? 300 : 2_000 })),
+  );
+  try {
+    await other.healthy();
+    await goodAfter(other);
+    await goodAfter(other);
+    const [first, second, event, ...calls] = untimed(other.log);
+    assert.deepEqual([first.run, first.memory], [1, 300]);
+    assert.deepEqual([second.run, second.memory], [2, 2_000]);
+    assert.deepEqual(event, {
+      event: "no memory watch",
+      memory: 2_000,
+      limit: 1_536,
+    });
+    assert.deepEqual(
+      calls.map(({ result, memory }) => [result, memory]),
+      [
+        ["checked", 2_000],
+        ["checked", 2_000],
+      ],
+    );
+  } finally {
+    await other.close();
+  }
+});
+
+for (const [measure, large, small, used] of [
+  ["system", { resident: 9_000, grows: 2_500 }, { resident: 10 }, 2_500],
+  [
+    "processes",
+    { resident: 9_000, shared: 100 },
+    { resident: 200, shared: 100 },
+    8_900,
+  ],
+])
+  test(`run 1 has no limit for the measure "${measure}"`, async () => {
+    // The watch is there after it: the third child is over the limit too.
+    const other = await start(
+      system(`run-1-${measure}`, (n) => (n === 2 ? small : large)),
+    );
+    try {
+      await other.healthy();
+      const [first, second] = untimed(other.log);
+      assert.deepEqual([first.measure, first.memory], [measure, used]);
+      assert.equal(second.measure, measure);
+      const { body } = await other.post("endless");
+      assert.match(body.lines[0], /memory-limit/);
+      assert.ok(!other.log.some((line) => line.includes("event")));
+    } finally {
+      await other.close();
+    }
+  });
+
+for (const [name, meminfo] of [
+  ["no meminfo", () => null],
+  ["no MemTotal", (mib) => MEMINFO(mib).replace("MemTotal", "Other")],
+  ["no MemFree", (mib) => MEMINFO(mib).replace("MemFree", "Other")],
+  ["no number", (mib) => MEMINFO(mib).replace(/MemFree: *\d+/, "MemFree: x")],
+  [
+    "no finite number",
+    (mib) => MEMINFO(mib).replace("3145728", "9".repeat(400)),
+  ],
+])
+  test(`a system with ${name} and no shared part has no watch`, async () => {
+    const other = await start(
+      system(name, () => ({ resident: 6_000, grows: 2_500 }), { meminfo }),
+    );
+    try {
+      await other.healthy();
+      await goodAfter(other);
+      const lines = untimed(other.log);
+      assert.deepEqual(
+        lines.filter(({ event }) => event),
+        [{ event: "no memory watch" }],
+      );
+      assert.equal(lines.at(-1).memory, 0);
+    } finally {
+      await other.close();
+    }
+  });
+
+test("a system that tells the shared part never uses meminfo", async () => {
+  // This meminfo ends each child that the watch judges by it.
+  const fake = system("linux", () => ({
+    resident: 400,
+    shared: 100,
+    grows: 2_500,
+  }));
+  const other = await start(fake);
+  try {
+    await other.healthy();
+    await goodAfter(other);
+    const run = {
+      measure: "processes",
+      memory: 300,
+      resident: 400,
+      processes: 1,
+    };
+    assert.deepEqual(untimed(other.log).slice(0, 2), [
+      { run: 1, ...run },
+      { run: 2, ...run },
+    ]);
+    // A child keeps its measure when its shared part goes away.
+    const go = join(root, "keep");
+    const call = other.post(`hold ${go}`);
+    while (other.pids.length < 4) await pause(5);
+    await pause(200);
+    fake.statm(other.pids.at(-1), { resident: 700 });
+    await pause(200);
+    writeFileSync(go, "");
+    assert.deepEqual((await call).body.lines, []);
+    assert.equal(JSON.parse(other.log.at(-1)).memory, 700);
+  } finally {
+    await other.close();
+  }
+});
+
+test("the shared part of the parent alone tells that this is Linux", async () => {
+  // A process that just started can have none.
+  const fake = system("early", () => ({ resident: 400, grows: 2_500 }));
+  fake.statm(process.pid, { resident: 90, shared: 40 });
+  const other = await start(fake);
+  try {
+    await other.healthy();
+    await goodAfter(other);
+    const lines = untimed(other.log);
+    assert.equal(lines[0].measure, "processes");
+    assert.deepEqual(
+      lines.map(({ memory }) => memory),
+      [400, 400, 400],
+    );
+  } finally {
+    await other.close();
+  }
+});
+
 test("six calls at once run one after the other, or get a 503", async () => {
   let live = 0;
   let most = 0;
@@ -560,7 +826,7 @@ test("six calls at once run one after the other, or get a 503", async () => {
     // The first call holds the turn until one of the others is refused.
     const go = join(root, "six");
     const first = other.post(`hold ${go}`);
-    while (other.pids.length < 2) await pause(10);
+    while (other.pids.length < 3) await pause(10);
     const calls = Array.from({ length: 5 }, (_, i) => other.post(`value ${i}`));
     const refused = await Promise.race(calls);
     assert.equal(refused.status, 503);
@@ -588,7 +854,7 @@ test("a call that waits too long gets a 503 and leaves the queue", async () => {
       ended = true;
       return one;
     });
-    while (other.pids.length < 2)
+    while (other.pids.length < 3)
       await new Promise((done) => setTimeout(done, 10));
     const { status, headers, body } = await other.post("good");
     // The first call holds the turn until this test lets it go.
@@ -600,8 +866,8 @@ test("a call that waits too long gets a 503 and leaves the queue", async () => {
     writeFileSync(go, "");
     assert.deepEqual((await first).body.lines, []);
     await goodAfter(other);
-    // The first check, the first call and the last one.
-    assert.equal(other.pids.length, 3);
+    // The two runs of the start check, the first call and the last one.
+    assert.equal(other.pids.length, 4);
   } finally {
     await other.close();
   }
@@ -611,7 +877,7 @@ test("a stop ends the child that runs", async () => {
   const other = await start();
   await other.healthy();
   const call = other.post("endless").catch((error) => error);
-  while (other.pids.length < 2)
+  while (other.pids.length < 3)
     await new Promise((done) => setTimeout(done, 10));
   await other.close();
   assert.ok((await call) instanceof TypeError);
@@ -619,21 +885,32 @@ test("a stop ends the child that runs", async () => {
   assert.deepEqual(other.fatal, []);
 });
 
-test("a gate whose first check fails is never ready", async () => {
-  const program = join(root, "broken.mjs");
-  writeFileSync(program, 'console.error("no browser"); process.exit(3);');
-  const other = await start({ command: [process.execPath, program] });
-  try {
-    while (!other.fatal.length)
-      await new Promise((done) => setTimeout(done, 20));
-    assert.deepEqual(other.fatal, [
-      `the first check failed: ${CRASH} (exit code 3, 11 bytes on stderr)`,
-    ]);
-    assert.equal(await other.health(), 503);
-  } finally {
-    await other.close();
-  }
-});
+for (const run of [1, 2])
+  test(`a gate whose start check fails in run ${run} is never ready`, async () => {
+    const program = join(root, `broken-${run}.mjs`);
+    writeFileSync(program, 'console.error("no browser"); process.exit(3);');
+    let runs = 0;
+    const other = await start({
+      spawn: (file, args, options) =>
+        ++runs === run
+          ? spawn(file, [program], options)
+          : spawn(file, args, options),
+    });
+    try {
+      while (!other.fatal.length) {
+        assert.equal(await other.health(), 503);
+        await pause(20);
+      }
+      assert.deepEqual(other.fatal, [
+        `the first check failed in run ${run}: ${CRASH} (exit code 3, 11 bytes on stderr)`,
+      ]);
+      assert.equal(await other.health(), 503);
+      assert.equal(runs, run);
+      assert.equal(other.log.length, run);
+    } finally {
+      await other.close();
+    }
+  });
 
 test("a child that does not start is a failure of the service", async () => {
   let broken = false;
@@ -646,7 +923,8 @@ test("a child that does not start is a failure of the service", async () => {
     const { status, body } = await other.post("good");
     assert.equal(status, 500);
     assert.deepEqual(body, { error: "the page was not measured" });
-    assert.match(other.log[0], /"result":500,"error":"ENOENT"/);
+    // The two runs of the start check have the first lines.
+    assert.match(other.log[2], /"result":500,"error":"ENOENT"/);
     broken = false;
     assert.equal((await other.post("good")).status, 200);
   } finally {

@@ -44,6 +44,7 @@ let program;
 let origin;
 let idle; // the files that a browser leaves after a good end
 const log = [];
+const RUNS = 2; // the lines of the start check
 let calls = 0;
 
 async function get(path) {
@@ -95,10 +96,14 @@ after(async () => {
 
 const names = ({ faults }) => [...new Set(faults.map(({ check }) => check))];
 
-/** Each call has one line in the log. The line can come after the answer. */
+/**
+ * Each run of the start check and each call has one line in the log. The line
+ * can come after the answer.
+ */
 async function logged() {
-  while (log.length < calls) await new Promise((done) => setTimeout(done, 20));
-  assert.equal(log.length, calls);
+  while (log.length < RUNS + calls)
+    await new Promise((done) => setTimeout(done, 20));
+  assert.equal(log.length, RUNS + calls);
   return log;
 }
 
@@ -150,6 +155,25 @@ test("the policy is the value of the edge file", () => {
     "base-uri",
   ])
     assert.ok(parts.includes(`${name} 'none'`), name);
+});
+
+test("the start check runs twice, and Linux has the measure of the processes", async () => {
+  const lines = (await logged()).slice(0, RUNS).map((line) => JSON.parse(line));
+  for (const [index, line] of lines.entries()) {
+    const { run, measure, ...numbers } = line;
+    assert.equal(run, index + 1);
+    assert.equal(measure, "processes");
+    assert.deepEqual(Object.keys(numbers), [
+      "ms",
+      "memory",
+      "resident",
+      "processes",
+    ]);
+    for (const value of Object.values(numbers))
+      assert.ok(Number.isSafeInteger(value) && value > 0, JSON.stringify(line));
+    assert.ok(line.memory < line.resident);
+  }
+  assert.ok(lines[1].memory * MIB <= LIMITS.memory);
 });
 
 test("a page of the kit has no fault and gives its windows", async (t) => {
@@ -450,7 +474,8 @@ test("a flood of messages fills no memory of the service and no log", async (t) 
   const MOST = 256 * MIB;
   let most = 0;
   const watch = setInterval(() => {
-    most = Math.max(most, memoryOf([program.pid]).bytes);
+    const { resident, shared } = memoryOf([program.pid]);
+    most = Math.max(most, resident - shared);
   }, 50);
   const { status, body } = await post(
     script(
