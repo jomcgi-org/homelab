@@ -5,8 +5,9 @@ turns run in direct ATE actors on the v2 Claude and Codex seed images, and
 have no MCP tools until HOME-2501 ships. The kagent Agents, the Hermes image
 and the `discord-*.yaml` chart templates below are not on `main`
 ([archive](../../../docs/archive.md)). The bridge stays live, so its rules
-for messages, actions and memory still apply. No chart deploys the artifact,
-notes, request and history servers.
+for messages, actions and memory still apply. The bosun chart can deploy the
+artifact server, but it is off (see "Artifacts"). No chart turns on the notes,
+request and history servers.
 
 Design for [HOME-905](https://factory-plan.jomcgi.dev/factory/issue/HOME-905).
 Each allowlisted Discord server gets its own persistent Hermes agent on ATE.
@@ -977,10 +978,12 @@ Members get access as for artifacts ("Who can open a file" and
 
 ### Artifacts (HOME-909)
 
-The homelab agent can publish a page or file and give Joe a link. The
-`bosun-artifacts` MCP server (`artifacts/`, chart
-`discord-artifacts.yaml`) writes to Garage bucket `bosun-artifacts`.
-Garage's website endpoint serves it at `https://artifact.jomcgi.dev`.
+With this service, an agent can publish a page or file and give Joe a link. The
+`bosun-artifacts` MCP server (`artifacts/`) writes to Garage bucket
+`bosun-artifacts`. Garage's website endpoint serves it at
+`https://artifact.jomcgi.dev`. The bosun chart holds the server's Deployment
+(`projects/bosun/chart/templates/pages.yaml`). It is off, so no agent can
+publish today ("Wiring" below).
 
 **Who can open a file (HOME-917).** A Discord sign-in at
 `factory-auth.jomcgi.dev` puts a person in Authentik group
@@ -1040,7 +1043,7 @@ flowchart LR
 
 | Control | Where |
 | --- | --- |
-| Only routed server agents' actors call the tools: actor JWT with audience `bosun-artifacts`, atespace in `ACTOR_JWT_ATESPACES` | `artifacts/mcp.go`, broker's `actorjwt` |
+| Only actors of the pools in `pages.pools` call the tools: actor JWT with audience `bosun-artifacts`, atespace in `ACTOR_JWT_ATESPACES` | `artifacts/mcp.go`, broker's `actorjwt`, `projects/bosun/chart/templates/pages.yaml` |
 | Files go under `<server>/<channel>/` or `private/<channel>/`; the server must be a `bridge.policy.guilds` key or `private`, the channel a snowflake | `artifacts/artifacts.go` |
 | Discord sign-in sets the `discord-<server-id>` groups (blueprint groups marked `discord_server_id`) from the `guilds` scope; it adds and removes them at each sign-in | Authentik `factory-social.yaml`, `factory-auth.yaml` |
 | The edge token's `groups` claim holds only the groups the edge checks | Authentik `factory-auth.yaml` `factory-edge-profile` |
@@ -1178,14 +1181,17 @@ garage-init cannot import the old key again:
 The bridge reads the key files at each link, so new links use the new key
 when the kubelet updates the mount, with no restart.
 
-**Wiring.** Deploy values bind it to the homelab agent
-(`discord.serverAgents.homelab.mcpServers`, HOME-915): a RemoteMCPServer
-`artifacts` in `discord-1501965852042330302` with URL
-`http://bosun-artifacts.factory-discord.svc.cluster.local:8080/mcp` (the
-cluster domain is required: Substrate resolves actor destinations as
-absolute names), `actorJwt.audiences: [bosun-artifacts]` and tools `put`,
-`template` and `list`. The egress gateway already reaches the service on 8080
+**Wiring.** Two values in `projects/bosun/deploy/values.yaml` turn the service
+on: `pages.enabled: true`, and `pages.pools` with the key of each pool whose
+turns may call it. The service then admits the atespaces of those pools. The
+render fails if the list is empty, or if it names an unknown pool or a pool that
+is off. The egress gateway already reaches the service on 8080
 (`../../home-cluster/platform/substrate/resources/network-policy.yaml`).
+
+These values give a turn no tool. A turn also needs an egress rule to
+`bosun-artifacts.factory-discord.svc:8080` with an actor JWT for the audience
+`bosun-artifacts` (`mcp_servers.go` has no entry for it), and a `claude` command
+that loads the MCP server (`direct_ate_turn.go` turns tools off).
 
 ### Visual style (HOME-909)
 

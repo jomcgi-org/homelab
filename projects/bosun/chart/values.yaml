@@ -21,6 +21,9 @@ substrate:
   serverName: api.ate-system.svc
   tokenAudience: api.ate-system.svc
   caSignerName: servicedns.podcert.ate.dev/identity
+  # The issuer of the actor JWTs, for templates/pages.yaml. The factory chart has
+  # the same value (substrate.actorJwtIssuer in projects/factory/chart/values.yaml).
+  actorJwtIssuer: https://idp.ate-system.svc
   credentialProvider:
     secretReaderBinding: true
     clusterRole: k8s-credential-provider-secret-reader
@@ -136,6 +139,23 @@ hindsightView:
 # (templates/libs.yaml). It runs the bridge image.
 libs:
   enabled: true
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+# The artifact service, which stores the pages that Bosun writes
+# (templates/pages.yaml). It runs the bridge image.
+pages:
+  enabled: false
+  # The pools whose turns may call the service, by their key under `pools`. With
+  # `enabled`, an empty list, an unknown pool or a pool that is off fails the render.
+  pools: []
+  baseURL: https://artifact.jomcgi.dev
+  # warn or block: what the service does with a page that has a lint fault.
+  lintMode: warn
   resources:
     requests:
       cpu: 10m
