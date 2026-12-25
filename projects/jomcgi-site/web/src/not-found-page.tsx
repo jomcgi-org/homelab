@@ -10,7 +10,7 @@ export function NotFoundPage() {
       <VStack gap={8}>
         <header className="site-hero">
           <Heading level={1}>This page isn't here.</Heading>
-          <Text type="body">
+          <Text type="body" className="commentary">
             The site is moving to new addresses. Every section is listed below.
           </Text>
         </header>

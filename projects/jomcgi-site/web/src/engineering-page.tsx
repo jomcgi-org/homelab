@@ -62,7 +62,9 @@ export function EngineeringPage() {
               </a>
             </div>
             <Heading level={1}>{intro.title}</Heading>
-            <Text type="body">{intro.lede}</Text>
+            <Text type="body" className="commentary">
+              {intro.lede}
+            </Text>
             <ul className="engineering-stack" aria-label="Platform">
               {intro.stickers.map((item) => (
                 <li key={item}>{item}</li>

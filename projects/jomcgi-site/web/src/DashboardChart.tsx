@@ -57,7 +57,7 @@ export function DashboardChart({
         {headline ? <VisuallyHidden>{title}</VisuallyHidden> : title}
       </figcaption>
       {headline && <p className="chart-headline">{headline}</p>}
-      {note && <p className="chart-note">{note}</p>}
+      {note && <p className="chart-note commentary">{note}</p>}
       {points.length === 0 ? (
         <p>No measurements yet.</p>
       ) : (

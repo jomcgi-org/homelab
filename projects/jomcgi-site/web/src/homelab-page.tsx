@@ -47,13 +47,13 @@ export function HomelabPage() {
       <article className="homelab">
         <header>
           <h1>The homelab</h1>
-          <p className="homelab-lede">{intro}</p>
+          <p className="homelab-lede commentary">{intro}</p>
           <p className="homelab-meta">
             Reviewed <time dateTime={REVIEWED}>{reviewedOn}</time> ·{" "}
             <a href={REPO}>Source in the repository</a>
           </p>
           {age !== null && age > STALE_AFTER_DAYS && (
-            <p className="homelab-stale" role="note">
+            <p className="homelab-stale commentary" role="note">
               This page was last reviewed {age} days ago. Treat what it says as
               history until it is checked again.
             </p>
@@ -132,7 +132,7 @@ export function HomelabPage() {
         <section id="method" aria-labelledby="method-heading">
           <h2 id="method-heading">Method</h2>
           <p>{method.body}</p>
-          <p>
+          <p className="homelab-method">
             {method.links.map((link, index) => (
               <span key={link.href}>
                 {index > 0 && " · "}

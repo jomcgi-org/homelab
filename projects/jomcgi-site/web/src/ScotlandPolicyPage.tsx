@@ -46,7 +46,9 @@ export function ScotlandPolicyPage({ doc }: { doc: Policy }) {
             <Heading level={1} id="intro-h">
               {doc.title}
             </Heading>
-            <Text type="body">{doc.lead}</Text>
+            <Text type="body" className="commentary">
+              {doc.lead}
+            </Text>
             <ul className="scotland-links">
               <li>
                 <a href="/scotland">the connector</a>

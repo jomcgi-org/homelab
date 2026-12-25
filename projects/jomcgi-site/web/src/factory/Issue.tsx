@@ -798,7 +798,7 @@ export function IssuePage({
           </Heading>
           {!issue.timeline.length && <p>No events published yet.</p>}
           {gaps.map((note) => (
-            <p className="timeline-note" key={note}>
+            <p className="timeline-note commentary" key={note}>
               {note}
             </p>
           ))}
