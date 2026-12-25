@@ -1,0 +1,37 @@
+/* Timeline: ol.timeline > li > time[datetime], h3, p. A date, a title and one
+   sentence for each event. The dots stand on one spine. */
+.timeline {
+  --date-line: 1.25rem;
+}
+.timeline > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr);
+  column-gap: calc(var(--u) * 4);
+}
+.timeline > li:not(:last-child) {
+  padding-bottom: calc(var(--u) * 5);
+}
+.timeline > li > * {
+  grid-column: 2;
+}
+.timeline time {
+  grid-row: 1;
+  font-size: var(--fact-size);
+  line-height: var(--date-line);
+}
+.timeline > li::before {
+  content: "";
+  /* Over the spine. */
+  z-index: 1;
+  grid-area: 1 / 1;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+}
+/* The spine runs from the dot to the dot of the next event. */
+.timeline > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--date-line) / 2) auto calc(var(--date-line) / -2) 3px;
+}

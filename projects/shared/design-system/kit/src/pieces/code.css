@@ -1,0 +1,39 @@
+/* Code: div.code-box > p.code-title[id], pre.code[tabindex="0"]
+   [role="region"][aria-labelledby] > code. The title can be left out, and then
+   the pre takes an aria-label. A long line scrolls in the box. */
+.code-box {
+  max-width: var(--measure);
+}
+.code-title {
+  margin-bottom: calc(var(--u) * 2);
+  font-size: var(--fact-size);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.code {
+  margin: 0;
+  padding: calc(var(--u) * 4);
+  overflow-x: auto;
+  font: 400 0.875rem / 1.6 var(--font-mono);
+  tab-size: 2;
+}
+/* The block is as wide as its longest line, so the padding at the end of that
+   line scrolls into view too. */
+.code code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  font: inherit;
+}
+
+/* Paper does not scroll, so a long line wraps. */
+@media print {
+  .code {
+    overflow: visible;
+  }
+  .code code {
+    width: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
