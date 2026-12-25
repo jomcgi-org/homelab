@@ -30,7 +30,9 @@
 .section-body > :is(.figure, .grid) + :is(.figure, .grid) {
   margin-top: calc(var(--u) * 10);
 }
-/* The frames start on one line, also when one claim is longer. */
+/* The frames start on one line, also when one claim is longer. They end on one
+   line too: a shorter drawing stands in the middle of its frame, and each
+   source line follows its frame. */
 @container page (width >= 760px) {
   .grid.two {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -44,6 +46,14 @@
   }
   .grid.two .claim {
     align-self: end;
+  }
+  .grid.two > .figure > .chart {
+    display: grid;
+    align-self: stretch;
+  }
+  .grid.two .chart-plot {
+    display: grid;
+    align-content: center;
   }
 }
 @media print {

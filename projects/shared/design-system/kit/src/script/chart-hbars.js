@@ -13,10 +13,15 @@ function linesOf(p, name, room) {
   const lines = [];
   for (let rest = name; rest;) {
     let end = rest.length;
-    while (end > 1 && p.width("bar-label", rest.slice(0, end)) > room) {
+    while (end > 1 && p.width("bar-label", rest.slice(0, end)) > room) end -= 1;
+    if (end < rest.length && rest[end] !== " ") {
+      // A line ends at a space. A word that is too long for a line of its own
+      // breaks after a slash, then after another mark of a path, then anywhere.
+      const after = (...marks) =>
+        Math.max(...marks.map((mark) => rest.lastIndexOf(mark, end - 1))) + 1;
       const space = rest.lastIndexOf(" ", end - 1);
-      // A word that is too long for a line of its own breaks.
-      end = space > 0 ? space : end - 1;
+      const marks = [after("/"), after(".", "-", "_", ":")];
+      end = space > 0 ? space : (marks.find((at) => at > 1) ?? end);
     }
     lines.push(rest.slice(0, end));
     rest = rest.slice(end).trim();
@@ -72,7 +77,8 @@ function drawRanked(p, { rows, focalRow, unit }, { known }) {
       height: BAR,
     });
     // A cell with no number has no bar, and its words stand at zero.
-    p.label("value", x0 + width + 8, base, texts[i], roles[i]);
+    const [name, role] = known(values[i]) ? ["value", roles[i]] : ["gap", {}];
+    p.label(name, x0 + width + 8, base, texts[i], role);
     if (over) axis(top - 3, top + BAR + 3);
     y = over ? top + BAR + 16 : y + ROW;
   });
