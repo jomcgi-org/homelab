@@ -65,7 +65,8 @@ def fill(text, params, url=False):
             return f"<{match[1]}>"
         return quote(value, safe="") if url else value
 
-    out = re.sub(r"\{(\w+)\}", sub, text)
+    # A count of a regex in a command, such as {8}, is no placeholder.
+    out = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", sub, text)
     return None if url and missing else out
 
 
