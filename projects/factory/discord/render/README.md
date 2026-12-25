@@ -73,18 +73,21 @@ characters, before Vega-Lite draws.
   with an ellipsis.
 - **Names that the renderer cannot read.** A time unit, a bin or a `labelExpr`
   makes them, a row has none, or a transform writes their field. The renderer
-  knows the fields that each transform writes, for example those of `flatten` and
-  the `as` of a `calculate`. When it cannot tell them, as for `pivot`, it reads
-  no name of that view. A `filter` writes no field.
+  finds the fields that a transform writes in its settings, for example those of
+  `flatten` and the `as` of a `calculate`. For a transform that does not name
+  them, as `pivot`, it reads no name of that view. A `filter` writes no field.
 - **Not kept.** `padding`, and the font sizes and limits that the chart gives to
   an axis or a legend. This holds in the encoding, in each block of `config` that
   starts with `axis` and in a style. A `labelLimit` under 180 px stays. The
   estimates count only the house sizes.
-- **Limit of the work.** One chart has 100,000 steps for its whole layout. A step
-  is a visit of a layer or a row, a lookup in a layer or in one around it, or 64
-  bytes of a name or a title. After the last step the renderer reads nothing
-  more: it takes each other name as one that it cannot read, and breaks no more
-  titles between their words.
+- **Limit of the work.** A chart with more than 50 views (the chart, its layers
+  and the views in them) keeps the sizes, angles, legends and titles that it
+  has, apart from the font sizes and limits in `config`. A smaller one has
+  100,000 steps for its layout. A step is a visit of a layer, a row or a key of
+  `config`, a lookup in a layer or in one around it, a line of a title, or 64
+  bytes of a name or a title. After the last step the layout stops: it takes
+  each other name as one that it cannot read, an x axis keeps the angle that the
+  chart gave, and no more titles wrap.
 
 A long table that drops to rows can pass 4096 px of height. The renderer refuses
 it, and the bridge sends it as monospace text.

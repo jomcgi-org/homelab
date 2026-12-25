@@ -287,6 +287,13 @@ class PhoneLayout(unittest.TestCase):
                     self.draw(view | {"encoding": encoding})
                     titles = [box.text for box in drawn(f"role-{role}-title")]
                     self.assertIn("Duration (minutes)", titles)
+            field = title.replace("\n", "\r\n") if title == broken else title[0]
+            rows_of_field = [row | {field: row["n"]} for row in rows]
+            made = {"field": field, "type": "quantitative"}
+            data = {"data": {"values": rows_of_field}}
+            self.draw(view | data | {"encoding": {"x": made, "y": y}})
+            titles = [box.text for box in drawn("role-axis-title")]
+            self.assertIn("Duration (minutes)", titles)
             layers = {"layer": [{"mark": "bar"}, {"mark": "tick"}]}
             self.draw(view | layers | {"encoding": {"x": x | one, "y": y}})
             titles = [box.text for box in drawn("role-axis-title")]
@@ -376,6 +383,23 @@ class PhoneLayout(unittest.TestCase):
                 self.assertEqual(len(boxes), count)
                 upright = boxes[0].bottom - boxes[0].top > 20
                 self.assertEqual(upright, name == "transform")
+
+    def test_config_of_the_other_axis_changes_nothing(self):
+        places = ["Edinburgh", "Stirling", "Urquhart", "Culzean", "Dunvegan"]
+        rows = [{"n": f"{one} Castle", "v": n} for n, one in enumerate(places)]
+        x = {"field": "n", "type": "nominal", "axis": {"labelAngle": 0}}
+        y = {"field": "v", "type": "quantitative"}
+        chart = {"data": {"values": rows}, "mark": "bar", "encoding": {"x": x, "y": y}}
+        own = {"labelExpr": "datum.label + '%'"}
+        self.draw(chart | {"config": {"axisY": own}})
+        names = [box for box in drawn("role-axis-label") if "Castle" in box.text]
+        self.assertEqual(len(names), len(places))
+        for box in names:
+            self.assertGreater(box.bottom - box.top, 20)
+        for config in ({}, {"axisX": own}):
+            self.draw(golden("line.json") | {"config": config})
+            one, two = drawn("role-legend-label")
+            self.assertEqual(one.top, two.top, config)
 
     def test_a_legend_of_made_names_is_inside(self):
         chart = golden("line.json")
