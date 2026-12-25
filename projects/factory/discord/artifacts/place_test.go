@@ -2,6 +2,7 @@ package artifacts
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -272,7 +273,7 @@ func TestFromAnOpenChannelPrivateOnlyAddsAFile(t *testing.T) {
 func TestADeleteOfNoFileSaysSo(t *testing.T) {
 	const (
 		noOpen    = "Invalid path: no file is at this path. From this channel, a call without private reaches only the files that every member can open."
-		noPrivate = "Invalid path: no file is at this path. Each file of this channel is private, and a call reaches it with or without private."
+		noPrivate = "Invalid path: no file is at this path in the private files of this channel. A file that was made while every member could read the channel can still be open to them, and this channel cannot reach it."
 		refusal   = "Invalid private: a private file cannot be listed, deleted or replaced from a channel that every member can read. Use a new path."
 	)
 	for _, c := range []struct {
@@ -308,7 +309,28 @@ func TestADeleteOfNoFileSaysSo(t *testing.T) {
 	}
 }
 
-// Without an answer to the check, no file changes.
+// A file that was made while the channel was open stays in the folder of the
+// server after the channel closes. The answer of a delete does not say that the
+// file is private.
+func TestADeleteAfterTheChannelClosedTellsOfOpenFiles(t *testing.T) {
+	url, fake, _, _ := placeSetup(t)
+	if res := callAs(t, url, placeToken(guild, channel), "put", map[string]any{"path": "a.md", "content": "x"}); res["isError"] != false {
+		t.Fatalf("put: %v", res)
+	}
+	const answer = "Invalid path: no file is at this path in the private files of this channel. A file that was made while every member could read the channel can still be open to them, and this channel cannot reach it."
+	for _, private := range []bool{false, true} {
+		res := callAs(t, url, placeToken("private", channel), "delete", map[string]any{"path": "a.md", "private": private})
+		if text := res["content"].([]any)[0].(map[string]any)["text"]; res["isError"] != true || text != answer {
+			t.Errorf("private %t: %v", private, res)
+		}
+	}
+	if string(fake.objects[guild+"/"+channel+"/a.md"].body) != "x" {
+		t.Error("the open file is gone")
+	}
+}
+
+// Without an answer to the check, no file changes, and the error does not say
+// that the caller named a wrong path.
 func TestAChangeNeedsTheAnswerOfTheStore(t *testing.T) {
 	var methods []string
 	s3, err := NewS3("http://s3.test", "garage", "bosun-artifacts", "GKtest", "secret")
@@ -323,12 +345,13 @@ func TestAChangeNeedsTheAnswerOfTheStore(t *testing.T) {
 	})
 	s := &Store{S3: s3, BaseURL: artifactHost, Servers: map[string]bool{guild: true}}
 	_, err = s.Put(t.Context(), turnplace.Place{Folder: guild, Channel: channel}, PutArgs{Visibility: Visibility{Private: true}, Path: "a.md", Content: "x"})
-	if err == nil || !slices.Equal(methods, []string{http.MethodGet}) {
-		t.Errorf("error %v, calls %v", err, methods)
+	var pe *ParamError
+	if err == nil || errors.As(err, &pe) || !slices.Equal(methods, []string{http.MethodGet}) {
+		t.Errorf("put: error %v, calls %v", err, methods)
 	}
 	methods = nil
 	_, err = s.Delete(t.Context(), turnplace.Place{Folder: guild, Channel: channel}, DeleteArgs{Path: "a.md"})
-	if err == nil || !slices.Equal(methods, []string{http.MethodGet}) {
+	if err == nil || errors.As(err, &pe) || !slices.Equal(methods, []string{http.MethodGet}) {
 		t.Errorf("delete: error %v, calls %v", err, methods)
 	}
 }
@@ -348,7 +371,8 @@ func TestTheToolsAskForNoPlace(t *testing.T) {
 			t.Errorf("%s: arguments %v, want %v", tool["name"], properties, want)
 		}
 	}
-	for _, words := range []string{"so give no ID", "With private true, only Joe can open it", "keeps each file private by itself",
+	for _, words := range []string{"so give no ID", "With private true, only Joe can open it", "keeps each new file private by itself",
+		"stays open to them, and cannot be listed or deleted from the channel now",
 		"private true makes a new private file", "To make a public file private", "A thread is its own place",
 		"To share a private file, give the URL that put returned"} {
 		if !strings.Contains(instructions, words) {

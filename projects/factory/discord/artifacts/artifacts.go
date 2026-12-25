@@ -126,7 +126,7 @@ var errPrivateFile = &ParamError{"private", "a private file cannot be listed, de
 // for such a key, and the model would then say that a file is gone.
 var (
 	errNoOpenFile    = &ParamError{"path", "no file is at this path. From this channel, a call without private reaches only the files that every member can open."}
-	errNoPrivateFile = &ParamError{"path", "no file is at this path. Each file of this channel is private, and a call reaches it with or without private."}
+	errNoPrivateFile = &ParamError{"path", "no file is at this path in the private files of this channel. A file that was made while every member could read the channel can still be open to them, and this channel cannot reach it."}
 )
 
 // in returns the place that a call works in.
