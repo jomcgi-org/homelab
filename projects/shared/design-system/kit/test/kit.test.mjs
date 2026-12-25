@@ -47,6 +47,30 @@ test("kit.css has three layers, and the tokens byte for byte", () => {
   assert.ok(css.includes(`@layer tokens {\n${read(TOKENS)}}\n`));
 });
 
+test("a colourway replaces the data hues where its attribute is", () => {
+  const [tokens, ...later] = css.split("@layer pieces {");
+  assert.equal(later.length, 1);
+  const jasper = '[data-colourway="jasper"] {';
+  assert.equal(css.split(jasper).length, 2);
+  const [before, block] = tokens.split(jasper);
+  // Both selectors have one specificity, so the later block wins.
+  const focal = (text) => /^ {2}--focal: (.+);$/m.exec(text)[1];
+  assert.match(before, /^:root \{$/m);
+  assert.notEqual(focal(block.split("}")[0]), focal(before));
+  assert.doesNotMatch(css, /data-direction|data-colours/);
+});
+
+test("a font loads from the folder of kit.css, and text sizes are in rem", () => {
+  const fonts = [...css.matchAll(/src: url\("([^"]*)"\)/g)].map((m) => m[1]);
+  assert.equal(fonts.length, 4);
+  for (const font of fonts) assert.match(font, /^[\w.-]+\.woff2$/);
+  assert.match(css, /html \{[^}]*font-size: 100%;/);
+  assert.deepEqual(
+    css.match(/(?:font(?:-size)?|--[\w-]+-size): [^;]*\dpx[^;]*;/g),
+    ["--mark-size: 14px;"],
+  );
+});
+
 test("each custom property that the kit reads has a value", () => {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const set = new Set(text.match(/--[\w-]+(?=\s*:)/g));
@@ -158,11 +182,12 @@ test("a page uses the classes of the kit and the words of the states", () => {
   }
 });
 
-test("kit.js makes one global, and a piece sets up each of its elements", async () => {
+/** Runs kit.js in a document of its own. */
+function runKit(readyState) {
   const calls = {};
   const context = vm.createContext({
     document: {
-      readyState: "interactive",
+      readyState,
       addEventListener: (type, listener) => {
         calls[type] = listener;
       },
@@ -171,19 +196,34 @@ test("kit.js makes one global, and a piece sets up each of its elements", async 
   });
   const before = Object.getOwnPropertyNames(context);
   vm.runInContext(kit["kit.js"], context);
-  assert.deepEqual(
-    Object.getOwnPropertyNames(context).filter(
-      (name) => !before.includes(name),
-    ),
-    ["Kit"],
+  const added = Object.getOwnPropertyNames(context).filter(
+    (name) => !before.includes(name),
   );
-  assert.equal(vm.runInContext("typeof ready", context), "undefined");
-
   const seen = [];
   context.Kit.piece(".table", (element) => seen.push(element));
+  return { context, added, calls, seen };
+}
+
+test("kit.js makes one global", () => {
+  const { context, added } = runKit("complete");
+  assert.deepEqual(added, ["Kit"]);
+  assert.equal(vm.runInContext("typeof ready", context), "undefined");
+});
+
+test("a piece sets up each of its elements when the page is parsed", async () => {
+  const all = [".table 1", ".table 2"];
+  const loading = runKit("loading");
   await new Promise(setImmediate);
-  assert.deepEqual(seen, [], "the page is not ready");
-  calls.DOMContentLoaded();
+  assert.deepEqual(loading.seen, [], "the page is not parsed");
+  loading.calls.DOMContentLoaded();
   await new Promise(setImmediate);
-  assert.deepEqual(seen, [".table 1", ".table 2"]);
+  assert.deepEqual(loading.seen, all);
+
+  // The event does not come again for a script that a host adds later.
+  for (const state of ["interactive", "complete"]) {
+    const { calls, seen } = runKit(state);
+    await new Promise(setImmediate);
+    assert.deepEqual(seen, all, state);
+    assert.deepEqual(calls, {}, state);
+  }
 });

@@ -1,8 +1,12 @@
 /* Table: div.table-wrap[tabindex="0"][role="region"][aria-label] >
-   table.table[.stack] with td.num for a number. A narrow page scrolls the
-   table in its box. With .stack each row becomes a record instead, and each
-   td needs a data-label. */
+   table.table[.stack] with td.num for a number. With .stack each row becomes
+   a record on a narrow page, and each td needs a data-label. The table is as
+   wide as the text. One that needs more room for its cells grows to the width
+   of the page, and then it scrolls in its box. */
 .table-wrap {
+  width: fit-content;
+  min-width: min(100%, var(--measure));
+  max-width: 100%;
   overflow-x: auto;
 }
 .table {

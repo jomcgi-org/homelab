@@ -7,7 +7,7 @@
   min-width: var(--tap);
   min-height: var(--tap);
   padding: calc(var(--u) * 2) calc(var(--u) * 4);
-  font: 500 16px / 1.2 var(--font-text);
+  font: 500 1rem / 1.2 var(--font-text);
   text-decoration: none;
   color: var(--ink);
   background: var(--surface);

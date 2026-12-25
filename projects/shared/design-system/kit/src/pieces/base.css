@@ -15,7 +15,8 @@
 }
 
 html {
-  font-size: 16px;
+  /* The size that the reader set. Each size of text is in rem. */
+  font-size: 100%;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   background: var(--ground);
@@ -57,8 +58,10 @@ dd,
 li {
   text-wrap: pretty;
 }
+/* The kit has no italic of the text font, so emphasis is weight. */
 em {
   font-style: normal;
+  font-weight: 600;
 }
 
 /* A link is ink with a line. Code in a sentence keeps the size of its line. */
