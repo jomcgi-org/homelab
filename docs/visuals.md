@@ -12,7 +12,7 @@ One house language, Survey, applies to every page and artifact; see Colour. The 
 | `jomcgi.dev` web UI | `projects/jomcgi-site/web/DESIGN.md` | Astryx components, `projects/jomcgi-site/web/src/palette.css` tokens, CI contrast checks. |
 | Bosun HTML artifacts | `projects/factory/discord/artifacts/brief.md` | `projects/factory/discord/libs/house/house-2.css` tokens, Lucide icons, artifact linter. |
 | Bosun inline Discord images | `projects/factory/discord/render/README.md` | Opaque `#FFFFFF` renderer theme, `<= 600 px` logical width, and a tighter limit of `<= 10` nodes. |
-| Roam widgets | `projects/roam/skills/multiplayer-widget.md` | From P4, each signed-in interactive artifact runs here, with a static copy. The frame can open no connection, so a widget carries its token block inline. |
+| Roam widgets | `projects/roam/skills/multiplayer-widget.md` | From P4, each signed-in interactive artifact runs here, with a static copy. A script in the frame can fetch nothing, so a widget carries its token block inline. |
 | Blog figures | `docs/posts/README.md` | Haynes workshop-manual SVGs, fixed memory-tier tones and `Key \| Part` tables. |
 
 ## Story
@@ -132,7 +132,7 @@ Focal plus ink is the normal case. Add Comparison and Third only when the claim 
 
 Survey has three marks of its own:
 
-- **Marker.** A wash of the focal hue lies under the key numbers of the claim.
+- **Marker.** The key numbers of the claim stand on `highlight`, a wash of the focal hue.
 - **Overprint.** Two series that share a column print at full strength. The shared part takes `overprint`, the hue between the two and darker than both. It is never the colour of a series.
 - **Project colourway.** Each project can take a listed colourway as the colour of its map sheet.
 
@@ -179,7 +179,7 @@ A colour that carries data must pass all of these. Structural and context marks 
 
 The surfaces move to this guide in phases: P1 the token source and this guide, P2 the Bosun artifacts, P3 the sites, P4 Roam, P5 the removal of the old files. The PR that completes the move of a surface removes its row under Drift.
 
-- **A surface under Drift.** Until its phase lands, it keeps the token file that it loads today, and its owning guide wins where the two guides disagree. Use that token file. Do not copy values from this guide by hand.
+- **A surface under Drift.** Until its phase lands, it keeps the token file and the pieces that it loads today. Its owning guide wins on what those files fix: values, fonts, shapes and pieces. For all else, this guide applies now. Do not copy values from this guide by hand.
 - **A new surface, and one that has moved.** It loads the generated tokens of `projects/shared/design-system/` and follows this guide.
 - **Changed work.** A change to the colours, type or shape of a surface under Drift moves that surface toward this guide. It does not add a further variant.
 - **New values.** A new palette, hue, font or corner radius needs Joe's decision before it merges.
@@ -214,7 +214,7 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 - The `jomcgi.dev` home page draws a hardware unit with its own `--home-*` tokens.
 - A map follows its map style.
 - Host-themed surfaces keep the look of their host: GitHub Mermaid, Discord replies and embeds, Grafana, Home Assistant and the itsaplan patch. Claim titles, node limits, edge verbs and state words still apply.
-- A chat frame keeps the ground and neutrals of its host. The house data hues pass `3:1` on that ground.
+- A chat frame keeps the ground and neutrals of its host. The house data hues are checked at `3:1` on that ground.
 - Roam's own page controls keep Roam's look.
 - The lifecycle dial (`jomcgi.dev/factory/models`) keeps four hues of its own, one over the cap ([HOME-1811](https://factory-plan.jomcgi.dev/factory/issue/HOME-1811)). Each has `3:1` on its grounds and a word beside it.
 
