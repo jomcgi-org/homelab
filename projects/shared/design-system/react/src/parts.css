@@ -124,6 +124,15 @@
   .state[data-state="review"] {
     --mark: var(--mark-review);
   }
+  .state[data-state="merging"] {
+    --mark: var(--mark-merging);
+  }
+  .state[data-state="merged"] {
+    --mark: var(--mark-merged);
+  }
+  .state[data-state="shipped"] {
+    --mark: var(--mark-shipped);
+  }
   .state[data-state="blocked"] {
     --mark: var(--mark-blocked);
     --tone: var(--warn);
@@ -132,11 +141,9 @@
     --mark: var(--mark-failed);
     --tone: var(--bad);
   }
-  .state[data-state="merged"] {
-    --mark: var(--mark-merged);
-  }
-  .state[data-state="shipped"] {
-    --mark: var(--mark-shipped);
+  .state[data-state="stopped"] {
+    --mark: var(--mark-stopped);
+    --tone: var(--ink2);
   }
   .foot {
     margin-top: calc(var(--section-gap) * 1.2);
@@ -195,10 +202,12 @@
     --mark-queued: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 2.200a4.800 4.800 0 1 1 0 9.600 4.800 4.800 0 0 1 0-9.600z'/%3E%3C/svg%3E");
     --mark-running: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 2.200a4.800 4.800 0 0 1 0 9.600z'/%3E%3C/svg%3E");
     --mark-review: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 .5 15.500 8 8 15.500.5 8z'/%3E%3C/svg%3E");
+    --mark-merging: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M3.500 1.200 9.100 6.600H15v2.800H9.100L3.500 14.800 1.500 12.800 6.300 8 1.500 3.200z'/%3E%3C/svg%3E");
     --mark-merged: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1z'/%3E%3C/svg%3E");
     --mark-shipped: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M2.500 1h2v.6L15 5.200 4.500 9v6.500h-2z'/%3E%3C/svg%3E");
     --mark-blocked: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1 15.700 15H.3z'/%3E%3C/svg%3E");
     --mark-failed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M3.200 1.200 8 6l4.800-4.800 2 2L10 8l4.800 4.800-2 2L8 10l-4.800 4.800-2-2L6 8 1.200 3.200z'/%3E%3C/svg%3E");
+    --mark-stopped: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M1.500 6.500h13v3h-13z'/%3E%3C/svg%3E");
     --mark-pillar: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 0 16 15H0zM8 4 3.300 13h9.400zm0 4.200a1.700 1.700 0 1 1 0 3.400 1.700 1.700 0 0 1 0-3.400z'/%3E%3C/svg%3E");
   }
   .page {

@@ -88,7 +88,7 @@ problems and changes nothing. Both print the bytes of each block.
 - **Fonts.** The block names the Survey fonts and loads no file. Text shows in a
   system font on a device that does not have them.
 - **Marks.** A mark, such as the one of State, is a `data:` image. A block holds
-  the eight marks of the kit when one of its pieces reads a mark, and no mark in
+  the ten marks of the kit when one of its pieces reads a mark, and no mark in
   each other case. Only a page with marks needs `img-src data:` in its policy.
   `grep -c 'url(' <file>` prints 0 for a file with none, for example with
   `base button callout`.
@@ -405,18 +405,26 @@ holds the two default themes for the tests.
 ## States
 
 A state of work is a mark and its word. Use both, and no other word. Only
-Blocked and Failed take a colour. The states of data have their own words, and
-two of the same marks and colours: see [Data states](#data-states).
+Blocked and Failed take a colour. The mark of Stopped has the second ink, which
+is a neutral. The states of data have their own words, and two of the same marks
+and colours: see [Data states](#data-states).
 
 | `data-state` | Word | Mark |
 | --- | --- | --- |
 | `queued` | Queued | Ring |
 | `running` | Running | Half ring |
 | `review` | In review | Diamond |
-| `blocked` | Blocked | Triangle |
-| `failed` | Failed | Cross |
+| `merging` | Merging | Junction |
 | `merged` | Merged | Disc |
 | `shipped` | Shipped | Flag |
+| `blocked` | Blocked | Triangle |
+| `failed` | Failed | Cross |
+| `stopped` | Stopped | Bar |
+
+- **Merging.** The work is approved and in the merge queue. It stands between
+  In review and Merged.
+- **Stopped.** The work ended before it shipped, and nothing failed. A blocked
+  item still waits. A stopped item does not.
 
 ## Data states
 

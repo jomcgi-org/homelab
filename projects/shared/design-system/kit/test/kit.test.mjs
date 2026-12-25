@@ -184,7 +184,7 @@ test("the rules find each planted fault, and nothing else", () => {
   one(scriptFaults('draw("tomato")'), /^colour literal/);
 });
 
-test("each of the seven states has its own mark", () => {
+test("each of the nine states has its own mark", () => {
   const marks = Object.keys(STATES).map((state) => {
     const name = new RegExp(
       `\\.state\\[data-state="${state}"\\] \\{\\s*--mark: var\\((--mark-\\w+)\\)`,
@@ -192,15 +192,21 @@ test("each of the seven states has its own mark", () => {
     return new RegExp(`${name}: (url\\(.*\\));`).exec(css)?.[1];
   });
   assert.ok(marks.every(Boolean), marks.join("\n"));
-  assert.equal(new Set(marks).size, 7);
+  assert.equal(new Set(marks).size, 9);
   const rules = [...css.matchAll(/\.state\[data-state="(\w+)"\] \{([^}]*)\}/g)];
   assert.deepEqual(
     rules.map(([, state]) => state),
     Object.keys(STATES),
   );
   assert.deepEqual(
-    rules.filter(([, , body]) => body.includes("--tone")).map(([, s]) => s),
-    ["blocked", "failed"],
+    rules.flatMap(([, state, body]) =>
+      [...body.matchAll(/--tone: ([^;]*);/g)].map(([, tone]) => [state, tone]),
+    ),
+    [
+      ["blocked", "var(--warn)"],
+      ["failed", "var(--bad)"],
+      ["stopped", "var(--ink2)"],
+    ],
   );
 });
 

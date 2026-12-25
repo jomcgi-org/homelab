@@ -115,7 +115,7 @@ These values are the target of every surface. The source is `projects/shared/des
 
 - **Type.** Source Sans 3 for text and labels. Source Serif 4 for titles and, in italic, for commentary: ledes, notes and chart annotations. JetBrains Mono for code. Spaced capitals stand only on a section kicker.
 - **Shape.** Hairlines separate content. Every corner is 2 px. Shadows are off. The one frame is the neatline, a thin line inside a thicker one, around the hero and each figure.
-- **Status.** Good, bad and warning mean state and never carry a data series. A status mark always has a shape and a word, because the focal hue sits near Bad. A work state is Queued, Running, In review, Blocked, Failed, Merged or Shipped. Only Blocked (warning) and Failed (bad) take a colour.
+- **Status.** Good, bad and warning mean state and never carry a data series. A status mark always has a shape and a word, because the focal hue sits near Bad. A work state is Queued, Running, In review, Merging, Merged, Shipped, Blocked, Failed or Stopped. Only Blocked (warning) and Failed (bad) take a colour. The mark of Stopped has the second ink.
 
 ### Ink interface
 

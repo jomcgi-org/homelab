@@ -11,7 +11,7 @@ const render = (part: React.ReactNode) =>
 
 test("the keys and the words are the table of the kit", () => {
   const table = kitStates();
-  expect(table).toHaveLength(7);
+  expect(table).toHaveLength(9);
   expect(Object.entries(WORDS)).toEqual(table);
 });
 

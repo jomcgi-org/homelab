@@ -1,6 +1,6 @@
 /* State: span.state[data-state] with its word. The mark is a mask in the
-   tone of the state. README.md has the seven words. Only Blocked and Failed
-   take a colour. */
+   tone of the state. README.md has the nine words. Only Blocked and Failed
+   take a colour. Stopped takes the second ink, which is a neutral. */
 .state {
   --tone: var(--ink);
   display: inline-flex;
@@ -30,6 +30,15 @@
 .state[data-state="review"] {
   --mark: var(--mark-review);
 }
+.state[data-state="merging"] {
+  --mark: var(--mark-merging);
+}
+.state[data-state="merged"] {
+  --mark: var(--mark-merged);
+}
+.state[data-state="shipped"] {
+  --mark: var(--mark-shipped);
+}
 .state[data-state="blocked"] {
   --mark: var(--mark-blocked);
   --tone: var(--warn);
@@ -38,9 +47,7 @@
   --mark: var(--mark-failed);
   --tone: var(--bad);
 }
-.state[data-state="merged"] {
-  --mark: var(--mark-merged);
-}
-.state[data-state="shipped"] {
-  --mark: var(--mark-shipped);
+.state[data-state="stopped"] {
+  --mark: var(--mark-stopped);
+  --tone: var(--ink2);
 }

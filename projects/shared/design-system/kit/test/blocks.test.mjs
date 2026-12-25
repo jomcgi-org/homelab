@@ -96,7 +96,7 @@ test("each name alone defines what it reads, and loads no file", () => {
 
 test("a block has the marks of the kit only when a piece reads a mark", () => {
   const marks = read("src/grammar/tokens.css").match(/^ *--mark-.*url\(.*;$/gm);
-  assert.equal(marks.length, 8);
+  assert.equal(marks.length, 10);
   const heldBy = (names) =>
     cssOf(names)
       .split("\n")

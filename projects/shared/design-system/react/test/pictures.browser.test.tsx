@@ -16,6 +16,8 @@ import { kitStates, read } from "./files.ts";
 import { plainParts, ReactParts } from "./parts.tsx";
 
 const WIDTH = 390;
+/** The nine states and the Foot fit, also with the margins of a plain list. */
+const HEIGHT = 520;
 const STATES = kitStates();
 
 /** `name=path` of each font file. A path starts at the root of the sandbox. */
@@ -122,12 +124,12 @@ async function sideBySide(
       "/",
       `<!doctype html><html lang="en"><head><title>Both</title><style>
         body { margin: 0; display: flex; gap: 20px; background: #808080; }
-        iframe { width: ${WIDTH}px; height: 440px; border: 0; }
+        iframe { width: ${WIDTH}px; height: ${HEIGHT}px; border: 0; }
       </style></head><body><iframe src="/left"></iframe><iframe src="/right"></iframe></body></html>`,
     ],
   ]);
   const context = await browser.newContext({
-    viewport: { width: 2 * WIDTH + 20, height: 440 },
+    viewport: { width: 2 * WIDTH + 20, height: HEIGHT },
     colorScheme: theme,
     deviceScaleFactor: 2,
   });
@@ -189,8 +191,8 @@ for (const theme of ["light", "dark"] as const) {
     keep(`side-by-side-${theme}`, both);
     expect(equal, "the two pictures differ").toBe(true);
 
-    expect(marks).toHaveLength(7);
-    expect(new Set(marks).size).toBe(7);
+    expect(marks).toHaveLength(9);
+    expect(new Set(marks).size).toBe(9);
     for (const mark of marks) expect(mark).toMatch(/^url\("data:image/);
   });
 
