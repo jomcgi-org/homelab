@@ -2,6 +2,7 @@ package discord
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,11 @@ func shareBridge(t *testing.T, answer string) (*Bridge, *actingReplies, *fakeSig
 	b.Share = &Sharing{Signer: signer, BaseURL: "https://artifact.jomcgi.dev"}
 	now := time.Date(2026, 11, 17, 12, 5, 0, 0, time.UTC)
 	b.Now = func() time.Time { return now }
+	// Each member can read the channel.
+	b.Places = &Places{}
+	b.Places.Apply("READY", json.RawMessage(`{}`))
+	b.Places.Apply("GUILD_CREATE", json.RawMessage(`{"id":"`+shareGuild+`","name":"lab","roles":[{"id":"`+shareGuild+`","permissions":"66560"}],
+		"channels":[{"id":"`+shareChannel+`","type":0,"permission_overwrites":[]}]}`))
 	return b, rep, signer, &now
 }
 
@@ -101,6 +107,48 @@ func TestAShareBlockAsksJoeAndOnlyJoesTickMakesTheLink(t *testing.T) {
 	b.HandleReaction(ctx, reaction(shareJoe, confirmation, "✅"))
 	if len(signer.keys) != 1 {
 		t.Fatal("a second ✅ made another link")
+	}
+}
+
+// agentFunc is an agent that does something during its turn.
+type agentFunc func() string
+
+func (f agentFunc) Turn(context.Context, string, string) (string, error) { return f(), nil }
+
+// A bare path is a file of the folder that the turn worked in. That holds also
+// for a channel that closed during the turn.
+func TestAShareOfABarePathMeansTheFolderOfTheTurn(t *testing.T) {
+	setOpen := func(b *Bridge, open bool) {
+		deny := "0"
+		if !open {
+			deny = "1024"
+		}
+		b.Places.Apply("CHANNEL_UPDATE", json.RawMessage(`{"id":"`+shareChannel+`","guild_id":"`+shareGuild+`","type":0,
+			"permission_overwrites":[{"id":"`+shareGuild+`","allow":"0","deny":"`+deny+`"}]}`))
+	}
+	for name, c := range map[string]struct {
+		before, during bool // Whether the channel is open.
+		folder         string
+	}{
+		"open":                   {true, true, shareGuild},
+		"closed":                 {false, false, "private"},
+		"closed during the turn": {true, false, shareGuild},
+		"opened during the turn": {false, true, "private"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, rep, signer, _ := shareBridge(t, "")
+			setOpen(b, c.before)
+			b.Agent = agentFunc(func() string { setOpen(b, c.during); return shareAnswer })
+			b.Turn(t.Context(), shareTurn("1"))
+			key := c.folder + "/" + shareChannel + "/report.html"
+			if len(rep.sent) != 2 || !strings.Contains(text(rep.sent[1]), "Share `"+key+"` for 3 days?") {
+				t.Fatalf("sent %+v, want %s", rep.sent, key)
+			}
+			b.HandleReaction(t.Context(), reaction(shareJoe, "r2", "✅"))
+			if len(signer.keys) != 1 || signer.keys[0] != key {
+				t.Errorf("signed %v, want %s", signer.keys, key)
+			}
+		})
 	}
 }
 

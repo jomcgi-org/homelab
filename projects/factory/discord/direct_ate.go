@@ -176,7 +176,8 @@ func DialATE(cfg ATEConfig) (*grpc.ClientConn, error) {
 type DirectATERunner struct {
 	Pool DirectAtePool
 	// MCPServers names the cluster MCP servers that this runner's actors may
-	// call. Only wireServerAgents sets it, from Pool.MCPServersFor.
+	// call. wireServerAgents sets it from Pool.MCPServersFor, and the default
+	// runner has Pool.PlaceMCPServers.
 	MCPServers           []string
 	Template             string
 	ATEClient            ateapi.ControlClient
@@ -646,7 +647,11 @@ func (r *DirectATERunner) ensureActorEgressPolicy(ateCtx context.Context, atespa
 		if !ok {
 			return fmt.Errorf("discord: actor %s/%s: unknown MCP server %q", atespace, actorName, name)
 		}
-		rules = append(rules, server.egressRule(domain))
+		audiences, err := server.audiences(ateCtx)
+		if err != nil {
+			return fmt.Errorf("discord: actor %s/%s: the turn has no place for MCP server %q: %w", atespace, actorName, name, err)
+		}
+		rules = append(rules, server.egressRule(domain, audiences))
 	}
 	if r.sessionMeshEnabledFor(atespace) {
 		if meshHosts := expandClusterHosts(r.sessionMeshHost(), domain); len(meshHosts) > 0 {

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 )
 
 // Share link lifetimes. SigV4 query auth allows at most seven days.
@@ -97,11 +99,16 @@ func presign(host, path, region, keyID, secretKey string, at time.Time, ttl time
 // ShareKey turns what Bosun names, a file path in the current channel, an
 // artifact.jomcgi.dev URL or a bucket key, into the bucket key. Only a file
 // of the current channel can be shared: <guild>/<channel>/<path> or
-// private/<channel>/<path>.
-func ShareKey(baseURL, guild, channel, ref string) (string, error) {
+// private/<channel>/<path>. A bare path is a file in place, the place of the
+// turn, whose channel is the current one.
+func ShareKey(baseURL, guild string, place turnplace.Place, ref string) (string, error) {
+	channel := place.Channel
 	ref = strings.TrimPrefix(ref, strings.TrimRight(baseURL, "/")+"/")
 	if !snowflake.MatchString(guild) || !snowflake.MatchString(channel) {
 		return "", errors.New("share: not a server channel")
+	}
+	if place.Folder != guild && place.Folder != Private {
+		return "", errors.New("share: the turn has no place in this server")
 	}
 	for _, folder := range []string{guild, Private} {
 		if rest, ok := strings.CutPrefix(ref, folder+"/"+channel+"/"); ok {
@@ -117,5 +124,5 @@ func ShareKey(baseURL, guild, channel, ref string) (string, error) {
 	if _, err := CleanPath(ref); err != nil {
 		return "", err
 	}
-	return guild + "/" + channel + "/" + ref, nil
+	return place.Prefix() + ref, nil
 }

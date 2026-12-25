@@ -1001,7 +1001,7 @@ then admits them to that server's folder:
 A member sees no other host: the gateway-wide policy admits only
 `authentik Admins` and `factory-operators`. The service takes the folder and
 the channel of each call from the caller's token ("The place of a call" below).
-With `private: true`, a call works in `private/<channel-id>/` of the same
+With `private: true`, `put` makes a file in `private/<channel-id>/` of the same
 channel. Bosun uses it when Joe asks for a private file, or when the file holds
 text that some members cannot read. The folder is per server, not per channel:
 every member of the server can open every file in it.
@@ -1172,12 +1172,46 @@ the artifact's link with a one-line summary.
 actor JWT names the place of the turn. The place is one audience of the token:
 `bosun-place:<server-id>/<channel-id>` or `bosun-place:private/<channel-id>`
 (`turnplace/`). The tools have no argument for a server or a channel, so text in
-a message cannot send a file to another place. The argument `private` can only
-make a file less visible. A token with no place, two places, a bad place or a
-server that is not in `bridge.policy.guilds` gets a 403 before a tool runs. The
-log line `caller rejected` has the reason: `no_place`, `many_places`,
-`bad_place` or `server_not_allowed`. The bridge does not sign a place yet, so the
-service refuses each call.
+a message cannot send a file to another place. A token with no place, two places,
+a bad place or a server that is not in `bridge.policy.guilds` gets a 403 before a
+tool runs. The log line `caller rejected` has the reason: `no_place`,
+`many_places`, `bad_place` or `server_not_allowed`.
+
+The bridge names the place in the egress rule of the turn, and Substrate signs it
+into the token. It reads the permissions of the channel at the start of the turn,
+as Discord last sent them (`places.go`). A dead gateway connection counts as live
+for up to about two heartbeat intervals, so a channel that closed in that time can
+still count as open:
+
+| Channel of the turn | Folder |
+| --- | --- |
+| Each member can read it, or it is a public thread in such a channel | The server ID |
+| A role or a member cannot read it, or it is a thread in such a channel | `private` |
+| Private thread, age-restricted channel or direct message | `private` |
+| The bridge has no gateway session, this session has not sent the server yet, or the permissions are not known | `private` |
+
+Each turn has its own actor and rule, so a turn never gets the place of an earlier
+one. The place stays the same until the turn ends, also if the channel closes
+during it. If a channel closes later, its next turns cannot list or delete the
+files that are in the folder of the server. A thread is its own place: a page that
+was made in the channel is not in the list of a thread of that channel, and the
+other way round.
+
+Every member can start a turn in an open channel, so there the argument `private`
+can only add a file:
+
+| Call with `private: true` | Token with the folder of a server | Token with the folder `private` |
+| --- | --- | --- |
+| `put` at a new path | Makes a private file | As without the argument |
+| `put` at the path of a private file | Refused, and the file stays | Replaces the file, as without the argument |
+| `list`, `delete` | Refused | As without the argument |
+
+To make a public file private, put it again with `private: true`, then delete the
+public file.
+
+One point is open and must be closed before a turn gets the tools: a turn in an
+open channel recalls memories from each channel of the server, so that text can
+reach a page that all members can open.
 
 **Add a server.** Add the guild ID in all three lists, in one PR;
 `//projects/home-cluster/platform/authentik/chart:discord_server_groups_test` checks that they
@@ -1219,7 +1253,7 @@ sequenceDiagram
 
 | Rule | Where |
 | --- | --- |
-| Only a fenced `share` block asks; the bridge takes one per answer. `path` is a file of the current channel, its URL or its key (`<server>/<channel>/…` or `private/<channel>/…`); `ttl` is 1 minute to 7 days, 24 hours by default | `share.go` `ParseShare`, `artifacts/share.go` `ShareKey` |
+| Only a fenced `share` block asks; the bridge takes one per answer. `path` is a file of the current channel, its URL or its key (`<server>/<channel>/…` or `private/<channel>/…`). A path without a folder is in the folder of the turn, also when the channel opened or closed during the turn. `ttl` is 1 minute to 7 days, 24 hours by default | `share.go` `ParseShare`, `artifacts/share.go` `ShareKey` |
 | A link needs Joe's ✅ (`Operator.UserID`) on that exact confirmation, in its channel, within 10 minutes. Other users, other emoji, the bot's own ✅ and late reactions do nothing. A confirmation makes one link | `share.go` `HandleReaction` |
 | The bridge signs with `bosun-artifacts-share-s3`, a read-only key for the bucket that only the bridge mounts. The agent and the artifacts service never hold it | `garage_init.py` `GRANTS`, chart `discord.yaml` |
 | The link is `/s/<key>?X-Amz-…`. The edge rewrites the prefix to `/bosun-artifacts/`, keeps Host, and allows GET and HEAD with no sign-in. Garage checks the signature and expiry: a bad or unsigned request gets 403, an expired link 400 ("Date is too old") | edge `artifact-route.yaml` route `artifact-share` |
@@ -1248,10 +1282,13 @@ render fails if the list is empty, or if it names an unknown pool or a pool that
 is off. The egress gateway already reaches the service on 8080
 (`../../home-cluster/platform/substrate/resources/network-policy.yaml`).
 
-These values give a turn no tool. A turn also needs an egress rule to
-`bosun-artifacts.factory-discord.svc:8080` with an actor JWT for the audience
-`bosun-artifacts` (`mcp_servers.go` has no entry for it), and a `claude` command
-that loads the MCP server (`direct_ate_turn.go` turns tools off).
+These values give a turn no tool. A turn also needs the egress rule to the
+service, which the bridge adds when the `agent` pool has
+`mcpServers: [bosun-artifacts]` (`mcp_servers.go`). Only a turn of the default
+runner gets it: a server in `bridge.policy.serverAgents` does not. If another
+pool names the service, the bridge logs a warning at its start and adds no rule.
+No pool names the service yet. The last part is a `claude` command that loads the MCP server
+(`direct_ate_turn.go` turns tools off).
 
 ### Visual style (HOME-909)
 

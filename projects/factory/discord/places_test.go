@@ -171,6 +171,8 @@ func TestPlacesOpenChannelsFollowEvents(t *testing.T) {
 // invariant: HOME-2580-2
 func TestPlacesOpenChannelsNeedASession(t *testing.T) {
 	const create = `{"id":"g","name":"lab","roles":[{"id":"g","permissions":"66560"}],"channels":[{"id":"8","type":0,"permission_overwrites":[]}]}`
+	const update = `{"id":"g","name":"lab","roles":[{"id":"g","permissions":"66560"}]}`
+	const role = `{"guild_id":"g","role":{"id":"g","name":"@everyone","permissions":"66560"}}`
 	p := &Places{}
 	for i, step := range []struct {
 		event, data string
@@ -185,6 +187,15 @@ func TestPlacesOpenChannelsNeedASession(t *testing.T) {
 		{"GUILD_CREATE", create, true},
 		{"", "", false},
 		{"READY", `{}`, false},
+		// Only GUILD_CREATE has the channels, so no other event is enough.
+		{"GUILD_UPDATE", update, false},
+		{"GUILD_ROLE_UPDATE", role, false},
+		{"CHANNEL_UPDATE", `{"id":"8","guild_id":"g","type":0,"permission_overwrites":[]}`, false},
+		{"GUILD_CREATE", create, true},
+		{"GUILD_UPDATE", update, true},
+		{"GUILD_DELETE", `{"id":"g","unavailable":true}`, false},
+		{"GUILD_UPDATE", update, false},
+		{"GUILD_ROLE_UPDATE", role, false},
 	} {
 		if step.event == "" {
 			p.disconnected()

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/discord/artifacts"
+	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 )
 
 // Share links for artifacts (HOME-917). Bosun only asks: a share block
@@ -38,6 +39,9 @@ const maxPendingShares = 20
 type ShareRequest struct {
 	Path string
 	TTL  time.Duration
+	// Place is the place of the turn (Places.turnPlace). Turn sets it, and a
+	// Path without a folder is in it.
+	Place turnplace.Place
 }
 
 // ShareSigner signs a link for a bucket key (artifacts.Sharer).
@@ -127,7 +131,7 @@ func (b *Bridge) askShare(ctx context.Context, l *slog.Logger, actor Actor, m Me
 		l.WarnContext(ctx, "share block ignored: sharing is off")
 		return false, false
 	}
-	key, err := artifacts.ShareKey(b.Share.BaseURL, m.GuildID, m.ChannelID, req.Path)
+	key, err := artifacts.ShareKey(b.Share.BaseURL, m.GuildID, req.Place, req.Path)
 	if err != nil {
 		l.InfoContext(ctx, "share refused", "error", err)
 		_, err := b.post(ctx, actor, channelID, NewReply(withFooter("I can share only a file of this channel, such as `report.html`.", footer), ""))

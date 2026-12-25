@@ -72,10 +72,14 @@ const pageRule = "HTML runs sandboxed with an opaque origin and no network. Scri
 
 const instructions = "Publish files for Joe and give him the link. put writes one file and returns its https://artifact.jomcgi.dev URL. " +
 	"put, list and delete work in the place of the current message: its Discord server and channel. The service knows that place, " +
-	"so give no ID. Every member of the server can open a file. With private true, only Joe can open it. Use private true when " +
-	"Joe asks for a private file, or when the file holds text that some members of the server cannot read. When not every member " +
-	"can read the current channel, and in a direct message, the service keeps each file private by itself. " +
-	pageRule + "A page cannot keep cookies or storage. list and delete find a private file only with private true. " +
+	"so give no ID. A thread is its own place: a page that was made in the channel is not in the list of a thread of that channel, " +
+	"and the other way round. Every member of the server can open a file. With private true, only Joe can open it. Use private true when " +
+	"Joe asks for a private file, or when the file holds text that some members of the server cannot read. " +
+	"In a channel that every member can read, private true makes a new private file. Such a file cannot be listed, deleted or " +
+	"replaced from that channel, so give each one a new path. To make a public file private, put it again with private true, then " +
+	"delete the public file. When not every member can read the current channel, and in a direct message, the service keeps each " +
+	"file private by itself, and list and delete find it with or without private true. " +
+	pageRule + "A page cannot keep cookies or storage. " +
 	"Only when Joe asks for a share link for people outside the server, end your answer with a fenced share block, for example " +
 	"```share\n{\"path\": \"report.html\", \"ttl\": \"24h\"}\n``` (a file of this channel; ttl 1m to 7d, 24h by default). " +
 	"You cannot make the link: the bridge asks Joe to confirm with a reaction, then posts it."
@@ -155,6 +159,7 @@ var errServer = errors.New("server_not_allowed")
 
 // place returns the place that a verified token names. Nothing else gives a
 // call its server and channel.
+// invariant: HOME-2675-1
 func (h *Handler) place(audiences []string) (turnplace.Place, error) {
 	p, err := turnplace.FromAudiences(audiences)
 	if err != nil {
@@ -308,7 +313,9 @@ type Tool struct {
 	Annotations map[string]any  `json:"annotations"`
 }
 
-const privateSchema = `"private":{"type":"boolean","default":false,"description":"True works with the private files of this channel, which only Joe can open. False works with the files that every member of the server can open. When not every member can read this channel, all its files are private and this changes nothing."}`
+const putPrivateSchema = `"private":{"type":"boolean","default":false,"description":"True makes a file that only Joe can open. In a channel that every member can read, the path must be new: a private file cannot be listed, deleted or replaced from there. When not every member can read this channel, each file is private and this changes nothing."}`
+
+const findPrivateSchema = `"private":{"type":"boolean","default":false,"description":"Leave it out. When not every member can read this channel, each file is private and this changes nothing. In a channel that every member can read, true is refused: a private file cannot be listed or deleted from there."}`
 
 const pathSchema = `"path":{"type":"string","maxLength":200,"description":"File path under the channel, e.g. report.html or charts/q3.png. Letters, digits, '.', '_', '-'; up to 5 segments; extension .html .md .txt .csv .json .svg or .png."}`
 
@@ -359,11 +366,11 @@ func templateResult(example string) (any, error) {
 var Tools = []Tool{
 	{
 		Name: "put",
-		Description: fmt.Sprintf("Publish one file of this Discord channel and return its URL for Joe. Every member of the server can open it; with private true, only Joe can. Replaces a file at the same path. At most %d bytes. "+
+		Description: fmt.Sprintf("Publish one file of this Discord channel and return its URL for Joe. Every member of the server can open it; with private true, only Joe can. Replaces a file at the same path, but in a channel that every member can read it never replaces a private file. To make a public file private, put it again with private true, then delete the public file. At most %d bytes. "+
 			pageRule+"Start each new HTML page from the template tool and follow its brief. put checks an HTML page for faults: a missing /_lib/house-N.css link, an old house version, emoji, a :root rule with its own colour variables, or colour literals (hex or rgb()) in styles or chart specs. A page with a fault can be refused: the answer is then an error that names each fault, and the page is not stored. A page that is stored with a fault has warnings in its result. Fix each fault and put the page again. "+
 			"With the render gate on, put also opens a page of the design kit in a browser and measures it at 390 and 1360 px, light and dark. A page with a fault is not stored: the answer starts with NOT STORED, and each line has the state, the check, the element, the measured value and the limit. The answer has pictures of the page. Look at each picture before you post the link. "+
 			"PNG content is base64 with encoding base64; other types are UTF-8 text.", MaxBytes),
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` + pathSchema + `,` + privateSchema + `,` +
+		InputSchema: json.RawMessage(`{"type":"object","properties":{` + pathSchema + `,` + putPrivateSchema + `,` +
 			`"content":{"type":"string","description":"File content."},` +
 			`"encoding":{"type":"string","enum":["utf-8","base64"],"default":"utf-8"}},` +
 			`"required":["path","content"],"additionalProperties":false}`),
@@ -377,14 +384,14 @@ var Tools = []Tool{
 	},
 	{
 		Name:        "list",
-		Description: "List the files published in this Discord channel, with their URLs. With private true, list its private files.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` + privateSchema + `},"additionalProperties":false}`),
+		Description: "List the files published in this Discord channel, with their URLs. In a channel that every member can read, the list leaves out the private files. A thread and its channel each have their own list.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{` + findPrivateSchema + `},"additionalProperties":false}`),
 		Annotations: map[string]any{"title": "List artifacts", "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
 	},
 	{
 		Name:        "delete",
-		Description: "Delete one published file in this Discord channel. With private true, delete one of its private files.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` + pathSchema + `,` + privateSchema + `},"required":["path"],"additionalProperties":false}`),
+		Description: "Delete one published file in this Discord channel. In a channel that every member can read, a private file cannot be deleted. A thread and its channel each have their own files.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{` + pathSchema + `,` + findPrivateSchema + `},"required":["path"],"additionalProperties":false}`),
 		Annotations: map[string]any{"title": "Delete an artifact", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
 	},
 }

@@ -125,6 +125,8 @@ func notifyAuthenticator(log *slog.Logger) (func(context.Context, string) (strin
 type runOptions struct {
 	restBase string
 	onListen func(addr string)
+	// onBridge gets the bridge when its agents are set.
+	onBridge func(b *discord.Bridge)
 }
 
 func run(log *slog.Logger) error {
@@ -198,7 +200,7 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		sessionMeshAtespaces: meshSpaces,
 		log:                  log,
 	}
-	defaultPool := factory.pool("agent", discord.DirectAtePool{
+	defaultPool := factory.pool(defaultPoolName, discord.DirectAtePool{
 		Atespace: "factory-discord-agent",
 		Pool:     "bosun",
 		Class:    "interactive",
@@ -209,7 +211,7 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	memory := &discord.Hindsight{BaseURL: strings.TrimSuffix(cfg.hindsightURL, "/"), Key: fileValue(cfg.hindsightKey), RecallTokens: 2000}
 	bridge := &discord.Bridge{
 		Config:  policy,
-		Agent:   factory.runner(defaultPool, "agent", 5*time.Minute).Stateless(),
+		Agent:   factory.defaultRunner(defaultPool).Stateless(),
 		Memory:  memory,
 		Replies: rest,
 		Log:     log,
@@ -236,6 +238,10 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	wireExplorer(log, bridge, factory)
 	if err := wireOperator(log, bridge, rest, factory); err != nil {
 		return err
+	}
+	warnPlaceServers(log, policy.DirectAte)
+	if opts.onBridge != nil {
+		opts.onBridge(bridge)
 	}
 	// Turns run on work, not ctx: on SIGTERM the gateway closes, so no new
 	// turn starts, and the bridge drains the in-flight turns before work

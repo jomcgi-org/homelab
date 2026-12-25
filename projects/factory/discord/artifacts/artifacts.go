@@ -108,10 +108,19 @@ func CleanPath(p string) (string, error) {
 
 // Visibility is the one choice that a call has about its place.
 type Visibility struct {
-	// Private works with the private files of the token's channel. False keeps
-	// the folder that the token names, so it opens nothing.
+	// Private works in the private folder of the token's channel. From a place
+	// that every member can read it only adds a file (onlyAdds). False keeps the
+	// folder that the token names, so it opens nothing.
 	Private bool `json:"private"`
 }
+
+// onlyAdds reports whether a call may only add a file. Every member of the
+// server can start a turn in an open channel, so such a turn gets no name of a
+// private file and changes none.
+func (v Visibility) onlyAdds(p turnplace.Place) bool { return v.Private && p.Folder != Private }
+
+// errPrivateFile refuses a call that onlyAdds does not permit.
+var errPrivateFile = &ParamError{"private", "a private file cannot be listed, deleted or replaced from a channel that every member can read. Use a new path."}
 
 // in returns the place that a call works in.
 func (v Visibility) in(p turnplace.Place) turnplace.Place {
@@ -199,10 +208,29 @@ func (s *Store) Put(ctx context.Context, p turnplace.Place, a PutArgs) (PutResul
 		}
 	}
 	key := prefix + a.Path
+	if a.onlyAdds(p) {
+		// The check and the write are two steps, so two calls at the same moment
+		// can both pass. That is acceptable: both come from the same channel, and
+		// the later one wins, as with any two puts at one path.
+		taken, err := s.stored(ctx, key)
+		if err != nil {
+			return PutResult{}, err
+		}
+		if taken {
+			return PutResult{}, errPrivateFile
+		}
+	}
 	if err := s.S3.Put(ctx, key, body, ct); err != nil {
 		return PutResult{}, err
 	}
 	return PutResult{URL: s.BaseURL + "/" + key, Path: a.Path, Bytes: len(body), ContentType: ct, Warnings: faults.texts(), report: report}, nil
+}
+
+// stored reports whether a file is at key. In key order, key itself comes before
+// each longer key that starts with it.
+func (s *Store) stored(ctx context.Context, key string) (bool, error) {
+	objects, _, err := s.S3.List(ctx, key, 1)
+	return len(objects) > 0 && objects[0].Key == key, err
 }
 
 // Listed is one artifact in a list answer.
@@ -222,6 +250,9 @@ func (s *Store) List(ctx context.Context, p turnplace.Place, v Visibility) (List
 	prefix, err := s.prefix(v.in(p))
 	if err != nil {
 		return ListResult{}, err
+	}
+	if v.onlyAdds(p) {
+		return ListResult{}, errPrivateFile
 	}
 	objects, truncated, err := s.S3.List(ctx, prefix, maxList)
 	if err != nil {
@@ -250,6 +281,9 @@ func (s *Store) Delete(ctx context.Context, p turnplace.Place, a DeleteArgs) (ma
 	}
 	if _, err := CleanPath(a.Path); err != nil {
 		return nil, err
+	}
+	if a.onlyAdds(p) {
+		return nil, errPrivateFile
 	}
 	if err := s.S3.Delete(ctx, prefix+a.Path); err != nil {
 		return nil, err

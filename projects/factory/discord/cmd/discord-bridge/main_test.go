@@ -1,17 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/discord"
 )
 
 func TestRunRejectsInvalidConfiguration(t *testing.T) {
@@ -84,11 +88,11 @@ func TestRunStartsWithBosunBridgeEnvAndServesHealthzReadyz(t *testing.T) {
 			"artifactsUrl": "http://factory-artifacts.factory.svc:8080",
 			"streamPathTemplate": "/v1/turns/{turn_id}/stream",
 			"pools": {
-				"agent": {"atespace": "factory-discord-agent", "pool": "bosun", "class": "interactive", "hermesCheckpoint": false},
+				"agent": {"atespace": "factory-discord-agent", "pool": "bosun", "class": "interactive", "hermesCheckpoint": false, "mcpServers": ["bosun-artifacts"]},
 				"operator": {"atespace": "factory-discord-operator", "pool": "bosun-operator", "class": "interactive", "hermesCheckpoint": false},
 				"homelab": {"atespace": "discord-1501965852042330302", "pool": "homelab", "class": "interactive", "hermesCheckpoint": true},
 				"explorer": {"atespace": "discord-explorer", "pool": "explorer", "class": "explorer", "hermesCheckpoint": false},
-				"unsafe": {"atespace": "discord-unsafe", "pool": "unsafe", "class": "unsafe", "hermesCheckpoint": false}
+				"unsafe": {"atespace": "discord-unsafe", "pool": "unsafe", "class": "unsafe", "hermesCheckpoint": false, "mcpServers": ["bosun-artifacts"]}
 			}
 		},
 		"guilds": {
@@ -155,11 +159,14 @@ func TestRunStartsWithBosunBridgeEnvAndServesHealthzReadyz(t *testing.T) {
 
 	addrCh := make(chan string, 1)
 	errCh := make(chan error, 1)
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	warnings := &warningLog{}
+	log := slog.New(slog.NewTextHandler(warnings, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	var defaultServers []string
 	go func() {
 		errCh <- runContext(ctx, log, runOptions{
 			restBase: fakeDiscord.URL,
 			onListen: func(addr string) { addrCh <- addr },
+			onBridge: func(b *discord.Bridge) { defaultServers = mcpServersOf(t, b.Agent) },
 		})
 	}()
 
@@ -170,6 +177,13 @@ func TestRunStartsWithBosunBridgeEnvAndServesHealthzReadyz(t *testing.T) {
 		t.Fatalf("bridge exited before listening: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for health server to listen")
+	}
+
+	if !slices.Equal(defaultServers, []string{"bosun-artifacts"}) {
+		t.Errorf("the default agent has MCP servers %q", defaultServers)
+	}
+	if got := warnings.String(); strings.Count(got, "place-bound") != 1 || !strings.Contains(got, "pool=unsafe server=bosun-artifacts") {
+		t.Errorf("log %s", got)
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -208,6 +222,24 @@ func TestRunStartsWithBosunBridgeEnvAndServesHealthzReadyz(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for bridge shutdown")
 	}
+}
+
+// warningLog keeps the log of a bridge that runs.
+type warningLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *warningLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *warningLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
 }
 
 func TestDurationEnv(t *testing.T) {

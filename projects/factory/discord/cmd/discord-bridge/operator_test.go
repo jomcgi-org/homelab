@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -91,5 +94,99 @@ func TestWireOperatorNeedsTheSessionSwitch(t *testing.T) {
 		if got := b.Operator != nil; got != session {
 			t.Errorf("session %t: operator turns = %t", session, got)
 		}
+	}
+}
+
+// Each pool names both servers. A place-bound server goes to the default runner
+// alone, and personal-mcp stays with the server of its atespace.
+func TestOnlyTheDefaultRunnerGetsAPlaceBoundServer(t *testing.T) {
+	const own, other = "111111111111111111", "222222222222222222"
+	policy, err := discord.ParsePolicy([]byte(`{
+		"directAte": {"pools": {
+			"agent": {"atespace": "factory-discord-agent", "pool": "bosun", "mcpServers": ["personal-mcp", "bosun-artifacts"]},
+			"operator": {"atespace": "factory-discord-operator", "pool": "bosun-operator", "mcpServers": ["personal-mcp", "bosun-artifacts"]},
+			"own": {"atespace": "discord-` + own + `", "pool": "own", "mcpServers": ["personal-mcp", "bosun-artifacts"]},
+			"explorer": {"atespace": "discord-explorer", "pool": "explorer", "mcpServers": ["personal-mcp", "bosun-artifacts"]},
+			"unsafe": {"atespace": "discord-unsafe", "pool": "unsafe", "mcpServers": ["personal-mcp", "bosun-artifacts"]}
+		}},
+		"guilds": {"` + own + `": {}, "` + other + `": {}},
+		"serverAgents": {"` + own + `": "discord-` + own + `/own", "` + other + `": "factory-discord-agent/bosun"},
+		"operator": {"guild": "` + own + `", "channels": ["333333333333333333"], "session": true},
+		"explore": {"agent": "discord-explorer/explorer", "limit": {"count": 1, "window": "1s"}, "concurrency": 1,
+			"timeout": "10m", "maxSessions": 1, "ttl": "1h", "maxRepoMB": 1},
+		"unsafe": {"agent": "discord-unsafe/unsafe", "duration": "30m", "maxDuration": "4h"},
+		"userLimit": {"count": 1, "window": "1s"},
+		"guildLimit": {"count": 1, "window": "1s"},
+		"globalLimit": {"count": 1, "window": "1s"}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.Operator.UserID = "444444444444444444"
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	factory := &directATEFactory{cfg: policy.DirectAte, log: log}
+	b := &discord.Bridge{Config: policy}
+	wireServerAgents(log, b, factory)
+	wireUnsafe(log, b, factory)
+	wireExplorer(log, b, factory)
+	if err := wireOperator(log, b, &discord.REST{}, factory); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		agent any
+		want  []string
+	}{
+		"default":  {factory.defaultRunner(policy.DirectAte.Pools["agent"]).Stateless(), []string{"bosun-artifacts"}},
+		"own":      {b.Servers[own], []string{"personal-mcp"}},
+		"other":    {b.Servers[other], nil},
+		"unsafe":   {b.Unsafe, nil},
+		"offer":    {b.OfferWriter, nil},
+		"explorer": {b.Explorer.Agent, nil},
+		"operator": {b.Operator, nil},
+	} {
+		if got := mcpServersOf(t, c.agent); !slices.Equal(got, c.want) {
+			t.Errorf("%s: MCP servers %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// mcpServersOf returns the MCP servers of an agent's runner. The agent of
+// Stateless hides its runner in its one field.
+func mcpServersOf(t *testing.T, agent any) []string {
+	t.Helper()
+	v := reflect.ValueOf(agent)
+	if v.Kind() == reflect.Struct && v.NumField() == 1 {
+		v = v.Field(0)
+	}
+	if v.Type() != reflect.TypeFor[*discord.DirectATERunner]() || v.IsNil() {
+		t.Errorf("%T has no direct-ATE runner", agent)
+		return nil
+	}
+	servers := v.Elem().FieldByName("MCPServers")
+	var out []string
+	for i := range servers.Len() {
+		out = append(out, servers.Index(i).String())
+	}
+	return out
+}
+
+// A pool that lists a place-bound server in vain gets one line in the log.
+func TestAPlaceBoundServerOnAnotherPoolGivesAWarning(t *testing.T) {
+	var out bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}}))
+	both := discord.DirectAtePool{Atespace: "a", Pool: "p", MCPServers: []string{"personal-mcp", "bosun-artifacts"}}
+	warnPlaceServers(log, nil)
+	warnPlaceServers(log, &discord.DirectAteConfig{Pools: map[string]discord.DirectAtePool{
+		"agent": both, "unsafe": both, "homelab": both,
+		"explorer": {Atespace: "a", Pool: "p", MCPServers: []string{"personal-mcp"}},
+	}})
+	const line = `level=WARN msg="place-bound MCP server ignored: only the default pool gets one" pool=%s server=bosun-artifacts` + "\n"
+	if want := fmt.Sprintf(line, "homelab") + fmt.Sprintf(line, "unsafe"); out.String() != want {
+		t.Errorf("log:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
