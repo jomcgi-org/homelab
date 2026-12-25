@@ -222,6 +222,9 @@ importers:
       '@astryxdesign/theme-neutral':
         specifier: 0.7.17-canary.g12f81bd
         version: 0.7.17-canary.g12f81bd(@astryxdesign/core@0.7.17-canary.g12f81bd(patch_hash=13fdc694ed453cb5a57166c5959ccc5d216aefb55f6a3e568fa53a64dcb051fc)(@stylexjs/stylex@0.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.4)(react@19.3.1)
+      '@homelab/design-system-react':
+        specifier: workspace:*
+        version: link:../../shared/design-system/react
       '@stylexjs/stylex':
         specifier: 0.19.2
         version: 0.19.2

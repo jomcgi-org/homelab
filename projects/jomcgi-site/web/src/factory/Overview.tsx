@@ -60,6 +60,7 @@ import {
   Trail,
   useActions,
 } from "./parts";
+import { stateInText, stateWord } from "./states";
 import { results, tally, workHref } from "./work";
 
 /** The columns of a weekly chart: a gap for a week without a measurement,
@@ -211,7 +212,7 @@ export function StoryPage({
         <section aria-labelledby="working-heading">
           <SectionHead
             id="working-heading"
-            title="Working now"
+            title={`${stateWord("Working")} now`}
             count={working.length}
           />
           {working.length ? (
@@ -233,7 +234,7 @@ export function StoryPage({
                 type="inherit"
                 color="inherit"
               >
-                All {working.length} working issues
+                All {working.length} {stateInText("Working")} issues
                 <Arrow to="right" />
               </Link>
             </p>
@@ -242,7 +243,7 @@ export function StoryPage({
         <section aria-labelledby="shipped-heading">
           <SectionHead
             id="shipped-heading"
-            title="Latest shipped"
+            title={`Latest ${stateInText("Shipped")}`}
             count={latest.length}
           />
           {latest.length ? (
@@ -264,7 +265,7 @@ export function StoryPage({
                 type="inherit"
                 color="inherit"
               >
-                All {latest.length} shipped issues
+                All {latest.length} {stateInText("Shipped")} issues
                 <Arrow to="right" />
               </Link>
             </p>
@@ -330,17 +331,18 @@ function definition(snapshot: Snapshot): string {
   const merged = known.filter((entry) => entry.mergedAt);
   const without = shipped.filter((entry) => !entry.mergedAt).length;
   const stopped = merged.filter((entry) => entry.state !== "Shipped").length;
+  const word = stateInText("Shipped");
   const parts = [
-    `An issue is shipped when its work is done: ${plural(shipped.length, "issue")} of ${known.length}.`,
+    `An issue is ${word} when its work is done: ${plural(shipped.length, "issue")} of ${known.length}.`,
     `An issue is merged when a pull request the factory opened for it has merged: ${plural(merged.length, "issue")}.`,
   ];
   if (without)
     parts.push(
-      `${without === 1 ? "One shipped issue has" : `${without} shipped issues have`} no merged factory pull request on record.`,
+      `${without === 1 ? `One ${word} issue has` : `${without} ${word} issues have`} no merged factory pull request on record.`,
     );
   if (stopped)
     parts.push(
-      `${stopped === 1 ? "One merged issue is" : `${stopped} merged issues are`} not shipped.`,
+      `${stopped === 1 ? "One merged issue is" : `${stopped} merged issues are`} not ${word}.`,
     );
   return parts.join(" ");
 }

@@ -59,6 +59,8 @@ export default defineConfig({
     },
   ],
   oxc: { jsx: { runtime: "automatic" } },
+  // The pre-render must compile this package: its files are TypeScript and CSS.
+  ssr: { noExternal: ["@homelab/design-system-react"] },
   worker: {
     rolldownOptions: {
       output: {

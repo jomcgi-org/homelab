@@ -570,7 +570,7 @@ the same on a phone and a desktop:
 | Ground   | A near-white page (`--color-background-body`). A surface is white.                                                                                                                                                                                                                                                                                   |
 | Lines    | Hairlines (`--color-border`) separate rows and outline a panel. Nothing is boxed in ink. Corners are soft (`--radius-*`).                                                                                                                                                                                                                            |
 | Type     | Inter, self-hosted (`web/src/assets/fonts`, SIL OFL 1.1). Size and tight tracking carry the hierarchy: title (`h1`, 2rem to 3.25rem, semibold), section (`h2`, 1.25rem), heading (`h3`, 1rem), body (1rem / 1.6), small (0.875rem). A page sets no heading size of its own.                                                                          |
-| Colour   | Ink for text, links and selected controls. Blue is the one accent: the focus ring, and on Factory the mark for work in review and work in progress.                                                                                                                                                                                                  |
+| Colour   | Ink for text, links and selected controls. Blue is the one accent: the focus ring, and in the Factory floor and its key the mark for review and running work. No label of a state has a hue.                                                                                                                                                         |
 | Space    | The page gutter is 1rem on a phone and 1.5rem above it. The title is the first thing under the nav. On a phone, secondary navigation becomes one row so it does not push the title down.                                                                                                                                                             |
 | Nav      | One row of quiet links. A group with more than three links folds into one menu.                                                                                                                                                                                                                                                                      |
 | Loading  | A page shows its value on arrival. Maps, the hike planner and the full star forecast load without a click. A map holds its space while it loads. On Hikes the published walks fold away when the planner arrives. A button shows only to retry a failure. Star history waits for the Historical view. A blog recording loads as it nears the screen. |
@@ -651,11 +651,18 @@ median in the sentence. Issue briefs, transcript turns and review findings
 render through one Markdown component as elements, never as HTML, and link
 only this repository and published issues. Tool input, tool output and diffs
 stay preformatted text.
-The Factory pages use the site look (see "Site look" below). On the floor a
-shipped issue is solid ink and work in review is solid blue. Work in
-progress is a blue outline and stopped work is a grey outline
+The Factory pages use the site look (see "Site look" below). On the floor
+and in its key a shipped issue is solid ink and work in review is solid blue.
+Running work is a blue outline and stopped work is a grey outline
 (`--factory-*` in `palette.css`), so shape tells the states apart as well as
-colour. Each mark meets 3:1 on every background and has its name beside it.
+colour. Each of these marks meets 3:1 on every background and has its name in
+the key. An issue that did not load is an empty place with a hairline.
+
+A label of a state is the mark and the word of the house kit, from the
+[shared React package](../shared/design-system/react/README.md).
+`web/src/factory/states.ts` maps each state of the story to a state of the kit.
+The data and the addresses keep the names of the story (`?state=working`).
+`web:factory_browser_test` compares the marks and the squares in Chromium.
 
 The [Factory acceptance evidence](validation/factory.md) maps each required
 case to its test and records the local commands and results.

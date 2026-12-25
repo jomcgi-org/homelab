@@ -3,6 +3,7 @@ import {
   type State,
 } from "../../../../factory-storyboard/schema/types";
 import { natural, paths, type Entry, type Snapshot } from "./data";
+import { stateWord } from "./states";
 
 /* The work browser's question, held in the address: which state, which
  * words, which project and which order. The same question gives the same
@@ -100,7 +101,7 @@ export function tally(entries: readonly Entry[]) {
 /** The name of a list of results, for the link back to it. */
 export function queryName(query: Query): string {
   if (query.words.trim()) return "Search results";
-  if (query.state) return query.state;
+  if (query.state) return stateWord(query.state);
   if (query.unread) return "Issues that did not load";
   return "All issues";
 }

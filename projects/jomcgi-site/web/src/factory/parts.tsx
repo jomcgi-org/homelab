@@ -14,10 +14,12 @@ import {
   type HoverCardProps,
 } from "@astryxdesign/core/HoverCard";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
+import { State as KitState } from "@homelab/design-system-react";
 import type { Issue, State } from "../../../../factory-storyboard/schema/types";
 import { states } from "../../../../factory-storyboard/schema/types";
 import { lookup, paths, projectName, type Entry, type Snapshot } from "./data";
 import { recall } from "./memory";
+import { kitStates, stateWord } from "./states";
 import { tally } from "./work";
 
 /* The pieces the factory pages share: the state mark, the arrows, the
@@ -70,11 +72,7 @@ export function LoadNotice({ children }: { children: ReactNode }) {
   );
 }
 export function Status({ state }: { state: State }) {
-  return (
-    <span className="state" data-state={state}>
-      {state}
-    </span>
-  );
+  return <KitState state={kitStates[state]} />;
 }
 /** Drawn marks, so they follow the text colour in both schemes. */
 export function Arrow({ to }: { to: "right" | "left" | "out" | "down" }) {
@@ -229,7 +227,7 @@ export function StateKey({
         .map((state) => (
           <li key={state} data-state={state}>
             <a href={stateHref(state)}>
-              <strong>{counts.get(state)}</strong> {state}
+              <strong>{counts.get(state)}</strong> {stateWord(state)}
             </a>
           </li>
         ))}
