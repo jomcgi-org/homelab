@@ -16,11 +16,12 @@ import (
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 )
 
 const (
-	guild   = "1501965852042330302"
-	channel = "1501965852042330999"
+	guild   = "111111111111111111"
+	channel = "222222222222222222"
 )
 
 // fakeS3 keeps objects in memory and checks each request is signed.
@@ -69,13 +70,23 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// fakeVerifier accepts a token that lists its audiences (tokenFor), and "good",
+// the token of a turn in an open channel.
 type fakeVerifier struct{}
 
-func (fakeVerifier) Verify(_ context.Context, raw string) (actorjwt.Identity, error) {
-	if raw != "good" {
-		return actorjwt.Identity{}, &actorjwt.Error{Reason: actorjwt.ReasonSignature}
+func tokenFor(audiences ...string) string {
+	return "aud:" + strings.Join(append([]string{"bosun-artifacts"}, audiences...), ",")
+}
+
+func (fakeVerifier) VerifyAudiences(_ context.Context, raw string) (actorjwt.Identity, []string, error) {
+	if raw == "good" {
+		raw = tokenFor("bosun-place:" + guild + "/" + channel)
 	}
-	return actorjwt.Identity{Subject: "actor/discord-" + guild + "/session-x"}, nil
+	audiences, ok := strings.CutPrefix(raw, "aud:")
+	if !ok {
+		return actorjwt.Identity{}, nil, &actorjwt.Error{Reason: actorjwt.ReasonSignature}
+	}
+	return actorjwt.Identity{Subject: "actor/factory-discord-agent/session-x"}, strings.Split(audiences, ","), nil
 }
 
 func setup(t *testing.T) (*httptest.Server, *fakeS3) {
@@ -116,7 +127,12 @@ func rpc(t *testing.T, url, token, method string, params any) (int, map[string]a
 
 func call(t *testing.T, url, tool string, args map[string]any) map[string]any {
 	t.Helper()
-	status, out := rpc(t, url, "good", "tools/call", map[string]any{"name": tool, "arguments": args})
+	return callAs(t, url, "good", tool, args)
+}
+
+func callAs(t *testing.T, url, token, tool string, args map[string]any) map[string]any {
+	t.Helper()
+	status, out := rpc(t, url, token, "tools/call", map[string]any{"name": tool, "arguments": args})
 	if status != http.StatusOK {
 		t.Fatalf("status %d", status)
 	}
@@ -127,7 +143,7 @@ func TestRejectsCallersWithoutAValidActorJWT(t *testing.T) {
 	srv, fake := setup(t)
 	for _, token := range []string{"", "bad"} {
 		status, _ := rpc(t, srv.URL, token, "tools/call", map[string]any{"name": "put", "arguments": map[string]any{
-			"server": guild, "channel": channel, "path": "a.html", "content": "x",
+			"path": "a.html", "content": "x",
 		}})
 		if status != http.StatusUnauthorized {
 			t.Errorf("token %q: status %d, want 401", token, status)
@@ -219,7 +235,7 @@ func TestTemplatePagesLoadOnlyFromLib(t *testing.T) {
 func TestPutListDelete(t *testing.T) {
 	srv, fake := setup(t)
 	res := call(t, srv.URL, "put", map[string]any{
-		"server": guild, "channel": channel, "path": "reports/q3.html", "content": "<h1>Q3</h1>",
+		"path": "reports/q3.html", "content": "<h1>Q3</h1>",
 	})
 	if res["isError"] != false {
 		t.Fatalf("put failed: %v", res)
@@ -236,19 +252,19 @@ func TestPutListDelete(t *testing.T) {
 
 	png := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nrest"))
 	res = call(t, srv.URL, "put", map[string]any{
-		"server": guild, "channel": channel, "path": "chart.png", "content": png, "encoding": "base64",
+		"path": "chart.png", "content": png, "encoding": "base64",
 	})
 	if res["isError"] != false || fake.objects[guild+"/"+channel+"/chart.png"].contentType != "image/png" {
 		t.Fatalf("png put: %v", res)
 	}
 
-	res = call(t, srv.URL, "list", map[string]any{"server": guild, "channel": channel})
+	res = call(t, srv.URL, "list", map[string]any{})
 	listed := res["structuredContent"].(map[string]any)["artifacts"].([]any)
 	if len(listed) != 2 || listed[0].(map[string]any)["path"] != "chart.png" {
 		t.Fatalf("list %v", listed)
 	}
 
-	res = call(t, srv.URL, "delete", map[string]any{"server": guild, "channel": channel, "path": "chart.png"})
+	res = call(t, srv.URL, "delete", map[string]any{"path": "chart.png"})
 	if res["isError"] != false {
 		t.Fatalf("delete: %v", res)
 	}
@@ -260,18 +276,14 @@ func TestPutListDelete(t *testing.T) {
 func TestPutRefusals(t *testing.T) {
 	srv, fake := setup(t)
 	base := func(over map[string]any) map[string]any {
-		args := map[string]any{"server": guild, "channel": channel, "path": "a.html", "content": "x"}
+		args := map[string]any{"path": "a.html", "content": "x"}
 		for k, v := range over {
 			args[k] = v
 		}
 		return args
 	}
 	cases := map[string]map[string]any{
-		"other server":       {"server": "1111111111111111111"},
-		"library prefix":     {"server": "_lib"},
-		"private spelling":   {"server": "Private"},
-		"private traversal":  {"server": "private/.."},
-		"bad channel":        {"channel": "general"},
+		"a word as private":  {"private": "yes"},
 		"traversal":          {"path": "../a.html"},
 		"hidden segment":     {"path": ".well-known/a.html"},
 		"absolute":           {"path": "/a.html"},
@@ -314,7 +326,7 @@ func TestContentTypeComesFromTheExtension(t *testing.T) {
 func TestPrivateFilesGoUnderPrivate(t *testing.T) {
 	srv, fake := setup(t)
 	res := call(t, srv.URL, "put", map[string]any{
-		"server": "private", "channel": channel, "path": "notes.md", "content": "# mine",
+		"private": true, "path": "notes.md", "content": "# mine",
 	})
 	key := "private/" + channel + "/notes.md"
 	if res["isError"] != false || res["structuredContent"].(map[string]any)["url"] != "https://artifact.jomcgi.dev/"+key {
@@ -323,16 +335,16 @@ func TestPrivateFilesGoUnderPrivate(t *testing.T) {
 	if string(fake.objects[key].body) != "# mine" {
 		t.Fatalf("stored %v", fake.objects)
 	}
-	res = call(t, srv.URL, "list", map[string]any{"server": "private", "channel": channel})
+	res = call(t, srv.URL, "list", map[string]any{"private": true})
 	listed := res["structuredContent"].(map[string]any)["artifacts"].([]any)
 	if len(listed) != 1 || listed[0].(map[string]any)["path"] != "notes.md" {
 		t.Fatalf("list %v", listed)
 	}
-	res = call(t, srv.URL, "list", map[string]any{"server": guild, "channel": channel})
+	res = call(t, srv.URL, "list", map[string]any{})
 	if n := len(res["structuredContent"].(map[string]any)["artifacts"].([]any)); n != 0 {
 		t.Fatalf("server folder lists %d private files", n)
 	}
-	res = call(t, srv.URL, "delete", map[string]any{"server": "private", "channel": channel, "path": "notes.md"})
+	res = call(t, srv.URL, "delete", map[string]any{"private": true, "path": "notes.md"})
 	if res["isError"] != false || len(fake.objects) != 0 {
 		t.Fatalf("delete: %v %v", res, fake.objects)
 	}
@@ -364,7 +376,7 @@ func TestPutDecodedSize(t *testing.T) {
 			})
 			store := Store{S3: s3}
 			content := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", tc.size)))
-			got, err := store.Put(context.Background(), PutArgs{Place: Place{Server: Private, Channel: channel}, Path: "size.txt", Encoding: "base64", Content: content})
+			got, err := store.Put(context.Background(), turnplace.Place{Folder: Private, Channel: channel}, PutArgs{Path: "size.txt", Encoding: "base64", Content: content})
 			if wrote != tc.valid {
 				t.Errorf("sent PUT = %t, want %t", wrote, tc.valid)
 			}

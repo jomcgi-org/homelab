@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 )
 
 // MaxBytes caps one artifact after decoding.
@@ -61,26 +63,26 @@ type Store struct {
 	Gate *Gate
 }
 
-// Private is the server value for a file only Joe can open.
-const Private = "private"
+// Private is the folder for a file only Joe can open.
+const Private = turnplace.Private
 
-// Place is the server and channel prefix a call works in. Server is the
-// current message's Discord server ID or Private. The edge serves
-// /<server>/ to that server's Authentik group and authentik Admins, and
-// every other path, private/ included, to authentik Admins only.
-type Place struct {
-	Server  string `json:"server"`
-	Channel string `json:"channel"`
-}
+// serves reports whether files may go in a folder: an allowed server's, or
+// Private. The edge serves /<server>/ to that server's Authentik group and
+// authentik Admins, and every other path, private/ included, to authentik
+// Admins only.
+func (s *Store) serves(folder string) bool { return folder == Private || s.Servers[folder] }
 
-func (s *Store) prefix(p Place) (string, error) {
-	if p.Server != Private && (!snowflake.MatchString(p.Server) || !s.Servers[p.Server]) {
-		return "", &ParamError{"server", "must be the ID of an allowlisted Discord server, or private"}
+// prefix is the start of each key in a place. The place comes from the caller's
+// token (Handler.place), never from an argument, so a bad one is a fault of
+// this service and not of the model.
+func (s *Store) prefix(p turnplace.Place) (string, error) {
+	if _, err := p.Audience(); err != nil {
+		return "", err
 	}
-	if !snowflake.MatchString(p.Channel) {
-		return "", &ParamError{"channel", "must be a Discord channel ID"}
+	if !s.serves(p.Folder) {
+		return "", errors.New("the server of the place is not allowed")
 	}
-	return p.Server + "/" + p.Channel + "/", nil
+	return p.Prefix(), nil
 }
 
 // CleanPath validates a relative artifact path and returns its content type.
@@ -104,9 +106,24 @@ func CleanPath(p string) (string, error) {
 	return ct, nil
 }
 
+// Visibility is the one choice that a call has about its place.
+type Visibility struct {
+	// Private works with the private files of the token's channel. False keeps
+	// the folder that the token names, so it opens nothing.
+	Private bool `json:"private"`
+}
+
+// in returns the place that a call works in.
+func (v Visibility) in(p turnplace.Place) turnplace.Place {
+	if v.Private {
+		p.Folder = Private
+	}
+	return p
+}
+
 // PutArgs are the put tool's arguments.
 type PutArgs struct {
-	Place
+	Visibility
 	Path     string `json:"path"`
 	Content  string `json:"content"`
 	Encoding string `json:"encoding"`
@@ -127,13 +144,13 @@ type PutResult struct {
 	report *gateReport
 }
 
-func (s *Store) Put(ctx context.Context, a PutArgs) (PutResult, error) {
+func (s *Store) Put(ctx context.Context, p turnplace.Place, a PutArgs) (PutResult, error) {
 	if s.Gate != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, putTimeout)
 		defer cancel()
 	}
-	prefix, err := s.prefix(a.Place)
+	prefix, err := s.prefix(a.in(p))
 	if err != nil {
 		return PutResult{}, err
 	}
@@ -201,8 +218,8 @@ type ListResult struct {
 	Truncated bool     `json:"truncated"`
 }
 
-func (s *Store) List(ctx context.Context, p Place) (ListResult, error) {
-	prefix, err := s.prefix(p)
+func (s *Store) List(ctx context.Context, p turnplace.Place, v Visibility) (ListResult, error) {
+	prefix, err := s.prefix(v.in(p))
 	if err != nil {
 		return ListResult{}, err
 	}
@@ -222,12 +239,12 @@ func (s *Store) List(ctx context.Context, p Place) (ListResult, error) {
 
 // DeleteArgs are the delete tool's arguments.
 type DeleteArgs struct {
-	Place
+	Visibility
 	Path string `json:"path"`
 }
 
-func (s *Store) Delete(ctx context.Context, a DeleteArgs) (map[string]string, error) {
-	prefix, err := s.prefix(a.Place)
+func (s *Store) Delete(ctx context.Context, p turnplace.Place, a DeleteArgs) (map[string]string, error) {
+	prefix, err := s.prefix(a.in(p))
 	if err != nil {
 		return nil, err
 	}
