@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -19,7 +20,7 @@ import { after, before, test } from "node:test";
 import { artifactPolicy } from "../../../shared/design-system/check/policy.mjs";
 import { STATES } from "./answer.mjs";
 import { startChild } from "./child.mjs";
-import { LIMITS } from "./gate.mjs";
+import { createGate, LIMITS } from "./gate.mjs";
 import { members, memoryOf } from "./processes.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -30,6 +31,8 @@ const KIT_PAGE = read(
 // The browser unpacks into this folder, which is new for each run.
 const root = mkdtempSync(join(process.env.TEST_TMPDIR ?? tmpdir(), "gate-"));
 const unpacked = join(root, "render-gate");
+
+const WORKER = join(import.meta.dirname, "worker.mjs");
 
 const page = (body, head = "") =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test</title>${head}</head><body><p>Words</p>${body}</body></html>`;
@@ -100,12 +103,31 @@ async function logged() {
 }
 
 /**
+ * The processes of this machine that run the browser of this test or a child,
+ * also one that lost its parent and its group.
+ */
+const strays = () =>
+  readdirSync("/proc")
+    .filter((name) => /^\d+$/.test(name))
+    .filter((pid) => {
+      try {
+        return (
+          readlinkSync(`/proc/${pid}/exe`).includes(unpacked) ||
+          readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(WORKER)
+        );
+      } catch {
+        return false; // It ended, or it is of another user.
+      }
+    });
+
+/**
  * The program runs on, nothing of the last page is alive or in the folder, and
  * a clean page has its normal answer.
  */
 async function cleanAfter() {
   assert.equal(program.exitCode ?? program.signalCode, null);
   assert.deepEqual(members(program.pid), [program.pid]);
+  assert.deepEqual(strays(), []);
   assert.deepEqual(readdirSync(unpacked).sort(), idle);
   const { status, body } = await post(page(""), "?screens=1");
   assert.equal(status, 200);
@@ -453,11 +475,12 @@ async function direct(html, { folder = import.meta.dirname, ...rest } = {}) {
     html,
     screens: 1,
     png: LIMITS.png,
+    pictures: LIMITS.pictures,
     timeout: LIMITS.state,
     ...rest.request,
   };
   const child = startChild(request, {
-    command: [process.execPath, join(import.meta.dirname, "worker.mjs")],
+    command: [process.execPath, WORKER],
     limits: LIMITS,
     call: LIMITS.start,
     unwatched: () => assert.fail("no memory watch"),
@@ -465,6 +488,78 @@ async function direct(html, { folder = import.meta.dirname, ...rest } = {}) {
   });
   return (await child.done).report;
 }
+
+test("pictures that are too large are left out, and the report stays", async () => {
+  // Noise has no smaller form. A window of 1360 px has 5 MiB in base64, and
+  // one of 390 px has 1.3 MiB.
+  const { status, body } = await post(
+    page(
+      `<canvas width="1360" height="2700" style="display: block"></canvas>
+      <script>
+        const context = document.querySelector("canvas").getContext("2d");
+        const image = context.createImageData(1360, 2700);
+        const words = new Uint32Array(image.data.buffer);
+        let word = 1;
+        for (let i = 0; i < words.length; i++) {
+          word = (Math.imul(word, 1664525) + 1013904223) | 0;
+          words[i] = (word >>> 8) | 0xff000000;
+        }
+        context.putImageData(image, 0, 0);
+      </script>`,
+    ),
+  );
+  assert.equal(status, 200);
+  assert.deepEqual(names(body), ["overflow"]);
+  assert.ok(body.screens.length > 0 && body.omitted > 0);
+  for (const { width, png } of body.screens) {
+    assert.equal(width, 390);
+    assert.ok(png.length <= LIMITS.png);
+  }
+  const all = body.screens.reduce((sum, { png }) => sum + png.length, 0);
+  assert.ok(all <= LIMITS.pictures);
+  await cleanAfter();
+});
+
+test("the answer of a child reaches the caller", async (t) => {
+  // This shows the time that the end of the browser adds to a call.
+  process.env.TMPDIR = unpacked;
+  let complete;
+  const gate = createGate({
+    folder: import.meta.dirname,
+    log() {},
+    spawn: (...args) => {
+      const child = spawn(...args);
+      let states = 0;
+      child.stdout.on("data", (chunk) => {
+        for (const byte of chunk) if (byte === 10) states += 1;
+        if (states > STATES.length) complete ??= performance.now();
+      });
+      return child;
+    },
+  });
+  gate.server.listen(0, "127.0.0.1");
+  await once(gate.server, "listening");
+  const url = `http://127.0.0.1:${gate.server.address().port}`;
+  try {
+    while ((await fetch(`${url}/healthz`)).status !== 200)
+      await new Promise((done) => setTimeout(done, 50));
+    const times = [];
+    for (let i = 0; i < 5; i++) {
+      complete = undefined;
+      const response = await fetch(`${url}/check`, {
+        method: "POST",
+        headers: { "content-type": "text/html" },
+        body: KIT_PAGE,
+      });
+      assert.deepEqual((await response.json()).faults, []);
+      times.push(Math.round(performance.now() - complete));
+    }
+    t.diagnostic(`from the answer line to the reply: ${times.join(", ")} ms`);
+    assert.ok(Math.max(...times) < LIMITS.close);
+  } finally {
+    await gate.close();
+  }
+});
 
 test("the limit of the call names the state that ran", async () => {
   // Light must end in this time, also on a slow machine.
@@ -485,6 +580,7 @@ test("the limit of the call names the state that ran", async () => {
       },
     ],
     screens: [],
+    omitted: 0,
   });
 });
 
@@ -527,4 +623,5 @@ test("a stop ends the child that runs, and the program ends with 0", async () =>
   assert.deepEqual(await ended, [0, null]);
   assert.ok((await call) instanceof TypeError);
   for (const pid of group) assert.deepEqual(members(pid), []);
+  assert.deepEqual(strays(), []);
 });

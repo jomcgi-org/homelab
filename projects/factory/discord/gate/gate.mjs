@@ -14,6 +14,8 @@ export const LIMITS = {
   body: 2 * MIB,
   /** The time to send the HTML. */
   upload: 10_000,
+  /** The time between two looks for an upload that is too slow. */
+  uploads: 1_000,
   /** From the end of the upload to the start of the child. */
   wait: 10_000,
   /** One of the four states. A page of the kit takes less than 1 second. */
@@ -22,8 +24,8 @@ export const LIMITS = {
   call: 20_000,
   /** The first child, which also unpacks the browser. */
   start: 60_000,
-  /** The time in which the processes of a child must be gone after a kill. */
-  close: 5_000,
+  /** From the end of a check to the end of each process of its child. */
+  close: 3_000,
   /**
    * The child and each process below it, without the part that they can share.
    * A page of the kit has 250 to 370 MiB, and one of 29,000 px has 470 MiB.
@@ -33,10 +35,12 @@ export const LIMITS = {
   shared: 768 * MIB,
   /** The time between two looks at the memory. */
   every: 250,
-  /** The answer of a child. A page of the kit with 20 pictures has 3 MiB. */
-  answer: 32 * MIB,
+  /** The answer of a child: its pictures, its faults and a margin. */
+  answer: 24 * MIB,
   /** Characters of one picture in base64. One of the kit has 0.3 MiB. */
   png: 4 * MIB,
+  /** The same for all pictures of one answer. A page of the kit has 3 MiB. */
+  pictures: 16 * MIB,
   /** Calls that can wait while one runs. */
   waiting: 4,
   /** Pictures for each state: the largest number, and the default. */
@@ -151,6 +155,7 @@ export function createGate({
       html,
       screens,
       png: max.png,
+      pictures: max.pictures,
       timeout: max.state,
     };
     running = startChild(request, {
@@ -258,7 +263,7 @@ export function createGate({
     {
       requestTimeout: max.upload,
       headersTimeout: max.upload,
-      connectionsCheckingInterval: 1_000,
+      connectionsCheckingInterval: max.uploads,
     },
     handle,
   );

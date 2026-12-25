@@ -1,11 +1,11 @@
 // A child without a browser, for child.test.mjs. The page names what it does.
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { STATES } from "./answer.mjs";
 
-const { html } = JSON.parse(await text(process.stdin));
+const { html, screens, png, pictures } = JSON.parse(await text(process.stdin));
 const [, name, more] = /<b>(\w+) ?([^<]*)<\/b>/.exec(html) ?? [];
 
 const write = (data) =>
@@ -20,14 +20,25 @@ const fault = {
   count: 1,
 };
 const screen = { ...STATES[0], index: 0, of: 1, png: "AAAA" };
-const good = { faults: [], screens: [screen] };
+const good = { faults: [], screens: [screen], omitted: 0 };
 const withFault = (changes) =>
-  line({ faults: [{ ...fault, ...changes }], screens: [] });
+  line({ faults: [{ ...fault, ...changes }], screens: [], omitted: 0 });
+const withScreens = (list, omitted = 0) =>
+  line({ faults: [], screens: list, omitted });
+/** As many pictures of a state as the call asked for. */
+const windows = (state, data) =>
+  Array.from({ length: screens }, (_, index) => ({
+    ...state,
+    index,
+    of: 99,
+    png: data,
+  }));
 const forever = () => new Promise(() => setInterval(() => {}, 1_000));
 /** A process below this one, which holds its streams. */
-const below = () =>
+const below = (options) =>
   spawn(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], {
     stdio: "inherit",
+    ...options,
   });
 
 const ACTIONS = {
@@ -37,6 +48,7 @@ const ACTIONS = {
     line({
       faults: [{ ...fault, more: "x" }],
       screens: [{ ...screen, more: "x" }],
+      omitted: 0,
       more: "x",
     }),
   value: () => withFault({ value: more }),
@@ -57,7 +69,7 @@ const ACTIONS = {
   half: () => write(JSON.stringify(good)),
   second: () => write(`${JSON.stringify(good)}\n${JSON.stringify(good)}\n`),
   empty: () => write("null\n"),
-  many: () => write(`[${"{},".repeat(1e7)}{}]\n`),
+  many: () => write(`[${"{},".repeat(7e6)}{}]\n`),
   full: () =>
     line({
       faults: Array(202).fill({
@@ -67,7 +79,22 @@ const ACTIONS = {
         limit: "{".repeat(500),
       }),
       screens: [],
+      omitted: 0,
     }),
+  // The most characters that pass, and each has two bytes in the parent.
+  largest: () => {
+    const each = Math.min(png, Math.floor(pictures / screens / STATES.length));
+    return line({
+      faults: Array(202).fill({
+        ...fault,
+        element: "…".repeat(500),
+        value: "…".repeat(500),
+        limit: "…".repeat(500),
+      }),
+      screens: STATES.flatMap((state) => windows(state, "A".repeat(each))),
+      omitted: 0,
+    });
+  },
   deep: () => write(`${"[".repeat(1e7)}\n`),
   countText: () => withFault({ count: "9".repeat(1e6) }),
   countZero: () => withFault({ count: 0 }),
@@ -76,28 +103,45 @@ const ACTIONS = {
   valueLong: () => withFault({ value: "x".repeat(501) }),
   checkOther: () => withFault({ check: "toString" }),
   stateOther: () => withFault({ state: { width: 391, theme: "light" } }),
-  faultsMany: () => line({ faults: Array(203).fill(fault), screens: [] }),
-  faultsObject: () => line({ faults: { length: 1 }, screens: [] }),
+  faultsMany: () =>
+    line({ faults: Array(203).fill(fault), screens: [], omitted: 0 }),
+  faultsObject: () => line({ faults: { length: 1 }, screens: [], omitted: 0 }),
   screensMany: () =>
-    line({
-      faults: [],
-      screens: Array.from({ length: 7 }, (_, index) => ({
-        ...screen,
-        index,
-        of: 9,
-      })),
-    }),
-  pngLong: () =>
-    line({
-      faults: [],
-      screens: [{ ...screen, png: "A".repeat(4 * 1024 * 1024 + 1) }],
-    }),
-  pngList: () => line({ faults: [], screens: [{ ...screen, png: ["A"] }] }),
+    withScreens(
+      Array.from({ length: 7 }, (_, index) => ({ ...screen, index, of: 9 })),
+    ),
+  pngLong: () => withScreens([{ ...screen, png: "A".repeat(png + 1) }]),
+  pngList: () => withScreens([{ ...screen, png: ["A"] }]),
+  // Each picture is under its limit, and all of them are over theirs.
+  picturesLong: () =>
+    withScreens(
+      STATES.flatMap((state) =>
+        windows(state, "A".repeat(pictures / 8 + 1)).slice(0, 2),
+      ),
+    ),
+  omitted: () => withScreens([screen], 3),
+  omittedText: () => withScreens([screen], "3"),
+  omittedMany: () => withScreens([screen], 4 * screens),
   silent: () => {},
   code: async () => {
     below();
+    process.exit(1);
+  },
+  late: async () => {
     await line(good);
     process.exit(1);
+  },
+  stays: async () => {
+    below();
+    await line(good);
+    await forever();
+  },
+  // The process leaves the group, and its number is in the file.
+  session: async () => {
+    const { pid } = below({ detached: true });
+    writeFileSync(`${more}.new`, String(pid));
+    renameSync(`${more}.new`, more);
+    await forever();
   },
   killed: () => process.kill(process.pid, "SIGKILL"),
   endless: async () => {

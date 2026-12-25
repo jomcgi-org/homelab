@@ -51,17 +51,48 @@ const isText = (value) => typeof value === "string" && value.length <= TEXT;
 const isCount = (value) => Number.isSafeInteger(value) && value >= 1;
 
 /**
+ * The pictures that an answer has room for, in the order that they came. Window
+ * 0 of each state goes first, then window 1 of each state, and so on. A picture
+ * over `png` characters takes each later one of its state with it, and the
+ * first one that passes `pictures` characters in all ends the choice. Each
+ * `png` of `screens` is a buffer, and its base64 counts.
+ */
+export function choose(screens, { png, pictures }) {
+  const turns = screens
+    .map((one) => ({ one, state: STATES.indexOf(stateOf(one)) }))
+    .sort((a, b) => a.one.index - b.one.index || a.state - b.state);
+  const chosen = new Set();
+  const closed = new Set();
+  let room = pictures;
+  for (const { one, state } of turns) {
+    if (closed.has(state)) continue;
+    const size = Math.ceil(one.png.length / 3) * 4;
+    if (size > png) {
+      closed.add(state);
+      continue;
+    }
+    room -= size;
+    if (room < 0) break;
+    chosen.add(one);
+  }
+  return screens.filter((one) => chosen.has(one));
+}
+
+/**
  * The known fields of a report, or null when one has a wrong type or size.
  * A page can choose each value, so nothing here turns a value into a text.
- * `screens` is the largest number of pictures of a state, and `png` the
- * largest number of characters of one picture.
+ * `screens` is the largest number of pictures of a state, `png` the largest
+ * number of characters of one picture, and `pictures` that of all of them.
  */
-export function checked(report, { screens, png }) {
-  const { faults, screens: pictures } = report ?? {};
+export function checked(report, { screens, png, pictures: room }) {
+  const { faults, screens: pictures, omitted } = report ?? {};
   if (!Array.isArray(faults) || faults.length > FAULTS) return null;
   if (!Array.isArray(pictures) || pictures.length > screens * STATES.length)
     return null;
-  const answer = { faults: [], screens: [] };
+  const most = screens * STATES.length - pictures.length;
+  if (!Number.isSafeInteger(omitted) || omitted < 0 || omitted > most)
+    return null;
+  const answer = { faults: [], screens: [], omitted };
   for (const fault of faults) {
     const { check, element, value, limit, count } = fault ?? {};
     const state = stateOf(fault?.state);
@@ -70,6 +101,7 @@ export function checked(report, { screens, png }) {
     answer.faults.push({ check, state, element, value, limit, count });
   }
   const seen = new Map(STATES.map((state) => [state, 0]));
+  let size = 0;
   for (const picture of pictures) {
     const { index, of, png: data } = picture ?? {};
     const state = stateOf(picture);
@@ -78,6 +110,8 @@ export function checked(report, { screens, png }) {
     if (index !== seen.get(state) || index >= Math.min(screens, of))
       return null;
     if (typeof data !== "string" || data.length > png) return null;
+    size += data.length;
+    if (size > room) return null;
     seen.set(state, index + 1);
     answer.screens.push({ ...state, index, of, png: data });
   }
@@ -114,6 +148,7 @@ export function stateLine(line) {
 export const stopped = (check, state, value, limit) => ({
   faults: [{ check, state, element: "html", value, limit, count: 1 }],
   screens: [],
+  omitted: 0,
 });
 
 /** The name of the fault that stopped the check, or null. */

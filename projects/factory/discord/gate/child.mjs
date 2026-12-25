@@ -2,15 +2,59 @@
 import { spawn as start } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { readReport, stateLine, STATES, stopped } from "./answer.mjs";
-import { endGroup, members, memoryOf } from "./processes.mjs";
+import { endAll, members, memoryOf } from "./processes.mjs";
 
 const MIB = 1024 * 1024;
 
 /**
+ * The bytes of a line that has no end yet. They are copied into blocks,
+ * because a child can send one byte at a time, and a buffer for each byte
+ * takes much more memory than the bytes.
+ */
+class Line {
+  blocks = [];
+  used = MIB; // bytes of the last block
+
+  add(chunk, from, to) {
+    while (from < to) {
+      if (this.used === MIB) {
+        this.blocks.push(Buffer.allocUnsafeSlow(MIB));
+        this.used = 0;
+      }
+      const copied = chunk.copy(this.blocks.at(-1), this.used, from, to);
+      this.used += copied;
+      from += copied;
+    }
+  }
+
+  take() {
+    const size = this.blocks.length * MIB - MIB + this.used;
+    const line = Buffer.concat(this.blocks, size);
+    this.blocks = [];
+    this.used = MIB;
+    return line;
+  }
+}
+
+/** The value of a promise, or undefined at the deadline. */
+async function before(deadline, promise) {
+  const timer = new AbortController();
+  const { signal } = timer;
+  const late = sleep(Math.max(0, deadline - performance.now()), undefined, {
+    signal,
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    timer.abort();
+  }
+}
+
+/**
  * Starts a child for one page. `done` gives its report, its exit code and its
  * count of bytes on stderr, after each of its processes ended. `left` is true
- * when one did not end. `done` rejects only when no child starts. `end` ends
- * the child.
+ * when one did not end in time. `done` rejects only when no child starts.
+ * `end` ends the child.
  */
 export function startChild(
   request,
@@ -21,72 +65,73 @@ export function startChild(
     detached: true, // the leader of a group
     stdio: "pipe",
   });
+  const exit = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code) => resolve({ code }));
+  });
+  exit.catch(() => {}); // `done` has the error
+  const streams = [child.stdin, child.stdout, child.stderr];
+  if (!streams.every(Boolean)) {
+    // Without a free file, Node makes no streams. Its error comes next.
+    const none = new Promise((_, reject) => {
+      setImmediate(reject, new Error("a child without streams"));
+    });
+    return { done: Promise.race([exit, none]), end() {} };
+  }
+
+  const known = new Map(); // each process that a look found
+  const over = Promise.withResolvers();
+  const text = new Line();
   let state = STATES[0];
   let states = 0;
-  let stop = null;
   let size = 0;
-  let parts = [];
-  let last = null; // the line of the answer
-  let extra = false;
+  let answer = null; // the line of the answer
+  let fault = null; // the reason for which the parent ends the child
   let stderr = 0;
 
-  const kill = () => {
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch {
-      // It ended before the signal.
-    }
-  };
-  /** Ends the child for a reason, which is then the answer. */
-  const end = (...reason) => {
-    if (stop) return;
-    stop = reason;
+  /** The parent needs no more of the child. The first reason stays. */
+  const finish = (line, reason) => {
+    if (answer || fault) return;
+    answer = line;
+    fault = reason;
     child.stdout.destroy();
-    kill();
+    over.resolve();
   };
+  const end = (...reason) => finish(null, reason);
 
-  function line(bytes) {
-    const next = states < STATES.length && !last && stateLine(bytes);
-    if (next) {
-      state = next;
-      states += 1;
-    } else if (last) extra = true;
-    else last = bytes;
-  }
   child.stdout.on("data", (chunk) => {
     size += chunk.length;
-    if (size > limits.answer) {
-      parts = [];
+    if (size > limits.answer)
       return end(
         "not-measured",
         "the answer is too long",
         `${limits.answer / MIB} MiB`,
       );
-    }
-    for (let from = 0; ;) {
+    for (let from = 0; !answer && !fault;) {
       const to = chunk.indexOf(10, from);
-      if (to < 0) {
-        if (from < chunk.length) parts.push(chunk.subarray(from));
-        return;
-      }
-      line(Buffer.concat([...parts, chunk.subarray(from, to)]));
-      parts = [];
+      if (to < 0) return text.add(chunk, from, chunk.length);
+      text.add(chunk, from, to);
       from = to + 1;
+      const line = text.take();
+      const next = states < STATES.length && stateLine(line);
+      if (!next) return finish(line, null);
+      state = next;
+      states += 1;
     }
   });
   child.stderr.on("data", (chunk) => (stderr += chunk.length));
   // A child that ended does not read its request.
-  for (const stream of [child.stdin, child.stdout, child.stderr])
-    stream.on("error", () => {});
+  for (const stream of streams) stream.on("error", () => {});
   child.stdin.end(JSON.stringify(request));
 
-  /** The report of a child that ended by itself. */
-  function report(code) {
-    if (code !== 0 || !last)
-      return stopped("crash", state, "the check ended", "an answer");
-    const whole = !extra && !parts.length;
+  function report() {
+    if (fault) {
+      const [check, value, limit] = fault;
+      return stopped(check, state, value, limit);
+    }
+    if (!answer) return stopped("crash", state, "the check ended", "an answer");
     return (
-      (whole && readReport(last, request)) ||
+      readReport(answer, request) ??
       stopped("not-measured", state, "the answer has a wrong shape", "a report")
     );
   }
@@ -95,7 +140,7 @@ export function startChild(
   function look() {
     let used;
     try {
-      used = memoryOf(members(child.pid, proc), proc);
+      used = memoryOf(members(child.pid, proc, known), proc);
     } catch {
       return unwatched();
     }
@@ -105,24 +150,27 @@ export function startChild(
 
   async function run() {
     const closed = new Promise((resolve) => child.once("close", resolve));
-    const code = await new Promise((resolve, reject) => {
-      child.once("error", reject);
-      child.once("exit", resolve);
-    }).finally(() => {
+    const timer = setTimeout(
+      () => end("time-limit", "not finished", `${call / 1000} s for the page`),
+      call,
+    );
+    const watch = setInterval(look, limits.every);
+    try {
+      await Promise.race([over.promise, exit]);
+    } finally {
       clearTimeout(timer);
       clearInterval(watch);
-    });
-    const left = !(await endGroup(child.pid, limits.close, proc));
-    // No process holds the streams now, so this reads only the rest of them.
-    await Promise.race([closed, sleep(limits.close, null, { ref: false })]);
-    if (!stop) return { code, stderr, left, report: report(code) };
-    const [check, value, limit] = stop;
-    return { code, stderr, left, report: stopped(check, state, value, limit) };
+    }
+    const deadline = performance.now() + limits.close;
+    const gone = await endAll(child.pid, known, deadline, proc);
+    const ended = await before(deadline, exit);
+    // A child that ended by itself can have its answer still in the stream.
+    await before(deadline, closed);
+    const code = ended?.code ?? null;
+    return { code, stderr, left: !gone, report: report() };
   }
-  const timer = setTimeout(
-    () => end("time-limit", "not finished", `${call / 1000} s for the page`),
-    call,
-  );
-  const watch = setInterval(look, limits.every);
-  return { done: run(), end: kill };
+  return {
+    done: run(),
+    end: () => end("crash", "the service stops", "an answer"),
+  };
 }
