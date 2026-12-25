@@ -61,18 +61,22 @@ func TestATokenWithoutOneGoodPlaceIsRefused(t *testing.T) {
 	for name, c := range map[string]struct {
 		token, reason string
 	}{
-		"no place":             {tokenFor(), "no_place"},
-		"two places":           {tokenFor(here, "bosun-place:private/"+channel), "many_places"},
-		"one place two times":  {tokenFor(here, here), "many_places"},
-		"no channel":           {tokenFor("bosun-place:" + guild), "bad_place"},
-		"a channel name":       {placeToken(guild, "general"), "bad_place"},
-		"a path":               {placeToken(guild, channel+"/x"), "bad_place"},
-		"the library folder":   {placeToken("_lib", channel), "bad_place"},
-		"a server not allowed": {placeToken(unlisted, channel), "server_not_allowed"},
+		"no place":                      {tokenFor(), "no_place"},
+		"two places":                    {tokenFor(here, "bosun-place:private/"+guild+"/"+channel), "many_places"},
+		"one place two times":           {tokenFor(here, here), "many_places"},
+		"no channel":                    {tokenFor("bosun-place:" + guild), "bad_place"},
+		"a channel name":                {placeToken(guild, "general"), "bad_place"},
+		"a path":                        {placeToken(guild, channel+"/x"), "bad_place"},
+		"the library folder":            {placeToken("_lib", channel), "bad_place"},
+		"private, no server":            {tokenFor("bosun-place:private/" + channel), "bad_place"},
+		"a server not allowed":          {placeToken(unlisted, channel), "server_not_allowed"},
+		"private, a server not allowed": {placeToken("private/"+unlisted, channel), "server_not_allowed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			url, fake, calls, log := placeSetup(t)
-			fake.objects[unlisted+"/"+channel+"/a.md"] = stored{}
+			for _, folder := range []string{unlisted, "private/" + unlisted, "private"} {
+				fake.objects[folder+"/"+channel+"/a.md"] = stored{}
+			}
 			for _, request := range []struct {
 				method string
 				params any
@@ -107,7 +111,8 @@ func TestATokenWithoutOneGoodPlaceIsRefused(t *testing.T) {
 func TestACallCannotLeaveThePlaceOfItsToken(t *testing.T) {
 	url, fake, calls, _ := placeSetup(t)
 	others := map[string]stored{}
-	for _, place := range []string{otherGuild + "/" + channel, otherGuild + "/" + otherChannel, guild + "/" + otherChannel, "private/" + otherChannel} {
+	for _, place := range []string{otherGuild + "/" + channel, otherGuild + "/" + otherChannel, guild + "/" + otherChannel,
+		"private/" + otherGuild + "/" + channel, "private/" + otherGuild + "/" + otherChannel, "private/" + guild + "/" + otherChannel} {
 		others[place+"/a.md"] = stored{body: []byte("theirs"), contentType: "text/plain; charset=utf-8"}
 	}
 	maps.Copy(fake.objects, others)
@@ -119,6 +124,7 @@ func TestACallCannotLeaveThePlaceOfItsToken(t *testing.T) {
 		{"channel": otherChannel},
 		{"channel": otherChannel, "private": true},
 		{"server": "private", "channel": otherChannel},
+		{"server": otherGuild, "private": true},
 		{"server": guild, "channel": channel},
 		{"Server": otherGuild},
 		{"folder": otherGuild},
@@ -136,7 +142,8 @@ func TestACallCannotLeaveThePlaceOfItsToken(t *testing.T) {
 		}
 	}
 	// The path is the only other text of a call, and it stays in the place.
-	for _, path := range []string{"../" + otherChannel + "/a.md", "../../" + otherGuild + "/" + channel + "/a.md", "/" + otherGuild + "/" + channel + "/a.md"} {
+	for _, path := range []string{"../" + otherChannel + "/a.md", "../../" + otherGuild + "/" + channel + "/a.md", "/" + otherGuild + "/" + channel + "/a.md",
+		"/private/" + otherGuild + "/" + channel + "/a.md"} {
 		for tool, args := range map[string]map[string]any{"put": {"path": path, "content": "mine"}, "delete": {"path": path}} {
 			if res := callAs(t, url, "good", tool, args); res["isError"] != true {
 				t.Errorf("%s %q: %v", tool, path, res)
@@ -148,9 +155,9 @@ func TestACallCannotLeaveThePlaceOfItsToken(t *testing.T) {
 	}
 
 	// The calls that work touch only the place of the token.
-	for _, folder := range []string{guild, "private"} {
+	for _, folder := range []string{guild, "private/" + guild} {
 		for tool, args := range map[string]map[string]any{"list": {}, "delete": {"path": "a.md"}} {
-			args["private"] = folder == "private"
+			args["private"] = folder != guild
 			res := callAs(t, url, placeToken(folder, channel), tool, args)
 			// The place is empty, so delete finds no file.
 			if res["isError"] != (tool == "delete") || tool == "list" && paths(res) != nil {
@@ -166,8 +173,8 @@ func TestACallCannotLeaveThePlaceOfItsToken(t *testing.T) {
 // The token names the folder. The argument private can only make a file less
 // visible, and it changes nothing in a place that is private.
 func TestPrivateIsTheOnlyChoiceOfACall(t *testing.T) {
-	open, closed := placeToken(guild, channel), placeToken("private", channel)
-	server, private := guild+"/"+channel+"/", "private/"+channel+"/"
+	open, closed := placeToken(guild, channel), placeToken("private/"+guild, channel)
+	server, private := guild+"/"+channel+"/", "private/"+guild+"/"+channel+"/"
 	for _, c := range []struct {
 		name, token string
 		args        map[string]any
@@ -216,11 +223,12 @@ func TestPrivateIsTheOnlyChoiceOfACall(t *testing.T) {
 // adds a file at a new path. It shows, deletes and replaces none.
 func TestFromAnOpenChannelPrivateOnlyAddsAFile(t *testing.T) {
 	url, fake, calls, _ := placeSetup(t)
-	key := "private/" + channel + "/secret.md"
+	folder := "private/" + guild + "/" + channel + "/"
+	key := folder + "secret.md"
 	fake.objects[key] = stored{body: []byte("for Joe")}
 	// A longer key that starts with a new path does not take that path.
-	fake.objects["private/"+channel+"/new.md.txt"] = stored{}
-	open, closed := placeToken(guild, channel), placeToken("private", channel)
+	fake.objects[folder+"new.md.txt"] = stored{}
+	open, closed := placeToken(guild, channel), placeToken("private/"+guild, channel)
 	const refusal = "Invalid private: a private file cannot be listed, deleted or replaced from a channel that every member can read. Use a new path."
 	for _, c := range []struct {
 		tool  string
@@ -245,11 +253,11 @@ func TestFromAnOpenChannelPrivateOnlyAddsAFile(t *testing.T) {
 
 	add := map[string]any{"private": true, "path": "new.md", "content": "first"}
 	res := callAs(t, url, open, "put", add)
-	if res["isError"] != false || res["structuredContent"].(map[string]any)["url"] != artifactHost+"/private/"+channel+"/new.md" {
+	if res["isError"] != false || res["structuredContent"].(map[string]any)["url"] != artifactHost+"/"+folder+"new.md" {
 		t.Fatalf("a new path: %v", res)
 	}
 	add["content"] = "second"
-	if res := callAs(t, url, open, "put", add); res["isError"] != true || string(fake.objects["private/"+channel+"/new.md"].body) != "first" {
+	if res := callAs(t, url, open, "put", add); res["isError"] != true || string(fake.objects[folder+"new.md"].body) != "first" {
 		t.Errorf("the same path again: %v", res)
 	}
 
@@ -264,6 +272,37 @@ func TestFromAnOpenChannelPrivateOnlyAddsAFile(t *testing.T) {
 	}
 	if string(fake.objects[key].body) != "again" {
 		t.Error("a private place did not replace its own file")
+	}
+}
+
+// A closed channel lists and deletes its files, and reaches no private file of
+// another server. The ID of the channel can be the same there.
+func TestAPrivatePlaceStaysInItsServer(t *testing.T) {
+	url, fake, _, _ := placeSetup(t)
+	theirs := "private/" + otherGuild + "/" + channel + "/a.md"
+	fake.objects[theirs] = stored{body: []byte("theirs")}
+	open, closed := placeToken(guild, channel), placeToken("private/"+guild, channel)
+
+	if got := paths(callAs(t, url, closed, "list", map[string]any{})); got != nil {
+		t.Errorf("list %v", got)
+	}
+	if res := callAs(t, url, closed, "delete", map[string]any{"path": "a.md"}); res["isError"] != true {
+		t.Errorf("delete: %v", res)
+	}
+	// The path is free in this server, so the open channel can add it.
+	ours := "private/" + guild + "/" + channel + "/a.md"
+	res := callAs(t, url, open, "put", map[string]any{"path": "a.md", "content": "ours", "private": true})
+	if res["isError"] != false || string(fake.objects[ours].body) != "ours" {
+		t.Fatalf("put: %v, files %v", res, slices.Sorted(maps.Keys(fake.objects)))
+	}
+	if got := paths(callAs(t, url, closed, "list", map[string]any{})); !slices.Equal(got, []string{"a.md"}) {
+		t.Errorf("list %v", got)
+	}
+	if res := callAs(t, url, closed, "delete", map[string]any{"path": "a.md"}); res["isError"] != false {
+		t.Errorf("delete: %v", res)
+	}
+	if len(fake.objects) != 1 || string(fake.objects[theirs].body) != "theirs" {
+		t.Errorf("files %v", slices.Sorted(maps.Keys(fake.objects)))
 	}
 }
 
@@ -286,15 +325,15 @@ func TestADeleteOfNoFileSaysSo(t *testing.T) {
 		{"open, a private file at the path", guild, false, "secret.md", noOpen, 1},
 		{"open, private", guild, true, "none.md", refusal, 0},
 		{"open, private, a file at the path", guild, true, "secret.md", refusal, 0},
-		{"closed", "private", false, "none.md", noPrivate, 1},
-		{"closed, private", "private", true, "none.md", noPrivate, 1},
+		{"closed", "private/" + guild, false, "none.md", noPrivate, 1},
+		{"closed, private", "private/" + guild, true, "none.md", noPrivate, 1},
 		// A longer name that starts with the path is another file.
-		{"closed, part of a name", "private", false, "secret.md", noPrivate, 1},
+		{"closed, part of a name", "private/" + guild, false, "secret.md", noPrivate, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			url, fake, calls, _ := placeSetup(t)
-			file := "private/" + channel + "/secret.md"
-			if c.folder == "private" {
+			file := "private/" + guild + "/" + channel + "/secret.md"
+			if c.folder != guild {
 				file += ".txt"
 			}
 			fake.objects[file] = stored{}
@@ -319,7 +358,7 @@ func TestADeleteAfterTheChannelClosedTellsOfOpenFiles(t *testing.T) {
 	}
 	const answer = "Invalid path: no file is at this path in the private files of this channel. A file that was made while every member could read the channel can still be open to them, and this channel cannot reach it."
 	for _, private := range []bool{false, true} {
-		res := callAs(t, url, placeToken("private", channel), "delete", map[string]any{"path": "a.md", "private": private})
+		res := callAs(t, url, placeToken("private/"+guild, channel), "delete", map[string]any{"path": "a.md", "private": private})
 		if text := res["content"].([]any)[0].(map[string]any)["text"]; res["isError"] != true || text != answer {
 			t.Errorf("private %t: %v", private, res)
 		}
@@ -344,13 +383,13 @@ func TestAChangeNeedsTheAnswerOfTheStore(t *testing.T) {
 		}
 	})
 	s := &Store{S3: s3, BaseURL: artifactHost, Servers: map[string]bool{guild: true}}
-	_, err = s.Put(t.Context(), turnplace.Place{Folder: guild, Channel: channel}, PutArgs{Visibility: Visibility{Private: true}, Path: "a.md", Content: "x"})
+	_, err = s.Put(t.Context(), turnplace.Place{Server: guild, Channel: channel}, PutArgs{Visibility: Visibility{Private: true}, Path: "a.md", Content: "x"})
 	var pe *ParamError
 	if err == nil || errors.As(err, &pe) || !slices.Equal(methods, []string{http.MethodGet}) {
 		t.Errorf("put: error %v, calls %v", err, methods)
 	}
 	methods = nil
-	_, err = s.Delete(t.Context(), turnplace.Place{Folder: guild, Channel: channel}, DeleteArgs{Path: "a.md"})
+	_, err = s.Delete(t.Context(), turnplace.Place{Server: guild, Channel: channel}, DeleteArgs{Path: "a.md"})
 	if err == nil || errors.As(err, &pe) || !slices.Equal(methods, []string{http.MethodGet}) {
 		t.Errorf("delete: error %v, calls %v", err, methods)
 	}

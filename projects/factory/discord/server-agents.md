@@ -993,7 +993,7 @@ then admits them to that server's folder:
 | Path | Readers |
 | --- | --- |
 | `/<server-id>/<channel-id>/…` | Group `discord-<server-id>`, and `authentik Admins` |
-| `/private/<channel-id>/…` | `authentik Admins` only |
+| `/private/<server-id>/<channel-id>/…` | `authentik Admins` only |
 | `/_lib/…` (pinned public libraries, GET and HEAD) | Anyone, no sign-in |
 | `/s/<key>?X-Amz-…` (a share link, GET and HEAD) | Anyone with a valid, unexpired link Joe confirmed |
 | Every other path | `authentik Admins` only |
@@ -1001,10 +1001,10 @@ then admits them to that server's folder:
 A member sees no other host: the gateway-wide policy admits only
 `authentik Admins` and `factory-operators`. The service takes the folder and
 the channel of each call from the caller's token ("The place of a call" below).
-With `private: true`, `put` makes a file in `private/<channel-id>/` of the same
-channel. Bosun uses it when Joe asks for a private file, or when the file holds
-text that some members cannot read. The folder is per server, not per channel:
-every member of the server can open every file in it.
+With `private: true`, `put` makes a file in `private/<server-id>/<channel-id>/` of
+the same channel. Bosun uses it when Joe asks for a private file, or when the file
+holds text that some members cannot read. The folder `/<server-id>/` is per server,
+not per channel: every member of the server can open every file in it.
 
 ```mermaid
 sequenceDiagram
@@ -1045,7 +1045,7 @@ flowchart LR
 | Control | Where |
 | --- | --- |
 | Only actors of the pools in `pages.pools` call the tools: actor JWT with audience `bosun-artifacts`, atespace in `ACTOR_JWT_ATESPACES` | `artifacts/mcp.go`, broker's `actorjwt`, `projects/bosun/chart/templates/pages.yaml` |
-| Files go under `<server>/<channel>/` or `private/<channel>/` of the one place that the token names; the server must be a `bridge.policy.guilds` key | `artifacts/mcp.go`, `turnplace/turnplace.go` |
+| Files go under `<server>/<channel>/` or `private/<server>/<channel>/` of the one place that the token names; the server must be a `bridge.policy.guilds` key | `artifacts/mcp.go`, `turnplace/turnplace.go` |
 | Discord sign-in sets the `discord-<server-id>` groups (blueprint groups marked `discord_server_id`) from the `guilds` scope; it adds and removes them at each sign-in | Authentik `factory-social.yaml`, `factory-auth.yaml` |
 | The edge token's `groups` claim holds only the groups the edge checks | Authentik `factory-auth.yaml` `factory-edge-profile` |
 | One route rule and SecurityPolicy per server folder; each merges into the gateway sign-in and allows only its group and `authentik Admins`; default deny | edge `artifact-route.yaml` |
@@ -1170,9 +1170,10 @@ the artifact's link with a one-line summary.
 
 **The place of a call (HOME-2675).** The edge enforces the folders, and the
 actor JWT names the place of the turn. The place is one audience of the token:
-`bosun-place:<server-id>/<channel-id>` or `bosun-place:private/<channel-id>`
-(`turnplace/`). The tools have no argument for a server or a channel, so text in
-a message cannot send a file to another place. A token with no place, two places,
+`bosun-place:<server-id>/<channel-id>` or
+`bosun-place:private/<server-id>/<channel-id>` (`turnplace/`). The tools have no
+argument for a server or a channel, so text in a message cannot send a file to
+another place. A token with no place, two places,
 a bad place or a server that is not in `bridge.policy.guilds` gets a 403 before a
 tool runs. The log line `caller rejected` has the reason: `no_place`,
 `many_places`, `bad_place` or `server_not_allowed`.
@@ -1185,9 +1186,9 @@ still count as open:
 
 | Channel of the turn | Folder |
 | --- | --- |
-| Each member can read it, or it is a public thread in such a channel | The server ID |
-| Its permissions do not let every member read it, or it is a public thread in such a channel | `private` |
-| Private thread or age-restricted channel | `private` |
+| Each member can read it, or it is a public thread in such a channel | `<server-id>` |
+| Its permissions do not let every member read it, or it is a public thread in such a channel | `private/<server-id>` |
+| Private thread or age-restricted channel | `private/<server-id>` |
 | The bridge has no gateway session, this session has not sent the server yet, the bridge does not know the channel, its parent or its permissions, or the message has no server ID | No place |
 
 A turn with no place has no rule and no token for the service, so it answers
@@ -1212,7 +1213,7 @@ other way round.
 Text of every member can reach a turn in an open channel, so there the argument
 `private` can only add a file:
 
-| Call with `private: true` | Token with the folder of a server | Token with the folder `private` |
+| Call with `private: true` | Token with the folder of a server | Token with the private folder of a server |
 | --- | --- | --- |
 | `put` at a new path | Makes a private file | As without the argument |
 | `put` at the path of a private file | Refused, and the file stays | Replaces the file, as without the argument |
@@ -1268,7 +1269,7 @@ sequenceDiagram
 
 | Rule | Where |
 | --- | --- |
-| Only a fenced `share` block asks; the bridge takes one per answer. `path` is a file of the current channel, its URL or its key (`<server>/<channel>/…` or `private/<channel>/…`). A path without a folder is in the folder of the turn, also when the channel opened or closed during the turn, so a private file that was made in an open channel needs its URL. `ttl` is 1 minute to 7 days, 24 hours by default | `share.go` `ParseShare`, `artifacts/share.go` `ShareKey` |
+| Only a fenced `share` block asks; the bridge takes one per answer. `path` is a file of the current channel, its URL or its key (`<server>/<channel>/…` or `private/<server>/<channel>/…`). A path without a folder is in the folder of the turn, also when the channel opened or closed during the turn, so a private file that was made in an open channel needs its URL. `ttl` is 1 minute to 7 days, 24 hours by default | `share.go` `ParseShare`, `artifacts/share.go` `ShareKey` |
 | A link needs Joe's ✅ (`Operator.UserID`) on that exact confirmation, in its channel, within 10 minutes. Other users, other emoji, the bot's own ✅ and late reactions do nothing. A confirmation makes one link | `share.go` `HandleReaction` |
 | The bridge signs with `bosun-artifacts-share-s3`, a read-only key for the bucket that only the bridge mounts. The agent and the artifacts service never hold it | `garage_init.py` `GRANTS`, chart `discord.yaml` |
 | The link is `/s/<key>?X-Amz-…`. The edge rewrites the prefix to `/bosun-artifacts/`, keeps Host, and allows GET and HEAD with no sign-in. Garage checks the signature and expiry: a bad or unsigned request gets 403, an expired link 400 ("Date is too old") | edge `artifact-route.yaml` route `artifact-share` |

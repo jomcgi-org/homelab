@@ -84,7 +84,7 @@ func (a answer) lines() []string { return strings.Split(a.text(), "\n") }
 func (g *gated) put(args map[string]any) answer {
 	g.t.Helper()
 	params, _ := json.Marshal(map[string]any{"name": "put", "arguments": args})
-	result, err := json.Marshal(g.handler.call(context.Background(), actorjwt.Identity{Subject: "actor"}, turnplace.Place{Folder: guild, Channel: channel}, params))
+	result, err := json.Marshal(g.handler.call(context.Background(), actorjwt.Identity{Subject: "actor"}, turnplace.Place{Server: guild, Channel: channel}, params))
 	if err != nil {
 		g.t.Fatal(err)
 	}

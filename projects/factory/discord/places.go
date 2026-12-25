@@ -370,12 +370,12 @@ const (
 )
 
 // turnPlace is where the files of a turn in a channel go: the folder of the
-// server when each member can read the channel, and private when its permissions
-// do not let every member read it, as the gateway last said. When the bridge does
-// not know the permissions, the turn has no place, and unknown is the reason. It
-// is not private then: a private place can list, replace and delete the private
-// files of the channel, and text of every member can reach a turn in a channel
-// that is open.
+// server when each member can read the channel, and the private folder of the
+// server when its permissions do not let every member read it, as the gateway
+// last said. When the bridge does not know the permissions, the turn has no
+// place, and unknown is the reason. It is not private then: a private place can
+// list, replace and delete the private files of the channel, and text of every
+// member can reach a turn in a channel that is open.
 //
 // A change can be missing: a dead connection counts as live for up to about two
 // heartbeat intervals (Gateway).
@@ -400,9 +400,9 @@ func (p *Places) turnPlace(guildID, channelID string) (place turnplace.Place, un
 	}
 	switch pg.readers(guildID, c) {
 	case allMembers:
-		return turnplace.Place{Folder: guildID, Channel: channelID}, ""
+		return turnplace.Place{Server: guildID, Channel: channelID}, ""
 	case someMembers:
-		return turnplace.Place{Folder: turnplace.Private, Channel: channelID}, ""
+		return turnplace.Place{Server: guildID, Channel: channelID, Private: true}, ""
 	}
 	return turnplace.Place{}, unknownChannel
 }

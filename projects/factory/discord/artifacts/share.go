@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -96,29 +97,34 @@ func presign(host, path, region, keyID, secretKey string, at time.Time, ttl time
 	return query + "&X-Amz-Signature=" + hex.EncodeToString(hmacSHA256(k, toSign))
 }
 
+// otherKey is the start of a key: of any server and channel, or of a private file
+// with no server. ShareKey refuses it when it is not of the current channel, and
+// does not read it as a bare path.
+var otherKey = regexp.MustCompile(`^(private/[0-9]{15,21}|[0-9]{15,21}/[0-9]{15,21})/`)
+
 // ShareKey turns what Bosun names, a file path in the current channel, an
 // artifact.jomcgi.dev URL or a bucket key, into the bucket key. Only a file
 // of the current channel can be shared: <guild>/<channel>/<path> or
-// private/<channel>/<path>. A bare path is a file in place, the place of the
-// turn, whose channel is the current one.
+// private/<guild>/<channel>/<path>. A bare path is a file in place, the place of
+// the turn, whose channel is the current one.
 func ShareKey(baseURL, guild string, place turnplace.Place, ref string) (string, error) {
-	channel := place.Channel
 	ref = strings.TrimPrefix(ref, strings.TrimRight(baseURL, "/")+"/")
-	if !snowflake.MatchString(guild) || !snowflake.MatchString(channel) {
+	if !snowflake.MatchString(guild) || !snowflake.MatchString(place.Channel) {
 		return "", errors.New("share: not a server channel")
 	}
-	if place.Folder != guild && place.Folder != Private {
+	if place.Server != guild {
 		return "", errors.New("share: the turn has no place in this server")
 	}
-	for _, folder := range []string{guild, Private} {
-		if rest, ok := strings.CutPrefix(ref, folder+"/"+channel+"/"); ok {
+	for _, private := range []bool{false, true} {
+		prefix := turnplace.Place{Server: guild, Channel: place.Channel, Private: private}.Prefix()
+		if rest, ok := strings.CutPrefix(ref, prefix); ok {
 			if _, err := CleanPath(rest); err != nil {
 				return "", err
 			}
-			return folder + "/" + channel + "/" + rest, nil
+			return prefix + rest, nil
 		}
 	}
-	if strings.Contains(ref, "://") || strings.HasPrefix(ref, "/") {
+	if strings.Contains(ref, "://") || strings.HasPrefix(ref, "/") || otherKey.MatchString(ref) {
 		return "", &ParamError{"path", "must be a file of this channel"}
 	}
 	if _, err := CleanPath(ref); err != nil {

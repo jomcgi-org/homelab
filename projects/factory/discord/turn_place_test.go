@@ -66,10 +66,11 @@ func placeEvents(p *Places) {
 // invariant: HOME-2675-2
 func TestATurnsPlaceIsWhatTheBridgeKnows(t *testing.T) {
 	p := &Places{}
-	// want is a folder, or the reason for no place.
+	// want is a server, private/ and a server, or the reason for no place.
 	check := func(step, guild, channel, want string) {
 		t.Helper()
-		place, unknown := turnplace.Place{Folder: want, Channel: channel}, ""
+		server, private := strings.CutPrefix(want, "private/")
+		place, unknown := turnplace.Place{Server: server, Channel: channel, Private: private}, ""
 		if want == "no_session" || want == "server_not_sent" || want == "channel_not_known" {
 			place, unknown = turnplace.Place{}, want
 		}
@@ -84,10 +85,10 @@ func TestATurnsPlaceIsWhatTheBridgeKnows(t *testing.T) {
 		{"another open channel", placeGuildA, openA2, placeGuildA},
 		{"another server", placeGuildB, openB, placeGuildB},
 		{"thread in an open channel", placeGuildA, threadA, placeGuildA},
-		{"a role cannot read it", placeGuildA, closedA, "private"},
-		{"thread in a closed channel", placeGuildA, closedThrA, "private"},
-		{"private thread", placeGuildA, privThreadA, "private"},
-		{"age-restricted", placeGuildA, adultA, "private"},
+		{"a role cannot read it", placeGuildA, closedA, "private/" + placeGuildA},
+		{"thread in a closed channel", placeGuildA, closedThrA, "private/" + placeGuildA},
+		{"private thread", placeGuildA, privThreadA, "private/" + placeGuildA},
+		{"age-restricted", placeGuildA, adultA, "private/" + placeGuildA},
 		{"no permissions sent", placeGuildA, unknownA, "channel_not_known"},
 		{"unknown channel", placeGuildA, missingA, "channel_not_known"},
 		{"thread in an unknown channel", placeGuildA, orphanA, "channel_not_known"},
@@ -101,8 +102,8 @@ func TestATurnsPlaceIsWhatTheBridgeKnows(t *testing.T) {
 
 	apply := func(event, data string) { p.Apply(event, json.RawMessage(data)) }
 	apply("CHANNEL_UPDATE", `{"id":"`+openA+`","guild_id":"`+placeGuildA+`","type":0,"permission_overwrites":[{"id":"`+placeGuildA+`","allow":"0","deny":"1024"}]}`)
-	check("the channel closed", placeGuildA, openA, "private")
-	check("its thread closed", placeGuildA, threadA, "private")
+	check("the channel closed", placeGuildA, openA, "private/"+placeGuildA)
+	check("its thread closed", placeGuildA, threadA, "private/"+placeGuildA)
 	p.disconnected()
 	check("no session", placeGuildA, openA2, "no_session")
 	check("no session, a closed channel", placeGuildA, closedA, "no_session")
@@ -212,8 +213,8 @@ func TestEachTurnSignsItsOwnPlace(t *testing.T) {
 		{placeGuildA, openA, placeGuildA + "/" + openA},
 		{placeGuildB, openB, placeGuildB + "/" + openB},
 		{placeGuildA, openA2, placeGuildA + "/" + openA2},
-		{placeGuildA, closedA, "private/" + closedA},
-		{placeGuildA, privThreadA, "private/" + privThreadA},
+		{placeGuildA, closedA, "private/" + placeGuildA + "/" + closedA},
+		{placeGuildA, privThreadA, "private/" + placeGuildA + "/" + privThreadA},
 		{placeGuildA, openA, placeGuildA + "/" + openA},
 	} {
 		want := append(slices.Clone(defaultTurnRules), "bosun-artifacts.factory-discord.svc.cluster.test,bosun-artifacts.factory-discord.svc [8080] Authorization=Bearer [bosun-artifacts bosun-place:"+c.place+"]")
@@ -223,7 +224,7 @@ func TestEachTurnSignsItsOwnPlace(t *testing.T) {
 	}
 	// The channel closes, so the next turn there is private.
 	b.Places.Apply("CHANNEL_UPDATE", json.RawMessage(`{"id":"`+openA+`","guild_id":"`+placeGuildA+`","type":0,"permission_overwrites":[{"id":"`+placeGuildA+`","allow":"0","deny":"1024"}]}`))
-	if got := run(placeGuildA, openA); !strings.HasSuffix(got[len(got)-1], " bosun-place:private/"+openA+"]") {
+	if got := run(placeGuildA, openA); !strings.HasSuffix(got[len(got)-1], " bosun-place:private/"+placeGuildA+"/"+openA+"]") {
 		t.Errorf("rule %s", got[len(got)-1])
 	}
 }
@@ -264,7 +265,7 @@ func TestADefaultTurnOfTodayDoesNotChange(t *testing.T) {
 func TestAPlaceBoundServerNeedsAPlace(t *testing.T) {
 	for name, ctx := range map[string]context.Context{
 		"no place":  t.Context(),
-		"bad place": withTurnPlace(t.Context(), turnplace.Place{Folder: "general", Channel: openA}),
+		"bad place": withTurnPlace(t.Context(), turnplace.Place{Server: "general", Channel: openA}),
 	} {
 		ate := &fakeATEControl{}
 		r := &DirectATERunner{MCPServers: []string{"bosun-artifacts"}, ATEClient: ate, ArtifactsActorHost: "factory-artifacts.factory.svc"}
@@ -362,15 +363,15 @@ func TestAPageGoesToThePlaceOfItsTurn(t *testing.T) {
 		{placeGuildA, openA, placeGuildA},
 		{placeGuildB, openB, placeGuildB},
 		{placeGuildA, threadA, placeGuildA},
-		{placeGuildA, closedA, "private"},
-		{placeGuildA, privThreadA, "private"},
+		{placeGuildA, closedA, "private/" + placeGuildA},
+		{placeGuildA, privThreadA, "private/" + placeGuildA},
 	} {
 		run(c.guild, c.channel)
 		audiences := last()
 		if audiences == nil {
 			t.Fatalf("%s: no rule for the artifact service", c.channel)
 		}
-		for args, folder := range map[string]string{page: c.folder, `{"path":"a.md","content":"x","private":true}`: "private"} {
+		for args, folder := range map[string]string{page: c.folder, `{"path":"a.md","content":"x","private":true}`: "private/" + c.guild} {
 			code, body, paths := call(audiences, "put", args)
 			if want := []string{"PUT /bosun-artifacts/" + folder + "/" + c.channel + "/a.md"}; code != http.StatusOK || !slices.Equal(paths, want) {
 				t.Errorf("%s: status %d, stored %q, want %q: %s", c.channel, code, paths, want, body)
@@ -421,7 +422,7 @@ func TestATurnInAnUnknownChannelGetsNoToken(t *testing.T) {
 			b.Log = slog.New(slog.NewTextHandler(&out, nil))
 			bucket, call := artifactService(t)
 			run(placeGuildA, c.channel)
-			key := "private/" + c.channel + "/secret.md"
+			key := "private/" + placeGuildA + "/" + c.channel + "/secret.md"
 			if _, body, _ := call(last(), "put", `{"path":"secret.md","content":"for Joe","private":true}`); bucket.files[key] != "for Joe" {
 				t.Fatalf("the first turn made no private file: %s", body)
 			}
@@ -472,7 +473,7 @@ func TestAKnownClosedChannelControlsItsFiles(t *testing.T) {
 	_, _, run, last := placeTurns(t, "bosun-artifacts")
 	bucket, call := artifactService(t)
 	for _, channel := range []string{closedA, closedThrA, adultA, privThreadA} {
-		key := "private/" + channel + "/a.md"
+		key := "private/" + placeGuildA + "/" + channel + "/a.md"
 		for _, content := range []string{"first", "second"} {
 			run(placeGuildA, channel)
 			if _, body, _ := call(last(), "put", `{"path":"a.md","content":"`+content+`"}`); bucket.files[key] != content {
