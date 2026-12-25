@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createListener } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -23,10 +25,12 @@ const files = readFiles(import.meta.dirname);
 const page = (body, head = "") =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test</title>${head}</head><body><p>Words</p>${body}</body></html>`;
 const ENDLESS = page("<script>for (;;) {}</script>");
+const LIB = "https://artifact.jomcgi.dev/_lib/";
+const MIB = 1024 * 1024;
 
 /** Starts a gate, and counts its browsers and its open browser contexts. */
 async function start(options = {}) {
-  const seen = { browsers: [], contexts: 0, most: 0, log: [] };
+  const seen = { browsers: [], contexts: 0, most: 0, total: 0, log: [] };
   const gate = createGate({
     ...files,
     log: (line) => seen.log.push(line),
@@ -36,6 +40,7 @@ async function start(options = {}) {
       const open = browser.newContext.bind(browser);
       browser.newContext = async (...args) => {
         seen.contexts += 1;
+        seen.total += 1;
         seen.most = Math.max(seen.most, seen.contexts);
         const context = await open(...args);
         context.on("close", () => (seen.contexts -= 1));
@@ -86,9 +91,28 @@ after(async () => {
 
 const names = ({ faults }) => [...new Set(faults.map(({ check }) => check))];
 
+/** The next page has nothing of the page before it. */
+async function cleanAfter(other = gate) {
+  const { status, body } = await other.post(page(""), { query: "?screens=1" });
+  assert.equal(status, 200);
+  assert.deepEqual(body.lines, []);
+  assert.equal(body.screens.length, STATES.length);
+}
+
 test("the policy is the value of the edge file", () => {
   const values = read("../../../home-cluster/platform/edge/chart/values.yaml");
   assert.equal(files.policy, artifactPolicy(values));
+  // The gate depends on these, so a change of the edge must show here.
+  assert.match(files.policy, /^sandbox allow-scripts\b/);
+  const parts = files.policy.split(";").map((part) => part.trim());
+  for (const name of [
+    "default-src",
+    "connect-src",
+    "frame-src",
+    "form-action",
+    "base-uri",
+  ])
+    assert.ok(parts.includes(`${name} 'none'`), name);
 });
 
 test("a page of the kit has no fault and gives its windows", async (t) => {
@@ -180,30 +204,244 @@ test("a page gets no answer from another host", async () => {
   await once(outside, "listening");
   const url = `http://127.0.0.1:${outside.address().port}/a.png`;
   try {
-    // The policy stops the image, and the filter stops the window.
+    // The policy stops the image, the filter stops the library file, and no
+    // window opens.
     const { body } = await gate.post(
       page(
-        `<img alt="Outside" src="${url}"><script>window.open("${url}?window")</script>`,
+        `<img alt="Outside" src="${url}"><script src="${LIB}none.js"></script><script>window.open("${url}?window")</script>`,
       ),
     );
-    assert.deepEqual(names(body), ["csp", "network"]);
-    assert.ok(body.lines.some((line) => line.includes(`network: html`)));
+    assert.deepEqual(names(body), ["csp", "network", "popup"]);
     assert.equal(asked, 0);
   } finally {
     outside.close();
   }
 });
 
+test("a prefetch of a page makes no connection", async () => {
+  let connections = 0;
+  const outside = createListener((socket) => {
+    connections += 1;
+    socket.destroy();
+  });
+  outside.listen(0, "127.0.0.1");
+  await once(outside, "listening");
+  const urls = [`http://127.0.0.1:${outside.address().port}/next`];
+  const rules = {
+    prefetch: [{ source: "list", urls, eagerness: "immediate" }],
+  };
+  try {
+    const { status } = await gate.post(
+      page(`<script type="speculationrules">${JSON.stringify(rules)}</script>`),
+    );
+    assert.equal(status, 200);
+    await cleanAfter();
+    assert.equal(connections, 0);
+  } finally {
+    outside.close();
+  }
+});
+
+// Each of these pages is a failure of the page, so it has a name and a 200.
+for (const [name, html, faults] of [
+  [
+    "a library name of 300 letters",
+    page(`<script src="${LIB}${"a".repeat(300)}"></script>`),
+    ["network"],
+  ],
+  [
+    "a library name with a NUL",
+    page(`<script src="${LIB}%00"></script>`),
+    ["network"],
+  ],
+  [
+    "a refresh",
+    page('<meta http-equiv="refresh" content="0;url=about:blank">'),
+    ["navigation"],
+  ],
+  ["a reload", page("<script>location.reload()</script>"), ["navigation"]],
+  [
+    "a page that removes its root",
+    page("<script>document.documentElement.remove()</script>"),
+    ["not-measured"],
+  ],
+  [
+    "a page that removes a function of the browser",
+    page("<script>requestAnimationFrame = null</script>"),
+    ["not-measured"],
+  ],
+  [
+    "a window that opens",
+    page(
+      '<script>const w = open("about:blank"); new w.RTCPeerConnection()</script>',
+    ),
+    ["console", "popup"],
+  ],
+])
+  test(`${name} is a fault, and the next call works`, async () => {
+    const { status, body } = await gate.post(html);
+    assert.equal(status, 200);
+    assert.deepEqual(names(body), faults);
+    await cleanAfter();
+  });
+
+test("130,000 lines are a named fault, and the next call works", async () => {
+  const { status, body } = await gate.post(page("<br>".repeat(130_000)));
+  assert.equal(status, 200);
+  // A slow machine or one with less memory stops the page before its end.
+  const allowed = ["page-height", "memory-limit", "time-limit"];
+  assert.ok(body.faults.length > 0);
+  assert.deepEqual(
+    names(body).filter((name) => !allowed.includes(name)),
+    [],
+  );
+  await cleanAfter();
+});
+
+test("a page of 100,000 px gives its first windows", async () => {
+  const { status, body } = await gate.post(
+    page('<div style="height: 100000px"></div>'),
+  );
+  assert.equal(status, 200);
+  assert.deepEqual(names(body), ["page-height"]);
+  assert.equal(body.faults.length, STATES.length);
+  assert.equal(body.faults[0].limit, "30000 px");
+  assert.equal(body.screens.length, STATES.length * LIMITS.defaultScreens);
+  for (const { width, png } of body.screens)
+    assert.equal(Buffer.from(png, "base64").readUInt32BE(16), width);
+  await cleanAfter();
+});
+
+test("a page that fills the memory loses its browser", async () => {
+  const { status, body } = await gate.post(
+    page(`<script>
+      const a = [];
+      for (;;) a.push(new Uint8Array(1e8).fill(1));
+    </script>`),
+  );
+  assert.equal(status, 200);
+  assert.deepEqual(body.lines, [
+    "390 light memory-limit: html: stopped (limit: 768 MiB)",
+  ]);
+  await cleanAfter();
+});
+
+test("a flood of messages fills no memory and no log", async (t) => {
+  // More than LIMITS.own, because the gate looks four times in a second.
+  const MOST = 768 * MIB;
+  gate.log.length = 0;
+  const before = process.memoryUsage.rss();
+  let most = before;
+  const watch = setInterval(() => {
+    most = Math.max(most, process.memoryUsage.rss());
+  }, 50);
+  const { status, body } = await gate.post(
+    page(`<script>
+      for (let i = 0; ; i++) console.error("Private" + i + "x".repeat(1e6));
+    </script>`),
+  );
+  clearInterval(watch);
+  t.diagnostic(`Node grew by ${Math.round((most - before) / MIB)} MiB`);
+  assert.equal(status, 200);
+  assert.ok(["memory-limit", "time-limit"].includes(names(body).at(-1)));
+  assert.ok(JSON.stringify({ ...body, screens: [] }).length < MIB);
+  assert.ok(most - before < MOST);
+  assert.equal(gate.log.length, 1);
+  assert.doesNotMatch(gate.log[0], /Private|xxx/);
+  await cleanAfter();
+});
+
+test("a system without /proc has no watch, and says so once", async () => {
+  const other = await start({ proc: join(root, "nothing") });
+  try {
+    assert.deepEqual(other.log, ['{"event":"no memory watch"}']);
+    await cleanAfter(other);
+    assert.equal(other.log.length, 2);
+  } finally {
+    await other.close();
+  }
+});
+
+test("a browser that does not close is killed", async () => {
+  const other = await start({ limits: { close: 200, pages: 1 } });
+  try {
+    await other.healthy();
+    const [first] = other.browsers;
+    first.close = () => new Promise(() => {});
+    await cleanAfter(other);
+    await cleanAfter(other);
+    assert.equal(first.isConnected(), false);
+  } finally {
+    await other.close();
+  }
+});
+
+test("a call that waits too long gets a 503 and leaves the queue", async () => {
+  const other = await start({ limits: { wait: 500, state: 3_000 } });
+  try {
+    await other.healthy();
+    const first = other.post(ENDLESS);
+    while (!other.seen.total) await new Promise((done) => setTimeout(done, 10));
+    const begin = performance.now();
+    const { status, headers, body } = await other.post(page(""));
+    assert.ok(performance.now() - begin < 2_500);
+    assert.equal(status, 503);
+    assert.equal(headers.get("retry-after"), "5");
+    assert.deepEqual(body, { error: "the call waited too long" });
+    assert.deepEqual(names((await first).body), ["time-limit"]);
+    await other.healthy();
+    const { total } = other.seen;
+    await cleanAfter(other);
+    // The first call has two contexts, and this one five. The second has none.
+    assert.deepEqual([total, other.seen.total], [2, 7]);
+  } finally {
+    await other.close();
+  }
+});
+
+test("an error that nothing catches is one line with its class", () => {
+  const child = (code) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `import { guard } from ${JSON.stringify(new URL("gate.mjs", import.meta.url).href)};
+        guard(() => console.log("renewed"));
+        ${code}`,
+      ],
+      { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } },
+    );
+  const left = child('Promise.reject(new TypeError("private"))');
+  assert.equal(left.status, 0);
+  assert.equal(left.stdout, "renewed\n");
+  assert.equal(
+    left.stderr,
+    '{"event":"unhandledRejection","error":"TypeError"}\n',
+  );
+  const thrown = child(
+    'setTimeout(() => { throw new RangeError("private"); })',
+  );
+  assert.equal(thrown.status, 1);
+  assert.equal(
+    thrown.stderr,
+    '{"event":"uncaughtException","error":"RangeError"}\n',
+  );
+});
+
 test("six calls at once run one after the other, or get a 503", async () => {
-  gate.seen.most = 0;
+  // Five calls can wait longer than the limit on a slow machine.
+  const other = await start({ limits: { wait: 120_000 } });
+  await other.healthy();
   const answers = await Promise.all(
     Array.from({ length: 6 }, (_, i) =>
-      gate.post(page(`<p style="font-size: ${i + 5}px">Small words</p>`)),
+      other.post(page(`<p style="font-size: ${i + 5}px">Small words</p>`)),
     ),
   );
+  await other.close();
   const refused = answers.filter(({ status }) => status === 503);
   assert.equal(refused.length, 1);
-  assert.equal(refused[0].headers.get("retry-after"), "30");
+  assert.equal(refused[0].headers.get("retry-after"), "5");
   for (const [i, { status, body }] of answers.entries()) {
     if (status === 503) continue;
     assert.equal(status, 200);
@@ -213,7 +451,7 @@ test("six calls at once run one after the other, or get a 503", async () => {
     );
   }
   // One page has two contexts: its own, and the one that reads its picture.
-  assert.equal(gate.seen.most, 2);
+  assert.equal(other.seen.most, 2);
 });
 
 test("a body over 2 MiB gets a 413, and one of 2 MiB does not", async () => {
@@ -277,28 +515,27 @@ test("a page that links the kit needs each font family of the kit", async () => 
 });
 
 test("a call that passes its own limit keeps the states before it", async () => {
-  const other = await start({ limits: { call: 5_000 } });
+  const other = await start({ limits: { state: 60_000, call: 15_000 } });
   try {
     await other.healthy();
     const { status, body } = await other.post(
+      // One query only: each one stays in the memory while the loop runs.
       page(`<script>
-        const end = Date.now() + 2_000;
-        while (Date.now() < end) {}
+        const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+        while (dark) {}
       </script>`),
       { query: "?screens=1" },
     );
     assert.equal(status, 200);
     assert.deepEqual(names(body), ["time-limit"]);
     assert.equal(body.faults.length, 1);
-    assert.equal(body.faults[0].limit, "5 s for the page");
-    const done = STATES.findIndex(
-      ({ width, theme }) =>
-        width === body.faults[0].state.width &&
-        theme === body.faults[0].state.theme,
+    assert.equal(body.faults[0].limit, "15 s for the page");
+    assert.deepEqual(body.faults[0].state, { width: 390, theme: "dark" });
+    assert.deepEqual(
+      body.screens.map(({ width, theme }) => [width, theme]),
+      [[390, "light"]],
     );
-    assert.ok(done > 0);
-    assert.equal(body.screens.length, done);
-    assert.equal((await other.post(page(""))).body.faults.length, 0);
+    await cleanAfter(other);
   } finally {
     await other.close();
   }

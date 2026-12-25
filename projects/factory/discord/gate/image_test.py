@@ -97,6 +97,13 @@ def docker_engine():
                     run([*sudo, "chown", "-R", owner, tmp], env=env)
 
 
+# It fills the memory of the browser, until the gate stops the browser.
+HOSTILE = b"""<!doctype html><html lang="en"><title>Fill</title><script>
+const a = [];
+for (;;) a.push(new Uint8Array(1e8).fill(1));
+</script></html>"""
+
+
 def test_the_image_checks_a_page_without_a_network():
     layout = Path(os.environ["GATE_IMAGE"])
     index = json.loads((layout / "index.json").read_text())
@@ -118,7 +125,8 @@ def test_the_image_checks_a_page_without_a_network():
                 "--read-only",
                 "--cap-drop=ALL",
                 "--security-opt=no-new-privileges",
-                "--memory=1536m",
+                "--memory=2g",
+                "--memory-swap=2g",
                 # The browser unpacks into /tmp and starts there.
                 "--tmpfs=/tmp:rw,exec,nosuid,size=1g,uid=65532,gid=65532",
                 image,
@@ -162,6 +170,14 @@ def test_the_image_checks_a_page_without_a_network():
             assert status == 200
             assert report["lines"] == []
             assert len(report["screens"]) == 4
+            status, report = call("POST /check?screens=0", HOSTILE)
+            assert status == 200
+            assert report["lines"] == [
+                "390 light memory-limit: html: stopped (limit: 768 MiB)"
+            ]
+            status, report = call("POST /check?screens=1", page)
+            assert status == 200
+            assert report["lines"] == []
             # The engine sends SIGKILL after 10 seconds, with exit code 137.
             run([docker, "stop", name], env=env)
             state = run(

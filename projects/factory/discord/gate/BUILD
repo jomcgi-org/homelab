@@ -59,6 +59,7 @@ js_library(
     srcs = [
         "gate.mjs",
         "policy.txt",
+        "processes.mjs",
         ":lib",
     ],
     deps = [CHECK],
