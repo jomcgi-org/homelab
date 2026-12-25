@@ -60,9 +60,22 @@ function defer(t, cleanup) {
   cleanups.get(t).push(cleanup);
 }
 
-// The host binds sockets below its data folder, so the path must stay short.
+// The host binds sockets below its data folder, and a socket path holds at
+// most 108 bytes. The temporary folder of a test runner can be too long for
+// that, so this takes the first base that gives a short path.
+const SHORT_PATH = 60;
 function tempDir(t) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "r-"));
+  let dir;
+  for (const base of [os.tmpdir(), "/tmp", "/dev/shm"]) {
+    if (path.join(base, "r-XXXXXX").length > SHORT_PATH) continue;
+    try {
+      dir = mkdtempSync(path.join(base, "r-"));
+      break;
+    } catch {
+      // This base is not writable. Try the next one.
+    }
+  }
+  assert.ok(dir, "no short temporary folder for the sockets of the host");
   defer(t, () => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
