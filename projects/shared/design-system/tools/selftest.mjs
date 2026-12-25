@@ -3,6 +3,7 @@
 import * as c from "./colour.mjs";
 import { check, OVERPRINT, overprintOf, tintsOf } from "./checks.mjs";
 import { textOn } from "./search.mjs";
+import { solveDirection } from "./solver.mjs";
 
 let failed = 0;
 let count = 0;
@@ -174,6 +175,33 @@ ok(
   "tints stay near the ground",
   c.distance(tintsOf(good).tintFocal, good.ground) < 0.05,
 );
+
+// The solver moves the value that fails, and never the ground under it
+const moved = (patch) => {
+  try {
+    return solveDirection("t", {
+      light: { ...good, ...patch },
+      dark: good,
+    }).changes.map((change) => `${change.theme} ${change.role}`);
+  } catch (error) {
+    return [`threw: ${error.message}`];
+  }
+};
+for (const [name, patch, want] of [
+  ["the solver leaves a good palette alone", {}, []],
+  ["the solver moves a weak line", { line: "#bbbbbb" }, ["light line"]],
+  [
+    "the solver moves a pale hue and the text on it",
+    { third: "#e0c0f0" },
+    ["light third", "light onThird"],
+  ],
+  [
+    "the solver moves a focal that is close to ink, not the ink",
+    { focal: "#3a1c14" },
+    ["light focal", "light onFocal"],
+  ],
+])
+  ok(name, JSON.stringify(moved(patch)) === JSON.stringify(want), moved(patch));
 
 // Overprint: the hue between the two inks, darker than both, and a gate on it
 const over = c.hexToLch(overprintOf(good, "light"));

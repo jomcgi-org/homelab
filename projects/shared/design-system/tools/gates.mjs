@@ -113,27 +113,61 @@ md.push(
 );
 
 md.push("## Every measurement", "");
+// The floor of each gate: the numbers that checks.mjs measures against, and
+// the same values in words for the report.
 const RULE = {
-  1: "`ink` 7:1, `ink2` 5:1.",
-  2: "3:1.",
-  3: "4.5:1.",
-  4: "3:1 on ground and surface. Band is reported only.",
-  5: "4.5:1. Target 7:1 for `onHighlight`.",
-  6: "`onInverse` 7:1, `onInverse2` 4.5:1.",
-  7: "`focal` to `comparison` 0.10 under every vision type; target 0.14 for normal vision. `third` to its nearest of the two: warning under 0.04.",
-  8: "Distance to ink 0.10, chroma 0.08.",
-  9: "`focal` 345 to 62 degrees. `comparison` and `third` 150 to 335. No data fill in 62 to 150.",
-  10: "At most 20 degrees between light and dark.",
-  11: "`ink` 7:1, `ink2` 5:1, status words 4.5:1, on each 8% tint.",
-  12: "0.10 to `focal` and to `comparison` under every vision type. The distance to `third` and the contrast on the surface are reported only.",
+  1: { floors: [5, 7], text: "`ink` 7:1, `ink2` 5:1." },
+  2: { floors: [3], text: "3:1." },
+  3: { floors: [4.5], text: "4.5:1." },
+  4: {
+    floors: [3],
+    text: "3:1 on ground and surface. Band is reported only.",
+  },
+  5: { floors: [4.5, 7], text: "4.5:1. Target 7:1 for `onHighlight`." },
+  6: { floors: [4.5, 7], text: "`onInverse` 7:1, `onInverse2` 4.5:1." },
+  7: {
+    floors: [0.04, 0.1, 0.14],
+    text: "`focal` to `comparison` 0.10 under every vision type; target 0.14 for normal vision. `third` to its nearest of the two: warning under 0.04.",
+  },
+  8: { floors: [0.08, 0.1], text: "Distance to ink 0.10, chroma 0.08." },
+  9: {
+    floors: [],
+    text: "`focal` 345 to 62 degrees. `comparison` and `third` 150 to 335. No data fill in 62 to 150.",
+  },
+  10: { floors: [20], text: "At most 20 degrees between light and dark." },
+  11: {
+    floors: [4.5, 5, 7],
+    text: "`ink` 7:1, `ink2` 5:1, status words 4.5:1, on each 8% tint.",
+  },
+  12: {
+    floors: [0.1],
+    text: "0.10 to `focal` and to `comparison` under every vision type. The distance to `third` and the contrast on the surface are reported only.",
+  },
 };
+// The text above cannot go out of date in silence: a run stops when
+// checks.mjs measures a gate against other numbers.
+for (const g of Object.keys(GATES)) {
+  const measured = records.filter((r) => r.gate === +g);
+  if (!measured.length) continue;
+  const used = [
+    ...new Set(
+      measured
+        .flatMap((r) => [r.min, r.max, r.target])
+        .filter((v) => v !== undefined),
+    ),
+  ].sort((a, b) => a - b);
+  if (JSON.stringify(used) !== JSON.stringify(RULE[g].floors))
+    throw new Error(
+      `gate ${g} measures against ${JSON.stringify(used)}, and RULE states ${JSON.stringify(RULE[g].floors)}. Correct RULE in gates.mjs and the gate table in README.md.`,
+    );
+}
 for (const [g, name] of Object.entries(GATES)) {
   const rows = eachTheme((v, t) => [v, t]).filter(
     ([v, t]) => by(v.id, t, +g).length,
   );
   if (!rows.length) continue;
   const head = by(rows[0][0].id, "light", +g).map((r) => r.name);
-  md.push(`### G${g}. ${name}`, "", `Floor: ${RULE[g]}`, "");
+  md.push(`### G${g}. ${name}`, "", `Floor: ${RULE[g].text}`, "");
   md.push(
     table(
       ["View", "Theme", ...head],
