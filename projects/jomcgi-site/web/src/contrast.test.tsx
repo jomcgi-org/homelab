@@ -201,7 +201,8 @@ const ROLES: Record<string, Role> = {
   "--data-focal": "data",
   "--data-comparison": "data",
   "--data-third": "data",
-  "--color-context": "non-text",
+  // The token source puts context marks on ground or surface only, not on band.
+  "--color-context": "data",
   "--color-blog-success": "text",
   "--color-blog-warning": "text",
   "--font-family-code": "font",
