@@ -193,23 +193,23 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 #### S08. Use the shared state marks on /factory
 - **Problem:** Blue is the only difference between review and shipped. An unread and a stopped issue have one mark in the grid.
 - **Goal:** Each label of a state has its own shape and word, with no hue.
-- **Changes:** `Status` in `web/src/factory/parts.tsx:72` returns the shared State with the word of the kit: Working reads "Running" and In merge queue reads "Merging". The addresses of the work list keep their names. In the grid, an issue that did not load takes the form of a gap. The grid keeps its squares and its two colours (`--factory-review` and `--factory-stopped`, `palette.css:47-48`) until S32 replaces it. Remove the `.factory .state` rules of `factory/page.css`: a rule with no cascade layer wins over the package.
+- **Changes:** `Status` in `web/src/factory/parts.tsx:72` returns the shared State with the word of the kit: Working reads "Running" and In merge queue reads "Merging". The addresses of the work list keep their names. In the grid, an issue that did not load takes the form of a gap. The grid keeps its squares and its two colours (`--factory-review` and `--factory-stopped`, `palette.css:47-48`) until S32 replaces it. Remove the `.factory .state` rules of `factory/page.css`: a rule with no cascade layer wins over the package. The label of a state keeps the size of the kit, 14 px and bold, also in the head of an issue, a session or a project. At desktop width the marks of a list share one left edge.
 - **Done when:** the seven call sites of `Status` use one component; a grey picture separates the labels of the five states; in the grid an issue that did not load differs from a stopped one; the contrast test passes; picture check of `/factory`, one project, one issue and one session.
 - **Depends on:** S02, S05, S08a. **Parallel with:** S15, S20 to S30. **Size:** medium. **Gated:** none. **Collides with:** unpushed work on the public storyboard, in other parts of the same two files. The tracker has it as HOME-2680.
 
 #### S09. Load the Survey colours on jomcgi.dev
 - **Problem:** `web/src/palette.css:15-57` is a hand copy. Its focus ring is blue.
 - **Goal:** The site takes its interface colours from the token source.
-- **Changes:** Add a checked copy `src/palette.generated.css` with a drift test, and import it in `mount.tsx:4`. Remove those names from `palette.css`. Teach `contrast.test.tsx:124`, `356` and `471` to read both files. Correct "Colour" in `DESIGN.md:23-36`. The two colours of the grid stay in `palette.css` until S32: if one fails a contrast pair on a Survey ground, it takes the context grey.
+- **Changes:** Add a checked copy `src/palette.generated.css` with a drift test, and import it in `mount.tsx:4`. Remove those names from `palette.css`. Teach `contrast.test.tsx:124`, `356` and `471` to read both files. Correct "Colour" in `DESIGN.md:23-36`. The two colours of the grid stay in `palette.css` until S32: if one fails a contrast pair on a Survey ground, it takes the context grey. `--color-context` has the role of a data colour in the contrast test, because the token source puts context marks on `ground` or `surface` only. A control has one focus ring, in ink: the search field of Factory draws it around its box.
 - **Done when:** each colour name is declared once; all contrast pairs pass; `--home-*`, `--portrait-*`, `--dial-*` and `--hikes-effort-*` have no diff; picture check of all main pages.
 - **Depends on:** S01, S02, S08. **Parallel with:** S20 to S30. **Size:** medium. **Gated:** none. The tracker has it as HOME-2685.
 
 #### S10. Load the Survey type and corners on jomcgi.dev
 - **Problem:** The site uses Inter and corners of 3, 6 and 10 px. Its guide states two text floors (`DESIGN.md:21` and `85`).
 - **Goal:** Survey type, 2 px corners and one floor of 14 px.
-- **Changes:** Put the four font files in `src/assets/fonts/` and test their hashes against `projects/factory/discord/libs/sri_test.py`. Change `palette.css:1-9`, `58-62` and `96-99`, and `DESIGN.md`. Keep `--font-family-diagram` and `--font-family-home`.
+- **Changes:** Put the four font files in `src/assets/fonts/` and test their hashes against `projects/factory/discord/libs/sri_test.py`. Change `palette.css:1-9`, `58-62` and `96-99`, and `DESIGN.md`. Keep `--font-family-diagram` and `--font-family-home`. The title and the section head are Source Serif 4, and each other text is Source Sans 3. The bytes of a font file come only from the address that its repository rule pins. The hardware unit of the home page is a drawing: it keeps its shapes, with radius names of its own if it reads a `--radius-*` name today.
 - **Done when:** no page loads Inter; each page stays under its budget; no title breaks inside a word at 390 px; the `text floor` list of S02 is shorter; picture check of all main pages.
-- **Depends on:** S09. **Parallel with:** S20 to S30. **Size:** medium. **Gated:** none.
+- **Depends on:** S09. **Parallel with:** S20 to S30. **Size:** medium. **Gated:** none. The tracker has it as HOME-2694.
 
 #### S11. Show the data states of /factory with the shared part
 - **Problem:** `NotAvailable` and `LoadNotice` (`parts.tsx:49-71`) are local forms. Neither gives the age of the data.
@@ -272,7 +272,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Goal:** The home page meets the text floor and keeps its unit.
 - **Changes:** `home.css` only.
 - **Done when:** no text under 14 px; the `--home-*` lines have no diff; `home_browser_test` passes; picture check of `/`.
-- **Depends on:** S10. **Parallel with:** S11 to S18. **Size:** small. **Gated:** none. **Collides with:** unpushed work on "the landing page", if that means this page.
+- **Depends on:** S10. **Parallel with:** S11 to S18. **Size:** small. **Gated:** none. **Collides with:** unpushed work on "the landing page", if that means this page. The tracker has it as HOME-2695.
 
 #### S32. Make the issue grid of /factory the unit plot
 - **Problem:** The story opens with one square for each of 1,367 issues. On a phone the grid is about 1,000 px high, and it grows with its list. Joe chose a bounded grid that answers a touch (D20).
