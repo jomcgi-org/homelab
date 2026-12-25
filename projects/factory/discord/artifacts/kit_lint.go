@@ -35,6 +35,14 @@ const (
 
 	// maxDepth is how many elements can be open at one time.
 	maxDepth = 512
+
+	// maxAttrs is how many attributes a tag can have. The tokenizer keeps its
+	// table of names, and each later tag pays for the size of that table.
+	maxAttrs = 256
+
+	noKitLink = `The page has a link to the kit that a browser does not always apply. Write exactly this tag in the head: <link rel="stylesheet" href="/_lib/house-3.css">. Its rel is stylesheet, it has no media and no disabled, and it is not inside a template.`
+
+	kitScriptText = `The house script is not closed, or it has text in it. Close the house script with </script> and write nothing in it: <script defer src="/_lib/house-3.js"></script>.`
 )
 
 // kitWordsFile comes from the build of the kit, so nobody keeps this list by
@@ -43,20 +51,22 @@ const (
 //go:embed kit-words.json
 var kitWordsFile []byte
 
-// kitWords are the class names and the data-state values of the kit.
+// kitWords are the class names of the kit, and its data-state values for a state
+// and for a step.
 var kitWords = readKitWords(kitWordsFile)
 
 type words struct {
 	classes map[string]bool
 	states  []string
+	steps   []string
 }
 
 func readKitWords(file []byte) words {
-	var w struct{ Classes, States []string }
-	if err := json.Unmarshal(file, &w); err != nil || len(w.Classes) == 0 || len(w.States) == 0 {
-		panic(fmt.Sprintf("kit-words.json has no classes or no states (%v)", err))
+	var w struct{ Classes, States, Steps []string }
+	if err := json.Unmarshal(file, &w); err != nil || len(w.Classes) == 0 || len(w.States) == 0 || len(w.Steps) == 0 {
+		panic(fmt.Sprintf("kit-words.json has no classes, no states or no steps (%v)", err))
 	}
-	return words{set(w.Classes...), w.States}
+	return words{set(w.Classes...), w.States, w.Steps}
 }
 
 func set(names ...string) map[string]bool {
@@ -146,6 +156,7 @@ type open struct {
 	figure  int // the nearest figure outside it
 	step    int // the nearest step outside it
 	drawing bool
+	kitJS   bool // the house script
 
 	words                        bool // its text has a letter or a digit
 	steps, claim, source, stepWd bool // it has this class
@@ -168,20 +179,25 @@ type kitPass struct {
 	lost    bool
 	figures int
 	tooDeep bool
+	tooWide bool
+	// scriptText says that the house script has text, so the page after it is
+	// probably script text too.
+	scriptText bool
 	// A browser of today drops some tags in a select and reads their content.
 	hadSelect bool
 
-	kit, linked                                       bool
-	styles, scripts, classes, claims, sources, states named
+	kit, linked                                              bool
+	styles, scripts, classes, claims, sources, states, steps named
 }
 
 // lintKit returns the faults of the kit rules, and whether the page links the
-// kit. Without that link the page has no kit fault.
+// kit. Without that link the page has no kit fault, but for a tag with too many
+// attributes, which ends the pass.
 func lintKit(page string) ([]fault, bool) {
 	k := kitPass{last: map[string]int{}}
 	z := html.NewTokenizer(strings.NewReader(page))
 	for {
-		switch z.Next() {
+		switch tt := z.Next(); tt {
 		case html.ErrorToken:
 			if !k.kit {
 				return nil, false
@@ -192,12 +208,16 @@ func lintKit(page string) ([]fault, bool) {
 			return k.faults(), true
 		case html.TextToken:
 			if n := len(k.open); n > 0 && !k.tooDeep && !k.open[n-1].words {
-				k.open[n-1].words = bytes.ContainsFunc(z.Text(), func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+				text := z.Text()
+				k.open[n-1].words = bytes.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+				if k.open[n-1].kitJS && len(bytes.TrimSpace(text)) > 0 {
+					k.kit, k.scriptText = true, true // Its text can hold the link.
+				}
 			}
-		case html.StartTagToken:
-			k.start(z, false)
-		case html.SelfClosingTagToken:
-			k.start(z, true)
+		case html.StartTagToken, html.SelfClosingTagToken:
+			if k.start(z, tt == html.SelfClosingTagToken); k.tooWide {
+				return []fault{{"house-link", fmt.Sprintf("The lint cannot read the page: a tag has more than %d attributes. Remove the attributes that the page does not need.", maxAttrs)}}, true
+			}
 		case html.EndTagToken:
 			if name, _ := z.TagName(); !k.tooDeep {
 				k.end(string(name))
@@ -212,7 +232,11 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 	e := open{name: name, figure: -1, step: -1, hasData: true}
 	var rel, href, src, state string
 	var hasState, isState, flow, unlinked bool
-	for more {
+	for n := 0; more; n++ {
+		if n == maxAttrs {
+			k.tooWide = true
+			return
+		}
 		var key, val []byte
 		key, val, more = z.TagAttr()
 		switch string(key) {
@@ -275,7 +299,9 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 		k.styles.add("the stylesheet ", quote(href))
 	case name == "script" && src != "" && !isHouseFile(src, kitJS):
 		k.scripts.add("the script ", quote(src))
-	case name == "script" && src == "", programTags[name]:
+	case name == "script" && src != "":
+		e.kitJS = true
+	case name == "script", programTags[name]:
 		k.scripts.add(tagName(name))
 	}
 	if lookTags[name] {
@@ -332,15 +358,15 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 	if !k.isOpen("template") {
 		// On each other element a data-state is free, such as the key of a filter.
 		if hasState && (isState || isStep) {
-			if !slices.Contains(kitWords.states, state) {
+			if isState && slices.Contains(kitWords.states, state) {
+				e.state = state
+			} else if isState {
 				k.states.add(quote(state), " is not a state")
-			} else {
-				if isState {
-					e.state = state
-				}
-				if isStep {
-					e.stepState = state
-				}
+			}
+			if isStep && slices.Contains(kitWords.steps, state) {
+				e.stepState = state
+			} else if isStep {
+				k.steps.add(quote(state), " is not a step")
 			}
 		}
 		if name == "figure" {
@@ -464,7 +490,7 @@ func (k *kitPass) pop() {
 		k.states.add(quote(e.state), " has no word")
 	}
 	if e.stepState != "" && !e.stepNamed {
-		k.states.add(quote(e.stepState), " has no word")
+		k.steps.add(quote(e.stepState), " has no word")
 	}
 	if e.number > 0 && e.hasData && !e.hasClaim {
 		k.claims.add(fmt.Sprintf("figure %d", e.number))
@@ -480,8 +506,10 @@ func (k *kitPass) faults() []fault {
 		return []fault{{"house-link", fmt.Sprintf("The lint cannot read the page: it has more than %d elements inside each other. Write the end tag of each element.", maxDepth)}}
 	}
 	var faults []fault
-	if !k.linked {
-		faults = append(faults, fault{"house-link", noHouseLink})
+	if k.scriptText {
+		faults = append(faults, fault{"own-script", kitScriptText})
+	} else if !k.linked {
+		faults = append(faults, fault{"house-link", noKitLink})
 	}
 	add := func(rule string, found named, format string) {
 		if len(found) > 0 {
@@ -494,6 +522,7 @@ func (k *kitPass) faults() []fault {
 	add("figure-claim", k.claims, `A figure has no claim (%s). Put the finding, with its numbers, in <figcaption class="claim">. If the figure has no data, set data-load="empty" or data-load="failed" on it.`)
 	add("figure-source", k.sources, `A figure has no source line (%s). Put the source, the metric, the units and the dates in <p class="source">, the last part of the figure.`)
 	add("state-word", k.states, `A state is a mark of the kit and its word, such as <span class="state" data-state="failed">Failed</span> (%s). Write the word, and use one of these values: `+strings.Join(kitWords.states, ", ")+".")
+	add("state-word", k.steps, `A step has a mark of the kit and its word, such as <li data-state="done"><h3>Build</h3><span class="step-state">Done</span></li> (%s). Write the word in <span class="step-state">, and use one of these values: `+strings.Join(kitWords.steps, ", ")+".")
 	return faults
 }
 

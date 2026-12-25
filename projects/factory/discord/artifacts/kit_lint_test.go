@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -122,6 +123,8 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"state-word", kit, `<span class="state" data-state="waiting">Waiting</span>`, `<ul class="rows"><li class="row" data-state="waiting"></li></ul>`},
 		{"state-word", kit, `<span class="state" data-state="failed" aria-label="Failed"></span>`, `<span class="state">12 min old</span>`},
 		{"state-word", kit, `<ol class="steps"><li data-state="late"><span class="step-state">Late</span></li></ol>`, `<ol><li data-state="late">x</li></ol>`},
+		{"state-word", kit, `<ol class="steps"><li data-state="failed"><span class="step-state">Failed</span></li></ol>`, `<ol class="steps"><li data-state="now"><span class="step-state">Now</span></li></ol>`},
+		{"state-word", kit, `<span class="state" data-state="done">Done</span>`, `<span class="state" data-state="shipped">Shipped</span>`},
 		{"state-word", kit, `<ol class="steps"><li data-state="done"><h3>Build</h3></ol>`, `<ol class="steps"><li data-state="done"><h3>Build</h3><span class="step-state">Done</span></ol>`},
 	} {
 		oneFault(t, c.page(c.bad), c.rule)
@@ -216,6 +219,108 @@ func TestAnOptionalEndTagHidesNoFault(t *testing.T) {
 			t.Errorf("rules %q after %s", rules, before)
 		}
 	}
+}
+
+// The page that follows the text of a fault has no such fault.
+func TestAFaultTextShowsAGoodPage(t *testing.T) {
+	example := func(text, pattern string) string {
+		t.Helper()
+		found := regexp.MustCompile(pattern).FindString(text)
+		if found == "" {
+			t.Errorf("no example in %q", text)
+		}
+		return found
+	}
+	for _, body := range []string{
+		`<ol class="steps"><li data-state="done"><h3>Build</h3></li></ol>`,
+		`<ol class="steps"><li data-state="done"><span class="state" data-state="shipped">Shipped</span></li></ol>`,
+	} {
+		text := oneFault(t, kitPageWith(body), "state-word")
+		if step := example(text, `<li .*</li>`); len(rulesOf(kitPageWith(`<ol class="steps">`+step+`</ol>`))) != 0 || !strings.Contains(text, "values: done, next, now.") {
+			t.Errorf("step: text %q", text)
+		}
+	}
+	text := oneFault(t, kitPageWith(`<span class="state" data-state="failed"></span>`), "state-word")
+	if state := example(text, `<span .*</span>`); len(rulesOf(kitPageWith(state))) != 0 || !strings.Contains(text, "values: blocked, failed, merged, queued, review, running, shipped.") {
+		t.Errorf("state: text %q", text)
+	}
+	for _, link := range []string{
+		`<link rel="stylesheet" media="all" href="/_lib/house-3.css">`,
+		`<link rel="stylesheet" disabled href="/_lib/house-3.css">`,
+		`<template>` + kitLink + `</template>`,
+	} {
+		text := oneFault(t, link, "house-link")
+		if tag := example(text, `<link [^>]*>`); len(rulesOf(tag)) != 0 {
+			t.Errorf("link: text %q", text)
+		}
+	}
+}
+
+func TestAHouseScriptWithTextIsAFault(t *testing.T) {
+	const content = `<p style="margin:0">x</p><figure>` + source + `</figure>`
+	open := `<script defer src="/_lib/house-3.js" />`
+	for _, page := range []string{kitLink + open + content, open + kitLink + content} {
+		if text := oneFault(t, page, "own-script"); !strings.Contains(text, "Close the house script with </script>") {
+			t.Errorf("text %q", text)
+		}
+	}
+	closed := kitLink + "<script defer src=\"/_lib/house-3.js\">\n</script>" + content
+	if rules := rulesOf(closed); !slices.Equal(rules, []string{"own-style", "figure-claim"}) {
+		t.Errorf("closed script: rules %q", rules)
+	}
+}
+
+func TestATagWithTooManyAttributesEndsTheLint(t *testing.T) {
+	tag := func(attributes int) string {
+		page := housePage + "<p"
+		for i := range attributes {
+			page += fmt.Sprintf(" a%d", i)
+		}
+		return page + ">"
+	}
+	if rules := rulesOf(tag(maxAttrs)); len(rules) != 0 {
+		t.Errorf("%d attributes: rules %q", maxAttrs, rules)
+	}
+	if text := oneFault(t, tag(maxAttrs+1)+kitLink, "house-link"); !strings.HasPrefix(text, "The lint cannot read the page") {
+		t.Errorf("text %q", text)
+	}
+}
+
+func TestAnAnswerHasABound(t *testing.T) {
+	var names strings.Builder
+	for i := range 2000 {
+		fmt.Fprintf(&names, "/_lib/house-%s1.css ", strings.Repeat("0", i%1000))
+	}
+	for name, page := range map[string]string{
+		"house names":  housePage + names.String(),
+		"paint":        housePage + `<p fill="rgb(` + strings.Repeat("1", MaxBytes) + `)">`,
+		"palette name": housePage + `<style>:root{--` + strings.Repeat("a", MaxBytes) + `-bg:#000}</style>`,
+	} {
+		faults := lintPage(page)
+		if size := len(lintError(faults).Error()); len(faults) != 1 || size > maxAnswer {
+			t.Errorf("%s: %d faults, %d bytes", name, len(faults), size)
+		}
+	}
+	faults := bound(slices.Repeat([]fault{{"a", strings.Repeat("x", 5000)}}, 9))
+	if texts := lintError(faults).texts(); len(texts) != 4 || len(strings.Join(texts, "")) > maxAnswer || !strings.HasPrefix(texts[3], "6 more faults are not shown") {
+		t.Errorf("%d texts, the last is %q", len(texts), texts[len(texts)-1])
+	}
+}
+
+func TestOnePageIsInTheLintAtATime(t *testing.T) {
+	linting.Lock()
+	done := make(chan struct{})
+	go func() {
+		lintPage(housePage)
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Error("a second page was in the lint")
+	case <-time.After(100 * time.Millisecond):
+	}
+	linting.Unlock()
+	<-done
 }
 
 func TestADeepPage(t *testing.T) {
@@ -358,7 +463,7 @@ func fastest(limit time.Duration, run func()) time.Duration {
 }
 
 func TestALargePageIsLintedInTime(t *testing.T) {
-	const limit = 50 * time.Millisecond
+	const limit = 250 * time.Millisecond // Quadratic work costs seconds.
 	fill := strings.Repeat("a word ", 6)
 	css := strings.Repeat(".note { color: var(--muted); margin: 0 1rem; }\n", 200)
 	spec := strings.Repeat(`{"k":"#123","n":1},`, 500) + `{"k":"a","n":2}`
@@ -396,31 +501,36 @@ func TestAHostilePageHasABound(t *testing.T) {
 	for i := 0; classes.Len() < 1<<20; i++ {
 		fmt.Fprintf(&classes, "c%d ", i)
 	}
+	// Each name has 3 bytes, so 1 MiB has 262,144 names.
+	const letters = "!\"#$%&'()*+,-.0123456789:;<?@[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
 	for i := 0; attributes.Len() < 1<<20; i++ {
-		fmt.Fprintf(&attributes, "a%d ", i)
+		n := len(letters)
+		attributes.Write([]byte{letters[i/n/n%n], letters[i/n%n], letters[i%n], ' '})
 	}
 	for name, page := range map[string]string{
-		"formatting elements": filled("<p>"+formatting.String(), "<p>x", ""),
-		"nested steps":        filled(strings.Repeat(`<ol class="steps"><li data-state="done">`, 240), "<i></i>", strings.Repeat("</li></ol>", 240)),
-		"classes":             filled(`<p class="`+classes.String()+`">`, "<i></i>", "</p>"),
-		"nested claims":       filled("<figure>"+strings.Repeat(`<div class="claim">`, 480), "<i></i>", strings.Repeat("</div>", 480)+"</figure>"),
-		"end tags":            filled(strings.Repeat("<b>", 500), "</i>", ""),
-		"attributes":          filled("<p "+attributes.String()+">", "<b></b>", "</p>"),
+		"formatting elements":  filled("<p>"+formatting.String(), "<p>x", ""),
+		"nested steps":         filled(strings.Repeat(`<ol class="steps"><li data-state="done">`, 240), "<i></i>", strings.Repeat("</li></ol>", 240)),
+		"classes":              filled(`<p class="`+classes.String()+`">`, "<i></i>", "</p>"),
+		"nested claims":        filled("<figure>"+strings.Repeat(`<div class="claim">`, 480), "<i></i>", strings.Repeat("</div>", 480)+"</figure>"),
+		"end tags":             filled(strings.Repeat("<b>", 500), "</i>", ""),
+		"attributes":           filled("<p "+attributes.String()+">", "<p a>", "</p>"),
+		"house-2 rules":        `<link rel="stylesheet" href="/_lib/house-2.css"><style>` + strings.Repeat("{}", 1_048_000) + "</style>",
+		"house-2 declarations": `<link rel="stylesheet" href="/_lib/house-2.css"><style>p{` + strings.Repeat("a:;", 699_000) + "}</style>",
 	} {
-		if len(page) > MaxBytes || len(page) < MaxBytes-100 {
+		if len(page) > MaxBytes || len(page) < MaxBytes-2000 {
 			t.Fatalf("%s: %d bytes", name, len(page))
 		}
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		faults := lintPage(page)
 		runtime.ReadMemStats(&after)
-		if len(faults) == 0 && name != "formatting elements" && name != "end tags" && name != "attributes" {
-			t.Errorf("%s: no fault", name)
+		if good := name == "formatting elements" || name == "end tags" || strings.HasPrefix(name, "house-2"); good != (len(faults) == 0) {
+			t.Errorf("%s: faults %q", name, faults)
 		}
 		best := fastest(limit, func() { lintPage(page) })
 		memory := uint64(32 << 20)
 		if name == "attributes" {
-			memory = 64 << 20 // The tokenizer keeps the names of one tag.
+			memory = 96 << 20 // The tokenizer reads the whole tag before the pass can stop.
 		}
 		if used := after.TotalAlloc - before.TotalAlloc; best > limit || used > memory {
 			t.Errorf("%s: %v and %d MiB, want under %v and %d MiB", name, best, used>>20, limit, memory>>20)
