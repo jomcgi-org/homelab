@@ -1,4 +1,5 @@
 load("//bazel/tools/pytest:defs.bzl", "py_test")
+load("//projects/shared/design-system/kit:blocks.bzl", "kit_block_test")
 
 # The runbook server ships in a ConfigMap, not as a Bazel binary. Keep
 # Gazelle from making runbooks/ a package, which would break the labels below.
@@ -55,6 +56,27 @@ py_test(
     name = "runbook_actions_test",
     srcs = ["runbook_actions_test.py"],
     data = glob(["runbooks/*.json"]) + ["runbooks/server.py"],
+)
+
+py_test(
+    name = "runbook_page_test",
+    srcs = ["runbook_page_test.py"],
+    data = glob(["runbooks/*.json"]) + [
+        "kustomization.yaml",
+        "runbooks/server.py",
+        "runbooks/style.css",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+# The style of the pages holds a block of the house kit. This test fails when
+# the block differs from the sources of the kit.
+kit_block_test(
+    name = "runbook_style_block_test",
+    src = "runbooks/style.css",
 )
 
 exports_files(

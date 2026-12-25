@@ -27,7 +27,7 @@ FIRES_WITHOUT_DATA = {
 
 
 def state(alert, labels):
-    """The result that server.check shows, as one PromQL number."""
+    """The result of server.check, as one PromQL number."""
     book = APP["BOOKS"][alert]
     check = APP["bind"](book["check"], {key: [value] for key, value in labels.items()})
     good = f"({check}) {COMPARE[book['condition']]} {book['limit']}"
@@ -37,13 +37,13 @@ def state(alert, labels):
 
 @pytest.mark.parametrize(
     ("values", "result"),
-    [([], "Unknown"), (["0", "1"], "Pass"), (["1", "2"], "Fail")],
+    [([], "Unknown"), (["0", "1"], "Passed"), (["1", "2"], "Failed")],
 )
 def test_server_shows_the_result(values, result, monkeypatch):
     # state() repeats this decision in PromQL.
     rows = [{"metric": {}, "value": [0, value]} for value in values]
     monkeypatch.setitem(APP["check"].__globals__, "query", lambda expr: rows)
-    assert f">{result}" in APP["check"]({"condition": "le", "limit": 1}, "")
+    assert APP["check"]({"condition": "le", "limit": 1}, "")[0] == result
 
 
 def promtool(tmp_path, suite):

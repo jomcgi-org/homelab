@@ -201,7 +201,6 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 | Factory landing page (`projects/factory-landing/web/src/page.css`) | Names the Survey fonts but loads no font file. | P3, then into Roam in P4 |
 | Bosun notes viewer (`projects/factory/discord/notesview/static/notes.css`) | Hand-copied neutrals and a separate blue. | P3 |
 | Hindsight viewer (`projects/factory/discord/hindsightview/static/app.css`) | Hand-copied neutrals and Jasper; no focus outline on its fields. | P3 |
-| Runbook pages (`projects/home-cluster/platform/grafana/resources/runbooks/server.py`) | Hand-copied technical-drawing palette; capitals. | P3 |
 | Grimoire friends app (`projects/grimoire/web/friends/`) | Names the Survey fonts but loads no font file; blue tags and banners for information; 13 px small text. | P3 |
 | Grimoire corpus and join page (`projects/grimoire/`) | Two hand copies of the technical-drawing palette. | P3 |
 | Broker login and revert review pages (`projects/factory/broker/grant/`, `projects/factory/connector/cmd/connector/`) | No styles. | P3 |
