@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -14,7 +17,7 @@ import (
 // Memory is the server memory the bridge reads before a turn and writes
 // after it.
 type Memory interface {
-	Recall(ctx context.Context, guildID, query string) ([]string, error)
+	Recall(ctx context.Context, guildID string, scope RecallScope, query string) (Recalled, error)
 	Retain(ctx context.Context, guildID, channelID string, at time.Time, content string) error
 }
 
@@ -29,9 +32,9 @@ const RememberedTag = "kind:remembered"
 
 // Hindsight is the hindsight-discord REST API, called with the tenant key.
 // Each server has its own bank (discord-<guild_id>, HOME-162 contract rule
-// 8). Every retain carries its channel's tag. A recall reads the whole bank:
-// every channel of the server (Joe, 2026-11-26, HOME-162 comment 12817).
-// The bank and the tag come from the gateway event.
+// 8). Every retain carries its channel's tag. A recall reads the part of the
+// bank that its RecallScope names. The bank, the tag and the scope come from
+// the gateway, never from message text.
 type Hindsight struct {
 	BaseURL string
 	Key     func() (string, error)
@@ -55,11 +58,70 @@ func DocumentID(channelID string, at time.Time) string {
 	return "discord:" + channelID + ":" + at.UTC().Format(time.DateOnly)
 }
 
-// RecallRequest is the body of a recall. It has no tag filter, so Hindsight
-// returns the bank's memories and observations from every channel.
+// The kinds of a RecallScope. Each is a fixed word for the log.
+const (
+	scopeOpen    = "open"    // The channels that every member can read.
+	scopePrivate = "private" // The whole bank.
+	scopeOwn     = "own"     // The channel of the turn.
+)
+
+// RecallScope is the part of a server's bank that a turn recalls
+// (Places.turnScope). Only the kind scopePrivate reads the whole bank. Each
+// other scope without channels reads nothing, the zero RecallScope included.
+type RecallScope struct {
+	kind string
+	// channels are the channels and threads to read, the turn's own first.
+	channels []string
+}
+
+// maxRecallTags bounds the channel tags of one recall. A scope with more
+// channels loses the last ones, which hides memories and shows none.
+const maxRecallTags = 1000
+
+// tags are the channel tags that a recall of the scope sends.
+func (s RecallScope) tags() []string {
+	ids := s.channels[:min(len(s.channels), maxRecallTags)]
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, ChannelTag(id))
+	}
+	return out
+}
+
+// shows reports whether a memory with these tags is in the scope: it has a
+// channel, and no channel outside the scope. The memory viewer has the same
+// rule (hindsightview.Scope).
+func (s RecallScope) shows(tags []string) bool {
+	if s.kind == scopePrivate {
+		return true
+	}
+	shown := false
+	for _, t := range tags {
+		if id, ok := strings.CutPrefix(t, ChannelTag("")); ok {
+			if !slices.Contains(s.channels, id) {
+				return false
+			}
+			shown = true
+		}
+	}
+	return shown
+}
+
+// Recalled is what a recall gives a turn.
+type Recalled struct {
+	Memories []string
+	// Found counts the results of the store, and Removed those of them that
+	// were outside the scope.
+	Found, Removed int
+}
+
+// RecallRequest is the body of a recall. Hindsight reads the whole bank when it
+// has no tags.
 type RecallRequest struct {
-	Query     string `json:"query"`
-	MaxTokens int    `json:"max_tokens,omitempty"`
+	Query     string   `json:"query"`
+	MaxTokens int      `json:"max_tokens,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
+	TagsMatch string   `json:"tags_match,omitempty"`
 }
 
 // RetainItem is one retained exchange.
@@ -73,14 +135,23 @@ type RetainItem struct {
 	ObservationScopes [][]string `json:"observation_scopes"`
 }
 
-// NewRecall builds the recall for a server's bank.
-func NewRecall(query string, maxTokens int) RecallRequest {
-	return RecallRequest{Query: query, MaxTokens: maxTokens}
+// NewRecall builds the recall of a scope. A scope that reads nothing has no
+// request, because one without tags reads the whole bank: ok is false then.
+func NewRecall(scope RecallScope, query string, maxTokens int) (req RecallRequest, ok bool) {
+	req = RecallRequest{Query: query, MaxTokens: maxTokens}
+	if scope.kind == scopePrivate {
+		return req, true
+	}
+	if req.Tags = scope.tags(); len(req.Tags) == 0 {
+		return RecallRequest{}, false
+	}
+	req.TagsMatch = "any_strict"
+	return req, true
 }
 
 // NewRetain builds the retained exchange for a channel. Observations stay in
 // the channel's scope, so consolidation never merges facts from two
-// channels. The untagged recall still returns them.
+// channels, and a recall finds them by the channel's tag.
 func NewRetain(channelID string, at time.Time, content string) RetainItem {
 	tag := ChannelTag(channelID)
 	return RetainItem{
@@ -107,25 +178,40 @@ func NewFact(channelID, messageID string, at time.Time, content string) RetainIt
 	return item
 }
 
-// Recall returns the server's memories for query, from every channel.
-func (h *Hindsight) Recall(ctx context.Context, guildID, query string) ([]string, error) {
+// Recall returns the memories of a scope of the server's bank for query. It
+// checks the tags of each result again, because a fault in the store's filter
+// would show a closed channel. A failed recall gives no memory.
+// invariant: HOME-2681-1
+func (h *Hindsight) Recall(ctx context.Context, guildID string, scope RecallScope, query string) (Recalled, error) {
+	req, ok := NewRecall(scope, query, h.RecallTokens)
+	if !ok {
+		return Recalled{}, nil
+	}
 	if err := h.ensureBank(ctx, guildID); err != nil {
-		return nil, err
+		return Recalled{}, err
 	}
 	var out struct {
 		Results []struct {
-			Text string `json:"text"`
+			Text string   `json:"text"`
+			Tags []string `json:"tags"`
 		} `json:"results"`
 	}
-	req := NewRecall(query, h.RecallTokens)
 	if err := h.call(ctx, http.MethodPost, "/v1/default/banks/"+BankID(guildID)+"/memories/recall", req, &out); err != nil {
-		return nil, err
+		var se *StatusError
+		if errors.As(err, &se) {
+			// The body can repeat the query and the tags, and the bridge logs err.
+			err = fmt.Errorf("hindsight: recall: HTTP %d", se.Status)
+		}
+		return Recalled{}, err
 	}
-	texts := make([]string, 0, len(out.Results))
+	got := Recalled{Memories: make([]string, 0, len(out.Results)), Found: len(out.Results)}
 	for _, r := range out.Results {
-		texts = append(texts, r.Text)
+		if scope.shows(r.Tags) {
+			got.Memories = append(got.Memories, r.Text)
+		}
 	}
-	return texts, nil
+	got.Removed = got.Found - len(got.Memories)
+	return got, nil
 }
 
 // Retain appends an exchange to the channel's document for the day. It

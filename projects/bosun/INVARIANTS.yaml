@@ -104,6 +104,14 @@ invariants:
   - projects/factory/discord/artifacts/limits.go
   test: //projects/factory/discord/artifacts:artifacts_test
   state: live
+- id: HOME-2681-1
+  statement: A turn in a channel that every member of the server can read, or in a channel whose readers the bridge does not know, recalls no memory of a channel that not every member can read. The turn's own channel is the one exception, because who reads the answer can read that channel.
+  mechanism:
+  - projects/factory/discord/bridge.go
+  - projects/factory/discord/hindsight.go
+  - projects/factory/discord/places.go
+  test: //projects/factory/discord:discord_test
+  state: live
 - id: HOME-2683-1
   statement: Only a default turn that has a place gets an MCP server in its command, with the four artifact tools allowed by name. The server entry comes from a fixed map, never from Discord text.
   mechanism:

@@ -146,8 +146,8 @@ below for now:
   characters) and `from_you` when Bosun wrote it. A reply to Bosun's
   message starts a turn without the ping. The Joe-only gate still applies.
 - **Recall.** Each turn recalls from the bank of the message's own server,
-  and the prompt names the server and channel. There is no cross-server
-  recall.
+  and the prompt names the server and channel. The place of the turn sets which
+  channels it recalls (see "Artifacts"). There is no cross-server recall.
 - **Snapshots.** Each channel session that suspends writes its own
   snapshot under the Harness `snapshotPolicy` prefix, so storage grows
   with the number of channels Joe uses. Watch the `ate-snapshots` bucket
@@ -285,7 +285,7 @@ stateDiagram-v2
   the bridge ingests every message there, so a lost actor costs only
   Hermes' own session notes.
 - **Restore.** Order: `RevertSession` to the last snapshot; else a new
-  session generation whose first turn carries a server-wide recall. A
+  session generation whose first turn carries a recall. A
   weekly drill deletes the homelab session and checks that the next turn
   answers a question about last week from Hindsight.
 - **Suspend wedge.** A suspend over 30 s wedged sessions on kagent v1.0.1
@@ -1227,9 +1227,23 @@ channel, it says also that a call without `private` reaches only the files that
 every member can open. From a private place, it says that a file from the time when
 every member could read the channel can still be open to them.
 
-One point is open and must be closed before a turn gets the tools: a turn in an
-open channel recalls memories from each channel of the server, so that text can
-reach a page that all members can open.
+**What a turn recalls (HOME-2681).** Every member can open a page of an open
+channel, and text in a message can ask for a memory. So the scope of a recall
+follows the place of the turn (`Places.turnScope`), for each kind of turn:
+
+| Place of the turn | The recall reads |
+| --- | --- |
+| Open | Only memories of the channels and threads that every member can read now |
+| Private | The whole bank of the server |
+| Not known | Only memories of the channel of the turn |
+
+The bridge sends the scope as channel tags with `tags_match: any_strict`. It then
+checks the tags of each result again, and removes a memory with no channel tag or
+with the tag of a channel outside the scope. A scope without channels sends no
+request, because Hindsight reads the whole bank when a request has no tags. A
+request has at most 1,000 tags: the channel of the turn, then the open channels,
+then the open threads, each from new to old. The log line `recalled` has the kind
+of scope and the counts.
 
 **The limits of a server (HOME-2678).** Each server has two folders, and each
 folder has its own limits. So a server that is full does not stop another server,
@@ -1872,7 +1886,7 @@ the operator exception in `operator.go`; Joe checks it against HOME-162.
 | 2 | One dedicated model key for Bosun | One dedicated key per server agent, each with its own limit |
 | 3 | The agent has no tools; the bridge is the only Hindsight client | Per-server MCP allowlist, read-only by default; the agent recalls its own bank through the gateway |
 | 4 | A turn's context is the tagged message and its channel's memory | The server's persistent session also carries earlier turns in that server |
-| 5 | Recall reads one channel's tag (ingest already amended retain, HOME-833) | Recall is server-wide inside the server's bank (HOME-904). Decided: Joe chose this on 2026-11-26, told that it can show private-channel text to members who cannot see that channel |
+| 5 | Recall reads one channel's tag (ingest already amended retain, HOME-833) | Recall is server-wide inside the server's bank (HOME-904). Decided: Joe chose this on 2026-11-26, told that it can show private-channel text to members who cannot see that channel. Only a turn in a private place still has this scope. A turn in an open channel recalls only open channels, and a turn with no place only its own channel (HOME-2681) |
 | 6 | Replies ping nobody | Same |
 | 7 | User, guild and global turn limits | Same, plus a token and tool-call budget per turn |
 | 8 | Server allowlist; one bank per server | Same, plus one atespace and identity per server |

@@ -25,12 +25,12 @@ type fakeMemory struct {
 	retained []string // guild/channel: content
 }
 
-func (f *fakeMemory) Recall(_ context.Context, g, q string) ([]string, error) {
+func (f *fakeMemory) Recall(_ context.Context, g string, scope RecallScope, q string) (Recalled, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.recalls = append(f.recalls, g)
 	f.queries = append(f.queries, q)
-	return []string{"Earlier: the code word is heron."}, nil
+	return Recalled{Memories: []string{"Earlier: the code word is heron."}}, nil
 }
 
 func (f *fakeMemory) Retain(_ context.Context, g, c string, _ time.Time, content string) error {
@@ -181,8 +181,8 @@ func TestThePromptCarriesTheServerAndChannel(t *testing.T) {
 		`{"author":"ann","channel":{"name":"move plan","parent":"general"},"channel_id":"301","memories":["Earlier: the code word is heron."],"message":"and this thread?","sent_at":"2026-11-17T12:00:00Z","server":{"name":"homelab","description":"Joe's lab","member_count":7},"server_id":"200"}`,
 	}
 	for i, prompt := range agent.prompts {
-		if !strings.Contains(prompt, "earlier memories from any channel of this server") {
-			t.Errorf("prompt %d does not say memories come from any channel: %q", i, prompt)
+		if !strings.Contains(prompt, "earlier memories of this server and") {
+			t.Errorf("prompt %d does not say where the memories come from: %q", i, prompt)
 		}
 		if got := prompt[strings.Index(prompt, "{"):]; got != want[i] {
 			t.Errorf("prompt %d data = %s, want %s", i, got, want[i])

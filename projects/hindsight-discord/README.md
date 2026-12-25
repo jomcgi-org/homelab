@@ -26,8 +26,11 @@ from message text. The viewer chooses it from the URL path, and serves only the
 servers on its allowlist. The edge controls who opens each path. A server's
 members see only the memories of
 [channels that each member can read](../bosun/ARCHITECTURE.md#trust-boundaries-and-security-controls).
-Bosun's recall reads the server's whole bank, every channel
+For a turn in a channel that not every member can read, Bosun's recall reads the
+server's whole bank
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-162#comment-12817)).
+A turn in an open channel recalls only memories of open channels, and a turn in a
+channel that the bridge does not know recalls only memories of that channel.
 Tags alone do not authorize a caller.
 
 MCP takes only the recall token (HOME-909). `resources/bindings.py`, a

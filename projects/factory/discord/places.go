@@ -378,16 +378,11 @@ const (
 // member can reach a turn in a channel that is open.
 //
 // A change can be missing: a dead connection counts as live for up to about two
-// heartbeat intervals (Gateway).
+// heartbeat intervals (Gateway). p.mu is held.
 // invariant: HOME-2675-1
 // invariant: HOME-2675-2
 func (p *Places) turnPlace(guildID, channelID string) (place turnplace.Place, unknown string) {
-	if p == nil {
-		return turnplace.Place{}, unknownSession
-	}
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	if !p.live {
+	if p == nil || !p.live {
 		return turnplace.Place{}, unknownSession
 	}
 	pg, ok := p.guilds[guildID]
@@ -405,6 +400,41 @@ func (p *Places) turnPlace(guildID, channelID string) (place turnplace.Place, un
 		return turnplace.Place{Server: guildID, Channel: channelID, Private: true}, ""
 	}
 	return turnplace.Place{}, unknownChannel
+}
+
+// turnScope returns the place of a turn (turnPlace) and what the turn recalls,
+// from one read of the cache:
+//
+//   - In a channel that every member can read: the channels and threads that
+//     every member can read, the turn's own first.
+//   - In a private place: the whole bank.
+//   - With no place: the turn's own channel. Every member may read the answer,
+//     and who can read the answer can read that channel.
+//
+// invariant: HOME-2681-1
+func (p *Places) turnScope(guildID, channelID string) (place turnplace.Place, scope RecallScope, unknown string) {
+	if p != nil {
+		p.mu.RLock()
+		defer p.mu.RUnlock()
+	}
+	place, unknown = p.turnPlace(guildID, channelID)
+	switch {
+	case unknown != "":
+		scope.kind = scopeOwn
+		if channelID != "" {
+			scope.channels = []string{channelID}
+		}
+	case place.Private:
+		scope.kind = scopePrivate
+	default:
+		scope.kind, scope.channels = scopeOpen, []string{channelID}
+		for _, id := range p.guilds[guildID].openChannels(guildID) {
+			if id != channelID {
+				scope.channels = append(scope.channels, id)
+			}
+		}
+	}
+	return place, scope, unknown
 }
 
 // GuildNames is the public display name of one Discord server and its current
@@ -456,6 +486,8 @@ func (p *Places) Snapshot() PlacesSnapshot {
 	return out
 }
 
+// openChannels lists the channels that every member can read, then the threads
+// in them, each from new to old. p.mu is held.
 func (pg *placeGuild) openChannels(guildID string) []string {
 	out := []string{}
 	for id, c := range pg.channels {

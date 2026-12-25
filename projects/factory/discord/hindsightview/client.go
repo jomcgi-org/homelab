@@ -607,7 +607,8 @@ func (c *Client) ListDocuments(ctx context.Context, server string, scope Scope, 
 }
 
 // Recall calls Hindsight's read-only /memories/recall endpoint to show what a
-// recall of the scope finds for query. Bosun's own recall reads the whole bank.
+// recall of the scope finds for query. The scope of Bosun's own recall follows
+// the channel of its turn (Places.turnScope in the bridge).
 func (c *Client) Recall(ctx context.Context, server string, scope Scope, query string, maxTokens int) (RecallResult, error) {
 	if !c.Allowed(server) {
 		return RecallResult{}, ErrUnknownServer
