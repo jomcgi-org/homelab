@@ -12,6 +12,7 @@
     "subtitleFontSize": 14,
     "subtitlePadding": 6,
     "color": "#14181F",
+    "subtitleColor": "#14181F",
     "anchor": "start",
     "offset": 12
   },
@@ -27,7 +28,8 @@
     "tickColor": "#A9B8C9",
     "gridColor": "#DBE4EE",
     "labelPadding": 6,
-    "titlePadding": 10
+    "titlePadding": 8,
+    "labelSeparation": 8
   },
   "axisX": {
     "grid": false,
@@ -43,7 +45,22 @@
     "titleFontSize": 14,
     "labelColor": "#4D5663",
     "titleColor": "#4D5663",
-    "symbolType": "circle"
+    "symbolType": "circle",
+    "orient": "bottom",
+    "columns": 2,
+    "labelLimit": 125,
+    "titleLimit": 300,
+    "titleOrient": "top",
+    "layout": {
+      "bottom": {
+        "anchor": "start",
+        "direction": "vertical"
+      },
+      "top": {
+        "anchor": "start",
+        "direction": "vertical"
+      }
+    }
   },
   "header": {
     "labelFont": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",

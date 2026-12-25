@@ -37,7 +37,7 @@ about 550 px wide, where the same text reads near 20 px.
 | Input | Who keeps the width | How |
 | --- | --- | --- |
 | Table | The renderer | The widest columns wrap first. A column keeps 64 px of text. No number, no date and no word of 12 characters or fewer breaks inside. When the columns still do not fit, each row becomes a group of lines: its first cell is the title, and the name of the column stands before each other cell. |
-| Vega-Lite chart of one view or of layers | The renderer | `width` is that of the whole drawing, with its axes, legend and padding. A chart with no `width` gets 360 px, and a width over 380 becomes 380. `height` is that of the plot, 190 px when the chart has none. More than nine names on the y axis get 20 px each. A long title wraps. |
+| Vega-Lite chart of one view or of layers | The renderer | `width` is that of the whole drawing, with its axes, legend and padding. A chart with no `width` gets 380 px, and a width over 380 becomes 380. `height` is that of the plot, 190 px when the chart has none. More than nine names on the y axis get 20 px each. A long title wraps. The legend goes under the plot, in two columns when its names fit and else in one. A legend that the chart puts beside or in the plot keeps its place only when its names are short enough. |
 | Vega-Lite chart of more views | The agent | The renderer changes nothing. |
 | Mermaid | The agent | `mermaid.json` sets a tight spacing. The prompt asks for flowcharts from top to bottom with at most two nodes side by side. |
 | SVG | The agent | The renderer changes nothing. |
@@ -62,8 +62,13 @@ a phone in any other golden.
 | `sequence.mmd` | 450 | mmdr gives a participant 150 px or more, and 200 px to the next one |
 
 A sequence of three participants is 650 px wide, so its text reads near 7 px on a
-phone. mmdr draws the labels of a state diagram at 85% of the text size, 11.9 px.
-Such a diagram stays over the floor up to about 337 px of width.
+phone. The prompt asks for a numbered list or a table in place of a sequence or a
+gantt chart, unless someone asks for that diagram.
+
+One more limit has no golden: mmdr draws the labels of a state diagram at 85% of
+the text size, so 11.9 px. They read under 12 px on a phone when the diagram is
+wider than about 337 px. Two changes would fix it: a setting for that size in
+mmdr, or Mermaid text of 16 px, which makes every diagram wider.
 
 ### Raster scale
 
@@ -174,14 +179,15 @@ fails without a change. Look at each new PNG before you commit it.
 running service.
 
 Six Mermaid fixtures come from mermaid-rs-renderer's basic conformance cases;
-`busy.mmd` is a 15-node flowchart with an emoji label, `marked.mmd` has one node
-of each class, and `six-slices.mmd` is a pie with three grey slices.
+`busy.mmd` is a 15-node flowchart with an emoji label, `marked.mmd` has one
+node of each class, and `six-slices.mmd` is a pie with three grey slices.
 `five-series.json` and `titled-bar.json` show the series colours and the title
-face, and `wide-bar.json` asks for a width of 600 px. `capabilities.table.json`
-(posted to `/table`) is a capability matrix with emoji, and `symbols.table.json`
-pins the order of the font folders. `long-column.table.json` wraps one column,
-and `six-columns.table.json` drops to rows. Review the images when you change
-the engines, fonts or theme.
+face, `long-names.json` has a legend of long names, and `wide-bar.json` asks
+for a width of 600 px. `capabilities.table.json` (posted to `/table`) is a
+capability matrix with emoji, and `symbols.table.json` pins the order of the
+font folders. `long-column.table.json` wraps one column, and
+`six-columns.table.json` drops to rows. Review the images when you change the
+engines, fonts or theme.
 
 The Bazel target `//projects/factory/discord/render:image` packages the Rust
 server, native engines, fonts and theme. The published factory chart pins

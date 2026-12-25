@@ -24,6 +24,8 @@ const MIN_TEXT: f64 = 64.0;
 const WHOLE_WORD: usize = 12;
 // How much narrower each try to fit the columns is. It ends at MIN_TEXT.
 const CAP_STEP: f64 = 4.0;
+// How many caps there are, from MAX_TEXT to MIN_TEXT.
+const CAPS: usize = ((MAX_TEXT - MIN_TEXT) / CAP_STEP) as usize + 1;
 // The widest column of names in a table that drops to rows.
 const MAX_NAME: f64 = 120.0;
 
@@ -98,6 +100,8 @@ fn parse(body: &[u8]) -> Option<Table> {
 // width estimates a character's advance in Source Sans 3 at SIZE px, from the
 // wider of its weights 400 and 600. It errs wide, so text stays inside its cell.
 fn width(c: char) -> f64 {
+    #[cfg(test)]
+    tests::MEASURED.with(|count| count.set(count.get() + 1));
     let em = match c {
         '\u{200D}' | '\u{FE00}'..='\u{FE0F}' | '\u{0300}'..='\u{036F}' => 0.0,
         '\u{1F000}'..='\u{1FAFF}'
@@ -121,7 +125,7 @@ fn width(c: char) -> f64 {
     em * SIZE
 }
 
-fn text_width(text: &str) -> f64 {
+pub fn text_width(text: &str) -> f64 {
     text.chars().map(width).sum()
 }
 
@@ -168,7 +172,8 @@ pub fn wrap(text: &str, limit: f64) -> Vec<String> {
         for word in words(paragraph) {
             let needed = text_width(&word);
             if !line.is_empty() && used + width(' ') + needed <= limit {
-                line = line + " " + &word;
+                line.push(' ');
+                line += &word;
                 used += width(' ') + needed;
                 continue;
             }
@@ -176,14 +181,20 @@ pub fn wrap(text: &str, limit: f64) -> Vec<String> {
                 lines.push(std::mem::take(&mut line));
                 used = 0.0;
             }
+            if needed <= limit {
+                line = word;
+                used = needed;
+                continue;
+            }
             // Only a word that is wider than a line breaks inside.
             for c in word.chars() {
-                if needed > limit && used + width(c) > limit && !line.is_empty() {
+                let needed = width(c);
+                if used + needed > limit && !line.is_empty() {
                     lines.push(std::mem::take(&mut line));
                     used = 0.0;
                 }
                 line.push(c);
-                used += width(c);
+                used += needed;
             }
         }
         lines.push(line);
@@ -205,6 +216,26 @@ fn narrowest(text: &str) -> f64 {
         })
         .map(|word| text_width(&word))
         .fold(0.0, f64::max)
+}
+
+fn cap(n: usize) -> f64 {
+    MAX_TEXT - CAP_STEP * n as f64
+}
+
+// widest_cap returns the number of the first cap that fits, or count when
+// none of the first count caps does. It halves the caps each time, because
+// each try wraps the whole table.
+fn widest_cap(count: usize, fits: impl Fn(f64) -> bool) -> usize {
+    let (mut low, mut high) = (0, count);
+    while low < high {
+        let middle = (low + high) / 2;
+        if fits(cap(middle)) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    low
 }
 
 // limits returns the text width at which the cells of each column wrap, or
@@ -229,23 +260,25 @@ fn limits(table: &Table) -> Option<Vec<f64>> {
                 .fold(MIN_TEXT, f64::max)
         })
         .collect();
-    let caps = || (0..).map(|n| MAX_TEXT - CAP_STEP * f64::from(n));
     // Lower one cap for all columns until they fit, so the widest wrap first.
-    let mut limits = caps()
-        .take_while(|cap| *cap >= MIN_TEXT)
-        .map(|cap| floors.iter().map(|floor| floor.max(cap)).collect::<Vec<_>>())
-        .find(|limits| (0..columns).map(|n| taken(n, limits[n])).sum::<f64>() <= room)?;
+    let limit = |column: usize, cap: f64| floors[column].max(cap);
+    let shared = widest_cap(CAPS, |cap| {
+        (0..columns).map(|n| taken(n, limit(n, cap))).sum::<f64>() <= room
+    });
+    if shared == CAPS {
+        return None;
+    }
+    let mut limits: Vec<f64> = (0..columns).map(|n| limit(n, cap(shared))).collect();
     // Lines end before the cap, so give the room that is left to each column
     // in turn.
     let mut widths: Vec<f64> = (0..columns).map(|n| taken(n, limits[n])).collect();
     for n in 0..columns {
         let left = room - widths.iter().sum::<f64>() + widths[n];
-        let wider = caps()
-            .take_while(|cap| *cap > limits[n])
-            .find(|cap| taken(n, *cap) <= left);
-        if let Some(cap) = wider {
-            limits[n] = cap;
-            widths[n] = taken(n, cap);
+        let wider = (0..shared).take_while(|m| cap(*m) > limits[n]).count();
+        let widest = widest_cap(wider, |cap| taken(n, cap) <= left);
+        if widest < wider {
+            limits[n] = cap(widest);
+            widths[n] = taken(n, limits[n]);
         }
     }
     Some(limits)
@@ -415,6 +448,12 @@ fn draw_rows(table: &Table) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        // How many characters this thread measured.
+        pub static MEASURED: Cell<usize> = const { Cell::new(0) };
+    }
 
     #[test]
     fn draws_an_escaped_table() {
@@ -522,5 +561,55 @@ mod tests {
         assert!(drawing.contains(">1,204,331<"));
         table.rows.clear();
         assert!(draw_rows(&table).contains(">Service<"));
+    }
+
+    // The server draws a table with no deadline, so the layout must stay
+    // linear in the size of the request.
+    #[test]
+    fn the_largest_table_is_measured_a_fixed_number_of_times() {
+        // One pass a try: a search for all columns, then one for each column,
+        // and a few passes for the floors and the drawing. A pass measures a
+        // character three times: in its word, in its line and in the widest.
+        let tries = CAPS.ilog2() as usize + 1;
+        let most = 3 * (2 * tries + 5);
+        let mut largest = 0;
+        for (what, unit) in [
+            ("long words", "i"),
+            ("short words", "a "),
+            ("words of twelve", "abcdefghijkl "),
+            ("numbers", "1"),
+            ("lines", "a\n"),
+        ] {
+            for columns in [1, 2, 3, 4, 6, 12] {
+                // As many cells as the request can hold, each as long as it can be.
+                let bytes = crate::LIMIT - 1000;
+                let rows = (bytes / columns / 1010).clamp(1, MAX_ROWS);
+                for rows in [rows, MAX_ROWS] {
+                    let unit_bytes = unit.len() + unit.matches('\n').count();
+                    let units = (bytes / rows / columns - 4) / unit_bytes;
+                    let cell = unit.repeat(units.min(MAX_CELL_CHARS / unit.len()));
+                    let body = serde_json::json!({
+                        "columns": vec!["a"; columns],
+                        "rows": vec![vec![&cell; columns]; rows],
+                    });
+                    let body = body.to_string();
+                    assert!(body.len() <= crate::LIMIT);
+                    MEASURED.with(|count| count.set(0));
+                    let start = std::time::Instant::now();
+                    assert!(svg(body.as_bytes()).is_some());
+                    let passes = MEASURED.with(Cell::get) / (rows * columns * cell.len());
+                    println!(
+                        "{what}, {rows} x {columns} of {}, {} bytes: {passes} measures a character, {:?}",
+                        cell.len(),
+                        body.len(),
+                        start.elapsed()
+                    );
+                    assert!(passes <= most, "{what}, {rows} x {columns}: {passes} > {most}");
+                    largest = largest.max(passes);
+                }
+            }
+        }
+        // The cases reach both searches.
+        assert!(largest > 3 * tries);
     }
 }
