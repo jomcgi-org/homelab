@@ -153,15 +153,16 @@ test("each role has the value of the thread's scheme", async () => {
   const house = [...roles].map((match) => match.slice(1));
   const bridge = read(BRIDGE);
   for (const scheme of SCHEMES) {
+    const { variables } = HOSTS[scheme];
     const want = house.map(([name, value]) => {
-      const host = new RegExp(`^  ${name}: var\\(--(.*)\\);$`, "m").exec(
-        bridge,
-      );
+      // A value that reads the host: one variable, or a mix of two.
+      const [, host] =
+        new RegExp(`^  ${name}: (.*var\\(--.*);$`, "m").exec(bridge) ?? [];
       const pair = /^light-dark\((.*), (.*)\)$/.exec(value);
       return [
         name,
         host
-          ? HOSTS[scheme].variables[host[1]]
+          ? host.replace(/var\(--([\w-]+)\)/g, (_, each) => variables[each])
           : (pair?.[SCHEMES.indexOf(scheme) + 1] ?? value),
       ];
     });

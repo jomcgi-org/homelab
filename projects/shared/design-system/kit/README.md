@@ -116,9 +116,9 @@ that loads a file, and an output over 512,000 characters. A colourway goes on
 the figure, in `data-colourway`. Without script the table shows.
 
 The bridge, `t3-bridge.css` of the [token source](../README.md#generated-files),
-takes the ground, the text, the states and the font of the host. The other roles
-keep their two house values. `inline/frame.css` gives the neatline room, because
-a frame has no margin.
+takes the ground, the text, the states and the font of the host, and makes a
+hairline from its text colour. The other roles keep their two house values.
+`inline/frame.css` gives the neatline room, because a frame has no margin.
 
 ### Facts of the chat host
 
@@ -144,6 +144,10 @@ holds the two default themes for the tests.
 - **State words.** `--success`, `--warning` and `--destructive` are fills. On
   the light ground they have 2.5:1, 2.1:1 and 3.7:1. The bridge takes their
   `-foreground` colours, which have 4.9:1 or more.
+- **Hairline.** `--border` is for the panels of the host. In the dark theme it
+  has 1.07:1 on a card, so a gridline of that colour does not show. The bridge
+  mixes 12% of `--foreground` into `--card`. That has 1.26:1 on a card in the
+  light theme and 1.35:1 in the dark one.
 - **Gutter.** The same sheet sets `padding: 8px` on `html`, in no cascade layer.
 - **Text.** It also sets `font-size: 14px` on `html`. The kit sizes text in
   `rem`, so the bridge sets the root back to `100%`.

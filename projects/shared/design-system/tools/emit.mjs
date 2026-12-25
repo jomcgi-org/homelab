@@ -315,16 +315,18 @@ function mermaid(t) {
 // --- Adapter: inline frames inside a host that owns the page ground ----------
 // A role that is not here is a colour of the house: a new role is never lost.
 const BRIDGE = {
-  ground: "background",
-  surface: "card",
-  ink: "foreground",
-  ink2: "muted-foreground",
-  hairline: "border",
-  focus: "ring",
+  ground: "var(--background)",
+  surface: "var(--card)",
+  ink: "var(--foreground)",
+  ink2: "var(--muted-foreground)",
+  // The border of the host is for its panels. In its dark theme it has 1.07:1
+  // on a card, so a gridline of that colour does not show.
+  hairline: "color-mix(in srgb, var(--foreground) 12%, var(--card))",
+  focus: "var(--ring)",
   // The host has a fill and a text colour for a state. Ours is for words.
-  good: "success-foreground",
-  bad: "destructive-foreground",
-  warn: "warning-foreground",
+  good: "var(--success-foreground)",
+  bad: "var(--destructive-foreground)",
+  warn: "var(--warning-foreground)",
 };
 const bridgeCss = (
   d,
@@ -332,11 +334,12 @@ const bridgeCss = (
 ) => `/* Host bridge for a frame in a chat reply, direction "${id}".
    ${stamp}
 
-   The host owns the ground, the text, the hairlines, the focus ring, the words
-   of a state and the font. Each other role has its light and its dark value,
-   and follows the color-scheme that the host sets on the root. The rules here
-   are in no layer, so they win over the kit. They come after the sheet of the
-   host, so they win over that too.
+   The host owns the ground, the text, the focus ring, the words of a state and
+   the font. A hairline is a share of its text colour on its card, so that a
+   gridline shows in each theme. Each other role has its light and its dark
+   value, and follows the color-scheme that the host sets on the root. The
+   rules here are in no layer, so they win over the kit. They come after the
+   sheet of the host, so they win over that too.
 
    --font-mono has one name in the host and in the kit, so the host sets it.
    The host sets a root size of 14px. The kit sizes its text in rem, so the
@@ -344,9 +347,7 @@ const bridgeCss = (
 :root {
 ${Object.keys(d.light)
   .map((role) =>
-    BRIDGE[role]
-      ? `  ${kebab(role)}: var(--${BRIDGE[role]});`
-      : decls(d, [role]),
+    BRIDGE[role] ? `  ${kebab(role)}: ${BRIDGE[role]};` : decls(d, [role]),
   )
   .join("\n")}
 ${Object.keys(fonts)
