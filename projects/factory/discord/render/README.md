@@ -62,7 +62,9 @@ themes.
   violet, red.
 
 The image ships Inter 4.1 (text), Noto Color Emoji 2.051 (emoji) and DejaVu
-2.37 (fallback for other glyphs).
+2.37 (fallback for other glyphs). Both engines read `fonts.conf`, which the
+image has at `/etc/fonts/fonts.conf`. It names the three font folders in the
+order of the fallback, so an emoji comes from Noto before DejaVu.
 
 ## Engine choice
 
@@ -80,13 +82,43 @@ per line.
 
 ## Fidelity suite
 
-Run `python3 fidelity.py http://localhost:8080` against the running service.
-It posts every `goldens/*.mmd` and `goldens/*.json` and compares the result
-byte for byte with the PNG of the same name. Six Mermaid fixtures come from
-mermaid-rs-renderer's basic conformance cases; `busy.mmd` is a 15-node
-flowchart with an emoji label, and `capabilities.table.json` (posted to
-`/table`) is a capability matrix with emoji. Review the images when you change the
-engines, fonts or theme.
+`fidelity_test` unpacks the image and starts its server on a free loopback
+port, with the engines, the C library and the fonts of the image. It posts
+every `goldens/*.mmd` and `goldens/*.json` and compares the result byte for
+byte with the PNG of the same name. A failure names each PNG that differs. Run
+it hosted:
+
+```bash
+ci test -- //projects/factory/discord/render/...
+```
+
+To take new goldens, run this from the repository root. The hosted run takes
+your uncommitted changes with it. It writes each PNG that differs, or that a
+new case does not have yet, into `goldens/`:
+
+```bash
+source bazel/tools/ci/runner-resources.env
+log="$(mktemp)"
+bb remote --os=linux --arch=amd64 --container_image="$CI_RUNNER_IMAGE" --script='./bazel/sync/sync-all.sh
+bazel test //projects/factory/discord/render:fidelity_test --config=ci \
+  --remote_download_regex=".*/test.outputs/.*" || true
+cd bazel-testlogs/projects/factory/discord/render/fidelity_test/test.outputs
+echo PNG-BEGIN; tar -cz --mode=0644 *.png | base64; echo PNG-END
+' | tee "$log"
+sed '1,/PNG-BEGIN$/d; /^PNG-END/,$d' "$log" | base64 -d |
+  tar -xz -C projects/factory/discord/render/goldens
+```
+
+When no PNG differs, the run has no `test.outputs` folder, and the last command
+fails without a change. Look at each new PNG before you commit it.
+
+`python3 fidelity.py http://localhost:8080` runs the same cases against a
+running service.
+
+Six Mermaid fixtures come from mermaid-rs-renderer's basic conformance cases;
+`busy.mmd` is a 15-node flowchart with an emoji label, and
+`capabilities.table.json` (posted to `/table`) is a capability matrix with
+emoji. Review the images when you change the engines, fonts or theme.
 
 The Bazel target `//projects/factory/discord/render:image` packages the Rust
 server, native engines, fonts and theme. The published factory chart pins

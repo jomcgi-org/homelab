@@ -454,7 +454,12 @@ fn render(req: &mut Request, dir: &Path) -> Result<File, Failure> {
 }
 
 fn main() {
-    let server = Server::http("0.0.0.0:8080").expect("listen");
+    // The pod gives no argument. fidelity_test gives 127.0.0.1:0, which takes
+    // a free port, and reads the port from this line.
+    let address = std::env::args().nth(1);
+    let address = address.as_deref().unwrap_or("0.0.0.0:8080");
+    let server = Server::http(address).expect("listen");
+    println!("listening on {}", server.server_addr());
     // The private scratch volume and single worker bound simultaneous render cost.
     let dir = std::env::temp_dir().join(format!("render-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("create scratch directory");

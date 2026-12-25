@@ -2,10 +2,12 @@ load("@aspect_bazel_lib//lib:tar.bzl", "tar")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
 load("//bazel/tools/oci:apko_image.bzl", "apko_image")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
-# fidelity.py runs by hand against a live renderer (README.md), so it has no
-# Bazel target. Gazelle would generate a py_venv_binary without main.
+# fidelity.py also runs by hand against a live renderer (README.md). Gazelle
+# would generate a py_venv_binary without main.
 # gazelle:exclude fidelity.py
+# gazelle:exclude fidelity_test.py
 
 exports_files([
     "Cargo.lock",
@@ -67,6 +69,29 @@ pkg_tar(
     package_dir = "/usr/share/fonts/truetype/noto",
 )
 
+pkg_tar(
+    name = "font_config",
+    srcs = ["fonts.conf"],
+    mode = "0644",
+    package_dir = "/etc/fonts",
+)
+
+# Draws every golden with the server, the engines and the fonts of the image.
+py_test(
+    name = "fidelity_test",
+    srcs = [
+        "fidelity.py",
+        "fidelity_test.py",
+    ],
+    data = glob(["goldens/*"]) + [":image"],
+    env = {"IMAGE_LAYOUT": "$(rootpath :image)"},
+    imports = ["."],
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
 tar(
     name = "licenses",
     srcs = [
@@ -106,6 +131,7 @@ apko_image(
         ":emoji_fonts",
         ":fonts",
         ":inter_fonts",
+        ":font_config",
         ":licenses",
     ],
 )
