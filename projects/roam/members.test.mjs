@@ -351,45 +351,57 @@ test("the member rules on the pinned host", async (t) => {
     };
     const annGone = member("ann");
 
-    await t.test("without a revoke, an open connection stays", async () => {
+    await t.test("a request without a group has no access", async () => {
+      // GAP: the edge sends the groups only with a new request. A connection
+      // that is open when the group goes keeps its rights until the person makes
+      // a request with a token. `revoke-authentik` closes it.
       await refusedSignIn(annGone);
-      await closed(openSocket(port, annGone, annPage.token), WAIT_MS);
-      // GAP: the host checks the group only when a connection opens. This one
-      // keeps its rights until it closes. The plugin has no timer for it, and the
-      // edge route sets its timeouts to 0s. The removal job must cover that time.
       await setKey(annPage, alpha, "after", 1);
-      // GAP: a request that is no connection has no check of the group.
-      assert.equal(await tokenStatus(annGone, annPage.token), 200);
+
+      // The first request with the token takes the groups from that connection.
+      assert.equal(await tokenStatus(annGone, annPage.token), 401);
+      await forbidden(setKey(annPage, alpha, "after", 2));
+      await closed(openSocket(port, annGone, annPage.token), WAIT_MS);
+
+      // The token itself lives on, for a person who gets the group back.
+      assert.equal(await tokenStatus(ann, annPage.token), 200);
+      await setKey(annPage, alpha, "after", 3);
+    });
+
+    await t.test("the URL of a frame serves only its own person", async () => {
+      // A page opens a frame with a URL that has a token for one use.
+      const frameStatus = (headers) =>
+        annPage.run(async (ctx) => {
+          const widget = await widgetOf(ctx, alpha);
+          const { url } = await widget.frame({}, ctx);
+          return (await request(port, "GET", url, headers)).status;
+        });
+      assert.equal(await frameStatus(ann), 200);
+      assert.equal(await frameStatus(ben), 401);
+      assert.equal(await frameStatus(annGone), 401);
+      // That request took the groups, and this one gives them back.
+      await forbidden(frameStatus(ann));
+      assert.equal(await tokenStatus(ann, annPage.token), 200);
+    });
+
+    await t.test("a token serves only its own person", async () => {
+      assert.equal(await tokenStatus(ben, annPage.token), 401);
+      await closed(openSocket(port, ben, annPage.token), WAIT_MS);
     });
 
     await t.test("a person who keeps another group", async () => {
       const danPage = await open(dan);
-      const danLeft = member("dan", BETA);
-      // GAP: the groups change only at a sign-in, and a new connection with
-      // the old token is none. The host keeps an idle sign-in for 400 days.
-      const later = await open(danLeft, danPage.token);
-      await setKey(later, alpha, "dan", 1);
-      await signIn(port, danLeft);
+      await setKey(danPage, alpha, "dan", 1);
+      const later = await open(member("dan", BETA), danPage.token);
       for (const page of [later, danPage]) {
         await forbidden(setKey(page, alpha, "dan", 2));
+        await page.run((ctx) => widgetOf(ctx, beta));
       }
     });
 
-    await t.test("revoke-authentik ends nothing", async () => {
-      // GAP: the command of homelab.edgeauth fails on this host. It calls
-      // `self.get` while it runs, and the host permits that only at the start.
-      const answer = await serverCommand(dataRoot, "revoke-authentik", {
-        subject: "ann",
-      });
-      assert.equal(answer.kind, "failed");
-      assert.match(answer.error, /self\.get is valid only in the factory/);
-      await setKey(annPage, alpha, "after", 2);
-      assert.equal(await tokenStatus(ann, annPage.token), 200);
-    });
-
-    await t.test("the owner ends each sign-in of a person", async () => {
-      // GAP: a member makes a second sign-in with a device link. Its provider
-      // is `link`, so a revoke of the `authentik` identity does not name it.
+    await t.test("revoke-authentik ends each sign-in", async () => {
+      // A member makes a second sign-in with a device link. Its provider is
+      // `link`, so the `authentik` identity does not name it.
       const { url } = await annPage.run(async (ctx) => {
         const origin = ann.origin;
         return (await ctx.get(MySignIns, {})).linkDevice({ origin }, ctx);
@@ -400,18 +412,45 @@ test("the member rules on the pinned host", async (t) => {
       });
       const device = await open(ann, JSON.parse(redeemed.body).token);
 
-      const person = await personOf(annPage);
       const pages = [annPage, device];
       const ended = pages.map(({ socket }) => closed(socket, CLOSE_MS));
-      await adminPage.run(async (ctx) =>
-        (await ctx.get(PeopleSignIns, {})).endSignIns({ person }, ctx),
-      );
+      const revoke = async (subject) => {
+        const args = { subject };
+        const answer = await serverCommand(dataRoot, "revoke-authentik", args);
+        assert.notEqual(answer.kind, "failed", answer.error);
+        return JSON.stringify(answer);
+      };
+      assert.match(await revoke("ann"), /"revoked":"ann","known":true/);
       await Promise.all(ended);
       for (const { token } of pages) {
         assert.equal(await tokenStatus(ann, token), 401);
         await closed(openSocket(port, ann, token), WAIT_MS);
       }
       await refusedSignIn(annGone);
+      // The others stay signed in, and the answer shows a wrong subject.
+      assert.equal(await tokenStatus(ben, benPage.token), 200);
+      assert.match(await revoke("nobody"), /"known":false/);
+    });
+
+    await t.test("the owner ends each sign-in of a person", async () => {
+      const page = await open(ann);
+      const person = await personOf(page);
+      const ended = closed(page.socket, CLOSE_MS);
+      await adminPage.run(async (ctx) =>
+        (await ctx.get(PeopleSignIns, {})).endSignIns({ person }, ctx),
+      );
+      await ended;
+      assert.equal(await tokenStatus(ann, page.token), 401);
+    });
+
+    await t.test("a former administrator is no owner", async () => {
+      const eve = edgeHeaders({ user: "eve", groups: ["authentik Admins"] });
+      const token = await signIn(port, eve);
+      const eveLeft = member("eve", ALPHA);
+      assert.equal(await tokenStatus(eve, token), 200);
+      assert.equal(await tokenStatus(eveLeft, token), 401);
+      await closed(openSocket(port, eveLeft, token), WAIT_MS);
+      await refusedSignIn(eveLeft);
     });
   });
 
@@ -443,6 +482,11 @@ test("the member rules on the pinned host", async (t) => {
         });
       }
     }
+    await t.test("an encoded path does not pass the proxy", async () => {
+      for (const path of ["/_pi-roam/%69nvite/", "/_pi-roam/./invite/"]) {
+        assert.equal((await ask("POST", path)).status, 400);
+      }
+    });
     await t.test("no invite was used", async () => {
       await adminPage.run(async (ctx) => {
         const { list } = await ctx.get(InviteLinks, { workspace });
@@ -453,14 +497,6 @@ test("the member rules on the pinned host", async (t) => {
         );
       });
       await catPage.run((ctx) => forbidden(placeOf(ctx, alpha)));
-    });
-    await t.test("an encoded path passes the proxy", async () => {
-      // GAP: the proxy compares the path as sent, and the host decodes it. The
-      // pod alone does not hold this rule. It needs an invite that an
-      // administrator made.
-      const { status } = await ask("POST", "/_pi-roam/%69nvite/");
-      assert.equal(status, 200);
-      await setKey(catPage, alpha, "cat", 1);
     });
   });
 });

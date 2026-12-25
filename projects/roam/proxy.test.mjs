@@ -20,6 +20,7 @@ import {
   ensureGlobalAgentsFile,
   ensureGlobalPromptAssets,
   ensurePrivateSubdir,
+  isCanonicalPath,
   isInvitePath,
   isOwnerSignInPath,
   isWidgetFramePath,
@@ -73,6 +74,113 @@ test("path helpers classify widget frames and invite paths", () => {
   assert.equal(isInvitePath("/_pi-roam/invite/abc"), true);
   assert.equal(isInvitePath("/_p4/invite/abc"), true);
   assert.equal(isInvitePath("/_pi-roam/sign-in/authentik/"), false);
+});
+
+// The host reads each of these as another path than the proxy compares, or
+// refuses it.
+const NOT_CANONICAL = [
+  "/_pi-roam/%69nvite/",
+  "/_p4/%69nvite/",
+  "/_pi-roam/sign-in/%6fwne%72/",
+  "/_pi-roam/./invite/",
+  "/_pi-roam//invite/",
+  "//_pi-roam/invite/",
+  "/_pi-roam/foo/../sign-in/owner/",
+  "/_pi-roam/foo/%2e%2e/sign-in/owner/",
+  "/_pi-roam/invite#x",
+  "/_pi-roam\\invite/",
+  "/_pi-roam%2finvite/",
+  "/_pi-roam%5Cinvite/",
+  "/x/pi.html-widgets/%66rame/ws/w1/1",
+  "/x/..",
+  "/x/.",
+  "/x%00",
+  "/x%1F",
+  "/x%7f",
+  "/x%7E",
+  "/x%2D",
+  "/x%",
+  "/x%4",
+  "/x%zz",
+  "/x%ff",
+  "/%68ealthz",
+  "http://roam.jomcgi.dev/",
+  "*",
+];
+
+test("isCanonicalPath accepts one spelling of a path", () => {
+  for (const path of [
+    "/",
+    "/healthz",
+    "/_pi-roam/sign-in/authentik/",
+    "/x/pi.html-widgets/frame/ws/w1/1",
+    "/w/a%20b",
+    "/w/caf%C3%A9",
+    "/w/a%2541",
+    "/?route=%2Fw%2F1",
+    "/w/1?next=/../%69//x",
+  ]) {
+    assert.equal(isCanonicalPath(path), true, path);
+  }
+  for (const path of [...NOT_CANONICAL, "", "x", "/a b", "/a\tb", "/a\0b"]) {
+    assert.equal(isCanonicalPath(path), false, path);
+  }
+});
+
+test("proxy refuses a path that is not canonical before each other check", async (t) => {
+  const seen = [];
+  const upstream = http.createServer((req, res) => {
+    seen.push(req.url);
+    res.end("upstream");
+  });
+  upstream.on("upgrade", (req, socket) => {
+    seen.push(req.url);
+    socket.end("HTTP/1.1 101 Switching Protocols\r\n\r\n");
+  });
+  const upstreamPort = await listen(upstream);
+  t.after(() => upstream.close());
+  const proxy = createProxyServer({
+    publicHost: "roam.jomcgi.dev",
+    upstreamPort,
+    proxySecret: "secret",
+  });
+  const proxyPort = await listen(proxy);
+  t.after(() => proxy.close());
+
+  // Writes the path as it is. An HTTP client can change it.
+  const send = (path, host, upgrade) =>
+    new Promise((resolve, reject) => {
+      const connection = upgrade
+        ? "Connection: Upgrade\r\nUpgrade: websocket"
+        : "Connection: close";
+      const sock = net.connect(proxyPort, "127.0.0.1", () =>
+        sock.write(
+          `GET ${path} HTTP/1.1\r\nHost: ${host}\r\n${connection}\r\n\r\n`,
+        ),
+      );
+      let answer = "";
+      sock.setEncoding("utf8").on("data", (chunk) => {
+        answer += chunk;
+      });
+      sock.on("close", () => resolve(answer));
+      sock.on("error", reject);
+    });
+
+  for (const upgrade of [false, true]) {
+    for (const path of NOT_CANONICAL) {
+      for (const host of ["roam.jomcgi.dev", "evil.example"]) {
+        const answer = await send(path, host, upgrade);
+        assert.match(answer, /^HTTP\/1\.1 400 /, `${path} ${upgrade}`);
+        assert.match(answer, /\r\ncache-control: no-store\r\n/i, path);
+      }
+    }
+  }
+  assert.deepEqual(seen, []);
+
+  const query = "/?route=%2Fw%2F1";
+  assert.match(await send(query, "roam.jomcgi.dev", false), /^HTTP\/1\.1 200 /);
+  assert.match(await send(query, "roam.jomcgi.dev", true), /^HTTP\/1\.1 101 /);
+  assert.deepEqual(seen, [query, query]);
 });
 
 test("proxy enforces host, injects secret, blocks invites, and tightens widget CSP", async (t) => {
