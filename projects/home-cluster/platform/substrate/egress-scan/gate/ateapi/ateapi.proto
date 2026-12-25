@@ -1,8 +1,9 @@
 // A minimal subset of the Agent Substrate control API, for engine-gate.
 //
-// Source: github.com/jomcgi-org/substrate, branch fork/seed-slice1, commit
-// b6b0ec3e217c, file api/ateapi/v1/ateapi.proto (Apache License 2.0, The Agent
-// Substrate Authors). This file keeps only the messages that engine-gate
+// Source: github.com/jomcgi-org/substrate, commit
+// d2077e5332da5ec542503976c20f052690d3a1b6 (branch fork/v1.1.0),
+// file api/ateapi/v1/ateapi.proto (Apache License 2.0, The Agent Substrate
+// Authors). This file keeps only the messages that engine-gate
 // reads or writes, and drops every other field. The package, service and
 // method names and the field numbers are those of the source, so the wire
 // format is the same: the server ignores fields that this file leaves out, and
@@ -66,7 +67,7 @@ message ActorFork {
 
 message ActorStatus {
   ActorState state = 1;
-  ActorFork fork = 8;
+  ActorFork fork = 1000;
 }
 
 message Actor {

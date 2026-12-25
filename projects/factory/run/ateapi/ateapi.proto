@@ -2,7 +2,7 @@
 // Factory v2 runners.
 //
 // Source: github.com/jomcgi-org/substrate, commit
-// 92de8c14ecc2e47159cc8943a36573553b95a6cf (branch fork/seed-slice1, HOME-925),
+// d2077e5332da5ec542503976c20f052690d3a1b6 (branch fork/v1.1.0),
 // file api/ateapi/v1/ateapi.proto (Apache License 2.0, The Agent Substrate
 // Authors). Worker assignment and suspend/resume options follow the same file
 // in github.com/kagent-dev/substrate at 9607ac0332d8eb8742a4449373fcc1d1a9783890.
@@ -81,7 +81,10 @@ message WorkerAssignment {
 message ActorStatus {
   ActorState state = 1;
   WorkerAssignment worker_assignment = 2;
-  ActorFork fork = 8;
+  // Read v1.0.1 seeds until all API servers run v1.1.0, then remove legacy_fork.
+  // v1.1.0 uses field 8 for external_volumes, which this cluster leaves empty.
+  ActorFork legacy_fork = 8;
+  ActorFork fork = 1000;
 }
 
 message Actor {
