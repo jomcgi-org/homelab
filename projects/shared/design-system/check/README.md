@@ -63,6 +63,9 @@ for (const fault of faults) console.log(faultLine(fault));
 ```
 
 - `tick` has the same meaning as the option of the command.
+- `screens` is a number. The result then has `screens`: the page of each state,
+  cut into pictures of one window from the top, at most this many. Each has
+  `width`, `theme`, `index`, `of` (the windows of the page) and `png`.
 - `timeout` is the limit for each state in milliseconds. The default is 30,000.
   A page that passes it makes `checkPage` reject.
 - `now` is the time that the page reads, as a `Date`, a number or a text such as
@@ -72,6 +75,9 @@ for (const fault of faults) console.log(faultLine(fault));
   more than one page. Without it, each call starts and stops its own browser.
 - `artifactPolicy` in `policy.mjs` reads the policy from the text of the edge
   values file.
+
+When a state fails, the error has its `state`, and a `result` with the states
+before it. The `name` of the error is `TimeoutError` after a time limit.
 
 A Bazel test adds `//projects/shared/design-system/check` to its `data`.
 

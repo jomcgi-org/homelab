@@ -204,6 +204,23 @@ async function tallestBlank({ source, end }) {
   });
 }
 
+/** Runs in a blank page: the picture of a page, cut into windows from the top. */
+async function cutWindows({ source, width, height, most }) {
+  const image = new Image();
+  image.src = source;
+  await image.decode();
+  const of = Math.ceil(image.height / height);
+  return Array.from({ length: Math.min(of, most) }, (_, index) => {
+    const top = index * height;
+    const canvas = Object.assign(document.createElement("canvas"), {
+      width,
+      height: Math.min(height, image.height - top),
+    });
+    canvas.getContext("2d").drawImage(image, 0, -top);
+    return { index, of, png: canvas.toDataURL("image/png").split(",")[1] };
+  });
+}
+
 /** One fault for each check, kind of element and measured value. */
 function merge(faults) {
   const groups = new Map();
@@ -259,7 +276,7 @@ async function measure(context, lab, url, state, options, refused) {
   );
 
   let png;
-  if (state.phone || options.screenshots) {
+  if (state.phone || options.screenshots || options.screens) {
     // "initial" adds no style element, which a strict policy would refuse.
     png = await page.screenshot({ fullPage: true, caret: "initial" });
   }
@@ -279,6 +296,15 @@ async function measure(context, lab, url, state, options, refused) {
         limit: `${LIMITS.blank} px`,
       });
   }
+
+  const cut = options.screens
+    ? await lab.evaluate(cutWindows, {
+        source: `data:image/png;base64,${png.toString("base64")}`,
+        width: state.width,
+        height: state.height,
+        most: options.screens,
+      })
+    : [];
 
   const violations = await tools.evaluate((t) => t.violations());
   const late = [
@@ -324,6 +350,10 @@ async function measure(context, lab, url, state, options, refused) {
       CHECKS.flatMap((name) => all.filter((f) => f.check === name)),
     ),
     png,
+    screens: cut.map((one) => ({
+      ...one,
+      png: Buffer.from(one.png, "base64"),
+    })),
   };
 }
 
@@ -364,8 +394,11 @@ async function checkState(browser, lab, url, state, options) {
       timer = setTimeout(
         () =>
           reject(
-            new Error(
-              `the page passed the time limit of ${options.timeout} ms at ${state.width} px, ${state.theme}`,
+            Object.assign(
+              new Error(
+                `the page passed the time limit of ${options.timeout} ms at ${state.width} px, ${state.theme}`,
+              ),
+              { name: "TimeoutError" },
             ),
           ),
         options.timeout,
@@ -391,12 +424,16 @@ async function checkState(browser, lab, url, state, options) {
  * @param {string[]} [options.fonts] Families that must load.
  * @param {string} [options.tick] Selector of an axis tick label.
  * @param {boolean} [options.screenshots] Also return one PNG for each state.
+ * @param {number} [options.screens] Also cut the page of each state into
+ *   pictures of one window, from the top, at most this many.
  * @param {number} [options.timeout] Milliseconds for each state.
  * @param {string | number | Date} [options.now] The time that the page reads.
  *   Without it the page reads the clock of the machine.
  * @param {import("playwright-core").Browser} [options.browser] A browser from
  *   `launchBrowser`, for a caller that checks more than one page.
- * @returns {Promise<{faults: object[], screenshots: object[]}>}
+ * @returns {Promise<{faults: object[], screenshots: object[], screens: object[]}>}
+ *   When a state fails, the error has that `state`, and `result` with the
+ *   states before it.
  */
 export async function checkPage(
   html,
@@ -406,6 +443,7 @@ export async function checkPage(
     fonts = [],
     tick = ".tick",
     screenshots = false,
+    screens = 0,
     timeout = 30_000,
     now,
     browser,
@@ -420,16 +458,19 @@ export async function checkPage(
   try {
     labContext = await running.newContext();
     const lab = await labContext.newPage();
-    const result = { faults: [], screenshots: [] };
+    const result = { faults: [], screenshots: [], screens: [] };
     for (const state of STATES) {
       const { width, theme } = state;
-      const { faults, png } = await checkState(
-        running,
-        lab,
-        server.url,
-        state,
-        options,
-      );
+      const {
+        faults,
+        png,
+        screens: cut,
+      } = await checkState(running, lab, server.url, state, {
+        ...options,
+        screens,
+      }).catch((error) => {
+        throw Object.assign(error, { state: { width, theme }, result });
+      });
       result.faults.push(
         ...faults.map(({ check, ...rest }) => ({
           check,
@@ -438,10 +479,13 @@ export async function checkPage(
         })),
       );
       if (screenshots) result.screenshots.push({ width, theme, png });
+      result.screens.push(...cut.map((one) => ({ width, theme, ...one })));
     }
     return result;
   } finally {
-    await labContext?.close();
+    // It fails when the caller ended the browser. That must not hide the error
+    // of the state, or leave the server open.
+    await labContext?.close().catch(() => {});
     await server.close();
     if (!browser) await running.close();
   }
