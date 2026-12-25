@@ -1,11 +1,10 @@
-# One-time drain of every fork template, fork actor and seed before Agent
+# One-time drain of every fork template, fork actor and live seed before Agent
 # Substrate v1.1.0 (HOME-2496). ActorStatus.fork moved from protobuf field 8 to
 # field 1000, so the v1.1.0 API server cannot decode the stored fork actors.
 #
-# ArgoCD runs this PreSync hook while the old API server still serves. A failed
-# drain stops the sync before wave 0. After the drain, wave 0 rolls the control
-# plane and the pools, and the wave 5 provisioning Jobs create the templates
-# again. On v1.1.0 the hook finds the new API and does nothing.
+# PreSync drains live forks through the old API. It cannot delete orphaned
+# seeds. Postgres purges their non-running rows in wave -1 before wave 0
+# rolls the API server. Wave 5 recreates templates. On v1.1.0 this hook skips.
 #
 # The hook runs before each sync, so a sync needs an ate-api-server that
 # answers. If v1.1.0 does not start, or on a new cluster, the hook fails and
@@ -56,6 +55,7 @@ spec:
             - |
               import json
               import os
+              import re
               import subprocess
               import sys
               import time
@@ -163,7 +163,8 @@ spec:
                               if t.get("forkConfig") is not None
                           ]
                           templates_seen.update(templates)
-                          seeds, others = [], []
+                          blocking_seeds, others = [], []
+                          orphaned = set()
                           for space in atespaces:
                               for actor in items(
                                   "actors", "--preview", "get", "actors", "-a", space,
@@ -174,20 +175,30 @@ spec:
                                   fork = fork_of(actor)
                                   if fork is None and key not in templates_seen:
                                       continue
-                                  seed = (fork or {}).get("role") == "FORK_ROLE_SEED"
-                                  (seeds if seed else others).append(
-                                      (space, actor["metadata"]["name"])
-                                  )
-                          actors_seen.update(seeds + others)
-                          if not templates and not seeds and not others:
+                                  name = actor["metadata"]["name"]
+                                  if (fork or {}).get("role") != "FORK_ROLE_SEED":
+                                      others.append((space, name))
+                                  elif (
+                                      templates
+                                      or actor["status"].get("state") in {
+                                          "ACTOR_STATE_RUNNING", "ACTOR_STATE_RESUMING",
+                                      }
+                                      or not re.fullmatch(r"seed-[0-9a-f]{16}", name)
+                                  ):
+                                      blocking_seeds.append((space, name))
+                                  else:
+                                      orphaned.add((space, name))
+                          actors_seen.update(blocking_seeds + others)
+                          if not templates and not blocking_seeds and not others:
                               log(event="summary", drained_templates=len(templates_seen),
-                                  drained_actors=len(actors_seen), result="ok")
+                                  drained_actors=len(actors_seen - orphaned),
+                                  orphaned_seeds_for_postgres=len(orphaned), result="ok")
                               return
                           left = (
-                              f"templates={templates!r} actors={others!r} seeds={seeds!r}"
+                              f"templates={templates!r} actors={others!r} seeds={blocking_seeds!r}"
                           )
                           log(event="pass", templates=len(templates), actors=len(others),
-                              seeds=len(seeds))
+                              seeds=len(blocking_seeds), orphaned=len(orphaned))
                           # The API refuses to delete a seed. DeleteActorTemplate does it.
                           for space, name in others:
                               delete("actor", space, name)

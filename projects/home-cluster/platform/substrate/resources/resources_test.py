@@ -69,6 +69,26 @@ def _wave(doc: dict) -> int:
     return int(annotations.get("argocd.argoproj.io/sync-wave", "0"))
 
 
+def test_postgres_purges_orphaned_seeds_before_v110_api_rollout() -> None:
+    docs = _docs()
+    postgres = _one(docs, "StatefulSet", "postgres")
+    assert _wave(postgres) == -1
+    assert _wave(_one(docs, "Deployment", "ate-api-server")) == 0
+    containers = postgres["spec"]["template"]["spec"]["containers"]
+    (db,) = [c for c in containers if c["name"] == "postgres"]
+    script = db["lifecycle"]["postStart"]["exec"]["command"][-1]
+    seed = "name ~ '^seed-[0-9a-f]{16}$'"
+    assert (
+        "IF EXISTS (SELECT 1 FROM information_schema.tables "
+        "WHERE table_schema = 'substrate' AND table_name = 'actors') "
+        "AND NOT EXISTS (SELECT 1 FROM information_schema.tables "
+        "WHERE table_schema = 'substrate' AND table_name = 'external_volumes') THEN "
+        "DELETE FROM substrate.worker_assignments "
+        f"WHERE actor_uid IN (SELECT uid FROM substrate.actors WHERE {seed}); "
+        f"DELETE FROM substrate.actors WHERE {seed}; END IF;"
+    ) in " ".join(script.split())
+
+
 def _atelet(docs: list[dict]) -> dict:
     return _one(docs, "DaemonSet", "atelet")["spec"]["template"]["spec"]
 
