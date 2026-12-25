@@ -1,7 +1,8 @@
 /* Factory pages, in the site's design language (site.css): ink on a
  * near-white page, hairlines, soft corners. Blue is the one accent: it marks
- * work in review and keyboard focus, and nothing else. The pointer and the
- * part of a page an address names are marked in ink. Fills carry no text. */
+ * review and running work in the floor and its key, and keyboard focus. It
+ * marks no label. The pointer and the part of a page an address names are
+ * marked in ink. Fills carry no text. */
 .factory {
   overflow-wrap: anywhere;
 }
@@ -74,7 +75,6 @@
   font-weight: 600;
 }
 /* Supporting text: small and quiet. */
-.factory .state,
 .factory time,
 .factory summary,
 .factory .chart-note,
@@ -266,8 +266,8 @@
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
-/* The facts under a title: the state, then one sentence, at reading
- * size on one line with the state. */
+/* The facts under a title: the state, then one sentence at reading size, on
+ * one line with the state. */
 .factory .facts {
   margin: 0;
   color: var(--color-text-secondary);
@@ -275,10 +275,13 @@
 .factory .lead .link-rows {
   margin-top: 1rem;
 }
-.factory .facts .state {
-  margin-right: 0.5rem;
-  font-size: 1rem;
+/* The word of a state is ink, and the sentence beside it stays quiet. */
+.factory .facts:has(> [data-state]) {
   color: var(--color-text-primary);
+}
+.factory .facts > [data-state] ~ span {
+  margin-left: 0.5rem;
+  color: var(--color-text-secondary);
 }
 /* Where the issue stands, when its dates do not say. */
 .factory .standing {
@@ -365,17 +368,11 @@
   line-height: 1.4;
 }
 
-/* State: a small square and a word. Shipped is solid ink and in review is
- * solid blue. Working is a blue outline and stopped is a grey outline, so
- * shape tells the states apart as well as colour. */
-.factory .state {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-}
-.factory .state::before,
+/* The key of the floor: a small square and a word. Its squares equal the
+ * squares of the floor. Shipped is solid ink and in review is solid blue.
+ * Running is a blue outline and stopped is a grey outline, so shape tells the
+ * states apart as well as colour. A label of a state has the mark of the
+ * house kit, and no rule here. */
 .factory .floor-key li::before {
   content: "";
   flex: none;
@@ -384,32 +381,28 @@
   border-radius: var(--radius-inner);
   background: var(--factory-review);
 }
-.factory .state[data-state="Working"]::before,
 .factory .floor-key [data-state="Working"]::before {
   background: none;
   box-shadow: inset 0 0 0 2px var(--factory-review);
 }
-.factory .state[data-state="Shipped"]::before,
 .factory .floor-key [data-state="Shipped"]::before,
-.factory .state[data-state="In merge queue"]::before,
 .factory .floor-key [data-state="In merge queue"]::before {
   background: var(--color-text-primary);
 }
-.factory .state[data-state="In merge queue"]::before,
 .factory .floor-key [data-state="In merge queue"]::before {
   opacity: 0.55;
 }
-.factory .state[data-state="Stopped"]::before,
 .factory .floor-key [data-state="Stopped"]::before {
   background: none;
   box-shadow: inset 0 0 0 2px var(--factory-stopped);
 }
+/* An issue that did not load is an empty place, here and in the floor. */
 .factory .floor-key [data-state="unread"]::before {
   background: none;
-  box-shadow: inset 0 0 0 1px var(--factory-stopped);
+  box-shadow: inset 0 0 0 1px var(--color-border);
 }
 
-/* The floor: a square for each issue, marked as the states are above. */
+/* The floor: a square for each issue, marked as in the key above. */
 /* Columns fill top to bottom (Pages.tsx sets the row count), so the newest
  * squares are on the right. */
 .factory .floor-grid {
@@ -446,10 +439,13 @@
 .factory .floor-grid a[data-state="In merge queue"] {
   opacity: 0.55;
 }
-.factory .floor-grid a[data-key]:not([data-state]),
 .factory .floor-grid a[data-state="Stopped"] {
   background: none;
   box-shadow: inset 0 0 0 2px var(--factory-stopped);
+}
+.factory .floor-grid a[data-key]:not([data-state]) {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--color-border);
 }
 /* Pointing at a count in the key picks its squares out of the grid. */
 .factory
@@ -484,6 +480,7 @@
   gap: 0.15rem;
   width: max-content;
   max-width: min(22rem, 80vw);
+  color: var(--color-text-primary);
   font-size: 0.875rem;
   line-height: 1.45;
 }
@@ -494,12 +491,6 @@
 .floor-card .key {
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
-  color: var(--color-text-secondary);
-}
-.floor-card .state {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
   color: var(--color-text-secondary);
 }
 .factory .floor-key {
@@ -778,8 +769,11 @@
   gap: 1rem;
   white-space: nowrap;
 }
-.factory .record-meta .state {
-  min-width: 6.5rem;
+/* The state has one width, so the marks of a list share an edge. */
+.factory .record-meta:has(> [data-state]) {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-template-columns: minmax(6.5rem, auto);
 }
 /* The work browser: the search, the order and the states stay under the
  * factory's bar while the list scrolls. */
@@ -1311,7 +1305,6 @@
   .factory .floor-grid a[data-state="Working"] {
     box-shadow: inset 0 0 0 1.5px var(--factory-review);
   }
-  .factory .floor-grid a[data-key]:not([data-state]),
   .factory .floor-grid a[data-state="Stopped"] {
     box-shadow: inset 0 0 0 1.5px var(--factory-stopped);
   }
@@ -1380,8 +1373,8 @@
     top: 0.6rem;
     right: 0;
   }
-  .factory .record-meta .state {
-    min-width: 0;
+  .factory .record-meta:has(> [data-state]) {
+    grid-template-columns: auto;
   }
   .factory .timeline {
     padding-inline: 1rem;

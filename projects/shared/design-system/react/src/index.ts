@@ -3,4 +3,4 @@ import "./parts.css";
 
 export { type Fact, Foot } from "./Foot.tsx";
 export { State } from "./State.tsx";
-export type { StateKey } from "./states.ts";
+export { type StateKey, WORDS } from "./states.ts";

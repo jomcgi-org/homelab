@@ -1,7 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { Foot, State } from "../src/index.ts";
-import { type StateKey, WORDS } from "../src/states.ts";
+import { Foot, State, type StateKey, WORDS } from "../src/index.ts";
 import { kitStates } from "./files.ts";
 import { FACTS, FOOT_MARKUP, stateMarkup } from "./parts.tsx";
 

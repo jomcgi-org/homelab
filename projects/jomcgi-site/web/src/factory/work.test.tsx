@@ -133,6 +133,9 @@ it("counts each state and the issues that could not be read", () => {
 it("names a list of results and knows the work browser's address", () => {
   expect(queryName(readQuery(""))).toBe("All issues");
   expect(queryName(readQuery("?state=shipped"))).toBe("Shipped");
+  // The address has the name of the story, and the reader sees the kit's.
+  expect(queryName(readQuery("?state=working"))).toBe("Running");
+  expect(queryName(readQuery("?state=in-merge-queue"))).toBe("Merging");
   expect(queryName(readQuery("?state=shipped&q=x"))).toBe("Search results");
   expect(queryName(readQuery("?state=unread"))).toBe(
     "Issues that did not load",

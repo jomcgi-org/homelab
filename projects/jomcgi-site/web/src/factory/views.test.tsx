@@ -53,14 +53,14 @@ it("counts the overview's headline, floor key and lists from the one index", asy
     item.querySelector("a")?.getAttribute("href"),
   ]);
   expect(key).toEqual([
-    ["1 Working", "/factory/work?state=working"],
+    ["1 Running", "/factory/work?state=working"],
     ["1 In review", "/factory/work?state=in-review"],
-    ["1 In merge queue", "/factory/work?state=in-merge-queue"],
+    ["1 Merging", "/factory/work?state=in-merge-queue"],
     ["1 Shipped", "/factory/work?state=shipped"],
     ["1 Stopped", "/factory/work?state=stopped"],
   ]);
   // The two lists show the same counts as the key.
-  const working = screen.getByRole("region", { name: "Working now" });
+  const working = screen.getByRole("region", { name: "Running now" });
   expect(working.querySelector(".count")?.textContent).toBe("1");
   expect(hrefs(working.querySelectorAll("a.record"))).toEqual([
     "/factory/issues/DEMO-101",
@@ -112,7 +112,7 @@ it("links a long overview list to the work browser's list of that state", async 
     updatedAt: at(number),
   }));
   render(<Pages snapshot={{ ...snapshot, index }} path="/factory" />);
-  const working = screen.getByRole("region", { name: "Working now" });
+  const working = screen.getByRole("region", { name: "Running now" });
   // The sample is the latest four.
   expect(hrefs(working.querySelectorAll("a.record"))).toEqual([
     "/factory/issues/DEMO-306",
@@ -122,7 +122,7 @@ it("links a long overview list to the work browser's list of that state", async 
   ]);
   expect(
     within(working)
-      .getByRole("link", { name: /All 7 working issues/ })
+      .getByRole("link", { name: /All 7 running issues/ })
       .getAttribute("href"),
   ).toBe("/factory/work?state=working");
   expect(screen.getByText("No issue has shipped yet.")).toBeDefined();
