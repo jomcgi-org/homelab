@@ -6,7 +6,7 @@ import json
 import logging
 import os
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -39,6 +39,13 @@ STATES = {
 
 TRACKER_CLOSED = {"completed": "Shipped", "canceled": "Stopped"}
 
+# Factory v1 stopped, so the story says that its data is old until HOME-2498 adds v2.
+LATE_AFTER = timedelta(hours=48)
+LATE_NOTICE = (
+    "The newest work in this data is from {date}. "
+    "Newer work of the factory is not published here yet."
+)
+
 
 def timestamp(value):
     if isinstance(value, str):
@@ -50,6 +57,23 @@ def timestamp(value):
         .isoformat(timespec="milliseconds")
         .replace("+00:00", "Z")
     )
+
+
+def late_notice(issues, now):
+    """Return the notice for a story whose newest event is old, else "".
+
+    The notice holds fixed words and one UTC date. It takes no text from an
+    issue, the board or a model.
+    """
+    events = [
+        datetime.fromisoformat(event["at"])
+        for issue in issues.values()
+        for event in issue["timeline"]
+    ]
+    if not events or now - max(events) <= LATE_AFTER:
+        return ""
+    newest = max(events)
+    return LATE_NOTICE.format(date=f"{newest.day} {newest:%B %Y}")
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -420,6 +444,9 @@ def main():
             lambda facts: narrative.invoke(url, facts, now.isoformat()),
             gitleaks,
         )
+    # After the narrative, so that no model answer sets the notice.
+    story, _, issues, _ = docs
+    story["notice"] = late_notice(issues, now)
     publish(
         s3,
         os.environ["BUCKET"],

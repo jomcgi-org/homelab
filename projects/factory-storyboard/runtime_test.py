@@ -1,13 +1,17 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 from contextlib import closing, nullcontext
+from functools import partial
 from pathlib import Path
 import sys
 import types
+from unittest.mock import MagicMock
+
 import pytest
 from jsonschema import Draft7Validator
 
@@ -554,9 +558,129 @@ def test_cycle_with_itsaplan_key_reads_the_board(monkeypatch):
 
 
 @pytest.fixture
+def full_cycle(monkeypatch):
+    """Run main with the deployed flags at a given time. Return what it wrote."""
+    for name, value in {
+        "ITSAPLAN_KEY": "key",
+        "PUBLIC_PROJECT": "HOME",
+        "DATABASE_URL": "database",
+        "AWS_ENDPOINT_URL": "store",
+        "BUCKET": "bucket",
+        "PUBLISH_REVIEW_DETAIL": "true",
+        "PUBLISH_USAGE_STATS": "false",
+    }.items():
+        monkeypatch.setenv(name, value)
+    for name in ("STORYBOARD_AGENT_URL", "PUBLISH_ISSUE_INDEX"):
+        monkeypatch.delenv(name, raising=False)
+
+    s3 = MagicMock()
+    s3.exceptions.NoSuchKey = KeyError
+    s3.get_object.side_effect = KeyError
+    s3.get_paginator.return_value.paginate.return_value = []
+    for name in ("boto3", "psycopg", "psycopg.rows"):
+        module = types.ModuleType(name)
+        module.client = lambda *args, **kwargs: s3
+        module.connect = MagicMock()
+        module.dict_row = None
+        monkeypatch.setitem(sys.modules, name, module)
+
+    # The last scan covers every object, so it must see the notice.
+    scanned = []
+
+    def scan(bodies):
+        scanned[:] = bodies
+        return set()
+
+    monkeypatch.setattr(
+        runtime, "documents", partial(runtime.documents, scan=no_secrets)
+    )
+    monkeypatch.setattr(runtime, "publish", partial(runtime.publish, scan=scan))
+
+    def run(at, items):
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return at.astimezone(tz)
+
+        monkeypatch.setattr(runtime, "datetime", Clock)
+        monkeypatch.setattr(runtime, "read_board", lambda key: (PROJECT, items))
+        runtime.main()
+        written = {
+            call.kwargs["Key"]: call.kwargs["Body"]
+            for call in s3.put_object.call_args_list
+        }
+        assert sorted(scanned) == sorted(written.values())
+        schema = json.loads(
+            (Path(__file__).parent / "schema/v1/snapshot.schema.json").read_text()
+        )
+        for body in written.values():
+            Draft7Validator(schema).validate(json.loads(body))
+        manifest = json.loads(written["manifest.json"])
+        assert datetime.fromisoformat(manifest["generatedAt"]) == at
+        return json.loads(written[manifest["story"]])
+
+    return run
+
+
+def late(date):
+    return (
+        f"The newest work in this data is from {date}. "
+        "Newer work of the factory is not published here yet."
+    )
+
+
+@pytest.mark.parametrize(
+    "age, notice",
+    [(47, ""), (48, ""), (49, late("2 November 2026"))],
+)
+def test_story_says_when_its_newest_event_is_old(monkeypatch, full_cycle, age, notice):
+    Store(monkeypatch, [(4, "s", "t", OPENED, "Reply")], merged_at=FINISHED)
+    story = full_cycle(FINISHED + timedelta(hours=age), board((4, 1, [])))
+    assert story["notice"] == notice
+    if notice:
+        assert re.fullmatch(r"[A-Za-z0-9 .]+", notice)
+        assert re.findall(r"\d+", notice) == ["2", "2026"]
+
+
+@pytest.mark.parametrize(
+    "age, notice",
+    [(47, ""), (49, late("3 November 2026"))],
+)
+def test_newest_event_can_be_a_review_of_any_issue(
+    monkeypatch, full_cycle, age, notice
+):
+    # 01:00 on 4 November in the source zone is 23:00 on 3 November in UTC.
+    reviewed = datetime(2026, 11, 4, 1, tzinfo=timezone(timedelta(hours=2)))
+    verdict = dict(
+        pr_number=10,
+        head_sha="a",
+        conclusion="failure",
+        title="1 blocking finding",
+        summary="Guard it.",
+        completed_at=reviewed,
+        review_round=1,
+    )
+    # HOME-4 sorts first and holds the review. HOME-5 has older events only.
+    Store(monkeypatch, [], merged_at=FINISHED, verdicts=[(4, verdict)])
+    story = full_cycle(reviewed + timedelta(hours=age), board((4, 1, []), (5, 1, [])))
+    assert story["notice"] == notice
+
+
+def test_story_without_an_issue_has_no_notice(monkeypatch, full_cycle):
+    Store(monkeypatch, [])
+    assert full_cycle(FINISHED, board())["notice"] == ""
+
+
+def test_model_answer_cannot_set_the_notice():
+    answer = dict(headline="Ready", narrative=["Done."], chapters={})
+    runtime.narrative.validate(answer, {}, {})
+    with pytest.raises(ValueError, match="invalid story fields"):
+        runtime.narrative.validate(dict(answer, notice="Done."), {}, {})
+
+
+@pytest.fixture
 def narrative_cycle():
     from io import BytesIO
-    from datetime import timedelta
 
     class Store:
         exceptions = types.SimpleNamespace(NoSuchKey=KeyError)
