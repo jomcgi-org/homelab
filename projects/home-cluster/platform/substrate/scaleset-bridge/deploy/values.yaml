@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.17.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.6.0.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -225,11 +225,12 @@ tagRefresh:
   tagWait: "5m"
   scheduleTimeout: "15m"
   activeDeadlineSeconds: 4500
-  # Native cold-queue gate (ate-ci-runner 0.5.17): counts active runner actors
-  # directly in Substrate and allows a refresh at <= 5 active runners (leaving
-  # >= 2 of 7 slots free alongside the 4 warm standbys), or forces a refresh
-  # once the newest ready tag exceeds 45m so sustained PR bursts never starve
-  # trusted Action Cache freshness.
+  # Native cold-queue gate (ate-ci-runner 0.6.0): sums live local active runner
+  # actors in Substrate with any sibling releases sharing the pool via
+  # Prometheus, allowing a refresh at <= 5 active runners (leaving >= 2 of 7
+  # slots free alongside the 4 warm standbys), or forcing a refresh once the
+  # newest ready tag exceeds 45m so sustained PR bursts never starve trusted
+  # Action Cache freshness.
   coldQueue:
     enabled: true
     maxIdleRunners: 5

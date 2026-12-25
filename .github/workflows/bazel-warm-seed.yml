@@ -33,10 +33,7 @@ concurrency:
 
 env:
   IMAGE_REPO: ghcr.io/jomcgi-org/homelab/bazel-seed
-  UBUNTU_BASE: ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
-  ATE_CI_RUNNER_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner@sha256:ccda4c898bd11caafedbff9e94468a0a3c749a98fe50a73e3b770b088e7f31fd
-  ACTIONS_RUNNER_VERSION: 2.339.1
-  ACTIONS_RUNNER_SHA256: 54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
+  ATE_CI_RUNNER_BASE_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner-base:v0.6.0@sha256:fb65e063a9f1b8b35ff09f4bec43dd2b3fd4a5ff855284f02dfc3fdba0c03f07
   RUNTIME_SCHEMA_VERSION: v4-repo-warm
 
 jobs:
@@ -77,10 +74,6 @@ jobs:
           echo "${expected_sha}  ${ctx}/bazel" | sha256sum -c --quiet
           chmod 0755 "${ctx}/bazel"
 
-          runner_url="https://github.com/actions/runner/releases/download/v${ACTIONS_RUNNER_VERSION}/actions-runner-linux-x64-${ACTIONS_RUNNER_VERSION}.tar.gz"
-          curl -fsSL -o "${ctx}/actions-runner.tar.gz" "${runner_url}"
-          echo "${ACTIONS_RUNNER_SHA256}  ${ctx}/actions-runner.tar.gz" | sha256sum -c --quiet
-
           # Immutable bootstrap shim: syncs /ws to TARGET_REVISION and execs the
           # repository's bazel-warm.sh so warm-script edits never rebuild this image.
           cat > "${ctx}/bazel-warm.sh" <<'SHIM'
@@ -119,34 +112,25 @@ jobs:
           chmod 0755 "${ctx}/bazel-warm.sh"
 
           cat > "${ctx}/Dockerfile" <<EOF
-          FROM ${ATE_CI_RUNNER_IMAGE} AS agent
-
-          FROM ${UBUNTU_BASE}
+          FROM ${ATE_CI_RUNNER_BASE_IMAGE}
           LABEL org.opencontainers.image.source="https://github.com/jomcgi-org/homelab" \
                 org.opencontainers.image.revision="${head_sha}" \
                 dev.jomcgi.bazel-seed.schema="${RUNTIME_SCHEMA_VERSION}" \
                 dev.jomcgi.bazel-seed.bazel-version="${bazel_version}"
           RUN apt-get update -qq && \
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-                bash bzip2 ca-certificates curl file git jq libicu74 libkrb5-3 libssl3t64 libstdc++6 patch python3 unzip xz-utils zlib1g zstd && \
-              rm -rf /var/lib/apt/lists/* && \
-              git config --system --add safe.directory '*'
-          COPY --from=agent /ko-app/ate-ci-runner /usr/local/bin/ate-ci-runner
+                bzip2 file patch python3 && \
+              rm -rf /var/lib/apt/lists/*
           COPY bazel /usr/local/bin/bazel
           RUN HOME=/tmp /usr/local/bin/bazel \
                 --install_base=/bazel-install \
                 --output_user_root=/tmp/bazel-extract \
                 version && \
               rm -rf /tmp/bazel-extract && \
-              chmod -R a+rX /bazel-install
-          COPY actions-runner.tar.gz /tmp/actions-runner.tar.gz
-          RUN mkdir -p /opt/actions-runner /ws /bazel-out && \
-              tar -xzf /tmp/actions-runner.tar.gz -C /opt/actions-runner && \
-              rm -f /tmp/actions-runner.tar.gz && \
-              chown -R 0:0 /opt/actions-runner /ws /bazel-out && \
-              chmod -R u+rwX,go+rX /opt/actions-runner && \
-              chmod 0755 /ws /bazel-out && \
-              DOTNET_EnableDiagnostics=0 /opt/actions-runner/bin/Runner.Listener --version
+              chmod -R a+rX /bazel-install && \
+              mkdir -p /ws /bazel-out && \
+              chown -R 0:0 /ws /bazel-out && \
+              chmod 0755 /ws /bazel-out
           COPY --chmod=0755 bazel-warm.sh /usr/local/bin/bazel-warm.sh
           WORKDIR /ws
           ENTRYPOINT ["/usr/local/bin/ate-ci-runner", "agent", "--workspace=/ws", "--warm-cmd=/usr/local/bin/bazel-warm.sh"]
