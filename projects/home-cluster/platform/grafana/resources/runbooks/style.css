@@ -1197,6 +1197,14 @@
   margin-bottom: calc(var(--u) * 1);
 }
 
+/* A full value is long, so its mark can stand on the line above it. */
+.table td:has(> .full) {
+  white-space: normal;
+}
+.full {
+  white-space: nowrap;
+}
+
 .page > .actions {
   margin-top: calc(var(--u) * 8);
 }
@@ -1213,6 +1221,10 @@
 .book > .code-box + :is(p, ol),
 .book li + li {
   margin-top: calc(var(--u) * 5);
+}
+/* The spaces and the indent of a line are a part of its text. */
+.book p {
+  white-space: pre-wrap;
 }
 /* Half of a command is worse than a wrapped one, so no box scrolls. */
 .book .code {

@@ -54,7 +54,10 @@ py_test(
 py_test(
     name = "runbook_actions_test",
     srcs = ["runbook_actions_test.py"],
-    data = glob(["runbooks/*.json"]) + ["runbooks/server.py"],
+    data = glob(["runbooks/*.json"]) + [
+        "runbooks/server.py",
+        "runbooks/style.css",
+    ],
 )
 
 py_test(
