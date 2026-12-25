@@ -11,7 +11,11 @@
    Without script the page shows each section, one under the other. The script
    makes a tab from each heading, shows the tab row and the filter bar, and
    shows the panel of one tab. The count of a tab is the number of its rows on
-   the page, such as "6". With a filter it is "3 of 6". */
+   the page, such as "6". With a filter it is "3 of 6".
+
+   The filter bar, the readout and the lists are optional: a board with only
+   the tab row and its sections has tabs with no count. A section with no id
+   gets one. */
 .board {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

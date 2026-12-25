@@ -34,3 +34,29 @@ test("the lede counts the rows that wait for the reader", () => {
   const waiting = rows.filter(({ asks }) => asks).length;
   assert.match(html, new RegExp(`<em>${waiting} items</em>\\s+wait for you`));
 });
+
+test("the rows of a stage and the rest in its last line add up", () => {
+  const stages = html.split("<h3>").slice(1);
+  const count = Object.fromEntries(
+    stages.map((stage) => [
+      stage.slice(0, stage.indexOf("</h3>")),
+      stage.split('<li class="row"').length -
+        1 +
+        Number(/class="more">(\d+) more /.exec(stage)[1]),
+    ]),
+  );
+  assert.deepEqual(Object.keys(count), [
+    "Queue",
+    "Running",
+    "Review",
+    "Merged today",
+  ]);
+  // The lede has the slots in use, and the stats have the merged PRs.
+  assert.match(html, new RegExp(`<em>${count.Running} of 30</em>`));
+  assert.match(
+    html,
+    new RegExp(
+      `<dt>Merged today</dt>\\s*<dd class="value">${count["Merged today"]}</dd>`,
+    ),
+  );
+});

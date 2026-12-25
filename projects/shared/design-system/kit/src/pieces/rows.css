@@ -7,7 +7,11 @@
 
    Empty: p.empty[hidden] after the list, with its words and button.btn. The
    script shows it when no row of the panel matches the filter, and the button
-   clears the filter. */
+   clears the filter.
+
+   More: p.more after them, when the page does not hold each item of the list.
+   It says how many are not on the page, such as "8 more wait in the queue." A
+   filter does not count them. */
 .row > details > summary {
   display: grid;
   grid-template:
@@ -55,6 +59,12 @@
 }
 details[open] > summary > .chev {
   rotate: 180deg;
+}
+.more {
+  padding-block: calc(var(--u) * 3);
+  font-size: var(--fact-size);
+  line-height: 1.4;
+  color: var(--ink2);
 }
 .empty:not([hidden]) {
   display: flex;
