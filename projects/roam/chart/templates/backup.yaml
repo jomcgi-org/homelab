@@ -1,0 +1,188 @@
+# Copies of the stores of the host in the Garage bucket roam-backups (README.md,
+# "Backup and restore"). The Roam pod holds no key and cannot reach Garage. In
+# a backup pod, one container reads the volume and another one holds the key.
+#
+# garage-init (projects/home-cluster/platform/garage) creates the bucket and
+# fills the two Secrets, each with a key for that bucket only. Until it does,
+# a pod here waits in CreateContainerConfigError.
+{{- $backup := .Values.backup }}
+{{- $namespace := .Release.Namespace }}
+{{- range list $backup.writeSecret $backup.readSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ . }}
+  namespace: {{ $namespace }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: garage-init
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $backup.writeSecret }}, {{ $backup.readSecret }}]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: garage-init
+  namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: garage-init
+subjects:
+  - kind: ServiceAccount
+    name: garage-init
+    namespace: garage
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: roam-backup
+  namespace: {{ $namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: roam-backup
+  namespace: {{ $namespace }}
+data:
+  # The same file as projects/home-assistant/resources/backup.sh (chart_test.py).
+  backup.sh: |
+    {{- required "files/backup.sh is missing" (.Files.Get "files/backup.sh") | nindent 4 }}
+{{- if .Values.networkPolicy.cilium }}
+---
+# No ingress. Egress to the Garage S3 API only; the cluster baseline allows DNS.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: roam-backup
+  namespace: {{ $namespace }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: roam-backup
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: "3900"
+              protocol: TCP
+{{- end }}
+---
+# The node of the local-path volume runs this pod, next to the host, which
+# keeps running.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: roam-backup
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "roam.backup.labels" . | nindent 4 }}
+spec:
+  schedule: "45 3 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  # Catch up after an overnight cluster outage (up to 12 h past 03:45 UTC).
+  startingDeadlineSeconds: 43200
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # backup.sh waits up to 10 hours for Garage.
+      activeDeadlineSeconds: 43200
+      template:
+        metadata:
+          labels:
+            {{- include "roam.backup.labels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          {{- include "roam.backup.pod" (dict "root" . "volume" "read-only") | nindent 10 }}
+          initContainers:
+            {{- include "roam.backup.stores" (dict "root" . "command" "snapshot" "volume" "read-only") | nindent 12 }}
+          containers:
+            {{- include "roam.backup.rclone" (dict "root" . "mode" "backup" "secret" $backup.writeSecret "copyReadOnly" true) | nindent 12 }}
+---
+# Reads the newest copy back each Sunday and checks each store in it.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: roam-restore-drill
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "roam.backup.labels" . | nindent 4 }}
+spec:
+  schedule: "15 7 * * 0"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 43200
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            {{- include "roam.backup.labels" . | nindent 12 }}
+            app.kubernetes.io/component: restore-drill
+        spec:
+          {{- include "roam.backup.pod" (dict "root" . "volume" "") | nindent 10 }}
+          initContainers:
+            {{- include "roam.backup.rclone" (dict "root" . "mode" "restore" "secret" $backup.readSecret) | nindent 12 }}
+          containers:
+            {{- include "roam.backup.stores" (dict "root" . "command" "verify" "volume" "") | nindent 12 }}
+---
+# The restore for README.md. It stays suspended and its schedule never occurs,
+# so a sync starts nothing. An operator starts one run with
+# `kubectl create job --from`. The run puts the copy beside the stores in use,
+# and the host changes to it at its next start.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: roam-restore
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "roam.backup.labels" . | nindent 4 }}
+spec:
+  suspend: true
+  # 31 February: never, even if the CronJob is resumed.
+  schedule: "0 0 31 2 *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "roam.backup.labels" . | nindent 12 }}
+            app.kubernetes.io/component: restore
+        spec:
+          {{- include "roam.backup.pod" (dict "root" . "volume" "read-write") | nindent 10 }}
+          initContainers:
+            {{- include "roam.backup.rclone" (dict "root" . "mode" "restore" "secret" $backup.readSecret) | nindent 12 }}
+          containers:
+            {{- include "roam.backup.stores" (dict "root" . "command" "stage" "volume" "read-write") | nindent 12 }}

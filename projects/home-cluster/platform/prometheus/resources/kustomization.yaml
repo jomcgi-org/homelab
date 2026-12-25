@@ -64,5 +64,6 @@ components:
   - rules/factory
   - rules/home-assistant
   - rules/home-cluster
+  - rules/roam
   - rules/scotland
   - rules/session-mesh

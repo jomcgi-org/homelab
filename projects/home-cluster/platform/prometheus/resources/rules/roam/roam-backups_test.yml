@@ -1,0 +1,53 @@
+rule_files: [roam-backups.yml]
+evaluation_interval: 1m
+tests:
+  - name: RoamBackupStale counts from the last success, and a success clears it
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="roam",cronjob="roam-backup"}'
+        values: "0x3000"
+      # A success at 1 h, and the next one at 49 h 30 min.
+      - series: 'kube_cronjob_status_last_successful_time{namespace="roam",cronjob="roam-backup"}'
+        values: "_x60 3600x2908 178200x30"
+      # These two do not write a copy.
+      - series: 'kube_cronjob_created{namespace="roam",cronjob="roam-restore"}'
+        values: "0x3000"
+      - series: 'kube_cronjob_created{namespace="roam",cronjob="roam-restore-drill"}'
+        values: "0x3000"
+    alert_rule_test:
+      - eval_time: 48h59m
+        alertname: RoamBackupStale
+        exp_alerts: []
+      - eval_time: 49h
+        alertname: RoamBackupStale
+        exp_alerts:
+          - exp_labels: { namespace: roam, cronjob: roam-backup, severity: warning }
+            exp_annotations:
+              summary: "The newest copy of the Roam stores is 48.0 hours old (threshold 48 hours)"
+              action: "Read the logs of both containers of the newest roam-backup Job, and check that Garage is up."
+              graph: '(time() - (max(kube_cronjob_status_last_successful_time{namespace="roam",cronjob="roam-backup"}) or max(kube_cronjob_created{namespace="roam",cronjob="roam-backup"}))) / 3600'
+              threshold: "48"
+              runbook: "https://factory-runbooks.jomcgi.dev/RoamBackupStale"
+      - eval_time: 49h31m
+        alertname: RoamBackupStale
+        exp_alerts: []
+
+  - name: RoamBackupStale counts from the creation before the first success
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="roam",cronjob="roam-backup"}'
+        values: "0x2900"
+    alert_rule_test:
+      - eval_time: 47h59m
+        alertname: RoamBackupStale
+        exp_alerts: []
+      - eval_time: 48h
+        alertname: RoamBackupStale
+        exp_alerts:
+          - exp_labels: { namespace: roam, cronjob: roam-backup, severity: warning }
+            exp_annotations:
+              summary: "The newest copy of the Roam stores is 48.0 hours old (threshold 48 hours)"
+              action: "Read the logs of both containers of the newest roam-backup Job, and check that Garage is up."
+              graph: '(time() - (max(kube_cronjob_status_last_successful_time{namespace="roam",cronjob="roam-backup"}) or max(kube_cronjob_created{namespace="roam",cronjob="roam-backup"}))) / 3600'
+              threshold: "48"
+              runbook: "https://factory-runbooks.jomcgi.dev/RoamBackupStale"

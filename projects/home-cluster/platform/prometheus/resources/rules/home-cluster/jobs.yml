@@ -27,7 +27,7 @@ groups:
           (time() - cronjob:last_success:timestamp_seconds) / 3600
           and
           cronjob:last_success:timestamp_seconds
-            < cronjob:due_run:timestamp_seconds{cronjob!~"backup-home-assistant|backup-zigbee2mqtt|factory-db-restore"}
+            < cronjob:due_run:timestamp_seconds{cronjob!~"backup-home-assistant|backup-zigbee2mqtt|factory-db-restore|roam-backup"}
         keep_firing_for: 15m
         labels:
           severity: warning

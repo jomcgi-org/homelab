@@ -2201,6 +2201,7 @@ minutes, until Prometheus has sent every firing alert again.
 | [GarageWritesRefused](https://factory-runbooks.jomcgi.dev/GarageWritesRefused) | [garage-writes](platform/prometheus/resources/rules/garage-writes.md) |
 | [HomeAssistantBackupStale](https://factory-runbooks.jomcgi.dev/HomeAssistantBackupStale) | [home-assistant-backups](platform/prometheus/resources/rules/home-assistant-backups.md) |
 | [RecoveryCronJobMissing](https://factory-runbooks.jomcgi.dev/RecoveryCronJobMissing) | [recovery-jobs](platform/prometheus/resources/rules/recovery-jobs.md) |
+| [RoamBackupStale](https://factory-runbooks.jomcgi.dev/RoamBackupStale) | [roam-backups](platform/prometheus/resources/rules/roam-backups.md) |
 | [ClaudeScratchCleanupFailed](https://factory-runbooks.jomcgi.dev/ClaudeScratchCleanupFailed) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeIOStalled](https://factory-runbooks.jomcgi.dev/NodeIOStalled) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeMemoryHigh](https://factory-runbooks.jomcgi.dev/NodeMemoryHigh) | [nodes](platform/prometheus/resources/rules/nodes.md) |

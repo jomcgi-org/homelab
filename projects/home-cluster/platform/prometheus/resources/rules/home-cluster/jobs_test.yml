@@ -198,6 +198,12 @@ tests:
         values: "0x299"
       - series: 'kube_cronjob_status_last_schedule_time{namespace="home-assistant",cronjob="backup-zigbee2mqtt"}'
         values: "60x299"
+      - series: 'kube_cronjob_created{namespace="roam",cronjob="roam-backup"}'
+        values: "0x299"
+      - series: 'kube_cronjob_spec_suspend{namespace="roam",cronjob="roam-backup"}'
+        values: "0x299"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="roam",cronjob="roam-backup"}'
+        values: "60x299"
       # The selector names each job, so another backup is not left out.
       - series: 'kube_cronjob_created{namespace="example",cronjob="backup-other"}'
         values: "0x299"

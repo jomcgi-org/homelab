@@ -98,6 +98,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: home-assistant
             app.kubernetes.io/name: home-assistant-backup
+        # The copies and restores of the Pi Roam stores (roam/chart).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: roam
+            app.kubernetes.io/name: roam-backup
         # Off-cluster R2 copy-only mirror (platform/backup-mirror).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: backup-mirror

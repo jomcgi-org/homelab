@@ -16,6 +16,60 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for trust boundaries and component roles.
 ci test -- //projects/roam/...
 ```
 
+`//projects/roam:backup_test` starts the pinned host on Node 26, copies its stores, starts a second host from the copy and reads the state back.
+
+## Backup and restore
+
+The host keeps one SQLite store for the server and one for each session. Three CronJobs in [backup.yaml](chart/templates/backup.yaml) copy them to the private Garage bucket `roam-backups` and back. Garage runs on the dedicated storage node, so a copy survives the loss of the node that has the volume.
+
+| CronJob | When (UTC) | What it does |
+| --- | --- | --- |
+| `roam-backup` | Daily, 03:45 | Copies the stores to `roam/roam-<time>.tar.gz`. After the upload it deletes the archives older than 30 days. |
+| `roam-restore-drill` | Sunday, 07:15 | Reads the newest archive back and checks each store in it. |
+| `roam-restore` | Only by hand | Puts an archive on the volume. The host takes it at its next start. |
+
+```mermaid
+flowchart LR
+  Volume[("roam-data")] -->|"read-only, SQLite backup API"| Snapshot["snapshot (no key)"]
+  Snapshot --> Backup["backup (read-write key)"]
+  Backup --> Garage[("Garage: roam-backups")]
+  Garage --> Restore["restore (read-only key)"]
+  Restore --> Verify["verify (drill)"]
+  Restore --> Stage["stage (by hand)"]
+  Stage -->|"taken at the next start"| Volume
+```
+
+`RoamBackupStale` fires after 48 hours without a copy. `CronJobNotSucceeding` fires when a drill fails.
+
+An archive does not hold:
+
+- The search index and the logs. The host makes the index again.
+- The key that seals the host's secrets. The host stores no sealed value now. A value that it seals later is lost with the volume.
+
+Garage has the only copy. The [off-site mirror](../home-cluster/platform/backup-mirror/README.md) does not read this bucket.
+
+### Restore
+
+You need an operator kubeconfig. A restore drops the changes that people made after the copy.
+
+1. If the volume still works, copy its state first: `kubectl -n roam create job --from=cronjob/roam-backup roam-backup-before`. Then restore an older archive by its name, as shown below.
+2. After a lost volume, let the Roam pod start once. The new volume binds to the node of that pod.
+3. Start the restore of the newest archive: `kubectl -n roam create job --from=cronjob/roam-restore restore-1`.
+4. Wait for `stage ok` in `kubectl -n roam logs job/restore-1 -c stage`. The host still runs on its old state.
+5. Restart the host: `kubectl -n roam delete pod -l app.kubernetes.io/name=roam`. It replaces all its stores with those of the archive.
+6. Open `roam.jomcgi.dev` and look for a session that you know.
+7. Delete the Job: `kubectl -n roam delete job restore-1`.
+
+The newest archive can hold the wrong state, for example after step 1 or after a start with an empty volume. The log of the newest `roam-backup` Job lists every archive. To restore one of them, replace step 3 with this command:
+
+```sh
+kubectl -n roam create job --from=cronjob/roam-restore restore-1 \
+  --dry-run=client -o yaml |
+  kubectl set env --local -f - -o yaml -c restore \
+    ARCHIVE=roam-20261225T034500Z.tar.gz |
+  kubectl -n roam create -f -
+```
+
 ## Activation (two-step rollout)
 
 1. PR 1 merges the image, plugin, chart (`replicas: 0`), Authentik redirect URI, and `edge-admission` rules so CI publishes `ghcr.io/jomcgi/homelab/projects/roam/image` and the `roam` chart.

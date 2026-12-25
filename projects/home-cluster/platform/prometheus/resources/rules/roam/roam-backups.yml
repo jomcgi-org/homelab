@@ -1,0 +1,16 @@
+groups:
+  - name: roam-backups
+    rules:
+      # Two periods of the daily CronJob. RecoveryCronJobMissing covers a
+      # CronJob that is gone.
+      - alert: RoamBackupStale
+        expr: |
+          (time() - (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="roam",cronjob="roam-backup"}) or max by (namespace, cronjob) (kube_cronjob_created{namespace="roam",cronjob="roam-backup"}))) / 3600 >= 48
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The newest copy of the Roam stores is {{ printf "%.1f" $value }} hours old (threshold 48 hours)'
+          action: "Read the logs of both containers of the newest roam-backup Job, and check that Garage is up."
+          graph: '(time() - (max(kube_cronjob_status_last_successful_time{namespace="roam",cronjob="roam-backup"}) or max(kube_cronjob_created{namespace="roam",cronjob="roam-backup"}))) / 3600'
+          threshold: "48"
+          runbook: "https://factory-runbooks.jomcgi.dev/RoamBackupStale"

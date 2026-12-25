@@ -14,6 +14,10 @@ tests:
         values: "1x17"
       - series: 'kube_cronjob_created{namespace="home-assistant",cronjob="backup-zigbee2mqtt"}'
         values: "1 stale _x15 1"
+      - series: 'kube_cronjob_created{namespace="roam",cronjob="roam-backup"}'
+        values: "1 stale _x15 1"
+      - series: 'kube_cronjob_created{namespace="roam",cronjob="roam-restore-drill"}'
+        values: "1 stale _x15 1"
       # The same name in another namespace is another CronJob.
       - series: 'kube_cronjob_created{namespace="other",cronjob="backup-zigbee2mqtt"}'
         values: "1x17"
@@ -52,6 +56,26 @@ tests:
               summary: 'CronJob backup-zigbee2mqtt does not exist in namespace home-assistant'
               action: 'Find the commit or the Argo CD sync that removed it, and restore it.'
               graph: 'count(kube_cronjob_created{namespace="home-assistant",cronjob="backup-zigbee2mqtt"}) or vector(0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/RecoveryCronJobMissing"
+          - exp_labels:
+              namespace: roam
+              cronjob: roam-backup
+              severity: warning
+            exp_annotations:
+              summary: 'CronJob roam-backup does not exist in namespace roam'
+              action: 'Find the commit or the Argo CD sync that removed it, and restore it.'
+              graph: 'count(kube_cronjob_created{namespace="roam",cronjob="roam-backup"}) or vector(0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/RecoveryCronJobMissing"
+          - exp_labels:
+              namespace: roam
+              cronjob: roam-restore-drill
+              severity: warning
+            exp_annotations:
+              summary: 'CronJob roam-restore-drill does not exist in namespace roam'
+              action: 'Find the commit or the Argo CD sync that removed it, and restore it.'
+              graph: 'count(kube_cronjob_created{namespace="roam",cronjob="roam-restore-drill"}) or vector(0)'
               threshold: '1'
               runbook: "https://factory-runbooks.jomcgi.dev/RecoveryCronJobMissing"
       - eval_time: 17m

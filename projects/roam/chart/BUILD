@@ -24,12 +24,21 @@ py_test(
     data = [
         "Chart.yaml",
         "values.yaml",
+        "//projects/home-assistant/resources:backup.sh",
+        "//projects/home-assistant/resources:fake_rclone.sh",
+        "//projects/home-cluster/platform/garage/resources:backup_resources",
         "//projects/roam/deploy:application.yaml",
         "@multitool//tools/helm",
-    ] + glob(["templates/**"]),
+    ] + glob([
+        "files/**",
+        "templates/**",
+    ]),
     env = {
         "APPLICATION_YAML": "$(rootpath //projects/roam/deploy:application.yaml)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
-    deps = ["@pip//pyyaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
