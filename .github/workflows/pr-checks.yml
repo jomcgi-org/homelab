@@ -47,7 +47,10 @@ jobs:
       github.event_name == 'merge_group' ||
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: homelab-bazel-fork
-    timeout-minutes: 25
+    # A run whose runner starts with a cold analysis takes 17 to 33 minutes
+    # (HOME-2616). A limit of 25 cancelled such runs just before their end,
+    # and the merge queue then made every group again.
+    timeout-minutes: 40
     steps:
       - name: Verify warm seed
         id: state
