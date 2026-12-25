@@ -17,10 +17,7 @@ argocd_app(
         "helm",
         "template",
     ],
-    values_files = [
-        "//projects/capacity-forecast/chart:values.yaml",
-        "//projects/capacity-forecast/chart:image_values",
-    ],  # keep
+    values_files = ["//projects/capacity-forecast/chart:values.yaml"],
 )
 
 filegroup(

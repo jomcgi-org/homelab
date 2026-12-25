@@ -9,8 +9,7 @@ requires-python = ">=3.13,<3.14"
 # This project uses `uv lock` (uv.lock) consumed directly by rules_python's
 # pip.parse(uv_lock = "//:uv.lock"), pinning all direct and transitive packages.
 # Only packages that Bazel targets import through @pip// belong here. Code
-# that runs inside an upstream image (Hindsight, Authentik) or has its own
-# pip hub (capacity-forecast) does not.
+# that runs inside an upstream image (Hindsight, Authentik) does not.
 dependencies = [
     "boto3>=1.34",
     "fastapi>=0.138.0",

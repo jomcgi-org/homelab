@@ -1,11 +1,8 @@
 # Capacity forecast
 
-Capacity forecast runs two read-only workloads on the factory cluster:
-
-- A Timestral 5M worker publishes p90 memory forecasts for Hindsight pods
-  (`hindsight`), and a rolling p90 baseline for comparison in Grafana.
-- A weekly CronJob compares memory requests with seven days of use. It reports
-  the changes that it recommends and applies none.
+A weekly CronJob on the factory cluster compares the memory requests of steady
+services with seven days of use. It reports the changes that it recommends and
+applies none.
 
 Read the last four weekly reports:
 
@@ -15,9 +12,7 @@ KUBECONFIG=~/.kube/factory-sessions.yaml kubectl -n capacity-forecast logs \
 ```
 
 Each line is one container. Its `action` is `change`, `keep`, `hold` or
-`error`, and `holds` gives the reason for the last two. `gate` says why the
-Timestral shadow keeps a change out of the tracker, and `scores` has the
-numbers. An `extra` score is Timestral minus the baseline, and
-`extra_surplus_mib` is the upper 95% bound of that difference.
+`error`, and `holds` gives the reason for the last two. To add a container, add a
+row to `recommender.workloads` in [values.yaml](chart/values.yaml).
 
-See [Architecture](ARCHITECTURE.md) for the data flow and rollout checks.
+See [Architecture](ARCHITECTURE.md) for the rules and their reasons.

@@ -28,6 +28,7 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: grafana
             app.kubernetes.io/name: runbooks
+        # The weekly memory recommender (HOME-1934).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: capacity-forecast
             app.kubernetes.io/name: capacity-forecast
@@ -116,9 +117,6 @@ spec:
             app.kubernetes.io/name: drive-exporter
         - matchLabels:
             app.kubernetes.io/name: health-exporter
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: capacity-forecast
-            app.kubernetes.io/name: capacity-forecast
         - matchLabels:
             app.kubernetes.io/name: cloudflare-exporter
         - matchLabels:

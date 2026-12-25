@@ -9,6 +9,8 @@ filegroup(
     name = "deploy_values",
     srcs = ["values.yaml"],
     visibility = [
+        # recommender_test finds the requests that the weekly report covers.
+        "//projects/capacity-forecast/chart:__pkg__",
         "//projects/factory/chart:__pkg__",
         "//projects/factory/chart/gate:__pkg__",
         "//projects/factory/db:__pkg__",

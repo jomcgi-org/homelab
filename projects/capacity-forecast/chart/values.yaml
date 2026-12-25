@@ -1,43 +1,13 @@
-image:
-  repository: ghcr.io/jomcgi/homelab/projects/capacity-forecast
-  digest: ""
-
-# Each target returns one workload series or one series per pod. Optional
-# observed signals use the same pod label, or no pod label for a shared signal.
-profiles:
-  - namespace: factory-r-homelab-review
-    workload: homelab-reviewer
-    target: >-
-      max by (namespace) (sum by (namespace, pod) (max by (namespace, pod, container)
-      (container_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab-review",pod=~"homelab-reviewer-.*",container!=""})))
-  # The coder pool moves from homelab-codex to factory-agents (HOME-1388):
-  # the target reads both pools' pods under the old workload name.
-  - namespace: factory-r-homelab
-    workload: homelab-codex
-    min_samples: 6
-    target: >-
-      max by (pod) (pod_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab",pod=~"(homelab-codex|factory-agents)-.*"})
-    past_covariates:
-      - >-
-        max by (pod) (rate(pod_cpu_usage_seconds_total{job="kubelet-resource",namespace="factory-r-homelab",pod=~"(homelab-codex|factory-agents)-.*"}[5m]))
-  - namespace: hindsight
-    workload: hindsight
-    target: >-
-      max by (pod) (pod_memory_working_set_bytes{job="kubelet-resource",namespace="hindsight",pod=~"hindsight-[0-9a-f]+-[a-z0-9]+"})
-
 # Weekly memory-request recommendations (HOME-1934). The Job reads Prometheus
 # and prints one JSON line for each container in workloads.
 recommender:
   enabled: true
-  # The gate counts half-days that end at 00:00 and 12:00 UTC. Prometheus keeps
-  # seven days, so all 14 are complete only just after one of them ends.
   schedule: "15 0 * * 4"
   pythonImage: "docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5"
   # The request is the seven-day 99th percentile plus this share, the rule for
   # steady services since HOME-142. A smaller request also covers the peak.
   margin: 0.1
-  # Off is a dry run. The Timestral shadow did not pass its gate (HOME-1933).
-  # On, a change that passes the gate becomes a HOME issue. It then needs a
+  # Off is a dry run. On, each change becomes a HOME issue. It then needs a
   # Secret with an itsaplan agent key, and tracker ingress for this Job.
   filing:
     enabled: false
@@ -47,14 +17,99 @@ recommender:
   # List steady services only. The working set counts file cache, so an idle
   # factory worker can show 5 GiB that it does not need. Commit 2fa7bbef6d sizes
   # those pools from anonymous and shared memory, which Prometheus does not have.
+  # A container name must have one request in its namespace: the Job holds
+  # otel-collector and the factory's worker, because their pods differ.
   #
   # min and max bound the proposal, and the live memory limit also caps it.
-  # scorecard is the workload label of the shadow scores. source is the file
-  # that sets the request; recommender_test finds the container in it.
+  # source is the file that sets the request. If it holds Helm values, key is
+  # the path to the resources block. recommender_test finds the request there.
   workloads:
+    - namespace: authentik
+      container: server
+      min: 512Mi
+      max: 1536Mi
+      source: projects/home-cluster/platform/authentik/chart/values-factory.yaml
+      key: authentik.server.resources
+    - namespace: authentik
+      container: worker
+      min: 192Mi
+      max: 768Mi
+      source: projects/home-cluster/platform/authentik/chart/values-factory.yaml
+      key: authentik.worker.resources
+    - namespace: factory
+      container: api
+      min: 256Mi
+      max: 1Gi
+      source: projects/factory/deploy/values.yaml
+      key: itsaplan.resources.api
+    - namespace: factory
+      container: broker
+      min: 96Mi
+      max: 1Gi
+      source: projects/factory/deploy/values.yaml
+      key: broker.resources
+    - namespace: factory
+      container: temporal-server
+      min: 384Mi
+      max: 1Gi
+      source: projects/factory/chart/values.yaml
+      key: v2.temporal.resources
+    - namespace: factory
+      container: web
+      min: 128Mi
+      max: 512Mi
+      source: projects/factory/deploy/values.yaml
+      key: itsaplan.resources.web
+    - namespace: garage
+      container: garage
+      min: 128Mi
+      max: 1Gi
+      source: projects/home-cluster/platform/garage/resources/garage.yaml
+    - namespace: grafana
+      container: grafana
+      min: 256Mi
+      max: 768Mi
+      source: projects/home-cluster/platform/grafana/resources/grafana.yaml
+    - namespace: grimoire
+      container: api
+      min: 128Mi
+      max: 1Gi
+      source: projects/grimoire/campaign/chart/values.yaml
+      key: workloads.grimoire-campaign.resources
     - namespace: hindsight
       container: api
-      scorecard: hindsight
       min: 512Mi
       max: 1536Mi
       source: projects/hindsight/resources/hindsight.yaml
+    - namespace: hindsight-discord
+      container: api
+      min: 384Mi
+      max: 1Gi
+      source: projects/hindsight-discord/resources/hindsight.yaml
+    - namespace: home-assistant
+      container: home-assistant
+      min: 384Mi
+      max: 2Gi
+      source: projects/home-assistant/resources/home-assistant.yaml
+    - namespace: prometheus
+      container: kube-state-metrics
+      min: 64Mi
+      max: 256Mi
+      source: projects/home-cluster/platform/prometheus/resources/kube-state-metrics.yaml
+    - namespace: prometheus
+      container: prometheus
+      min: 1Gi
+      max: 4Gi
+      source: projects/home-cluster/platform/prometheus/resources/prometheus.yaml
+    - namespace: scotland-connector
+      container: connector
+      min: 128Mi
+      max: 256Mi
+      source: projects/scotland-connector/chart/values.yaml
+      key: resources
+    - namespace: session-mesh
+      container: session-mesh
+      min: 128Mi
+      max: 512Mi
+      source: projects/session-mesh/chart/values.yaml
+      key: resources

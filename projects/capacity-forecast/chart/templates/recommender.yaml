@@ -28,8 +28,7 @@ spec:
       template:
         metadata:
           labels:
-            # Prometheus admits only this name from this namespace. The metrics
-            # Service skips this pod, because the pod has no port named metrics.
+            # Prometheus admits only this name from this namespace.
             app.kubernetes.io/name: capacity-forecast
             app.kubernetes.io/component: recommender
         spec:
@@ -89,10 +88,7 @@ spec:
                   - key: apiKey
                     path: apiKey
             {{- end }}
-{{- if .filing.enabled }}
 ---
-# The worker's policy already covers Prometheus and DNS. This one adds the
-# itsaplan API for the recommender only.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -102,7 +98,25 @@ spec:
     matchLabels:
       app.kubernetes.io/name: capacity-forecast
       app.kubernetes.io/component: recommender
+  # No rule admits a client, and default-deny covers ingress.
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+    {{- if .filing.enabled }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
@@ -113,6 +127,6 @@ spec:
         - ports:
             - port: "3000"
               protocol: TCP
-{{- end }}
+    {{- end }}
 {{- end }}
 {{- end }}
