@@ -1,0 +1,33 @@
+/* Callout: aside.callout[data-tone="note|good|warn|bad"] >
+   strong.callout-title, p. The title is the word, such as Warning. */
+.callout {
+  --tone: var(--ink);
+}
+.callout[data-tone="good"] {
+  --tone: var(--good);
+}
+.callout[data-tone="warn"] {
+  --tone: var(--warn);
+}
+.callout[data-tone="bad"] {
+  --tone: var(--bad);
+}
+.callout-title {
+  display: block;
+  font-weight: 600;
+  color: var(--tone);
+}
+.callout p {
+  max-width: var(--measure);
+}
+@container page (width >= 760px) {
+  .callout {
+    display: grid;
+    grid-template-columns: 11rem minmax(0, 1fr);
+    align-items: baseline;
+    gap: calc(var(--u) * 4);
+  }
+  .callout > p {
+    grid-column: 2;
+  }
+}

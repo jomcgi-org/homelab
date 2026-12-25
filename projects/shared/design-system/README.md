@@ -2,7 +2,8 @@
 
 The house colour tokens, the gates that check them and the files that the
 tools generate from them. The house direction is Survey. No surface loads a
-generated file yet.
+generated file yet. [`kit/`](kit/README.md) builds the shared stylesheet and
+script for a page from them.
 
 Design and reasons:
 [the design system plan](https://github.com/jomcgi-org/homelab/blob/ee6e7a40ea9bf4f70b241645dea813e021fdc823/docs/design/unification-plan/03-unified-architecture-plan.md)

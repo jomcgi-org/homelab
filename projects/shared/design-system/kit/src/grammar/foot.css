@@ -1,0 +1,6 @@
+/* Marginal information of the sheet. */
+.foot {
+  padding-block: calc(var(--u) * 3);
+  border-top: var(--rule-strong) solid var(--ink);
+  border-bottom: var(--rule) solid var(--line);
+}

@@ -1,0 +1,57 @@
+/* Page shell and prose: main.page > section.section > div.section-head
+   (h2, span.head-fact) + div.section-body. */
+.page {
+  --page-pad: max(var(--gutter), (100cqi - var(--page)) / 2);
+  padding: 0 var(--page-pad) calc(var(--u) * 8);
+}
+
+.section {
+  margin-top: var(--section-gap);
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 1) calc(var(--u) * 3);
+  margin-bottom: calc(var(--u) * 4);
+}
+h2 {
+  font-family: var(--font-display);
+  font-size: var(--h2-size);
+  font-weight: 600;
+  line-height: 1.25;
+}
+.head-fact {
+  color: var(--ink2);
+}
+h3 {
+  font-size: var(--read-size);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.section-body > * + * {
+  margin-top: calc(var(--u) * 6);
+}
+.section-body > p + :is(p, ul, ol),
+.section-body > :is(ul, ol) + p {
+  margin-top: calc(var(--u) * 3);
+}
+.section-body > h3 + * {
+  margin-top: calc(var(--u) * 2);
+}
+.section-body > :is(p, ul, ol) {
+  max-width: var(--measure);
+}
+/* A list with no class is prose. */
+.section-body > :is(ul, ol):not([class]) {
+  padding-left: 1.3em;
+}
+.section-body > ul:not([class]) {
+  list-style: disc;
+}
+.section-body > ol:not([class]) {
+  list-style: decimal;
+}
+.section-body > :is(ul, ol):not([class]) > li + li {
+  margin-top: calc(var(--u) * 1.5);
+}

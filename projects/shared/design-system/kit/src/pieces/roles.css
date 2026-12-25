@@ -1,0 +1,14 @@
+/* The role names of the design system for the names in house.css. A piece
+   reads these. house.css has a --line too, and there it is the hairline.
+   A role that has the same name in both (--surface, --edge, --good, --warn,
+   --bad, --focus) needs no line here. */
+:root {
+  --ground: var(--bg);
+  --band: var(--muted-bg);
+  --ink: var(--text);
+  --ink2: var(--muted);
+  --line: var(--border-strong);
+  --hairline: var(--border);
+  --action: var(--accent);
+  --on-action: var(--on-accent);
+}
