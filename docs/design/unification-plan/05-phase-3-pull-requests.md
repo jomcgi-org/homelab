@@ -1,0 +1,500 @@
+# Phase 3: the sites, as small pull requests
+
+Read on 2026-12-25 from `origin/main` at `06ead15ac3`. Line numbers are from
+that commit. The pull requests of this phase are S01 to S32. A number with P2 in
+front, such as P2-19, is a pull request of
+[phase 2](04-phase-2-pull-requests.md).
+
+A research pass cut this list from the code and from the open pull requests.
+It ran no build, no test and no live site. The design lead then added S32 and
+the rulings of section 6. Phase 3 is the P3 row of
+[the plan](03-unified-architecture-plan.md).
+
+## 1. Today
+
+Short paths: `web/` is `projects/jomcgi-site/web/`. `friends/` and `corpus/` are
+in `projects/grimoire/web/`. "Literals" counts the lines that match
+`git grep -cEi '#[0-9a-f]{3,8}\b'`.
+
+| Surface | Path | Framework | Colours come from | Tests | In flight |
+| --- | --- | --- | --- | --- | --- |
+| `jomcgi.dev` | `web/` | React, Vite prerender, Astryx 0.7.17 canary | Hand file `src/palette.css`, 69 literals | `contrast.test.tsx`, `a11y.test.tsx`, budget, CSP browser tests | #10824, #10769, #10480 |
+| `factory.jomcgi.dev` | `projects/factory-landing/web/` | React, Astryx 0.7.11 | Hand file `src/palette.css`, 13 | `App.test.tsx`, `csp.test.tsx`; no contrast test | #10480 |
+| Grimoire friends | `friends/` | React, Astryx 0.7.11 | `src/theme/sheetTheme.ts`, 22, compiled by hand to `sheet.css` and `sheet.js`, 112 each | `rules.test.ts`, unit tests, a fixture preview | #10480 |
+| Grimoire corpus | `corpus/` | Svelte | `technical-drawing.css`, 47, and three older files, 43 | Unit tests only | #10480 |
+| Grimoire join page | `projects/grimoire/api/grimoire/join_landing.py:140-155` | Python string | Hand copy, 2 long lines | `join_landing_test.py` | None |
+| Runbook pages | `projects/home-cluster/platform/grafana/resources/runbooks/server.py:179-207` | Python string in a ConfigMap | Hand copy, 2 long lines | Checks and actions; none for the look | None |
+| Hindsight viewer | `projects/factory/discord/hindsightview/` | Go templates and a script | `static/app.css:2-33`, 18 | Go tests; none for the look | None |
+| Notes viewer | `projects/factory/discord/notesview/` | Go templates | `static/notes.css`, 16 | Go tests | Not deployed |
+| Broker login page | `projects/factory/broker/grant/manager.go:571-612` | Go string | None, no style | Go tests | None |
+| Revert review page | `projects/factory/connector/cmd/connector/runbook.go:52` | Go template | None, no style | Go tests | No link to it |
+| Alert graphs | `projects/factory/alert-relay/graph.go:138-177` | Go bitmap | RGBA values in code | Go tests | A P2 row with no P2 pull request |
+
+1. **Astryx is an external npm library.** The repository has no shared React
+   package. Three apps use Astryx, in two versions.
+2. **No site page loads `house-1` or `house-2`.** Only the Bosun artifact pages
+   do. Each server page has its own style text.
+3. **The generated palette has no reader.** `tokens/survey/astryx-palette.css`
+   exists, but no `BUILD` target gives it out
+   (`projects/shared/design-system/BUILD`).
+4. **The generated palette breaks two exceptions.** It defines `--home-glass`
+   and `--dial-bug`. Loaded today, the glass of the home page turns light in the
+   dark theme.
+5. **One name fails the site's contrast test.** I ran the 310 checks of
+   `contrast.test.tsx:255` (`PAIRS`) on the generated values. Only `--factory-stopped`
+   fails, in the light theme: 2.95 on the muted fill and 2.99 on the home
+   housing. The floor is 3. Today's palette has no failure.
+6. **Blue separates two states on `/factory`.** "In review" is solid blue and
+   "Shipped" is solid ink (`src/factory/page.css:378-396`). The new palette turns
+   blue to ink, so both marks become equal. The marks must change first (S08).
+7. **A merge does not change `jomcgi.dev`.** It changes `next.jomcgi.dev`. A
+   second pull request raises the pin in
+   `projects/jomcgi-site/deploy/application-prod.yaml:26`. That pin is at
+   0.170.1 and the stage is at 0.275.13.
+8. **The Grimoire corpus is off.** Its route flag is false
+   (`projects/home-cluster/platform/edge/chart/values.yaml:203`), and its
+   workload is disabled (`projects/grimoire/ARCHITECTURE.md:74`).
+9. **The notes viewer has no deployment.** Commit `03a9ee777b` removed its chart
+   template on 2026-12-15. The image still builds the program.
+10. **The landing page reads a status source that is gone.** The same commit
+    removed the chart file that its `README.md:25` names.
+
+## 2. How the tokens and the kit reach each kind of surface
+
+| Kind | Needs | Exists | New |
+| --- | --- | --- | --- |
+| React | `astryx-palette.css` for Astryx, and the CSS of the shared pieces | The palette, with the faults above | A corrected palette (S01), a list of Astryx theme pairs (S27), a React package (S05) |
+| Server page | Roles and a few pieces, in the page or from its own host | `roles.css`, `kit.css` | A marked style block from the kit (S04) |
+| Static site | The same as React, because `web/` is a React app that is rendered at build time | See React | Survey font files in `web/src/assets/fonts/` (S10) |
+
+**React: use shared components that wrap the kit markup. Do not write kit class
+names in an app.** The reasons:
+
+- The rule of the owner is in `web/DESIGN.md:53-63`: use Astryx, and build a
+  shared component when nothing fits.
+- `kit.js` sees only the parts that are there at the start
+  (`projects/shared/design-system/kit/README.md`). React adds and removes parts,
+  so the component must own the behaviour. React pages do not load `kit.js`.
+- `kit.css` styles `*`, `html`, `body`, `h1` and lists
+  (`kit/src/pieces/base.css`). That conflicts with Astryx. A React page takes
+  the roles and the named pieces only.
+- The app has a class `.key` in `home.css:302` and `.state` in
+  `factory/page.css:371`. A component loads its CSS only on pages that use it,
+  and the pull request that adopts it deletes the old rule.
+
+Order of choice on a React page: the Astryx component with the generated palette,
+then the shared component, and nothing built by hand in a page.
+
+**Server page: two ways.**
+
+- **Small page (runbooks, join, login): a marked block in the source file.**
+  Copy the pattern of `projects/roam/tokens.mjs`: a script writes the block and a
+  test fails when it differs. The runbook page must open when storage is down.
+  The join page has a strict CSP with a nonce (`join_landing.py:363-368`). So
+  neither loads a file from another host. This differs from the P3 row of the
+  plan, which says `house-3` (question a1).
+- **Hindsight viewer: `house-3` from its own host.** The viewer runs from the
+  connector image. That image already holds each library file and font in
+  `/usr/share/bosun-libs` (`projects/factory/connector/image/BUILD`, layer
+  `libs_layer`). The viewer can serve them under `/_static/`. Its CSP allows only
+  its own host (`hindsightview/server.go:24`), so this needs no CSP change.
+
+**How the delivery owner sees a new look before the merge.** S02 adds a browser
+test that writes PNG files at 390 and 1360 px, light and dark. It runs on
+BuildBuddy, and the PNG files are outputs of the test.
+`projects/jomcgi-site/preview/preview.sh` gives the same view, but it installs
+packages, so do not run it on a machine with a worn drive.
+
+## 3. The pull requests
+
+"Picture check" means: PNG files at 390 and 1360 px, light and dark, read by the
+delivery owner, with no fault from `projects/shared/design-system/check/`.
+"Revert" means: revert the commit. No pull request here touches a path under
+"Joe decides" of `REVIEW.md`, so **Gated** is "none" unless an entry says more.
+
+### Track A: foundations, no change of look
+
+#### S01. Make the generated site palette safe to load
+- **Problem:** The palette defines names of two exceptions. It also binds two states and three chart series to names that this phase removes.
+- **Goal:** A site can load the file and keep each exception.
+- **Changes:** In `tools/emit.mjs:108-160`, remove `--home-*`, `--dial-*`, `--factory-*` and `--lb-provider-*`. Add `--data-focal`, `--data-comparison`, `--data-third`; keep `--color-context`. Add a `site_palette` target, as `roam_tokens` does (`BUILD:30-34`).
+- **Done when:** `drift_test` passes; a self-test fails if a `--home-` or `--dial-` name returns; no role value changes in `tokens.json`.
+- **Depends on:** nothing. **Parallel with:** all of track A. **Size:** small. **Live change:** none, the file has no reader. **Gated:** none.
+
+#### S02. Check built site pages with the shared page check
+- **Problem:** The site tests do not measure text size, touch size or dead space. No test keeps pictures of the pages.
+- **Goal:** CI measures each main page and shows its pictures.
+- **Changes:** Add `web/house-browser.mjs` and a target beside `home_browser_test` (`web/BUILD:192-207`). Use `checkPage` with the fixtures of `projects/factory-storyboard/fixtures`. Store today's faults in a list that can only shrink. Add 1360 px to `preview-shots.mjs:23-26`.
+- **Done when:** the test fails on a planted 11 px label; a fault that is fixed but still listed fails; four PNG files exist for each page; the present page tests still pass.
+- **Depends on:** nothing (P2-03 is on `main`). **Parallel with:** S01, S03. **Size:** medium. **Live change:** none. **Gated:** none. **Collides with:** #10944 changes `check/`, so rebase if its interface moves.
+
+#### S03. Check that the Grimoire theme output equals its source
+- **Problem:** `friends/src/theme/sheet.css` and `sheet.js` are compiled by hand. No CI check compares them with `sheetTheme.ts`.
+- **Goal:** A theme edit without a new compile fails in CI.
+- **Changes:** A test target in `friends/BUILD` that runs the pinned Astryx CLI into a temporary folder and compares the files (`package.json`, script `theme`).
+- **Done when:** the test passes with no change to the three files, or the pull request shows the drift that it repairs; one changed hex in the source fails it.
+- **Depends on:** nothing. **Parallel with:** all. **Size:** small. **Live change:** none. **Gated:** none.
+
+#### S04. Write small style blocks for server pages from the kit
+- **Problem:** Four server pages need a few pieces, not the whole kit. Hand copies are how the five old copies began.
+- **Goal:** One script writes a named set of pieces into a marked block, and a test finds drift.
+- **Changes:** `kit/build.mjs` gives a function for a set of pieces without `base.css` and `fonts.css`. Add `kit/blocks.mjs` with the list of readers, after `projects/roam/tokens.mjs:22-70`. The list starts with one fixture.
+- **Done when:** the fixture block equals a fresh build; a changed byte fails; a block has no element rule and no URL to another host; `kit.css` does not change.
+- **Depends on:** P2-15 (#10943) and P2-16 (#10944), which edit the same `BUILD` and `build.mjs`. **Parallel with:** S01 to S03. **Size:** medium. **Live change:** none. **Gated:** none.
+
+#### S05. Add the shared React package with State and Foot
+- **Problem:** React pages have no shared place for a piece that Astryx lacks. Each page then builds its own state mark.
+- **Goal:** One package gives State and Foot with the markup of the kit.
+- **Changes:** New `projects/shared/design-system-react/` with components, the piece CSS from S04, tests and a workspace entry in `pnpm-workspace.yaml`. No app uses it yet.
+- **Done when:** the React output equals the plain markup of the kit README; a browser test shows both bindings with equal pictures; no inline `style`; the seven state words have seven marks.
+- **Depends on:** S04 and answer b1. **Parallel with:** S01 to S03. **Size:** medium. **Live change:** none. **Gated:** none. **Collides with:** #10480 and #10410 in `pnpm-lock.yaml`.
+
+#### S06. Add Callout and the data states in React
+- **Problem:** Empty, loading, stale and failed parts look different on each page. `kit.js` cannot serve them in React.
+- **Goal:** One component shows each data state with its reason and a retry.
+- **Changes:** `Callout` and `Part` in the package, with the attributes `data-part`, `data-load`, `data-at` and `data-cause` of the kit README.
+- **Done when:** a test covers each load state; a retry button is 44 px high; the age changes with a fixed test clock; both bindings have equal pictures.
+- **Depends on:** S05. **Parallel with:** S07, S08. **Size:** medium. **Live change:** none. **Gated:** none.
+
+#### S07. Add Compare in React and finish the catalog
+- **Problem:** The plan names Compare as a shared component. No page shows all pieces in both bindings.
+- **Goal:** One catalog page holds each React piece beside its plain form.
+- **Changes:** `Compare` in the package, and a catalog page that the browser test reads.
+- **Done when:** the catalog lists each export; an export without an entry fails; Compare reads well at 390 px; the picture comparison passes.
+- **Depends on:** S06. **Parallel with:** S08 to S31. **Size:** medium. **Live change:** none. **Gated:** none. No site page needs Compare today, so this can come last in the track.
+
+### Track B: jomcgi.dev
+
+Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
+`jomcgi.dev` only at the next promotion. To go back, revert, or lower the pin.
+
+#### S08. Use the shared state marks on /factory
+- **Problem:** Blue is the only difference between review and shipped. An unread and a stopped issue have one mark in the grid.
+- **Goal:** Each state has its own shape and word, with no hue.
+- **Changes:** `Status` in `web/src/factory/parts.tsx:72` returns the shared State. Change the floor grid and its key in `factory/page.css:371-460` and `1306-1316`. Delete `--factory-review` and `--factory-stopped` (`palette.css:47-48`).
+- **Done when:** the seven call sites of `Status` use one component; a grey picture still separates the five states and "unread"; the contrast test passes; picture check of `/factory`, one project, one issue and one session.
+- **Depends on:** S02, S05, answer a2. **Parallel with:** S15, S20 to S30. **Size:** medium. **Gated:** none. **Collides with:** unpushed work on the public storyboard.
+
+#### S09. Load the Survey colours on jomcgi.dev
+- **Problem:** `web/src/palette.css:15-57` is a hand copy. Its focus ring is blue.
+- **Goal:** The site takes its interface colours from the token source.
+- **Changes:** Add a checked copy `src/palette.generated.css` with a drift test, and import it in `mount.tsx:4`. Remove those names from `palette.css`. Teach `contrast.test.tsx:124`, `356` and `471` to read both files. Correct "Colour" in `DESIGN.md:23-36`.
+- **Done when:** each colour name is declared once; all contrast pairs pass; `--home-*`, `--portrait-*`, `--dial-*` and `--hikes-effort-*` have no diff; picture check of all main pages.
+- **Depends on:** S01, S02, S08. **Parallel with:** S20 to S30. **Size:** medium. **Gated:** none.
+
+#### S10. Load the Survey type and corners on jomcgi.dev
+- **Problem:** The site uses Inter and corners of 3, 6 and 10 px. Its guide states two text floors (`DESIGN.md:21` and `85`).
+- **Goal:** Survey type, 2 px corners and one floor of 14 px.
+- **Changes:** Put the four font files in `src/assets/fonts/` and test their hashes against `projects/factory/discord/libs/sri_test.py`. Change `palette.css:1-9`, `58-62` and `96-99`, and `DESIGN.md`. Keep `--font-family-diagram` and `--font-family-home`.
+- **Done when:** no page loads Inter; each page stays under its budget; no title breaks inside a word at 390 px; the `text floor` list of S02 is shorter; picture check of all main pages.
+- **Depends on:** S09. **Parallel with:** S20 to S30. **Size:** medium. **Gated:** none.
+
+#### S11. Show the data states of /factory with the shared part
+- **Problem:** `NotAvailable` and `LoadNotice` (`parts.tsx:49-71`) are local forms. Neither gives the age of the data.
+- **Goal:** Each part of `/factory` says what is missing, why and what to do.
+- **Changes:** Replace both in `Issue.tsx`, `Overview.tsx`, `Pages.tsx` and `Work.tsx`. Delete the local forms.
+- **Done when:** a test removes each data file and reads the reason; "Try again" keeps the reader's place; picture check of an empty and a failed page.
+- **Depends on:** S06, S10. **Parallel with:** S13 to S19. **Size:** medium. **Gated:** none.
+
+#### S12. Bring the /factory charts to the chart rules
+- **Problem:** The charts predate the chart rules of the guide. They need direct labels, a unit and a claim.
+- **Goal:** A reader learns the point of each chart without a legend.
+- **Changes:** `factory/Charts.tsx`, `factory/BurnUpPlot.tsx`, `DashboardChart.tsx` and `DashboardPlot.tsx`, with the `--data-*` names.
+- **Done when:** three hues or fewer in each chart; each has a title with its claim, a unit and a table; tick text is 12 px or more after scaling; picture check.
+- **Depends on:** S10. **Parallel with:** S11, S13 to S19. **Size:** medium. **Gated:** none.
+
+#### S13. Give /homelab one mark for each status
+- **Problem:** `homelab.css:222-247` has its own marks for five words. "Experiment" uses a dashed square with the shape of "Moving".
+- **Goal:** The status marks come from the shared set.
+- **Changes:** `homelab.css`, the page component and `homelab-data.ts:197-205`.
+- **Done when:** five words have five shapes in a grey picture; the word stays beside each mark; picture check of `/homelab`.
+- **Depends on:** S05, S10, answer a2. **Parallel with:** S11, S12, S14 to S19. **Size:** small. **Gated:** none.
+
+#### S14. Show the leaderboard with three hues or fewer
+- **Problem:** Eight provider hues (`palette.css:32-39`) are over the cap of three. A reader cannot tell them apart by colour alone.
+- **Goal:** The chart shows one claim, with names on the marks.
+- **Changes:** `leaderboard-charts.tsx`, `leaderboard-content.tsx`, `leaderboard-selector.tsx`, `leaderboard.css:293-314`. Delete all eight `--lb-provider-*` names.
+- **Done when:** no `--lb-provider-` name is left; each point has a direct label or a table row; the sort and the filters still pass `leaderboard_browser_test`; picture check.
+- **Depends on:** S10, answer a3. **Parallel with:** S11 to S13, S15 to S19. **Size:** medium. If the diff passes 600 lines, ship the charts first and the selector second. **Gated:** none.
+
+#### S15. Show clear hours on /stars with one ramp
+- **Problem:** Low, middle and high use teal, amber and red (`palette.css:40-42`). The guide says that order comes from lightness.
+- **Goal:** One hue from light to dark shows the order.
+- **Changes:** Add a three-step ramp from the focal hue to `tools/emit.mjs`. Use it in `stars.css:88-94`. Do not touch the map style.
+- **Done when:** the three steps differ in lightness in both themes; each step has its word or number; `stars_browser_test` passes; picture check of `/stars`.
+- **Depends on:** S01, S02 and the merge or close of #10824. **Parallel with:** all of track B. **Size:** small. **Gated:** none.
+
+#### S16. Redraw the engineering diagrams to the diagram rules
+- **Problem:** Boxes have ink outlines (`diagrams/diagrams.css:45` and `108`). Labels use 12 px capitals (lines 58 and 149).
+- **Goal:** Ink marks the path that matters, and labels are plain words at 14 px.
+- **Changes:** `diagrams.css` and `parts.tsx` in `web/src/diagrams/`. Change one of the 11 diagrams only if a label no longer fits.
+- **Done when:** no `uppercase` in the folder; each label fits its box at 390 px; the diagram font stack is the same or each layout is measured again; picture check of `/engineering`.
+- **Depends on:** S10. **Parallel with:** S11 to S15, S17 to S19. **Size:** medium. **Gated:** none.
+
+#### S17. Raise the text of the blog figures to the floor
+- **Problem:** Figure labels are 11 px. Memory tiers use the good and warning colours as data (`blog-content.mjs:46-48`).
+- **Goal:** Figures keep the Haynes register, with text at the floor and no status colour as data.
+- **Changes:** `docs/posts/figures/figlib.py:108` and `230`, `build_figures.py:75-77`, the SVG file, `docs/posts/README.md` and the map in `blog-content.mjs:36-52`.
+- **Done when:** no `font-size="11"` in `docs/posts`; the generated SVG equals a fresh run; tiers use at most three data hues or ink with patterns; picture check of the three posts.
+- **Depends on:** S10, answer a4. **Parallel with:** S11 to S16, S18, S19. **Size:** medium. **Gated:** none.
+
+#### S18. Raise the small text of the homelab walkthrough post
+- **Problem:** `homelab-walkthrough.css` has more than 25 rules with small text, down to 9.5 px (line 506). Three rules use capitals (246, 386, 999).
+- **Goal:** A phone reader can read each label of the post.
+- **Changes:** That CSS file, and `blog-homelab-walkthrough-page.tsx` where a label no longer fits.
+- **Done when:** no text under 14 px, and no chart tick under 12 px; no capitals; the step control works by touch and mouse; picture check of the post at three steps.
+- **Depends on:** S10. **Parallel with:** S11 to S17, S19. **Size:** medium. **Gated:** none.
+
+#### S19. Raise the small text of the home page
+- **Problem:** `home.css` has seven rules under 14 px. The exception for the hardware unit covers its colours, not its text size.
+- **Goal:** The home page meets the text floor and keeps its unit.
+- **Changes:** `home.css` only.
+- **Done when:** no text under 14 px; the `--home-*` lines have no diff; `home_browser_test` passes; picture check of `/`.
+- **Depends on:** S10. **Parallel with:** S11 to S18. **Size:** small. **Gated:** none. **Collides with:** unpushed work on "the landing page", if that means this page.
+
+#### S32. Make the issue grid of /factory the unit plot
+- **Problem:** The story opens with one square for each of 1,367 issues. On a phone the grid is about 1,000 px high, and it grows with its list. Joe chose a bounded grid that answers a touch (D20).
+- **Goal:** The grid has a greatest height. A square answers a press with its issue, and a held issue shows its linked issues.
+- **Changes:** A React form of the unit plot of P2-24 in the shared package, and its use in `web/src/factory/`. The four counts become the key of the plot.
+- **Done when:** the grid is 260 px high at most at 390 px, and 130 px at 1360 px; a square is 6 px or more; a list that does not fit scrolls from its newest end; a press holds an answer, and four things release it; the keyboard reaches each square; picture check of `/factory` with 1,367 and with 20,000 issues.
+- **Depends on:** S08, S10, P2-24. The thread also needs answer b3. **Parallel with:** S11 to S19. **Size:** large. Ship the bound and the hold first, and the thread second. **Gated:** none. **Collides with:** unpushed work on the public storyboard.
+
+### Track C: the factory landing page
+
+#### S20. Load the Survey tokens on the factory landing page
+- **Problem:** `factory-landing/web/src/palette.css:5-24` is a hand copy with navy and amber. The page moves into Roam in phase 4 (D11).
+- **Goal:** The page has house colours and keeps its layout.
+- **Changes:** The same generated file and drift test as S09. Set the corners to 2 px and use the font names of the kit with system fonts behind them, so no font file ships. In `page.css:40-45`, remove the capitals. Change no component.
+- **Done when:** no hex is left in `src/`; `csp.test.tsx` passes; a contrast test covers the 13 names; `App.tsx` has no diff; picture check with the test data of `App.test.tsx`.
+- **Depends on:** S01. **Parallel with:** all. **Size:** small. **Gated:** none. **Live change:** colours, corners and fonts of `factory.jomcgi.dev` at the merge. Revert. **Collides with:** unpushed work on this page. `server.mjs` holds an invariant, so do not touch it.
+
+### Track D: server pages
+
+#### S21. Move the runbook pages to Survey and fix them for a phone
+- **Problem:** `server.py:179-207` is a hand copy with capitals. A long value cannot wrap, so the page scrolls sideways (`.row b`, line 194).
+- **Goal:** An operator on a phone reads the check, the graph and the steps.
+- **Changes:** A marked block from S04 in `runbooks/style.css`, listed in `resources/kustomization.yaml:45`. `server.py` reads it. Use State for Pass, Fail and Unknown. Show the limit and the last value in the graph.
+- **Done when:** the page needs no other host; a test covers the three check results; a 60-character value wraps at 390 px; the ConfigMap stays under 1 MiB (129 KB of files today); picture check of one runbook and the index.
+- **Depends on:** S04, answer a2. **Parallel with:** S20, S22 to S30. **Size:** medium. **Gated:** none. **Live change:** all runbook pages at the next sync. Revert.
+
+#### S22. Move the Grimoire join page to Survey
+- **Problem:** `join_landing.py:140-155` is a hand copy with capitals in `.brand`.
+- **Goal:** The invitation page uses the house tokens and keeps its security headers.
+- **Changes:** Replace `_STYLE` with a marked block from S04. Keep the nonce, the script and all text.
+- **Done when:** `join_landing_test.py` passes with no change to a security test; the CSP has no diff; buttons are 44 px high; picture check of the open, expired and error states.
+- **Depends on:** S04. **Parallel with:** S21, S23 to S30. **Size:** small. **Gated:** none. **Live change:** the invitation page. Revert. **Collides with:** unpushed Grimoire work.
+
+#### S23. Style the broker login page
+- **Problem:** The page is plain HTML (`manager.go:571-612`). It joins status, detail and account in one line with dots.
+- **Goal:** An operator sees the login state, the link and the code clearly on a phone.
+- **Changes:** The markup and a marked block in `loginPage`. Keep each request, header and element id.
+- **Done when:** the Go tests pass; the script has no diff in its requests; the code has 1.5rem text and can be selected; picture check of the idle, pending and failed states.
+- **Depends on:** S04. **Parallel with:** all of track D. **Size:** small. **Gated:** none. **Live change:** one operator page. Revert. The folder holds credential code, so keep the diff inside `loginPage`.
+
+#### S24. Load the Survey tokens in the Hindsight viewer
+- **Problem:** `app.css:2-33` is a hand copy. Two rules remove the focus outline (lines 230 and 720).
+- **Goal:** House colours, a visible focus and 14 px text.
+- **Changes:** A marked roles block in `static/app.css`, 2 px corners, and the 33 small text rules raised to the floor. No new layout.
+- **Done when:** no hex outside the block; no `outline: none`; `hindsightview_test.go` passes; picture check of the index, one server and one search, with invented data.
+- **Depends on:** S04. **Parallel with:** S21 to S23, S26 to S30. **Size:** medium. **Gated:** none. **Live change:** `hindsight.jomcgi.dev`. Revert.
+
+#### S25. Use house-3 pieces in the Hindsight viewer
+- **Problem:** The viewer has its own cards, chips, bars and notices. A long memory list is hard to scan on a phone.
+- **Goal:** The lists and states use the pieces of the kit.
+- **Changes:** Serve `house-3.css`, `house-3.js` and the fonts from the library folder of the image under `/_static/`. Use rows, meter and data states in `app.js` and the templates. The script builds parts late, so it must set the states itself. The index route allows members only `/_static/app.css` (`hindsight-route.yaml:85-91`). Open each new static file by its exact path, and no data path.
+- **Done when:** a member of one server gets each static file and no data of another server, by test; a missing library folder gives plain, readable pages; loading, empty and failed states show a reason; picture check.
+- **Depends on:** S24, P2-19. **Parallel with:** S21 to S23, S26 to S30. **Size:** medium. If the route change needs a long review, ship it first. **Gated:** none, but the edge rules of `projects/home-cluster/platform/REVIEW.md` apply. **Live change:** `hindsight.jomcgi.dev`. Revert.
+
+#### S26. Draw the alert graphs with house values
+- **Problem:** `graph.go:138-177` has its own colours, four series hues, no title and no unit. The guide lists it under P2, but no pull request of phase 2 covers it.
+- **Goal:** An alert image in Discord says what it shows and uses house hues.
+- **Changes:** A Go output in `tools/emit.mjs` with the light values, and `graph.go`. Keep the white ground, which is an exception.
+- **Done when:** no colour value is typed in `graph.go`; more than three series use ink and direct labels; the image has a title and a unit; text is readable at 380 px; two example images are in the pull request.
+- **Depends on:** S01 (same file). **Parallel with:** all. **Size:** medium. **Gated:** none. **Live change:** new alert images only. Revert.
+
+### Track E: Grimoire
+
+#### S27. Move the Grimoire friends theme to Survey
+- **Problem:** `sheetTheme.ts:34-55` types 22 colour pairs by hand. Its heading serif and square corners are not Survey.
+- **Goal:** The app takes Survey from the token source.
+- **Changes:** A new output of `tools/emit.mjs` with `[light, dark]` pairs for `defineTheme`. `sheetTheme.ts` imports it and sets the fonts and 2 px corners. Compile the three theme files again.
+- **Done when:** no hex in `sheetTheme.ts`; S03 passes; `rules.test.ts` passes; System, Light and Dark still work; picture check with the fixture preview of the lobby, a session, a character sheet and the search.
+- **Depends on:** S01, S03. **Parallel with:** S20 to S26, S29. **Size:** medium. **Gated:** none. **Live change:** all of `grimoire.jomcgi.dev`. Revert. **Collides with:** unpushed Grimoire work.
+
+#### S28. Use the shared state marks in a Grimoire session
+- **Problem:** `Session.tsx:256-260` uses an Astryx `StatusDot`. The dot has one shape, and only its colour and the word beside it change.
+- **Goal:** Each connection state has its own shape beside its word.
+- **Changes:** `friends/src/screens/session/Session.tsx` with State or Part from the package.
+- **Done when:** the state is clear in a grey picture; screen reader text does not change; the session tests pass; picture check of a session on a phone.
+- **Depends on:** S06, S27. **Parallel with:** all others. **Size:** small. **Gated:** none. **Live change:** one mark in a session. Revert.
+
+#### S29. Load the Survey tokens in the Grimoire corpus
+- **Problem:** `technical-drawing.css:18-191` holds the old palette, with the dark values twice. Its names `--ink`, `--line` and `--band` have other values in the kit.
+- **Goal:** The old names read house roles, so no component changes.
+- **Changes:** Replace the colour blocks with a marked roles block and a short alias list. Set the theme colours in `index.html:11-20` and `SchemePreference.svelte`. Remove the Google Fonts links. No new layout.
+- **Done when:** no hex in the first 200 lines outside the block; no request to another host for a font; the unit tests pass; picture check with fixture data.
+- **Depends on:** S04, answer a5. **Parallel with:** all others. **Size:** medium. **Gated:** none. **Live change:** none, the corpus is off.
+
+#### S30. Remove the unused style files of the Grimoire corpus
+- **Problem:** `design-system.css`, `shared/tokens.css` and `contract.css` hold older palettes. They load on each corpus page.
+- **Goal:** The corpus has one source of colours.
+- **Changes:** Move each used rule into the sheet file, then delete the three files and their imports in `src/routes/+layout.svelte:2-3`, `src/routes/public/+layout.svelte:3` and `src/lib/global.css:10`.
+- **Done when:** the build has no missing import; pictures before and after are equal, or each difference is named; a search finds no reader of the deleted names.
+- **Depends on:** S29. **Parallel with:** all others. **Size:** medium, mostly deletions. **Gated:** none. **Live change:** none, the corpus is off.
+
+### Track F: close the phase
+
+#### S31. List each old colour copy that is left, with its reader
+- **Problem:** Phase 5 removes the old copies. It needs to know which files still have a reader.
+- **Goal:** CI fails when a new hand copy appears.
+- **Changes:** A test in `projects/shared/design-system/` with a list of the files that may hold colour values. Each entry names its reader and the reason. Correct old comments that name `projects/design-system`.
+- **Done when:** the Drift table of `docs/visuals.md:189-206` has no P3 row, except one with a named decision; a new hex in a listed app fails; each entry has a reader or the word "none".
+- **Depends on:** S08 to S30 and S32. **Size:** small. **Live change:** none. **Gated:** none.
+
+The pull request that completes a surface also removes its Drift row
+(`docs/visuals.md:180`): S09 with S10 and S19, S08 with S11 and S12, S16, S17
+with S18, S20, S21, S23, S25, S26, and the last of S22, S27 and S30. #10937 edits this file too.
+
+## 4. Dependencies
+
+React surfaces:
+
+```mermaid
+flowchart LR
+  P15[P2-15 and P2-16] -->|frees kit build| S04[S04 blocks]
+  S04 -->|gives piece CSS| S05[S05 State, Foot]
+  S05 -->|extends| S06[S06 data states]
+  S02[S02 page check] -->|shows pictures| S08[S08 factory marks]
+  S05 -->|gives State| S08
+  S01[S01 palette] -->|gives colours| S09[S09 site colours]
+  S08 -->|removes blue| S09
+  S09 --> S10[S10 site type]
+  S10 -->|opens| PAGES[S12 to S14, S16 to S19]
+  S06 -->|gives Part| S11[S11 factory data states]
+  S10 --> S11
+  S01 -->|gives colours| S20[S20 landing page]
+```
+
+S07 follows S06. S15 needs S01, S02 and the end of #10824. S13 also needs S05.
+S32 needs S08, S10 and P2-24.
+
+Server pages and Grimoire:
+
+```mermaid
+flowchart LR
+  S04[S04 blocks] -->|gives style block| SMALL[S21, S22, S23]
+  S04 -->|gives roles| S24[S24 Hindsight tokens]
+  S24 --> S25[S25 Hindsight pieces]
+  P19[P2-19 house-3] -->|gives files| S25
+  S01[S01 palette] -->|same generator| S26[S26 alert graphs]
+  S01 --> S27[S27 friends theme]
+  S03[S03 theme check] -->|guards output| S27
+  S27 --> S28[S28 session state]
+  S04 --> S29[S29 corpus tokens]
+  S29 --> S30[S30 corpus cleanup]
+```
+
+S28 also needs S06. S31 waits for each pull request that changes a look.
+
+## 5. What must not change
+
+| Exception | Path that holds it | How a builder keeps away |
+| --- | --- | --- |
+| Images in Discord on white | `projects/factory/discord/render/` and `alert-relay/graph.go:137` | S26 keeps the white ground and uses light values only |
+| Blog figures, Haynes register | `docs/posts/README.md`, `docs/posts/figures/figlib.py` | S17 changes text size and tier colours. Outlines, callouts and key tables stay |
+| Home page hardware unit | `web/src/palette.css:66-75`, `home.css` | S01 removes `--home-*` from the generator. S09, S10 and S19 show no diff on those lines |
+| Portrait ramps of the home page | `web/src/palette.css:76-95` | Image colours. No pull request touches them |
+| Maps and the effort ramp of hikes | `web/src/palette.css:104-108`, `stars-map.tsx`, `hikes/` | S15 changes the list only, not the map |
+| Lifecycle dial, four hues | `web/src/palette.css:53-57`, `components/LifecycleDial.tsx` | S01 removes `--dial-*` from the generator |
+| Host-themed surfaces | GitHub Mermaid, Grafana, Home Assistant, Discord embeds, `projects/factory/chart/files/itsaplan/` | No pull request here touches them |
+| Chat frames and Roam controls | `tokens/survey/t3-bridge.css`, `projects/roam/` | S01 does not change these outputs. `drift_test` shows it |
+| Diagram font of the site | `web/src/palette.css:59-61` | Layouts are measured with it. S10 keeps it, and only S16 may change it |
+| Security headers | `join_landing.py:361-369`, `hindsightview/server.go:24`, `projects/factory-landing/server.mjs:21` | No CSP value changes in this phase |
+
+## 6. Rulings and open questions
+
+### a. Rulings of the design lead, 2026-12-25
+
+1. **A small server page holds a block.** The runbook, join and login pages
+   take a marked style block that a script writes from the kit. A test fails
+   when the block differs from a fresh build. These pages load no file from
+   another host, so a runbook opens in an outage, and the join page keeps its
+   CSP. The P3 row of the plan says that they load `house-3`: the block gives
+   the same roles and pieces from the same source. The Hindsight viewer serves
+   `house-3` from its own image.
+2. **A state of work has one of the seven words of the kit, with its mark.**
+   No surface draws a shape of its own for a state of work. A word that the
+   seven do not hold gets its mark in the kit first, in one pull request, and
+   then each surface has it. "Did not load" is no state of work. It is a data
+   state (D21), and it takes the form of a gap. The five words of `/homelab`
+   are stages in the life of a project, not states of work. They keep five
+   shapes of their own, and each differs from the others in a grey picture.
+   The briefs of S08, S13 and S21 name each word with its mark.
+3. **One focal hue, and names on the marks.** This rule sets the claim of the
+   leaderboard (S14), the memory tiers of the blog figures (S17) and the
+   entity types of the corpus (S29). No hue has a meaning that only a legend
+   gives. The brief of each pull request has the details.
+4. **No stored golden picture for a page.** Pictures are outputs of a test,
+   and the delivery owner reads them. The catalog of S07 can store one.
+5. **The factory landing page loads the Survey fonts,** as S10 does for the
+   site. D13 says that the page takes Survey, and Survey has its type. The
+   brief of S20 replaces "system fonts" with this.
+6. **S32 is new.** D20 names the grid of the story. The P3 row of the plan
+   does not list it.
+
+### b. Only Joe can decide
+
+1. **Can the shared React components be a package of their own?**
+   `web/AGENTS.md` says "Do not add a second component library without Joe's
+   decision". D6 keeps framework code out of
+   `projects/shared/design-system/`. This blocks S05 to S14, S16 to S19, S28
+   and S32. The other 16 can go on.
+   - **A new folder `projects/shared/design-system-react/` (recommended).** It
+     holds only what Astryx lacks. Grimoire can use it now, and Roam plugins
+     in phase 4.
+   - `web/src/components/`, as `DESIGN.md:59` says. Grimoire and Roam then
+     cannot share it cleanly.
+   - No shared React components. Each app uses the class names of the kit.
+2. **When does `jomcgi.dev` take the new look?** A merge changes only
+   `next.jomcgi.dev`. The promotion is Joe's choice (HOME-2499).
+   - **Three promotions (recommended):** today's stage once before S08, so
+     that the look is the only change later; one after S08 to S10 and S19;
+     one after the other pages.
+   - One promotion at the end of the phase.
+   - Each pull request as it merges.
+3. **May the public story show which issues an issue names?** The thread of
+   S32 draws a line to each issue whose key stands in a title or a
+   description. Joe agreed to that for the private page of round seven only.
+   S32 ships its bound and its hold without this answer.
+   - **Yes, the keys only (recommended).** No other word of a description
+     leaves it.
+   - Only the keys that a title names.
+   - No thread on the public page.
+
+Two surfaces have no reader today, and this phase does not style them: the
+notes viewer has no deployment, and no runbook links to the revert review
+page. S31 lists both with the reader "none". The cleanup of the v1 core
+(HOME-2506) can remove their code.
+
+### c. Not verified
+
+- **Unpushed work.** Other sessions have local branches for the landing page, the public storyboard, Grimoire and Scotland. I see only open pull requests. Ask those sessions before S08, S19, S20, S22 and S27.
+- **Live state.** I opened no site. I read from the code that the corpus and the notes viewer are off and that the landing page has no status source.
+- **The Astryx CLI in CI.** I did not run it. S03 assumes that it gives equal bytes on each run.
+- **Test targets in Go folders.** Some Go folders have no `BUILD` file on `main`, because a tool makes it. I did not check how a drift test reads the files of S23, S24 and S26 there.
+- **Style layers.** The kit uses `@layer` and so does Astryx. I did not test the order of both on one page. S05 must test it.
+- **Sizes.** All sizes are estimates from line counts.
+
+## 7. Risks that the plan does not list
+
+| Risk | Control |
+| --- | --- |
+| The new palette lands before the new marks, and "In review" looks like "Shipped" | S09 depends on S08 |
+| A site change merges and nobody promotes it, so production falls further behind | Question a7 sets two promotions, each with a picture check |
+| The first promotion also carries more than 100 older chart versions | Promote the present stage once before S08, so the look is the only change |
+| Survey text is wider or taller than Inter and breaks a title on a phone | S10 checks each page at 390 px for broken words and overflow |
+| A kit class name meets an old rule of a page | The adopting pull request deletes the old rule, and a component loads its CSS only where it is used |
+| A shared role name has another value in an old file, such as `--ink` in the corpus | S29 replaces the old block in one change and keeps one alias list |
+| The runbook page breaks and an operator has no steps in an incident | The style is in the page, with no other host, and tests cover the page without live data |
+| A style change opens a data path of the Hindsight viewer to the wrong member | S25 opens exact static paths only, with a test for each group |
+| Two Astryx versions render the shared package in different ways | S05 tests the package with both pinned versions |
