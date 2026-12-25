@@ -51,7 +51,7 @@ def test_reviewed_actions_on_alert_pages(monkeypatch):
                     page = response.read().decode()
                     assert "<h2>Current check</h2>" in page
                     assert "<h2>Past hour</h2>" in page
-                    assert "Live data unavailable" not in page
+                    assert 'data-load="failed"' not in page
                     parser.feed(page)
                     return parser.forms
                 finally:
