@@ -339,7 +339,8 @@ level on the root and writes no motion:
 | `plotted` | For a page that shares information. Today it is the same as `quiet`. The draws of the data come later |
 
 A reader who asks for less motion gets Still at each level, and so does paper.
-The script reads the level once, when the page is ready.
+Another value is Still too, and the console says so. The script reads the level
+once, when the page is ready.
 
 | Move | Where | What the reader sees | Time |
 | --- | --- | --- | --- |
@@ -347,7 +348,7 @@ The script reads the level once, when the page is ready.
 | Slide | Tabs, Segmented | The heavy rule goes to the new pick. The new panel fades in | 200 ms, the panel 140 ms |
 | Unfold | Rows | A row opens to its own height, and closes back | 200 ms, 160 ms |
 | Swap | Action bar | What a choice shows fades in and rises 6 px | 200 ms |
-| Wash | State, Readout, `.row-facts`, and `.value` and `.count` in a part | A tint on the changed words fades | 600 ms |
+| Wash | State, Readout, and `.value` and `.count` in a part | A tint on the changed words fades | 600 ms |
 | Sort | `table[data-sort]` | The rows slide to their new places | 200 ms |
 
 - **One end.** Each move ends in the Still page, to the pixel. It takes its
@@ -357,8 +358,12 @@ The script reads the level once, when the page is ready.
   row that closes keeps `open` until its move ends, and has `data-fold="close"`
   from the start. A new input turns the move from where it is.
 - **Wash.** Words wash when other words stood there before. The first data of a
-  part, a word that does not show and an age that grows do not wash. The state
-  place of a part washes when fresh data gets late.
+  part, a word that does not show and an age that grows do not wash. The facts of
+  a row do not wash, because they hold ages. The state place of a part washes
+  when fresh data gets late.
+- **A long list.** Wash and Sort move at most 100 elements for one input: the
+  nearest to the middle of the window, and none more than one window height
+  outside it. Each other element cuts to its end.
 - **The event.** A table sends `kit:sort` before it moves its rows, in the same
   task. It bubbles.
 
@@ -369,7 +374,8 @@ To add a move to a piece:
    a change that the script watches, or from an event of the piece.
 2. Animate `transform`, `opacity` or `clip-path`. Only Unfold moves a height, and
    only Wash moves a colour. Set no style, and never call `commitStyles`.
-3. Put each rule of `src/pieces/motion.css` under `[data-motion]`, and take each
-   time from its tokens.
+3. Put each rule inside the one block of `src/pieces/motion.css`, which names the
+   two levels, and take each time from its tokens.
 4. Add the input to `INPUTS` in `test/motion.browser.test.mjs`. Open a page there
-   with `motion: true`. Each other test opens its page with reduced motion.
+   with `motion: true`. Without it, `openPage` and the page check ask for less
+   motion, so their pages are Still.
