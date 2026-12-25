@@ -4,13 +4,21 @@ import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { launchBrowser } from "./browser.mjs";
-import { BOUNDS, CHECKS, checkPage, faultLine, STATES } from "./check.mjs";
+import {
+  BOUNDS,
+  CHECKS,
+  checkPage,
+  checkUrl,
+  faultLine,
+  STATES,
+} from "./check.mjs";
 import { FONT, LIB, page, PASSING, PLANTED } from "./fixture.mjs";
 import { artifactPolicy } from "./policy.mjs";
 
@@ -497,6 +505,118 @@ test("a prefetch of the page reaches no address", async () => {
 
 test("checkPage needs a policy", async () => {
   await assert.rejects(checkPage(page(), {}), TypeError);
+});
+
+/** Serves texts by path, and 404 for each other path. */
+async function serve(t, files) {
+  const server = createHttpServer(({ url }, response) => {
+    const text = files[url];
+    response.writeHead(text === undefined ? 404 : 200, {
+      "content-type": url.endsWith(".css") ? "text/css" : "text/html",
+      "content-security-policy": "default-src * 'unsafe-inline'",
+    });
+    response.end(text);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  return `http://127.0.0.1:${server.address().port}`;
+}
+const PLAIN =
+  '<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>Page</title>';
+
+test("checkUrl measures a page with the files of its own server", async (t) => {
+  const origin = await serve(t, {
+    "/a/page": `${PLAIN}<link rel="stylesheet" href="/small.css"><link rel="stylesheet" href="/gone.css">
+      <p>Words</p><img alt="One" src="https://one.invalid/a.png"><img alt="Two" src="https://two.invalid/a.png">`,
+    "/small.css": "p { font-size: 11px; }",
+  });
+  const asked = [];
+  const { faults, screenshots } = await checkUrl(`${origin}/a/page`, {
+    browser,
+    screenshots: true,
+    answer(url) {
+      asked.push(url);
+      return url.startsWith("https://one.invalid/")
+        ? {
+            status: 200,
+            headers: { "content-type": "image/svg+xml" },
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>',
+          }
+        : null;
+    },
+  });
+  assert.equal(screenshots.length, 4);
+  assert.deepEqual(
+    faults.map(({ check, element, value }) => [check, element, value]),
+    STATES.flatMap(() => [
+      ["type-floor", 'p "Words"', "11 px"],
+      [
+        "console",
+        "html",
+        "Failed to load resource: the server responded with a status of 404 (Not Found): page:/gone.css",
+      ],
+      ["network", 'img "Two"', "https://two.invalid/a.png"],
+    ]),
+  );
+  // Its own server answers the page and its files, and the caller the rest.
+  assert.deepEqual([...new Set(asked)].sort(), [
+    "https://one.invalid/a.png",
+    "https://two.invalid/a.png",
+  ]);
+});
+
+test("checkUrl measures the page after ready", async (t) => {
+  const origin = await serve(t, {
+    "/": `${PLAIN}<p>Words</p><script>
+      setTimeout(() => (document.querySelector("p").id = "late"), 300);
+    </script><style>#late { font-size: 11px; }</style>`,
+  });
+  const count = async (ready) =>
+    (await checkUrl(`${origin}/`, { browser, ready })).faults.length;
+  assert.equal(await count((page) => page.locator("#late").waitFor()), 4);
+  await assert.rejects(
+    checkUrl(`${origin}/`, {
+      ...{ browser, timeout: 2_000 },
+      ready: (page) => page.locator("#never").waitFor(),
+    }),
+    ({ check, state }) => check === "time-limit" && state.width === 390,
+  );
+});
+
+test("checkUrl can give more than 200 faults", async (t) => {
+  const small = Array.from(
+    { length: 90 },
+    (_, i) => `<p class="c${i}" style="font-size: 13px">Small</p>`,
+  ).join("");
+  const url = `${await serve(t, { "/": PLAIN + small })}/`;
+  const all = await checkUrl(url, { browser, maxFaults: 1_000 });
+  assert.equal(all.faults.length, 360);
+  const { faults } = await checkUrl(url, { browser });
+  assert.equal(faults.length, BOUNDS.faults + 1);
+});
+
+test("checkUrl gives the picture of a phone with a touch screen", async (t) => {
+  // Without the touch screen each row is 40 px, and the end of the page is a
+  // blank band.
+  const url = `${await serve(t, {
+    "/": `${PLAIN}<style>
+      body { margin: 0; min-height: 100vh; }
+      p { height: 40px; margin: 0; }
+      @media (hover: none) and (pointer: coarse) { p { height: 60px; } }
+    </style>${"<p>A row of words</p>".repeat(40)}`,
+  })}/`;
+  const { faults, screenshots } = await checkUrl(url, {
+    ...{ browser, screenshots: true },
+  });
+  assert.deepEqual(faults.map(faultLine), []);
+  assert.deepEqual(
+    screenshots.map(({ png }) => png.readUInt32BE(20)),
+    [2400, 2400, 1600, 1600],
+  );
 });
 
 test("the command writes the report and four images, and its exit code tells", () => {

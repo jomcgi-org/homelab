@@ -21,10 +21,10 @@ export const DEFAULT_PAGES = [
 ];
 const VIEWPORTS = [
   { name: "phone", width: 390, height: 844 },
-  { name: "desktop", width: 1280, height: 900 },
+  { name: "desktop", width: 1360, height: 900 },
 ];
 const SCHEMES = ["light", "dark"];
-const BEACON = "https://static.cloudflareinsights.com/beacon.min.js";
+export const BEACON = "https://static.cloudflareinsights.com/beacon.min.js";
 const TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript",

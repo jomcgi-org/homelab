@@ -206,6 +206,51 @@ js_test(
     ],
 )
 
+# The main pages under the shared page check (HOME-2653). The faults must equal
+# house-faults.json. The undeclared outputs have one PNG for each page and state.
+js_test(
+    name = "house_browser_test",
+    size = "medium",
+    args = [
+        "$(rootpath :build)",
+        "projects/factory-storyboard/fixtures",
+    ],
+    data = [
+        "house-faults.json",
+        "house-faults.mjs",
+        "house-pages.mjs",
+        "house-stars.mjs",
+        "preview-shots.mjs",
+        "writable-copy.mjs",
+        ":build",
+        "//projects/factory-storyboard:web_fixtures",
+        "//projects/jomcgi-site/data:snapshot_inputs",
+        "//projects/shared/design-system/check",
+    ],
+    entry_point = "house-browser.mjs",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+)
+
+# The rules of house-faults.json, and faults planted in an invented site.
+js_test(
+    name = "house_pages_test",
+    size = "medium",
+    data = [
+        "house-faults.mjs",
+        "house-pages.mjs",
+        "preview-shots.mjs",
+        "//projects/shared/design-system/check",
+    ],
+    entry_point = "house-pages.test.mjs",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+)
+
 # The local preview's screenshot step (HOME-877): arguments, the loopback
 # server, failure exit codes and cleanup on a signal, on an invented site.
 js_test(

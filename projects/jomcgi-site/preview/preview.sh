@@ -121,7 +121,7 @@ if ((comment)); then
 	marker="<!-- jomcgi-site-preview -->"
 	body="$marker
 **jomcgi.dev local preview** of \`$sha\` with the invented factory fixtures.
-Phone (390 px) and desktop (1280 px), light and dark. The screenshots stay
+Phone (390 px) and desktop (1360 px), light and dark. The screenshots stay
 with the agent that ran \`projects/jomcgi-site/preview/preview.sh\`.
 
 $(sed -n '/^## Pages/,/^## Screenshots/{/^## /d;p}' "$out/index.md")"
