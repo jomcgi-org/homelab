@@ -33,6 +33,24 @@
   line-height: 1.35;
   text-wrap: balance;
 }
+/* em holds the key numbers of the claim. The marker under them is that of the
+   title (grammar/hero.css). */
+.claim em {
+  --stroke: light-dark(
+    color-mix(in oklab, var(--focal) 24%, var(--surface)),
+    color-mix(in oklab, var(--focal) 30%, var(--surface))
+  );
+  margin-inline: -0.12em;
+  padding-inline: 0.12em;
+  background: linear-gradient(
+    to top,
+    transparent 0.1em,
+    var(--stroke) 0.1em 0.52em,
+    transparent 0.52em
+  );
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
 .claim + * {
   margin-top: calc(var(--u) * 4);
 }
