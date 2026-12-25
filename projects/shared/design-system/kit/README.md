@@ -37,6 +37,103 @@ reads that list. Do not check the three files in. The Bazel
 target is `//projects/shared/design-system/kit:kit`. The tests run on
 BuildBuddy with `ci test -- //projects/shared/design-system/kit/...`.
 
+## Blocks
+
+A page that cannot load `kit.css` holds a marked block: the CSS of the pieces
+that it names, in a `.css` file of its own. One such page is a runbook, which
+must open when storage is down. A command writes the block, and a test in the
+package of the reader fails when the block differs from the sources of the kit.
+
+```css
+/* kit-block:begin base state button spec callout */
+/* kit-block:end */
+
+.page { max-width: 760px; }
+```
+
+Each marker is a line of its own, with no indent. A name is a file of
+`src/pieces/` without `.css`, in any order. `fonts` is not a name. Write the
+block again after a change of the names or of the kit. From the root of the
+repository:
+
+```bash
+node projects/shared/design-system/kit/blocks.mjs --write <file>...
+```
+
+With no file it takes each tracked `.css` file that has the marker, so
+`git grep -l kit-block:begin -- '*.css'` lists the readers. `--check` prints the
+problems and changes nothing. Both print the bytes of each block.
+
+| Marker | The block holds |
+| --- | --- |
+| No name | The generated tokens, byte for byte |
+| Names | The tokens, the sizes, fonts and marks of the kit, and the two files of each name |
+| Names with `base` | Also the ground, the text, the links and the focus of the page, from `src/pieces/base.css` |
+
+- **`base`.** Ask for it when the page is yours. Without it no rule matches an
+  element outside the markup of the kit, and `page` and `hero` lose their rules
+  for `h1`, `h2` and `h3`. `:root` gets only `color-scheme` and custom
+  properties.
+- **Width.** The pieces ask the container `page` for their width. `base` declares
+  it on `body`. Without `base`, set `container: page / inline-size` on an element
+  around the pieces, or they keep their narrow layout.
+- **Margins.** `--gutter` and `--out` have a value only in an element with the
+  class `page`. Put a callout and rows there.
+- **Your own rules.** The block keeps the layers of the kit. A rule with no layer
+  wins over the block.
+- **Fonts.** The block names the Survey fonts and loads no file. Text shows in a
+  system font on a device that does not have them.
+- **Marks.** A mark, such as the one of State, is a `data:` image. The policy of
+  the page needs `img-src data:` for it.
+- **Not in a block.** The comments and the script of the kit, and the files of
+  `src/grammar/` that have no piece of their name: three chart forms and
+  `print.css`. A page that people print needs its own rules for paper.
+- **Formatter.** The block has the form of the formatter. The tokens keep their
+  own form, behind `prettier-ignore`.
+
+When a piece reads a custom property of another piece, add the other one to
+`NEEDS` in `blocks.mjs`. The block then holds both.
+
+`test/block/` has a reader: its page, and its style with a block.
+
+### Add the test of a reader
+
+In a package with a `BUILD` of its own:
+
+```python
+load("//projects/shared/design-system/kit:blocks.bzl", "kit_block_test")
+
+kit_block_test(
+    name = "style_block_test",
+    src = "style.css",
+)
+```
+
+**A Python reader.** Read the file beside the module, with
+`Path(__file__).with_name("style.css").read_text()`. Add it to the `data` of the
+`py_library`. A server that ships in a ConfigMap needs the file in the `files` of
+its `configMapGenerator` too.
+
+**A Go reader.** Bazel makes its `BUILD` from the Go files, so the test cannot
+stand there:
+
+1. Put `style.css` beside the Go file, or in a folder that has no `BUILD`. Take it
+   with `//go:embed style.css`.
+2. Export it in `bazel.toml`:
+
+   ```toml
+   [go.packages."projects/<service>/<package>"]
+   exports_files = ["style.css"]
+   exports_files_visibility = ["//projects/<service>:__pkg__"]
+   ```
+
+3. Add the test to the nearest `BUILD` that is in `allow_manual_build_files` of
+   `bazel.toml`, with the label of the file:
+   `src = "//projects/<service>/<package>:style.css"`.
+
+A Python package with no `BUILD` in Git takes steps 2 and 3 with
+`[python.packages."..."]`.
+
 ## Add a piece
 
 1. Write its structure in `src/pieces/<name>.css`. Start the file with its

@@ -2,6 +2,7 @@
 # gazelle:ignore
 load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library", "js_run_binary", "js_test")
 load("//projects/factory/discord/libs:libs.bzl", "LIBS")
+load(":blocks.bzl", "kit_block_test")
 
 js_library(
     name = "src",
@@ -33,6 +34,20 @@ js_run_binary(
     ],
 )
 
+# The command that writes a marked block. kit_block_test runs it.
+js_library(
+    name = "blocks",
+    srcs = ["blocks.mjs"],
+    visibility = ["//projects:__subpackages__"],
+    deps = [":src"],
+)
+
+# A reader of the kit has this test in its own package (README.md, "Blocks").
+kit_block_test(
+    name = "fixture_block_test",
+    src = "test/block/page.css",
+)
+
 # The page of the test of the render gate.
 exports_files(
     ["pages/report-text.html"],
@@ -59,7 +74,9 @@ TEST_FILES = [
     "kit-words.json",
     "kit.css",
     "kit.js",
+    ":blocks",
     ":src",
+    "//:node_modules/prettier",
     "//projects/shared/design-system:t3_bridge",
     "//projects/shared/design-system:tools",
 ] + glob([
