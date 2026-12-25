@@ -36,6 +36,14 @@ five technical-drawing surfaces take Survey, and old pages are rewritten
 before `house-1` goes. Joe started phase 1 on the same day, with the proof of
 Roam beside it.
 
+Two facts were found on the first day of delivery, and both change the
+start of a phase. A Roam host was live already: another session built
+`projects/roam/` on 2026-12-24, so the proof of Roam is now its open exit
+checks (tokens for its widgets, a restore, the member rules). And Bosun
+cannot publish a page: the removal of factory v1 on 2026-12-15 took the
+artifact service and the upload of `/_lib/`. Phase 2 restores both first
+([the pull requests of phase 2](04-phase-2-pull-requests.md)).
+
 ## Read in this order
 
 | File | Answers |
@@ -51,6 +59,7 @@ Roam beside it.
 | [02-aesthetic-directions.md](02-aesthetic-directions.md) | What each direction is, what it costs and which one to pick |
 | [03-unified-architecture-plan.md](03-unified-architecture-plan.md) | How one token source, one piece kit and one block contract reach every surface, and what Joe must decide |
 | [01-inventory-and-ux-audit.md](01-inventory-and-ux-audit.md) | What exists today, where it drifts and where it fails a reader |
+| [04-phase-2-pull-requests.md](04-phase-2-pull-requests.md) | Which 26 pull requests move Bosun artifacts to the new kit, in which order, and what Joe must decide first |
 
 `showcase.html` is one file of 1.9 MB. Rounds two to five are 0.5 to 0.6 MB
 each. Round six is 2.2 MB, because it holds four pictures of the pages of

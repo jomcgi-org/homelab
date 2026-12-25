@@ -691,6 +691,17 @@ Joe started phase 1 on 2026-12-25, with stage R0 beside it. Phases 2 and 3
 follow without a new decision. Each phase ships as small pull requests through
 CI, review and the merge queue.
 
+Delivery found two facts on its first day. First, a Roam host was live: another
+session built `projects/roam/` on 2026-12-24, with sign-in through Authentik, a
+model broker and guidance for widgets. Stage R0 is therefore its open exit
+checks: the Survey tokens in that guidance, a backup with a proven restore, and
+tests for the member rules. Second, Bosun cannot publish a page today. The
+removal of factory v1 on 2026-12-15 took the artifact service and the Job that
+uploads `/_lib/`, and a Bosun turn has no tools. P2 restores the upload and the
+service first, and Joe decides where Bosun gets its tools back
+([the pull requests of P2](04-phase-2-pull-requests.md)). The audit read the
+code of the service and did not check that it was deployed.
+
 ## 11. Exceptions
 
 An exception has a scope, a reason and the gates it still passes. A new one
@@ -773,7 +784,10 @@ listed colourway is nearer there (0.367 to 0.373), so a context mark in the
 line grey fails the gate. P1 adds a `context` role for context series, targets
 and hollow marks: a grey of 3:1 or more that is nearer to the ground than each
 focal. On the light ground that window is from `#7d8997` to `#8792a0`. On the
-dark ground the line grey is inside it.
+dark ground the line grey is inside it. The values are `#838f9d` on light, the
+middle of the window (3.20:1, distance 0.347, against 0.368 for the nearest
+focal), and the line grey `#7f8fa6` on dark. The ladder of the gate is then
+`context`, `edge` and `hairline`, on the ground and on the surface.
 
 The other options were to keep contrast as the measure with a context line of
 `#909096`, which has a margin of 0.07 over the 3:1 floor, and to keep the
