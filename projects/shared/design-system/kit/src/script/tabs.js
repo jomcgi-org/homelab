@@ -18,10 +18,16 @@ function askOf(control) {
 function matches(row, key, value) {
   if (key !== "text") return row.dataset[key] === value;
   const [id, title] = [".row-id", ".row-title"].map(
-    (part) => row.querySelector(part).textContent,
+    (part) => row.querySelector(part)?.textContent ?? "",
   );
   return plain(`${id} ${title}`).includes(value);
 }
+
+/** The rows of a section. An empty part can still have the rows of its frame. */
+const rowsOf = (panel) =>
+  panel.closest('[data-load="empty"]')
+    ? []
+    : [...panel.querySelectorAll(".row")];
 
 /** The tab of one section, made from its heading. */
 function tabOf(panel) {
@@ -40,7 +46,7 @@ function tabOf(panel) {
   heading.hidden = true;
   panel.setAttribute("role", "tabpanel");
   panel.setAttribute("aria-labelledby", tab.id);
-  const rows = [...panel.querySelectorAll(".row")];
+  const rows = rowsOf(panel);
   return { panel, tab, count, rows, empty: panel.querySelector(".empty") };
 }
 
@@ -128,6 +134,13 @@ Kit.piece(".board", (board) => {
   bar?.addEventListener("input", filter);
   for (const control of controls)
     if (control.matches(".seg")) control.addEventListener("change", filter);
+
+  // A host can write other rows while the part of the board loads.
+  document.addEventListener("kit:state", ({ target }) => {
+    if (!target.contains(board)) return;
+    for (const part of parts) part.rows = rowsOf(part.panel);
+    filter();
+  });
 
   list.hidden = false;
   if (bar) bar.hidden = false;

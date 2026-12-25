@@ -1,0 +1,52 @@
+/* A sheet that is not yet filled in: ink and hairlines only. */
+
+/* The state of a section stands over the line of its head, at the right end.
+   The line keeps the room for it. */
+:is(.section[data-part], .section:has(> .section-body[data-part]))
+  > .section-head {
+  --state-room: 9.5rem;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(var(--state-room), 1fr);
+  grid-auto-flow: column;
+}
+.section-head > .load {
+  grid-area: 1 / 2 / 2 / 3;
+  inset: 0 0 0 auto;
+  height: fit-content;
+  margin-block: auto;
+  background: var(--ground);
+}
+.section-head > .load:not(:empty) {
+  padding-left: calc(var(--u) * 2);
+}
+@container page (width < 760px) {
+  :is(.section[data-part], .section:has(> .section-body[data-part]))
+    > .section-head {
+    grid-template-columns: auto minmax(var(--state-room), 1fr) auto;
+    grid-auto-flow: row;
+  }
+}
+
+/* Before the script runs, the table of a chart that loads has the frame of the
+   drawing: 230 px, and 290 px from 480 px of width (chart.js). */
+[data-part][data-load="loading"] table[data-chart]:not(.chart-table > *) {
+  box-sizing: content-box;
+  display: block;
+  width: auto;
+  height: 230px;
+  margin-inline: calc(var(--out) * -1);
+  padding-block: calc(var(--u) * 4)
+    calc(var(--u) * 4 + clamp(0px, (100% - 479px) * 999, 60px));
+  background: var(--surface);
+  border: var(--rule-strong) solid var(--ink);
+  outline: var(--rule) solid var(--line);
+  outline-offset: -6px;
+}
+[data-part][data-load="loading"] table[data-chart]:not(.chart-table > *) > * {
+  display: none;
+}
+/* A cell that does not show has no line, so the row has it. */
+[data-part][data-load="loading"] .table tbody tr {
+  border-bottom: var(--rule) solid var(--hairline);
+}

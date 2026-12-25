@@ -65,6 +65,9 @@ for (const fault of faults) console.log(faultLine(fault));
 - `tick` has the same meaning as the option of the command.
 - `timeout` is the limit for each state in milliseconds. The default is 30,000.
   A page that passes it makes `checkPage` reject.
+- `now` is the time that the page reads, as a `Date`, a number or a text such as
+  `2026-12-22T09:08Z`. Its timers run as usual. Without it the page reads the
+  clock of the machine.
 - `browser` is a browser from `launchBrowser` in `browser.mjs`. Give it to check
   more than one page. Without it, each call starts and stops its own browser.
 - `artifactPolicy` in `policy.mjs` reads the policy from the text of the edge

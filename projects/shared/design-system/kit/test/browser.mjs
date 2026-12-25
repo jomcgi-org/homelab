@@ -52,6 +52,9 @@ after(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+/** The time of each page, so no test depends on the day of its run. */
+export const NOW = "2026-12-22T12:00:00Z";
+
 /** The text of a file of `pages/`, or the text itself. */
 const htmlOf = (page) =>
   page.endsWith(".html") ? read(`../pages/${page}`) : page;
@@ -62,10 +65,18 @@ const TYPES = { ".css": "text/css", ".js": "text/javascript" };
 /**
  * Opens a file of `pages/` or the text of a page, and waits for its fonts.
  * Returns the Playwright page. The browser closes it after the last test.
+ * The page reads the time `now`. With `stopped`, its timers stand still too,
+ * and only the test moves them, with `clock.runFor` of the page.
  */
 export async function openPage(
   page,
-  { width = 390, theme = "light", script = true } = {},
+  {
+    width = 390,
+    theme = "light",
+    script = true,
+    now = NOW,
+    stopped = false,
+  } = {},
 ) {
   const context = await (
     await launched()
@@ -74,7 +85,12 @@ export async function openPage(
     colorScheme: theme,
     javaScriptEnabled: script,
     reducedMotion: "reduce",
+    timezoneId: "UTC",
   });
+  if (stopped) {
+    await context.clock.install({ time: now });
+    await context.clock.pauseAt(now);
+  } else await context.clock.setFixedTime(now);
   await context.route("**/*", (route) => {
     const url = route.request().url();
     if (url === PAGE_URL)
@@ -105,6 +121,7 @@ export async function faultsOf(page, options) {
     libDir,
     fonts: FONTS,
     browser: await launched(),
+    now: NOW,
     ...options,
   });
   return faults.map(faultLine);
