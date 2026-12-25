@@ -1,8 +1,8 @@
 # Phase 3: the sites, as small pull requests
 
 Read on 2026-12-25 from `origin/main` at `06ead15ac3`. Line numbers are from
-that commit. The pull requests of this phase are S01 to S32, and three that
-the work added: S20b, S20c and S27b. A number with P2 in front, such as
+that commit. The pull requests of this phase are S01 to S32, and four that
+the work added: S20b, S20c, S27b and S27c. A number with P2 in front, such as
 P2-19, is a pull request of [phase 2](04-phase-2-pull-requests.md).
 
 A research pass cut this list from the code and from the open pull requests.
@@ -287,9 +287,9 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 #### S21. Move the runbook pages to Survey and fix them for a phone
 - **Problem:** `server.py:179-207` is a hand copy with capitals. A long value cannot wrap, so the page scrolls sideways (`.row b`, line 194).
 - **Goal:** An operator on a phone reads the check, the graph and the steps.
-- **Changes:** A marked block from S04 in `runbooks/style.css`, listed in `resources/kustomization.yaml:45`. `server.py` reads it. Use State for Pass, Fail and Unknown. Show the limit and the last value in the graph.
-- **Done when:** the page needs no other host; a test covers the three check results; a 60-character value wraps at 390 px; the ConfigMap stays under 1 MiB (129 KB of files today); picture check of one runbook and the index.
-- **Depends on:** S04, answer a2. **Parallel with:** S20, S22 to S30. **Size:** medium. **Gated:** none. **Live change:** all runbook pages at the next sync. Revert.
+- **Changes:** A marked block from S04 in `runbooks/style.css`, listed in `resources/kustomization.yaml:45`. `server.py` reads it. The result of the check is Passed, Failed or Unknown: Failed has the state mark, and Unknown is a data state with its cause. The limit is a sentence, and a dashed line in the graph where the graph shows the expression of the check (76 of 108 books). The steps keep each character and each line break of their text, and a code box of this page wraps.
+- **Done when:** the page needs no other host; a test covers the four results (passed, failed, no sample, failed read); each of the 108 books keeps its steps text whole; a 60-character value wraps at 390 px; the ConfigMap stays under 1 MiB (129 KB of files today); picture check of eight views with no fault.
+- **Depends on:** S04, answer a2. **Parallel with:** S20, S22 to S30. **Size:** medium. **Gated:** none. **Live change:** all runbook pages at the next sync. Revert. The tracker has it as HOME-2665.
 
 #### S22. Move the Grimoire join page to Survey
 - **Problem:** `join_landing.py:140-155` is a hand copy with capitals in `.brand`.
@@ -341,6 +341,13 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** More pairs in the theme output of `tools/emit.mjs`, expressions for layers and rings in `sheetTheme.ts`, and a test on the compiled theme with a recorded list of the names that stay with Astryx (ruling 8 of section 6a).
 - **Done when:** the test fails for a colour that is no house value and is not on the list; no font size token is under 0.875rem; picture check of the views of S27 and of each changed group; the Drift row loses the blue and the 13 px text.
 - **Depends on:** S27. **Size:** medium. **Gated:** none. **Live change:** all of `grimoire.jomcgi.dev`. Revert. The tracker has it as HOME-2662.
+
+#### S27c. Give each button of the friends app the form of a control
+- **Problem:** After S27b a secondary button is a faint fill with no edge, and a ghost button with words looks like text. A loading skeleton pulses 2.7 times each second at a quarter of its strength.
+- **Goal:** A reader sees what can be pressed, and a loading place stands still.
+- **Changes:** Component rules in `sheetTheme.ts`: a frame of 1 px inside a secondary and a destructive button (2 px on hover), a line under the words of a ghost button, and a skeleton at full strength with no animation. A check on the compiled theme for these forms.
+- **Done when:** no box of the app changes its size or place; each button kind differs between rest, hover, press and focus; the check fails when a form is lost; the Drift row loses the words about plain buttons.
+- **Depends on:** S27b. **Size:** small. **Gated:** none. **Live change:** all of `grimoire.jomcgi.dev`. Revert. The tracker has it as HOME-2664.
 
 #### S28. Use the shared state marks in a Grimoire session
 - **Problem:** `Session.tsx:256-260` uses an Astryx `StatusDot`. The dot has one shape, and only its colour and the word beside it change.
@@ -468,13 +475,15 @@ S28 also needs S06. S31 waits for each pull request that changes a look.
    the block with a fresh build, so a new reader changes no file of the kit. A
    block can ask for `base`, and never for the fonts.
 8. **An Astryx theme leaves no default colour.** Information has no hue: it
-   takes `ink2` as a fill and `band` as a muted fill. Text on a state fill
-   takes the text of a filled button. A grey takes a house neutral, and
-   disabled text takes `context`. A translucent layer is a mix of the ink, and
-   a ring takes the line, the action or a state role. The scrim, the syntax
-   colours and the nine hue families stay with Astryx, on a recorded list.
-   The site palette of S01 has the same gap for `jomcgi.dev` and the landing
-   page, and no pull request of this list closes it yet.
+   takes `ink2` as a fill and `band` as a muted fill. The muted fill of a
+   state is the tint of the callout of the kit (11% of the state colour over
+   the ground), and its banner has a start line in the state colour. Text on a
+   state fill takes the text of a filled button. A grey takes a house neutral,
+   and disabled text takes `context`. A translucent layer is a mix of the ink,
+   and a ring takes the line, the action or a state role. A skeleton takes the
+   hairline and stands still. The scrim, the syntax colours and the nine hue
+   families stay with Astryx, on a recorded list. The site palette of S01 has
+   the same gap for `jomcgi.dev` and the landing page (HOME-2663).
 
 ### b. Only Joe can decide
 
