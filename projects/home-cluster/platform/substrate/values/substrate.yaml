@@ -48,9 +48,8 @@ objectStorePlugin:
           key: AWS_SECRET_ACCESS_KEY
 
 atenetRouter:
-  # mTLS client identities allowed to reach actors: `kubectl ate proxy actor`,
-  # `ate-client`, and `factory-run`. The router checks a client by its SPIFFE ID
-  # alone, and an allowed ID can reach any actor in any atespace. The
+  # The router checks only the mTLS client's SPIFFE ID. An allowed ID can
+  # reach any actor in any atespace. The
   # engine-gate ID (egress-scan/gate) was here from 2026-11-23 to 2026-11-24 and
   # left when Joe deferred the Semgrep tier (egress-scan/ARCHITECTURE.md
   # "Decided" 9). egress-scan, which parses untrusted bytes, never held one.
@@ -60,11 +59,14 @@ atenetRouter:
   # fork children over the router.
   # bazel-scaleset-bridge (substrate/scaleset-bridge, HOME-2497) dispatches
   # ephemeral GitHub Actions JIT configs to forked bazel-rbe children.
+  # session-mesh proxies authorized route requests over mTLS with ate-target-actor.
+  # Its zone policy denies routes by default. Only human_operator can route to coder.
   ingressAllowedSPIFFEIDs:
     - spiffe://cluster.local/ns/ate-system/sa/atenet-client
     - spiffe://cluster.local/ns/ate-system/sa/ate-client
     - spiffe://cluster.local/ns/factory/sa/factory-run
     - spiffe://cluster.local/ns/ate-system/sa/bazel-scaleset-bridge
+    - spiffe://cluster.local/ns/session-mesh/sa/session-mesh-session-mesh
 
 # Which Secrets each atespace may inject at the egress gateway. Each direct-ATE
 # pool runs actors in its atespace and reads credentials from that namespace

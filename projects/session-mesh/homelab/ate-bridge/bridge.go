@@ -28,6 +28,7 @@ type TokenVerifier interface {
 type Config struct {
 	TenantID        string
 	RouterBaseURL   string
+	RouterMode      string
 	ZoneMap         map[string]string
 	ServiceCallers  map[string]string
 	TemplateMap     map[string]*ateapi.ObjectRef
@@ -84,6 +85,9 @@ func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier)
 		return nil, fmt.Errorf("expected an HTTP(S) router base URL")
 	}
 	cfg.RouterBaseURL = strings.TrimRight(cfg.RouterBaseURL, "/")
+	if cfg.RouterMode != "" && cfg.RouterMode != "path" && cfg.RouterMode != "header" {
+		return nil, fmt.Errorf("invalid router mode %q: expected path or header", cfg.RouterMode)
+	}
 	for zone, ref := range cfg.TemplateMap {
 		if zone == "" || cfg.ZoneMap[ref.GetAtespace()] != zone || ref.GetName() == "" {
 			return nil, fmt.Errorf("each template needs a zone, atespace and name")
@@ -134,6 +138,10 @@ func (a actor) binding() *meshv1.RuntimeBinding {
 }
 
 func (b *bridge) upstream(a actor) string {
+	if b.cfg.RouterMode == "header" {
+		// The mesh sets ate-target-actor from the binding's RuntimeRef.
+		return b.cfg.RouterBaseURL
+	}
 	return b.cfg.RouterBaseURL + "/actors/" + url.PathEscape(a.uid)
 }
 

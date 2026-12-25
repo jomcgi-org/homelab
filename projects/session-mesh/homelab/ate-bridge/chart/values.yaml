@@ -20,6 +20,7 @@ ate:
   apiTokenExpirationSeconds: 3600
   caSignerName: "servicedns.podcert.ate.dev/identity"
   routerBaseUrl: "https://atenet-router.ate-system.svc:443"
+  routerMode: "header"
   jwtIssuer: "https://idp.ate-system.svc"
   jwtAudience: "session-mesh"
 zoneMap:
@@ -36,6 +37,7 @@ serviceCallers:
   kubeTokenReviewUrl: "https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews"
   kubeTokenExpirationSeconds: 3600
   callers:
+    factory/factory-broker: llm_broker
     roam-broker/roam-broker: roam_ui
 templateMap: {}
 podSecurityContext:

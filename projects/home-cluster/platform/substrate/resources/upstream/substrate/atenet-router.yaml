@@ -29,7 +29,7 @@ data:
       networkAuthorization:
         rules:
         - allow: >-
-            source.spiffeId in ["spiffe://cluster.local/ns/ate-system/sa/atenet-client","spiffe://cluster.local/ns/ate-system/sa/ate-client","spiffe://cluster.local/ns/factory/sa/factory-run","spiffe://cluster.local/ns/ate-system/sa/bazel-scaleset-bridge"]
+            source.spiffeId in ["spiffe://cluster.local/ns/ate-system/sa/atenet-client","spiffe://cluster.local/ns/ate-system/sa/ate-client","spiffe://cluster.local/ns/factory/sa/factory-run","spiffe://cluster.local/ns/ate-system/sa/bazel-scaleset-bridge","spiffe://cluster.local/ns/session-mesh/sa/session-mesh-session-mesh"]
 
     backends:
     - name: dynamic

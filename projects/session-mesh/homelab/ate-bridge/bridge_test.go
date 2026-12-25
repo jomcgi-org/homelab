@@ -363,6 +363,35 @@ func TestAssignmentActivation(t *testing.T) {
 	}
 }
 
+func TestRouterMode(t *testing.T) {
+	base, _ := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	for _, tc := range []struct{ mode, want string }{
+		{"", "https://router.example/actors/u1"},
+		{"path", "https://router.example/actors/u1"},
+		{"header", "https://router.example"},
+	} {
+		cfg := base.cfg
+		cfg.RouterMode = tc.mode
+		b, err := newBridge(cfg, base.control, base.verifier)
+		if err != nil {
+			t.Fatalf("mode %q: %v", tc.mode, err)
+		}
+		ep, err := b.ResolveEndpoint(t.Context(), &meshv1.ResolveEndpointRequest{TenantId: "homelab", ActorUid: "u1"})
+		if err != nil || ep.GetUpstreamUri() != tc.want || ep.GetRuntimeBinding().GetRuntimeRef() != "dev/worker" {
+			t.Fatalf("mode %q: endpoint %v, %v", tc.mode, ep, err)
+		}
+		route, err := b.LookupRoute(t.Context(), &meshv1.LookupRouteRequest{TenantId: "homelab", RouteId: "u1"})
+		if err != nil || route.GetEndpoint() != tc.want {
+			t.Fatalf("mode %q: route %v, %v", tc.mode, route, err)
+		}
+	}
+	cfg := base.cfg
+	cfg.RouterMode = "unknown"
+	if _, err := newBridge(cfg, base.control, base.verifier); err == nil {
+		t.Fatal("accepted unknown router mode")
+	}
+}
+
 func TestResolveEndpointAndRoute(t *testing.T) {
 	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
 	ctx := t.Context()

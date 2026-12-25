@@ -770,10 +770,12 @@ _ROUTER_CLIENTS = [
     "spiffe://cluster.local/ns/factory/sa/factory-run",
     # bazel-scaleset-bridge dispatching GitHub Actions JIT configs to bazel-rbe fork children (HOME-2497).
     "spiffe://cluster.local/ns/ate-system/sa/bazel-scaleset-bridge",
+    # session-mesh proxies authorized operator previews.
+    "spiffe://cluster.local/ns/session-mesh/sa/session-mesh-session-mesh",
 ]
 
 
-def test_router_allows_exactly_the_three_client_identities() -> None:
+def test_router_allows_only_the_expected_client_identities() -> None:
     # The router checks a client by its SPIFFE ID alone, and an allowed ID can
     # reach any actor in any atespace. engine-gate left the list when Joe
     # deferred the Semgrep tier (2026-11-24). egress-scan, which parses
