@@ -198,17 +198,17 @@
           ? "Host: Pi Roam live"
           : "Host: Local static";
 
+        // One flat key for each person. Two frames that both create a shared map
+        // can lose a vote.
+        const VOTE = "vote:";
         let voterId = "local-viewer";
-        let currentState = { votes: {} };
+        let currentState = {};
 
         function render(state, pending = 0) {
-          currentState =
-            state && typeof state === "object" ? state : { votes: {} };
-          const votes =
-            currentState.votes && typeof currentState.votes === "object"
-              ? currentState.votes
-              : {};
-          const entries = Object.values(votes);
+          currentState = state && typeof state === "object" ? state : {};
+          const entries = Object.keys(currentState)
+            .filter((key) => key.startsWith(VOTE))
+            .map((key) => currentState[key]);
           const total = entries.length;
           const surveyCount = entries.filter((v) => v === "survey").length;
           const manualCount = entries.filter((v) => v === "manual").length;
@@ -218,7 +218,7 @@
             total > 0 ? `${Math.round((surveyCount / total) * 100)}%` : "0%";
           syncEl.textContent =
             pending > 0 ? `Sync: Pending (${pending})` : "Sync: Live";
-          const mine = votes[voterId];
+          const mine = currentState[VOTE + voterId];
           for (const btn of document.querySelectorAll("[data-option]")) {
             btn.setAttribute(
               "aria-pressed",
@@ -230,15 +230,10 @@
         async function castVote(option) {
           if (hasPi) {
             await globalThis.pi.state.change((draft) => {
-              if (!draft.votes || typeof draft.votes !== "object")
-                draft.votes = {};
-              draft.votes[voterId] = option;
+              draft[VOTE + voterId] = option;
             });
           } else {
-            const next = structuredClone(currentState);
-            if (!next.votes) next.votes = {};
-            next.votes[voterId] = option;
-            render(next, 0);
+            render({ ...currentState, [VOTE + voterId]: option }, 0);
           }
         }
 
@@ -277,7 +272,7 @@
               if (hasPi) {
                 await globalThis.pi.send({
                   type: "decision.pick",
-                  option: currentState.votes?.[voterId] ?? "survey",
+                  option: currentState[VOTE + voterId] ?? "survey",
                 });
                 actionLog.textContent =
                   "Sent: delivered to host (waiting for agent state update).";
