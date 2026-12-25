@@ -300,12 +300,16 @@ func (p *postgresStore) reserveAt(ctx context.Context, req *meshv1.ReserveReques
 	if err := validateReserve(req); err != nil {
 		return nil, err
 	}
-	// Expiration remains effective even when admission subsequently fails.
-	if err := p.sweep(ctx, now); err != nil {
-		return nil, err
-	}
 	keys, err := accountKeys(req.GetSubjects(), req.GetUnitKind())
 	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(keys))
+	for i, k := range keys {
+		paths[i] = k.path
+	}
+	// Commit expiry even if admission fails. A token can span unit kinds.
+	if err := p.sweepForReserve(ctx, now, paths, req.UnitKind, req.Jti); err != nil {
 		return nil, err
 	}
 	var out *meshv1.ReserveResponse
@@ -366,10 +370,6 @@ func (p *postgresStore) reserveAt(ctx context.Context, req *meshv1.ReserveReques
 		if err != nil {
 			return err
 		}
-		paths := make([]string, len(keys))
-		for i, k := range keys {
-			paths[i] = k.path
-		}
 		_, err = t.ExecContext(t.ctx, `INSERT INTO mesh_meter_reservations
             (reservation_id,request_id,request_pb,original_pb,unit_kind,account_paths,jti,
              epoch,expires_at,expires_submicro,ttl_ns)
@@ -384,12 +384,23 @@ func (p *postgresStore) reserveAt(ctx context.Context, req *meshv1.ReserveReques
 	return out, nil
 }
 
+func (t *meterTx) lockReservation(id string) (*reservation, error) {
+	if err := t.lockReservations("reservation_id=$1 FOR UPDATE", id); err != nil {
+		return nil, err
+	}
+	r := t.reservations[id]
+	if r == nil {
+		return nil, unknownReservation
+	}
+	return r, nil
+}
+
 // Lock the entire expiry batch before locking its shared claims and prefixes.
 // This keeps the same global lock order for a sweep and a single settlement.
-func (t *meterTx) lockReservations(where string, args ...any) error {
+func (t *meterTx) lockReservations(selection string, args ...any) error {
 	rows, err := t.QueryContext(t.ctx, `SELECT original_pb,unit_kind,account_paths,jti,epoch,seq,spent,
         authorized,unresolved_json,expires_at,expires_submicro,ttl_ns,final,COALESCE(held,authorized),amounts_json,attempt_epoch,expired,last_hash
-        FROM mesh_meter_reservations WHERE `+where+` ORDER BY reservation_id FOR UPDATE`, args...)
+        FROM mesh_meter_reservations WHERE `+selection, args...)
 	if err != nil {
 		return err
 	}
@@ -488,12 +499,9 @@ func (p *postgresStore) settleAt(ctx context.Context, req *meshv1.SettleRequest,
 	var out *meshv1.SettleResponse
 	var resultErr error
 	err := p.transact(ctx, func(t *meterTx) error {
-		if err := t.lockReservations("reservation_id=$1", req.GetReservationId()); err != nil {
+		r, err := t.lockReservation(req.GetReservationId())
+		if err != nil {
 			return err
-		}
-		r := t.reservations[req.GetReservationId()]
-		if r == nil {
-			return unknownReservation
 		}
 		now := clock()
 		expired := !r.final && !now.Before(r.expires)
@@ -527,30 +535,67 @@ func (p *postgresStore) fence(ctx context.Context, id string) (uint64, error) {
 	return epoch, err
 }
 
+const (
+	lockInOrder = " ORDER BY reservation_id FOR UPDATE"
+	due         = "NOT final AND (expires_at,expires_submicro) <= ($1,$2)"
+)
+
 func (p *postgresStore) expireReservations(ctx context.Context, id string) error {
-	return p.expire(ctx, id, nil)
+	if id == "" {
+		return p.expire(ctx, "NOT final"+lockInOrder)
+	}
+	return p.transact(ctx, func(t *meterTx) error {
+		r, err := t.lockReservation(id)
+		if err != nil {
+			return err
+		}
+		t.expire(r)
+		return t.saveReservations()
+	})
 }
 
 func (p *postgresStore) sweep(ctx context.Context, now time.Time) error {
-	return p.expire(ctx, "", &now)
+	return p.expire(ctx, due+lockInOrder, now.Truncate(time.Microsecond), now.Nanosecond()%1000)
 }
 
-func (p *postgresStore) expire(ctx context.Context, id string, now *time.Time) error {
-	return p.transact(ctx, func(t *meterTx) error {
-		var err error
-		switch {
-		case id != "":
-			err = t.lockReservations("reservation_id=$1", id)
-			if err == nil && len(t.reservations) == 0 {
-				return unknownReservation
+func (p *postgresStore) sweepForReserve(ctx context.Context, now time.Time, paths []string, unit string, jti *string) error {
+	scope := "(account_paths && $3 AND unit_kind = $4)"
+	args := []any{now.Truncate(time.Microsecond), now.Nanosecond() % 1000, pq.Array(paths), unit}
+	if jti != nil {
+		scope += " OR jti = $5"
+		args = append(args, *jti)
+	}
+	return p.expire(ctx, due+" AND ("+scope+")"+lockInOrder, args...)
+}
+
+func (p *postgresStore) sweepBatch(ctx context.Context, now time.Time, limit int) error {
+	return p.expire(ctx, due+" ORDER BY reservation_id LIMIT $3 FOR UPDATE SKIP LOCKED",
+		now.Truncate(time.Microsecond), now.Nanosecond()%1000, limit)
+}
+
+func (p *postgresStore) runSweeper(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			// SKIP LOCKED only covers reservations. Bound waits for shared
+			// claims and accounts so a stalled batch releases its locks.
+			batch, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := p.sweepBatch(batch, now, 128)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				log.Printf("meter expiry batch: %v", err)
 			}
-		case now != nil:
-			err = t.lockReservations("NOT final AND (expires_at,expires_submicro) <= ($1,$2)",
-				now.Truncate(time.Microsecond), now.Nanosecond()%1000)
-		default:
-			err = t.lockReservations("NOT final")
 		}
-		if err != nil {
+	}
+}
+
+func (p *postgresStore) expire(ctx context.Context, selection string, args ...any) error {
+	return p.transact(ctx, func(t *meterTx) error {
+		if err := t.lockReservations(selection, args...); err != nil {
 			return err
 		}
 		for _, r := range t.reservations {
