@@ -1,3 +1,4 @@
+mod chart;
 mod table;
 mod theme;
 
@@ -17,8 +18,13 @@ const INTERNAL: Failure = (500, "Renderer unavailable");
 // can exhaust the pod's memory before the output check.
 const MAX_SIDE: f64 = 4096.0;
 
+// The widest layout that the renderer makes itself, in tables and charts. A
+// phone shows an image about 340 points wide, so text of 14 px reads at
+// 12.5 px there. Mermaid and an agent's SVG can be wider.
+const LAYOUT_WIDTH: f64 = 380.0;
+
 // Discord fits an image into a box about 550 CSS pixels wide on desktop
-// and about 390 points wide on a phone with 3 device pixels to a point. A
+// and about 340 points wide on a phone with 3 device pixels to a point. A
 // PNG about 2048 pixels wide stays sharp in both and in the full-size view.
 // A drawing rasterizes at TARGET_WIDTH / width, at least SCALE and at most
 // MAX_SCALE, within MAX_SIDE.
@@ -326,6 +332,7 @@ fn worker(route: &str, body: &[u8], input: &Path, svg: &Path) -> Result<Job, Fai
             map.remove("background");
             let config = map.entry("config").or_insert(Value::Null);
             merge_theme(config, theme::VEGA_LITE.clone());
+            chart::fit(&mut chart);
             process.args([
                 "vl-convert",
                 "vl2svg",

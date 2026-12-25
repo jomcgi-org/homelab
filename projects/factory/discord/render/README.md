@@ -17,9 +17,9 @@ flowchart LR
 
 A table is `{"columns": [...], "align": ["left"|"center"|"right", ...],
 "rows": [[...], ...]}` with 1 to 12 columns, at most 100 rows and 1000
-characters a cell. The renderer draws it itself: one line under each row,
-cells that wrap at 300 px, and escaped text, so the drawing refers to
-nothing outside it. The bridge sends each Markdown table in an answer here,
+characters a cell. The renderer draws it itself, with one line under each row
+and escaped text, so the drawing refers to nothing outside it. [Sizes](#sizes)
+has its layout. The bridge sends each Markdown table in an answer here,
 because Discord shows no Markdown tables. A table it cannot draw, or one
 past the four-image limit, becomes an aligned monospace table in a code
 block. Memory keeps the table as Markdown.
@@ -27,19 +27,52 @@ block. Memory keeps the table as Markdown.
 The drawing step has 3 seconds and the raster step has 2 seconds. A table
 or an agent's SVG has no drawing step, so its raster step has 5 seconds.
 
-Discord fits an image into a box about 550 CSS pixels wide on desktop, and
-about 390 points wide (3 device pixels a point) on a phone. A PNG needs about
-1,200 to 2,000 pixels of width to stay sharp there and in the full-size view.
-So the raster scale is 2048 divided by the drawing's width, at least 2 and at
-most 8, and neither side of the PNG passes 4096 pixels. The two-bar chart
-`goldens/bar.png` is 912 by 2264 pixels; at 2x it would be 228 by 566. An
-agent's SVG with no viewBox and not both a width and a height
-keeps the 2x scale, because resvg sizes it to its content.
+## Sizes
 
-The house theme keeps chart text at 14 pixels or larger. Bosun's prompt
-(`systemPrompt` in `projects/bosun/chart/values.yaml`) asks for drawings about
-600 pixels wide and top-to-bottom Mermaid chains, because a 1,800-pixel-wide
-flowchart shrinks to a third of its size in Discord.
+A phone shows an image about 340 points wide, and most people read the server
+on a phone. So a layout is at most 380 px wide. Text of 14 px then reads at
+12.5 px on a phone, and 12 px is the floor. A desktop shows the same image
+about 550 px wide, where the same text reads near 20 px.
+
+| Input | Who keeps the width | How |
+| --- | --- | --- |
+| Table | The renderer | The widest columns wrap first. A column keeps 64 px of text. No number, no date and no word of 12 characters or fewer breaks inside. When the columns still do not fit, each row becomes a group of lines: its first cell is the title, and the name of the column stands before each other cell. |
+| Vega-Lite chart of one view or of layers | The renderer | `width` is that of the whole drawing, with its axes, legend and padding. A chart with no `width` gets 360 px, and a width over 380 becomes 380. `height` is that of the plot, 190 px when the chart has none. More than nine names on the y axis get 20 px each. A long title wraps. |
+| Vega-Lite chart of more views | The agent | The renderer changes nothing. |
+| Mermaid | The agent | `mermaid.json` sets a tight spacing. The prompt asks for flowcharts from top to bottom with at most two nodes side by side. |
+| SVG | The agent | The renderer changes nothing. |
+
+The prompt is `systemPrompt` in `projects/bosun/chart/values.yaml`.
+
+A long table that drops to rows can pass 4096 px of height. The renderer refuses
+it, and the bridge sends it as monospace text.
+
+### Wider than a phone
+
+`fidelity_test` reads the width of each golden and the size of its text from the
+drawing that goes to the raster step. It fails for a golden over 380 px that
+this table does not name with its width, and for text that reads under 12 px on
+a phone in any other golden.
+
+| Golden | Width in px | Reason |
+| --- | --- | --- |
+| `busy.mmd` | 416 | Two loops run beside pairs of nodes with long labels |
+| `flowchart.mmd` | 510 | It runs from left to right, and the renderer rewrites no source |
+| `gantt.mmd` | 576 | mmdr gives the time axis 26 times the text size |
+| `sequence.mmd` | 450 | mmdr gives a participant 150 px or more, and 200 px to the next one |
+
+A sequence of three participants is 650 px wide, so its text reads near 7 px on a
+phone. mmdr draws the labels of a state diagram at 85% of the text size, 11.9 px.
+Such a diagram stays over the floor up to about 337 px of width.
+
+### Raster scale
+
+A PNG needs about 1,200 to 2,000 pixels of width to stay sharp on a phone with 3
+device pixels a point, on a desktop and in the full-size view. So the raster
+scale is 2048 divided by the drawing's width, at least 2 and at most 8, and
+neither side of the PNG passes 4096 pixels. A layout of 380 px gets a scale of
+about 5.4. An agent's SVG with no viewBox and not both a width and a height
+keeps the 2x scale, because resvg sizes it to its content.
 
 ## House theme
 
@@ -144,9 +177,11 @@ Six Mermaid fixtures come from mermaid-rs-renderer's basic conformance cases;
 `busy.mmd` is a 15-node flowchart with an emoji label, `marked.mmd` has one node
 of each class, and `six-slices.mmd` is a pie with three grey slices.
 `five-series.json` and `titled-bar.json` show the series colours and the title
-face. `capabilities.table.json` (posted to `/table`) is a
-capability matrix with emoji, and `symbols.table.json` pins the order of the font
-folders. Review the images when you change the engines, fonts or theme.
+face, and `wide-bar.json` asks for a width of 600 px. `capabilities.table.json`
+(posted to `/table`) is a capability matrix with emoji, and `symbols.table.json`
+pins the order of the font folders. `long-column.table.json` wraps one column,
+and `six-columns.table.json` drops to rows. Review the images when you change
+the engines, fonts or theme.
 
 The Bazel target `//projects/factory/discord/render:image` packages the Rust
 server, native engines, fonts and theme. The published factory chart pins

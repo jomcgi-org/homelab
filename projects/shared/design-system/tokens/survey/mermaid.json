@@ -2,7 +2,7 @@
   "theme": "modern",
   "themeVariables": {
     "fontFamily": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
-    "fontSize": 15,
+    "fontSize": 14,
     "background": "#FFFFFF",
     "primaryColor": "#FFFFFF",
     "primaryBorderColor": "#73808F",
@@ -41,7 +41,14 @@
     "pieLegendTextSize": 14
   },
   "flowchart": {
-    "nodeSpacing": 40,
-    "rankSpacing": 56
+    "nodeSpacing": 28,
+    "rankSpacing": 48,
+    "autoSpacing": {
+      "enabled": false
+    }
+  },
+  "pie": {
+    "height": 290,
+    "textPosition": 0.86
   }
 }

@@ -356,6 +356,10 @@ def test_the_agent_pool_has_what_a_turn_needs() -> None:
     assert "You have no tools" in prompt
     # The renderer owns the colours of a picture.
     assert not re.search(r"#[0-9a-fA-F]{6}", prompt)
+    # A phone shows a picture about 340 points wide.
+    assert "a viewBox about 380 wide with text of 14 or larger" in " ".join(
+        prompt.split()
+    )
 
 
 def test_the_operator_channel_is_not_ordinary_chat() -> None:

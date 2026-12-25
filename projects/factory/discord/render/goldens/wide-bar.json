@@ -1,0 +1,29 @@
+{
+  "title": {
+    "text": "Ferries carry most people in July and August",
+    "subtitle": "Thousands of passengers in each month of 2026, on all routes to the islands"
+  },
+  "width": 600,
+  "data": {
+    "values": [
+      { "month": "Mar", "people": 41 },
+      { "month": "Apr", "people": 68 },
+      { "month": "May", "people": 92 },
+      { "month": "Jun", "people": 118 },
+      { "month": "Jul", "people": 163 },
+      { "month": "Aug", "people": 171 },
+      { "month": "Sep", "people": 109 }
+    ]
+  },
+  "mark": "bar",
+  "encoding": {
+    "x": {
+      "field": "month",
+      "type": "ordinal",
+      "sort": null,
+      "title": "Month",
+      "axis": { "labelAngle": 0 }
+    },
+    "y": { "field": "people", "type": "quantitative", "title": "Thousands" }
+  }
+}

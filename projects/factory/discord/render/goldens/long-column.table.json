@@ -1,0 +1,17 @@
+{
+  "columns": ["Job", "Runs", "What happened"],
+  "align": ["left", "right", "left"],
+  "rows": [
+    [
+      "Backup",
+      "12,431",
+      "The disk filled in the night, so the job stopped before it wrote its file"
+    ],
+    ["Restore", "4", "Passed on 21 December 2026"],
+    [
+      "Deployment",
+      "982",
+      "Three pods restarted after the change and came back in two minutes"
+    ]
+  ]
+}

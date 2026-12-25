@@ -1,21 +1,31 @@
 // The /table route: a table as JSON becomes an SVG in the house theme.
 // The renderer writes every element itself and escapes all text, so the
-// drawing holds no reference to anything outside it.
+// drawing holds no reference to anything outside it. It is LAYOUT_WIDTH wide
+// or less: the widest columns wrap first, and a table whose columns do not
+// fit becomes one group of lines for each row.
 
-use crate::theme;
+use crate::{theme, LAYOUT_WIDTH};
 use serde_json::Value;
 
 const MAX_COLUMNS: usize = 12;
 const MAX_ROWS: usize = 100;
 const MAX_CELL_CHARS: usize = 1000;
 
-const SIZE: f64 = 14.0;
+pub const SIZE: f64 = 14.0;
 const LINE: f64 = 20.0;
 const PAD_X: f64 = 14.0;
 const PAD_Y: f64 = 10.0;
 const MARGIN: f64 = 12.0;
-// A cell wraps at this text width.
+// A cell wraps at this text width, also when the table has room.
 const MAX_TEXT: f64 = 300.0;
+// A cell does not wrap at a smaller text width than this.
+const MIN_TEXT: f64 = 64.0;
+// A word of this many characters does not break inside.
+const WHOLE_WORD: usize = 12;
+// How much narrower each try to fit the columns is. It ends at MIN_TEXT.
+const CAP_STEP: f64 = 4.0;
+// The widest column of names in a table that drops to rows.
+const MAX_NAME: f64 = 120.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Align {
@@ -115,35 +125,130 @@ fn text_width(text: &str) -> f64 {
     text.chars().map(width).sum()
 }
 
-// wrap breaks text into lines no wider than MAX_TEXT: at spaces where it
-// can, inside a word where it must. A newline in the text always breaks.
-fn wrap(text: &str) -> Vec<String> {
+// is_number tells whether at least half of a word is digits, as in 12,431,
+// 40% and 2026-12-25T07:02:11Z.
+fn is_number(word: &str) -> bool {
+    let digits = word.chars().filter(char::is_ascii_digit).count();
+    digits > 0 && 2 * digits >= word.chars().count()
+}
+
+fn is_month(word: &str) -> bool {
+    let word = word.trim_end_matches([',', '.']).to_ascii_lowercase();
+    [
+        "january", "february", "march", "april", "may", "june", "july", "august", "september",
+        "october", "november", "december",
+    ]
+    .iter()
+    .any(|month| word == *month || word == month[..3] || word == "sept")
+}
+
+// words splits text at its spaces. A date such as 25 December 2026 is one
+// word: a month with the numbers beside it.
+fn words(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut last = "";
+    for word in text.split(' ').filter(|word| !word.is_empty()) {
+        let date = (is_month(last) && is_number(word)) || (is_number(last) && is_month(word));
+        match words.last_mut() {
+            Some(before) if date => *before = format!("{before} {word}"),
+            _ => words.push(word.to_string()),
+        }
+        last = word;
+    }
+    words
+}
+
+// wrap breaks text into lines no wider than limit: at spaces where it can,
+// inside a word where it must. A newline in the text always breaks.
+pub fn wrap(text: &str, limit: f64) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let mut line = String::new();
-        for word in paragraph.split(' ').filter(|word| !word.is_empty()) {
-            let candidate = if line.is_empty() {
-                word.to_string()
-            } else {
-                format!("{line} {word}")
-            };
-            if text_width(&candidate) <= MAX_TEXT {
-                line = candidate;
+        let mut used = 0.0;
+        for word in words(paragraph) {
+            let needed = text_width(&word);
+            if !line.is_empty() && used + width(' ') + needed <= limit {
+                line = line + " " + &word;
+                used += width(' ') + needed;
                 continue;
             }
             if !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
+                used = 0.0;
             }
+            // Only a word that is wider than a line breaks inside.
             for c in word.chars() {
-                if text_width(&line) + width(c) > MAX_TEXT && !line.is_empty() {
+                if needed > limit && used + width(c) > limit && !line.is_empty() {
                     lines.push(std::mem::take(&mut line));
+                    used = 0.0;
                 }
                 line.push(c);
+                used += width(c);
             }
         }
         lines.push(line);
     }
     lines
+}
+
+fn widest(lines: &[String]) -> f64 {
+    lines.iter().map(|line| text_width(line)).fold(0.0, f64::max)
+}
+
+// narrowest returns the text width that a cell needs, so that no number, date
+// or short word breaks inside.
+fn narrowest(text: &str) -> f64 {
+    text.split('\n')
+        .flat_map(words)
+        .filter(|word| {
+            word.chars().count() <= WHOLE_WORD || word.contains(' ') || is_number(word)
+        })
+        .map(|word| text_width(&word))
+        .fold(0.0, f64::max)
+}
+
+// limits returns the text width at which the cells of each column wrap, or
+// None when the columns do not fit.
+fn limits(table: &Table) -> Option<Vec<f64>> {
+    let columns = table.columns.len();
+    let room = LAYOUT_WIDTH - 2.0 * MARGIN - 2.0 * PAD_X * columns as f64;
+    let cells = |column: usize| {
+        std::iter::once(&table.columns[column])
+            .chain(table.rows.iter().map(move |row| &row[column]))
+    };
+    // The width that a column takes when its cells wrap at a limit.
+    let taken = |column: usize, limit: f64| {
+        cells(column)
+            .map(|cell| widest(&wrap(cell, limit)))
+            .fold(SIZE, f64::max)
+    };
+    let floors: Vec<f64> = (0..columns)
+        .map(|column| {
+            cells(column)
+                .map(|cell| narrowest(cell))
+                .fold(MIN_TEXT, f64::max)
+        })
+        .collect();
+    let caps = || (0..).map(|n| MAX_TEXT - CAP_STEP * f64::from(n));
+    // Lower one cap for all columns until they fit, so the widest wrap first.
+    let mut limits = caps()
+        .take_while(|cap| *cap >= MIN_TEXT)
+        .map(|cap| floors.iter().map(|floor| floor.max(cap)).collect::<Vec<_>>())
+        .find(|limits| (0..columns).map(|n| taken(n, limits[n])).sum::<f64>() <= room)?;
+    // Lines end before the cap, so give the room that is left to each column
+    // in turn.
+    let mut widths: Vec<f64> = (0..columns).map(|n| taken(n, limits[n])).collect();
+    for n in 0..columns {
+        let left = room - widths.iter().sum::<f64>() + widths[n];
+        let wider = caps()
+            .take_while(|cap| *cap > limits[n])
+            .find(|cap| taken(n, *cap) <= left);
+        if let Some(cap) = wider {
+            limits[n] = cap;
+            widths[n] = taken(n, cap);
+        }
+    }
+    Some(limits)
 }
 
 fn escape(text: &str) -> String {
@@ -163,20 +268,51 @@ fn escape(text: &str) -> String {
 // svg returns the drawing for a table spec, or None for a spec it refuses.
 pub fn svg(body: &[u8]) -> Option<String> {
     let table = parse(body)?;
-    let header: Vec<Vec<String>> = table.columns.iter().map(|cell| wrap(cell)).collect();
-    let rows: Vec<Vec<Vec<String>>> = table
-        .rows
-        .iter()
-        .map(|row| row.iter().map(|cell| wrap(cell)).collect())
-        .collect();
+    Some(match limits(&table) {
+        Some(limits) => draw_columns(&table, &limits),
+        None => draw_rows(&table),
+    })
+}
+
+fn text(x: f64, top: f64, line: &str, style: &str) -> String {
+    let baseline = top + 15.0;
+    format!(
+        r#"<text x="{x:.1}" y="{baseline:.1}" {style}>{}</text>"#,
+        escape(line)
+    )
+}
+
+fn rule(y: f64, width: f64) -> String {
+    let hairline = theme::colour("hairline");
+    format!(r#"<rect x="{MARGIN}" y="{y:.1}" width="{width:.1}" height="1" fill="{hairline}"/>"#)
+}
+
+// page puts the content of a table on the ground, with a margin around it.
+fn page(width: f64, height: f64, content: &str) -> String {
+    let (w, h) = (width + 2.0 * MARGIN, height + 2.0 * MARGIN);
+    let ground = theme::colour("surface");
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0}" height="{h:.0}" viewBox="0 0 {w:.0} {h:.0}"><rect width="100%" height="100%" fill="{ground}"/><g font-family="{}" font-size="{SIZE}">{content}</g></svg>"#,
+        escape(theme::text_font())
+    )
+}
+
+fn draw_columns(table: &Table, limits: &[f64]) -> String {
+    let wrapped = |cells: &[String]| -> Vec<Vec<String>> {
+        cells
+            .iter()
+            .zip(limits)
+            .map(|(cell, limit)| wrap(cell, *limit))
+            .collect()
+    };
+    let header = wrapped(&table.columns);
+    let rows: Vec<Vec<Vec<String>>> = table.rows.iter().map(|row| wrapped(row)).collect();
     let widths: Vec<f64> = (0..table.columns.len())
         .map(|column| {
             std::iter::once(&header[column])
                 .chain(rows.iter().map(|row| &row[column]))
-                .flatten()
-                .map(|line| text_width(line))
-                .fold(0.0, f64::max)
-                .max(SIZE)
+                .map(|lines| widest(lines))
+                .fold(SIZE, f64::max)
                 + 2.0 * PAD_X
         })
         .collect();
@@ -186,26 +322,14 @@ pub fn svg(body: &[u8]) -> Option<String> {
     let table_width: f64 = widths.iter().sum();
     let header_height = height(&header);
     let row_heights: Vec<f64> = rows.iter().map(|row| height(row)).collect();
-    let table_height = header_height + row_heights.iter().sum::<f64>();
-    let (w, h) = (table_width + 2.0 * MARGIN, table_height + 2.0 * MARGIN);
 
-    let (ground, ink, ink2, hairline) = (
-        theme::colour("surface"),
-        theme::colour("ink"),
-        theme::colour("ink2"),
-        theme::colour("hairline"),
-    );
-    let mut out = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0}" height="{h:.0}" viewBox="0 0 {w:.0} {h:.0}"><rect width="100%" height="100%" fill="{ground}"/><g font-family="{}" font-size="{SIZE}">"#,
-        escape(theme::text_font())
-    );
+    let (ink, ink2) = (theme::colour("ink"), theme::colour("ink2"));
+    let mut out = String::new();
     // One line under the header and under each row.
     let mut y = MARGIN;
     for row_height in std::iter::once(&header_height).chain(&row_heights) {
         y += row_height;
-        out += &format!(
-            r#"<rect x="{MARGIN}" y="{y:.1}" width="{table_width:.1}" height="1" fill="{hairline}"/>"#
-        );
+        out += &rule(y, table_width);
     }
     let mut draw = |cells: &[Vec<String>], top: f64, header: bool| {
         let mut x = MARGIN;
@@ -220,12 +344,9 @@ pub fn svg(body: &[u8]) -> Option<String> {
             } else {
                 ("400", ink)
             };
+            let style = format!(r#"text-anchor="{anchor}" font-weight="{weight}" fill="{color}""#);
             for (n, line) in lines.iter().enumerate() {
-                let baseline = top + PAD_Y + LINE * n as f64 + 15.0;
-                out += &format!(
-                    r#"<text x="{at:.1}" y="{baseline:.1}" text-anchor="{anchor}" font-weight="{weight}" fill="{color}">{}</text>"#,
-                    escape(line)
-                );
+                out += &text(at, top + PAD_Y + LINE * n as f64, line, &style);
             }
             x += widths[column];
         }
@@ -236,8 +357,59 @@ pub fn svg(body: &[u8]) -> Option<String> {
         draw(row, top, false);
         top += row_height;
     }
-    out += "</g></svg>";
-    Some(out)
+    page(table_width, top - MARGIN, &out)
+}
+
+// draw_rows makes one group of each row: its first cell is the title, and
+// each other cell stands on its own line after the name of its column.
+fn draw_rows(table: &Table) -> String {
+    let room = LAYOUT_WIDTH - 2.0 * MARGIN - 2.0 * PAD_X;
+    let limit = table
+        .columns
+        .iter()
+        .map(|name| narrowest(name))
+        .fold(MAX_NAME, f64::max)
+        .min(room / 2.0);
+    let names: Vec<Vec<String>> = table.columns.iter().map(|name| wrap(name, limit)).collect();
+    let beside = PAD_X + names[1..].iter().map(|name| widest(name)).fold(0.0, f64::max);
+    // A table with no rows still shows the names of its columns.
+    let mut only_names = vec![String::new(); table.columns.len()];
+    only_names[0].clone_from(&table.columns[0]);
+    let rows = if table.rows.is_empty() {
+        std::slice::from_ref(&only_names)
+    } else {
+        &table.rows[..]
+    };
+
+    let (ink, ink2) = (theme::colour("ink"), theme::colour("ink2"));
+    let title = format!(r#"font-weight="600" fill="{ink}""#);
+    let name_style = format!(r#"fill="{ink2}""#);
+    let value_style = format!(r#"fill="{ink}""#);
+    let x = MARGIN + PAD_X;
+    let mut out = String::new();
+    let mut top = MARGIN;
+    for (n, row) in rows.iter().enumerate() {
+        if n > 0 {
+            out += &rule(top, LAYOUT_WIDTH - 2.0 * MARGIN);
+        }
+        top += PAD_Y;
+        for line in wrap(&row[0], room) {
+            out += &text(x, top, &line, &title);
+            top += LINE;
+        }
+        for (name, cell) in names.iter().zip(row).skip(1) {
+            let value = wrap(cell, room - beside);
+            for (n, line) in name.iter().enumerate() {
+                out += &text(x, top + LINE * n as f64, line, &name_style);
+            }
+            for (n, line) in value.iter().enumerate() {
+                out += &text(x + beside, top + LINE * n as f64, line, &value_style);
+            }
+            top += LINE * name.len().max(value.len()) as f64;
+        }
+        top += PAD_Y;
+    }
+    page(LAYOUT_WIDTH - 2.0 * MARGIN, top - MARGIN, &out)
 }
 
 #[cfg(test)]
@@ -271,8 +443,84 @@ mod tests {
     #[test]
     fn long_cells_wrap() {
         let long = "word ".repeat(80);
-        assert!(wrap(&long).len() > 3);
-        assert!(wrap(&"x".repeat(200)).len() > 1);
-        assert_eq!(wrap("a\nb"), vec!["a", "b"]);
+        assert!(wrap(&long, MAX_TEXT).len() > 3);
+        assert!(wrap(&"x".repeat(200), MAX_TEXT).len() > 1);
+        assert_eq!(wrap("a\nb", MAX_TEXT), vec!["a", "b"]);
+        assert_eq!(
+            wrap("Due 25 December 2026, late", 130.0),
+            vec!["Due", "25 December 2026,", "late"]
+        );
+    }
+
+    fn table(columns: &[&str], rows: &[&[&str]]) -> Table {
+        let cells = |cells: &[&str]| cells.iter().map(|cell| cell.to_string()).collect();
+        Table {
+            columns: cells(columns),
+            align: vec![Align::Left; columns.len()],
+            rows: rows.iter().map(|row| cells(row)).collect(),
+        }
+    }
+
+    fn layout_width(table: &Table) -> f64 {
+        let drawing = match limits(table) {
+            Some(limits) => draw_columns(table, &limits),
+            None => draw_rows(table),
+        };
+        let width = drawing.split(r#"width=""#).nth(1).unwrap();
+        width[..width.find('"').unwrap()].parse().unwrap()
+    }
+
+    const NOTE: &str = "The disk filled in the night and the job stopped before it wrote its file";
+
+    #[test]
+    fn a_table_that_fits_keeps_its_natural_widths() {
+        let table = table(&["Tool", "Status"], &[&["Web search", "Waits"]]);
+        assert_eq!(limits(&table), Some(vec![MAX_TEXT; 2]));
+        assert!(layout_width(&table) < LAYOUT_WIDTH);
+    }
+
+    #[test]
+    fn the_widest_column_wraps_first() {
+        let table = table(&["Job", "Runs", "Note"], &[&["Backup", "12,431", NOTE]]);
+        let limits = limits(&table).unwrap();
+        assert!(limits[0] >= text_width("Backup"));
+        assert!(limits[1] >= text_width("12,431"));
+        assert!(limits[2] < text_width(NOTE));
+        assert!(layout_width(&table) <= LAYOUT_WIDTH);
+    }
+
+    #[test]
+    fn a_wrapped_column_keeps_its_floor() {
+        // Short words need less than the floor, a number or a date needs more.
+        assert!(narrowest("a b c") < MIN_TEXT);
+        for whole in ["1,234,567,890.12", "2026-12-25T07:02:11Z", "25 December 2026"] {
+            assert_eq!(narrowest(&format!("{whole} or so")), text_width(whole));
+            let table = table(&["A", "B", "C"], &[&[whole, NOTE, "yes"]]);
+            let limits = limits(&table).unwrap();
+            assert_eq!(wrap(whole, limits[0]), vec![whole]);
+            assert!(limits[1] >= MIN_TEXT);
+            assert!(layout_width(&table) <= LAYOUT_WIDTH);
+        }
+        // Only a longer word breaks inside.
+        assert_eq!(narrowest("reconciliation"), 0.0);
+        assert_eq!(wrap("deployment", narrowest("deployment")).len(), 1);
+    }
+
+    #[test]
+    fn columns_that_do_not_fit_drop_to_rows() {
+        let columns = ["Service", "Owner", "Region", "Requests", "Errors", "Note"];
+        let row = ["bridge", "Platform", "Edinburgh", "1,204,331", "0.02%", NOTE];
+        let mut table = table(&columns, &[&row, &row]);
+        assert_eq!(limits(&table), None);
+        assert_eq!(layout_width(&table), LAYOUT_WIDTH);
+        let drawing = draw_rows(&table);
+        // Two groups: one hairline, two titles, and the names before the values.
+        assert_eq!(drawing.matches(theme::colour("hairline")).count(), 1);
+        assert_eq!(drawing.matches(r#"font-weight="600""#).count(), 2);
+        assert!(!drawing.contains(">Service<"));
+        assert!(drawing.find(">Owner<") < drawing.find(">Platform<"));
+        assert!(drawing.contains(">1,204,331<"));
+        table.rows.clear();
+        assert!(draw_rows(&table).contains(">Service<"));
     }
 }
