@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
+import sys
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -304,20 +307,20 @@ def test_landing_keeps_the_ids_and_wording_existing_checks_rely_on(table):
     for fragment in (
         "<title>Campaign invitation · Grimoire</title>",
         "<h1>Join a campaign</h1>",
-        '<p id="status" role="status">',
+        '<p id="status" class="lede" role="status">',
         '<section id="invitation" aria-label="Invitation details" hidden>',
         '<h2 id="campaign"></h2>',
         '<dd id="recipient"></dd>',
         '<dd id="expires"></dd>',
         '<dd id="link-status"></dd>',
         '<div id="actions" hidden>',
-        '<a id="sign-in" class="button" href="/join/accept">Sign in to accept</a>',
+        '<a id="sign-in" class="btn primary" href="/join/accept">Sign in to accept</a>',
         '<form id="enrollment" method="POST" action="/join" hidden>',
         '<input type="hidden" name="action" value="enroll">',
         '<input id="enrollment-invitation" type="hidden" name="invitation_id">',
-        "<button>Create account</button>",
+        '<button class="btn">Create account</button>',
         '<input type="hidden" name="action" value="cancel">',
-        "<button>Close invitation</button>",
+        '<button class="btn">Close invitation</button>',
         "<noscript>",
         '<a href="/join">Return to invitation</a>',
     ):
@@ -342,6 +345,97 @@ def test_messages_are_escaped_into_the_page():
     # A failure page never restarts the capture script.
     assert "fetch(" not in page
     assert 'history.replaceState(null,"",location.pathname);' in page
+
+
+# --- the style --------------------------------------------------------------
+
+
+def import_with_style(monkeypatch, more):
+    """Import a second copy of the module, with more text in its style file."""
+    read_text = Path.read_text
+
+    def read(path, *args, **kwargs):
+        text = read_text(path, *args, **kwargs)
+        return text + more if path.name == "join_landing.css" else text
+
+    monkeypatch.setattr(Path, "read_text", read)
+    spec = importlib.util.spec_from_file_location("landing_copy", join_landing.__file__)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_style_file_is_the_style_of_the_page(monkeypatch):
+    copy = import_with_style(monkeypatch, "/* more */")
+    assert copy._STYLE == join_landing._STYLE + "/* more */"
+    assert copy._STYLE in copy.landing("x", enabled=True).body.decode()
+
+
+@pytest.mark.parametrize(
+    "planted",
+    ["</STYLE>", "<!--", "a{b:url(x)}", '@import "x";', "/* http */"],
+)
+def test_a_style_that_ends_its_element_or_loads_a_file_fails_the_import(
+    planted, monkeypatch
+):
+    with pytest.raises(ValueError, match="join_landing.css"):
+        import_with_style(monkeypatch, planted)
+
+
+def look_faults(css):
+    """Each declaration with a look that does not come from the kit."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    return [
+        f"{name}: {value}"
+        for name, value in re.findall(r"([\w-]+)\s*:\s*([^;{}]+)[;}]", css)
+        if re.search(r"letter-spacing|text-transform|font-variant", name)
+        or re.search(
+            # The page may set its own width, and no other property of the kit.
+            r"font|color|background|border|outline|shadow|fill|stroke|decoration"
+            r"|^--(?!page$)",
+            name,
+        )
+        and not re.fullmatch(r"var\(--[\w-]+\)", value.strip())
+    ]
+
+
+def test_the_rules_after_the_block_type_no_look_of_their_own():
+    begin = "/* kit-block:begin base page hero button spec */\n"
+    assert join_landing._STYLE.startswith(begin)
+    _, own = join_landing._STYLE.split("/* kit-block:end */")
+    assert "--page: 40rem;" in own
+    assert look_faults(own) == []
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "color: red",
+        "background: #fff",
+        "border-top: 1px solid black",
+        "--ink: light-dark(#000, #fff)",
+        "font-family: Georgia",
+        "font: 1rem serif",
+        "font-size: 0.8rem",
+        "text-transform: uppercase",
+        "letter-spacing: 0.08em",
+    ],
+)
+def test_the_look_test_finds_a_planted_look(planted):
+    assert look_faults(f".page > p {{ margin: 0; {planted}; }}") == [planted]
+
+
+def test_each_class_of_the_page_has_a_rule_in_its_style():
+    page = join_landing.landing("x", enabled=True, sign_in=True).body.decode()
+    names = {
+        name
+        for value in re.findall(r' class="([^"]+)"', page)
+        for name in value.split()
+    }
+    assert {"page", "hero", "lede", "spec", "btn", "primary"} <= names
+    for name in names:
+        assert re.search(rf"\.{name}\b(?!-)", join_landing._STYLE), name
 
 
 # --- capture and resume ------------------------------------------------------

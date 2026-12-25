@@ -135,24 +135,19 @@ if re.search(r"</script|<!--", _SCRIPT, re.IGNORECASE):
     raise ValueError("join-landing.js cannot be embedded in a script element")
 _CLEAR_FRAGMENT = 'history.replaceState(null,"",location.pathname);'
 
-# Technical-drawing colours from projects/design-system/tokens: system fonts,
-# square corners, hairline borders, no shadow.
-_STYLE = """
-:root { color-scheme:light dark; --surface:#ffffff; --ink:#26231c; --muted:#625d50; --line:#d5d7dc; --line-strong:#77766f; --accent:#1f4f9f; --on-accent:#ffffff; }
-@media (prefers-color-scheme: dark) { :root { --surface:#181a20; --ink:#e8e5dc; --muted:#a5a297; --line:#393b43; --line-strong:#82847e; --accent:#d3a45f; --on-accent:#181a20; } }
-body { margin:0; font:1rem/1.6 "Avenir Next","Segoe UI",system-ui,sans-serif; background:var(--surface); color:var(--ink); }
-main { max-width:40rem; margin:8vh auto; padding:1.5rem; }
-h1 { line-height:1.15; font-size:2rem; font-weight:600; margin:0 0 1rem; }
-h2 { font-size:1.25rem; font-weight:600; margin:0 0 1rem; }
-.brand { margin:0 0 .5rem; color:var(--muted); font-size:.875rem; letter-spacing:.08em; text-transform:uppercase; }
-section { border-top:1px solid var(--line); border-bottom:1px solid var(--line); padding:1rem 0 0; margin:1.5rem 0; }
-dt { color:var(--muted); font-size:.875rem; } dd { margin:0 0 1rem; overflow-wrap:anywhere; }
-a { color:var(--accent); }
-button,.button { display:inline-block; font:inherit; padding:.6rem 1rem; border:1px solid var(--line-strong); border-radius:0; background:transparent; color:var(--ink); text-decoration:none; cursor:pointer; }
-.button { border-color:var(--accent); background:var(--accent); color:var(--on-accent); }
-a:focus-visible,button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-form { margin:1rem 0; } button:disabled { opacity:.65; cursor:wait; } [hidden] { display:none !important; }
-"""
+
+def _embeddable_style(css: str) -> str:
+    """Refuse a style that could end its element or ask for another file."""
+    if re.search(r"</style|<!--|url\(|@import|http", css, re.IGNORECASE):
+        raise ValueError("join_landing.css cannot be embedded in a style element")
+    return css
+
+
+# A marked block of the house kit, then the rules that only this page needs:
+# projects/shared/design-system/kit/README.md, "Blocks".
+_STYLE = _embeddable_style(
+    Path(__file__).with_name("join_landing.css").read_text(encoding="utf-8")
+)
 
 T = TypeVar("T")
 
@@ -333,23 +328,25 @@ def landing(
         '<meta name="referrer" content="same-origin">'
         '<meta name="robots" content="noindex,nofollow">'
         "<title>Campaign invitation · Grimoire</title>"
-        f'<style nonce="{nonce}">{_STYLE}</style></head><body><main>'
-        '<p class="brand">Grimoire</p><h1>Join a campaign</h1>'
-        f'<p id="status" role="status">{html.escape(message)}</p>'
+        f'<style nonce="{nonce}">{_STYLE}</style></head><body><main class="page">'
+        '<header class="hero"><p class="kicker"><span class="kicker-name">Grimoire</span></p>'
+        "<h1>Join a campaign</h1>"
+        f'<p id="status" class="lede" role="status">{html.escape(message)}</p></header>'
         '<section id="invitation" aria-label="Invitation details" hidden>'
-        '<h2 id="campaign"></h2><dl><dt>Invited email</dt><dd id="recipient"></dd>'
-        '<dt>Expires</dt><dd id="expires"></dd>'
-        '<dt>Status</dt><dd id="link-status"></dd></dl></section>'
+        '<h2 id="campaign"></h2><dl class="spec">'
+        '<div><dt>Invited email</dt><dd id="recipient"></dd></div>'
+        '<div><dt>Expires</dt><dd id="expires"></dd></div>'
+        '<div><dt>Status</dt><dd id="link-status"></dd></div></dl></section>'
         '<div id="actions" hidden>'
-        '<a id="sign-in" class="button" href="/join/accept">Sign in to accept</a>'
+        '<a id="sign-in" class="btn primary" href="/join/accept">Sign in to accept</a>'
         '<form id="enrollment" method="POST" action="/join" hidden>'
         '<input type="hidden" name="action" value="enroll">'
         '<input id="enrollment-invitation" type="hidden" name="invitation_id">'
         "<p>New to Grimoire? Create an account with the invited email, then return here to accept.</p>"
-        "<button>Create account</button></form></div>"
+        '<button class="btn">Create account</button></form></div>'
         '<form method="POST" action="/join">'
         '<input type="hidden" name="action" value="cancel">'
-        "<button>Close invitation</button></form>"
+        '<button class="btn">Close invitation</button></form>'
         "<noscript><p>JavaScript is needed to open the private part of this link. "
         "Enable it, then open the original invitation again.</p></noscript>"
         f'{resume}<p><a href="/join">Return to invitation</a></p></main>'
