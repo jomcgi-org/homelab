@@ -3,82 +3,29 @@ import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
-  copyFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   rmSync,
   truncateSync,
   writeFileSync,
 } from "node:fs";
-import http from "node:http";
-import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import {
-  BACKGROUND_CONTEXT,
-  createHost,
-  webSocketLink,
-  Workspace,
-} from "@earendil-works/pi-roam/v1";
+import { Workspace } from "@earendil-works/pi-roam/v1";
 import { WidgetKind } from "@earendil-works/pi-roam/v1/html-widgets";
-import { WebSocket } from "@earendil-works/pi-roam/v1/server";
 import {
   AgentConversation,
   SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
 import { hostDataDir, markStaged, snapshot, stage, verify } from "./backup.mjs";
+import { asAdmin, defer, startHost, tempDir } from "./testhost.mjs";
 
 const run = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC_HOST = "roam.example.test";
-const EDGE_HEADERS = {
-  host: PUBLIC_HOST,
-  origin: `https://${PUBLIC_HOST}`,
-  "x-roam-user": "admin-1",
-  "x-roam-name": "Admin",
-  "x-roam-groups": "authentik Admins",
-};
-
-// Runs the cleanups of a test last to first. t.after runs them first to last,
-// and so would remove a folder that a process still uses.
-const cleanups = new WeakMap();
-function defer(t, cleanup) {
-  if (!cleanups.has(t)) {
-    cleanups.set(t, []);
-    t.after(async () => {
-      for (const next of cleanups.get(t).reverse()) await next();
-    });
-  }
-  cleanups.get(t).push(cleanup);
-}
-
-// The host binds sockets below its data folder, and a socket path holds at
-// most 108 bytes. The temporary folder of a test runner can be too long for
-// that, so this takes the first base that gives a short path.
-const SHORT_PATH = 60;
-function tempDir(t) {
-  let dir;
-  for (const base of [os.tmpdir(), "/tmp", "/dev/shm"]) {
-    if (path.join(base, "r-XXXXXX").length > SHORT_PATH) continue;
-    try {
-      dir = mkdtempSync(path.join(base, "r-"));
-      break;
-    } catch {
-      // This base is not writable. Try the next one.
-    }
-  }
-  assert.ok(dir, "no short temporary folder for the sockets of the host");
-  defer(t, () => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 // The job runs backup.mjs as a process of its own, and so does this.
 async function backupCommand(command, dir, dataRoot) {
@@ -88,116 +35,6 @@ async function backupCommand(command, dir, dataRoot) {
     { env: { ...process.env, PI_ROAM_DATA_ROOT: dataRoot } },
   );
   return stdout;
-}
-
-async function freePort() {
-  const server = net.createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address();
-  server.close();
-  await once(server, "close");
-  return port;
-}
-
-function request(port, method, urlPath, headers = {}) {
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      { hostname: "127.0.0.1", port, method, path: urlPath, headers },
-      (res) => {
-        let body = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk) => {
-          body += chunk;
-        });
-        res.on("end", () => resolve({ status: res.statusCode, body }));
-      },
-    );
-    req.on("error", reject);
-    req.end();
-  });
-}
-
-// Starts proxy.mjs, and so the pinned host, as the image does.
-async function startHost(t, dataRoot) {
-  const scratch = tempDir(t);
-  const config = path.join(scratch, "etc");
-  mkdirSync(path.join(config, "pi", "server", "default"), { recursive: true });
-  for (const file of ["pi.json", "models.json", "mcp.json"]) {
-    copyFileSync(
-      path.join(here, file),
-      path.join(config, "pi", "server", "default", file),
-    );
-  }
-  cpSync(
-    path.join(here, "plugins", "homelab-edgeauth"),
-    path.join(config, "pi", "plugins", "homelab-edgeauth"),
-    { recursive: true, dereference: true },
-  );
-  mkdirSync(path.join(scratch, "home"));
-  const port = await freePort();
-  const child = spawn(process.execPath, [path.join(here, "proxy.mjs")], {
-    stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      ...process.env,
-      HOME: path.join(scratch, "home"),
-      XDG_CONFIG_HOME: config,
-      PI_ROAM_DATA_ROOT: dataRoot,
-      PI_ROAM_CACHE_ROOT: path.join(scratch, "cache"),
-      PORT: String(port),
-      PI_ROAM_INTERNAL_PORT: String(await freePort()),
-      PI_ROAM_PUBLIC_HOST: PUBLIC_HOST,
-    },
-  });
-  let log = "";
-  for (const stream of [child.stdout, child.stderr]) {
-    stream.setEncoding("utf8").on("data", (chunk) => {
-      log += chunk;
-    });
-  }
-  const stop = async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    const exited = once(child, "exit");
-    child.kill("SIGTERM");
-    await exited;
-  };
-  defer(t, stop);
-  for (let i = 0; ; i++) {
-    const ready = await request(port, "GET", "/readyz").catch(() => undefined);
-    if (ready?.status === 200) break;
-    if (i === 300 || child.exitCode !== null) {
-      throw new Error(`the host did not start:\n${log}`);
-    }
-    await sleep(200);
-  }
-  return { port, stop };
-}
-
-// Signs in through homelab.edgeauth and runs `work` as a page's client does.
-async function asAdmin(port, work) {
-  const signIn = await request(
-    port,
-    "POST",
-    "/_pi-roam/sign-in/authentik/",
-    EDGE_HEADERS,
-  );
-  assert.equal(signIn.status, 200, signIn.body);
-  const socket = new WebSocket(
-    `ws://127.0.0.1:${port}/chord`,
-    ["pi-roam", `pi.token.${JSON.parse(signIn.body).token}`],
-    { headers: EDGE_HEADERS },
-  );
-  const client = createHost({ onError: () => {} });
-  client.connect(
-    webSocketLink(socket),
-    { principal: { kind: "server" } },
-    BACKGROUND_CONTEXT,
-  );
-  try {
-    await client.load([], BACKGROUND_CONTEXT);
-    return await client.root(work, BACKGROUND_CONTEXT);
-  } finally {
-    socket.terminate();
-  }
 }
 
 // The server store holds the widget's state. The session's store holds what
