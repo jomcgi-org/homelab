@@ -263,6 +263,132 @@
         </div>
       </section>
 
+      <section class="section">
+        <div class="section-head">
+          <h2>Against a peer</h2>
+          <span class="head-fact">what differs</span>
+        </div>
+        <div class="section-body">
+          <div class="grid two">
+            <figure class="figure">
+              <figcaption class="claim">
+                Midweek carried the gain: 31 merged on Wednesday against 20 a
+                week before
+              </figcaption>
+              <table
+                class="table"
+                data-chart="paired"
+                data-focal="This week"
+                data-focal-at="Wed"
+              >
+                <caption>
+                  Merged PRs per day, this week and last week
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Day</th>
+                    <th scope="col" class="num" data-label="last week 125">
+                      Last week
+                    </th>
+                    <th scope="col" class="num" data-label="this week 148">
+                      This week
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">Mon</th>
+                    <td class="num">19</td>
+                    <td class="num">24</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Tue</th>
+                    <td class="num">22</td>
+                    <td class="num">27</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Wed</th>
+                    <td class="num">20</td>
+                    <td class="num">31</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Thu</th>
+                    <td class="num">21</td>
+                    <td class="num">27</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Fri</th>
+                    <td class="num">20</td>
+                    <td class="num">18</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Sat</th>
+                    <td class="num">13</td>
+                    <td class="num">12</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Sun</th>
+                    <td class="num">10</td>
+                    <td class="num">9</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p class="source">
+                Source: factory delivery database&nbsp;· Merged PRs per
+                day&nbsp;· 8&#8288;–&#8288;21&nbsp;Dec&nbsp;2026
+              </p>
+            </figure>
+            <figure class="figure">
+              <figcaption class="claim">
+                Lock-file conflicts cost 6.2 of 11.4 queue hours lost
+              </figcaption>
+              <table
+                class="table"
+                data-chart="hbars"
+                data-focal="Lock-file conflicts"
+                data-unit="hours"
+              >
+                <caption>
+                  Queue hours lost, by cause
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Cause</th>
+                    <th scope="col" class="num">Hours lost</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">Lock-file conflicts</th>
+                    <td class="num">6.2</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Flaky test retries</th>
+                    <td class="num">2.1</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Reviewer rate limit</th>
+                    <td class="num">1.7</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Base drift rebases</th>
+                    <td class="num">0.9</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Other</th>
+                    <td class="num">0.5</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p class="source">
+                Source: factory delivery database&nbsp;· Queue hours lost, by
+                cause&nbsp;· 15&#8288;–&#8288;21&nbsp;Dec&nbsp;2026
+              </p>
+            </figure>
+          </div>
+        </div>
+      </section>
+
       <footer class="foot">
         <dl class="prov">
           <div>
@@ -271,7 +397,10 @@
           </div>
           <div>
             <dt>Metric</dt>
-            <dd>Merged PRs, review rounds per PR, wait before work</dd>
+            <dd>
+              Merged PRs, review rounds per PR, wait before work, queue hours
+              lost
+            </dd>
           </div>
           <div>
             <dt>As of</dt>

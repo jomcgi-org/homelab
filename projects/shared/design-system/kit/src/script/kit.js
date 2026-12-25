@@ -14,4 +14,6 @@ globalThis.Kit = Object.freeze({
       for (const element of document.querySelectorAll(selector)) setup(element);
     });
   },
+  /** The chart forms, by the name in data-chart. README.md, "Add a chart form". */
+  charts: new Map(),
 });

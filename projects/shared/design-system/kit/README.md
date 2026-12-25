@@ -18,7 +18,7 @@ flowchart LR
 | --- | --- |
 | `src/pieces/` | The structure and behaviour of each piece |
 | `src/grammar/` | The look of Survey: type, sizes, marks, frames and print |
-| `src/script/` | The global `Kit`, and later the script of each piece |
+| `src/script/` | The global `Kit`, and the script of each piece and chart form |
 | `pages/` | Real pages. Each one uses the kit and nothing else for its look |
 | `inline/` | A figure for a chat reply, and the layout of its frame |
 
@@ -50,6 +50,33 @@ The build takes each new file in name order, and it keeps `kit.js` first and
 
 For the width of the page, use `@container page (width >= 760px)` and not a
 media query.
+
+## Add a chart form
+
+Write `src/script/chart-<name>.js`. The name in `data-chart` selects the form:
+
+```js
+Kit.charts.set("dots", {
+  zero: true,
+  draw(plot, data, { known, stepFor, keyRows }) {},
+});
+```
+
+The script calls `draw` again for each new width. `plot` is the empty drawing
+and its helpers, and `data` is the table. The third argument has the shared
+functions, `TOOLS` in `chart.js`. A form can also set:
+
+| Member | Says |
+| --- | --- |
+| `series` | The most series that it takes. The default is 1 |
+| `dated` | Each row needs a date, and the rows come in its order |
+| `zero` | The scale starts at zero, so a value under zero is a fault |
+| `focal` | With `"row"`, `data-focal` names a row and no series |
+| `faults(data)` | More checks, each a pair: is it wrong, and the words for the console |
+
+The file can load before `chart.js`. At its top level it only registers.
+Add the form to the table in `src/pieces/chart.css`, and a hard table to
+`HARD` in `test/chart.browser.test.mjs`.
 
 ## Add a page
 

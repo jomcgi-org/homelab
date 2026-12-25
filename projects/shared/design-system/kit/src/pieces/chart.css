@@ -15,14 +15,22 @@
    |            |                            | data-note-at (a row), data-note,  |
    |            |                            | data-range="Low High" (columns)   |
    | bars       | A column for each row      | data-focal-at (a row)             |
+   | paired     | Two columns for each row   | data-focal-at (a row)             |
+   | hbars      | A bar for each row, in the | data-focal (a row and no series)  |
+   |            | order of the table         |                                   |
 
-   data-focal names the series that the claim is about. data-label on a head
-   is the name that the drawing prints, and two lines need it. data-unit
-   follows the last value of a line. Each row of a line has a date: a time
-   element, or data-at. A cell with no number is a gap, and its words stand in
-   the gap if they fit. On a phone they do not fit, so the source line of the
-   figure also names the gap. The two columns of data-range make a band. Over
-   20 rows, a line prints its key values only, and no points.
+   data-focal names the series that the claim is about. data-label on a head is
+   the name that the drawing prints, and two series need it. data-unit follows
+   the last value of a line and the focal value of hbars. A pair prints the
+   values of its focal series, and the value at data-focal-at comes first when
+   not all of them fit. A name of a pair stands on a leader, and the console
+   says when it has no room. Columns and bars start at zero.
+
+   Each row of a line has a date: a time element, or data-at. A cell with no
+   number is a gap, and its words stand in the gap if they fit. On a phone they
+   do not fit, so the source line of the figure also names the gap. The two
+   columns of data-range make a band. Over 20 rows, a line prints its key
+   values only, and no points.
 
    Without script the reader gets the table. With script the table is for a
    screen reader, and the drawing is hidden from it. A table that the script
