@@ -55,18 +55,27 @@ js_test(
     entry_point = "proxy.test.mjs",
 )
 
-# Starts the real host, which needs the Node 26 of the image.
-js_test(
-    name = "backup_test",
-    data = [":runtime"],
-    entry_point = "backup.test.mjs",
-    node_toolchain = "@nodejs26_linux_amd64//:toolchain",
-    patch_node_fs = False,
-    target_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-    ],
-)
+# Each test below starts the real host, which needs the Node 26 of the image.
+[
+    js_test(
+        name = name + "_test",
+        data = [
+            "testhost.mjs",
+            ":runtime",
+        ],
+        entry_point = name + ".test.mjs",
+        node_toolchain = "@nodejs26_linux_amd64//:toolchain",
+        patch_node_fs = False,
+        target_compatible_with = [
+            "@platforms//cpu:x86_64",
+            "@platforms//os:linux",
+        ],
+    )
+    for name in [
+        "backup",
+        "members",
+    ]
+]
 
 js_image_layer(
     name = "proxy_layer",

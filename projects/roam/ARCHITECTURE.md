@@ -36,6 +36,20 @@ flowchart LR
 - **Strict widget CSP:** Both Envoy (`edge` route) and `proxy.mjs` overwrite `/x/pi.html-widgets/frame/*` `Content-Security-Policy` to enforce `connect-src 'none'` and restrict external assets to `https://artifact.jomcgi.dev/_lib/`.
 - **Exact pin:** `@earendil-works/pi-roam` and its transitive graph (Chord, Durable, Elanor) are pinned in `projects/roam/pnpm-lock.yaml` and excluded from Renovate automatic updates.
 
+## Member rules
+
+These rules must hold before the group of a Discord server gets access. `PI_ROAM_ALLOWED_GROUPS` is empty until then. `members.test.mjs` shows each result on Pi Roam 1.11.0 in the pod alone, without the edge. A comment with `GAP` marks each line where the host permits more than the rule.
+
+| Rule | Result on 1.11.0 | Test |
+| --- | --- | --- |
+| Two members share the state of a widget, also after a reconnect. | Holds | `a change by one member appears for another` |
+| Each server has one workspace, and its group has one role there. | Holds with a setting: an administrator gives the group the role Viewer. The host knows the group after the first sign-in that names it. | `a member of another server has no access` |
+| A member changes the state of widgets and does nothing else. | Does not hold in full. A Viewer makes nothing, calls no model and calls no MCP tool. A Viewer can read the people, the agent sessions of the workspace and the MCP tool list, take another name and make a device link. "Inherit things" off hides the MCP server. | `the rights of a member` |
+| Removal ends the session. | Does not hold with `revoke-authentik`: the command fails. `PeopleSignIns.endSignIns`, called as the owner, closes each connection within 5 s. Without it, an open connection keeps its rights with no limit. | `removal ends the session` |
+| A person who loses one of two groups loses its rights. | Does not hold until the next sign-in of that person. | `a person who keeps another group` |
+| Invites stay off. | Holds for the paths that the proxy compares. An encoded path passes the proxy, and an invite then works. | `invites stay off` |
+| A widget frame reaches no outside origin. | Not proven in a browser. `proxy.test.mjs` shows the policy header only. | None |
+
 ## Direction
 
 Stage R0 proves the isolated host, Authentik sign-in, strict widget CSP, memory footprint, and Survey widget rendering before Stage R1/R2 (Bosun/`ate-mesh` bridge and one-server Discord pilot).
