@@ -1,0 +1,10 @@
+/* A map grid: one square is one unit. A square that is not in use is empty. */
+.meter-cell,
+.meter-track {
+  fill: var(--surface);
+  stroke: var(--ink);
+  vector-effect: non-scaling-stroke;
+}
+.meter-cell[data-on] {
+  fill: var(--focal);
+}

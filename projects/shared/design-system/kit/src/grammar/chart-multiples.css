@@ -1,0 +1,15 @@
+/* A panel that is not in focus has the grey of context, with a lighter line.
+   The tint fills the place from the line down to zero. */
+.series-line[data-role="ink"] {
+  stroke: var(--context);
+  stroke-width: 2px;
+}
+.point[data-role="ink"] {
+  fill: var(--context);
+}
+.range[data-role="ink"] {
+  fill: color-mix(in oklab, var(--context) 22%, var(--surface));
+}
+.chart-svg .scale {
+  fill: var(--ink2);
+}
