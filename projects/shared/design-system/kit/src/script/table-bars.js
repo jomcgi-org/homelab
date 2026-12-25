@@ -41,11 +41,6 @@ Kit.piece("table[data-bars]", (table) => {
   });
 });
 
-/** The name of a column in a sentence: "Merged PRs" gives "merged PRs", and
-    "PRs merged" stays. */
-const inSentence = (name) =>
-  name.replace(/^[A-Z](?=[a-z]*(?: |$))/, (first) => first.toLowerCase());
-
 Kit.piece("table[data-sort]", (table) => {
   if (table.classList.contains("stack")) {
     console.error("data-sort on a table.stack, which hides its head");
@@ -54,8 +49,12 @@ Kit.piece("table[data-sort]", (table) => {
   const heads = headsOf(table);
   // Each sort starts from the order of the author.
   const rows = rowsOf(table);
-  const after = (table.closest(".table-wrap") ?? table).nextElementSibling;
-  const readout = after?.matches(".readout") ? after : null;
+  // The mark of a head shows the order. A screen reader hears it from here.
+  const status = document.createElement("p");
+  status.className = "sort-status";
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
+  (table.closest(".table-wrap") ?? table).after(status);
   heads.forEach((head, k) => {
     const name = textOf(head);
     const numeric = rows.some((row) => row.cells[k].classList.contains("num"));
@@ -86,8 +85,7 @@ Kit.piece("table[data-sort]", (table) => {
         : up
           ? "A to Z"
           : "Z to A";
-      if (readout)
-        readout.textContent = `Sorted by ${inSentence(name)}, ${order}.`;
+      status.textContent = `Sorted by ${name}, ${order}.`;
     });
   });
 });

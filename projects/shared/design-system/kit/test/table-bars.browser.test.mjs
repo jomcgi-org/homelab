@@ -18,8 +18,7 @@ const tablePage = (attributes, head, rows) =>
       ([name, ...cells], i) =>
         `<tr${i === 1 ? " data-focal" : ""}><th scope="row">${name}</th>${cells.map((cell) => `<td class="num">${cell}</td>`).join("")}</tr>`,
     )
-    .join("")}</tbody></table></div>
-  <p class="readout" role="status" aria-live="polite"></p></figure></main></body></html>`;
+    .join("")}</tbody></table></div></figure></main></body></html>`;
 
 const HARD = tablePage(
   "data-bars data-sort",
@@ -53,8 +52,8 @@ function stateOf() {
       th.getAttribute("aria-sort"),
     ),
     buttons: [...table.querySelectorAll("button")].map(box),
-    readout: line(document.querySelector(".readout")),
-    wrap: box(table.closest(".table-wrap")),
+    said: line(document.querySelector(".sort-status")),
+    figure: table.closest("figure").getBoundingClientRect().height,
     cells: [...table.tBodies[0].rows].flatMap((row) =>
       [...row.cells].slice(1).map((cell, k) => {
         const range = document.createRange();
@@ -162,7 +161,7 @@ test("no two texts of a table touch, no number breaks, and none is cut", async (
 
 const order = "Deps Fix Feature Docs Infra Test".split(" ");
 
-test("a sort by keyboard turns the rows, and the readout says it", async () => {
+test("a sort by keyboard turns the rows, and a screen reader hears it", async () => {
   const tab = await openPage(REPORT);
   const press = async (key) => {
     await tab.keyboard.press(key);
@@ -171,7 +170,8 @@ test("a sort by keyboard turns the rows, and the readout says it", async () => {
   const start = await tab.evaluate(stateOf);
   assert.deepEqual(start.names, order);
   assert.deepEqual(start.sorted, [null, "descending", null, null]);
-  assert.equal(start.readout, "");
+  // The status is there before the first press, so each change is heard.
+  assert.equal(start.said, "");
   assert.equal(start.buttons.length, 4);
   for (const { left, right, top, bottom } of start.buttons)
     assert.ok(right - left >= 44 && bottom - top >= 44);
@@ -182,12 +182,14 @@ test("a sort by keyboard turns the rows, and the readout says it", async () => {
   const down = await press("Enter");
   assert.equal(down.names.join(" "), "Infra Feature Fix Test Docs Deps");
   assert.deepEqual(down.sorted, [null, null, null, "descending"]);
-  assert.equal(down.readout, "Sorted by median wait, largest first.");
+  assert.equal(down.said, "Sorted by Median wait, largest first.");
   const up = await press("Space");
   // Fix and Test have one number, and keep the order of the author.
   assert.equal(up.names.join(" "), "Deps Docs Fix Test Feature Infra");
   assert.deepEqual(up.sorted, [null, null, null, "ascending"]);
-  assert.equal(up.readout, "Sorted by median wait, smallest first.");
+  assert.equal(up.said, "Sorted by Median wait, smallest first.");
+  // The mark of the head shows the order, so the result takes no room.
+  assert.equal(up.figure, start.figure);
   assert.equal(up.focal, "Deps");
   assert.deepEqual(
     up.cells.filter(({ bar }) => bar?.role === "focal").map((c) => c.text),
@@ -199,14 +201,14 @@ test("a sort by keyboard turns the rows, and the readout says it", async () => {
   await tab.keyboard.press("Shift+Tab");
   const merged = await press("Enter");
   assert.deepEqual(merged.names, order);
-  assert.equal(merged.readout, "Sorted by merged PRs, largest first.");
+  assert.equal(merged.said, "Sorted by Merged PRs, largest first.");
   await tab.keyboard.press("Shift+Tab");
   const names = await press("Enter");
   assert.deepEqual(names.names, order.toSorted());
-  assert.equal(names.readout, "Sorted by work, A to Z.");
-  assert.equal((await press("Enter")).readout, "Sorted by work, Z to A.");
-  const live = await tab.locator(".readout").ariaSnapshot();
-  assert.match(live, /status: Sorted by work, Z to A\./);
+  assert.equal(names.said, "Sorted by Work, A to Z.");
+  assert.equal((await press("Enter")).said, "Sorted by Work, Z to A.");
+  const live = await tab.locator(".sort-status").ariaSnapshot();
+  assert.match(live, /status: Sorted by Work, Z to A\./);
   await tab.context().close();
 });
 
@@ -217,10 +219,10 @@ test("a row with no number is last in both orders", async () => {
   const button = tab.getByRole("button", { name: "GitHub requests" });
   for (const words of ["largest", "smallest"]) {
     await button.click();
-    const { names, readout, cells } = await tab.evaluate(stateOf);
+    const { names, said, cells } = await tab.evaluate(stateOf);
     assert.equal(names.at(-1), start.names[1], words);
-    // A name with a capital in the word keeps it.
-    assert.equal(readout, `Sorted by GitHub requests, ${words} first.`);
+    // The status has the name as the head has it.
+    assert.equal(said, `Sorted by GitHub requests, ${words} first.`);
     assert.equal(cells.at(-1).text, "no data");
   }
   const style = await tab
@@ -234,6 +236,7 @@ test("without script the table is plain, in the order of the author", async () =
   const tab = await openPage(REPORT, { script: false });
   const table = tab.locator("table[data-bars]");
   assert.equal(await table.locator("button, svg").count(), 0);
+  assert.equal(await tab.locator(".sort-status").count(), 0);
   assert.deepEqual(await table.locator("tbody th").allTextContents(), order);
   await tab.context().close();
 });

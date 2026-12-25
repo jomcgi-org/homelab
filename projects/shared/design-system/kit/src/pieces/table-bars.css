@@ -5,7 +5,6 @@
          thead > tr > th[scope="col"]
                       th.num[scope="col"][data-bar][aria-sort="descending"]
          tbody > tr[data-focal] > th[scope="row"], td.num
-     p.readout[role="status"][aria-live="polite"]                readout.css, empty
 
    data-bars: each number of a column with data-bar gets a bar from zero, in
    proportion to the largest number of the column. A cell with no number keeps
@@ -17,8 +16,9 @@
    press turns the order. A row with no number in the column stays last. Rows
    with the same number keep the order of the author. If the author's order is
    a sort, aria-sort on that head says so, and the first press there turns it.
-   The readout says the result. data-sort is not for table.stack, which hides
-   its head on a phone.
+   The mark of the head shows the order, and the script says each result to a
+   screen reader in a status of its own, which takes no room. data-sort is not
+   for table.stack, which hides its head on a phone.
 
    Each of the two works alone. Without script the table is plain. */
 .table[data-bars] tbody tr:not([data-focal]) th {
@@ -100,8 +100,12 @@
   margin-inline: calc(var(--reach) * -1);
   padding: var(--reach) var(--reach) 0;
 }
-.table-wrap + .readout:not(:empty) {
-  margin-top: calc(var(--u) * 3);
+.sort-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 @media print {
   .sort,
