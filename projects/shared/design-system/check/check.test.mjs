@@ -96,6 +96,16 @@ test("each check has a planted fault", () => {
   );
 });
 
+test("light text on a dark translucent layer passes", async () => {
+  const { faults } = await check(
+    page({
+      css: ".veil { background: rgb(0 0 0 / 0.85); color: #fff; }",
+      body: '<p class="veil">Veiled words</p>',
+    }),
+  );
+  assert.deepEqual(faults.map(faultLine), []);
+});
+
 test("a request that the policy allows is still refused and reported", async () => {
   const { faults } = await check(
     page({

@@ -95,7 +95,7 @@ by place in the page. The last three checks sort by text.
 | `type-floor` | The size of HTML text, SVG text, `::before` and `::after`, after transforms and the scale of a `viewBox` | 14 px. A tick label: 12 px |
 | `touch` | Each control, at 390 px only. A label counts for its checkbox, radio button or file input. An inline link with other words in its block is no control | 44 by 44 px |
 | `input-size` | The text size of each text input, select and text area | 16 px |
-| `contrast` | Text on the first opaque ground behind it. In a drawing, that can be an opaque shape under the centre of the text. The alpha and the opacity of the text count | 4.5:1. From 24 px, or 18.66 px bold: 3:1 |
+| `contrast` | Text against the colour that the page shows behind it. Each background colour and each opacity from the element to the root counts, so a translucent layer and a box that fades with its text count too. In a drawing, an opaque shape under the centre of the text is the ground | 4.5:1. From 24 px, or 18.66 px bold: 3:1 |
 | `dead-space` | The tallest band of rows with one flat colour in the full page, at 390 px only | 211 px |
 | `clipped` | Text that a box hides, and SVG text past the edge of its drawing | No part cut |
 | `fonts` | Each family that the caller names has a loaded face | Loaded |
@@ -111,9 +111,11 @@ by place in the page. The last three checks sort by text.
 - It measures the page as it opens, after the load event, the fonts and two
   frames. It opens no menu, tab or `details` element, and it scrolls nothing.
 - It does not look into frames, shadow roots, canvas drawings or images.
-- `contrast` does not see a gradient, a background image or a translucent layer.
-  It uses the first opaque colour behind them. It does not see an HTML element
-  that lies behind the text only by position. It does not measure placeholders.
+- `contrast` does not see a gradient, a background image, a blend mode or a
+  filter. It uses the background colours behind them. It does not see an HTML
+  element that lies behind the text only by position. It does not measure
+  placeholders.
+- `touch` does not measure the space between two controls.
 - `clipped` does not see `clip-path` and masks. It ignores the room above the
   capitals and below the descenders of a line.
 - `dead-space` ignores the rest of the window under a page that is shorter than
