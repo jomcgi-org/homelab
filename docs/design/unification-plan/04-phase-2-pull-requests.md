@@ -204,7 +204,7 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 #### 18. Deploy the render gate and turn on the service and both gates
 - **Problem:** The gate runs page code that a model wrote. It needs a pod with no way out.
 - **Goal:** The service runs with both gates on `block` before anything can call it.
-- **Changes:** Two pull requests, because the Argo CD application reads the values from `HEAD` and pins the chart version. The first adds the chart parts with the default off: new `projects/bosun/chart/templates/gate.yaml`, the gate settings and more memory for the service, and the network rule between the two. Copy the egress deny of `templates/render.yaml:20-21`, and the gVisor class and `/dev/shm` volume of `03a9ee777b^:projects/factory/chart/templates/discord-browser.yaml`. Start from the site check's memory values (`projects/jomcgi-site/chart/values.yaml:76-104`). The second sets the flag of 04, the pool `agent` as the only caller and both modes.
+- **Changes:** Two pull requests, because the Argo CD application reads the values from `HEAD` and pins the chart version. The first adds the chart parts with the default off: new `projects/bosun/chart/templates/gate.yaml`, the gate settings and more memory for the service, and the network rule between the two. The chart refuses the gate mode `block` when the Cilium policies are off, so the gate never runs without its egress deny. Copy the egress deny of `templates/render.yaml:20-21`, and the gVisor class and `/dev/shm` volume of `03a9ee777b^:projects/factory/chart/templates/discord-browser.yaml`. Start from the site check's memory values (`projects/jomcgi-site/chart/values.yaml:76-104`). The second sets the flag of 04, the pool `agent` as the only caller and both modes.
 - **Done when:** the pod has no egress, no token and a read-only root, and only the artifact service can reach it, by chart test; both Deployments are Ready; the gate pod runs under gVisor with no restart. The probe from another pod and the memory of ten pages move to entry 20: a session can only read the cluster, and no page reaches the gate before entry 19.
 - **Depends on:** 04, 16b, 17. **Parallel with:** 06 to 14. **Size:** small.
 - **Live change:** two new pods, and no caller. Set the flag to false to go back. A gate that never gets Ready delays each later sync of Bosun until the values go back. **Gated:** none. Update `docs/THREAT-MODEL.md`. The tracker has it as HOME-2682.
@@ -213,16 +213,16 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 
 #### 19. Freeze house-3 and give it to the template tool
 - **Problem:** `lint_test.go:90-105` fails if `LIBS` has a newer house version than the template. So the file and the template must change together.
-- **Goal:** `/_lib/house-3.css` and `house-3.js` are live and frozen, and `template` returns them.
-- **Changes:** Copies of the built kit in `libs/house/`, `libs.bzl` and the hashes in `sri_test.py`. Allow one file list for each house version (`sri_test.py:15-23` has one list). Embed the brief and pages of 14. Remove the old examples.
-- **Done when:** the frozen copy equals the build of that commit; `house-1` and `house-2` hashes do not change; every template passes the gate; all new URLs answer 200 with the pinned hash; an old page still opens.
-- **Depends on:** 01, 11, 13, 14, 15. **Parallel with:** 21 to 23. **Size:** large in lines, because of two copied files. The hand-written part is small.
-- **Live change:** new names beside the old ones, so no published page changes. **Gated:** none.
+- **Goal:** `/_lib/house-3.css` and `house-3.js` are live and frozen, and `template` returns the brief and the five pages that use them.
+- **Changes:** Copies of the built kit in `libs/house/`, `libs.bzl` and the hashes in `sri_test.py`. Allow one file list for each house version (`sri_test.py:15-23` has one list). A new folder `artifacts/house-3/` holds the frozen words file, the brief, the list of names and the five pages of 14: report, explainer, decision, console and charts. Each page is a checked-in copy in which only the two head tags changed. A page links the two files by their full address on the artifact host and without `integrity`, and the lint refuses a relative link to `house-3`. The lint reads the frozen words. `template` with no name returns the house line, the brief and the five names as plain text; with a name it returns that page. The gate image takes the two files from `LIBS`. `house-1`, `house-2` and their lint rules do not change, and a `house-2` page gets the note `old-house`. Remove the old examples.
+- **Done when:** the frozen style, script and words equal the build of that commit, by one test that the first later change of the kit removes; `house-1` and `house-2` hashes do not change; each of the five frozen pages passes the gate, by the test of the gate; the frozen brief and pages agree with the frozen words, by test; all new URLs answer 200 with the pinned hash; an old page still opens.
+- **Depends on:** 01, 11, 13, 14, 15, and each change of the built kit that is open: HOME-2656, HOME-2657, HOME-2679 and HOME-2677. The upload of a library file is final, so a wrong copy means `house-4`. **Parallel with:** 21 to 23. **Size:** large in lines, because of two copied files. The hand-written part is small.
+- **Live change:** new names beside the old ones, so no published page changes. **Gated:** none. The tracker has it as HOME-2688.
 
 #### 20. Give Bosun the artifact tools in each server
 - **Problem:** Bosun cannot call `put`, and one turn gives it no chance to fix a page.
 - **Goal:** In each server, Bosun makes a page, reads its screenshots, repairs it and posts the link.
-- **Changes:** HOME-2675 binds a write to the place of its turn first, in pull requests that change no live turn. Then two pull requests. The first (HOME-2683) changes the `claude` command, and only for a default turn that has a place: the bridge writes the MCP configuration into the command from its fixed map, with a placeholder header, the four tools by name, eight model steps and ten minutes (`direct_ate_turn.go:50-60`). The bridge writes the whole command and the turn agent runs it as it is, so this needs no new seed. Each other turn keeps the command of today, also a turn with no place and a pool that names `personal-mcp`. The second (HOME-2684) is the activation: it names `bosun-artifacts` in the `mcpServers` of the default pool, corrects the prompt's "You have no tools" so that it describes the tools as present or not, says that share links are off, and sets the bridge drain to 600 seconds. Only the default runner gets the tools: the runners `unsafe`, `offer` and `explorer` get none.
+- **Changes:** HOME-2675 binds a write to the place of its turn first, in pull requests that change no live turn. Then two pull requests. The first (HOME-2683) changes the `claude` command, and only for a default turn that has a place: the bridge writes the MCP configuration into the command from its fixed map, with a placeholder header, the four tools by name, eight model steps and ten minutes (`direct_ate_turn.go:50-60`). A turn that ends at the step limit gets the general failure line: the turn agent sends only the result text, the usage and the exit code, so the bridge cannot see the limit. The bridge writes the whole command and the turn agent runs it as it is, so this needs no new seed. Each other turn keeps the command of today, also a turn with no place and a pool that names `personal-mcp`. The second (HOME-2684) is the activation: it names `bosun-artifacts` in the `mcpServers` of the default pool, corrects the prompt's "You have no tools" so that it describes the tools as present or not, says that share links are off, and sets the bridge drain to 600 seconds. Only the default runner gets the tools: the runners `unsafe`, `offer` and `explorer` get none.
 - **Done when:** the built-in tools stay off, by test; the command of a turn with no tools is unchanged, by test; one real page passes at 390 px, and the model names something that only its picture shows; a bad page is repaired in the same turn; a probe from another pod to the gate fails; the memory of the gate stays under its limit for ten pages; the spend stays under the 2 USD cap.
 - **Depends on:** HOME-2675 (the check that the answer of 5b needs), HOME-2678 (a storage limit for each server), HOME-2681 (the memory recall of a closed channel), 18, 19. **Parallel with:** 21 to 26. **Size:** medium.
 - **Tickets that exist:** HOME-2501 names the turn agent as the place for the MCP configuration. For a Bosun turn that is not so, and a note is on that ticket. Only the server that an atespace is named for gets the MCP servers of its pool (HOME-1936, `projects/factory/discord/mcp_servers.go:23-31`). HOME-2502 has the same route for Joe's server, and its choice about `personal-mcp` is Joe's. This entry changes neither.
@@ -394,19 +394,23 @@ Rulings of the design lead:
 - A share block with a bare path means the folder of its turn.
 - Each server gets a storage limit before a turn gets the tools (HOME-2678): one for its open folder and one for its private folder. So the key of a private file names its server, `private/<server>/<channel>/<path>`. The service counts with a listing at each `put` and keeps no count between calls.
 
-The two pull requests are #10978 (the service) and #10979 (the bridge and the invariant `HOME-2675-1`). They land together through #10979.
+The service change and the bridge change landed through #10979 on 2026-12-25, with the invariant `HOME-2675-1`.
 
 An independent security review read both on 2026-12-25. Its verdict was "land" for both, with nine findings ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2675#comment-38161)). Eight got a repair on #10979. The ninth is a gate for entry 20, with a choice for Joe (HOME-2681): a turn recalls memories of each channel of its server, so text of a channel that some members cannot read can reach a page for all members.
 
 A second review read the repairs. Its verdict was "land", with one finding that must be closed before entry 20 ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2675#comment-38167)). The bridge signed `private` also for a channel that it did not know. So a turn in an open channel that started with no gateway session could list, replace and delete the private files of that channel. The repair is a third pull request, #10983, with the invariant `HOME-2675-2`. HOME-2675 stays open until it lands.
 
+The storage limits (#10987, HOME-2678) and the tools in the command (#10988, HOME-2683) follow #10983 in that order, because the first changes the fields of a place. Each gets its own independent security review.
+
 `HOME-2535-1` can stay true, because it forbids Claude Code's built-in tools. If the builder must change its text or a live test, Joe approves that head.
 
 ### c. Not verified
 
-- If an MCP image result passes the egress gateway and reaches the model in a `claude --print` turn. Test this before 17 is built: the screenshots depend on it.
+- If an MCP image result passes the egress gateway and reaches the model in a `claude --print` turn. The first real turn at the activation is the test (20).
 - If the keys `bosun-artifacts-s3` and `bosun-libs-s3` still hold working values.
-- The memory and time of one gate call. The site check peaks at 1.0 to 1.5 GiB.
+- The memory and time of one gate call under gVisor. The site check peaks at 1.0 to 1.5 GiB. The gate ends itself when its first check takes more than 60 seconds.
+- The limit of the model client for one tool result. The console page of the template has 35 kB.
+- The answer of the real store at its quota, and its listing with a limit of 1.
 - If copy to the clipboard works in the sandboxed page, which has an opaque origin.
 - If the back button and a `#` address work for a sheet in that sandbox.
 - The host variables of the chat bridge. T3 Code's tool text names most of them. No file in the repository does.
@@ -417,7 +421,7 @@ A second review read the repairs. Its verdict was "land", with one finding that 
 | Risk | Control |
 | --- | --- |
 | The plan counts on a service that is off | 01 and 04 come first, and 20 waits for Joe |
-| Text in one Discord server makes Bosun write a page for another | One atespace for each server, and one server in the allowed list (20) |
+| Text in one Discord server makes Bosun write a page for another, or fills the bucket of all servers | The place of a call comes from the signed token of its turn (HOME-2675). Each server has its own storage limits (HOME-2678) |
 | Each kit release restarts `discord-bridge`, because they share an image | Freeze once (19) and group the add-ons |
 | The upload Job skips a changed file of equal size | 01 compares content |
 | `house-3` in `LIBS` breaks the newest-house test before the template changes | Both change in 19. The kit stays outside `LIBS` before that |

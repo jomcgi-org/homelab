@@ -550,7 +550,10 @@ changes a look.
    its own makes the promotion wait. The other choices were one promotion at
    the end, each pull request as it merges, and a promotion by Joe. The first
    promotion is #10980: site chart 0.170.1 to 0.275.13, the chart that
-   `next.jomcgi.dev` has served since 2026-12-23.
+   `next.jomcgi.dev` has served since 2026-12-23. It is live since
+   2026-12-25, 18:03 UTC
+   ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2499#comment-38210)).
+   Two promotions remain.
 3. **Decided 2026-12-25: the public story shows which issues an issue
    names, keys only.** Joe's answer was "Yes, keys only" (the same record).
    The thread of S32 draws a line to each issue whose key stands in a title
