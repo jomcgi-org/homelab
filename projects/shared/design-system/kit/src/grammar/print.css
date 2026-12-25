@@ -30,11 +30,15 @@
   .btn {
     color: var(--ink);
   }
+  /* Paper does not scroll, so a table takes the width of the page before it
+     breaks a word or a number. */
   .table-wrap {
+    width: fit-content;
     overflow: visible;
   }
   .table :is(th, td) {
     overflow-wrap: anywhere;
+    white-space: normal;
   }
   /* Nobody taps on paper. */
   .table :is(th, td) > a,

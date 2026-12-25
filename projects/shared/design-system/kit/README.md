@@ -57,17 +57,21 @@ media query.
    the Foot.
 3. Give each `div.table-wrap` a `tabindex`, a `role` and an `aria-label`. Use
    `table.stack` with a `data-label` on each `td` for records, and a plain table
-   for a comparison of numbers. A table is as wide as the text. When its cells
-   need more room to stay on one line, it grows to the width of the page, and
+   for a comparison of numbers. A table is as wide as the text, and prose wraps in
+   its cell. A `td.num` never breaks on a screen. When the numbers and the
+   longest words need more room, the table grows to the width of the page, and
    then it scrolls in its box.
 4. Put a link alone in a cell or in a `dd` as its direct child. The kit then
    gives it 44 by 44 px. Put a sentence with a link in a `p`.
 5. Give a `dl.stats` two to four numbers. A value has at most nine characters,
    such as `12,345.67`, and the lead value at most seven, such as `123,456`. A
-   value never breaks. When four long numbers do not fit in one row, they stand
-   two by two. A browser without `flex-wrap: balance` shows three and one.
+   value never breaks. With large text on a phone, the name goes under its value.
+   When four long numbers do not fit in one row, they stand two by two. A browser
+   without `flex-wrap: balance` shows three and one.
 
-The tests take each file of `pages/`.
+The tests take each file of `pages/`. A page passes the page checks in four
+states, shows all of its text without script, and prints as dark text on white
+in the width of A4.
 
 ## Add a test
 

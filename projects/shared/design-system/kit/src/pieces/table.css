@@ -1,10 +1,11 @@
 /* Table: div.table-wrap[tabindex="0"][role="region"][aria-label] >
    table.table[.stack] with td.num for a number. With .stack each row becomes
    a record on a narrow page, and each td needs a data-label. The table is as
-   wide as the text. One that needs more room for its cells grows to the width
-   of the page, and then it scrolls in its box. */
+   wide as the text, and prose wraps in its cell. A table whose numbers and
+   longest words need more room grows to the width of the page, and then it
+   scrolls in its box. */
 .table-wrap {
-  width: fit-content;
+  width: min-content;
   min-width: min(100%, var(--measure));
   max-width: 100%;
   overflow-x: auto;
@@ -43,6 +44,9 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.table :is(td.num, .state) {
+  white-space: nowrap;
+}
 /* A link that is a direct child of its cell is alone in it, so it is a
    control. Links in two rows stay 8 px apart. */
 .table :is(th, td) > a {
@@ -72,7 +76,7 @@
     }
     .table.stack tr {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(min-content, 1fr));
       gap: calc(var(--u) * 1) calc(var(--u) * 3);
       padding-block: calc(var(--u) * 3);
       border-bottom: var(--rule) solid var(--hairline);
