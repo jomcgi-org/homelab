@@ -44,6 +44,8 @@ func TestLoginPage(t *testing.T) {
 		"setInterval(update, 5000)",
 		"'Could not read login status.'",
 		"'Could not start login.'",
+		"['persistence_pending', 'Not saved: press Start login to save the credentials again.']",
+		"say(state, whole.get(data.login) || [",
 	} {
 		if n := strings.Count(script, once); n != 1 {
 			t.Errorf("the script has %q %d times, want 1", once, n)
