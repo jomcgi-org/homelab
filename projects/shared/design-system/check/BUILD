@@ -24,6 +24,13 @@ js_library(
     ],
 )
 
+# The test of the React package asserts that no file here imports it.
+js_library(
+    name = "sources",
+    srcs = glob(["*.mjs"]) + ["package.json"],
+    visibility = ["//projects/shared/design-system/react:__pkg__"],
+)
+
 # A clean page, and one planted fault for each check, in headless Chromium.
 js_test(
     name = "check_test",

@@ -250,6 +250,7 @@ allow_manual_build_files = [
     "projects/shared/design-system/BUILD",
     "projects/shared/design-system/check/BUILD",
     "projects/shared/design-system/kit/BUILD",
+    "projects/shared/design-system/react/BUILD",
     "projects/shared/go/tokenbroker/broker/specs/BUILD",
     "projects/shared/helm/factory-library/BUILD",
     "projects/shared/helm/factory-library/admission/testdata/chart/BUILD",

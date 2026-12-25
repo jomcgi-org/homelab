@@ -60,6 +60,21 @@ filegroup(
     visibility = ["//projects/factory/discord/artifacts:__pkg__"],
 )
 
+# The React package reads the sources, the table of states and the rules of the
+# test files. Its test also asserts that no file here imports it.
+js_library(
+    name = "sources",
+    srcs = ["README.md"] + glob([
+        "*.mjs",
+        "inline/**",
+        "pages/**",
+        "src/**",
+        "test/**",
+    ]),
+    visibility = ["//projects/shared/design-system/react:__pkg__"],
+    deps = [":src"],
+)
+
 # A new source, page or test file needs no edit here. All the test files of a
 # target run in one process, so they share one browser.
 BROWSER_TESTS = glob(["test/*.browser.test.mjs"])

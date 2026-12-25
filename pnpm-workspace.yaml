@@ -8,6 +8,7 @@ packages:
   - projects/jomcgi-site/wrangler
   - projects/home-cluster/platform/substrate/gvisor-fork/code-runner
   - projects/shared/design-system/check
+  - projects/shared/design-system/react
 
 # Dependency admission policy for new resolutions:
 # - Delay new registry releases for three days, matching Renovate's default.
