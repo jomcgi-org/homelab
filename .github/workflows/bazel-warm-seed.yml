@@ -34,7 +34,7 @@ concurrency:
 env:
   IMAGE_REPO: ghcr.io/jomcgi-org/homelab/bazel-seed
   UBUNTU_BASE: ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
-  ATE_CI_RUNNER_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner@sha256:08a722ac0c36b6c83c55b0c1b657e6a726c6b5a5225f64c4ad98770350900309
+  ATE_CI_RUNNER_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner@sha256:ccda4c898bd11caafedbff9e94468a0a3c749a98fe50a73e3b770b088e7f31fd
   ACTIONS_RUNNER_VERSION: 2.339.1
   ACTIONS_RUNNER_SHA256: 54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
   RUNTIME_SCHEMA_VERSION: v4-repo-warm
@@ -96,7 +96,20 @@ jobs:
             git -C "${ws}" remote add origin "${repo_url}"
           fi
           cd "${ws}"
-          git fetch --no-tags --depth=50 origin "${target_rev}"
+          fetch_ok=0
+          for attempt in 1 2 3; do
+            if git fetch --no-tags --depth=50 origin "${target_rev}"; then
+              fetch_ok=1
+              break
+            fi
+            if ((attempt < 3)); then
+              sleep $((attempt * 2))
+            fi
+          done
+          if ((fetch_ok == 0)); then
+            echo "ERROR: git fetch origin ${target_rev} failed after 3 attempts" >&2
+            exit 1
+          fi
           current_head="$(git rev-parse HEAD 2>/dev/null || true)"
           if [[ "${current_head}" != "${target_rev}" ]]; then
             git checkout -q -f "${target_rev}"

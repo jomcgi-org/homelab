@@ -15,7 +15,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi-org/charts
       chart: ate-ci-runner
-      targetRevision: 0.5.16
+      targetRevision: 0.5.17
       helm:
         releaseName: bazel-scaleset
         valueFiles:

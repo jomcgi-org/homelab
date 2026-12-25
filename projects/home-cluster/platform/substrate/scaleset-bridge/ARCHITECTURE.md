@@ -67,9 +67,12 @@ filesystem toward kubelet eviction (HOME-2537).
     78% `NodeDiskCritical` threshold, matching both LVM and raw NVMe root disks).
   - Sustained 5m root I/O headroom at least 0.30 (`node-io-headroom`, stalling
     70% or less on dedicated non-etcd CI workers).
-- **Runner capacity.** `runner-queue-cold` allows a refresh when no jobs are
-  pending and at most 5 runners are active. A tag older than 45 minutes
-  bypasses only this queue check.
+- **Runner capacity.** Native `tagRefresh.coldQueue` (`ate-ci-runner` `0.5.17`)
+  counts active runner actors in Substrate directly and allows a refresh at
+  most 5 active runners (leaving at least 2 of 7 slots free). A tag older than
+  45 minutes bypasses this busy gate. `bazel-refresh-trigger` stays a separate
+  loopback pod so the main scaleset controller holds no `batch/jobs: create`
+  permission in `ate-system`.
 - **Non-starving maintenance scheduling.** When `tagRefresh` creates a
   maintenance actor, `bazel-scaleset` (`ate-ci-runner` `0.5.13`) yields one
   runner slot while the maintenance actor is active so `tagRefresh` is never
