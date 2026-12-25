@@ -1,8 +1,10 @@
 /* Code: div.code-box > p.code-title[id], pre.code[tabindex="0"]
    [role="region"][aria-labelledby] > code. The title can be left out, and then
-   the pre takes an aria-label. A long line scrolls in the box. */
+   the pre takes an aria-label. The box shows 80 columns, and a longer line
+   scrolls in it. */
+/* In a grid the box can be narrower than its longest line. */
 .code-box {
-  max-width: var(--measure);
+  min-width: 0;
 }
 .code-title {
   margin-bottom: calc(var(--u) * 2);
@@ -11,6 +13,8 @@
   line-height: 1.35;
 }
 .code {
+  /* 80 columns, with the padding and the border of the box. */
+  max-width: calc(80ch + var(--u) * 8 + var(--rule) * 2);
   margin: 0;
   padding: calc(var(--u) * 4);
   overflow-x: auto;

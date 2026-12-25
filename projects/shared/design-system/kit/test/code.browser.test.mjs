@@ -44,6 +44,27 @@ for (const width of [390, 1360])
     await tab.context().close();
   });
 
+test("on a wide page the box shows 80 columns", async () => {
+  const tab = await openPage("explainer.html", { width: 1360 });
+  // The room beside a line of 80 characters in the box.
+  const room = await tab.evaluate(() => {
+    const code = document.querySelector(".code code");
+    const line = document.createElement("span");
+    line.textContent = "0".repeat(80);
+    code.append("\n", line);
+    const box = code.parentElement;
+    const { paddingLeft, paddingRight } = getComputedStyle(box);
+    return (
+      box.clientWidth -
+      parseFloat(paddingLeft) -
+      parseFloat(paddingRight) -
+      line.getBoundingClientRect().width
+    );
+  });
+  assert.ok(Math.abs(room) < 1, `${room} px beside 80 columns`);
+  await tab.context().close();
+});
+
 test("paper shows a long line in full", async () => {
   // The margins of the kit leave 673 px of A4.
   const tab = await openPage("explainer.html", { width: 673 });
