@@ -27,8 +27,10 @@ test("the times, the scale and the curves equal those of the kit", () => {
     assert.equal(value(site, name), value(kit, name), name);
 });
 
-test("the ripple of the home page has the time of Press", () => {
+test("the ripple and the wait of a touch have the time of Press", () => {
   const page = read("projects/jomcgi-site/web/src/home-page.tsx");
-  const [, time] = page.match(/const RIPPLE_MS = (\d+);/);
+  const [, time] = page.match(/const PRESS_MS = (\d+);/);
   assert.equal(`${time}ms`, value(kit, "--m-press"));
+  assert.match(page, /duration: PRESS_MS,/);
+  assert.match(page, /setTimeout\(waiting, PRESS_MS\)/);
 });

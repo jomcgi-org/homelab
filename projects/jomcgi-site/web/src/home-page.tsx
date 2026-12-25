@@ -43,10 +43,14 @@ const READS_OUT = "(hover: hover) and (min-width: 761px)";
 const LESS_MOTION = "(prefers-reduced-motion: reduce)";
 const matches = (query: string) => window.matchMedia(query).matches;
 
-// The answer of the other rows to a press. The time is --m-press of the kit
-// (motion_test.mjs).
-const RIPPLE_MS = 90;
+// --m-press of the kit (motion_test.mjs): the time of each move of the ripple,
+// the wait of a touch for its answer, and the least time that its ink stays.
+const PRESS_MS = 90;
 const RIPPLE_STEP_MS = 45;
+
+/** A finger, or a pen that touches. */
+const touches = ({ pointerType }: PointerEvent) =>
+  pointerType === "touch" || pointerType === "pen";
 
 /** The mark of each other row of the list moves, the nearest one first. */
 function ripple(row: HTMLElement) {
@@ -59,7 +63,7 @@ function ripple(row: HTMLElement) {
     for (const running of mark.getAnimations()) running.cancel();
     mark.animate(
       { transform: ["none", "translateX(2px)", "none"] },
-      { duration: RIPPLE_MS, delay: Math.abs(i - from) * RIPPLE_STEP_MS },
+      { duration: PRESS_MS, delay: Math.abs(i - from) * RIPPLE_STEP_MS },
     );
   });
 }
@@ -72,17 +76,65 @@ function Rows({
   onRead: (row: Row | null) => void;
 }) {
   const [pressed, setPressed] = useState<string | null>(null);
-  const release = () => setPressed(null);
+  // A touch: the press that waits, the time its ink ends, and its one timer.
+  const touch = useRef<{
+    waiting?: () => void;
+    lifted?: boolean;
+    end: number;
+    timer?: ReturnType<typeof setTimeout>;
+  }>({ end: 0 });
+  function release() {
+    clearTimeout(touch.current.timer);
+    touch.current = { end: 0 };
+    setPressed(null);
+  }
   // The browser can keep this page for the way back, and then the release of
   // the press that left it never comes.
   useEffect(() => {
     window.addEventListener("pageshow", release);
-    return () => window.removeEventListener("pageshow", release);
+    return () => {
+      window.removeEventListener("pageshow", release);
+      clearTimeout(touch.current.timer);
+    };
   }, []);
 
   function press(row: Row, element: HTMLElement) {
     setPressed(row.href);
     ripple(element);
+  }
+  function pointerDown(row: Row, event: PointerEvent<HTMLAnchorElement>) {
+    if (event.button !== 0) return;
+    release();
+    const element = event.currentTarget;
+    if (!touches(event)) return press(row, element);
+    // The row must know when the finger leaves it.
+    if (element.hasPointerCapture(event.pointerId))
+      element.releasePointerCapture(event.pointerId);
+    // A finger that scrolls starts on a row too. The browser cancels it before
+    // the wait ends, and the row shows nothing.
+    const waiting = () => {
+      touch.current.waiting = undefined;
+      touch.current.end = performance.now() + PRESS_MS;
+      press(row, element);
+    };
+    touch.current = {
+      waiting,
+      end: 0,
+      timer: setTimeout(waiting, PRESS_MS),
+    };
+  }
+  function pointerUp(event: PointerEvent) {
+    if (!touches(event)) return release();
+    const now = touch.current;
+    clearTimeout(now.timer);
+    // A short tap has its answer at the release.
+    now.waiting?.();
+    now.lifted = true;
+    now.timer = setTimeout(release, now.end - performance.now());
+  }
+  function pointerLeave() {
+    // A finger that goes up leaves the row too, and its ink stays for a moment.
+    if (!touch.current.lifted) release();
   }
   function keyDown(row: Row, event: KeyboardEvent<HTMLAnchorElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
@@ -107,17 +159,16 @@ function Rows({
             onPointerEnter={(event) => {
               if (event.pointerType !== "touch") onRead(row);
             }}
-            onPointerDown={(event: PointerEvent<HTMLAnchorElement>) => {
-              if (event.button === 0) press(row, event.currentTarget);
-            }}
-            onPointerUp={release}
+            onPointerDown={(event) => pointerDown(row, event)}
+            onPointerUp={pointerUp}
             onPointerCancel={release}
-            onPointerLeave={release}
+            onPointerLeave={pointerLeave}
             onKeyDown={(event) => keyDown(row, event)}
             onKeyUp={release}
             onFocus={() => onRead(row)}
             onBlur={() => {
-              release();
+              // A press on another row takes the focus from this one.
+              setPressed((now) => (now === row.href ? null : now));
               onRead(null);
             }}
           >

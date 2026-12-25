@@ -384,28 +384,126 @@ async function touch() {
   );
   const stars = row(page, "Stars");
   await stars.scrollIntoViewIfNeeded();
-  const { x, y, height } = await stars.boundingBox();
+  // What happens on the rows, with its time: the events of the pointer, the
+  // press, the moves of the numbers, and each frame that paints ink.
+  await page.evaluate(() => {
+    window.log = [];
+    const note = (what) => window.log.push([what, performance.now()]);
+    for (const type of ["down", "up", "cancel"])
+      window.addEventListener(`pointer${type}`, () => note(type), true);
+    new MutationObserver(() =>
+      note(document.querySelector("[data-pressed]") ? "press" : "release"),
+    ).observe(document.querySelector(".home-lists"), {
+      attributeFilter: ["data-pressed"],
+      subtree: true,
+    });
+    const { animate } = Element.prototype;
+    Element.prototype.animate = function (...move) {
+      if (this.matches(".home-mark")) note("ripple");
+      return animate.apply(this, move);
+    };
+    const faces = [...document.querySelectorAll(".home-face")];
+    const paint = () => {
+      const ink = getComputedStyle(document.body).color;
+      if (faces.some((face) => getComputedStyle(face).backgroundColor === ink))
+        note("ink");
+      requestAnimationFrame(paint);
+    };
+    paint();
+  });
   const session = await page.context().newCDPSession(page);
-  await nextFrame(page, "pointerdown");
-  await session.send("Input.dispatchTouchEvent", {
-    type: "touchStart",
-    touchPoints: [{ x: x + 60, y: y + height / 2 }],
+  const send = (type, ...point) =>
+    session.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: point.length ? [{ x: point[0], y: point[1] }] : [],
+    });
+  const middle = async () => {
+    const { x, y, height } = await stars.boundingBox();
+    return [x + 60, y + height / 2];
+  };
+  /** Does a gesture, and gives the first time and the count of each note. */
+  async function gesture(act) {
+    await page.evaluate(() => (window.log.length = 0));
+    await act(...(await middle()));
+    await page.waitForTimeout(300);
+    const log = await page.evaluate(() => window.log);
+    return {
+      at: Object.fromEntries([...log].reverse()),
+      count: (what) => log.filter(([name]) => name === what).length,
+    };
+  }
+  /** The same, for a pointer that must end before the wait of 90 ms. A slow
+   * machine can be late: then the gesture was another one, so do it again. */
+  async function short(act, end) {
+    for (let i = 0; i < 5; i += 1) {
+      const seen = await gesture(act);
+      if (seen.at[end] - seen.at.down < 80) return seen;
+    }
+    assert.fail(`no ${end} in 80 ms`);
+  }
+
+  // A finger that scrolls: the row under it shows nothing.
+  const from = await page.evaluate(() => scrollY);
+  let seen = await short(async (x, y) => {
+    const moves = [send("touchStart", x, y)];
+    for (const step of [10, 20, 30]) {
+      await page.waitForTimeout(10);
+      moves.push(send("touchMove", x, y + step));
+    }
+    await Promise.all(moves);
+    await page.waitForTimeout(150);
+    await send("touchEnd");
+  }, "cancel");
+  assert.ok((await page.evaluate(() => scrollY)) < from, "the page scrolled");
+  for (const what of ["press", "ripple", "ink"])
+    assert.equal(seen.count(what), 0, `a finger that scrolls: no ${what}`);
+
+  // A finger that stays: ink and ripple when the wait ends.
+  seen = await gesture(async (x, y) => {
+    await send("touchStart", x, y);
+    await page.waitForTimeout(150);
+    await send("touchEnd");
   });
-  const seen = await frame(page);
-  assert.equal(seen.pressed, "Stars");
-  assert.ok(seen.ink, "the row is ink under the finger");
-  assert.equal(seen.ripple.length, 4);
-  assert.equal(
-    (await shown(page)).name,
-    HOME_NAME,
-    "the title does not change",
-  );
-  await session.send("Input.dispatchTouchEvent", {
-    type: "touchEnd",
-    touchPoints: [],
+  assert.ok(seen.at.press - seen.at.down >= 89, "the row waits");
+  assert.ok(seen.at.press < seen.at.up, "the answer is there under the finger");
+  assert.ok(seen.count("ink") > 0, "the row is ink under the finger");
+  assert.equal(seen.count("ripple"), 4);
+  assert.equal(seen.count("release"), 1);
+
+  // A short tap: ink and ripple at the release, and the ink stays.
+  seen = await short(async (x, y) => {
+    const start = send("touchStart", x, y);
+    await page.waitForTimeout(30);
+    await Promise.all([start, send("touchEnd")]);
+  }, "up");
+  assert.ok(seen.at.press >= seen.at.up, "the answer is at the release");
+  assert.ok(seen.count("ink") > 0, "the row is ink after the tap");
+  assert.equal(seen.count("ripple"), 4);
+  assert.ok(seen.at.release - seen.at.up >= 89, "the ink stays");
+
+  // A pen that leaves the row before the wait ends.
+  const pen = (type, x, y) =>
+    session.send("Input.dispatchMouseEvent", {
+      type,
+      x,
+      y,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+      pointerType: "pen",
+    });
+  seen = await gesture(async (x, y) => {
+    await Promise.all([
+      pen("mousePressed", x, y),
+      pen("mouseMoved", x, y + 70),
+    ]);
+    await page.waitForTimeout(150);
+    await pen("mouseReleased", x, y + 70);
   });
-  await page.waitForFunction(() => !document.querySelector("[data-pressed]"));
-  assert.equal((await shown(page)).name, HOME_NAME);
+  assert.equal(seen.count("down"), 1);
+  for (const what of ["press", "ripple", "ink"])
+    assert.equal(seen.count(what), 0, `a pen that leaves: no ${what}`);
+  assert.equal((await shown(page)).name, HOME_NAME, "the title stays");
   await page.context().close();
 }
 
