@@ -102,8 +102,40 @@ for (const good of PASSING) {
   test(`no fault: ${good.name}`, async () => {
     const { faults } = await check(page(good));
     assert.deepEqual(faults.map(faultLine), []);
+    if (good.lines) assert.ok((await linesOf(page(good))) > 1);
   });
 }
+
+/** How many lines the element `.narrow` has, so no case passes on one line. */
+async function linesOf(html) {
+  const context = await browser.newContext({ viewport: STATES[0] });
+  try {
+    await context.route("**/*", (route) => route.abort());
+    const tab = await context.newPage();
+    await tab.setContent(html);
+    return await tab.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(".narrow"));
+      const boxes = [...range.getClientRects()].filter((box) => box.width);
+      return new Set(boxes.map((box) => box.bottom)).size;
+    });
+  } finally {
+    await context.close();
+  }
+}
+
+test("the broken words of one element are one fault with a count", async () => {
+  const { faults } = await check(
+    page({
+      css: ".narrow { width: 60px; overflow-wrap: anywhere; }",
+      body: '<p class="narrow">comprehension of 1,234,567,890 reads</p>',
+    }),
+  );
+  assert.deepEqual(
+    faults.map(({ check, value, count }) => [check, value, count]),
+    STATES.map(() => ["broken-word", "comprehension", 2]),
+  );
+});
 
 test("the browser sends no WebRTC packet", async () => {
   // A context of its own, without the inert peer connection of `checkPage`.

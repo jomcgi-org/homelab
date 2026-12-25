@@ -14,6 +14,7 @@ export const CHECKS = [
   "contrast",
   "dead-space",
   "clipped",
+  "broken-word",
   "fonts",
   "console",
   "csp",
@@ -31,6 +32,8 @@ export const LIMITS = {
   large: 24,
   largeBold: 18.66,
   blank: 211,
+  // In characters. A longer word may break.
+  word: 20,
 };
 
 const VIEWPORTS = [
