@@ -1,8 +1,8 @@
 # Phase 3: the sites, as small pull requests
 
 Read on 2026-12-25 from `origin/main` at `06ead15ac3`. Line numbers are from
-that commit. The pull requests of this phase are S01 to S32, and four that
-the work added: S20b, S20c, S27b and S27c. A number with P2 in front, such as
+that commit. The pull requests of this phase are S01 to S32, and five that
+the work added: S04b, S20b, S20c, S27b and S27c. A number with P2 in front, such as
 P2-19, is a pull request of [phase 2](04-phase-2-pull-requests.md).
 
 A research pass cut this list from the code and from the open pull requests.
@@ -141,6 +141,13 @@ delivery owner, with no fault from `projects/shared/design-system/check/`.
 - **Changes:** `kit/build.mjs` gives a function for a set of pieces. A block can ask for `base.css`, and never for `fonts.css`. Add `kit/blocks.mjs`. It has no list of readers (ruling 7 of section 6a): the begin marker of a block names its pieces, and a Bazel test in the package of each reader compares the block with a fresh build. The kit holds one fixture.
 - **Done when:** the fixture block equals a fresh build; a changed byte fails; a block has no element rule and no URL to another host; `kit.css` does not change.
 - **Depends on:** P2-15 (#10943) and P2-16 (#10944), which edit the same `BUILD` and `build.mjs`. **Parallel with:** S01 to S03. **Size:** medium. **Live change:** none. **Gated:** none.
+
+#### S04b. Keep the mark images out of a block that reads none
+- **Problem:** Each block with a name holds the eight `data:` images of the marks of the kit, 1,729 bytes. The join page of S22 has a security test that allows no `url(` in the page.
+- **Goal:** A block holds the marks only when one of its pieces reads a mark.
+- **Changes:** `kit/blocks.mjs` leaves the eight declarations out when no rule of the block reads a mark. It keeps all eight or none. The size of a mark stays, and a mark that a piece declares comes with the piece.
+- **Done when:** a block that reads a mark equals the block of S04 byte for byte; a block of `base button callout` has no `url(` and no `http:`; the README says so.
+- **Depends on:** S04. **Size:** small. **Live change:** none. **Gated:** none. The tracker has it as HOME-2668.
 
 #### S05. Add the shared React package with State and Foot
 - **Problem:** React pages have no shared place for a piece that Astryx lacks. Each page then builds its own state mark.
@@ -287,16 +294,16 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 #### S21. Move the runbook pages to Survey and fix them for a phone
 - **Problem:** `server.py:179-207` is a hand copy with capitals. A long value cannot wrap, so the page scrolls sideways (`.row b`, line 194).
 - **Goal:** An operator on a phone reads the check, the graph and the steps.
-- **Changes:** A marked block from S04 in `runbooks/style.css`, listed in `resources/kustomization.yaml:45`. `server.py` reads it. The result of the check is Passed, Failed or Unknown: Failed has the state mark, and Unknown is a data state with its cause. The limit is a sentence, and a dashed line in the graph where the graph shows the expression of the check (76 of 108 books). The steps keep each character and each line break of their text, and a code box of this page wraps.
+- **Changes:** A marked block from S04 in `runbooks/style.css`, listed in `resources/kustomization.yaml:45`. `server.py` reads it. The result of the check is Passed, Failed or Unknown: Failed has the state mark, and Unknown is a data state with its cause. The limit is a sentence, and a dashed line in the graph where the graph shows the expression of the check (76 of 108 books). The steps keep each character and each line break of their text, and a code box of this page wraps. A second commit repairs `fill`: a brace group that is no placeholder name, such as the regex count `{8}` in three `NodeDisk` books, stays as the book has it (HOME-2673).
 - **Done when:** the page needs no other host; a test covers the four results (passed, failed, no sample, failed read); each of the 108 books keeps its steps text whole; a 60-character value wraps at 390 px; the ConfigMap stays under 1 MiB (129 KB of files today); picture check of eight views with no fault.
 - **Depends on:** S04, answer a2. **Parallel with:** S20, S22 to S30. **Size:** medium. **Gated:** none. **Live change:** all runbook pages at the next sync. Revert. The tracker has it as HOME-2665.
 
 #### S22. Move the Grimoire join page to Survey
 - **Problem:** `join_landing.py:140-155` is a hand copy with capitals in `.brand`.
 - **Goal:** The invitation page uses the house tokens and keeps its security headers.
-- **Changes:** Replace `_STYLE` with a marked block from S04. Keep the nonce, the script and all text.
-- **Done when:** `join_landing_test.py` passes with no change to a security test; the CSP has no diff; buttons are 44 px high; picture check of the open, expired and error states.
-- **Depends on:** S04. **Parallel with:** S21, S23 to S30. **Size:** small. **Gated:** none. **Live change:** the invitation page. Revert. **Collides with:** unpushed Grimoire work.
+- **Changes:** One style file `join_landing.css` beside the module: the marked block `base page hero button spec` from S04, then the rules of the page. The module reads it at import, and it refuses a style that holds `</style`, `<!--`, `url(`, `@import` or `http`. The head is the Hero with the status line as its lede, the facts are a Spec list, and the sign-in link and the two buttons are Buttons. Keep the nonce, the policy, the script, each id and all text.
+- **Done when:** `join_landing_test.py` passes with no change to a security test, and its one test of ids and wording changes only by class attributes and wrappers; the CSP has no diff; the block has no mark; the buttons and the two foot links are 44 px high; after the block the file has no colour, no font name, no capitals and no size under 0.875rem; picture check of five views at four states.
+- **Depends on:** S04 and S04b. **Parallel with:** S21, S23 to S30. **Size:** small. **Gated:** none. **Live change:** the invitation page. Revert. No unpushed branch changes the join page (read 2026-12-25). The tracker has it as HOME-2669.
 
 #### S23. Style the broker login page
 - **Problem:** The page is plain HTML (`manager.go:571-612`). It joins status, detail and account in one line with dots.
@@ -410,7 +417,9 @@ Server pages and Grimoire:
 
 ```mermaid
 flowchart LR
-  S04[S04 blocks] -->|gives style block| SMALL[S21, S22, S23]
+  S04[S04 blocks] -->|gives style block| SMALL[S21, S23]
+  S04 --> S04B[S04b block marks]
+  S04B -->|gives a block with no image| S22[S22 join page]
   S04 -->|gives roles| S24[S24 Hindsight tokens]
   S24 --> S25[S25 Hindsight pieces]
   P19[P2-19 house-3] -->|gives files| S25
