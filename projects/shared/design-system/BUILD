@@ -11,6 +11,7 @@ js_library(
         "tools/gates.mjs",
         "tools/search.mjs",
         "tools/solve.mjs",
+        "tools/solver.mjs",
     ],
 )
 

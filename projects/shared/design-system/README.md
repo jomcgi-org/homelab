@@ -40,20 +40,24 @@ the result. It is a manual check. CI does not run it.
 4. Commit `seed.json` and `tokens/` together.
 
 A new hue needs Joe's decision (`docs/visuals.md`, "Carry forward"). To change
-the floor of a gate, edit `checks.mjs`.
+the floor of a gate, edit `checks.mjs`, then the same gate in `RULE` of
+`gates.mjs` and in the table of "Gates" below. `gates.mjs` stops when `RULE`
+states other numbers than `checks.mjs` measures.
 
 `solve.mjs` starts from the seed on each run and adds 1 to `revision` when the
 content changes. It repairs a value in this order:
 
-1. If a base value fails, it takes the nearest colour that passes: first by
-   lightness, then by chroma, then by hue within 6 degrees.
+1. If a base value fails on its ground, it moves that value: the nearest
+   colour that passes, first by lightness, then by chroma, then by hue within
+   6 degrees. It never moves `ground`, `surface`, `band` or `inverse`.
 2. If `focal` and `comparison` are too close, it moves one of them. It prefers
    the move that keeps the text on that plane, then the shorter move.
 3. If text on a plane is under 4.5:1, it takes the ink or the paper of the
    direction. It takes pure black or white only when neither reaches 4.5:1.
 
-It does not move the hues of a colourway. If a gate still fails, it writes
-nothing and exits with code 1.
+It does not move the hues of a colourway, and it does not repair text on a
+tint (gate 11) or `overprint` (gate 12). If a gate still fails, it prints each
+failing measurement, writes nothing and exits with code 1.
 
 ## Roles
 
@@ -80,9 +84,12 @@ is half way between `focal` and `comparison`, and it is darker than both.
 
 ## Colourways
 
-A colourway replaces the three data hues for one project. The other roles do
-not change. Survey has its own hues and four listed colourways: `jasper`,
-`peach`, `russet` and `eosine`. In `tokens/survey/roles.css`, a colourway
+A colourway replaces the three data hues for one project. The text on each
+hue (`onFocal`, `onComparison`, `onThird`), the three tints and `overprint`
+follow the new hues, so a surface takes all of them from the generated file.
+All other roles stay the same.
+Survey has its own hues and four listed colourways: `jasper`, `peach`,
+`russet` and `eosine`. In `tokens/survey/roles.css`, a colourway
 applies when the root has both attributes:
 
 ```html
@@ -142,8 +149,8 @@ is the ground of a Discord image.
 
 | Target | Fails when |
 | --- | --- |
-| `:selftest` | The colour maths is wrong, or a gate misses a bad value |
-| `:gates_test` | A value in `tokens/tokens.json` misses a hard floor |
+| `:selftest` | The colour maths is wrong, a gate misses a bad value, or the solver moves the wrong role |
+| `:gates_test` | A value in `tokens/tokens.json` misses a hard floor, or a floor in `checks.mjs` differs from `RULE` |
 | `:drift_test` | A file in `tokens/` differs from a fresh run by one byte, is missing, or has no generator |
 
 Run them on BuildBuddy with `ci test -- //projects/shared/design-system/...`.
