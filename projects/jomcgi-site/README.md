@@ -131,7 +131,8 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   gzipped. `budget.mjs` measures it, `:budget_test` runs it on the build, and
   a unit test proves it fails an over-budget page.
 - **Accessibility.** Pages have no axe violations in happy-dom, and the colour
-  tokens in `src/palette.css` meet WCAG contrast in light and dark modes.
+  tokens in `src/palette.generated.css` and `src/palette.css` meet WCAG
+  contrast in light and dark modes.
   The PostSync check runs axe with colour contrast enabled in a real browser,
   with the deployed CSS and CSP, in both colour modes (HOME-181).
 
@@ -350,7 +351,7 @@ them after promotion.
 | 1         | Same home text, layout, portrait, keypad and clock; keypad links use `hrefFor`, and only a live section has a key (HOME-261).                       | [home-built.mjs](web/home-built.mjs) compares emitted text and keypad order to the hub source, without the retired sections' keys, checks the page structure, clock placeholder and original portrait bytes. [home.test.tsx](web/src/home.test.tsx) checks link migration and the clock across daylight saving.                                                                   |
 | 7         | Copy the content, title, description, canonical URL, Open Graph and Twitter tags.                                                                   | [home-built.mjs](web/home-built.mjs) compares the emitted HTML with the original hub page and shared public origin. The latest post titles, dates and URLs must match the manifest.                                                                                                                                                                                               |
 | 8         | Interactive parts hydrate. Large data or heavy code loads on intent through a dynamic import. Each route stays under the 500 KiB JavaScript budget. | [home-browser.mjs](web/home-browser.mjs) holds the built entry while checking static content, then proves hydration retains the original DOM. It checks the clock, focus readouts, saved scheme, actual portrait network requests and canvas startup on keyboard/pointer intent, plus reduced motion. [budget.mjs](web/budget.mjs) measures every built entry for `:budget_test`. |
-| 9         | No inline styles, colour literals or named colours outside `palette.css`. No axe violations.                                                        | [contrast.test.tsx](web/src/contrast.test.tsx) checks source colours and tokens. [home-browser.mjs](web/home-browser.mjs) runs full axe, including colour contrast and visible labels, against the built CSS in both schemes, at desktop and portrait/landscape phone sizes. It rejects inline/injected styles after interaction.                                                 |
+| 9         | No inline styles, colour literals or named colours outside the palette. No axe violations.                                                          | [contrast.test.tsx](web/src/contrast.test.tsx) checks source colours and tokens. [home-browser.mjs](web/home-browser.mjs) runs full axe, including colour contrast and visible labels, against the built CSS in both schemes, at desktop and portrait/landscape phone sizes. It rejects inline/injected styles after interaction.                                                 |
 
 CI runs `home-browser.mjs` as `:home_browser_test`: Chromium from
 `@sparticuz/chromium` loads the `:build` output with the production CSP.
@@ -562,15 +563,18 @@ preview does not verify a deployment: after merge, the dev stage
 
 ## Site look
 
-`web/src/palette.css` and `web/src/site.css` set one look for every page,
-the same on a phone and a desktop:
+`web/src/palette.generated.css`, `web/src/palette.css` and `web/src/site.css`
+set one look for every page, the same on a phone and a desktop. The generated
+file is a copy of the
+[site palette of the design system](../shared/design-system/tokens/survey/astryx-palette.css),
+and `web:palette_test` fails when the two differ:
 
 | Part     | Rule                                                                                                                                                                                                                                                                                                                                                 |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ground   | A near-white page (`--color-background-body`). A surface is white.                                                                                                                                                                                                                                                                                   |
 | Lines    | Hairlines (`--color-border`) separate rows and outline a panel. Nothing is boxed in ink. Corners are soft (`--radius-*`).                                                                                                                                                                                                                            |
 | Type     | Inter, self-hosted (`web/src/assets/fonts`, SIL OFL 1.1). Size and tight tracking carry the hierarchy: title (`h1`, 2rem to 3.25rem, semibold), section (`h2`, 1.25rem), heading (`h3`, 1rem), body (1rem / 1.6), small (0.875rem). A page sets no heading size of its own.                                                                          |
-| Colour   | Ink for text, links and selected controls. Blue is the one accent: the focus ring, and in the Factory floor and its key the mark for review and running work. No label of a state has a hue.                                                                                                                                                         |
+| Colour   | Ink for text, links, selected controls and the focus ring. Hue is for data. The Factory floor and its key mark review and running work in blue. No label of a state has a hue.                                                                                                                                                                       |
 | Space    | The page gutter is 1rem on a phone and 1.5rem above it. The title is the first thing under the nav. On a phone, secondary navigation becomes one row so it does not push the title down.                                                                                                                                                             |
 | Nav      | One row of quiet links. A group with more than three links folds into one menu.                                                                                                                                                                                                                                                                      |
 | Loading  | A page shows its value on arrival. Maps, the hike planner and the full star forecast load without a click. A map holds its space while it loads. On Hikes the published walks fold away when the planner arrives. A button shows only to retry a failure. Star history waits for the Historical view. A blog recording loads as it nears the screen. |

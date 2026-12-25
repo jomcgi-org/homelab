@@ -1,8 +1,8 @@
 /* Factory pages, in the site's design language (site.css): ink on a
- * near-white page, hairlines, soft corners. Blue is the one accent: it marks
- * review and running work in the floor and its key, and keyboard focus. It
- * marks no label. The pointer and the part of a page an address names are
- * marked in ink. Fills carry no text. */
+ * near-white page, hairlines, soft corners. Blue marks review and running work
+ * in the floor and its key, and nothing else. Keyboard focus, the pointer and
+ * the part of a page an address names are marked in ink. Fills carry no
+ * text. */
 .factory {
   overflow-wrap: anywhere;
 }
@@ -419,10 +419,24 @@
   background: var(--factory-review);
   transition: opacity 120ms ease-out;
 }
-/* The pointer's mark is ink. Blue stays the mark of review and of focus. */
+/* The pointer's mark is ink. Blue stays the mark of review. */
 .factory .floor-grid a[data-key]:hover {
   outline: 2px solid var(--color-text-primary);
   outline-offset: 1px;
+}
+/* The ring takes the gap of the grid, and a line of the page around it keeps
+ * the ring clear of the ink squares beside it. */
+.factory .floor-grid a[data-key]:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline-offset: 2px;
+}
+.factory .floor-grid a[data-key]:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border: 2px solid var(--color-background-body);
+  border-radius: var(--radius-element);
 }
 .factory .floor-grid a[data-state="Working"] {
   background: none;
@@ -1167,10 +1181,12 @@
     grid-column: 2;
     grid-row: 1 / span 12;
     position: sticky;
-    top: 4.5rem;
+    top: calc(4.5rem - 5px);
     display: grid;
     gap: 0.75rem;
-    margin: 0;
+    /* The panel scrolls, so it clips. This room is for a focus ring. */
+    margin: -5px;
+    padding: 5px;
     max-height: calc(100vh - 6rem);
     overflow-y: auto;
   }

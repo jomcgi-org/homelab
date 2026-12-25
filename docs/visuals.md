@@ -9,7 +9,7 @@ One house language, Survey, applies to every page and artifact; see Colour. The 
 | Surface | Owning guide | Surface mechanics |
 | --- | --- | --- |
 | Repo docs and PRs | `docs/writing.md`, `docs/agents/pull-requests.md` | GitHub Mermaid syntax and `(new)` labels on PR diffs. |
-| `jomcgi.dev` web UI | `projects/jomcgi-site/web/DESIGN.md` | Astryx components, `projects/jomcgi-site/web/src/palette.css` tokens, CI contrast checks. |
+| `jomcgi.dev` web UI | `projects/jomcgi-site/web/DESIGN.md` | Astryx components, the tokens of `projects/jomcgi-site/web/src/palette.generated.css` and `projects/jomcgi-site/web/src/palette.css`, CI contrast checks. |
 | Bosun HTML artifacts | `projects/factory/discord/artifacts/brief.md` | `projects/factory/discord/libs/house/house-2.css` tokens, Lucide icons, artifact linter. |
 | Bosun inline Discord images | `projects/factory/discord/render/README.md` | Opaque `#FFFFFF` renderer theme, `<= 380 px` logical width, and a tighter limit of `<= 10` nodes. |
 | Roam widgets | `projects/roam/skills/multiplayer-widget.md` | From P4, each signed-in interactive artifact runs here, with a static copy. A script in the frame can fetch nothing, so a widget carries its token block inline. |
@@ -194,7 +194,7 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 | Bosun artifacts (`libs/house/house-2.css`, `artifacts/brief.md` and `artifacts/mcp.go` in `projects/factory/discord/`) | Blue interface accent; eight series colours; pills, shadows and an eyebrow; Schibsted Grotesk; two answers on what a page can load. | P2 |
 | Bosun inline Discord images (`projects/factory/discord/render/`) | A sequence, a gantt chart and a flowchart from left to right are wider than a phone. | P2 |
 | Alert graphs (`projects/factory/alert-relay/graph.go`) | Bitmap font; no rule gives a title or a unit yet. | P2 |
-| `jomcgi.dev` (`projects/jomcgi-site/web/src/palette.css`, `DESIGN.md`) | Inter; 6 and 10 px corners; blue focus; data palettes outside the colourways; a 12 px floor beside a 14 px one. | P3 |
+| `jomcgi.dev` (`projects/jomcgi-site/web/src/palette.css`, `DESIGN.md`) | Inter; 6 and 10 px corners; data palettes outside the colourways; a 12 px floor beside a 14 px one. | P3 |
 | `jomcgi.dev/factory` (`projects/jomcgi-site/web/src/factory/`) | Blue for review and running work in the floor and its key, not from a listed colourway. | P3 |
 | Engineering diagrams (`projects/jomcgi-site/web/src/diagrams/`) | Boxes outlined in ink; capitals. | P3 |
 | Blog posts (`projects/jomcgi-site/web/hub/`, `docs/posts/README.md`) | 11 px figure labels; capitals; memory tiers in ink and status colours. | P3 |

@@ -18,7 +18,7 @@
  *   body         1rem / 1.6
  *   small        0.875rem, for supporting text
  * Colour: ink on a near-white page. Hairlines separate; nothing is boxed in
- * ink. Blue is the only accent.
+ * ink. Action, selection and focus are ink; hue is for data.
  * Space: the page gutter is 1rem on a phone and 1.5rem above it. The title
  * is the first thing under the nav. Secondary navigation never pushes the
  * title off a phone screen: it becomes one row.

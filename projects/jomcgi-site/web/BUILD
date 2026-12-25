@@ -470,6 +470,16 @@ typescript_bin.tsc_test(
     include_transitive_types = True,
 )
 
+# Fails when the copy of the site palette differs from the token source.
+js_test(
+    name = "palette_test",
+    data = [
+        "src/palette.generated.css",
+        "//projects/shared/design-system:site_palette",
+    ],
+    entry_point = "palette_test.mjs",
+)
+
 js_test(
     name = "trips_built_test",
     args = ["$(rootpath :build)"],
