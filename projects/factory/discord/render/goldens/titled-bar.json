@@ -1,0 +1,17 @@
+{
+  "title": "The night build takes twice as long as the day build",
+  "width": 420,
+  "height": 220,
+  "data": {
+    "values": [
+      { "build": "Night", "minutes": 42 },
+      { "build": "Day", "minutes": 21 },
+      { "build": "Release", "minutes": 28 }
+    ]
+  },
+  "mark": "bar",
+  "encoding": {
+    "x": { "field": "minutes", "type": "quantitative", "title": "Minutes" },
+    "y": { "field": "build", "type": "nominal", "sort": "-x", "title": null }
+  }
+}

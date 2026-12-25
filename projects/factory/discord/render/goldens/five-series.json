@@ -1,0 +1,44 @@
+{
+  "width": 420,
+  "height": 260,
+  "data": {
+    "values": [
+      { "week": 1, "island": "Skye", "visits": 12 },
+      { "week": 2, "island": "Skye", "visits": 16 },
+      { "week": 3, "island": "Skye", "visits": 23 },
+      { "week": 4, "island": "Skye", "visits": 31 },
+      { "week": 1, "island": "Oban", "visits": 14 },
+      { "week": 2, "island": "Oban", "visits": 15 },
+      { "week": 3, "island": "Oban", "visits": 17 },
+      { "week": 4, "island": "Oban", "visits": 20 },
+      { "week": 1, "island": "Arran", "visits": 9 },
+      { "week": 2, "island": "Arran", "visits": 11 },
+      { "week": 3, "island": "Arran", "visits": 12 },
+      { "week": 4, "island": "Arran", "visits": 15 },
+      { "week": 1, "island": "Mull", "visits": 6 },
+      { "week": 2, "island": "Mull", "visits": 7 },
+      { "week": 3, "island": "Mull", "visits": 9 },
+      { "week": 4, "island": "Mull", "visits": 10 },
+      { "week": 1, "island": "Islay", "visits": 4 },
+      { "week": 2, "island": "Islay", "visits": 4 },
+      { "week": 3, "island": "Islay", "visits": 6 },
+      { "week": 4, "island": "Islay", "visits": 7 }
+    ]
+  },
+  "mark": "line",
+  "encoding": {
+    "x": {
+      "field": "week",
+      "type": "ordinal",
+      "title": "Week",
+      "axis": { "labelAngle": 0 }
+    },
+    "y": { "field": "visits", "type": "quantitative", "title": "Visits" },
+    "color": {
+      "field": "island",
+      "type": "nominal",
+      "sort": null,
+      "title": "Island"
+    }
+  }
+}

@@ -1,12 +1,12 @@
 {
   "background": "#FFFFFF",
   "padding": 16,
-  "font": "Inter",
+  "font": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
   "view": {
     "stroke": null
   },
   "title": {
-    "font": "Inter",
+    "font": "\"Source Serif 4\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
     "fontSize": 18,
     "fontWeight": 600,
     "color": "#14181F",
@@ -14,8 +14,8 @@
     "offset": 12
   },
   "axis": {
-    "labelFont": "Inter",
-    "titleFont": "Inter",
+    "labelFont": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
+    "titleFont": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
     "labelFontSize": 14,
     "titleFontSize": 14,
     "titleFontWeight": 500,
@@ -31,8 +31,8 @@
     "grid": false
   },
   "legend": {
-    "labelFont": "Inter",
-    "titleFont": "Inter",
+    "labelFont": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
+    "titleFont": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
     "labelFontSize": 14,
     "titleFontSize": 14,
     "labelColor": "#4D5663",
@@ -40,15 +40,15 @@
     "symbolType": "circle"
   },
   "header": {
-    "labelFont": "Inter",
-    "titleFont": "Inter",
+    "labelFont": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
+    "titleFont": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
     "labelFontSize": 14,
     "titleFontSize": 14,
     "labelColor": "#4D5663",
     "titleColor": "#14181F"
   },
   "text": {
-    "font": "Inter",
+    "font": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
     "color": "#14181F",
     "fontSize": 14
   },
@@ -57,7 +57,7 @@
   },
   "bar": {
     "color": "#D92E44",
-    "cornerRadiusEnd": 4
+    "cornerRadiusEnd": 0
   },
   "line": {
     "color": "#D92E44",
@@ -81,6 +81,10 @@
       "#D92E44",
       "#2A6FD1",
       "#23804E",
+      "#838F9D",
+      "#838F9D",
+      "#838F9D",
+      "#838F9D",
       "#838F9D"
     ],
     "ramp": [

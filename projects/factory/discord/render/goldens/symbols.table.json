@@ -1,0 +1,10 @@
+{
+  "columns": ["Symbol", "In a sentence"],
+  "align": ["center", "left"],
+  "rows": [
+    ["⚠", "⚠ The disk is almost full"],
+    ["❤", "❤ from three people"],
+    ["✔", "✔ The build passed"],
+    ["☑", "☑ The backup ran twice…"]
+  ]
+}

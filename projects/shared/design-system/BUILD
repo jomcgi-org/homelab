@@ -2,6 +2,16 @@
 # gazelle:ignore
 load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
 
+# The theme of the images that Bosun posts in Discord.
+exports_files(
+    [
+        "tokens/survey/mermaid.json",
+        "tokens/survey/tokens.flat.json",
+        "tokens/survey/vega-lite.json",
+    ],
+    visibility = ["//projects/factory/discord/render:__pkg__"],
+)
+
 js_library(
     name = "tools",
     srcs = [

@@ -189,7 +189,7 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 | Surface | Difference | Phase |
 | --- | --- | --- |
 | Bosun artifacts (`libs/house/house-2.css`, `artifacts/brief.md` and `artifacts/mcp.go` in `projects/factory/discord/`) | Blue interface accent; eight series colours; pills, shadows and an eyebrow; Schibsted Grotesk; two answers on what a page can load. | P2 |
-| Bosun inline Discord images (`projects/factory/discord/render/`, node colours in `projects/bosun/chart/values.yaml`) | Slate ink; eight series colours; no phone layout. | P2 |
+| Bosun inline Discord images (`projects/factory/discord/render/`) | No phone layout. | P2 |
 | Alert graphs (`projects/factory/alert-relay/graph.go`) | Colour literals; bitmap font; no title or unit. | P2 |
 | Inline HTML in a chat reply | Each reply picks its own colours. | P2 |
 | `jomcgi.dev` (`projects/jomcgi-site/web/src/palette.css`, `DESIGN.md`) | Inter; 6 and 10 px corners; blue focus; data palettes outside the colourways; a 12 px floor beside a 14 px one. | P3 |

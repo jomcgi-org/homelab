@@ -1,4 +1,5 @@
 mod table;
+mod theme;
 
 use serde_json::Value;
 use std::fs::{self, File};
@@ -15,13 +16,6 @@ const INTERNAL: Failure = (500, "Renderer unavailable");
 // Largest drawing side the renderers accept before they run: a larger one
 // can exhaust the pod's memory before the output check.
 const MAX_SIDE: f64 = 4096.0;
-
-// The house theme. The renderer applies it to every diagram and chart, so
-// the agent cannot pick a different font, palette or background. Mermaid
-// source cannot carry its own theme: diagram_allowed refuses "%%{" and
-// front matter.
-const MERMAID_THEME: &str = include_str!("../theme/mermaid.json");
-const VEGA_LITE_THEME: &str = include_str!("../theme/vega-lite.json");
 
 // Discord fits an image into a box about 550 CSS pixels wide on desktop
 // and about 390 points wide on a phone with 3 device pixels to a point. A
@@ -285,6 +279,9 @@ fn raster_scale(drawing: &Drawing, exact: bool) -> f64 {
     (wanted.min(fit).max(1.0) * 1000.0).floor() / 1000.0
 }
 
+// The renderer applies the house theme to every diagram and chart, so the
+// agent cannot pick a different font, palette or background. Mermaid source
+// cannot carry its own theme: diagram_allowed refuses "%%{" and front matter.
 // merge_theme writes each house value over the chart's config, so a chart
 // keeps its own settings for everything the house theme does not set.
 fn merge_theme(target: &mut Value, house: Value) {
@@ -325,10 +322,10 @@ fn worker(route: &str, body: &[u8], input: &Path, svg: &Path) -> Result<Job, Fai
             if !chart.is_object() || !inline_chart(&chart) {
                 return Err(INVALID);
             }
-            let house = serde_json::from_str(VEGA_LITE_THEME).map_err(|_| INTERNAL)?;
             let map = chart.as_object_mut().ok_or(INVALID)?;
             map.remove("background");
-            merge_theme(map.entry("config").or_insert(Value::Null), house);
+            let config = map.entry("config").or_insert(Value::Null);
+            merge_theme(config, theme::VEGA_LITE.clone());
             process.args([
                 "vl-convert",
                 "vl2svg",
@@ -348,7 +345,7 @@ fn worker(route: &str, body: &[u8], input: &Path, svg: &Path) -> Result<Job, Fai
                 .arg("-c")
                 .arg(input.with_file_name("mermaid.json"));
             process.args(["-e", "svg", "-i"]);
-            body.to_vec()
+            format!("{spec}{}", theme::mermaid_classes(spec)).into_bytes()
         }
         "/svg" => {
             let spec = std::str::from_utf8(body).map_err(|_| INVALID)?;
@@ -463,7 +460,7 @@ fn main() {
     // The private scratch volume and single worker bound simultaneous render cost.
     let dir = std::env::temp_dir().join(format!("render-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("create scratch directory");
-    fs::write(dir.join("mermaid.json"), MERMAID_THEME).expect("write Mermaid theme");
+    fs::write(dir.join("mermaid.json"), theme::MERMAID.as_str()).expect("write Mermaid theme");
     for mut req in server.incoming_requests() {
         let result = render(&mut req, &dir);
         for name in ["spec", "drawing.svg", "output.png"] {
@@ -572,12 +569,12 @@ mod tests {
         .unwrap();
         let themed: Value = serde_json::from_slice(&job.input).unwrap();
         assert_eq!(themed.get("background"), None);
-        assert_eq!(themed["config"]["font"], "Inter");
-        assert_eq!(themed["config"]["background"], "#FFFFFF");
-        assert_eq!(themed["config"]["axis"]["labelAngle"], 45);
-        assert_eq!(themed["config"]["axis"]["labelColor"], "#475569");
-        let mermaid: Value = serde_json::from_str(MERMAID_THEME).unwrap();
-        assert_eq!(mermaid["theme"], "modern");
+        let (config, house) = (&themed["config"], &theme::VEGA_LITE);
+        assert_eq!(config["font"], house["font"]);
+        assert_eq!(config["background"], house["background"]);
+        assert_eq!(config["axis"]["labelAngle"], 45);
+        assert_eq!(config["axis"]["labelColor"], house["axis"]["labelColor"]);
+        assert_ne!(config["axis"]["labelColor"], Value::Null);
     }
 
     fn size(width: f64, height: f64) -> Option<Drawing> {

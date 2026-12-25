@@ -36,6 +36,7 @@
     "note": ["Source Serif 4", "Georgia", "serif"],
     "mono": ["JetBrains Mono", "ui-monospace", "monospace"]
   },
+  "imageFallback": ["DejaVu Sans", "sans-serif", "Noto Color Emoji"],
   "directions": {
     "survey": {
       "name": "Survey",

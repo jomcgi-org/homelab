@@ -2,7 +2,8 @@
 
 The house colour tokens, the gates that check them and the files that the
 tools generate from them. The house direction is Survey. The kit reads
-`roles.css`, and Roam has copies of three generated files.
+`roles.css`, Roam has copies of three generated files, and the Discord
+renderer embeds three.
 [`kit/`](kit/README.md) builds the shared stylesheet and
 script for a page from them.
 
@@ -161,10 +162,10 @@ is the ground of a Discord image.
 | `roles.css` | Any page, and the token layer of the [kit](kit/README.md): every role and colourway as custom properties |
 | `house.css` | Bosun artifacts, in the names of `house-2.css` |
 | `astryx-palette.css` | `jomcgi.dev`, in the names of its `palette.css` |
-| `vega-lite.json` | Inline Discord charts |
-| `mermaid.json` | Inline Discord diagrams |
+| `vega-lite.json` | Inline Discord charts, embedded by the [renderer](../../factory/discord/render/README.md) |
+| `mermaid.json` | Inline Discord diagrams, embedded by the renderer |
 | `t3-bridge.css` | HTML in a chat host, which owns the ground, the text and the states |
-| `tokens.flat.json` | A host that injects role values as data |
+| `tokens.flat.json` | A host that injects role values as data; the tables of the renderer |
 | `roam-widget.css` | A Roam widget: one inline block with every role and the font stacks |
 | `roam-widget.md` | The guidance for the agents of Roam: the main roles and the font stacks |
 | `roam-colourways.md` | The guidance for the agents of Roam: what each colourway replaces in the block |
@@ -174,7 +175,9 @@ run `node projects/roam/tokens.mjs --write` from the repository root.
 `//projects/roam:tokens_test` fails when a copy differs.
 
 The font stacks come from `fonts` in `seed.json`. `emit.mjs` reads them there,
-so a new stack does not raise the revision. Only the Roam files carry them.
+so a new stack does not raise the revision. The Roam files carry them whole. The
+two Discord files take the first family of `text` and `display`, then the fonts
+of `imageFallback`: a static image has only the fonts that the renderer ships.
 
 ## CI checks
 
