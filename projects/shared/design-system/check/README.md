@@ -90,6 +90,9 @@ A fault has these fields:
 script error, names `html`. The order is stable: by state, then by check, then
 by place in the page. The last three checks sort by text.
 
+`broken-word` gives one fault for each element. Its `value` is the first broken
+token, and its `count` is the number of broken tokens.
+
 ## The checks
 
 | Check | Measures | Limit |
@@ -101,6 +104,7 @@ by place in the page. The last three checks sort by text.
 | `contrast` | Text against the colour that the page shows behind it. Each background colour and each opacity from the element to the root counts, so a translucent layer and a box that fades with its text count too. In a drawing, each filled shape under the centre of the text counts too, also for HTML in a `foreignObject` | 4.5:1. From 24 px, or 18.66 px bold: 3:1 |
 | `dead-space` | The tallest band of rows with one flat colour in the full page, at 390 px only | 211 px |
 | `clipped` | Text that a box hides, and SVG text past the edge of its drawing | No part cut |
+| `broken-word` | HTML text with a line break inside a number, or between two letters or digits of a word. A number has separators, a sign or a unit sign, such as "18,402" or "−4.5%". A break after a hyphen or a slash, at a soft hyphen, at a `wbr` element or at a hyphen that the browser adds is no fault | A number: no break. A word of 20 characters or fewer: no break. A longer word, such as a URL, can break |
 | `fonts` | Each family that the caller names has a loaded face | Loaded |
 | `console` | Script errors and console errors | None |
 | `csp` | Violations of the policy | None |
@@ -112,7 +116,9 @@ These parts of a page are exempt:
 | --- | --- | --- |
 | `contrast` | Text in a control that is `:disabled` or `aria-disabled="true"` | WCAG exempts an inactive control |
 | `contrast` | HTML and generated text with no letter and no digit | It is decoration, such as a separator |
-| `overflow`, `touch` | A box wholly left of the page or above it, and a fixed box wholly outside the window | No scroll can show it: a skip link or a closed drawer |
+| `broken-word` | Text in an SVG | It does not wrap |
+| `broken-word` | A break between two signs of Chinese, Japanese, Korean, Thai, Lao, Khmer or Burmese | A line can break there |
+| `overflow`, `touch`, `broken-word` | A box wholly left of the page or above it, and a fixed box wholly outside the window | No scroll can show it: a skip link or a closed drawer |
 | `dead-space` | A page that is at most 16 px taller than the window | No reader scrolls past a gap. The 16 px are the default margins of the body |
 | All but `fonts`, `console`, `csp` and `network` | A box of 1 px or less, and what is in it | It is for a screen reader or in a closed fold |
 
@@ -132,6 +138,15 @@ These parts of a page are exempt:
 - `touch` does not measure the space between two controls.
 - `clipped` does not see `clip-path` and masks. It ignores the room above the
   capitals and below the descenders of a line.
+- `broken-word` reads one text node at a time. It does not see a break inside a
+  word that has an element in it, in a form field or in generated text. It does
+  not see a break beside another sign, such as after the dot of `kit.css`, or a
+  break in text that a transform turns by 90 degrees. A hyphen between digits is
+  no separator, so the date 2026-12-25 can break after a hyphen.
+- The browser has no hyphenation dictionary. A word that `hyphens: auto` divides
+  for a reader can break without a hyphen here, and then it is a fault.
+- Chromium does not break a path after a slash by itself. A `wbr` element after
+  the slash lets it break there.
 - An animation that a script draws frame by frame has no end that the library
   can find. The library measures it where it is.
 

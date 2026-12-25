@@ -73,7 +73,16 @@ const fold = (css, body) => ({
   base: body,
 });
 
-/** Good pages. Each one passes in the four states. */
+/** A box that is too narrow for its text, and breaks it anywhere. */
+const narrow = (width, body) => ({
+  css: `.narrow { width: ${width}px; overflow-wrap: anywhere; }`,
+  body,
+});
+
+/**
+ * Good pages. Each one passes in the four states. `lines` marks a page whose
+ * element `.narrow` must have its text on more than one line.
+ */
 export const PASSING = [
   {
     name: "light text on a dark translucent layer",
@@ -210,6 +219,88 @@ export const PASSING = [
     body: '<p class="grey">Grey words</p>',
   },
   { name: "a blank band of 211 px", ...gapOf(211) },
+  {
+    name: "a word of 21 characters that breaks",
+    lines: true,
+    ...narrow(80, '<p class="narrow">incomprehensibilities</p>'),
+  },
+  {
+    name: "a long URL that breaks",
+    lines: true,
+    ...narrow(
+      120,
+      '<p class="narrow">https://example.com/reports/weekly?from=20261201</p>',
+    ),
+  },
+  {
+    name: "a word that breaks at a soft hyphen",
+    lines: true,
+    ...narrow(80, '<p class="narrow">compre\u00adhension</p>'),
+  },
+  {
+    name: "a word that breaks at a wbr element",
+    lines: true,
+    ...narrow(80, '<p class="narrow">compre<wbr>hension</p>'),
+  },
+  {
+    name: "a word that breaks after its hyphen",
+    lines: true,
+    ...narrow(60, '<p class="narrow">well-known</p>'),
+  },
+  {
+    name: "a path that breaks after a slash",
+    lines: true,
+    // Chromium breaks a path at any sign. The wide W does not fit in line one.
+    ...narrow(68, '<p class="narrow">reports/Weekly</p>'),
+  },
+  {
+    name: "a date that breaks after a hyphen",
+    lines: true,
+    ...narrow(60, '<p class="narrow">2026-12-25</p>'),
+  },
+  {
+    name: "Japanese text that breaks between two signs",
+    lines: true,
+    // Narrow, because a browser without a Japanese font draws slim boxes.
+    ...narrow(
+      20,
+      '<p class="narrow">\u4eca\u65e5\u306f\u6674\u308c\u3067\u3059</p>',
+    ),
+  },
+  {
+    name: "a paragraph that wraps between its words",
+    lines: true,
+    ...narrow(
+      358,
+      '<p class="narrow">On Monday 18,402 people read the well-known report, which was 4.5% more than in the week before it.</p>',
+    ),
+  },
+  {
+    name: "a first letter that is three lines high",
+    lines: true,
+    css: ".narrow { width: 160px; } .narrow::first-letter { float: left; font-size: 60px; line-height: 1; }",
+    body: '<p class="narrow">Nine changes landed in the week before the last one.</p>',
+  },
+  {
+    name: "a number in a code box that scrolls",
+    css: ".code { width: 60px; overflow-x: auto; }",
+    body: '<pre class="code"><code>1,234,567,890</code></pre>',
+  },
+  {
+    name: "drawing text with a place for each character",
+    css: ".steps { fill: currentColor; font-size: 14px; }",
+    body: svg('<text class="steps" x="10 20 30" y="15 32 50">402</text>'),
+  },
+  {
+    name: "a broken number in a box for a screen reader",
+    body: '<p class="reader" style="overflow-wrap: anywhere">18,402</p>',
+  },
+  {
+    name: "a broken word left of the page",
+    lines: true,
+    css: ".narrow { position: absolute; left: -9999px; width: 40px; overflow-wrap: anywhere; }",
+    body: '<p class="narrow">comprehension</p>',
+  },
 ];
 
 /**
@@ -560,6 +651,57 @@ export const PLANTED = [
     body: svg('<text class="edge" x="-10" y="30">Out</text>', 'class="open"'),
     element: 'text.edge "Out"',
     value: /^cut \d+(\.\d)? px at the left$/,
+  },
+  {
+    name: "a number that breaks after a digit",
+    check: "broken-word",
+    css: ".value { width: 60px; margin: 0; font-size: 28px; overflow-wrap: anywhere; }",
+    body: '<dl><dt>Reads</dt><dd class="value">18,402</dd></dl>',
+    element: 'dd.value "18,402"',
+    value: /^18,402$/,
+  },
+  {
+    name: "a number that breaks beside its separator",
+    check: "broken-word",
+    ...narrow(10, '<p class="narrow">1,2</p>'),
+    element: 'p.narrow "1,2"',
+    value: /^1,2$/,
+  },
+  {
+    name: "a number that breaks at a narrow space",
+    check: "broken-word",
+    ...narrow(24, '<p class="narrow">12\u202f34</p>'),
+    element: 'p.narrow "12 34"',
+    value: /^12\u202f34$/,
+  },
+  {
+    name: "a number that breaks beside its signs",
+    check: "broken-word",
+    ...narrow(12, '<p class="narrow">\u22124%</p>'),
+    element: 'p.narrow "\u22124%"',
+    value: /^\u22124%$/,
+  },
+  {
+    name: "a number of 27 characters that breaks",
+    check: "broken-word",
+    ...narrow(120, '<p class="narrow">123,456,789,012,345,678,901</p>'),
+    element: 'p.narrow "123,456,789,012,345,678,901"',
+    value: /^123,456,789,012,345,678,901$/,
+  },
+  {
+    name: "a word of 20 characters that breaks",
+    check: "broken-word",
+    ...narrow(80, '<p class="narrow">incomprehensibilitie</p>'),
+    element: 'p.narrow "incomprehensibilitie"',
+    value: /^incomprehensibilitie$/,
+  },
+  {
+    name: "a broken word in vertical text",
+    check: "broken-word",
+    css: ".narrow { writing-mode: vertical-rl; height: 60px; overflow-wrap: anywhere; }",
+    body: '<p class="narrow">comprehension</p>',
+    element: 'p.narrow "comprehension"',
+    value: /^comprehension$/,
   },
   {
     name: "a font family that no face declares",
