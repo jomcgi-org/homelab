@@ -44,7 +44,7 @@ sh_test(
     name = "admission_test",
     srcs = ["test-admission.sh"],
     data = [
-        "//projects/capacity-forecast/chart:templates/worker.yaml",
+        "//projects/hikes/chart",
     ],
     tags = [
         "local",

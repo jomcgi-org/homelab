@@ -99,3 +99,9 @@ py_venv_binary(
     srcs = ["install-tuya-local.py"],
     visibility = ["//:__subpackages__"],
 )
+
+# recommender_test finds the container whose request the weekly report covers.
+exports_files(
+    ["home-assistant.yaml"],
+    visibility = ["//projects/capacity-forecast/chart:__pkg__"],
+)

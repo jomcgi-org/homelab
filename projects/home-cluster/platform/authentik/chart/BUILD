@@ -151,3 +151,9 @@ py_test(
     data = ["factory-blueprints/grimoire/grimoire-auth.yaml"],
     deps = ["@pip//pyyaml"],
 )
+
+# recommender_test finds the container whose request the weekly report covers.
+exports_files(
+    ["values-factory.yaml"],
+    visibility = ["//projects/capacity-forecast/chart:__pkg__"],
+)

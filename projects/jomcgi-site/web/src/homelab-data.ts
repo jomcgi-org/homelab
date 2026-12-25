@@ -243,7 +243,7 @@ export const groups: ProjectGroup[] = [
       },
       {
         name: "capacity-forecast",
-        what: "Forecasts memory use for the reviewer, coder and Hindsight pods.",
+        what: "Reports each week which memory requests of steady services to change.",
         status: "live",
         path: "projects/capacity-forecast",
       },

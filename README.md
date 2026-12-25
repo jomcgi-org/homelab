@@ -55,7 +55,7 @@ current state, its direction and the reasons.
 
 - [**Factory**](projects/factory/): the umbrella chart, with the tracker, the Temporal workers and the broker above.
 - [**Bosun**](projects/bosun/): standalone Helm chart, Argo CD Application and runtime helpers for Bosun on Factory v2 Agent Substrate pools.
-- [**Capacity forecast**](projects/capacity-forecast/): shadow p90 memory forecasts for Hindsight pods with a baseline comparison in Grafana, and a weekly report of recommended memory requests.
+- [**Capacity forecast**](projects/capacity-forecast/): a weekly report of recommended memory requests for steady services.
 - [**Factory home cluster**](projects/home-cluster/): node bootstrap and ArgoCD root. [platform](projects/home-cluster/platform/) holds one Application for each shared component.
 - [**Public site**](projects/jomcgi-site/): static Astryx pages on a Cloudflare Worker. It replaced the monolith's public pages.
 - [**Trips**](projects/trips/): staged Go service for private photo uploads and a daily export of approved trip points and photo derivatives; not currently deployed.

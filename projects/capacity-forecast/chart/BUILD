@@ -1,21 +1,10 @@
-load("//bazel/helm:defs.bzl", "helm_chart", "helm_lint_test")
+load("//bazel/helm:defs.bzl", "helm_chart")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 helm_chart(
     name = "chart",
-    images = {"image": "//projects/capacity-forecast:image.info"},
-    lint = False,  # keep
     publish = True,
     visibility = ["//visibility:public"],
-)
-
-helm_lint_test(
-    name = "lint_test",
-    extra_values = [":chart.images_values"],
-    tags = [
-        "chart",
-        "lint",
-    ],
 )
 
 py_test(
@@ -24,7 +13,19 @@ py_test(
     data = [
         ":chart",
         # Each recommender.workloads source in values.yaml.
+        "//projects/factory/chart:values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "//projects/grimoire/campaign/chart:values.yaml",
+        "//projects/hindsight-discord/resources:hindsight.yaml",
         "//projects/hindsight/resources:hindsight.yaml",
+        "//projects/home-assistant/resources:home-assistant.yaml",
+        "//projects/home-cluster/platform/authentik/chart:values-factory.yaml",
+        "//projects/home-cluster/platform/garage/resources:garage.yaml",
+        "//projects/home-cluster/platform/grafana/resources:grafana.yaml",
+        "//projects/home-cluster/platform/prometheus/resources:kube-state-metrics.yaml",
+        "//projects/home-cluster/platform/prometheus/resources:prometheus.yaml",
+        "//projects/scotland-connector/chart:values.yaml",
+        "//projects/session-mesh/chart:values.yaml",
         "@multitool//tools/helm",
         "@promtool_3_15_1_linux_amd64//:binary",
     ],
@@ -40,15 +41,4 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
-)
-
-filegroup(
-    name = "image_values",
-    srcs = [":chart.images_values"],
-    visibility = ["//projects/capacity-forecast/deploy:__pkg__"],
-)
-
-exports_files(
-    ["templates/worker.yaml"],
-    visibility = ["//projects/home-cluster/platform/onepassword:__pkg__"],
 )

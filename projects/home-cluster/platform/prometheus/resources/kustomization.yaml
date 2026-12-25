@@ -60,7 +60,6 @@ configMapGenerator:
       - drive_exporter.py
 
 components:
-  - rules/capacity-forecast
   - rules/factory
   - rules/home-assistant
   - rules/home-cluster

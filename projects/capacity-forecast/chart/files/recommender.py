@@ -2,38 +2,25 @@
 
 Each run prints one JSON line for each configured container and changes
 nothing in the cluster. When ITSAPLAN_URL is set, it also files a HOME issue
-for a change whose workload passes the Timestral gate (HOME-1933). Without
-that variable every run is a dry run.
+for each change. Without that variable every run is a dry run.
 """
 
 import json
 import math
 import os
 import time
-from types import SimpleNamespace
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 MIB = 2**20
 UNITS = {"Mi": MIB, "Gi": 2**30}
 STEP = 32 * MIB
-# Five-minute slots in seven days, the grid of the shadow scorecard.
+# Five-minute slots in seven days, the grid of the usage queries.
 SLOTS = 7 * 24 * 12
 MIN_COVERAGE = 0.9
 # A change must exceed both limits.
 MIN_CHANGE_RATIO = 0.15
 MIN_CHANGE_BYTES = 128 * MIB
-# The shadow gate (HOME-1933). Student's t gives a one-sided 95% bound from this
-# number of half-days.
-MIN_HALF_DAYS = 12
-T_95 = 1.796
-# A forecast must not look better because it skipped the hard slots.
-MIN_SCORED = 0.99
-# A correct 90th percentile is exceeded in 10% of slots. By chance it is above
-# 15% in about one week of 100.
-MAX_EXCEEDED = 0.15
-# The rates of two equal forecasts differ by about two points in a week.
-MAX_EXTRA_EXCEEDED = 0.02
 
 
 def parse_bytes(quantity):
@@ -84,94 +71,12 @@ def usage_queries(namespace, container):
     }
 
 
-def score_queries(workload):
-    """Return the queries that compare Timestral with the baseline.
-
-    The subtraction pairs the policies, so a slot that only one of them scored
-    counts for neither. Neighbouring slots repeat each other, so the sample is
-    the mean of half a day. `extra_surplus_mib` is the upper 95% bound of the
-    mean difference.
-    """
-    if "scorecard" not in workload:
-        return {}
-    card = f'namespace="{workload["namespace"]}",workload="{workload["scorecard"]}"'
-
-    def policies(metric):
-        return [
-            f'capacity:workload_pod_memory_{metric}{{{card},policy="{policy}"}}'
-            for policy in ("timestral", "baseline")
-        ]
-
-    def extra(metric):
-        return f"({' - on (pod) '.join(policies(metric))})"
-
-    def half_days(metric):
-        slots = f"{extra(metric)}[12h:5m]"
-        # A half-day needs half of its 144 slots.
-        return (
-            f"(sum(sum_over_time({slots})) / "
-            f"(sum(count_over_time({slots})) >= 72))[7d:12h]"
-        )
-
-    surplus = half_days("budget_surplus_bytes")
-    # The pinball loss of a 90th percentile is surplus - 0.9 * (budget - memory).
-    # Both policies face the same memory, so it leaves the difference. The mean
-    # covers each shared slot, because a deep miss counts in a short half-day too.
-    loss = (
-        f"({extra('budget_surplus_bytes')} - on (pod) "
-        f"0.9 * {extra('due_budget_bytes')})[7d:5m]"
-    )
-    shared = f"sum(count_over_time({loss}))"
-    baseline = policies("budget_surplus_bytes")[1]
-    return {
-        "scored": f"{shared} / sum(count_over_time({baseline}[7d:5m]))",
-        "half_days": f"count_over_time({surplus})",
-        "exceeded": policies("budget_exceeded:ratio_7d")[0],
-        "extra_exceeded": f"avg_over_time({half_days('budget_exceeded')})",
-        "extra_surplus_mib": f"(avg_over_time({surplus}) + {T_95} * "
-        f"stddev_over_time({surplus}) / sqrt(count_over_time({surplus}) - 1)) / {MIB}",
-        "extra_loss_mib": f"sum(sum_over_time({loss})) / {shared} / {MIB}",
-    }
-
-
 def read_usage(url, workload):
     queries = usage_queries(workload["namespace"], workload["container"])
     return {
         name: [value for _, value in query(url, expression)]
         for name, expression in queries.items()
     }
-
-
-def read_scores(url, workload):
-    return {
-        name: value
-        for name, expression in score_queries(workload).items()
-        for _, value in query(url, expression)
-    }
-
-
-def gate(scores):
-    """Return each reason the shadow does not pass HOME-1933.
-
-    Every check states what must hold, so a NaN score fails it.
-    """
-    if len(scores) < 6:
-        return ["too few slots that both policies scored"]
-    week = SimpleNamespace(**scores)
-    checks = {
-        f"Timestral scored {week.scored:.1%} of the baseline's slots": week.scored
-        >= MIN_SCORED,
-        f"the policies share {week.half_days:.0f} of 14 half-days": week.half_days
-        >= MIN_HALF_DAYS,
-        f"Timestral exceeds its budget in {week.exceeded:.1%} of slots": week.exceeded
-        <= MAX_EXCEEDED,
-        "Timestral exceeds its budget more often than the baseline": week.extra_exceeded
-        <= MAX_EXTRA_EXCEEDED,
-        "Timestral can waste as much headroom as the baseline": week.extra_surplus_mib
-        < 0,
-        "Timestral has as much pinball loss as the baseline": week.extra_loss_mib < 0,
-    }
-    return [reason for reason, holds in checks.items() if not holds]
 
 
 def recommend(workload, usage, margin):
@@ -221,15 +126,18 @@ def issue_text(workload, row, margin):
     the issue number, so file_issue adds it."""
     verb = "Raise" if row["proposed_mib"] > row["request_mib"] else "Lower"
     title = f"{verb} the memory request of {row['container']}"
+    source = f"`{workload['source']}`"
+    if "key" in workload:
+        source += f", at the Helm value `{workload['key']}.requests.memory`"
     body = f"""## Problem
 `{row["container"]}` requests {row["request_mib"]}Mi. In the seven days to {time.strftime("%Y-%m-%d", time.gmtime())}, its 99th percentile was {row["p99_mib"]}Mi.
 
 ## Goal
-Set the memory request to {row["proposed_mib"]}Mi in `{workload["source"]}`.
+Set the memory request to {row["proposed_mib"]}Mi in {source}.
 
 ## Decisions
 - The weekly recommender sets the 99th percentile plus {margin:.0%}, between {workload["min"]} and {workload["max"]}. A smaller request also covers the peak of {row["peak_mib"]}Mi (HOME-1934).
-- Samples cover {row["coverage"]:.0%} of the week, and the Timestral shadow passed its gate (HOME-1933).
+- Samples cover {row["coverage"]:.0%} of the week.
 - While the issue is in Backlog, the recommender replaces this text in each week that proposes a change.
 - Stop if the manifest on `main` no longer requests {row["request_mib"]}Mi, or if the seven days ended more than 14 days ago.
 - Read the commit or the issue that set {row["request_mib"]}Mi. Stop if its reason still holds and rules out {row["proposed_mib"]}Mi, because seven days can be a quiet week.
@@ -298,15 +206,12 @@ def main(env):
     rows = []
     for workload in config["workloads"]:
         row = recommend(workload, read_usage(url, workload), margin)
-        scores = read_scores(url, workload)
-        row["gate"] = gate(scores)
-        row["scores"] = {name: round(value, 3) for name, value in scores.items()}
         rows.append((workload, row))
         print(json.dumps(row), flush=True)
     if "ITSAPLAN_URL" in env:
         tracker = tracker_client(env)
         for workload, row in rows:
-            if row["action"] == "change" and not row["gate"]:
+            if row["action"] == "change":
                 title, body = issue_text(workload, row, margin)
                 issue = file_issue(tracker, env["ITSAPLAN_PROJECT"], title, body)
                 # An open issue can ask for the opposite of the needed change.

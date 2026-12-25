@@ -9,7 +9,6 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude provision_viewer.py
 
 exports_files([
-    "dashboards/capacity-advisor.json",
     "kustomization.yaml",
     "runbooks-route.yaml",
     "runbooks/FactoryItsaplanOutage.json",
@@ -99,4 +98,10 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
+)
+
+# recommender_test finds the container whose request the weekly report covers.
+exports_files(
+    ["grafana.yaml"],
+    visibility = ["//projects/capacity-forecast/chart:__pkg__"],
 )

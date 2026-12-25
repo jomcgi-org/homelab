@@ -78,7 +78,11 @@ filegroup(
 
 exports_files(
     ["garage.yaml"],
-    visibility = ["//projects/home-cluster/platform/priority:__pkg__"],
+    visibility = [
+        # recommender_test finds the container that the weekly report covers.
+        "//projects/capacity-forecast/chart:__pkg__",
+        "//projects/home-cluster/platform/priority:__pkg__",
+    ],
 )
 
 exports_files(

@@ -386,6 +386,49 @@ def test_stat_shows_what_was_measured(name, title, series, expected, tmp_path):
     evaluate(tmp_path, [(query(name, title), expected)], series)
 
 
+def test_requests_include_native_sidecars(tmp_path):
+    # kube-state-metrics gives no node label for the request of an init
+    # container, and it marks only a native sidecar with restart_policy.
+    series = {
+        'kube_node_status_allocatable{node="a",resource="memory",unit="byte"}': "1000x10",
+        'kube_node_status_allocatable{node="b",resource="memory",unit="byte"}': "1000x10",
+    }
+    for pod, node, phase in (
+        ("main", "a", "Running"),
+        ("new", "b", "Pending"),
+        ("done", "a", "Succeeded"),
+    ):
+        name = f'namespace="apps",pod="{pod}"'
+        request = f'{name},resource="memory",unit="byte"'
+        init = "kube_pod_init_container"
+        series |= {
+            f'kube_pod_info{{{name},node="{node}"}}': "1x10",
+            f'kube_pod_status_phase{{{name},phase="{phase}"}}': "1x10",
+            f'kube_pod_container_resource_requests{{{request},container="app",node="{node}"}}': "100x10",
+            f'{init}_resource_requests{{{request},container="proxy"}}': "40x10",
+            f'{init}_info{{{name},container="proxy",restart_policy="Always"}}': "1x10",
+            # It stops before the app starts, so its request is not on top.
+            f'{init}_resource_requests{{{request},container="setup"}}': "90x10",
+            f'{init}_info{{{name},container="setup"}}': "1x10",
+        }
+    by_node = {'{node="a"}': 0.14, '{node="b"}': 0.14}
+    expected = {
+        "Memory requested": {"{}": 0.14},
+        "Memory free to schedule": {"{}": 1720},
+        "Largest memory gap": {"{}": 860},
+        "Memory requested by node": by_node,
+        "Memory free to schedule by node": dict.fromkeys(by_node, 860),
+    }
+    cases = [(query("capacity.json", title), want) for title, want in expected.items()]
+    (requested, *_) = [
+        expr
+        for panel, expr in queries("capacity.json")
+        if panel["title"] == "Requests and use by namespace"
+    ]
+    cases.append((requested, {'{namespace="apps"}': 280}))
+    evaluate(tmp_path, cases, series)
+
+
 CALLS = 'factory_mandoline_calls_total{{role="coder",subcommand="find",outcome="{}"}}'
 
 
