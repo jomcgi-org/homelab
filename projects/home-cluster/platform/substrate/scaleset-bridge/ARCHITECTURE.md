@@ -17,8 +17,8 @@ flowchart LR
   TR["tag-refresh CronJob"] -- "PromQL pre-flight" --> PROM["prometheus-0 :9090"]
   TR -- "POST /warm + Suspend + CreateTag" --> MA["Maint actor (trusted)"]
   MA -- "gRPC :50052 (writable AC, TRUSTED_SCHEDULER)" --> NL
-  NL -- "gRPC :50062 (PR)" --> WPR["nativelink-worker (12 PR replicas, up to 48 actions)<br/>8 GiB RAM emptyDir per pod across agent nodes"]
-  NL -- "gRPC :50061 (trusted)" --> WTR["nativelink-worker-trusted (6 trusted replicas, up to 24 actions)<br/>8 GiB RAM emptyDir per pod across agent nodes"]
+  NL -- "gRPC :50062 (PR)" --> WPR["nativelink-worker (10 PR replicas, up to 20 actions)<br/>8 GiB RAM emptyDir per pod on non-bazel-rbe nodes"]
+  NL -- "gRPC :50061 (trusted)" --> WTR["nativelink-worker-trusted (4 trusted replicas, up to 8 actions)<br/>8 GiB RAM emptyDir per pod on non-bazel-rbe nodes"]
 ```
 
 ## Components and trust boundaries
@@ -26,13 +26,13 @@ flowchart LR
 | Component | Namespace | Source | Role | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
 | `bazel-scaleset` | `ate-system` | `deploy/application.yaml`, `deploy/values.yaml` | Consumes `oci://ghcr.io/jomcgi-org/charts/ate-ci-runner`. Spawns one single-use PR runner per job from the newest ready `bazel-rbe-t-*` tag. | GitHub Actions scaleset job messages | GitHub App private key (`bazel-runners-github-app`), ate API token (`bazel-rbe` editor), router mTLS cert |
-| `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (176 GiB `/var/lib/ate`). Keeps 4 warm pods and bursts up to 7 (`HPA` `4..7`, `runners.warmWorkers: 4`, `runners.max: 7`, `requests.memory: "7Gi"` and `requests.cpu: "1200m"` capping a 29 GiB worker at 3 pods and keeping a 45 GiB worker at 4 pods within peak RAM alongside NativeLink). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
+| `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (176 GiB `/var/lib/ate`). Keeps 4 warm pods and bursts up to 7 (`HPA` `4..7`, `runners.warmWorkers: 4`, `runners.max: 7`, `requests.memory: "7Gi"` and `requests.cpu: "1200m"` capping a 29 GiB worker at 3 pods and keeping a 45 GiB worker at 4 pods within peak RAM). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
 | `bazel-scaleset-ate-ci-runner-refresh` | `ate-system` | `deploy/values.yaml` (`seedRefresh`) | Reconciles `bazel-seed:main` into `bazel-rbe-gs-*` templates. Keeps the prior template until the new template has a completed tag (HOME-2537). | Registry image manifest digest | `ghcr-imagepull-secret`, `ate-client` API token |
 | `bazel-scaleset-ate-ci-runner-tag-refresh` | `ate-system` | `deploy/values.yaml` (`tagRefresh`) | Tracks `main` on a rolling `bazel-rbe-t-*` tag chain. The immutable `bazel-seed` bootstrap shim syncs `/ws` to `TARGET_REVISION` and execs `../gvisor-fork/bazel-seed-refresh/bazel-warm.sh` from the repository against writable NativeLink `:50052`, suspends asynchronously, verifies `/healthz`, and prunes old tags. | None (reads trusted `main` branch only) | `ate-client` API token, router mTLS cert |
 | `bazel-refresh-trigger` | `ate-system` | `deploy/trigger/` | Loopback-only (`127.0.0.1:8080`, zero ingress) on-demand trigger for `seedRefresh` and `tagRefresh` CronJobs via `kubectl port-forward` from `factory-node1-sessions`. Enforces single-flight and accepts zero user inputs. | None (fixed CronJob allowlist only) | `bazel-refresh-trigger` SA (`get` on the two CronJobs, `list`/`create` on `batch/jobs` in `ate-system`) |
 | `nativelink` | `nativelink` | `../../nativelink/resources/` | Stays on `factory.jomcgi.dev/bazel-rbe=true` with its `local-path` PVC (`nativelink-cache-v2`). Caches 2 GiB of small CAS objects and 512 MiB of build AC entries in RAM above 17.25 GiB of PVC caches. Serves SHA-256 hash-verified CAS (`verify_size`, `verify_hash`), read-only AC + `PR_SCHEDULER` on `:50051`, writable AC + `TRUSTED_SCHEDULER` on `:50052`, trusted WorkerApi on `:50061`, and PR WorkerApi on `:50062`. | Remote execution and CAS/AC gRPC requests | None (`automountServiceAccountToken: false`) |
-| `nativelink-worker` | `nativelink` | `../../nativelink/resources/worker.yaml` | Runs 12 PR replicas across agent nodes for up to 48 concurrent actions. Each uses an 8 GiB memory-backed work `emptyDir`. PR workers use `PR_SCHEDULER` only and never upload AC results. | Hermetic PR Bazel action inputs from `nativelink` | None (`automountServiceAccountToken: false`, egress `:50051` + `:50062` only) |
-| `nativelink-worker-trusted` | `nativelink` | `../../nativelink/resources/worker-trusted.yaml` | Runs 6 trusted replicas across agent nodes for up to 24 concurrent `tagRefresh` actions. Each uses an 8 GiB memory-backed work `emptyDir`. Only these workers use `TRUSTED_SCHEDULER` and write build AC results. | Trusted `main` Bazel action inputs only | None (`automountServiceAccountToken: false`, egress `:50052` + `:50061` only) |
+| `nativelink-worker` | `nativelink` | `../../nativelink/resources/worker.yaml` | Runs 10 PR replicas on non-bazel-rbe agent nodes for up to 20 concurrent actions (`max_inflight_tasks: 2`). Each uses an 8 GiB memory-backed work `emptyDir` (2 GiB worker CAS). PR workers use `PR_SCHEDULER` only and never upload AC results. | Hermetic PR Bazel action inputs from `nativelink` | None (`automountServiceAccountToken: false`, egress `:50051` + `:50062` only) |
+| `nativelink-worker-trusted` | `nativelink` | `../../nativelink/resources/worker-trusted.yaml` | Runs 4 trusted replicas on non-bazel-rbe agent nodes for up to 8 concurrent `tagRefresh` actions (`max_inflight_tasks: 2`). Each uses an 8 GiB memory-backed work `emptyDir` (1.5 GiB worker CAS). Only these workers use `TRUSTED_SCHEDULER` and write build AC results. | Trusted `main` Bazel action inputs only | None (`automountServiceAccountToken: false`, egress `:50052` + `:50061` only) |
 
 Untrusted PR runner actors and `nativelink-worker` pods never reach `:50052` or
 `:50061`. Per-actor `EgressPolicy` restricts PR runners to `:50051` (read-only
@@ -52,8 +52,8 @@ filesystem toward kubelet eviction (HOME-2537).
   `loop,discard` so unused blocks stay free on the host root disk.
   `WorkerPool/bazel-rbe` requests `7Gi` memory and `1200m` CPU per pod so a
   29 GiB worker caps at 3 pods and a 45 GiB worker hosts 4 pods. NativeLink
-  workers prefer agent nodes without the `bazel-rbe` label. The HPA scales from
-  4 to 7 pods on queue depth.
+  workers require agent nodes without the `bazel-rbe` label. The HPA scales
+  from 4 to 7 pods on queue depth.
 - **Eager tag pruning.** `tagRefresh.keepTags: 1` deletes superseded tags from
   Substrate and S3 immediately after the new tag passes `/healthz` (skipping
   any tag still referenced by an active actor).

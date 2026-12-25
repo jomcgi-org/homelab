@@ -9,7 +9,8 @@
 # HorizontalPodAutoscaler keeps 4 warm replicas and bursts up to 7 across
 # dedicated Bazel worker nodes (176 GiB /var/lib/ate each; requests.memory: "7Gi"
 # and requests.cpu: "1200m" cap a 29 GiB worker at 3 pods and place up to 4 on
-# a 45 GiB worker alongside NativeLink workers without peak OOM risk).
+# a 45 GiB worker without peak OOM risk; NativeLink workers require agent nodes
+# without the bazel-rbe label).
 apiVersion: v1
 kind: Namespace
 metadata:

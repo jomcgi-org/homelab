@@ -92,19 +92,20 @@ def test_workloads_are_digest_pinned_and_restricted(rendered):
         else:
             affinity = pod_spec["affinity"]
             preferred = "preferredDuringSchedulingIgnoredDuringExecution"
-            assert affinity["nodeAffinity"][preferred] == [
-                {
-                    "weight": 50,
-                    "preference": {
-                        "matchExpressions": [
-                            {
-                                "key": "factory.jomcgi.dev/bazel-rbe",
-                                "operator": "DoesNotExist",
-                            }
-                        ]
-                    },
+            term = {
+                "matchExpressions": [
+                    {"key": "factory.jomcgi.dev/bazel-rbe", "operator": "DoesNotExist"}
+                ]
+            }
+            if key[1] in ("nativelink-worker", "nativelink-worker-trusted"):
+                required = "requiredDuringSchedulingIgnoredDuringExecution"
+                assert affinity["nodeAffinity"][required] == {
+                    "nodeSelectorTerms": [term]
                 }
-            ]
+            else:
+                assert affinity["nodeAffinity"][preferred] == [
+                    {"weight": 50, "preference": term}
+                ]
             if key[1] != "athens":
                 assert affinity["podAntiAffinity"][preferred] == [
                     {
@@ -232,8 +233,8 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     assert all(r["onDemand"] is True and r["tlsVerify"] is True for r in sync_regs)
 
     for cfg, cas_limit in (
-        (pr_worker_cfg, 3 * 1024**3),
-        (trusted_worker_cfg, 2 * 1024**3),
+        (pr_worker_cfg, 2 * 1024**3),
+        (trusted_worker_cfg, 1536 * 1024**2),
     ):
         for prop in (
             "cpu_count",
@@ -246,7 +247,7 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
             assert prop in cfg
         worker = _config(cfg)
         local = worker["workers"][0]["local"]
-        assert local["max_inflight_tasks"] == 4
+        assert local["max_inflight_tasks"] == 2
         assert local["max_concurrent_input_downloads"] == 64
         stores = {store["name"]: store for store in worker["stores"]}
         fast = stores[local["cas_fast_slow_store"]]["fast_slow"]["fast"]
@@ -431,22 +432,26 @@ def test_worker_scaling_spread_and_memory_volumes(rendered):
     objs = _by_kind_name(rendered)
     pr_worker = objs["Deployment", "nativelink-worker"]
     trusted_worker = objs["Deployment", "nativelink-worker-trusted"]
-    assert pr_worker["spec"]["replicas"] == 12
-    assert trusted_worker["spec"]["replicas"] == 6
-    for worker in (pr_worker, trusted_worker):
+    assert pr_worker["spec"]["replicas"] == 10
+    assert trusted_worker["spec"]["replicas"] == 4
+    for worker, memory in ((pr_worker, "3Gi"), (trusted_worker, "2Gi")):
         rolling = worker["spec"]["strategy"]["rollingUpdate"]
         assert rolling == {"maxSurge": 0, "maxUnavailable": 2}
 
         pod_spec = worker["spec"]["template"]["spec"]
         spread = pod_spec["topologySpreadConstraints"]
         assert len(spread) == 1
-        assert spread[0]["maxSkew"] == 2
+        assert spread[0]["maxSkew"] == 1
         assert spread[0]["topologyKey"] == "kubernetes.io/hostname"
-        assert spread[0]["whenUnsatisfiable"] == "ScheduleAnyway"
+        assert spread[0]["whenUnsatisfiable"] == "DoNotSchedule"
         assert spread[0]["labelSelector"] == worker["spec"]["selector"]
 
         assert not pod_spec.get("shareProcessNamespace")
         worker_container = pod_spec["containers"][0]
+        assert worker_container["resources"] == {
+            "requests": {"cpu": "500m", "memory": memory},
+            "limits": {"cpu": "6", "memory": "12Gi"},
+        }
         worker_cmd = " ".join(worker_container["command"])
         assert "/var/lib/nativelink/work" in worker_cmd
         assert "/tmp/rbe-tmp" in worker_cmd
