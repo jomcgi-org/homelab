@@ -40,7 +40,7 @@ the result. It is a manual check. CI does not run it.
 4. Commit `seed.json` and `tokens/` together.
 
 A new hue needs Joe's decision (`docs/visuals.md`, "Carry forward"). To change
-the floor of a gate, edit `tools/checks.mjs`.
+the floor of a gate, edit `checks.mjs`.
 
 `solve.mjs` starts from the seed on each run and adds 1 to `revision` when the
 content changes. It repairs a value in this order:
