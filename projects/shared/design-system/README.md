@@ -26,10 +26,15 @@ node tools/solve.mjs      # seed.json to tokens/tokens.json
 node tools/gates.mjs      # writes tokens/gate-report.md; exit code 1 on a hard failure
 node tools/emit.mjs       # writes tokens/survey/ and tokens/token-tables.md
 node tools/drift.mjs      # compares tokens/ with a fresh run
+node tools/guide.mjs      # compares the colour tables of docs/visuals.md with tokens/
 ```
 
-`node tools/house.mjs` checks the colour claims of `docs/visuals.md` and prints
-the result. It is a manual check. CI does not run it.
+`docs/visuals.md` is written by hand. `guide.mjs` reads its tables "House layer"
+and "Colourways": each light and dark value, and each contrast figure, rounded
+to one decimal. It does not read the prose. It prints one line for each
+difference: the table, the row, the theme, the value of the guide and the value
+of the tokens. After a failure, change the guide, or change `seed.json` and run
+the tools ("Change a colour").
 
 ## Change a colour
 
@@ -37,7 +42,9 @@ the result. It is a manual check. CI does not run it.
 2. Run `solve.mjs`, `gates.mjs` and `emit.mjs`, in that order.
 3. Read "Changes from the seed" in `tokens/gate-report.md`. It lists each value
    that the solver moved.
-4. Commit `seed.json` and `tokens/` together.
+4. Run `guide.mjs`. If it reports a difference, change the tables of
+   `docs/visuals.md`.
+5. Commit `seed.json`, `tokens/` and the guide together.
 
 A new hue needs Joe's decision (`docs/visuals.md`, "Carry forward"). To change
 the floor of a gate, edit `checks.mjs`, then the same gate in `RULE` of
@@ -162,6 +169,7 @@ is the ground of a Discord image.
 | --- | --- |
 | `:selftest` | The colour maths is wrong, a gate misses a bad value, or the solver moves the wrong role |
 | `:gates_test` | A value in `tokens/tokens.json` misses a hard floor, or a floor in `checks.mjs` differs from `RULE` |
+| `:guide_test` | A value or a contrast figure in a colour table of `docs/visuals.md` differs from `tokens/tokens.json`, the table has no row for a role or a colourway that it must show, or the check misses a planted fault |
 | `:drift_test` | A file in `tokens/` differs from a fresh run by one byte, is missing, or has no generator |
 
 Run them on BuildBuddy with `ci test -- //projects/shared/design-system/...`.
