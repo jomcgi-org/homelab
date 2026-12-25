@@ -1,4 +1,8 @@
 // A board: its tabs, and the filter of its rows. pieces/tabs.css has the markup.
+// A board with no filter bar has its tabs only.
+
+/** A section with no id gets one, so its tab can name it. */
+let made = 0;
 
 /** Text in one line and in small letters: a title can wrap in the source. */
 const plain = (text) => text.replace(/\s+/g, " ").trim().toLowerCase();
@@ -22,6 +26,7 @@ function matches(row, key, value) {
 /** The tab of one section, made from its heading. */
 function tabOf(panel) {
   const heading = panel.querySelector("h3");
+  if (!panel.id) panel.id = `board-panel-${(made += 1)}`;
   const tab = document.createElement("button");
   const count = document.createElement("span");
   tab.type = "button";
@@ -29,7 +34,9 @@ function tabOf(panel) {
   tab.setAttribute("role", "tab");
   tab.setAttribute("aria-controls", panel.id);
   count.className = "count";
-  tab.append(heading.textContent.trim(), " ", count);
+  tab.append(heading.textContent.trim());
+  // Only a panel with a list of rows has a count.
+  if (panel.querySelector(".rows")) tab.append(" ", count);
   heading.hidden = true;
   panel.setAttribute("role", "tabpanel");
   panel.setAttribute("aria-labelledby", tab.id);
@@ -41,7 +48,7 @@ Kit.piece(".board", (board) => {
   const list = board.querySelector(".tabs");
   const bar = board.querySelector(".filterbar");
   const readout = board.querySelector(".readout");
-  const controls = [...bar.querySelectorAll("[data-filter]")];
+  const controls = bar ? [...bar.querySelectorAll("[data-filter]")] : [];
   const parts = [...board.querySelectorAll(":scope > section")].map(tabOf);
   let selected = parts[0];
 
@@ -50,7 +57,9 @@ Kit.piece(".board", (board) => {
     const shown = selected.rows.filter((row) => !row.hidden).length;
     readout.textContent = controls.some(askOf)
       ? `${shown} of ${total} rows ${shown === 1 ? "matches" : "match"}.`
-      : `Every row shows: ${total} of ${total}.`;
+      : total === 1
+        ? "The 1 row shows."
+        : `All ${total} rows show.`;
   }
 
   function filter() {
@@ -66,10 +75,10 @@ Kit.piece(".board", (board) => {
       count.textContent = asked.length
         ? `${shown} of ${rows.length}`
         : rows.length;
-      empty.hidden = shown > 0 || !rows.length;
+      if (empty) empty.hidden = shown > 0 || !rows.length;
     }
     // The readout is empty until the reader sets a filter.
-    if (asked.length || readout.textContent) tell();
+    if (readout && (asked.length || readout.textContent)) tell();
   }
 
   function select(part) {
@@ -82,7 +91,7 @@ Kit.piece(".board", (board) => {
     }
     // Only the row scrolls, and the end of the tab before stays in view.
     list.scrollLeft = part.tab.offsetLeft - list.offsetLeft - 32;
-    if (readout.textContent) tell();
+    if (readout?.textContent) tell();
   }
 
   function clear() {
@@ -113,15 +122,15 @@ Kit.piece(".board", (board) => {
       select(parts.at(to));
       parts.at(to).tab.focus({ preventScroll: true });
     });
-    part.empty.querySelector("button").addEventListener("click", clear);
+    part.empty?.querySelector("button")?.addEventListener("click", clear);
   });
   // A segmented control sends `change`. A field and a toggle send `input`.
-  bar.addEventListener("input", filter);
+  bar?.addEventListener("input", filter);
   for (const control of controls)
     if (control.matches(".seg")) control.addEventListener("change", filter);
 
   list.hidden = false;
-  bar.hidden = false;
+  if (bar) bar.hidden = false;
   select(selected);
   // A browser can keep what the reader typed when the page loads again.
   filter();

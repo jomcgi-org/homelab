@@ -189,7 +189,7 @@ test("each filter updates the count in the readout and in the tab", async () => 
   assert.deepEqual(await ids(page), ["HOME-1911"]);
   await toggle(page).uncheck();
   await project(page, "All").click();
-  assert.equal(await readout(page), "Every row shows: 6 of 6.");
+  assert.equal(await readout(page), "All 6 rows show.");
   assert.deepEqual(await tabs(page), unfiltered);
 
   // The source breaks this title over two lines, and the reader types capitals.
@@ -201,7 +201,61 @@ test("each filter updates the count in the readout and in the tab", async () => 
   await field(page).fill("intsec-4");
   assert.deepEqual(await ids(page), ["INTSEC-477"]);
   await field(page).fill("");
-  assert.equal(await readout(page), "Every row shows: 5 of 5.");
+  assert.equal(await readout(page), "All 5 rows show.");
+});
+
+/** A board with tabs only: no filter bar, no readout, no list and no id. */
+const BARE = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tabs only</title>
+    <link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/kit.css" />
+    <script defer src="https://artifact.jomcgi.dev/_lib/kit.js"></script>
+  </head>
+  <body>
+    <main class="page">
+      <div class="board">
+        <div class="tabs" role="tablist" aria-label="Parts" hidden></div>
+        <section>
+          <h3>First</h3>
+          <p>One.</p>
+        </section>
+        <section>
+          <h3>Second</h3>
+          <p>Two.</p>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>`;
+
+test("a board with no filter bar has its tabs, with no count", async () => {
+  const page = await openPage(BARE);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  assert.deepEqual(await tabs(page), ["First", "Second"]);
+  /** The text of the panel in sight. A hidden heading is not in it. */
+  const shown = async () =>
+    (await page.locator('[role="tabpanel"]:visible').allInnerTexts()).map(
+      (text) => text.trim(),
+    );
+  assert.deepEqual(await shown(), ["One."]);
+  await tab(page, "Second").click();
+  assert.deepEqual(await shown(), ["Two."]);
+  // Each tab names a panel that is in the page.
+  const named = await page.evaluate(() =>
+    [...document.querySelectorAll('[role="tab"]')].map(
+      (el) =>
+        document.getElementById(el.getAttribute("aria-controls"))?.role ?? "",
+    ),
+  );
+  assert.deepEqual(named, ["tabpanel", "tabpanel"]);
+  assert.deepEqual(errors, []);
+  // Without script the same page shows both sections and no tab.
+  const plain = await openPage(BARE, { script: false });
+  assert.equal(await plain.getByRole("tab").count(), 0);
+  assert.equal(await plain.locator("section:visible").count(), 2);
 });
 
 test("no match shows the empty state, and its button brings every row back", async () => {
@@ -220,7 +274,7 @@ test("no match shows the empty state, and its button brings every row back", asy
   await empty.getByRole("button", { name: "Clear filter" }).click();
 
   assert.equal(await empty.count(), 0);
-  assert.equal(await readout(page), "Every row shows: 6 of 6.");
+  assert.equal(await readout(page), "All 6 rows show.");
   assert.deepEqual(await tabs(page), unfiltered);
   assert.equal(await page.locator(".row[hidden]").count(), 0);
   assert.equal((await ids(page)).length, 6);
