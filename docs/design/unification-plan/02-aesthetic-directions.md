@@ -697,7 +697,9 @@ sample or real content, phone first.
 
 On 2026-12-24 Joe chose to answer D2 to D6 before another look, and answered
 them on the same day
-([the decisions](03-unified-architecture-plan.md#12-decisions-for-joe)).
+([the decisions](03-unified-architecture-plan.md#12-decisions-for-joe)). On
+2026-12-25 Joe answered the last decisions and started phase 1. Joe asked for
+no further look.
 
 ## How to judge them
 

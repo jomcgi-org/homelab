@@ -2,8 +2,8 @@
 
 Assessment draft, 2026-12-22, on branch `t3/design-system-unification-plan`.
 It changes no production file. Each rule change in it needs Joe's decision
-(section 12). Joe chose direction 05 Survey on 2026-12-23 (D1) and answered
-D2 to D6 on 2026-12-24.
+(section 12). Joe chose direction 05 Survey on 2026-12-23 (D1), answered
+D2 to D6 on 2026-12-24 and answered the last decisions on 2026-12-25.
 
 Read it with the [audit](01-inventory-and-ux-audit.md), the
 [ten directions](02-aesthetic-directions.md) and [showcase.html](showcase.html).
@@ -398,9 +398,12 @@ piece must show "Sent" and "Done" as two states, with a word for each.
 | `jomcgi.dev`, blog figures, the public factory story, public R2 data, signed share links | Anyone | Static | Local |
 | An agent-made artifact for a Discord server | Signed-in members of that server | Roam widget, with a static copy of each version | Shared |
 | A reviewed app with its own data or finer rights | Named people | Roam plugin | Chord contract |
-| `factory.jomcgi.dev`, the coding console, Home Assistant, Grafana, ArgoCD | Operators | As built today | Their own |
+| `factory.jomcgi.dev` | Operators | Roam plugin, after stage R3 (D11) | Chord contract |
+| The coding console, Home Assistant, Grafana, ArgoCD | Operators | As built today | Their own |
 
-The control pages stay off Roam. A control page must not depend on an alpha.
+Joe chose to move the factory control page into Roam (D11). It then depends
+on the Roam host. The other control pages are products with a host of their
+own and stay as built.
 
 ### 7.2 Target flow
 
@@ -451,9 +454,12 @@ Rules 2, 4 and 5 rest on inference from Roam's documents. Stage R0 tests them.
 | --- | --- | --- |
 | R0 Prove | A pinned Roam host in a test namespace. One hand-made widget carries house tokens and pieces at 390 px | The conformance suite in 7.5 passes. Memory use is measured. A restore works |
 | R1 Bridge | `put` accepts a live target behind a flag. Each version also lands in the bucket | A page made by Bosun opens as a widget and as a static copy |
-| R2 Pilot | One Discord server uses live artifacts with shared state only | Four weeks with no lost state and no failed sign-in |
+| R2 Default | Interactive artifacts are live for each signed-in server, with shared state only (D7, D9) | The static copy still serves share links and old browsers. Lost state and failed sign-ins are counted |
 | R3 Round trip | A reader's action reaches Bosun through the bridge, and the result returns as state | Each state of 6.4 shows correctly in two browsers |
-| R4 Default | Interactive artifacts are live for signed-in servers | The static copy still serves share links and old browsers |
+| R4 Control page | `factory.jomcgi.dev` runs as a reviewed plugin (D11) | An operator can do each task of the page of today |
+
+Joe chose the default without a pilot (D7). The first plan had a pilot of four
+weeks with one Discord server between R1 and the default.
 
 Data files stay in the bucket. Reports with no shared state stay static pages,
 with the same tokens and pieces. A reviewed plugin pilot comes after R2: one
@@ -675,11 +681,15 @@ Each phase ships by itself. A later phase does not block an earlier one.
 | P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D21 | Read the showcase and the rounds on a phone. D1 to D6 and D16 to D21 are done | Decisions recorded in `docs/visuals.md` |
 | P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to `projects/shared/design-system/` (D6). Add the drift check. Record in the guide the direction, the answers to D2 to D5, the new rows of section 11 and the full Drift table. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
 | P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
-| P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
+| P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3`. The landing page and the two Grimoire themes take Survey (D13) | One state mark on every surface. Site tests pass |
 | P4 Live | Signed-in artifacts run in Roam | Stages R0 to R4 | Section 7.4 |
-| P5 Retire | Old copies are gone | Remove the five technical-drawing copies. Split the archive out of `.impeccable.md`. Retire `house-1` when no live page loads it | A search finds one source for each value |
+| P5 Retire | Old copies are gone | Remove the five technical-drawing copies. Split the archive out of `.impeccable.md`. Rewrite the pages that load `house-1` onto `house-3`, then remove it (D15) | A search finds one source for each value |
 
-P1 and P2 need no Roam decision. P4 starts with R0, which can run beside P2.
+P1 and P2 need no Roam decision. P4 starts with R0, which can run beside P1.
+
+Joe started phase 1 on 2026-12-25, with stage R0 beside it. Phases 2 and 3
+follow without a new decision. Each phase ships as small pull requests through
+CI, review and the merge queue.
 
 ## 11. Exceptions
 
@@ -696,11 +706,10 @@ needs Joe's decision. The list stays in `docs/visuals.md`.
 | Chat frames | The host's ground and neutrals | House data hues, checked at 3:1 on the host ground |
 | Roam's own page controls | Roam's kit | Nothing of ours sits in them |
 | The lifecycle dial of the site (`/factory/models`) | Four hues of its own, one over the cap | 3:1 on its grounds, and a word beside each hue |
-| Grimoire | Its product register, if Joe keeps it (D13) | Token gates and the UX contract |
 
 The first four rows are in the guide today. On 2026-12-25 Joe accepted the
 next three: each is a host that we cannot restyle. P1 adds them to the guide.
-Grimoire waits for D13.
+Grimoire is no exception: Joe chose that it takes Survey (D13).
 
 The dial has four hues that no colourway lists (`palette.css:53-56`), and the
 guide caps a chart at three. Joe allowed that for this dial (HOME-1811). Only
@@ -710,7 +719,8 @@ each full or hollow.
 
 ## 12. Decisions for Joe
 
-The first option is the recommendation.
+Joe decided all 21 between 2026-12-23 and 2026-12-25. Each entry gives the
+choice, and then the other options.
 
 ### Before P1
 
@@ -925,56 +935,78 @@ site of today.
 
 ### Before P4
 
-**D7. When is Roam the default?**
-1. Pilot with one Discord server. Default after four stable weeks.
-2. Default now.
-3. Wait for a beta.
+**D7. When is Roam the default?** Decided on 2026-12-25: **now.** Each
+signed-in interactive artifact goes to Roam when the bridge works, and the
+static copy of each version stays as the fallback (stage R2 of section 7.4).
 
-**D8. How does Bosun publish live artifacts?**
-1. Our bridge plugin behind the current `put` tool.
-2. Wait for Roam's MCP server (pull request 13444).
-3. Move Bosun's agent into Roam.
+The recommendation was a pilot with one Discord server, and the default after
+four stable weeks. The other option was to wait for a beta.
 
-**D9. Who answers a tap on an artifact?**
-1. Shared state only in the pilot. Then Bosun, through the bridge.
-2. An agent that runs in Roam.
-3. Shared state only.
+**D8. How does Bosun publish live artifacts?** Decided on 2026-12-25: **our
+bridge plugin behind the current `put` tool.** Bosun changes nothing, and each
+version still lands in the bucket.
 
-**D10. Can every member of a server change an artifact's state?**
-1. Yes. That is what a widget gives.
-2. Only named people. This needs a plugin for each such artifact.
+The other options were to wait for Roam's MCP server, and to move Bosun's
+agent into Roam. The pull request for that server (13444) was open on
+2026-12-25.
 
-**D11. Which factory page stays outside Roam?** `factory.jomcgi.dev` is behind
-Authentik. `jomcgi.dev/factory` is public.
-1. Both.
-2. Only the public one.
+**D9. Who answers a tap on an artifact?** Decided on 2026-12-25: **shared
+state first, then Bosun.** From stage R2 a tap changes only the state that
+every reader sees. From stage R3 a tap reaches Bosun through the bridge, which
+checks it against the manifest first.
 
-**D12. Is Safari 26.2 an acceptable minimum for friends' phones?**
-1. Yes, with the static copy for older browsers.
-2. No. Then Roam cannot be the default.
+The other options were an agent that runs in Roam, which puts a model
+credential in the Roam host, and shared state only.
 
-### Can wait
+**D10. Can every member of a server change an artifact's state?** Decided on
+2026-12-25: **yes.** That is what a widget gives. An artifact that only named
+people can change is a reviewed plugin.
+
+The other option was named people only, with a plugin for each such artifact.
+
+**D11. Which factory page stays outside Roam?** Decided on 2026-12-25: **only
+the public one.** `jomcgi.dev/factory` is a static page for anyone.
+`factory.jomcgi.dev`, the control page behind Authentik, moves into Roam as a
+reviewed plugin (stage R4) and then depends on the Roam host.
+
+The recommendation was that both stay outside, because a control page then
+depends on an alpha.
+
+**D12. Is Safari 26.2 an acceptable minimum for friends' phones?** Decided on
+2026-12-25: **yes.** The edge serves the static copy to an older browser.
+
+The other option was no, and then Roam cannot be the default.
+
+### For the later phases
 
 **D13. What happens to the technical-drawing family?** It has five hand copies:
-the landing page, runbooks, the join page and two Grimoire themes.
-1. The landing page, runbooks and join page take the chosen direction. Grimoire
-   keeps its register and takes the tokens and gates.
-2. All five converge.
-3. It stays as a second family with its own token file.
+the landing page, runbooks, the join page and two Grimoire themes. Decided on
+2026-12-25: **all five converge.** Each takes Survey in P3, and P5 removes the
+copies. Grimoire gets no row in the list of exceptions.
 
-**D14. Does review get a visual lens?** Joe declined one on 2026-11-28.
-1. No. The gates in section 9 carry the rules.
-2. A short lens in `REVIEW.md` for changes that the gates cannot measure.
+The recommendation was that Grimoire keeps its register and takes the tokens
+and the gates. The other option was a second family with its own token file.
 
-**D15. When does `house-1` go?**
-1. Count the live pages that load it. Remove it at zero.
-2. Rewrite the old pages onto `house-3`, then remove it.
+**D14. Does review get a visual lens?** Decided on 2026-12-25: **no.** The
+gates in section 9 carry the rules. Joe declined a lens on 2026-11-28 and
+kept that.
+
+The other option was a short lens in `REVIEW.md` for changes that the gates
+cannot measure.
+
+**D15. When does `house-1` go?** Decided on 2026-12-25: **after a rewrite.**
+The old pages are rewritten onto `house-3`, then `house-1` is removed. Each
+rewritten page is a new version that pins the new file (rule 4 of section
+4.3).
+
+The recommendation was to count the live pages that load it and to remove it
+at zero.
 
 ## 13. Risks and open points
 
 | Point | State |
 | --- | --- |
-| Roam is one day old | Stages R0 and R2 exist to find what breaks. P1 to P3 do not depend on it |
+| Roam was one day old at the time of the research | Stage R0 exists to find what breaks. There is no pilot (D7), so stage R2 counts lost state and failed sign-ins. P1 to P3 do not depend on Roam |
 | A stricter CSP at the edge wins over Roam's frame policy | Inference. R0 tests it |
 | A widget can load the house files from `/_lib/` | Inference. If it fails, the page inlines them inside the 2 MiB limit |
 | An Authentik sign-in provider plugin is possible | Inference from the registry's shape. R0 builds it |

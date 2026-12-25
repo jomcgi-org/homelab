@@ -30,7 +30,11 @@ D6: a phased migration, an interface with no hue, a hierarchy gate that
 measures OKLab distance, a text floor of 14 px, and
 `projects/shared/design-system/` as the home of the one source. The
 [decisions](03-unified-architecture-plan.md#12-decisions-for-joe) are in the
-plan. D7 to D12 are open until the Roam work starts, and D13 to D15 can wait.
+plan. On 2026-12-25 Joe answered D7 to D15: Roam is the default when the
+bridge works, with no pilot, the factory control page moves into Roam, all
+five technical-drawing surfaces take Survey, and old pages are rewritten
+before `house-1` goes. Joe started phase 1 on the same day, with the proof of
+Roam beside it.
 
 ## Read in this order
 
