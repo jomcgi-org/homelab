@@ -686,3 +686,77 @@ def test_session_mesh_caller_wiring_and_unsafe_isolation() -> None:
         )
         assert res.returncode != 0, f"expected helm failure for {forbidden}"
         assert forbidden in res.stderr
+
+
+def _hooks(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    hook = "argocd.argoproj.io/hook"
+    return [d for d in docs if hook in d["metadata"].get("annotations", {})]
+
+
+def test_one_postsync_job_uploads_the_artifact_libraries() -> None:
+    docs = _render("bridge.image.digest=sha256:abc", use_deploy_values=True)
+    (job,) = _hooks(docs)
+    assert (job["kind"], job["metadata"]["namespace"], job["metadata"]["name"]) == (
+        "Job",
+        "factory-discord",
+        "bosun-libs",
+    )
+    assert job["metadata"]["annotations"] == {
+        "argocd.argoproj.io/hook": "PostSync",
+        "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
+    }
+
+    pod = job["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert "serviceAccountName" not in pod
+    assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    (container,) = pod["containers"]
+    assert container["command"] == ["/usr/local/bin/bosun-libs"]
+    assert container["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    # The bridge image carries the uploader and the files.
+    bridge, _ = _bridge(docs)
+    assert container["image"] == bridge["containers"][0]["image"]
+    assert container["image"].endswith("@sha256:abc")
+
+    # No other workload of the chart gets the bucket's key.
+    assert container["envFrom"] == [{"secretRef": {"name": "bosun-libs-s3"}}]
+    others = [d for d in docs if d is not job]
+    assert "bosun-libs-s3" not in yaml.safe_dump_all(others)
+
+
+def test_the_library_job_reaches_only_the_object_store() -> None:
+    docs = _render(use_deploy_values=True)
+    (job,) = _hooks(docs)
+    cnp = _one(docs, "CiliumNetworkPolicy", "bosun-libs", namespace="factory-discord")
+    # The policy exists before the PostSync Job starts.
+    assert cnp["metadata"]["annotations"] == {"argocd.argoproj.io/sync-wave": "-1"}
+    assert cnp["spec"] == {
+        "endpointSelector": {
+            "matchLabels": job["spec"]["template"]["metadata"]["labels"]
+        },
+        "egress": [
+            {
+                "toEndpoints": [
+                    {
+                        "matchLabels": {
+                            "k8s:io.kubernetes.pod.namespace": "garage",
+                            "app.kubernetes.io/name": "garage",
+                        }
+                    }
+                ],
+                "toPorts": [{"ports": [{"port": "3900", "protocol": "TCP"}]}],
+            }
+        ],
+    }
+
+
+def test_the_library_job_can_be_turned_off() -> None:
+    for off in ("libs.enabled=false", "bridge.enabled=false"):
+        docs = _render(off, use_deploy_values=True)
+        assert _hooks(docs) == []
+        assert not any(d["metadata"]["name"] == "bosun-libs" for d in docs)

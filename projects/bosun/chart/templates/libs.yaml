@@ -1,0 +1,94 @@
+{{- /*
+The pinned libraries that artifact pages load from
+https://artifact.jomcgi.dev/_lib/ (projects/factory/discord/libs). The bridge
+image carries them and their uploader (projects/factory/discord/cmd/bosun-libs).
+This Job puts them in the bosun-libs bucket after each sync. It skips a library
+file that is already there with the same content, and fails on one whose content
+differs. Old library versions stay, because pages published earlier load them.
+Only this Job holds the bucket's key: garage-init fills Secret bosun-libs-s3
+(projects/factory/buckets/resources/discord.yaml).
+*/}}
+{{- $b := .Values.bridge }}
+{{- $l := .Values.libs | default dict }}
+{{- if and $b.enabled $l.enabled }}
+{{- $ns := $b.namespace }}
+{{- $name := "bosun-libs" }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.imagePullSecret.enabled }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.name }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: upload
+          image: {{ include "bosun.imageRef" $b.image | quote }}
+          imagePullPolicy: {{ $b.image.pullPolicy }}
+          command: [/usr/local/bin/bosun-libs]
+          # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL,
+          # AWS_REGION and BUCKET.
+          envFrom:
+            - secretRef:
+                name: bosun-libs-s3
+          env:
+            - name: LIB_DIR
+              value: /usr/share/bosun-libs
+          resources:
+            {{- toYaml $l.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+{{- if .Values.networkPolicy.cilium }}
+---
+# Out: Garage's S3 API only. DNS is the cluster baseline's.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: "3900"
+              protocol: TCP
+{{- end }}
+{{- end }}

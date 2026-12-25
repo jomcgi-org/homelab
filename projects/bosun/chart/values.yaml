@@ -132,6 +132,17 @@ hindsightView:
       cpu: 500m
       memory: 256Mi
 
+# The Job that uploads the pinned libraries of artifact pages after each sync
+# (templates/libs.yaml). It runs the bridge image.
+libs:
+  enabled: true
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
 # Five scale-to-zero Systrap direct-ATE pools for Bosun.
 # Initial WorkerPool spec.replicas is 1 (unless paused) so Kubernetes
 # HPAScaleToZero transitions the pool cleanly to ScaledToZero=True (0 replicas)
