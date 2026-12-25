@@ -1,8 +1,10 @@
 # Page checks
 
 This library opens one HTML page in headless Chromium and measures it. It
-returns the faults and, when asked, one screenshot for each state. No page
-build and no service calls it yet. Its own test runs in PR CI.
+returns the faults and, when asked, one screenshot for each state. The tests of
+the kit call it, and the
+[render gate](../../../factory/discord/gate/README.md) puts it behind HTTP. Its
+own test runs in PR CI.
 
 ```mermaid
 flowchart LR

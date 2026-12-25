@@ -75,6 +75,7 @@ allow_manual_build_files = [
     "projects/factory/db/resources/BUILD",
     "projects/factory/deploy/BUILD",
     "projects/factory/discord/artifacts/BUILD",
+    "projects/factory/discord/gate/BUILD",
     "projects/factory/discord/libs/BUILD",
     "projects/factory/discord/render/BUILD",
     "projects/factory/harness/claude/BUILD",
@@ -264,6 +265,7 @@ allow_manual_build_files = [
 
 [apko_locks]
 code_runner_lock = "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:apko.lock.json"
+discord_gate_lock = "//projects/factory/discord/gate:apko.lock.json"
 discord_render_lock = "//projects/factory/discord/render:apko.lock.json"
 factory_landing_lock = "//projects/factory-landing:apko.lock.json"
 itsaplan_web_lock = "//projects/factory/itsaplan-web:apko.lock.json"

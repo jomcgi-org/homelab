@@ -1,0 +1,36 @@
+# The render gate: Node, the check library and its browser. rules_js starts Node
+# through a bash launcher, so the image has bash and busybox. Chromium needs
+# sqlite-libs for its first HTTPS page.
+contents:
+  repositories:
+    - https://packages.wolfi.dev/os
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+  packages:
+    - bash
+    - busybox
+    - ca-certificates-bundle
+    - libgcc
+    - libstdc++
+    - sqlite-libs
+
+archs:
+  - x86_64
+
+entrypoint:
+  command: /app/projects/factory/discord/gate/gate
+
+accounts:
+  users:
+    - username: nonroot
+      uid: 65532
+      gid: 65532
+  groups:
+    - groupname: nonroot
+      gid: 65532
+  run-as: 65532
+
+# The browser unpacks into /tmp. It is the one folder that the service writes.
+environment:
+  HOME: /tmp
+  TMPDIR: /tmp

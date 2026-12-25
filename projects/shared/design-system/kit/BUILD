@@ -24,6 +24,13 @@ js_run_binary(
     args = ["."],
     chdir = package_name(),
     tool = ":build",
+    visibility = ["//projects/factory/discord/gate:__pkg__"],
+)
+
+# The page of the test of the render gate.
+exports_files(
+    ["pages/report-text.html"],
+    visibility = ["//projects/factory/discord/gate:__pkg__"],
 )
 
 # A new source, page or test file needs no edit here. All the test files of a
