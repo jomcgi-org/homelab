@@ -214,6 +214,35 @@
   margin-left: calc(-1 * var(--spacing-3));
 }
 
+/* A link that stands alone is a touch target of 44 px. Its box takes the space
+ * that is there before it adds any. */
+@media (max-width: 40rem), (pointer: coarse) {
+  .factory-list a {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .factory-list a:not(.record) {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .factory-list a.record {
+    margin-block: -0.625rem;
+    padding-block: 0.625rem;
+  }
+
+  .factory-tools .actions {
+    row-gap: 0;
+    margin-block: 0 -0.5rem;
+  }
+
+  .factory-tools .actions a {
+    height: auto;
+    min-height: 2.75rem;
+  }
+}
+
 @media (max-width: 40rem) {
   .factory-page {
     padding: var(--spacing-6) var(--spacing-4);
@@ -223,6 +252,12 @@
     grid-template-columns: 1fr;
   }
 
+  /* The key and the title are two lines, 48 px high. */
+  .factory-list a.record {
+    margin-block: 0;
+    padding-block: 0;
+  }
+
   .detail {
     padding-left: 0;
   }
@@ -230,11 +265,13 @@
   .decision-row {
     flex-basis: 100%;
     margin-right: -0.5rem;
+    padding-bottom: 0.25rem;
   }
 
   .decision-choices {
     order: 0;
     justify-items: stretch;
+    margin-top: var(--spacing-1);
   }
 
   .factory-tools {
