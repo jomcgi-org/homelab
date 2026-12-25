@@ -36,7 +36,7 @@ No text is smaller than 12px, including chart labels and home key legends.
   colour is never the only mark.
 - The interface has no accent hue. Action, selection and focus are ink, and so
   are the pointer's mark and the mark of the part that a page address names.
-  A focus ring keeps a gap of at least 2 px to an ink fill.
+  A control has one focus ring. It keeps a gap of at least 2 px to an ink fill.
 - Hue is for data. Data palettes (`--lb-provider-*`, `--color-stars-*`,
   `--hikes-effort-*`) are for charts and maps only. No label of a state has a
   hue.

@@ -806,6 +806,17 @@
 .factory .work-fields > :first-child {
   flex: 1 1 16rem;
 }
+/* One ring for the search field, around its box. This is a rule of the site on
+ * top of the component, which marks focus with its border and a pale glow. */
+.factory .work-fields input:focus-visible {
+  outline: none;
+}
+.factory .work-fields .astryx-text-input:has(input:focus-visible) {
+  border-color: var(--color-border-emphasized);
+  box-shadow: none;
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: 3px;
+}
 .factory .tab-count {
   margin-left: 0.4rem;
   font-variant-numeric: tabular-nums;
