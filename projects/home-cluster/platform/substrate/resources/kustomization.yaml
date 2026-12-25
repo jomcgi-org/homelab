@@ -520,3 +520,31 @@ patches:
       - op: replace
         path: /spec/template/spec/volumes/10/projected/sources/0/podCertificate/keyType
         value: ECDSAP384
+  # Restore upstream gVisor release 20261214.0 as v10 on gvisor-default while
+  # keeping v9 (20261207.3) enabled. v1.1.0 shipped 20261207.3 (older than our
+  # prior v8 20261214.0), which broke full-memory restore of existing warm
+  # bazel-rbe snapshots and caused WaitFSRestore OOM/hangs during Bazel warm.
+  - target:
+      kind: SandboxConfig
+      name: gvisor-default
+    patch: |-
+      - op: test
+        path: /spec/defaultVersion
+        value: v9
+      - op: add
+        path: /spec/versions/-
+        value:
+          name: v10
+          state: Enabled
+          assets:
+            amd64:
+              gvisor:
+                url: "gs://gvisor/releases/release/20261214.0/x86_64/gvisor.tar.zstd"
+                sha256: "4d4a82bee49a3ace8e6828f33a91e5415eeac0e46f43ad1cece21d86fc49f997"
+            arm64:
+              gvisor:
+                url: "gs://gvisor/releases/release/20261214.0/aarch64/gvisor.tar.zstd"
+                sha256: "ace8e6ff46818ad6fc37c6654e3df425a112aa52676b4870f1804bf869d329ea"
+      - op: replace
+        path: /spec/defaultVersion
+        value: v10

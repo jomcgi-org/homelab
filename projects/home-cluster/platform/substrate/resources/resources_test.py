@@ -610,6 +610,14 @@ def test_microvm_sandboxconfig_pins_the_upstream_amd64_assets() -> None:
     # test_gvisor_fork_slice_is_wired).
     names = {d["metadata"]["name"] for d in docs if d["kind"] == "SandboxConfig"}
     assert names == {"gvisor-default", "microvm", "gvisor-fork"}
+    gvisor = _one(docs, "SandboxConfig", "gvisor-default")["spec"]
+    assert gvisor["defaultVersion"] == "v10"
+    by_name = {v["name"]: v for v in gvisor["versions"]}
+    assert by_name["v9"]["state"] == "Enabled"
+    assert by_name["v10"]["state"] == "Enabled"
+    assert by_name["v10"]["assets"]["amd64"]["gvisor"]["url"].endswith(
+        "/20261214.0/x86_64/gvisor.tar.zstd"
+    )
 
 
 def test_microvm_assets_come_from_pinned_official_releases() -> None:
