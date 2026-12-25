@@ -37,6 +37,7 @@
     overflow: visible;
   }
   .table :is(th, td) {
+    min-width: 0;
     overflow-wrap: anywhere;
     white-space: normal;
   }

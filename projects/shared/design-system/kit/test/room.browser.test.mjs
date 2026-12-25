@@ -36,7 +36,9 @@ const stats = page(
 );
 
 for (const [base, width, under] of [
+  [16, 320, true],
   [16, 360, false],
+  [16, 375, false],
   [16, 390, false],
   [24, 390, true],
   [24, 800, false],
@@ -73,49 +75,83 @@ const table = (head, row) =>
   `<p>${PROSE} ${PROSE}</p><div class="table-wrap" tabindex="0" role="region" aria-label="Room"><table class="table"><thead><tr>${head.map((text) => `<th scope="col">${text}</th>`).join("")}</tr></thead><tbody><tr>${row.join("")}</tr></tbody></table></div>`;
 const num = (text) => `<td class="num">${text}</td>`;
 
-async function measureTable(body, width) {
+async function measureTable(body, width, media = "screen") {
   const tab = await openPage(page(body), { width });
+  await tab.emulateMedia({ media });
   const result = await tab.evaluate(() => {
     const wrap = document.querySelector(".table-wrap");
     const probe = document.createElement("p");
     probe.textContent = "x ".repeat(900);
     wrap.before(probe);
-    const cell = document.querySelector("td:not(.num)");
-    const lines = cell.getBoundingClientRect().height / 20;
     const text = probe.getBoundingClientRect().width;
+    // The room of 22 characters in the text of a cell.
+    probe.style.cssText = "width: 22ch; font-size: var(--fact-size)";
+    const floor = probe.getBoundingClientRect().width;
     probe.remove();
+    const cell = document.querySelector("td.prose");
+    const { paddingLeft, paddingRight } = cell ? getComputedStyle(cell) : {};
     return {
-      wraps: lines > 2,
+      floor:
+        cell &&
+        cell.getBoundingClientRect().width -
+          parseFloat(paddingLeft) -
+          parseFloat(paddingRight) >=
+          floor - 0.5,
       over: Math.round(wrap.getBoundingClientRect().width - text),
       scrolls: wrap.scrollWidth > wrap.clientWidth,
+      page: document.documentElement.scrollWidth - innerWidth,
     };
   });
-  const numbers = { selector: "td.num", whole: true };
-  assert.deepEqual(await tab.evaluate(broken, numbers), []);
+  if (media === "screen") {
+    const numbers = { selector: "td.num", whole: true };
+    assert.deepEqual(await tab.evaluate(broken, numbers), []);
+  }
   await tab.context().close();
   return result;
 }
 
+const prose = `<td class="prose" data-label="Note">${PROSE}</td>`;
+const numbers = (count) => [
+  Array.from({ length: count }, (_, i) => `p${i + 1}`),
+  Array.from({ length: count }, () => num("1,284 ms")),
+];
+
 test("Table: prose wraps in its cell, and the table is as wide as the text", async () => {
   const body = table(
     ["Gate", "What it reads", "Limit"],
-    ["<th scope='row'>Contrast</th>", `<td>${PROSE}</td>`, num("1,284 ms")],
+    ["<th scope='row'>Contrast</th>", prose, num("1,284 ms")],
   );
   assert.deepEqual(await measureTable(body, 1360), {
-    wraps: true,
+    floor: true,
     over: 0,
     scrolls: false,
+    page: 0,
   });
 });
 
 test("Table: numbers that cannot wrap make the table grow, and then scroll", async () => {
-  const count = 9;
-  const body = table(
-    ["Service", ...Array.from({ length: count }, (_, i) => `p${i + 1}`)],
-    ["<td>Hub</td>", ...Array.from({ length: count }, () => num("1,284 ms"))],
-  );
+  const [head, row] = numbers(9);
+  const body = table(["Service", ...head], ["<td>Hub</td>", ...row]);
   const wide = await measureTable(body, 1360);
   assert.ok(wide.over > 50, `${wide.over} px over the text`);
   assert.equal(wide.scrolls, false);
   assert.equal((await measureTable(body, 390)).scrolls, true);
+});
+
+test("Table: prose next to many numbers keeps the room for 22 characters", async () => {
+  const [head, row] = numbers(6);
+  const body = table(
+    ["Service", ...head, "Note"],
+    ["<th scope='row'>Artifact edge</th>", ...row, prose],
+  );
+  const { over, ...wide } = await measureTable(body, 1360);
+  assert.deepEqual(wide, { floor: true, scrolls: false, page: 0 });
+  assert.ok(over > 0 && over < 300, `${over} px over the text`);
+  const phone = await measureTable(body, 390);
+  assert.deepEqual([phone.scrolls, phone.page], [true, 0]);
+  // As records, and on the 673 px that the margins leave of A4, it fits.
+  const stack = body.replace('class="table"', 'class="table stack"');
+  const records = await measureTable(stack, 390);
+  assert.deepEqual([records.scrolls, records.page], [false, 0]);
+  assert.equal((await measureTable(body, 673, "print")).page, 0);
 });

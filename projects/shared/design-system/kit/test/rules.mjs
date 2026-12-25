@@ -83,10 +83,37 @@ export function scriptFaults(js) {
 
 export const KIT_CSS = "https://artifact.jomcgi.dev/_lib/kit.css";
 
+/** The longest text of a cell that is no sentence, in characters. */
+const SHORT = 60;
+
+/** Each long cell without the class that gives a sentence its room. */
+function cellFaults(html) {
+  // The end tag of a cell can be left out.
+  const cells = html.matchAll(
+    /<td\b((?:"[^"]*"|'[^']*'|[^"'>])*)>([\s\S]*?)(?=<\/?t[dhr]\b|<\/t(?:able|body|foot)\b|$)/gi,
+  );
+  return [...cells].flatMap(([, attributes, content]) => {
+    const text = content
+      .replace(/<[^>]*>/g, "")
+      .replace(/&[#\w]+;/g, "_")
+      .replace(/\s+/g, " ")
+      .trim();
+    const names = /\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/i.exec(
+      attributes,
+    );
+    const classes = (names?.[1] ?? names?.[2] ?? names?.[3] ?? "").split(/\s+/);
+    return text.length > SHORT && !classes.includes("prose")
+      ? [
+          `a td of ${text.length} characters without the class prose: ${text.slice(0, 30)}`,
+        ]
+      : [];
+  });
+}
+
 export function pageFaults(html) {
   const text = html.replace(/<!--[\s\S]*?-->/g, " ");
   const tags = text.match(/<[a-z](?:"[^"]*"|'[^']*'|[^"'>])*>/gi) ?? [];
-  const faults = markupLiterals(text).map(fault);
+  const faults = [...markupLiterals(text).map(fault), ...cellFaults(text)];
   for (const tag of tags) {
     const bare = tag.replace(/"[^"]*"|'[^']*'/g, '""');
     if (/^<style\b/i.test(tag)) faults.push("a style block");

@@ -164,6 +164,18 @@ test("the rules find each planted fault, and nothing else", () => {
     /^stylesheets/,
   );
 
+  const cell = (attributes, length) =>
+    page(
+      `<table><tr><td${attributes}><b>${"a".repeat(length)}</b></td></tr></table>`,
+    );
+  one(
+    pageFaults(cell("", 61)),
+    /^a td of 61 characters without the class prose/,
+  );
+  one(pageFaults(cell(' class="num"', 61)), /^a td of 61 characters/);
+  assert.deepEqual(pageFaults(cell("", 60)), []);
+  assert.deepEqual(pageFaults(cell(' class="wide prose"', 61)), []);
+
   one(scriptFaults('el.className = "a"; el.style.top = 0;'), /sets a style/);
   one(scriptFaults('el.setAttribute("style", x)'), /sets a style/);
   one(scriptFaults('draw("#a1b2c3")'), /^colour literal/);
