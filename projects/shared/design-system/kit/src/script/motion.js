@@ -4,7 +4,7 @@
 // Each move is a set of Web Animations. The script sets no style, so the end
 // of a move is the page without it.
 
-/** A later layer adds the draws of the data to `plotted`. */
+/** At `plotted` the data draws too: plotted.js. */
 const LEVELS = ["quiet", "plotted"];
 /** The time of Wash. The tokens have each other time, in ms. */
 const WASH = 600;
@@ -46,12 +46,22 @@ const running = new Set();
 const last = new WeakMap();
 
 /** Runs a move of an element, and ends the one before it. `play` returns the
-    animations. `after` takes away what the move added to the page. */
-function move(element, play, after) {
+    animations. `after` takes away what the move added to the page. A move that
+    `waits` stands at its first frame until `go`. */
+function move(element, play, after, waits = false) {
   last.get(element)?.end();
   const animations = play();
+  let watchdog;
   const own = {
     animations,
+    go() {
+      for (const animation of animations) animation.play();
+      const ends = animations.map(
+        (animation) => animation.effect.getComputedTiming().endTime,
+      );
+      watchdog = setTimeout(own.end, Math.max(0, ...ends) + LATE);
+      Promise.all(animations.map((a) => a.finished)).then(own.end, () => {});
+    },
     end() {
       if (!running.delete(own)) return;
       clearTimeout(watchdog);
@@ -59,11 +69,11 @@ function move(element, play, after) {
       for (const animation of animations) animation.cancel();
     },
   };
-  const ends = animations.map((a) => a.effect.getComputedTiming().endTime);
-  const watchdog = setTimeout(own.end, Math.max(0, ...ends) + LATE);
   running.add(own);
   last.set(element, own);
-  Promise.all(animations.map((a) => a.finished)).then(own.end, () => {});
+  if (waits) for (const animation of animations) animation.pause();
+  else own.go();
+  return own;
 }
 const endAll = () => running.forEach((own) => own.end());
 
@@ -361,6 +371,9 @@ Kit.piece(":root[data-motion]", (root) => {
   const follow = () => {
     stop?.();
     stop = calm.matches ? undefined : start(root);
+    // plotted.js draws with these. With `null` the page is Still.
+    const detail = stop ? { move, tokens, most: MOST } : null;
+    root.dispatchEvent(new CustomEvent("kit:motion", { detail }));
   };
   calm.addEventListener("change", follow);
   // Each piece sets up in this task. What it writes then is not a change.
