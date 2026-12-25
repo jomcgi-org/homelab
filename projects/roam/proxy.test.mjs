@@ -282,7 +282,7 @@ test("ensureGlobalAgentsFile installs read-only AGENTS.md in ~/.config/pi", (t) 
   // Idempotent on container restart when target already exists as 0444.
   assert.equal(ensureGlobalAgentsFile(homeDir, sourcePath), target);
   const content = readFileSync(target, "utf8");
-  assert.ok(content.includes("#f85d2e"), "includes house Jasper focal token");
+  assert.ok(content.includes("`--focal`"), "includes the Survey tokens");
   assert.ok(content.includes("ate-mesh"), "includes ate-mesh guidance");
 });
 

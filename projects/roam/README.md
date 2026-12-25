@@ -18,6 +18,16 @@ ci test -- //projects/roam/...
 
 `//projects/roam:backup_test` starts the pinned host on Node 26, copies its stores, starts a second host from the copy and reads the state back.
 
+## Widget tokens
+
+The colours and font stacks in `roam-agents.md`, the `multiplayer-widget` skill and the proof widget are copies of the Survey files in [the token source](../shared/design-system/README.md). Each copy stands between two `design-tokens` comments. Do not edit it there. After a change of the token source, run this from the repository root:
+
+```bash
+node projects/roam/tokens.mjs --write
+```
+
+`//projects/roam:tokens_test` fails when a copy differs, and when a guidance file, a prompt or the proof widget has a colour outside a marked block.
+
 ## Backup and restore
 
 The host keeps one SQLite store for the server and one for each session. Three CronJobs in [backup.yaml](chart/templates/backup.yaml) copy them to the private Garage bucket `roam-backups` and back. Garage runs on the dedicated storage node, so a copy survives the loss of the node that has the volume.
