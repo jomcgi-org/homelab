@@ -274,6 +274,52 @@ uses only local assets. Linux builds use the pinned browser and native
 libraries, with fontconfig pointing at the actual `TMPDIR` extraction path;
 set `CHROMIUM_PATH` to use an installed browser on another platform.
 
+## House page check (HOME-2653)
+
+`web:house_browser_test` opens the main pages of the built site in Chromium and
+measures them with the [shared page check](../shared/design-system/check/README.md):
+text size, touch size, contrast, dead space, clipped text and more, at 390 and
+1360 px, light and dark. A page runs offline, under its policy in `_headers`,
+with the factory fixtures and an invented forecast.
+
+```mermaid
+flowchart LR
+  B[Built site and fixtures] --> C[Shared page check]
+  C -->|faults of today| D{Equal to house-faults.json?}
+  C -->|52 PNG files| O[Undeclared test outputs]
+  D -->|a new fault| F[Fails: fix the page]
+  D -->|a listed fault is gone| R[Fails: remove the line]
+  D -->|yes| P[Passes]
+```
+
+[house-faults.json](web/house-faults.json) has one line for each fault that the
+site had when the test began. It can only become shorter. A line has the page,
+the width, the theme, the check, the kind of element and the value. It has no
+count and no words, so a new post does not change it. These parts are cut from a
+line ([house-faults.mjs](web/house-faults.mjs)):
+
+| Part | Reason |
+| --- | --- |
+| The width of a touch target that is too low | The words of a link decide it |
+| The start of a blank band, and the length of a cut | The words before it, or in it, decide them |
+| StyleX and Svelte classes, and the hash of a `figure-` class | A build makes them from the CSS, and an element can have 40 |
+
+When the test fails, it prints each difference and then the full new list. Copy
+that list to the file only when it lost lines. Take it from a hosted run: the
+fonts or the browser of another machine can give other heights.
+
+The page list is in [house-browser.mjs](web/house-browser.mjs). These pages are
+not in it:
+
+| Page | Reason |
+| --- | --- |
+| `/hikes`, `/trips`, `/scotland`, `/grimoire` | Other work owns their design |
+| `/slop` | It is an unindexed drafts note, outside the move to the house design |
+| `/blog/ember-conformance` and a later post | Two posts by name show the parts of a post, so a new post changes nothing here |
+
+`web:house_pages_test` proves that the check can fail. It plants faults in an
+invented site, and it tests the rules of the list.
+
 ## Stars (HOME-210)
 
 `/stars` serves `web/stars.html` with the hub page's title and description.
@@ -468,7 +514,7 @@ projects/jomcgi-site/preview/preview.sh --help            # all options
 flowchart LR
   B["pnpm build (web/dist)"] -->|copy| S["OUT/site"]
   S --> L["loopback server<br/>+ factory fixtures"]
-  L --> C["pinned Chromium<br/>390 + 1280 px, light + dark"]
+  L --> C["pinned Chromium<br/>390 + 1360 px, light + dark"]
   C --> P["OUT/*.png + OUT/index.md"]
   P -.->|"--comment: text only"| G["one PR comment"]
 ```

@@ -297,6 +297,7 @@ const byText = (a, b) => {
 
 async function measure(page, lab, url, state, options, seen, steady) {
   await page.goto(url, { waitUntil: "load", timeout: options.timeout });
+  await options.ready?.(page);
   await page.evaluate(settlePage);
 
   const tools = await page.evaluateHandle(pageTools, {
@@ -312,8 +313,11 @@ async function measure(page, lab, url, state, options, seen, steady) {
 
   // The browser gives this height, so the page cannot write it.
   const session = await page.context().newCDPSession(page);
-  const { cssContentSize } = await session.send("Page.getLayoutMetrics");
-  const height = Math.ceil(cssContentSize.height);
+  const contentHeight = async () => {
+    const { cssContentSize } = await session.send("Page.getLayoutMetrics");
+    return Math.ceil(cssContentSize.height);
+  };
+  const height = await contentHeight();
   const tall = height > BOUNDS.height;
   if (tall)
     found.push({
@@ -328,13 +332,27 @@ async function measure(page, lab, url, state, options, seen, steady) {
   if (options.screenshots) rows = BOUNDS.height;
   else if (state.phone && !tall) rows = height;
   let png;
-  if (rows)
+  if (rows) {
+    const size = { width: state.width, height: Math.min(rows, height) };
+    // Chromium draws a picture that is higher than the window without the
+    // touch screen: `hover: none` and `pointer: coarse` do not match in it. So
+    // the window gets the height of the picture, if the page keeps its own.
+    const grow = options.own && state.phone && size.height > state.height;
+    let grown = false;
+    if (grow) {
+      await page.setViewportSize(size);
+      await page.evaluate(settlePage);
+      grown = (await contentHeight()) === height;
+      if (!grown) await page.setViewportSize(state);
+    }
     png = await page.screenshot({
-      fullPage: true,
-      clip: { x: 0, y: 0, width: state.width, height: Math.min(rows, height) },
+      fullPage: !grown,
+      clip: { x: 0, y: 0, ...size },
       // "initial" adds no style element, which a strict policy would refuse.
       caret: "initial",
     });
+    if (grown) await page.setViewportSize(state);
+  }
   const source = png && `data:image/png;base64,${png.toString("base64")}`;
   const pageHeight = await tools.evaluate((t) => t.pageHeight());
   // A page that fills the window has room to spare and no gap to scroll past.
@@ -478,8 +496,10 @@ async function checkState(browser, lab, url, state, options) {
         leave();
         return route.abort("aborted");
       }
+      if (options.own && new URL(request.url()).origin === new URL(url).origin)
+        return route.continue();
       if (request.method() === "GET") {
-        const file = await readLibrary(request.url(), options.libDir);
+        const file = await options.answer(request.url());
         if (file) return route.fulfill(file);
       }
       seen.refused.add(request.url());
@@ -512,6 +532,10 @@ async function checkState(browser, lab, url, state, options) {
         if (seen.refused.has(message.location().url)) return;
         if (/Content[ -]Security[ -]Policy/i.test(message.text()))
           return seen.policyLogs.add(text);
+        // The server of the caller refused it, and the text has no address.
+        const from = steady(message.location().url);
+        if (options.own && from.startsWith("page:"))
+          return seen.logs.add(`${text}: ${from}`);
       }
       seen.logs.add(text);
     });
@@ -543,6 +567,57 @@ async function checkState(browser, lab, url, state, options) {
     // It fails when the caller ended the browser. That must not hide the
     // error of the state.
     await context.close().catch(() => {});
+  }
+}
+
+/** Measures the page at `url` in the four states. */
+async function checkStates(browser, url, options) {
+  const { screenshots, maxFaults } = options;
+  let labContext;
+  try {
+    labContext = await browser.newContext();
+    const lab = await labContext.newPage();
+    const result = { faults: [], screenshots: [], screens: [] };
+    let more = 0;
+    let last;
+    /** The result, with one fault for the faults that it does not have. */
+    const complete = () => {
+      if (more)
+        result.faults.push({
+          check: "too-many-faults",
+          state: last,
+          element: "html",
+          value: `${more} more`,
+          limit: `${maxFaults} faults`,
+          count: 1,
+        });
+      return result;
+    };
+    for (const state of STATES) {
+      const { width, theme } = state;
+      const {
+        faults,
+        png,
+        screens: windows,
+      } = await checkState(browser, lab, url, state, options).catch((error) => {
+        throw Object.assign(error, {
+          state: { width, theme },
+          result: complete(),
+        });
+      });
+      last = { width, theme };
+      const room = maxFaults - result.faults.length;
+      for (const { check, ...rest } of faults.slice(0, room))
+        result.faults.push({ check, state: last, ...rest });
+      more += Math.max(0, faults.length - room);
+      if (screenshots) result.screenshots.push({ width, theme, png });
+      for (const one of windows) result.screens.push({ width, theme, ...one });
+    }
+    return complete();
+  } finally {
+    // It fails when the caller ended the browser. That must not hide the error
+    // of the state.
+    await labContext?.close().catch(() => {});
   }
 }
 
@@ -583,58 +658,58 @@ export async function checkPage(
 ) {
   if (typeof policy !== "string" || !policy)
     throw new TypeError("checkPage needs the policy header of the page");
-  const options = { libDir, fonts, tick, screenshots, timeout, now };
   const running = browser ?? (await launchBrowser());
   const server = await servePage(html, policy);
-  let labContext;
   try {
-    labContext = await running.newContext();
-    const lab = await labContext.newPage();
-    const result = { faults: [], screenshots: [], screens: [] };
-    let more = 0;
-    let last;
-    /** The result, with one fault for the faults that it does not have. */
-    const complete = () => {
-      if (more)
-        result.faults.push({
-          check: "too-many-faults",
-          state: last,
-          element: "html",
-          value: `${more} more`,
-          limit: `${BOUNDS.faults} faults`,
-          count: 1,
-        });
-      return result;
-    };
-    for (const state of STATES) {
-      const { width, theme } = state;
-      const {
-        faults,
-        png,
-        screens: windows,
-      } = await checkState(running, lab, server.url, state, {
-        ...options,
-        screens,
-      }).catch((error) => {
-        throw Object.assign(error, {
-          state: { width, theme },
-          result: complete(),
-        });
-      });
-      last = { width, theme };
-      const room = BOUNDS.faults - result.faults.length;
-      for (const { check, ...rest } of faults.slice(0, room))
-        result.faults.push({ check, state: last, ...rest });
-      more += Math.max(0, faults.length - room);
-      if (screenshots) result.screenshots.push({ width, theme, png });
-      for (const one of windows) result.screens.push({ width, theme, ...one });
-    }
-    return complete();
+    return await checkStates(running, server.url, {
+      ...{ fonts, tick, screenshots, screens, timeout, now },
+      maxFaults: BOUNDS.faults,
+      answer: (address) => readLibrary(address, libDir),
+    });
   } finally {
-    // It fails when the caller ended the browser. That must not hide the error
-    // of the state, or leave the server open.
-    await labContext?.close().catch(() => {});
     await server.close();
+    if (!browser) await running.close();
+  }
+}
+
+/**
+ * Measures a page that a server of the caller gives, in the four states. The
+ * server answers each request to its own origin, and its headers have the
+ * policy.
+ *
+ * @param {string} url The address of the page on the server.
+ * @param {object} [options] `fonts`, `tick`, `screenshots`, `screens`,
+ *   `timeout`, `now` and `browser` are the options of `checkPage`.
+ * @param {(url: string) => object | null | Promise<object | null>} [options.answer]
+ *   The answer to a GET request for another origin, as `status`, `headers` and
+ *   `body`. Without an answer the request is refused and reported.
+ * @param {(page: import("playwright-core").Page) => Promise<unknown>} [options.ready]
+ *   Runs after the load event. The page is measured when it resolves.
+ * @param {number} [options.maxFaults] The faults that the result can have.
+ * @returns {ReturnType<typeof checkPage>}
+ */
+export async function checkUrl(
+  url,
+  {
+    answer = () => null,
+    ready,
+    maxFaults = BOUNDS.faults,
+    fonts = [],
+    tick = ".tick",
+    screenshots = false,
+    screens = 0,
+    timeout = 30_000,
+    now,
+    browser,
+  } = {},
+) {
+  const running = browser ?? (await launchBrowser());
+  try {
+    return await checkStates(running, url, {
+      ...{ fonts, tick, screenshots, screens, timeout, now },
+      ...{ own: true, answer, ready, maxFaults },
+    });
+  } finally {
     if (!browser) await running.close();
   }
 }

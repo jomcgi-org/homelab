@@ -161,6 +161,8 @@ test("clean pages exit 0 with four screenshots each", () => {
     "keep.txt",
   ]);
   const md = readFileSync(join(out, "index.md"), "utf8");
+  assert.match(md, /\| `\/` \| 390 \| light \| home-phone-light\.png \|/);
+  assert.match(md, /\| `\/` \| 1360 \| dark \| home-desktop-dark\.png \|/);
   assert.match(
     md,
     /\| `\/data` \| ok \| no local data: \/data\/stars\/latest\.json \|/,

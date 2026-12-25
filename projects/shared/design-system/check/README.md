@@ -2,9 +2,10 @@
 
 This library opens one HTML page in headless Chromium and measures it. It
 returns the faults and, when asked, one screenshot for each state. The tests of
-the kit call it, and the
-[render gate](../../../factory/discord/gate/README.md) puts it behind HTTP. Its
-own test runs in PR CI.
+the kit and the
+[page check of jomcgi.dev](../../../jomcgi-site/README.md#house-page-check-home-2653)
+call it, and the [render gate](../../../factory/discord/gate/README.md) puts it
+behind HTTP. Its own test runs in PR CI.
 
 ```mermaid
 flowchart LR
@@ -96,6 +97,42 @@ numbers:
 
 A Bazel test adds `//projects/shared/design-system/check` to its `data`.
 
+### A page with files of its own
+
+`checkPage` takes one HTML text and refuses each file that is not a library.
+`checkUrl` measures a page that needs more: a built site with its own scripts,
+fonts and data. The caller runs a server, and the headers of that server have
+the policy.
+
+```js
+import { checkUrl } from "./check.mjs";
+
+const { faults, screenshots } = await checkUrl("http://127.0.0.1:8080/blog", {
+  answer: (url) => (url === BEACON ? { status: 200, body: "" } : null),
+  ready: (page) => page.locator(".post").first().waitFor(),
+  maxFaults: 5_000,
+  screenshots: true,
+});
+```
+
+The checks, the states, the result and the options `fonts`, `tick`,
+`screenshots`, `screens`, `timeout`, `now` and `browser` are those of
+`checkPage`. These parts differ:
+
+- The server answers each request to its own origin. A file that it does not
+  have is a `console` fault with the address.
+- `answer` gets the address of each other GET request. It returns `status`,
+  `headers` and `body`, or `null`. After `null` the request is refused and
+  reported.
+- `ready` gets the Playwright page after the load event. The library measures
+  when it resolves, so a page can load its data first. The time limit of the
+  state includes it.
+- `maxFaults` replaces the bound of 200 faults.
+- On the phone, the window gets the height of the page for the picture.
+  Chromium draws a picture that is higher than its window without the touch
+  screen, so `hover: none` and `pointer: coarse` do not match in it. A page
+  whose height follows the window (`vh`) keeps the picture of `checkPage`.
+
 A fault has these fields:
 
 ```json
@@ -174,6 +211,8 @@ These parts of a page are exempt:
   for a reader can break without a hyphen here, and then it is a fault.
 - Chromium does not break a path after a slash by itself. A `wbr` element after
   the slash lets it break there.
+- The phone picture of `checkPage`, and so its `dead-space` check, does not have
+  the styles of `hover: none` and `pointer: coarse`. The other checks have them.
 - An animation that a script draws frame by frame has no end that the library
   can find. The library measures it where it is.
 
