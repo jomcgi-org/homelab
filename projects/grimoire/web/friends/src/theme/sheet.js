@@ -348,7 +348,29 @@ export const sheetTheme = {
     "button": {
       "variant:destructive": {
         "backgroundColor": "var(--color-error-muted)",
-        "color": "var(--color-on-error-muted)"
+        "color": "var(--color-on-error-muted)",
+        "boxShadow": "inset 0 0 0 1px var(--color-error)",
+        ":hover": {
+          "boxShadow": "inset 0 0 0 2px var(--color-error)"
+        },
+        ":is(:disabled, [aria-disabled=\"true\"]):not([aria-busy=\"true\"])": {
+          "boxShadow": "inset 0 0 0 1px var(--color-border)"
+        }
+      },
+      "variant:secondary": {
+        "boxShadow": "inset 0 0 0 1px var(--color-border-emphasized)",
+        ":hover": {
+          "boxShadow": "inset 0 0 0 2px var(--color-border-emphasized)"
+        },
+        ":is(:disabled, [aria-disabled=\"true\"]):not([aria-busy=\"true\"])": {
+          "boxShadow": "inset 0 0 0 1px var(--color-border)"
+        }
+      },
+      "variant:ghost": {
+        "textDecoration": "underline",
+        ":is(:is(:disabled, [aria-disabled=\"true\"]), [aria-busy=\"true\"])": {
+          "textDecoration": "none"
+        }
       }
     },
     "badge": {
@@ -457,6 +479,12 @@ export const sheetTheme = {
       "base": {
         "textDecoration": "underline"
       }
+    },
+    "skeleton": {
+      "base": {
+        "opacity": "1",
+        "animationName": "none"
+      }
     }
   },
   __onDark: {
@@ -517,6 +545,27 @@ export const sheetTheme = {
             "--text-supporting-leading": "1.4286",
             "--text-heading-5-leading": "1.4286",
             "--text-heading-6-leading": "1.4286"
+          }
+        }
+      },
+      {
+        "when": {
+          "pointer": "coarse"
+        },
+        "value": {
+          "components": {
+            "button": {
+              "variant:secondary": {
+                ":hover": {
+                  "boxShadow": "inset 0 0 0 1px var(--color-border-emphasized)"
+                }
+              },
+              "variant:destructive": {
+                ":hover": {
+                  "boxShadow": "inset 0 0 0 1px var(--color-error)"
+                }
+              }
+            }
           }
         }
       }

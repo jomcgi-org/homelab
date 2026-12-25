@@ -1,6 +1,7 @@
 // Fails when the colours of the theme differ from the token source, when
 // sheetTheme.ts types a colour of its own, or when the compiled theme has a
-// colour that is no house colour or a text size under 14 px.
+// colour that is no house colour, a text size under 14 px or a component that
+// lost its house form.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -99,6 +100,33 @@ const sheetFaults = (css) => [
     .map(([, fault]) => fault),
   ...smallSizes(css),
 ];
+
+// [the rule, name, value] of each form that Astryx does not have by itself.
+const FORMS = [
+  [".astryx-skeleton", "opacity", "1"],
+  [".astryx-skeleton", "animation-name", "none"],
+  [
+    '.astryx-button[data-variant="secondary"]',
+    "box-shadow",
+    "inset 0 0 0 1px var(--color-border-emphasized)",
+  ],
+  [
+    '.astryx-button[data-variant="destructive"]',
+    "box-shadow",
+    "inset 0 0 0 1px var(--color-error)",
+  ],
+  ['.astryx-button[data-variant="ghost"]', "text-decoration", "underline"],
+];
+/** Each form that is not the last value of its rule. */
+function lostForms(css) {
+  const all = declarations(css);
+  return FORMS.filter(([rule, name, value]) => {
+    const last = all.findLast(
+      ([around, found]) => around.endsWith(` ${rule}`) && found === name,
+    );
+    return last?.[2] !== value;
+  }).map((form) => form.join(" "));
+}
 const typedIn = (script) => {
   const rest = script.replace(mixOf("\\$\\{\\w+\\}"), "");
   return [...scriptFaults(rest), ...otherMix(rest)];
@@ -165,6 +193,33 @@ test("the check of the compiled theme finds small text on a phone", () => {
   assert.equal(parts.length, 3);
   assert.equal(smallSizes(parts.slice(0, 2).join(phone)).length, 4);
 });
+
+test("the compiled theme has each house form", () => {
+  assert.deepEqual(lostForms(sheet), []);
+});
+
+for (const [rule, text, planted] of [
+  [".astryx-skeleton", "animation-name: none;", ""],
+  [".astryx-skeleton", "opacity: 1;", "opacity: 0.25;"],
+  [
+    '.astryx-button[data-variant="secondary"]',
+    "box-shadow: inset 0 0 0 1px var(--color-border-emphasized);",
+    "",
+  ],
+  [
+    '.astryx-button[data-variant="destructive"]',
+    "box-shadow: inset 0 0 0 1px var(--color-error);",
+    "box-shadow: none;",
+  ],
+  ['.astryx-button[data-variant="ghost"]', "text-decoration: underline;", ""],
+])
+  test(`the check of the forms finds ${rule} without ${text}`, () => {
+    const start = sheet.indexOf(`${rule} {`);
+    const faulty = sheet.slice(start).replace(text, planted);
+    const found = lostForms(sheet.slice(0, start) + faulty);
+    assert.equal(found.length, 1);
+    assert.ok(found[0].startsWith(rule));
+  });
 
 test("each name on the list still has a colour of Astryx", () => {
   const foreign = new Set(foreignColours(sheet).map(([name]) => name));
