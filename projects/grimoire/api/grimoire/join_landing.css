@@ -494,6 +494,11 @@
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
   }
+  @media (forced-colors: active) {
+    .hero h1 em {
+      background: none;
+    }
+  }
   .lede {
     grid-area: 3 / 1;
     max-width: 46ch;

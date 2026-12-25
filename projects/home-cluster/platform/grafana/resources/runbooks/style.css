@@ -656,12 +656,17 @@
     padding-inline: 0.12em;
     background: linear-gradient(
       to top,
-      transparent 0.1em,
-      var(--stroke) 0.1em 0.52em,
-      transparent 0.52em
+      transparent 0.165em,
+      var(--stroke) 0.165em 0.585em,
+      transparent 0.585em
     );
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
+  }
+  @media (forced-colors: active) {
+    .claim em {
+      background: none;
+    }
   }
   .claim + * {
     margin-top: calc(var(--u) * 4);
@@ -1273,6 +1278,11 @@
     );
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
+  }
+  @media (forced-colors: active) {
+    .hero h1 em {
+      background: none;
+    }
   }
   .lede {
     grid-area: 3 / 1;
