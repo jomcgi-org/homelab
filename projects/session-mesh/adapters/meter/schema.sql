@@ -58,6 +58,12 @@ CREATE TABLE IF NOT EXISTS mesh_meter_reservations (
 CREATE INDEX IF NOT EXISTS mesh_meter_expiry
     ON mesh_meter_reservations (expires_at, expires_submicro) WHERE NOT final;
 
+CREATE INDEX IF NOT EXISTS mesh_meter_account_paths
+    ON mesh_meter_reservations USING GIN (account_paths) WHERE NOT final;
+
+CREATE INDEX IF NOT EXISTS mesh_meter_jti_open
+    ON mesh_meter_reservations (jti) WHERE NOT final AND jti IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS mesh_meter_usage_events (
     usage_event_id TEXT PRIMARY KEY,
     attempt_id TEXT NOT NULL,

@@ -13,7 +13,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
@@ -247,5 +250,29 @@ func main() {
 	if admin != nil {
 		fmt.Printf("ADMIN %s\n", admin.Addr())
 	}
-	log.Fatal(rpc.Serve(listener))
+	if p, ok := s.store.(*postgresStore); ok {
+		err = servePostgres(rpc, listener, p)
+	} else {
+		err = rpc.Serve(listener)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+func servePostgres(rpc *grpc.Server, listener net.Listener, p *postgresStore) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	var workers sync.WaitGroup
+	workers.Go(func() { p.runSweeper(ctx, time.Second) })
+	workers.Go(func() {
+		<-ctx.Done()
+		rpc.GracefulStop()
+	})
+	err := rpc.Serve(listener)
+	stop()
+	workers.Wait()
+	if closeErr := p.db.Close(); err == nil {
+		return closeErr
+	}
+	return err
 }
