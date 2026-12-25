@@ -254,9 +254,9 @@ func TestThresholdLabelIsFree(t *testing.T) {
 		right bool
 		now   string
 	}{
-		"threshold": {thresholdGraph(t), "threshold 85 %", false, "92.93 %"},
-		"five":      {fiveGraph(t), "threshold 1 s", false, "1.757 s"},
-		"long":      {longGraph(t), "threshold 90 %", false, "91.48 %"},
+		"threshold":             {thresholdGraph(t), "threshold 85 %", false, "92.93 %"},
+		"five":                  {fiveGraph(t), "threshold 1 s", false, "1.757 s"},
+		"long":                  {longGraph(t), "threshold 90 %", false, "91.48 %"},
 		"no line at either end": {limit(steady(40), 3*time.Hour), "threshold 90 %", false, "40 %"},
 		"a series falls through the threshold": {
 			limit(func(m float64) float64 { return 91 - m*m/2800 }, 6*time.Hour), "threshold 90 %", true, "44.71 %",
