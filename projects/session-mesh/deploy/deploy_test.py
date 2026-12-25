@@ -131,6 +131,10 @@ def test_stage_3_live_applications_and_values():
             "port": 8080,
             "adminPort": 9901,
             "xffNumTrustedHops": 1,
+            "resources": {
+                "requests": {"cpu": "50m", "memory": "128Mi"},
+                "limits": {"cpu": "500m", "memory": "512Mi"},
+            },
         },
     }
     assert values["extensions"]["meter"] == {
