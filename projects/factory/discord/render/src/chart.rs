@@ -67,6 +67,9 @@ const NAME_GAP: f64 = 8.0;
 const STEPS: usize = 100_000;
 const TEXT_STEP: usize = 64;
 const LONGEST_TITLE: usize = 500;
+// A chart with more views than this gets no layout: each view repeats the work
+// for titles, names and config.
+const MOST_VIEWS: usize = 50;
 
 // The settings that give a channel something to show.
 const SHOWN: [&str; 3] = ["field", "datum", "aggregate"];
@@ -78,6 +81,19 @@ fn one_view(chart: &Value) -> bool {
         && !split
             .iter()
             .any(|key| chart["encoding"].get(key).is_some())
+}
+
+// count_views counts a view and those in it, and stops after MOST_VIEWS.
+fn count_views(view: &Value, count: &mut usize) {
+    *count += 1;
+    let lists = ["layer", "concat", "hconcat", "vconcat"].into_iter();
+    let lists = lists.filter_map(|key| view.get(key)?.as_array()).flatten();
+    for inner in lists.chain(view.get("spec")) {
+        if *count > MOST_VIEWS {
+            return;
+        }
+        count_views(inner, count);
+    }
 }
 
 // The one budget of a fit. After its end the fit reads nothing more, and what
@@ -113,6 +129,13 @@ impl Work {
 fn done(_steps: usize) {
     #[cfg(test)]
     tests::DONE.with(|done| done.set(done.get() + _steps));
+}
+
+// copied counts the bytes of a title that is made or copied, for the same test.
+fn copied(title: String) -> String {
+    #[cfg(test)]
+    tests::TEXT.with(|text| text.set(text.get() + title.len()));
+    title
 }
 
 // A view that draws a mark: the chart, or a layer with no layers in it.
@@ -217,15 +240,15 @@ impl<'a> Leaf<'a> {
         if !self.shows(channel) || self.get(channel, guide).is_some_and(Value::is_null) {
             return None;
         }
-        self.work.take(1 + LONGEST_TITLE / TEXT_STEP)?;
-        done(1 + LONGEST_TITLE / TEXT_STEP);
+        // A title has a field, a unit, and two copies of both.
+        self.work.take(4 * LONGEST_TITLE / TEXT_STEP)?;
         let Some(title) = self.get(channel, "title") else {
             let title = self.field_title(channel)?;
             let end = self.field_title(&format!("{channel}2"));
             return Some((
                 false,
                 match end {
-                    Some(end) if end != title => format!("{title}, {end}"),
+                    Some(end) if end != title => copied(format!("{title}, {end}")),
                     _ => title,
                 },
             ));
@@ -235,19 +258,20 @@ impl<'a> Leaf<'a> {
             Value::Array(lines) => {
                 let lines = lines.iter().take(LONGEST_TITLE).filter_map(Value::as_str);
                 let text = lines.flat_map(|line| std::iter::once('\n').chain(line.chars()));
-                Some((true, text.skip(1).take(LONGEST_TITLE + 1).collect()))
+                Some((true, copied(text.skip(1).take(LONGEST_TITLE + 1).collect())))
             }
             _ => None,
         }
     }
 
     fn field_title(&self, channel: &str) -> Option<String> {
-        let aggregate = self.text(channel, "aggregate");
+        let aggregate = self.text(channel, "aggregate").map(start);
+        let aggregate = aggregate.as_deref();
         if aggregate == Some("count") {
             return Some("Count of Records".into());
         }
         let field = start(self.text(channel, "field")?);
-        Some(if self.has(channel, "bin") {
+        Some(copied(if self.has(channel, "bin") {
             format!("{field} (binned)")
         } else if let Some(unit) = self.get(channel, "timeUnit").and_then(unit_title) {
             format!("{field} ({unit})")
@@ -255,20 +279,26 @@ impl<'a> Leaf<'a> {
             format!("{}{rest} of {field}", first.to_uppercase())
         } else {
             field
-        })
+        }))
     }
 }
 
-// start cuts a title that is longer than lines keeps, so that a long one is not
-// copied for each layer.
+// start cuts a text for a title that is longer than lines keeps, so that a long
+// one is not copied for each layer. Each line break in it becomes a newline.
 fn start(title: &str) -> String {
-    title.chars().take(LONGEST_TITLE + 1).collect()
+    let title: String = title.chars().take(LONGEST_TITLE + 1).collect();
+    copied(newlines(&title))
+}
+
+fn newlines(text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    text.replace(['\r', '\u{2028}', '\u{2029}'], "\n")
 }
 
 // unit_title writes a time unit as Vega-Lite does: year-month for yearmonth.
 fn unit_title(unit: &Value) -> Option<String> {
-    let unit = unit.get("unit").unwrap_or(unit).as_str()?;
-    let mut left = unit.strip_prefix("utc").unwrap_or(unit);
+    let unit = start(unit.get("unit").unwrap_or(unit).as_str()?);
+    let mut left = unit.strip_prefix("utc").unwrap_or(&unit);
     let mut parts = Vec::new();
     while let Some(part) = [
         "year", "quarter", "month", "week", "dayofyear", "day", "date", "hours", "minutes",
@@ -280,22 +310,21 @@ fn unit_title(unit: &Value) -> Option<String> {
         parts.push(part);
         left = &left[part.len()..];
     }
-    (!parts.is_empty()).then(|| parts.join("-"))
+    (!parts.is_empty()).then(|| copied(parts.join("-")))
 }
 
 // writes tells whether a transform can write a field. It returns None at the
 // end of the budget.
 fn writes(transform: &Value, field: &str, work: &Work) -> Option<bool> {
     let has = |key: &str| transform.get(key).is_some();
-    if ["filter", "sample", "extent"].into_iter().any(has) {
-        return Some(false);
-    }
     let known = [
         "calculate", "aggregate", "joinaggregate", "window", "bin", "timeUnit", "stack", "impute",
         "lookup", "flatten", "regression", "loess", "fold", "density", "quantile",
     ];
+    // Some of these have an extent too, so the transforms that write nothing come
+    // after them.
     if !known.into_iter().any(has) {
-        return Some(true);
+        return Some(!["filter", "sample", "extent"].into_iter().any(has));
     }
     // The names that these write when the chart gives none.
     let own = match field {
@@ -334,22 +363,27 @@ fn writes(transform: &Value, field: &str, work: &Work) -> Option<bool> {
 // into an expression, and an expression cannot hold a line break. This reads
 // the chart once, without its data.
 fn break_titles(value: &mut Value) {
-    let ends = |c: char| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}');
+    let split = |title: &mut Value| {
+        let lines = match &*title {
+            Value::Array(lines) => &lines[..],
+            line => std::slice::from_ref(line),
+        };
+        let lines: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
+        let lines = newlines(&lines.join("\n"));
+        if lines.contains('\n') {
+            *title = json!(lines.split('\n').collect::<Vec<_>>());
+        }
+    };
     if let Value::Array(items) = value {
         items.iter_mut().for_each(break_titles);
     }
     for (key, item) in value.as_object_mut().into_iter().flatten() {
         match (key.as_str(), &*item) {
             ("data" | "datasets" | "values", _) => {}
-            ("title", Value::String(_) | Value::Array(_)) => {
-                let lines = match &*item {
-                    Value::Array(lines) => &lines[..],
-                    line => std::slice::from_ref(line),
-                };
-                let lines: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
-                let lines = lines.join("\n").replace("\r\n", "\n");
-                if lines.contains(ends) {
-                    *item = json!(lines.split(ends).collect::<Vec<_>>());
+            ("title", Value::String(_) | Value::Array(_)) => split(item),
+            ("title", Value::Object(_)) => {
+                for key in ["text", "subtitle"] {
+                    item.get_mut(key).map(split);
                 }
             }
             _ => break_titles(item),
@@ -398,6 +432,7 @@ fn leaves<'a>(chart: &'a Value, work: &'a Work) -> Vec<Leaf<'a>> {
 
 // each_view changes the chart and each of its layers.
 fn each_view(view: &mut Value, change: &mut impl FnMut(&mut Value)) {
+    done(1);
     change(view);
     let layers = view.get_mut("layer").and_then(Value::as_array_mut);
     for layer in layers.into_iter().flatten() {
@@ -405,16 +440,29 @@ fn each_view(view: &mut Value, change: &mut impl FnMut(&mut Value)) {
     }
 }
 
+// configures tells whether a block of config changes the axes of a channel.
+fn configures(key: &str, channel: &str) -> bool {
+    done(1);
+    let others = match channel {
+        "x" => ["axisY", "axisLeft", "axisRight"],
+        _ => ["axisX", "axisTop", "axisBottom"],
+    };
+    key.starts_with("axis") && !others.iter().any(|other| key.starts_with(other))
+}
+
+fn config(chart: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    chart["config"].as_object().into_iter().flatten()
+}
+
 // x_axes changes the settings that the chart gives to its x axes, in each view
 // and in config.
 fn x_axes(chart: &mut Value, work: &Work, change: impl Fn(&mut Map<String, Value>)) {
-    if work.take(work.views.get()).is_none() {
+    if work.take(work.views.get() + config(chart).count()).is_none() {
         return;
     }
-    done(work.views.get());
     let config = chart.get_mut("config").and_then(Value::as_object_mut);
     for (key, axis) in config.into_iter().flatten() {
-        if key.starts_with("axis") && !key.starts_with("axisY") {
+        if configures(key, "x") {
             axis.as_object_mut().map(&change);
         }
     }
@@ -479,9 +527,19 @@ pub fn fit(chart: &mut Value) {
 
 fn fit_within(chart: &mut Value, work: &Work) {
     break_titles(chart);
+    let mut views = 0;
+    count_views(chart, &mut views);
+    if views > MOST_VIEWS {
+        house_config(part(chart, "config"));
+        return;
+    }
     if !one_view(chart) {
         return;
     }
+    // The fit always goes over the views two times: for their sizes, and for the
+    // places of the legends. It goes once over config.
+    work.views.set(views);
+    work.take(2 * views + config(chart).count());
     let width = chart["width"].as_f64().unwrap_or(LAYOUT_WIDTH);
     let width = width.min(LAYOUT_WIDTH);
     // The width counts the axes, the legend and the padding. The height is
@@ -502,13 +560,7 @@ fn fit_within(chart: &mut Value, work: &Work) {
     }
     // A word that is wider than the image ends with an ellipsis.
     *part(part(part(chart, "config"), "title"), "limit") = json!(room);
-    // The fit always goes over the views two times: here, and in fit_legends
-    // for the places of the legends. The budget has the steps for both, because
-    // a request holds fewer than 22,000 views.
     each_view(chart, &mut |view| {
-        work.take(2);
-        done(2);
-        work.views.set(work.views.get() + 1);
         house_sizes(view);
         // A layer takes the width of the chart.
         view.as_object_mut().map(|view| view.remove("width"));
@@ -537,7 +589,8 @@ fn fit_within(chart: &mut Value, work: &Work) {
     let height = height.max(HEIGHT);
     wrap_titles(chart, "y", "axis", height, Y_TITLE_LINES, work);
     *part(part(part(chart, "config"), "axisY"), "titleLimit") = json!(Y_TITLE);
-    let (left, right) = y_axes(chart, work);
+    let own = config_labels(chart, work);
+    let (left, right) = y_axes(chart, own.contains(&"y"), work);
     let plot = (room - left - right).max(table::MIN_TEXT);
     let title = wrap_titles(chart, "x", "axis", plot, usize::MAX, work);
     let mut limit = plot;
@@ -553,7 +606,9 @@ fn fit_within(chart: &mut Value, work: &Work) {
         *part(part(part(chart, "config"), "axisX"), "titleAnchor") = json!(anchor);
     }
     *part(part(part(chart, "config"), "axisX"), "titleLimit") = json!(limit);
-    stand_names(chart, plot, work);
+    if !own.contains(&"x") {
+        stand_names(chart, plot, work);
+    }
     fit_legends(chart, [left, plot, right], work);
 }
 
@@ -581,6 +636,7 @@ fn house_config(config: &mut Value) {
         }
     };
     for (key, block) in config.as_object_mut().into_iter().flatten() {
+        done(1);
         if key.starts_with("axis") {
             hold(block, &theme::VEGA_LITE[key]);
         } else if key == "style" {
@@ -678,9 +734,9 @@ fn wrap_titles(
             .map(|(_, title)| title.as_str())
             .take(LONGEST_TITLE)
             .collect();
-        let whole = start(&whole.join(", "));
+        let whole = start(&copied(whole.join(", ")));
         for title in titles.iter_mut().flatten() {
-            title.1.clone_from(&whole);
+            title.1 = copied(whole.clone());
         }
     }
     // Views that share a title need its lines once.
@@ -690,15 +746,19 @@ fn wrap_titles(
         .map(|title| {
             let (_, title) = title.as_ref()?;
             if last.0 != *title {
-                last = (title.clone(), lines(title, room, size, most));
+                last = (copied(title.clone()), lines(title, room, size, most));
             }
+            work.take(last.1.len())?;
+            done(last.1.len());
             Some(last.1.clone())
         })
         .collect();
+    if work.spent() {
+        return room;
+    }
     let widths = wrapped.iter().flatten().flatten();
     let widest = widths.map(|line| table::text_width(line)).fold(0.0, f64::max);
     if wrapped.iter().flatten().any(|lines| lines.len() > 1) {
-        done(work.views.get());
         set_titles(chart, channel, &mut wrapped.into_iter());
     }
     widest
@@ -720,7 +780,7 @@ fn set_titles(
     }?;
     match view.pointer_mut(&format!("/encoding/{channel}")) {
         Some(Value::Object(shown)) => {
-            shown.insert("title".into(), json!(title));
+            shown.insert("title".into(), title.into());
             None
         }
         _ => Some(title),
@@ -730,7 +790,7 @@ fn set_titles(
 // y_axes estimates the width of the y axes at the left and at the right of the
 // plot. Layers with their own scales have an axis each: the first stands at the
 // left, and the others at the right.
-fn y_axes(chart: &Value, work: &Work) -> (f64, f64) {
+fn y_axes(chart: &Value, own_labels: bool, work: &Work) -> (f64, f64) {
     let leaves = leaves(chart, work);
     let shown: Vec<&Leaf> = leaves
         .iter()
@@ -743,6 +803,9 @@ fn y_axes(chart: &Value, work: &Work) -> (f64, f64) {
     };
     let (mut left, mut right) = (0.0, 0.0);
     for (n, axis) in axes.into_iter().filter(|axis| !axis.is_empty()).enumerate() {
+        if work.spent() {
+            break;
+        }
         let title = axis.iter().filter_map(|leaf| leaf.title("y", "axis")).next();
         let title = title.map_or(0.0, |(_, title)| {
             TITLE_GAP + TITLE_LINE * title.split('\n').count() as f64
@@ -751,7 +814,7 @@ fn y_axes(chart: &Value, work: &Work) -> (f64, f64) {
             let mut axes = axis.iter().filter_map(|leaf| leaf.get("y", "axis")?.get(key));
             axes.next()
         };
-        let labels = if setting("labelExpr").is_some() || config_labels(chart) {
+        let labels = if own_labels || setting("labelExpr").is_some() {
             LONGEST_NAME
         } else {
             let labels = axis.iter().map(|leaf| labels(leaf, work));
@@ -772,11 +835,15 @@ fn y_axes(chart: &Value, work: &Work) -> (f64, f64) {
     (left, right)
 }
 
-// config_labels tells whether config makes the labels of an axis.
-fn config_labels(chart: &Value) -> bool {
-    let config = chart["config"].as_object().into_iter().flatten();
-    let mut axes = config.filter(|(key, _)| key.starts_with("axis"));
-    axes.any(|(_, axis)| axis.get("labelExpr").is_some())
+// config_labels returns the channels whose axes get their labels from config:
+// both at the end of the budget.
+fn config_labels(chart: &Value, work: &Work) -> Vec<&'static str> {
+    let paid = work.take(2 * config(chart).count()).is_some();
+    let makes = |channel: &&str| {
+        let mut axes = config(chart).filter(|(key, _)| configures(key, channel));
+        !paid || axes.any(|(_, axis)| axis.get("labelExpr").is_some())
+    };
+    ["x", "y"].into_iter().filter(makes).collect()
 }
 
 // labels estimates the width of the labels that a view needs on the y axis.
@@ -819,7 +886,7 @@ fn stand_names(chart: &mut Value, plot: f64, work: &Work) {
         let axis = leaf.get("x", "axis");
         axis.is_some_and(|axis| axis.get("labelExpr").is_some())
     };
-    if config_labels(chart) || leaves.iter().any(made) {
+    if leaves.iter().any(made) {
         return;
     }
     let level = match names(&leaves.iter().collect::<Vec<_>>(), "x", work) {
@@ -935,6 +1002,7 @@ mod tests {
 
     thread_local! {
         pub static DONE: Cell<usize> = const { Cell::new(0) };
+        pub static TEXT: Cell<usize> = const { Cell::new(0) };
     }
 
     fn fitted(mut chart: Value) -> Value {
@@ -1158,9 +1226,14 @@ mod tests {
             assert_eq!(fitted(own)["layer"][0]["encoding"]["x"]["title"], two);
         }
         // Vega-Lite makes this title from the field.
-        let mut chart = bars(&["a"], "n");
-        chart["encoding"]["x"] = json!({"field": title, "type": "quantitative"});
-        assert_eq!(fitted(chart)["encoding"]["x"]["title"], two);
+        for field in [title, "Duration\r\n(minutes)", "Duration\r(minutes)"] {
+            let mut chart = bars(&["a"], "n");
+            chart["encoding"]["x"] = json!({"field": field, "type": "quantitative"});
+            chart["title"] = json!({"text": field, "subtitle": [field]});
+            let chart = fitted(chart);
+            assert_eq!(chart["encoding"]["x"]["title"], two);
+            assert_eq!(chart["title"], json!({"text": two, "subtitle": two}));
+        }
         // The long line wraps, and the short one stays.
         let long = "Average duration of a run of the weekly restore of the archive";
         let chart = fitted(bars(&["a"], &format!("{long}\n(minutes)")));
@@ -1252,6 +1325,8 @@ mod tests {
             (json!({"impute": "n", "key": "job", "keyvals": ["a"]}), "job"),
             (json!({"regression": "job", "on": "n"}), "job"),
             (json!({"timeUnit": "year", "field": "n", "as": "job"}), "job"),
+            (json!({"regression": "job", "on": "n", "extent": [0, 9]}), "job"),
+            (json!({"density": "n", "extent": [0, 9]}), "value"),
             (json!({"pivot": "key", "value": "n"}), "job"),
             (json!({"new": 1}), "job"),
         ] {
@@ -1259,6 +1334,8 @@ mod tests {
         }
         for (transform, field) in [
             (json!({"filter": "datum.n > 0"}), "job"),
+            (json!({"sample": 9}), "job"),
+            (json!({"extent": "n", "param": "job"}), "job"),
             (json!({"calculate": "1", "as": "other"}), "job"),
             (json!({"calculate": "1", "as": "other"}), "value"),
             (json!({"fold": ["n"]}), "job"),
@@ -1310,52 +1387,137 @@ mod tests {
         }
     }
 
-    // A fit counts its steps in DONE where it makes them, apart from the budget.
     #[test]
-    fn the_work_of_a_fit_has_a_bound() {
-        let steps = |mut chart: Value| {
-            assert!(chart.to_string().len() <= crate::LIMIT);
-            let work = Work::new();
-            DONE.set(0);
-            fit_within(&mut chart, &work);
-            assert!(DONE.get() <= STEPS, "{} steps", DONE.get());
-            (chart, work.spent())
+    fn a_chart_of_many_views_gets_no_layout() {
+        let config = json!({"axisLeft": {"labelLimit": 400, "titleFontSize": 28}});
+        let own = |count: usize| {
+            let long = "word ".repeat(40);
+            let axis = json!({"labelFontSize": 28, "title": "a\nb"});
+            let mark = json!({"encoding": {"x": {"title": long, "axis": axis}}});
+            json!({"width": 600, "config": config, "layer": vec![mark; count - 1]})
         };
-        // A list that no name can come from, in many layers.
-        let list = json!({"values": [{"a": vec![0; 15_000]}]});
-        let y = json!({"y": {"field": "a", "type": "nominal"}});
-        let layers = vec![json!({}); 11_000];
-        let (chart, _) = steps(json!({"encoding": y, "data": list, "layer": layers}));
-        assert_eq!(chart["height"], json!({ "step": STEP }));
+        let fits = fitted(own(MOST_VIEWS));
+        assert_eq!(fits["width"], LAYOUT_WIDTH);
+        assert_eq!(fits["layer"][0]["encoding"]["x"]["axis"], json!({}));
+        // The passes that go over the chart one time still run.
+        let mut kept = own(MOST_VIEWS + 1);
+        kept["config"]["axisLeft"] = json!({"labelLimit": LONGEST_NAME});
+        for layer in kept["layer"].as_array_mut().unwrap() {
+            layer["encoding"]["x"]["axis"]["title"] = json!(["a", "b"]);
+        }
+        assert_eq!(fitted(own(MOST_VIEWS + 1)), kept);
+        let views = |view: Value| {
+            let mut count = 0;
+            count_views(&view, &mut count);
+            count
+        };
+        let group = json!({"layer": [{}, {}]});
+        assert_eq!(views(json!({"layer": [group, {}], "encoding": {}})), 5);
+        assert_eq!(views(json!({"spec": {"concat": [group, {"hconcat": [{}]}]}})), 7);
+        assert_eq!(views(json!({"vconcat": vec![group; 9_000]})), MOST_VIEWS + 1);
+    }
+
+    // The requests of 64 KB that repeat much work for each view, or for each
+    // key of config, each with its count of layers.
+    fn hostile() -> Vec<(&'static str, Value, usize)> {
+        let layers = |count: usize| vec![json!({}); count];
+        let names = |values: Value, y: Value, count: usize| {
+            json!({"encoding": {"y": y}, "data": {"values": values}, "layer": layers(count)})
+        };
+        let nominal = |field: &str| json!({"field": field, "type": "nominal"});
+        let every = |shown: &Value| -> Value {
+            let channels = ["x", "y"].into_iter().chain(LEGENDS);
+            channels.map(|name| (name.to_string(), shown.clone())).collect::<Map<_, _>>().into()
+        };
+        let titled = |shown: Value, count: usize| {
+            json!({"encoding": every(&shown), "layer": layers(count)})
+        };
+        let mut found = Vec::new();
+        for count in [49, 2_900] {
+            let unit = "day".repeat(18_600);
+            let y = json!({"y": {"field": "a", "timeUnit": unit}});
+            found.push(("unit", json!({"encoding": y, "layer": layers(count)}), count));
+            let y = json!({"y": {"field": "a", "aggregate": unit}});
+            found.push(("aggregate", json!({"encoding": y, "layer": layers(count)}), count));
+        }
+        for count in [49, 4_300] {
+            let lines = json!({"field": "a", "title": vec![""; 250]});
+            found.push(("lines", titled(lines, count), count));
+        }
+        for count in [49, 3_000] {
+            let keys = 40_000 / 12;
+            let config = (0..keys).map(|key| (format!("axis{key:04}"), json!({})));
+            let config = Value::from(config.collect::<Map<_, _>>());
+            let layer = json!({"encoding": {"y": {"field": "a"}}});
+            let layers = if count == 49 { vec![layer; count] } else { layers(count) };
+            let resolve = json!({"scale": {"y": "independent"}});
+            let chart = json!({"config": config, "resolve": resolve, "layer": layers,
+                "encoding": {"y": {"field": "a"}}});
+            found.push(("config", chart, count));
+        }
+        // A list that no name can come from.
+        for count in [49, 11_000] {
+            let list = json!([{"a": vec![0; 15_000]}]);
+            found.push(("list", names(list, nominal("a"), count), count));
+        }
         // Layers with no rows, in views that each have every channel.
-        let channels = ["x", "y"].into_iter().chain(LEGENDS);
-        let encoding: Map<String, Value> =
-            channels.map(|name| (name.to_string(), json!({"field": "a"}))).collect();
-        for depth in [1, 20, 40] {
-            let room = 65_000 - depth * (json!(encoding).to_string().len() + 26);
-            let mut view = json!({"encoding": encoding, "layer": vec![json!({}); room / 3]});
+        let encoding = every(&json!({"field": "a"}));
+        for (depth, count) in [(1, 49), (40, 9), (1, 21_000), (20, 17_000), (40, 13_000)] {
+            let mut view = json!({"encoding": encoding, "layer": layers(count)});
             for _ in 1..depth {
                 view = json!({"encoding": encoding, "layer": [view]});
             }
             view["data"] = json!({"values": []});
-            assert!(steps(view).1);
+            found.push(("nested", view, count));
         }
-        // Names, fields and lists that are long, and are read again and again.
+        // Names, fields and lists that are long.
         let long = "x".repeat(25_000);
-        let y = json!({"y": {"field": long, "type": "nominal"}});
-        let rows = vec![json!({}); 4_000];
-        steps(json!({"encoding": y, "data": {"values": rows}, "layer": vec![json!({}); 500]}));
-        let y = json!({"y": {"field": "a"}, "x": {"field": "a", "title": long}});
-        steps(json!({"encoding": y, "layer": vec![json!({}); 9_000]}));
-        let made = json!([{"flatten": vec!["b"; 6_000]}]);
-        let y = json!({"y": {"field": "a", "type": "nominal"}});
-        steps(json!({"encoding": y, "transform": made, "layer": vec![json!({}); 9_000]}));
-        let color = json!({"color": {"field": "a", "condition": vec![json!({}); 9_000]}});
-        steps(json!({"encoding": color, "layer": vec![json!({}); 100]}));
+        for count in [49, 500] {
+            let rows = json!(vec![json!({}); 4_000]);
+            found.push(("field", names(rows, nominal(&long), count), count));
+            let rows = json!([{"a": long}, {"a": format!("{long}y")}]);
+            found.push(("name", names(rows, nominal("a"), count), count));
+            found.push(("title", titled(json!({"field": "a"}), count), count));
+            let mut chart = names(json!([]), nominal("a"), count);
+            chart["transform"] = json!([{"flatten": vec!["b"; 6_000]}]);
+            found.push(("flatten", chart, count));
+            let color = json!({"color": {"field": "a", "condition": vec![json!({}); 9_000]}});
+            found.push(("condition", json!({"encoding": color, "layer": layers(count)}), count));
+        }
+        found
+    }
+
+    // A fit counts what it does at the place of the work, apart from the budget:
+    // in DONE each view, key of config, row, lookup and line, and in TEXT the
+    // bytes of each title that it makes or copies.
+    #[test]
+    fn the_work_of_a_fit_has_a_bound() {
+        let steps = |name: &str, mut chart: Value| {
+            let size = chart.to_string().len();
+            assert!(size <= crate::LIMIT, "{name}: {size} bytes");
+            let work = Work::new();
+            (DONE.set(0), TEXT.set(0));
+            let start = std::time::Instant::now();
+            fit_within(&mut chart, &work);
+            assert!(start.elapsed().as_secs_f64() < 1.0, "{name}");
+            let steps = DONE.get() + TEXT.get() / TEXT_STEP;
+            assert!(steps <= STEPS, "{name}: {steps} steps");
+            let size = chart.to_string().len();
+            assert!(size <= 1 << 20, "{name}: {size} bytes after the fit");
+            (chart, work.spent())
+        };
+        for (name, chart, count) in hostile() {
+            let (chart, _) = steps(name, chart);
+            let fits = count < MOST_VIEWS;
+            assert_eq!(chart.get("width").is_some(), fits, "{name} {count}");
+            if fits && name == "list" {
+                assert_eq!(chart["height"], json!({ "step": STEP }));
+            }
+        }
         // A common chart keeps its names.
         let row = |n: usize| json!({"j": n % 5, "n": n, "s": n % 2});
         let rows: Vec<Value> = (0..2_000).map(row).collect();
-        let (chart, spent) = steps(json!({
+        let (chart, spent) = steps("common", json!({
             "data": {"values": rows},
             "encoding": {"y": {"field": "j", "type": "nominal"}, "color": {"field": "s"}},
             "layer": [
@@ -1377,9 +1539,9 @@ mod tests {
             fitted(json!({"data": {"values": rows}, "layer": vec![view.clone(); count]}))
         };
         assert_eq!(layers(2)["height"], HEIGHT);
-        assert_eq!(layers(1015)["height"], json!({ "step": STEP }));
-        let row = json!({"": "x".repeat(30_000)});
-        let long = json!({"data": {"values": [row]}, "layer": vec![view; 1000]});
+        assert_eq!(layers(49)["height"], json!({ "step": STEP }));
+        let row = json!({"": "x".repeat(150_000)});
+        let long = json!({"data": {"values": [row]}, "layer": vec![view; 49]});
         assert_eq!(fitted(long)["height"], json!({ "step": STEP }));
     }
 
@@ -1439,8 +1601,28 @@ mod tests {
         let many = ["January", "February", "March", "April", "May", "June", "July", "August"];
         let mut chart = bars(&many, "n");
         chart["encoding"]["x"] = json!({"field": "name", "type": "ordinal", "axis": level});
-        chart["config"] = json!({"axisX": {"labelExpr": "slice(datum.label, 0, 3)"}});
-        assert_eq!(fitted(chart)["encoding"]["x"]["axis"], level);
+        for (block, axis) in [
+            ("axis", &level),
+            ("axisX", &level),
+            ("axisBand", &level),
+            // These are for the other axis.
+            ("axisY", &json!({})),
+            ("axisYQuantitative", &json!({})),
+            ("axisLeft", &json!({})),
+            ("axisRight", &json!({})),
+        ] {
+            let mut chart = chart.clone();
+            chart["config"] = json!({block: {"labelExpr": "slice(datum.label, 0, 3)"}});
+            assert_eq!(&fitted(chart)["encoding"]["x"]["axis"], axis, "{block}");
+        }
+        for (block, columns) in [("axisY", 1), ("axisX", 2), ("axisTop", 2), ("axisBottom", 2)] {
+            let names = ["Mermaid", "Vega-Lite"];
+            let mut chart = bars(&names, "n");
+            chart["encoding"]["color"] = chart["encoding"]["y"].clone();
+            chart["encoding"]["y"] = json!({"field": "n", "type": "quantitative"});
+            chart["config"] = json!({block: {"labelExpr": "datum.label"}});
+            assert_eq!(fitted(chart)["config"]["legend"]["columns"], columns, "{block}");
+        }
     }
 
     #[test]
