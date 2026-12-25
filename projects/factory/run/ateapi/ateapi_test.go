@@ -219,3 +219,44 @@ func TestListActorTemplatesWireFormat(t *testing.T) {
 		t.Fatalf("unexpected ActorTemplate wire fields: %v", seen)
 	}
 }
+
+func TestActorLifecycleWireFormat(t *testing.T) {
+	if Control_SuspendActor_FullMethodName != "/substrate.ateapi.v1.Control/SuspendActor" ||
+		Control_ResumeActor_FullMethodName != "/substrate.ateapi.v1.Control/ResumeActor" {
+		t.Fatal("unexpected actor lifecycle RPC name")
+	}
+	if DurabilityMode_DURABILITY_MODE_UNSPECIFIED != 0 || DurabilityMode_DURABILITY_MODE_SYNCHRONOUS != 1 {
+		t.Fatal("unexpected durability values")
+	}
+	ref := &ObjectRef{Name: "n"}
+	// Decode independent wire fixtures so renumbering a field breaks the test.
+	for _, tc := range []struct {
+		wire []byte
+		want proto.Message
+	}{
+		{
+			// actor=1, options=2 with mode=1, version=2, uid=3.
+			[]byte{0x0a, 3, 0x12, 1, 'n', 0x12, 7, 0x08, 2, 0x10, 7, 0x1a, 1, 'u'},
+			&SuspendActorRequest{Actor: ref, Options: &SuspendOptions{
+				Mode: DurabilityMode_DURABILITY_MODE_ASYNCHRONOUS, Version: 7, Uid: "u",
+			}},
+		},
+		{
+			// actor=1, options=2 with version=1, uid=2.
+			[]byte{0x0a, 3, 0x12, 1, 'n', 0x12, 5, 0x08, 7, 0x12, 1, 'u'},
+			&ResumeActorRequest{Actor: ref, Options: &ResumeActorRequest_Options{Version: 7, Uid: "u"}},
+		},
+		{
+			// actor=1, status=5, assignment=2 with pod=4, epoch=8, activation=11.
+			[]byte{0x0a, 12, 0x2a, 10, 0x12, 8, 0x22, 1, 'p', 0x40, 9, 0x5a, 1, 'a'},
+			&SuspendActorResponse{Actor: &Actor{Status: &ActorStatus{WorkerAssignment: &WorkerAssignment{
+				WorkerPodUid: "p", WorkerEpoch: 9, ActorActivationUid: "a",
+			}}}},
+		},
+	} {
+		got := tc.want.ProtoReflect().New().Interface()
+		if err := proto.Unmarshal(tc.wire, got); err != nil || !proto.Equal(got, tc.want) {
+			t.Errorf("%T: got %v, %v, want %v", tc.want, got, err, tc.want)
+		}
+	}
+}

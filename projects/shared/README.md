@@ -1,6 +1,7 @@
 # shared
 
 Shared assets include the `factory-library` Helm chart and the `go/tokenbroker` Go packages.
+[`design-system`](design-system/README.md) holds the house colour tokens, their gates and the files generated from them.
 
 ## go/tokenbroker
 

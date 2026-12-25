@@ -1,0 +1,44 @@
+# The design tokens, their gates and their generators. Hand-maintained.
+# gazelle:ignore
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
+
+js_library(
+    name = "tools",
+    srcs = [
+        "tools/checks.mjs",
+        "tools/colour.mjs",
+        "tools/emit.mjs",
+        "tools/gates.mjs",
+        "tools/search.mjs",
+        "tools/solve.mjs",
+        "tools/solver.mjs",
+    ],
+)
+
+# The colour maths, and one bad value for each gate.
+js_test(
+    name = "selftest",
+    data = [":tools"],
+    entry_point = "tools/selftest.mjs",
+)
+
+# Fails when a checked-in token misses the floor of a hard gate.
+js_test(
+    name = "gates_test",
+    args = ["--check"],
+    data = [
+        "tokens/tokens.json",
+        ":tools",
+    ],
+    entry_point = "tools/gates.mjs",
+)
+
+# Fails when a file in tokens/ differs from a fresh run, or has no generator.
+js_test(
+    name = "drift_test",
+    data = [
+        "seed.json",
+        ":tools",
+    ] + glob(["tokens/**"]),
+    entry_point = "tools/drift.mjs",
+)

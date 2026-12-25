@@ -540,3 +540,134 @@ func TestPostgresCommittedFinalReplay(t *testing.T) {
 	s := postgresServer(t, dsn, funded(1, 100))
 	checkFinalReplay(t, s, func() *server { return postgresServer(t, dsn) })
 }
+
+// A snapshot runs its own full sweep. Inspect the stored rows directly.
+func assertExpired(t *testing.T, db *sql.DB, id string, want bool) {
+	t.Helper()
+	var final, expired bool
+	if err := db.QueryRow("SELECT final,expired FROM mesh_meter_reservations WHERE request_id=$1", id).Scan(&final, &expired); err != nil {
+		t.Fatal(err)
+	}
+	if final != want || expired != want {
+		t.Fatalf("%s: final=%t, expired=%t, want both %t", id, final, expired, want)
+	}
+}
+
+func TestPostgresReserveScopesExpiry(t *testing.T) {
+	root, other, budget := funded(1, 1), funded(1, 100), funded(1, 100)
+	other.Subjects[0].Id = "t_02"
+	budget.UnitKind = "execution_budget"
+	s := postgresServer(t, postgresDSN(t), root, funded(2, 10), other, budget)
+	db := s.store.(*postgresStore).db
+	now := time.Unix(1000, 123456789)
+	s.now = func() time.Time { return now }
+	child := request("child")
+	child.Subjects = path(2)
+	r := mustReserve(t, s, child, 1)
+	for _, id := range []string{"locked", "unrelated"} {
+		q := request(id)
+		q.Subjects, q.MinUnits = other.Subjects, 10
+		mustReserve(t, s, q, 10)
+	}
+	q := request("budget")
+	q.UnitKind, q.Jti = budget.UnitKind, proto.String("shared")
+	mustReserve(t, s, q, 10)
+
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("SELECT 1 FROM mesh_meter_reservations WHERE request_id='locked' FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	now = r.ExpiresAt.AsTime()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	// The child's hold consumes all of the shared parent's balance.
+	if _, err := s.Reserve(ctx, request("parent")); err != nil {
+		t.Fatal(err)
+	}
+	assertExpired(t, db, "child", true)
+	assertExpired(t, db, "locked", false)
+	assertExpired(t, db, "unrelated", false)
+	assertExpired(t, db, "budget", false)
+
+	// A JTI spans unit kinds. Its expired hold must commit even if the
+	// parent has no credits left for the new request.
+	next := request("cross-unit")
+	next.Jti = q.Jti
+	_, err = s.Reserve(ctx, next)
+	checkCode(t, err, codes.ResourceExhausted)
+	assertExpired(t, db, "budget", true)
+	assertExpired(t, db, "parent", false)
+	assertExpired(t, db, "unrelated", false)
+}
+
+func TestPostgresSweepBatchSkipsLocked(t *testing.T) {
+	s := postgresServer(t, postgresDSN(t), funded(1, 1000))
+	p := s.store.(*postgresStore)
+	base := time.Now().Add(-time.Hour)
+	s.now = func() time.Time { return base }
+	for _, id := range []string{"a", "b", "c"} {
+		q := request(id)
+		q.Jti, q.MinUnits = proto.String("token"), 100
+		mustReserve(t, s, q, 100)
+	}
+	live := request("live")
+	live.TtlSeconds, live.MinUnits = 7200, 100
+	mustReserve(t, s, live, 100)
+
+	tx, err := p.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var locked string
+	if err := tx.QueryRow("SELECT request_id FROM mesh_meter_reservations WHERE request_id <> 'live' ORDER BY reservation_id LIMIT 1 FOR UPDATE").Scan(&locked); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := p.sweepBatch(ctx, time.Now(), 1); err != nil {
+		t.Fatal(err)
+	}
+	assertExpired(t, p.db, locked, false)
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := p.db.QueryRowContext(ctx, "SELECT count(*) FROM mesh_meter_reservations WHERE expired").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("batch expired %d rows, want 1", n)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.runSweeper(ctx, 10*time.Millisecond)
+	}()
+	defer func() { cancel(); <-done }()
+	waitFor := func(want int) {
+		t.Helper()
+		for count() != want {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("waiting for %d expired rows: %v", want, ctx.Err())
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}
+	waitFor(2)
+	assertExpired(t, p.db, locked, false)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(3)
+	assertExpired(t, p.db, "live", false)
+	if got := s.reconcile(); got.Balances[rootKey] != "900" || got.ActiveReservations != 1 {
+		t.Fatalf("unexpected balances after sweep: %+v", got)
+	}
+}
