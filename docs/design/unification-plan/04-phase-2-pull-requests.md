@@ -385,7 +385,14 @@ The servers share one atespace today, and the model names the server in the call
 
 The rule of HOME-1936 gives the MCP servers of a pool only to the server that an atespace is named for. Its text in `projects/bosun/ARCHITECTURE.md` changes for `bosun-artifacts` only, and one new invariant records the binding. `personal-mcp` keeps its rule, and the statement of `HOME-1936-1` does not change.
 
-Rulings of the design lead: a token names one place; a turn in a server never writes to `private/`; each server gets a storage limit before a turn gets the tools (HOME-2678).
+Rulings of the design lead:
+
+- A token names one place: a folder and a channel.
+- The bridge signs the folder of a server only for a channel that each member of that server can read at the start of the turn. For each other channel, a private thread, a direct message and a channel that it does not know, it signs `private`.
+- The model keeps one choice. With `private: true`, a call works in `private/` of the channel of the token.
+- Each server gets a storage limit before a turn gets the tools (HOME-2678).
+
+The two pull requests are #10978 (the service) and #10979 (the bridge and the invariant `HOME-2675-1`). An independent security review reads both before they land.
 
 `HOME-2535-1` can stay true, because it forbids Claude Code's built-in tools. If the builder must change its text or a live test, Joe approves that head.
 
