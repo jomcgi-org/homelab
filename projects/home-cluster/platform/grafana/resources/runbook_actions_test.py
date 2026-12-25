@@ -48,7 +48,8 @@ def test_reviewed_actions_on_alert_pages(monkeypatch):
                     response = conn.getresponse()
                     assert response.status == 200
                     parser = Forms()
-                    page = response.read().decode()
+                    # The style in the head has the selectors of each state.
+                    page = response.read().decode().split("</head>")[1]
                     assert "<h2>Current check</h2>" in page
                     assert "<h2>Past hour</h2>" in page
                     assert 'data-load="failed"' not in page
