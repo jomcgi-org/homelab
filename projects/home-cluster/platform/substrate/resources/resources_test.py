@@ -924,11 +924,12 @@ _FORK_OBJECTS = {
     ("CiliumNetworkPolicy", "ate-system", "code-runner-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-code-runner-provision"),
     ("Job", "ate-system", "code-runner-provision-1"),
-    ("Job", "ate-system", "code-runner-provision-4"),
     ("Job", "ate-system", "code-runner-provision-10"),
+    ("Job", "ate-system", "code-runner-provision-11"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
     ("Job", "ate-system", "factory-v2-fork-provision-20"),
+    ("Job", "ate-system", "substrate-v110-fork-drain"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1040,6 +1041,41 @@ def test_gvisor_fork_slice_is_wired() -> None:
         for c in pod["containers"]
     )
     assert max(init, main) <= 256
+
+
+def test_v110_fork_drain_runs_before_the_sync_under_live_policies() -> None:
+    # ActorStatus.fork moved to another protobuf field in v1.1.0, so the fork
+    # objects must go while the old API server serves (gvisor-fork/v110-drain-job.yaml).
+    docs = _docs()
+    job = _one(docs, "Job", "substrate-v110-fork-drain")
+    assert job["metadata"]["annotations"] == {
+        "argocd.argoproj.io/hook": "PreSync",
+        "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
+    }
+    pod = job["spec"]["template"]
+    # These two policies are live before this sync. A policy of its own is not.
+    labels = pod["metadata"]["labels"]
+    egress = _one(docs, "CiliumNetworkPolicy", "factory-v2-fork-provision")["spec"]
+    assert egress["endpointSelector"]["matchLabels"] == labels
+    admit = _one(
+        docs, "CiliumNetworkPolicy", "ate-api-server-factory-v2-fork-provision"
+    )["spec"]
+    (rule,) = admit["ingress"]
+    assert rule["fromEndpoints"] == [{"matchLabels": labels}]
+    # The new CLI is the build of the control plane that this sync rolls out.
+    clis = {
+        v["name"]: v["image"]["reference"]
+        for v in pod["spec"]["volumes"]
+        if "image" in v
+    }
+    provision = _one(docs, "Job", "factory-v2-fork-provision-20")
+    (current,) = [
+        v["image"]["reference"]
+        for v in provision["spec"]["template"]["spec"]["volumes"]
+        if v["name"] == "cli"
+    ]
+    assert clis["cli-new"] == current
+    assert f":{_FORK_TAG}@" not in clis["cli-old"]
 
 
 def test_engine_provisioning_is_not_wired() -> None:
@@ -1407,6 +1443,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
     for job_name, cli_tag in (
         ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-10", _FORK_TAG),
+        ("code-runner-provision-11", _FORK_TAG),
         ("factory-v2-fork-provision-20", _FORK_TAG),
     ):
         job = _one(docs, "Job", job_name)

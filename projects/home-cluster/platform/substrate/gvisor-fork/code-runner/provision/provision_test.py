@@ -25,10 +25,6 @@ _LEGACY_CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-c75f96feaba2"
     "@sha256:706cedd0fea68dd77abe859c39e07e8890e0e03a75a247829c23d20400dc0b20"
 )
-_V3_CLI_IMAGE = (
-    "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-92de8c14ecc2"
-    "@sha256:9e6fb4c314596aeabc380f5c27bbe3d022f1786fcb7f1bc5c1443b83c2933316"
-)
 _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
@@ -235,7 +231,7 @@ def test_template_checks_pass_and_catch_edits() -> None:
     ("job_name", "wave", "prefix", "cli_image"),
     [
         ("code-runner-provision-1", "2", "legacy-", _LEGACY_CLI_IMAGE),
-        ("code-runner-provision-4", "3", "v3-", _V3_CLI_IMAGE),
+        ("code-runner-provision-11", "5", "v3-", _CLI_IMAGE),
         (_PROVISION_JOB, "5", "", _CLI_IMAGE),
     ],
 )

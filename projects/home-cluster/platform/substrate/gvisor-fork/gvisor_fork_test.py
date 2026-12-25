@@ -2251,3 +2251,311 @@ def test_x5_probe_fits_one_container_argument() -> None:
     assert len(code) <= module.ARG_LIMIT == 4096
     assert code.index("checkpoint()\n") < code.index("HTTPServer(")
     compile(code, "probe.py", "exec")
+
+
+# The PreSync drain before Agent Substrate v1.1.0 (v110-drain-job.yaml).
+
+
+def _drain_job() -> dict:
+    return _one(_docs(), "Job", "substrate-v110-fork-drain")
+
+
+def test_drain_job_is_a_presync_hook_that_can_stop_the_sync() -> None:
+    job = _drain_job()
+    assert job["metadata"]["namespace"] == "ate-system"
+    # No ignore-healthcheck: a failed drain must stop the sync before wave 0.
+    assert job["metadata"]["annotations"] == {
+        "argocd.argoproj.io/hook": "PreSync",
+        "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
+    }
+    assert job["spec"]["backoffLimit"] == 1
+    assert job["spec"]["activeDeadlineSeconds"] == 600
+    # The label of the provisioning Job, whose network policies are already live.
+    assert job["spec"]["template"]["metadata"]["labels"] == {
+        "app": "factory-v2-fork-provision"
+    }
+
+
+def test_drain_job_needs_nothing_from_the_sync_it_precedes() -> None:
+    pod = _drain_job()["spec"]["template"]["spec"]
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    assert set(volumes) == {"tmp", "cli-old", "cli-new", "ate-token"}
+    assert not [v for v in volumes.values() if "configMap" in v or "secret" in v]
+    (container,) = pod["containers"]
+    assert container["command"][:3] == ["python3", "-I", "-c"]
+    assert len(container["command"]) == 4
+    # Kubernetes expands $(VAR) in a command.
+    assert "$(" not in container["command"][3]
+    assert "envFrom" not in container
+    assert not [e for e in container["env"] if "valueFrom" in e]
+    assert volumes["cli-old"]["image"]["reference"] == (
+        _FORK_IMAGES + "kubectl-ate:fork-005fcb5ff18b"
+        "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
+    )
+    assert volumes["cli-new"]["image"]["reference"] == (
+        _FORK_IMAGES + "kubectl-ate:fork-d2077e5332da"
+        "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
+    )
+    (token,) = volumes["ate-token"]["projected"]["sources"]
+    assert token["serviceAccountToken"] == {
+        "audience": "api.ate-system.svc",
+        "expirationSeconds": 3600,
+        "path": "token",
+    }
+    mounts = {m["name"]: m for m in container["volumeMounts"]}
+    assert set(mounts) == set(volumes)
+    for name in ("cli-old", "cli-new", "ate-token"):
+        assert mounts[name]["readOnly"] is True
+
+
+def test_drain_job_is_bounded_and_locked_down() -> None:
+    pod = _drain_job()["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "ate-client"
+    assert pod["restartPolicy"] == "Never"
+    assert pod["automountServiceAccountToken"] is True
+    assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
+    assert pod["securityContext"] == {
+        "runAsNonRoot": True,
+        "runAsUser": 65534,
+        "runAsGroup": 65534,
+        "fsGroup": 65534,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    (container,) = pod["containers"]
+    assert "@sha256:" in container["image"]
+    assert container["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    assert container["resources"] == {
+        "requests": {"cpu": "50m", "memory": "64Mi", "ephemeral-storage": "64Mi"},
+        "limits": {"memory": "256Mi", "ephemeral-storage": "64Mi"},
+    }
+    (tmp,) = [v for v in pod["volumes"] if v["name"] == "tmp"]
+    assert tmp["emptyDir"] == {"sizeLimit": "64Mi"}
+
+
+# A kubectl-ate stand-in over a JSON state file. It answers as protojson does:
+# an empty list is left out of the answer.
+_FAKE_ATE = r"""
+import json, os, sys
+from pathlib import Path
+
+root = Path(os.environ["FAKE_STATE"])
+which, args = sys.argv[1], sys.argv[2:]
+assert args[:4] == [
+    "--endpoint", "api.ate-system.svc:443", "--token-file", "/var/run/ate/token",
+]
+args = args[4:]
+preview = args[:1] == ["--preview"]
+args = args[preview:]
+with (root / "calls").open("a") as out:
+    out.write(which + " " + " ".join(args) + "\n")
+state = json.loads((root / "state.json").read_text())
+
+
+def fail(text):
+    sys.stderr.write("Error: " + text + "\n")
+    sys.exit(1)
+
+
+def show(key, found):
+    print(json.dumps({key: found} if found else {}))
+
+
+if which == "new":
+    assert args == ["get", "external-volumes", "-A", "-o", "json"]
+    if state["probe"]:
+        fail(state["probe"])
+    print("{}")
+    sys.exit(0)
+if args == ["get", "atespaces", "-o", "json"]:
+    show("atespaces", [{"metadata": {"name": n}} for n in state["atespaces"]])
+    sys.exit(0)
+assert preview, args
+if args[0] == "get":
+    kind = {"actor-templates": "actorTemplates", "actors": "actors"}[args[1]]
+    assert args[2] == "-a" and args[4:] == ["-o", "json"]
+    # The seeds of a deleted template go after some listings.
+    for actor in list(state["actors"]):
+        if kind == "actors" and "going" in actor:
+            actor["going"] -= 1
+            if actor["going"] < 0:
+                state["actors"].remove(actor)
+    (root / "state.json").write_text(json.dumps(state))
+    show(kind, [o for o in state[kind] if o["metadata"]["atespace"] == args[3]])
+    sys.exit(0)
+assert args[0] == "delete" and args[3] == "-a", args
+_, kind, name, _, space = args
+key = {"actor": "actors", "actor-template": "actorTemplates"}[kind]
+found = [o for o in state[key] if o["metadata"] == {"atespace": space, "name": name}]
+if not found:
+    fail("rpc error: code = NotFound desc = " + name + " not found")
+fork = (found[0].get("status") or {}).get("fork") or {}
+if fork.get("role") == "FORK_ROLE_SEED":
+    fail("rpc error: code = FailedPrecondition desc = a seed is a system actor")
+if name == state["stuck"]:
+    fail("rpc error: code = Aborted desc = another operation is in progress")
+state[key].remove(found[0])
+if kind == "actor-template":
+    for actor in state["actors"]:
+        ref = actor["actorTemplate"]
+        if (ref["atespace"], ref["name"]) == (space, name):
+            actor["going"] = 3
+(root / "state.json").write_text(json.dumps(state))
+if state["raced"] == name:
+    fail("rpc error: code = NotFound desc = " + name + " not found")
+print("deleted")
+"""
+
+
+def _drain_state(**extra) -> dict:
+    def template(space: str, name: str, **fields) -> dict:
+        return {"metadata": {"atespace": space, "name": name}, **fields}
+
+    def actor(space: str, name: str, tmpl: str, role: str | None = None) -> dict:
+        status: dict = {"state": "ACTOR_STATE_RUNNING"}
+        if role:
+            status["fork"] = {"role": role}
+        return {
+            "metadata": {"atespace": space, "name": name},
+            "actorTemplate": {"atespace": space, "name": tmpl},
+            "status": status,
+        }
+
+    return {
+        "probe": "failed to list external volumes: rpc error: code = Unimplemented "
+        "desc = unknown method ListExternalVolumes",
+        "stuck": "",
+        "raced": "",
+        "atespaces": ["code-runner", "review", "bosun"],
+        "actorTemplates": [
+            template("code-runner", "runner", forkConfig={"maxForks": 7}),
+            # protojson prints an empty message as {}.
+            template("review", "reviewer", forkConfig={}),
+            template("review", "plain"),
+            template("bosun", "bosun"),
+            # The name of a fork template, in an atespace where it is no fork.
+            template("bosun", "runner"),
+        ],
+        "actors": [
+            actor("code-runner", "seed-1", "runner", "FORK_ROLE_SEED"),
+            actor("code-runner", "child-1", "runner", "FORK_ROLE_FORK"),
+            actor("review", "seed-2", "reviewer", "FORK_ROLE_SEED"),
+            # The golden actor has no fork state. Its template matches.
+            actor("review", "golden", "reviewer"),
+            # A fork actor whose template is already gone.
+            actor("review", "orphan", "removed", "FORK_ROLE_FORK"),
+            actor("review", "plain-1", "plain"),
+            actor("bosun", "bosun-1", "bosun"),
+            actor("bosun", "runner-1", "runner"),
+        ],
+        **extra,
+    }
+
+
+def _run_drain(tmp_path: Path, state: dict, wait: str = "30"):
+    (tmp_path / "fake.py").write_text(_FAKE_ATE)
+    (tmp_path / "state.json").write_text(json.dumps(state))
+    (tmp_path / "calls").write_text("")
+    bins = {}
+    for which in ("old", "new"):
+        path = tmp_path / f"kubectl-ate-{which}"
+        path.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" -I "{tmp_path}/fake.py" {which} "$@"\n'
+        )
+        path.chmod(0o755)
+        bins[which] = str(path)
+    (container,) = _drain_job()["spec"]["template"]["spec"]["containers"]
+    done = subprocess.run(
+        [sys.executable, *container["command"][1:]],
+        env={
+            **_PYTHON_RUNTIME_ENV,
+            "ATE_OLD_BIN": bins["old"],
+            "ATE_NEW_BIN": bins["new"],
+            "FAKE_STATE": str(tmp_path),
+            "DRAIN_WAIT_SECONDS": wait,
+            "POLL_SECONDS": "0.01",
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.stderr == ""
+    assert all(line.startswith("DRAIN ") for line in done.stdout.splitlines())
+    calls = (tmp_path / "calls").read_text().splitlines()
+    return done, calls, json.loads((tmp_path / "state.json").read_text())
+
+
+def test_drain_does_nothing_on_v110(tmp_path: Path) -> None:
+    done, calls, state = _run_drain(tmp_path, _drain_state(probe=""))
+    assert done.returncode == 0, done.stdout
+    assert done.stdout == "DRAIN event=skip reason=already_v110 result=ok\n"
+    assert calls == ["new get external-volumes -A -o json"]
+    assert state == _drain_state(probe="")
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "rpc error: code = Unavailable desc = connection refused",
+        "rpc error: code = Unauthenticated desc = invalid bearer token",
+        "rpc error: code = PermissionDenied desc = not a viewer",
+    ],
+)
+def test_drain_fails_closed_when_the_probe_is_unclear(
+    tmp_path: Path, probe: str
+) -> None:
+    done, calls, state = _run_drain(tmp_path, _drain_state(probe=probe))
+    assert done.returncode == 1
+    assert "event=error" in done.stdout and probe in done.stdout
+    assert calls == ["new get external-volumes -A -o json"]
+    assert state == _drain_state(probe=probe)
+
+
+def test_drain_removes_every_fork_object_and_nothing_else(tmp_path: Path) -> None:
+    done, calls, state = _run_drain(tmp_path, _drain_state())
+    assert done.returncode == 0, done.stdout
+    deletes = [c.removeprefix("old delete ") for c in calls if " delete " in c]
+    # Actors first, then their templates. Never a seed: the API refuses that.
+    assert deletes == [
+        "actor child-1 -a code-runner",
+        "actor golden -a review",
+        "actor orphan -a review",
+        "actor-template runner -a code-runner",
+        "actor-template reviewer -a review",
+    ]
+    # It listed again until the seeds were gone.
+    assert calls.count("old get atespaces -o json") > 2
+    assert [t["metadata"]["name"] for t in state["actorTemplates"]] == [
+        "plain",
+        "bosun",
+        "runner",
+    ]
+    assert [a["metadata"]["name"] for a in state["actors"]] == [
+        "plain-1",
+        "bosun-1",
+        "runner-1",
+    ]
+    assert done.stdout.splitlines()[-1] == (
+        "DRAIN event=summary drained_templates=2 drained_actors=5 result=ok"
+    )
+
+
+def test_drain_ignores_an_object_that_is_already_gone(tmp_path: Path) -> None:
+    done, _, _ = _run_drain(tmp_path, _drain_state(raced="child-1"))
+    assert done.returncode == 0, done.stdout
+    assert "name=child-1 result=absent" in done.stdout
+
+
+def test_drain_fails_and_names_what_is_left(tmp_path: Path) -> None:
+    done, calls, _ = _run_drain(tmp_path, _drain_state(stuck="runner"), wait="2")
+    assert done.returncode == 1
+    last = done.stdout.splitlines()[-1]
+    assert "event=error" in last and "result=fail" in last
+    assert "not drained after 2s" in last
+    assert "runner" in last and "seed-1" in last
+    # A refused delete is tried again.
+    assert calls.count("old delete actor-template runner -a code-runner") > 1
+    assert "event=summary" not in done.stdout

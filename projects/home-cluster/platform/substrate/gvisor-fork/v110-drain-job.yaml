@@ -1,0 +1,263 @@
+# One-time drain of every fork template, fork actor and seed before Agent
+# Substrate v1.1.0 (HOME-2496). ActorStatus.fork moved from protobuf field 8 to
+# field 1000, so the v1.1.0 API server cannot decode the stored fork actors.
+#
+# ArgoCD runs this PreSync hook while the old API server still serves. A failed
+# drain stops the sync before wave 0. After the drain, wave 0 rolls the control
+# plane and the pools, and the wave 5 provisioning Jobs create the templates
+# again. On v1.1.0 the hook finds the new API and does nothing.
+#
+# The hook runs before each sync, so a sync needs an ate-api-server that
+# answers. If v1.1.0 does not start, or on a new cluster, the hook fails and
+# blocks the sync: remove this file from kustomization.yaml in the repair PR.
+# Remove it with legacy_fork after the rollout.
+#
+# A PreSync hook runs before ArgoCD applies the ConfigMaps and network policies
+# of the same sync. Thus the script is inline, and the pod has the label of the
+# factory-v2-fork-provision Job, whose live policies admit it to the ate API and
+# the Kubernetes API.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: substrate-v110-fork-drain
+  namespace: ate-system
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: factory-v2-fork-provision
+    spec:
+      serviceAccountName: ate-client
+      restartPolicy: Never
+      # The in-cluster Kubernetes config kubectl-ate needs for the
+      # ClusterTrustBundles. The ate API takes the audience token below.
+      automountServiceAccountToken: true
+      imagePullSecrets:
+        - name: ghcr-imagepull-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: drain
+          image: python:3.14.10-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
+          command:
+            - python3
+            - -I
+            - -c
+            - |
+              import json
+              import os
+              import subprocess
+              import sys
+              import time
+
+              OLD = os.environ.get("ATE_OLD_BIN", "/cli-old/ko-app/kubectl-ate")
+              NEW = os.environ.get("ATE_NEW_BIN", "/cli-new/ko-app/kubectl-ate")
+              ENDPOINT = "api.ate-system.svc:443"
+              TOKEN_FILE = "/var/run/ate/token"
+              DRAIN_WAIT = float(os.environ.get("DRAIN_WAIT_SECONDS", "300"))
+              POLL = float(os.environ.get("POLL_SECONDS", "3"))
+              CALL_TIMEOUT = 60.0
+
+
+              class Failed(Exception):
+                  pass
+
+
+              def log(**fields):
+                  print("DRAIN " + " ".join(f"{k}={v}" for k, v in fields.items()), flush=True)
+
+
+              def ate(binary, *args, timeout=CALL_TIMEOUT):
+                  cmd = [binary, "--endpoint", ENDPOINT, "--token-file", TOKEN_FILE, *args]
+                  try:
+                      done = subprocess.run(
+                          cmd, capture_output=True, text=True, timeout=timeout, check=False
+                      )
+                  except (subprocess.TimeoutExpired, OSError) as err:
+                      raise Failed(f"{' '.join(args)}: {type(err).__name__}") from err
+                  return done.returncode, done.stdout, f"{done.stderr}\n{done.stdout}".strip()
+
+
+              def already_v110():
+                  # v1.0.1 has no ExternalVolume API, so gRPC answers Unimplemented.
+                  code, _, text = ate(NEW, "get", "external-volumes", "-A", "-o", "json")
+                  if code == 0:
+                      return True
+                  if "unimplemented" in text.lower():
+                      return False
+                  raise Failed(f"version probe: exit {code}: {text[-300:]}")
+
+
+              def items(key, *args, timeout):
+                  code, out, text = ate(OLD, *args, "-o", "json", timeout=timeout)
+                  if code != 0:
+                      raise Failed(f"{' '.join(args)}: exit {code}: {text[-300:]}")
+                  try:
+                      data = json.loads(out)
+                      found = data.get(key) or []
+                      for item in found:
+                          item["metadata"]["name"]
+                  except (ValueError, AttributeError, KeyError, TypeError) as err:
+                      raise Failed(f"{' '.join(args)}: unexpected answer") from err
+                  return found
+
+
+              def fork_of(actor):
+                  # An empty message is {}, and it is still a fork.
+                  return (actor.get("status") or {}).get("fork")
+
+
+              def drain():
+                  deadline = time.monotonic() + DRAIN_WAIT
+                  # Each fork template seen, so that its actors match after it is gone.
+                  templates_seen = set()
+                  actors_seen = set()
+                  left = "unknown"
+
+                  def limit():
+                      return max(1.0, min(CALL_TIMEOUT, deadline - time.monotonic()))
+
+                  def delete(kind, atespace, name):
+                      if time.monotonic() >= deadline:
+                          return
+                      try:
+                          code, _, text = ate(
+                              OLD, "--preview", "delete", kind, name, "-a", atespace,
+                              timeout=limit(),
+                          )
+                      except Failed as err:
+                          code, text = -1, str(err)
+                      if code == 0:
+                          result = "ok"
+                      elif "notfound" in text.lower() or "not found" in text.lower():
+                          result = "absent"
+                      else:
+                          result = "retry"
+                      detail = {"message": repr(text[-300:])} if result == "retry" else {}
+                      log(event="delete", kind=kind, atespace=atespace, name=name,
+                          result=result, **detail)
+
+                  while True:
+                      try:
+                          atespaces = [
+                              a["metadata"]["name"]
+                              for a in items("atespaces", "get", "atespaces", timeout=limit())
+                          ]
+                          templates = [
+                              (space, t["metadata"]["name"])
+                              for space in atespaces
+                              for t in items(
+                                  "actorTemplates", "--preview", "get", "actor-templates",
+                                  "-a", space, timeout=limit(),
+                              )
+                              if t.get("forkConfig") is not None
+                          ]
+                          templates_seen.update(templates)
+                          seeds, others = [], []
+                          for space in atespaces:
+                              for actor in items(
+                                  "actors", "--preview", "get", "actors", "-a", space,
+                                  timeout=limit(),
+                              ):
+                                  ref = actor.get("actorTemplate") or {}
+                                  key = (ref.get("atespace") or space, ref.get("name"))
+                                  fork = fork_of(actor)
+                                  if fork is None and key not in templates_seen:
+                                      continue
+                                  seed = (fork or {}).get("role") == "FORK_ROLE_SEED"
+                                  (seeds if seed else others).append(
+                                      (space, actor["metadata"]["name"])
+                                  )
+                          actors_seen.update(seeds + others)
+                          if not templates and not seeds and not others:
+                              log(event="summary", drained_templates=len(templates_seen),
+                                  drained_actors=len(actors_seen), result="ok")
+                              return
+                          left = (
+                              f"templates={templates!r} actors={others!r} seeds={seeds!r}"
+                          )
+                          log(event="pass", templates=len(templates), actors=len(others),
+                              seeds=len(seeds))
+                          # The API refuses to delete a seed. DeleteActorTemplate does it.
+                          for space, name in others:
+                              delete("actor", space, name)
+                          for space, name in templates:
+                              delete("actor-template", space, name)
+                      except Failed as err:
+                          log(event="retry", message=repr(str(err)))
+                      if time.monotonic() >= deadline:
+                          raise Failed(f"not drained after {DRAIN_WAIT:.0f}s, left: {left}")
+                      time.sleep(POLL)
+
+
+              try:
+                  if already_v110():
+                      log(event="skip", reason="already_v110", result="ok")
+                  else:
+                      log(event="start", server="v1.0.1")
+                      drain()
+              except Failed as err:
+                  log(event="error", message=repr(str(err)), result="fail")
+                  sys.exit(1)
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: HOME
+              value: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+              ephemeral-storage: 64Mi
+            limits:
+              memory: 256Mi
+              ephemeral-storage: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: cli-old
+              mountPath: /cli-old
+              readOnly: true
+            - name: cli-new
+              mountPath: /cli-new
+              readOnly: true
+            - name: ate-token
+              mountPath: /var/run/ate
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        # The v1.0.1 build of kubectl-ate: it decodes fork state in field 8.
+        - name: cli-old
+          image:
+            reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028
+            pullPolicy: IfNotPresent
+        # The v1.1.0 build, for the version probe only.
+        - name: cli-new
+          image:
+            reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75
+            pullPolicy: IfNotPresent
+        # The ate API's JWT provider accepts this audience (api-server-config.yaml).
+        - name: ate-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: api.ate-system.svc
+                  expirationSeconds: 3600
+                  path: token
