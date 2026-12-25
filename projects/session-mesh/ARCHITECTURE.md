@@ -35,7 +35,7 @@ flowchart LR
 
 ## Direction
 
-Decided and not yet live.
+Deployment stages and extraction roadmap.
 
 | Direction | Tracks | State |
 | --- | --- | --- |

@@ -73,6 +73,7 @@ defmodule Mesh.PolicyTest do
     end
 
     assert {:ok, p} = Principal.from_verified(claims)
+    assert {:ok, ^p} = Principal.from_verified(Map.put(claims, "runtime_binding", :null))
     assert Principal.actor_uid(p) == p.actor_id
     assert Principal.activation_id(p) == nil
     assert Principal.expired?(p, p.expires_at)

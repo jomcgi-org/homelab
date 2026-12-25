@@ -76,6 +76,9 @@ wedges:
       adminPort: 9901
       # Proxies in front of the sidecar that append to X-Forwarded-For.
       xffNumTrustedHops: 1
+      # Graceful drain settings so rolling restarts finish in-flight streams.
+      drainTimeSeconds: 15
+      preStopSleepSeconds: 15
       resources:
         requests:
           cpu: 50m
