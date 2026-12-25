@@ -36,9 +36,10 @@ chart in the house theme becomes 1800 by 2616 pixels; at 2x it was 442 by
 636. An agent's SVG with no viewBox and not both a width and a height
 keeps the 2x scale, because resvg sizes it to its content.
 
-The house theme keeps chart text at 14 pixels or larger. The prompt asks for
-drawings about 600 pixels wide and top-to-bottom Mermaid chains, because a
-1,800-pixel-wide flowchart shrinks to a third of its size in Discord.
+The house theme keeps chart text at 14 pixels or larger. Bosun's prompt
+(`systemPrompt` in `projects/bosun/chart/values.yaml`) asks for drawings about
+600 pixels wide and top-to-bottom Mermaid chains, because a 1,800-pixel-wide
+flowchart shrinks to a third of its size in Discord.
 
 ## House theme
 

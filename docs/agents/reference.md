@@ -364,7 +364,8 @@ when its row applies.
 | ArgoCD OutOfSync, stuck rollout, "is my change live?" | `docs/runbooks/argocd-outofsync.md` |
 | Adding a service | "New service" in Gotchas above, `projects/home-cluster/platform/ARCHITECTURE.md` section 4, `projects/home-cluster/platform/kustomization.yaml` (the live workload list) |
 | Observability or alerting | `docs/observability.md` |
-| Frontend or design: tokens, palette, motion, a11y | `.impeccable.md` |
+| Frontend or design: tokens, palette, motion, a11y, data states, charts | `docs/visuals.md`: the house language, and under "Carry forward" the token file and the phase of each surface. The token source is `projects/shared/design-system/`. Then the owning guide of the surface, from the "Scope" table |
+| Audience, brand personality and the archived hub design of `jomcgi.dev` | `.impeccable.md` |
 | Any writing: docs, PRs, commits, comments, tickets, chat, site copy | `docs/writing.md` |
 | How a domain works today | `projects/<domain>/ARCHITECTURE.md`; each `**Why.**` paragraph carries the rationale |
 | Creating or restructuring a README, `ARCHITECTURE.md` or other document | `docs/writing.md` "Document types"; templates in `docs/templates/` |
