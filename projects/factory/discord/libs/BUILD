@@ -13,6 +13,7 @@ exports_files(
     visibility = [
         "//projects/factory/connector/image:__pkg__",
         "//projects/factory/discord/artifacts:__pkg__",
+        "//projects/factory/discord/gate:__pkg__",
     ],
 )
 
