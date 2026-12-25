@@ -397,8 +397,8 @@ for (const name of [
   ok(`the site palette check finds ${name}`, found.includes(name), found);
 }
 
-// The theme pairs keep the WCAG floor of each use: text 4.5:1, and a control
-// edge or a focus ring 3:1, on each ground of Astryx.
+// The theme pairs keep the WCAG floor of each use: text 4.5:1 on its ground or
+// its fill, and a control edge or a ring 3:1. Disabled text has no floor.
 const themePairs = JSON.parse(
   fs.readFileSync(
     new URL("../tokens/survey/astryx-theme.json", import.meta.url),
@@ -408,19 +408,32 @@ const themePairs = JSON.parse(
 const GROUNDS = ["body", "surface", "card", "popover", "muted"].map(
   (name) => `--color-background-${name}`,
 );
+const STATUSES = ["info", "success", "warning", "error"];
 const onGrounds = (names, floor) =>
   names.flatMap((name) => GROUNDS.map((ground) => [name, ground, floor]));
 const THEME_FLOORS = [
   ...onGrounds(
-    ["primary", "secondary", "accent", "success", "warning", "error"].map(
+    ["primary", "secondary", "accent", ...STATUSES].map(
       (name) => `--color-text-${name}`,
     ),
     4.5,
   ),
   ["--color-on-accent", "--color-accent", 4.5],
-  // The friends app puts this text on a warning tag too.
-  ["--color-on-accent", "--color-warning", 4.5],
+  ["--color-text-gray", "--color-background-gray", 4.5],
+  ...STATUSES.flatMap((name) => [
+    [`--color-on-${name}`, `--color-${name}`, 4.5],
+    [`--color-text-${name}`, `--color-${name}-muted`, 4.5],
+    [`--color-on-${name}-muted`, `--color-${name}-muted`, 4.5],
+  ]),
   ...onGrounds(["--focus-outline-color", "--color-border-emphasized"], 3),
+  // The rings of a selected control and of a control with a state.
+  ...["accent", "success", "warning", "error"].flatMap((name) =>
+    ["body", "surface"].map((ground) => [
+      `--color-${name}`,
+      `--color-background-${ground}`,
+      3,
+    ]),
+  ),
 ];
 const underFloor = (pairs) =>
   ["light", "dark"].flatMap((theme, i) =>
@@ -438,9 +451,14 @@ ok(
   underFloor(themePairs),
 );
 for (const [name, value, want] of [
-  ["--color-text-warning", themePairs["--color-border"], 10],
+  ["--color-text-warning", themePairs["--color-border"], 12],
   ["--color-border-emphasized", themePairs["--color-border"], 10],
-  ["--color-on-accent", themePairs["--color-text-secondary"], 4],
+  ["--color-on-accent", themePairs["--color-text-secondary"], 2],
+  ["--color-on-info", themePairs["--color-text-primary"], 2],
+  ["--color-on-error-muted", themePairs["--color-border"], 2],
+  ["--color-text-gray", themePairs["--color-border"], 2],
+  // The ring on two grounds, and the text on the fill of the same colour.
+  ["--color-success", themePairs["--color-border"], 6],
 ]) {
   const found = underFloor({ ...themePairs, [name]: value });
   ok(`the contrast check finds a weak ${name}`, found.length === want, found);

@@ -45,6 +45,14 @@ filegroup(
     visibility = ["//projects/factory/discord/artifacts:__pkg__"],
 )
 
+# The rules of the source files. The test of an app theme finds a typed colour
+# with them.
+js_library(
+    name = "source_rules",
+    srcs = ["test/rules.mjs"],
+    visibility = ["//projects/grimoire/web/friends:__pkg__"],
+)
+
 # A new source, page or test file needs no edit here. All the test files of a
 # target run in one process, so they share one browser.
 BROWSER_TESTS = glob(["test/*.browser.test.mjs"])

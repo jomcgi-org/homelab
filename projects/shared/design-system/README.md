@@ -189,7 +189,8 @@ copy. The copy of the friends app is
 `projects/grimoire/web/friends/src/theme/colours.generated.json`. After a
 change, copy the file again and run `pnpm theme` there.
 `//projects/grimoire/web/friends:theme_colours_test` fails when the copy
-differs. `emit.mjs` lists each Astryx name once, so the two Astryx files give a
+differs. It fails too when the compiled theme of the app has a colour of
+Astryx that is not on the list in the test. `emit.mjs` lists each Astryx name once, so the two Astryx files give a
 name the same role.
 
 The font stacks come from `fonts` in `seed.json`. `emit.mjs` reads them there,

@@ -133,17 +133,44 @@ const ASTRYX_SITE = [
   ["data-third", "third", "new"],
   ["color-context", "context", "new; context series, target line, hollow mark"],
 ];
-// Only in the theme pairs.
+// Only in the theme pairs. Information and neutral marks have no hue: colour is
+// for data and for a state. A muted fill is the band for each state, and the
+// text on it has the colour of the state.
 const ASTRYX_THEME = [
   ["color-background-popover", "surface"],
   ["color-icon-primary", "ink"],
   ["color-icon-secondary", "ink2"],
+  ["color-text-disabled", "context"],
+  ["color-icon-disabled", "context"],
+  ["color-accent-muted", "band"],
+  ["color-skeleton", "band"],
+  ["color-track", "edge", "the ring behind the arc of a spinner"],
+  ["color-background-gray", "band"],
+  ["color-border-gray", "hairline"],
+  ["color-icon-gray", "ink2"],
+  ["color-text-gray", "ink"],
+  ["color-info", "ink2"],
+  ["color-on-info", "onAction"],
+  ["color-text-info", "ink"],
+  ["color-info-muted", "band"],
+  ["color-on-info-muted", "ink"],
   ["color-success", "good"],
+  ["color-on-success", "onAction"],
   ["color-text-success", "good"],
+  ["color-success-muted", "band"],
+  ["color-on-success-muted", "good"],
   ["color-warning", "warn"],
+  ["color-on-warning", "onAction"],
   ["color-text-warning", "warn"],
+  ["color-warning-muted", "band"],
+  ["color-on-warning-muted", "warn"],
   ["color-error", "bad"],
+  ["color-on-error", "onAction"],
   ["color-text-error", "bad"],
+  ["color-error-muted", "band"],
+  ["color-on-error-muted", "bad"],
+  ["color-background-inverted", "inverse", "the ground of a toast"],
+  ["color-background-error-inverted", "bad", "the ground of an error toast"],
 ];
 // Astryx defineTheme takes a [light, dark] pair for each name. The layout is
 // that of Prettier, so a copy in an app passes the format check.
