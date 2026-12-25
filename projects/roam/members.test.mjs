@@ -445,18 +445,50 @@ test("the member rules on the pinned host", async (t) => {
 
     await t.test("a former administrator is no owner", async () => {
       const eve = edgeHeaders({ user: "eve", groups: ["authentik Admins"] });
-      const token = await signIn(port, eve);
+      const evePage = await open(eve);
       const eveLeft = member("eve", ALPHA);
-      assert.equal(await tokenStatus(eve, token), 200);
-      assert.equal(await tokenStatus(eveLeft, token), 401);
-      await closed(openSocket(port, eveLeft, token), WAIT_MS);
+      assert.equal(await tokenStatus(eve, evePage.token), 200);
+      const eveClosed = closed(evePage.socket, CLOSE_MS);
+      assert.equal(await tokenStatus(eveLeft, evePage.token), 401);
+      await eveClosed;
+      assert.equal(await tokenStatus(eve, evePage.token), 401);
+      await closed(openSocket(port, eveLeft, evePage.token), WAIT_MS);
       await refusedSignIn(eveLeft);
+    });
+
+    await t.test("promotion revokes the previous member sign-ins", async () => {
+      const fay = member("fay", ALPHA);
+      const fayPage = await open(fay);
+      const { url } = await fayPage.run(async (ctx) => {
+        const origin = fay.origin;
+        return (await ctx.get(MySignIns, {})).linkDevice({ origin }, ctx);
+      });
+      const link = new URL(url);
+      const redeemed = await request(port, "POST", link.pathname, fay, {
+        token: link.hash.slice(1),
+      });
+      const fayDevice = await open(fay, JSON.parse(redeemed.body).token);
+      const oldEnded = [fayPage, fayDevice].map(({ socket }) =>
+        closed(socket, CLOSE_MS),
+      );
+
+      const fayAdmin = edgeHeaders({
+        user: "fay",
+        groups: ["authentik Admins"],
+      });
+      const promotedToken = await signIn(port, fayAdmin);
+      await Promise.all(oldEnded);
+      assert.equal(await tokenStatus(fay, fayPage.token), 401);
+      assert.equal(await tokenStatus(fay, fayDevice.token), 401);
+      assert.equal(await tokenStatus(fayAdmin, promotedToken), 200);
     });
   });
 
   await t.test("invites stay off", async (t) => {
+    // Re-open the admin session after owner sign-in revocation above.
+    const freshAdmin = await open(ADMIN);
     const { workspace } = alpha;
-    const { url } = await adminPage.run(async (ctx) =>
+    const { url } = await freshAdmin.run(async (ctx) =>
       (await placeOf(ctx, alpha)).invite({ role: "viewer" }, ctx),
     );
     const token = new URL(url).hash.slice(1);
@@ -488,7 +520,7 @@ test("the member rules on the pinned host", async (t) => {
       }
     });
     await t.test("no invite was used", async () => {
-      await adminPage.run(async (ctx) => {
+      await freshAdmin.run(async (ctx) => {
         const { list } = await ctx.get(InviteLinks, { workspace });
         const links = await rowsOf(list, ctx);
         assert.deepEqual(
