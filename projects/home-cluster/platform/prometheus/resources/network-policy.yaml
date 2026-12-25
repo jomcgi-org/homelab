@@ -267,6 +267,14 @@ spec:
               protocol: TCP
     - toEndpoints:
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: broker-meter
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
             app.kubernetes.io/name: prometheus-pushgateway
       toPorts:
         - ports:

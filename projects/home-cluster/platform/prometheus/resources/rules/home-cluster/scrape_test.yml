@@ -92,6 +92,8 @@ tests:
         values: "1x40"
       - series: 'up{job="session-mesh"}'
         values: "1x40"
+      - series: 'up{job="broker-meter"}'
+        values: "1x40"
       - series: 'up{job="cnpg",pod="one"}'
         values: "1x9 stale"
       - series: 'up{job="cnpg",pod="two"}'
