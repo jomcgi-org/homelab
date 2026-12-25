@@ -243,7 +243,10 @@ if [[ -n ${YQ_BIN:-} ]]; then
 		(.initContainers[1].volumeMounts[] | select(.name == "tmp") | .mountPath) == "/tmp" and
 		(.initContainers[1].volumeMounts[] | select(.name == "envoy-config") | .mountPath) == "/etc/envoy" and
 		(.containers | length) == 2 and .containers[1].name == "envoy" and
-		(.containers[1].args == ["-c", "/etc/envoy/envoy.yaml", "--base-id", "0", "--drain-time-s", "15"]) and
+		(.containers[1].args | length) == 6 and
+		.containers[1].args[0] == "-c" and .containers[1].args[1] == "/etc/envoy/envoy.yaml" and
+		.containers[1].args[2] == "--base-id" and .containers[1].args[3] == "0" and
+		.containers[1].args[4] == "--drain-time-s" and .containers[1].args[5] == "15" and
 		.containers[1].lifecycle.preStop.sleep.seconds == 15 and
 		.containers[1].ports[0].name == "envoy" and .containers[1].ports[0].containerPort == 8181 and
 		.containers[1].securityContext.allowPrivilegeEscalation == false and
