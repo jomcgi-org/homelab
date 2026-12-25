@@ -156,7 +156,7 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 - **Goal:** Charts draw once, numbers count once, and a touch reads a value.
 - **Changes:** Port Arrive, Count, Plot, Route, Fill, Settle and Scrub from `motion.js`.
 - **Done when:** first-screen text reads within 350 ms and numbers are final within 1 s; the end state equals Still; touch, mouse and keys give the table's numbers; print and the checks use Still.
-- **Depends on:** 08, 11, 12. **Parallel with:** 14 to 18. **Size:** two pull requests. Scrub is the first one (HOME-2642), and the Plotted level follows it.
+- **Depends on:** 08, 11, 12. **Parallel with:** 14 to 18. **Size:** three pull requests. Scrub is the first one (HOME-2642). The draws of the charts follow it (HOME-2656), and then the draws of the rest of the page (HOME-2657).
 - **Live change:** none. **Gated:** none.
 
 #### 14. Write the artifact brief for the five archetypes
@@ -197,9 +197,9 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 - **Problem:** The author never sees the page. The tool result holds text only (`artifacts/mcp.go:219-224`).
 - **Goal:** `put` stores a page only after the gate passes, and returns the screenshots as MCP image content.
 - **Changes:** A gate client in `artifacts/`, `Store.Put` and the call result in `mcp.go`. Copy the timeouts and size limits of `projects/factory/discord/render.go`. Add `GATE_MODE=off|block`, with `off` as the default. Correct the texts at `mcp.go:65-73` and `:316-317`, which disagree about inline files (audit C11).
-- **Done when:** a failing page is not stored, and the old page at that path stays; the result has four images on pass and on fail; a gate that is down gives "try again" and stores nothing; files that are not HTML skip the gate.
+- **Done when:** a failing page is not stored, and the old page at that path stays; the result of a pass has four images, and the result of a refused page has the images that the gate gave; a gate that is down gives "try again" and stores nothing; files that are not HTML skip the gate.
 - **Depends on:** 15, 16. **Parallel with:** 06 to 14. **Size:** medium.
-- **Live change:** none while the mode is `off`. **Gated:** none.
+- **Live change:** none while the mode is `off`. **Gated:** none. The tracker has it as HOME-2655.
 
 #### 18. Deploy the render gate and turn on the service and both gates
 - **Problem:** The gate runs page code that a model wrote. It needs a pod with no way out.
