@@ -428,17 +428,60 @@ def _parse_cpu(value: str) -> float:
     return float(value)
 
 
-def test_worker_scaling_spread_and_memory_volumes(rendered):
+@pytest.mark.parametrize(
+    "name, minimum, maximum, up, down, window",
+    [
+        ("nativelink-worker", 2, 10, 4, 2, 600),
+        ("nativelink-worker-trusted", 1, 4, 3, 1, 300),
+    ],
+)
+def test_worker_autoscaling(rendered, name, minimum, maximum, up, down, window):
+    objs = _by_kind_name(rendered)
+    deployment = objs["Deployment", name]
+    hpa = objs["HorizontalPodAutoscaler", name]
+    assert hpa["apiVersion"] == "autoscaling/v2"
+    assert (
+        hpa["metadata"]["namespace"]
+        == deployment["metadata"]["namespace"]
+        == "nativelink"
+    )
+    spec = hpa["spec"]
+    assert spec["scaleTargetRef"] == {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": name,
+    }
+    assert deployment["spec"]["replicas"] == spec["minReplicas"] == minimum
+    assert spec["maxReplicas"] == maximum
+    assert spec["metrics"] == [
+        {
+            "type": "Resource",
+            "resource": {
+                "name": "cpu",
+                "target": {"type": "Utilization", "averageUtilization": 80},
+            },
+        }
+    ]
+    assert spec["behavior"]["scaleUp"] == {
+        "stabilizationWindowSeconds": 0,
+        "policies": [{"type": "Pods", "value": up, "periodSeconds": 15}],
+    }
+    assert spec["behavior"]["scaleDown"] == {
+        "stabilizationWindowSeconds": window,
+        "policies": [{"type": "Pods", "value": down, "periodSeconds": 60}],
+    }
+
+
+def test_worker_spread_and_memory_volumes(rendered):
     objs = _by_kind_name(rendered)
     pr_worker = objs["Deployment", "nativelink-worker"]
     trusted_worker = objs["Deployment", "nativelink-worker-trusted"]
-    assert pr_worker["spec"]["replicas"] == 10
-    assert trusted_worker["spec"]["replicas"] == 4
-    for worker, memory in ((pr_worker, "3Gi"), (trusted_worker, "2Gi")):
+    for worker, memory in ((pr_worker, "4Gi"), (trusted_worker, "3Gi")):
         rolling = worker["spec"]["strategy"]["rollingUpdate"]
-        assert rolling == {"maxSurge": 0, "maxUnavailable": 2}
+        assert rolling == {"maxSurge": 1, "maxUnavailable": 0}
 
         pod_spec = worker["spec"]["template"]["spec"]
+        assert pod_spec["terminationGracePeriodSeconds"] == 300
         spread = pod_spec["topologySpreadConstraints"]
         assert len(spread) == 1
         assert spread[0]["maxSkew"] == 1
@@ -494,18 +537,29 @@ def test_worker_scaling_spread_and_memory_volumes(rendered):
 def test_deployments_fit_namespace_quota_during_rollout(rendered):
     objs = _by_kind_name(rendered)
     quota = objs["ResourceQuota", "nativelink"]["spec"]["hard"]
+    maxima = {
+        doc["spec"]["scaleTargetRef"]["name"]: doc["spec"]["maxReplicas"]
+        for doc in rendered
+        if doc["kind"] == "HorizontalPodAutoscaler"
+        and doc["spec"]["scaleTargetRef"]["kind"] == "Deployment"
+    }
     totals = {"pods": 0}
     for doc in rendered:
         if doc["kind"] != "Deployment":
             continue
         spec = doc["spec"]
-        replicas = spec["replicas"]
+        name = doc["metadata"]["name"]
+        replicas = maxima.get(name, spec["replicas"])
         strategy = spec.get("strategy", {})
         if strategy.get("type", "RollingUpdate") == "RollingUpdate":
             surge = strategy.get("rollingUpdate", {}).get("maxSurge", "25%")
             if isinstance(surge, str):
                 surge = math.ceil(replicas * int(surge.removesuffix("%")) / 100)
             replicas += surge
+        if name in maxima:
+            # Terminating pods still count against quota outside maxSurge.
+            # Reserve space for two workers per pool to finish active actions.
+            replicas += 2
         totals["pods"] += replicas
         pod = spec["template"]["spec"]
         for group in ("requests", "limits"):
