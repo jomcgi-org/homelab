@@ -77,6 +77,24 @@ js_test(
     ]
 ]
 
+# Opens widgets of the real host in headless Chromium.
+js_test(
+    name = "widget_frame_test",
+    data = [
+        "fixtures/r0-survey-widget.html",
+        "testhost.mjs",
+        ":runtime",
+        "//projects/shared/design-system/check",
+    ],
+    entry_point = "widget-frame.test.mjs",
+    node_toolchain = "@nodejs26_linux_amd64//:toolchain",
+    patch_node_fs = False,
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+)
+
 js_image_layer(
     name = "proxy_layer",
     binary = ":proxy",
