@@ -52,14 +52,14 @@ function drawRanked(p, { rows, focalRow, unit }, { known }) {
   let y = 2;
   const axis = (from, to) =>
     p.line(p.front, "baseline", x0 + 0.5, from, x0 + 0.5, to);
-  rows.forEach((row, i) => {
+  const places = rows.map((row, i) => {
     const lines = over ? linesOf(p, row.name, p.W - 2) : [row.name];
     const top = over ? y + LINE * lines.length : y + (ROW - BAR) / 2;
     const base = top + BAR / 2 + 5;
-    lines.forEach((text, n) => {
+    const labels = lines.map((text, n) => {
       // A first letter such as "j" can reach out of its place.
       const out = Math.max(0, -p.measure("bar-label", text, roles[i]).x0);
-      p.label(
+      return p.label(
         "bar-label",
         out,
         over ? y + LINE * n + 13 : base,
@@ -68,7 +68,7 @@ function drawRanked(p, { rows, focalRow, unit }, { known }) {
       );
     });
     const width = known(values[i]) ? x(values[i]) : 0;
-    p.add(p.marks, "rect", {
+    const bar = p.add(p.marks, "rect", {
       class: "bar",
       ...roles[i],
       x: x0,
@@ -78,12 +78,15 @@ function drawRanked(p, { rows, focalRow, unit }, { known }) {
     });
     // A cell with no number has no bar, and its words stand at zero.
     const [name, role] = known(values[i]) ? ["value", roles[i]] : ["gap", {}];
-    p.label(name, x0 + width + 8, base, texts[i], role);
+    labels.push(p.label(name, x0 + width + 8, base, texts[i], role));
     if (over) axis(top - 3, top + BAR + 3);
     y = over ? top + BAR + 16 : y + ROW;
+    const marks = [bar, ...labels.map(({ element }) => element)];
+    return { at: top + BAR / 2, marks };
   });
   if (!over) axis(2, y);
   p.resize(y + 2 - (over ? 12 : 0));
+  return { down: true, text: (i) => texts[i], rows: places };
 }
 
 Kit.charts.set("hbars", { zero: true, focal: "row", draw: drawRanked });

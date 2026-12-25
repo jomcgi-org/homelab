@@ -1,0 +1,45 @@
+/* Scrub: the answer of a chart to a finger, a pointer and the arrow keys. The
+   script writes it, and an author writes nothing:
+
+     div.chart[data-scrub]             while an answer shows
+       div.chart-plot[tabindex="0"][role="group"][aria-label]
+         svg.chart-svg
+           .chart-grid > path.hair     under the marks
+           .chart-marks > circle.ring[data-role], .bar[data-own], .point[data-own]
+           .chart-text > [data-under]  a text that the box covers
+           g.scrub > rect.scrub-box, text.scrub-name, rect.scrub-mark, text
+     p.chart-status[role="status"]     one for the page, for a screen reader
+
+   README.md, "Touch", has the rules. */
+.chart-plot {
+  /* A finger that goes up or down scrolls the page. */
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+  /* A drag of a mouse reads the chart and selects no text. */
+  user-select: none;
+  -webkit-user-select: none;
+}
+.hair {
+  fill: none;
+  stroke-width: 1px;
+}
+.ring {
+  stroke-width: 2px;
+}
+.scrub,
+.hair {
+  pointer-events: none;
+}
+.chart[data-scrub] :is(.bar, .point):not([data-own]) {
+  opacity: 0.35;
+}
+.chart-text > [data-under] {
+  visibility: hidden;
+}
+.chart-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
