@@ -12,6 +12,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
   buildWidgetCsp,
@@ -20,8 +21,11 @@ import {
   ensureGlobalPromptAssets,
   ensurePrivateSubdir,
   isInvitePath,
+  isOwnerSignInPath,
   isWidgetFramePath,
   normalizeHost,
+  pipeRedactedStream,
+  redactLogLine,
 } from "./proxy.mjs";
 
 function listen(server) {
@@ -375,4 +379,74 @@ test("ensureGlobalPromptAssets mirrors AGENTS.md, skills, and slash-command prom
     const p = path.join(homeDir, rel);
     assert.equal(statSync(p).mode & 0o7777, 0o444, rel);
   }
+});
+
+test("owner sign-in tokens are redacted from logs and blocked on the public proxy", async (t) => {
+  assert.equal(isOwnerSignInPath("/_pi-roam/sign-in/owner"), true);
+  assert.equal(isOwnerSignInPath("/_pi-roam/sign-in/owner/"), true);
+  assert.equal(isOwnerSignInPath("/_pi-roam/sign-in/owner/redeem?x=1"), true);
+  assert.equal(isOwnerSignInPath("/_p4/sign-in/owner/"), true);
+  assert.equal(isOwnerSignInPath("/_pi-roam/sign-in/authentik/"), false);
+
+  const sample =
+    "Pi Roam on /data/roam/data/pi/pis/default, port 8798. Open http://127.0.0.1:8798/_pi-roam/sign-in/owner/#secret-owner-token-123\n";
+  assert.equal(
+    redactLogLine(sample),
+    "Pi Roam on /data/roam/data/pi/pis/default, port 8798. Open http://127.0.0.1:8798/_pi-roam/sign-in/owner/#<redacted>\n",
+  );
+
+  // Handles tokens split across chunk boundaries and trailing lines without newline.
+  const src = new PassThrough();
+  const dst = new PassThrough();
+  const chunks = [];
+  dst.on("data", (c) => chunks.push(c.toString("utf8")));
+  pipeRedactedStream(src, dst);
+  src.write("Pi Roam on /data. Open http://127.0.0.1:8798/_pi-roam/sign-in/ow");
+  src.write("ner/#split-secret-token\nnormal line\n");
+  src.end("tail http://127.0.0.1:8798/_p4/sign-in/owner/#tail-secret");
+  await new Promise((resolve) => src.on("end", resolve));
+  const out = chunks.join("");
+  assert.equal(out.includes("split-secret-token"), false);
+  assert.equal(out.includes("tail-secret"), false);
+  assert.equal(
+    out,
+    "Pi Roam on /data. Open http://127.0.0.1:8798/_pi-roam/sign-in/owner/#<redacted>\nnormal line\ntail http://127.0.0.1:8798/_p4/sign-in/owner/#<redacted>",
+  );
+
+  // Proxy blocks /_pi-roam/sign-in/owner/ while continuing to forward Authentik sign-in.
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end(`upstream:${req.url}`);
+  });
+  const upstreamPort = await listen(upstream);
+  t.after(() => upstream.close());
+
+  const proxy = createProxyServer({
+    publicHost: "roam.jomcgi.dev",
+    upstreamPort,
+    proxySecret: "secret",
+  });
+  const proxyPort = await listen(proxy);
+  t.after(() => proxy.close());
+
+  const blocked = await request(proxyPort, {
+    path: "/_pi-roam/sign-in/owner/",
+    headers: { host: "roam.jomcgi.dev" },
+  });
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.headers["cache-control"], "no-store");
+
+  const blockedPost = await request(proxyPort, {
+    method: "POST",
+    path: "/_pi-roam/sign-in/owner",
+    headers: { host: "roam.jomcgi.dev" },
+  });
+  assert.equal(blockedPost.status, 403);
+
+  const authentik = await request(proxyPort, {
+    path: "/_pi-roam/sign-in/authentik/",
+    headers: { host: "roam.jomcgi.dev" },
+  });
+  assert.equal(authentik.status, 200);
+  assert.equal(authentik.body, "upstream:/_pi-roam/sign-in/authentik/");
 });
