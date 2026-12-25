@@ -162,6 +162,12 @@ exports_files(
     visibility = ["//projects/factory/preflight:__pkg__"],
 )
 
+# The design system test compares the colour tables of the guide with the tokens.
+exports_files(
+    ["docs/visuals.md"],
+    visibility = ["//projects/shared/design-system:__pkg__"],
+)
+
 exports_files(
     ["renovate.json"],
     visibility = ["//projects/home-cluster/platform/renovate/chart:__pkg__"],

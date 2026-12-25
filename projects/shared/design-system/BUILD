@@ -40,6 +40,19 @@ js_test(
     entry_point = "tools/gates.mjs",
 )
 
+# Fails when a colour table of the visuals guide differs from the tokens.
+js_test(
+    name = "guide_test",
+    data = [
+        "tokens/tokens.json",
+        "tools/guide.mjs",
+        ":tools",
+        "//:docs/visuals.md",
+    ],
+    entry_point = "tools/guide.test.mjs",
+    no_copy_to_bin = ["//:docs/visuals.md"],
+)
+
 # Fails when a file in tokens/ differs from a fresh run, or has no generator.
 js_test(
     name = "drift_test",
