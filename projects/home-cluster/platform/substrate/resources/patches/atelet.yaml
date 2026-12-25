@@ -17,6 +17,33 @@ spec:
   template:
     spec:
       initContainers:
+        # Ensure /var/lib/ate is traversable by nobody (0755) on every node so
+        # gVisor forkd can reach /var/lib/ate/forkd-bin even on nodes formatted
+        # under umask 077 before cap-ate.sh set 0755 explicitly.
+        - name: ensure-ate-base-mode
+          image: python:3.14.10-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
+          command:
+            - chmod
+            - "0755"
+            - /var/lib/ate
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - FOWNER
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: ate-base
+              mountPath: /var/lib/ate
         - name: objectstore-plugin
           resources:
             requests:
