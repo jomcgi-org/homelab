@@ -1,13 +1,21 @@
-"""Run against the renderer with python3 fidelity.py [base URL]."""
+"""Run against the renderer with python3 fidelity.py [base URL].
+
+fidelity_test.py runs the same cases in Bazel.
+"""
 
 from http.client import HTTPConnection
+import os
 from pathlib import Path
 import sys
 import unittest
 from urllib.parse import urlsplit
 
-BASE = urlsplit(sys.argv.pop(1) if len(sys.argv) > 1 else "http://localhost:8080")
+BASE = urlsplit("http://localhost:8080")
 GOLDENS = Path(__file__).with_name("goldens")
+# How often a golden may meet the renderer's deadline (504) before it fails.
+ATTEMPTS = 1
+# Bazel keeps the files of this folder, so a changed image can be fetched.
+OUTPUTS = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
 
 
 def post(route, body):
@@ -20,21 +28,33 @@ def post(route, body):
         connection.close()
 
 
+def draw(route, spec):
+    for _ in range(ATTEMPTS):
+        status, result = post(route, spec)
+        if status != 504:
+            break
+    return status, result
+
+
 class Renderer(unittest.TestCase):
     def test_goldens(self):
         specs = sorted(GOLDENS.glob("*.mmd")) + sorted(GOLDENS.glob("*.json"))
         self.assertGreater(len(specs), 0)
+        failures = []
         for path in specs:
             png = path.with_suffix(".png")
-            with self.subTest(png=png.name):
-                if path.name.endswith(".table.json"):
-                    route = "/table"
-                else:
-                    route = "/vega-lite" if path.suffix == ".json" else "/mermaid"
-                spec = path.read_bytes()
-                status, result = post(route, spec)
-                self.assertEqual(status, 200, result[:80])
-                self.assertTrue(result == png.read_bytes(), f"{png.name} changed")
+            if path.name.endswith(".table.json"):
+                route = "/table"
+            else:
+                route = "/vega-lite" if path.suffix == ".json" else "/mermaid"
+            status, result = draw(route, path.read_bytes())
+            if status != 200:
+                failures.append(f"{png.name}: HTTP {status} {result[:80]}")
+            elif not png.exists() or result != png.read_bytes():
+                failures.append(f"{png.name} changed")
+                if OUTPUTS:
+                    Path(OUTPUTS, png.name).write_bytes(result)
+        self.assertFalse(failures, "\n" + "\n".join(failures))
 
     def test_refusals(self):
         cases = [
@@ -57,4 +77,6 @@ class Renderer(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        BASE = urlsplit(sys.argv.pop(1))
     unittest.main()
