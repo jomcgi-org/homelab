@@ -1083,10 +1083,20 @@ Joe's architecture diagram it kept every edge out of the group and off the
 nodes, where dagre crossed a label and a node. A library file's name carries
 its version, and old versions stay, so a page keeps the look it was
 published with: `house-1` stays served for the pages that link it. The
-`template` tool states the current house version. For an HTML page, `put`
-returns warnings (`artifacts/lint.go`) and still stores the page: no house
-link, an old house version, emoji, or its own colours in CSS, attributes,
-Mermaid style lines or chart specs.
+`template` tool states the current house version.
+
+`put` lints each HTML page (`artifacts/lint.go`). A fault is no house link, an
+old house version, emoji, or its own colours in CSS, attributes, Mermaid style
+lines or chart specs. A page of `house-3`, the built
+[kit](../../shared/design-system/kit/README.md), has six more rules
+(`artifacts/kit_lint.go`): its own style, its own script, a class that the kit
+does not have, a figure with no claim, a figure with no source line, and a state
+with no word. No page links `house-3` yet.
+
+| `LINT_MODE` | A page with a fault | Answer of `put` |
+| --- | --- | --- |
+| `warn` (default) | Stored | The page's URL, and `warnings` |
+| `block` | Not stored, and the file at that path stays | An error with the name and the text of each fault |
 
 ```mermaid
 flowchart LR

@@ -30,7 +30,10 @@ The build needs Node and no packages. Run it from this folder:
 node build.mjs out
 ```
 
-It writes `out/kit.css` and `out/kit.js`. Do not check them in. The Bazel
+It writes `out/kit.css`, `out/kit.js` and `out/kit-words.json`, the class names
+and the states of the stylesheet. The
+[page lint of the artifact service](../../../factory/discord/artifacts/kit_lint.go)
+reads that list. Do not check the three files in. The Bazel
 target is `//projects/shared/design-system/kit:kit`. The tests run on
 BuildBuddy with `ci test -- //projects/shared/design-system/kit/...`.
 

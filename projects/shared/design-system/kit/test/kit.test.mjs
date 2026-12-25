@@ -205,17 +205,19 @@ test("each of the seven states has its own mark", () => {
 });
 
 test("a page uses the classes of the kit and the words of the states", () => {
-  const classes = new Set(
-    [
-      ...css
-        .replace(/url\(.*?\)|\/\*[\s\S]*?\*\//g, "")
-        .matchAll(/\.([a-z][\w-]*)/g),
-    ].map((m) => m[1]),
+  const { classes, states } = JSON.parse(kit["kit-words.json"]);
+  assert.deepEqual(
+    [...Object.keys(STATES), "done", "now", "next"].filter(
+      (state) => !states.includes(state),
+    ),
+    [],
   );
+  // A file name in a comment or a mask is no class.
+  assert.ok(!classes.includes("css") && !classes.includes("woff2"));
   for (const [file, html] of pages) {
     const used = [...html.matchAll(/\sclass="([^"]*)"/g)]
       .flatMap((match) => match[1].split(/\s+/))
-      .filter((name) => !classes.has(name));
+      .filter((name) => !classes.includes(name));
     assert.deepEqual([...new Set(used)], [], file);
     for (const [tag, state, word] of html.matchAll(
       /<span class="state"(?: data-state="(\w+)")?>([^<]*)/g,

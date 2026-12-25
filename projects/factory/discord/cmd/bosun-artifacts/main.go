@@ -1,6 +1,8 @@
 // Command bosun-artifacts serves Bosun's artifact tools over MCP at /mcp
 // (projects/factory/discord/artifacts) and, with NOTES_BUCKET, the notes
-// vault tools at /notes/mcp (projects/factory/discord/notes).
+// vault tools at /notes/mcp (projects/factory/discord/notes). LINT_MODE says
+// what the put tool does with an HTML page that has a fault: warn, the
+// default, stores the page, and block refuses it.
 package main
 
 import (
@@ -40,6 +42,10 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
+	lint, err := artifacts.ParseLintMode(os.Getenv("LINT_MODE"))
+	if err != nil {
+		return err
+	}
 	s3, err := artifacts.NewS3(os.Getenv("AWS_ENDPOINT_URL"), os.Getenv("AWS_REGION"), os.Getenv("BUCKET"),
 		os.Getenv("AWS_ACCESS_KEY_ID"), os.Getenv("AWS_SECRET_ACCESS_KEY"))
 	if err != nil {
@@ -68,7 +74,7 @@ func run(log *slog.Logger) error {
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", &artifacts.Handler{
-		Store:    &artifacts.Store{S3: s3, BaseURL: strings.TrimRight(os.Getenv("ARTIFACT_BASE_URL"), "/"), Servers: servers},
+		Store:    &artifacts.Store{S3: s3, BaseURL: strings.TrimRight(os.Getenv("ARTIFACT_BASE_URL"), "/"), Servers: servers, Lint: lint},
 		Verifier: verifier,
 		Log:      log,
 	})
@@ -91,7 +97,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Info("listening", "addr", addr, "servers", len(servers), "atespaces", atespaces)
+	log.Info("listening", "addr", addr, "servers", len(servers), "atespaces", atespaces, "lint", lint)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		return err
 	}
