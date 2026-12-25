@@ -113,7 +113,7 @@ function drawPanels(p, d, { known, stepFor }) {
         .map((run, n) => `M${at(run[0], 0)}L${paths[n]}L${at(run.at(-1), 0)}z`)
         .join(""),
     });
-    p.add(p.marks, "path", {
+    const line = p.add(p.marks, "path", {
       class: "series-line",
       ...role,
       d: paths.map((path) => `M${path}`).join(""),
@@ -121,7 +121,8 @@ function drawPanels(p, d, { known, stepFor }) {
     // One row between two gaps has no line, so it keeps a point.
     for (const run of filled)
       for (const i of run) {
-        const point = { x: x(i), y: y(values[i]), role: role["data-role"] };
+        const own = { role: role["data-role"], line };
+        const point = { x: x(i), y: y(values[i]), ...own };
         points[i].push(point);
         if (i === run.at(-1) && (run.length === 1 || i === last))
           point.mark = p.add(p.marks, "circle", {

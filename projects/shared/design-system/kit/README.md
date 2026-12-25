@@ -92,7 +92,7 @@ return {
 | Member | Says |
 | --- | --- |
 | `rows[i].marks` | The columns or bars of the row. Those of the other rows step back |
-| `rows[i].points` | A ring goes around each `{ x, y, role, mark }`. `mark` is the circle of the point, if it has one |
+| `rows[i].points` | A ring goes around each `{ x, y, role, line, mark }`. `line` is the path of its line. `mark` is the circle of the point, if it has one |
 | `text(i, k)` | The text of a cell, when the drawing adds a unit to it |
 | `down` | `true`: the rows go down the drawing. The answer has no hair and no box |
 | `panels` | For each series `{ x, width, top, y0, y1, value }`: its panel, the ends of its hair, and the text that takes its number. `at` starts at `x` |
@@ -415,7 +415,7 @@ level on the root and writes no motion:
 | --- | --- |
 | None | Still: nothing moves |
 | `quiet` | The moves below. For a console |
-| `plotted` | For a page that shares information. Today it is the same as `quiet`. The draws of the data come later |
+| `plotted` | The moves of `quiet`, and the data of each chart draws once. For a page that shares information |
 
 A reader who asks for less motion gets Still at each level, and so does paper.
 Another value is Still too, and the console says so. The script reads the level
@@ -446,6 +446,43 @@ once, when the page is ready.
 - **The event.** A table sends `kit:sort` before it moves its rows, in the same
   task. It bubbles.
 
+At `plotted`, a pen draws a line and bars grow. The author writes nothing for it:
+
+| Form | The draw | Time |
+| --- | --- | --- |
+| Line | The pen draws each line at near constant speed. A point, a value, a range and the words of a gap come as the pen gets to them. The target runs ahead of the pen. The name at the end and the note come last | 700 ms for the pen |
+| Small multiples | Each panel draws as a line. All of them start together | 700 ms for the pen |
+| Columns | Each column grows from the axis, 30 ms after the one before | 420 ms each |
+| Pairs | As columns. The focal column starts 50 ms after the other one, and the two names come last | 420 ms each |
+| Ranked bars | Each bar grows from the left, 55 ms after the one before | 480 ms each |
+| Table with bars | The same, 45 ms after the row before. The numbers are there | 420 ms each |
+
+The value of a column or a bar fades in at the end of its growth.
+
+- **What is there.** The names on the axis, the scale, the names of the panels,
+  the claim and the source line are there from the first frame. Only what belongs
+  to a mark comes with it.
+- **One end.** A draw ends in the Still page too, to the pixel, and it writes
+  nothing in the page at any time. The same watchdog ends it.
+- **When.** A draw starts when 35% of the chart is in the window. A chart that is
+  higher than the window starts when it fills 35% of the window. Until then the
+  chart has its frame and no marks. A page in a hidden tab starts when it shows.
+- **Once.** A chart draws once in a view of the page. A new width or new data does
+  not draw it again. A new drawing during the draw goes on from the same time, for
+  example when a font comes late. A part with no data has no draw, and its chart
+  draws when it gets its first data.
+- **In 1,000 ms.** The draw of a chart ends in that time. With many rows, the time
+  between two rows gets smaller, and the growth of a bar stays the same.
+- **Many marks.** A chart has at most 100 animations. With more marks, one clip
+  shows the line and its points, and all bars grow as one. The cells of a table
+  have no group, so there the first 100 bars grow, and each later one is there. The
+  values after the first 99 of ranked bars are there too.
+- **Touch.** A press or a key on the plot ends the draw, and then it gets its
+  answer. A mouse that only moves does not end the draw, and the peek starts after
+  it. A sort ends the draw of its table.
+- **Still.** With less motion asked and at each other level nothing draws. Paper
+  ends each draw, and a chart that waits does not draw after it.
+
 To add a move to a piece:
 
 1. Write it in `src/script/motion.js` with `move(element, play, after)`. `play`
@@ -458,3 +495,9 @@ To add a move to a piece:
 4. Add the input to `INPUTS` in `test/motion.browser.test.mjs`. Open a page there
    with `motion: true`. Without it, `openPage` and the page check ask for less
    motion, so their pages are Still.
+
+`src/script/plotted.js` has the draws. For a new chart form, add a function to
+`FORMS`. It gets the `detail` of `kit:draw` and returns strokes, each an element,
+its keyframes, its time, its delay and its easing. Animate `transform`, `opacity`,
+`clip-path` or a dash. Add a table to `MANY` in `test/plotted.browser.test.mjs`. A
+form that is not in `FORMS` does not draw.

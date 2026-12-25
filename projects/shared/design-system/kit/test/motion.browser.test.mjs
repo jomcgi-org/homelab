@@ -1,12 +1,22 @@
 // The motion layer: each move, its end, and the page of a reader who wants none.
+// plotted.browser.test.mjs has the draws of the data.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { openPage } from "./browser.mjs";
+import { openPage as open } from "./browser.mjs";
 import { hostPage } from "./host.mjs";
 
 const read = (file) =>
   readFileSync(new URL(`../pages/${file}`, import.meta.url), "utf8");
+/** Opens a page at Quiet. At Plotted the moves are the same, and the data draws
+    too. */
+const openPage = (page, options) =>
+  open(
+    page.endsWith(".html")
+      ? read(page).replace('data-motion="plotted"', 'data-motion="quiet"')
+      : page,
+    options,
+  );
 /** A page of the kit with no level: Still. */
 const still = (file) => {
   const html = read(file);

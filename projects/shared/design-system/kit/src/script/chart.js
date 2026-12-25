@@ -364,11 +364,16 @@ function drawLine(p, d) {
     const path = runs
       .map((run) => `M${run.map((i) => at(i, rows[i].values[k])).join("L")}`)
       .join("");
-    p.add(p.marks, "path", { class: "series-line", ...role, d: path });
+    const line = p.add(p.marks, "path", {
+      class: "series-line",
+      ...role,
+      d: path,
+    });
     // One day between two gaps has no line, so it keeps its point.
     for (const run of runs)
       for (const i of run) {
-        const point = { x: x(i), y: y(rows[i].values[k]), role: roleOf(k) };
+        const [left, top] = [x(i), y(rows[i].values[k])];
+        const point = { x: left, y: top, role: roleOf(k), line };
         points[i].push(point);
         if (!many || i === last || run.length === 1)
           point.mark = p.add(p.marks, "circle", {

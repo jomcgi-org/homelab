@@ -110,4 +110,18 @@
     width: fit-content;
     background-clip: content-box;
   }
+
+  /* Plotted: a column grows from its foot, a bar from its left end, and a point
+     from its middle. */
+  &[data-motion="plotted"] {
+    .chart-marks,
+    .bar {
+      transform-box: fill-box;
+      transform-origin: 0 100%;
+    }
+    .point {
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+  }
 }
