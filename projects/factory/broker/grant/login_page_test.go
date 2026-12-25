@@ -44,7 +44,7 @@ func TestLoginPage(t *testing.T) {
 		"setInterval(update, 5000)",
 		"'Could not read login status.'",
 		"'Could not start login.'",
-		"['persistence_pending', 'Not saved: press Start login to save the credentials again.']",
+		"['persistence_pending', 'Not confirmed: the first save failed. Press Start login to save the credentials or to confirm that they are saved.']",
 		"say(state, whole.get(data.login) || [",
 	} {
 		if n := strings.Count(script, once); n != 1 {
@@ -53,6 +53,12 @@ func TestLoginPage(t *testing.T) {
 	}
 	if n := strings.Count(script, "fetch("); n != 2 {
 		t.Errorf("the script has %d requests, want 2", n)
+	}
+	// One timer, and one place that sets the link: the one after the check.
+	for _, once := range []string{"setInterval(", "verify.href"} {
+		if n := strings.Count(script, once); n != 1 {
+			t.Errorf("the script has %q %d times, want 1", once, n)
+		}
 	}
 	for _, never := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", ".style", "setTimeout", "Storage", "document.cookie"} {
 		if strings.Contains(script, never) {
@@ -64,7 +70,7 @@ func TestLoginPage(t *testing.T) {
 // unsafeIn gives each text that could end the style element or load a file.
 func unsafeIn(css string) []string {
 	var found []string
-	for _, text := range []string{"</style", "<!--", "url(", "@import", "http"} {
+	for _, text := range []string{"</style", "<!--", "url(", "image-set(", "@import", "http"} {
 		if strings.Contains(strings.ToLower(css), text) {
 			found = append(found, text)
 		}
@@ -77,12 +83,13 @@ func TestLoginStyleStaysInItsElement(t *testing.T) {
 		t.Errorf("login.css has %q", found)
 	}
 	for planted, want := range map[string]string{
-		"</STYLE>":           "</style",
-		"<!--":               "<!--",
-		"a { b: URL(x); }":   "url(",
-		`@import "x.css";`:   "@import",
-		"/* HTTPS://x.y */":  "http",
-		"a { b: url( 'x') }": "url(",
+		"</STYLE>":                "</style",
+		"<!--":                    "<!--",
+		"a { b: URL(x); }":        "url(",
+		`@import "x.css";`:        "@import",
+		"/* HTTPS://x.y */":       "http",
+		"a { b: url( 'x') }":      "url(",
+		`a { b: image-set("x") }`: "image-set(",
 	} {
 		if found := unsafeIn(loginStyle + planted); !slices.Equal(found, []string{want}) {
 			t.Errorf("planted %q: found %q, want %q", planted, found, want)
@@ -98,10 +105,16 @@ var (
 )
 
 // looksIn gives each declaration that is neither layout nor one of the three
-// that the page may have: its width, and the font and size of the code.
+// that the page may have: its width, and the font and size of the code. It
+// also gives each text that is in no plain rule, because it reads no rule
+// inside another rule.
 func looksIn(css string) []string {
 	var found []string
-	for _, rule := range cssRule.FindAllStringSubmatch(cssComment.ReplaceAllString(css, ""), -1) {
+	css = cssComment.ReplaceAllString(css, "")
+	if rest := strings.TrimSpace(cssRule.ReplaceAllString(css, "")); rest != "" {
+		found = append(found, "outside a plain rule: "+rest)
+	}
+	for _, rule := range cssRule.FindAllStringSubmatch(css, -1) {
 		selector := strings.TrimSpace(rule[1])
 		for _, declaration := range strings.Split(rule[2], ";") {
 			declaration = strings.TrimSpace(declaration)
@@ -146,5 +159,10 @@ func TestLoginStyleHasNoLookOfItsOwn(t *testing.T) {
 		if found := looksIn(own + ".page > p { display: block; " + planted + "; }"); !slices.Equal(found, []string{planted}) {
 			t.Errorf("planted %q: found %q", planted, found)
 		}
+	}
+	// A declaration beside a nested rule is in no plain rule.
+	nested := ".page { color: red; .x { display: block; } }"
+	if found := looksIn(own + nested); !slices.Equal(found, []string{"outside a plain rule: .page { }"}) {
+		t.Errorf("planted %q: found %q", nested, found)
 	}
 }
