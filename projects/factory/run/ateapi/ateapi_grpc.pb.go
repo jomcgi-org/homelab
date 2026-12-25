@@ -4,9 +4,9 @@
 // Source: github.com/jomcgi-org/substrate, commit
 // 92de8c14ecc2e47159cc8943a36573553b95a6cf (branch fork/seed-slice1, HOME-925),
 // file api/ateapi/v1/ateapi.proto (Apache License 2.0, The Agent Substrate
-// Authors). This file keeps only the messages that factory callers read or
-// write, and drops every other field. The package, service and method names and
-// the field numbers match the source, so the wire format is identical.
+// Authors). Worker assignment and suspend/resume options follow the same file
+// in github.com/kagent-dev/substrate at 9607ac0332d8eb8742a4449373fcc1d1a9783890.
+// This subset keeps the field numbers that factory and the mesh bridge use.
 //
 // Regenerate the Go code with ./generate.sh. Never edit the *.pb.go files.
 
@@ -20,7 +20,6 @@ package ateapi
 
 import (
 	context "context"
-
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
@@ -34,6 +33,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	Control_GetActor_FullMethodName                = "/substrate.ateapi.v1.Control/GetActor"
 	Control_CreateActor_FullMethodName             = "/substrate.ateapi.v1.Control/CreateActor"
+	Control_SuspendActor_FullMethodName            = "/substrate.ateapi.v1.Control/SuspendActor"
 	Control_ResumeActor_FullMethodName             = "/substrate.ateapi.v1.Control/ResumeActor"
 	Control_DeleteActor_FullMethodName             = "/substrate.ateapi.v1.Control/DeleteActor"
 	Control_ListActors_FullMethodName              = "/substrate.ateapi.v1.Control/ListActors"
@@ -50,6 +50,7 @@ const (
 type ControlClient interface {
 	GetActor(ctx context.Context, in *GetActorRequest, opts ...grpc.CallOption) (*Actor, error)
 	CreateActor(ctx context.Context, in *CreateActorRequest, opts ...grpc.CallOption) (*Actor, error)
+	SuspendActor(ctx context.Context, in *SuspendActorRequest, opts ...grpc.CallOption) (*SuspendActorResponse, error)
 	ResumeActor(ctx context.Context, in *ResumeActorRequest, opts ...grpc.CallOption) (*ResumeActorResponse, error)
 	DeleteActor(ctx context.Context, in *DeleteActorRequest, opts ...grpc.CallOption) (*Actor, error)
 	ListActors(ctx context.Context, in *ListActorsRequest, opts ...grpc.CallOption) (*ListActorsResponse, error)
@@ -82,6 +83,16 @@ func (c *controlClient) CreateActor(ctx context.Context, in *CreateActorRequest,
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Actor)
 	err := c.cc.Invoke(ctx, Control_CreateActor_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) SuspendActor(ctx context.Context, in *SuspendActorRequest, opts ...grpc.CallOption) (*SuspendActorResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SuspendActorResponse)
+	err := c.cc.Invoke(ctx, Control_SuspendActor_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +185,7 @@ func (c *controlClient) DeleteActorEgressPolicy(ctx context.Context, in *DeleteA
 type ControlServer interface {
 	GetActor(context.Context, *GetActorRequest) (*Actor, error)
 	CreateActor(context.Context, *CreateActorRequest) (*Actor, error)
+	SuspendActor(context.Context, *SuspendActorRequest) (*SuspendActorResponse, error)
 	ResumeActor(context.Context, *ResumeActorRequest) (*ResumeActorResponse, error)
 	DeleteActor(context.Context, *DeleteActorRequest) (*Actor, error)
 	ListActors(context.Context, *ListActorsRequest) (*ListActorsResponse, error)
@@ -195,39 +207,33 @@ type UnimplementedControlServer struct{}
 func (UnimplementedControlServer) GetActor(context.Context, *GetActorRequest) (*Actor, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetActor not implemented")
 }
-
 func (UnimplementedControlServer) CreateActor(context.Context, *CreateActorRequest) (*Actor, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateActor not implemented")
 }
-
+func (UnimplementedControlServer) SuspendActor(context.Context, *SuspendActorRequest) (*SuspendActorResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SuspendActor not implemented")
+}
 func (UnimplementedControlServer) ResumeActor(context.Context, *ResumeActorRequest) (*ResumeActorResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResumeActor not implemented")
 }
-
 func (UnimplementedControlServer) DeleteActor(context.Context, *DeleteActorRequest) (*Actor, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteActor not implemented")
 }
-
 func (UnimplementedControlServer) ListActors(context.Context, *ListActorsRequest) (*ListActorsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListActors not implemented")
 }
-
 func (UnimplementedControlServer) ListActorTemplates(context.Context, *ListActorTemplatesRequest) (*ListActorTemplatesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListActorTemplates not implemented")
 }
-
 func (UnimplementedControlServer) GetActorEgressPolicy(context.Context, *GetActorEgressPolicyRequest) (*EgressPolicy, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetActorEgressPolicy not implemented")
 }
-
 func (UnimplementedControlServer) CreateActorEgressPolicy(context.Context, *CreateActorEgressPolicyRequest) (*EgressPolicy, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateActorEgressPolicy not implemented")
 }
-
 func (UnimplementedControlServer) UpdateActorEgressPolicy(context.Context, *UpdateActorEgressPolicyRequest) (*EgressPolicy, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateActorEgressPolicy not implemented")
 }
-
 func (UnimplementedControlServer) DeleteActorEgressPolicy(context.Context, *DeleteActorEgressPolicyRequest) (*EgressPolicy, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteActorEgressPolicy not implemented")
 }
@@ -284,6 +290,24 @@ func _Control_CreateActor_Handler(srv interface{}, ctx context.Context, dec func
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ControlServer).CreateActor(ctx, req.(*CreateActorRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_SuspendActor_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SuspendActorRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).SuspendActor(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_SuspendActor_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).SuspendActor(ctx, req.(*SuspendActorRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -446,6 +470,10 @@ var Control_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateActor",
 			Handler:    _Control_CreateActor_Handler,
+		},
+		{
+			MethodName: "SuspendActor",
+			Handler:    _Control_SuspendActor_Handler,
 		},
 		{
 			MethodName: "ResumeActor",
