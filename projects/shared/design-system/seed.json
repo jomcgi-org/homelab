@@ -1,0 +1,146 @@
+{
+  "schema": "seed-1",
+  "about": "The colour values that a person edits. tools/solve.mjs repairs a value that fails a gate and writes tokens/tokens.json.",
+  "roles": {
+    "ground": "page ground",
+    "surface": "raised surface or panel",
+    "band": "header strip tint, inset well (code, inputs, zebra bar)",
+    "ink": "primary text and interface",
+    "ink2": "secondary text; never washed out (>= 5:1 on ground, surface and band)",
+    "line": "context or target line, control edge (>= 3:1 on ground and surface)",
+    "edge": "axis, decorative edge",
+    "hairline": "row separator, gridline",
+    "good": "status good; text-capable (>= 4.5:1)",
+    "bad": "status bad; text-capable",
+    "warn": "status warning; text-capable",
+    "focal": "the one data series or path the claim is about (fill >= 3:1)",
+    "comparison": "the series the focal is measured against (fill >= 3:1)",
+    "third": "one more named series, always direct-labelled (fill >= 3:1)",
+    "onFocal": "text on a focal-hue plane (>= 4.5:1)",
+    "onComparison": "text on a comparison-hue plane (>= 4.5:1)",
+    "onThird": "text on a third-hue plane (>= 4.5:1)",
+    "action": "primary control fill",
+    "onAction": "text on the primary control",
+    "select": "current or selected marker",
+    "focus": "focus ring (>= 3:1 on ground and surface)",
+    "inverse": "inverse plane: bands, readout glass, code block",
+    "onInverse": "text on the inverse plane",
+    "onInverse2": "secondary text on the inverse plane (>= 4.5:1)",
+    "highlight": "highlighter or tint ground under ink text",
+    "onHighlight": "text on the highlight ground (>= 7:1)"
+  },
+  "directions": {
+    "survey": {
+      "name": "Survey",
+      "colourway": "Route red 15 to 20 deg, map blue, woodland green (new)",
+      "light": {
+        "ground": "#fcfcfa",
+        "surface": "#ffffff",
+        "band": "#eef3f8",
+        "ink": "#14181f",
+        "ink2": "#4d5663",
+        "line": "#73808f",
+        "edge": "#a9b8c9",
+        "hairline": "#dbe4ee",
+        "good": "#1e6a40",
+        "bad": "#ab2330",
+        "warn": "#8a4a12",
+        "focal": "#d92e44",
+        "comparison": "#2a6fd1",
+        "third": "#23804e",
+        "onFocal": "#ffffff",
+        "onComparison": "#ffffff",
+        "onThird": "#ffffff",
+        "action": "#14181f",
+        "onAction": "#ffffff",
+        "select": "#14181f",
+        "focus": "#14181f",
+        "inverse": "#14233a",
+        "onInverse": "#f2f6fb",
+        "onInverse2": "#b4c3d6",
+        "highlight": "#fde6e9",
+        "onHighlight": "#14181f"
+      },
+      "dark": {
+        "ground": "#0d1420",
+        "surface": "#131c2b",
+        "band": "#18243a",
+        "ink": "#e8eef6",
+        "ink2": "#a4b3c6",
+        "line": "#7f8fa6",
+        "edge": "#44546b",
+        "hairline": "#223046",
+        "good": "#86d6a6",
+        "bad": "#ff9aa2",
+        "warn": "#f0b98a",
+        "focal": "#ff7384",
+        "comparison": "#6aa5f7",
+        "third": "#4ab47f",
+        "onFocal": "#0d1420",
+        "onComparison": "#0d1420",
+        "onThird": "#0d1420",
+        "action": "#e8eef6",
+        "onAction": "#0d1420",
+        "select": "#e8eef6",
+        "focus": "#e8eef6",
+        "inverse": "#e8eef6",
+        "onInverse": "#0d1420",
+        "onInverse2": "#3d4b60",
+        "highlight": "#331922",
+        "onHighlight": "#e8eef6"
+      },
+      "overprint": true,
+      "colourwaysWhen": "[data-colours=\"project\"]",
+      "colourways": {
+        "jasper": {
+          "light": {
+            "focal": "#f85d2e",
+            "comparison": "#3767cb",
+            "third": "#2f938a"
+          },
+          "dark": {
+            "focal": "#f99073",
+            "comparison": "#5a89e6",
+            "third": "#39b7ac"
+          }
+        },
+        "peach": {
+          "light": {
+            "focal": "#f85c31",
+            "comparison": "#2c82e1",
+            "third": "#9148ac"
+          },
+          "dark": {
+            "focal": "#f99175",
+            "comparison": "#62a4f4",
+            "third": "#af6cc9"
+          }
+        },
+        "russet": {
+          "light": {
+            "focal": "#f75c43",
+            "comparison": "#7355c3",
+            "third": "#2d938d"
+          },
+          "dark": {
+            "focal": "#f98f7c",
+            "comparison": "#9078de",
+            "third": "#3ab7af"
+          }
+        },
+        "eosine": {
+          "light": {
+            "focal": "#f7577d",
+            "comparison": "#3269cd",
+            "third": "#b759b3"
+          },
+          "dark": {
+            "focal": "#f98b9e",
+            "comparison": "#568ae6",
+            "third": "#d47dcf"
+          }
+        }
+      }
+    }
+  }
+}
