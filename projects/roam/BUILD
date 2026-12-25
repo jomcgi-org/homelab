@@ -166,3 +166,17 @@ build_test(
     name = "image_build_test",
     targets = [":image"],
 )
+
+# Fails when a token in the guidance or in the proof widget differs from the
+# token source, or when one of these files types a colour of its own.
+js_test(
+    name = "tokens_test",
+    data = [
+        "roam-agents.md",
+        "tokens.mjs",
+        ":prompt_files",
+        ":skill_files",
+        "//projects/shared/design-system:roam_tokens",
+    ] + glob(["fixtures/**"]),
+    entry_point = "tokens.test.mjs",
+)

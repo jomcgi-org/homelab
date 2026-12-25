@@ -20,5 +20,5 @@ The `ate-mesh` MCP server connects this Pi Roam host (non-admin zone `roam_ui`) 
 ## Pairing `ate-mesh` with multiplayer widgets
 
 When the user asks to inspect or steer mesh peers:
-- Render discovered peers in a compact, phone-first (`390px`) Jasper-styled HTML widget (`multiplayer-widget` skill) showing each peer's role/zone, attested topics, and live status.
+- Render discovered peers in a compact, phone-first (`390px`) HTML widget (`multiplayer-widget` skill) showing each peer's role/zone, attested topics, and live status.
 - Wire action buttons (e.g., **Ask status**, **Send note**, **Refresh peers**) to `pi.send({ action: "mesh_ask", target, prompt })` so anyone viewing the widget can trigger real `ate-mesh` calls through the session agent while seeing shared notes and replies update live via `pi.state`.
