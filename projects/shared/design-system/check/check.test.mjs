@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { launchBrowser } from "./browser.mjs";
+import { CHECKS, checkPage, faultLine, STATES } from "./check.mjs";
+import { FONT, LIB, page, PLANTED } from "./fixture.mjs";
+import { artifactPolicy } from "./policy.mjs";
+
+const EDGE_VALUES = readFileSync(
+  new URL(
+    "../../../home-cluster/platform/edge/chart/values.yaml",
+    import.meta.url,
+  ),
+  "utf8",
+);
+const policy = artifactPolicy(EDGE_VALUES);
+
+// Chromium treats an existing output as unpacked, so this process gets a
+// folder of its own and never sees another test's half-written browser.
+const root = mkdtempSync(
+  join(process.env.TEST_TMPDIR ?? tmpdir(), "page-check-"),
+);
+process.env.TMPDIR = root;
+const libDir = join(root, "lib");
+mkdirSync(libDir);
+copyFileSync(resolve(process.env.INTER_FONT), join(libDir, "inter.woff2"));
+writeFileSync(join(libDir, "fixture.js"), "document.title += ' loaded';");
+
+let browser;
+before(async () => {
+  browser = await launchBrowser();
+});
+after(async () => {
+  await browser?.close();
+  rmSync(root, { recursive: true, force: true });
+});
+const check = (html, options) =>
+  checkPage(html, { policy, libDir, fonts: [FONT], browser, ...options });
+
+test("the edge file gives the policy of an artifact page", () => {
+  assert.match(policy, /^sandbox allow-scripts/);
+  assert.match(policy, /default-src 'none'/);
+  assert.throws(() => artifactPolicy("artifacts:\n  other: 1\n"), /found 0/);
+  // The value of another block is not the artifact policy.
+  assert.throws(
+    () => artifactPolicy('artifacts:\nb:\n  contentSecurityPolicy: "x"\n'),
+    /found 0/,
+  );
+});
+
+test("a clean page passes in the four states and gives four images", async () => {
+  const { faults, screenshots } = await check(page(), { screenshots: true });
+  assert.deepEqual(faults.map(faultLine), []);
+  assert.deepEqual(
+    screenshots.map(({ width, theme }) => `${width} ${theme}`),
+    ["390 light", "390 dark", "1360 light", "1360 dark"],
+  );
+  for (const { width, png } of screenshots) {
+    assert.equal(png.toString("latin1", 1, 4), "PNG");
+    assert.equal(png.readUInt32BE(16), width);
+  }
+  const [light, dark] = screenshots;
+  assert.notDeepEqual(light.png, dark.png);
+});
+
+for (const planted of PLANTED) {
+  test(`${planted.check}: ${planted.name}`, async () => {
+    const { faults } = await check(page(planted), {
+      fonts: [FONT, ...(planted.fonts ?? [])],
+    });
+    const lines = faults.map(faultLine);
+    const states = STATES.filter((state) => !planted.phone || state.phone);
+    assert.deepEqual(
+      faults.map(({ check, state }) => [check, state.width, state.theme]),
+      states.map(({ width, theme }) => [planted.check, width, theme]),
+      lines.join("\n"),
+    );
+    for (const { element, value } of faults) {
+      if (typeof planted.element === "string")
+        assert.equal(element, planted.element);
+      else assert.match(element, planted.element);
+      assert.match(value, planted.value);
+    }
+  });
+}
+
+test("each check has a planted fault", () => {
+  assert.deepEqual(
+    [...new Set(PLANTED.map((planted) => planted.check))].sort(),
+    [...CHECKS].sort(),
+  );
+});
+
+test("a request that the policy allows is still refused and reported", async () => {
+  const { faults } = await check(
+    page({
+      body: '<img class="remote" alt="Remote" src="https://outside.invalid/a.png">',
+    }),
+    { policy: "default-src * 'unsafe-inline'" },
+  );
+  assert.deepEqual(
+    faults.map(({ check, element, value }) => [check, element, value]),
+    STATES.map(() => [
+      "network",
+      'img.remote "Remote"',
+      "https://outside.invalid/a.png",
+    ]),
+  );
+});
+
+test("a library URL cannot leave its folder", async () => {
+  writeFileSync(join(root, "secret.js"), "document.title = 'left'");
+  const url = `${LIB}..%2Fsecret.js`;
+  const { faults } = await check(
+    page({ body: `<script src="${url}"></script>` }),
+  );
+  assert.deepEqual(
+    faults.map(({ check, value }) => [check, value]),
+    STATES.map(() => ["network", url]),
+  );
+});
+
+test("a page without a viewport meta element is too wide on the phone", async () => {
+  const { faults } = await check(page({ meta: "" }));
+  const found = faults.filter(({ check }) => check === "overflow");
+  assert.deepEqual(
+    found.map(({ state, element, value }) => [state.width, element, value]),
+    [
+      [390, "html", "980 px wide"],
+      [390, "html", "980 px wide"],
+    ],
+  );
+});
+
+test("a blank band far down a long page is found at its place", async () => {
+  const { faults } = await check(
+    page({
+      css: ".row { height: 40px; margin: 0; } .gap { height: 300px; }",
+      body: `${'<p class="row">A row of words</p>'.repeat(500)}<div class="gap"></div>${'<p class="row">A row of words</p>'.repeat(100)}`,
+    }),
+  );
+  assert.deepEqual(
+    faults.map(({ check, element }) => [check, element]),
+    [
+      ["dead-space", "div.gap"],
+      ["dead-space", "div.gap"],
+    ],
+    faults.map(faultLine).join("\n"),
+  );
+  assert.ok(parseInt(faults[0].value.split("from ")[1], 10) > 20_000);
+});
+
+test("two runs on one page give the same report", async () => {
+  const html = page({
+    css: ".small { font-size: 11px; } .faint { color: light-dark(#999, #666); }",
+    body: `${'<p class="small faint">Again</p>'.repeat(3)}
+      ${[3, 1, 2].map((n) => `<img alt="" src="${LIB}${n}.png">`).join("")}
+      <script>
+        console.error("from " + location.href);
+        for (const n of [9, 7, 8]) fetch("https://outside.invalid/" + n).catch(() => {});
+      </script>`,
+  });
+  const loose = "default-src * 'unsafe-inline'";
+  const first = await check(html, { policy: loose });
+  const second = await check(html, { policy: loose });
+  assert.deepEqual(second, first);
+  assert.deepEqual(
+    [...new Set(first.faults.map((fault) => fault.check))],
+    ["type-floor", "contrast", "console", "network"],
+  );
+  assert.equal(first.faults[0].count, 3);
+});
+
+test("a page that never ends stops at the time limit", async () => {
+  await assert.rejects(
+    check(page({ body: "<script>for (;;) {}</script>" }), { timeout: 3_000 }),
+    /time limit|Timeout/,
+  );
+});
+
+test("checkPage needs a policy", async () => {
+  await assert.rejects(checkPage(page(), {}), TypeError);
+});
+
+test("the command writes the report and four images, and its exit code tells", () => {
+  const cli = (...args) =>
+    spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("cli.mjs", import.meta.url)), ...args],
+      { encoding: "utf8" },
+    );
+  const command = (name, html) => {
+    const file = join(root, `${name}.html`);
+    const out = join(root, name);
+    writeFileSync(file, html);
+    const { status, stdout, stderr } = cli(
+      ...[file, out, "--lib", libDir, "--font", FONT],
+    );
+    assert.equal(stderr, "");
+    const report = JSON.parse(readFileSync(join(out, "report.json"), "utf8"));
+    for (const { width, theme } of STATES)
+      assert.ok(readFileSync(join(out, `${width}-${theme}.png`)).length > 1000);
+    return { status, stdout, faults: report.faults };
+  };
+  const good = command("clean", page());
+  assert.equal(good.status, 0, good.stdout);
+  assert.deepEqual(good.faults, []);
+
+  const bad = command("bad", page(PLANTED[0]));
+  assert.equal(bad.status, 1);
+  assert.equal(bad.faults.length, 4);
+  assert.deepEqual(bad.faults[0].state, { width: 390, theme: "light" });
+  assert.match(bad.stdout, /^390 light overflow: div\.wide/m);
+
+  assert.equal(cli("only-one-argument").status, 2);
+  const missing = cli(join(root, "no-file.html"), root);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stdout, /was not measured/);
+});

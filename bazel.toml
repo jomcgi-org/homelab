@@ -247,6 +247,7 @@ allow_manual_build_files = [
     "projects/session-mesh/specs/session_lifecycle/BUILD",
     "projects/session-mesh/specs/spend_conservation/BUILD",
     "projects/shared/design-system/BUILD",
+    "projects/shared/design-system/check/BUILD",
     "projects/shared/go/tokenbroker/broker/specs/BUILD",
     "projects/shared/helm/factory-library/BUILD",
     "projects/shared/helm/factory-library/admission/testdata/chart/BUILD",
