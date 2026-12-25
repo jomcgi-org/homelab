@@ -81,6 +81,14 @@ bridge:
 render:
   enabled: true
 
+# The artifact service and the render gate both run. No turn can call them yet:
+# HOME-2684 turns the tools on.
+pages:
+  enabled: true
+  pools: [agent]
+  lintMode: block
+  gateMode: "block"
+
 pools:
   agent:
     enabled: true
