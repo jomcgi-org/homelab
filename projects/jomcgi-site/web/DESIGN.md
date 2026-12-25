@@ -66,6 +66,9 @@ A column of numbers and a count that changes have tabular figures.
   are boxes, not pills. A circle stays where the round form is the mark, such
   as the dot of an event or a point of a chart. The home page keeps the
   shapes of its hardware unit. Shadows are off.
+- Astryx draws a radio and an avatar with `--radius-full`, which is 2px
+  here. The site has neither today. The first radio gets a round corner of
+  its own, because a square radio reads as a checkbox.
 
 ## Requirements for visual work
 
