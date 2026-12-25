@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -70,14 +71,19 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	stored := map[string]int64{}
-	objects, _, err := s3.List(ctx, "", 1000)
+	objects, more, err := s3.List(ctx, "", 1000)
 	if err != nil {
 		return err
+	}
+	// A stored file after the end of the list would look new and be written.
+	if more {
+		return errors.New("the bucket holds more objects than one list returns")
 	}
 	for _, o := range objects {
 		stored[o.Key] = o.Size
 	}
 	shipped := map[string]bool{}
+	var refused []error
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -88,10 +94,12 @@ func run(log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		// Published pages pin a library file's hash, so a changed file
-		// under a stored name would break them: it needs a new name. A
-		// changed file can have the stored size, so compare the content.
-		// Pages are small and always rewritten.
+		// Published pages load a library file by name and pin the hash of
+		// each script and style, so a changed file under a stored name would
+		// break them: it needs a new name. A changed file can have the
+		// stored size, so compare the content. A refused file does not stop
+		// the upload of the other files. Pages are small and always
+		// rewritten.
 		// invariant: HOME-2608-1
 		if size, ok := stored[key]; ok && versioned(key) {
 			same := size == int64(len(body))
@@ -103,7 +111,9 @@ func run(log *slog.Logger) error {
 				same = bytes.Equal(current, body)
 			}
 			if !same {
-				return fmt.Errorf("%s: the stored file differs; publish a new version under a new name", key)
+				log.Error("refused", "key", key)
+				refused = append(refused, fmt.Errorf("%s: the stored file differs; publish a new version under a new name", key))
+				return nil
 			}
 			log.Info("unchanged", "key", key)
 			return nil
@@ -115,7 +125,7 @@ func run(log *slog.Logger) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return errors.Join(append(refused, err)...)
 	}
 	// Pages published earlier still load the library versions they were
 	// written with, so a library file stays after the image stops shipping
@@ -128,5 +138,5 @@ func run(log *slog.Logger) error {
 			log.Info("deleted", "key", key)
 		}
 	}
-	return nil
+	return errors.Join(refused...)
 }

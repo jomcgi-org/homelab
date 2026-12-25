@@ -70,7 +70,7 @@ invariants:
   test: //projects/bosun/chart:chart_test
   state: live
 - id: HOME-2608-1
-  statement: The library uploader never replaces a stored script, style or font of the artifact pages with different content, because published pages pin its hash.
+  statement: The library uploader never replaces a stored script, style or font of the artifact pages with different content, because published pages load it by name and pin the hash of each script and style.
   mechanism:
   - projects/factory/discord/cmd/bosun-libs/main.go
   test: //projects/factory/discord/cmd/bosun-libs:bosun-libs_test
