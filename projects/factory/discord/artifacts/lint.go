@@ -149,12 +149,16 @@ const (
 // can need much of the memory of the pod.
 var linting sync.Mutex
 
-// lintPage returns the faults of one HTML page. A panic in the lint is a fault
-// too, so put always has an answer.
-func lintPage(page string) []fault {
+// lint returns the faults of one HTML page, and whether it is a kit page. A
+// panic in the lint is a fault too, so put always has an answer.
+func lint(page string) (faults []fault, kit bool) {
 	linting.Lock()
 	defer linting.Unlock()
-	return bound(guard(func() []fault { return findFaults(page) }))
+	faults = bound(guard(func() (found []fault) {
+		found, kit = findFaults(page)
+		return found
+	}))
+	return faults, kit
 }
 
 // bound keeps the texts of one answer under maxAnswer, also when a rule puts too
@@ -179,7 +183,7 @@ func guard(find func() []fault) (faults []fault) {
 	return find()
 }
 
-func findFaults(page string) []fault {
+func findFaults(page string) ([]fault, bool) {
 	faults, kit := lintKit(page)
 	emojiFix := emojiTextKit
 	if !kit {
@@ -197,7 +201,7 @@ func findFaults(page string) []fault {
 	if kit {
 		// The kit rules leave no place for a colour, and these two rules also
 		// find a colour that a page shows as code.
-		return faults
+		return faults, true
 	}
 	if names := rootPalette(page); len(names) > 0 {
 		faults = append(faults, fault{"own-palette", fmt.Sprintf("A :root rule sets its own colour variables (%s). Remove them and use the house palette, such as var(--bg), var(--text) and var(--accent).", strings.Join(names, ", "))})
@@ -205,7 +209,7 @@ func findFaults(page string) []fault {
 	if found := colourLiterals(page); len(found) > 0 {
 		faults = append(faults, fault{"own-colour", fmt.Sprintf("The page sets its own colours (%s). Remove them: the house files colour the page, diagrams and charts. In CSS use a house token with no fallback, such as var(--muted); in a chart set no color, and mark one bar with opacity.", strings.Join(found, ", "))})
 	}
-	return faults
+	return faults, false
 }
 
 // staleHouse returns up to maxNamed distinct house files older than newestHouse

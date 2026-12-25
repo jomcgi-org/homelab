@@ -29,6 +29,11 @@ func kitPageWith(body string) string {
 		`</head><body><main class="page">` + body + `</main></body></html>`
 }
 
+func lintPage(page string) []fault {
+	faults, _ := lint(page)
+	return faults
+}
+
 // lintHTML returns the warnings of LintWarn, for the tests of the old rules.
 func lintHTML(page string) []string { return lintError(lintPage(page)).texts() }
 

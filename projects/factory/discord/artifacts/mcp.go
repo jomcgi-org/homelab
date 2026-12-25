@@ -62,12 +62,17 @@ type response struct {
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
+// pageRule says what a page can load. The policy header of the edge and the lint
+// enforce it.
+const pageRule = "HTML runs sandboxed with an opaque origin and no network. Scripts, styles and fonts load only from /_lib/, as in " +
+	"the pages of the template tool. Everything else is in the page itself, an image as a data: URL. No other address " +
+	"loads: no CDN, no other artifact and no remote URL. "
+
 const instructions = "Publish files for Joe and give him the link. put writes one file under the Discord server and channel of the " +
 	"current message and returns its https://artifact.jomcgi.dev URL. With the current message's server ID, every member of " +
 	"that server can open it; with server private, only Joe can. Use private when Joe asks for a private file or the file " +
-	"holds a direct message or text from a channel that some members cannot read. HTML pages run sandboxed " +
-	"with an opaque origin and no network: put CSS, scripts, images and data inline (data: URLs). A page cannot load " +
-	"a CDN library, another artifact or any URL, and cannot keep cookies or storage. list and delete work in the same server and channel. " +
+	"holds a direct message or text from a channel that some members cannot read. " +
+	pageRule + "A page cannot keep cookies or storage. list and delete work in the same server and channel. " +
 	"Only when Joe asks for a share link for people outside the server, end your answer with a fenced share block, for example " +
 	"```share\n{\"path\": \"report.html\", \"ttl\": \"24h\"}\n``` (a file of this channel; ttl 1m to 7d, 24h by default). " +
 	"You cannot make the link: the bridge asks Joe to confirm with a reaction, then posts it."
@@ -208,10 +213,14 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 	}
 	var pe *ParamError
 	var le lintError
+	var ge *gateError
 	switch {
 	case errors.As(err, &le):
 		h.Log.Info("page refused", "tool", p.Name, "actor", id.Subject, "key", key, "rules", le.rules())
 		return toolError(le.Error())
+	case errors.As(err, &ge):
+		h.Log.Error("page not checked", "tool", p.Name, "actor", id.Subject, "key", key, "status", ge.status, "reason", ge.reason)
+		return toolError(ge.Error())
 	case errors.As(err, &pe):
 		h.Log.Info("tool refused", "tool", p.Name, "actor", id.Subject, "param", pe.Param)
 		return toolError("Invalid " + pe.Error())
@@ -219,7 +228,15 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 		h.Log.Error("tool failed", "tool", p.Name, "actor", id.Subject, "key", key, "err", err)
 		return toolError("Storage error; try again.")
 	}
+	put, _ := out.(PutResult)
+	if put.report != nil && put.report.refused() {
+		h.Log.Info("page refused", "tool", p.Name, "actor", id.Subject, "key", key, "faults", put.report.found)
+		return put.report.result(put)
+	}
 	h.Log.Info("tool ok", "tool", p.Name, "actor", id.Subject, "key", key)
+	if put.report != nil {
+		return put.report.result(put)
+	}
 	text, _ := json.Marshal(out)
 	return map[string]any{
 		"content":           []map[string]any{{"type": "text", "text": string(text)}},
@@ -318,7 +335,9 @@ var Tools = []Tool{
 	{
 		Name: "put",
 		Description: fmt.Sprintf("Publish one file and return its URL for Joe. Replaces a file at the same path. At most %d bytes. "+
-			"HTML runs sandboxed with no network: inline every style, script and image; scripts, styles and fonts may load only from /_lib/, as the template tool's pages do; no CDN or remote URL loads. Start each new HTML page from the template tool and follow its brief. put checks an HTML page for faults: a missing /_lib/house-N.css link, an old house version, emoji, a :root rule with its own colour variables, or colour literals (hex or rgb()) in styles or chart specs. A page with a fault can be refused: the answer is then an error that names each fault, and the page is not stored. A page that is stored with a fault has warnings in its result. Fix each fault and put the page again. PNG content is base64 with encoding base64; other types are UTF-8 text.", MaxBytes),
+			pageRule+"Start each new HTML page from the template tool and follow its brief. put checks an HTML page for faults: a missing /_lib/house-N.css link, an old house version, emoji, a :root rule with its own colour variables, or colour literals (hex or rgb()) in styles or chart specs. A page with a fault can be refused: the answer is then an error that names each fault, and the page is not stored. A page that is stored with a fault has warnings in its result. Fix each fault and put the page again. "+
+			"With the render gate on, put also opens a page of the design kit in a browser and measures it at 390 and 1360 px, light and dark. A page with a fault is not stored: the answer starts with NOT STORED, and each line has the state, the check, the element, the measured value and the limit. The answer has pictures of the page. Look at each picture before you post the link. "+
+			"PNG content is base64 with encoding base64; other types are UTF-8 text.", MaxBytes),
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` + placeSchema + `,` + pathSchema + `,` +
 			`"content":{"type":"string","description":"File content."},` +
 			`"encoding":{"type":"string","enum":["utf-8","base64"],"default":"utf-8"}},` +

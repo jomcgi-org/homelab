@@ -2,7 +2,9 @@
 // (projects/factory/discord/artifacts) and, with NOTES_BUCKET, the notes
 // vault tools at /notes/mcp (projects/factory/discord/notes). LINT_MODE says
 // what the put tool does with an HTML page that has a fault: warn, the
-// default, stores the page, and block refuses it.
+// default, stores the page, and block refuses it. With GATE_MODE=block, put
+// stores a kit page only after the render gate at GATE_URL finds no fault; off,
+// the default, calls no gate.
 package main
 
 import (
@@ -46,6 +48,10 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	gate, err := artifacts.NewGate(os.Getenv("GATE_MODE"), os.Getenv("GATE_URL"))
+	if err != nil {
+		return err
+	}
 	s3, err := artifacts.NewS3(os.Getenv("AWS_ENDPOINT_URL"), os.Getenv("AWS_REGION"), os.Getenv("BUCKET"),
 		os.Getenv("AWS_ACCESS_KEY_ID"), os.Getenv("AWS_SECRET_ACCESS_KEY"))
 	if err != nil {
@@ -74,7 +80,7 @@ func run(log *slog.Logger) error {
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", &artifacts.Handler{
-		Store:    &artifacts.Store{S3: s3, BaseURL: strings.TrimRight(os.Getenv("ARTIFACT_BASE_URL"), "/"), Servers: servers, Lint: lint},
+		Store:    &artifacts.Store{S3: s3, BaseURL: strings.TrimRight(os.Getenv("ARTIFACT_BASE_URL"), "/"), Servers: servers, Lint: lint, Gate: gate},
 		Verifier: verifier,
 		Log:      log,
 	})
@@ -97,7 +103,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Info("listening", "addr", addr, "servers", len(servers), "atespaces", atespaces, "lint", lint)
+	log.Info("listening", "addr", addr, "servers", len(servers), "atespaces", atespaces, "lint", lint, "gate", gate != nil)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		return err
 	}

@@ -41,6 +41,9 @@ var (
 	segment   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 )
 
+// pngMagic is the start of each PNG file.
+var pngMagic = []byte("\x89PNG\r\n\x1a\n")
+
 // ParamError is a bad argument; its message goes back to the model.
 type ParamError struct{ Param, Message string }
 
@@ -54,6 +57,8 @@ type Store struct {
 	Servers map[string]bool
 	// Lint says what put does with an HTML page that has a fault.
 	Lint LintMode
+	// Gate measures a kit page before it is stored. With nil, put skips it.
+	Gate *Gate
 }
 
 // Private is the server value for a file only Joe can open.
@@ -116,9 +121,18 @@ type PutResult struct {
 	// Warnings name house design problems in an HTML page that LintWarn
 	// stored all the same; fix the page and put it again.
 	Warnings []string `json:"warnings,omitempty"`
+
+	// report is the answer of the render gate, for a page that it measured. A
+	// page that it refused is not stored.
+	report *gateReport
 }
 
 func (s *Store) Put(ctx context.Context, a PutArgs) (PutResult, error) {
+	if s.Gate != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, putTimeout)
+		defer cancel()
+	}
 	prefix, err := s.prefix(a.Place)
 	if err != nil {
 		return PutResult{}, err
@@ -142,7 +156,7 @@ func (s *Store) Put(ctx context.Context, a PutArgs) (PutResult, error) {
 		return PutResult{}, &ParamError{"content", fmt.Sprintf("must be 1 to %d bytes", MaxBytes)}
 	}
 	if ct == "image/png" {
-		if !bytes.HasPrefix(body, []byte("\x89PNG\r\n\x1a\n")) {
+		if !bytes.HasPrefix(body, pngMagic) {
 			return PutResult{}, &ParamError{"content", "is not a PNG image; send PNG bytes with encoding base64"}
 		}
 	} else if !utf8.Valid(body) {
@@ -151,17 +165,27 @@ func (s *Store) Put(ctx context.Context, a PutArgs) (PutResult, error) {
 	// The lint runs before the storage call in each mode, so a page that breaks
 	// the lint is never stored with no answer.
 	var faults lintError
+	var kit bool
 	if strings.HasPrefix(ct, "text/html") {
-		faults = lintPage(string(body))
+		faults, kit = lint(string(body))
 	}
 	if s.Lint == LintBlock && len(faults) > 0 {
 		return PutResult{}, faults
+	}
+	var report *gateReport
+	if s.Gate != nil && kit && len(faults) == 0 {
+		if report, err = s.Gate.check(ctx, body); err != nil {
+			return PutResult{}, err
+		}
+		if report.refused() {
+			return PutResult{Path: a.Path, report: report}, nil
+		}
 	}
 	key := prefix + a.Path
 	if err := s.S3.Put(ctx, key, body, ct); err != nil {
 		return PutResult{}, err
 	}
-	return PutResult{URL: s.BaseURL + "/" + key, Path: a.Path, Bytes: len(body), ContentType: ct, Warnings: faults.texts()}, nil
+	return PutResult{URL: s.BaseURL + "/" + key, Path: a.Path, Bytes: len(body), ContentType: ct, Warnings: faults.texts(), report: report}, nil
 }
 
 // Listed is one artifact in a list answer.

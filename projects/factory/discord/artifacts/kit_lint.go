@@ -571,8 +571,10 @@ func (n *named) add(parts ...string) {
 }
 
 // clip keeps a name from the page short in the answer.
-func clip(s string) string {
-	const most = 60
+func clip(s string) string { return clipTo(s, 60) }
+
+// clipTo cuts s after most characters.
+func clipTo(s string, most int) string {
 	count := 0
 	for i := range s {
 		if count == most {
