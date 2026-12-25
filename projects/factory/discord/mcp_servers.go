@@ -1,6 +1,9 @@
 package discord
 
 import (
+	"context"
+
+	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
 )
 
@@ -11,28 +14,71 @@ type mcpServer struct {
 	host     string
 	port     int32
 	audience string
+	// placeBound is a server that serves each Discord server and takes the
+	// place of a call from the token. The rule of a turn then names a second
+	// audience, the place of that turn (turnplace).
+	placeBound bool
 }
 
 // mcpServers holds each server that a pool's mcpServers list can name. The
 // policy names a server and never gives a host, so it cannot send an actor
 // JWT to another service.
 var mcpServers = map[string]mcpServer{
-	"personal-mcp": {host: "personal-mcp.personal-mcp.svc", port: 8080, audience: "personal-mcp"},
+	"bosun-artifacts": {host: "bosun-artifacts.factory-discord.svc", port: 8080, audience: "bosun-artifacts", placeBound: true},
+	"personal-mcp":    {host: "personal-mcp.personal-mcp.svc", port: 8080, audience: "personal-mcp"},
 }
 
 // MCPServersFor returns the MCP servers for turns of the Discord server guild.
 // Only the server that the atespace is named for (discord-<guild ID>) gets
-// them. Another server that shares the pool gets none (HOME-1936).
+// them. Another server that shares the pool gets none (HOME-1936). A
+// place-bound MCP server is not among them (PlaceMCPServers).
 func (p DirectAtePool) MCPServersFor(guild string) []string {
 	if guild == "" || p.Atespace != "discord-"+guild {
 		return nil
 	}
-	return p.MCPServers
+	return p.mcpServers(false)
 }
 
-// egressRule lets an actor call the server, with an actor JWT that the
-// gateway injects.
-func (s mcpServer) egressRule(clusterDomain string) *ateapi.EgressRule {
+// PlaceMCPServers returns the pool's place-bound MCP servers. Only the default
+// runner gets them, for the turns of each Discord server.
+func (p DirectAtePool) PlaceMCPServers() []string { return p.mcpServers(true) }
+
+func (p DirectAtePool) mcpServers(placeBound bool) []string {
+	var names []string
+	for _, name := range p.MCPServers {
+		if mcpServers[name].placeBound == placeBound {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// turnPlaceKey holds the place of a turn in the context of that turn. No
+// runner or actor keeps it: each turn has its own context and its own actor.
+type turnPlaceKey struct{}
+
+func withTurnPlace(ctx context.Context, p turnplace.Place) context.Context {
+	return context.WithValue(ctx, turnPlaceKey{}, p)
+}
+
+// audiences are the audiences of the actor JWT for a call to the server in the
+// turn of ctx. A turn without a place gets none from a place-bound server.
+// invariant: HOME-2675-1
+func (s mcpServer) audiences(ctx context.Context) ([]string, error) {
+	if !s.placeBound {
+		return []string{s.audience}, nil
+	}
+	p, _ := ctx.Value(turnPlaceKey{}).(turnplace.Place)
+	place, err := p.Audience()
+	if err != nil {
+		return nil, err
+	}
+	return []string{s.audience, place}, nil
+}
+
+// egressRule lets an actor call the server, with an actor JWT for audiences
+// that the gateway injects.
+func (s mcpServer) egressRule(clusterDomain string, audiences []string) *ateapi.EgressRule {
 	return &ateapi.EgressRule{
 		Http: &ateapi.HttpRule{
 			Hostnames: expandClusterHosts(s.host, clusterDomain),
@@ -43,7 +89,7 @@ func (s mcpServer) egressRule(clusterDomain string) *ateapi.EgressRule {
 						Header: "Authorization",
 						Prefix: "Bearer ",
 						ActorJwt: &ateapi.ActorJwtSource{
-							Audiences:         []string{s.audience},
+							Audiences:         audiences,
 							ExpirationSeconds: 900,
 						},
 					},

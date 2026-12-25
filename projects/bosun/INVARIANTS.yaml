@@ -75,3 +75,12 @@ invariants:
   - projects/factory/discord/cmd/bosun-libs/main.go
   test: //projects/factory/discord/cmd/bosun-libs:bosun-libs_test
   state: live
+- id: HOME-2675-1
+  statement: The artifact service takes the server and the channel of a call only from the signed place of the turn's actor JWT, and the bridge signs the folder of a server only for a channel that each member of that server can read.
+  mechanism:
+  - projects/factory/discord/artifacts/mcp.go
+  - projects/factory/discord/mcp_servers.go
+  - projects/factory/discord/places.go
+  - projects/factory/discord/turnplace/turnplace.go
+  test: //projects/factory/discord:discord_test
+  state: live

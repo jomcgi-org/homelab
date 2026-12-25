@@ -102,8 +102,9 @@ type DirectAtePool struct {
 	Model        string `json:"model,omitempty"`
 	Effort       string `json:"effort,omitempty"`
 	SystemPrompt string `json:"systemPrompt,omitempty"`
-	// MCPServers names the cluster MCP servers (mcp_servers.go) for the
-	// Discord server that the atespace is named for.
+	// MCPServers names the cluster MCP servers (mcp_servers.go) that turns may
+	// call: a place-bound one from the default runner, and each other one only
+	// for the Discord server that the atespace is named for.
 	MCPServers []string `json:"mcpServers,omitempty"`
 }
 
@@ -742,6 +743,9 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			agentCtx = withProgress(agentCtx, live.update)
 		}
 	}
+	// One value for the whole turn: its egress rule and its share block name the
+	// same place, also when the channel closes while the turn runs.
+	place := b.Places.turnPlace(m.GuildID, m.ChannelID)
 	start := time.Now()
 	attempt := 0
 	switch {
@@ -752,7 +756,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		// Each channel, a thread included, is one session (Joe, 2026-11-27).
 		answer, err = agent.Turn(agentCtx, key, m.ID, prompt, images...)
 	default:
-		answer, err = b.Agent.Turn(agentCtx, m.ID, prompt)
+		answer, err = b.Agent.Turn(withTurnPlace(agentCtx, place), m.ID, prompt)
 	}
 	record.agent = time.Since(start)
 	liveID, edits := live.finish()
@@ -803,6 +807,9 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	var acts Actions
 	if actor != nil {
 		answer, acts = TakeActions(answer)
+	}
+	if acts.Share != nil {
+		acts.Share.Place = place
 	}
 	if !gloves {
 		if status := b.remember(ctx, l, m, text); status != "" {

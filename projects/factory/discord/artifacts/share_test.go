@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 )
 
 // AWS's published presigned-URL example (Signature Version 4, "Example: A
@@ -99,10 +101,18 @@ func TestShareKeyAllowsOnlyTheCurrentChannel(t *testing.T) {
 		base + "/" + guild + "/" + channel + "/report.html": guild + "/" + channel + "/report.html",
 		base + "/private/" + channel + "/notes.md":          "private/" + channel + "/notes.md",
 	}
+	open, closed := turnplace.Place{Folder: guild, Channel: channel}, turnplace.Place{Folder: Private, Channel: channel}
 	for ref, want := range ok {
-		got, err := ShareKey(base, guild, channel, ref)
+		got, err := ShareKey(base, guild, open, ref)
 		if err != nil || got != want {
 			t.Errorf("%s: %q %v, want %q", ref, got, err, want)
+		}
+		// Only a bare path follows the place of the turn.
+		if ref == "report.html" {
+			want = "private/" + channel + "/report.html"
+		}
+		if got, err := ShareKey(base, guild, closed, ref); err != nil || got != want {
+			t.Errorf("private place, %s: %q %v, want %q", ref, got, err, want)
 		}
 	}
 	for _, ref := range []string{
@@ -113,12 +123,19 @@ func TestShareKeyAllowsOnlyTheCurrentChannel(t *testing.T) {
 		"a.js",
 		"",
 	} {
-		if got, err := ShareKey(base, guild, channel, ref); err == nil {
-			t.Errorf("%q accepted as %q", ref, got)
+		for _, place := range []turnplace.Place{open, closed} {
+			if got, err := ShareKey(base, guild, place, ref); err == nil {
+				t.Errorf("%q accepted as %q", ref, got)
+			}
 		}
 	}
-	if _, err := ShareKey(base, "", channel, "a.html"); err == nil {
+	if _, err := ShareKey(base, "", closed, "a.html"); err == nil {
 		t.Error("a direct message channel accepted")
+	}
+	for _, place := range []turnplace.Place{{}, {Channel: channel}, {Folder: otherGuild, Channel: channel}} {
+		if got, err := ShareKey(base, guild, place, "a.html"); err == nil {
+			t.Errorf("place %+v accepted as %q", place, got)
+		}
 	}
 }
 

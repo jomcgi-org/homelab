@@ -557,6 +557,7 @@ test_data = ["//projects/shared/design-system:tokens/survey/tokens.flat.json", "
 
 [go.packages."projects/factory/broker/internal/fakes"]
 lib_testonly = true
+lib_visibility = ["//projects/factory/broker:__subpackages__", "//projects/factory/discord:__pkg__"]
 
 [go.packages."projects/factory/broker/v2grants"]
 test_data = ["@postgres_test//:postgres"]

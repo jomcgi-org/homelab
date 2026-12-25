@@ -47,6 +47,7 @@ func (p Place) Prefix() string { return p.Folder + "/" + p.Channel + "/" }
 
 // FromAudiences returns the place that the audiences of one token name. A token
 // must name exactly one place.
+// invariant: HOME-2675-1
 func FromAudiences(audiences []string) (Place, error) {
 	var names []string
 	for _, a := range audiences {

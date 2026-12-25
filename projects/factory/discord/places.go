@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+
+	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 )
 
 // maxPlaceChannels bounds the channels and threads cached for one server. Only
@@ -51,9 +53,11 @@ type Places struct {
 type placeGuild struct {
 	server   Server
 	channels map[string]placeChannel
-	// everyone is the permissions of @everyone, the role of each member. It
-	// is empty until the gateway session sends the server.
+	// everyone is the permissions of @everyone, the role of each member.
 	everyone string
+	// sent is whether the current gateway session has sent the server with
+	// GUILD_CREATE. Before that, the permissions of its channels can be old.
+	sent bool
 	// roles maps a role ID to its name; users holds the users seen in the
 	// server's messages (Learn).
 	roles map[string]string
@@ -99,7 +103,7 @@ func (p *Places) Apply(event string, data json.RawMessage) {
 		defer p.mu.Unlock()
 		p.live = true
 		for _, pg := range p.guilds {
-			pg.everyone = ""
+			pg.sent = false
 		}
 	case "RESUMED":
 		p.mu.Lock()
@@ -138,6 +142,7 @@ func (p *Places) Apply(event string, data json.RawMessage) {
 		if event == "GUILD_UPDATE" {
 			return // No member count and no channels.
 		}
+		pg.sent = true
 		pg.server.MemberCount = g.MemberCount
 		old := pg.channels
 		pg.channels = map[string]placeChannel{}
@@ -163,7 +168,7 @@ func (p *Places) Apply(event string, data json.RawMessage) {
 		if !g.Unavailable {
 			delete(p.guilds, g.ID)
 		} else if pg, ok := p.guilds[g.ID]; ok {
-			pg.everyone = "" // An outage: the server comes back with GUILD_CREATE.
+			pg.sent = false // An outage: the server comes back with GUILD_CREATE.
 		}
 	case "GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE", "GUILD_ROLE_DELETE":
 		var e struct {
@@ -305,7 +310,7 @@ func (pg *placeGuild) open(guildID string, c placeChannel) bool {
 		return c.Type != privateThread && !threadTypes[parent.Type] && pg.open(guildID, parent)
 	}
 	have, err := strconv.ParseUint(pg.everyone, 10, 64)
-	if err != nil || c.Overwrites == nil || c.NSFW {
+	if err != nil || !pg.sent || c.Overwrites == nil || c.NSFW {
 		return false
 	}
 	need := uint64(permView | permHistory)
@@ -325,6 +330,27 @@ func (pg *placeGuild) open(guildID string, c placeChannel) bool {
 		}
 	}
 	return have&need == need
+}
+
+// turnPlace is where the files of a turn in a channel go. The folder is the
+// server's only when each member can read the channel, as the gateway last said.
+// In each other case it is private: also in a direct message, without a gateway
+// session, and for a channel whose permissions the bridge does not know. A
+// change can be missing: a dead connection counts as live for up to about two
+// heartbeat intervals (Gateway).
+// invariant: HOME-2675-1
+func (p *Places) turnPlace(guildID, channelID string) turnplace.Place {
+	at := turnplace.Place{Folder: turnplace.Private, Channel: channelID}
+	if p == nil {
+		return at
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	pg, ok := p.guilds[guildID]
+	if ok && p.live && pg.open(guildID, pg.channels[channelID]) {
+		at.Folder = guildID
+	}
+	return at
 }
 
 // GuildNames is the public display name of one Discord server and its current
@@ -368,7 +394,7 @@ func (p *Places) Snapshot() PlacesSnapshot {
 			chans[cid] = label
 		}
 		names := GuildNames{Name: pg.server.Name, Channels: chans}
-		if p.live && pg.everyone != "" {
+		if p.live && pg.sent && pg.everyone != "" {
 			names.Open = pg.openChannels(gid)
 		}
 		out.Guilds[gid] = names

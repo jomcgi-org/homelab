@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,6 +57,34 @@ func (f *directATEFactory) runner(pool discord.DirectAtePool, prefix string, tim
 		Timeout:              timeout,
 		SessionPrefix:        prefix,
 		Log:                  f.log,
+	}
+}
+
+// defaultRunner answers the turns of each server that has no agent of its own.
+// It alone gets the pool's place-bound MCP servers, because only its turns carry
+// the place that such a server needs (Bridge.Turn).
+func (f *directATEFactory) defaultRunner(pool discord.DirectAtePool) *discord.DirectATERunner {
+	r := f.runner(pool, "agent", 5*time.Minute)
+	r.MCPServers = pool.PlaceMCPServers()
+	return r
+}
+
+// defaultPoolName is the policy's pool of the default runner.
+const defaultPoolName = "agent"
+
+// warnPlaceServers names each place-bound MCP server that a pool lists and does
+// not get, because only the default runner gets one.
+func warnPlaceServers(log *slog.Logger, cfg *discord.DirectAteConfig) {
+	if cfg == nil {
+		return
+	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.Pools)) {
+		if name == defaultPoolName {
+			continue
+		}
+		for _, server := range cfg.Pools[name].PlaceMCPServers() {
+			log.Warn("place-bound MCP server ignored: only the default pool gets one", "pool", name, "server", server)
+		}
 	}
 }
 

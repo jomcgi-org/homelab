@@ -322,7 +322,7 @@ func TestContentTypeComesFromTheExtension(t *testing.T) {
 }
 
 // A private file goes under private/<channel>/, which the edge serves to
-// authentik Admins only; list and delete see the same folder.
+// authentik Admins only. A turn in an open channel does not see it again.
 func TestPrivateFilesGoUnderPrivate(t *testing.T) {
 	srv, fake := setup(t)
 	res := call(t, srv.URL, "put", map[string]any{
@@ -335,16 +335,16 @@ func TestPrivateFilesGoUnderPrivate(t *testing.T) {
 	if string(fake.objects[key].body) != "# mine" {
 		t.Fatalf("stored %v", fake.objects)
 	}
-	res = call(t, srv.URL, "list", map[string]any{"private": true})
-	listed := res["structuredContent"].(map[string]any)["artifacts"].([]any)
-	if len(listed) != 1 || listed[0].(map[string]any)["path"] != "notes.md" {
-		t.Fatalf("list %v", listed)
-	}
 	res = call(t, srv.URL, "list", map[string]any{})
 	if n := len(res["structuredContent"].(map[string]any)["artifacts"].([]any)); n != 0 {
 		t.Fatalf("server folder lists %d private files", n)
 	}
-	res = call(t, srv.URL, "delete", map[string]any{"private": true, "path": "notes.md"})
+	closed := placeToken("private", channel)
+	res = callAs(t, srv.URL, closed, "list", map[string]any{"private": true})
+	if got := paths(res); len(got) != 1 || got[0] != "notes.md" {
+		t.Fatalf("list %v", got)
+	}
+	res = callAs(t, srv.URL, closed, "delete", map[string]any{"private": true, "path": "notes.md"})
 	if res["isError"] != false || len(fake.objects) != 0 {
 		t.Fatalf("delete: %v %v", res, fake.objects)
 	}
