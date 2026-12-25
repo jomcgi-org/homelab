@@ -53,6 +53,31 @@ export function normalizeHost(raw) {
   return host;
 }
 
+const UNRESERVED = /[A-Za-z0-9._~-]/;
+
+// The host decodes a path and resolves its dot segments, and the edge and this
+// proxy compare it as sent. So only a path with one spelling may pass.
+export function isCanonicalPath(urlPath) {
+  const raw = urlPath.split("?")[0];
+  // Printable ASCII only. The host drops a fragment, and `\` can become `/`.
+  if (!/^\/[\x21-\x7e]*$/.test(raw) || /[\\#]/.test(raw)) return false;
+  for (const [, hex] of raw.matchAll(/%(.{0,2})/g)) {
+    if (!/^[0-9a-f]{2}$/i.test(hex)) return false;
+    const code = Number.parseInt(hex, 16);
+    const char = String.fromCharCode(code);
+    if (code < 0x20 || code === 0x7f || char === "/" || char === "\\")
+      return false;
+    if (UNRESERVED.test(char)) return false;
+  }
+  let decoded;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return false;
+  }
+  return path.posix.normalize(decoded) === decoded;
+}
+
 export function isInvitePath(urlPath) {
   const clean = urlPath.split("?")[0];
   return INVITE_PREFIXES.some(
@@ -125,6 +150,14 @@ export function createProxyServer({
 
   const server = http.createServer((req, res) => {
     const urlPath = req.url ?? "/";
+    if (!isCanonicalPath(urlPath)) {
+      res.writeHead(400, {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      res.end("Bad Request\n");
+      return;
+    }
     const cleanPath = urlPath.split("?")[0];
 
     if (cleanPath === "/healthz") {
@@ -206,6 +239,13 @@ export function createProxyServer({
 
   server.on("upgrade", (req, socket, head) => {
     const urlPath = req.url ?? "/";
+    if (!isCanonicalPath(urlPath)) {
+      socket.write(
+        "HTTP/1.1 400 Bad Request\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+      );
+      socket.destroy();
+      return;
+    }
     const reqHost = (req.headers.host ?? "").trim().toLowerCase();
     if (reqHost !== expectedHost) {
       socket.write(

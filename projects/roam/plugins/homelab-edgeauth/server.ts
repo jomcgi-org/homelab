@@ -1,13 +1,15 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
-  BACKGROUND_CONTEXT,
+  type Context,
   contribute,
   defineFacet,
   SIGN_IN_STORAGE,
   type Ctx,
-  type PiRoamPrincipal,
+  type PersonId,
+  TOKEN_PROTOCOL,
 } from "@earendil-works/pi-roam/v1";
 import {
+  Authenticators,
   Http,
   type HttpRequest,
   type HttpResponse,
@@ -20,12 +22,21 @@ import {
 import {
   SignInFlow,
   SignInProviders,
+  SignIns,
 } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { messages } from "./messages.ts";
 import { edgeAuthPlugin } from "./plugin.ts";
 
 const PROVIDER = "authentik";
 const SIGN_IN_PATH = `/_pi-roam/sign-in/${PROVIDER}/`;
+// The source under which the sign-in plugin of the pinned host stores the groups
+// of this provider (its `flow.ts`). `setSourceGroups` replaces only these.
+const GROUP_SOURCE = {
+  kind: "plugin",
+  plugin: "pi.sign-in",
+  name: PROVIDER,
+} as const;
+const URL_TOKEN_PARAM = "pi-roam-token";
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 const HOST_PATTERN =
   /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$/;
@@ -60,6 +71,19 @@ function secretMatches(given: string | null, expected: string): boolean {
 function browserLabel(ua: string | null): string {
   if (!ua) return "Browser";
   return ua.slice(0, 80);
+}
+
+// The token of a request, read as the sign-in plugin of the host reads it.
+function requestToken(request: HttpRequest): string | undefined {
+  const bearer = /^Bearer\s+(\S+)$/i.exec(
+    request.headers.get("authorization") ?? "",
+  )?.[1];
+  if (bearer !== undefined) return bearer;
+  return (request.headers.get("sec-websocket-protocol") ?? "")
+    .split(",")
+    .map((protocol) => protocol.trim())
+    .find((protocol) => protocol.startsWith(TOKEN_PROTOCOL))
+    ?.slice(TOKEN_PROTOCOL.length);
 }
 
 type VerifiedCaller = {
@@ -141,10 +165,84 @@ export default defineFacet((host) => {
   contribute(host, edgeAuthPlugin.id("edge-auth"), (self) => {
     const flowRef = self.get(SignInFlow, {});
     const peopleRef = self.get(People, {});
+    const signInsRef = self.get(SignIns, {});
+
+    // The person whom the host knows for a caller. An administrator is the owner
+    // of the host. A person who lost the admin group keeps that identity in the
+    // host, so without the group it names nobody.
+    const personOf = async (
+      caller: VerifiedCaller,
+      context: Context,
+    ): Promise<PersonId | null> => {
+      const owner = (await peopleRef.owner({}, context)).person;
+      if (caller.isAdmin) return owner;
+      const person = await flowRef.personOf(
+        { provider: PROVIDER, subject: caller.subject },
+        context,
+      );
+      return person === owner ? null : person;
+    };
+
+    // The requests that may act, each with the person whom the edge names. A
+    // request that is not here is refused, also after an error in the check.
+    const admitted = new WeakMap<HttpRequest, PersonId>();
+
+    // The host waits for this before it opens a connection or runs a route. It
+    // signs nobody in: that stays with the sign-in plugin, which comes after it.
+    self.contribute(Authenticators, async (request, context) => {
+      if (request.provenance.kind !== "remote") return undefined;
+      const token = requestToken(request);
+      if (token === undefined && !request.query.has(URL_TOKEN_PARAM))
+        return undefined;
+      const caller = readVerifiedCaller(
+        request,
+        proxySecret,
+        adminGroups,
+        allowedGroups,
+      );
+      if (!caller) return undefined;
+      const person = await personOf(caller, context);
+      if (person === null) return undefined;
+      if (token !== undefined) {
+        const principal = await signInsRef.verify(token, context);
+        if (principal?.kind !== "person" || principal.person !== person)
+          return undefined;
+      }
+      // The groups of the edge replace the old ones for each open connection of
+      // the person. The owner has every right without a group.
+      if (!caller.isAdmin) {
+        await peopleRef.setSourceGroups(
+          { source: GROUP_SOURCE, person, groups: [...caller.groups] },
+          context,
+        );
+      }
+      if (caller.allowed) admitted.set(request, person);
+      return undefined;
+    });
 
     self.contribute(Http, {
       ...(publicHost ? { hosts: [publicHost] } : {}),
       csp: PAGE_CSP,
+      wraps: [
+        {
+          name: "edge-person",
+          phase: "observe",
+          scope: "all",
+          wrap: async (request, next, ctx) => {
+            const { principal } = ctx;
+            if (
+              request.provenance.kind === "remote" &&
+              principal !== undefined &&
+              (principal.kind !== "person" ||
+                principal.person !== admitted.get(request))
+            ) {
+              // The page forgets its token on a 401 and signs in again.
+              return { kind: "error", status: 401 };
+            }
+            return next(request);
+          },
+        },
+      ],
     });
     if (publicHost) {
       self.contribute(PublicAddresses, {
@@ -183,7 +281,18 @@ export default defineFacet((host) => {
             allowedGroups,
           );
           if (!caller) return { kind: "error", status: 403 };
-          if (!caller.allowed) {
+          const flow = await ctx.get(SignInFlow, {});
+          const { person: owner, name: ownerName } = await (
+            await ctx.get(People, {})
+          ).owner({}, ctx);
+          // The identity of a former administrator is still the owner.
+          const wasAdmin =
+            !caller.isAdmin &&
+            (await flow.personOf(
+              { provider: PROVIDER, subject: caller.subject },
+              ctx,
+            )) === owner;
+          if (!caller.allowed || wasAdmin) {
             return {
               kind: "json",
               status: 403,
@@ -191,14 +300,12 @@ export default defineFacet((host) => {
               headers: NO_STORE,
             };
           }
-          const flow = await ctx.get(SignInFlow, {});
           if (caller.isAdmin) {
-            const owner = await (await ctx.get(People, {})).owner({}, ctx);
             await flow.identify(
               {
                 provider: PROVIDER,
                 subject: caller.subject,
-                person: owner.person,
+                person: owner,
               },
               ctx,
             );
@@ -206,7 +313,7 @@ export default defineFacet((host) => {
               {
                 provider: PROVIDER,
                 subject: caller.subject,
-                name: owner.name,
+                name: ownerName,
                 makes: "none",
                 groups: [...caller.groups],
                 label: browserLabel(request.headers.get("user-agent")),
@@ -246,39 +353,7 @@ export default defineFacet((host) => {
 
     self.contribute(LinkOpened, (request, close) => {
       if (!publicHost || request.provenance.kind !== "remote") return undefined;
-      const caller = readVerifiedCaller(
-        request,
-        proxySecret,
-        adminGroups,
-        allowedGroups,
-      );
-      if (!caller || !caller.allowed) {
-        close();
-        return undefined;
-      }
-      const principal = (request as { principal?: PiRoamPrincipal }).principal;
-      if (principal?.kind === "person") {
-        let closed = false;
-        const verify = async () => {
-          try {
-            const expectedPerson = caller.isAdmin
-              ? (await peopleRef.owner({}, BACKGROUND_CONTEXT)).person
-              : await flowRef.personOf(
-                  { provider: PROVIDER, subject: caller.subject },
-                  BACKGROUND_CONTEXT,
-                );
-            if (!closed && expectedPerson !== principal.person) {
-              close();
-            }
-          } catch {
-            if (!closed) close();
-          }
-        };
-        void verify();
-        return () => {
-          closed = true;
-        };
-      }
+      if (!admitted.has(request)) close();
       return undefined;
     });
 
@@ -292,12 +367,16 @@ export default defineFacet((host) => {
         if (typeof subject !== "string" || subject.trim() === "") {
           throw new Error("revoke-authentik: subject string is required");
         }
-        const flow = await self.get(SignInFlow, {});
-        await flow.revokeIdentity(
-          { provider: PROVIDER, subject: subject.trim() },
-          context,
-        );
-        return { revoked: subject.trim() };
+        const identity = { provider: PROVIDER, subject: subject.trim() };
+        const person = await flowRef.personOf(identity, context);
+        await flowRef.revokeIdentity(identity, context);
+        // A device link signs in with the provider `link`, so only the person
+        // names all sign-ins. Administrators share one person, the owner: the
+        // command signs all of them out, and the others sign in again.
+        if (person !== null) {
+          await signInsRef.revokeOf({ persons: [person] }, context);
+        }
+        return { revoked: identity.subject, known: person !== null };
       },
     });
   });
