@@ -95,6 +95,7 @@ if ((current < size)); then
 	fallocate -l "$size" "$image"
 	losetup -c "$dev"
 	resize2fs "$dev"
+	fstrim "$state"
 fi
 k3s_service="${K3S_SERVICE:-k3s}"
 mkdir -p "/etc/systemd/system/${k3s_service}.service.d"
