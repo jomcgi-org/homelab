@@ -194,7 +194,7 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 | Bosun artifacts (`libs/house/house-2.css`, `artifacts/brief.md` and `artifacts/mcp.go` in `projects/factory/discord/`) | Blue interface accent; eight series colours; pills, shadows and an eyebrow; Schibsted Grotesk; two answers on what a page can load. | P2 |
 | Bosun inline Discord images (`projects/factory/discord/render/`) | A sequence, a gantt chart and a flowchart from left to right are wider than a phone. | P2 |
 | Alert graphs (`projects/factory/alert-relay/graph.go`) | Bitmap font; no rule gives a title or a unit yet. | P2 |
-| `jomcgi.dev` (`projects/jomcgi-site/web/src/palette.css`, `DESIGN.md`) | Inter; 6 and 10 px corners; data palettes outside the colourways; a 12 px floor beside a 14 px one. | P3 |
+| `jomcgi.dev` (`projects/jomcgi-site/web/src/palette.css`, `DESIGN.md`) | Data palettes outside the colourways; text under 14 px on the home page and some inner pages. | P3 |
 | `jomcgi.dev/factory` (`projects/jomcgi-site/web/src/factory/`) | Blue for review and running work in the floor and its key, not from a listed colourway. | P3 |
 | Engineering diagrams (`projects/jomcgi-site/web/src/diagrams/`) | Boxes outlined in ink; capitals. | P3 |
 | Blog posts (`projects/jomcgi-site/web/hub/`, `docs/posts/README.md`) | 11 px figure labels; capitals; memory tiers in ink and status colours. | P3 |

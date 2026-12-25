@@ -140,7 +140,6 @@
 .wt-slide-head h2 {
   margin: 0;
   font-size: clamp(1.3rem, 2vw, 1.65rem);
-  letter-spacing: -0.025em;
 }
 
 .wt-slide-sub {
@@ -205,8 +204,6 @@
 .wt-hero h1 {
   margin: 0 0 0.9rem;
   font-size: clamp(2.1rem, 4.4vw, 3.35rem);
-  line-height: 1.08;
-  letter-spacing: -0.035em;
 }
 
 .wt-hero-lede {
@@ -1350,7 +1347,6 @@
 .wt-live-head h2 {
   margin: 0;
   font-size: 1.2rem;
-  letter-spacing: -0.02em;
 }
 
 .wt-links {

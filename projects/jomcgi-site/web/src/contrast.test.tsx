@@ -244,6 +244,7 @@ const ROLES: Record<string, Role> = {
   "--radius-inner": "radius",
   "--radius-element": "radius",
   "--radius-container": "radius",
+  "--radius-full": "radius",
   "--radius-page": "radius",
   "--shadow-low": "shadow",
   "--shadow-med": "shadow",

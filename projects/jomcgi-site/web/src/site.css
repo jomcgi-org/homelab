@@ -11,12 +11,14 @@
 /* The design language, the same on a phone and a desktop. DESIGN.md states
  * it in full.
  *
- * Type: one family. Size and tight tracking carry the hierarchy.
- *   title    h1  2rem to 3.25rem, semibold, tight
- *   section  h2  1.25rem, semibold (1.5rem in blog prose)
- *   heading  h3  1rem, semibold (h4 the same)
- *   body         1rem / 1.6
- *   small        0.875rem, for supporting text
+ * Type: Source Serif 4 names a page and its sections. Source Sans 3 is for
+ * all other text, and JetBrains Mono is for code.
+ *   title       h1  2rem to 3.25rem, serif, semibold
+ *   section     h2  1.25rem, serif, semibold (1.5rem in blog prose)
+ *   heading     h3  1rem, sans, semibold (h4 the same)
+ *   body            1rem / 1.6
+ *   small           0.875rem, for supporting text; the smallest text
+ *   commentary      serif italic, at the size of its place
  * Colour: ink on a near-white page. Hairlines separate; nothing is boxed in
  * ink. Action, selection and focus are ink; hue is for data.
  * Space: the page gutter is 1rem on a phone and 1.5rem above it. The title
@@ -42,30 +44,64 @@
 
 .site-main h1 {
   margin-block: 0 0.4em;
+  font-family: var(--font-family-heading);
   font-size: clamp(2rem, 5vw, 3.25rem);
   font-weight: 600;
-  letter-spacing: -0.04em;
-  line-height: 1.05;
+  line-height: 1.1;
   text-wrap: balance;
 }
 
 .site-main h2 {
+  font-family: var(--font-family-heading);
   font-size: 1.25rem;
   font-weight: 600;
-  letter-spacing: -0.02em;
   line-height: 1.25;
+  text-wrap: balance;
 }
 
 .site-main :is(h3, h4) {
+  font-family: var(--font-family-body);
   font-size: 1rem;
   font-weight: 600;
-  letter-spacing: -0.01em;
   line-height: 1.4;
 }
 
-/* Controls and chips share the soft corner. */
+/* A comment on what is beside it: the sentence under a title, a note, an
+ * annotation of a chart. */
+.site-main .commentary {
+  font-family: var(--font-family-heading);
+  font-style: italic;
+}
+
+/* Source Sans 3 has no italic file here, so emphasis is weight. A figure or a
+ * page that styles its own keeps its own. */
+:where(.site-main) :is(em, strong) {
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* Digits of one width: a column of numbers lines up, and a count that changes
+ * does not move the words beside it. */
+.site-main :is(table, [role="status"]) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Astryx sets a key name at 12px. */
+.site-main kbd {
+  font-size: 0.875rem;
+}
+
+/* Controls and chips share the corner. */
 .site-main :is(button, input, select, textarea),
 .cv-tags li {
+  border-radius: var(--radius-element);
+}
+
+/* MapLibre's own CSS loads after this file. The extra classes outrank it. */
+.site-main
+  .maplibregl-map
+  .maplibregl-ctrl:is(.maplibregl-ctrl-group, .maplibregl-ctrl-attrib),
+.site-main .maplibregl-map .maplibregl-ctrl .maplibregl-ctrl-attrib-button {
   border-radius: var(--radius-element);
 }
 
@@ -81,7 +117,6 @@
 
 .site-brand {
   font-weight: 600;
-  letter-spacing: -0.02em;
   color: inherit;
   text-decoration: none;
 }
@@ -338,5 +373,18 @@
   .cv-skills > div {
     grid-template-columns: 1fr;
     gap: var(--spacing-3);
+  }
+
+  /* Each link takes a tap in a box of 44px, so the rows need no gap. */
+  .cv-contact,
+  .cv-index {
+    row-gap: 0;
+  }
+
+  .cv-contact a,
+  .cv-index a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
   }
 }
