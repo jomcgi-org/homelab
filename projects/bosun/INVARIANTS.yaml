@@ -14,6 +14,12 @@ invariants:
   - projects/factory/discord/render/src/main.rs
   test: //projects/factory/discord/render:input_test
   state: live
+- id: HOME-2682-1
+  statement: The render gate pod runs under gVisor with no egress, no service account token and no Secret, and it admits only the artifact service on its port.
+  mechanism:
+  - projects/bosun/chart/templates/gate.yaml
+  test: //projects/bosun/chart:chart_test
+  state: live
 - id: FACT-228
   statement: Agent notifications require an authorized caller ServiceAccount JWT verified via TokenReview, a configured target and fixed fields. Discord posts suppress all mentions.
   mechanism:

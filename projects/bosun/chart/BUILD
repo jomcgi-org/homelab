@@ -8,6 +8,7 @@ helm_chart(
     homelab_values = "//projects/bosun/deploy:deploy_values",
     images = {
         "bridge.image": "//projects/factory/connector/image:image.info",
+        "pages.gate.image": "//projects/factory/discord/gate:image.info",
         "render.image": "//projects/factory/discord/render:image.info",
     },
     lint = True,

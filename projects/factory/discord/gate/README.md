@@ -2,8 +2,10 @@
 
 An HTTP service that opens one page in a browser and returns its faults, with
 pictures that a model can read. It is HTTP in front of the
-[page check library](../../../shared/design-system/check/README.md). No chart
-deploys it yet, and nothing calls it.
+[page check library](../../../shared/design-system/check/README.md). The
+[Bosun chart](../../../bosun/chart/values.yaml) can run it next to the artifact
+service, with `pages.enabled: true`, `pages.lintMode: block` and
+`pages.gateMode: "block"`. It is off, and nothing calls it.
 
 **An empty list of faults is no security result.** The measurements run in the
 world of the page, so a page with script of its own can write its own report. The

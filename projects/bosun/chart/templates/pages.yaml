@@ -17,6 +17,9 @@ creates each actor in the atespace of its pool, which is the pool's
 The bucket's key is in this pod only: garage-init fills Secret
 bosun-artifacts-s3 (projects/factory/buckets/resources/discord.yaml). The
 service also has notes tools, which stay off because no NOTES_ variable is set.
+
+With pages.gateMode block, the service sends each kit page that has no lint fault
+to the render gate (templates/gate.yaml) before it stores the page.
 */}}
 {{- $b := .Values.bridge }}
 {{- $p := .Values.pages | default dict }}
@@ -40,6 +43,14 @@ service also has notes tools, which stay off because no NOTES_ variable is set.
 {{- end }}
 {{- if not (has $p.lintMode (list "warn" "block")) }}
 {{- fail (printf "pages.lintMode: %q is neither warn nor block" (toString $p.lintMode)) }}
+{{- end }}
+{{- $gateMode := toString $p.gateMode }}
+{{- if not (has $gateMode (list "off" "block")) }}
+{{- fail (printf "pages.gateMode: %q is neither \"off\" nor \"block\" (write the quotes: YAML reads a bare off as false)" $gateMode) }}
+{{- end }}
+{{- $gated := eq $gateMode "block" }}
+{{- if and $gated (ne $p.lintMode "block") }}
+{{- fail "pages.gateMode block needs pages.lintMode block: a page with a lint fault skips the gate, so with lintMode warn it is stored with no check" }}
 {{- end }}
 ---
 apiVersion: v1
@@ -115,6 +126,15 @@ spec:
               value: {{ $atespaces | uniq | sortAlpha | join "," | quote }}
             - name: LINT_MODE
               value: {{ $p.lintMode }}
+            - name: GOMEMLIMIT
+              value: {{ $p.goMemLimit | quote }}
+            {{- if $gated }}
+            - name: GATE_MODE
+              value: {{ $gateMode }}
+            # The service adds the path /check.
+            - name: GATE_URL
+              value: {{ printf "http://bosun-gate.%s.svc:8080" $ns | quote }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080
@@ -148,8 +168,8 @@ spec:
                   path: trust-bundle.pem
 {{- if .Values.networkPolicy.cilium }}
 ---
-# In: only Substrate's egress gateway. Out: Garage's S3 API and the actor JWT
-# issuer. DNS is the cluster baseline's.
+# In: only Substrate's egress gateway. Out: Garage's S3 API, the actor JWT
+# issuer and, with gateMode block, the render gate. DNS is the cluster baseline's.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -189,5 +209,15 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
+    {{- if $gated }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: bosun-gate
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    {{- end }}
 {{- end }}
 {{- end }}
