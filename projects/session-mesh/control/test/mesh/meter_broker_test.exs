@@ -56,6 +56,46 @@ defmodule Mesh.MeterBrokerTest do
     def emit_usage(_, _), do: :ok
   end
 
+  # Holds each call of a listed method and tenant until the test opens it.
+  defmodule Gated do
+    @behaviour Mesh.Meter.Adapter
+
+    @impl true
+    def reserve(req, opts) do
+      [%{id: tenant} | _] = req.subjects
+      gate(:reserve, tenant, opts)
+
+      {:ok,
+       %{
+         reservation_id: "#{tenant}.#{req.request_id}",
+         fencing_epoch: 1,
+         granted_units: req.requested_units,
+         expires_at_ms: System.system_time(:millisecond) + 30_000
+       }}
+    end
+
+    @impl true
+    def settle(req, opts) do
+      [tenant | _] = String.split(req.reservation_id, ".", parts: 2)
+      gate(:settle, tenant, opts)
+      send(opts[:observer], {:settled, tenant, req.reservation_id, req.settle_seq})
+      {:ok, Map.put(req, :expires_at_ms, System.system_time(:millisecond) + 30_000)}
+    end
+
+    @impl true
+    def emit_usage(_, _), do: :ok
+
+    defp gate(method, tenant, opts) do
+      if :ets.member(opts[:gates], {method, tenant}) do
+        send(opts[:observer], {:blocked, method, tenant, self()})
+
+        receive do
+          :open -> :ok
+        end
+      end
+    end
+  end
+
   defmodule Stub do
     def reserve(observer, req, opts) do
       send(observer, {:reserve_auth, req.holder_id, opts[:metadata]})
@@ -114,6 +154,154 @@ defmodule Mesh.MeterBrokerTest do
            adapter_opts: [observer: self()] ++ adapter_opts
          ]}
     )
+  end
+
+  defp tenant_spec(ctx, tenant, key) do
+    claims = %{ctx.claims | jti: "jti-#{tenant}", subjects: [%{kind: "tenant", id: tenant}]}
+    {:ok, token} = ChargeToken.mint(claims, ctx.opts)
+    %{ctx.spec | charge_token: token, idempotency_key: key}
+  end
+
+  defp attempt_spec(ctx, tenant, key) do
+    claims = %{
+      ctx.claims
+      | jti: "jti-#{key}",
+        tenant_id: tenant,
+        subjects: [%{kind: "tenant", id: tenant}],
+        limits: [%{unit_kind: "provider_cash_exposure", max_units: 4}]
+    }
+
+    {:ok, token} = ChargeToken.mint(claims, ctx.opts)
+
+    %{
+      charge_token: token,
+      idempotency_key: key,
+      unit_kind: "provider_cash_exposure",
+      estimated_units: 4,
+      cost_basis: %{model: "model"},
+      ttl_seconds: 60
+    }
+  end
+
+  for method <- [:reserve, :settle] do
+    test "a blocked #{method} of one subject does not hold up another subject", ctx do
+      gates = :ets.new(:gates, [:set, :public])
+      true = :ets.insert(gates, {{unquote(method), "a"}})
+      b = start_gated(ctx, gates)
+      run = fn -> {:ok, :answer, 1} end
+
+      slow =
+        for key <- ["one", "two"] do
+          Task.async(fn -> Broker.execute_call(tenant_spec(ctx, "a", key), run, broker: b) end)
+        end
+
+      assert_receive {:blocked, unquote(method), "a", rpc}, 5_000
+      attempt = attempt_spec(ctx, "a", "blocked")
+      admit = Task.async(fn -> Broker.admit_attempt(attempt, broker: b) end)
+      assert_receive {:blocked, unquote(method), "a", other}, 5_000
+
+      # Both interfaces of the other subject finish while the ledger holds "a".
+      work =
+        Task.async(fn ->
+          assert {:ok, %{charged_units: 1}} =
+                   Broker.execute_call(tenant_spec(ctx, "b", "one"), run, broker: b)
+
+          assert {:ok, %{attempt_id: id}} =
+                   Broker.admit_attempt(attempt_spec(ctx, "b", "other"), broker: b)
+
+          usage = %{actual_units: 3}
+          assert {:ok, %{charged_units: 3}} =
+                   Broker.settle_attempt(id, usage, broker: b, tenant_id: "b")
+        end)
+
+      assert {:ok, {:ok, _}} = Task.yield(work, 2_000)
+      assert Enum.all?([admit | slow], &is_nil(Task.yield(&1, 0)))
+      # The second call of the same bucket waits its turn.
+      refute_received {:blocked, _, "a", _}
+
+      true = :ets.delete(gates, {unquote(method), "a"})
+      for pid <- [rpc, other], do: send(pid, :open)
+      assert [{:ok, _}, {:ok, _}, {:ok, _}] = Task.await_many([admit | slow])
+      assert :ok = Broker.flush_all(b)
+
+      for {reservation, seqs} <- settled("a") do
+        assert seqs == Enum.to_list(1..length(seqs)), reservation
+      end
+    end
+  end
+
+  defp start_gated(ctx, gates) do
+    start_supervised!(
+      {Broker,
+       ctx.opts ++
+         [
+           name: nil,
+           holder_id: "pod",
+           outbox: ctx.outbox,
+           adapter: Gated,
+           adapter_opts: [observer: self(), gates: gates]
+         ]},
+      id: :gated
+    )
+  end
+
+  defp settled(tenant, seqs \\ []) do
+    receive do
+      {:settled, ^tenant, reservation, seq} -> settled(tenant, [{reservation, seq} | seqs])
+    after
+      0 -> seqs |> Enum.reverse() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    end
+  end
+
+  test "an attempt outlives the process that admitted it", ctx do
+    b = broker(ctx)
+    spec = attempt_spec(ctx, "tenant", "call")
+    {pid, ref} = spawn_monitor(fn -> exit(Broker.admit_attempt(spec, broker: b)) end)
+    assert_receive {:DOWN, ^ref, :process, ^pid, {:ok, %{attempt_id: id, granted_units: 4}}}
+    assert id == Broker.attempt_id("tenant", "call")
+    opts = [broker: b, tenant_id: "tenant"]
+    assert {:error, :not_found} = Broker.settle_attempt(id, %{actual_units: 2}, broker: b, tenant_id: "x")
+
+    for bad <- [%{actual_units: -1}, %{actual_units: 1, uncertain: true}, %{uncertain: 1}],
+        do: assert({:error, :invalid_usage} = Broker.settle_attempt(id, bad, opts))
+
+    usage = %{actual_units: 2, uncertain: false, tokens: %{input_tokens: 7, secret: "no"}}
+    assert {:ok, %{status: :settled, charged_units: 2}} = Broker.settle_attempt(id, usage, opts)
+
+    assert_received {:settle, %{final: true, spent_units: 2, usage_events: [event]}}
+    assert event.tokens == %{model: "model", input_tokens: 7}
+    # Its reservation, its lease and its claim are its own.
+    assert_received {:reserve, %{jti: "jti-call", min_units: 4, requested_units: 4, ttl_seconds: 60}}
+    assert :sys.get_state(b).workers == %{}
+    refute File.read!(Path.join(ctx.tmp_dir, "attempts.log")) =~ spec.charge_token
+  end
+
+  test "a dead worker loses no attempt and holds up nobody", ctx do
+    b = broker(ctx)
+    opts = [broker: b, tenant_id: "tenant"]
+    assert {:ok, %{attempt_id: id}} = Broker.admit_attempt(attempt_spec(ctx, "tenant", "one"), opts)
+    [{_, %{pid: worker}}] = Map.to_list(:sys.get_state(b).workers)
+    ref = Process.monitor(worker)
+    Process.exit(worker, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^worker, :killed}
+    assert {:ok, _} = Broker.admit_attempt(attempt_spec(ctx, "tenant", "two"), opts)
+    assert {:ok, %{charged_units: 3}} = Broker.settle_attempt(id, %{actual_units: 3}, opts)
+    assert_received {:settle, %{final: true, spent_units: 3, usage_events: [%{attempt_id: ^id}]}}
+    assert [%{status: :in_flight}] = Outbox.pending_attempts(server: ctx.outbox)
+  end
+
+  test "a journal without charges stays readable for the previous version", ctx do
+    path = Path.join(ctx.tmp_dir, "attempts.log")
+    opts = [server: ctx.outbox]
+    attempt = %{attempt_id: "a", reservation_id: "r", fencing_epoch: 1, subjects: []}
+
+    for id <- ["a", "b"] do
+      :ok = Outbox.record_attempt(%{attempt | attempt_id: id}, opts)
+      :ok = Outbox.abandon_attempt(id, opts)
+    end
+
+    <<length::32, _::32, data::binary-size(length)>> = File.read!(path)
+    assert {:checkpoint, %{}, %{}} = :erlang.binary_to_term(data)
   end
 
   test "opaque identifiers are validated before signing", ctx do

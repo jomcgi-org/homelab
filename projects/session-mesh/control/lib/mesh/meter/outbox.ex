@@ -3,6 +3,9 @@ defmodule Mesh.Meter.Outbox do
   Single-writer attempt journal. Put data_dir on persistent storage and give
   each broker its own directory. Each acknowledged transition has reached
   disk. Replay discards only a torn final write and rejects corrupt records.
+
+  An entry of :charges is the part of a cost above its reservation. It stays
+  until the ledger has taken it in a reservation of its own.
   """
   use GenServer
 
@@ -10,10 +13,13 @@ defmodule Mesh.Meter.Outbox do
   # attribution and counters belong here, never a token or provider response.
   @attempt_fields ~w(attempt_id reservation_id fencing_epoch authorized_through_units settle_seq
     jti subjects unit_kind worst_case_units request_hash session_id trace_id actor_uid
-    activation_id model workload_asserted cache_key)a
+    activation_id model workload_asserted cache_key tenant_id request_id credential_source exp)a
   @event_fields ~w(usage_event_id attempt_id subjects session_id trace_id actor_uid activation_id
     tokens kind)a
   @token_fields ~w(model input_tokens cached_tokens output_tokens reasoning_tokens)a
+  @charge_fields ~w(charge_id unit_kind units cost_basis claims reservation_id fencing_epoch)a
+  @claim_fields ~w(jti exp tenant_id subjects limits session_id actor_uid activation_id
+    request_id trace_id workload_asserted)a
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -23,6 +29,19 @@ defmodule Mesh.Meter.Outbox do
 
   def complete_attempt(id, units, event, opts \\ []),
     do: call(opts, {:complete, id, units, event})
+
+  @doc "Completes an attempt and records the charge for its overage in one write."
+  def complete_attempt_with_charge(id, units, event, charge, opts \\ []),
+    do: call(opts, {:complete, id, units, event, charge})
+
+  @doc "Drops an attempt whose unknown outcome the ledger now holds."
+  def abandon_attempt(id, opts \\ []), do: call(opts, {:abandon, id})
+
+  def put_charge(charge, opts \\ []), do: call(opts, {:put_charge, charge})
+  def delete_charge(id, opts \\ []), do: call(opts, {:delete_charge, id})
+  def charges(opts \\ []), do: call(opts, :charges)
+  def fetch_charge(id, opts \\ []), do: call(opts, {:fetch_charge, id})
+  def fetch_attempt(id, opts \\ []), do: call(opts, {:fetch, id})
 
   def mark_settled(ids, opts \\ []), do: call(opts, {:settled, ids})
 
@@ -37,6 +56,11 @@ defmodule Mesh.Meter.Outbox do
     do: call(opts, {:retire, {reservation_id, fencing_epoch}})
 
   def recovery_state(opts \\ []), do: call(opts, :recovery_state)
+
+  @doc "The checkpoint, or nil, and the unsettled attempts of one reservation."
+  def reservation_state(reservation_id, fencing_epoch, opts \\ []),
+    do: call(opts, {:reservation_state, {reservation_id, fencing_epoch}})
+
   def pending_attempts(opts \\ []), do: call(opts, :pending)
   def all_attempts(opts \\ []), do: call(opts, :all)
 
@@ -60,7 +84,7 @@ defmodule Mesh.Meter.Outbox do
     File.mkdir_p!(dir)
     path = Path.expand("attempts.log", dir)
     {:ok, file} = :file.open(path, [:raw, :binary, :read, :write])
-    initial = %{attempts: %{}, checkpoints: %{}, settled_count: 0}
+    initial = %{attempts: %{}, checkpoints: %{}, charges: %{}, settled_count: 0}
     journal = replay(file, initial, 0)
     threshold = Keyword.get(opts, :compact_threshold, 256)
 
@@ -76,6 +100,36 @@ defmodule Mesh.Meter.Outbox do
   def handle_call(:recovery_state, _, state) do
     pending = for {_, a} <- state.attempts, a.status != :settled, do: a
     {:reply, {state.checkpoints, pending}, state}
+  end
+
+  def handle_call({:reservation_state, key}, _, state) do
+    pending =
+      for {_, a} <- state.attempts,
+          a.status != :settled,
+          {a.reservation_id, a.fencing_epoch} == key,
+          do: a
+
+    {:reply, {state.checkpoints[key], pending}, state}
+  end
+
+  def handle_call({:fetch, id}, _, state), do: {:reply, state.attempts[id], state}
+  def handle_call(:charges, _, state), do: {:reply, Map.values(state.charges), state}
+  def handle_call({:fetch_charge, id}, _, state), do: {:reply, state.charges[id], state}
+
+  def handle_call({:put_charge, charge}, _, state),
+    do: commit({:charge, charge.charge_id, charge_entry(charge)}, state)
+
+  def handle_call({:delete_charge, id}, _, state) do
+    if state.charges[id], do: commit({:charge, id, nil}, state), else: {:reply, :ok, state}
+  end
+
+  # A settled entry without an event adds no spend. Readers of an older
+  # version know this record.
+  def handle_call({:abandon, id}, _, state) do
+    case state.attempts[id] do
+      %{status: :in_flight} -> commit({:settled, [id]}, state)
+      _ -> {:reply, :ok, state}
+    end
   end
 
   def handle_call(:pending, _, state) do
@@ -103,13 +157,21 @@ defmodule Mesh.Meter.Outbox do
     end
   end
 
-  def handle_call({:complete, id, units, event}, _, state) do
-    event = Map.take(event, @event_fields)
+  def handle_call({:complete, id, units, event, charge}, _, state) do
+    case state.attempts[id] do
+      nil ->
+        {:reply, {:error, :not_found}, state}
 
-    event =
-      if is_map(event[:tokens]),
-        do: %{event | tokens: Map.take(event.tokens, @token_fields)},
-        else: event
+      %{status: :in_flight} ->
+        commit({:complete, id, units, event_entry(event), charge_entry(charge)}, state)
+
+      _ ->
+        {:reply, {:error, :conflict}, state}
+    end
+  end
+
+  def handle_call({:complete, id, units, event}, _, state) do
+    event = event_entry(event)
 
     case state.attempts[id] do
       nil -> {:reply, {:error, :not_found}, state}
@@ -147,6 +209,20 @@ defmodule Mesh.Meter.Outbox do
       else: {:reply, {:error, :not_found}, state}
   end
 
+  defp event_entry(event) do
+    event = Map.take(event, @event_fields)
+
+    if is_map(event[:tokens]),
+      do: %{event | tokens: Map.take(event.tokens, @token_fields)},
+      else: event
+  end
+
+  defp charge_entry(charge) do
+    charge
+    |> Map.take(@charge_fields)
+    |> Map.update!(:claims, &Map.take(&1, @claim_fields))
+  end
+
   defp commit(op, state) do
     updated = apply_record(op, state)
     write(state.file, op)
@@ -163,13 +239,20 @@ defmodule Mesh.Meter.Outbox do
     pending = Map.reject(state.attempts, fn {_, a} -> a.status == :settled end)
     tmp = state.path <> ".new"
     {:ok, file} = :file.open(tmp, [:raw, :binary, :write])
-    write(file, {:checkpoint, state.checkpoints, pending})
+    write(file, checkpoint_record(state, pending))
     :ok = File.rename(tmp, state.path)
     :ok = :file.close(state.file)
     %{state | attempts: pending, file: file, settled_count: 0}
   end
 
   defp compact(state), do: state
+
+  # Without charges the record stays readable for an older version.
+  defp checkpoint_record(%{charges: charges} = state, pending) when charges == %{},
+    do: {:checkpoint, state.checkpoints, pending}
+
+  defp checkpoint_record(state, pending),
+    do: {:checkpoint, state.checkpoints, pending, state.charges}
 
   defp replay(file, attempts, offset) do
     case :file.read(file, 8) do
@@ -201,8 +284,28 @@ defmodule Mesh.Meter.Outbox do
     attempts
   end
 
-  defp apply_record({:checkpoint, checkpoints, pending}, state) do
-    %{state | attempts: pending, checkpoints: checkpoints, settled_count: 0}
+  defp apply_record({:checkpoint, checkpoints, pending}, state),
+    do: apply_record({:checkpoint, checkpoints, pending, %{}}, state)
+
+  defp apply_record({:checkpoint, checkpoints, pending, charges}, state) do
+    %{
+      state
+      | attempts: pending,
+        checkpoints: checkpoints,
+        charges: charges,
+        settled_count: 0
+    }
+  end
+
+  defp apply_record({:charge, id, nil}, state) do
+    %{state | charges: Map.delete(state.charges, id), settled_count: state.settled_count + 1}
+  end
+
+  defp apply_record({:charge, id, charge}, state), do: put_in(state.charges[id], charge)
+
+  defp apply_record({:complete, id, units, event, charge}, state) do
+    state = apply_record({:complete, id, units, event}, state)
+    apply_record({:charge, charge.charge_id, charge}, state)
   end
 
   defp apply_record({:record, attempt}, state) do

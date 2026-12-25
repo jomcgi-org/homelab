@@ -8,13 +8,14 @@ defmodule Mesh.MetricsTest do
   @opts [table: @table]
   @gauges ~w(session_mesh_sessions_active session_mesh_policy_version
              session_mesh_stream_proxy_active_streams session_mesh_idp_propagation_lag_ms
-             session_mesh_wake_circuit_open)
+             session_mesh_wake_circuit_open session_mesh_meter_overage_pending)
   @counters ~w(session_mesh_mcp_requests_total session_mesh_policy_reloads_total
                session_mesh_audit_events_total session_mesh_ingress_requests_total
                session_mesh_stream_proxy_revocations_total session_mesh_wake_calls_total
                session_mesh_meter_reserve_total session_mesh_meter_settle_total
                session_mesh_meter_units_spent_total session_mesh_rate_lease_decisions_total
-               session_mesh_meter_charge_tokens_total)
+               session_mesh_meter_charge_tokens_total session_mesh_meter_admissions_total
+               session_mesh_meter_settlements_total session_mesh_meter_overage_units_total)
   @cut :session_mesh_revocation_cut_ms
 
   setup do
@@ -50,7 +51,7 @@ defmodule Mesh.MetricsTest do
              ["text/plain; version=0.0.4; charset=utf-8"]
 
     body = conn.resp_body
-    assert length(Regex.scan(~r/^# TYPE /m, body)) == 17
+    assert length(Regex.scan(~r/^# TYPE /m, body)) == 21
 
     for name <- @gauges ++ @counters ++ [to_string(@cut)] do
       type =

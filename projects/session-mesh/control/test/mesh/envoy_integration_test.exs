@@ -223,8 +223,9 @@ defmodule Mesh.EnvoyIntegrationTest do
       assert {"x-robots-tag", "noindex"} in response
 
       {:ok, sibling} = Hostname.format_host("test", Hostname.mint_route_id(), "mesh.localhost")
-      # The mint endpoint stays off the public listener, with or without a caller.
-      for path <- ["/.mesh/meter/charge-token", "/.mesh//meter/charge-token"],
+      # The meter endpoints stay off the public listener, with or without a caller.
+      for action <- ["charge-token", "admit", "settle"],
+          path <- ["/.mesh/meter/#{action}", "/.mesh//meter/#{action}"],
           headers <- [[], auth()],
           do: assert(%{status: 404, body: ""} = request(ctx, headers, path))
 

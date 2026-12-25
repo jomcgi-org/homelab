@@ -119,8 +119,9 @@ extensions:
     enabled: false
     bucketPct: 10
     outageFallbackUnits: 0
-    # Caller zones that may mint charge tokens for their own provider calls
-    # through POST /.mesh/meter/charge-token. Empty refuses every caller.
+    # Caller zones that may meter their own provider calls through
+    # POST /.mesh/meter/admit, settle and charge-token. Empty refuses every
+    # caller.
     chargeTokenMintZones: []
     # One claim per broker. Set persistent to false only for disposable tests.
     outbox: { persistent: true, size: 1Gi }

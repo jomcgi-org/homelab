@@ -28,6 +28,14 @@ defmodule Mesh.Metrics do
     session_mesh_meter_units_spent_total: {:counter, [:unit_kind], "Units spent on completed calls."},
     session_mesh_meter_charge_tokens_total:
       {:counter, [:result], "Charge tokens requested over HTTP."},
+    session_mesh_meter_admissions_total:
+      {:counter, [:result], "Provider calls that a service admitted over HTTP."},
+    session_mesh_meter_settlements_total:
+      {:counter, [:result], "Provider calls that a service settled over HTTP."},
+    session_mesh_meter_overage_units_total:
+      {:counter, [:unit_kind], "Units above the reservation of a settled call."},
+    session_mesh_meter_overage_pending:
+      {:gauge, [], "Charges above a reservation that the ledger has not taken yet."},
     session_mesh_rate_lease_decisions_total: {:counter, [:result], "Rate lease decisions."}
   }
   @buckets [10, 50, 100, 500, 1000, 5000, 15_000, 30_000]
@@ -44,7 +52,7 @@ defmodule Mesh.Metrics do
     result: ~w(ok error success failure allow deny allowed denied dropped unavailable timeout
                overloaded circuit_open rate_limited lease_expired unknown_quota invalid_demand
                stale_policy_version invalid_policy conflict insufficient_funds fenced
-               not_found invalid_ack),
+               not_found invalid_ack uncertain),
     unit_kind: ~w(customer_credits execution_budget provider_cash_exposure)
   }
 
@@ -77,7 +85,13 @@ defmodule Mesh.Metrics do
       )
     end
 
-    inc(:session_mesh_meter_charge_tokens_total, %{result: :unavailable}, 0, table: table)
+    for metric <- [
+          :session_mesh_meter_charge_tokens_total,
+          :session_mesh_meter_admissions_total,
+          :session_mesh_meter_settlements_total
+        ] do
+      inc(metric, %{result: :unavailable}, 0, table: table)
+    end
 
     id = {__MODULE__, table}
 

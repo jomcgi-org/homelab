@@ -2,7 +2,7 @@ defmodule Mesh.Router do
   use Plug.Router
   alias Mesh.{MCP, Metrics, Runtime, RouteSync, StreamProxy, XDS}
   alias Mesh.Ingress.{Browser, ExtAuthz, Hostname, Login}
-  alias Mesh.Meter.Mint
+  alias Mesh.Meter.{Mint, Service}
 
   plug(:match)
   plug(:dispatch)
@@ -132,18 +132,17 @@ defmodule Mesh.Router do
     ingress(conn, :wake)
   end
 
-  # The public listener answers 404 for this path. See Mesh.XDS.
+  # The public listener answers 404 for these three paths. See Mesh.XDS.
   post "/.mesh/meter/charge-token" do
-    opts = conn.private.mesh
+    meter(conn, :session_mesh_meter_charge_tokens_total, &charge_token/3)
+  end
 
-    if opts[:config].extensions.meter.enabled do
-      {conn, result, response} = charge_token(conn, opts)
-      table = [metrics_table: opts[:metrics_table]]
-      Metrics.inc(:session_mesh_meter_charge_tokens_total, %{result: result}, 1, table)
-      conn |> put_resp_header("cache-control", "no-store") |> json(response)
-    else
-      send_resp(conn, 404, "")
-    end
+  post "/.mesh/meter/admit" do
+    meter(conn, :session_mesh_meter_admissions_total, &Service.admit/3)
+  end
+
+  post "/.mesh/meter/settle" do
+    meter(conn, :session_mesh_meter_settlements_total, &Service.settle/3)
   end
 
   match "/.mesh/ext_authz" do
@@ -166,23 +165,47 @@ defmodule Mesh.Router do
     ingress(conn, :proxy)
   end
 
-  defp charge_token(conn, opts) do
+  # Each meter endpoint serves only the services of the listed zones.
+  defp meter(conn, metric, action) do
+    opts = conn.private.mesh
+
+    if opts[:config].extensions.meter.enabled do
+      {conn, result, response} = meter_reply(conn, action, opts)
+      Metrics.inc(metric, %{result: result}, 1, metrics_table: opts[:metrics_table])
+      conn |> put_resp_header("cache-control", "no-store") |> json(response)
+    else
+      send_resp(conn, 404, "")
+    end
+  end
+
+  defp meter_reply(conn, action, opts) do
     with {:ok, credential} <- service_credential(conn),
          {:ok, principal} <- Runtime.verify_caller(credential, opts),
          :ok <- Mint.authorize(principal, opts),
          {:ok, body, conn} <- read_body(conn, length: 65_536),
-         {:ok, request} <- Jason.decode(body),
-         {:ok, issued} <- Mint.mint(principal, request, opts) do
-      {conn, :ok, {200, issued}}
+         {:ok, request} <- Jason.decode(body) do
+      {result, response} = action.(principal, request, opts)
+      {conn, result, response}
     else
       {:more, _, conn} -> {conn, :error, {413, %{error: :request_too_large}}}
       {:error, :unauthorized} -> {conn, :denied, {401, %{error: :unauthorized}}}
       {:error, :forbidden} -> {conn, :denied, {403, %{error: :forbidden}}}
-      {:error, reason} when reason in [:unavailable, :keys_unavailable] ->
-        {conn, :unavailable, {503, %{error: reason}}}
-
+      {:error, :unavailable} -> {conn, :unavailable, {503, %{error: :unavailable}}}
       {:error, reason} when is_atom(reason) -> {conn, :error, {400, %{error: reason}}}
       _ -> {conn, :error, {400, %{error: :invalid_request}}}
+    end
+  end
+
+  defp charge_token(principal, request, opts) do
+    case Mint.mint(principal, request, opts) do
+      {:ok, issued} ->
+        {:ok, {200, issued}}
+
+      {:error, reason} when reason in [:unavailable, :keys_unavailable] ->
+        {:unavailable, {503, %{error: reason}}}
+
+      {:error, reason} ->
+        {:error, {400, %{error: reason}}}
     end
   end
 
