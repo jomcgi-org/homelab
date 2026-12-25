@@ -308,6 +308,41 @@ defmodule Mesh.IngressSecurityTest do
     assert {:error, :invalid_cookie} = Login.verify_cookie(token, @id, opts)
   end
 
+  test "human OIDC sessions without runtime_binding round-trip cleanly and sanitize_response drops Domain cookies",
+       %{opts: opts} do
+    {:ok, human} =
+      Principal.from_verified(%{
+        tenant_id: "t",
+        actor_id: "human-oidc-sub",
+        zone: "human_operator",
+        groups: ["authentik Admins"],
+        expires_at: System.system_time(:second) + 600
+      })
+
+    {:ok, code} = Login.issue_handoff_code(human, @id, opts)
+    assert {:ok, result} = Login.exchange_handoff_code(code, @id, opts)
+    refute Map.has_key?(JOSE.JWT.peek_payload(result.cookie_value).fields, "runtime_binding")
+    assert {:ok, verified} = Login.verify_cookie(result.cookie_value, @id, opts)
+    assert verified.actor_id == "human-oidc-sub"
+    assert verified.runtime_binding == nil
+    assert verified.groups == ["authentik Admins"]
+
+    sanitized =
+      Headers.sanitize_response([
+        {"Set-Cookie", "app=ok; Path=/; HttpOnly; Secure"},
+        {"Set-Cookie", "toss=bad; Domain=.example.org; Path=/"},
+        {"set-cookie", "toss2=bad;  DOMAIN = example.org"},
+        {"Set-Cookie", "__Host-mesh-session=forged; Path=/; Secure"},
+        {"Set-Cookie", "mesh-custom=forged; Path=/"},
+        {"X-Robots-Tag", "all"}
+      ])
+
+    assert sanitized == [
+             {"x-robots-tag", "noindex"},
+             {"Set-Cookie", "app=ok; Path=/; HttpOnly; Secure"}
+           ]
+  end
+
   @tag ttl: 0
   test "expired state and handoff cannot be consumed", %{opts: opts, principal: principal} do
     {:ok, code} = Login.issue_handoff_code(principal, @id, opts)

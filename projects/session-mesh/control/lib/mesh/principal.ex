@@ -86,7 +86,8 @@ defmodule Mesh.Principal do
 
   defp timestamp(_), do: :error
 
-  defp runtime_binding(nil), do: {:ok, nil}
+  # OTP 27's :jose_json_otp decodes JSON null as :null rather than nil.
+  defp runtime_binding(value) when value in [nil, :null], do: {:ok, nil}
 
   defp runtime_binding(map) when is_map(map) do
     binding = Map.new([:actor_uid, :activation_id, :runtime_ref], &{&1, field(map, &1)})

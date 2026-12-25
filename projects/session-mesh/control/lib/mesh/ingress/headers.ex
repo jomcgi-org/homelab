@@ -131,7 +131,7 @@ defmodule Mesh.Ingress.Headers do
       Enum.reject(headers, fn {key, value} ->
         case String.downcase(key, :ascii) do
           "set-cookie" ->
-            String.starts_with?(String.downcase(String.trim_leading(value), :ascii), @reserved)
+            forbidden_set_cookie?(value)
 
           "x-robots-tag" ->
             true
@@ -142,5 +142,22 @@ defmodule Mesh.Ingress.Headers do
       end)
 
     [{"x-robots-tag", "noindex"} | kept]
+  end
+
+  # Drop reserved mesh cookie names and any Set-Cookie carrying a Domain
+  # attribute so upstream sandboxes can only set host-only cookies and never
+  # toss cookies onto sibling subdomains or the auth host.
+  defp forbidden_set_cookie?(value) do
+    [pair | attrs] = String.split(value, ";")
+    name = String.downcase(String.trim_leading(pair), :ascii)
+
+    String.starts_with?(name, @reserved) or
+      Enum.any?(attrs, fn attr ->
+        attr
+        |> String.split("=", parts: 2)
+        |> hd()
+        |> String.trim()
+        |> String.downcase(:ascii) == "domain"
+      end)
   end
 end

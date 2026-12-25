@@ -232,7 +232,6 @@ for line in 'Mesh.XDS.envoy_bootstrap_yaml(:ext_authz,' 'bind_address: "0.0.0.0"
 done
 [[ $(grep -Fc "ate-mesh@$digest" <<<"$sidecar") == 3 ]]
 [[ $(grep -Ec 'image: "docker\.io/envoyproxy/envoy:[^"]+@sha256:[0-9a-f]{64}"' <<<"$sidecar") == 1 ]]
-[[ $sidecar == *'args: ["-c", "/etc/envoy/envoy.yaml", "--base-id", "0"]'* ]]
 if [[ -n ${YQ_BIN:-} ]]; then
 	"$YQ_BIN" -e 'select(.kind == "StatefulSet") | .spec.template.spec | (
 		(.initContainers | length) == 2 and .initContainers[0].name == "distribution" and
@@ -244,6 +243,8 @@ if [[ -n ${YQ_BIN:-} ]]; then
 		(.initContainers[1].volumeMounts[] | select(.name == "tmp") | .mountPath) == "/tmp" and
 		(.initContainers[1].volumeMounts[] | select(.name == "envoy-config") | .mountPath) == "/etc/envoy" and
 		(.containers | length) == 2 and .containers[1].name == "envoy" and
+		(.containers[1].args == ["-c", "/etc/envoy/envoy.yaml", "--base-id", "0", "--drain-time-s", "15"]) and
+		.containers[1].lifecycle.preStop.sleep.seconds == 15 and
 		.containers[1].ports[0].name == "envoy" and .containers[1].ports[0].containerPort == 8181 and
 		.containers[1].securityContext.allowPrivilegeEscalation == false and
 		.containers[1].securityContext.readOnlyRootFilesystem == true and

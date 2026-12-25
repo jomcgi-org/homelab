@@ -153,16 +153,20 @@ defmodule Mesh.Ingress.Login do
            JOSE.JWT.verify_strict(JOSE.JWK.from_map(jwk), [alg], token),
          true <- is_binary(sub) and String.trim(sub) != "",
          true <- is_integer(exp) and exp > now and is_integer(iat) and iat <= now,
-         true <- is_integer(Map.get(claims, "nbf", 0)) and Map.get(claims, "nbf", 0) <= now,
+         nbf = if(claims["nbf"] in [nil, :null], do: 0, else: claims["nbf"]),
+         true <- is_integer(nbf) and nbf <= now,
          audiences = List.wrap(aud),
          true <- client in audiences and Enum.all?(audiences, &is_binary/1),
-         true <- claims["azp"] == client or (length(audiences) == 1 and is_nil(claims["azp"])),
+         azp = if(claims["azp"] == :null, do: nil, else: claims["azp"]),
+         true <- azp == client or (length(audiences) == 1 and is_nil(azp)),
+         actor_id = if(claims["actor_id"] in [nil, :null], do: sub, else: claims["actor_id"]),
+         groups = if(claims["groups"] in [nil, :null], do: [], else: claims["groups"]),
          {:ok, principal} <-
            Principal.from_verified(%{
              tenant_id: claims["tenant_id"],
-             actor_id: Map.get(claims, "actor_id", sub),
+             actor_id: actor_id,
              zone: claims["zone"],
-             groups: Map.get(claims, "groups", []),
+             groups: groups,
              expires_at: exp
            }) do
       {:ok, principal, nonce}
@@ -218,9 +222,13 @@ defmodule Mesh.Ingress.Login do
         "tenant_id" => principal.tenant_id,
         "actor_id" => principal.actor_id,
         "zone" => principal.zone,
-        "groups" => principal.groups,
-        "runtime_binding" => principal.runtime_binding
+        "groups" => principal.groups
       }
+
+      claims =
+        if is_nil(principal.runtime_binding),
+          do: claims,
+          else: Map.put(claims, "runtime_binding", principal.runtime_binding)
 
       {kid, key} = Keys.current_key(:mesh_jwt, config.keys)
       header = %{"alg" => "EdDSA", "kid" => kid, "typ" => @type_header}

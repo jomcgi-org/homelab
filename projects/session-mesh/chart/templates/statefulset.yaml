@@ -270,7 +270,19 @@ spec:
         - name: envoy
           image: "{{ $envoy.image.repository }}:{{ $envoy.image.tag }}"
           imagePullPolicy: {{ $envoy.image.pullPolicy }}
-          args: ["-c", "/etc/envoy/envoy.yaml", "--base-id", "0"]
+          args:
+            - "-c"
+            - "/etc/envoy/envoy.yaml"
+            - "--base-id"
+            - "0"
+            - "--drain-time-s"
+            - {{ $envoy.drainTimeSeconds | int | quote }}
+          {{- if gt (int $envoy.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ $envoy.preStopSleepSeconds | int }}
+          {{- end }}
           resources:
             {{- toYaml $envoy.resources | nindent 12 }}
           securityContext:
