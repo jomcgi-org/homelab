@@ -197,7 +197,9 @@ holds the two default themes for the tests.
   `aria-hidden="true"`), in a control (`button`, `summary`, `select`, `label` or
   `role="tab"`) and in a readout of the action of the reader (`output` or
   `role="status"`). Every other word that shows with script also shows without
-  it, so a page holds the data of a drawing as a table.
+  it, so a page holds the data of a drawing as a table. One place is an
+  exception: the cause of a part whose data did not come. Only a script can ask
+  for that data, so without script there is no failure to tell.
 - **Theme.** The page follows the colour scheme of the reader. `data-theme`
   with `light` or `dark` holds it in one.
 - **Text size.** Each size of text is in `rem`, so it follows the setting of the
@@ -210,8 +212,9 @@ holds the two default themes for the tests.
 
 ## States
 
-A state is a mark and its word. Use both, and no other word. Only Blocked and
-Failed take a colour.
+A state of work is a mark and its word. Use both, and no other word. Only
+Blocked and Failed take a colour. The states of data have their own words, and
+two of the same marks and colours: see [Data states](#data-states).
 
 | `data-state` | Word | Mark |
 | --- | --- | --- |
@@ -244,19 +247,19 @@ stateDiagram-v2
 | Attribute | On | Meaning |
 | --- | --- | --- |
 | `data-part="name"` | A container: `figure.figure`, `section.section` or its `div.section-body`, `div.board` | A host changes the state of this container. The kit gives it a state place. The name is for the host |
-| `data-load` | The container | `loading`, `empty` or `failed`. No attribute: the part has its data |
-| `data-at` | The container | The time of its data, such as `2026-12-22T09:08Z` |
+| `data-load` | The container | `loading`, `empty` or `failed`. No attribute, or another value: the part has its data |
+| `data-at` | The container | The time of its data with its zone, such as `2026-12-22T09:08Z`. A date with no time has no meaning here |
 | `data-fresh` | The container, or a `time` element | How long the data stays fresh: `PT15M`, `PT1H` or `P7D` |
 | `data-cause` | The container, with `failed` | A key of the list of causes |
 | `data-retry` | The container | The host can load again |
-| `p.why` | In the container | The sentence for no data: what is not there, and why |
+| `p.why` | In the container | The sentence for no data: what is not there, and why. It shows when the nearest element with a state is empty, and no part around it loads or failed |
 
 | State | From | Mark | Words at the state place | In the body |
 | --- | --- | --- | --- | --- |
 | Loading | `data-load="loading"` | Ring | "Loading", after 400 ms | The frame |
-| Late | `data-at` and `data-fresh`, each minute | Triangle | The age, such as "12 min old" | The data |
+| Late | `data-at` and `data-fresh`, each minute and when the page shows again | Triangle in the warn colour | The age, such as "12 min old" | The data |
 | Empty | `data-load="empty"` | None | None | `p.why` |
-| Failed | `data-load="failed"` | Cross | "Did not load", then "Did not load, 2 tries" | The cause and, with `data-retry`, the button "Try again" |
+| Failed | `data-load="failed"` | Cross in the bad colour | "Did not load", then "Did not load, 2 tries" | The cause and, with `data-retry`, the button "Try again" |
 
 | `data-cause` | Sentence |
 | --- | --- |
@@ -267,9 +270,10 @@ stateDiagram-v2
 | `source` | The source has a fault. |
 | No key | The cause is not known. |
 
-Each other key shows the last sentence and writes one error on the console, so
-the page never shows a status code. Zero is a value: write 0. A number that does
-not exist is the word "none".
+Each other key shows the last sentence, so the page never shows a status code. A
+value with no meaning, in each of these attributes, writes one error on the
+console. Zero is a value: write 0. A number that does not exist is the word
+"none".
 
 - **A static page.** It has no `data-part`, and it reads without script. A part
   with nothing in it has `data-load="empty"` and a `p.why` that names what was
@@ -287,7 +291,10 @@ not exist is the word "none".
   `fresh`. A press on "Try again" sends `kit:retry` on the container. Both bubble.
 - **The age of a page.** `<time datetime="2026-12-22T08:00Z" data-fresh="P7D">`
   gets its age after it from one day on. When the age is over `data-fresh`, it has
-  the triangle. Without script and on paper the date stands alone.
+  the triangle. A `datetime` with no time, such as `2026-12-22`, is a day: its age
+  is the count of days to the day of the reader, on the calendar of the reader. A
+  time needs its zone. A date that does not exist has no age. Without script and
+  on paper the date stands alone.
 
 | Piece | While it loads | Empty | Failed |
 | --- | --- | --- | --- |
@@ -295,6 +302,7 @@ not exist is the word "none".
 | Counts of tabs | A ruled blank | 0 | A ruled blank |
 | Chart | Its frame with the baseline, and two lines for the claim | The sentence in the frame | The message in the frame |
 | Rows, table | Ruled rows | Closes to the sentence | Closes to the message |
+| Tabs of a board | The tabs, with their ruled rows | Closes to the sentence, under the tabs | Closes to the message, under the tabs |
 | Each other piece | Its place, blank | Closes to the sentence | Closes to the message |
 
 Known limits:
@@ -307,4 +315,5 @@ Known limits:
 - Ranked bars take the height of their rows, so their first load can move what
   stands under them.
 - The time that assistive technology gets with an age is on the clock of the reader.
+- Assistive technology hears nothing when a load ends with data or with no item.
 - "Loading" stands still, and no line says that the connection is lost.
