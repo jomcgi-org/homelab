@@ -14,8 +14,8 @@ ran in enforce mode on 2026-11-24 only (see "Enforce mode" and "Enable steps";
 those sections describe the gate when it is deployed). To deploy it again, do these steps:
 
 1. List `manifests` and `guard` in `resources/kustomization.yaml`.
-2. Add the `engine-gate` ServiceAccount ID to `atenetRouter.ingressAllowedSPIFFEIDs`
-   (`values/substrate.yaml` and `resources/upstream/substrate/atenet-router.yaml`).
+2. Add the `engine-gate` ServiceAccount ID to the `networkAuthorization` rule in
+   `resources/atenet-router.yaml`.
 3. Restore the Prometheus scrape job, its egress rule and the `EngineGate*` and
    `EgressScanSemgrepDenying` alerts from the commit that removed them (#8658).
 4. Run `provision/job.yaml` (the apply Job) for the atespace and the template.
@@ -143,8 +143,8 @@ X8 waiver and the three grants below (Decided 6). The isolation gates of the
 fork README (X1 to X7 and X9, step 9) still run as a safety check; they no
 longer gate the merges:
 
-1. `atenet-router.ingressAllowedSPIFFEIDs` in
-   `projects/home-cluster/platform/substrate/values/substrate.yaml`: add
+1. The `networkAuthorization` rule in
+   `projects/home-cluster/platform/substrate/resources/atenet-router.yaml`: add
    `spiffe://cluster.local/ns/ate-system/sa/engine-gate`. This allows the gate
    to send a request to any actor. The router needs no restart: agentgateway reloads the ConfigMap (observed on 2026-11-23 at 22:01:00Z).
 2. As a global owner (`ate-client`): create the atespace `egress-scan-engine`
@@ -416,7 +416,7 @@ enforce ("Decided" 8). The X gates still run.
 | # | Change | Cluster effect on merge | Joe approves |
 | --- | --- | --- | --- |
 | 1 | [`provision/`](provision): Jobs that create the atespace, its access policy and the template `engine`, or remove them (teardown) | Not wired since 2026-11-24. The teardown ran and left one orphaned seed, the access policy and the atespace ("Teardown") | Nothing |
-| 2 | Router grant: `spiffe://cluster.local/ns/ate-system/sa/engine-gate` in `atenetRouter.ingressAllowedSPIFFEIDs` (`values/substrate.yaml`) | Added to the router ConfigMap (merged, #8627). Removed on 2026-11-24 | Approved (Joe, 2026-11-23, session; Decided 6) |
+| 2 | Router grant: `spiffe://cluster.local/ns/ate-system/sa/engine-gate` in the `networkAuthorization` rule (`resources/atenet-router.yaml`) | Added to the router ConfigMap (merged, #8627). Removed on 2026-11-24 | Approved (Joe, 2026-11-23, session; Decided 6) |
 | 3 | Wire `provision/` into `resources/` with `egress-engine-provision-2` not suspended (`-1` ran on 2026-11-23; `-2` follows the script nits and re-runs as a no-op: every object exists) | Creates the atespace, the policy and the template, once. The worker pins the atespace at the first seed, so the pool pod must have restarted before | Joe merges it (Decided 6), after the pool restart |
 | 4 | Wire the gate (`manifests/`), its image pin, the Prometheus job, rules and egress rule, and the observe-mode switch of the scanner | Starts the gate (one pod, 2 children), its network rules and the admission guard, and rolls the scanner pods (2) with `semgrep.mode=observe`. The scanner calls the gate off the request path. Replies do not change | Yes |
 | 5 | Check (below) | None | |
@@ -556,7 +556,7 @@ refused). The atelet pulls actor and seed images itself, so a pod
 `imagePullSecrets` entry does not apply to it. It already has what it needs, and
 **the change is on the GitHub side only**:
 
-- **Where it is configured.** `values/atelet.yaml` (`imageCredentialProviderConfigYAML`)
+- **Where it is configured.** `resources/atelet-image-credential-provider.yaml`
   runs a kubelet credential plugin for every `ghcr.io` image (HOME-539). The
   plugin reads the login from the Secret `ghcr-imagepull-secret` in
   `ate-system`, mounted at `/run/ghcr-pull` in the atelet container only

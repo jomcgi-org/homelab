@@ -25,7 +25,7 @@ _SCANNER_IMAGE = (
 
 _ASSETS = json.loads((_HERE / "microvm-assets" / "assets.json").read_text())
 # The amd64 values in manifests/ate-install/sandboxconfig-microvm.yaml.tmpl of
-# kagent-dev/substrate v1.0.1 (and agent-substrate/substrate main).
+# Substrate 1.0.1. 1.1.0 names a v3 whose assets are not staged yet.
 _UPSTREAM_AMD64 = {
     "cloud-hypervisor": "448af3d4e59b22c2987f7df94c213ad40fb53a10d437e42b5ee6c4fce7c29ecc",
     "virtiofsd": "15b2e72a78cc08a9bd8a6943e89fb69c88cb3cbeb63069efceade835342ac7d4",
@@ -423,10 +423,10 @@ def test_the_receiver_route_keeps_substrate_authorization_and_scoped_mtls() -> N
         if "name" not in r:
             r["policies"].pop("extAuthz")
     assert mounted_https == current["binds"][0]["listeners"][0]
-    upstream_path = _HERE / "upstream/substrate/atenet-egress.yaml"
-    upstream = [item for item in yaml.safe_load_all(upstream_path.read_text()) if item]
+    base_path = _HERE / "atenet-egress.yaml"
+    base = [item for item in yaml.safe_load_all(base_path.read_text()) if item]
     original = yaml.safe_load(
-        _one(upstream, "ConfigMap", config_name)["data"]["config.yaml"]
+        _one(base, "ConfigMap", config_name)["data"]["config.yaml"]
     )
     routes = current["binds"][0]["listeners"][0]["routes"]
     route = routes.pop(0)
@@ -656,7 +656,7 @@ def test_microvm_asset_job_mounts_its_generated_config_and_matches_the_pins() ->
             ]
     assert _ASSETS["bucket"] == "ate-snapshots"
     assert _ASSETS["tools"]["kubectl-ate"]["url"].startswith(
-        "https://github.com/kagent-dev/substrate/releases/download/v1.0.1/"
+        "https://github.com/agent-substrate/substrate/releases/download/v1.1.0/"
     )
 
 
@@ -716,8 +716,8 @@ def test_microvm_spike_pool_runs_one_pinned_microvm_worker() -> None:
         {"name": "microvm", "configRef": {"name": "microvm"}}
     ]
     assert pool["spec"]["workerImage"] == (
-        "ghcr.io/kagent-dev/substrate/ateworker-microvm:v1.0.1"
-        "@sha256:0090d0420d34537e885e8453cf3dccf57e6e479a77fc736d29c417ef05e486c3"
+        "ghcr.io/agent-substrate/substrate/ateworker-microvm:v1.1.0"
+        "@sha256:1b8424b56729560a33195862341bced4fb0c65b0579d87f9e25c2c63ec1e5364"
     )
     template = pool["spec"]["template"]
     account = _one(docs, "ServiceAccount", template["serviceAccountName"])
@@ -781,8 +781,7 @@ def test_router_allows_only_the_expected_client_identities() -> None:
     # reach any actor in any atespace. engine-gate left the list when Joe
     # deferred the Semgrep tier (2026-11-24). egress-scan, which parses
     # untrusted bytes, must never be in this list, nor a wildcard, and neither
-    # may the deferred engine-gate ID. The rendered ConfigMap carries
-    # the list values/substrate.yaml sets.
+    # may the deferred engine-gate ID. The list is in atenet-router.yaml.
     config = yaml.safe_load(
         _one(_docs(), "ConfigMap", "atenet-router-agentgateway-config")["data"][
             "config.yaml"
@@ -796,8 +795,7 @@ def test_router_allows_only_the_expected_client_identities() -> None:
 
 
 def test_each_atespace_injects_only_its_own_labelled_secrets() -> None:
-    # The rendered ConfigMap carries credentialProvider.namespacePolicies from
-    # values/substrate.yaml. An atespace reads only the namespace of its own
+    # credential-provider-policy.yaml. An atespace reads only the namespace of its own
     # name, and only Secrets with the injectable label. factory-intsec,
     # factory-fable and factory-arbiter hold only their Agents' Workers AI
     # token (HOME-1458).
@@ -927,10 +925,10 @@ _FORK_OBJECTS = {
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-code-runner-provision"),
     ("Job", "ate-system", "code-runner-provision-1"),
     ("Job", "ate-system", "code-runner-provision-4"),
-    ("Job", "ate-system", "code-runner-provision-9"),
+    ("Job", "ate-system", "code-runner-provision-10"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
-    ("Job", "ate-system", "factory-v2-fork-provision-19"),
+    ("Job", "ate-system", "factory-v2-fork-provision-20"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1118,7 +1116,7 @@ def test_fork_seed_gate_is_on() -> None:
     # Step 7 of the enable steps (projects/home-cluster/README.md, "gVisor
     # sandbox fork"): the API server, the controller and atelet all take
     # ForkSeed in --preview. The controller passes its --preview to worker
-    # pods. An upstream v1.0.1 worker does not know ForkSeed and exits on it,
+    # pods. An upstream v1.1.0 worker does not know ForkSeed and exits on it,
     # so the control plane must be the fork build that gives the gate to
     # workers of KVM pools only (substrate 1e7a877d0ca3, test
     # TestBuildDeploymentPreviewForkSeed: "non-KVM args equal gate-off
@@ -1173,7 +1171,7 @@ def test_fork_seed_gate_is_on() -> None:
     controller = _images(_docs())["ate-controller/ate-controller"]
     assert controller.split("@")[0].rsplit(":", 1)[1] in _KVM_ONLY_GATE_BUILDS
     # Every other pool in this render (the repository's other WorkerPools are
-    # in the factory chart) runs an upstream v1.0.1 worker, which
+    # in the factory chart) runs an upstream v1.1.0 worker, which
     # does not know ForkSeed. Its --preview must stay as it is with the gate
     # off, which only the build above guarantees.
     for doc in _docs():
@@ -1181,8 +1179,10 @@ def test_fork_seed_gate_is_on() -> None:
             kvm_pools
         ):
             image = doc["spec"]["workerImage"]
-            assert image.startswith("ghcr.io/kagent-dev/substrate/ateworker-"), image
-            assert ":v1.0.1@sha256:" in image, image
+            assert image.startswith("ghcr.io/agent-substrate/substrate/ateworker-"), (
+                image
+            )
+            assert ":v1.1.0@sha256:" in image, image
 
 
 # 8cf248b96e08 contains the earlier KVM-only ForkSeed patch (1e7a877d0ca3), so
@@ -1199,17 +1199,17 @@ _KVM_ONLY_GATE_BUILDS = {
     "fork-005fcb5ff18b",
     "fork-3be0beb25e0e",
     "fork-78f4530f5f4b",
+    "fork-d2077e5332da",
 }
 _FORK_IMAGES = "ghcr.io/jomcgi-org/homelab/substrate-fork/"
-_FORK_TAG = "fork-78f4530f5f4b"
-# The builds completed Jobs ran with (a Job's pod template is immutable).
+_FORK_TAG = "fork-d2077e5332da"
+# The build the completed conformance Job ran with (a Job's pod template is
+# immutable). The provisioning Jobs run the CLI of the control plane's build.
 _CONFORMANCE_CLI_TAG = "fork-c7f37a993862"
-_CODE_RUNNER_CLI_TAG = "fork-92de8c14ecc2"
-_FACTORY_V2_PROVISION_CLI_TAG = "fork-005fcb5ff18b"
 _FORK_DIGESTS = {
-    "ateapi": "43a0a80f364e5bbadf5899a1c73041543ed9923840945d2e585451f67815fd8f",
-    "atecontroller": "99cbbbfff15bce39587e740d6ba46bd346c7aa137bb67b1188f37c33a2d69392",
-    "atelet": "eab969e77865ed035c55c07b6376d3406b06e5f77e36f62c5151cfab35f5c977",
+    "ateapi": "6900a4ca5fba1363b7e4483d371ef0db3a12b3d6907f5bd34f41dd352a51d1e6",
+    "atecontroller": "77caa0a1451b905c797822ffd6f701cbf148c1d2a0777458b987345f85474b35",
+    "atelet": "81231357715c1074d42ae7b516aee114ce993880013404016691f7649b0b6e08",
 }
 
 
@@ -1238,12 +1238,142 @@ def test_control_plane_and_atelet_run_the_fork_images_by_digest() -> None:
         assert images[key] == (
             f"{_FORK_IMAGES}{component}:{_FORK_TAG}@sha256:{_FORK_DIGESTS[component]}"
         ), key
-    # Nothing else moved off the v1.0.1 release.
+    # Nothing else moved off the v1.1.0 release.
     forked = {k for k, v in images.items() if v.startswith(_FORK_IMAGES)}
     assert forked == set(expected)
+    released = {
+        k: v.split("@")[0].rsplit("/", 1)[1]
+        for k, v in images.items()
+        if "/substrate/" in v and "agent-substrate" in v
+    }
+    assert released == {
+        "ate-api-server/objectstore-plugin": "objectstore-plugin:v1.1.0",
+        "ate-idp-server/ate-idp-server": "ate-idp-server:v1.1.0",
+        "atelet/objectstore-plugin": "objectstore-plugin:v1.1.0",
+        "k8s-credential-provider/k8s-credential-provider": "kubernetes-secrets:v1.1.0",
+        "podcertificate-controller/controller": "podcertcontroller:v1.1.0",
+    }
+    assert not [v for v in images.values() if "kagent-dev" in v or "ko://" in v]
     for key, image in images.items():
         if key not in expected:
             assert "@sha256:" in image, key
+
+
+def _generated(docs: list[dict], prefix: str) -> str:
+    """The name of a generated ConfigMap: the prefix and a content hash."""
+    (name,) = [
+        d["metadata"]["name"]
+        for d in docs
+        if d["kind"] == "ConfigMap"
+        and d["metadata"]["name"].rpartition("-")[0] == prefix
+    ]
+    return name
+
+
+def _container(kind: str, workload: str, name: str) -> dict:
+    pod = _one(_docs(), kind, workload)["spec"]["template"]["spec"]
+    (found,) = [
+        c
+        for c in pod.get("initContainers", []) + pod["containers"]
+        if c["name"] == name
+    ]
+    return found
+
+
+def test_the_settings_upstreams_installer_fills_in_are_set() -> None:
+    # Upstream's manifests leave these to ate-setup. ate-api-server reads each
+    # "@env" flag from its environment, and it and the IdP server exit when a
+    # required one is missing.
+    docs = _docs()
+    server = _container("Deployment", "ate-api-server", "ate-api-server")
+    env = {e["name"] for e in server["env"]}
+    for source in server["envFrom"]:
+        if name := source.get("configMapRef", {}).get("name"):
+            env |= {
+                k for k, v in _one(docs, "ConfigMap", name)["data"].items() if v != ""
+            }
+    from_env = {a.split("=")[0] for a in server["args"] if a.endswith("=@env")}
+    assert from_env == {
+        "--actor-jwt-issuer",
+        "--postgres-owner-connection-string",
+        "--postgres-owner-role",
+        "--postgres-read-write-connection-string",
+        "--postgres-read-write-role",
+        "--postgres-schema",
+        "--snapshot-location",
+    }
+    for flag in from_env:
+        assert "ATE_API_" + flag[2:].replace("-", "_").upper() in env, flag
+    assert (
+        "--authz-bootstrap-owners=system:serviceaccount:ate-system:ate-client"
+        in server["args"]
+    )
+
+    # The IdP server publishes the issuer the API server signs for.
+    settings = _one(docs, "ConfigMap", _generated(docs, "ate-api-server-envvars"))
+    issuer = settings["data"]["ATE_API_ACTOR_JWT_ISSUER"]
+    idp = _container("Deployment", "ate-idp-server", "ate-idp-server")
+    assert f"--issuer={issuer}" in idp["args"]
+
+
+def test_no_substrate_container_repeats_a_flag() -> None:
+    # The patches append to upstream's args, so a release that starts to set one
+    # of them would pass it twice.
+    for doc in _docs():
+        if doc["kind"] not in {"Deployment", "DaemonSet"}:
+            continue
+        pod = doc["spec"]["template"]["spec"]
+        for container in pod.get("initContainers", []) + pod["containers"]:
+            flags = [
+                a.split("=")[0] for a in container.get("args", []) if a.startswith("--")
+            ]
+            assert len(set(flags)) == len(flags), (doc["metadata"]["name"], flags)
+
+
+def test_only_the_object_store_plugins_hold_the_garage_settings() -> None:
+    # ate-api-server and atelet exit when ATE_STORAGE_BACKEND is set on them.
+    for kind, workload in (("Deployment", "ate-api-server"), ("DaemonSet", "atelet")):
+        plugin = _container(kind, workload, "objectstore-plugin")
+        env = {e["name"]: e for e in plugin["env"]}
+        assert env["ATE_STORAGE_BACKEND"]["value"] == "s3"
+        assert env["AWS_ENDPOINT_URL"]["value"] == (
+            "http://garage.garage-snapshots.svc:3900"
+        )
+        for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
+            assert env[key]["valueFrom"]["secretKeyRef"] == {
+                "name": "ate-snapshots-rf1-s3",
+                "key": key,
+            }
+        main = _container(kind, workload, workload)
+        assert not [
+            e["name"]
+            for e in main["env"]
+            if e["name"].startswith(("ATE_STORAGE", "AWS_"))
+        ]
+
+
+def test_no_component_pushes_telemetry() -> None:
+    # atelet starts an OTLP relay, and ate-controller configures its workers,
+    # whenever an endpoint is set. Upstream's is GKE's collector.
+    data = _one(_docs(), "ConfigMap", "ate-otel-config")["data"]
+    assert data == {
+        f"{prefix}OTEL_{signal}_EXPORTER": "none"
+        for prefix in ("", "ATE_WORKER_")
+        for signal in ("TRACES", "METRICS", "LOGS")
+    }
+
+
+def test_the_gateways_name_the_metrics_port_the_network_policy_admits() -> None:
+    docs = _docs()
+    policy = _one(docs, "NetworkPolicy", "ate-system-observability")
+    admitted = {p["port"] for rule in policy["spec"]["ingress"] for p in rule["ports"]}
+    for name in ("atenet-router", "atenet-egress"):
+        ports = _container("Deployment", name, "agentgateway")["ports"]
+        (metrics,) = [p["name"] for p in ports if p["containerPort"] == 15020]
+        assert metrics == "stats" and metrics in admitted
+    service = _one(docs, "Service", "atenet-router")
+    (stats,) = [p for p in service["spec"]["ports"] if p["port"] == 15020]
+    assert stats["targetPort"] == "stats"
 
 
 def test_fork_images_share_one_fork_commit_tag() -> None:
@@ -1271,12 +1401,13 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         ]
     tags = {key: ref.split("@")[0].rsplit(":", 1)[1] for key, ref in refs.items()}
     assert set(tags.values()) == {_FORK_TAG}, tags
-    # Completed Jobs ran once and cannot change their pod template, so their
-    # CLIs keep the builds they ran with.
+    # The completed conformance Job cannot change its pod template, so its CLI
+    # keeps the build it ran with. The provisioning Jobs follow the control
+    # plane.
     for job_name, cli_tag in (
         ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
-        ("code-runner-provision-9", _CODE_RUNNER_CLI_TAG),
-        ("factory-v2-fork-provision-19", _FACTORY_V2_PROVISION_CLI_TAG),
+        ("code-runner-provision-10", _FORK_TAG),
+        ("factory-v2-fork-provision-20", _FORK_TAG),
     ):
         job = _one(docs, "Job", job_name)
         (cli,) = [
@@ -1307,7 +1438,7 @@ def test_pilot_systrap_replicas_are_ignored_by_argocd() -> None:
 def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
     docs = _docs()
     # The code-runner template image digest matches the Bazel build output.
-    provision_job = _one(docs, "Job", "code-runner-provision-9")
+    provision_job = _one(docs, "Job", "code-runner-provision-10")
     (cfg_vol,) = [
         v
         for v in provision_job["spec"]["template"]["spec"]["volumes"]

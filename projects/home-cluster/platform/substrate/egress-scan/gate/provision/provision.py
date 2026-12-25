@@ -3,8 +3,8 @@
 Runs in the egress-engine-provision Job (or the teardown Job) as the
 ate-system/ate-client ServiceAccount, with the fork's kubectl-ate (an image
 volume of the fork build), as the conformance Job does. ate-client is a global
-owner of the ate API (ateApi.authorization.bootstrapOwners in
-../../values/substrate.yaml). Creating an atespace and a fork template needs
+owner of the ate API (--authz-bootstrap-owners in
+../../resources/kustomization.yaml). Creating an atespace and a fork template needs
 that: an editor cannot create a fork template (can_create_fork_template).
 
 MODE=apply (the default) makes three objects, each only if it is not there:

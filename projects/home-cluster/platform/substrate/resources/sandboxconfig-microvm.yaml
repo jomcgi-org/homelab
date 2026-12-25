@@ -1,8 +1,9 @@
 # The microVM sandbox class (Kata guest on Cloud Hypervisor), amd64 only: the
 # factory home cluster's three nodes are amd64 and advertise ate.dev/kvm.
-# Modelled on manifests/ate-install/sandboxconfig-microvm.yaml.tmpl at the
-# release this install renders (kagent-dev/substrate v1.0.1), whose amd64
-# sha256 values these are.
+# Modelled on manifests/ate-install/sandboxconfig-microvm.yaml.tmpl of
+# Substrate 1.0.1, whose amd64 sha256 values these are. Substrate 1.1.0 names
+# v3 instead: Kata 4.4.0's substrate image and Cloud Hypervisor v53.1. Those
+# assets are not staged here yet, so the 1.1.0 worker runs v2.
 #
 # atelet fetches the four assets through its objectstore plugin from Garage,
 # at digest-keyed paths in the snapshot bucket. They stay outside the

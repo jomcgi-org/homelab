@@ -236,7 +236,7 @@ package to the public repository, and the package could inherit its access.
 ## How atelet pulls the private image
 
 atelet pulls actor images itself and ignores pod `imagePullSecrets`. It runs a
-credential plugin (`../credential-provider/`, `../values/atelet.yaml`) that
+credential plugin (`../credential-provider/`, `../resources/atelet-image-credential-provider.yaml`) that
 answers every `ghcr.io` image with the login in the file
 `/run/ghcr-pull/.dockerconfigjson`. That file is the secret `ghcr-imagepull-secret`
 in the namespace `ate-system`, made by the 1Password Operator from the item

@@ -1111,18 +1111,27 @@ Secret key presence are checked after deployment.
 
 ## Agent Substrate
 
-To upgrade Substrate, rerun `projects/home-cluster/platform/substrate/render-upstream.sh` and review the rendered diff. The script renders the release charts, then applies the fork overlay: the `ateapi`, `atecontroller` and `atelet` images and the WorkerPool CRD come from jomcgi-org/substrate at `8aafbf76824720abb3de915653df15b35ea620ce` (`fork-8aafbf768247`). The overlay is not opt-in. Every run renders the fork images. To return to the release, revert the change or edit the script. Verify the installation:
+The cluster runs Agent Substrate 1.1.0 from [agent-substrate/substrate](https://github.com/agent-substrate/substrate/tree/v1.1.0). `projects/home-cluster/platform/substrate/render-upstream.sh` copies the install manifests of the release into `resources/upstream/`. It pins every image by digest, then applies the fork overlay: the `ateapi`, `atecontroller` and `atelet` images and the WorkerPool CRD come from jomcgi-org/substrate at `d2077e5332da5ec542503976c20f052690d3a1b6` (`fork-d2077e5332da`). The overlay is not opt-in. To return to the release, revert the change or edit the script. The settings of this cluster are the patches and files in `resources/`. The two gateways, `resources/atenet-router.yaml` and `resources/atenet-egress.yaml`, are also files of this cluster, because the gateways of the release have no caller allowlist.
+
+To upgrade Substrate:
+
+1. Change the pins in the script, rerun it and review the diff of `upstream/`.
+2. Compare the installer (`cmd/ate-setup`) of the two releases. It sets flags and settings that the manifests leave out.
+3. Read the [version skew policy](https://github.com/agent-substrate/substrate/blob/v1.1.0/docs/reference/version-skew-policy.md) of the release. Its order is the podcertificate controller, atelet, workers, then the API server. ArgoCD applies them in one sync and does not keep that order, so suspend the actors and stop new runs first.
+4. Back up the Substrate PostgreSQL. The new API server migrates the schema at its first start, and a rollback does not undo that. With a preview gate on, upstream does not support a rollback.
+
+Verify the installation:
 
 ```bash
 export KUBECONFIG=~/.kube/factory.yaml
 kubectl -n ate-system get pods          # all Running and Ready
-kubectl get sandboxconfig gvisor-default # DEFAULT v7
+kubectl get sandboxconfig gvisor-default # DEFAULT v9
 kubectl get clustertrustbundles | grep -e podcert.ate.dev -e egress-mitm
 # kubectl-ate from the same release, then a throwaway actor:
 kubectl ate create atespace substrate-smoke
 kubectl create namespace substrate-smoke
 kubectl label namespace substrate-smoke factory.jomcgi.dev/substrate-workers=true
-kubectl apply -f <WorkerPool in namespace substrate-smoke, workerImage ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:...>
+kubectl apply -f <WorkerPool in namespace substrate-smoke, workerImage ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.1.0@sha256:...>
 kubectl ate --preview create actor-template -f <template>   # wait for GOLDEN TAG
 kubectl ate create actor smoke-1 -a substrate-smoke --template smoke
 kubectl ate proxy actor smoke-1 -a substrate-smoke # then send it a request
@@ -1132,7 +1141,7 @@ To check credential injection, give the actor an egress policy
 (`kubectl ate create egress-policy`) with an `http` rule for an in-cluster
 echo server. Its `replaceHeaders` effect should name an
 `ate-secret://k8s.io/default/<namespace>/<secret>/<key>` that the actor's
-atespace is granted in `values/substrate.yaml`: a Secret labelled
+atespace is granted in `resources/credential-provider-policy.yaml`: a Secret labelled
 `substrate.ate.dev/injectable=true` in a namespace where the provider has a
 RoleBinding. The gateway's own policy doesn't allow the echo server, so the
 check also needs two temporary CiliumNetworkPolicies, deleted afterwards. One
@@ -1157,8 +1166,8 @@ atelet fetches four assets from Garage at
 snapshot prefix: `cloud-hypervisor`, `virtiofsd`, `kata-kernel` and
 `kata-image`. Their sha256 values are in
 `projects/home-cluster/platform/substrate/resources/sandboxconfig-microvm.yaml` and
-`microvm-assets/assets.json`, and match upstream's template at the rendered
-release. Sync hook `microvm-assets-init` (wave 1) downloads each missing asset
+`microvm-assets/assets.json`, and match upstream's template at 1.0.1. Release
+1.1.0 names Kata 4.4.0 and Cloud Hypervisor v53.1, which are not staged yet. Sync hook `microvm-assets-init` (wave 1) downloads each missing asset
 and the `kubectl-ate` CLI from the official releases, checks each sha256 and
 uploads it; a sync that finds every key downloads nothing. To bump a version, add a SandboxConfig version
 (keep the old one for restores), update `assets.json` and sync.
@@ -1190,7 +1199,7 @@ makes a fork template, in its own atespace, and deletes it.
 | Conformance Job `gvisor-fork-conformance-7` | `gvisor-fork/conformance-job.yaml` | runs once (step 8); `suspend: false` |
 | Latency Jobs `gvisor-fork-latency-1` and `gvisor-fork-latency-data-1` | `gvisor-fork/latency/` | a kustomization the directory does not list, and `suspend: true` |
 | Fork images (`ateapi`, `atecontroller`, `atelet`, `ateworker-gvisor`, `kubectl-ate`) | `.github/workflows/substrate-fork-images.yml` | the three control-plane images are pinned and live (step 4); `ateworker-gvisor` runs in the pool (step 6) and `kubectl-ate` in the conformance Job (step 8) |
-| `ForkSeed` preview gate | `substrate/values/common.yaml` | on (step 7). The controller gives it to KVM pools' workers only. It starts no fork until a template sets `fork_config` (step 10) |
+| `ForkSeed` preview gate | `substrate/resources/kustomization.yaml` | on (step 7). The controller gives it to KVM pools' workers only. It starts no fork until a template sets `fork_config` (step 10) |
 
 Existing gVisor pools stay on systrap and `gvisor-default`. The fork's CRD, API
 server, controller and atelet run since step 4, so `platform: kvm` applies.
@@ -1370,8 +1379,9 @@ flowchart LR
 7. Done (PR #8618, merged and live 2026-11-23 about 21:00Z: `ForkSeed` only in
    `ate-api-server` (2), `ate-controller`, `atelet` (3) and the `gvisor-fork`
    worker; every pool Ready). The re-pin (fork `1e7a877d0ca3`, #8623) and
-   step 6 (#8617) were live first. Add `ForkSeed` to `preview` in `values/common.yaml`, then rerun
-   `render-upstream.sh`. The guard test reads `resources/upstream/`:
+   step 6 (#8617) were live first. The change added
+   `ForkSeed` to the `--preview` flag of the three components. The guard test
+   reads the render:
    `test_fork_seed_gate_is_off` becomes `test_fork_seed_gate_is_on` in the same
    change. The render changes three lines and nothing else: `--preview=` gains
    `,ForkSeed` in `ate-api-server`, `ate-controller` and `atelet`.
@@ -1381,7 +1391,7 @@ flowchart LR
    give ForkSeed only to workers of KVM pools"; its test is
    `TestBuildDeploymentPreviewForkSeed`, which checks that a non-KVM pool's
    `--preview` args equal the gate-off args). A worker built before the gate
-   (the v1.0.1 `ateworker-gvisor` and `ateworker-microvm`) exits on an unknown
+   (the release's `ateworker-gvisor` and `ateworker-microvm`) exits on an unknown
    gate, so every non-KVM worker must keep its args. No factory template has
    `fork_config` until step 10. A client must opt in to preview features
    (`kubectl-ate --preview`) to use a fork template.
@@ -1539,7 +1549,7 @@ flowchart LR
     and X9 run in the observe window instead of before wiring. Creating a fork template needs the
     `can_create_fork_template` relation, which only a global owner holds. Today
     the owners are `ate-client` and the kagent controller
-    (`values/substrate.yaml`, `bootstrapOwners`). Factory use means Joe grants
+    (`--authz-bootstrap-owners` in `resources/kustomization.yaml`). Factory use means Joe grants
     the relation, or creates the templates as an owner. Joe's rule from the
     2026-11-22 design session is that nothing is enabled on the factory until
     the gates pass. No HOME ticket or decision comment records it yet.
@@ -1578,7 +1588,7 @@ Substrate"). To roll back, revert the PR: the images return to
 
 The Job `gvisor-fork-x5-6` (`gvisor-fork/x5/`) runs once on sync. It needs the
 gateway egress re-pin above and the `ate-client` SPIFFE ID in the router's
-ingress allowlist (`values/substrate.yaml`, Joe chose a permanent grant on
+ingress allowlist (`resources/atenet-router.yaml`, Joe chose a permanent grant on
 2026-11-28). The same change restarts the pool's worker
 (`factory.jomcgi.dev/worker-restart`), so the `fork-x5` atespace is its first
 seed. Merge it only after `gvisor-fork-conformance-7` is Complete.
@@ -1894,11 +1904,12 @@ Order matters: the gate stays on until nothing uses it.
   <atespace>` lists no fork template.
 - Set the pool's `replicas` to 0 and check that its pod is gone, before the
   next step.
-- Then remove `ForkSeed` from `preview` and rerender. This is cluster-affecting
+- Then remove `ForkSeed` from the `--preview` patch in
+  `resources/kustomization.yaml`. This is cluster-affecting
   like step 7: it rolls the control plane. Joe approves it. The controller
   gives the gate to KVM workers only, so no other pool's worker changes (the
   KVM pool has no pod by now). Verify an existing actor after the roll.
-- Then lower the three image pins to the v1.0.1 digests and unwire the
+- Then set the three image pins to the v1.1.0 digests and unwire the
   directory. The WorkerPool CRD stays. It only gains an optional field, and
   removing it would delete every WorkerPool.
 

@@ -26,7 +26,7 @@
 # the Application report Suspended. To run a teardown, list that file in a PR.
 #
 # They run as ate-system/ate-client, which the ate API already authorizes
-# (ateApi.authorization.bootstrapOwners in ../../../values/substrate.yaml), so
+# (--authz-bootstrap-owners in ../../../resources/kustomization.yaml), so
 # they grant nobody anything. They reach the ate API (443) and the Kubernetes
 # API (kubectl-ate lists the ClusterTrustBundles that verify the API's
 # certificate). They need no router identity: nothing here sends a request to an

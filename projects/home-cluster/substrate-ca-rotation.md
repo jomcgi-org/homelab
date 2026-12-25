@@ -16,9 +16,9 @@ The factory cluster operator owns the generated Secrets. The component owners be
 
 Each pool holds one ECDSA P-384 CA. The [rotation of 2026-12-03](README.md#p-384-ca-pools-and-leaf-keys-home-1426) added it and then removed the older Ed25519 or P-256 CA. The actor JWT pool has a separate lifecycle. See [bootstrap-substrate.sh](bootstrap-substrate.sh).
 
-## Support in the deployed programs, checked 2026-12-23
+## Support in the deployed programs, checked 2026-12-25
 
-The podcertificate controller signs the first three pools with [release v1.0.1](https://github.com/kagent-dev/substrate/blob/7ce6f439239c568285f6d897aaa4afd47752c775/internal/localca/localca.go). `ate-api-server` signs the actor pool with [fork `78f4530f5f4b`](https://github.com/jomcgi-org/substrate/blob/78f4530f5f4bbfd27ec0fe747c2490d10a2e7b69/internal/localca/localca.go). Both sign with the CA that `ActiveForSigning` names, or with the first CA when that field is empty. The [admin commands](https://github.com/jomcgi-org/substrate/blob/78f4530f5f4bbfd27ec0fe747c2490d10a2e7b69/cmd/kubectl-ate/internal/cmd/admin.go) of the fork create a CA pool, but they add, activate and remove JWT keys only. Check this again before a live change.
+The podcertificate controller signs the first three pools with [release v1.1.0](https://github.com/agent-substrate/substrate/blob/16a64bfcacc70d0c151d3a4be810fe87632f34a5/internal/localca/localca.go). `ate-api-server` signs the actor pool with [fork `d2077e5332da`](https://github.com/jomcgi-org/substrate/blob/d2077e5332da5ec542503976c20f052690d3a1b6/internal/localca/localca.go). Both sign with the CA that `ActiveForSigning` names, or with the first CA when that field is empty. The [admin commands](https://github.com/jomcgi-org/substrate/blob/d2077e5332da5ec542503976c20f052690d3a1b6/cmd/kubectl-ate/internal/cmd/admin.go) of the fork create a CA pool, but they add, activate and remove JWT keys only. Check this again before a live change.
 
 ## Procedure for one pool
 <!-- invariant: CLUS-6 -->

@@ -15,14 +15,15 @@
 #      seeds to report RUNNING on WorkerPool/coder-v2 and WorkerPool/reviewer-v2
 #      (skips pilot-systrap because it scales to zero).
 #
-# Runs once as ate-system/ate-client (global owner in values/substrate.yaml).
+# Runs once as ate-system/ate-client (global owner, set in
+# ../../resources/kustomization.yaml).
 # A Job's pod template is immutable: editing provision.py or any template
 # changes the generated ConfigMap hash and requires bumping the run suffix
 # (-1 -> -2) in the same change.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: factory-v2-fork-provision-19
+  name: factory-v2-fork-provision-20
   namespace: ate-system
   annotations:
     argocd.argoproj.io/sync-wave: "5"
@@ -104,10 +105,10 @@ spec:
         - name: config
           configMap:
             name: factory-v2-fork-provision
-        # The fork build of kubectl-ate at fork commit 005fcb5ff18b.
+        # The fork build of kubectl-ate at fork commit d2077e5332da.
         - name: cli
           image:
-            reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028
+            reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75
             pullPolicy: IfNotPresent
         # The ate API's JWT provider accepts this audience (api-server-config.yaml).
         - name: ate-token

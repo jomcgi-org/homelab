@@ -5,17 +5,18 @@
 #      plus read-only egress-mitm.ate.dev trustBundle volume)
 #   4. wait for a ready seed on WorkerPool/code-runner
 #
-# Runs once as ate-system/ate-client (global owner in values/substrate.yaml).
+# Runs once as ate-system/ate-client (global owner, set in
+# ../../../resources/kustomization.yaml).
 # A Job's pod template is immutable: editing provision.py, template.yaml or
 # template.json changes the generated ConfigMap hash and requires bumping the
 # run suffix (-1 -> -2) in the same change.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: code-runner-provision-9
+  name: code-runner-provision-10
   namespace: ate-system
   annotations:
-    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/sync-wave: "5"
     # The run's result is in its log. A failed run must not leave the substrate
     # Application Degraded, or ArgoCDAppStuck fires on it (HOME-950).
     argocd.argoproj.io/ignore-healthcheck: "true"
@@ -94,10 +95,10 @@ spec:
         - name: config
           configMap:
             name: code-runner-provision-v4
-        # The fork build of kubectl-ate at fork commit 92de8c14ecc2.
+        # The fork build of kubectl-ate at fork commit d2077e5332da.
         - name: cli
           image:
-            reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-92de8c14ecc2@sha256:9e6fb4c314596aeabc380f5c27bbe3d022f1786fcb7f1bc5c1443b83c2933316
+            reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75
             pullPolicy: IfNotPresent
         # The ate API's JWT provider accepts this audience (api-server-config.yaml).
         - name: ate-token
