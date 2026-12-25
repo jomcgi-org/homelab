@@ -18,7 +18,8 @@ const ink = (share: number) =>
 // The ground of a banner of a state, as the callout of the kit has it.
 const tint = (state: string) =>
   `color-mix(in srgb, var(--color-${state}) 11%, var(--color-background-body))`;
-const ring = (name: string) => `inset 0 0 0 2px var(--color-${name})`;
+const ring = (name: string, width = 2) =>
+  `inset 0 0 0 ${width}px var(--color-${name})`;
 
 // No text is under 14 px. The scale puts these five steps under it. A line
 // keeps its 20 px, so a row does not grow.
@@ -41,6 +42,20 @@ const startLine = (status: string) => ({
 // Astryx makes the second text of these components darker, for its own grey
 // fill. On the band the usual second text is clear, so they take it back.
 const usualSecondText = { "--color-text-secondary": "inherit" };
+
+// A plain button has a frame, and a hover makes it thicker. The frame is a
+// shadow inside the button, so no size changes. A busy button is disabled too,
+// but it keeps its usual frame, so a press does not make the frame flash.
+const DISABLED = ':is(:disabled, [aria-disabled="true"])';
+const framed = (name: string) => ({
+  boxShadow: ring(name, 1),
+  ":hover": { boxShadow: ring(name) },
+  [`${DISABLED}:not([aria-busy="true"])`]: { boxShadow: ring("border", 1) },
+});
+// A finger has no hover. Without this, the thick frame stays after a tap.
+const framedForTouch = (name: string) => ({
+  ":hover": { boxShadow: ring(name, 1) },
+});
 
 export const sheetTheme = defineTheme({
   name: "sheet",
@@ -94,6 +109,17 @@ export const sheetTheme = defineTheme({
         when: { pointer: "coarse", width: { below: "lg" } },
         value: { tokens: smallText },
       },
+      {
+        when: { pointer: "coarse" },
+        value: {
+          components: {
+            button: {
+              "variant:secondary": framedForTouch("border-emphasized"),
+              "variant:destructive": framedForTouch("error"),
+            },
+          },
+        },
+      },
     ],
   },
   components: {
@@ -109,7 +135,22 @@ export const sheetTheme = defineTheme({
     },
     // A tag has the corners of a control. Astryx draws it as a pill.
     badge: { base: { borderRadius: "var(--radius-inner)" } },
+    // A ghost button has no frame, so a line marks its words as in a link. A
+    // spinner hides the words, and the line goes with them.
+    button: {
+      "variant:secondary": framed("border-emphasized"),
+      "variant:destructive": framed("error"),
+      "variant:ghost": {
+        textDecoration: "underline",
+        [`:is(${DISABLED}, [aria-busy="true"])`]: {
+          textDecoration: "none",
+        },
+      },
+    },
     // A link has the colour of the text, so a line marks it.
     link: { base: { textDecoration: "underline" } },
+    // The loading form of the kit stands still. Astryx draws a skeleton at 25%
+    // and lets it pulse with the motion scale, which is too fast for a pulse.
+    skeleton: { base: { opacity: "1", animationName: "none" } },
   },
 });
