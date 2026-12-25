@@ -474,6 +474,22 @@
     grid-area: 2 / 1;
     margin-block: calc(var(--u) * 5) calc(var(--u) * 4);
   }
+  .hero h1 em {
+    --stroke: light-dark(
+      color-mix(in oklab, var(--focal) 24%, var(--surface)),
+      color-mix(in oklab, var(--focal) 30%, var(--surface))
+    );
+    margin-inline: -0.12em;
+    padding-inline: 0.12em;
+    background: linear-gradient(
+      to top,
+      transparent 0.1em,
+      var(--stroke) 0.1em 0.52em,
+      transparent 0.52em
+    );
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
   .lede {
     grid-area: 3 / 1;
     max-width: 46ch;
