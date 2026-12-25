@@ -472,6 +472,3 @@
   align-items: center;
   min-height: var(--tap);
 }
-.page > p + p {
-  margin-top: 0;
-}
