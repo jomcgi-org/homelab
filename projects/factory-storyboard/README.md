@@ -29,6 +29,9 @@ current content hash.
 
 The story carries its headline, narrative, goal chapters and progress,
 named stats, chart series, work in progress and recently shipped issues.
+The reader shows a non-empty `notice` on every factory page. When the newest
+event is more than 48 hours older than the snapshot, the publisher writes a
+fixed notice with the UTC date of that event, and an empty one otherwise.
 The story's optional `issues` index lists every published issue with its
 goal, title, state and the times it opened, merged and last changed. A
 reader lists and counts issues from it without reading each issue object
