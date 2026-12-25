@@ -728,8 +728,8 @@ func (a *RunnerActivities) actorEnded(ctx context.Context, atespace, name string
 		return ended("ActorCrashed", "crashed")
 	case st.GetState() == ateapi.ActorState_ACTOR_STATE_DELETING:
 		return ended("ActorDeleting", "was deleted")
-	case st.GetFork() != nil && st.GetFork().GetExitTime() != nil:
-		return ended("ActorExitedWithoutCommit", fmt.Sprintf("exited (code=%d)", st.GetFork().GetExitCode()))
+	case st.EffectiveFork() != nil && st.EffectiveFork().GetExitTime() != nil:
+		return ended("ActorExitedWithoutCommit", fmt.Sprintf("exited (code=%d)", st.EffectiveFork().GetExitCode()))
 	}
 	return nil
 }

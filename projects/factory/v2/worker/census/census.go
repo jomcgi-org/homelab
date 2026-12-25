@@ -142,7 +142,7 @@ func IsActiveDemand(actor *ateapi.Actor) bool {
 	if actor == nil || actor.GetStatus() == nil {
 		return false
 	}
-	if actor.GetStatus().GetFork().GetRole() == ateapi.ForkRole_FORK_ROLE_SEED {
+	if actor.GetStatus().EffectiveFork().GetRole() == ateapi.ForkRole_FORK_ROLE_SEED {
 		return false
 	}
 	switch actor.GetStatus().GetState() {

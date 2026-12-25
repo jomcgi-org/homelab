@@ -124,7 +124,7 @@ func (s *OrphanSweeper) Sweep(ctx context.Context, in OrphanSweepInput) (OrphanS
 			}
 			res.ActorsInspected++
 
-			if actor.GetStatus().GetFork().GetRole() == ateapi.ForkRole_FORK_ROLE_SEED {
+			if actor.GetStatus().EffectiveFork().GetRole() == ateapi.ForkRole_FORK_ROLE_SEED {
 				res.SeedsSkipped++
 				continue
 			}
