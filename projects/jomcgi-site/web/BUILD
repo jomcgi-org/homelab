@@ -111,6 +111,7 @@ js_library(
         ":node_modules/@astryxdesign/charts",
         ":node_modules/@astryxdesign/core",
         ":node_modules/@astryxdesign/theme-neutral",
+        ":node_modules/@homelab/design-system-react",
         ":node_modules/@sparticuz/chromium",
         ":node_modules/@stylexjs/stylex",
         ":node_modules/@sveltejs/vite-plugin-svelte",
@@ -228,6 +229,27 @@ js_test(
         "//projects/shared/design-system/check",
     ],
     entry_point = "house-browser.mjs",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+)
+
+# The marks of the states on the built Factory pages, in Chromium (HOME-2680).
+js_test(
+    name = "factory_browser_test",
+    size = "medium",
+    args = [
+        "$(rootpath :build)",
+        "projects/factory-storyboard/fixtures",
+    ],
+    data = [
+        "preview-shots.mjs",
+        ":build",
+        "//projects/factory-storyboard:web_fixtures",
+        "//projects/shared/design-system/check",
+    ],
+    entry_point = "factory-browser.mjs",
     target_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",

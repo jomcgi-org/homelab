@@ -16,6 +16,7 @@ import {
 } from "./data";
 import { recall, useShown } from "./memory";
 import { LoadNotice, Rows, useActions } from "./parts";
+import { stateInText, stateWord } from "./states";
 import {
   readQuery,
   results,
@@ -37,7 +38,7 @@ const plural = (count: number, noun: string) =>
 function summary(query: Query, count: number, project?: string): string {
   const kind = query.unread
     ? `${plural(count, "issue")} did not load`
-    : `${plural(count, query.state ? `${query.state.toLowerCase()} issue` : "issue")}`;
+    : `${plural(count, query.state ? `${stateInText(query.state)} issue` : "issue")}`;
   const where = project ? ` in ${project}` : "";
   const match = query.words.trim()
     ? ` ${count === 1 ? "matches" : "match"} “${query.words.trim()}”`
@@ -215,7 +216,7 @@ export function WorkPage({
             <Tab
               key={state}
               value={state}
-              label={state}
+              label={stateWord(state)}
               href={workHref({ ...query, project, state, unread: false })}
               endContent={
                 <span className="tab-count">{counts.get(state) ?? 0}</span>
@@ -265,7 +266,7 @@ export function WorkPage({
             title="No issue matches"
             description={
               query.words.trim()
-                ? `No ${query.state ? `${query.state.toLowerCase()} ` : ""}issue has “${query.words.trim()}” in its key or title.`
+                ? `No ${query.state ? `${stateInText(query.state)} ` : ""}issue has “${query.words.trim()}” in its key or title.`
                 : "This list is empty in the published snapshot."
             }
             actions={

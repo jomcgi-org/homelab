@@ -28,7 +28,8 @@ No text is smaller than 12px, including chart labels and home key legends.
 - Hairlines (`--color-border`) separate content. Nothing is boxed in ink.
 - Links are ink and underlined. The current nav item is underlined, so
   colour is never the only mark.
-- Blue is the one accent: the focus outline and Factory's in-review work.
+- Blue is the one accent: the focus outline, and review and running work in
+  the Factory floor and its key. No label of a state has a hue.
   The pointer's mark and the mark of the part a page address names are ink.
   Data palettes (`--lb-provider-*`, `--color-stars-*`, `--hikes-effort-*`)
   are for charts and maps only.
@@ -116,12 +117,12 @@ component. These stay, for these reasons (HOME-965):
 | Issue history rail (`ol.timeline`)               | Astryx has no timeline. The rail is CSS on a list; each row's content uses Astryx `Collapsible`, `Heading` and `Link`.                                               |
 | Factory floor squares                            | Astryx has no calendar or heat-map grid. Each square opens an Astryx `HoverCard`.                                                                                    |
 | Tool-call folds in a turn (`details.tool`)       | Each fold holds raw tool input and output as preformatted text; a native `details` keeps it out of the page until opened, with no script.                            |
-| State mark (`Status` in `factory/parts.tsx`)     | Shape tells the states apart without colour: solid, outline and faded squares. Astryx `StatusDot` has no outline form, and `Badge` is for exceptions, not every row. |
+| State mark (`Status` in `factory/parts.tsx`)     | The mark and word of the house kit (`@homelab/design-system-react`), one shape per state. Astryx `StatusDot` has no shapes; `Badge` is for exceptions, not each row. |
 | Arrow glyph (`Arrow`)                            | Astryx icons have no plain left or right arrow. The glyph follows the text colour.                                                                                   |
 | Issue rows (`Rows`, `a.record`)                  | A row can hold a second link, to its project. Astryx `ListItem` forbids interactive content inside an interactive row.                                               |
 | Project rows (`.chapter`)                        | Each row lays out a title, state, progress bar and arrow in one grid. Astryx `ClickableCard` is the next candidate.                                                  |
 | Where the reader is (`Context`, `div.context`)   | The way back to the list, the place in it and the neighbours by name. Astryx `Pagination` numbers pages; it cannot name the neighbouring issues.                     |
-| Floor key links (`.floor-key`)                   | Each link holds a state mark and a count with one target; a press filters the floor to that state.                                                                   |
+| Floor key links (`.floor-key`)                   | Each link holds a square of the floor and a count with one target; a press filters the floor to that state.                                                          |
 | Session turn index (`ol.turns`)                  | Jump links to turns on the same page. Astryx `Pagination` pages through results and cannot target an anchor.                                                         |
 | Transcript turns (`TranscriptTurn`)              | A turn shows an agent's report, its tool calls and its diff in a reading column. Astryx `ChatMessage` is a two-sided chat bubble layout.                             |
 | Notices (`.notice`, `.withheld`, `NotAvailable`) | One status line inside a list, a turn or a section. Astryx `Banner` is a page-level message.                                                                         |

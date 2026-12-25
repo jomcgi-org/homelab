@@ -25,5 +25,7 @@ export default defineConfig({
     include: ["src/**/*.test.tsx"],
     setupFiles: ["src/setup.ts"],
     css: false,
+    // Node cannot load the TypeScript and the CSS of this package.
+    server: { deps: { inline: ["@homelab/design-system-react"] } },
   },
 });

@@ -2,7 +2,7 @@
 
 The pieces of the [kit](../kit/README.md) that a React page needs and that
 Astryx does not have: `State` and `Foot`. One import gives the markup of the kit
-and its look. No app uses the package yet.
+and its look. The [Factory pages](../../../jomcgi-site/README.md) use `State`.
 
 ```mermaid
 flowchart LR
@@ -30,6 +30,9 @@ A state of work: its mark and its word. `state` takes a key of the table
 ```tsx
 <State state="review" />
 ```
+
+`WORDS` has the word of each key, for a place that shows the word and not the
+mark, such as a tab or a sentence.
 
 ## Foot
 
