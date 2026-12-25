@@ -49,3 +49,10 @@ go_test(
     },
     deps = ["//projects/factory/broker/actorjwt"],
 )
+
+# The brief for the templates of the kit. The kit tests it, and nothing embeds
+# it yet.
+exports_files(
+    ["brief-house-3.md"],
+    visibility = ["//projects/shared/design-system/kit:__pkg__"],
+)

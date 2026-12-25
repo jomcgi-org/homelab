@@ -53,13 +53,17 @@ NODE_TEST = [
     "--test-isolation=none",
 ]
 
+# The text that a model gets with the templates. brief.test.mjs reads it.
+BRIEF = "//projects/factory/discord/artifacts:brief-house-3.md"
+
 # The rules of the source files and of the two built files.
 js_test(
     name = "kit_test",
     args = ["$(rootpath %s)" % file for file in TESTS[1:]],
-    data = TEST_FILES,
+    data = TEST_FILES + [BRIEF],
     entry_point = TESTS[0],
     env = {"BUILT_CSS": "$(rootpath kit.css)"},
+    no_copy_to_bin = [BRIEF],
     node_options = NODE_TEST,
 )
 

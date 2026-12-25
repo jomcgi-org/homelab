@@ -18,7 +18,9 @@ import {
 const url = (path) => new URL(`../${path}`, import.meta.url);
 const read = (path) => readFileSync(url(path), "utf8");
 const files = (folder) => readdirSync(url(folder)).sort();
-const pages = files("pages").map((file) => [file, read(`pages/${file}`)]);
+const pages = files("pages")
+  .filter((file) => file.endsWith(".html"))
+  .map((file) => [file, read(`pages/${file}`)]);
 const kit = build();
 const css = kit["kit.css"];
 
