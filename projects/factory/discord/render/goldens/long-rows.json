@@ -1,0 +1,31 @@
+{
+  "data": {
+    "values": [
+      {
+        "job": "The weekly restore of the archive",
+        "m": 10
+      },
+      {
+        "job": "The nightly build of the image",
+        "m": 17
+      },
+      {
+        "job": "Backup",
+        "m": 24
+      }
+    ]
+  },
+  "mark": "bar",
+  "encoding": {
+    "y": {
+      "field": "job",
+      "type": "nominal",
+      "title": null
+    },
+    "x": {
+      "field": "m",
+      "type": "quantitative",
+      "title": "Average duration of a run in minutes"
+    }
+  }
+}

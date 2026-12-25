@@ -36,13 +36,41 @@ about 550 px wide, where the same text reads near 20 px.
 
 | Input | Who keeps the width | How |
 | --- | --- | --- |
-| Table | The renderer | The widest columns wrap first. A column keeps 64 px of text. No number, no date and no word of 12 characters or fewer breaks inside. When the columns still do not fit, each row becomes a group of lines: its first cell is the title, and the name of the column stands before each other cell. |
-| Vega-Lite chart of one view or of layers | The renderer | `width` is that of the whole drawing, with its axes, legend and padding. A chart with no `width` gets 380 px, and a width over 380 becomes 380. `height` is that of the plot, 190 px when the chart has none. More than nine names on the y axis get 20 px each. A long title wraps. The legend goes under the plot, in two columns when its names fit and else in one. A legend that the chart puts beside or in the plot keeps its place only when its names are short enough. |
-| Vega-Lite chart of more views | The agent | The renderer changes nothing. |
+| Table | The renderer | The widest columns wrap first. A column keeps 64 px of text. No number and no word of 12 characters or fewer breaks inside, and a month stays with the day or the year beside it. A longer word breaks after a hyphen if it has one. When the columns still do not fit, each row becomes a group of lines: its first cell is the title, and the name of the column stands before each other cell. |
+| Vega-Lite chart of one view or of layers | The renderer | `width` is that of the whole drawing, with its axes, legend and padding. A chart with no `width` gets 380 px, and a width over 380 becomes 380. [One view](#a-chart-of-one-view) has the rest. |
+| Vega-Lite chart of more views | The agent | The renderer keeps the sizes that the chart asks for. The house theme still applies: the legend goes under the plots in two columns, a title of a legend ends at 300 px, and labels that would touch leave some out. |
 | Mermaid | The agent | `mermaid.json` sets a tight spacing. The prompt asks for flowcharts from top to bottom with at most two nodes side by side. |
 | SVG | The agent | The renderer changes nothing. |
 
 The prompt is `systemPrompt` in `projects/bosun/chart/values.yaml`.
+
+### A chart of one view
+
+`src/chart.rs` estimates the width of the names and the titles from the
+characters, before Vega-Lite draws.
+
+- **Height.** `height` is that of the plot, 190 px when the chart has none. A y
+  axis with more than nine names gives each name 20 px. So does one whose names
+  the renderer cannot count, because a transform or a time unit makes them or a
+  row has none.
+- **Titles.** The title of the chart, of an axis or of a legend wraps, also when
+  Vega-Lite makes it from the name of the field. A title ends after 500
+  characters.
+- **Names on the y axis.** A name ends at 180 px, and a chart cannot ask for
+  more.
+- **Names on the x axis.** Level names that do not fit beside each other stand
+  upright. With more than about 16 names, upright ones do not fit either, and
+  each second name hides. Horizontal bars are the form for many names or long
+  names.
+- **Legend.** It goes under the plot, in two columns when its names fit and else
+  in one. A legend that the chart puts beside or in the plot keeps its place only
+  when its names and its title leave a plot of 120 px. When the renderer cannot
+  read the names (a transform, or a `labelExpr`), the legend has one column, and a
+  name that is too long ends with an ellipsis.
+- **Not kept.** `padding`, and the font sizes and limits that the chart gives to
+  an axis or a legend. The estimates count only the house sizes.
+- **Limit of the work.** The renderer reads at most 50,000 rows, counted again
+  for each layer and encoding. After that it takes the names as not known.
 
 A long table that drops to rows can pass 4096 px of height. The renderer refuses
 it, and the bridge sends it as monospace text.
@@ -182,12 +210,13 @@ Six Mermaid fixtures come from mermaid-rs-renderer's basic conformance cases;
 `busy.mmd` is a 15-node flowchart with an emoji label, `marked.mmd` has one
 node of each class, and `six-slices.mmd` is a pie with three grey slices.
 `five-series.json` and `titled-bar.json` show the series colours and the title
-face, `long-names.json` has a legend of long names, and `wide-bar.json` asks
-for a width of 600 px. `capabilities.table.json` (posted to `/table`) is a
-capability matrix with emoji, and `symbols.table.json` pins the order of the
-font folders. `long-column.table.json` wraps one column, and
-`six-columns.table.json` drops to rows. Review the images when you change the
-engines, fonts or theme.
+face, `wide-bar.json` asks for a width of 600 px, and `long-names.json`,
+`legend-title.json`, `long-rows.json` and `made-names.json` have long names
+and titles, and names from a transform. `capabilities.table.json` (posted to
+`/table`) is a capability matrix with emoji, and `symbols.table.json` pins the
+order of the font folders. `long-column.table.json` wraps one column,
+`dates.table.json` wraps a list of dates, and `six-columns.table.json` drops
+to rows. Review the images when you change the engines, fonts or theme.
 
 The Bazel target `//projects/factory/discord/render:image` packages the Rust
 server, native engines, fonts and theme. The published factory chart pins
