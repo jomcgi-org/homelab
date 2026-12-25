@@ -14,7 +14,6 @@ js_library(
     srcs = [
         "browser.mjs",
         "check.mjs",
-        "cli.mjs",
         "page-tools.mjs",
         "policy.mjs",
     ],
@@ -30,6 +29,7 @@ js_test(
     name = "check_test",
     size = "medium",
     data = [
+        "cli.mjs",
         "fixture.mjs",
         ":check",
         EDGE_VALUES,

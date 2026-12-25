@@ -4,12 +4,13 @@ import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { launchBrowser } from "./browser.mjs";
-import { CHECKS, checkPage, faultLine, STATES } from "./check.mjs";
+import { BOUNDS, CHECKS, checkPage, faultLine, STATES } from "./check.mjs";
 import { FONT, LIB, page, PASSING, PLANTED } from "./fixture.mjs";
 import { artifactPolicy } from "./policy.mjs";
 
@@ -340,9 +341,11 @@ test("the error of a state names it and has the states before it", async () => {
     while (matchMedia("(prefers-color-scheme: dark)").matches) {}
   </script>`;
   await assert.rejects(
-    check(page({ body }), { timeout: 3_000, screens: 1 }),
-    ({ name, state, result }) => {
+    // The light state must end in this time, also on a slow machine.
+    check(page({ body }), { timeout: 15_000, screens: 1 }),
+    ({ name, check, state, result }) => {
       assert.equal(name, "TimeoutError");
+      assert.equal(check, "time-limit");
       assert.deepEqual(state, { width: 390, theme: "dark" });
       assert.deepEqual(result.faults, []);
       assert.deepEqual(
@@ -356,15 +359,140 @@ test("the error of a state names it and has the states before it", async () => {
 
 test("the error of a state stays when the caller ends the browser", async () => {
   const own = await launchBrowser();
-  setTimeout(() => own.close(), 1_000);
+  const open = own.newContext.bind(own);
+  own.newContext = async (options) => {
+    const context = await open(options);
+    // The page says that its measurement runs.
+    context.on("console", () => own.close());
+    return context;
+  };
+  const body = '<script>console.log("started"); for (;;) {}</script>';
   await assert.rejects(
-    check(page({ body: "<script>for (;;) {}</script>" }), { browser: own }),
+    check(page({ body }), { browser: own }),
     ({ state, result }) => {
       assert.deepEqual(state, { width: 390, theme: "light" });
       assert.deepEqual(result, { faults: [], screenshots: [], screens: [] });
       return true;
     },
   );
+});
+
+test("a page that navigates gives an error that names it", async () => {
+  for (const body of [
+    '<meta http-equiv="refresh" content="0;url=about:blank">',
+    '<meta http-equiv="refresh" content="0;url=https://outside.invalid/">',
+    "<script>location.reload()</script>",
+  ])
+    await assert.rejects(check(page({ body })), ({ check, state }) => {
+      assert.equal(check, "navigation", body);
+      assert.deepEqual(state, { width: 390, theme: "light" });
+      return true;
+    });
+  // An address in the page is no navigation.
+  const body = '<script>location.hash = "here"</script>';
+  assert.deepEqual((await check(page({ body }))).faults, []);
+});
+
+test("a library name that no file can have is a refused request", async () => {
+  for (const name of ["a".repeat(300), "%00", "%zz"]) {
+    const { faults } = await check(
+      page({ body: `<script src="${LIB}${name}"></script>` }),
+    );
+    assert.deepEqual(
+      faults.map(({ check }) => check),
+      STATES.map(() => "network"),
+    );
+  }
+});
+
+test("a flood of texts is cut and counted", async () => {
+  const { kept, text } = BOUNDS;
+  for (const [name, one] of [
+    ["console", "console.error(i + long)"],
+    ["csp", "new Image().src = `https://outside.invalid/${i}/${long}`"],
+    [
+      "network",
+      `document.head.append(Object.assign(document.createElement("script"),
+        { src: "${LIB}" + i + "/" + long }))`,
+    ],
+  ]) {
+    const body = `<script>
+      const long = "x".repeat(10_000);
+      for (let i = 0; i < 120; i++) ${one};
+    </script>`;
+    const { faults } = await check(page({ body }));
+    const light = faults.slice(0, kept + 1);
+    for (const { check, state, value, element } of light) {
+      assert.deepEqual([check, state], [name, { width: 390, theme: "light" }]);
+      assert.ok(value.length <= text && element.length <= text);
+    }
+    assert.ok(light.some(({ value }) => value === `${120 - kept} more`));
+    assert.equal(faults[kept + 1].state.theme, "dark");
+  }
+});
+
+test("a report has 200 faults, and one more with the count", async () => {
+  // 90 faults in each of the four states.
+  const body = Array.from(
+    { length: 90 },
+    (_, i) => `<p class="c${i}" style="font-size: 13px">Small</p>`,
+  ).join("");
+  const { faults } = await check(page({ body }));
+  assert.equal(faults.length, BOUNDS.faults + 1);
+  assert.equal(
+    faultLine(faults.at(-1)),
+    "1360 dark too-many-faults: html: 160 more (limit: 200 faults)",
+  );
+});
+
+test("a wide page gives a picture of the window only", async () => {
+  const css = ".wide { width: 20000px; height: 20px; }";
+  const { screenshots } = await check(
+    page({ css, body: '<div class="wide"></div>' }),
+    { screenshots: true },
+  );
+  assert.deepEqual(
+    screenshots.map(({ png }) => png.readUInt32BE(16)),
+    STATES.map(({ width }) => width),
+  );
+});
+
+test("a page 100,000 px high gives its first windows", async () => {
+  const { screens } = await check(
+    page({ body: '<div style="height: 100000px"></div>' }),
+    { screens: 2 },
+  );
+  assert.equal(screens.length, 2 * STATES.length);
+  for (const { width, of, png } of screens) {
+    assert.equal(png.readUInt32BE(16), width);
+    assert.ok(of > 100);
+  }
+});
+
+test("a prefetch of the page reaches no address", async () => {
+  let connections = 0;
+  const outside = createServer((socket) => {
+    connections += 1;
+    socket.destroy();
+  });
+  outside.listen(0, "127.0.0.1");
+  await once(outside, "listening");
+  const url = `http://127.0.0.1:${outside.address().port}`;
+  const rule = (name) => [
+    { source: "list", urls: [`${url}/${name}`], eagerness: "immediate" },
+  ];
+  const rules = { prefetch: rule("a"), prerender: rule("b") };
+  try {
+    await check(
+      page({
+        body: `<link rel="preconnect" href="${url}">
+          <script type="speculationrules">${JSON.stringify(rules)}</script>`,
+      }),
+    );
+    assert.equal(connections, 0);
+  } finally {
+    outside.close();
+  }
 });
 
 test("checkPage needs a policy", async () => {

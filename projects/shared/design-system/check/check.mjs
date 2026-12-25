@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { launchBrowser } from "./browser.mjs";
 import { pageTools } from "./page-tools.mjs";
 
@@ -19,6 +20,8 @@ export const CHECKS = [
   "console",
   "csp",
   "network",
+  "popup",
+  "page-height",
 ];
 
 /** Sizes in CSS px. README.md says what each check measures. */
@@ -34,6 +37,21 @@ export const LIMITS = {
   blank: 211,
   // In characters. A longer word may break.
   word: 20,
+};
+
+/**
+ * What a page can send. Its text is not from the caller, so a page that never
+ * stops must not fill the memory of this process.
+ */
+export const BOUNDS = {
+  /** Characters of one text. */
+  text: 500,
+  /** Different console messages, violations and refused addresses, each. */
+  kept: 50,
+  /** Faults of one report. */
+  faults: 200,
+  /** CSS px. A picture of a page 1360 px wide has 163 MB at this height. */
+  height: 30_000,
 };
 
 const VIEWPORTS = [
@@ -60,7 +78,35 @@ const TYPES = {
   ".woff2": "font/woff2",
 };
 
-/** The bytes of a library file, or null when the folder does not have it. */
+/**
+ * A text of the page with at most `BOUNDS.text` characters. It is a string of
+ * its own, because a slice keeps the whole text in memory.
+ */
+function cut(text) {
+  const all = String(text);
+  if (all.length <= BOUNDS.text) return all;
+  return Buffer.from(`${all.slice(0, BOUNDS.text - 1)}…`).toString();
+}
+
+/** Counts the texts of a page, and keeps the first `BOUNDS.kept` of them. */
+function tally() {
+  const counts = new Map();
+  let more = 0;
+  return {
+    add(text) {
+      const key = cut(text);
+      if (counts.has(key) || counts.size < BOUNDS.kept)
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      else more += 1;
+    },
+    /** True for a text that came before. A text not kept can be any text. */
+    has: (text) => more > 0 || counts.has(cut(text)),
+    /** Each text with its count, then the number of the texts not kept. */
+    entries: () => [...counts, ...(more ? [[`${more} more`, 1]] : [])],
+  };
+}
+
+/** The bytes of a library file, or null when the folder cannot give it. */
 async function readLibrary(url, libDir) {
   if (!libDir || !url.startsWith(LIB_URL)) return null;
   let path;
@@ -71,7 +117,10 @@ async function readLibrary(url, libDir) {
   }
   const root = resolve(libDir);
   const file = resolve(root, path);
-  if (!file.startsWith(root + sep)) return null;
+  if (!file.startsWith(root + sep) || path.includes("\0")) return null;
+  // A file system has no longer name.
+  if (path.split("/").some((name) => Buffer.byteLength(name) > 255))
+    return null;
   try {
     return {
       status: 200,
@@ -83,9 +132,9 @@ async function readLibrary(url, libDir) {
       },
       body: await readFile(file),
     };
-  } catch (error) {
-    if (["ENOENT", "EISDIR", "ENOTDIR"].includes(error.code)) return null;
-    throw error;
+  } catch {
+    // The page chose the name, so no error of it may leave this function.
+    return null;
   }
 }
 
@@ -110,9 +159,12 @@ async function servePage(html, policy) {
 }
 
 /** Runs in the page before its own scripts, and in each frame. */
-function watchPage() {
+function watchPage(kept) {
   globalThis.pageCheckViolations = [];
+  globalThis.pageCheckMoreViolations = 0;
   document.addEventListener("securitypolicyviolation", (event) => {
+    if (globalThis.pageCheckViolations.length >= kept)
+      return void (globalThis.pageCheckMoreViolations += 1);
     globalThis.pageCheckViolations.push({
       value: `${event.effectiveDirective} refused ${event.blockedURI}`,
       url: event.blockedURI,
@@ -204,13 +256,17 @@ async function tallestBlank({ source, end }) {
   });
 }
 
-/** Runs in a blank page: the picture of a page, cut into windows from the top. */
-async function cutWindows({ source, width, height, most }) {
+/**
+ * Runs in a blank page: the picture of a page, cut into windows from the top.
+ * The picture can stop before the end of a page of `total` px.
+ */
+async function cutWindows({ source, width, height, total, most }) {
   const image = new Image();
   image.src = source;
   await image.decode();
-  const of = Math.ceil(image.height / height);
-  return Array.from({ length: Math.min(of, most) }, (_, index) => {
+  const of = Math.ceil(total / height);
+  const length = Math.min(Math.ceil(image.height / height), most);
+  return Array.from({ length }, (_, index) => {
     const top = index * height;
     const canvas = Object.assign(document.createElement("canvas"), {
       width,
@@ -224,15 +280,13 @@ async function cutWindows({ source, width, height, most }) {
 /** One fault for each check, kind of element and measured value. */
 function merge(faults) {
   const groups = new Map();
-  for (const { kind, ...fault } of faults) {
-    const key = JSON.stringify([
-      fault.check,
-      kind ?? fault.element,
-      fault.value,
-      fault.limit,
-    ]);
-    if (groups.has(key)) groups.get(key).count += 1;
-    else groups.set(key, { ...fault, count: 1 });
+  for (const { check, kind, count = 1, ...texts } of faults) {
+    const element = cut(texts.element);
+    const value = cut(texts.value);
+    const limit = cut(texts.limit);
+    const key = JSON.stringify([check, cut(kind ?? element), value, limit]);
+    if (groups.has(key)) groups.get(key).count += count;
+    else groups.set(key, { check, element, value, limit, count });
   }
   return [...groups.values()];
 }
@@ -241,26 +295,7 @@ const byText = (a, b) => {
   return x < y ? -1 : x > y ? 1 : 0;
 };
 
-async function measure(context, lab, url, state, options, refused) {
-  const { origin } = new URL(url);
-  // The port changes with each run, and a report must not.
-  const steady = (text) => text.replaceAll(origin, "page:");
-  const logs = [];
-  const policyLogs = [];
-  const page = await context.newPage();
-  page.on("pageerror", (error) => logs.push(steady(String(error))));
-  page.on("console", (message) => {
-    if (message.type() !== "error") return;
-    const text = message.text();
-    // The browser's own messages have no arguments. The checks `network` and
-    // `csp` report these two, so `console` keeps the words of the page.
-    if (!message.args().length) {
-      if (refused.has(message.location().url)) return;
-      if (/Content[ -]Security[ -]Policy/i.test(text))
-        return void policyLogs.push(steady(text));
-    }
-    logs.push(steady(text));
-  });
+async function measure(page, lab, url, state, options, seen, steady) {
   await page.goto(url, { waitUntil: "load", timeout: options.timeout });
   await page.evaluate(settlePage);
 
@@ -275,19 +310,37 @@ async function measure(context, lab, url, state, options, refused) {
     ...(await tools.evaluate((t, list) => t.missingFonts(list), options.fonts)),
   );
 
+  // The browser gives this height, so the page cannot write it.
+  const session = await page.context().newCDPSession(page);
+  const { cssContentSize } = await session.send("Page.getLayoutMetrics");
+  const height = Math.ceil(cssContentSize.height);
+  const tall = height > BOUNDS.height;
+  if (tall)
+    found.push({
+      check: "page-height",
+      element: "html",
+      value: `${height} px`,
+      limit: `${BOUNDS.height} px`,
+    });
+
+  // The picture has no more rows than its readers need.
+  let rows = options.screens * state.height;
+  if (options.screenshots) rows = BOUNDS.height;
+  else if (state.phone && !tall) rows = height;
   let png;
-  if (state.phone || options.screenshots || options.screens) {
-    // "initial" adds no style element, which a strict policy would refuse.
-    png = await page.screenshot({ fullPage: true, caret: "initial" });
-  }
+  if (rows)
+    png = await page.screenshot({
+      fullPage: true,
+      clip: { x: 0, y: 0, width: state.width, height: Math.min(rows, height) },
+      // "initial" adds no style element, which a strict policy would refuse.
+      caret: "initial",
+    });
+  const source = png && `data:image/png;base64,${png.toString("base64")}`;
   const pageHeight = await tools.evaluate((t) => t.pageHeight());
   // A page that fills the window has room to spare and no gap to scroll past.
   // The 16 px are the default margins of the body.
-  if (state.phone && pageHeight > state.height + 16) {
-    const blank = await lab.evaluate(tallestBlank, {
-      source: `data:image/png;base64,${png.toString("base64")}`,
-      end: pageHeight,
-    });
+  if (state.phone && !tall && pageHeight > state.height + 16) {
+    const blank = await lab.evaluate(tallestBlank, { source, end: pageHeight });
     if (blank.height > LIMITS.blank)
       found.push({
         check: "dead-space",
@@ -297,34 +350,39 @@ async function measure(context, lab, url, state, options, refused) {
       });
   }
 
-  const cut = options.screens
+  const windows = options.screens
     ? await lab.evaluate(cutWindows, {
-        source: `data:image/png;base64,${png.toString("base64")}`,
+        source,
         width: state.width,
         height: state.height,
+        total: height,
         most: options.screens,
       })
     : [];
 
   const violations = await tools.evaluate((t) => t.violations());
   const late = [
-    ...logs.map((value) => ({
+    ...seen.logs.entries().map(([value, count]) => ({
       check: "console",
       element: "html",
       value,
       limit: "no error",
+      count,
     })),
     ...(violations.length
       ? violations
-      : policyLogs.map((value) => ({ element: "html", value }))
-    ).map(({ element, value }) => ({
+      : seen.policyLogs
+          .entries()
+          .map(([value, count]) => ({ element: "html", value, count }))
+    ).map(({ element, value, count }) => ({
       check: "csp",
       element,
       value: steady(value),
       limit: "no violation",
+      count,
     })),
   ];
-  for (const target of refused)
+  for (const [target] of seen.refused.entries())
     late.push({
       check: "network",
       element: await tools.evaluate((t, value) => t.named(value), target),
@@ -344,17 +402,34 @@ async function measure(context, lab, url, state, options, refused) {
       value: "WebRTC peer connection",
       limit: "no connection",
     });
+  if (seen.popups)
+    late.push({
+      check: "popup",
+      element: "html",
+      value: "a new window",
+      limit: "no window",
+      count: seen.popups,
+    });
   const all = [...found, ...late.sort(byText)];
   return {
     faults: merge(
       CHECKS.flatMap((name) => all.filter((f) => f.check === name)),
     ),
     png,
-    screens: cut.map((one) => ({
+    screens: windows.map((one) => ({
       ...one,
       png: Buffer.from(one.png, "base64"),
     })),
   };
+}
+
+/** The frame of a request, or null when its window is not open yet. */
+function frameOf(request) {
+  try {
+    return request.frame();
+  } catch {
+    return null;
+  }
 }
 
 async function checkState(browser, lab, url, state, options) {
@@ -367,50 +442,107 @@ async function checkState(browser, lab, url, state, options) {
     reducedMotion: "reduce",
     serviceWorkers: "block",
     acceptDownloads: false,
+    // A prefetch of speculation rules and a preconnect do not pass through
+    // request routing. They go to this proxy, and nothing listens there.
+    proxy: { server: "http://127.0.0.1:1", bypass: new URL(url).host },
   });
+  // The port changes with each run, and a report must not.
+  const steady = (text) => text.replaceAll(new URL(url).origin, "page:");
+  const seen = {
+    logs: tally(),
+    policyLogs: tally(),
+    refused: tally(),
+    popups: 0,
+  };
+  // Each of these ends the measurement. `check` names the reason.
+  const { promise: stopped, reject } = Promise.withResolvers();
+  stopped.catch(() => {});
+  const stop = (check, message, name = "Error") =>
+    reject(Object.assign(new Error(message), { name, check }));
   let timer;
   try {
-    const refused = new Set();
-    await context.route("**/*", async (route) => {
+    const page = await context.newPage();
+    let opened = false;
+    const leave = () => stop("navigation", "the page left its address");
+
+    async function answer(route) {
       const request = route.request();
-      if (request.method() === "GET") {
-        if (request.url() === url && request.isNavigationRequest())
+      const frame = frameOf(request);
+      // A request of a new window. The window is the fault.
+      if (frame?.page() !== page) return route.abort("blockedbyclient");
+      if (request.isNavigationRequest() && frame === page.mainFrame()) {
+        if (!opened && request.url() === url) {
+          opened = true;
           return route.continue();
+        }
+        leave();
+        return route.abort("aborted");
+      }
+      if (request.method() === "GET") {
         const file = await readLibrary(request.url(), options.libDir);
         if (file) return route.fulfill(file);
       }
-      refused.add(request.url());
+      seen.refused.add(request.url());
       return route.abort("blockedbyclient");
-    });
+    }
+    // Playwright calls the handler from an event, so an error of it would end
+    // the process. A request with no answer stays without one.
+    await context.route("**/*", (route) => answer(route).catch(() => {}));
     await context.routeWebSocket("**/*", (socket) => {
-      refused.add(socket.url());
-      socket.close();
+      seen.refused.add(socket.url());
+      socket.close().catch(() => {});
     });
-    await context.addInitScript(watchPage);
+    context.on("page", (other) => {
+      seen.popups += 1;
+      other.close().catch(() => {});
+    });
+    page.on("crash", () => stop("crash", "the tab of the page ended"));
+    // An address without a request, such as about:blank.
+    page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame() && frame.url().split("#")[0] !== url)
+        leave();
+    });
+    page.on("pageerror", (error) => seen.logs.add(steady(cut(error))));
+    page.on("console", (message) => {
+      if (message.type() !== "error") return;
+      const text = steady(cut(message.text()));
+      // The browser's own messages have no arguments. The checks `network` and
+      // `csp` report these two, so `console` keeps the words of the page.
+      if (!message.args().length) {
+        if (seen.refused.has(message.location().url)) return;
+        if (/Content[ -]Security[ -]Policy/i.test(message.text()))
+          return seen.policyLogs.add(text);
+      }
+      seen.logs.add(text);
+    });
+    await context.addInitScript(watchPage, BOUNDS.kept);
     // The timers of the page run on. Only its date stands still.
     if (options.now !== undefined)
       await context.clock.setFixedTime(options.now);
-    const limit = new Promise((_, reject) => {
-      timer = setTimeout(
-        () =>
-          reject(
-            Object.assign(
-              new Error(
-                `the page passed the time limit of ${options.timeout} ms at ${state.width} px, ${state.theme}`,
-              ),
-              { name: "TimeoutError" },
-            ),
-          ),
-        options.timeout,
-      );
-    });
+    timer = setTimeout(
+      () =>
+        stop(
+          "time-limit",
+          `the page passed the time limit of ${options.timeout} ms at ${state.width} px, ${state.theme}`,
+          "TimeoutError",
+        ),
+      options.timeout,
+    );
+    const measured = measure(page, lab, url, state, options, seen, steady);
     return await Promise.race([
-      measure(context, lab, url, state, options, refused),
-      limit,
+      measured.catch(async (error) => {
+        // A page that leaves breaks the measurement first, and the event with
+        // the reason comes after it.
+        await Promise.race([stopped, sleep(200)]);
+        throw error;
+      }),
+      stopped,
     ]);
   } finally {
     clearTimeout(timer);
-    await context.close();
+    // It fails when the caller ended the browser. That must not hide the
+    // error of the state.
+    await context.close().catch(() => {});
   }
 }
 
@@ -433,7 +565,7 @@ async function checkState(browser, lab, url, state, options) {
  *   `launchBrowser`, for a caller that checks more than one page.
  * @returns {Promise<{faults: object[], screenshots: object[], screens: object[]}>}
  *   When a state fails, the error has that `state`, and `result` with the
- *   states before it.
+ *   states before it. Its `check` names the reason, when the page is it.
  */
 export async function checkPage(
   html,
@@ -459,29 +591,45 @@ export async function checkPage(
     labContext = await running.newContext();
     const lab = await labContext.newPage();
     const result = { faults: [], screenshots: [], screens: [] };
+    let more = 0;
+    let last;
+    /** The result, with one fault for the faults that it does not have. */
+    const complete = () => {
+      if (more)
+        result.faults.push({
+          check: "too-many-faults",
+          state: last,
+          element: "html",
+          value: `${more} more`,
+          limit: `${BOUNDS.faults} faults`,
+          count: 1,
+        });
+      return result;
+    };
     for (const state of STATES) {
       const { width, theme } = state;
       const {
         faults,
         png,
-        screens: cut,
+        screens: windows,
       } = await checkState(running, lab, server.url, state, {
         ...options,
         screens,
       }).catch((error) => {
-        throw Object.assign(error, { state: { width, theme }, result });
-      });
-      result.faults.push(
-        ...faults.map(({ check, ...rest }) => ({
-          check,
+        throw Object.assign(error, {
           state: { width, theme },
-          ...rest,
-        })),
-      );
+          result: complete(),
+        });
+      });
+      last = { width, theme };
+      const room = BOUNDS.faults - result.faults.length;
+      for (const { check, ...rest } of faults.slice(0, room))
+        result.faults.push({ check, state: last, ...rest });
+      more += Math.max(0, faults.length - room);
       if (screenshots) result.screenshots.push({ width, theme, png });
-      result.screens.push(...cut.map((one) => ({ width, theme, ...one })));
+      for (const one of windows) result.screens.push({ width, theme, ...one });
     }
-    return result;
+    return complete();
   } finally {
     // It fails when the caller ended the browser. That must not hide the error
     // of the state, or leave the server open.
