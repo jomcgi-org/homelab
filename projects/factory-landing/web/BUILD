@@ -1,7 +1,7 @@
 # Hand-maintained rules_js app.
 # gazelle:ignore
 # gazelle:exclude src
-load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary")
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary", "js_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//projects/factory-landing/web:typescript/package_json.bzl", typescript_bin = "bin")
@@ -82,6 +82,16 @@ typescript_bin.tsc_test(
     chdir = package_name(),
     data = [":test_src"],
     include_transitive_types = True,
+)
+
+# Fails when the copy of the site palette differs from the token source.
+js_test(
+    name = "palette_test",
+    data = [
+        "src/palette.generated.css",
+        "//projects/shared/design-system:site_palette",
+    ],
+    entry_point = "palette_test.mjs",
 )
 
 js_library(

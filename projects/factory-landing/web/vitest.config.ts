@@ -6,6 +6,7 @@ export default defineConfig({
     environment: "happy-dom",
     include: ["src/**/*.test.tsx"],
     setupFiles: ["src/setup.ts"],
-    css: false,
+    // contrast.test.tsx reads the text of the stylesheets.
+    css: { include: /\.css\?raw$/ },
   },
 });
