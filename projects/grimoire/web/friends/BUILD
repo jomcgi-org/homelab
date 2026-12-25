@@ -178,3 +178,14 @@ js_test(
     entry_point = "theme-drift.test.mjs",
     patch_node_fs = False,
 )
+
+# Fails when the copy of the theme colours differs from the token source.
+js_test(
+    name = "theme_colours_test",
+    data = [
+        "src/theme/colours.generated.json",
+        "src/theme/sheetTheme.ts",
+        "//projects/shared/design-system:theme_pairs",
+    ],
+    entry_point = "theme-colours.test.mjs",
+)

@@ -104,8 +104,9 @@ const HOUSE_GONE = [
   ],
 ];
 
-// --- Adapter: the sites (the names of palette.css in jomcgi.dev) -------------
-// A name of a recorded exception never comes in here: selftest.mjs checks it.
+// --- Adapter: Astryx, as a page palette and as the pairs of a theme ----------
+// Each name is here once, so the two outputs give it the same role.
+// The names in both outputs:
 const ASTRYX = [
   ["color-accent", "action"],
   ["color-on-accent", "onAction"],
@@ -120,6 +121,10 @@ const ASTRYX = [
   ["color-border", "hairline"],
   ["color-border-emphasized", "line"],
   ["focus-outline-color", "focus", "blue today"],
+];
+// Only in the page palette: the names of palette.css in jomcgi.dev. A name of a
+// recorded exception never comes in here: selftest.mjs checks it.
+const ASTRYX_SITE = [
   ["color-blog-success", "good"],
   ["color-blog-warning", "warn"],
   ["lb-fail", "bad"],
@@ -128,6 +133,27 @@ const ASTRYX = [
   ["data-third", "third", "new"],
   ["color-context", "context", "new; context series, target line, hollow mark"],
 ];
+// Only in the theme pairs.
+const ASTRYX_THEME = [
+  ["color-background-popover", "surface"],
+  ["color-icon-primary", "ink"],
+  ["color-icon-secondary", "ink2"],
+  ["color-success", "good"],
+  ["color-text-success", "good"],
+  ["color-warning", "warn"],
+  ["color-text-warning", "warn"],
+  ["color-error", "bad"],
+  ["color-text-error", "bad"],
+];
+// Astryx defineTheme takes a [light, dark] pair for each name. The layout is
+// that of Prettier, so a copy in an app passes the format check.
+const themePairs = (d) =>
+  `{\n${[...ASTRYX, ...ASTRYX_THEME]
+    .map(
+      ([name, role]) =>
+        `  "--${name}": ["${d.light[role]}", "${d.dark[role]}"]`,
+    )
+    .join(",\n")}\n}\n`;
 const ASTRYX_NONE = [
   [
     "--lb-provider-*",
@@ -509,12 +535,13 @@ for (const [id, d] of Object.entries(tokens.directions)) {
       title:
         "Site colour tokens in the names palette.css of jomcgi.dev uses today",
       selector: '[data-astryx-theme="neutral"]',
-      map: ASTRYX,
+      map: [...ASTRYX, ...ASTRYX_SITE],
       gone: ASTRYX_NONE,
       goneTitle:
         "Names that this file leaves to a site, and what to do with them:",
     }),
   );
+  write(`${id}/astryx-theme.json`, themePairs(d));
   json(`${id}/vega-lite.json`, vegaLite(d.light));
   json(`${id}/mermaid.json`, mermaid(d.light));
   write(`${id}/t3-bridge.css`, bridgeCss(d, id));
