@@ -22,6 +22,10 @@ export const OWNER_SIGN_IN_PREFIXES = [
   "/_pi-roam/sign-in/owner/",
   "/_p4/sign-in/owner/",
 ];
+export const DEVICE_LINK_PREFIXES = [
+  "/_pi-roam/sign-in/link/",
+  "/_p4/sign-in/link/",
+];
 const OWNER_SIGN_IN_LOG_PATTERN =
   /(\/(?:_pi-roam|_p4)\/sign-in\/owner\/#)[^\s"'<>]+/g;
 
@@ -92,6 +96,13 @@ export function isOwnerSignInPath(urlPath) {
   );
 }
 
+export function isDeviceLinkPath(urlPath) {
+  const clean = urlPath.split("?")[0];
+  return DEVICE_LINK_PREFIXES.some(
+    (prefix) => clean === prefix.slice(0, -1) || clean.startsWith(prefix),
+  );
+}
+
 export function redactLogLine(line) {
   return line.replace(OWNER_SIGN_IN_LOG_PATTERN, "$1<redacted>");
 }
@@ -142,6 +153,7 @@ export function createProxyServer({
   proxySecret,
   disableInvites = true,
   disableOwnerSignIn = true,
+  disableDeviceLinks = true,
   widgetLibsOrigin = "https://artifact.jomcgi.dev/_lib/",
   isReady = () => true,
 }) {
@@ -198,6 +210,15 @@ export function createProxyServer({
         "cache-control": "no-store",
       });
       res.end("Owner sign-in links are disabled on this Pi Roam host.\n");
+      return;
+    }
+
+    if (disableDeviceLinks && isDeviceLinkPath(urlPath)) {
+      res.writeHead(403, {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      res.end("Device links are disabled on this Pi Roam host.\n");
       return;
     }
 
@@ -372,6 +393,8 @@ async function main() {
   const disableInvites = process.env.PI_ROAM_DISABLE_INVITES !== "false";
   const disableOwnerSignIn =
     process.env.PI_ROAM_DISABLE_OWNER_SIGNIN !== "false";
+  const disableDeviceLinks =
+    process.env.PI_ROAM_DISABLE_DEVICE_LINKS !== "false";
   const widgetLibsOrigin =
     process.env.PI_ROAM_WIDGET_LIBS_ORIGIN ??
     "https://artifact.jomcgi.dev/_lib/";
@@ -429,6 +452,7 @@ async function main() {
     proxySecret,
     disableInvites,
     disableOwnerSignIn,
+    disableDeviceLinks,
     widgetLibsOrigin,
     isReady: () => ready && child.exitCode === null,
   });

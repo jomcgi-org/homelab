@@ -256,16 +256,17 @@ test("the member rules on the pinned host", async (t) => {
         false,
         async (ctx) => (await mcpServer(ctx)).granted.has("call"),
       ],
-      // GAP: the status and the tool names of the mesh. A setting ends it, as
-      // the next test shows.
+      // Controlled by workspace setting (HOME-2620#comment-37763): turn
+      // "Inherit things" off on server workspaces to hide the MCP server.
       [
         "read the tool list of an MCP server",
         true,
         async (ctx) => (await mcpServer(ctx)).granted.has("tools"),
       ],
-      // GAP: each session in the workspace of the server is open to read.
+      // Operational rule (HOME-2620#comment-37763): keep admin agent sessions
+      // outside shared server workspaces.
       ["read what others said to an agent", true, agentGives("entries")],
-      // GAP: the parties with a role in the workspace, the owner included.
+      // Accepted Pi Roam 1.11.0 Viewer limit (HOME-2620#comment-37763).
       [
         "read the list of people of the workspace",
         true,
@@ -275,7 +276,7 @@ test("the member rules on the pinned host", async (t) => {
           return (await rowsOf(list, ctx)).some(({ owner }) => owner);
         },
       ],
-      // GAP: the name of each member of the server who signed in once.
+      // Accepted Pi Roam 1.11.0 Viewer limit (HOME-2620#comment-37763).
       [
         "read the members of their own group",
         true,
@@ -301,8 +302,8 @@ test("the member rules on the pinned host", async (t) => {
     });
 
     await t.test("may take the name of another person", async () => {
-      // GAP: the others see this name in a widget (`pi.presence`), and the next
-      // sign-in does not bring the name of the edge back.
+      // Accepted Pi Roam 1.11.0 Viewer limit (HOME-2620#comment-37763): the
+      // host grants self-rename and the next sign-in keeps it.
       const person = await personOf(benPage);
       await benPage.run(async (ctx) => {
         const self = await ctx.get(Person, { person });
@@ -312,6 +313,35 @@ test("the member rules on the pinned host", async (t) => {
       await again.run(async (ctx) => {
         assert.equal((await ctx.get(Me, {})).me.value.name, "Admin");
       });
+    });
+
+    await t.test("may not redeem a device link", async () => {
+      const { url } = await annPage.run(async (ctx) => {
+        const origin = ann.origin;
+        return (await ctx.get(MySignIns, {})).linkDevice({ origin }, ctx);
+      });
+      const link = new URL(url);
+      for (const method of ["GET", "POST"]) {
+        const res = await request(
+          port,
+          method,
+          link.pathname,
+          ann,
+          method === "POST" ? { token: link.hash.slice(1) } : undefined,
+        );
+        assert.deepEqual(res, {
+          status: 403,
+          body: "Device links are disabled on this Pi Roam host.\n",
+        });
+      }
+      assert.equal(
+        (
+          await request(port, "POST", "/_pi-roam/sign-in/%6cink/", ann, {
+            token: link.hash.slice(1),
+          })
+        ).status,
+        400,
+      );
     });
 
     await t.test("a setting hides the MCP server", async () => {
@@ -400,19 +430,11 @@ test("the member rules on the pinned host", async (t) => {
     });
 
     await t.test("revoke-authentik ends each sign-in", async () => {
-      // A member makes a second sign-in with a device link. Its provider is
-      // `link`, so the `authentik` identity does not name it.
-      const { url } = await annPage.run(async (ctx) => {
-        const origin = ann.origin;
-        return (await ctx.get(MySignIns, {})).linkDevice({ origin }, ctx);
-      });
-      const link = new URL(url);
-      const redeemed = await request(port, "POST", link.pathname, ann, {
-        token: link.hash.slice(1),
-      });
-      const device = await open(ann, JSON.parse(redeemed.body).token);
+      // Open a second browser sign-in for ann so revocation proves every
+      // active session of the person closes (device links are blocked at proxy).
+      const second = await open(ann);
 
-      const pages = [annPage, device];
+      const pages = [annPage, second];
       const ended = pages.map(({ socket }) => closed(socket, CLOSE_MS));
       const revoke = async (subject) => {
         const args = { subject };
@@ -459,16 +481,8 @@ test("the member rules on the pinned host", async (t) => {
     await t.test("promotion revokes the previous member sign-ins", async () => {
       const fay = member("fay", ALPHA);
       const fayPage = await open(fay);
-      const { url } = await fayPage.run(async (ctx) => {
-        const origin = fay.origin;
-        return (await ctx.get(MySignIns, {})).linkDevice({ origin }, ctx);
-      });
-      const link = new URL(url);
-      const redeemed = await request(port, "POST", link.pathname, fay, {
-        token: link.hash.slice(1),
-      });
-      const fayDevice = await open(fay, JSON.parse(redeemed.body).token);
-      const oldEnded = [fayPage, fayDevice].map(({ socket }) =>
+      const faySecond = await open(fay);
+      const oldEnded = [fayPage, faySecond].map(({ socket }) =>
         closed(socket, CLOSE_MS),
       );
 
@@ -479,7 +493,7 @@ test("the member rules on the pinned host", async (t) => {
       const promotedToken = await signIn(port, fayAdmin);
       await Promise.all(oldEnded);
       assert.equal(await tokenStatus(fay, fayPage.token), 401);
-      assert.equal(await tokenStatus(fay, fayDevice.token), 401);
+      assert.equal(await tokenStatus(fay, faySecond.token), 401);
       assert.equal(await tokenStatus(fayAdmin, promotedToken), 200);
     });
   });

@@ -21,6 +21,7 @@ import {
   ensureGlobalPromptAssets,
   ensurePrivateSubdir,
   isCanonicalPath,
+  isDeviceLinkPath,
   isInvitePath,
   isOwnerSignInPath,
   isWidgetFramePath,
@@ -557,4 +558,33 @@ test("owner sign-in tokens are redacted from logs and blocked on the public prox
   });
   assert.equal(authentik.status, 200);
   assert.equal(authentik.body, "upstream:/_pi-roam/sign-in/authentik/");
+
+  // Device-link sign-in routes are blocked on the public proxy (HOME-2620).
+  assert.equal(isDeviceLinkPath("/_pi-roam/sign-in/link"), true);
+  assert.equal(isDeviceLinkPath("/_pi-roam/sign-in/link/"), true);
+  assert.equal(isDeviceLinkPath("/_pi-roam/sign-in/link/redeem?x=1"), true);
+  assert.equal(isDeviceLinkPath("/_p4/sign-in/link/"), true);
+  assert.equal(isDeviceLinkPath("/_pi-roam/sign-in/authentik/"), false);
+
+  for (const method of ["GET", "POST"]) {
+    for (const linkPath of [
+      "/_pi-roam/sign-in/link",
+      "/_pi-roam/sign-in/link/",
+      "/_p4/sign-in/link/",
+    ]) {
+      const blockedLink = await request(proxyPort, {
+        method,
+        path: linkPath,
+        headers: { host: "roam.jomcgi.dev" },
+      });
+      assert.equal(blockedLink.status, 403, `${method} ${linkPath}`);
+      assert.equal(blockedLink.headers["cache-control"], "no-store");
+    }
+  }
+  const encodedLink = await request(proxyPort, {
+    method: "POST",
+    path: "/_pi-roam/sign-in/%6cink/",
+    headers: { host: "roam.jomcgi.dev" },
+  });
+  assert.equal(encodedLink.status, 400);
 });
