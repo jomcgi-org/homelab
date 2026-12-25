@@ -593,8 +593,10 @@ html:has(.home) {
   .home .foot .links {
     gap: 1.6rem 0.75rem;
   }
+  /* "cv" and "blog" are narrower than their touch areas, also in a narrow
+   * code font, so this gap is wider. */
   .home .foot nav {
-    gap: 1.6rem 1.25rem;
+    gap: 1.6rem 1.5rem;
   }
   .home .foot a {
     position: relative;
