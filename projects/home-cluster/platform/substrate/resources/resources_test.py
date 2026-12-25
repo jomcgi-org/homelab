@@ -86,6 +86,14 @@ def test_atelet_checkpoint_delays() -> None:
         ]
 
 
+def test_atelet_ensures_ate_base_dir_is_traversable() -> None:
+    pod = _atelet(_docs())
+    (chmod,) = [c for c in pod["initContainers"] if c["name"] == "ensure-ate-base-mode"]
+    assert chmod["command"] == ["chmod", "0755", "/var/lib/ate"]
+    assert "@sha256:" in chmod["image"]
+    assert chmod["volumeMounts"] == [{"name": "ate-base", "mountPath": "/var/lib/ate"}]
+
+
 # Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md).
 _AGENT_NODES = {
     "requiredDuringSchedulingIgnoredDuringExecution": {
