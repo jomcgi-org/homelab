@@ -23,6 +23,7 @@ js_library(
         "tools/solve.mjs",
         "tools/solver.mjs",
     ],
+    visibility = ["//projects/shared/design-system/kit:__pkg__"],
 )
 
 # The files that projects/roam copies into its guidance and its proof widget.
@@ -77,5 +78,16 @@ js_test(
 js_library(
     name = "roles_css",
     srcs = ["tokens/survey/roles.css"],
+    visibility = ["//projects/shared/design-system/kit:__pkg__"],
+)
+
+# The bridge that the kit joins into a chat frame, and the values that its test
+# measures on the grounds of the host.
+js_library(
+    name = "t3_bridge",
+    srcs = [
+        "tokens/survey/t3-bridge.css",
+        "tokens/tokens.json",
+    ],
     visibility = ["//projects/shared/design-system/kit:__pkg__"],
 )

@@ -20,6 +20,7 @@ flowchart LR
 | `src/grammar/` | The look of Survey: type, sizes, marks, frames and print |
 | `src/script/` | The global `Kit`, and later the script of each piece |
 | `pages/` | Real pages. Each one uses the kit and nothing else for its look |
+| `inline/` | A figure for a chat reply, and the layout of its frame |
 
 ## Build
 
@@ -98,6 +99,57 @@ const page = await openPage("report-text.html", {
 // The faults of the page checks in the four states, one line for each.
 assert.deepEqual(await faultsOf("report-text.html"), []);
 ```
+
+## A figure in a chat frame
+
+An agent in a T3 Code thread can show one HTML frame in its reply. `inline.mjs`
+makes the file for it, with the kit and the host bridge inside. Run it from this
+folder:
+
+```bash
+node inline.mjs inline/figure.html figure.html
+```
+
+The fragment is one `figure.figure` with a claim, a table with `data-chart` and
+a source line, as in `inline/figure.html`. The tool refuses another shape, a tag
+that loads a file, and an output over 512,000 characters. A colourway goes on
+the figure, in `data-colourway`. Without script the table shows.
+
+The bridge, `t3-bridge.css` of the [token source](../README.md#generated-files),
+takes the ground, the text, the states and the font of the host. The other roles
+keep their two house values. `inline/frame.css` gives the neatline room, because
+a frame has no margin.
+
+### Facts of the chat host
+
+These are from the files of T3 Code 0.1.15-fork.1. `test/chat-host.mjs`
+holds the two default themes for the tests.
+
+- **Scheme.** The host puts one sheet at the start of `head`. It sets
+  `color-scheme` on `:root` to `light` or `dark`, and sets it again when the
+  thread changes. It sets no class and no attribute. So `light-dark()` follows
+  the thread.
+- **Colours.** A reader can pick another theme, and the tests cover only the two
+  default ones:
+
+  | Variable | Light | Dark |
+  | --- | --- | --- |
+  | `--background` | `#fcfcfc` | `#0a0a0a` |
+  | `--foreground` | `#27272a` | `#f5f5f5` |
+  | `--muted-foreground` | `#71717b` | `#818181` |
+  | `--card` | `#ffffff` | `#111111` |
+  | `--border` | `#e4e4e7` | `#191919` |
+  | `--ring` | `#1b4ed8` | `#346bf1` |
+
+- **State words.** `--success`, `--warning` and `--destructive` are fills. On
+  the light ground they have 2.5:1, 2.1:1 and 3.7:1. The bridge takes their
+  `-foreground` colours, which have 4.9:1 or more.
+- **Gutter.** The same sheet sets `padding: 8px` on `html`, in no cascade layer.
+- **Text.** It also sets `font-size: 14px` on `html`. The kit sizes text in
+  `rem`, so the bridge sets the root back to `100%`.
+- **Script.** The frame runs an inline script. It is a sandbox with
+  `allow-scripts` and no origin of its own.
+- **Height.** The host refuses a file with `vh`, `vb` or `vmax`.
 
 ## Rules
 

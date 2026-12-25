@@ -164,7 +164,7 @@ is the ground of a Discord image.
 | `astryx-palette.css` | `jomcgi.dev`, in the names of its `palette.css` |
 | `vega-lite.json` | Inline Discord charts, embedded by the [renderer](../../factory/discord/render/README.md) |
 | `mermaid.json` | Inline Discord diagrams, embedded by the renderer |
-| `t3-bridge.css` | HTML in a chat host, which owns the ground, the text and the states |
+| `t3-bridge.css` | A figure in a T3 Code chat reply. `inline.mjs` of the [kit](kit/README.md#a-figure-in-a-chat-frame) reads it. The host owns the ground, the text, the states and the font |
 | `tokens.flat.json` | A host that injects role values as data; the tables of the renderer |
 | `roam-widget.css` | A Roam widget: one inline block with every role and the font stacks |
 | `roam-widget.md` | The guidance for the agents of Roam: the main roles and the font stacks |

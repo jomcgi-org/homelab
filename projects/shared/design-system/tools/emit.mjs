@@ -313,6 +313,7 @@ function mermaid(t) {
 }
 
 // --- Adapter: inline frames inside a host that owns the page ground ----------
+// A role that is not here is a colour of the house: a new role is never lost.
 const BRIDGE = {
   ground: "background",
   surface: "card",
@@ -320,27 +321,43 @@ const BRIDGE = {
   ink2: "muted-foreground",
   hairline: "border",
   focus: "ring",
-  good: "success",
-  bad: "destructive",
-  warn: "warning",
+  // The host has a fill and a text colour for a state. Ours is for words.
+  good: "success-foreground",
+  bad: "destructive-foreground",
+  warn: "warning-foreground",
 };
 const bridgeCss = (
   d,
   id,
-) => `/* Host bridge for inline frames, direction "${id}".
+) => `/* Host bridge for a frame in a chat reply, direction "${id}".
    ${stamp}
 
-   The host owns the ground here: the frame sits inside its message column, so
-   this file sets no page background and takes text, hairlines, the focus ring
-   and states from the host's theme variables. Only the data colours come from
-   the direction: the hues, and the grey for context marks. They are gated
-   against this direction's own grounds, so re-run gates 4 and 14 (3:1) and
-   gate 13 (hierarchy) against the host's --background before use. */
+   The host owns the ground, the text, the hairlines, the focus ring, the words
+   of a state and the font. Each other role has its light and its dark value,
+   and follows the color-scheme that the host sets on the root. The rules here
+   are in no layer, so they win over the kit. They come after the sheet of the
+   host, so they win over that too.
+
+   --font-mono has one name in the host and in the kit, so the host sets it.
+   The host sets a root size of 14px. The kit sizes its text in rem, so the
+   root gets the size of the reader back. */
 :root {
-${Object.entries(BRIDGE)
-  .map(([role, host]) => `  ${kebab(role)}: var(--${host});`)
+${Object.keys(d.light)
+  .map((role) =>
+    BRIDGE[role]
+      ? `  ${kebab(role)}: var(--${BRIDGE[role]});`
+      : decls(d, [role]),
+  )
   .join("\n")}
-${decls(d, [...FILLS, "context"])}
+${Object.keys(fonts)
+  .filter((job) => job !== "mono")
+  .map((job) => `  --font-${job}: var(--font-sans);`)
+  .join("\n")}
+  font-size: 100%;
+}
+html,
+body {
+  background: none;
 }
 `;
 
