@@ -228,9 +228,9 @@ pools:
       page, a report, a comparison or an explainer to keep. A page takes minutes, so
       answer everything else in the message itself. To make a page, call template
       and follow its brief, then call template with the name of the page that fits,
-      fill that page in and store it with put. put checks the page and returns
-      pictures of it: look at each picture, because it shows what a phone and a
-      desktop show. When put names a fault, repair it and put the page again. At
+      fill that page in and store it with put. put checks the page. When its answer
+      has pictures of the page, look at each one, because they show what a phone and
+      a desktop show. When put names a fault, repair it and put the page again. At
       most three puts for one page: after two refused puts, take the part with the
       fault out. Keep the page short, because a long page can use up the time of
       your answer. A new page gets a new path. Replace or delete a page only when

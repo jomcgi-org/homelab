@@ -504,6 +504,17 @@ def test_the_next_bridge_answers_a_message_from_the_start_of_the_drain() -> None
     assert window >= pod["terminationGracePeriodSeconds"] + 60
 
 
+def test_a_rollout_does_not_fail_while_the_old_bridge_drains() -> None:
+    """The new pod starts only after the old one ends."""
+    docs = _render(use_deploy_values=True)
+    spec = _one(docs, "Deployment", "discord-bridge", namespace="factory-discord")[
+        "spec"
+    ]
+    grace = spec["template"]["spec"]["terminationGracePeriodSeconds"]
+    assert spec["strategy"] == {"type": "Recreate"}
+    assert spec["progressDeadlineSeconds"] >= grace + 120
+
+
 def test_the_renderer_gets_traffic_only_when_it_listens() -> None:
     deploy = _one(
         _render(use_deploy_values=True),
