@@ -246,6 +246,7 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, place turnplac
 	var pe *ParamError
 	var le lintError
 	var ge *gateError
+	var fe *fullError
 	switch {
 	case errors.As(err, &le):
 		h.Log.Info("page refused", "tool", p.Name, "actor", id.Subject, "key", key, "rules", le.rules())
@@ -253,6 +254,12 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, place turnplac
 	case errors.As(err, &ge):
 		h.Log.Error("page not checked", "tool", p.Name, "actor", id.Subject, "key", key, "status", ge.status, "reason", ge.reason)
 		return toolError(ge.Error())
+	case errors.As(err, &fe) && fe.usage != nil:
+		h.Log.Info("tool refused", append([]any{"tool", p.Name, "actor", id.Subject, "key", key, "reason", fe.reason}, fe.usage.attrs()...)...)
+		return toolError(fe.Error())
+	case errors.As(err, &fe):
+		h.Log.Error("tool refused", "tool", p.Name, "actor", id.Subject, "key", key, "reason", fe.reason, "err", fe.err)
+		return toolError(fe.Error())
 	case errors.As(err, &pe):
 		h.Log.Info("tool refused", "tool", p.Name, "actor", id.Subject, "param", pe.Param)
 		return toolError("Invalid " + pe.Error())
@@ -265,7 +272,7 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, place turnplac
 		h.Log.Info("page refused", "tool", p.Name, "actor", id.Subject, "key", key, "faults", put.report.found)
 		return put.report.result(put)
 	}
-	h.Log.Info("tool ok", "tool", p.Name, "actor", id.Subject, "key", key)
+	h.Log.Info("tool ok", append([]any{"tool", p.Name, "actor", id.Subject, "key", key}, put.usage.attrs()...)...)
 	if put.report != nil {
 		return put.report.result(put)
 	}

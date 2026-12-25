@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
@@ -25,7 +26,11 @@ const (
 	channel = "222222222222222222"
 )
 
-// fakeS3 keeps objects in memory and checks each request is signed.
+// roomy are limits that no test reaches by accident.
+var roomy = Limits{Server: Limit{Bytes: 1 << 30, Files: 10000}, Private: Limit{Bytes: 1 << 30, Files: 10000}}
+
+// fakeS3 keeps objects in memory and checks each request is signed. As Garage does,
+// it returns pages of at most 1,000 keys.
 type fakeS3 struct {
 	mu      sync.Mutex
 	objects map[string]stored
@@ -53,10 +58,11 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		delete(f.objects, key)
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && r.URL.Path == "/bosun-artifacts" && r.URL.Query().Get("list-type") == "2":
-		prefix := r.URL.Query().Get("prefix")
+		// The continuation token is the last key of the page before.
+		prefix, after := r.URL.Query().Get("prefix"), r.URL.Query().Get("continuation-token")
 		var keys []string
 		for k := range f.objects {
-			if strings.HasPrefix(k, prefix) {
+			if strings.HasPrefix(k, prefix) && k > after {
 				keys = append(keys, k)
 			}
 		}
@@ -66,6 +72,7 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		limit = min(limit, 1000)
 		truncated := limit > 0 && len(keys) > limit
 		keys = keys[:min(limit, len(keys))]
 		fmt.Fprintf(w, `<ListBucketResult><IsTruncated>%t</IsTruncated>`, truncated)
@@ -110,7 +117,7 @@ func setup(t *testing.T) (*httptest.Server, *fakeS3) {
 		t.Fatal(err)
 	}
 	h := &Handler{
-		Store:    &Store{S3: client, BaseURL: "https://artifact.jomcgi.dev", Servers: map[string]bool{guild: true}},
+		Store:    &Store{S3: client, BaseURL: "https://artifact.jomcgi.dev", Servers: map[string]bool{guild: true}, Limits: roomy},
 		Verifier: fakeVerifier{},
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -122,7 +129,10 @@ func setup(t *testing.T) (*httptest.Server, *fakeS3) {
 func rpc(t *testing.T, url, token, method string, params any) (int, map[string]any) {
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(string(body)))
+	// A lock that is not given back fails one test, and not the whole package.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(string(body)))
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -379,13 +389,16 @@ func TestPutDecodedSize(t *testing.T) {
 			}
 			wrote := false
 			s3.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet {
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("<ListBucketResult/>"))}, nil
+				}
 				wrote = true
 				if r.ContentLength != int64(tc.size) {
 					t.Errorf("PUT length = %d, want %d", r.ContentLength, tc.size)
 				}
 				return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
 			})
-			store := Store{S3: s3, Servers: map[string]bool{guild: true}}
+			store := Store{S3: s3, Servers: map[string]bool{guild: true}, Limits: roomy}
 			content := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", tc.size)))
 			got, err := store.Put(context.Background(), turnplace.Place{Server: guild, Channel: channel, Private: true}, PutArgs{Path: "size.txt", Encoding: "base64", Content: content})
 			if wrote != tc.valid {

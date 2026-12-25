@@ -52,6 +52,15 @@ to the render gate (templates/gate.yaml) before it stores the page.
 {{- if and $gated (ne $p.lintMode "block") }}
 {{- fail "pages.gateMode block needs pages.lintMode block: a page with a lint fault skips the gate, so with lintMode warn it is stored with no check" }}
 {{- end }}
+{{- range $folder := list "server" "private" }}
+{{- $limit := index ($p.limits | default dict) $folder | default dict }}
+{{- range $unit := list "mib" "files" }}
+{{- $value := toString (index $limit $unit) }}
+{{- if not (regexMatch "^[1-9][0-9]*$" $value) }}
+{{- fail (printf "pages.limits.%s.%s: %q is no whole number of 1 or more" $folder $unit $value) }}
+{{- end }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -135,6 +144,15 @@ spec:
             - name: GATE_URL
               value: {{ printf "http://bosun-gate.%s.svc:8080" $ns | quote }}
             {{- end }}
+            # The limits of each server.
+            - name: SERVER_MAX_MIB
+              value: {{ $p.limits.server.mib | toString | quote }}
+            - name: SERVER_MAX_FILES
+              value: {{ $p.limits.server.files | toString | quote }}
+            - name: PRIVATE_MAX_MIB
+              value: {{ $p.limits.private.mib | toString | quote }}
+            - name: PRIVATE_MAX_FILES
+              value: {{ $p.limits.private.files | toString | quote }}
           ports:
             - name: http
               containerPort: 8080

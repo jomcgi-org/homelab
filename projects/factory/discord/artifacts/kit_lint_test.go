@@ -394,7 +394,7 @@ func TestBlockStoresNoPageWithAFault(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(&Handler{
-		Store:    &Store{S3: client, BaseURL: artifactHost, Servers: map[string]bool{guild: true}, Lint: LintBlock},
+		Store:    &Store{S3: client, BaseURL: artifactHost, Servers: map[string]bool{guild: true}, Lint: LintBlock, Limits: roomy},
 		Verifier: fakeVerifier{},
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
@@ -408,7 +408,7 @@ func TestBlockStoresNoPageWithAFault(t *testing.T) {
 	object := func(path string) string { return string(fake.objects[guild+"/"+channel+"/"+path].body) }
 
 	good := kitPageWith(`<p class="lede">x</p>`)
-	if _, res := put("a.html", good); res["isError"] != false || calls.Load() != 1 || object("a.html") != good {
+	if _, res := put("a.html", good); res["isError"] != false || calls.Load() != 2 || object("a.html") != good {
 		t.Fatalf("good page: %d calls, %v", calls.Load(), res)
 	}
 
@@ -437,7 +437,7 @@ func TestBlockStoresNoPageWithAFault(t *testing.T) {
 	if text, _ := put("b.html", housePage+"\U0001F680"); calls.Load() != 0 || !strings.Contains(text, "\nemoji: ") {
 		t.Errorf("house-2 page with an emoji: %d calls, %q", calls.Load(), text)
 	}
-	if _, res := put("notes.md", "# Notes \U0001F680"); res["isError"] != false || calls.Load() != 1 {
+	if _, res := put("notes.md", "# Notes \U0001F680"); res["isError"] != false || calls.Load() != 2 {
 		t.Errorf("markdown: %d calls, %v", calls.Load(), res)
 	}
 }

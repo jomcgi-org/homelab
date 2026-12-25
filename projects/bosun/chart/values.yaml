@@ -179,6 +179,14 @@ pages:
   # GOMEMLIMIT of the service: the Go runtime frees memory before the pod reaches
   # its limit. An answer of the gate has up to 34 MiB.
   goMemLimit: 200MiB
+  # The most that each Discord server may hold: `server` in its own folder, and
+  # `private` in its private folder. The bucket of all servers holds 2048 MiB and
+  # 20000 files (`WEBSITES` in projects/home-cluster/platform/garage/resources/garage_init.py).
+  # Six servers with these limits fit. Before a seventh server, or a higher limit,
+  # raise the quota of the bucket.
+  limits:
+    server: { mib: 192, files: 2000 }
+    private: { mib: 128, files: 1000 }
   resources:
     requests:
       cpu: 10m

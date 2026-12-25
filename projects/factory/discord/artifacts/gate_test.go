@@ -63,7 +63,7 @@ func newGated(t *testing.T, transport roundTrip) *gated {
 		return transport(r)
 	})
 	g.handler = &Handler{
-		Store: &Store{S3: s3, BaseURL: artifactHost, Servers: map[string]bool{guild: true}, Lint: LintBlock, Gate: gate},
+		Store: &Store{S3: s3, BaseURL: artifactHost, Servers: map[string]bool{guild: true}, Lint: LintBlock, Gate: gate, Limits: roomy},
 		Log:   slog.New(slog.NewTextHandler(&g.log, nil)),
 	}
 	return g

@@ -172,6 +172,15 @@ func (c *S3) request(ctx context.Context, method, key string, q url.Values, body
 	return req, nil
 }
 
+// ErrFull is a Put that Garage refused because the bucket is at its quota.
+var ErrFull = errors.New("the bucket is full")
+
+// quotaText is in the message of Garage for each of its two quotas, of bytes and
+// of objects (check_quotas in Garage v2.5.0). The status is 403 and the code is
+// AccessDenied, as for a key with no permission, so only the message tells them
+// apart. The answer also has the key, but a key has no space.
+const quotaText = "quota is reached"
+
 func (c *S3) do(req *http.Request, out any) error {
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -180,7 +189,11 @@ func (c *S3) do(req *http.Request, out any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("s3 %s: %s: %s", req.Method, resp.Status, strings.TrimSpace(string(snippet)))
+		err := fmt.Errorf("s3 %s: %s: %s", req.Method, resp.Status, strings.TrimSpace(string(snippet)))
+		if resp.StatusCode == http.StatusForbidden && bytes.Contains(snippet, []byte(quotaText)) {
+			return fmt.Errorf("%w: %w", ErrFull, err)
+		}
+		return err
 	}
 	if out == nil {
 		return nil

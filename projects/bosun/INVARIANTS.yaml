@@ -97,3 +97,10 @@ invariants:
   - projects/factory/discord/places.go
   test: //projects/factory/discord:discord_test
   state: live
+- id: HOME-2678-1
+  statement: The artifact service refuses a put that grows the open folder or the private folder of a Discord server over its limit, and the files of one server never count for another.
+  mechanism:
+  - projects/factory/discord/artifacts/artifacts.go
+  - projects/factory/discord/artifacts/limits.go
+  test: //projects/factory/discord/artifacts:artifacts_test
+  state: live

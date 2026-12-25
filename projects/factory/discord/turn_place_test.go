@@ -300,7 +300,7 @@ func (f *artifactBucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "<ListBucketResult>")
 		for _, k := range slices.Sorted(maps.Keys(f.files)) {
 			if strings.HasPrefix(k, q.Get("prefix")) && limit > 0 {
-				_, _ = io.WriteString(w, "<Contents><Key>"+k+"</Key></Contents>")
+				_, _ = io.WriteString(w, fmt.Sprintf("<Contents><Key>%s</Key><Size>%d</Size></Contents>", k, len(f.files[k])))
 				limit--
 			}
 		}
@@ -330,8 +330,12 @@ func artifactService(t *testing.T) (bucket *artifactBucket, call func(audiences 
 	if err != nil {
 		t.Fatal(err)
 	}
+	limit := artifacts.Limit{Bytes: 1 << 30, Files: 1000}
 	service := &artifacts.Handler{
-		Store:    &artifacts.Store{S3: s3, BaseURL: "https://artifact.jomcgi.dev", Servers: map[string]bool{placeGuildA: true, placeGuildB: true}},
+		Store: &artifacts.Store{
+			S3: s3, BaseURL: "https://artifact.jomcgi.dev", Servers: map[string]bool{placeGuildA: true, placeGuildB: true},
+			Limits: artifacts.Limits{Server: limit, Private: limit},
+		},
 		Verifier: verifier,
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
