@@ -1,0 +1,24 @@
+/* Spot heights: a pillar for the lead number, a dot for each other one. */
+.stat::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.stat.lead::before {
+  width: 20px;
+  height: 20px;
+  border-radius: 0;
+  -webkit-mask: var(--mark-pillar) center / contain no-repeat;
+  mask: var(--mark-pillar) center / contain no-repeat;
+}
+.stat + .stat {
+  border-top: var(--rule) solid var(--hairline);
+}
+@container page (width >= 1080px) {
+  .stat + .stat {
+    padding-left: calc(var(--u) * 6);
+    border-top: 0;
+    border-left: var(--rule) solid var(--edge);
+  }
+}

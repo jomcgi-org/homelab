@@ -1,0 +1,46 @@
+/* State: span.state[data-state] with its word. The mark is a mask in the
+   tone of the state. README.md has the seven words. Only Blocked and Failed
+   take a colour. */
+.state {
+  --tone: var(--ink);
+  display: inline-flex;
+  /* The word, and not the mark, gives the baseline to the line around it. */
+  align-items: baseline;
+  gap: calc(var(--u) * 1.75);
+  font-size: var(--fact-size);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.state::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: var(--mark-size);
+  height: var(--mark-size);
+  background: var(--tone);
+  -webkit-mask: var(--mark) center / contain no-repeat;
+  mask: var(--mark) center / contain no-repeat;
+}
+.state[data-state="queued"] {
+  --mark: var(--mark-queued);
+}
+.state[data-state="running"] {
+  --mark: var(--mark-running);
+}
+.state[data-state="review"] {
+  --mark: var(--mark-review);
+}
+.state[data-state="blocked"] {
+  --mark: var(--mark-blocked);
+  --tone: var(--warn);
+}
+.state[data-state="failed"] {
+  --mark: var(--mark-failed);
+  --tone: var(--bad);
+}
+.state[data-state="merged"] {
+  --mark: var(--mark-merged);
+}
+.state[data-state="shipped"] {
+  --mark: var(--mark-shipped);
+}

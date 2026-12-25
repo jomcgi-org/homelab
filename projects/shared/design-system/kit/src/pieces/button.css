@@ -1,0 +1,34 @@
+/* Button: button.btn or a.btn, one .primary in a view. div.actions holds a
+   row of them. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: calc(var(--u) * 2) calc(var(--u) * 4);
+  font: 500 16px / 1.2 var(--font-text);
+  text-decoration: none;
+  color: var(--ink);
+  background: var(--surface);
+  border: var(--rule) solid var(--ink);
+  border-radius: var(--r-control);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.btn.primary {
+  color: var(--on-action);
+  background: var(--action);
+  border-color: var(--action);
+}
+.btn:disabled {
+  color: var(--ink2);
+  background: var(--band);
+  border-color: var(--edge);
+  cursor: default;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 2);
+}

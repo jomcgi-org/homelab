@@ -1,0 +1,33 @@
+/* Foot: footer.foot > dl.prov > div > dt, dd. Source, metric, as-of date
+   and author, once for the page. */
+.foot {
+  margin-top: calc(var(--section-gap) * 1.2);
+  font-size: var(--fact-size);
+  line-height: 1.5;
+}
+.prov {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(var(--u) * 3) calc(var(--u) * 5);
+}
+.prov dt {
+  color: var(--ink2);
+}
+.prov dd {
+  font-weight: 600;
+}
+/* A link that is a direct child of dd is alone in it, so it is a control.
+   Its room reaches over the line above and below it. */
+.prov dd > a {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  margin-block: calc((1lh - var(--tap)) / 2);
+}
+@container page (width >= 760px) {
+  .prov {
+    grid-template-columns: repeat(4, auto);
+    justify-content: space-between;
+  }
+}

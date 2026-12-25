@@ -1,0 +1,87 @@
+/* The sheet: name and number in the margin, the title inside the frame, and
+   the facts in the legend box. */
+.hero {
+  display: grid;
+  grid-template: auto auto auto auto / minmax(0, 1fr);
+  padding-top: calc(var(--u) * 3);
+}
+/* The neatline: 2 px outside, a 3 px gap, 1 px inside. */
+.hero::before {
+  content: "";
+  grid-area: 2 / 1 / 5 / -1;
+  margin-inline: calc(var(--out) * -1);
+  border: var(--rule-strong) solid var(--ink);
+  outline: var(--rule) solid var(--line);
+  outline-offset: -6px;
+}
+.hero + .section {
+  margin-top: calc(var(--u) * 8);
+}
+.kicker {
+  grid-area: 1 / 1 / 2 / -1;
+  padding-bottom: calc(var(--u) * 1.5);
+}
+.kicker-name {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.kicker-rev {
+  font-family: var(--font-mono);
+  color: var(--ink2);
+}
+.kicker-rev::before {
+  content: "Sheet " var(--sheet) " \B7  ";
+  color: var(--ink);
+}
+h1 {
+  grid-area: 2 / 1;
+  margin-block: calc(var(--u) * 5) calc(var(--u) * 4);
+}
+.lede {
+  grid-area: 3 / 1;
+  max-width: 46ch;
+  margin-bottom: calc(var(--u) * 4);
+  font: italic 400 18px / 1.45 var(--font-note);
+}
+/* A figure inside a comment stays upright: it is a fact. */
+.lede em {
+  font: 600 0.96em / 1 var(--font-text);
+}
+.meta {
+  grid-area: 4 / 1;
+  padding-block: calc(var(--u) * 3) calc(var(--u) * 4.5);
+  border-top: var(--rule) solid var(--edge);
+}
+
+@container page (width >= 760px) {
+  .hero {
+    grid-template: auto auto 1fr / minmax(0, 1fr) 19rem;
+    padding-top: calc(var(--u) * 8);
+  }
+  .hero::before {
+    grid-row: 2 / 4;
+  }
+  h1 {
+    margin: calc(var(--u) * 9) calc(var(--u) * 8) calc(var(--u) * 4) 0;
+  }
+  .lede {
+    max-width: 56ch;
+    margin: 0 calc(var(--u) * 8) calc(var(--u) * 10) 0;
+    font-size: 20px;
+    text-wrap: balance;
+  }
+  .meta {
+    grid-area: 2 / 2 / 4 / 3;
+    gap: calc(var(--u) * 2);
+    /* The line of the box stops at the inner line of the frame. */
+    margin-block: 6px;
+    padding: calc(var(--u) * 9) 0 calc(var(--u) * 5) calc(var(--u) * 6);
+    font-size: 16px;
+    border-top: 0;
+    border-left: var(--rule) solid var(--edge);
+  }
+  .meta > div {
+    grid-template-columns: 5rem minmax(0, 1fr);
+  }
+}

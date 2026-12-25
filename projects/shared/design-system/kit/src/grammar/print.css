@@ -1,0 +1,62 @@
+/* On paper a page is a plain document: ink on white, in full. */
+@page {
+  margin: 16mm;
+}
+@media print {
+  :root {
+    color-scheme: light;
+  }
+  html,
+  .callout,
+  .callout[data-tone],
+  .btn {
+    background: transparent;
+  }
+  .page {
+    --gutter: 16px;
+    --out: 16px;
+    --section-gap: 32px;
+    padding-bottom: 0;
+  }
+  /* A browser leaves out each background, and these marks are backgrounds. */
+  .state::before,
+  .stat::before {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .callout {
+    border: var(--rule) solid var(--line);
+  }
+  .btn {
+    color: var(--ink);
+  }
+  .table-wrap {
+    overflow: visible;
+  }
+  .table :is(th, td) {
+    overflow-wrap: anywhere;
+  }
+  /* Nobody taps on paper. */
+  .table :is(th, td) > a,
+  .prov dd > a {
+    min-height: 0;
+    margin-block: 0;
+  }
+  h2,
+  h3,
+  .section-head,
+  .table caption {
+    break-after: avoid;
+  }
+  .foot {
+    break-before: avoid;
+  }
+  .hero,
+  .stat,
+  .spec > div,
+  .callout,
+  .table tr,
+  .foot {
+    break-inside: avoid;
+  }
+}

@@ -1,0 +1,97 @@
+/* Table: div.table-wrap[tabindex="0"][role="region"][aria-label] >
+   table.table[.stack] with td.num for a number. A narrow page scrolls the
+   table in its box. With .stack each row becomes a record instead, and each
+   td needs a data-label. */
+.table-wrap {
+  overflow-x: auto;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fact-size);
+  line-height: 1.45;
+}
+.table caption {
+  padding-bottom: calc(var(--u) * 2);
+  text-align: left;
+  color: var(--ink2);
+}
+.table :is(th, td) {
+  padding: calc(var(--u) * 2.5) calc(var(--u) * 3);
+  text-align: left;
+  vertical-align: baseline;
+  border-bottom: var(--rule) solid var(--hairline);
+}
+.table tr > :first-child {
+  padding-left: 0;
+}
+.table tr > :last-child {
+  padding-right: 0;
+}
+.table thead th {
+  font-weight: 600;
+  color: var(--ink2);
+}
+.table tbody th {
+  font-weight: 600;
+}
+.table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* A link that is a direct child of its cell is alone in it, so it is a
+   control. Links in two rows stay 8 px apart. */
+.table :is(th, td) > a {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  margin-block: calc(var(--u) * -1.5);
+}
+.table .num > a {
+  justify-content: flex-end;
+}
+
+/* Paper has room for the table, so only a screen stacks it. */
+@media screen {
+  @container page (width < 760px) {
+    .table.stack,
+    .table.stack :is(caption, tbody) {
+      display: block;
+    }
+    .table.stack thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .table.stack tr {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: calc(var(--u) * 1) calc(var(--u) * 3);
+      padding-block: calc(var(--u) * 3);
+      border-bottom: var(--rule) solid var(--hairline);
+    }
+    .table.stack tbody :is(th, td) {
+      padding: 0;
+      border: 0;
+      text-align: left;
+      font-size: var(--read-size);
+    }
+    .table.stack tbody th {
+      grid-column: 1 / -1;
+    }
+    /* Records are far apart, so a link keeps the line of its record. */
+    .table.stack :is(th, td) > a {
+      margin-block: calc((1lh - var(--tap)) / 2);
+    }
+    .table.stack td::before {
+      content: attr(data-label);
+      display: block;
+      font-size: var(--fact-size);
+      line-height: 1.35;
+      color: var(--ink2);
+    }
+  }
+}
