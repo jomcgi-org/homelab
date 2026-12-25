@@ -42,8 +42,10 @@ BuildBuddy with `ci test -- //projects/shared/design-system/kit/...`.
 3. If it needs script, write `src/script/<name>.js` and call
    `Kit.piece(selector, setup)`. `setup` gets each element of the selector when
    the page is ready.
-4. Add each file to `SOURCES` in `build.mjs`. `print.css` stays last.
-5. Use the piece on a page in `pages/`.
+4. Use the piece on a page in `pages/`, and add its tests.
+
+The build takes each new file in name order, and it keeps `kit.js` first and
+`print.css` last. List a file in `build.mjs` only when it needs another place.
 
 For the width of the page, use `@container page (width >= 760px)` and not a
 media query.
@@ -64,6 +66,33 @@ media query.
    such as `12,345.67`, and the lead value at most seven, such as `123,456`. A
    value never breaks. When four long numbers do not fit in one row, they stand
    two by two. A browser without `flex-wrap: balance` shows three and one.
+
+The tests take each file of `pages/`.
+
+## Add a test
+
+A test file joins its target by its name:
+
+| File | Target | Runs in |
+| --- | --- | --- |
+| `test/<name>.test.mjs` | `kit_test` | Node |
+| `test/<name>.browser.test.mjs` | `kit_browser_test` | Headless Chromium |
+
+`test/browser.mjs` gives a browser test the built kit, its fonts and one
+browser for all files:
+
+```js
+import { faultsOf, openPage } from "./browser.mjs";
+
+// A file of pages/, or the text of a page. This is a Playwright page.
+const page = await openPage("report-text.html", {
+  width: 390,
+  theme: "dark",
+  script: false,
+});
+// The faults of the page checks in the four states, one line for each.
+assert.deepEqual(await faultsOf("report-text.html"), []);
+```
 
 ## Rules
 

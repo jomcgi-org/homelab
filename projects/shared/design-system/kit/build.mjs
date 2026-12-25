@@ -1,7 +1,7 @@
 // Joins src/ and the generated tokens into kit.css and kit.js.
 // Usage: node build.mjs <output folder>
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -9,8 +9,8 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 /** The generated token block. It goes into the kit byte for byte. */
 export const TOKENS = "../tokens/survey/roles.css";
 
-/** Each file of `src/`, in the order of the built files. */
-export const SOURCES = {
+/** The files that need a place in the order. Each other file needs no line. */
+const FIRST = {
   pieces: [
     "fonts.css",
     "base.css",
@@ -32,12 +32,38 @@ export const SOURCES = {
     "callout.css",
     "table.css",
     "foot.css",
-    // Last: paper changes the look of each piece before it.
-    "print.css",
   ],
   // kit.js makes the global. Each other file registers its piece with it.
   script: ["kit.js"],
 };
+// Paper changes the look of each piece before it.
+const LAST = { grammar: ["print.css"] };
+
+/** `first`, then each other file in name order, then `last`. */
+export function inOrder(files, first, last = []) {
+  const listed = [...first, ...last];
+  const absent = listed.filter((file) => !files.includes(file));
+  if (absent.length)
+    throw new Error(`build.mjs lists absent files: ${absent.join(", ")}`);
+  const rest = files.filter((file) => !listed.includes(file)).sort();
+  return [...first, ...rest, ...last];
+}
+
+/** The style files or the scripts of each folder, in the order of the build. */
+export const SOURCES = Object.fromEntries(
+  Object.entries(FIRST).map(([folder, first]) => {
+    const type = folder === "script" ? ".js" : ".css";
+    const files = readdirSync(new URL(`src/${folder}`, import.meta.url));
+    return [
+      folder,
+      inOrder(
+        files.filter((file) => extname(file) === type),
+        first,
+        LAST[folder],
+      ),
+    ];
+  }),
+);
 
 const layer = (name, css) => `@layer ${name} {\n${css}}\n`;
 const joined = (folder) =>

@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { build, SOURCES, TOKENS } from "../build.mjs";
+import { build, inOrder, SOURCES, TOKENS } from "../build.mjs";
 import {
   cssFaults,
   KIT_CSS,
@@ -37,9 +37,27 @@ test("two builds give the same bytes, and so does the Bazel target", () => {
 });
 
 test("the build takes each file of src/ once", () => {
-  assert.deepEqual(files("src"), Object.keys(SOURCES).sort());
-  for (const [folder, list] of Object.entries(SOURCES))
-    assert.deepEqual([...list].sort(), files(`src/${folder}`), folder);
+  const all = readdirSync(url("src"), { recursive: true, withFileTypes: true })
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => join(entry.parentPath, entry.name));
+  assert.ok(all.length);
+  for (const file of all) {
+    const text = readFileSync(file, "utf8");
+    const built = kit[file.endsWith(".js") ? "kit.js" : "kit.css"];
+    assert.equal(built.split(text).length, 2, file);
+  }
+});
+
+test("a new file joins in name order, and kit.js and print.css keep their place", () => {
+  assert.deepEqual(inOrder(["z", "last", "b", "a"], ["b"], ["last"]), [
+    "b",
+    "a",
+    "z",
+    "last",
+  ]);
+  assert.throws(() => inOrder(["a"], ["a", "gone"]), /absent files: gone/);
+  assert.equal(SOURCES.script[0], "kit.js");
+  assert.equal(SOURCES.grammar.at(-1), "print.css");
 });
 
 test("kit.css has three layers, and the tokens byte for byte", () => {
@@ -65,9 +83,19 @@ test("a font loads from the folder of kit.css, and text sizes are in rem", () =>
   assert.equal(fonts.length, 4);
   for (const font of fonts) assert.match(font, /^[\w.-]+\.woff2$/);
   assert.match(css, /html \{[^}]*font-size: 100%;/);
+  const sizes = [...css.matchAll(/[\s;{]font(?:-size)?:([^;}]*)/g)].map(
+    (match) => match[1],
+  );
+  const names = sizes.flatMap((size) => size.match(/--[\w-]+/g) ?? []);
+  assert.ok(names.includes("--read-size"));
+  for (const name of new Set(names))
+    for (const [, value] of css.matchAll(
+      new RegExp(`${name}\\s*:([^;}]*)`, "g"),
+    ))
+      sizes.push(value);
   assert.deepEqual(
-    css.match(/(?:font(?:-size)?|--[\w-]+-size): [^;]*\dpx[^;]*;/g),
-    ["--mark-size: 14px;"],
+    sizes.filter((size) => /\dpx/.test(size)),
+    [],
   );
 });
 
@@ -191,7 +219,8 @@ function runKit(readyState) {
       addEventListener: (type, listener) => {
         calls[type] = listener;
       },
-      querySelectorAll: (selector) => [`${selector} 1`, `${selector} 2`],
+      // No element for the pieces of the kit, so only this test sets one up.
+      querySelectorAll: (selector) => (selector === ".own" ? ["1", "2"] : []),
     },
   });
   const before = Object.getOwnPropertyNames(context);
@@ -200,7 +229,7 @@ function runKit(readyState) {
     (name) => !before.includes(name),
   );
   const seen = [];
-  context.Kit.piece(".table", (element) => seen.push(element));
+  context.Kit.piece(".own", (element) => seen.push(element));
   return { context, added, calls, seen };
 }
 
@@ -211,7 +240,7 @@ test("kit.js makes one global", () => {
 });
 
 test("a piece sets up each of its elements when the page is parsed", async () => {
-  const all = [".table 1", ".table 2"];
+  const all = ["1", "2"];
   const loading = runKit("loading");
   await new Promise(setImmediate);
   assert.deepEqual(loading.seen, [], "the page is not parsed");
