@@ -34,8 +34,9 @@ defmodule Mesh.XDSTest do
     assert %{name: "mesh_routes", virtual_hosts: [app, fallback]} = config.route_config
     assert app.domains == [route.hostname, route.hostname <> ":8443"]
     assert [%{header: %{key: "X-Robots-Tag", value: "noindex"}}] = app.response_headers_to_add
-    assert [blocked, login, proxy] = app.routes
+    assert [blocked, meter, login, proxy] = app.routes
     assert blocked.match.prefix == "/.mesh/ext_authz" and blocked.direct_response.status == 404
+    assert meter.match.prefix == "/.mesh/meter" and meter.direct_response.status == 404
     assert login.match.prefix == "/.mesh/" and login.route.cluster == "mesh_control"
     assert login.typed_per_filter_config["envoy.filters.http.ext_authz"]["disabled"]
     assert proxy.match.prefix == "/"
@@ -210,10 +211,12 @@ defmodule Mesh.XDSTest do
                } =
                  manager["rds"]["config_source"]["api_config_source"]
       else
-        assert [%{"domains" => ["*"], "routes" => [blocked, login, proxy]}] =
+        assert [%{"domains" => ["*"], "routes" => [blocked, meter, login, proxy]}] =
                  manager["route_config"]["virtual_hosts"]
 
         assert blocked["direct_response"]["status"] == 404
+        assert meter["match"] == %{"prefix" => "/.mesh/meter"}
+        assert meter["direct_response"]["status"] == 404
         assert login["typed_per_filter_config"]["envoy.filters.http.ext_authz"]["disabled"]
         assert proxy["route"]["timeout"] == "0s"
         assert proxy["route"]["upgrade_configs"] == [%{"upgrade_type" => "websocket"}]

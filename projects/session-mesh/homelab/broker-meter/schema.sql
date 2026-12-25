@@ -1,5 +1,6 @@
 -- Apply as the factory_v2 owner before starting the meter. Fund every
--- tenant-qualified subject prefix in microdollars before issuing tokens.
+-- tenant-qualified subject prefix in microdollars before issuing tokens. An
+-- actor inside a zone or atespace spends that scope and needs no own row.
 CREATE TABLE IF NOT EXISTS factory_v2.mesh_meter_accounts (
     path text PRIMARY KEY,
     funded bigint NOT NULL CHECK (funded >= 0),

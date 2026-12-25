@@ -12,6 +12,7 @@ import (
 	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/pgtest"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -180,5 +181,64 @@ func TestPostgresReplayPendingUsage(t *testing.T) {
 	pending(0)
 	if len(f.out) != 2 || f.out[0].UsageEventID != "infra" || f.out[0].CPUDeltaMS != 22 || f.out[1].UsageEventID != "usage" || f.out[1].Tokens.GetOutputTokens() != 12 {
 		t.Fatalf("replay=%+v", f.out)
+	}
+}
+
+// Factory actors get a new name per turn. The seeded tenant and atespace
+// accounts must be enough for them, and nothing less may be.
+func TestPostgresDynamicActors(t *testing.T) {
+	_, db, _ := postgresFixture(t)
+	key, set := keyPair(t, "k")
+	verifier, err := newChargeVerifier(set, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newBridge(postgresLedger{pgtest.OpenAsRole(t, db, "factory_broker_accounting")}, verifier, "", nil)
+	b.auth.local = true
+	reserve := func(tenant, atespace, actor string) error {
+		t.Helper()
+		if _, err := db.Exec(`INSERT INTO factory_v2.turn_grant
+ (turn_id,workflow_id,turn_seq,atespace,pool_namespace,pool_name,actor_name,actor_uid,state,role,
+ output_prefix,max_concurrency,max_spend_micros,expires_at)
+ VALUES ($1,$1,1,$2,'pools','pool',$1,$3,'active','coder','out',1,1000,now()+interval '1 hour')`, actor, atespace, "uid-"+actor); err != nil {
+			t.Fatal(err)
+		}
+		c := testClaims()
+		c.JTI, c.TenantID, c.ActorUID = "jti-"+actor, tenant, "uid-"+actor
+		c.Subjects = []chargeSubject{{"tenant", tenant}, {"atespace", atespace}, {"actor", actor}, {"actor_uid", "uid-" + actor}}
+		q := request()
+		q.RequestId, q.Jti, q.JtiCap, q.MinUnits, q.Subjects = "r-"+actor, nil, nil, 40, nil
+		for _, s := range c.Subjects {
+			q.Subjects = append(q.Subjects, &meshv1.Subject{Kind: s.Kind, Id: s.ID})
+		}
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-mesh-charge-token", signed(t, key, "k", "mesh-charge+jwt", "EdDSA", c)))
+		_, err := b.Reserve(ctx, q)
+		return err
+	}
+	used := func(path string) (n int64) {
+		t.Helper()
+		if err := db.QueryRow(`SELECT used FROM factory_v2.mesh_meter_accounts WHERE path=$1`, path).Scan(&n); err != nil {
+			t.Fatal(path, err)
+		}
+		return n
+	}
+
+	code(t, reserve("homelab", "factory-r-homelab", "coder-turn-1"), codes.OK)
+	code(t, reserve("homelab", "factory-r-homelab", "coder-turn-2"), codes.OK)
+	code(t, reserve("homelab", "factory-fable", "fable-turn-1"), codes.OK)
+	if n := used("tenant=homelab/atespace=factory-r-homelab"); n != 80 {
+		t.Fatalf("atespace used = %d", n)
+	}
+	code(t, reserve("homelab", "not-funded", "stray"), codes.ResourceExhausted)
+	code(t, reserve("other", "factory-r-homelab", "foreign"), codes.ResourceExhausted)
+	if n := used("tenant=homelab"); n != 120 {
+		t.Fatalf("a refused call debited the tenant: %d", n)
+	}
+	if _, err := db.Exec(`UPDATE factory_v2.mesh_meter_accounts SET funded=used+39 WHERE path='tenant=homelab/atespace=factory-r-homelab'`); err != nil {
+		t.Fatal(err)
+	}
+	code(t, reserve("homelab", "factory-r-homelab", "coder-turn-3"), codes.ResourceExhausted)
+	if n := used("tenant=homelab"); n != 120 {
+		t.Fatalf("a refused call debited the tenant: %d", n)
 	}
 }

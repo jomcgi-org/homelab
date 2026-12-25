@@ -131,6 +131,18 @@
             "defaultEstimateMicros": { "type": "integer", "minimum": 0 }
           }
         },
+        "meshMeter": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "tenant": { "type": "string", "minLength": 1 },
+            "namespace": { "type": "string", "minLength": 1 },
+            "meter": { "$ref": "#/$defs/meshService" },
+            "mesh": { "$ref": "#/$defs/meshService" },
+            "caTrustBundle": { "type": "string", "minLength": 1 }
+          }
+        },
         "resources": { "type": "object" }
       }
     },
@@ -282,6 +294,15 @@
     }
   },
   "$defs": {
+    "meshService": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "tokenAudience": { "type": "string", "minLength": 1 }
+      }
+    },
     "image": {
       "type": "object",
       "additionalProperties": false,

@@ -51,3 +51,43 @@ within a few seconds, the call ends with a 503. The broker settles in the
 background what Postgres did not confirm, for up to one hour. After SIGTERM,
 open calls get 18 seconds to finish. The broker then cuts them, so that they
 settle before it stops. [Settlement](v2grants/settle.go)
+
+### Budgets of the session mesh meter
+
+`broker.meshMeter.enabled` (off by default) sends the reservations of v2 calls
+through `broker-meter`. The meter adds a tenant and an atespace budget to the
+limits of the grant, and uses the same `factory_v2` functions.
+[Client](meshmeter/meter.go)
+
+```mermaid
+sequenceDiagram
+  participant B as factory-broker
+  participant S as session-mesh
+  participant M as broker-meter
+  participant P as provider
+  B->>S: POST /.mesh/meter/charge-token
+  S-->>B: mesh-charge+jwt, one hour
+  B->>M: Reserve the estimate
+  B->>M: Settle, not final: register the attempt
+  B->>P: model call
+  B->>M: Settle, final: cost, or uncertain
+```
+
+| Result | What the broker does |
+| --- | --- |
+| A budget, the grant or its concurrency has no room | 429 with reason `budget_exceeded` |
+| The mesh or the meter does not answer in 5 seconds | 503, and no provider call |
+| A settle gets no answer | Tries again in the background for up to one hour, and in the drain after SIGTERM |
+| The cost is above the estimate | Charges the rest as a second reservation. If the budget refuses it for two minutes, the broker logs the cost and drops it |
+| The broker stops without a drain | The meter ends the lease after one hour and counts the estimate as spent |
+
+Before you turn it on:
+
+1. Fund `tenant=<tenant>` and `tenant=<tenant>/atespace=<atespace>` in
+   `factory_v2.mesh_meter_accounts` with a new migration for each atespace that
+   makes model calls. A missing row refuses the call. A budget does not refill.
+2. Map the ServiceAccount of the broker to a mesh zone in `ate-bridge`, and list
+   that zone in `extensions.meter.chargeTokenMintZones` of `session-mesh`.
+3. List the ServiceAccount in `tokenReview.brokerCallers` of `broker-meter`.
+4. Check that the ClusterTrustBundle `session-mesh-bridge-ca` exists. Without it
+   the broker pod does not start.

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -50,6 +51,8 @@ type Config struct {
 	ReviewTaskPinOwnerURL string `json:"reviewTaskPinOwnerUrl"`
 	// V2Grants configures optional factory_v2 durable grant enforcement (FACT-12).
 	V2Grants V2Grants `json:"v2Grants,omitempty"`
+	// MeshMeter optionally settles v2 calls through the session mesh meter.
+	MeshMeter MeshMeter `json:"-"`
 
 	Codex       Codex       `json:"codex"`
 	Claude      Claude      `json:"claude"`
@@ -119,6 +122,46 @@ type Claude struct {
 type V2Grants struct {
 	DatabaseURL           string `json:"databaseUrl,omitempty"`
 	DefaultEstimateMicros int64  `json:"defaultEstimateMicros,omitempty"`
+}
+
+// MeshMeter sends the FACT-12 reservations of v2 calls through the session mesh
+// meter, which adds the tenant and atespace budgets. Only the environment sets
+// it, because an older broker refuses a config file with an unknown key.
+type MeshMeter struct {
+	Endpoint       string // host:port of the meter
+	ChargeTokenURL string // mints one charge token for each call
+	CAFile         string // verifies the meter
+	TokenFile      string // projected token with the audience of the meter
+	MintTokenFile  string // projected token with the audience of the session mesh
+	Tenant         string
+	Holder         string // pod name, which the meter checks against the token
+}
+
+// Enabled reports whether v2 calls go through the session mesh meter.
+func (m MeshMeter) Enabled() bool { return m.Endpoint != "" || m.ChargeTokenURL != "" }
+
+func (c Config) validateMeshMeter() error {
+	m := c.MeshMeter
+	if !m.Enabled() {
+		return nil
+	}
+	for _, value := range []string{m.Endpoint, m.ChargeTokenURL, m.CAFile, m.TokenFile, m.MintTokenFile, m.Tenant, m.Holder} {
+		if value == "" {
+			return errors.New("the mesh meter needs MESH_METER_ENDPOINT, MESH_CHARGE_TOKEN_URL, MESH_METER_CA_FILE, MESH_METER_TOKEN_FILE, MESH_CHARGE_TOKEN_AUTH_FILE, MESH_METER_TENANT and POD_NAME")
+		}
+	}
+	if c.V2Grants.DatabaseURL == "" {
+		return errors.New("the mesh meter needs the v2 grants database")
+	}
+	if host, port, err := net.SplitHostPort(m.Endpoint); err != nil || host == "" || port == "" {
+		return errors.New("MESH_METER_ENDPOINT must be host:port")
+	}
+	mint, err := url.Parse(m.ChargeTokenURL)
+	if err != nil || (mint.Scheme != "http" && mint.Scheme != "https") || mint.Host == "" || mint.Path == "" ||
+		mint.User != nil || mint.RawQuery != "" || mint.Fragment != "" {
+		return errors.New("MESH_CHARGE_TOKEN_URL must be an HTTP URL with a path")
+	}
+	return nil
 }
 
 type ActorJWT struct {
@@ -215,6 +258,7 @@ func (b Binding) Repo() string  { _, r, _ := strings.Cut(b.Repository, "/"); ret
 func Defaults() Config {
 	return Config{
 		ListenAddr: ":8080",
+		MeshMeter:  MeshMeter{Tenant: "homelab"},
 		Codex: Codex{
 			Grant:                "codex-primary",
 			SecretPrefix:         "factory-broker-grant-",
@@ -328,6 +372,14 @@ func Load(path string, getenv func(string) string) (Config, error) {
 		"GITHUB_INSTALLATION_ID":    &cfg.GitHub.InstallationID,
 		"GITHUB_PRIVATE_KEY_FILE":   &cfg.GitHub.PrivateKeyFile,
 		"FACTORY_V2_DB_URL":         &cfg.V2Grants.DatabaseURL,
+
+		"MESH_METER_ENDPOINT":         &cfg.MeshMeter.Endpoint,
+		"MESH_CHARGE_TOKEN_URL":       &cfg.MeshMeter.ChargeTokenURL,
+		"MESH_METER_CA_FILE":          &cfg.MeshMeter.CAFile,
+		"MESH_METER_TOKEN_FILE":       &cfg.MeshMeter.TokenFile,
+		"MESH_CHARGE_TOKEN_AUTH_FILE": &cfg.MeshMeter.MintTokenFile,
+		"MESH_METER_TENANT":           &cfg.MeshMeter.Tenant,
+		"POD_NAME":                    &cfg.MeshMeter.Holder,
 	} {
 		if v := strings.TrimSpace(getenv(key)); v != "" {
 			*target = v
@@ -426,6 +478,9 @@ func (c Config) Validate() error {
 	}
 	if c.V2Grants.DefaultEstimateMicros < 0 {
 		errs = append(errs, errors.New("v2Grants.defaultEstimateMicros must be non-negative"))
+	}
+	if err := c.validateMeshMeter(); err != nil {
+		errs = append(errs, err)
 	}
 	if c.Claude.Enabled {
 		if c.Claude.TokenFile == "" {

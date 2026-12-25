@@ -132,6 +132,32 @@ The broker reads `MESH_METER_AUTH_TOKEN_FILE` on each RPC, taking precedence ove
 Configure the homelab `broker-meter` with `--kube-tokenreview-url`, `--kube-ca`, `--kube-bearer-file`, `--token-audience`, `--broker-namespace`, and `--broker-service-account` so it validates each projected token and binds the caller exclusively to its `authentication.kubernetes.io/pod-name` holder identity.
 The standalone `meter-adapter` accepts a single shared bearer.
 
+### Mint charge tokens for an external broker
+
+A service that calls the LLM provider itself can meter its calls without the session API.
+
+1. Enable `extensions.meter.enabled` and list the caller's zone in `extensions.meter.chargeTokenMintZones`. An empty list refuses every caller.
+2. Send `POST /.mesh/meter/charge-token` with the runtime credential of the service in `Authorization: Bearer` or `x-mesh-authorization`, not in both.
+3. Pass `charge_token` to the meter as the `x-mesh-charge-token` metadata of `Reserve`.
+
+```json
+{
+  "subjects": [{ "kind": "tenant", "id": "example" }],
+  "limits": [{ "unit_kind": "provider_cash_exposure", "max_units": 50000 }],
+  "actor_uid": "uid-1",
+  "activation_id": "uid-1",
+  "session_id": "session-1",
+  "request_id": "call-1",
+  "trace_id": "trace-1",
+  "ttl_seconds": 60
+}
+```
+
+The answer holds `charge_token`, `jti` and `expires_at` in Unix seconds. `ttl_seconds` is optional, from 5 to 3600.
+The control plane sets the tenant from the verified caller and sets `workload_asserted` to `false`.
+The caller states the other attribution fields, so list only zones of trusted services.
+The public listener answers 404 for this path.
+
 ### Keep meter data across restarts
 
 1. Start `meter-adapter` with the credentials above, `-listen=:50052` and a PostgreSQL connection string in `-postgres-dsn`.

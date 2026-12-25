@@ -51,6 +51,9 @@ data:
         enabled: {{ .Values.extensions.meter.enabled }}
         bucket_pct: {{ .Values.extensions.meter.bucketPct }}
         outage_fallback_units: {{ .Values.extensions.meter.outageFallbackUnits }}
+        {{- with .Values.extensions.meter.chargeTokenMintZones }}
+        charge_token_mint_zones: {{ toJson . }}
+        {{- end }}
     adapters:
       {{- range $name, $adapter := .Values.adapters }}
       {{ $name }}:

@@ -200,12 +200,21 @@ func validEvent(e *meshv1.UsageEvent, r *reservation) bool {
 }
 
 // Every prefix must have a funded account. The tenant is always part of
-// the key, including for paths which omit a tenant subject.
+// the key, including for paths which omit a tenant subject. Actors come and
+// go, so an actor inside a zone or atespace spends that scope's account and
+// needs none of its own. FACT-12 still bounds each actor UID. An actor
+// without a scope keeps its own account and fails closed without one.
 func prefixes(token *chargeClaims) []string {
 	path := "tenant=" + token.TenantID
 	paths := []string{path}
+	scoped := slices.ContainsFunc(token.Subjects, func(s chargeSubject) bool {
+		return s.Kind == "zone" || s.Kind == "atespace"
+	})
 	for i, s := range token.Subjects {
 		if i == 0 && s.Kind == "tenant" && s.ID == token.TenantID {
+			continue
+		}
+		if scoped && (s.Kind == "actor" || s.Kind == "actor_name" || s.Kind == "actor_uid") {
 			continue
 		}
 		path += "/" + s.Kind + "=" + s.ID

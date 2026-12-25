@@ -50,6 +50,12 @@ type V2GrantEnforcer interface {
 	ActualMicros(provider, model string, u TokenUsage) int64
 }
 
+// V2UsageRecorder is an optional part of a V2GrantEnforcer that reports token
+// counts with the spend. The guard calls it before SettleCall.
+type V2UsageRecorder interface {
+	RecordUsage(reservationID string, u TokenUsage)
+}
+
 func writeV2ReserveRejection(w http.ResponseWriter, reason string) outcome {
 	switch reason {
 	case "concurrency_exceeded", "budget_exceeded":
@@ -115,6 +121,7 @@ func (g *v2CallGuard) settle(reqCtx context.Context) {
 	var (
 		actual    *int64
 		uncertain bool
+		used      *TokenUsage
 	)
 	switch {
 	case !g.dispatched:
@@ -125,6 +132,7 @@ func (g *v2CallGuard) settle(reqCtx context.Context) {
 		cost := g.enforcer.ActualMicros(g.provider, g.model, *g.observedUsage)
 		actual = &cost
 		uncertain = false
+		used = g.observedUsage
 	case g.cleanZero:
 		zero := int64(0)
 		actual = &zero
@@ -138,9 +146,12 @@ func (g *v2CallGuard) settle(reqCtx context.Context) {
 		// The usage that the provider did report can cost more already.
 		if u, ok := g.observer.reported(); ok {
 			if cost := g.enforcer.ActualMicros(g.provider, g.model, u); cost > g.estimated {
-				actual, uncertain = &cost, false
+				actual, uncertain, used = &cost, false, &u
 			}
 		}
+	}
+	if recorder, ok := g.enforcer.(V2UsageRecorder); ok && used != nil {
+		recorder.RecordUsage(g.reservationID, *used)
 	}
 
 	if err := g.enforcer.SettleCall(ctx, g.reservationID, actual, uncertain); err != nil && g.logger != nil {

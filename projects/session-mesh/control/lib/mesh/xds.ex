@@ -130,6 +130,12 @@ defmodule Mesh.XDS do
           direct_response: %{status: 404},
           typed_per_filter_config: @disabled
         },
+        # Services mint charge tokens on the control port, never through here.
+        %{
+          match: %{prefix: "/.mesh/meter"},
+          direct_response: %{status: 404},
+          typed_per_filter_config: @disabled
+        },
         %{
           match: %{prefix: "/.mesh/"},
           route: %{cluster: opts[:control_cluster] || "mesh_control"},
@@ -321,6 +327,12 @@ defmodule Mesh.XDS do
           domains: ["*"]
           routes:
             - match: {prefix: "/.mesh/ext_authz"}
+              direct_response: {status: 404}
+              typed_per_filter_config:
+                envoy.filters.http.ext_authz:
+                  "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                  disabled: true
+            - match: {prefix: "/.mesh/meter"}
               direct_response: {status: 404}
               typed_per_filter_config:
                 envoy.filters.http.ext_authz:

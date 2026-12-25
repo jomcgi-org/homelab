@@ -27,6 +27,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/broker/config"
 	"github.com/jomcgi/homelab/projects/factory/broker/github"
 	"github.com/jomcgi/homelab/projects/factory/broker/grant"
+	"github.com/jomcgi/homelab/projects/factory/broker/meshmeter"
 	"github.com/jomcgi/homelab/projects/factory/broker/metrics"
 	"github.com/jomcgi/homelab/projects/factory/broker/relay"
 	"github.com/jomcgi/homelab/projects/factory/broker/toolmetrics"
@@ -147,11 +148,21 @@ func run(logger *slog.Logger) error {
 				return err
 			}
 			defer v2DB.Close()
-			settle = d.useV2Grants(&v2grants.Store{
+			store := &v2grants.Store{
 				DB:                    v2DB,
 				DefaultEstimateMicros: cfg.V2Grants.DefaultEstimateMicros,
 				Logger:                logger,
-			})
+			}
+			var grants v2Grants = store
+			if cfg.MeshMeter.Enabled() {
+				meter, err := meshmeter.New(cfg.MeshMeter, store, logger)
+				if err != nil {
+					return fmt.Errorf("mesh meter: %w", err)
+				}
+				defer meter.Close()
+				grants = meter
+			}
+			settle = d.useV2Grants(grants)
 		}
 		go d.adminVerifier.Run(ctx)
 		go d.verifier.Run(ctx)
@@ -193,19 +204,24 @@ func run(logger *slog.Logger) error {
 	return waitForServers(ctx, servers, errc, drainTime, settle)
 }
 
+// v2Grants owns each reservation until it is closed.
+type v2Grants interface {
+	relay.V2GrantEnforcer
+	Drain(context.Context) error
+}
+
 // useV2Grants makes the relays and the task pin route read the grants in
-// v2Store. At shutdown, settle gives the calls that have ended settleTime to
-// settle.
-func (d *deps) useV2Grants(v2Store *v2grants.Store) (settle func() error) {
-	d.relay.V2Grants = v2Store
+// v2. At shutdown, settle gives the calls that have ended settleTime to settle.
+func (d *deps) useV2Grants(v2 v2Grants) (settle func() error) {
+	d.relay.V2Grants = v2
 	if d.claude != nil {
-		d.claude.V2Grants = v2Store
+		d.claude.V2Grants = v2
 	}
-	d.taskPin = v2grants.TaskPinHandler(d.verifier, v2Store, d.taskPin)
+	d.taskPin = v2grants.TaskPinHandler(d.verifier, v2, d.taskPin)
 	return func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), settleTime)
 		defer cancel()
-		return v2Store.Drain(ctx)
+		return v2.Drain(ctx)
 	}
 }
 

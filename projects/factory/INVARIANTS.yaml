@@ -133,6 +133,7 @@ invariants:
 - id: FACT-12
   statement: Each actor has its own relay concurrency and spend limit.
   mechanism:
+  - projects/factory/broker/meshmeter/meter.go
   - projects/factory/broker/v2grants/store.go
   - projects/factory/broker/relay/v2grants.go
   test: //projects/factory/broker/v2grants:v2grants_test

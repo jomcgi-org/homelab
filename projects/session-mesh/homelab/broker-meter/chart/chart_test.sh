@@ -35,6 +35,18 @@ for required in \
 	fi
 done
 
+# An older image does not know the flag, so the default render omits it.
+if grep -Fq -- '--broker-callers' <<<"$rendered"; then
+	echo 'Default render must not pass --broker-callers' >&2
+	exit 1
+fi
+callers=$("$helm" template broker-meter "$chart" --namespace session-mesh --set-string "image.digest=$digest" \
+	--set-json 'tokenReview.brokerCallers=["one/broker","two/broker"]')
+if ! grep -Fq -- '"--broker-callers=one/broker,two/broker"' <<<"$callers"; then
+	echo 'Missing additional broker callers' >&2
+	exit 1
+fi
+
 if grep -Fq '.svc.''cluster.local' <<<"$rendered"; then
 	echo 'Use cluster-relative service names.' >&2
 	exit 1

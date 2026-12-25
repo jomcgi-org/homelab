@@ -53,6 +53,8 @@ py_test(
         "onepassword/Chart.yaml",
         "onepassword/templates/onepassword.yaml",
         "onepassword/values.yaml",
+        "resources/bridge-trust-sync.yaml",
+        "resources/bridge_trust_sync.py",
         "resources/kustomization.yaml",
         "resources/network-policy.yaml",
         "resources/rbac.yaml",

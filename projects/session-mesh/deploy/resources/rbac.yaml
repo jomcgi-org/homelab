@@ -53,3 +53,34 @@ subjects:
   - kind: ServiceAccount
     name: ate-bridge
     namespace: session-mesh
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: session-mesh-bridge-trust-sync
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+rules:
+  # RBAC cannot limit create to a name. The other verbs are.
+  - apiGroups: [certificates.k8s.io]
+    resources: [clustertrustbundles]
+    verbs: [create]
+  - apiGroups: [certificates.k8s.io]
+    resources: [clustertrustbundles]
+    resourceNames: [session-mesh-bridge-ca]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: session-mesh-bridge-trust-sync
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: session-mesh-bridge-trust-sync
+subjects:
+  - kind: ServiceAccount
+    name: session-mesh-bridge-trust-sync
+    namespace: session-mesh

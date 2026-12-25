@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -30,6 +31,8 @@ type credential struct {
 
 type principal struct{ role, holder string }
 
+var brokerCaller = regexp.MustCompile("^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)/([a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?)$")
+
 type podTokenVerifier interface {
 	verifyPodToken(ctx context.Context, raw string) (principal, error)
 }
@@ -47,15 +50,44 @@ type tokenReviewConfig struct {
 	audience       string
 	namespace      string
 	serviceAccount string
-	client         *http.Client
+	// brokerCallers adds "namespace/serviceaccount" pairs, comma separated.
+	brokerCallers string
+	client        *http.Client
 }
 
 type kubeTokenReviewVerifier struct {
 	url        string
 	bearerFile string
 	audience   string
-	wantUser   string
+	users      []string
 	client     *http.Client
+}
+
+// brokerUsers lists the ServiceAccounts that may hold leases. A malformed
+// entry stops the process, so a typo never drops or widens a caller.
+func (cfg tokenReviewConfig) brokerUsers() ([]string, error) {
+	if (cfg.namespace == "") != (cfg.serviceAccount == "") {
+		return nil, errors.New("--broker-namespace and --broker-service-account must be set together")
+	}
+	var pairs []string
+	if cfg.namespace != "" {
+		pairs = append(pairs, cfg.namespace+"/"+cfg.serviceAccount)
+	}
+	if cfg.brokerCallers != "" {
+		pairs = append(pairs, strings.Split(cfg.brokerCallers, ",")...)
+	}
+	if len(pairs) == 0 {
+		return nil, errors.New("--broker-callers or --broker-namespace and --broker-service-account are required")
+	}
+	var users []string
+	for _, pair := range pairs {
+		m := brokerCaller.FindStringSubmatch(pair)
+		if m == nil {
+			return nil, errors.New("invalid broker caller, want namespace/serviceaccount")
+		}
+		users = append(users, "system:serviceaccount:"+m[1]+":"+m[3])
+	}
+	return users, nil
 }
 
 func newKubeTokenReviewVerifier(cfg tokenReviewConfig) (*kubeTokenReviewVerifier, error) {
@@ -63,8 +95,12 @@ func newKubeTokenReviewVerifier(cfg tokenReviewConfig) (*kubeTokenReviewVerifier
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return nil, errors.New("invalid --kube-tokenreview-url")
 	}
-	if cfg.audience == "" || cfg.namespace == "" || cfg.serviceAccount == "" {
-		return nil, errors.New("--token-audience, --broker-namespace and --broker-service-account are required")
+	if cfg.audience == "" {
+		return nil, errors.New("--token-audience is required")
+	}
+	users, err := cfg.brokerUsers()
+	if err != nil {
+		return nil, err
 	}
 	client := cfg.client
 	if client == nil {
@@ -93,7 +129,7 @@ func newKubeTokenReviewVerifier(cfg tokenReviewConfig) (*kubeTokenReviewVerifier
 		url:        cfg.url,
 		bearerFile: cfg.bearerFile,
 		audience:   cfg.audience,
-		wantUser:   "system:serviceaccount:" + cfg.namespace + ":" + cfg.serviceAccount,
+		users:      users,
 		client:     client,
 	}, nil
 }
@@ -149,7 +185,7 @@ func (v *kubeTokenReviewVerifier) verifyPodToken(ctx context.Context, raw string
 	}
 	// Require the configured audience explicitly and reject status errors.
 	if !review.Status.Authenticated || review.Status.Error != "" ||
-		review.Status.User.Username != v.wantUser ||
+		!slices.Contains(v.users, review.Status.User.Username) ||
 		!slices.Contains(review.Status.Audiences, v.audience) {
 		return principal{}, status.Error(codes.Unauthenticated, "meter service credential required")
 	}

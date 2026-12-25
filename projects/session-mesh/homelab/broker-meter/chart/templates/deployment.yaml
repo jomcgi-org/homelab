@@ -48,6 +48,9 @@ spec:
             - {{ printf "--token-audience=%s" .Values.tokenReview.audience | quote }}
             - {{ printf "--broker-namespace=%s" .Values.tokenReview.brokerNamespace | quote }}
             - {{ printf "--broker-service-account=%s" .Values.tokenReview.brokerServiceAccount | quote }}
+            {{- with .Values.tokenReview.brokerCallers }}
+            - {{ printf "--broker-callers=%s" (join "," .) | quote }}
+            {{- end }}
             {{- if .Values.defaultAtespace }}
             - {{ printf "--default-atespace=%s" .Values.defaultAtespace | quote }}
             {{- end }}
