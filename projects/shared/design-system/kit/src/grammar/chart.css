@@ -1,0 +1,80 @@
+/* The neatline stands in the margin, so the drawing keeps the text edge. */
+.chart-plot {
+  margin-inline: calc(var(--out) * -1);
+  padding: calc(var(--u) * 4) calc(var(--out) - var(--rule-strong));
+  background: var(--surface);
+  border: var(--rule-strong) solid var(--ink);
+  outline: var(--rule) solid var(--line);
+  outline-offset: -6px;
+}
+
+/* Lines, from the back to the front: value line, axis, target, data. The focal
+   line has 1.5 times the weight of the target or more. */
+.gridline {
+  stroke: var(--hairline);
+}
+.baseline {
+  stroke: var(--edge);
+}
+.target {
+  stroke: var(--context);
+  stroke-width: 1.5px;
+  stroke-dasharray: 7 5;
+}
+.leader {
+  stroke: var(--ink2);
+}
+.series-line {
+  fill: none;
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.series-line[data-role="focal"] {
+  stroke: var(--focal);
+}
+.series-line[data-role="comparison"] {
+  stroke: var(--comparison);
+}
+.range {
+  fill: var(--tint-focal);
+}
+
+/* `ink` is a column that is not in focus, so it has the grey of context. */
+:is(.bar, .point)[data-role="focal"] {
+  fill: var(--focal);
+}
+.point[data-role="comparison"] {
+  fill: var(--comparison);
+}
+.bar[data-role="ink"] {
+  fill: var(--context);
+}
+
+/* Text is ink. A line of the paper around it keeps a mark off the letters. */
+.chart-svg text {
+  fill: var(--ink);
+  stroke: var(--surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+.chart-svg :is(.tick, .gap, .value) {
+  stroke-width: 2px;
+}
+.chart-svg:has(.range) .value {
+  stroke: none;
+}
+.chart-svg :is(.tick, .gap, .target-label) {
+  fill: var(--ink2);
+}
+.chart-svg :is(.note, .target-label) {
+  font: italic 400 0.9375rem / 1 var(--font-note);
+}
+.chart-svg .value[data-role="focal"] {
+  font-weight: 700;
+}
+.chart-svg .endpoint-label {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}

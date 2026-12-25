@@ -1,0 +1,56 @@
+/* Chart: a table that the script also draws. In a figure:
+
+   <table class="table" data-chart="line" data-focal="Rounds">
+     <caption>Median review rounds per merged PR, by week</caption>
+     <thead><tr><th scope="col">Week</th><th scope="col" class="num">Rounds</th></tr></thead>
+     <tbody>
+       <tr data-at="2026-11-16"><th scope="row">W47</th><td class="num">2.6</td></tr>
+       <tr><th scope="row"><time datetime="2026-11-23">23 Nov</time></th><td class="num">2.1</td></tr>
+     </tbody>
+   </table>
+
+   | data-chart | Draws                      | Attributes                        |
+   | ---------- | -------------------------- | --------------------------------- |
+   | line       | One line or two, by date   | data-target, data-target-label,   |
+   |            |                            | data-note-at (a row), data-note,  |
+   |            |                            | data-range="Low High" (columns)   |
+   | bars       | A column for each row      | data-focal-at (a row)             |
+
+   data-focal names the series that the claim is about. data-label on a head
+   is the name that the drawing prints, and two lines need it. data-unit
+   follows the last value of a line. Each row of a line has a date: a time
+   element, or data-at. A cell with no number is a gap, and its words stand in
+   the gap if they fit. The two columns of data-range make a band. Over 20
+   rows, a line prints its key values only, and no points.
+
+   Without script the reader gets the table. With script the table is for a
+   screen reader, and the drawing is hidden from it. A table that the script
+   cannot draw stays, and the console says why. */
+.chart {
+  position: relative;
+}
+.chart-table {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+/* The script measures the text, so its size is true. Only paper scales it. */
+.chart-svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.chart-svg text {
+  font-family: var(--font-text);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.chart-svg .tick {
+  font-size: 0.75rem;
+}
+.chart-svg .series-label[data-role="focal"] {
+  font-weight: 600;
+}
