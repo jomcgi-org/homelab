@@ -660,3 +660,27 @@ scrape_configs:
         target_label: pod
       - source_labels: [__meta_kubernetes_pod_node_name]
         target_label: node
+
+  # The spend ledger of the session mesh. The same network-policy.yaml holds
+  # the target ingress rule.
+  - job_name: broker-meter
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [session-mesh]
+        selectors:
+          - role: pod
+            label: app.kubernetes.io/name=broker-meter
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_container_port_number]
+        regex: metrics;9090
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node

@@ -37,6 +37,7 @@ groups:
           or absent(up{job="ate-ci-runner"})
           or absent(up{job="ate-filesystem"})
           or absent(up{job="atelet"})
+          or absent(up{job="broker-meter"})
           or absent(up{job="cnpg"})
           or absent(up{job="edge-proxy"})
           or absent(up{job="factory-broker"})

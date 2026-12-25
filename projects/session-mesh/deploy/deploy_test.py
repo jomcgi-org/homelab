@@ -118,9 +118,7 @@ def test_stage_3_live_applications_and_values():
             "serverName": "atenet-router.ate-system.svc",
             "caTrustBundle": {
                 "signerName": "servicedns.podcert.ate.dev/identity",
-                "labelSelector": {
-                    "matchLabels": {"podcert.ate.dev/canarying": "live"}
-                },
+                "labelSelector": {"matchLabels": {"podcert.ate.dev/canarying": "live"}},
             },
             "clientPodCertificate": {
                 "enabled": True,
@@ -206,7 +204,12 @@ def test_homelab_grants_only_direct_coordination_edges():
         assert target not in destinations, (sender, target)
         destinations.add(target)
         if (sender, target) == ("human_operator", "coder"):
-            assert sorted(rule["capabilities"]) == ["ask", "discover", "notify", "route"]
+            assert sorted(rule["capabilities"]) == [
+                "ask",
+                "discover",
+                "notify",
+                "route",
+            ]
         else:
             assert sorted(rule["capabilities"]) == ["ask", "discover", "notify"]
         if sender == "intsec":
@@ -530,7 +533,11 @@ def test_cilium_allows_only_internal_peers():
             edge: {("8080", "TCP")},
         },
         "ate-bridge": {mesh: {("50051", "TCP")}},
-        "broker-meter": {mesh: {("50052", "TCP")}, factory: {("50052", "TCP")}},
+        "broker-meter": {
+            mesh: {("50052", "TCP")},
+            factory: {("50052", "TCP")},
+            ("prometheus", name, "prometheus"): {("9090", "TCP")},
+        },
     }
     assert egress == {
         NAMESPACE: {
