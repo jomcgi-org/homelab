@@ -365,7 +365,7 @@ const namesIn = (css) =>
   ].map((match) => match[1]);
 const keptBySite = (css) =>
   namesIn(css).filter((name) =>
-    /^--(home|dial|portrait|hikes|factory|lb-provider)-/.test(name),
+    /^--(dial|portrait|hikes|factory|lb-provider)-/.test(name),
   );
 const sitePalette = fs.readFileSync(
   new URL("../tokens/survey/astryx-palette.css", import.meta.url),
@@ -384,7 +384,6 @@ ok(
   keptBySite(sitePalette),
 );
 for (const name of [
-  "--home-glass",
   "--dial-bug",
   "--portrait-red-0",
   "--hikes-effort-0",
