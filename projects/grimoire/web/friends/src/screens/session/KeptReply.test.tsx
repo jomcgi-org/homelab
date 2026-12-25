@@ -91,11 +91,7 @@ describe("kept private replies", () => {
     });
     const { user, backend, client } = open();
     await user.type(
-      await screen.findByRole(
-        "textbox",
-        { name: "Set the scene" },
-        { timeout: 2_000 },
-      ),
+      await screen.findByRole("textbox", { name: "Set the scene" }),
       text,
     );
     const nextSession = "66666666-6666-4666-8666-666666666666";
@@ -183,11 +179,7 @@ describe("kept private replies", () => {
             (row) => row.seq > Number(call.query.get("after") ?? 0),
           ),
       });
-      const message = await screen.findByRole(
-        "region",
-        { name: "Message" },
-        { timeout: 2_000 },
-      );
+      const message = await screen.findByRole("region", { name: "Message" });
       await within(message).findByText(recipientChanged);
       expect(
         (screen.getByLabelText("Set the scene") as HTMLTextAreaElement).value,
@@ -377,12 +369,10 @@ describe("kept private replies", () => {
     savedReply();
     const { user, backend } = open();
     // The first app mount also loads the lazy session route after identity.
-    await waitFor(
-      () =>
-        expect(
-          (screen.getByLabelText("Set the scene") as HTMLTextAreaElement).value,
-        ).toBe(text),
-      { timeout: 2_000 },
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Set the scene") as HTMLTextAreaElement).value,
+      ).toBe(text),
     );
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(backend.callsTo(operation)[0]?.body).toMatchObject({

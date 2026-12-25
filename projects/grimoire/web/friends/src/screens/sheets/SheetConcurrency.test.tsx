@@ -276,9 +276,7 @@ describe("Sheet changes in another tab", { timeout: 15_000 }, () => {
     expect(backend.callsTo(UPDATE)[0]?.body).toMatchObject({
       expected_updated_at: miraDraft.updated_at,
     });
-    await waitFor(() => expect(score("INT").value).toBe("18"), {
-      timeout: 2_000,
-    });
+    await waitFor(() => expect(score("INT").value).toBe("18"));
     expect(score("Level").value).toBe("4");
     expect(backend.callsTo(UPDATE)).toHaveLength(1);
     expect(

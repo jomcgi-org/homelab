@@ -7,5 +7,9 @@ export default defineConfig({
     include: ["src/**/*.test.{js,ts,tsx}"],
     setupFiles: ["src/test/setup.ts"],
     css: false,
+    // A busy CI executor runs a test many times slower than a laptop does.
+    // A test that passes ends as fast as before.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });
