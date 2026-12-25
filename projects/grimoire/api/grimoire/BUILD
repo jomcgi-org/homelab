@@ -1,6 +1,7 @@
 # gazelle:ignore
 load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
+load("//projects/shared/design-system/kit:blocks.bzl", "kit_block_test")
 
 py_library(
     name = "grimoire",
@@ -15,8 +16,11 @@ py_library(
             "postgres_fixture.py",
         ],
     ),
-    # join_landing.py reads the landing's browser script at import time.
-    data = ["//projects/grimoire/web/friends:join_landing_script"],
+    # join_landing.py reads the landing's style and browser script at import time.
+    data = [
+        "join_landing.css",
+        "//projects/grimoire/web/friends:join_landing_script",
+    ],
     imports = [".."],
     visibility = ["//projects/grimoire:__subpackages__"],
     deps = [
@@ -695,3 +699,10 @@ py_test(
         "onboarding_test",
     ]
 ]
+
+# The style of the join landing holds a block of the house kit. This test fails
+# when the block differs from the sources of the kit.
+kit_block_test(
+    name = "join_landing_style_block_test",
+    src = "join_landing.css",
+)
