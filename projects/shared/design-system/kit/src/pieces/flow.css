@@ -8,6 +8,22 @@
    The parts run from top to bottom. On a wide page they run from left to right
    and wrap. A boundary with more than three nodes keeps its own from top to
    bottom. */
+/* The look that a page with base.css gives these elements too. */
+:where(.flow) {
+  overflow-wrap: break-word;
+}
+:where(.flow, .group > ol) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+:where(.flow, .group, .node, .node-no, .edge, .edge > span) {
+  box-sizing: border-box;
+}
+:where(.flow li) {
+  text-wrap: pretty;
+}
+
 .flow,
 .group > ol {
   display: grid;

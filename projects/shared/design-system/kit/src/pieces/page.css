@@ -1,5 +1,31 @@
 /* Page shell and prose: main.page > section.section > div.section-head
    (h2, span.head-fact) + div.section-body. */
+/* The look that a page with base.css gives these elements too. */
+:where(.page) {
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+}
+:where(.page :is(h2, h3)) {
+  margin: 0;
+  text-wrap: balance;
+}
+:where(.section-body > :is(p, ul, ol):not([class])) {
+  box-sizing: border-box;
+  margin: 0;
+}
+:where(.section-body > p:not([class]), .section-body > :not([class]) > li) {
+  text-wrap: pretty;
+}
+:where(.section-body > :is(p, ul, ol):not([class]) a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.section-body > :is(p, ul, ol):not([class]) a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .page {
   --page-pad: max(var(--gutter), (100cqi - var(--page)) / 2);
   padding: 0 var(--page-pad) calc(var(--u) * 8);
@@ -14,7 +40,7 @@
   gap: calc(var(--u) * 1) calc(var(--u) * 3);
   margin-bottom: calc(var(--u) * 4);
 }
-h2 {
+.page h2 {
   font-family: var(--font-display);
   font-size: var(--h2-size);
   font-weight: 600;
@@ -23,7 +49,7 @@ h2 {
 .head-fact {
   color: var(--ink2);
 }
-h3 {
+.page h3 {
   font-size: var(--read-size);
   font-weight: 600;
   line-height: 1.35;

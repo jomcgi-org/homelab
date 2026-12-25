@@ -34,7 +34,7 @@
   content: "Sheet " var(--sheet) " \B7  ";
   color: var(--ink);
 }
-h1 {
+.hero h1 {
   grid-area: 2 / 1;
   margin-block: calc(var(--u) * 5) calc(var(--u) * 4);
 }
@@ -62,7 +62,7 @@ h1 {
   .hero::before {
     grid-row: 2 / 4;
   }
-  h1 {
+  .hero h1 {
     margin: calc(var(--u) * 9) calc(var(--u) * 8) calc(var(--u) * 4) 0;
   }
   .lede {

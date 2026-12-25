@@ -154,12 +154,12 @@ test("a block has each rule of its files, in the order of the kit", () => {
   );
 });
 
-test("without base, only page and hero lose a rule: the look of h1 to h3", () => {
+test("without base, a block loses the rules of base.css and no other rule", () => {
   const lost = (name) => cssOf(["base", name]).length - cssOf([name]).length;
+  assert.ok(lost("state") > 0);
   assert.deepEqual(
     others.filter((name) => lost(name) !== lost("state")),
-    // The action bar takes the properties of page.
-    ["page", "hero", "actionbar"],
+    [],
   );
 });
 

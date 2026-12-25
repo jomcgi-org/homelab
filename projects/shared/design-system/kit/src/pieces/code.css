@@ -2,6 +2,22 @@
    [role="region"][aria-labelledby] > code. The title can be left out, and then
    the pre takes an aria-label. The box shows 80 columns, and a longer line
    scrolls in it. */
+/* The look that a page with base.css gives these elements too. */
+:where(.code-box) {
+  overflow-wrap: break-word;
+}
+:where(.code, .code code) {
+  box-sizing: border-box;
+}
+:where(.code-title) {
+  margin: 0;
+  text-wrap: pretty;
+}
+:where(.code:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 /* In a grid the box can be narrower than its longest line. */
 .code-box {
   min-width: 0;
