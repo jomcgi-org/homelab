@@ -51,10 +51,11 @@ type bridge struct {
 // Index entries are snapshots. Only the name and atespace are lookup hints.
 // Every use of an actor checks the live UID, including after ResumeActor.
 type actor struct {
-	uid, space, name string
-	version          int64
-	state            ateapi.ActorState
-	parked           bool
+	uid, space, name            string
+	version                     int64
+	state                       ateapi.ActorState
+	activationUID, workerPodUID string
+	workerEpoch                 int64
 }
 
 var notFound = status.Error(codes.NotFound, "actor not found")
@@ -113,8 +114,16 @@ func (a actor) ref() *ateapi.ObjectRef {
 	return &ateapi.ObjectRef{Atespace: a.space, Name: a.name}
 }
 
-// This ATE API subset exposes the resource version as the activation fence.
-func (a actor) activation() string { return fmt.Sprintf("v%d", a.version) }
+func (a actor) activation() string {
+	if a.activationUID != "" {
+		return a.activationUID
+	}
+	// Older workers identify the running assignment by pod and epoch.
+	if a.active() && a.workerPodUID != "" {
+		return fmt.Sprintf("w:%s:%d", a.workerPodUID, a.workerEpoch)
+	}
+	return fmt.Sprintf("v%d", a.version)
+}
 
 func (a actor) active() bool {
 	return a.state == ateapi.ActorState_ACTOR_STATE_RUNNING || a.state == ateapi.ActorState_ACTOR_STATE_RESUMING
@@ -132,19 +141,24 @@ func validID(id string) bool {
 	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, "/\\")
 }
 
-func (b *bridge) remember(live *ateapi.Actor, ref *ateapi.ObjectRef, uid string, resumed bool) (actor, error) {
+func (b *bridge) remember(live *ateapi.Actor, ref *ateapi.ObjectRef, uid string) (actor, error) {
 	m := live.GetMetadata()
 	if !validID(m.GetUid()) || (uid != "" && m.Uid != uid) || m.Atespace != ref.Atespace || m.Name != ref.Name {
 		return actor{}, notFound
 	}
-	a := actor{uid: m.Uid, space: m.Atespace, name: m.Name, version: m.Version, state: live.GetStatus().GetState()}
+	assignment := live.GetStatus().GetWorkerAssignment()
+	a := actor{
+		uid: m.Uid, space: m.Atespace, name: m.Name, version: m.Version, state: live.GetStatus().GetState(),
+		activationUID: assignment.GetActorActivationUid(),
+		workerPodUID:  assignment.GetWorkerPodUid(),
+		workerEpoch:   assignment.GetWorkerEpoch(),
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if prev, ok := b.byUID[a.uid]; ok {
 		if prev.name != a.name || prev.space != a.space || prev.version > a.version {
 			return actor{}, notFound
 		}
-		a.parked = prev.parked && prev.version == a.version && !resumed
 	}
 	b.byUID[a.uid] = a
 	return a, nil
@@ -155,7 +169,7 @@ func (b *bridge) get(ctx context.Context, ref *ateapi.ObjectRef, uid string) (ac
 	if err != nil {
 		return actor{}, err
 	}
-	return b.remember(live, ref, uid, false)
+	return b.remember(live, ref, uid)
 }
 
 func (b *bridge) VerifyCaller(ctx context.Context, req *meshv1.VerifyCallerRequest) (*meshv1.VerifyCallerResponse, error) {
@@ -298,7 +312,7 @@ func (b *bridge) ResolveEndpoint(ctx context.Context, req *meshv1.ResolveEndpoin
 	if req.ActivationId != "" && req.ActivationId != a.activation() {
 		return nil, notFound
 	}
-	if a.parked || a.state == ateapi.ActorState_ACTOR_STATE_SUSPENDED {
+	if a.state == ateapi.ActorState_ACTOR_STATE_SUSPENDED {
 		return &meshv1.ResolveEndpointResponse{RuntimeBinding: a.binding(), Parked: true}, nil
 	}
 	if !a.active() {
@@ -341,25 +355,21 @@ func (b *bridge) activate(ctx context.Context, key string, fn func(context.Conte
 	}
 }
 
-// A fenced backend must check both fields atomically with the mutation.
-// The current ATE wire API only supports name-based ResumeActor.
-type fencedResumer interface {
-	ResumeIfCurrent(context.Context, *ateapi.ObjectRef, string, int64) (*ateapi.ResumeActorResponse, error)
-}
-
 func (b *bridge) resume(ctx context.Context, a actor) (actor, error) {
-	if a.active() && !a.parked {
-		return a, nil
-	}
-	backend, ok := b.control.(fencedResumer)
-	if !ok || a.uid == "" || a.version <= 0 {
+	if a.uid == "" || a.version <= 0 {
 		return actor{}, status.Error(codes.FailedPrecondition, "ATE resume requires UID and version preconditions")
 	}
-	resp, err := backend.ResumeIfCurrent(ctx, a.ref(), a.uid, a.version)
+	if a.active() {
+		return a, nil
+	}
+	resp, err := b.control.ResumeActor(ctx, &ateapi.ResumeActorRequest{
+		Actor:   a.ref(),
+		Options: &ateapi.ResumeActorRequest_Options{Version: a.version, Uid: a.uid},
+	})
 	if err != nil {
 		return actor{}, err
 	}
-	current, err := b.remember(resp.GetActor(), a.ref(), a.uid, true)
+	current, err := b.remember(resp.GetActor(), a.ref(), a.uid)
 	if err == nil && !current.active() {
 		return actor{}, status.Error(codes.Unavailable, "ATE actor is not active")
 	}
@@ -422,7 +432,7 @@ func (b *bridge) ensure(ctx context.Context, id string) (actor, error) {
 		}})
 		switch status.Code(createErr) {
 		case codes.OK:
-			a, err = b.remember(created, ref, "", false)
+			a, err = b.remember(created, ref, "")
 			if err == nil && a.active() {
 				return a, nil
 			}
@@ -438,8 +448,6 @@ func (b *bridge) ensure(ctx context.Context, id string) (actor, error) {
 	return b.resume(ctx, a)
 }
 
-// The control API has no SuspendActor. Park only this version in this
-// process. DeleteActor would destroy the durable route owner.
 func (b *bridge) Suspend(ctx context.Context, req *meshv1.SuspendRequest) (*meshv1.SuspendResponse, error) {
 	if req.TenantId != b.cfg.TenantID || req.ActivationId == "" {
 		return nil, notFound
@@ -448,12 +456,28 @@ func (b *bridge) Suspend(ctx context.Context, req *meshv1.SuspendRequest) (*mesh
 	if err != nil {
 		return nil, err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if a.activation() != req.ActivationId || a.version != b.byUID[a.uid].version {
+	if a.activation() != req.ActivationId {
 		return nil, notFound
 	}
-	a.parked = true
-	b.byUID[a.uid] = a
+	if a.state == ateapi.ActorState_ACTOR_STATE_SUSPENDED {
+		return &meshv1.SuspendResponse{}, nil
+	}
+	if a.uid == "" || a.version <= 0 {
+		return nil, status.Error(codes.FailedPrecondition, "ATE suspend requires UID and version preconditions")
+	}
+	resp, err := b.control.SuspendActor(ctx, &ateapi.SuspendActorRequest{
+		Actor: a.ref(),
+		Options: &ateapi.SuspendOptions{
+			Mode:    ateapi.DurabilityMode_DURABILITY_MODE_ASYNCHRONOUS,
+			Version: a.version,
+			Uid:     a.uid,
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := b.remember(resp.GetActor(), a.ref(), a.uid); err != nil {
+		return nil, err
+	}
 	return &meshv1.SuspendResponse{}, nil
 }

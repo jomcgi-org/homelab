@@ -54,11 +54,14 @@ func (testVerifier) Verify(_ context.Context, raw string) (actorjwt.Identity, er
 
 type fakeControl struct {
 	ateapi.UnimplementedControlServer
-	mu         sync.Mutex
-	actors     map[string]*ateapi.Actor
-	resumes    int
-	creates    int
-	resumeGate <-chan struct{}
+	mu           sync.Mutex
+	actors       map[string]*ateapi.Actor
+	resumes      int
+	suspends     int
+	suspendErr   error
+	resumeResult *ateapi.Actor
+	creates      int
+	resumeGate   <-chan struct{}
 }
 
 func (f *fakeControl) find(ref *ateapi.ObjectRef) (*ateapi.Actor, error) {
@@ -95,13 +98,29 @@ func (f *fakeControl) ListActors(_ context.Context, req *ateapi.ListActorsReques
 	return resp, nil
 }
 
-type guardedClient struct {
-	ateapi.ControlClient
-	backend *fakeControl
+func (f *fakeControl) SuspendActor(_ context.Context, req *ateapi.SuspendActorRequest) (*ateapi.SuspendActorResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.suspends++
+	a, err := f.find(req.Actor)
+	if err != nil {
+		return nil, err
+	}
+	if req.Options.GetMode() != ateapi.DurabilityMode_DURABILITY_MODE_ASYNCHRONOUS {
+		return nil, status.Error(codes.InvalidArgument, "expected asynchronous suspend")
+	}
+	if req.Options.GetUid() != a.Metadata.Uid || req.Options.GetVersion() != a.Metadata.Version {
+		return nil, status.Error(codes.Aborted, "stale actor")
+	}
+	if f.suspendErr != nil {
+		return nil, f.suspendErr
+	}
+	a.Metadata.Version++
+	a.Status = &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_SUSPENDED}
+	return &ateapi.SuspendActorResponse{Actor: proto.CloneOf(a)}, nil
 }
 
-func (g guardedClient) ResumeIfCurrent(ctx context.Context, ref *ateapi.ObjectRef, uid string, version int64) (*ateapi.ResumeActorResponse, error) {
-	f := g.backend
+func (f *fakeControl) ResumeActor(ctx context.Context, req *ateapi.ResumeActorRequest) (*ateapi.ResumeActorResponse, error) {
 	f.mu.Lock()
 	f.resumes++
 	gate := f.resumeGate
@@ -115,12 +134,15 @@ func (g guardedClient) ResumeIfCurrent(ctx context.Context, ref *ateapi.ObjectRe
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	a, err := f.find(ref)
+	a, err := f.find(req.Actor)
 	if err != nil {
 		return nil, err
 	}
-	if a.Metadata.Uid != uid || a.Metadata.Version != version {
-		return nil, status.Error(codes.FailedPrecondition, "stale actor")
+	if a.Metadata.Uid != req.Options.GetUid() || a.Metadata.Version != req.Options.GetVersion() {
+		return nil, status.Error(codes.Aborted, "stale actor")
+	}
+	if f.resumeResult != nil {
+		return &ateapi.ResumeActorResponse{Actor: proto.CloneOf(f.resumeResult)}, nil
 	}
 	a.Metadata.Version++
 	a.Status.State = ateapi.ActorState_ACTOR_STATE_RUNNING
@@ -171,7 +193,7 @@ func setup(t *testing.T, state ateapi.ActorState) (*bridge, *fakeControl) {
 		RouterBaseURL: "https://router.example/",
 		ZoneMap:       map[string]string{"dev": "coder"},
 		TemplateMap:   map[string]*ateapi.ObjectRef{"coder": {Atespace: "dev", Name: "base"}},
-	}, guardedClient{ateapi.NewControlClient(conn), f}, testVerifier{})
+	}, ateapi.NewControlClient(conn), testVerifier{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,9 +288,12 @@ func TestRequireFencedResume(t *testing.T) {
 		_, err := b.EnsureActor(t.Context(), &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: id})
 		requireCode(t, err, codes.NotFound)
 	}
-	b.control = b.control.(guardedClient).ControlClient
-	_, err := b.EnsureActor(t.Context(), &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: "u1"})
-	requireCode(t, err, codes.FailedPrecondition)
+	for _, a := range []actor{{uid: "u1"}, {version: 7}} {
+		_, err := b.resume(t.Context(), a)
+		requireCode(t, err, codes.FailedPrecondition)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.creates != 0 || f.resumes != 0 {
 		t.Fatal("unfenced mutation")
 	}
@@ -286,7 +311,55 @@ func TestResumeRejectsReplacementOrNewVersion(t *testing.T) {
 		f.actors["worker"].Metadata = m
 		f.mu.Unlock()
 		_, err := b.resume(t.Context(), a)
-		requireCode(t, err, codes.FailedPrecondition)
+		requireCode(t, err, codes.Aborted)
+	}
+}
+
+func TestResumeChecksReturnedActor(t *testing.T) {
+	for _, tc := range []struct {
+		uid   string
+		state ateapi.ActorState
+		want  codes.Code
+	}{
+		{"replacement", ateapi.ActorState_ACTOR_STATE_RUNNING, codes.NotFound},
+		{"u1", ateapi.ActorState_ACTOR_STATE_SUSPENDED, codes.Unavailable},
+	} {
+		b, f := setup(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED)
+		f.mu.Lock()
+		f.resumeResult = &ateapi.Actor{
+			Metadata: &ateapi.ResourceMetadata{Atespace: "dev", Name: "worker", Uid: tc.uid, Version: 8},
+			Status:   &ateapi.ActorStatus{State: tc.state},
+		}
+		f.mu.Unlock()
+		_, err := b.Wake(t.Context(), &meshv1.WakeRequest{TenantId: "homelab", ActorUid: "u1", ActivationId: "v7"})
+		requireCode(t, err, tc.want)
+	}
+}
+
+func TestAssignmentActivation(t *testing.T) {
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	for _, tc := range []struct {
+		state           ateapi.ActorState
+		pod, activation string
+		epoch           int64
+		want            string
+	}{
+		{ateapi.ActorState_ACTOR_STATE_RUNNING, "pod", "activation", 3, "activation"},
+		{ateapi.ActorState_ACTOR_STATE_RUNNING, "pod", "", 3, "w:pod:3"},
+		{ateapi.ActorState_ACTOR_STATE_RESUMING, "pod", "", 4, "w:pod:4"},
+		{ateapi.ActorState_ACTOR_STATE_SUSPENDED, "pod", "", 4, "v7"},
+		{ateapi.ActorState_ACTOR_STATE_RUNNING, "", "", 4, "v7"},
+	} {
+		f.mu.Lock()
+		f.actors["worker"].Status = &ateapi.ActorStatus{
+			State:            tc.state,
+			WorkerAssignment: &ateapi.WorkerAssignment{WorkerPodUid: tc.pod, WorkerEpoch: tc.epoch, ActorActivationUid: tc.activation},
+		}
+		f.mu.Unlock()
+		ep, err := b.ResolveEndpoint(t.Context(), &meshv1.ResolveEndpointRequest{TenantId: "homelab", ActorUid: "u1"})
+		if err != nil || ep.GetRuntimeBinding().GetActivationId() != tc.want {
+			t.Fatalf("assignment %+v: got %v, %v", tc, ep, err)
+		}
 	}
 }
 
@@ -427,25 +500,44 @@ func TestEnsureActorWithoutTemplate(t *testing.T) {
 }
 
 func TestSuspendFencesActivationAndKeepsRoute(t *testing.T) {
-	b, _ := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
-	ctx := t.Context()
-	stop := &meshv1.SuspendRequest{TenantId: "homelab", ActorUid: "u1", ActivationId: "v7"}
-	if _, err := b.Suspend(ctx, stop); err != nil {
-		t.Fatal(err)
-	}
-	resolve := &meshv1.ResolveEndpointRequest{TenantId: "homelab", ActorUid: "u1"}
-	ep, err := b.ResolveEndpoint(ctx, resolve)
-	if err != nil || !ep.Parked || ep.UpstreamUri != "" {
-		t.Fatalf("parked endpoint: %v, %v", ep, err)
-	}
-	route := &meshv1.LookupRouteRequest{TenantId: "homelab", RouteId: "u1"}
-	before, err := b.LookupRoute(ctx, route)
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	other, err := newBridge(b.cfg, b.control, testVerifier{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wake := &meshv1.WakeRequest{TenantId: "homelab", ActorUid: "u1", ActivationId: "v7"}
-	res, err := b.Wake(ctx, wake)
-	if err != nil || res.RuntimeBinding.ActivationId != "v8" || res.RuntimeBinding.ActorUid != "u1" {
+	f.mu.Lock()
+	f.actors["worker"].Status.WorkerAssignment = &ateapi.WorkerAssignment{WorkerPodUid: "pod", WorkerEpoch: 3}
+	f.mu.Unlock()
+	ctx := t.Context()
+	resolve := &meshv1.ResolveEndpointRequest{TenantId: "homelab", ActorUid: "u1"}
+	ep, err := other.ResolveEndpoint(ctx, resolve)
+	if err != nil || ep.Parked || ep.RuntimeBinding.ActivationId != "w:pod:3" {
+		t.Fatalf("initial endpoint: %v, %v", ep, err)
+	}
+	stop := &meshv1.SuspendRequest{TenantId: "homelab", ActorUid: "u1"}
+	for _, stale := range []string{"", "v7", "w:pod:2"} {
+		stop.ActivationId = stale
+		_, err := b.Suspend(ctx, stop)
+		requireCode(t, err, codes.NotFound)
+	}
+	stop.ActivationId = "w:pod:3"
+	_, err = b.Suspend(ctx, stop)
+	requireCode(t, err, codes.OK)
+	ep, err = other.ResolveEndpoint(ctx, resolve)
+	if err != nil || !ep.Parked || ep.UpstreamUri != "" || ep.RuntimeBinding.ActivationId != "v8" {
+		t.Fatalf("parked endpoint on second bridge: %v, %v", ep, err)
+	}
+	_, err = other.Suspend(ctx, stop)
+	requireCode(t, err, codes.NotFound)
+	stop.ActivationId = "v8"
+	_, err = other.Suspend(ctx, stop)
+	requireCode(t, err, codes.OK)
+	route := &meshv1.LookupRouteRequest{TenantId: "homelab", RouteId: "u1"}
+	before, err := b.LookupRoute(ctx, route)
+	requireCode(t, err, codes.OK)
+	wake := &meshv1.WakeRequest{TenantId: "homelab", ActorUid: "u1", ActivationId: "v8"}
+	res, err := other.Wake(ctx, wake)
+	if err != nil || res.RuntimeBinding.ActivationId != "v9" || res.RuntimeBinding.ActorUid != "u1" {
 		t.Fatalf("wake: %v, %v", res, err)
 	}
 	_, err = b.Suspend(ctx, stop)
@@ -453,12 +545,30 @@ func TestSuspendFencesActivationAndKeepsRoute(t *testing.T) {
 	_, err = b.Wake(ctx, wake)
 	requireCode(t, err, codes.NotFound)
 	ep, err = b.ResolveEndpoint(ctx, resolve)
-	if err != nil || ep.Parked || ep.RuntimeBinding.ActivationId != "v8" {
+	if err != nil || ep.Parked || ep.RuntimeBinding.ActivationId != "v9" {
 		t.Fatalf("stale suspend changed live endpoint: %v, %v", ep, err)
 	}
 	after, err := b.LookupRoute(ctx, route)
 	if err != nil || !proto.Equal(before, after) {
 		t.Fatalf("route changed: %v -> %v, %v", before, after, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.suspends != 1 || f.resumes != 1 {
+		t.Fatalf("got %d suspends and %d resumes", f.suspends, f.resumes)
+	}
+}
+
+func TestSuspendRejectedByATE(t *testing.T) {
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	f.mu.Lock()
+	f.suspendErr = status.Error(codes.Aborted, "actor changed during suspend")
+	f.mu.Unlock()
+	_, err := b.Suspend(t.Context(), &meshv1.SuspendRequest{TenantId: "homelab", ActorUid: "u1", ActivationId: "v7"})
+	requireCode(t, err, codes.Aborted)
+	ep, err := b.ResolveEndpoint(t.Context(), &meshv1.ResolveEndpointRequest{TenantId: "homelab", ActorUid: "u1"})
+	if err != nil || ep.Parked {
+		t.Fatalf("rejected suspend changed endpoint: %v, %v", ep, err)
 	}
 }
 
