@@ -20,6 +20,8 @@ export const TINTS = {
 };
 export const TINT_SHARE = 0.08;
 export const FILLS = ["focal", "comparison", "third"];
+// The marks that focal must stand out from (gate 13).
+export const LADDER = ["context", "edge", "hairline"];
 
 export const tintsOf = (roles) =>
   Object.fromEntries(
@@ -70,6 +72,9 @@ export const GATES = {
   10: "Constancy across themes",
   11: "Text on tints",
   12: "Overprint of focal and comparison",
+  13: "Hierarchy: focal stands out most",
+  14: "Context marks",
+  15: "The interface is ink",
 };
 
 const PLANES = [
@@ -80,17 +85,21 @@ const PLANES = [
   ["onHighlight", "highlight", 4.5, 7],
 ];
 
-// Record: { view, theme, gate, name, roles, value, min, max, target, status }.
+// Record: { view, theme, gate, name, roles, value, min, over, max, target,
+// status }. A value may equal `min`, and it must be greater than `over`.
 // status: pass | fail (hard) | warn (under a target) | exception | info
 export function check(view) {
   const out = [];
   for (const theme of THEMES) {
     const t = view[theme];
     const add = (gate, name, roles, value, rule = {}) => {
-      const low = rule.min !== undefined && value < rule.min;
+      const low =
+        (rule.min !== undefined && value < rule.min) ||
+        (rule.over !== undefined && value <= rule.over);
       const high = rule.max !== undefined && value > rule.max;
       const status =
         rule.min === undefined &&
+        rule.over === undefined &&
         rule.max === undefined &&
         rule.target === undefined
           ? "info"
@@ -228,6 +237,26 @@ export function check(view) {
         contrast(over, t.surface),
       );
     }
+
+    // The solver repairs nothing for gates 13 to 15: a failure stops solve.mjs.
+    for (const g of ["ground", "surface"]) {
+      const focal = distance(t.focal, t[g]);
+      add(13, `focal to ${g}`, ["focal", g], focal);
+      for (const r of LADDER)
+        add(
+          13,
+          `focal over ${r} on ${g}`,
+          ["focal", r, g],
+          focal - distance(t[r], t[g]),
+          { over: 0 },
+        );
+    }
+    on(14, "context", ["ground", "surface"], 3);
+    on(14, "context", ["band"], undefined);
+    for (const role of ["action", "select", "focus"])
+      add(15, `${role} to ink`, [role, "ink"], distance(t[role], t.ink), {
+        max: 0,
+      });
   }
   return out;
 }
@@ -237,25 +266,16 @@ export function soft(view) {
   return THEMES.map((theme) => {
     const t = view[theme];
     const cr = (r) => contrast(t[r], t.ground);
-    const de = (r) => distance(t[r], t.ground);
-    const ladder = ["line", "edge", "hairline"];
     return {
       view: view.id,
       theme,
       wcag: {
         focal: cr("focal"),
-        line: cr("line"),
+        context: cr("context"),
         edge: cr("edge"),
         hairline: cr("hairline"),
       },
-      oklab: {
-        focal: de("focal"),
-        line: de("line"),
-        edge: de("edge"),
-        hairline: de("hairline"),
-      },
-      wcagPass: ladder.every((r) => cr("focal") > cr(r)),
-      oklabPass: ladder.every((r) => de("focal") > de(r)),
+      wcagPass: LADDER.every((r) => cr("focal") > cr(r)),
       focalToBad: distance(t.focal, t.bad),
       inkGap: cr("ink") - cr("ink2"),
       ink: cr("ink"),

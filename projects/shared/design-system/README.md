@@ -49,15 +49,16 @@ content changes. It repairs a value in this order:
 
 1. If a base value fails on its ground, it moves that value: the nearest
    colour that passes, first by lightness, then by chroma, then by hue within
-   6 degrees. It never moves `ground`, `surface`, `band` or `inverse`.
+   6 degrees. It never moves `ground`, `surface`, `band`, `inverse` or
+   `context`.
 2. If `focal` and `comparison` are too close, it moves one of them. It prefers
    the move that keeps the text on that plane, then the shorter move.
 3. If text on a plane is under 4.5:1, it takes the ink or the paper of the
    direction. It takes pure black or white only when neither reaches 4.5:1.
 
-It does not move the hues of a colourway, and it does not repair text on a
-tint (gate 11) or `overprint` (gate 12). If a gate still fails, it prints each
-failing measurement, writes nothing and exits with code 1.
+It does not move the hues of a colourway, and it repairs nothing for gates 11
+to 15. If a gate still fails, it prints each failing measurement, writes
+nothing and exits with code 1.
 
 ## Roles
 
@@ -71,12 +72,19 @@ line about each role.
 | Ink | `ink`, `ink2`, `onInverse`, `onInverse2`, `onHighlight` |
 | Lines | `line`, `edge`, `hairline` |
 | State | `good`, `bad`, `warn` |
-| Data | `focal`, `comparison`, `third`, and `onFocal`, `onComparison`, `onThird` for the text on them |
+| Data | `focal`, `comparison`, `third`, and `onFocal`, `onComparison`, `onThird` for the text on them; `context` |
 | Interface | `action`, `onAction`, `select`, `focus` |
 | Derived | `tintFocal`, `tintComparison`, `tintThird`, `overprint` |
 
 The interface is ink, so `action`, `select` and `focus` have the value of
 `ink`. Colour appears only in data.
+
+`context` is the grey for data marks that are not the focus: a context series,
+a target or threshold line, a hollow mark, or a fourth chart category. `line`
+is the grey for control edges, such as an input border. On the light ground,
+`line` stands out more than the `focal` of each listed colourway, so do not
+draw a data mark in it. Put `context` marks on `ground` or `surface`: on the
+light `band` they are under 3:1.
 
 `solve.mjs` computes the derived roles. A tint is its hue at 8% over the
 ground. `overprint` fills the part of a column that two series share. Its hue
@@ -119,14 +127,17 @@ Contrast is WCAG 2.x. Distance is Euclidean in OKLab. Hue and chroma are OKLCH.
 | 10 | Hue change of a data role between light and dark | 20 degrees at most |
 | 11 | Text ink and status words on each tint | `ink` 7:1, `ink2` 5:1, status 4.5:1 |
 | 12 | Distance from `overprint` to `focal` and to `comparison`, for each vision type | 0.10 |
+| 13 | Hierarchy on `ground` and on `surface`: the distance of `focal` from the background, minus the distance of `context`, `edge` and `hairline` | Over 0 |
+| 14 | `context` on `ground` and `surface` | 3:1 |
+| 15 | Distance from `action`, `select` and `focus` to `ink` | 0: the same value |
 
 A warning does not fail a run. Three targets give one: `onHighlight` under 7:1,
 `focal` to `comparison` under 0.14 in normal vision, and `third` under 0.04
 from its nearest hue.
 
-The report also has soft gates. The main one is hierarchy: `focal` stands out
-from the ground more than `line`, `edge` and `hairline` do. The four colourways
-miss it on the light ground. It does not fail a run.
+The report also has soft gates, which do not fail a run. One is hierarchy by
+WCAG contrast, the measure before gate 13. The four colourways miss it on the
+light ground.
 
 `emit.mjs` also fails when a light data hue is under 3:1 on opaque white, which
 is the ground of a Discord image.
@@ -142,7 +153,7 @@ is the ground of a Discord image.
 | `astryx-palette.css` | `jomcgi.dev`, in the names of its `palette.css` |
 | `vega-lite.json` | Inline Discord charts |
 | `mermaid.json` | Inline Discord diagrams |
-| `t3-bridge.css` | HTML in a chat host, which owns the ground and the neutrals |
+| `t3-bridge.css` | HTML in a chat host, which owns the ground, the text and the states |
 | `tokens.flat.json` | A host that injects role values as data |
 
 ## CI checks

@@ -82,6 +82,7 @@ const HOUSE = [
   ["focal", "focal", "new; replaces --s1"],
   ["comparison", "comparison", "new; replaces --s2"],
   ["third", "third", "new; replaces --s3"],
+  ["context", "context", "new; context series, target line, hollow mark"],
 ];
 const HOUSE_GONE = [
   [
@@ -93,7 +94,7 @@ const HOUSE_GONE = [
   ["--housing, --panel-muted, --group", "--band"],
   [
     "--line (a hairline today)",
-    "--hairline; in the canonical set --line is the 3:1 context line",
+    "--hairline; in the canonical set --line is the 3:1 control edge",
   ],
 ];
 
@@ -119,7 +120,7 @@ const ASTRYX = [
   ["lb-provider-2", "comparison"],
   ["lb-provider-3", "third"],
   ["factory-review", "ink", "blue today; the state's shape and word carry it"],
-  ["factory-stopped", "line"],
+  ["factory-stopped", "context", "a hollow mark in the issue grid"],
   ["dial-bug", "focal"],
   ["dial-edge", "edge"],
   ["home-edge", "edge"],
@@ -127,6 +128,7 @@ const ASTRYX = [
   ["home-glass", "inverse", "fixed dark today; inverse may flip"],
   ["home-glass-text", "onInverse"],
   ["home-glass-dim", "onInverse2"],
+  ["color-context", "context", "new; context series, target line, hollow mark"],
 ];
 const ASTRYX_NONE = [
   [
@@ -188,7 +190,7 @@ const pieText = (t) =>
     .map((hex) => [
       hex,
       Math.min(
-        ...[t.focal, t.comparison, t.third, t.line].map((s) =>
+        ...[t.focal, t.comparison, t.third, t.context].map((s) =>
           contrast(hex, s),
         ),
       ),
@@ -243,7 +245,7 @@ function vegaLite(t) {
     area: { color: focal, opacity: 0.8 },
     arc: { stroke: up(WHITE), strokeWidth: 2 },
     range: {
-      category: [focal, up(t.comparison), up(t.third), up(t.line)],
+      category: [focal, up(t.comparison), up(t.third), up(t.context)],
       ramp: [up(t.tintFocal), focal],
       heatmap: [up(t.tintFocal), focal],
       diverging: [focal, up(t.hairline), up(t.comparison)],
@@ -278,7 +280,7 @@ function mermaid(t) {
       pie1: v.focal,
       pie2: v.comparison,
       pie3: v.third,
-      pie4: v.line,
+      pie4: v.context,
       pieStrokeColor: up(WHITE),
       pieStrokeWidth: 2,
       pieOuterStrokeWidth: 0,
@@ -311,15 +313,16 @@ const bridgeCss = (
    ${stamp}
 
    The host owns the ground here: the frame sits inside its message column, so
-   this file sets no page background and takes every neutral and state from the
-   host's theme variables. Only the data hues come from the direction. They are
-   gated against this direction's own grounds, so re-run gate 4 (3:1) against
-   the host's --background before use. */
+   this file sets no page background and takes text, hairlines, the focus ring
+   and states from the host's theme variables. Only the data colours come from
+   the direction: the hues, and the grey for context marks. They are gated
+   against this direction's own grounds, so re-run gates 4 and 14 (3:1) and
+   gate 13 (hierarchy) against the host's --background before use. */
 :root {
 ${Object.entries(BRIDGE)
   .map(([role, host]) => `  ${kebab(role)}: var(--${host});`)
   .join("\n")}
-${decls(d, FILLS)}
+${decls(d, [...FILLS, "context"])}
 }
 `;
 

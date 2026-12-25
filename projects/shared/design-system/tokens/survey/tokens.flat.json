@@ -55,6 +55,10 @@
     "light": "#23804e",
     "dark": "#4ab47f"
   },
+  "context": {
+    "light": "#838f9d",
+    "dark": "#7f8fa6"
+  },
   "onFocal": {
     "light": "#ffffff",
     "dark": "#0d1420"
