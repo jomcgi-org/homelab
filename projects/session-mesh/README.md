@@ -88,6 +88,18 @@ Set `envoySidecar.xffNumTrustedHops` to the number of proxies in front of Envoy 
 For browser sign-in, set the `wedges.ingress.oidc*` URLs, `oidcClientId` and `oidcClientSecretName`.
 For a provider behind a private CA, set `oidcCaTrustBundleName` to a ClusterTrustBundle.
 
+### Route sandboxes through a shared mTLS router
+
+Use these values when the runtime returns one `https` router URL for all actors.
+
+1. Set `wedges.ingress.upstreamTargetHeader` to the header that names the target actor.
+   The proxy removes a caller's value and sends the `runtime_ref` of the verified binding. It answers 502 when the binding has none.
+2. Enable `wedges.ingress.upstreamTls` and select one CA source: `caTrustBundle.name`, `caTrustBundle.signerName` or `caSecretName`.
+3. For a client certificate, enable `clientPodCertificate` with its `signerName`, or set `clientSecretName` to a Secret with `tls.crt` and `tls.key`.
+4. If the certificate does not name the URL's host, set `upstreamTls.serverName`.
+
+The proxy reads the files on each connection, so rotation needs no restart. A missing or malformed file gives 502.
+
 ### Configure regional Secrets
 
 In `mesh-dist-tls`, supply the shared cookie and the TLS files listed above.

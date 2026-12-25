@@ -26,7 +26,9 @@ defmodule Mesh.Config do
                 auth_host: "auth.localhost",
                 mesh_issuer: "mesh",
                 local_dev_only: false,
-                lease_ttl_ms: 20_000
+                lease_ttl_ms: 20_000,
+                upstream_target_header: nil,
+                upstream_tls: %{ca_file: nil, cert_file: nil, key_file: nil, server_name: nil}
               }
             },
             extensions: %{
@@ -69,6 +71,11 @@ defmodule Mesh.Config do
             audit: %{fail_closed_actions: [:policy_reload, :explain, :admin]},
             http: %{enabled: true, port: 4000, ip: {127, 0, 0, 1}}
 
+  # Headers that carry HTTP framing, credentials or the mesh's own claims.
+  @reserved_headers ~w(host connection keep-alive te trailer transfer-encoding upgrade expect
+                       authorization cookie set-cookie forwarded via traceparent tracestate baggage)
+  @reserved_header_prefixes ~w(content- proxy- sec- x-forwarded- x-mesh-)
+
   @type t :: %__MODULE__{}
 
   @spec default() :: t()
@@ -105,6 +112,8 @@ defmodule Mesh.Config do
             {not ingress.local_dev_only or
                String.ends_with?(ingress.sandbox_domain, ".localhost"),
              "local_dev_only requires a .localhost sandbox domain"},
+            {is_nil(ingress.upstream_tls.key_file) or is_binary(ingress.upstream_tls.cert_file),
+             "ingress.upstream_tls.key_file requires cert_file"},
             {lease.refresh_ms < lease.ttl_ms, "rate_lease.refresh_ms must be below ttl_ms"},
             {cluster.net_ticktime_ms < lease.ttl_ms, "net_ticktime_ms must be below ttl_ms"},
             {lease.ttl_ms < cluster.revocation_bound_ms,
@@ -179,9 +188,24 @@ defmodule Mesh.Config do
 
   defp field("wedges.ingress.mode", value, _), do: enum(value, [:ext_authz, :rds])
 
+  defp field("wedges.ingress.upstream_target_header", "", _), do: {:ok, nil}
+
+  defp field("wedges.ingress.upstream_target_header", value, _) when is_binary(value) do
+    name = String.downcase(value, :ascii)
+
+    valid =
+      Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,63}\z/, name) and name not in @reserved_headers and
+        not String.starts_with?(name, @reserved_header_prefixes)
+
+    check(name, valid)
+  end
+
   defp field(path, value, _)
-       when path in ["wedges.ingress.sandbox_domain", "wedges.ingress.auth_host"] and
-              is_binary(value) do
+       when path in [
+              "wedges.ingress.sandbox_domain",
+              "wedges.ingress.auth_host",
+              "wedges.ingress.upstream_tls.server_name"
+            ] and is_binary(value) do
     labels = String.split(value, ".")
 
     valid =

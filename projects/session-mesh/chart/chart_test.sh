@@ -224,6 +224,84 @@ grep -A4 'name: IDP_SECRET$' <<<"$oidc_env" | grep -F 'key: "secret"' >/dev/null
 expect_failure 'wedges.ingress.oidcTokenUrl is required when OIDC is configured' "${oidc_values[@]}" \
 	--set-string wedges.ingress.oidcTokenUrl=
 
+# An older image rejects unknown keys, so the upstream settings must not render by default.
+[[ $defaults != *upstream_target_header* && $defaults != *upstream_tls* && $defaults != *upstream-c* ]]
+[[ $defaults != *podCertificate* && $oidc != *upstream_t* && $oidc != *upstream-c* ]]
+target=$("$helm" template test "$chart" --set wedges.ingress.enabled=true \
+	--set wedges.ingress.upstreamTargetHeader=x-target-actor)
+[[ $target == *'        upstream_target_header: "x-target-actor"'* && $target != *upstream_tls* ]]
+[[ $target != *upstream-c* ]]
+
+upstream_ca=(--set wedges.ingress.enabled=true --set wedges.ingress.upstreamTls.enabled=true)
+upstream_signer=("${upstream_ca[@]}" --set wedges.ingress.upstreamTls.caTrustBundle.signerName=example.org/serving)
+upstream=$("$helm" template test "$chart" "${upstream_signer[@]}" \
+	--set wedges.ingress.upstreamTargetHeader=x-target-actor \
+	--set wedges.ingress.upstreamTls.serverName=router.example.org \
+	--set-string 'wedges.ingress.upstreamTls.caTrustBundle.labelSelector.matchLabels.example\.org/state=live' \
+	--set wedges.ingress.upstreamTls.clientPodCertificate.enabled=true \
+	--set wedges.ingress.upstreamTls.clientPodCertificate.signerName=example.org/identity)
+upstream_secret=$("$helm" template test "$chart" "${upstream_ca[@]}" \
+	--set wedges.ingress.upstreamTls.caSecretName=router-ca --set wedges.ingress.upstreamTls.caSecretKey=root.pem \
+	--set wedges.ingress.upstreamTls.clientSecretName=router-client)
+upstream_named=$("$helm" template test "$chart" "${upstream_ca[@]}" \
+	--set wedges.ingress.upstreamTls.caTrustBundle.name=router-bundle)
+upstream_all=$("$helm" template test "$chart" "${upstream_signer[@]}")
+for line in 'upstream_target_header: "x-target-actor"' \
+	'  ca_file: /var/run/mesh-upstream-ca/trust-bundle.pem' \
+	'  cert_file: /var/run/mesh-upstream-cert/credential-bundle.pem' \
+	'  server_name: "router.example.org"'; do
+	[[ $(grep -Fxc "        $line" <<<"$upstream") == 1 ]]
+done
+[[ $upstream != *key_file* && $upstream_secret != *server_name* && $upstream_named != *cert_file* ]]
+[[ $upstream_secret == *'ca_file: /var/run/mesh-upstream-ca/ca.crt'* ]]
+[[ $upstream_secret == *'cert_file: /var/run/mesh-upstream-cert/tls.crt'* ]]
+[[ $upstream_secret == *'key_file: /var/run/mesh-upstream-cert/tls.key'* ]]
+[[ $upstream_named != *upstream-cert* && $upstream_secret != *trust-bundle* ]]
+if [[ -n ${YQ_BIN:-} ]]; then
+	"$YQ_BIN" -e 'select(.kind == "StatefulSet") | .spec.template.spec | (
+		(.containers[0].volumeMounts[] | select(.name == "upstream-ca") |
+			(.mountPath == "/var/run/mesh-upstream-ca" and .readOnly == true)) and
+		(.containers[0].volumeMounts[] | select(.name == "upstream-cert") |
+			(.mountPath == "/var/run/mesh-upstream-cert" and .readOnly == true)) and
+		(.volumes[] | select(.name == "upstream-ca") | .projected.sources[0].clusterTrustBundle |
+			(.signerName == "example.org/serving" and .path == "trust-bundle.pem" and
+			.labelSelector.matchLabels."example.org/state" == "live" and (has("name") | not))) and
+		(.volumes[] | select(.name == "upstream-cert") | .projected.sources[0].podCertificate |
+			(.signerName == "example.org/identity" and .keyType == "ECDSAP384" and
+			.credentialBundlePath == "credential-bundle.pem"))
+	)' <<<"$upstream" >/dev/null
+	"$YQ_BIN" -e 'select(.kind == "StatefulSet") | .spec.template.spec | (
+		(.volumes[] | select(.name == "upstream-ca") | .secret |
+			(.secretName == "router-ca" and .items[0].key == "root.pem" and .items[0].path == "ca.crt")) and
+		(.volumes[] | select(.name == "upstream-cert") | .secret |
+			(.secretName == "router-client" and (.items | length) == 2 and
+			.items[0].path == "tls.crt" and .items[1].path == "tls.key"))
+	)' <<<"$upstream_secret" >/dev/null
+	"$YQ_BIN" -e 'select(.kind == "StatefulSet") | .spec.template.spec.volumes[] |
+		select(.name == "upstream-ca") | .projected.sources[0].clusterTrustBundle |
+		(.name == "router-bundle" and (has("signerName") | not) and (has("labelSelector") | not))
+	' <<<"$upstream_named" >/dev/null
+	"$YQ_BIN" -e 'select(.kind == "StatefulSet") | .spec.template.spec.volumes[] |
+		select(.name == "upstream-ca") | .projected.sources[0].clusterTrustBundle |
+		(has("labelSelector") and (.labelSelector | length) == 0)
+	' <<<"$upstream_all" >/dev/null
+fi
+expect_failure 'upstreamTls.enabled requires wedges.ingress.enabled' \
+	--set wedges.ingress.upstreamTls.enabled=true --set wedges.ingress.upstreamTls.caSecretName=router-ca
+expect_failure 'needs exactly one of' "${upstream_ca[@]}"
+expect_failure 'needs exactly one of' "${upstream_signer[@]}" --set wedges.ingress.upstreamTls.caSecretName=router-ca
+expect_failure 'needs exactly one of' "${upstream_signer[@]}" \
+	--set wedges.ingress.upstreamTls.caTrustBundle.name=router-bundle
+expect_failure 'labelSelector requires signerName' "${upstream_ca[@]}" \
+	--set wedges.ingress.upstreamTls.caTrustBundle.name=router-bundle \
+	--set wedges.ingress.upstreamTls.caTrustBundle.labelSelector.matchLabels.state=live
+expect_failure 'clientPodCertificate requires signerName' "${upstream_signer[@]}" \
+	--set wedges.ingress.upstreamTls.clientPodCertificate.enabled=true
+expect_failure 'accepts clientPodCertificate or clientSecretName, not both' "${upstream_signer[@]}" \
+	--set wedges.ingress.upstreamTls.clientPodCertificate.enabled=true \
+	--set wedges.ingress.upstreamTls.clientPodCertificate.signerName=example.org/identity \
+	--set wedges.ingress.upstreamTls.clientSecretName=router-client
+
 expect_failure 'wedges.ingress.envoySidecar.enabled requires wedges.ingress.enabled' \
 	--set wedges.ingress.envoySidecar.enabled=true
 sidecar=$("$helm" template test "$chart" --set wedges.ingress.enabled=true \

@@ -285,6 +285,56 @@ defmodule Mesh.RouteSyncTest do
              RouteSync.refresh_wake(parked, %{runtime_binding: next}, opts)
   end
 
+  test "a changed runtime reference is a new grant, never a silent target switch", ctx do
+    stub = start_supervised!({Stub, []})
+    id = ctx.route.route_id
+
+    opts =
+      [
+        tenant_id: "t",
+        shard: "a1",
+        runtime_fallback: true,
+        endpoint_ttl_ms: 0,
+        runtime: {Stub, [server: stub]}
+      ] ++ @opts
+
+    Stub.put_route(stub, "t", id, %{
+      tenant_id: "t",
+      actor_uid: "uid-app",
+      zone: "sandbox",
+      endpoint: "https://router.team.svc:8443",
+      # Only the resolved binding may name the target.
+      runtime_ref: "space/claimed"
+    })
+
+    endpoint = fn binding ->
+      binding = Map.merge(%{actor_uid: "uid-app", activation_id: "first"}, binding)
+      Stub.put_endpoint(stub, "t", "uid-app", %{runtime_binding: binding, parked: false, upstream_uri: ""})
+    end
+
+    endpoint.(%{runtime_ref: "space/app"})
+    assert {:ok, %{runtime_ref: "space/app"} = first} = RouteSync.lookup_route(id, opts)
+    assert {:ok, same} = RouteSync.ensure_endpoint(first, opts)
+    assert same.route_epoch == first.route_epoch
+    assert RouteSync.same_grant?(same, first)
+
+    endpoint.(%{runtime_ref: "space/other"})
+    assert {:ok, %{runtime_ref: "space/other"} = moved} = RouteSync.ensure_endpoint(same, opts)
+    assert moved.route_epoch == first.route_epoch + 1
+    refute RouteSync.same_grant?(%{moved | route_epoch: first.route_epoch}, first)
+
+    endpoint.(%{})
+    assert {:ok, %{runtime_ref: nil}} = RouteSync.ensure_endpoint(moved, opts)
+  end
+
+  test "a static route has no runtime reference unless the grant names one", %{route: route} do
+    assert {:ok, %{runtime_ref: nil} = saved} = RouteSync.put_route(route, @opts)
+    assert {:ok, ^saved} = RouteSync.ensure_endpoint(saved, @opts)
+    assert RouteSync.same_grant?(saved, Map.delete(saved, :runtime_ref))
+    named = Map.merge(route, %{route_epoch: 2, runtime_ref: "space/app"})
+    assert {:ok, %{runtime_ref: "space/app"}} = RouteSync.put_route(named, @opts)
+  end
+
   test "runtime endpoint names are resolved with the verified actor binding", %{route: route} do
     stub = start_supervised!({Stub, []})
     opts =

@@ -6,7 +6,7 @@ defmodule Mesh.StreamProxy do
   """
   use GenServer
   import Plug.Conn
-  alias Mesh.{Policy, Principal, RouteSync}
+  alias Mesh.{Policy, Principal, RouteSync, UpstreamTls}
   alias Mesh.Ingress.{Browser, ExtAuthz, Headers}
   alias ThousandIsland.Socket
   alias Mint.HTTP
@@ -216,6 +216,7 @@ defmodule Mesh.StreamProxy do
           route_id: route.route_id,
           route_epoch: route.route_epoch,
           activation_id: route.activation_id,
+          runtime_ref: route[:runtime_ref],
           upstream_url: route.upstream_url,
           expires_at_ms: expiry,
           timer: expiry_timer(id, expiry)
@@ -359,6 +360,7 @@ defmodule Mesh.StreamProxy do
         {:ok, route} ->
           cond do
             route.route_epoch != stream.route_epoch or route.activation_id != stream.activation_id or
+                route[:runtime_ref] != stream.runtime_ref or
                 route.upstream_url != stream.upstream_url ->
               kill(state, id, stream, :revoked, route[:updated_at_ms] || started)
 
@@ -437,17 +439,22 @@ defmodule Mesh.StreamProxy do
 
     with scheme when scheme in [:http, :https] <-
            %{"http" => :http, "https" => :https}[uri.scheme],
+         {:ok, target} <- target_header(route, opts),
+         {:ok, tls} <- UpstreamTls.transport_opts(uri, ingress_option(opts, :upstream_tls)),
          {:ok, http} <-
            HTTP.connect(scheme, uri.host, uri.port,
              protocols: protocols,
-             transport_opts: [timeout: 5_000]
+             transport_opts: [timeout: 5_000] ++ tls
            ) do
       try do
         path = String.trim_trailing(uri.path || "", "/") <> conn.request_path
         path = if conn.query_string == "", do: path, else: path <> "?" <> conn.query_string
 
         request_headers =
-          Enum.reject(end_to_end(headers), fn {key, _} -> key in ["host", "expect"] end)
+          Enum.reject(end_to_end(headers), fn {key, _} ->
+            key = String.downcase(key, :ascii)
+            key in ["host", "expect"] or List.keymember?(target, key, 0)
+          end) ++ target
 
         request_headers =
           cond do
@@ -487,6 +494,27 @@ defmodule Mesh.StreamProxy do
     else
       _ -> send_resp(conn, 502, "upstream unavailable")
     end
+  end
+
+  # A shared upstream router selects the actor by this header. Only the
+  # runtime's own binding may supply it, so a route without one is refused.
+  defp target_header(route, opts) do
+    case {ingress_option(opts, :upstream_target_header), route[:runtime_ref]} do
+      {nil, _} ->
+        {:ok, []}
+
+      {name, ref} when is_binary(ref) ->
+        if Regex.match?(~r/\A[\x21-\x7e]+\z/, ref),
+          do: {:ok, [{String.downcase(name, :ascii), ref}]},
+          else: {:error, :invalid_runtime_ref}
+
+      _ ->
+        {:error, :missing_runtime_ref}
+    end
+  end
+
+  defp ingress_option(opts, key) do
+    Keyword.get_lazy(opts, key, fn -> opts[:config] && opts[:config].wedges.ingress[key] end)
   end
 
   # Bandit requires the stream owner to perform both reads and writes. Read

@@ -65,6 +65,30 @@ wedges:
     # Optional ClusterTrustBundle for a provider behind a private CA. It replaces
     # the public roots for OIDC calls.
     oidcCaTrustBundleName: ""
+    # Header that names the target actor for a shared upstream router. The proxy
+    # removes a caller's value and sets the runtime_ref of the runtime binding.
+    # A route without a runtime_ref then answers 502.
+    upstreamTargetHeader: ""
+    # Private CA and client certificate for https upstream URLs.
+    upstreamTls:
+      enabled: false
+      # Name to verify in the server certificate. Defaults to the upstream host.
+      serverName: ""
+      # One CA source: a ClusterTrustBundle by name, all bundles of a signer that
+      # match labelSelector ({} matches all of them), or a Secret.
+      caTrustBundle:
+        name: ""
+        signerName: ""
+        labelSelector: {}
+      caSecretName: ""
+      caSecretKey: "ca.crt"
+      # Optional client identity: a projected pod certificate, or a Secret with
+      # tls.crt and tls.key.
+      clientPodCertificate:
+        enabled: false
+        signerName: ""
+        keyType: "ECDSAP384"
+      clientSecretName: ""
     # Run Envoy in each pod, so a single-use grant returns to the replica that minted it.
     envoySidecar:
       enabled: false
