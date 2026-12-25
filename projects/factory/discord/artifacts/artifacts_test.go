@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -60,7 +61,17 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		sort.Strings(keys)
-		fmt.Fprint(w, `<ListBucketResult><IsTruncated>false</IsTruncated>`)
+		limit, err := strconv.Atoi(r.URL.Query().Get("max-keys"))
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		truncated := limit > 0 && len(keys) > limit
+		keys = keys[:min(limit, len(keys))]
+		fmt.Fprintf(w, `<ListBucketResult><IsTruncated>%t</IsTruncated>`, truncated)
+		if truncated {
+			fmt.Fprintf(w, `<NextContinuationToken>%s</NextContinuationToken>`, keys[limit-1])
+		}
 		for _, k := range keys {
 			fmt.Fprintf(w, `<Contents><Key>%s</Key><Size>%d</Size></Contents>`, k, len(f.objects[k].body))
 		}

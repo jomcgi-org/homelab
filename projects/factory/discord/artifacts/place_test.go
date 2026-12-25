@@ -151,7 +151,8 @@ func TestACallCannotLeaveThePlaceOfItsToken(t *testing.T) {
 		for tool, args := range map[string]map[string]any{"list": {}, "delete": {"path": "a.md"}} {
 			args["private"] = folder == "private"
 			res := callAs(t, url, placeToken(folder, channel), tool, args)
-			if res["isError"] != false || tool == "list" && paths(res) != nil {
+			// The place is empty, so delete finds no file.
+			if res["isError"] != (tool == "delete") || tool == "list" && paths(res) != nil {
 				t.Errorf("%s in %s: %v", tool, folder, res)
 			}
 		}
@@ -210,8 +211,8 @@ func TestPrivateIsTheOnlyChoiceOfACall(t *testing.T) {
 	}
 }
 
-// Every member of a server can start a turn in an open channel. From there,
-// private adds a file at a new path. It shows, deletes and replaces none.
+// Text of every member can reach a turn in an open channel. From there, private
+// adds a file at a new path. It shows, deletes and replaces none.
 func TestFromAnOpenChannelPrivateOnlyAddsAFile(t *testing.T) {
 	url, fake, calls, _ := placeSetup(t)
 	key := "private/" + channel + "/secret.md"
@@ -265,8 +266,50 @@ func TestFromAnOpenChannelPrivateOnlyAddsAFile(t *testing.T) {
 	}
 }
 
-// Without an answer to the check, the file is not written.
-func TestAPrivatePutNeedsTheAnswerOfTheStore(t *testing.T) {
+// The store answers a delete of a missing key with success. The tool says that
+// no file is there, and deletes nothing. From an open channel, private true gets
+// the same refusal for each path, with no call to the store.
+func TestADeleteOfNoFileSaysSo(t *testing.T) {
+	const (
+		noOpen    = "Invalid path: no file is at this path. From this channel, a call without private reaches only the files that every member can open."
+		noPrivate = "Invalid path: no file is at this path. Each file of this channel is private, and a call reaches it with or without private."
+		refusal   = "Invalid private: a private file cannot be listed, deleted or replaced from a channel that every member can read. Use a new path."
+	)
+	for _, c := range []struct {
+		name, folder string
+		private      bool
+		path, answer string
+		calls        int
+	}{
+		{"open", guild, false, "none.md", noOpen, 1},
+		{"open, a private file at the path", guild, false, "secret.md", noOpen, 1},
+		{"open, private", guild, true, "none.md", refusal, 0},
+		{"open, private, a file at the path", guild, true, "secret.md", refusal, 0},
+		{"closed", "private", false, "none.md", noPrivate, 1},
+		{"closed, private", "private", true, "none.md", noPrivate, 1},
+		// A longer name that starts with the path is another file.
+		{"closed, part of a name", "private", false, "secret.md", noPrivate, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			url, fake, calls, _ := placeSetup(t)
+			file := "private/" + channel + "/secret.md"
+			if c.folder == "private" {
+				file += ".txt"
+			}
+			fake.objects[file] = stored{}
+			res := callAs(t, url, placeToken(c.folder, channel), "delete", map[string]any{"path": c.path, "private": c.private})
+			if text := res["content"].([]any)[0].(map[string]any)["text"]; res["isError"] != true || text != c.answer {
+				t.Errorf("%v, want %q", res, c.answer)
+			}
+			if _, ok := fake.objects[file]; !ok || *calls != c.calls {
+				t.Errorf("%d calls to the store, want %d; files %v", *calls, c.calls, slices.Sorted(maps.Keys(fake.objects)))
+			}
+		})
+	}
+}
+
+// Without an answer to the check, no file changes.
+func TestAChangeNeedsTheAnswerOfTheStore(t *testing.T) {
 	var methods []string
 	s3, err := NewS3("http://s3.test", "garage", "bosun-artifacts", "GKtest", "secret")
 	if err != nil {
@@ -282,6 +325,11 @@ func TestAPrivatePutNeedsTheAnswerOfTheStore(t *testing.T) {
 	_, err = s.Put(t.Context(), turnplace.Place{Folder: guild, Channel: channel}, PutArgs{Visibility: Visibility{Private: true}, Path: "a.md", Content: "x"})
 	if err == nil || !slices.Equal(methods, []string{http.MethodGet}) {
 		t.Errorf("error %v, calls %v", err, methods)
+	}
+	methods = nil
+	_, err = s.Delete(t.Context(), turnplace.Place{Folder: guild, Channel: channel}, DeleteArgs{Path: "a.md"})
+	if err == nil || !slices.Equal(methods, []string{http.MethodGet}) {
+		t.Errorf("delete: error %v, calls %v", err, methods)
 	}
 }
 
@@ -301,10 +349,14 @@ func TestTheToolsAskForNoPlace(t *testing.T) {
 		}
 	}
 	for _, words := range []string{"so give no ID", "With private true, only Joe can open it", "keeps each file private by itself",
-		"private true makes a new private file", "To make a public file private", "A thread is its own place"} {
+		"private true makes a new private file", "To make a public file private", "A thread is its own place",
+		"To share a private file, give the URL that put returned"} {
 		if !strings.Contains(instructions, words) {
 			t.Errorf("the instructions do not say %q", words)
 		}
+	}
+	if strings.Contains(instructions, "direct message") {
+		t.Error("the instructions name a direct message, which starts no turn")
 	}
 	if strings.Contains(instructions, "server ID") {
 		t.Error("the instructions name a server ID")

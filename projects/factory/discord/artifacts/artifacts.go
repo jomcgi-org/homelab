@@ -114,13 +114,20 @@ type Visibility struct {
 	Private bool `json:"private"`
 }
 
-// onlyAdds reports whether a call may only add a file. Every member of the
-// server can start a turn in an open channel, so such a turn gets no name of a
-// private file and changes none.
+// onlyAdds reports whether a call may only add a file. Text of every member can
+// reach a turn in an open channel, so such a turn gets no name of a private file
+// and changes none.
 func (v Visibility) onlyAdds(p turnplace.Place) bool { return v.Private && p.Folder != Private }
 
 // errPrivateFile refuses a call that onlyAdds does not permit.
 var errPrivateFile = &ParamError{"private", "a private file cannot be listed, deleted or replaced from a channel that every member can read. Use a new path."}
+
+// The answers of delete when no file is at the path. The store reports success
+// for such a key, and the model would then say that a file is gone.
+var (
+	errNoOpenFile    = &ParamError{"path", "no file is at this path. From this channel, a call without private reaches only the files that every member can open."}
+	errNoPrivateFile = &ParamError{"path", "no file is at this path. Each file of this channel is private, and a call reaches it with or without private."}
+)
 
 // in returns the place that a call works in.
 func (v Visibility) in(p turnplace.Place) turnplace.Place {
@@ -284,6 +291,16 @@ func (s *Store) Delete(ctx context.Context, p turnplace.Place, a DeleteArgs) (ma
 	}
 	if a.onlyAdds(p) {
 		return nil, errPrivateFile
+	}
+	found, err := s.stored(ctx, prefix+a.Path)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		if p.Folder == Private {
+			return nil, errNoPrivateFile
+		}
+		return nil, errNoOpenFile
 	}
 	if err := s.S3.Delete(ctx, prefix+a.Path); err != nil {
 		return nil, err

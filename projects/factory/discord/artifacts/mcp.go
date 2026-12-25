@@ -77,11 +77,11 @@ const instructions = "Publish files for Joe and give him the link. put writes on
 	"Joe asks for a private file, or when the file holds text that some members of the server cannot read. " +
 	"In a channel that every member can read, private true makes a new private file. Such a file cannot be listed, deleted or " +
 	"replaced from that channel, so give each one a new path. To make a public file private, put it again with private true, then " +
-	"delete the public file. When not every member can read the current channel, and in a direct message, the service keeps each " +
+	"delete the public file. When not every member can read the current channel, the service keeps each " +
 	"file private by itself, and list and delete find it with or without private true. " +
 	pageRule + "A page cannot keep cookies or storage. " +
 	"Only when Joe asks for a share link for people outside the server, end your answer with a fenced share block, for example " +
-	"```share\n{\"path\": \"report.html\", \"ttl\": \"24h\"}\n``` (a file of this channel; ttl 1m to 7d, 24h by default). " +
+	"```share\n{\"path\": \"report.html\", \"ttl\": \"24h\"}\n``` (a file of this channel; ttl 1m to 7d, 24h by default). To share a private file, give the URL that put returned as the path. " +
 	"You cannot make the link: the bridge asks Joe to confirm with a reaction, then posts it."
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -390,7 +390,7 @@ var Tools = []Tool{
 	},
 	{
 		Name:        "delete",
-		Description: "Delete one published file in this Discord channel. In a channel that every member can read, a private file cannot be deleted. A thread and its channel each have their own files.",
+		Description: "Delete one published file in this Discord channel. In a channel that every member can read, a call without private reaches only the files that every member can open, and private true is refused. When not every member can read the channel, a call reaches its private files with or without private. When no file is at the path, the answer says so. A thread and its channel each have their own files.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` + pathSchema + `,` + findPrivateSchema + `},"required":["path"],"additionalProperties":false}`),
 		Annotations: map[string]any{"title": "Delete an artifact", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
 	},
