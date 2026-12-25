@@ -195,7 +195,7 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 | Bosun inline Discord images (`projects/factory/discord/render/`) | A sequence, a gantt chart and a flowchart from left to right are wider than a phone. | P2 |
 | Alert graphs (`projects/factory/alert-relay/graph.go`) | Bitmap font; no rule gives a title or a unit yet. | P2 |
 | `jomcgi.dev` (`projects/jomcgi-site/web/src/palette.css`, `DESIGN.md`) | Inter; 6 and 10 px corners; blue focus; data palettes outside the colourways; a 12 px floor beside a 14 px one. | P3 |
-| `jomcgi.dev/factory` (`projects/jomcgi-site/web/src/factory/`) | Blue in-review state; one mark for an unread and a stopped issue. | P3 |
+| `jomcgi.dev/factory` (`projects/jomcgi-site/web/src/factory/`) | Blue for review and running work in the floor and its key, not from a listed colourway. | P3 |
 | Engineering diagrams (`projects/jomcgi-site/web/src/diagrams/`) | Boxes outlined in ink; capitals. | P3 |
 | Blog posts (`projects/jomcgi-site/web/hub/`, `docs/posts/README.md`) | 11 px figure labels; capitals; memory tiers in ink and status colours. | P3 |
 | Factory landing page (`projects/factory-landing/web/src/page.css`) | Names the Survey fonts but loads no font file. | P3, then into Roam in P4 |

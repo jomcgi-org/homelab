@@ -85,8 +85,9 @@ State in the PR how the change meets each one that applies.
    weakest part of the page.
 8. **Three type sizes, none under 14 px.** A page uses its title size,
    16 px for reading and 14 px for the facts beside a row. A fact that a
-   reader came for, such as an issue's state and dates, is set at reading
-   size in one sentence, not as a row of small labels.
+   reader came for, such as the dates of an issue, is set at reading size in
+   one sentence, not as a row of small labels. A label of a state has the
+   size of the house kit, in a head too.
 9. **No label that repeats the page.** Do not put a line above a title that
    the breadcrumb already names, a caption above a sentence that already
    names its measure, or a footer that repeats the breadcrumb. The page's
