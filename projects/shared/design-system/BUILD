@@ -15,6 +15,13 @@ js_library(
     ],
 )
 
+# The files that projects/roam copies into its guidance and its proof widget.
+js_library(
+    name = "roam_tokens",
+    srcs = glob(["tokens/survey/roam-*"]),
+    visibility = ["//projects/roam:__pkg__"],
+)
+
 # The colour maths, and one bad value for each gate.
 js_test(
     name = "selftest",

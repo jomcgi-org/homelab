@@ -326,6 +326,54 @@ ${decls(d, [...FILLS, "context"])}
 }
 `;
 
+// --- Adapter: Roam widgets (an inline block, and tables for the guidance) -----
+// The font stacks are not colours, so solve.mjs does not carry them: they come
+// from the seed.
+const { fonts } = JSON.parse(
+  fs.readFileSync(path.join(here, "../seed.json"), "utf8"),
+);
+const fontRows = Object.entries(fonts).map(([job, names]) => [
+  `--font-${job}`,
+  names.map((name) => (name.includes(" ") ? `"${name}"` : name)).join(", "),
+]);
+const roamCss = (d) => `/* ${d.name} for a Roam widget. ${stamp} */
+:root {
+  color-scheme: light dark;
+${decls(d, Object.keys(d.light))}
+${fontRows.map(([name, stack]) => `  ${name}: ${stack};`).join("\n")}
+}
+`;
+// The roles that most widgets need. The block has all of them.
+const ROAM_TABLE = [
+  ...["ground", "surface", "band", "ink", "ink2", "line", "edge", "hairline"],
+  ...["context", "good", "bad", "warn", ...FILLS],
+];
+// The first part of the line that the seed has about a role: no floors.
+const job = (role) => tokens.roles[role].split(/ \(|; /)[0];
+const roamTable = (d) => `<!-- ${d.name} for a Roam widget. ${stamp} -->
+| Property | Job | Light | Dark |
+| --- | --- | --- | --- |
+${ROAM_TABLE.map((r) => `| \`${kebab(r)}\` | ${job(r)} | \`${d.light[r]}\` | \`${d.dark[r]}\` |`).join("\n")}
+
+| Property | Font stack |
+| --- | --- |
+${fontRows.map(([name, stack]) => `| \`${name}\` | \`${stack}\` |`).join("\n")}
+`;
+function roamColourways(d) {
+  const ways = Object.entries(d.colourways ?? {});
+  const row = (cells) => `| ${cells.join(" | ")} |`;
+  return (
+    [
+      `<!-- ${d.name}, colourways for a Roam widget. ${stamp} -->`,
+      row(["Property", ...ways.map(([name]) => name)]),
+      row(["---", ...ways.map(() => "---")]),
+      ...Object.keys(ways[0]?.[1].light ?? {}).map((r) =>
+        row([`\`${kebab(r)}\``, ...ways.map(([, c]) => `\`${pair(c, r)}\``)]),
+      ),
+    ].join("\n") + "\n"
+  );
+}
+
 // --- Token tables for a design document ---------------------------------------
 const PLANE = {
   onFocal: "focal",
@@ -424,6 +472,9 @@ for (const [id, d] of Object.entries(tokens.directions)) {
       ]),
     ),
   );
+  write(`${id}/roam-widget.css`, roamCss(d));
+  write(`${id}/roam-widget.md`, roamTable(d));
+  write(`${id}/roam-colourways.md`, roamColourways(d));
 }
 
 const bad = onWhite.filter(([, c]) => c.some((x) => x < 3));

@@ -155,6 +155,16 @@ is the ground of a Discord image.
 | `mermaid.json` | Inline Discord diagrams |
 | `t3-bridge.css` | HTML in a chat host, which owns the ground, the text and the states |
 | `tokens.flat.json` | A host that injects role values as data |
+| `roam-widget.css` | A Roam widget: one inline block with every role and the font stacks |
+| `roam-widget.md` | The guidance for the agents of Roam: the main roles and the font stacks |
+| `roam-colourways.md` | The guidance for the agents of Roam: what each colourway replaces in the block |
+
+`projects/roam/` holds copies of the three Roam files. After a change of them,
+run `node projects/roam/tokens.mjs --write` from the repository root.
+`//projects/roam:tokens_test` fails when a copy differs.
+
+The font stacks come from `fonts` in `seed.json`. `emit.mjs` reads them there,
+so a new stack does not raise the revision. Only the Roam files carry them.
 
 ## CI checks
 
