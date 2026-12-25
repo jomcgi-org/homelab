@@ -602,9 +602,13 @@ func loginPage(w http.ResponseWriter, r *http.Request) {
 const logins = new Map([
   ['none', 'No login is in progress.'],
   ['pending', 'Pending'],
-  ['persistence_pending', 'Not saved'],
   ['granted', 'Granted'],
   ['failed', 'Failed'],
+]);
+// The detail that the server sends with this state is for a client of the API.
+// The page names the button.
+const whole = new Map([
+  ['persistence_pending', 'Not saved: press Start login to save the credentials again.'],
 ]);
 const grants = new Map([
   ['present', 'Stored'],
@@ -640,7 +644,7 @@ async function update() {
   try {
     const data = await (await fetch('login')).json();
     if (!data.login) throw Error();
-    say(state, [logins.get(data.login) || data.login, data.detail].filter(Boolean).join(': '));
+    say(state, whole.get(data.login) || [logins.get(data.login) || data.login, data.detail].filter(Boolean).join(': '));
     facts(data);
     if (data.login !== 'pending') { pending.hidden = true; verify.textContent = ''; code.textContent = ''; }
   } catch { say(state, 'Could not read login status.'); facts({}); }
