@@ -121,7 +121,15 @@ export function contrast(a: string, b: string): number {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
-const paletteCss = readFileSync("src/palette.css", "utf8");
+// The two files are one palette: the checked copy of the design tokens, and the
+// names of the site. The comment of the copy also has names with a colon, so
+// the comments go before a declaration is read.
+const PALETTE = ["palette.generated.css", "palette.css"].map((name) =>
+  join("src", name),
+);
+const paletteCss = PALETTE.map((path) => readFileSync(path, "utf8"))
+  .join("\n")
+  .replace(/\/\*[\s\S]*?\*\//g, "");
 const declared = customProperties(paletteCss);
 
 // Every colour token has one role, and each role has its WCAG minimum:
@@ -190,6 +198,10 @@ const ROLES: Record<string, Role> = {
   "--color-border": "decorative",
   "--color-border-emphasized": "non-text",
   "--focus-outline-color": "non-text",
+  "--data-focal": "data",
+  "--data-comparison": "data",
+  "--data-third": "data",
+  "--color-context": "non-text",
   "--color-blog-success": "text",
   "--color-blog-warning": "text",
   "--font-family-code": "font",
@@ -346,14 +358,14 @@ describe("replay visual keys", () => {
 });
 
 describe("token contrast", () => {
-  it("declares each custom property in palette.css once", () => {
+  it("declares each custom property of the palette once", () => {
     // A second declaration under another selector could carry an unchecked
     // value while the check sees only the last one.
     const names = declarations(paletteCss).map(([name]) => name);
     expect(names.filter((name, i) => names.indexOf(name) !== i)).toEqual([]);
   });
 
-  it("gives every custom property in palette.css exactly one role", () => {
+  it("gives every custom property of the palette exactly one role", () => {
     expect([...declared.keys()].sort()).toEqual(Object.keys(ROLES).sort());
   });
 
@@ -468,7 +480,7 @@ describe("token contrast", () => {
     // theme; astryx-layer.test.tsx keeps it equal to the installed version.
     const sheets = stylesheets("src").filter(
       (path) =>
-        path !== join("src", "palette.css") &&
+        !PALETTE.includes(path) &&
         path !== join("src", "astryx-highlight-styles.css"),
     );
     expect(sheets).toContain(join("src", "site.css"));
@@ -498,7 +510,7 @@ describe("token contrast", () => {
         expect(keywords, `${sheet}: ${value!.trim()}`).toEqual([]);
       }
       for (const [, property, value] of css.matchAll(COLOUR_PROPERTY)) {
-        // var(--token, fallback): the token must exist in palette.css, and the
+        // var(--token, fallback): the token must exist in the palette, and the
         // fallback is checked like any other value, because the browser can
         // use it.
         let rest = value!;

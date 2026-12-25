@@ -2,8 +2,8 @@
 
 One quiet language for the inner pages, the same on a phone and a desktop.
 The home page is the exception: it draws a hardware unit with its own
-housing tokens (`--home-*`). `src/site.css` and `src/palette.css` hold the
-values; this file states the rules.
+housing tokens (`--home-*`). `src/site.css`, `src/palette.generated.css` and
+`src/palette.css` hold the values; this file states the rules.
 
 ## Type
 
@@ -22,17 +22,26 @@ No text is smaller than 12px, including chart labels and home key legends.
 
 ## Colour
 
+- The interface colours come from the Survey tokens of the house.
+  `src/palette.generated.css` is a checked copy of
+  `projects/shared/design-system/tokens/survey/astryx-palette.css`. Do not
+  edit it. When `palette_test` fails, run the `cp` command that it prints.
+- `src/palette.css` has only the names of this site: data palettes, the
+  recorded exceptions (`--home-*`, `--portrait-*`, `--dial-*` and
+  `--hikes-effort-*`), fonts and shapes. Each name is in one of the two files.
 - Ink on a near-white page (`--color-background-body`). The dark scheme is
-  the same with light ink on near-black. Each token sets both through
-  `light-dark()`.
+  light ink on a dark navy page. Each token sets both through `light-dark()`.
 - Hairlines (`--color-border`) separate content. Nothing is boxed in ink.
 - Links are ink and underlined. The current nav item is underlined, so
   colour is never the only mark.
-- Blue is the one accent: the focus outline, and review and running work in
-  the Factory floor and its key. No label of a state has a hue.
-  The pointer's mark and the mark of the part a page address names are ink.
-  Data palettes (`--lb-provider-*`, `--color-stars-*`, `--hikes-effort-*`)
-  are for charts and maps only.
+- The interface has no accent hue. Action, selection and focus are ink, and so
+  are the pointer's mark and the mark of the part that a page address names.
+  A focus ring keeps a gap of at least 2 px to an ink fill.
+- Hue is for data. Data palettes (`--lb-provider-*`, `--color-stars-*`,
+  `--hikes-effort-*`) are for charts and maps only. No label of a state has a
+  hue.
+- The Factory floor and its key keep blue for review and running work, and
+  grey for stopped work, until a unit plot replaces the floor.
 - A map or chart follows the page scheme. Stars uses the OpenFreeMap
   `liberty` style on a light page and `dark` on a dark page.
 
@@ -139,8 +148,8 @@ component. These stay, for these reasons (HOME-965):
 - Follow `docs/visuals.md` for charts and diagrams (claim titles with key
   numbers, zero-baseline bars, rate normalization, visible gaps and
   uncertainty, direct labels, and small multiples past three series).
-  `src/palette.css` holds the site's tokens. A change to a data palette moves
-  it to a colourway from that guide.
+  A change to a data palette in `src/palette.css` moves it to a colourway from
+  that guide.
 - A component may set custom properties at runtime. The pre-rendered HTML
   has no `style` attribute, and the sources have no inline style: the
   policy `style-src 'self'` blocks both.

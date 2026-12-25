@@ -55,6 +55,12 @@
   color: var(--color-on-accent);
   background: var(--color-accent);
 }
+/* A chosen button is filled with ink. The gap keeps the ink ring clear of it. */
+.stars-chips button:focus-visible,
+.stars-site-list button:focus-visible {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: 2px;
+}
 .stars-map-section {
   margin-block: 1.5rem;
 }
