@@ -23,6 +23,16 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- $_ := set $pool $field . }}
 {{- end }}
 {{- end }}
+{{- /* A turn must not get the tools of a service that is off or refuses its pool. */}}
+{{- if has "bosun-artifacts" ($p.mcpServers | default list) }}
+{{- $pages := $.Values.pages | default dict }}
+{{- if not $pages.enabled }}
+{{- fail (printf "pools.%s.mcpServers names bosun-artifacts, but the artifact service is off: set pages.enabled to true" $key) }}
+{{- end }}
+{{- if not (has $key ($pages.pools | default list)) }}
+{{- fail (printf "pools.%s.mcpServers names bosun-artifacts, but the artifact service refuses pool %q: add it to pages.pools" $key $key) }}
+{{- end }}
+{{- end }}
 {{- $_ := set $pools $key $pool }}
 {{- end }}
 {{- end }}
