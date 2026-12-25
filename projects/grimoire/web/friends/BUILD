@@ -7,7 +7,7 @@
 # gazelle:exclude src
 # gazelle:exclude preview
 # gazelle:exclude public
-load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary")
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary", "js_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//projects/grimoire/web/friends:typescript/package_json.bzl", typescript_bin = "bin")
@@ -162,4 +162,19 @@ filegroup(
     name = "api_schema",
     srcs = ["src/api/schema.ts"],
     visibility = ["//projects/grimoire:__subpackages__"],
+)
+
+# The compiled theme in src/theme equals a fresh compile of sheetTheme.ts.
+# The compiler compares real paths, so Node reads the files with no fs patch.
+js_test(
+    name = "theme_drift_test",
+    chdir = package_name(),
+    data = glob(["src/theme/*"]) + [
+        "package.json",
+        ":node_modules/@astryxdesign/cli",
+        ":node_modules/@astryxdesign/core",
+        ":node_modules/@astryxdesign/theme-neutral",
+    ],
+    entry_point = "theme-drift.test.mjs",
+    patch_node_fs = False,
 )
