@@ -318,7 +318,7 @@
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-.home-row:is(:focus-visible, :active, [data-pressed]) {
+.home-row:is(:focus-visible, [data-pressed]) {
   z-index: 1;
 }
 .home-face {
@@ -384,14 +384,15 @@
     opacity: 1;
   }
 }
-.home-row:is(:active, [data-pressed]) .home-face {
+/* No :active here: a finger that scrolls is on a row too (home-page.tsx). */
+.home-row[data-pressed] .home-face {
   background: var(--color-text-primary);
 }
-.home-row:is(:active, [data-pressed]) .home-face::before {
+.home-row[data-pressed] .home-face::before {
   opacity: 0;
   transition: none;
 }
-.home-row:is(:active, [data-pressed]) :is(.home-face, .home-mark, .home-note) {
+.home-row[data-pressed] :is(.home-face, .home-mark, .home-note) {
   color: var(--color-background-body);
 }
 
@@ -538,7 +539,7 @@
   .home-face::before {
     transition: opacity 120ms;
   }
-  .home-row:is(:active, [data-pressed]) .home-face {
+  .home-row[data-pressed] .home-face {
     transform: scale(var(--m-press-scale));
     transition: transform var(--m-press) var(--e-out);
   }
