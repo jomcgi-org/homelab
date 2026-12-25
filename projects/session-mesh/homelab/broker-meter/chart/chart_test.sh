@@ -16,6 +16,9 @@ for required in \
 	'runAsUser: 65532' \
 	'readOnlyRootFilesystem: true' \
 	'automountServiceAccountToken: false' \
+	'"--metrics-listen=:9090"' \
+	'containerPort: 9090' \
+	'targetPort: metrics' \
 	'--tls-cert=/etc/broker-meter/tls/tls.crt' \
 	'--tls-key=/etc/broker-meter/tls/tls.key' \
 	'--jwks-file=/etc/broker-meter/jwks/jwks.json' \
@@ -44,6 +47,13 @@ callers=$("$helm" template broker-meter "$chart" --namespace session-mesh --set-
 	--set-json 'tokenReview.brokerCallers=["one/broker","two/broker"]')
 if ! grep -Fq -- '"--broker-callers=one/broker,two/broker"' <<<"$callers"; then
 	echo 'Missing additional broker callers' >&2
+	exit 1
+fi
+
+without_metrics=$("$helm" template broker-meter "$chart" --namespace session-mesh --set-string "image.digest=$digest" \
+	--set metrics.enabled=false)
+if grep -Eq -- '--metrics-listen|9090|name: metrics' <<<"$without_metrics"; then
+	echo 'metrics.enabled=false must remove the listener and its ports' >&2
 	exit 1
 fi
 

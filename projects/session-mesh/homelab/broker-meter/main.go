@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -26,12 +27,13 @@ import (
 type options struct {
 	listen, dsn, keys, jwksFile, atespace, token, holder, authFile, cert, key string
 	tokenReviewURL, kubeCA, kubeBearerFile, tokenAudience, brokerNS, brokerSA string
-	brokerCallers                                                             string
+	brokerCallers, metricsListen                                              string
 	local                                                                     bool
 }
 
 func (o *options) flags(fs *flag.FlagSet) {
 	fs.StringVar(&o.listen, "listen", "127.0.0.1:0", "meter gRPC listener")
+	fs.StringVar(&o.metricsListen, "metrics-listen", "", "HTTP listener for /metrics and /healthz (empty to disable)")
 	fs.StringVar(&o.dsn, "dsn", "", "factory_broker_accounting PostgreSQL DSN")
 	fs.StringVar(&o.dsn, "postgres-dsn", "", "alias for --dsn")
 	fs.StringVar(&o.keys, "jwks-url", os.Getenv("MESH_CHARGE_JWKS_URL"), "dedicated mesh charge JWKS endpoint")
@@ -145,7 +147,8 @@ func serve(ctx context.Context, o options) error {
 		return err
 	}
 	defer db.Close()
-	meter := newBridge(postgresLedger{db}, verifier, o.atespace, nil)
+	ledger := postgresLedger{db}
+	meter := newBridge(ledger, verifier, o.atespace, nil)
 	meter.auth = auth
 	if err := meter.sweep(ctx); err != nil {
 		return err
@@ -158,9 +161,28 @@ func serve(ctx context.Context, o options) error {
 		return err
 	}
 	defer listener.Close()
+	done := make(chan error, 2)
+	if o.metricsListen != "" {
+		web, err := net.Listen("tcp", o.metricsListen)
+		if err != nil {
+			return err
+		}
+		srv := &http.Server{Handler: meter.metrics.handler(ledger), ReadHeaderTimeout: 5 * time.Second}
+		go func() {
+			if err := srv.Serve(web); !errors.Is(err, http.ErrServerClosed) {
+				done <- err
+			}
+		}()
+		defer func() {
+			// ctx is already done here, so the drain needs its own deadline.
+			drain, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(drain)
+		}()
+	}
+	opts = append(opts, grpc.UnaryInterceptor(meter.metrics.countRPC))
 	rpc := grpc.NewServer(opts...)
 	meshv1.RegisterMeterServiceServer(rpc, meter)
-	done := make(chan error, 1)
 	go func() { done <- rpc.Serve(listener) }()
 	fmt.Printf("READY %s\n", listener.Addr())
 	ticker := time.NewTicker(time.Second)

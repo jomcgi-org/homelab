@@ -9,6 +9,11 @@ imagePullSecrets:
 service:
   name: broker-meter
   port: 50052
+# Plain HTTP for /metrics and /healthz. The network policy of the namespace
+# admits Prometheus only.
+metrics:
+  enabled: true
+  port: 9090
 tls:
   serverSecretName: broker-meter-tls
 jwks:

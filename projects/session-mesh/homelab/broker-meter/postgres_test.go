@@ -11,6 +11,8 @@ import (
 
 	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/pgtest"
+	"github.com/lib/pq"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
@@ -241,4 +243,126 @@ func TestPostgresDynamicActors(t *testing.T) {
 	if n := used("tenant=homelab"); n != 120 {
 		t.Fatalf("a refused call debited the tenant: %d", n)
 	}
+}
+
+func TestPostgresDailyRefill(t *testing.T) {
+	f, db, replica := postgresFixture(t)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type account struct{ funded, used int64 }
+	read := func(path string) (a account) {
+		t.Helper()
+		if err := db.QueryRow(`SELECT funded,used FROM factory_v2.mesh_meter_accounts WHERE path=$1`, path).Scan(&a.funded, &a.used); err != nil {
+			t.Fatal(path, err)
+		}
+		return a
+	}
+	want := func(path string, a account) {
+		t.Helper()
+		if got := read(path); got != a {
+			t.Errorf("%s = %+v, want %+v", path, got, a)
+		}
+	}
+	refill := func(b *bridge, now time.Time) (n int) {
+		t.Helper()
+		code(t, b.store.update(f.ctx, func(tx ledgerTx) error {
+			var err error
+			n, err = tx.refill(now)
+			return err
+		}), codes.OK)
+		return n
+	}
+	const usd = 1_000_000
+
+	// The migration gave each seeded account its first funding as the budget.
+	var seeded, wrong int
+	if err := db.QueryRow(`SELECT count(*), count(*) FILTER (WHERE daily_budget <> 100000000)
+ FROM factory_v2.mesh_meter_accounts WHERE path LIKE 'tenant=homelab%'`).Scan(&seeded, &wrong); err != nil || seeded == 0 || wrong != 0 {
+		t.Fatalf("seeded=%d wrong=%d err=%v", seeded, wrong, err)
+	}
+	// The zone account gets a budget. The tenant account of t1 stays without one.
+	const budgeted, unbudgeted = "tenant=t1/zone=coder", "tenant=t1"
+	exec(`UPDATE factory_v2.mesh_meter_accounts SET daily_budget=500 WHERE path=$1`, budgeted)
+	exec(`UPDATE factory_v2.mesh_meter_accounts SET used=$1 WHERE path='tenant=homelab'`, 60*usd)
+	exec(`UPDATE factory_v2.mesh_meter_accounts SET funded=$1,used=$2 WHERE path='tenant=homelab/zone=reviewer'`, 500*usd, 10*usd)
+	b := replica()
+	q := request()
+	q.MinUnits = 40
+	grant, err := b.Reserve(f.ctx, q)
+	code(t, err, codes.OK)
+
+	// Same UTC day, also for a caller that claims a later one.
+	exec(`UPDATE factory_v2.mesh_meter_accounts SET refilled_at=now()`)
+	for _, now := range []time.Time{time.Now(), time.Now().Add(72 * time.Hour)} {
+		if n := refill(b, now); n != 0 {
+			t.Fatalf("same-day refill at %s = %d", now, n)
+		}
+	}
+	want("tenant=homelab", account{100 * usd, 60 * usd})
+	want(budgeted, account{500, 40})
+
+	// The next UTC day.
+	exec(`UPDATE factory_v2.mesh_meter_accounts SET refilled_at=now()-interval '1 day'`)
+	code(t, b.sweep(f.ctx), codes.OK)
+	if n := testutil.ToFloat64(b.metrics.refills); n != float64(seeded+1) {
+		t.Fatalf("refilled rows = %v, want %d", n, seeded+1)
+	}
+	want("tenant=homelab", account{160 * usd, 60 * usd})
+	want("tenant=homelab/zone=coder", account{100 * usd, 0})
+	want("tenant=homelab/zone=reviewer", account{500 * usd, 10 * usd})
+	want(budgeted, account{540, 40})
+	want(unbudgeted, account{500, 40})
+	var stamped bool
+	if err := db.QueryRow(`SELECT refilled_at < now()-interval '1 hour' FROM factory_v2.mesh_meter_accounts WHERE path=$1`, unbudgeted).Scan(&stamped); err != nil || !stamped {
+		t.Fatalf("the refill touched an account without a budget: %v", err)
+	}
+	// A second replica finds nothing left to refill.
+	if n := refill(replica(), time.Now()); n != 0 {
+		t.Fatalf("second refill = %d", n)
+	}
+
+	// The hold from before the refill still settles to its real spend.
+	reg := &meshv1.SettleRequest{ReservationId: grant.ReservationId, FencingEpoch: grant.FencingEpoch, SettleSeq: 1, AuthorizedThroughUnits: 40, UnresolvedAttemptIds: []string{"attempt"}}
+	_, err = b.Settle(f.ctx, reg)
+	code(t, err, codes.OK)
+	complete(reg, 23)
+	_, err = b.Settle(f.ctx, reg)
+	code(t, err, codes.OK)
+	want(budgeted, account{540, 23})
+	want(unbudgeted, account{500, 23})
+}
+
+// The meter roles can call the refill. They cannot set a budget themselves.
+func TestPostgresRefillPrivileges(t *testing.T) {
+	_, db, _ := postgresFixture(t)
+	// Production has this role, and pgtest does not create it.
+	if _, err := pgtest.OpenAsRole(t, db, "test").Exec(`DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='factory_mesh_meter') THEN
+  CREATE ROLE factory_mesh_meter LOGIN NOINHERIT NOBYPASSRLS;
+ END IF; END $$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`SELECT factory_v2.provision_roles()`); err != nil {
+		t.Fatal(err)
+	}
+	denied := func(role, query string) {
+		t.Helper()
+		_, err := pgtest.OpenAsRole(t, db, role).Exec(query)
+		if e := (*pq.Error)(nil); !errors.As(err, &e) || e.Code != "42501" {
+			t.Errorf("%s: %s: got %v, want permission denied", role, query, err)
+		}
+	}
+	for _, role := range []string{"factory_mesh_meter", "factory_broker_accounting"} {
+		if _, err := pgtest.OpenAsRole(t, db, role).Exec(`SELECT factory_v2.mesh_meter_refill_accounts()`); err != nil {
+			t.Errorf("%s cannot refill: %v", role, err)
+		}
+		for _, set := range []string{"funded=funded+1", "daily_budget=daily_budget+1", "refilled_at=now()"} {
+			denied(role, `UPDATE factory_v2.mesh_meter_accounts SET `+set)
+		}
+	}
+	denied("factory_v2_artifacts", `SELECT factory_v2.mesh_meter_refill_accounts()`)
 }

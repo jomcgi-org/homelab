@@ -22,6 +22,19 @@ var schema string
 type LedgerStore interface {
 	update(context.Context, func(ledgerTx) error) error
 	deliver(context.Context, string, UsageSink) (bool, error)
+	snapshot(context.Context) (ledgerSnapshot, error)
+}
+
+// ledgerSnapshot is the state that one metrics scrape reports.
+type ledgerSnapshot struct {
+	accounts        []accountState
+	active, pending int64
+}
+
+type accountState struct {
+	path                      string
+	funded, used, dailyBudget int64
+	refilledAt                time.Time
 }
 
 type ledgerTx interface {
@@ -32,6 +45,9 @@ type ledgerTx interface {
 	settle(id string, micros int64, uncertain bool) error
 	due(now time.Time) ([]string, error)
 	prune(now time.Time) error
+	// refill tops up each budgeted account once per UTC day and returns the
+	// number of accounts that it topped up.
+	refill(now time.Time) (int, error)
 }
 
 const (
@@ -156,6 +172,38 @@ func (t postgresTx) prune(now time.Time) error {
  SELECT kind,id FROM factory_v2.mesh_meter_records WHERE delivered AND lease_until IS NULL AND retain_until <= $1
  ORDER BY retain_until LIMIT 1024)`, now)
 	return err
+}
+
+func (t postgresTx) refill(now time.Time) (int, error) {
+	var n int
+	err := t.tx.QueryRowContext(t.ctx, `SELECT factory_v2.mesh_meter_refill_accounts($1)`, now).Scan(&n)
+	return n, err
+}
+
+// An account outside a zone or atespace can name an actor or a person, so the
+// snapshot reports only the paths that end at a tenant, zone or atespace.
+func (s postgresLedger) snapshot(ctx context.Context) (ledgerSnapshot, error) {
+	var out ledgerSnapshot
+	rows, err := s.db.QueryContext(ctx, `SELECT path,funded,used,daily_budget,refilled_at
+ FROM factory_v2.mesh_meter_accounts WHERE path ~ '^tenant=[^/]+(/(zone|atespace)=[^/]+)*$' ORDER BY path`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a accountState
+		if err := rows.Scan(&a.path, &a.funded, &a.used, &a.dailyBudget, &a.refilledAt); err != nil {
+			return out, err
+		}
+		out.accounts = append(out.accounts, a)
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT
+ (SELECT COUNT(*) FROM factory_v2.mesh_meter_records WHERE lease_until IS NOT NULL),
+ (SELECT COUNT(*) FROM factory_v2.mesh_meter_records WHERE kind='event' AND NOT delivered)`).Scan(&out.active, &out.pending)
+	return out, err
 }
 
 // Lock only the pending row during the sink write. A competing replica or
