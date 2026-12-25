@@ -74,6 +74,10 @@ problems and changes nothing. Both print the bytes of each block.
   element outside the markup of the kit, and `page` and `hero` lose their rules
   for `h1`, `h2` and `h3`. `:root` gets only `color-scheme` and custom
   properties.
+- **Own elements.** A piece must give the elements of its own markup all of their
+  look, such as their margins and the line and colour of a link. Then a block
+  without `base` needs from its page only the font, the ground and the room
+  around the piece.
 - **Width.** The pieces ask the container `page` for their width. `base` declares
   it on `body`. Without `base`, set `container: page / inline-size` on an element
   around the pieces, or they keep their narrow layout.
