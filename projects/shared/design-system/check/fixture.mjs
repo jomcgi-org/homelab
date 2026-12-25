@@ -174,6 +174,22 @@ export const PLANTED = [
     value: /^[23]\.\d\d:1$/,
   },
   {
+    name: "dark text on a dark translucent layer",
+    check: "contrast",
+    css: ".veil { background: rgb(0 0 0 / 0.8); color: #222; }",
+    body: '<p class="veil">Veiled words</p>',
+    element: 'p.veil "Veiled words"',
+    value: /^1\.\d\d:1$/,
+  },
+  {
+    name: "text that fades with its own ground",
+    check: "contrast",
+    css: ".ghost { background: #111; color: #fff; opacity: 0.25; }",
+    body: '<p class="ghost">Ghost words</p>',
+    element: 'p.ghost "Ghost words"',
+    value: /^[12]\.\d\d:1$/,
+  },
+  {
     name: "a dark label on a dark bar",
     check: "contrast",
     css: ".lost { fill: #333; font-size: 14px; }",

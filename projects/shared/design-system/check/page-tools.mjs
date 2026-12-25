@@ -152,7 +152,16 @@ export function pageTools({ width, phone, tick, limits }) {
     const [high, low] = [luminance(a), luminance(b)].sort((m, n) => n - m);
     return (high + 0.05) / (low + 0.05);
   }
-  const opaque = (colour) => colour && colour[3] > 0.99;
+  const CLEAR = [0, 0, 0, 0];
+  /** One colour painted over another. Each is [r, g, b, alpha]. */
+  function over(top, under) {
+    const alpha = top[3] + under[3] * (1 - top[3]);
+    if (alpha <= 0) return CLEAR;
+    const mix = (i) =>
+      (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / alpha;
+    return [mix(0), mix(1), mix(2), alpha];
+  }
+  const fade = ([r, g, b, a], opacity) => [r, g, b, a * opacity];
   /** The opacity of an element up to, and without, a box that holds `stop`. */
   function opacityBelow(el, stop) {
     let value = 1;
@@ -209,17 +218,28 @@ export function pageTools({ width, phone, tick, limits }) {
       );
     });
   }
-  /** The first opaque ground behind an element, and the element that has it. */
-  function groundOf(el) {
-    if (el instanceof SVGElement) {
-      const shape = shapeBehind(el);
-      if (shape) return { colour: rgba(styleOf(shape).fill), at: shape };
-    }
+  /**
+   * The colour that the page shows at an element, with `paint` on it or with
+   * nothing on it. Each box from the element to the root paints its ground
+   * under the result and then applies its opacity, so a translucent layer and
+   * a box that fades with its text both count. `shape` is the opaque shape
+   * that a drawing paints under the element.
+   */
+  function shownAt(el, paint, shape) {
+    let layer = paint;
+    let under = shape;
     for (let e = el; e; e = e.parentElement) {
-      const colour = rgba(styleOf(e).backgroundColor);
-      if (opaque(colour)) return { colour, at: e };
+      if (under && e.contains(under)) {
+        const [r, g, b] = rgba(styleOf(under).fill);
+        layer = over(layer, [r, g, b, 1]);
+        under = null;
+      }
+      const cs = styleOf(e);
+      // Only the outer element of a drawing has a CSS ground.
+      const ground = e.ownerSVGElement ? null : rgba(cs.backgroundColor);
+      layer = fade(over(layer, ground ?? CLEAR), Number(cs.opacity));
     }
-    return { colour: canvasColour(), at: null };
+    return over(layer, canvasColour()).slice(0, 3);
   }
 
   /* ---- Text ----------------------------------------------------------- */
@@ -309,27 +329,29 @@ export function pageTools({ width, phone, tick, limits }) {
         `${width} px`,
       );
 
-    const judge = (el, cs, ground, part = "") => {
+    const judge = (el, cs, part = "") => {
       const size = parseFloat(cs.fontSize) * scaleOf(el);
       const svg = el instanceof SVGElement;
       const label = svg ? (el.closest("text") ?? el) : el;
       const floor = label.matches(tick) ? limits.tick : limits.text;
       if (size < floor - 0.05)
         add("type-floor", el, `${part}${round(size)} px`, `${floor} px`);
-      const paint = rgba(svg ? cs.fill : cs.webkitTextFillColor);
-      if (!paint) return;
-      const alpha =
-        paint[3] *
-        (svg ? Number(cs.fillOpacity) : 1) *
-        opacityBelow(el, ground.at);
-      const shown = paint
-        .slice(0, 3)
-        .map((v, i) => v * alpha + ground.colour[i] * (1 - alpha));
+      const fill = rgba(svg ? cs.fill : cs.webkitTextFillColor);
+      if (!fill) return;
+      const paint = fade(fill, svg ? Number(cs.fillOpacity) : 1);
+      // A ::before or ::after is a box of its own on the element, with its own
+      // ground and opacity.
+      const own = part ? (rgba(cs.backgroundColor) ?? CLEAR) : CLEAR;
+      const boxed = (colour) =>
+        part ? fade(over(colour, own), Number(cs.opacity)) : colour;
+      const shape = svg ? shapeBehind(el) : null;
+      const ground = shownAt(el, boxed(CLEAR), shape);
+      const shown = shownAt(el, boxed(paint), shape);
       const large =
         size >= limits.large ||
         (size >= limits.largeBold - 0.01 && Number(cs.fontWeight) >= 700);
       const least = large ? limits.contrastLarge : limits.contrast;
-      const ratio = contrast(shown, ground.colour);
+      const ratio = contrast(shown, ground);
       if (ratio < least - 0.005)
         add("contrast", el, `${part}${ratio.toFixed(2)}:1`, `${least}:1`);
     };
@@ -339,17 +361,10 @@ export function pageTools({ width, phone, tick, limits }) {
         (el.tagName === "INPUT" &&
           !/^(checkbox|radio|range|color|image)$/.test(el.type) &&
           el.value);
-      if (field || textBoxes(el).length) judge(el, styleOf(el), groundOf(el));
+      if (field || textBoxes(el).length) judge(el, styleOf(el));
       for (const part of ["::before", "::after"]) {
         const cs = getComputedStyle(el, part);
-        if (!pseudoText(cs)) continue;
-        const own = rgba(cs.backgroundColor);
-        judge(
-          el,
-          cs,
-          opaque(own) ? { colour: own, at: el } : groundOf(el),
-          `${part} `,
-        );
+        if (pseudoText(cs)) judge(el, cs, `${part} `);
       }
     }
 
