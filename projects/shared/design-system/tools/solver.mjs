@@ -24,6 +24,8 @@ const fails = (view, theme, role, gates) =>
 const failsAsSubject = (view, theme, role, gates) =>
   failing(view, theme, gates).some((r) => r.roles[0] === role);
 
+// Gates 11 to 15 are not here on purpose. A failure there needs a person, so
+// solve.mjs prints it and stops.
 const HUE_GATES = [1, 2, 3, 4, 6, 7, 8, 10];
 const nearest = (view, theme, role) =>
   search(view, theme, role, (v) => !fails(v, theme, role, HUE_GATES));

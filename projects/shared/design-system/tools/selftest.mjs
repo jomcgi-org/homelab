@@ -1,7 +1,7 @@
 // Unit checks for colour.mjs, checks.mjs and search.mjs.
 //   node tools/selftest.mjs
 import * as c from "./colour.mjs";
-import { check, OVERPRINT, overprintOf, tintsOf } from "./checks.mjs";
+import { check, OVERPRINT, overprintOf, tintsOf, viewsOf } from "./checks.mjs";
 import { textOn } from "./search.mjs";
 import { solveDirection } from "./solver.mjs";
 
@@ -121,6 +121,7 @@ const good = {
   focal: "#f85c31",
   comparison: "#2c82e1",
   third: "#9148ac",
+  context: "#8f8f94",
   onFocal: "#131315",
   onComparison: "#131315",
   onThird: "#ffffff",
@@ -156,6 +157,97 @@ for (const [gate, patch] of [
   ok(`gate ${gate} catches a bad value`, failing(patch).has(gate), [
     ...failing(patch),
   ]);
+// Gates 13 to 15: the exact measurements that fail, and no others
+const failedNames = (view) =>
+  check(view)
+    .filter((r) => r.status === "fail")
+    .map((r) => `${r.gate} ${r.name}`);
+const onBoth = (text) => [`${text} on ground`, `${text} on surface`];
+for (const [name, patch, want] of [
+  [
+    "gate 13 catches a context mark that stands out more than focal",
+    { context: good.line },
+    onBoth("13 focal over context"),
+  ],
+  [
+    "gate 13 catches a context mark that stands out as much as focal",
+    { context: good.focal },
+    onBoth("13 focal over context"),
+  ],
+  [
+    "gate 13 catches a strong edge",
+    { edge: good.line },
+    onBoth("13 focal over edge"),
+  ],
+  [
+    "gate 13 catches a strong hairline",
+    { hairline: good.line },
+    onBoth("13 focal over hairline"),
+  ],
+  [
+    "gate 14 catches a weak context mark",
+    { context: "#a0a0a5" },
+    onBoth("14 context"),
+  ],
+  [
+    "gate 15 catches a hued action",
+    { action: "#1f4fb0" },
+    ["15 action to ink"],
+  ],
+  [
+    "gate 15 catches a hued selection",
+    { select: "#1f4fb0" },
+    ["15 select to ink"],
+  ],
+  [
+    "gate 15 catches a focus ring in another grey",
+    { focus: good.ink2 },
+    ["15 focus to ink"],
+  ],
+]) {
+  const got = failedNames({
+    id: "t",
+    light: { ...good, ...patch },
+    dark: good,
+  });
+  ok(name, JSON.stringify(got) === JSON.stringify(want), got);
+}
+// Each background is measured: a surface near the focal hue fails, not the ground
+const onTint = failedNames({
+  id: "t",
+  light: { ...good, surface: "#ffb59c" },
+  dark: good,
+}).filter((name) => name.startsWith("13"));
+ok(
+  "gate 13 measures the surface apart from the ground",
+  JSON.stringify(onTint) ===
+    JSON.stringify(["13 focal over context on surface"]),
+  onTint,
+);
+// The dark theme and a colourway are measured too
+const pale = viewsOf({
+  directions: {
+    t: {
+      light: good,
+      dark: { ...good, context: good.line },
+      colourways: { pale: { light: { focal: "#ff8a66" }, dark: {} } },
+    },
+  },
+}).map((view) => [
+  view.id,
+  check(view)
+    .filter((r) => r.status === "fail" && r.gate === 13)
+    .map((r) => r.theme),
+]);
+ok(
+  "gate 13 measures each theme and each colourway",
+  JSON.stringify(pale) ===
+    JSON.stringify([
+      ["t", ["dark", "dark"]],
+      ["t/pale", ["light", "light", "dark", "dark"]],
+    ]),
+  pale,
+);
 const yellow = check({
   id: "t",
   light: { ...good, focal: "#b08a00" },
@@ -200,6 +292,13 @@ for (const [name, patch, want] of [
     { focal: "#3a1c14" },
     ["light focal", "light onFocal"],
   ],
+  [
+    "the solver leaves a context mark that stands out too much",
+    { context: good.line },
+    [],
+  ],
+  ["the solver leaves a weak context mark", { context: "#a0a0a5" }, []],
+  ["the solver leaves a hued action", { action: "#1f4fb0" }, []],
 ])
   ok(name, JSON.stringify(moved(patch)) === JSON.stringify(want), moved(patch));
 

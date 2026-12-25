@@ -7,7 +7,7 @@
     "band": "header strip tint, inset well (code, inputs, zebra bar)",
     "ink": "primary text and interface",
     "ink2": "secondary text; never washed out (>= 5:1 on ground, surface and band)",
-    "line": "context or target line, control edge (>= 3:1 on ground and surface)",
+    "line": "control edge (>= 3:1 on ground and surface)",
     "edge": "axis, decorative edge",
     "hairline": "row separator, gridline",
     "good": "status good; text-capable (>= 4.5:1)",
@@ -16,6 +16,7 @@
     "focal": "the one data series or path the claim is about (fill >= 3:1)",
     "comparison": "the series the focal is measured against (fill >= 3:1)",
     "third": "one more named series, always direct-labelled (fill >= 3:1)",
+    "context": "context series, target or threshold line, hollow mark (>= 3:1 on ground and surface, and nearer to both than focal)",
     "onFocal": "text on a focal-hue plane (>= 4.5:1)",
     "onComparison": "text on a comparison-hue plane (>= 4.5:1)",
     "onThird": "text on a third-hue plane (>= 4.5:1)",
@@ -32,7 +33,7 @@
   "directions": {
     "survey": {
       "name": "Survey",
-      "colourway": "Route red 15 to 20 deg, map blue, woodland green (new)",
+      "colourway": "Route red 15 to 20 deg, map blue, woodland green",
       "light": {
         "ground": "#fcfcfa",
         "surface": "#ffffff",
@@ -48,6 +49,7 @@
         "focal": "#d92e44",
         "comparison": "#2a6fd1",
         "third": "#23804e",
+        "context": "#838f9d",
         "onFocal": "#ffffff",
         "onComparison": "#ffffff",
         "onThird": "#ffffff",
@@ -76,6 +78,7 @@
         "focal": "#ff7384",
         "comparison": "#6aa5f7",
         "third": "#4ab47f",
+        "context": "#7f8fa6",
         "onFocal": "#0d1420",
         "onComparison": "#0d1420",
         "onThird": "#0d1420",

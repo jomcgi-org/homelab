@@ -6,7 +6,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { distance, hexToLch, hueGap, inArc, VISIONS } from "./colour.mjs";
-import { check, FILLS, GATES, soft, THEMES, viewsOf } from "./checks.mjs";
+import {
+  check,
+  FILLS,
+  GATES,
+  LADDER,
+  soft,
+  THEMES,
+  viewsOf,
+} from "./checks.mjs";
 import { nearest } from "./search.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -31,7 +39,7 @@ const failed = records.filter((r) => r.status === "fail");
 const warned = records.filter((r) => r.status === "warn");
 const exceptions = records.filter((r) => r.status === "exception");
 
-const digits = { 7: 3, 8: 3, 9: 1, 10: 1, 12: 3 };
+const digits = { 7: 3, 8: 3, 9: 1, 10: 1, 12: 3, 13: 3, 15: 3 };
 const num = (r) => r.value.toFixed(digits[r.gate] ?? 2);
 const FLAG = {
   fail: " **FAIL**",
@@ -75,7 +83,7 @@ if (failed.length)
         r.gate,
         r.name,
         num(r),
-        r.min ?? `max ${r.max}`,
+        r.min ?? (r.over === undefined ? `max ${r.max}` : `over ${r.over}`),
       ]),
     ),
     "",
@@ -143,6 +151,18 @@ const RULE = {
     floors: [0.1],
     text: "0.10 to `focal` and to `comparison` under every vision type. The distance to `third` and the contrast on the surface are reported only.",
   },
+  13: {
+    floors: [0],
+    text: "Over 0. The value is the OKLab distance of `focal` from the ground or the surface, minus the distance of the other mark from the same background. The distance of `focal` itself is reported only.",
+  },
+  14: {
+    floors: [3],
+    text: "3:1 on ground and surface. Band is reported only.",
+  },
+  15: {
+    floors: [0],
+    text: "Distance to `ink` 0: the same value as `ink`.",
+  },
 };
 // The text above cannot go out of date in silence: a run stops when
 // checks.mjs measures a gate against other numbers.
@@ -152,7 +172,7 @@ for (const g of Object.keys(GATES)) {
   const used = [
     ...new Set(
       measured
-        .flatMap((r) => [r.min, r.max, r.target])
+        .flatMap((r) => [r.min, r.over, r.max, r.target])
         .filter((v) => v !== undefined),
     ),
   ].sort((a, b) => a - b);
@@ -219,7 +239,7 @@ const interfaceHue = Object.entries(tokens.directions).flatMap(([id, d]) =>
   }),
 );
 md.push(
-  "**Hue on the interface.** The interface is ink, so a data hue never colours a control. Roles that break this rule:",
+  "**Hue on the interface.** The interface is ink (G15), so a data hue never colours a control. Roles with a clear hue:",
   "",
   interfaceHue.length
     ? table(["Direction", "Theme", "Roles"], interfaceHue)
@@ -282,40 +302,20 @@ if (thirdLow.length) {
 md.push(
   "## Soft gates",
   "",
-  "### Hierarchy",
+  "### Hierarchy by contrast",
   "",
-  "The guide's gate 4: focal has more contrast against the ground than `line`, `edge` and `hairline`. Two definitions are measured.",
+  "G13 is the hard gate, by OKLab distance. This is the measure that the guide used before: `focal` has more WCAG contrast against the ground than `context`, `edge` and `hairline`.",
   "",
 );
-const three = (o, n) =>
-  ["line", "edge", "hairline"].map((r) => o[r].toFixed(n)).join(" / ");
-const verdict = (s) =>
-  s.wcagPass && s.oklabPass
-    ? "both"
-    : s.wcagPass
-      ? "WCAG only"
-      : s.oklabPass
-        ? "OKLab only"
-        : "**neither**";
 md.push(
   table(
-    [
-      "View",
-      "Theme",
-      "Focal WCAG",
-      "line / edge / hairline",
-      "Focal OKLab",
-      "line / edge / hairline",
-      "Passes",
-    ],
+    ["View", "Theme", "focal", LADDER.join(" / "), "Result"],
     softs.map((s) => [
       s.view,
       s.theme,
       s.wcag.focal.toFixed(2),
-      three(s.wcag, 2),
-      s.oklab.focal.toFixed(3),
-      three(s.oklab, 3),
-      verdict(s),
+      LADDER.map((r) => s.wcag[r].toFixed(2)).join(" / "),
+      s.wcagPass ? "pass" : "miss",
     ]),
   ),
   "",
