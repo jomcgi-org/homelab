@@ -1186,7 +1186,7 @@ still count as open:
 | Channel of the turn | Folder |
 | --- | --- |
 | Each member can read it, or it is a public thread in such a channel | The server ID |
-| A role or a member cannot read it, or it is a public thread in such a channel | `private` |
+| Its permissions do not let every member read it, or it is a public thread in such a channel | `private` |
 | Private thread or age-restricted channel | `private` |
 | The bridge has no gateway session, this session has not sent the server yet, the bridge does not know the channel, its parent or its permissions, or the message has no server ID | No place |
 
@@ -1197,6 +1197,10 @@ is open. The log line `the turn has no place` has the reason: `no_session`,
 `server_not_sent` or `channel_not_known`. When the bridge stops, the gateway ends
 first and `Drain` then runs the queued turns, so these turns have no artifact
 tools. A direct message starts no turn.
+
+The bridge reads the permissions of a channel, and does not know which members have
+a role. In a server where the role `@everyone` cannot read a channel and another role
+gives the access, each page of that channel is private, so only Joe can open it.
 
 Each turn has its own actor and rule, so a turn never gets the place of an earlier
 one. The place stays the same until the turn ends, also if the channel closes
@@ -1217,7 +1221,8 @@ Text of every member can reach a turn in an open channel, so there the argument
 To make a public file private, put it again with `private: true`, then delete the
 public file. A `delete` at a path with no file is an error that says so. From an open
 channel, it says also that a call without `private` reaches only the files that
-every member can open.
+every member can open. From a private place, it says that a file from the time when
+every member could read the channel can still be open to them.
 
 One point is open and must be closed before a turn gets the tools: a turn in an
 open channel recalls memories from each channel of the server, so that text can

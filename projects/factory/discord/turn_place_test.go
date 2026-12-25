@@ -60,8 +60,8 @@ func placeEvents(p *Places) {
 }
 
 // The bridge names the folder of a server only for a channel that each member
-// can read, and private only for a channel that some member cannot read. A
-// channel that it does not know has no place.
+// can read, and private only for a channel whose permissions do not let every
+// member read it. A channel that it does not know has no place.
 // invariant: HOME-2675-1
 // invariant: HOME-2675-2
 func TestATurnsPlaceIsWhatTheBridgeKnows(t *testing.T) {

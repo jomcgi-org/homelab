@@ -299,12 +299,13 @@ func (pg *placeGuild) put(c placeChannel) {
 	}
 }
 
-// readers is who can read a channel, by what the current gateway session sent.
+// readers is who can read a channel, by its permissions as the current gateway
+// session sent them. The bridge does not know which members have a role.
 type readers int
 
 const (
 	readersUnknown readers = iota
-	someMembers            // Some member cannot read it.
+	someMembers            // The permissions do not let every member read it.
 	allMembers
 )
 
@@ -369,11 +370,12 @@ const (
 )
 
 // turnPlace is where the files of a turn in a channel go: the folder of the
-// server when each member can read the channel, and private when some member
-// cannot, as the gateway last said. When the bridge does not know, the turn has
-// no place, and unknown is the reason. It is not private then: a private place
-// can list, replace and delete the private files of the channel, and text of
-// every member can reach a turn in a channel that is open.
+// server when each member can read the channel, and private when its permissions
+// do not let every member read it, as the gateway last said. When the bridge does
+// not know the permissions, the turn has no place, and unknown is the reason. It
+// is not private then: a private place can list, replace and delete the private
+// files of the channel, and text of every member can reach a turn in a channel
+// that is open.
 //
 // A change can be missing: a dead connection counts as live for up to about two
 // heartbeat intervals (Gateway).

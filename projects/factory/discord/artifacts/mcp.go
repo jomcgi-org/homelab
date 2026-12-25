@@ -78,7 +78,8 @@ const instructions = "Publish files for Joe and give him the link. put writes on
 	"In a channel that every member can read, private true makes a new private file. Such a file cannot be listed, deleted or " +
 	"replaced from that channel, so give each one a new path. To make a public file private, put it again with private true, then " +
 	"delete the public file. When not every member can read the current channel, the service keeps each " +
-	"file private by itself, and list and delete find it with or without private true. " +
+	"new file private by itself, and list and delete find the private files with or without private true. A file from the time when " +
+	"every member could read the channel stays open to them, and cannot be listed or deleted from the channel now. " +
 	pageRule + "A page cannot keep cookies or storage. " +
 	"Only when Joe asks for a share link for people outside the server, end your answer with a fenced share block, for example " +
 	"```share\n{\"path\": \"report.html\", \"ttl\": \"24h\"}\n``` (a file of this channel; ttl 1m to 7d, 24h by default). To share a private file, give the URL that put returned as the path. " +
@@ -313,9 +314,9 @@ type Tool struct {
 	Annotations map[string]any  `json:"annotations"`
 }
 
-const putPrivateSchema = `"private":{"type":"boolean","default":false,"description":"True makes a file that only Joe can open. In a channel that every member can read, the path must be new: a private file cannot be listed, deleted or replaced from there. When not every member can read this channel, each file is private and this changes nothing."}`
+const putPrivateSchema = `"private":{"type":"boolean","default":false,"description":"True makes a file that only Joe can open. In a channel that every member can read, the path must be new: a private file cannot be listed, deleted or replaced from there. When not every member can read this channel, each new file is private, and a call finds the private files with or without private. A file from the time when every member could read the channel stays where it is and cannot be listed or deleted from here."}`
 
-const findPrivateSchema = `"private":{"type":"boolean","default":false,"description":"Leave it out. When not every member can read this channel, each file is private and this changes nothing. In a channel that every member can read, true is refused: a private file cannot be listed or deleted from there."}`
+const findPrivateSchema = `"private":{"type":"boolean","default":false,"description":"Leave it out. When not every member can read this channel, each new file is private, and a call finds the private files with or without private. A file from the time when every member could read the channel stays where it is and cannot be listed or deleted from here. In a channel that every member can read, true is refused: a private file cannot be listed or deleted from there."}`
 
 const pathSchema = `"path":{"type":"string","maxLength":200,"description":"File path under the channel, e.g. report.html or charts/q3.png. Letters, digits, '.', '_', '-'; up to 5 segments; extension .html .md .txt .csv .json .svg or .png."}`
 
@@ -384,13 +385,13 @@ var Tools = []Tool{
 	},
 	{
 		Name:        "list",
-		Description: "List the files published in this Discord channel, with their URLs. In a channel that every member can read, the list leaves out the private files. A thread and its channel each have their own list.",
+		Description: "List the files published in this Discord channel, with their URLs. In a channel that every member can read, the list leaves out the private files. When not every member can read the channel, the list has only its private files. A thread and its channel each have their own list.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` + findPrivateSchema + `},"additionalProperties":false}`),
 		Annotations: map[string]any{"title": "List artifacts", "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
 	},
 	{
 		Name:        "delete",
-		Description: "Delete one published file in this Discord channel. In a channel that every member can read, a call without private reaches only the files that every member can open, and private true is refused. When not every member can read the channel, a call reaches its private files with or without private. When no file is at the path, the answer says so. A thread and its channel each have their own files.",
+		Description: "Delete one published file in this Discord channel. In a channel that every member can read, a call without private reaches only the files that every member can open, and private true is refused. When not every member can read the channel, a call reaches only its private files, with or without private. When no file is at the path, the answer says so. A thread and its channel each have their own files.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` + pathSchema + `,` + findPrivateSchema + `},"required":["path"],"additionalProperties":false}`),
 		Annotations: map[string]any{"title": "Delete an artifact", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
 	},
