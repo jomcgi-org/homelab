@@ -98,11 +98,12 @@ hue (`onFocal`, `onComparison`, `onThird`), the three tints and `overprint`
 follow the new hues, so a surface takes all of them from the generated file.
 All other roles stay the same.
 Survey has its own hues and four listed colourways: `jasper`, `peach`,
-`russet` and `eosine`. In `tokens/survey/roles.css`, a colourway
-applies when the root has both attributes:
+`russet` and `eosine`. In `tokens/survey/roles.css`, the roles are at `:root`
+and need no attribute. `data-colourway` names a colourway, on the root or on a
+part of the page. `data-theme` holds the page in light or in dark:
 
 ```html
-<html data-direction="survey" data-colours="project" data-colourway="peach">
+<html data-theme="light" data-colourway="peach">
 ```
 
 The other generated files carry Survey's own hues.
@@ -149,7 +150,7 @@ is the ground of a Discord image.
 
 | File | Surface |
 | --- | --- |
-| `roles.css` | Any page: every role and colourway as custom properties |
+| `roles.css` | Any page, and the token layer of the [kit](kit/README.md): every role and colourway as custom properties |
 | `house.css` | Bosun artifacts, in the names of `house-2.css` |
 | `astryx-palette.css` | `jomcgi.dev`, in the names of its `palette.css` |
 | `vega-lite.json` | Inline Discord charts |
