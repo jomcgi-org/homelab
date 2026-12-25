@@ -4,6 +4,7 @@ load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@roam_npm//:defs.bzl", "npm_link_all_packages")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("//bazel/tools/oci:apko_image.bzl", "apko_image")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 npm_link_all_packages(name = "node_modules")
 
@@ -26,6 +27,7 @@ js_library(
     name = "runtime",
     srcs = [
         "admin-pi.json",
+        "backup.mjs",
         "mcp.json",
         "models.json",
         "package.json",
@@ -53,10 +55,35 @@ js_test(
     entry_point = "proxy.test.mjs",
 )
 
+# Starts the real host, which needs the Node 26 of the image.
+js_test(
+    name = "backup_test",
+    data = [":runtime"],
+    entry_point = "backup.test.mjs",
+    node_toolchain = "@nodejs26_linux_amd64//:toolchain",
+    patch_node_fs = False,
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+)
+
 js_image_layer(
     name = "proxy_layer",
     binary = ":proxy",
     root = "/app",
+)
+
+# The CronJobs of the chart name backup.mjs relative to the image's work-dir.
+py_test(
+    name = "image_layer_test",
+    srcs = ["image_layer_test.py"],
+    data = [
+        "apko.yaml",
+        ":proxy_layer",
+    ],
+    env = {"LAYERS": "$(rootpaths :proxy_layer)"},
+    deps = ["@pip//pyyaml"],
 )
 
 pkg_tar(
