@@ -112,6 +112,20 @@ def test_stage_3_live_applications_and_values():
         "oidcClientSecretName": "mesh-oidc-client",
         "oidcClientSecretKey": "client-secret",
         "oidcCaTrustBundleName": "factory-auth-internal",
+        "upstreamTargetHeader": "ate-target-actor",
+        "upstreamTls": {
+            "enabled": True,
+            "serverName": "atenet-router.ate-system.svc",
+            "caTrustBundle": {
+                "signerName": "servicedns.podcert.ate.dev/identity",
+                "labelSelector": {"podcert.ate.dev/canarying": "live"},
+            },
+            "clientPodCertificate": {
+                "enabled": True,
+                "signerName": "podidentity.podcert.ate.dev/identity",
+                "keyType": "ECDSAP384",
+            },
+        },
         "envoySidecar": {
             "enabled": True,
             "port": 8080,
@@ -121,6 +135,7 @@ def test_stage_3_live_applications_and_values():
     }
     assert values["extensions"]["meter"] == {
         "enabled": True,
+        "chargeTokenMintZones": ["llm_broker"],
         "outbox": {"persistent": True, "size": "1Gi"},
     }
     assert values["networkPolicy"] == {"enabled": False}
@@ -155,6 +170,9 @@ def test_stage_3_live_applications_and_values():
     assert meter_app["kind"] == "Application"
     assert meter_app["metadata"]["name"] == "session-mesh-broker-meter"
     assert meter_app["spec"]["source"]["chart"] == "session-mesh-broker-meter"
+    assert meter_app["spec"]["source"]["helm"]["valuesObject"] == {
+        "tokenReview": {"brokerCallers": ["factory/factory-broker"]}
+    }
     assert meter_app["spec"]["destination"]["namespace"] == NAMESPACE
     assert "managedNamespaceMetadata" not in meter_app["spec"]["syncPolicy"]
 
@@ -185,7 +203,10 @@ def test_homelab_grants_only_direct_coordination_edges():
         destinations = grants.setdefault(sender, set())
         assert target not in destinations, (sender, target)
         destinations.add(target)
-        assert sorted(rule["capabilities"]) == ["ask", "discover", "notify"]
+        if (sender, target) == ("human_operator", "coder"):
+            assert sorted(rule["capabilities"]) == ["ask", "discover", "notify", "route"]
+        else:
+            assert sorted(rule["capabilities"]) == ["ask", "discover", "notify"]
         if sender == "intsec":
             assert rule["hidden_sender_alias"] == "security-audit"
         else:

@@ -71,6 +71,18 @@ spec:
               oidcClientSecretName: "mesh-oidc-client"
               oidcClientSecretKey: "client-secret"
               oidcCaTrustBundleName: "factory-auth-internal"
+              upstreamTargetHeader: "ate-target-actor"
+              upstreamTls:
+                enabled: true
+                serverName: "atenet-router.ate-system.svc"
+                caTrustBundle:
+                  signerName: "servicedns.podcert.ate.dev/identity"
+                  labelSelector:
+                    podcert.ate.dev/canarying: "live"
+                clientPodCertificate:
+                  enabled: true
+                  signerName: "podidentity.podcert.ate.dev/identity"
+                  keyType: "ECDSAP384"
               envoySidecar:
                 enabled: true
                 port: 8080
@@ -79,6 +91,7 @@ spec:
           extensions:
             meter:
               enabled: true
+              chargeTokenMintZones: ["llm_broker"]
               outbox:
                 persistent: true
                 size: "1Gi"
@@ -106,7 +119,7 @@ spec:
                     capabilities: [discover, ask, notify]
                   - from_zone: human_operator
                     to_zone: coder
-                    capabilities: [discover, ask, notify]
+                    capabilities: [discover, ask, notify, route]
                   - from_zone: human_operator
                     to_zone: reviewer
                     capabilities: [discover, ask, notify]
