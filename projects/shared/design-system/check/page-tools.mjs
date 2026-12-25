@@ -120,6 +120,38 @@ export function pageTools({ width, phone, tick, limits }) {
       })
       .filter((r) => r.width > 0.5 && r.height > 0.5);
   }
+  /** The sides of the smallest box around all of these. */
+  const joined = (boxes) => ({
+    left: Math.min(...boxes.map((r) => r.left)),
+    right: Math.max(...boxes.map((r) => r.right)),
+    top: Math.min(...boxes.map((r) => r.top)),
+    bottom: Math.max(...boxes.map((r) => r.bottom)),
+  });
+
+  /** Fixed to the window, itself or with a box around it. */
+  function pinned(el) {
+    for (let e = el; e; e = e.parentElement) {
+      if (styleOf(e).position !== "fixed") continue;
+      let holder = e.parentElement;
+      while (holder && !holdsFixed(styleOf(holder)))
+        holder = holder.parentElement;
+      if (!holder) return true;
+    }
+    return false;
+  }
+  /**
+   * A box that no scroll can show: a skip link or a closed drawer. The half
+   * pixel is for the rounding of a transform.
+   */
+  function parked(el, box) {
+    if (box.right + scrollX < 0.5 || box.bottom + scrollY < 0.5) return true;
+    const away =
+      box.right < 0.5 ||
+      box.bottom < 0.5 ||
+      box.left > root.clientWidth - 0.5 ||
+      box.top > root.clientHeight - 0.5;
+    return away && pinned(el);
+  }
 
   /* ---- Colour --------------------------------------------------------- */
 
@@ -162,13 +194,6 @@ export function pageTools({ width, phone, tick, limits }) {
     return [mix(0), mix(1), mix(2), alpha];
   }
   const fade = ([r, g, b, a], opacity) => [r, g, b, a * opacity];
-  /** The opacity of an element up to, and without, a box that holds `stop`. */
-  function opacityBelow(el, stop) {
-    let value = 1;
-    for (let e = el; e && !(stop && e.contains(stop)); e = e.parentElement)
-      value *= Number(styleOf(e).opacity);
-    return value;
-  }
   let canvas;
   /** The colour of a page that paints no ground, in this colour scheme. */
   function canvasColour() {
@@ -188,28 +213,25 @@ export function pageTools({ width, phone, tick, limits }) {
     return svg;
   };
   const shapesOf = new Map();
-  /** The last opaque shape that the drawing paints under the text's centre. */
-  function shapeBehind(el) {
+  /** The filled shapes of a drawing under the text's centre, the top first. */
+  function shapesBehind(el) {
     const svg = outerSvg(el);
+    if (!svg) return [];
     if (!shapesOf.has(svg))
       shapesOf.set(
         svg,
-        [
-          ...svg.querySelectorAll("rect, circle, ellipse, path, polygon"),
-        ].filter((shape) => {
-          const cs = styleOf(shape);
-          const fill = rgba(cs.fill);
-          return (
-            fill &&
-            fill[3] * Number(cs.fillOpacity) * opacityBelow(shape, svg) >
-              0.99 &&
-            visible(shape)
-          );
-        }),
+        [...svg.querySelectorAll("rect, circle, ellipse, path, polygon")]
+          .filter((shape) => rgba(styleOf(shape).fill) && visible(shape))
+          .reverse(),
       );
-    const r = el.getBoundingClientRect();
-    const centre = new DOMPoint(r.x + r.width / 2, r.y + r.height / 2);
-    return shapesOf.get(svg).findLast((shape) => {
+    // The text of a `foreignObject` can be narrower than its own box.
+    const text = textBoxes(el);
+    const box = joined(text.length ? text : [el.getBoundingClientRect()]);
+    const centre = new DOMPoint(
+      (box.left + box.right) / 2,
+      (box.top + box.bottom) / 2,
+    );
+    return shapesOf.get(svg).filter((shape) => {
       const before =
         shape.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING;
       const matrix = before && shape.getScreenCTM();
@@ -218,22 +240,28 @@ export function pageTools({ width, phone, tick, limits }) {
       );
     });
   }
+  /** The fill of a shape with each opacity below a box that also has `el`. */
+  function shapeColour(shape, holder) {
+    const cs = styleOf(shape);
+    let colour = fade(rgba(cs.fill), Number(cs.fillOpacity));
+    for (let e = shape; e !== holder; e = e.parentElement)
+      colour = fade(colour, Number(styleOf(e).opacity));
+    return colour;
+  }
   /**
    * The colour that the page shows at an element, with `paint` on it or with
    * nothing on it. Each box from the element to the root paints its ground
    * under the result and then applies its opacity, so a translucent layer and
-   * a box that fades with its text both count. `shape` is the opaque shape
-   * that a drawing paints under the element.
+   * a box that fades with its text both count. `shapes` are the shapes that a
+   * drawing paints under the element, the top one first.
    */
-  function shownAt(el, paint, shape) {
+  function shownAt(el, paint, shapes) {
     let layer = paint;
-    let under = shape;
+    let under = shapes;
     for (let e = el; e; e = e.parentElement) {
-      if (under && e.contains(under)) {
-        const [r, g, b] = rgba(styleOf(under).fill);
-        layer = over(layer, [r, g, b, 1]);
-        under = null;
-      }
+      for (const shape of under)
+        if (e.contains(shape)) layer = over(layer, shapeColour(shape, e));
+      under = under.filter((shape) => !e.contains(shape));
       const cs = styleOf(e);
       // Only the outer element of a drawing has a CSS ground.
       const ground = e.ownerSVGElement ? null : rgba(cs.backgroundColor);
@@ -244,14 +272,17 @@ export function pageTools({ width, phone, tick, limits }) {
 
   /* ---- Text ----------------------------------------------------------- */
 
-  /** How much a transform or the viewBox of a drawing scales the element. */
+  /** How much zoom, a transform or the viewBox of a drawing scales a text. */
   function scaleOf(el) {
-    let scale = 1;
+    let scale = el.currentCSSZoom ?? 1;
     const area = (m) => Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
     for (let e = el; e; e = e.parentElement) {
       if (e instanceof SVGGraphicsElement) {
         const matrix = (e.closest("text") ?? e).getScreenCTM();
-        return matrix ? scale * area(matrix) : scale;
+        // The matrix has the zoom of the drawing already.
+        return matrix
+          ? (scale / (e.currentCSSZoom ?? 1)) * area(matrix)
+          : scale;
       }
       const cs = styleOf(e);
       if (cs.transform !== "none") scale *= area(new DOMMatrix(cs.transform));
@@ -261,6 +292,27 @@ export function pageTools({ width, phone, tick, limits }) {
       }
     }
     return scale;
+  }
+  /** The words that a form field shows, or "" for another element. */
+  function fieldText(el) {
+    if (el.tagName === "SELECT")
+      return [...el.selectedOptions].map((option) => option.label).join(" ");
+    const shows =
+      el.tagName === "TEXTAREA" ||
+      (el.tagName === "INPUT" &&
+        !/^(checkbox|radio|range|color|image)$/.test(el.type));
+    return shows ? el.value : "";
+  }
+  const wordsIn = (el) =>
+    ownText(el)
+      .map((node) => node.data)
+      .join(" ");
+  /** A transparent text that shows a background cut to its letters. */
+  function paintsText(el, cs) {
+    if (cs.backgroundClip.includes("text")) return true;
+    for (let e = el; e; e = e.parentElement)
+      if (styleOf(e).backgroundClip.includes("text")) return true;
+    return false;
   }
   /** The text of a ::before or ::after, or "" when it is only a glyph. */
   function pseudoText(cs) {
@@ -304,9 +356,10 @@ export function pageTools({ width, phone, tick, limits }) {
         (r) => r.width && r.height,
       );
       if (!boxes.length) continue;
-      const left = Math.min(...boxes.map((r) => r.left)) + scrollX;
-      const right = Math.max(...boxes.map((r) => r.right)) + scrollX;
-      if (right <= edge + 1 && left >= -1) continue;
+      const box = joined(boxes);
+      const left = box.left + scrollX;
+      const right = box.right + scrollX;
+      if ((right <= edge + 1 && left >= -1) || parked(el, box)) continue;
       // The first box that is outside explains the boxes in it. Its own
       // overflow holds its text, and never its own edges.
       if (outside.some((e) => e.contains(el))) continue;
@@ -329,24 +382,27 @@ export function pageTools({ width, phone, tick, limits }) {
         `${width} px`,
       );
 
-    const judge = (el, cs, part = "") => {
+    const judge = (el, cs, text, part = "") => {
       const size = parseFloat(cs.fontSize) * scaleOf(el);
       const svg = el instanceof SVGElement;
       const label = svg ? (el.closest("text") ?? el) : el;
       const floor = label.matches(tick) ? limits.tick : limits.text;
       if (size < floor - 0.05)
         add("type-floor", el, `${part}${round(size)} px`, `${floor} px`);
+      // WCAG exempts an inactive control. A separator is decoration.
+      if (el.closest(':disabled, [aria-disabled="true"]')) return;
+      if (!svg && !hasWords(text)) return;
       const fill = rgba(svg ? cs.fill : cs.webkitTextFillColor);
-      if (!fill) return;
+      if (!fill || (fill[3] === 0 && paintsText(el, cs))) return;
       const paint = fade(fill, svg ? Number(cs.fillOpacity) : 1);
       // A ::before or ::after is a box of its own on the element, with its own
       // ground and opacity.
       const own = part ? (rgba(cs.backgroundColor) ?? CLEAR) : CLEAR;
       const boxed = (colour) =>
         part ? fade(over(colour, own), Number(cs.opacity)) : colour;
-      const shape = svg ? shapeBehind(el) : null;
-      const ground = shownAt(el, boxed(CLEAR), shape);
-      const shown = shownAt(el, boxed(paint), shape);
+      const shapes = shapesBehind(el);
+      const ground = shownAt(el, boxed(CLEAR), shapes);
+      const shown = shownAt(el, boxed(paint), shapes);
       const large =
         size >= limits.large ||
         (size >= limits.largeBold - 0.01 && Number(cs.fontWeight) >= 700);
@@ -356,15 +412,12 @@ export function pageTools({ width, phone, tick, limits }) {
         add("contrast", el, `${part}${ratio.toFixed(2)}:1`, `${least}:1`);
     };
     for (const el of elements) {
-      const field =
-        el.tagName === "SELECT" ||
-        (el.tagName === "INPUT" &&
-          !/^(checkbox|radio|range|color|image)$/.test(el.type) &&
-          el.value);
-      if (field || textBoxes(el).length) judge(el, styleOf(el));
+      const text = fieldText(el) || (textBoxes(el).length && wordsIn(el));
+      if (text) judge(el, styleOf(el), text);
       for (const part of ["::before", "::after"]) {
         const cs = getComputedStyle(el, part);
-        if (pseudoText(cs)) judge(el, cs, `${part} `);
+        const generated = pseudoText(cs);
+        if (generated) judge(el, cs, generated, `${part} `);
       }
     }
 
@@ -378,11 +431,12 @@ export function pageTools({ width, phone, tick, limits }) {
         )
           ? [el, ...el.labels]
           : [el];
-        const sizes = parts.filter(visible).map(tapArea);
+        const shown = parts.filter(visible);
+        const sizes = shown.map(tapArea).filter((area) => !parked(el, area));
         if (!sizes.length || inRunningText(el)) continue;
         const least = (size) => Math.min(size.width, size.height);
         const best = sizes.reduce((a, b) => (least(b) > least(a) ? b : a));
-        if (least(best) < limits.touch - 0.05)
+        if (least(best) < limits.touch - 0.05 && !tapsReach(shown))
           add(
             "touch",
             el,
@@ -418,12 +472,54 @@ export function pageTools({ width, phone, tick, limits }) {
       .filter(visible)
       .map((e) => e.getBoundingClientRect())
       .filter((r) => r.width && r.height);
-    if (!boxes.length) return { width: 0, height: 0 };
-    const side = (name, pick) => pick(...boxes.map((r) => r[name]));
+    const area = joined(boxes.length ? boxes : [el.getBoundingClientRect()]);
     return {
-      width: side("right", Math.max) - side("left", Math.min),
-      height: side("bottom", Math.max) - side("top", Math.min),
+      ...area,
+      width: area.right - area.left,
+      height: area.bottom - area.top,
     };
+  }
+  /**
+   * Whether a target of the full size around the centre of a part reaches the
+   * control. A `::before` or `::after` can make the area larger than the box,
+   * and a neighbour can take some of it.
+   *
+   * `elementFromPoint(x, y)` tests the whole pixel from x to x + 1. So the
+   * control must be on top in the last pixel in each side of the target. It
+   * must also be there, under a neighbour or not, half a pixel further out:
+   * that is what 43 px does not reach.
+   */
+  function tapsReach(parts) {
+    const half = limits.touch / 2;
+    const own = (hit) => parts.some((part) => part.contains(hit));
+    return parts.some((part) => {
+      const moved = [];
+      for (let e = part.parentElement; e; e = e.parentElement)
+        moved.push([e, e.scrollLeft, e.scrollTop]);
+      part.scrollIntoView({
+        behavior: "instant",
+        block: "center",
+        inline: "center",
+      });
+      const r = part.getBoundingClientRect();
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      const top = (...point) => own(document.elementFromPoint(...point));
+      const near = (...point) => document.elementsFromPoint(...point).some(own);
+      const reached =
+        top(x - half, y) &&
+        top(x + half - 1, y) &&
+        top(x, y - half) &&
+        top(x, y + half - 1) &&
+        // A target can end at the edge of the window.
+        near(Math.max(0, x - half - 0.5), y) &&
+        near(x + half - 0.5, y) &&
+        near(x, Math.max(0, y - half - 0.5)) &&
+        near(x, y + half - 0.5);
+      for (const [e, left, top] of moved)
+        e.scrollTo({ left, top, behavior: "instant" });
+      return reached;
+    });
   }
   /** An inline link with other words beside it in the same block. */
   function inRunningText(el) {
@@ -477,10 +573,14 @@ export function pageTools({ width, phone, tick, limits }) {
       for (const box of boxes) {
         const cs = styleOf(box);
         const r = box.getBoundingClientRect();
-        const left = r.left + (box.clientLeft || 0);
-        const top = r.top + (box.clientTop || 0);
-        const right = box.clientWidth ? left + box.clientWidth : r.right;
-        const bottom = box.clientHeight ? top + box.clientHeight : r.bottom;
+        // The client sizes are from before zoom and transforms. An SVG element
+        // has no offset size, and its rectangle serves.
+        const kx = box.offsetWidth ? r.width / box.offsetWidth : 0;
+        const ky = box.offsetHeight ? r.height / box.offsetHeight : 0;
+        const left = r.left + (kx && box.clientLeft * kx);
+        const top = r.top + (ky && box.clientTop * ky);
+        const right = kx ? left + box.clientWidth * kx : r.right;
+        const bottom = ky ? top + box.clientHeight * ky : r.bottom;
         // Text that a scroll brings into view is not cut.
         if (/auto|scroll/.test(cs.overflowX)) open.x = false;
         if (/auto|scroll/.test(cs.overflowY)) open.y = false;
@@ -542,12 +642,16 @@ export function pageTools({ width, phone, tick, limits }) {
     return el ?? root;
   }
   /**
-   * The bottom of the lowest element. A page that is too wide makes a phone
-   * zoom out, and then the screenshot goes on below the page.
+   * How far a reader can scroll. A page that is too wide makes a phone zoom
+   * out, and then the root is higher than the lowest element. A box that
+   * scrolls can hold elements that are lower than the root.
    */
-  const contentEnd = () =>
-    Math.max(...elements.map((el) => el.getBoundingClientRect().bottom)) +
-    scrollY;
+  const pageHeight = () =>
+    Math.min(
+      root.scrollHeight,
+      Math.max(...elements.map((el) => el.getBoundingClientRect().bottom)) +
+        scrollY,
+    );
   /** The smallest element across the middle of a blank band. */
   function atBand({ top, height }) {
     const middle = top + height / 2;
@@ -569,7 +673,7 @@ export function pageTools({ width, phone, tick, limits }) {
     audit,
     missingFonts,
     atBand,
-    contentEnd,
+    pageHeight,
     named: (url) => describe(askedFor(url)),
     violations: () =>
       (globalThis.pageCheckViolations ?? []).map((violation) => ({

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createSocket } from "node:dgram";
+import { once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +10,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { launchBrowser } from "./browser.mjs";
 import { CHECKS, checkPage, faultLine, STATES } from "./check.mjs";
-import { FONT, LIB, page, PLANTED } from "./fixture.mjs";
+import { FONT, LIB, page, PASSING, PLANTED } from "./fixture.mjs";
 import { artifactPolicy } from "./policy.mjs";
 
 const EDGE_VALUES = readFileSync(
@@ -96,14 +98,37 @@ test("each check has a planted fault", () => {
   );
 });
 
-test("light text on a dark translucent layer passes", async () => {
-  const { faults } = await check(
-    page({
-      css: ".veil { background: rgb(0 0 0 / 0.85); color: #fff; }",
-      body: '<p class="veil">Veiled words</p>',
-    }),
-  );
-  assert.deepEqual(faults.map(faultLine), []);
+for (const good of PASSING) {
+  test(`no fault: ${good.name}`, async () => {
+    const { faults } = await check(page(good));
+    assert.deepEqual(faults.map(faultLine), []);
+  });
+}
+
+test("the browser sends no WebRTC packet", async () => {
+  // A context of its own, without the inert peer connection of `checkPage`.
+  const listener = createSocket("udp4");
+  let packets = 0;
+  listener.on("message", () => (packets += 1));
+  listener.bind(0, "127.0.0.1");
+  await once(listener, "listening");
+  const context = await browser.newContext();
+  try {
+    const tab = await context.newPage();
+    await tab.evaluate(async (port) => {
+      const peer = new RTCPeerConnection({
+        iceServers: [{ urls: `stun:127.0.0.1:${port}` }],
+      });
+      peer.createDataChannel("x");
+      await peer.setLocalDescription(await peer.createOffer());
+      await new Promise((done) => setTimeout(done, 1_000));
+      peer.close();
+    }, listener.address().port);
+    assert.equal(packets, 0);
+  } finally {
+    await context.close();
+    listener.close();
+  }
 });
 
 test("a request that the policy allows is still refused and reported", async () => {

@@ -106,8 +106,72 @@ async function servePage(html, policy) {
   };
 }
 
+/** Runs in the page before its own scripts, and in each frame. */
+function watchPage() {
+  globalThis.pageCheckViolations = [];
+  document.addEventListener("securitypolicyviolation", (event) => {
+    globalThis.pageCheckViolations.push({
+      value: `${event.effectiveDirective} refused ${event.blockedURI}`,
+      url: event.blockedURI,
+      target: event.target,
+    });
+  });
+
+  // A peer connection does not pass through request routing. Each use of this
+  // one gives another inert value and a promise that never settles, so the
+  // page adds no script error to the fault.
+  globalThis.pageCheckPeers = 0;
+  const inert = new Proxy(function () {}, {
+    get: (target, key) => {
+      if (key === Symbol.toPrimitive) return () => "";
+      if (key === Symbol.iterator) return () => [].values();
+      return Reflect.has(target, key) && key !== "name"
+        ? Reflect.get(target, key)
+        : inert;
+    },
+    apply: () => inert,
+    construct: () => inert,
+  });
+  const Peer = new Proxy(function () {}, {
+    get: (target, key) => Reflect.get(target, key) ?? inert,
+    construct: () => {
+      globalThis.pageCheckPeers += 1;
+      return inert;
+    },
+  });
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"])
+    if (name in globalThis) globalThis[name] = Peer;
+}
+
+/**
+ * Runs in the page: waits for the fonts, then puts each animation at its end,
+ * so the time of the measurement does not change the result. An animation
+ * without an end cannot finish, so it stops at the page's own style. An end
+ * can start the next animation, so this looks again, up to ten times.
+ */
+async function settlePage() {
+  const frame = () => new Promise(requestAnimationFrame);
+  await document.fonts.ready;
+  await frame();
+  await frame();
+  for (let round = 0; round < 10; round++) {
+    const running = document
+      .getAnimations()
+      .filter((animation) => animation.playState !== "finished");
+    if (!running.length) return;
+    for (const animation of running) {
+      try {
+        animation.finish();
+      } catch {
+        animation.cancel();
+      }
+    }
+    await frame();
+  }
+}
+
 /** Runs in a blank page: the tallest run of rows that have one flat colour. */
-async function tallestBlank({ source, end, windowHeight }) {
+async function tallestBlank({ source, end }) {
   const image = new Image();
   image.src = source;
   await image.decode();
@@ -131,8 +195,6 @@ async function tallestBlank({ source, end, windowHeight }) {
     else if (flat) runs.push({ top: y, height: 1 });
     colour = flat ? row[0] : null;
   }
-  // The rest of the window under a short page is no gap in the page.
-  if (height <= windowHeight && colour !== null) runs.pop();
   return runs.reduce((a, b) => (b.height > a.height ? b : a), {
     top: 0,
     height: 0,
@@ -180,12 +242,7 @@ async function measure(context, lab, url, state, options, refused) {
     logs.push(steady(text));
   });
   await page.goto(url, { waitUntil: "load", timeout: options.timeout });
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-    await new Promise((done) =>
-      requestAnimationFrame(() => requestAnimationFrame(done)),
-    );
-  });
+  await page.evaluate(settlePage);
 
   const tools = await page.evaluateHandle(pageTools, {
     width: state.width,
@@ -203,11 +260,13 @@ async function measure(context, lab, url, state, options, refused) {
     // "initial" adds no style element, which a strict policy would refuse.
     png = await page.screenshot({ fullPage: true, caret: "initial" });
   }
-  if (state.phone) {
+  const pageHeight = await tools.evaluate((t) => t.pageHeight());
+  // A page that fills the window has room to spare and no gap to scroll past.
+  // The 16 px are the default margins of the body.
+  if (state.phone && pageHeight > state.height + 16) {
     const blank = await lab.evaluate(tallestBlank, {
       source: `data:image/png;base64,${png.toString("base64")}`,
-      end: await tools.evaluate((t) => t.contentEnd()),
-      windowHeight: state.height,
+      end: pageHeight,
     });
     if (blank.height > LIMITS.blank)
       found.push({
@@ -242,6 +301,19 @@ async function measure(context, lab, url, state, options, refused) {
       element: await tools.evaluate((t, value) => t.named(value), target),
       value: steady(target),
       limit: "no request",
+    });
+  let peers = 0;
+  for (const frame of page.frames())
+    peers += await frame
+      .evaluate(() => globalThis.pageCheckPeers)
+      // A frame can go away before this call. The browser flag still holds.
+      .catch(() => 0);
+  if (peers)
+    late.push({
+      check: "network",
+      element: "html",
+      value: "WebRTC peer connection",
+      limit: "no connection",
     });
   const all = [...found, ...late.sort(byText)];
   return {
@@ -281,16 +353,7 @@ async function checkState(browser, lab, url, state, options) {
       refused.add(socket.url());
       socket.close();
     });
-    await context.addInitScript(() => {
-      globalThis.pageCheckViolations = [];
-      document.addEventListener("securitypolicyviolation", (event) => {
-        globalThis.pageCheckViolations.push({
-          value: `${event.effectiveDirective} refused ${event.blockedURI}`,
-          url: event.blockedURI,
-          target: event.target,
-        });
-      });
-    });
+    await context.addInitScript(watchPage);
     const limit = new Promise((_, reject) => {
       timer = setTimeout(
         () =>

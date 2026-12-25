@@ -9,12 +9,15 @@ flowchart LR
   caller[Test or command] -->|HTML and policy header| server[Loopback server]
   server -->|page and policy header| page[Page in Chromium]
   page -->|libraries under /_lib/| lib[Local folder]
-  page -->|each other request| refused[Refused and reported]
+  page -->|each other HTTP or WebSocket request| refused[Refused and reported]
+  page -->|WebRTC peer connection| inert[Inert object, reported]
   page -->|measurements| report[Faults and PNG files]
 ```
 
 There are four states: 390 by 844 px (a phone with touch) and 1360 by 900 px,
-each in light and dark. The device scale is 1. Reduced motion is on.
+each in light and dark. The device scale is 1. Reduced motion is on. The library
+measures the end state: it finishes each CSS and web animation first, and it
+cancels one that has no end.
 
 ## Check a page by hand
 
@@ -91,17 +94,27 @@ by place in the page. The last three checks sort by text.
 
 | Check | Measures | Limit |
 | --- | --- | --- |
-| `overflow` | The width of the root, and the sides of each visible element. A box that scrolls or hides its overflow holds its content | The width of the window |
-| `type-floor` | The size of HTML text, SVG text, `::before` and `::after`, after transforms and the scale of a `viewBox` | 14 px. A tick label: 12 px |
-| `touch` | Each control, at 390 px only. A label counts for its checkbox, radio button or file input. An inline link with other words in its block is no control | 44 by 44 px |
+| `overflow` | The width of the root, and the sides of each visible element. A box that scrolls or hides its overflow holds its content. A box that is partly outside is a fault | The width of the window |
+| `type-floor` | The size of HTML text, SVG text, `::before` and `::after`, after CSS `zoom`, transforms and the scale of a `viewBox`. `<sub>` and `<sup>` have 13.3 px in 16 px text by default and fail, so the kit must set their size | 14 px. A tick label: 12 px |
+| `touch` | Each control, at 390 px only. A label counts for its checkbox, radio button or file input. A smaller box passes when a hit test finds the control on all four sides of a 44 px target around its centre, so the area of a `::before` or `::after` counts, and the part that a neighbour covers does not. A link with `display: inline` and other words in its block is no control. An `inline-block` link in a sentence is a control | 44 by 44 px |
 | `input-size` | The text size of each text input, select and text area | 16 px |
-| `contrast` | Text against the colour that the page shows behind it. Each background colour and each opacity from the element to the root counts, so a translucent layer and a box that fades with its text count too. In a drawing, an opaque shape under the centre of the text is the ground | 4.5:1. From 24 px, or 18.66 px bold: 3:1 |
+| `contrast` | Text against the colour that the page shows behind it. Each background colour and each opacity from the element to the root counts, so a translucent layer and a box that fades with its text count too. In a drawing, each filled shape under the centre of the text counts too, also for HTML in a `foreignObject` | 4.5:1. From 24 px, or 18.66 px bold: 3:1 |
 | `dead-space` | The tallest band of rows with one flat colour in the full page, at 390 px only | 211 px |
 | `clipped` | Text that a box hides, and SVG text past the edge of its drawing | No part cut |
 | `fonts` | Each family that the caller names has a loaded face | Loaded |
 | `console` | Script errors and console errors | None |
 | `csp` | Violations of the policy | None |
-| `network` | Requests that the library did not serve | None |
+| `network` | Requests that the library did not serve, and WebRTC peer connections | None |
+
+These parts of a page are exempt:
+
+| Check | Exempt | Reason |
+| --- | --- | --- |
+| `contrast` | Text in a control that is `:disabled` or `aria-disabled="true"` | WCAG exempts an inactive control |
+| `contrast` | HTML and generated text with no letter and no digit | It is decoration, such as a separator |
+| `overflow`, `touch` | A box wholly left of the page or above it, and a fixed box wholly outside the window | No scroll can show it: a skip link or a closed drawer |
+| `dead-space` | A page that is at most 16 px taller than the window | No reader scrolls past a gap. The 16 px are the default margins of the body |
+| All but `fonts`, `console`, `csp` and `network` | A box of 1 px or less, and what is in it | It is for a screen reader or in a closed fold |
 
 ## What it does not measure
 
@@ -114,21 +127,21 @@ by place in the page. The last three checks sort by text.
 - `contrast` does not see a gradient, a background image, a blend mode or a
   filter. It uses the background colours behind them. It does not see an HTML
   element that lies behind the text only by position. It does not measure
-  placeholders.
+  placeholders. It gives no result for transparent text on a background that
+  `background-clip: text` cuts to the letters, such as gradient text.
 - `touch` does not measure the space between two controls.
 - `clipped` does not see `clip-path` and masks. It ignores the room above the
   capitals and below the descenders of a line.
-- `dead-space` ignores the rest of the window under a page that is shorter than
-  the window.
-- Text in a box of 1 px or less is for a screen reader or in a closed fold, so
-  no check measures it.
+- An animation that a script draws frame by frame has no end that the library
+  can find. The library measures it where it is.
 
 ## Tests
 
 `ci test -- //projects/shared/design-system/check/...` runs the browser test on
 BuildBuddy. The test takes the policy from the edge values file. It checks one
-page with no fault and one page for each planted fault in `fixture.mjs`. A new
-check needs a planted fault.
+page with no fault, and one page for each planted fault and each good page in
+`fixture.mjs`. A new check needs a planted fault. Each value in `LIMITS` has a
+case on both sides.
 
 ## Relation to the site check
 
