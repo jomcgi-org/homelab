@@ -67,7 +67,7 @@ problems and changes nothing. Both print the bytes of each block.
 | Marker | The block holds |
 | --- | --- |
 | No name | The generated tokens, byte for byte |
-| Names | The tokens, the sizes, fonts and marks of the kit, and the two files of each name |
+| Names | The tokens, the sizes and fonts of the kit, its marks when a piece reads one, and the two files of each name |
 | Names with `base` | Also the ground, the text, the links and the focus of the page, from `src/pieces/base.css` |
 
 - **`base`.** Ask for it when the page is yours. Without it no rule matches an
@@ -83,8 +83,11 @@ problems and changes nothing. Both print the bytes of each block.
   wins over the block.
 - **Fonts.** The block names the Survey fonts and loads no file. Text shows in a
   system font on a device that does not have them.
-- **Marks.** A mark, such as the one of State, is a `data:` image. The policy of
-  the page needs `img-src data:` for it.
+- **Marks.** A mark, such as the one of State, is a `data:` image. A block holds
+  the eight marks of the kit when one of its pieces reads a mark, and no mark in
+  each other case. Only a page with marks needs `img-src data:` in its policy.
+  `grep -c 'url(' <file>` prints 0 for a file with none, for example with
+  `base button callout`.
 - **Not in a block.** The comments and the script of the kit, and the files of
   `src/grammar/` that have no piece of their name: three chart forms and
   `print.css`. A page that people print needs its own rules for paper.

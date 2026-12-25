@@ -94,6 +94,45 @@ test("each name alone defines what it reads, and loads no file", () => {
   }
 });
 
+test("a block has the marks of the kit only when a piece reads a mark", () => {
+  const marks = read("src/grammar/tokens.css").match(/^ *--mark-.*url\(.*;$/gm);
+  assert.equal(marks.length, 8);
+  const heldBy = (names) =>
+    cssOf(names)
+      .split("\n")
+      .filter((line) => marks.includes(line.slice(2)));
+  const readers = [
+    ["state"],
+    ["stats"],
+    ["part"],
+    // These three read a mark of their own, and actionbar reads that of toggle.
+    ["rows"],
+    ["table-bars"],
+    ["toggle"],
+    ["actionbar"],
+  ];
+  // All of them, in the order of the kit.
+  for (const names of [FIXTURE, ...readers])
+    assert.deepEqual(
+      heldBy(names),
+      marks.map((line) => `  ${line}`),
+      `${names}`,
+    );
+  // A page whose policy allows no image can hold each other block.
+  const plainOnes = NAMES.filter((name) => !readers.flat().includes(name));
+  assert.ok(plainOnes.length > 10);
+  for (const names of [
+    [],
+    ["base", "button", "callout"],
+    ["base", "button", "callout", "spec"],
+    ...plainOnes.map((name) => [name]),
+  ]) {
+    const css = cssOf(names);
+    assert.doesNotMatch(css, /url\(|http:/, `${names}`);
+    assert.equal(css.includes("--mark-size: 14px;"), names.length > 0);
+  }
+});
+
 test("a block has each rule of its files, in the order of the kit", () => {
   const squeeze = (css) => plain(css).replace(/\s+/g, "");
   const layers = (css) => squeeze(css).split(/@layer(?=\w+\{)/);
@@ -125,7 +164,7 @@ test("without base, only page and hero lose a rule: the look of h1 to h3", () =>
 });
 
 test("the formatter does not change a block", async () => {
-  for (const names of [[], FIXTURE, NAMES, others]) {
+  for (const names of [[], ["button"], FIXTURE, NAMES, others]) {
     const css = cssOf(names);
     assert.equal(await format(css, { parser: "css" }), css, `${names}`);
   }

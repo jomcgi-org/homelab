@@ -26,6 +26,11 @@ const NEEDS = {
   hero: ["page"],
 };
 
+/** Reads a mark. `--mark-size` is a size and no image. */
+const READS_MARK = /var\(--mark-(?!size\))/;
+/** A line that declares a mark. */
+const MARK = /^ *--mark-[\w-]+: url\(.*\n/gm;
+
 /** The rules and the declarations of a stylesheet, with no comment. */
 function parse(css) {
   const top = [];
@@ -125,7 +130,10 @@ export function cssOf(names) {
     return `@layer ${folder} {\n${breakLists(css)}}\n`;
   };
   // Each block has the sizes of base.css and of the grammar.
-  return `@layer tokens, pieces, grammar;\n${tokens}${layer("pieces", "base.css")}${layer("grammar", "tokens.css")}`;
+  const css = `${layer("pieces", "base.css")}${layer("grammar", "tokens.css")}`;
+  // With no reader, the only marks are those that tokens.css has for the kit.
+  const used = READS_MARK.test(css) ? css : css.replace(MARK, "");
+  return `@layer tokens, pieces, grammar;\n${tokens}${used}`;
 }
 
 /** The text with each block written again, and the names and bytes of each. */
