@@ -138,9 +138,9 @@ const (
 // Bridge decides which messages start a turn and runs each turn: recall the
 // memories that the channel may show (Places.turnScope), ask the agent, reply,
 // and retain the exchange. Only a message that tags the bot in an allowlisted
-// server starts a turn. In a server without `ingest`, any other message is neither answered nor
-// retained (contract rule 5). With `ingest`, the Ingestor retains every
-// human message there, and a turn retains only Bosun's reply.
+// server starts a turn. In a server without `ingest`, any other message is
+// neither answered nor retained (contract rule 5). With `ingest`, the Ingestor
+// retains every human message there, and a turn retains only Bosun's reply.
 type Bridge struct {
 	Config  Config
 	Agent   Agent
