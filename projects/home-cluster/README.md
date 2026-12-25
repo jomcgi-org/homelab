@@ -2370,8 +2370,10 @@ Write a `summary` that gives the observed value and the threshold, with units.
 Give the responder one concrete next step in `action` and link the relevant
 procedure in `runbook`. Set `graph` to a PromQL query that shows the cause
 for the affected resource, and set `threshold` to the numeric boundary in
-the graph’s units. Choose a `for` duration long enough that a brief blip
-does not page anyone. Use `critical` only when a person must act now.
+the graph’s units. Set `graph_title` to what the graph shows and `graph_unit`
+to a short unit, such as `%` (both optional). Choose a `for` duration long
+enough that a brief blip does not page anyone. Use `critical` only when a
+person must act now.
 
 Keep labels to what names the affected thing (node, pod, grant). A count,
 a start time or a Job name that changes during one incident makes each

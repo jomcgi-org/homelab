@@ -2,14 +2,17 @@
 # gazelle:ignore
 load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
 
-# The theme of the images that Bosun posts in Discord.
+# The theme of the images that Bosun and the alert relay post in Discord.
 exports_files(
     [
         "tokens/survey/mermaid.json",
         "tokens/survey/tokens.flat.json",
         "tokens/survey/vega-lite.json",
     ],
-    visibility = ["//projects/factory/discord/render:__pkg__"],
+    visibility = [
+        "//projects/factory/alert-relay:__pkg__",
+        "//projects/factory/discord/render:__pkg__",
+    ],
 )
 
 js_library(
