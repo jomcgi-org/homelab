@@ -5,6 +5,15 @@ pictures that a model can read. It is HTTP in front of the
 [page check library](../../../shared/design-system/check/README.md). No chart
 deploys it yet, and nothing calls it.
 
+**An empty list of faults is no security result.** The measurements run in the
+world of the page, so a page with script of its own can write its own report. The
+list is a statement about an honest page. The lint of the artifact service keeps
+script of its own out of a kit page, and only a page with no lint fault comes to
+the gate.
+
+The gate takes each page as hostile input. One page must not end the service,
+fill its memory, slow the next call or put its words in the log.
+
 ```mermaid
 flowchart LR
   caller[Caller] -->|POST /check, HTML| turn[One call at a time, 4 wait]
@@ -12,7 +21,7 @@ flowchart LR
   page -->|/_lib/| lib[Folder in the image]
   page -->|each other request| refused[Refused, a fault]
   page -->|faults and windows| caller
-  page -->|time limit or crash| new[New browser]
+  page -->|a limit, a crash or a navigation| new[A named fault, and a new browser]
 ```
 
 ## Contract
@@ -23,15 +32,16 @@ number of pictures for each state.
 
 | Status | When |
 | --- | --- |
-| 200 | The check ran. A page with faults is a 200 too |
+| 200 | The check ran. A page with faults is a 200 too, also when a fault stopped the check |
 | 400 | `screens` is not a number from 0 to 12 |
 | 404, 405, 415 | Another path, method or type |
+| 408 | The upload took more than 10 seconds. This answer has no JSON body |
 | 413 | The HTML is over 2 MiB |
-| 500 | The page was not measured. The browser crashed, or the page left its own address |
-| 503 | Four calls wait already. `Retry-After` gives the seconds |
+| 500 | The service itself failed |
+| 503 | Four calls wait already, or this call waited more than 10 seconds. `Retry-After` is 5 seconds |
 
-An error is `{"error": "..."}`. A caller must not read an error as a pass: a page
-can cause a 500 with its own code.
+An error is `{"error": "..."}`, but for the 408. A caller must not read an error
+as a pass.
 
 ```json
 {
@@ -60,22 +70,49 @@ can cause a 500 with its own code.
   900 px. The last one can be shorter. `of` is the number of windows that the
   page has.
 - A page that links `kit.css` or `house-3.css` must load each font family of that
-  file. Another page has no such check.
+  file. Another page has no such check. `house-3.css` is not in the image yet. A
+  later pull request adds it.
 - `GET /healthz` is 200 when a browser is ready, and 503 while one starts.
 
 ## Limits
 
-`LIMITS` in `gate.mjs` has each number. One state has 10 seconds, and the four
-states have 30 seconds together. The time that a call waits is not in the 30
-seconds, so a call can take 150 seconds when four are before it.
+`LIMITS` in `gate.mjs` has each number.
 
-When a limit passes, the last fault has the check `time-limit` and names the
-state. The answer keeps the faults and the screens of the states before it, and
-the states after it did not run.
+| Part of a call | Longest time | After it |
+| --- | --- | --- |
+| Upload | 10 s | 408 |
+| Wait for its turn, with the start of a new browser | 10 s | 503, and the call leaves the queue |
+| Measurement of the four states | 20 s, and 10 s for one state | The fault `time-limit` |
 
-The service starts a new browser after a limit, after a 500 and after 50 pages.
-If a browser does not start, or does not end in 5 seconds, the program exits with
-code 1.
+So a call takes 40 seconds at most. A caller needs a timeout of 45 seconds.
+
+These faults are failures of the page. All but `page-height` stop the check: the
+fault is the last one and names the state, and the answer keeps the faults and
+the screens of the states before it. The next call gets a new browser after each
+of them.
+
+| Fault | When |
+| --- | --- |
+| `time-limit` | A state or the page passed its time |
+| `memory-limit` | The browser has more than 768 MiB, or the page added more than 256 MiB to the service |
+| `navigation` | The page left its address or loaded again |
+| `crash` | The tab or the browser ended |
+| `not-measured` | The measurement failed. The value is the name of the error |
+| `page-height` | The page is higher than 30,000 px. The check runs, and the screens are the first windows |
+
+The library also cuts each text of a page to 500 characters, and it bounds the
+number of faults. Its README has the numbers.
+
+The gate reads the memory from `/proc` four times each second. It counts the
+resident memory of each process below its own, without the part that the
+processes share: a page of the kit has 200 to 300 MiB, and each process counts
+the shared part again. A system that gives 0 for the shared part gets 768 MiB
+more. This is for gVisor, and no test ran there. When `/proc` cannot be read, the
+log says `no memory watch` once and the gate goes on.
+
+The service also starts a new browser after 50 pages. It kills a browser that
+does not close in 5 seconds. The program exits with code 1 in two cases: a
+browser does not start in 60 seconds, or an exception that nothing catches.
 
 ## What the image holds
 
@@ -86,24 +123,38 @@ code 1.
   writes it, and a test compares the two.
 
 The log has one JSON line for each call to `/check`: the size, the time, the
-count of faults and the result. It has no word of the page.
+count of faults and the result. It has no word of the page. A 499 is a caller
+that left before its answer. For an error that nothing catches, the log has the
+class of the error and not its message.
 
-## What the deployment must add
+The browser is a packed file in the image. It unpacks into `render-gate` in the
+folder of `TMPDIR`, and the program empties that folder at its start. An unpack
+in the build of the image is the better form: the start is faster and the
+running service needs no folder that allows execution. It is not done here.
 
-The service runs the script of a page that a model wrote. Chromium runs without
-its own sandbox, as it does in the library. The library refuses each request of
-the page and the policy header is the one of the edge. The deployment adds the
-rest:
+## What the pod of the gate must have
 
-- gVisor, and no privileges or capabilities.
-- No egress, and no DNS. Ingress only from the caller.
-- No service account token, and no secret in the environment.
-- A read-only root, and a writable `/tmp` of 1 GiB that allows execution. The
-  browser unpacks there.
-- A memory limit. `image_test` runs with 1.5 GiB.
+The service runs the script of a page that a model wrote, and Chromium runs
+without its own sandbox. The pull request that deploys the gate takes this list:
+
+- gVisor, user 65532, no privilege escalation, all capabilities dropped and the
+  default seccomp profile.
+- No egress at all, DNS included.
+- Ingress to port 8080 only from the artifact service and the kubelet.
+- No service account token, no secret, no service links, no host namespace and no
+  shared volume.
+- A read-only root. A `/tmp` with a size limit that is empty at each start and
+  allows execution. `image_test` runs with 1 GiB.
+- A memory limit above `LIMITS.memory` plus the browser file and Node.
+  `image_test` runs with 2 GiB, and `/tmp` counts in it.
+- A CPU limit and a process limit.
+- `/healthz` for startup and readiness only, never for liveness: it is 503 while
+  a new browser starts.
+- An alert on restarts.
 
 ## Tests
 
 `ci test -- //projects/factory/discord/gate/...` runs both tests on BuildBuddy.
-`gate_test` calls the server with a real browser. `image_test` starts the image
-in Docker with no network and a read-only root.
+`gate_test` calls the server with a real browser, and a clean page follows each
+hostile page. `image_test` starts the image in Docker with no network and a
+read-only root, and fills the memory of its browser once.
