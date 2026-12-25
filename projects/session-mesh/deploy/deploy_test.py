@@ -118,7 +118,9 @@ def test_stage_3_live_applications_and_values():
             "serverName": "atenet-router.ate-system.svc",
             "caTrustBundle": {
                 "signerName": "servicedns.podcert.ate.dev/identity",
-                "labelSelector": {"podcert.ate.dev/canarying": "live"},
+                "labelSelector": {
+                    "matchLabels": {"podcert.ate.dev/canarying": "live"}
+                },
             },
             "clientPodCertificate": {
                 "enabled": True,
