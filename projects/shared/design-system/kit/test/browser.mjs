@@ -67,7 +67,8 @@ const TYPES = { ".css": "text/css", ".js": "text/javascript" };
  * Returns the Playwright page. The browser closes it after the last test.
  * The page reads the time `now`. With `stopped`, its timers stand still too,
  * and only the test moves them, with `clock.runFor` of the page. `zone` is the
- * time zone of the reader.
+ * time zone of the reader. With `motion`, the reader does not ask
+ * for less motion.
  */
 export async function openPage(
   page,
@@ -78,6 +79,7 @@ export async function openPage(
     now = NOW,
     stopped = false,
     zone = "UTC",
+    motion = false,
   } = {},
 ) {
   const context = await (
@@ -86,7 +88,7 @@ export async function openPage(
     viewport: { width, height: width < 760 ? 844 : 900 },
     colorScheme: theme,
     javaScriptEnabled: script,
-    reducedMotion: "reduce",
+    reducedMotion: motion ? "no-preference" : "reduce",
     timezoneId: zone,
   });
   if (stopped) {

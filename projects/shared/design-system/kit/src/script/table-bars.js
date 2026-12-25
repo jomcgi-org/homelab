@@ -77,6 +77,8 @@ Kit.piece("table[data-sort]", (table) => {
         textOf(a.cells[k]).localeCompare(textOf(b.cells[k]), "en", {
           numeric: true,
         });
+      // motion.js reads the places of the rows here, before they move.
+      table.dispatchEvent(new Event("kit:sort", { bubbles: true }));
       table.tBodies[0].append(...rows.toSorted(numeric ? byNumber : byText));
       for (const each of heads) each.removeAttribute("aria-sort");
       head.setAttribute("aria-sort", up ? "ascending" : "descending");

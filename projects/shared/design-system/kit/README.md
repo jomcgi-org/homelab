@@ -326,3 +326,50 @@ Known limits:
 - The time that assistive technology gets with an age is on the clock of the reader.
 - Assistive technology hears nothing when a load ends with data or with no item.
 - "Loading" stands still, and no line says that the connection is lost.
+
+## Motion
+
+A control and a row answer with a short move. The author of a page selects the
+level on the root and writes no motion:
+
+| `data-motion` | The page |
+| --- | --- |
+| None | Still: nothing moves |
+| `quiet` | The moves below. For a console |
+| `plotted` | For a page that shares information. Today it is the same as `quiet`. The draws of the data come later |
+
+A reader who asks for less motion gets Still at each level, and so does paper.
+The script reads the level once, when the page is ready.
+
+| Move | Where | What the reader sees | Time |
+| --- | --- | --- | --- |
+| Press | A button, a tab, a head that sorts, the summary of a row | The control gets 3% smaller, then springs back | 90 ms down, 200 ms back |
+| Slide | Tabs, Segmented | The heavy rule goes to the new pick. The new panel fades in | 200 ms, the panel 140 ms |
+| Unfold | Rows | A row opens to its own height, and closes back | 200 ms, 160 ms |
+| Swap | Action bar | What a choice shows fades in and rises 6 px | 200 ms |
+| Wash | State, Readout, `.row-facts`, and `.value` and `.count` in a part | A tint on the changed words fades | 600 ms |
+| Sort | `table[data-sort]` | The rows slide to their new places | 200 ms |
+
+- **One end.** Each move ends in the Still page, to the pixel. It takes its
+  attributes away: `data-slide`, `data-fold` and `data-wash`. A watchdog ends a
+  move 600 ms after its time.
+- **One frame.** The new value of a control is there in the task of the input. A
+  row that closes keeps `open` until its move ends, and has `data-fold="close"`
+  from the start. A new input turns the move from where it is.
+- **Wash.** Words wash when other words stood there before. The first data of a
+  part, a word that does not show and an age that grows do not wash. The state
+  place of a part washes when fresh data gets late.
+- **The event.** A table sends `kit:sort` before it moves its rows, in the same
+  task. It bubbles.
+
+To add a move to a piece:
+
+1. Write it in `src/script/motion.js` with `move(element, play, after)`. `play`
+   returns Web Animations, and `after` removes what the move added. Start it from
+   a change that the script watches, or from an event of the piece.
+2. Animate `transform`, `opacity` or `clip-path`. Only Unfold moves a height, and
+   only Wash moves a colour. Set no style, and never call `commitStyles`.
+3. Put each rule of `src/pieces/motion.css` under `[data-motion]`, and take each
+   time from its tokens.
+4. Add the input to `INPUTS` in `test/motion.browser.test.mjs`. Open a page there
+   with `motion: true`. Each other test opens its page with reduced motion.

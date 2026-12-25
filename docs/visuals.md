@@ -71,7 +71,10 @@ A page shares information, or it is a console that a person opens many times a d
 | Shares information: report, explainer, decision, story | **Plotted.** The data draws once, in 700 ms. | **Roomy.** 230 px high. It prints every value that fits. |
 | Console | **Quiet.** A control moves in 200 ms or less. The data does not draw. | **Dense.** 150 px high. It prints the first, last, highest, lowest and focal values. A touch gives the others. |
 
-- **Motion.** Each move belongs to a piece of the house kit, and a page author writes no animation. A control answers in the same frame, and a move never blocks input. The text of the first phone screen reads within 350 ms, and each number is final within 1 s. Nothing loops, except a sync mark and an undo countdown. Reduced motion gives the still page, and each level ends in that same page.
+- **Motion.** The interface is quick and quiet, and the data draws. Each move belongs to a piece of the house kit, and a page author writes no animation. A control answers in the same frame, and a move never blocks input. The text of the first phone screen reads within 350 ms, and each number is final within 1 s. Nothing loops, except a sync mark and an undo countdown. The author sets one level, with `data-motion` on the root of the page, and each level ends in the same page.
+  - **Still.** Nothing moves. A page with no level is Still, and so is paper. Reduced motion gives Still at each level.
+  - **Quiet**, for a console. A control and a row answer with a short move.
+  - **Plotted**, for a page that shares information. It adds the draws of the data.
 - **Sheet.** A work row opens its own sheet. The sheet grows from the row in 240 ms and closes back into it in 200 ms. It has an address, so a link opens it and Back closes it. Without script, in print and in an inline host, the row unfolds in place.
 - **Unit plot.** A plot with one mark for each of many items is a compact grid, interactive and bounded.
   - **Bound.** The grid is at most 260 px high on a phone, and 130 px in a wide window or on a console. A square is 6 px or more. A list that does not fit scrolls sideways, and the plot does not grow with its data.

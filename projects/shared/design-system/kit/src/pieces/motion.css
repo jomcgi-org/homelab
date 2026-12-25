@@ -1,0 +1,104 @@
+/* Motion: html[data-motion="quiet"] or html[data-motion="plotted"]. The README
+   has the levels and the moves ("Motion"). A page with no data-motion does not
+   change. Each move ends in the page of today, so no rule here changes a page
+   at rest. motion.js reads the tokens as numbers: give a time in ms. */
+[data-motion] {
+  --m-press: 90ms;
+  --m-fast: 140ms;
+  --m-base: 200ms;
+  --m-press-scale: 0.97;
+  /* It slows down to its end. */
+  --e-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* A spring with critical damping: it lands, and it never passes its end. */
+  --e-spring: linear(
+    0,
+    0.055,
+    0.173,
+    0.31,
+    0.442,
+    0.559,
+    0.657,
+    0.737,
+    0.801,
+    0.85,
+    0.888,
+    0.917,
+    0.939,
+    0.955,
+    0.967,
+    0.976,
+    0.983,
+    0.987,
+    0.991,
+    0.993,
+    0.995,
+    0.997,
+    0.998,
+    0.998,
+    1
+  );
+}
+
+/* Press. Paper and a reader who wants less motion have none of it. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  [data-motion]
+    :is(
+      .btn,
+      .seg > button,
+      .tabs > [role="tab"],
+      .sort,
+      .row > details > summary
+    ) {
+    transition: transform var(--m-base) var(--e-spring);
+  }
+  [data-motion]
+    :is(
+      .btn,
+      .seg > button,
+      .tabs > [role="tab"],
+      .sort,
+      .row > details > summary
+    ):active:not(:disabled) {
+    transform: scale(var(--m-press-scale));
+    transition: transform var(--m-press) var(--e-out);
+  }
+  /* The smaller control keeps the area that takes the press, so a press on its
+     edge is a click too. Each control has one of the two free. */
+  [data-motion] :is(.btn, .num > .sort):active::after,
+  [data-motion]
+    :is(
+      .seg > button,
+      .tabs > [role="tab"],
+      :not(.num) > .sort,
+      .row > details > summary
+    ):active::before {
+    all: unset;
+    content: "";
+    position: absolute;
+    inset: -1.6%;
+  }
+}
+
+/* Slide: the rule of the new pick starts over the old one. It stands over the
+   ground of the buttons on its way. */
+[data-motion] :is(.tabs > [role="tab"], .seg > button)::after {
+  transform-origin: 0 0;
+}
+[data-motion] [data-slide] {
+  z-index: 1;
+}
+
+/* Unfold. The clip has no side, because a body reaches into the margin. */
+[data-motion] [data-fold] {
+  overflow-y: clip;
+}
+[data-motion] [data-fold="close"] > summary > .chev {
+  rotate: none;
+}
+
+/* Wash: the tint is as wide as the words. */
+[data-motion] [data-wash] {
+  justify-self: start;
+  width: fit-content;
+  background-clip: content-box;
+}
