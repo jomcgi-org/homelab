@@ -15,6 +15,9 @@ import colours from "./colours.generated.json";
 // A layer of the ink: a hover, a press or the fill of a plain control.
 const ink = (share: number) =>
   `color-mix(in srgb, var(--color-text-primary) ${share}%, transparent)`;
+// The ground of a banner of a state, as the callout of the kit has it.
+const tint = (state: string) =>
+  `color-mix(in srgb, var(--color-${state}) 11%, var(--color-background-body))`;
 const ring = (name: string) => `inset 0 0 0 2px var(--color-${name})`;
 
 // No text is under 14 px. The scale puts these five steps under it. A line
@@ -29,6 +32,11 @@ const smallText = {
   "--text-heading-5-leading": "1.4286",
   "--text-heading-6-leading": "1.4286",
 };
+
+// The line at the start of a banner has the colour of its kind.
+const startLine = (status: string) => ({
+  borderInlineStart: `2px solid var(--color-border-${status})`,
+});
 
 // Astryx makes the second text of these components darker, for its own grey
 // fill. On the band the usual second text is clear, so they take it back.
@@ -58,6 +66,9 @@ export const sheetTheme = defineTheme({
     "--color-neutral": [ink(6), ink(10)],
     "--color-overlay-hover": ink(5),
     "--color-overlay-pressed": ink(10),
+    "--color-success-muted": tint("success"),
+    "--color-warning-muted": tint("warning"),
+    "--color-error-muted": tint("error"),
     "--color-tint-hover": "var(--color-text-primary)",
     "--shadow-inset-hover": ring("border-emphasized"),
     "--shadow-inset-selected": ring("accent"),
@@ -90,11 +101,11 @@ export const sheetTheme = defineTheme({
     "tree-list-item": { selected: usualSecondText },
     "file-input": { "mode:dropzone": usualSecondText },
     citation: { "variant:number": usualSecondText },
-    // Information has the ground of a private message, so a line marks it.
     banner: {
-      "status:info": {
-        borderInlineStart: "2px solid var(--color-border-info)",
-      },
+      "status:info": startLine("info"),
+      "status:success": startLine("success"),
+      "status:warning": startLine("warning"),
+      "status:error": startLine("error"),
     },
     // A tag has the corners of a control. Astryx draws it as a pill.
     badge: { base: { borderRadius: "var(--radius-inner)" } },

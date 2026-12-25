@@ -42,9 +42,11 @@ const LEFT_TO_ASTRYX = new Map([
 ]);
 
 const house = new Set(Object.values(JSON.parse(read(copy))).flat());
+// A layer of a name, or the tint of a state. The self test of the design system
+// checks the contrast of text on that tint, at the same 11%.
 const mixOf = (share) =>
   new RegExp(
-    `color-mix\\(in srgb, var\\(--[\\w-]+\\) ${share}%, transparent\\)`,
+    `color-mix\\(in srgb, var\\(--(?:[\\w-]+\\) ${share}%, transparent|color-(?:success|warning|error|\\$\\{state\\})\\) 11%, var\\(--color-background-body\\))\\)`,
     "g",
   );
 const otherMix = (text) =>
@@ -122,6 +124,7 @@ for (const planted of [
   '"rgb(0 0 0)"',
   '"color-mix(in srgb, white 6%, transparent)"',
   '"color-mix(in srgb, var(--color-accent) 6%, var(--color-border))"',
+  '"color-mix(in srgb, var(--color-error) 40%, var(--color-background-body))"',
 ])
   test(`the check of sheetTheme.ts finds ${planted}`, () => {
     assert.ok(typedIn(`${theme}\nconst planted = ${planted};`).length > 0);
@@ -142,6 +145,8 @@ for (const planted of [
   // A typed colour in a mix, also when it is a house colour.
   "--color-neutral: color-mix(in srgb, white 6%, transparent)",
   "--color-neutral: color-mix(in srgb, #14181f 6%, transparent)",
+  // A tint with another share than the one with a contrast check.
+  "--color-error-muted: color-mix(in srgb, var(--color-error) 40%, var(--color-background-body))",
   // A name that a later Astryx can add.
   "--color-new: light-dark(#0064e0, #3e9efb)",
   "--shadow-new: 0 2px 4px rgb(0 0 0 / 10%)",

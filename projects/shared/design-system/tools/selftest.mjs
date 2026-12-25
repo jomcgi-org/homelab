@@ -408,7 +408,25 @@ const themePairs = JSON.parse(
 const GROUNDS = ["body", "surface", "card", "popover", "muted"].map(
   (name) => `--color-background-${name}`,
 );
-const STATUSES = ["info", "success", "warning", "error"];
+const STATES = ["success", "warning", "error"];
+const STATUSES = ["info", ...STATES];
+// The muted fill of a state: 11% of its colour over the ground, as in the
+// callout of the kit. An app theme writes the same mix.
+const withTints = (pairs, share = 0.11) => ({
+  ...pairs,
+  ...Object.fromEntries(
+    STATES.map((name) => [
+      `--color-${name}-muted`,
+      [0, 1].map((i) =>
+        c.mix(
+          pairs["--color-background-body"][i],
+          pairs[`--color-${name}`][i],
+          share,
+        ),
+      ),
+    ]),
+  ),
+});
 const onGrounds = (names, floor) =>
   names.flatMap((name) => GROUNDS.map((ground) => [name, ground, floor]));
 const THEME_FLOORS = [
@@ -435,7 +453,7 @@ const THEME_FLOORS = [
     ]),
   ),
 ];
-const underFloor = (pairs) =>
+const underFloor = (themed, pairs = withTints(themed)) =>
   ["light", "dark"].flatMap((theme, i) =>
     THEME_FLOORS.map(([front, back, floor]) => [
       `${theme} ${front} on ${back}`,
@@ -462,6 +480,15 @@ for (const [name, value, want] of [
 ]) {
   const found = underFloor({ ...themePairs, [name]: value });
   ok(`the contrast check finds a weak ${name}`, found.length === want, found);
+}
+{
+  // The two texts of three states, in both modes, on a tint that is too strong.
+  const found = underFloor(themePairs, withTints(themePairs, 0.4));
+  ok(
+    "the contrast check finds a tint that is too strong",
+    found.length === 12 && found.every((line) => /-muted is /.test(line)),
+    found,
+  );
 }
 
 console.log(`${count - failed} of ${count} checks pass`);

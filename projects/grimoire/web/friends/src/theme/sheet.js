@@ -153,12 +153,12 @@ export const sheetTheme = {
     "--color-success": "light-dark(#1e6a40, #86d6a6)",
     "--color-warning": "light-dark(#8a4a12, #f0b98a)",
     "--color-error": "light-dark(#ab2330, #ff9aa2)",
-    "--color-success-muted": "light-dark(#eef3f8, #18243a)",
-    "--color-error-muted": "light-dark(#eef3f8, #18243a)",
-    "--color-warning-muted": "light-dark(#eef3f8, #18243a)",
+    "--color-success-muted": "color-mix(in srgb, var(--color-success) 11%, var(--color-background-body))",
+    "--color-error-muted": "color-mix(in srgb, var(--color-error) 11%, var(--color-background-body))",
+    "--color-warning-muted": "color-mix(in srgb, var(--color-warning) 11%, var(--color-background-body))",
     "--color-border": "light-dark(#dbe4ee, #223046)",
     "--color-border-emphasized": "light-dark(#73808f, #7f8fa6)",
-    "--color-skeleton": "light-dark(#eef3f8, #18243a)",
+    "--color-skeleton": "light-dark(#dbe4ee, #223046)",
     "--color-shadow": "light-dark(#0000001A, #0000004D)",
     "--color-tint-hover": "var(--color-text-primary)",
     "--color-background-red": "light-dark(#ffc4be, #5b2b28)",
@@ -442,6 +442,15 @@ export const sheetTheme = {
     "banner": {
       "status:info": {
         "borderInlineStart": "2px solid var(--color-border-info)"
+      },
+      "status:success": {
+        "borderInlineStart": "2px solid var(--color-border-success)"
+      },
+      "status:warning": {
+        "borderInlineStart": "2px solid var(--color-border-warning)"
+      },
+      "status:error": {
+        "borderInlineStart": "2px solid var(--color-border-error)"
       }
     },
     "link": {

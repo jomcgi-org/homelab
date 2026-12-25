@@ -134,8 +134,9 @@ const ASTRYX_SITE = [
   ["color-context", "context", "new; context series, target line, hollow mark"],
 ];
 // Only in the theme pairs. Information and neutral marks have no hue: colour is
-// for data and for a state. A muted fill is the band for each state, and the
-// text on it has the colour of the state.
+// for data and for a state. The muted fill of a state is a mix, which no pair can
+// hold, so the theme of an app makes it. The text on it has the colour of the
+// state.
 const ASTRYX_THEME = [
   ["color-background-popover", "surface"],
   ["color-icon-primary", "ink"],
@@ -143,7 +144,7 @@ const ASTRYX_THEME = [
   ["color-text-disabled", "context"],
   ["color-icon-disabled", "context"],
   ["color-accent-muted", "band"],
-  ["color-skeleton", "band"],
+  ["color-skeleton", "hairline"],
   ["color-track", "edge", "the ring behind the arc of a spinner"],
   ["color-background-gray", "band"],
   ["color-border-gray", "hairline"],
@@ -157,17 +158,14 @@ const ASTRYX_THEME = [
   ["color-success", "good"],
   ["color-on-success", "onAction"],
   ["color-text-success", "good"],
-  ["color-success-muted", "band"],
   ["color-on-success-muted", "good"],
   ["color-warning", "warn"],
   ["color-on-warning", "onAction"],
   ["color-text-warning", "warn"],
-  ["color-warning-muted", "band"],
   ["color-on-warning-muted", "warn"],
   ["color-error", "bad"],
   ["color-on-error", "onAction"],
   ["color-text-error", "bad"],
-  ["color-error-muted", "band"],
   ["color-on-error-muted", "bad"],
   ["color-background-inverted", "inverse", "the ground of a toast"],
   ["color-background-error-inverted", "bad", "the ground of an error toast"],
