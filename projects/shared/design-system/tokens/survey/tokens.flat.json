@@ -1,0 +1,122 @@
+{
+  "ground": {
+    "light": "#fcfcfa",
+    "dark": "#0d1420"
+  },
+  "surface": {
+    "light": "#ffffff",
+    "dark": "#131c2b"
+  },
+  "band": {
+    "light": "#eef3f8",
+    "dark": "#18243a"
+  },
+  "ink": {
+    "light": "#14181f",
+    "dark": "#e8eef6"
+  },
+  "ink2": {
+    "light": "#4d5663",
+    "dark": "#a4b3c6"
+  },
+  "line": {
+    "light": "#73808f",
+    "dark": "#7f8fa6"
+  },
+  "edge": {
+    "light": "#a9b8c9",
+    "dark": "#44546b"
+  },
+  "hairline": {
+    "light": "#dbe4ee",
+    "dark": "#223046"
+  },
+  "good": {
+    "light": "#1e6a40",
+    "dark": "#86d6a6"
+  },
+  "bad": {
+    "light": "#ab2330",
+    "dark": "#ff9aa2"
+  },
+  "warn": {
+    "light": "#8a4a12",
+    "dark": "#f0b98a"
+  },
+  "focal": {
+    "light": "#d92e44",
+    "dark": "#ff7384"
+  },
+  "comparison": {
+    "light": "#2a6fd1",
+    "dark": "#6aa5f7"
+  },
+  "third": {
+    "light": "#23804e",
+    "dark": "#4ab47f"
+  },
+  "onFocal": {
+    "light": "#ffffff",
+    "dark": "#0d1420"
+  },
+  "onComparison": {
+    "light": "#ffffff",
+    "dark": "#0d1420"
+  },
+  "onThird": {
+    "light": "#ffffff",
+    "dark": "#0d1420"
+  },
+  "action": {
+    "light": "#14181f",
+    "dark": "#e8eef6"
+  },
+  "onAction": {
+    "light": "#ffffff",
+    "dark": "#0d1420"
+  },
+  "select": {
+    "light": "#14181f",
+    "dark": "#e8eef6"
+  },
+  "focus": {
+    "light": "#14181f",
+    "dark": "#e8eef6"
+  },
+  "inverse": {
+    "light": "#14233a",
+    "dark": "#e8eef6"
+  },
+  "onInverse": {
+    "light": "#f2f6fb",
+    "dark": "#0d1420"
+  },
+  "onInverse2": {
+    "light": "#b4c3d6",
+    "dark": "#3d4b60"
+  },
+  "highlight": {
+    "light": "#fde6e9",
+    "dark": "#331922"
+  },
+  "onHighlight": {
+    "light": "#14181f",
+    "dark": "#e8eef6"
+  },
+  "tintFocal": {
+    "light": "#f9eceb",
+    "dark": "#201c28"
+  },
+  "tintComparison": {
+    "light": "#ebf1f7",
+    "dark": "#142031"
+  },
+  "tintThird": {
+    "light": "#ebf2ec",
+    "dark": "#122128"
+  },
+  "overprint": {
+    "light": "#790091",
+    "dark": "#a63ccb"
+  }
+}

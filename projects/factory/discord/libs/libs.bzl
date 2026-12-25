@@ -14,6 +14,10 @@ LIBS = {
     "lucide-1.72.0.min.js": "@discord_lib_lucide//:dist/umd/lucide.min.js",
     "inter-5.3.0-latin-wght-normal.woff2": "@discord_lib_inter//:files/inter-latin-wght-normal.woff2",
     "schibsted-grotesk-5.3.0-latin-wght-normal.woff2": "@discord_lib_schibsted_grotesk//:files/schibsted-grotesk-latin-wght-normal.woff2",
+    "source-sans-3-5.3.2-latin-wght-normal.woff2": "@discord_lib_source_sans_3//:files/source-sans-3-latin-wght-normal.woff2",
+    "source-serif-4-5.3.2-latin-opsz-normal.woff2": "@discord_lib_source_serif_4//:files/source-serif-4-latin-opsz-normal.woff2",
+    "source-serif-4-5.3.2-latin-400-italic.woff2": "@discord_lib_source_serif_4_italic//:files/source-serif-4-latin-400-italic.woff2",
+    "jetbrains-mono-5.3.1-latin-wght-normal.woff2": "@discord_lib_jetbrains_mono//:files/jetbrains-mono-latin-wght-normal.woff2",
     "house-1.css": "//projects/factory/discord/libs:house/house-1.css",
     "house-1.js": "//projects/factory/discord/libs:house/house-1.js",
     "house-2.css": "//projects/factory/discord/libs:house/house-2.css",
@@ -22,4 +26,7 @@ LIBS = {
     "licenses/lucide.txt": "@discord_lib_lucide//:LICENSE",
     "licenses/inter.txt": "@discord_lib_inter//:LICENSE",
     "licenses/schibsted-grotesk.txt": "@discord_lib_schibsted_grotesk//:LICENSE",
+    "licenses/source-sans-3.txt": "@discord_lib_source_sans_3//:LICENSE",
+    "licenses/source-serif-4.txt": "@discord_lib_source_serif_4//:LICENSE",
+    "licenses/jetbrains-mono.txt": "@discord_lib_jetbrains_mono//:LICENSE",
 }

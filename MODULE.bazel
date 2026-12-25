@@ -200,6 +200,40 @@ http_archive(
     urls = ["https://registry.npmjs.org/@fontsource-variable/schibsted-grotesk/-/schibsted-grotesk-5.3.0.tgz"],
 )
 
+# The Survey fonts of the house language. The variable package of Source Serif 4
+# has no file for one weight, so its italic comes from the static package.
+http_archive(
+    name = "discord_lib_source_sans_3",
+    build_file_content = 'exports_files(["files/source-sans-3-latin-wght-normal.woff2", "LICENSE"])',
+    sha256 = "da1a5c9149222b5b58abdaf30866bcb4ef821bacf8d4302037b6e088f3300a19",
+    strip_prefix = "package",
+    urls = ["https://registry.npmjs.org/@fontsource-variable/source-sans-3/-/source-sans-3-5.3.2.tgz"],
+)
+
+http_archive(
+    name = "discord_lib_source_serif_4",
+    build_file_content = 'exports_files(["files/source-serif-4-latin-opsz-normal.woff2", "LICENSE"])',
+    sha256 = "6b6db345f62d6ea1fa123f170825cf59c1cfb581f385968cd0fe288de1cb3c65",
+    strip_prefix = "package",
+    urls = ["https://registry.npmjs.org/@fontsource-variable/source-serif-4/-/source-serif-4-5.3.2.tgz"],
+)
+
+http_archive(
+    name = "discord_lib_source_serif_4_italic",
+    build_file_content = 'exports_files(["files/source-serif-4-latin-400-italic.woff2", "LICENSE"])',
+    sha256 = "78a93c15ee0ba92457f5364e04cc5caa2428d258268337135af0b1f6116c7e39",
+    strip_prefix = "package",
+    urls = ["https://registry.npmjs.org/@fontsource/source-serif-4/-/source-serif-4-5.3.2.tgz"],
+)
+
+http_archive(
+    name = "discord_lib_jetbrains_mono",
+    build_file_content = 'exports_files(["files/jetbrains-mono-latin-wght-normal.woff2", "LICENSE"])',
+    sha256 = "a442a795416f8cc3f9e85505f6651a10776c0963cba949ec3dfceefb66f2ccae",
+    strip_prefix = "package",
+    urls = ["https://registry.npmjs.org/@fontsource-variable/jetbrains-mono/-/jetbrains-mono-5.3.1.tgz"],
+)
+
 # Private API server for the factory credential admission test. Match the
 # factory cluster's Kubernetes minor; CI executors are Linux amd64. Checksums
 # come from controller-tools/envtest-releases.yaml and the ESO chart index.
