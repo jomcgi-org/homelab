@@ -295,89 +295,8 @@ const byText = (a, b) => {
   return x < y ? -1 : x > y ? 1 : 0;
 };
 
-async function measure(page, lab, url, state, options, seen, steady) {
-  await page.goto(url, { waitUntil: "load", timeout: options.timeout });
-  await options.ready?.(page);
-  await page.evaluate(settlePage);
-
-  const tools = await page.evaluateHandle(pageTools, {
-    width: state.width,
-    phone: state.phone,
-    tick: options.tick,
-    limits: LIMITS,
-  });
-  const found = await tools.evaluate((t) => t.audit());
-  found.push(
-    ...(await tools.evaluate((t, list) => t.missingFonts(list), options.fonts)),
-  );
-
-  // The browser gives this height, so the page cannot write it.
-  const session = await page.context().newCDPSession(page);
-  const contentHeight = async () => {
-    const { cssContentSize } = await session.send("Page.getLayoutMetrics");
-    return Math.ceil(cssContentSize.height);
-  };
-  const height = await contentHeight();
-  const tall = height > BOUNDS.height;
-  if (tall)
-    found.push({
-      check: "page-height",
-      element: "html",
-      value: `${height} px`,
-      limit: `${BOUNDS.height} px`,
-    });
-
-  // The picture has no more rows than its readers need.
-  let rows = options.screens * state.height;
-  if (options.screenshots) rows = BOUNDS.height;
-  else if (state.phone && !tall) rows = height;
-  let png;
-  if (rows) {
-    const size = { width: state.width, height: Math.min(rows, height) };
-    // Chromium draws a picture that is higher than the window without the
-    // touch screen: `hover: none` and `pointer: coarse` do not match in it. So
-    // the window gets the height of the picture, if the page keeps its own.
-    const grow = options.own && state.phone && size.height > state.height;
-    let grown = false;
-    if (grow) {
-      await page.setViewportSize(size);
-      await page.evaluate(settlePage);
-      grown = (await contentHeight()) === height;
-      if (!grown) await page.setViewportSize(state);
-    }
-    png = await page.screenshot({
-      fullPage: !grown,
-      clip: { x: 0, y: 0, ...size },
-      // "initial" adds no style element, which a strict policy would refuse.
-      caret: "initial",
-    });
-    if (grown) await page.setViewportSize(state);
-  }
-  const source = png && `data:image/png;base64,${png.toString("base64")}`;
-  const pageHeight = await tools.evaluate((t) => t.pageHeight());
-  // A page that fills the window has room to spare and no gap to scroll past.
-  // The 16 px are the default margins of the body.
-  if (state.phone && !tall && pageHeight > state.height + 16) {
-    const blank = await lab.evaluate(tallestBlank, { source, end: pageHeight });
-    if (blank.height > LIMITS.blank)
-      found.push({
-        check: "dead-space",
-        element: await tools.evaluate((t, band) => t.atBand(band), blank),
-        value: `${blank.height} px blank from ${blank.top} px`,
-        limit: `${LIMITS.blank} px`,
-      });
-  }
-
-  const windows = options.screens
-    ? await lab.evaluate(cutWindows, {
-        source,
-        width: state.width,
-        height: state.height,
-        total: height,
-        most: options.screens,
-      })
-    : [];
-
+/** The faults that a page can still add while the library measures it. */
+async function lateFaults(page, tools, seen, steady) {
   const violations = await tools.evaluate((t) => t.violations());
   const late = [
     ...seen.logs.entries().map(([value, count]) => ({
@@ -428,6 +347,112 @@ async function measure(page, lab, url, state, options, seen, steady) {
       limit: "no window",
       count: seen.popups,
     });
+  return late;
+}
+
+async function measure(page, lab, url, state, options, seen, steady) {
+  await page.goto(url, { waitUntil: "load", timeout: options.timeout });
+  await options.ready?.(page);
+  await page.evaluate(settlePage);
+
+  const tools = await page.evaluateHandle(pageTools, {
+    width: state.width,
+    phone: state.phone,
+    tick: options.tick,
+    limits: LIMITS,
+  });
+  const found = await tools.evaluate((t) => t.audit());
+  found.push(
+    ...(await tools.evaluate((t, list) => t.missingFonts(list), options.fonts)),
+  );
+
+  // The browser gives this height, so the page cannot write it.
+  const session = await page.context().newCDPSession(page);
+  const contentSize = async () => {
+    const { cssContentSize } = await session.send("Page.getLayoutMetrics");
+    return {
+      width: Math.ceil(cssContentSize.width),
+      height: Math.ceil(cssContentSize.height),
+    };
+  };
+  const { width, height } = await contentSize();
+  const tall = height > BOUNDS.height;
+  if (tall)
+    found.push({
+      check: "page-height",
+      element: "html",
+      value: `${height} px`,
+      limit: `${BOUNDS.height} px`,
+    });
+
+  // The picture has no more rows than its readers need.
+  let rows = options.screens * state.height;
+  if (options.screenshots) rows = BOUNDS.height;
+  else if (state.phone && !tall) rows = height;
+  let png;
+  let late;
+  if (rows) {
+    const size = { width: state.width, height: Math.min(rows, height) };
+    const picture = (fullPage) =>
+      page.screenshot({
+        fullPage,
+        clip: { x: 0, y: 0, ...size },
+        // "initial" adds no style element, which a strict policy would refuse.
+        caret: "initial",
+      });
+    // Chromium draws a picture that is higher than the window without the
+    // touch screen: `hover: none` and `pointer: coarse` do not match in it. So
+    // the window gets the height of the picture, if the page keeps its own.
+    const touchPicture = async () => {
+      await page.setViewportSize(size);
+      await page.evaluate(settlePage);
+      const kept = (await contentSize()).height === height;
+      const touch = kept ? await picture(false) : null;
+      await page.setViewportSize(state);
+      return touch;
+    };
+    const high = state.phone && size.height > state.height;
+    if (options.own)
+      png = (high ? await touchPicture() : null) ?? (await picture(true));
+    else {
+      png = await picture(true);
+      // A page can answer a higher window with a request or an error, which no
+      // reader of a phone gets. So its faults are complete before that, with
+      // the answers to the first picture. The window never gets higher than
+      // `BOUNDS.height`.
+      if (high && !tall && width <= state.width) {
+        await page.evaluate(settlePage);
+        late = await lateFaults(page, tools, seen, steady);
+        png = (await touchPicture()) ?? png;
+      }
+    }
+  }
+  const source = png && `data:image/png;base64,${png.toString("base64")}`;
+  const pageHeight = await tools.evaluate((t) => t.pageHeight());
+  // A page that fills the window has room to spare and no gap to scroll past.
+  // The 16 px are the default margins of the body.
+  if (state.phone && !tall && pageHeight > state.height + 16) {
+    const blank = await lab.evaluate(tallestBlank, { source, end: pageHeight });
+    if (blank.height > LIMITS.blank)
+      found.push({
+        check: "dead-space",
+        element: await tools.evaluate((t, band) => t.atBand(band), blank),
+        value: `${blank.height} px blank from ${blank.top} px`,
+        limit: `${LIMITS.blank} px`,
+      });
+  }
+
+  const windows = options.screens
+    ? await lab.evaluate(cutWindows, {
+        source,
+        width: state.width,
+        height: state.height,
+        total: height,
+        most: options.screens,
+      })
+    : [];
+
+  late ??= await lateFaults(page, tools, seen, steady);
   const all = [...found, ...late.sort(byText)];
   return {
     faults: merge(

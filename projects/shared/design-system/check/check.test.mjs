@@ -477,6 +477,162 @@ test("a page 100,000 px high gives its first windows", async () => {
   }
 });
 
+const TOUCH = "@media (hover: none) and (pointer: coarse)";
+const ROW = '<p class="row">A row of words</p>';
+/** A page of rows of 40 px, with no room around them. */
+const rowsPage = (css, base) =>
+  page({
+    css: `body { padding: 0; } .row { height: 40px; margin: 0; } ${css}`,
+    base,
+  });
+const heightOf = ({ png }) => png.readUInt32BE(20);
+
+/** The colour of one pixel of a picture, as red, green and blue. */
+async function pixel({ png }, x, y) {
+  const tab = await browser.newPage();
+  try {
+    return await tab.evaluate(
+      async ([source, x, y]) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${source}`;
+        await image.decode();
+        const context = new OffscreenCanvas(1, 1).getContext("2d");
+        context.drawImage(image, -x, -y);
+        return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
+      },
+      [png.toString("base64"), x, y],
+    );
+  } finally {
+    await tab.close();
+  }
+}
+
+test("the phone picture has the styles of a touch screen", async () => {
+  const html = rowsPage(
+    `.mark { height: 200px; background: #00f; } ${TOUCH} { .mark { background: #f00; } }`,
+    `${ROW.repeat(40)}<div class="mark"></div>`,
+  );
+  const { faults, screenshots, screens } = await check(html, {
+    screenshots: true,
+    screens: 3,
+  });
+  assert.deepEqual(faults.map(faultLine), []);
+  const colours = ["255,0,0", "255,0,0", "0,0,255", "0,0,255"];
+  for (const [index, colour] of colours.entries()) {
+    assert.equal(heightOf(screenshots[index]), 1800);
+    assert.equal(await pixel(screenshots[index], 5, 1700), colour);
+  }
+  // The windows are parts of the same picture.
+  const third = screens.filter(({ width, index }) => width < 760 && index > 1);
+  assert.equal(third.length, 2);
+  for (const one of third) assert.equal(await pixel(one, 5, 20), "255,0,0");
+});
+
+test("dead-space measures the page of a touch screen", async () => {
+  const higher = rowsPage(
+    `${TOUCH} { .row { height: 60px; } }`,
+    ROW.repeat(40),
+  );
+  assert.deepEqual((await check(higher)).faults.map(faultLine), []);
+  const gap = rowsPage(
+    `.gap { height: 0; } ${TOUCH} { .gap { height: 300px; } }`,
+    `${ROW.repeat(20)}<div class="gap"></div>${ROW.repeat(20)}`,
+  );
+  const { faults } = await check(gap);
+  assert.deepEqual(
+    faults.map(({ check, element }) => [check, element]),
+    [
+      ["dead-space", "div.gap"],
+      ["dead-space", "div.gap"],
+    ],
+    faults.map(faultLine).join("\n"),
+  );
+  // Without the touch screen, the blank band is at the end of the page.
+  const top = parseInt(faults[0].value.split("from ")[1], 10);
+  assert.ok(top > 760 && top <= 800, faults[0].value);
+});
+
+test("the window grows once, and never over the height of the picture", async () => {
+  const measured = async (html) => {
+    const windows = [];
+    const recorder = {
+      async newContext(state) {
+        const context = await browser.newContext(state);
+        context.on("page", (tab) => {
+          const set = tab.setViewportSize.bind(tab);
+          tab.setViewportSize = (size) => {
+            windows.push(size.height);
+            return set(size);
+          };
+        });
+        return context;
+      },
+    };
+    const { screenshots } = await check(html, {
+      browser: recorder,
+      screenshots: true,
+    });
+    return { windows, screenshots };
+  };
+  const twice = (heights) => [...heights, ...heights];
+  const fill = ".box { background: linear-gradient(#00f, #00f 50%, #0f0); } ";
+
+  // Each new height of the window gives a page that is twice as high.
+  const loop = await measured(
+    rowsPage(
+      fill,
+      `${ROW}<div class="box"></div><script>
+        const grow = () => {
+          document.querySelector(".box").style.height = 2 * innerHeight + "px";
+        };
+        grow();
+        addEventListener("resize", grow);
+      </script>`,
+    ),
+  );
+  assert.deepEqual(loop.windows, twice([1728, 844]));
+  assert.deepEqual(loop.screenshots.map(heightOf), [1728, 1728, 1840, 1840]);
+
+  // This page keeps the picture without the touch styles.
+  const follows = await measured(
+    rowsPage(
+      `${fill} .box { height: calc(100vh + 460px); } ${TOUCH} { .box { background: #f00; } }`,
+      `${ROW}<div class="box"></div>`,
+    ),
+  );
+  assert.deepEqual(follows.windows, twice([1344, 844]));
+  assert.deepEqual(follows.screenshots.map(heightOf), [1344, 1344, 1400, 1400]);
+  assert.equal(await pixel(follows.screenshots[0], 5, 100), "0,0,255");
+
+  const box = (style) =>
+    rowsPage(fill, `<div class="box" style="${style}"></div>`);
+  const most = await measured(box(`height: ${BOUNDS.height}px`));
+  assert.deepEqual(most.windows, twice([BOUNDS.height, 844]));
+  // The window of a higher page, and of a page that is too wide, stays.
+  const higher = box(`height: ${BOUNDS.height + 1}px`);
+  assert.deepEqual((await measured(higher)).windows, []);
+  const wide = box("height: 2000px; width: 2000px");
+  assert.deepEqual((await measured(wide)).windows, []);
+});
+
+test("the higher window of the picture adds no fault", async () => {
+  const { faults } = await check(
+    rowsPage(
+      `${TOUCH} { .row { min-height: 41px; } }`,
+      `${ROW.repeat(150)}<img loading="lazy" alt="Far" width="50" height="50" src="https://outside.invalid/a.png"><script>
+        const high = () => innerHeight > 900 && console.error("high");
+        addEventListener("resize", high);
+        new ResizeObserver(high).observe(document.documentElement);
+        new IntersectionObserver(([one]) => {
+          if (one.isIntersecting) console.error("seen");
+        }).observe(document.querySelector("img"));
+      </script>`,
+    ),
+    { policy: "default-src * 'unsafe-inline'" },
+  );
+  assert.deepEqual(faults.map(faultLine), []);
+});
+
 test("a prefetch of the page reaches no address", async () => {
   let connections = 0;
   const outside = createServer((socket) => {
