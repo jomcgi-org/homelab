@@ -1186,9 +1186,17 @@ still count as open:
 | Channel of the turn | Folder |
 | --- | --- |
 | Each member can read it, or it is a public thread in such a channel | The server ID |
-| A role or a member cannot read it, or it is a thread in such a channel | `private` |
-| Private thread, age-restricted channel or direct message | `private` |
-| The bridge has no gateway session, this session has not sent the server yet, or the permissions are not known | `private` |
+| A role or a member cannot read it, or it is a public thread in such a channel | `private` |
+| Private thread or age-restricted channel | `private` |
+| The bridge has no gateway session, this session has not sent the server yet, the bridge does not know the channel, its parent or its permissions, or the message has no server ID | No place |
+
+A turn with no place has no rule and no token for the service, so it answers
+without the artifact tools, and its share block is refused. A `private` place is no
+safe default: it can list, replace and delete the private files of a channel that
+is open. The log line `the turn has no place` has the reason: `no_session`,
+`server_not_sent` or `channel_not_known`. When the bridge stops, the gateway ends
+first and `Drain` then runs the queued turns, so these turns have no artifact
+tools. A direct message starts no turn.
 
 Each turn has its own actor and rule, so a turn never gets the place of an earlier
 one. The place stays the same until the turn ends, also if the channel closes
@@ -1197,8 +1205,8 @@ files that are in the folder of the server. A thread is its own place: a page th
 was made in the channel is not in the list of a thread of that channel, and the
 other way round.
 
-Every member can start a turn in an open channel, so there the argument `private`
-can only add a file:
+Text of every member can reach a turn in an open channel, so there the argument
+`private` can only add a file:
 
 | Call with `private: true` | Token with the folder of a server | Token with the folder `private` |
 | --- | --- | --- |
@@ -1207,7 +1215,9 @@ can only add a file:
 | `list`, `delete` | Refused | As without the argument |
 
 To make a public file private, put it again with `private: true`, then delete the
-public file.
+public file. A `delete` at a path with no file is an error that says so. From an open
+channel, it says also that a call without `private` reaches only the files that
+every member can open.
 
 One point is open and must be closed before a turn gets the tools: a turn in an
 open channel recalls memories from each channel of the server, so that text can
@@ -1253,7 +1263,7 @@ sequenceDiagram
 
 | Rule | Where |
 | --- | --- |
-| Only a fenced `share` block asks; the bridge takes one per answer. `path` is a file of the current channel, its URL or its key (`<server>/<channel>/…` or `private/<channel>/…`). A path without a folder is in the folder of the turn, also when the channel opened or closed during the turn. `ttl` is 1 minute to 7 days, 24 hours by default | `share.go` `ParseShare`, `artifacts/share.go` `ShareKey` |
+| Only a fenced `share` block asks; the bridge takes one per answer. `path` is a file of the current channel, its URL or its key (`<server>/<channel>/…` or `private/<channel>/…`). A path without a folder is in the folder of the turn, also when the channel opened or closed during the turn, so a private file that was made in an open channel needs its URL. `ttl` is 1 minute to 7 days, 24 hours by default | `share.go` `ParseShare`, `artifacts/share.go` `ShareKey` |
 | A link needs Joe's ✅ (`Operator.UserID`) on that exact confirmation, in its channel, within 10 minutes. Other users, other emoji, the bot's own ✅ and late reactions do nothing. A confirmation makes one link | `share.go` `HandleReaction` |
 | The bridge signs with `bosun-artifacts-share-s3`, a read-only key for the bucket that only the bridge mounts. The agent and the artifacts service never hold it | `garage_init.py` `GRANTS`, chart `discord.yaml` |
 | The link is `/s/<key>?X-Amz-…`. The edge rewrites the prefix to `/bosun-artifacts/`, keeps Host, and allows GET and HEAD with no sign-in. Garage checks the signature and expiry: a bad or unsigned request gets 403, an expired link 400 ("Date is too old") | edge `artifact-route.yaml` route `artifact-share` |
