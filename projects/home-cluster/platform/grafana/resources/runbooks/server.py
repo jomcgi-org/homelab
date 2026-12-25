@@ -72,11 +72,13 @@ def fill(text, params, url=False):
 
 # Places where a long text can wrap. A wbr leaves a copy of the text unchanged.
 BREAK = re.compile(r"[=,/:_.-]|[^\s=,/:_.-]{24}(?=[^\s=,/:_.-])")
+# A label stands beside its value, so on a phone it has room for few characters.
+LABEL_BREAK = re.compile(r"[=,/:_.-]|[^\s=,/:_.-]{12}(?=[^\s=,/:_.-])")
 
 
-def soft(text):
+def soft(text, places=BREAK):
     """Escape a text, with a wbr at each place where it can wrap."""
-    ends = [0, *(match.end() for match in BREAK.finditer(text)), len(text)]
+    ends = [0, *(match.end() for match in places.finditer(text)), len(text)]
     return "<wbr>".join(escape(text[a:b]) for a, b in zip(ends, ends[1:]))
 
 
@@ -128,9 +130,8 @@ def query(expr, end=None):
 
 
 def labels(series):
-    return soft(
-        ", ".join(f"{k}={v}" for k, v in series["metric"].items() if k != "__name__")
-    )
+    names = (f"{k}={v}" for k, v in series["metric"].items() if k != "__name__")
+    return soft(", ".join(names), LABEL_BREAK)
 
 
 def number(value):
@@ -164,6 +165,13 @@ def keeps(book, value):
     return CONDITIONS[book["condition"]][0](float(value), book["limit"])
 
 
+def checked(book, value):
+    """A value of the check. The short form is never on the other side of the limit."""
+    if keeps(book, value) == keeps(book, number(value)):
+        return exact(value)
+    return f'<span class="full">{escape(str(value))}</span>'
+
+
 FAILED = '<span class="state" data-state="failed">Failed</span>'
 
 
@@ -191,7 +199,7 @@ def check(book, expr):
                 (
                     labels(row) or "No label",
                     ("" if keeps(book, row["value"][1]) else FAILED + " ")
-                    + exact(row["value"][1]),
+                    + checked(book, row["value"][1]),
                 )
                 for row in shown
             ),
@@ -255,10 +263,11 @@ def graph(book, expr, end):
             (int(t), float(v)) for t, v in series["values"] if math.isfinite(float(v))
         ]
         if points:
-            lines.append((labels(series), points))
+            # The newest sample can be one that the plot cannot show, such as +Inf.
+            lines.append((labels(series), points, series["values"][-1]))
     if limit is not None:
         # The series that break the rule come first.
-        lines.sort(key=lambda line: keeps(book, line[1][-1][1]))
+        lines.sort(key=lambda line: keeps(book, line[2][1]))
     figures = "".join(figure(*line, limit, end) for line in lines[:SERIES])
     if len(lines) > 1:
         figures = f'<div class="grid two">{figures}</div>'
@@ -269,7 +278,7 @@ def graph(book, expr, end):
     return figures
 
 
-def figure(name, points, limit, end):
+def figure(name, points, newest, limit, end):
     """The past hour of one series. Each word is HTML, so it keeps its size."""
     values = [value for _, value in points]
     low, high = min(values), max(values)
@@ -285,7 +294,7 @@ def figure(name, points, limit, end):
         joined = last is not None and at - last <= STEP
         path += f"L{place}" if joined else f"M{place}h0"
         last = at
-    final = number(values[-1])
+    last, final = int(newest[0]), number(newest[1])
     # A series that ended in the hour has no value now.
     now = f"now {final}" if end - last <= STEP else f"last {final} at {moment(last)}"
     words = f"lowest {number(low)}, highest {number(high)}, {now}"
