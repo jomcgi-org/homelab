@@ -40,7 +40,12 @@ export async function launchBrowser() {
   return chromium.launch({
     executablePath,
     env,
-    args: ["--enable-unsafe-swiftshader"],
+    args: [
+      "--enable-unsafe-swiftshader",
+      // Request routing does not see WebRTC. This stops its UDP packets, also
+      // from a frame. The name without "force-" has no effect here.
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    ],
     headless: true,
     timeout: 30_000,
   });
