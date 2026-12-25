@@ -555,6 +555,10 @@ exports_files_visibility = ["//projects/factory-storyboard:__pkg__"]
 [go.packages."projects/factory/alert-relay"]
 test_data = ["//projects/shared/design-system:tokens/survey/tokens.flat.json", "testdata/five.png", "testdata/long.png", "testdata/three.png", "testdata/threshold.png"]
 
+[go.packages."projects/factory/broker/grant"]
+exports_files = ["login.css"]
+exports_files_visibility = ["//projects/factory:__pkg__"]
+
 [go.packages."projects/factory/broker/internal/fakes"]
 lib_testonly = true
 lib_visibility = ["//projects/factory/broker:__subpackages__", "//projects/factory/discord:__pkg__"]
