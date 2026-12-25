@@ -20,9 +20,8 @@ import (
 
 func key() (string, error) { return "tenant", nil }
 
-// The recall reads the server's whole bank with no tag filter, so it returns
-// memories and observations from every channel (Joe, HOME-162 comment
-// 12817). The retain carries the channel's tag, the day's document and the
+// The recall of a private place reads the server's whole bank with no tag
+// filter. The retain carries the channel's tag, the day's document and the
 // channel's observation scope.
 func TestHindsightRecallsTheServerAndRetainsInTheChannel(t *testing.T) {
 	var mu sync.Mutex
@@ -48,8 +47,8 @@ func TestHindsightRecallsTheServerAndRetainsInTheChannel(t *testing.T) {
 	defer srv.Close()
 	h := &Hindsight{BaseURL: srv.URL, Key: key, RecallTokens: 2000}
 	ctx := context.Background()
-	got, err := h.Recall(ctx, "g1", "code word?")
-	if err != nil || len(got) != 1 || got[0] != "heron" {
+	got, err := h.Recall(ctx, "g1", RecallScope{kind: scopePrivate}, "code word?")
+	if err != nil || len(got.Memories) != 1 || got.Memories[0] != "heron" {
 		t.Fatalf("recall = %v, %v", got, err)
 	}
 	at := time.Date(2026, 11, 17, 23, 30, 0, 0, time.UTC)
@@ -83,6 +82,29 @@ func TestHindsightRecallsTheServerAndRetainsInTheChannel(t *testing.T) {
 	fact, _ := json.Marshal(bodies["/v1/default/banks/discord-g1/memories"]["items"].([]any)[0])
 	if string(fact) != `{"content":"[kind=remembered] fact","context":"Joe asked Bosun to remember this, in Discord channel c1","document_id":"discord:c1:remembered:m9","observation_scopes":[["channel:c1"]],"tags":["channel:c1","kind:remembered"],"timestamp":"2026-11-17T23:30:00Z","update_mode":"replace"}` {
 		t.Errorf("fact item = %s", fact)
+	}
+}
+
+// A scope that has lost its channels, or its kind, reads nothing. Only the kind
+// private reads the whole bank.
+// invariant: HOME-2681-1
+func TestAScopeWithoutChannelsSendsNothing(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`{"results":[{"text":"heron","tags":["channel:c1"]}]}`))
+	}))
+	defer srv.Close()
+	h := &Hindsight{BaseURL: srv.URL, Key: key}
+	for _, scope := range []RecallScope{{}, {kind: scopeOpen}, {kind: scopeOwn}, {kind: scopeOpen, channels: []string{}}} {
+		if got, err := h.Recall(t.Context(), "g1", scope, "code word?"); err != nil || len(got.Memories) != 0 || calls != 0 {
+			t.Errorf("%+v: recall = %+v, %v after %d requests", scope, got, err, calls)
+		}
+	}
+	// Channels without a kind stay a filter.
+	req, ok := NewRecall(RecallScope{channels: []string{"c1"}}, "code word?", 0)
+	if body, _ := json.Marshal(req); !ok || string(body) != `{"query":"code word?","tags":["channel:c1"],"tags_match":"any_strict"}` {
+		t.Errorf("request %s, %v", body, ok)
 	}
 }
 
@@ -321,8 +343,12 @@ func TestDiscordTurnMetadata(t *testing.T) {
 	var logs strings.Builder
 	b.Log = slog.New(slog.NewJSONHandler(&logs, nil))
 	b.Turn(context.Background(), tagged("1", "private question"))
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"msg":"recalled"`) || strings.Contains(lines[0], "private question") {
+		t.Fatalf("want the line of the recall, then the line of the turn: %q", lines)
+	}
 	var fields map[string]any
-	if err := json.Unmarshal([]byte(logs.String()), &fields); err != nil {
+	if err := json.Unmarshal([]byte(lines[1]), &fields); err != nil {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]any{"level": "INFO", "msg": "discord turn", "guild": guild, "channel": channel, "model": "reported-model", "outcome": "reply", "input_tokens": float64(7), "output_tokens": float64(3)} {

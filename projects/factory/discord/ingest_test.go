@@ -27,11 +27,11 @@ type ingestMemory struct {
 	order   []string // "recall" and "retain", in call order
 }
 
-func (f *ingestMemory) Recall(_ context.Context, _, _ string) ([]string, error) {
+func (f *ingestMemory) Recall(context.Context, string, RecallScope, string) (Recalled, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.order = append(f.order, "recall")
-	return nil, nil
+	return Recalled{}, nil
 }
 
 func (f *ingestMemory) Retain(_ context.Context, g, c string, at time.Time, content string) error {
