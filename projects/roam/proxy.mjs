@@ -18,6 +18,12 @@ const HOST_PATTERN =
 
 export const WIDGET_FRAME_PREFIX = "/x/pi.html-widgets/frame/";
 export const INVITE_PREFIXES = ["/_pi-roam/invite/", "/_p4/invite/"];
+export const OWNER_SIGN_IN_PREFIXES = [
+  "/_pi-roam/sign-in/owner/",
+  "/_p4/sign-in/owner/",
+];
+const OWNER_SIGN_IN_LOG_PATTERN =
+  /(\/(?:_pi-roam|_p4)\/sign-in\/owner\/#)[^\s"'<>]+/g;
 
 export function buildWidgetCsp(libsOrigin) {
   const libSrc = libsOrigin ? ` ${libsOrigin}` : "";
@@ -54,6 +60,39 @@ export function isInvitePath(urlPath) {
   );
 }
 
+export function isOwnerSignInPath(urlPath) {
+  const clean = urlPath.split("?")[0];
+  return OWNER_SIGN_IN_PREFIXES.some(
+    (prefix) => clean === prefix.slice(0, -1) || clean.startsWith(prefix),
+  );
+}
+
+export function redactLogLine(line) {
+  return line.replace(OWNER_SIGN_IN_LOG_PATTERN, "$1<redacted>");
+}
+
+export function pipeRedactedStream(readable, writable) {
+  if (!readable) return;
+  let pending = "";
+  readable.setEncoding("utf8");
+  readable.on("data", (chunk) => {
+    pending += chunk;
+    let newlineIndex = pending.indexOf("\n");
+    while (newlineIndex !== -1) {
+      const line = pending.slice(0, newlineIndex + 1);
+      pending = pending.slice(newlineIndex + 1);
+      writable.write(redactLogLine(line));
+      newlineIndex = pending.indexOf("\n");
+    }
+  });
+  readable.on("end", () => {
+    if (pending.length > 0) {
+      writable.write(redactLogLine(pending));
+      pending = "";
+    }
+  });
+}
+
 export function isWidgetFramePath(urlPath) {
   const clean = urlPath.split("?")[0];
   return clean.startsWith(WIDGET_FRAME_PREFIX);
@@ -77,6 +116,7 @@ export function createProxyServer({
   upstreamPort,
   proxySecret,
   disableInvites = true,
+  disableOwnerSignIn = true,
   widgetLibsOrigin = "https://artifact.jomcgi.dev/_lib/",
   isReady = () => true,
 }) {
@@ -116,6 +156,15 @@ export function createProxyServer({
         "cache-control": "no-store",
       });
       res.end("Invites are disabled on this Pi Roam host.\n");
+      return;
+    }
+
+    if (disableOwnerSignIn && isOwnerSignInPath(urlPath)) {
+      res.writeHead(403, {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      res.end("Owner sign-in links are disabled on this Pi Roam host.\n");
       return;
     }
 
@@ -281,6 +330,8 @@ async function main() {
   const cacheRoot = process.env.PI_ROAM_CACHE_ROOT || "/tmp/roam-cache";
   const publicHost = normalizeHost(process.env.PI_ROAM_PUBLIC_HOST);
   const disableInvites = process.env.PI_ROAM_DISABLE_INVITES !== "false";
+  const disableOwnerSignIn =
+    process.env.PI_ROAM_DISABLE_OWNER_SIGNIN !== "false";
   const widgetLibsOrigin =
     process.env.PI_ROAM_WIDGET_LIBS_ORIGIN ??
     "https://artifact.jomcgi.dev/_lib/";
@@ -311,7 +362,7 @@ async function main() {
     process.execPath,
     [piRoamBin, "server", "--port", String(internalPort)],
     {
-      stdio: "inherit",
+      stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
         HOME: homeDir,
@@ -324,6 +375,8 @@ async function main() {
       },
     },
   );
+  pipeRedactedStream(child.stdout, process.stdout);
+  pipeRedactedStream(child.stderr, process.stderr);
 
   const probeTimer = setInterval(async () => {
     ready = await probeUpstream(internalPort);
@@ -335,6 +388,7 @@ async function main() {
     upstreamPort: internalPort,
     proxySecret,
     disableInvites,
+    disableOwnerSignIn,
     widgetLibsOrigin,
     isReady: () => ready && child.exitCode === null,
   });
