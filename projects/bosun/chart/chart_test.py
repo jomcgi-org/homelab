@@ -840,8 +840,7 @@ _GATE_ON = (*_PAGES_ON, *_GATE_BLOCK)
 def test_the_artifact_service_and_the_gate_are_off() -> None:
     renders = (
         _render(),
-        # The way back of the deploy values.
-        _render("pages.enabled=false", use_deploy_values=True),
+        _render(use_deploy_values=True),
         # The gate does not run without the service.
         _render(*_GATE_BLOCK),
         _render(*_GATE_BLOCK, "pages.enabled=false", use_deploy_values=True),
@@ -854,31 +853,9 @@ def test_the_artifact_service_and_the_gate_are_off() -> None:
         assert "bosun-gate" not in rendered
 
 
-def test_the_deploy_values_turn_the_artifact_service_and_the_gate_on() -> None:
+def test_the_deploy_values_do_not_turn_the_artifact_service_on() -> None:
     values = yaml.safe_load(_DEPLOY_VALUES.read_text())
-    # The chart defaults hold each other setting.
-    assert values["pages"] == {
-        "enabled": True,
-        "pools": ["agent"],
-        "lintMode": "block",
-        "gateMode": "block",
-    }
-
-
-def test_the_deployed_artifact_service_uses_the_deployed_gate() -> None:
-    docs = _render(use_deploy_values=True)
-    for name in ("bosun-artifacts", "bosun-gate"):
-        kinds = sorted(d["kind"] for d in docs if d["metadata"]["name"] == name)
-        assert kinds == ["CiliumNetworkPolicy", "Deployment", "Service"], name
-        assert _one(docs, "Deployment", name)["spec"]["replicas"] == 1
-    env = _artifact_env(docs)
-    assert env["LINT_MODE"] == "block"
-    assert env["GATE_MODE"] == "block"
-    gate = _one(docs, "Service", "bosun-gate")
-    (port,) = gate["spec"]["ports"]
-    namespace = gate["metadata"]["namespace"]
-    assert env["GATE_URL"] == f"http://bosun-gate.{namespace}.svc:{port['port']}"
-    assert env["ACTOR_JWT_ATESPACES"] == _policy_pools(docs)["agent"]["atespace"]
+    assert "pages" not in values
 
 
 def test_the_artifact_service_runs_when_it_is_on() -> None:
@@ -939,7 +916,6 @@ def test_the_artifact_service_admits_the_actors_of_the_named_pools() -> None:
         "pages.enabled=true",
         "pages.pools={homelab,agent}",
         "pages.lintMode=block",
-        "pages.gateMode=off",
         use_deploy_values=True,
     )
     policy, pools = _policy(docs), _policy_pools(docs)
@@ -983,7 +959,7 @@ def test_the_artifact_service_reaches_only_the_store_the_issuer_and_the_gate() -
         docs = _render(*sets, use_deploy_values=True)
         return _one(docs, "CiliumNetworkPolicy", "bosun-artifacts")["spec"]
 
-    spec = policy_of(*_PAGES_ON, "pages.gateMode=off")
+    spec = policy_of(*_PAGES_ON)
     assert spec == {
         "endpointSelector": {
             "matchLabels": {"app.kubernetes.io/name": "bosun-artifacts"}
@@ -1021,11 +997,8 @@ def _artifact_env(docs: list[dict[str, Any]]) -> dict[str, str]:
 
 
 def test_the_gate_does_not_run_with_gate_mode_off() -> None:
-    for docs in (
-        # The chart default is off.
-        _render(*_PAGES_ON),
-        _render(*_PAGES_ON, "pages.gateMode=off", use_deploy_values=True),
-    ):
+    for sets in (_PAGES_ON, (*_PAGES_ON, "pages.gateMode=off")):
+        docs = _render(*sets, use_deploy_values=True)
         assert not {"GATE_MODE", "GATE_URL"} & set(_artifact_env(docs))
         assert "bosun-gate" not in yaml.safe_dump_all(docs)
 
@@ -1040,12 +1013,7 @@ def test_the_artifact_service_calls_the_service_of_the_gate() -> None:
     # The client adds the path.
     assert gated.pop("GATE_URL") == f"http://{name}.{namespace}.svc:{port['port']}"
     # The gate changes no other setting.
-    off = _render(
-        *_PAGES_ON,
-        "pages.lintMode=block",
-        "pages.gateMode=off",
-        use_deploy_values=True,
-    )
+    off = _render(*_PAGES_ON, "pages.lintMode=block", use_deploy_values=True)
     assert gated == _artifact_env(off)
 
 
@@ -1188,7 +1156,7 @@ def test_a_limit_of_the_artifact_service_is_a_whole_number() -> None:
 
 def test_wrong_values_of_the_artifact_service_fail_the_render() -> None:
     for sets, message in (
-        (("pages.pools=null",), "pages.pools is empty"),
+        ((), "pages.pools is empty"),
         (("pages.pools={nope}",), 'pages.pools: "nope" is no pool'),
         (
             ("pages.pools={agent}", "pools.agent.enabled=false"),
