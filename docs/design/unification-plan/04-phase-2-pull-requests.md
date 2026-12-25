@@ -224,7 +224,7 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 - **Goal:** In each server, Bosun makes a page, reads its screenshots, repairs it and posts the link.
 - **Changes:** HOME-2675 binds a write to the place of its turn first, in two pull requests that change no live turn. Then name `bosun-artifacts` in the `mcpServers` of the default pool. Give the turn an MCP config with a placeholder header, a list of allowed MCP tools and more than one model step (`direct_ate_turn.go:50-60`, HOME-2501). Correct the prompt's "You have no tools". Only the default runner gets the tools: the runners `unsafe`, `offer` and `explorer` get none.
 - **Done when:** the built-in tools stay off, by test; the default pool's command is unchanged, by test; one real page passes at 390 px with its screenshots in the turn record; a bad page is repaired in the same turn; the spend stays under the 2 USD cap.
-- **Depends on:** HOME-2675 (the check that the answer of 5b needs), HOME-2678 (a storage limit for each server), 18, 19, HOME-2501. **Parallel with:** 21 to 26. **Size:** medium.
+- **Depends on:** HOME-2675 (the check that the answer of 5b needs), HOME-2678 (a storage limit for each server), HOME-2681 (the memory recall of a closed channel), 18, 19, HOME-2501. **Parallel with:** 21 to 26. **Size:** medium.
 - **Tickets that exist:** HOME-2501 owns the MCP configuration of a Bosun turn. Only the server that an atespace is named for gets the MCP servers of its pool (HOME-1936, `projects/factory/discord/mcp_servers.go:23-31`). HOME-2502 has the same route for Joe's server, and its choice about `personal-mcp` is Joe's. Read both before the brief for 20. Land HOME-2501 first, or do its work in 20 and close it there.
 - **Live change:** yes, in each server. The brief names the way back. **Gated:** yes, if it edits the text or a live test of `HOME-2535-1` (`projects/bosun/INVARIANTS.yaml:46-51`).
 
@@ -389,10 +389,13 @@ Rulings of the design lead:
 
 - A token names one place: a folder and a channel.
 - The bridge signs the folder of a server only for a channel that each member of that server can read at the start of the turn. For each other channel, a private thread, a direct message and a channel that it does not know, it signs `private`.
-- The model keeps one choice. With `private: true`, a call works in `private/` of the channel of the token.
+- The model keeps one choice. With `private: true`, a call works in `private/` of the channel of the token. From a channel that each member can read, it can only add a file there: `list`, `delete` and a `put` at a path in use are refused.
+- A share block with a bare path means the folder of its turn.
 - Each server gets a storage limit before a turn gets the tools (HOME-2678).
 
-The two pull requests are #10978 (the service) and #10979 (the bridge and the invariant `HOME-2675-1`). An independent security review reads both before they land.
+The two pull requests are #10978 (the service) and #10979 (the bridge and the invariant `HOME-2675-1`). They land together through #10979.
+
+An independent security review read both on 2026-12-25. Its verdict was "land" for both, with nine findings ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2675#comment-38161)). Eight got a repair on #10979, and a second review reads those repairs. The ninth is a gate for entry 20, with a choice for Joe (HOME-2681): a turn recalls memories of each channel of its server, so text of a channel that some members cannot read can reach a page for all members.
 
 `HOME-2535-1` can stay true, because it forbids Claude Code's built-in tools. If the builder must change its text or a live test, Joe approves that head.
 

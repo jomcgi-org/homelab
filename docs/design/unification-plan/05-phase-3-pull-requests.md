@@ -45,8 +45,9 @@ in `projects/grimoire/web/`. "Literals" counts the lines that match
    fails, in the light theme: 2.95 on the muted fill and 2.99 on the home
    housing. The floor is 3. Today's palette has no failure.
 6. **Blue separates two states on `/factory`.** "In review" is solid blue and
-   "Shipped" is solid ink (`src/factory/page.css:378-396`). The new palette turns
-   blue to ink, so both marks become equal. The marks must change first (S08).
+   "Shipped" is solid ink (`src/factory/page.css:378-396`). The new palette has
+   no colour for a state, so both marks would become equal. The marks must
+   change first (S08a and S08).
 7. **A merge does not change `jomcgi.dev`.** It changes `next.jomcgi.dev`. A
    second pull request raises the pin in
    `projects/jomcgi-site/deploy/application-prod.yaml:26`. That pin is at
@@ -153,7 +154,7 @@ delivery owner, with no fault from `projects/shared/design-system/check/`.
 - **Problem:** React pages have no shared place for a piece that Astryx lacks. Each page then builds its own state mark.
 - **Goal:** One package gives State and Foot with the markup of the kit.
 - **Changes:** New `projects/shared/design-system/react/` with components, the piece CSS from S04, tests and a workspace entry in `pnpm-workspace.yaml`. No app uses it yet.
-- **Done when:** the React output equals the plain markup of the kit README; a browser test shows both bindings with equal pictures; no inline `style`; the seven state words have seven marks.
+- **Done when:** the React output equals the plain markup of the kit README; a browser test shows both bindings with equal pictures; no inline `style`; each state word of the kit has its own mark.
 - **Depends on:** S04. **Parallel with:** S01 to S03. **Size:** medium. **Live change:** none. **Gated:** none. **Collides with:** #10480 and #10410 in `pnpm-lock.yaml`. The tracker has it as HOME-2676.
 
 #### S06. Add Callout and the data states in React
@@ -182,17 +183,24 @@ delivery owner, with no fault from `projects/shared/design-system/check/`.
 Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 `jomcgi.dev` only at the next promotion. To go back, revert, or lower the pin.
 
+#### S08a. Give the kit the states Merging and Stopped
+- **Problem:** The story has five states of work: Working, In review, In merge queue, Shipped and Stopped. The kit has no word for the merge queue and none for stopped work.
+- **Goal:** The kit holds nine states of work, each with its word and its mark.
+- **Changes:** `merging` (the word "Merging", a junction of two ways) and `stopped` (the word "Stopped", a bar in the second ink) in the State piece. Each list of the states names nine: the kit with its README and pages, the brief for the model, the lint of the artifact service, `docs/visuals.md` and the React package. Each style block is written again.
+- **Done when:** a test holds nine different marks, and that only Blocked and Failed take a colour; the lint accepts both new values and refuses an unknown one; each block equals a fresh build.
+- **Depends on:** S05. **Parallel with:** S06, S20 to S30. **Size:** small. **Live change:** none. **Gated:** none. The tracker has it as HOME-2679.
+
 #### S08. Use the shared state marks on /factory
 - **Problem:** Blue is the only difference between review and shipped. An unread and a stopped issue have one mark in the grid.
-- **Goal:** Each state has its own shape and word, with no hue.
-- **Changes:** `Status` in `web/src/factory/parts.tsx:72` returns the shared State. Change the floor grid and its key in `factory/page.css:371-460` and `1306-1316`. Delete `--factory-review` and `--factory-stopped` (`palette.css:47-48`). Remove the `.factory .state` rules of `factory/page.css`: a rule with no cascade layer wins over the package.
-- **Done when:** the seven call sites of `Status` use one component; a grey picture still separates the five states and "unread"; the contrast test passes; picture check of `/factory`, one project, one issue and one session.
-- **Depends on:** S02, S05, answer a2. **Parallel with:** S15, S20 to S30. **Size:** medium. **Gated:** none. **Collides with:** unpushed work on the public storyboard.
+- **Goal:** Each label of a state has its own shape and word, with no hue.
+- **Changes:** `Status` in `web/src/factory/parts.tsx:72` returns the shared State with the word of the kit: Working reads "Running" and In merge queue reads "Merging". The addresses of the work list keep their names. In the grid, an issue that did not load takes the form of a gap. The grid keeps its squares and its two colours (`--factory-review` and `--factory-stopped`, `palette.css:47-48`) until S32 replaces it. Remove the `.factory .state` rules of `factory/page.css`: a rule with no cascade layer wins over the package.
+- **Done when:** the seven call sites of `Status` use one component; a grey picture separates the labels of the five states; in the grid an issue that did not load differs from a stopped one; the contrast test passes; picture check of `/factory`, one project, one issue and one session.
+- **Depends on:** S02, S05, S08a. **Parallel with:** S15, S20 to S30. **Size:** medium. **Gated:** none. **Collides with:** unpushed work on the public storyboard, in other parts of the same two files. The tracker has it as HOME-2680.
 
 #### S09. Load the Survey colours on jomcgi.dev
 - **Problem:** `web/src/palette.css:15-57` is a hand copy. Its focus ring is blue.
 - **Goal:** The site takes its interface colours from the token source.
-- **Changes:** Add a checked copy `src/palette.generated.css` with a drift test, and import it in `mount.tsx:4`. Remove those names from `palette.css`. Teach `contrast.test.tsx:124`, `356` and `471` to read both files. Correct "Colour" in `DESIGN.md:23-36`.
+- **Changes:** Add a checked copy `src/palette.generated.css` with a drift test, and import it in `mount.tsx:4`. Remove those names from `palette.css`. Teach `contrast.test.tsx:124`, `356` and `471` to read both files. Correct "Colour" in `DESIGN.md:23-36`. The two colours of the grid stay in `palette.css` until S32: if one fails a contrast pair on a Survey ground, it takes the context grey.
 - **Done when:** each colour name is declared once; all contrast pairs pass; `--home-*`, `--portrait-*`, `--dial-*` and `--hikes-effort-*` have no diff; picture check of all main pages.
 - **Depends on:** S01, S02, S08. **Parallel with:** S20 to S30. **Size:** medium. **Gated:** none.
 
@@ -269,7 +277,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 #### S32. Make the issue grid of /factory the unit plot
 - **Problem:** The story opens with one square for each of 1,367 issues. On a phone the grid is about 1,000 px high, and it grows with its list. Joe chose a bounded grid that answers a touch (D20).
 - **Goal:** The grid has a greatest height. A square answers a press with its issue, and a held issue shows its linked issues.
-- **Changes:** A React form of the unit plot of P2-24 in the shared package, and its use in `web/src/factory/`. The four counts become the key of the plot.
+- **Changes:** A React form of the unit plot of P2-24 in the shared package, and its use in `web/src/factory/`. The four counts become the key of the plot. Delete the square code of the grid in `factory/page.css` and the names `--factory-review` and `--factory-stopped`.
 - **Done when:** the grid is 260 px high at most at 390 px, and 130 px at 1360 px; a square is 6 px or more; a list that does not fit scrolls from its newest end; a press holds an answer, and four things release it; the keyboard reaches each square; picture check of `/factory` with 1,367 and with 20,000 issues.
 - **Depends on:** S08, S10, P2-24. The thread also needs answer b3. **Parallel with:** S11 to S19. **Size:** large. Ship the bound and the hold first, and the thread second. **Gated:** none. **Collides with:** unpushed work on the public storyboard.
 
@@ -407,9 +415,10 @@ flowchart LR
   S04 -->|gives piece CSS| S05[S05 State, Foot]
   S05 -->|extends| S06[S06 data states]
   S02[S02 page check] -->|shows pictures| S08[S08 factory marks]
-  S05 -->|gives State| S08
+  S05 -->|gives State| S08A[S08a two states]
+  S08A -->|gives Merging, Stopped| S08
   S01[S01 palette] -->|gives colours| S09[S09 site colours]
-  S08 -->|removes blue| S09
+  S08 -->|no hue in a label| S09
   S09 --> S10[S10 site type]
   S10 -->|opens| PAGES[S12 to S14, S16 to S19]
   S06 -->|gives Part| S11[S11 factory data states]
@@ -466,10 +475,12 @@ changes a look.
    CSP. The P3 row of the plan says that they load `house-3`: the block gives
    the same roles and pieces from the same source. The Hindsight viewer serves
    `house-3` from its own image.
-2. **A state of work has one of the seven words of the kit, with its mark.**
+2. **A state of work has one of the words of the kit, with its mark.**
    No surface draws a shape of its own for a state of work. A word that the
-   seven do not hold gets its mark in the kit first, in one pull request, and
-   then each surface has it. "Did not load" is no state of work. It is a data
+   kit does not hold gets its mark in the kit first, in one pull request, and
+   then each surface has it. S08a is the first case: the story needs Merging
+   and Stopped, so the kit holds nine words. A surface shows the word of the
+   kit, so the story reads "Running" where it read "Working". "Did not load" is no state of work. It is a data
    state (D21), and it takes the form of a gap. The five words of `/homelab`
    are stages in the life of a project, not states of work. They keep five
    shapes of their own, and each differs from the others in a grey picture.
