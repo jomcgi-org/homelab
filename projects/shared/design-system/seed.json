@@ -30,6 +30,12 @@
     "highlight": "highlighter or tint ground under ink text",
     "onHighlight": "text on the highlight ground (>= 7:1)"
   },
+  "fonts": {
+    "text": ["Source Sans 3", "system-ui", "sans-serif"],
+    "display": ["Source Serif 4", "Georgia", "serif"],
+    "note": ["Source Serif 4", "Georgia", "serif"],
+    "mono": ["JetBrains Mono", "ui-monospace", "monospace"]
+  },
   "directions": {
     "survey": {
       "name": "Survey",
