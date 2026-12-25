@@ -74,6 +74,9 @@ def test_postgres_purges_orphaned_seeds_before_v110_api_rollout() -> None:
     postgres = _one(docs, "StatefulSet", "postgres")
     assert _wave(postgres) == -1
     assert _wave(_one(docs, "Deployment", "ate-api-server")) == 0
+    volumes = postgres["spec"]["template"]["spec"]["volumes"]
+    (setup_cm_name,) = [v["configMap"]["name"] for v in volumes if v["name"] == "setup"]
+    assert _wave(_one(docs, "ConfigMap", setup_cm_name)) < _wave(postgres)
     containers = postgres["spec"]["template"]["spec"]["containers"]
     (db,) = [c for c in containers if c["name"] == "postgres"]
     script = db["lifecycle"]["postStart"]["exec"]["command"][-1]

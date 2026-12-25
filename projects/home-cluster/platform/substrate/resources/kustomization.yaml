@@ -76,8 +76,12 @@ configMapGenerator:
       - assets.json=microvm-assets/assets.json
       - stage.py=microvm-assets/stage.py
   # The bundled PostgreSQL's roles and schema (pkg/postgressetup).
+  # Sync before the wave -1 postgres StatefulSet mounts this hashed ConfigMap.
   - name: postgres-setup
     namespace: ate-system
+    options:
+      annotations:
+        argocd.argoproj.io/sync-wave: "-2"
     files:
       - setup.sql=upstream/postgres-setup.sql
 
