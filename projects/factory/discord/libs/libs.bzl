@@ -4,6 +4,8 @@ The connector image puts each in /usr/share/bosun-libs/<name>; the
 bosun-libs Job uploads them to the bosun-libs bucket. A library's name
 carries its version: pages published earlier keep loading the version they
 name, so add a new name for a new version instead of replacing a file.
+sri_test.py holds the hash of each script, style and font, and the Job
+refuses a stored one whose content differs.
 """
 
 LIBS = {
