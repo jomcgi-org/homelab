@@ -33,10 +33,24 @@ js_library(
     visibility = ["//projects/roam:__pkg__"],
 )
 
-# The colour maths, and one bad value for each gate.
+# The colours that a site copies into its own package.
+js_library(
+    name = "site_palette",
+    srcs = ["tokens/survey/astryx-palette.css"],
+    visibility = [
+        "//projects/factory-landing/web:__pkg__",
+        "//projects/grimoire/web/friends:__pkg__",
+        "//projects/jomcgi-site/web:__pkg__",
+    ],
+)
+
+# The colour maths, one bad value for each gate, and the names of the site palette.
 js_test(
     name = "selftest",
-    data = [":tools"],
+    data = [
+        ":site_palette",
+        ":tools",
+    ],
     entry_point = "tools/selftest.mjs",
 )
 
