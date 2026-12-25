@@ -163,3 +163,30 @@ test("Table: the floor of prose does not apply in a record and on paper", async 
   // The margins of the kit leave 673 px of A4.
   assert.equal((await measureTable(body, 673, "print")).page, 0);
 });
+
+test("Table: a sentence takes the full line of its record", async () => {
+  const body = table(
+    ["Change", "State", "Tests", "Result"],
+    [
+      "<th scope='row'>Cache key</th>",
+      "<td data-label='State'>Shipped</td>",
+      num("26 of 26"),
+      prose,
+    ],
+  ).replace('class="table"', 'class="table stack"');
+  for (const [width, full] of [
+    [390, true],
+    [1360, false],
+  ]) {
+    const tab = await openPage(page(body), { width });
+    const [record, sentence] = await tab.evaluate(() =>
+      ["tbody tr", "td.prose"].map((selector) =>
+        Math.round(
+          document.querySelector(selector).getBoundingClientRect().width,
+        ),
+      ),
+    );
+    assert.equal(sentence === record, full, `${width}: ${sentence}, ${record}`);
+    await tab.context().close();
+  }
+});

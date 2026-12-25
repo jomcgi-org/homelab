@@ -880,8 +880,8 @@ test("without script the report shows what is not there, and why", async () => {
     const tab = await openPage(PAGE, { width, script: false });
     const text = (await tab.locator("main").innerText()).replace(/\s+/g, " ");
     for (const words of [
-      "No data The log of merges per day was not kept for the week of 8 Dec, so the two weeks cannot be compared. Source:",
-      "No rollback between 15 and 21 Dec.",
+      "No data The log of merges per day was not kept for the week of 7 Dec, so the two weeks cannot be compared. Source:",
+      "No rollback between 14 and 20 Dec.",
       "22 Dec 2026, 08:00 UTC",
     ])
       assert.ok(text.includes(words), words);

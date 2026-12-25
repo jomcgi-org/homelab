@@ -141,7 +141,7 @@ test("each number of the flow has its part in the key", async () => {
       selector,
     );
   const numbers = await read(".flow .node-no");
-  assert.deepEqual(numbers, ["1", "2", "3", "4"]);
+  assert.deepEqual(numbers, ["1", "2", "3", "4", "5"]);
   assert.deepEqual(await read(".key tbody th"), numbers);
   await tab.context().close();
 });

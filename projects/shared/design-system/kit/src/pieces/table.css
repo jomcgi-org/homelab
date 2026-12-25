@@ -1,9 +1,10 @@
 /* Table: div.table-wrap[tabindex="0"][role="region"][aria-label] >
    table.table[.stack] with td.num for a number and td.prose for a sentence.
    With .stack each row becomes a record on a narrow page, and each td needs a
-   data-label. The table is as wide as the text, and prose wraps in its cell. A
-   table whose numbers and longest words need more room grows to the width of
-   the page, and then it scrolls in its box. */
+   data-label. A td.prose has a full line of its record. The table is as wide
+   as the text, and prose wraps in its cell. A table whose numbers and longest
+   words need more room grows to the width of the page, and then it scrolls in
+   its box. */
 .table-wrap {
   width: min-content;
   min-width: min(100%, var(--measure));
@@ -95,7 +96,9 @@
     .table.stack tbody th {
       grid-column: 1 / -1;
     }
+    /* A sentence takes the full line of its record. */
     .table.stack td.prose {
+      grid-column: 1 / -1;
       min-width: 0;
     }
     /* Records are far apart, so a link keeps the line of its record. */

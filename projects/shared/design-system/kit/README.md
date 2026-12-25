@@ -86,7 +86,7 @@ Add the form to the table in `src/pieces/chart.css`, and a hard table to
 3. Give each `div.table-wrap` a `tabindex`, a `role` and an `aria-label`. Use
    `table.stack` with a `data-label` on each `td` for records, and a plain table
    for a comparison of numbers. A number takes `td.num`, and a sentence takes
-   `td.prose`. A table is as wide as the text, and prose wraps in its cell. A
+   `td.prose`, which has a full line of its record. A table is as wide as the text, and prose wraps in its cell. A
    `td.num` never breaks on a screen. When the numbers and the longest words need
    more room, the table grows to the width of the page, and then it scrolls in
    its box.
