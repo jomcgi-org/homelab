@@ -763,8 +763,17 @@ distance from the ground.** The focal mark is also at least 1.5 times the
 stroke weight of a context line. The light context line moves from `#86868c`
 to `#88888e`. Its contrast is then 3.40:1 and its distance 0.359, so that all
 four colourways pass, Eosine with 0.365 (section 4.4). The choice brings the
-new wording of gate 4 and the new line value to `docs/visuals.md`, to record
-in P1.
+new wording of gate 4 to `docs/visuals.md`, to record in P1.
+
+Those values are for the neutrals of today. The migration replaces them with
+the neutrals of Survey, so no file takes `#88888e`. On Survey's light ground
+the same rule needs one more value. The line grey of Survey (`#73808f`) is for
+control edges, and its distance from the ground is 0.397. The focal of each
+listed colourway is nearer there (0.367 to 0.373), so a context mark in the
+line grey fails the gate. P1 adds a `context` role for context series, targets
+and hollow marks: a grey of 3:1 or more that is nearer to the ground than each
+focal. On the light ground that window is from `#7d8997` to `#8792a0`. On the
+dark ground the line grey is inside it.
 
 The other options were to keep contrast as the measure with a context line of
 `#909096`, which has a margin of 0.07 over the 3:1 floor, and to keep the
@@ -1018,7 +1027,7 @@ at zero.
 | The showcase's live host is a simulation | It shows the states. It proves nothing about Roam |
 | A sheet has one height | Round six: the sheet of a row with few facts is almost empty on a phone. Open. The sheet needs a height that follows its content, or the list must load the whole record |
 | A line has no time scale | Round six: a line puts its rows at equal steps, so a day that the data does not have takes no space. Open. The line form needs a time scale before P2 |
-| The grey of a unit plot | Round seven: the context grey of the Survey charts has 2.83:1 on the light ground, too weak for a ring of 1 px. The unit plot uses the line grey, with 4.03:1. That is more than the 3.17:1 of the Eosine pink, and the guide wants the focal data to have the most contrast. Open. P1 sets one grey for context marks, or a rule for thin marks |
+| The grey of a unit plot | Round seven: the context grey of the Survey charts has 2.83:1 on the light ground, too weak for a ring of 1 px. The unit plot uses the line grey, with 4.03:1. That is more than the 3.17:1 of the Eosine pink, and the guide wants the focal data to have the most contrast. P1 adds one grey for context marks, the `context` role (D4). Open: a ring of 1 px in that grey needs a test on the unit plot |
 | The list of a unit plot | Round seven: the bound holds for the grid. The page still has one line of HTML for each item, about 300 bytes. With 20,000 items the load has one task of 0.7 to 0.8 s on a CPU four times slower. The same build took 1.9 s with one `:has()` rule that searched the whole page, and 2.9 s with two: rule 10 of section 5.2 comes from that. Open. A page with a long list needs a rule before P2: the newest part in the page, and the rest from a file |
 | The links of a unit plot | Round seven: a link is a key that the title or the description of an issue names. Such a link has no kind, and a mention can be wrong. 723 of the 1,367 issues have none. Open. A product page needs the links that the tracker keeps, and a word for the kind of each |
 | The frame of a list before its data | Round eight: the frame of a list that waits has the rows of the sample page, and a claim keeps its lines only if the page has them before the data. Open. A host that sends the page before its data must send the number of rows and the lines of each claim. The block contract needs that field before P4 |
