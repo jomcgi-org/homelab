@@ -1,6 +1,7 @@
 # The shared stylesheet and script of the design system. Hand-maintained.
 # gazelle:ignore
 load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library", "js_run_binary", "js_test")
+load("//projects/factory/discord/libs:libs.bzl", "LIBS")
 
 js_library(
     name = "src",
@@ -25,15 +26,60 @@ js_run_binary(
     tool = ":build",
 )
 
+# A new source, page or test file needs no edit here. All the test files of a
+# target run in one process, so they share one browser.
+BROWSER_TESTS = glob(["test/*.browser.test.mjs"])
+
+TESTS = glob(
+    ["test/*.test.mjs"],
+    exclude = ["test/*.browser.test.mjs"],
+)
+
+TEST_FILES = [
+    "kit.css",
+    "kit.js",
+] + glob([
+    "pages/**",
+    "test/**",
+])
+
+NODE_TEST = [
+    "--test",
+    "--test-isolation=none",
+]
+
 # The rules of the source files and of the two built files.
 js_test(
     name = "kit_test",
-    data = [
-        "kit.css",
-        "kit.js",
-        "test/rules.mjs",
-        ":src",
-    ] + glob(["pages/**"]),
-    entry_point = "test/kit.test.mjs",
+    args = ["$(rootpath %s)" % file for file in TESTS[1:]],
+    data = TEST_FILES + [":src"],
+    entry_point = TESTS[0],
     env = {"BUILT_CSS": "$(rootpath kit.css)"},
+    node_options = NODE_TEST,
+)
+
+EDGE_VALUES = "//projects/home-cluster/platform/edge/chart:values.yaml"
+
+FONTS = {name: file for name, file in LIBS.items() if name.endswith(".woff2")}
+
+# The pages and the pieces in headless Chromium.
+js_test(
+    name = "kit_browser_test",
+    size = "medium",
+    args = ["$(rootpath %s)" % file for file in BROWSER_TESTS[1:]],
+    data = TEST_FILES + [
+        EDGE_VALUES,
+        "//projects/shared/design-system/check",
+    ] + FONTS.values(),
+    entry_point = BROWSER_TESTS[0],
+    env = {
+        "BUILT_CSS": "$(rootpath kit.css)",
+        "FONT_FILES": " ".join(["%s=$(rootpath %s)" % font for font in FONTS.items()]),
+    },
+    no_copy_to_bin = [EDGE_VALUES] + FONTS.values(),
+    node_options = NODE_TEST,
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
 )
