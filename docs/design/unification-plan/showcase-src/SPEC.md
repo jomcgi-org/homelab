@@ -242,7 +242,7 @@ its neighbour.
 - Title: **A ticket reaches the cluster in six handoffs, each with one
   gate**. Lede: "No step trusts the one before it. Each handoff checks one
   thing and records the proof."
-- Flow (9 nodes, a verb on every edge). Tracker "dispatches" Connector.
+- Flow (10 nodes, a verb on every edge). Tracker "dispatches" Connector.
   Connector "starts" Coder. Coder "pushes through" **Push guard** (focal,
   note "new: scans the diff"). Coder and Push guard sit inside the boundary
   "Sandbox". Push guard "opens" Pull request. Pull request "triggers" CI
