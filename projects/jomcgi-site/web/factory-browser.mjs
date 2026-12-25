@@ -121,6 +121,28 @@ test("each state has its own mark, in the look of the kit", async () => {
   }
 });
 
+test("the marks of a list share one left edge", async () => {
+  const { rows, short } = await look(
+    "/factory/work",
+    { width: 1360, shows: ".records .state" },
+    () => {
+      const edges = () =>
+        [...document.querySelectorAll(".records li")].map((row) => [
+          row.querySelector("time").textContent,
+          row.querySelector(".state").getBoundingClientRect().left,
+        ]);
+      const rows = edges();
+      // The fixture has one project, so one row gets a shorter name.
+      document.querySelector(".record-parent").textContent = "Project: Short";
+      return { rows, short: edges() };
+    },
+  );
+  assert.ok(rows.some(([fact]) => fact.startsWith("Merged ")));
+  assert.ok(rows.some(([fact]) => !fact.startsWith("Merged ")));
+  for (const list of [rows, short])
+    assert.equal(new Set(list.map(([, left]) => left)).size, 1, `${list}`);
+});
+
 test("the key has the square of each state in the floor", async () => {
   const { floor, key } = await look(
     "/factory",

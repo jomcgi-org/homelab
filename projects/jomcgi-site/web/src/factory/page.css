@@ -363,10 +363,6 @@
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
-.factory .state-group .count {
-  font-size: 1rem;
-  line-height: 1.4;
-}
 
 /* The key of the floor: a small square and a word. Its squares equal the
  * squares of the floor. Shipped is solid ink and in review is solid blue.
@@ -769,11 +765,13 @@
   gap: 1rem;
   white-space: nowrap;
 }
-/* The state has one width, so the marks of a list share an edge. */
+/* The state has one width, and its fact has the width of "Merged 30 Sept",
+ * the longest that a row shows. So the marks of a list share an edge. */
 .factory .record-meta:has(> [data-state]) {
   display: inline-grid;
   grid-auto-flow: column;
-  grid-template-columns: minmax(6.5rem, auto);
+  grid-template-columns: minmax(6.5rem, auto) minmax(7rem, auto);
+  text-align: right;
 }
 /* The work browser: the search, the order and the states stay under the
  * factory's bar while the list scrolls. */
@@ -823,6 +821,22 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+}
+@media (min-width: 64rem) {
+  /* The names of projects differ in length. The rows of a list with states
+   * share their columns, so a name does not move the mark of its row. */
+  .factory .records:has(.record-meta > [data-state]):has(.record-parent) {
+    display: grid;
+    grid-template-columns: 1fr auto fit-content(20rem);
+  }
+  .factory .records:has(.record-meta > [data-state]):has(.record-parent) > li {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+  .factory .records:has(.record-meta > [data-state]) .record-parent {
+    grid-column: 3;
+  }
 }
 .factory .records .unavailable {
   flex-basis: 100%;
