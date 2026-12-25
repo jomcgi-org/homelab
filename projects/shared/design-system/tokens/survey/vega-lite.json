@@ -9,6 +9,8 @@
     "font": "\"Source Serif 4\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
     "fontSize": 18,
     "fontWeight": 600,
+    "subtitleFontSize": 14,
+    "subtitlePadding": 6,
     "color": "#14181F",
     "anchor": "start",
     "offset": 12
@@ -28,7 +30,11 @@
     "titlePadding": 10
   },
   "axisX": {
-    "grid": false
+    "grid": false,
+    "titleLimit": 260
+  },
+  "axisDiscrete": {
+    "labelOverlap": true
   },
   "legend": {
     "labelFont": "\"Source Sans 3\", \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",

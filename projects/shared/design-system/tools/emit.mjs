@@ -218,6 +218,8 @@ function vegaLite(t) {
       font: imageFont("display"),
       fontSize: 18,
       fontWeight: 600,
+      subtitleFontSize: 14,
+      subtitlePadding: 6,
       color: ink,
       anchor: "start",
       offset: 12,
@@ -233,7 +235,10 @@ function vegaLite(t) {
       labelPadding: 6,
       titlePadding: 10,
     },
-    axisX: { grid: false },
+    // A longer title would push the plot out of a chart with a fixed width.
+    axisX: { grid: false, titleLimit: 260 },
+    // Names that would overlap leave some out. Vega-Lite does it for numbers.
+    axisDiscrete: { labelOverlap: true },
     legend: {
       ...text,
       labelColor: ink2,
@@ -270,7 +275,7 @@ function mermaid(t) {
     theme: "modern",
     themeVariables: {
       fontFamily: imageFont("text"),
-      fontSize: 15,
+      fontSize: 14,
       background: up(WHITE),
       primaryColor: v.surface,
       primaryBorderColor: v.line,
@@ -304,7 +309,15 @@ function mermaid(t) {
       pieSectionTextSize: 14,
       pieLegendTextSize: 14,
     },
-    flowchart: { nodeSpacing: 40, rankSpacing: 56 },
+    // For a layout of 380 px. A smaller nodeSpacing puts the labels of two
+    // relations on each other. A smaller rankSpacing, which the automatic
+    // spacing would give, puts a label on an arrowhead.
+    flowchart: {
+      nodeSpacing: 28,
+      rankSpacing: 48,
+      autoSpacing: { enabled: false },
+    },
+    pie: { height: 290, textPosition: 0.86 },
   };
 }
 

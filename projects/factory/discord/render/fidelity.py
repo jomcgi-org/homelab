@@ -28,6 +28,15 @@ def post(route, body):
         connection.close()
 
 
+def goldens():
+    """Yields each golden's source and the route that draws it."""
+    for path in sorted(GOLDENS.glob("*.mmd")) + sorted(GOLDENS.glob("*.json")):
+        if path.name.endswith(".table.json"):
+            yield path, "/table"
+        else:
+            yield path, "/vega-lite" if path.suffix == ".json" else "/mermaid"
+
+
 def draw(route, spec):
     for _ in range(ATTEMPTS):
         status, result = post(route, spec)
@@ -38,15 +47,11 @@ def draw(route, spec):
 
 class Renderer(unittest.TestCase):
     def test_goldens(self):
-        specs = sorted(GOLDENS.glob("*.mmd")) + sorted(GOLDENS.glob("*.json"))
+        specs = list(goldens())
         self.assertGreater(len(specs), 0)
         failures = []
-        for path in specs:
+        for path, route in specs:
             png = path.with_suffix(".png")
-            if path.name.endswith(".table.json"):
-                route = "/table"
-            else:
-                route = "/vega-lite" if path.suffix == ".json" else "/mermaid"
             status, result = draw(route, path.read_bytes())
             if status != 200:
                 failures.append(f"{png.name}: HTTP {status} {result[:80]}")

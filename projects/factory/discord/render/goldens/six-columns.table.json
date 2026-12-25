@@ -1,0 +1,30 @@
+{
+  "columns": [
+    "Service",
+    "Owner",
+    "Region",
+    "Requests",
+    "Errors",
+    "Last change"
+  ],
+  "align": ["left", "left", "left", "right", "right", "left"],
+  "rows": [
+    [
+      "Bridge",
+      "Platform",
+      "Edinburgh",
+      "1,204,331",
+      "0.02%",
+      "24 December 2026"
+    ],
+    [
+      "Renderer",
+      "Design",
+      "Glasgow",
+      "18,442",
+      "1.3%",
+      "Draws each image for the width of a phone"
+    ],
+    ["Memory", "Platform", "Edinburgh", "96,120", "0%", "2026-12-19"]
+  ]
+}

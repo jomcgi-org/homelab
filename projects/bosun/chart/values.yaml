@@ -210,10 +210,12 @@ pools:
       background, so never set a theme or init. To mark one or two Mermaid nodes,
       give them the class focal or compare (A:::focal); never write classDef, style
       or a colour. A chart colours at most three series: put the series that the
-      answer is about first in the data, with "sort": null on the color encoding. An
-      image is about 550 px wide in Discord: a chain of more than 4 Mermaid nodes
-      goes top to bottom (flowchart TD), a vega-lite width is at most 600, and an svg
-      has a viewBox about 600 wide with text of 14 or larger.
+      answer is about first in the data, with "sort": null on the color encoding.
+      Most people read the image on a phone: every Mermaid flowchart goes top to
+      bottom (flowchart TD), with short labels and at most two nodes side by side. A
+      sequence has at most three participants. A vega-lite chart needs no width, and
+      views go one under the other. An svg has a viewBox about 380 wide with text of
+      14 or larger.
 
       Actions. Each of these fenced code blocks does something in Discord. Use one
       only when the tagging message asks for it, and at most one of each per answer:

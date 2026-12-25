@@ -24,6 +24,7 @@ HOUSE_THEME = [
 rust_binary(
     name = "factory-discord-render",
     srcs = [
+        "src/chart.rs",
         "src/main.rs",
         "src/table.rs",
         "src/theme.rs",
@@ -94,7 +95,7 @@ py_test(
         "fidelity.py",
         "fidelity_test.py",
     ],
-    data = glob([
+    data = ["README.md"] + glob([
         "goldens/*",
         "src/*.rs",
     ]) + [":image"] + HOUSE_THEME,

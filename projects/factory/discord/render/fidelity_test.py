@@ -14,11 +14,73 @@ from xml.etree import ElementTree
 import fidelity
 from fidelity import Renderer  # noqa: F401 (the cases of this test)
 
+# The raster step gets the drawing as "svg2png --scale N -i FILE". The shim keeps
+# a copy of that file, so the tests read the layout that the renderer drew.
 SHIM = """#!/bin/sh
+[ "$1" = svg2png ] && cp "$5" "{drawing}"
 exec "{root}/lib/ld-linux-x86-64.so.2" --library-path "{root}/lib:{root}/usr/lib" \
     "{root}/usr/local/bin/{engine}" "$@"
 """
 ROOT = None  # The unpacked image.
+DRAWING = None  # The last drawing that became a PNG.
+
+# The widest layout, the width of an image on a phone and the smallest text
+# there, in px (README.md, "Sizes").
+LAYOUT, PHONE, SMALLEST = 380, 340, 12
+
+
+def layout(route, spec):
+    """Returns the width of the drawing of a spec, and its smallest text."""
+    DRAWING.unlink(missing_ok=True)
+    status, result = fidelity.draw(route, spec)
+    if status != 200:
+        raise AssertionError(f"HTTP {status} {result[:80]}")
+    svg = DRAWING.read_text()
+    # A scaled group would make the sizes below untrue.
+    if "scale(" in svg:
+        raise AssertionError("the drawing has a scaled group")
+    width = float(ElementTree.fromstring(svg).get("viewBox").split()[2])
+    return width, min(map(float, re.findall(r'font-size="([\d.]+)', svg)))
+
+
+class PhoneLayout(unittest.TestCase):
+    def test_goldens_fit_a_phone(self):
+        readme = Path(__file__).with_name("README.md").read_text()
+        section = readme.split("### Wider than a phone\n")[1].split("\n#")[0]
+        rows = re.findall(r"^\| `(\S+)` \| (\d+) \| \w.* \|$", section, re.M)
+        named = {name: int(width) for name, width in rows}
+        wide = {}
+        for path, route in fidelity.goldens():
+            width, text = layout(route, path.read_bytes())
+            print(f"{path.name}: {width:.0f} px wide, text of {text} px")
+            if width > LAYOUT:
+                wide[path.name] = round(width)
+                continue
+            with self.subTest(golden=path.name):
+                self.assertGreaterEqual(text * PHONE / width, SMALLEST)
+        # A new wide golden needs a reason in README.md, and one that fits
+        # needs none.
+        self.assertEqual(wide, named)
+
+    def test_chart_widths(self):
+        view = {
+            "data": {"values": [{"a": "x", "b": 1}, {"a": "y", "b": 2}]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "a", "type": "nominal"},
+                "y": {"field": "b", "type": "quantitative"},
+            },
+        }
+
+        def width(chart):
+            return layout("/vega-lite", json.dumps(chart).encode())[0]
+
+        self.assertEqual(width(view), 360)
+        self.assertEqual(width(view | {"width": 600}), LAYOUT)
+        self.assertEqual(width({"layer": [view | {"width": 600}]}), 360)
+        # The renderer leaves the sizes of two views as they are.
+        wide = view | {"width": 300}
+        self.assertGreater(width({"hconcat": [wide, wide]}), 600)
 
 
 class HouseTheme(unittest.TestCase):
@@ -71,19 +133,20 @@ def unpack(layout, root):
 
 
 def setUpModule():
-    global ROOT
+    global DRAWING, ROOT
     scratch = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(scratch.cleanup)
     root, shims, tmp = (Path(scratch.name, name) for name in ("root", "bin", "tmp"))
     unpack(Path(os.environ["IMAGE_LAYOUT"]), root)
     ROOT = root
+    DRAWING = Path(scratch.name, "drawing.svg")
     tmp.mkdir()
     shims.mkdir()
     # The engines run with the C library of the image: vl-convert needs a newer
     # one than an executor can have.
     for engine in ("mmdr", "vl-convert"):
         shim = shims / engine
-        shim.write_text(SHIM.format(root=root, engine=engine))
+        shim.write_text(SHIM.format(root=root, engine=engine, drawing=DRAWING))
         shim.chmod(0o755)
     # This is the whole environment. Without HOME, the engines find no font or
     # font cache of the executor.
