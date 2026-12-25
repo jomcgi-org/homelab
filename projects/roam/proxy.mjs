@@ -223,6 +223,10 @@ export function createProxyServer({
     }
 
     const headers = sanitizeForwardHeaders(req.headers, proxySecret);
+    // Avoid Node's global keep-alive pool on loopback: reusing a socket that
+    // the upstream closed between requests surfaces as a spurious 502 on POST.
+    delete headers.connection;
+    delete headers["keep-alive"];
     const upstreamReq = http.request(
       {
         hostname: upstreamHost,
@@ -230,6 +234,7 @@ export function createProxyServer({
         method: req.method,
         path: urlPath,
         headers,
+        agent: false,
       },
       (upstreamRes) => {
         const outHeaders = { ...upstreamRes.headers };
@@ -368,7 +373,7 @@ export function ensureGlobalPromptAssets(homeDir, sourcePiDir) {
 async function probeUpstream(port) {
   return new Promise((resolve) => {
     const req = http.get(
-      { hostname: "127.0.0.1", port, path: "/", timeout: 1000 },
+      { hostname: "127.0.0.1", port, path: "/", timeout: 1000, agent: false },
       (res) => {
         res.resume();
         resolve(res.statusCode !== undefined && res.statusCode < 500);

@@ -588,3 +588,35 @@ test("owner sign-in tokens are redacted from logs and blocked on the public prox
   });
   assert.equal(encodedLink.status, 400);
 });
+
+test("proxy uses fresh loopback connections instead of reusing stale keep-alive sockets", async (t) => {
+  let requests = 0;
+  const upstream = http.createServer((req, res) => {
+    requests += 1;
+    assert.equal(req.headers.connection, "close");
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end(`ok:${requests}`);
+    // Simulate an upstream closing the socket immediately after replying.
+    res.on("finish", () => req.socket.destroy());
+  });
+  const upstreamPort = await listen(upstream);
+  t.after(() => upstream.close());
+
+  const proxy = createProxyServer({
+    publicHost: "roam.jomcgi.dev",
+    upstreamPort,
+    proxySecret: "secret",
+  });
+  const proxyPort = await listen(proxy);
+  t.after(() => proxy.close());
+
+  for (let i = 1; i <= 5; i += 1) {
+    const res = await request(proxyPort, {
+      method: i === 1 ? "GET" : "POST",
+      path: "/",
+      headers: { host: "roam.jomcgi.dev", connection: "keep-alive" },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body, `ok:${i}`);
+  }
+});
