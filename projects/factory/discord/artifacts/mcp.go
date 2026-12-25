@@ -207,7 +207,11 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 		return toolError("Unknown tool: " + p.Name)
 	}
 	var pe *ParamError
+	var le lintError
 	switch {
+	case errors.As(err, &le):
+		h.Log.Info("page refused", "tool", p.Name, "actor", id.Subject, "key", key, "rules", le.rules())
+		return toolError(le.Error())
 	case errors.As(err, &pe):
 		h.Log.Info("tool refused", "tool", p.Name, "actor", id.Subject, "param", pe.Param)
 		return toolError("Invalid " + pe.Error())
@@ -314,7 +318,7 @@ var Tools = []Tool{
 	{
 		Name: "put",
 		Description: fmt.Sprintf("Publish one file and return its URL for Joe. Replaces a file at the same path. At most %d bytes. "+
-			"HTML runs sandboxed with no network: inline every style, script and image; scripts, styles and fonts may load only from /_lib/, as the template tool's pages do; no CDN or remote URL loads. Start each new HTML page from the template tool and follow its brief. For an HTML page the result can list warnings: no /_lib/house-N.css link, an old house version, emoji, a :root rule with its own colour variables, or colour literals (hex or rgb()) in styles or chart specs. The file is stored anyway; fix each warning and put the page again. PNG content is base64 with encoding base64; other types are UTF-8 text.", MaxBytes),
+			"HTML runs sandboxed with no network: inline every style, script and image; scripts, styles and fonts may load only from /_lib/, as the template tool's pages do; no CDN or remote URL loads. Start each new HTML page from the template tool and follow its brief. put checks an HTML page for faults: a missing /_lib/house-N.css link, an old house version, emoji, a :root rule with its own colour variables, or colour literals (hex or rgb()) in styles or chart specs. A page with a fault can be refused: the answer is then an error that names each fault, and the page is not stored. A page that is stored with a fault has warnings in its result. Fix each fault and put the page again. PNG content is base64 with encoding base64; other types are UTF-8 text.", MaxBytes),
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` + placeSchema + `,` + pathSchema + `,` +
 			`"content":{"type":"string","description":"File content."},` +
 			`"encoding":{"type":"string","enum":["utf-8","base64"],"default":"utf-8"}},` +

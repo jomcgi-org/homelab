@@ -1,4 +1,5 @@
-// Joins src/ and the generated tokens into kit.css and kit.js.
+// Joins src/ and the generated tokens into kit.css and kit.js, and lists the
+// classes and the states of kit.css in kit-words.json.
 // Usage: node build.mjs <output folder>
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
@@ -69,15 +70,29 @@ const layer = (name, css) => `@layer ${name} {\n${css}}\n`;
 const joined = (folder) =>
   SOURCES[folder].map((file) => read(`src/${folder}/${file}`)).join("\n");
 
-/** Returns the text of the two built files. */
-export function build() {
+/** The classes and the `data-state` values that a page can use. */
+function wordsOf(css) {
+  // A comment and a mask can hold a dot before a letter, such as "libs.bzl".
+  const rules = css.replace(/\/\*[\s\S]*?\*\/|url\(".*?"\)/g, "");
+  const all = (pattern) =>
+    [...new Set([...rules.matchAll(pattern)].map((match) => match[1]))].sort();
   return {
-    "kit.css": [
-      "@layer tokens, pieces, grammar;\n",
-      layer("tokens", read(TOKENS)),
-      layer("pieces", joined("pieces")),
-      layer("grammar", joined("grammar")),
-    ].join("\n"),
+    classes: all(/\.([a-z][\w-]*)/g),
+    states: all(/\[data-state="([\w-]+)"\]/g),
+  };
+}
+
+/** Returns the text of each built file. */
+export function build() {
+  const css = [
+    "@layer tokens, pieces, grammar;\n",
+    layer("tokens", read(TOKENS)),
+    layer("pieces", joined("pieces")),
+    layer("grammar", joined("grammar")),
+  ].join("\n");
+  return {
+    "kit.css": css,
+    "kit-words.json": `${JSON.stringify(wordsOf(css), null, 2)}\n`,
     // Each file gets a scope of its own, so `Kit` is the only global.
     "kit.js": SOURCES.script
       .map(

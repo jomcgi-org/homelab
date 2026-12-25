@@ -15,22 +15,34 @@ js_binary(
     entry_point = "build.mjs",
 )
 
+# kit-words.json has the class names and the states that the page lint of the
+# artifact service knows.
 js_run_binary(
     name = "kit",
     outs = [
         "kit.css",
         "kit.js",
+        "kit-words.json",
     ],
     args = ["."],
     chdir = package_name(),
     tool = ":build",
-    visibility = ["//projects/factory/discord/gate:__pkg__"],
+    visibility = [
+        "//projects/factory/discord/artifacts:__pkg__",
+        "//projects/factory/discord/gate:__pkg__",
+    ],
 )
 
 # The page of the test of the render gate.
 exports_files(
     ["pages/report-text.html"],
     visibility = ["//projects/factory/discord/gate:__pkg__"],
+)
+
+filegroup(
+    name = "pages",
+    srcs = glob(["pages/*.html"]),
+    visibility = ["//projects/factory/discord/artifacts:__pkg__"],
 )
 
 # A new source, page or test file needs no edit here. All the test files of a
@@ -44,6 +56,7 @@ TESTS = glob(
 
 TEST_FILES = [
     "inline.mjs",
+    "kit-words.json",
     "kit.css",
     "kit.js",
     ":src",

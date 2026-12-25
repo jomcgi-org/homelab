@@ -52,6 +52,8 @@ type Store struct {
 	BaseURL string // https://artifact.jomcgi.dev, no trailing slash
 	// Servers lists the Discord guild IDs an artifact may be filed under.
 	Servers map[string]bool
+	// Lint says what put does with an HTML page that has a fault.
+	Lint LintMode
 }
 
 // Private is the server value for a file only Joe can open.
@@ -111,7 +113,7 @@ type PutResult struct {
 	Path        string `json:"path"`
 	Bytes       int    `json:"bytes"`
 	ContentType string `json:"contentType"`
-	// Warnings name house design problems in an HTML page. The file is
+	// Warnings name house design problems in an HTML page that LintWarn
 	// stored all the same; fix the page and put it again.
 	Warnings []string `json:"warnings,omitempty"`
 }
@@ -146,12 +148,18 @@ func (s *Store) Put(ctx context.Context, a PutArgs) (PutResult, error) {
 	} else if !utf8.Valid(body) {
 		return PutResult{}, &ParamError{"content", "must be UTF-8 text for this extension"}
 	}
+	isPage := strings.HasPrefix(ct, "text/html")
+	if isPage && s.Lint == LintBlock {
+		if faults := lintPage(string(body)); len(faults) > 0 {
+			return PutResult{}, lintError(faults)
+		}
+	}
 	key := prefix + a.Path
 	if err := s.S3.Put(ctx, key, body, ct); err != nil {
 		return PutResult{}, err
 	}
 	res := PutResult{URL: s.BaseURL + "/" + key, Path: a.Path, Bytes: len(body), ContentType: ct}
-	if strings.HasPrefix(ct, "text/html") {
+	if isPage && s.Lint != LintBlock {
 		res.Warnings = lintHTML(string(body))
 	}
 	return res, nil

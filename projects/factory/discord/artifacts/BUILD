@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 load("//projects/factory/discord/libs:libs.bzl", "LIBS")
 
@@ -11,10 +12,18 @@ exports_files(
     visibility = ["//projects/factory/discord/libs:__pkg__"],
 )
 
+# The class names and the states of the kit of this commit, for the page lint.
+copy_file(
+    name = "kit_words",
+    src = "//projects/shared/design-system/kit:kit-words.json",
+    out = "kit-words.json",
+)
+
 go_library(
     name = "artifacts",
     srcs = [
         "artifacts.go",
+        "kit_lint.go",
         "lint.go",
         "mcp.go",
         "s3.go",
@@ -25,24 +34,33 @@ go_library(
         "examples/comparison.html",
         "examples/explainer.html",
         "examples/report.html",
+        "kit-words.json",
         "template.html",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/discord/artifacts",
     visibility = ["//visibility:public"],
-    deps = ["//projects/factory/broker/actorjwt"],
+    deps = [
+        "//projects/factory/broker/actorjwt",
+        "@org_golang_x_net//html",
+    ],
 )
 
 go_test(
     name = "artifacts_test",
     srcs = [
         "artifacts_test.go",
+        "kit_lint_test.go",
         "lint_test.go",
         "share_test.go",
         "sigv4_test.go",
     ],
-    data = ["//projects/factory/discord/libs:selftest/architecture.html"],
+    data = [
+        "//projects/factory/discord/libs:selftest/architecture.html",
+        "//projects/shared/design-system/kit:pages",
+    ],
     embed = [":artifacts"],
     env = {
+        "KIT_PAGES": "$(rootpaths //projects/shared/design-system/kit:pages)",
         # The files the service serves at /_lib/, to find the newest house-N.
         "LIB_NAMES": " ".join(LIBS.keys()),
         "SELFTEST_PAGE": "$(rootpath //projects/factory/discord/libs:selftest/architecture.html)",
