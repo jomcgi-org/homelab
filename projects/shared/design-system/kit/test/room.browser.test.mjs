@@ -149,9 +149,17 @@ test("Table: prose next to many numbers keeps the room for 22 characters", async
   assert.ok(over > 0 && over < 300, `${over} px over the text`);
   const phone = await measureTable(body, 390);
   assert.deepEqual([phone.scrolls, phone.page], [true, 0]);
-  // As records, and on the 673 px that the margins leave of A4, it fits.
+});
+
+test("Table: the floor of prose does not apply in a record and on paper", async () => {
+  const [head, row] = numbers(8);
+  const body = table(
+    ["Service", ...head, "Note", "Note", "Note"],
+    ["<th scope='row'>Artifact edge</th>", ...row, prose, prose, prose],
+  );
   const stack = body.replace('class="table"', 'class="table stack"');
   const records = await measureTable(stack, 390);
   assert.deepEqual([records.scrolls, records.page], [false, 0]);
+  // The margins of the kit leave 673 px of A4.
   assert.equal((await measureTable(body, 673, "print")).page, 0);
 });
