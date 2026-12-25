@@ -22,6 +22,9 @@ tokenReview:
   audience: "session-mesh-meter"
   brokerNamespace: "session-mesh"
   brokerServiceAccount: "session-mesh-session-mesh"
+  # Additional callers as "namespace/serviceaccount". Each caller holds leases
+  # only under its own pod name.
+  brokerCallers: []
   kubeTokenExpirationSeconds: 3600
 defaultAtespace: ""
 podSecurityContext:

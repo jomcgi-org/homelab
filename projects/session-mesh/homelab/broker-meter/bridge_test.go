@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -456,6 +457,60 @@ func TestPrefixBudgetAndMissingAncestor(t *testing.T) {
 	}
 }
 
+func TestBrokerCallers(t *testing.T) {
+	config := func(ns, sa, callers string) tokenReviewConfig {
+		return tokenReviewConfig{url: "https://kube.example", audience: "meter", namespace: ns, serviceAccount: sa, brokerCallers: callers, client: http.DefaultClient}
+	}
+	for name, tc := range map[string]struct {
+		cfg  tokenReviewConfig
+		want []string
+	}{
+		"single pair": {config("mesh", "mesh", ""), []string{"system:serviceaccount:mesh:mesh"}},
+		"list only":   {config("", "", "a/one,b/two"), []string{"system:serviceaccount:a:one", "system:serviceaccount:b:two"}},
+		"both":        {config("mesh", "mesh", "b/two"), []string{"system:serviceaccount:mesh:mesh", "system:serviceaccount:b:two"}},
+	} {
+		v, err := newKubeTokenReviewVerifier(tc.cfg)
+		if err != nil || !slices.Equal(v.users, tc.want) {
+			t.Errorf("%s: %+v, %v", name, v, err)
+		}
+	}
+	for _, bad := range []tokenReviewConfig{
+		config("", "", ""), config("mesh", "", "a/one"), config("", "mesh", "a/one"),
+		config("", "", "a"), config("", "", "a/"), config("", "", "a/one,"), config("", "", "a/one, b/two"),
+		config("", "", "a/one:two"), config("", "", "a/*"),
+	} {
+		if v, err := newKubeTokenReviewVerifier(bad); err == nil {
+			t.Errorf("accepted %+v", v.users)
+		}
+	}
+}
+
+func TestPrefixesSkipOnlyScopedActors(t *testing.T) {
+	for name, tc := range map[string]struct {
+		subjects []chargeSubject
+		want     []string
+	}{
+		"atespace": {
+			[]chargeSubject{{"tenant", "t1"}, {"atespace", "a"}, {"actor", "x"}, {"actor_uid", "u"}},
+			[]string{"tenant=t1", "tenant=t1/atespace=a"},
+		},
+		"zone after actor": {[]chargeSubject{{"actor_name", "x"}, {"zone", "z"}}, []string{"tenant=t1", "tenant=t1/zone=z"}},
+		"zone and atespace": {
+			[]chargeSubject{{"zone", "z"}, {"atespace", "z"}},
+			[]string{"tenant=t1", "tenant=t1/zone=z", "tenant=t1/zone=z/atespace=z"},
+		},
+		"no scope": {[]chargeSubject{{"tenant", "t1"}, {"actor", "x"}}, []string{"tenant=t1", "tenant=t1/actor=x"}},
+		"other kind": {
+			[]chargeSubject{{"zone", "z"}, {"team", "y"}, {"actor", "x"}},
+			[]string{"tenant=t1", "tenant=t1/zone=z", "tenant=t1/zone=z/team=y"},
+		},
+	} {
+		if got := prefixes(&chargeClaims{TenantID: "t1", Subjects: tc.subjects}); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 func TestOneCallPerSlot(t *testing.T) {
 	f := setup(t)
 	f.store.limit = 1
@@ -757,6 +812,25 @@ func TestProjectedPodTokenIsolation(t *testing.T) {
 					},
 				},
 			})
+		case "factory-pod-jwt":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": map[string]any{
+					"authenticated": true,
+					"audiences":     []string{"session-mesh-meter"},
+					"user": map[string]any{
+						"username": "system:serviceaccount:factory:factory-broker",
+						"extra":    map[string][]string{"authentication.kubernetes.io/pod-name": {"factory-broker-0"}},
+					},
+				},
+			})
+		case "unbound-factory-jwt":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": map[string]any{
+					"authenticated": true,
+					"audiences":     []string{"session-mesh-meter"},
+					"user":          map[string]any{"username": "system:serviceaccount:factory:factory-broker"},
+				},
+			})
 		case "missing-aud-jwt":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status": map[string]any{
@@ -812,6 +886,7 @@ func TestProjectedPodTokenIsolation(t *testing.T) {
 		audience:       "session-mesh-meter",
 		namespace:      "session-mesh",
 		serviceAccount: "session-mesh",
+		brokerCallers:  "factory/factory-broker",
 		client:         ts.Client(),
 	})
 	if err != nil {
@@ -841,8 +916,24 @@ func TestProjectedPodTokenIsolation(t *testing.T) {
 	other.HolderId = "session-mesh-1"
 	_, err = f.Reserve(as("pod-0-jwt"), other)
 	code(t, err, codes.PermissionDenied)
+	// An additional caller holds leases under its own pod name only.
+	added := request()
+	added.RequestId = "r-factory"
+	added.HolderId = "session-mesh-0"
+	_, err = f.Reserve(as("factory-pod-jwt"), added)
+	code(t, err, codes.PermissionDenied)
+	first, err := f.Reserve(as("pod-0-jwt"), own)
+	code(t, err, codes.OK)
+	_, err = f.Settle(as("factory-pod-jwt"), &meshv1.SettleRequest{
+		ReservationId: first.ReservationId, FencingEpoch: first.FencingEpoch, SettleSeq: 1, Final: true,
+	})
+	code(t, err, codes.PermissionDenied)
+	// The charge token names one holder, so a second holder needs its own.
+	if p, err := verifier.verifyPodToken(t.Context(), "factory-pod-jwt"); err != nil || !p.owns("factory-broker-0") || p.owns("session-mesh-0") {
+		t.Fatalf("additional caller = %+v, %v", p, err)
+	}
 	// Missing/mismatched audience, status error, wrong SA, or invalid token fails Unauthenticated.
-	for _, tok := range []string{"missing-aud-jwt", "wrong-aud-jwt", "status-error-jwt", "wrong-sa-jwt", "unknown-jwt"} {
+	for _, tok := range []string{"missing-aud-jwt", "wrong-aud-jwt", "status-error-jwt", "wrong-sa-jwt", "unbound-factory-jwt", "unknown-jwt"} {
 		_, err = f.Reserve(as(tok), own)
 		code(t, err, codes.Unauthenticated)
 	}

@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - tls.yaml
   - secrets.yaml
+  - bridge-trust-sync.yaml
   - rbac.yaml
   - network-policy.yaml
   - reference-grant.yaml
@@ -15,3 +16,11 @@ configMapGenerator:
         argocd.argoproj.io/sync-wave: "-2"
     files:
       - secret_init.py
+  - name: session-mesh-bridge-trust-sync
+    namespace: session-mesh
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        argocd.argoproj.io/sync-wave: "-1"
+    files:
+      - bridge_trust_sync.py

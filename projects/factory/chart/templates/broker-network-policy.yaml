@@ -63,6 +63,27 @@ spec:
             - port: {{ .Values.v2.artifacts.dbPort | quote }}
               protocol: TCP
     {{- end }}
+    {{- with $b.meshMeter }}
+    {{- if .enabled }}
+    # Charge tokens from the session mesh, and leases from its meter.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .namespace }}
+            app.kubernetes.io/name: session-mesh
+      toPorts:
+        - ports:
+            - port: {{ .mesh.port | quote }}
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .namespace }}
+            app.kubernetes.io/name: broker-meter
+      toPorts:
+        - ports:
+            - port: {{ .meter.port | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- end }}
     # TokenReview, and the grant, quota and github-git objects.
     - toEntities: [kube-apiserver]
       toPorts:

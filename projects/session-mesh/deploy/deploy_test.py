@@ -12,9 +12,9 @@ NAMESPACE = "session-mesh"
 POD_NAMESPACE = "k8s:io.kubernetes.pod.namespace"
 
 
-def _load_secret_init():
+def _load_script(name):
     spec = importlib.util.spec_from_file_location(
-        "session_mesh_secret_init", DEPLOY / "resources/secret_init.py"
+        f"session_mesh_{name}", DEPLOY / f"resources/{name}.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -350,7 +350,7 @@ def test_secrets_and_secret_init_are_scoped_and_idempotent():
     assert "@sha256:" in container["image"]
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
 
-    mod = _load_secret_init()
+    mod = _load_script("secret_init")
     data, added = mod.ensure_keys({}, {"cookie": mod.generate_cookie})
     assert added == ["cookie"]
     cookie = base64.b64decode(data["cookie"]).decode()
@@ -455,10 +455,10 @@ def test_cilium_allows_only_internal_peers():
         "gateway.envoyproxy.io/owning-gateway-namespace",
         "edge",
     )
+    factory = ("factory", name, "factory-broker")
     dns = ("kube-system", "k8s:k8s-app", "kube-dns")
     cluster = {("4000", "TCP"), ("4369", "TCP"), ("9100", "TCP")}
-    ingress, egress = {}, {}
-    secret_init = None
+    ingress, egress, jobs = {}, {}, {}
     for policy in policies:
         assert policy["apiVersion"] == "cilium.io/v2"
         assert policy["kind"] == "CiliumNetworkPolicy"
@@ -474,24 +474,28 @@ def test_cilium_allows_only_internal_peers():
         }
         assert spec["endpointSelector"] == {"matchLabels": {name: role}}
         assert spec["enableDefaultDeny"] == {"ingress": True, "egress": True}
-        if role == "session-mesh-secret-init":
-            secret_init = spec
+        if role in ("session-mesh-secret-init", "session-mesh-bridge-trust-sync"):
+            assert role not in jobs
+            jobs[role] = spec
             continue
         assert role not in ingress
         ingress[role] = _peers(spec["ingress"], "fromEndpoints")
         egress[role] = _peers(spec["egress"], "toEndpoints")
         assert egress[role].pop(dns) == {("53", "TCP"), ("53", "UDP")}
 
-    assert secret_init == {
-        "endpointSelector": {"matchLabels": {name: "session-mesh-secret-init"}},
-        "enableDefaultDeny": {"ingress": True, "egress": True},
-        "ingress": [],
-        "egress": [
-            {
-                "toEntities": ["kube-apiserver"],
-                "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
-            }
-        ],
+    assert jobs == {
+        job: {
+            "endpointSelector": {"matchLabels": {name: job}},
+            "enableDefaultDeny": {"ingress": True, "egress": True},
+            "ingress": [],
+            "egress": [
+                {
+                    "toEntities": ["kube-apiserver"],
+                    "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
+                }
+            ],
+        }
+        for job in ("session-mesh-secret-init", "session-mesh-bridge-trust-sync")
     }
     assert ingress == {
         NAMESPACE: {
@@ -499,10 +503,11 @@ def test_cilium_allows_only_internal_peers():
             ("ate-system", "app", "atenet-egress"): {("4000", "TCP")},
             ("prometheus", name, "prometheus"): {("4000", "TCP")},
             ("roam-broker", name, "roam-broker"): {("4000", "TCP")},
+            factory: {("4000", "TCP")},
             edge: {("8080", "TCP")},
         },
         "ate-bridge": {mesh: {("50051", "TCP")}},
-        "broker-meter": {mesh: {("50052", "TCP")}},
+        "broker-meter": {mesh: {("50052", "TCP")}, factory: {("50052", "TCP")}},
     }
     assert egress == {
         NAMESPACE: {
@@ -517,7 +522,7 @@ def test_cilium_allows_only_internal_peers():
             ("entity", "kube-apiserver"): {("6443", "TCP")},
         },
         "broker-meter": {
-            ("factory", name, "factory-broker"): {("8080", "TCP")},
+            factory: {("8080", "TCP")},
             ("factory-db", "cnpg.io/cluster", "factory-db"): {("5432", "TCP")},
             ("entity", "kube-apiserver"): {("6443", "TCP")},
         },
@@ -562,6 +567,8 @@ def test_ate_bridge_tokenreview_rbac_is_least_privilege():
         ("ClusterRoleBinding", "broker-meter-tokenreview"),
         ("ClusterRole", "session-mesh-ate-bridge-tokenreview"),
         ("ClusterRoleBinding", "session-mesh-ate-bridge-tokenreview"),
+        ("ClusterRole", "session-mesh-bridge-trust-sync"),
+        ("ClusterRoleBinding", "session-mesh-bridge-trust-sync"),
     }
     role = by_key["ClusterRole", "session-mesh-ate-bridge-tokenreview"]
     assert role["rules"] == [
@@ -575,3 +582,74 @@ def test_ate_bridge_tokenreview_rbac_is_least_privilege():
     assert binding["subjects"] == [
         {"kind": "ServiceAccount", "name": "ate-bridge", "namespace": NAMESPACE}
     ]
+
+
+def test_bridge_trust_sync_publishes_only_the_ca_certificate():
+    rbac = yaml.safe_load_all((DEPLOY / "resources/rbac.yaml").read_text())
+    by_key = {(d["kind"], d["metadata"]["name"]): d for d in rbac}
+    name = "session-mesh-bridge-trust-sync"
+    bundles = {
+        "apiGroups": ["certificates.k8s.io"],
+        "resources": ["clustertrustbundles"],
+    }
+    assert by_key["ClusterRole", name]["rules"] == [
+        {**bundles, "verbs": ["create"]},
+        {
+            **bundles,
+            "resourceNames": ["session-mesh-bridge-ca"],
+            "verbs": ["get", "update"],
+        },
+    ]
+    assert by_key["ClusterRoleBinding", name]["subjects"] == [
+        {"kind": "ServiceAccount", "name": name, "namespace": NAMESPACE}
+    ]
+    account, job = yaml.safe_load_all(
+        (DEPLOY / "resources/bridge-trust-sync.yaml").read_text()
+    )
+    assert (account["kind"], account["metadata"]["name"]) == ("ServiceAccount", name)
+    pod = job["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == name
+    assert "@sha256:" in pod["containers"][0]["image"]
+    # The Secret also holds the private key of the meter.
+    (secret,) = [v["secret"] for v in pod["volumes"] if "secret" in v]
+    assert secret["secretName"] == "broker-meter-tls"
+    assert secret["items"] == [{"key": "ca.crt", "path": "ca.crt"}]
+
+
+def test_bridge_trust_sync_creates_and_corrects_the_bundle():
+    mod = _load_script("bridge_trust_sync")
+    item = "/apis/certificates.k8s.io/v1/clustertrustbundles/session-mesh-bridge-ca"
+    stored, writes = {}, []
+
+    def request(method, path, body=None):
+        if method == "GET":
+            assert path == item
+            return (200, json.loads(json.dumps(stored))) if stored else (404, None)
+        assert path == (item if method == "PUT" else item.rpartition("/")[0])
+        writes.append(method)
+        stored.clear()
+        stored.update(body)
+        return 200, body
+
+    old, new = (
+        f"-----BEGIN CERTIFICATE-----\n{x}\n-----END CERTIFICATE-----\n" for x in "ab"
+    )
+    assert [mod.sync(request, ca) for ca in (old, old, new, new)] == [
+        "created",
+        "current",
+        "updated",
+        "current",
+    ]
+    assert writes == ["POST", "PUT"]
+    assert stored["metadata"] == {"name": "session-mesh-bridge-ca"}
+    assert stored["spec"] == {"trustBundle": new}
+    for bad in (
+        "",
+        "PRIVATE KEY\n",
+        new + "PRIVATE KEY",
+    ):
+        try:
+            mod.sync(request, bad)
+        except SystemExit:
+            continue
+        raise AssertionError("published an entry that is not a certificate")

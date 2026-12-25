@@ -17,6 +17,14 @@ import (
 type recordSettle struct {
 	allowGrants
 	settled string
+	used    TokenUsage
+}
+
+func (g *recordSettle) RecordUsage(_ string, u TokenUsage) {
+	if g.settled != "" {
+		panic("usage after the settle")
+	}
+	g.used = u
 }
 
 func (*recordSettle) LookupGrant(context.Context, actorjwt.Identity) (V2Grant, bool, error) {
@@ -62,6 +70,11 @@ func TestCutCallSettlesAtLeastAtTheReportedUsage(t *testing.T) {
 			h.ServeHTTP(httptest.NewRecorder(), h.request(t, "/anthropic/v1/messages", claudeBody))
 			if grants.settled != tc.want {
 				t.Fatalf("settled %q, want %q", grants.settled, tc.want)
+			}
+			if counted := fmt.Sprint(grants.used.Input + grants.used.Output); tc.want != "uncertain=true" && counted != tc.want {
+				t.Fatalf("recorded %s tokens, want %s", counted, tc.want)
+			} else if tc.want == "uncertain=true" && counted != "0" {
+				t.Fatalf("recorded %s tokens for an uncertain call", counted)
 			}
 		})
 	}

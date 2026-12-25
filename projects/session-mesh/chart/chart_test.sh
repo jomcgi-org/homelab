@@ -124,6 +124,12 @@ grep -A6 'name: meter-token$' <<<"$holders" | grep -F 'audience: "session-mesh-m
 [[ $holders == *'MESH_METER_TLS_CA_FILE'* && $holders != *'unused-shared'* ]]
 [[ $holders != *'meter-auth'* && $defaults != *'meter-token'* ]]
 
+# An older image rejects unknown keys, so an empty list must not render.
+[[ $defaults != *charge_token_mint_zones* ]]
+mint=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
+	--set extensions.meter.enabled=true --set 'extensions.meter.chargeTokenMintZones={broker_a,broker_b}')
+[[ $mint == *'        charge_token_mint_zones: ["broker_a","broker_b"]'* ]]
+
 monitor=$("$helm" template test "$chart" --set metrics.serviceMonitor.enabled=true \
 	--show-only templates/servicemonitor.yaml)
 [[ $monitor == *'apiVersion: monitoring.coreos.com/v1'* && $monitor == *'kind: ServiceMonitor'* ]]

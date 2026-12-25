@@ -2,6 +2,7 @@ defmodule Mesh.Router do
   use Plug.Router
   alias Mesh.{MCP, Metrics, Runtime, RouteSync, StreamProxy, XDS}
   alias Mesh.Ingress.{Browser, ExtAuthz, Hostname, Login}
+  alias Mesh.Meter.Mint
 
   plug(:match)
   plug(:dispatch)
@@ -131,6 +132,20 @@ defmodule Mesh.Router do
     ingress(conn, :wake)
   end
 
+  # The public listener answers 404 for this path. See Mesh.XDS.
+  post "/.mesh/meter/charge-token" do
+    opts = conn.private.mesh
+
+    if opts[:config].extensions.meter.enabled do
+      {conn, result, response} = charge_token(conn, opts)
+      table = [metrics_table: opts[:metrics_table]]
+      Metrics.inc(:session_mesh_meter_charge_tokens_total, %{result: result}, 1, table)
+      conn |> put_resp_header("cache-control", "no-store") |> json(response)
+    else
+      send_resp(conn, 404, "")
+    end
+  end
+
   match "/.mesh/ext_authz" do
     ingress(conn, :authz)
   end
@@ -149,6 +164,26 @@ defmodule Mesh.Router do
 
   match _ do
     ingress(conn, :proxy)
+  end
+
+  defp charge_token(conn, opts) do
+    with {:ok, credential} <- service_credential(conn),
+         {:ok, principal} <- Runtime.verify_caller(credential, opts),
+         :ok <- Mint.authorize(principal, opts),
+         {:ok, body, conn} <- read_body(conn, length: 65_536),
+         {:ok, request} <- Jason.decode(body),
+         {:ok, issued} <- Mint.mint(principal, request, opts) do
+      {conn, :ok, {200, issued}}
+    else
+      {:more, _, conn} -> {conn, :error, {413, %{error: :request_too_large}}}
+      {:error, :unauthorized} -> {conn, :denied, {401, %{error: :unauthorized}}}
+      {:error, :forbidden} -> {conn, :denied, {403, %{error: :forbidden}}}
+      {:error, reason} when reason in [:unavailable, :keys_unavailable] ->
+        {conn, :unavailable, {503, %{error: reason}}}
+
+      {:error, reason} when is_atom(reason) -> {conn, :error, {400, %{error: reason}}}
+      _ -> {conn, :error, {400, %{error: :invalid_request}}}
+    end
   end
 
   defp mcp_json(conn, {status, _} = response, request \\ nil) do
@@ -414,6 +449,20 @@ defmodule Mesh.Router do
     else
       _ -> {:error, :unauthorized}
     end
+  end
+
+  # A service has no application credential to confuse with its own. Accept one
+  # header only, so the caller cannot present two identities.
+  defp service_credential(conn) do
+    token =
+      case {get_req_header(conn, "authorization"), get_req_header(conn, "x-mesh-authorization")} do
+        {["Bearer " <> token], []} -> token
+        {[], ["Bearer " <> token]} -> token
+        {[], [token]} -> token
+        _ -> ""
+      end
+
+    if Regex.match?(~r/\A[^\s,]+\z/, token), do: {:ok, token}, else: {:error, :unauthorized}
   end
 
   defp json(conn, {status, nil}), do: send_resp(conn, status, "")

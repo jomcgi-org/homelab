@@ -40,7 +40,12 @@ defmodule Mesh.Config do
               acp: %{enabled: false},
               room: %{enabled: false},
               service_pool: %{enabled: false},
-              meter: %{enabled: false, bucket_pct: 10, outage_fallback_units: 0}
+              meter: %{
+                enabled: false,
+                bucket_pct: 10,
+                outage_fallback_units: 0,
+                charge_token_mint_zones: []
+              }
             },
             adapters: %{
               runtime: %{transport: :stub, endpoint: nil},
@@ -199,6 +204,14 @@ defmodule Mesh.Config do
 
   defp field("extensions.meter.outage_fallback_units", value, _),
     do: check(value, is_integer(value) and value >= 0)
+
+  defp field("extensions.meter.charge_token_mint_zones", zones, _) do
+    valid =
+      is_list(zones) and Enum.uniq(zones) == zones and
+        Enum.all?(zones, &(is_binary(&1) and Regex.match?(~r/\A[A-Za-z0-9_.-]{1,128}\z/, &1)))
+
+    check(zones, valid)
+  end
 
   defp field("wedges.ingress.endpoint_ttl_ms", value, _),
     do: check(value, is_integer(value) and value >= 0)

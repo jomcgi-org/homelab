@@ -32,7 +32,7 @@ defmodule Mesh.ConfigTest do
         auth_host: auth.example.net
         sandbox_domain: apps.localhost
     extensions:
-      meter: {bucket_pct: 25, outage_fallback_units: 0}
+      meter: {bucket_pct: 25, outage_fallback_units: 0, charge_token_mint_zones: [broker]}
     adapters:
       runtime: {transport: grpc, endpoint: "unix:///run/mesh/runtime.sock"}
       mailbox_store: {backend: jetstream}
@@ -55,6 +55,8 @@ defmodule Mesh.ConfigTest do
     assert config.adapters.mailbox_store.backend == :jetstream
     assert config.adapters.route_store.backend == :postgres
     assert config.extensions.meter.bucket_pct == 25
+    assert config.extensions.meter.charge_token_mint_zones == ["broker"]
+    assert Config.default().extensions.meter.charge_token_mint_zones == []
     assert config.http.ip == {0, 0, 0, 0, 0, 0, 0, 1}
     assert config.http.port == 4001
     assert {:error, _} = Config.from_yaml("limits: [")
@@ -95,6 +97,11 @@ defmodule Mesh.ConfigTest do
           %{extensions: %{meter: %{bucket_pct: 0}}},
           %{extensions: %{meter: %{bucket_pct: 26}}},
           %{extensions: %{meter: %{outage_fallback_units: -1}}},
+          %{extensions: %{meter: %{charge_token_mint_zones: "broker"}}},
+          %{extensions: %{meter: %{charge_token_mint_zones: nil}}},
+          %{extensions: %{meter: %{charge_token_mint_zones: ["*"]}}},
+          %{extensions: %{meter: %{charge_token_mint_zones: ["broker", 1]}}},
+          %{extensions: %{meter: %{charge_token_mint_zones: ["broker", "broker"]}}},
           %{extensions: %{room: %{enabled: "true"}}},
           %{wedges: %{ingress: %{mode: "router"}}},
           %{wedges: %{ingress: %{mode: :rds, experimental_rds: true}}},

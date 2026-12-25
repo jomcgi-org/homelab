@@ -31,6 +31,8 @@ npm_link_all_packages(name = "node_modules")
 # gazelle:resolve go github.com/bazelbuild/bazel-gazelle/repo @gazelle//repo
 # gazelle:resolve go github.com/bazelbuild/bazel-gazelle/resolve @gazelle//resolve
 # gazelle:resolve go github.com/bazelbuild/bazel-gazelle/rule @gazelle//rule
+# The mesh protos keep the import path of their public module.
+# gazelle:resolve go github.com/jomcgi-org/ate-mesh/proto/mesh/v1 //projects/session-mesh/proto/mesh/v1:meshv1
 # gazelle:exclude .claude
 # Explicit-only agent procedures + helper scripts (not py packages; imports are
 # runtime paths Gazelle cannot resolve).

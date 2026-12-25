@@ -26,6 +26,8 @@ defmodule Mesh.Metrics do
     session_mesh_meter_reserve_total: {:counter, [:unit_kind, :result], "Meter reserve RPCs."},
     session_mesh_meter_settle_total: {:counter, [:result], "Meter settle RPCs."},
     session_mesh_meter_units_spent_total: {:counter, [:unit_kind], "Units spent on completed calls."},
+    session_mesh_meter_charge_tokens_total:
+      {:counter, [:result], "Charge tokens requested over HTTP."},
     session_mesh_rate_lease_decisions_total: {:counter, [:result], "Rate lease decisions."}
   }
   @buckets [10, 50, 100, 500, 1000, 5000, 15_000, 30_000]
@@ -37,7 +39,7 @@ defmodule Mesh.Metrics do
   @values %{
     tool: @tools ++ ~w(initialize tools/list tools/call notifications/initialized unknown),
     mode: ~w(ext_authz proxy),
-    action: @tools ++ ~w(policy_reload explain admin),
+    action: @tools ++ ~w(policy_reload explain admin charge_token),
     reason: ~w(tenant route principal lease_expired revoked expired),
     result: ~w(ok error success failure allow deny allowed denied dropped unavailable timeout
                overloaded circuit_open rate_limited lease_expired unknown_quota invalid_demand
@@ -74,6 +76,8 @@ defmodule Mesh.Metrics do
         table: table
       )
     end
+
+    inc(:session_mesh_meter_charge_tokens_total, %{result: :unavailable}, 0, table: table)
 
     id = {__MODULE__, table}
 

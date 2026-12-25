@@ -42,6 +42,10 @@ and metrics. This pod holds the provider and author App credentials.
 {{- if $b.operatorServiceAccount }}
 {{- $adminSubjects = append $adminSubjects (printf "system:serviceaccount:%s:%s" $ns $b.operatorServiceAccount) | uniq }}
 {{- end }}
+{{- $meter := $b.meshMeter | default dict }}
+{{- if and $meter.enabled (not ($b.v2Grants | default dict).enabled) }}
+{{- fail "broker.meshMeter.enabled requires broker.v2Grants.enabled" }}
+{{- end }}
 {{- $config := dict
   "namespace" $ns
   "listenAddr" (printf ":%d" (int $b.relayPort))
@@ -398,6 +402,26 @@ spec:
                   name: {{ required "broker.v2Grants.dbSecret is required" $b.v2Grants.dbSecret }}
                   key: DATABASE_URL
             {{- end }}
+            {{- if $meter.enabled }}
+            # Environment, not config.yaml: an older broker refuses unknown keys.
+            - name: MESH_METER_ENDPOINT
+              value: {{ printf "%s.%s.svc:%d" $meter.meter.service $meter.namespace (int $meter.meter.port) | quote }}
+            - name: MESH_CHARGE_TOKEN_URL
+              value: {{ printf "http://%s.%s.svc:%d/.mesh/meter/charge-token" $meter.mesh.service $meter.namespace (int $meter.mesh.port) | quote }}
+            - name: MESH_METER_TENANT
+              value: {{ $meter.tenant | quote }}
+            - name: MESH_METER_CA_FILE
+              value: /run/mesh-meter/ca.crt
+            - name: MESH_METER_TOKEN_FILE
+              value: /run/mesh-meter/meter-token
+            - name: MESH_CHARGE_TOKEN_AUTH_FILE
+              value: /run/mesh-meter/mesh-token
+            # The meter binds each lease to the pod in the projected token.
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
           ports:
             - name: relay
               containerPort: {{ $b.relayPort }}
@@ -430,6 +454,11 @@ spec:
             - name: factory-auth-ca
               mountPath: /run/factory-auth-ca
               readOnly: true
+            {{- if $meter.enabled }}
+            - name: mesh-meter
+              mountPath: /run/mesh-meter
+              readOnly: true
+            {{- end }}
             {{- if $b.claude.enabled }}
             - name: claude-cvp
               mountPath: /etc/{{ $claudeSecret }}
@@ -471,6 +500,22 @@ spec:
               - clusterTrustBundle:
                   name: factory-auth-internal
                   path: ca.crt
+        {{- if $meter.enabled }}
+        - name: mesh-meter
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $meter.meter.tokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: meter-token
+              - serviceAccountToken:
+                  audience: {{ $meter.mesh.tokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: mesh-token
+              - clusterTrustBundle:
+                  name: {{ $meter.caTrustBundle | quote }}
+                  path: ca.crt
+        {{- end }}
         {{- if $github }}
         - name: github-app
           secret:
