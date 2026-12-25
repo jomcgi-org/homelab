@@ -78,7 +78,8 @@ spec:
                 caTrustBundle:
                   signerName: "servicedns.podcert.ate.dev/identity"
                   labelSelector:
-                    podcert.ate.dev/canarying: "live"
+                    matchLabels:
+                      podcert.ate.dev/canarying: "live"
                 clientPodCertificate:
                   enabled: true
                   signerName: "podidentity.podcert.ate.dev/identity"
