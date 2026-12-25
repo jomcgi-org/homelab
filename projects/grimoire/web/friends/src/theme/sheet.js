@@ -73,28 +73,28 @@ export const sheetTheme = {
     "--text-display-3-size": "var(--font-size-3xl)",
     "--text-display-3-weight": "var(--font-weight-normal)",
     "--text-display-3-leading": "1.2121",
-    "--duration-fast-min": "45ms",
-    "--duration-fast": "60ms",
-    "--duration-fast-max": "80ms",
-    "--duration-medium-min": "75ms",
-    "--duration-medium": "100ms",
-    "--duration-medium-max": "135ms",
-    "--duration-slow-min": "180ms",
-    "--duration-slow": "240ms",
-    "--duration-slow-max": "320ms",
-    "--_astryx-pre-tempo-duration-fast-min": "45ms",
-    "--_astryx-pre-tempo-duration-fast": "60ms",
-    "--_astryx-pre-tempo-duration-fast-max": "80ms",
-    "--_astryx-pre-tempo-duration-medium-min": "75ms",
-    "--_astryx-pre-tempo-duration-medium": "100ms",
-    "--_astryx-pre-tempo-duration-medium-max": "135ms",
-    "--_astryx-pre-tempo-duration-slow-min": "180ms",
-    "--_astryx-pre-tempo-duration-slow": "240ms",
-    "--_astryx-pre-tempo-duration-slow-max": "320ms",
+    "--duration-fast-min": "70ms",
+    "--duration-fast": "90ms",
+    "--duration-fast-max": "120ms",
+    "--duration-medium-min": "105ms",
+    "--duration-medium": "140ms",
+    "--duration-medium-max": "185ms",
+    "--duration-slow-min": "150ms",
+    "--duration-slow": "200ms",
+    "--duration-slow-max": "265ms",
+    "--_astryx-pre-tempo-duration-fast-min": "70ms",
+    "--_astryx-pre-tempo-duration-fast": "90ms",
+    "--_astryx-pre-tempo-duration-fast-max": "120ms",
+    "--_astryx-pre-tempo-duration-medium-min": "105ms",
+    "--_astryx-pre-tempo-duration-medium": "140ms",
+    "--_astryx-pre-tempo-duration-medium-max": "185ms",
+    "--_astryx-pre-tempo-duration-slow-min": "150ms",
+    "--_astryx-pre-tempo-duration-slow": "200ms",
+    "--_astryx-pre-tempo-duration-slow-max": "265ms",
     "--_astryx-motion-tempo": "1",
-    "--font-family-body": "\"Schibsted Grotesk\", \"Avenir Next\", \"Segoe UI\", system-ui, sans-serif",
-    "--font-family-heading": "\"Iowan Old Style\", \"Palatino Linotype\", Palatino, Georgia, serif",
-    "--font-family-code": "ui-monospace, \"SF Mono\", \"Cascadia Mono\", monospace",
+    "--font-family-body": "\"Source Sans 3\", system-ui, sans-serif",
+    "--font-family-heading": "\"Source Serif 4\", Georgia, serif",
+    "--font-family-code": "\"JetBrains Mono\", ui-monospace, monospace",
     "--color-syntax-keyword": "light-dark(#6b187c, #efa8ff)",
     "--color-syntax-string": "light-dark(#0b5615, #a4d6a3)",
     "--color-syntax-comment": "light-dark(#525252, #b9b9b9)",
@@ -114,50 +114,50 @@ export const sheetTheme = {
     "--color-syntax-diff-header": "transparent",
     "--color-syntax-added-marker": "var(--color-syntax-punctuation)",
     "--color-syntax-removed-marker": "var(--color-syntax-punctuation)",
-    "--color-background-surface": "light-dark(#ffffff, #181a20)",
-    "--color-background-body": "light-dark(#ffffff, #181a20)",
-    "--color-background-card": "light-dark(#ffffff, #181a20)",
-    "--color-background-popover": "light-dark(#ffffff, #1c1e26)",
-    "--color-background-muted": "light-dark(#f5f6f8, #1c1e26)",
-    "--color-accent": "light-dark(#1f4f9f, #d3a45f)",
+    "--color-background-surface": "light-dark(#ffffff, #131c2b)",
+    "--color-background-body": "light-dark(#fcfcfa, #0d1420)",
+    "--color-background-card": "light-dark(#ffffff, #131c2b)",
+    "--color-background-popover": "light-dark(#ffffff, #131c2b)",
+    "--color-background-muted": "light-dark(#eef3f8, #18243a)",
+    "--color-accent": "light-dark(#14181f, #e8eef6)",
     "--color-accent-muted": "light-dark(#d4d4d4, #474747)",
     "--color-neutral": "light-dark(#0000000F, #ffffff1A)",
     "--color-overlay": "light-dark(#00000080, #000000CC)",
     "--color-overlay-hover": "light-dark(#0000000D, #ffffff0D)",
     "--color-overlay-pressed": "light-dark(#0000001A, #ffffff1A)",
-    "--color-text-primary": "light-dark(#26231c, #e8e5dc)",
-    "--color-text-secondary": "light-dark(#625d50, #a5a297)",
+    "--color-text-primary": "light-dark(#14181f, #e8eef6)",
+    "--color-text-secondary": "light-dark(#4d5663, #a4b3c6)",
     "--color-text-disabled": "light-dark(#919191, #525252)",
-    "--color-text-accent": "light-dark(#1f4f9f, #d3a45f)",
+    "--color-text-accent": "light-dark(#14181f, #e8eef6)",
     "--color-on-dark": "#ffffff",
     "--color-on-light": "#111111",
-    "--color-on-accent": "light-dark(#ffffff, #181a20)",
+    "--color-on-accent": "light-dark(#ffffff, #0d1420)",
     "--color-on-success": "light-dark(#ffffff, #111111)",
     "--color-on-error": "light-dark(#ffffff, #111111)",
-    "--color-on-warning": "#111111",
+    "--color-on-warning": "var(--color-on-accent)",
     "--color-info": "light-dark(#0074e2, #6d9cfe)",
     "--color-info-muted": "light-dark(#b9d7ff, #88bcff3D)",
     "--color-on-info": "light-dark(#ffffff, #111111)",
     "--color-text-info": "light-dark(#0067ce, #a1caff)",
-    "--color-text-success": "light-dark(#0b7f47, #6fbf8d)",
-    "--color-text-warning": "light-dark(#8a5700, #d0a050)",
-    "--color-text-error": "light-dark(#b42328, #ff8377)",
+    "--color-text-success": "light-dark(#1e6a40, #86d6a6)",
+    "--color-text-warning": "light-dark(#8a4a12, #f0b98a)",
+    "--color-text-error": "light-dark(#ab2330, #ff9aa2)",
     "--color-on-info-muted": "light-dark(#003978, #a1caff)",
     "--color-on-success-muted": "light-dark(#00490b, #90ca90)",
     "--color-on-warning-muted": "light-dark(#4b3900, #eec448)",
     "--color-on-error-muted": "light-dark(#76000c, #ffaea7)",
-    "--color-icon-accent": "light-dark(#1f4f9f, #d3a45f)",
-    "--color-icon-primary": "light-dark(#26231c, #e8e5dc)",
-    "--color-icon-secondary": "light-dark(#625d50, #a5a297)",
+    "--color-icon-accent": "light-dark(#14181f, #e8eef6)",
+    "--color-icon-primary": "light-dark(#14181f, #e8eef6)",
+    "--color-icon-secondary": "light-dark(#4d5663, #a4b3c6)",
     "--color-icon-disabled": "light-dark(#919191, #525252)",
-    "--color-success": "light-dark(#0b7f47, #6fbf8d)",
-    "--color-warning": "light-dark(#8a5700, #d0a050)",
-    "--color-error": "light-dark(#b42328, #ff8377)",
+    "--color-success": "light-dark(#1e6a40, #86d6a6)",
+    "--color-warning": "light-dark(#8a4a12, #f0b98a)",
+    "--color-error": "light-dark(#ab2330, #ff9aa2)",
     "--color-success-muted": "light-dark(#bce0bb, #90ca903D)",
     "--color-error-muted": "light-dark(#ffc4be, #ff98903D)",
     "--color-warning-muted": "light-dark(#fae19e, #e2b6233D)",
-    "--color-border": "light-dark(#d5d7dc, #393b43)",
-    "--color-border-emphasized": "light-dark(#77766f, #82847e)",
+    "--color-border": "light-dark(#dbe4ee, #223046)",
+    "--color-border-emphasized": "light-dark(#73808f, #7f8fa6)",
     "--color-skeleton": "light-dark(#f1f1f1, #525252)",
     "--color-shadow": "light-dark(#0000001A, #0000004D)",
     "--color-tint-hover": "light-dark(#000000, #ffffff)",
@@ -202,8 +202,8 @@ export const sheetTheme = {
     "--color-icon-gray": "light-dark(#474747, #9e9e9e)",
     "--color-text-gray": "light-dark(#1b1b1b, #d4d4d4)",
     "--radius-none": "0px",
-    "--radius-inner": "0px",
-    "--radius-element": "0px",
+    "--radius-inner": "2px",
+    "--radius-element": "2px",
     "--radius-container": "0px",
     "--radius-page": "0px",
     "--radius-full": "9999px",
@@ -216,7 +216,7 @@ export const sheetTheme = {
     "--shadow-inset-warning": "inset 0px 0px 0px 2px #f8d36a4D",
     "--shadow-inset-error": "inset 0px 0px 0px 2px #de47454D",
     "--radius-chat": "0px",
-    "--focus-outline-color": "light-dark(#1f4f9f, #d3a45f)",
+    "--focus-outline-color": "light-dark(#14181f, #e8eef6)",
     "--focus-outline-width": "2px"
   },
   localTokens: {
@@ -392,6 +392,9 @@ export const sheetTheme = {
       "variant:gray": {
         "backgroundColor": "var(--color-background-gray)",
         "color": "var(--color-text-gray)"
+      },
+      "base": {
+        "borderRadius": "var(--radius-inner)"
       }
     },
     "segmented-control": {
@@ -431,6 +434,11 @@ export const sheetTheme = {
     "section": {
       "base": {
         "padding": "var(--spacing-3)"
+      }
+    },
+    "link": {
+      "base": {
+        "textDecoration": "underline"
       }
     }
   },
@@ -484,17 +492,17 @@ export const sheetTheme = {
         "ratio": 1.2
       },
       "body": {
-        "family": "Schibsted Grotesk",
-        "fallbacks": "\"Avenir Next\", \"Segoe UI\", system-ui, sans-serif"
+        "family": "Source Sans 3",
+        "fallbacks": "system-ui, sans-serif"
       },
       "heading": {
-        "family": "Iowan Old Style",
-        "fallbacks": "\"Palatino Linotype\", Palatino, Georgia, serif",
+        "family": "Source Serif 4",
+        "fallbacks": "Georgia, serif",
         "weight": "semibold"
       },
       "code": {
-        "family": "ui-monospace",
-        "fallbacks": "\"SF Mono\", \"Cascadia Mono\", monospace"
+        "family": "JetBrains Mono",
+        "fallbacks": "ui-monospace, monospace"
       }
     },
     "radius": {
@@ -502,9 +510,9 @@ export const sheetTheme = {
       "multiplier": 0
     },
     "motion": {
-      "fast": 60,
-      "medium": 100,
-      "slow": 240,
+      "fast": 90,
+      "medium": 140,
+      "slow": 200,
       "ratio": 0.75
     }
   },

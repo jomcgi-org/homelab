@@ -1,5 +1,5 @@
-// Unit checks for colour.mjs, checks.mjs and search.mjs, and for the names in
-// the generated site palette.
+// Unit checks for colour.mjs, checks.mjs and search.mjs, for the names in the
+// generated site palette, and for the contrast of the generated theme pairs.
 //   node tools/selftest.mjs
 import fs from "node:fs";
 import * as c from "./colour.mjs";
@@ -395,6 +395,55 @@ for (const name of [
     sitePalette.replace(/\}\s*$/, `  ${name}: #14233a;\n}\n`),
   );
   ok(`the site palette check finds ${name}`, found.includes(name), found);
+}
+
+// The theme pairs keep the WCAG floor of each use: text 4.5:1, and a control
+// edge or a focus ring 3:1, on each ground of Astryx.
+const themePairs = JSON.parse(
+  fs.readFileSync(
+    new URL("../tokens/survey/astryx-theme.json", import.meta.url),
+    "utf8",
+  ),
+);
+const GROUNDS = ["body", "surface", "card", "popover", "muted"].map(
+  (name) => `--color-background-${name}`,
+);
+const onGrounds = (names, floor) =>
+  names.flatMap((name) => GROUNDS.map((ground) => [name, ground, floor]));
+const THEME_FLOORS = [
+  ...onGrounds(
+    ["primary", "secondary", "accent", "success", "warning", "error"].map(
+      (name) => `--color-text-${name}`,
+    ),
+    4.5,
+  ),
+  ["--color-on-accent", "--color-accent", 4.5],
+  // The friends app puts this text on a warning tag too.
+  ["--color-on-accent", "--color-warning", 4.5],
+  ...onGrounds(["--focus-outline-color", "--color-border-emphasized"], 3),
+];
+const underFloor = (pairs) =>
+  ["light", "dark"].flatMap((theme, i) =>
+    THEME_FLOORS.map(([front, back, floor]) => [
+      `${theme} ${front} on ${back}`,
+      c.contrast(pairs[front][i], pairs[back][i]),
+      floor,
+    ])
+      .filter(([, value, floor]) => value < floor)
+      .map(([name, value]) => `${name} is ${value.toFixed(2)}:1`),
+  );
+ok(
+  "the theme pairs meet each contrast floor",
+  underFloor(themePairs).length === 0,
+  underFloor(themePairs),
+);
+for (const [name, value, want] of [
+  ["--color-text-warning", themePairs["--color-border"], 10],
+  ["--color-border-emphasized", themePairs["--color-border"], 10],
+  ["--color-on-accent", themePairs["--color-text-secondary"], 4],
+]) {
+  const found = underFloor({ ...themePairs, [name]: value });
+  ok(`the contrast check finds a weak ${name}`, found.length === want, found);
 }
 
 console.log(`${count - failed} of ${count} checks pass`);

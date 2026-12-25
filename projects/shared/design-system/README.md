@@ -161,7 +161,8 @@ is the ground of a Discord image.
 | --- | --- |
 | `roles.css` | Any page, and the token layer of the [kit](kit/README.md): every role and colourway as custom properties |
 | `house.css` | Bosun artifacts, in the names of `house-2.css` |
-| `astryx-palette.css` | The sites (`jomcgi.dev`, the factory landing page, Grimoire), in the names of the `palette.css` of `jomcgi.dev`. No site loads it yet |
+| `astryx-palette.css` | The sites (`jomcgi.dev`, the factory landing page), in the names of the `palette.css` of `jomcgi.dev`. No site loads it yet |
+| `astryx-theme.json` | An app with its own Astryx theme: a `[light, dark]` pair for each colour name of `defineTheme`. The Grimoire friends app has a copy |
 | `vega-lite.json` | Inline Discord charts, embedded by the [renderer](../../factory/discord/render/README.md) |
 | `mermaid.json` | Inline Discord diagrams, embedded by the renderer |
 | `t3-bridge.css` | A figure in a T3 Code chat reply. `inline.mjs` of the [kit](kit/README.md#a-figure-in-a-chat-frame) reads it. The host owns the ground, the text, the states and the font |
@@ -183,6 +184,14 @@ fonts, corners and shadows. The comment in the file says what to do with each
 one. A site takes a checked copy from `:site_palette`, with a test that fails
 when the copy differs, as `projects/roam/tokens.mjs` does.
 
+`astryx-theme.json` is in the layout of Prettier, so an app can hold an exact
+copy. The copy of the friends app is
+`projects/grimoire/web/friends/src/theme/colours.generated.json`. After a
+change, copy the file again and run `pnpm theme` there.
+`//projects/grimoire/web/friends:theme_colours_test` fails when the copy
+differs. `emit.mjs` lists each Astryx name once, so the two Astryx files give a
+name the same role.
+
 The font stacks come from `fonts` in `seed.json`. `emit.mjs` reads them there,
 so a new stack does not raise the revision. The Roam files carry them whole. The
 two Discord files take the first family of `text` and `display`, then the fonts
@@ -192,7 +201,7 @@ of `imageFallback`: a static image has only the fonts that the renderer ships.
 
 | Target | Fails when |
 | --- | --- |
-| `:selftest` | The colour maths is wrong, a gate misses a bad value, the solver moves the wrong role, or the site palette defines a name that it leaves to a site |
+| `:selftest` | The colour maths is wrong, a gate misses a bad value, the solver moves the wrong role, the site palette defines a name that it leaves to a site, or a theme pair is under its contrast floor |
 | `:gates_test` | A value in `tokens/tokens.json` misses a hard floor, or a floor in `checks.mjs` differs from `RULE` |
 | `:guide_test` | A value or a contrast figure in a colour table of `docs/visuals.md` differs from `tokens/tokens.json`, the table has no row for a role or a colourway that it must show, or the check misses a planted fault |
 | `:drift_test` | A file in `tokens/` differs from a fresh run by one byte, is missing, or has no generator |

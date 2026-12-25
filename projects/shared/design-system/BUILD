@@ -42,16 +42,24 @@ js_library(
     srcs = ["tokens/survey/astryx-palette.css"],
     visibility = [
         "//projects/factory-landing/web:__pkg__",
-        "//projects/grimoire/web/friends:__pkg__",
         "//projects/jomcgi-site/web:__pkg__",
     ],
 )
 
-# The colour maths, one bad value for each gate, and the names of the site palette.
+# The colour pairs that an Astryx theme copies into its own package.
+js_library(
+    name = "theme_pairs",
+    srcs = ["tokens/survey/astryx-theme.json"],
+    visibility = ["//projects/grimoire/web/friends:__pkg__"],
+)
+
+# The colour maths, one bad value for each gate, the names of the site palette
+# and the contrast of the theme pairs.
 js_test(
     name = "selftest",
     data = [
         ":site_palette",
+        ":theme_pairs",
         ":tools",
     ],
     entry_point = "tools/selftest.mjs",

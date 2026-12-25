@@ -65,7 +65,7 @@ recalling an API.
 | `src/screens/<name>/` | One directory per route                                     |
 | `src/<feature>/`      | Panels shared across screens: `explore`, `handouts`, `inventory`, `journal`, `knowledge`, `notes`, `turns`, `voices` |
 | `src/lib/`            | Framework-free logic with its own tests                     |
-| `src/theme/`          | `sheetTheme.ts` and its compiled output                     |
+| `src/theme/`          | `sheetTheme.ts`, its colours and its compiled output        |
 | `src/test/`           | Fixture backend, fixtures, test entry                       |
 | `preview/`            | Fixture preview entry                                       |
 
@@ -86,6 +86,10 @@ pnpm theme            # recompile src/theme/sheet.* after editing sheetTheme.ts
   dependency needs a sentence of justification in its PR.
 - **`schema.ts` and `src/theme/sheet.*` are generated.** Never edit them. Both
   are in `.prettierignore`.
+- **The colours come from the design system.**
+  `src/theme/colours.generated.json` is an exact copy of
+  `projects/shared/design-system/tokens/survey/astryx-theme.json`. Change a
+  colour there, copy the file, then run `pnpm theme`.
 - **A toast renders its text twice**, once for screen readers. Tests use
   `findToast`.
 - **A Selector's listbox stays in the DOM while closed.** Tests use
