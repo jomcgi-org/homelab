@@ -70,6 +70,65 @@ test("a clean page passes in the four states and gives four images", async () =>
   assert.notDeepEqual(light.png, dark.png);
 });
 
+test("the option screens cuts a page into windows from the top", async () => {
+  const html = page({
+    css: ".row { height: 40px; margin: 0; }",
+    body: '<p class="row">A row of words</p>'.repeat(50),
+  });
+  const { screens, screenshots } = await check(html, {
+    screens: 3,
+    screenshots: true,
+  });
+  const size = (png) => [png.readUInt32BE(16), png.readUInt32BE(20)];
+  const expected = STATES.flatMap(({ width, height, theme }, state) => {
+    const [, whole] = size(screenshots[state].png);
+    const of = Math.ceil(whole / height);
+    return Array.from({ length: Math.min(3, of) }, (_, index) => ({
+      ...{ width, theme, index, of },
+      size: [width, Math.min(height, whole - index * height)],
+    }));
+  });
+  assert.deepEqual(
+    screens.map(({ png, ...rest }) => ({ ...rest, size: size(png) })),
+    expected,
+  );
+  // The phone page is longer than three windows. The other one ends in its
+  // third window.
+  assert.ok(screens[0].of > 3);
+  assert.equal(screens.at(-1).of, 3);
+  assert.ok(expected.at(-1).size[1] < 900);
+
+  // The pictures are the page: each one equals its part of the whole picture.
+  const tab = await browser.newPage();
+  const same = await tab.evaluate(
+    async ([whole, parts]) => {
+      const pixels = async (source, top, height) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${source}`;
+        await image.decode();
+        const canvas = new OffscreenCanvas(image.width, height ?? image.height);
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, -top);
+        return context.getImageData(0, 0, canvas.width, canvas.height);
+      };
+      const results = [];
+      for (const [index, part] of parts.entries()) {
+        const cut = await pixels(part, 0);
+        const from = await pixels(whole, index * 844, cut.height);
+        results.push(cut.data.every((value, i) => value === from.data[i]));
+      }
+      return results;
+    },
+    [
+      screenshots[0].png.toString("base64"),
+      screens.slice(0, 3).map(({ png }) => png.toString("base64")),
+    ],
+  );
+  await tab.close();
+  assert.deepEqual(same, [true, true, true]);
+  assert.deepEqual((await check(html)).screens, []);
+});
+
 for (const planted of PLANTED) {
   test(`${planted.check}: ${planted.name}`, async () => {
     const { faults } = await check(page(planted), {
@@ -273,6 +332,39 @@ test("a page reads the time of the option now, and its timers run", async () => 
   const before = Date.now();
   for (const [value] of await times())
     assert.ok(Math.abs(Date.parse(value) - before) < 60_000, value);
+});
+
+test("the error of a state names it and has the states before it", async () => {
+  // The page ends in light and never in dark.
+  const body = `<script>
+    while (matchMedia("(prefers-color-scheme: dark)").matches) {}
+  </script>`;
+  await assert.rejects(
+    check(page({ body }), { timeout: 3_000, screens: 1 }),
+    ({ name, state, result }) => {
+      assert.equal(name, "TimeoutError");
+      assert.deepEqual(state, { width: 390, theme: "dark" });
+      assert.deepEqual(result.faults, []);
+      assert.deepEqual(
+        result.screens.map(({ width, theme }) => [width, theme]),
+        [[390, "light"]],
+      );
+      return true;
+    },
+  );
+});
+
+test("the error of a state stays when the caller ends the browser", async () => {
+  const own = await launchBrowser();
+  setTimeout(() => own.close(), 1_000);
+  await assert.rejects(
+    check(page({ body: "<script>for (;;) {}</script>" }), { browser: own }),
+    ({ state, result }) => {
+      assert.deepEqual(state, { width: 390, theme: "light" });
+      assert.deepEqual(result, { faults: [], screenshots: [], screens: [] });
+      return true;
+    },
+  );
 });
 
 test("checkPage needs a policy", async () => {
