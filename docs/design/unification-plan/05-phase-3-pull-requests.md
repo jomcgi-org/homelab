@@ -202,7 +202,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Goal:** The site takes its interface colours from the token source.
 - **Changes:** Add a checked copy `src/palette.generated.css` with a drift test, and import it in `mount.tsx:4`. Remove those names from `palette.css`. Teach `contrast.test.tsx:124`, `356` and `471` to read both files. Correct "Colour" in `DESIGN.md:23-36`. The two colours of the grid stay in `palette.css` until S32: if one fails a contrast pair on a Survey ground, it takes the context grey.
 - **Done when:** each colour name is declared once; all contrast pairs pass; `--home-*`, `--portrait-*`, `--dial-*` and `--hikes-effort-*` have no diff; picture check of all main pages.
-- **Depends on:** S01, S02, S08. **Parallel with:** S20 to S30. **Size:** medium. **Gated:** none.
+- **Depends on:** S01, S02, S08. **Parallel with:** S20 to S30. **Size:** medium. **Gated:** none. The tracker has it as HOME-2685.
 
 #### S10. Load the Survey type and corners on jomcgi.dev
 - **Problem:** The site uses Inter and corners of 3, 6 and 10 px. Its guide states two text floors (`DESIGN.md:21` and `85`).
