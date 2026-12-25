@@ -1088,10 +1088,22 @@ published with: `house-1` stays served for the pages that link it. The
 `put` lints each HTML page (`artifacts/lint.go`). A fault is no house link, an
 old house version, emoji, or its own colours in CSS, attributes, Mermaid style
 lines or chart specs. A page of `house-3`, the built
-[kit](../../shared/design-system/kit/README.md), has six more rules
-(`artifacts/kit_lint.go`): its own style, its own script, a class that the kit
-does not have, a figure with no claim, a figure with no source line, and a state
-with no word. No page links `house-3` yet.
+[kit](../../shared/design-system/kit/README.md), has no place for a colour, so
+six rules take the place of the colour rules (`artifacts/kit_lint.go`):
+
+- its own style: a `style`, another stylesheet, an `svg`, or an old tag or
+  attribute that sets a look;
+- its own script: a script, an event attribute, a `javascript:` address, or an
+  element that loads another page;
+- a class that the kit does not have;
+- a figure with no claim, unless `data-load` says that it has no data;
+- a figure with no source line, unless it holds a flow;
+- a `.state` or a step with no word, or with a value that the kit does not have.
+
+These rules read the tokens of the page in one pass and build no tree. They
+refuse a page with more than 512 elements inside each other. After a tag in a
+wrong order they do not judge the content of a figure or a state. The lint runs
+before the storage call in each mode. No page links `house-3` yet.
 
 | `LINT_MODE` | A page with a fault | Answer of `put` |
 | --- | --- | --- |

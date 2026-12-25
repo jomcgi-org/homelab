@@ -1,6 +1,7 @@
 package artifacts
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -12,13 +13,28 @@ import (
 )
 
 // The kit rules read a page that links house-3, the built kit of
-// projects/shared/design-system/kit. They parse the page, because a rule that
-// blocks must not be wrong about a good page.
+// projects/shared/design-system/kit. One pass reads the tokens of the page and
+// builds no tree: a parser copies open elements, so a small page can make a
+// tree of many GiB. The pass keeps only the open elements, maxDepth at most,
+// and does constant work for each token besides reading its text and its
+// attributes.
+//
+// A rule can block, so it must not find a fault in a good page. The rules for
+// a tag and its attributes, own-style, own-script and unknown-class, need no
+// open element. The rules for the content of an element are figure-claim,
+// figure-source and state-word. For them the pass must know where a browser
+// ends an element. It knows this while the end tags are in order, and where
+// HTML makes an end tag optional (see parents). At the first tag that breaks
+// this the pass is lost, and it judges no content from there on. So a wrong tag
+// can hide a fault of the content, and it cannot make one.
 
 const (
 	artifactHost = "https://artifact.jomcgi.dev"
 	kitCSS       = "/_lib/house-3.css"
 	kitJS        = "/_lib/house-3.js"
+
+	// maxDepth is how many elements can be open at one time.
+	maxDepth = 512
 )
 
 // kitWordsFile comes from the build of the kit, so nobody keeps this list by
@@ -40,92 +56,431 @@ func readKitWords(file []byte) words {
 	if err := json.Unmarshal(file, &w); err != nil || len(w.Classes) == 0 || len(w.States) == 0 {
 		panic(fmt.Sprintf("kit-words.json has no classes or no states (%v)", err))
 	}
-	classes := map[string]bool{}
-	for _, class := range w.Classes {
-		classes[class] = true
-	}
-	return words{classes, w.States}
+	return words{set(w.Classes...), w.States}
 }
 
-// kitPage returns the parsed page if it links the kit, else nil. The parser
-// refuses a page with more than 512 elements inside each other.
-func kitPage(page string) (*html.Node, error) {
-	if !strings.Contains(page, kitCSS) {
-		return nil, nil
+func set(names ...string) map[string]bool {
+	out := map[string]bool{}
+	for _, name := range names {
+		out[name] = true
 	}
-	// A reader without script sees the content of a noscript element.
-	doc, err := html.ParseWithOptions(strings.NewReader(page), html.ParseOptionEnableScripting(false))
-	if err != nil {
-		return nil, err
-	}
-	for n := range doc.Descendants() {
-		if n.Type == html.ElementNode && n.Data == "link" && isHouseFile(n, "href", kitCSS) {
-			return doc, nil
-		}
-	}
-	return nil, nil
+	return out
 }
 
-// kitFaults returns the faults of a page that links the kit.
-func kitFaults(doc *html.Node) []fault {
-	var styles, scripts, classes, claims, sources, states named
-	linked, figures := false, 0
-	for n := range doc.Descendants() {
-		if n.Type != html.ElementNode {
-			continue
+var (
+	// voidTags have no content and no end tag.
+	voidTags = set("area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img", "input",
+		"keygen", "link", "meta", "param", "source", "track", "wbr")
+
+	// programTags run a program, load another page or change what the page
+	// loads. A noscript element is here because a browser and the lint read its
+	// content in different ways.
+	programTags = set("applet", "base", "embed", "frame", "iframe", "noscript", "object", "portal")
+
+	// lookTags and lookAttrs set a look with no stylesheet.
+	lookTags = set("basefont", "big", "blink", "center", "font", "marquee", "math", "strike", "style", "svg", "tt")
+
+	lookAttrs = set("align", "background", "bgcolor", "border", "cellpadding", "cellspacing", "color", "face",
+		"hspace", "nowrap", "style", "valign", "vspace")
+
+	// sizeTags take the old width and height attributes.
+	sizeTags = set("col", "colgroup", "hr", "pre", "table", "td", "th", "tr")
+
+	urlAttrs = set("action", "formaction", "href", "xlink:href")
+
+	// noData are the data-load values of a figure that has no data.
+	noData = set("empty", "failed", "loading")
+
+	// parents are the elements whose end also ends an open child with this name.
+	// An element of another name, or with another parent, needs its own end tag.
+	parents = map[string]map[string]bool{
+		"dd":       set("dl", "div"),
+		"dt":       set("dl", "div"),
+		"li":       set("menu", "ol", "ul"),
+		"option":   set("select"),
+		"colgroup": set("table"),
+		"tbody":    set("table"),
+		"thead":    set("table"),
+		"tfoot":    set("table"),
+		"tr":       set("table", "tbody", "tfoot", "thead"),
+		"td":       set("table", "tbody", "tfoot", "thead", "tr"),
+		"th":       set("table", "tbody", "tfoot", "thead", "tr"),
+		"p": set("address", "article", "aside", "blockquote", "dd", "details", "dialog", "div", "dt", "fieldset",
+			"figcaption", "figure", "footer", "form", "header", "hgroup", "li", "main", "nav", "section", "td", "th"),
+	}
+
+	// The start tag of a pBlock ends an open p.
+	pBlocks = set("address", "article", "aside", "blockquote", "center", "dd", "details", "dialog", "dir", "div",
+		"dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
+		"header", "hgroup", "hr", "li", "listing", "main", "menu", "nav", "ol", "p", "plaintext", "pre", "search",
+		"section", "summary", "table", "ul", "xmp")
+
+	headings = set("h1", "h2", "h3", "h4", "h5", "h6")
+
+	// tableParts are the parts of a table, each with the elements that can hold
+	// it. The start tag of a part ends each element inside the nearest of them.
+	tableParts = map[string][]string{
+		"caption":  {"table"},
+		"col":      {"colgroup", "table"},
+		"colgroup": {"table"},
+		"tbody":    {"table"},
+		"tfoot":    {"table"},
+		"thead":    {"table"},
+		"tr":       {"tbody", "thead", "tfoot", "table"},
+		"td":       {"tr", "tbody", "thead", "tfoot", "table"},
+		"th":       {"tr", "tbody", "thead", "tfoot", "table"},
+	}
+
+	// onlyParts hold only parts of a table.
+	onlyParts = set("colgroup", "table", "tbody", "tfoot", "thead", "tr")
+
+	// strays are start tags with rules of their own that no kit page needs.
+	strays = set("frameset", "math", "optgroup", "rb", "rp", "rt", "rtc", "svg")
+)
+
+// open is an open element, with the facts that a rule needs. An index is the
+// place of another open element, or -1.
+type open struct {
+	name    string
+	same    int // the nearest open element outside it with the same name
+	figure  int // the nearest figure outside it
+	step    int // the nearest step outside it
+	drawing bool
+
+	words                        bool // its text has a letter or a digit
+	steps, claim, source, stepWd bool // it has this class
+
+	state string // the data-state of a .state, which needs a word
+
+	stepState string // the data-state of a step, which needs a .step-state
+	stepNamed bool
+
+	number                      int  // the place of a figure in the page
+	hasData                     bool // a figure with data needs a claim
+	hasClaim, hasSource, isFlow bool
+}
+
+// kitPass reads the tokens of one page.
+type kitPass struct {
+	open []open
+	last map[string]int // the nearest open element with each name
+	// lost is set at the first tag where a browser can have other elements open.
+	lost    bool
+	figures int
+	tooDeep bool
+	// A browser of today drops some tags in a select and reads their content.
+	hadSelect bool
+
+	kit, linked                                       bool
+	styles, scripts, classes, claims, sources, states named
+}
+
+// lintKit returns the faults of the kit rules, and whether the page links the
+// kit. Without that link the page has no kit fault.
+func lintKit(page string) ([]fault, bool) {
+	k := kitPass{last: map[string]int{}}
+	z := html.NewTokenizer(strings.NewReader(page))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			if !k.kit {
+				return nil, false
+			}
+			for len(k.open) > 0 && !k.tooDeep {
+				k.pop()
+			}
+			return k.faults(), true
+		case html.TextToken:
+			if n := len(k.open); n > 0 && !k.tooDeep && !k.open[n-1].words {
+				k.open[n-1].words = bytes.ContainsFunc(z.Text(), func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+			}
+		case html.StartTagToken:
+			k.start(z, false)
+		case html.SelfClosingTagToken:
+			k.start(z, true)
+		case html.EndTagToken:
+			if name, _ := z.TagName(); !k.tooDeep {
+				k.end(string(name))
+			}
 		}
-		switch {
-		case n.Data == "style":
-			styles.add("a style element")
-		case n.Data == "link" && isStylesheet(n):
-			if isHouseFile(n, "href", kitCSS) {
-				linked = true
-			} else {
-				styles.add("the stylesheet " + quote(attr(n, "href")))
+	}
+}
+
+func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
+	tag, more := z.TagName()
+	name := string(tag)
+	e := open{name: name, figure: -1, step: -1, hasData: true}
+	var rel, href, src, state string
+	var hasState, isState, flow, unlinked bool
+	for more {
+		var key, val []byte
+		key, val, more = z.TagAttr()
+		switch string(key) {
+		case "class":
+			for class := range bytes.FieldsSeq(val) {
+				if !kitWords.classes[string(class)] && len(k.classes) < maxNamed {
+					k.classes.add(clip(string(class)))
+				}
+				switch string(class) {
+				case "claim":
+					e.claim = true
+				case "flow":
+					flow = true
+				case "source":
+					e.source = true
+				case "state":
+					isState = true
+				case "step-state":
+					e.stepWd = true
+				case "steps":
+					e.steps = true
+				}
 			}
-		case n.Data == "script" && !isHouseFile(n, "src", kitJS):
-			if src := attr(n, "src"); src != "" {
-				scripts.add("the script " + quote(src))
-			} else {
-				scripts.add("a script element")
+		case "data-load":
+			e.hasData = !noData[string(val)]
+		case "data-state":
+			state, hasState = string(val), true
+		case "disabled", "media":
+			unlinked = true
+		case "href":
+			href = string(val)
+		case "http-equiv":
+			if name == "meta" {
+				k.scripts.add("http-equiv on <meta>")
 			}
+		case "rel":
+			rel = strings.ToLower(string(val))
+		case "src":
+			src = string(val)
 		}
-		for _, a := range n.Attr {
-			if a.Key == "style" {
-				styles.add("a style attribute on " + clip(n.Data))
-			}
-			if strings.HasPrefix(a.Key, "on") {
-				scripts.add(clip(a.Key) + " on " + clip(n.Data))
-			}
+		if lookAttrs[string(key)] || sizeTags[name] && (string(key) == "width" || string(key) == "height") {
+			k.styles.add(string(key), " on ", tagName(name))
 		}
-		for _, class := range strings.Fields(attr(n, "class")) {
-			if !kitWords.classes[class] {
-				classes.add(clip(class))
-			}
+		if bytes.HasPrefix(key, []byte("on")) && len(k.scripts) < maxNamed {
+			k.scripts.add(clip(string(key)), " on ", tagName(name))
 		}
-		if isFigure(n) {
-			figures++
-			name := fmt.Sprintf("figure %d", figures)
-			if !hasAttr(n, "data-load") && !holds(n, wordsIn("claim")) {
-				claims.add(name)
-			}
-			// A flow has a key and no source line: it shows no measured data.
-			if !holds(n, wordsIn("source")) && !holds(n, func(c *html.Node) bool { return hasClass(c, "flow") }) {
-				sources.add(name)
-			}
+		if urlAttrs[string(key)] && isProgram(val) {
+			k.scripts.add("a javascript: address in ", string(key), " on ", tagName(name))
 		}
-		if hasAttr(n, "data-state") {
-			state := attr(n, "data-state")
+	}
+
+	switch {
+	case name == "link" && isHouseFile(href, kitCSS):
+		k.kit = true
+		_, inert := k.last["template"]
+		if strings.TrimSpace(rel) == "stylesheet" && !unlinked && !inert {
+			k.linked = true
+		}
+	case name == "link" && slices.Contains(strings.Fields(rel), "stylesheet"):
+		k.styles.add("the stylesheet ", quote(href))
+	case name == "script" && src != "" && !isHouseFile(src, kitJS):
+		k.scripts.add("the script ", quote(src))
+	case name == "script" && src == "", programTags[name]:
+		k.scripts.add(tagName(name))
+	}
+	if lookTags[name] {
+		k.styles.add(tagName(name))
+	}
+
+	// A select of an older browser drops such a tag and reads its content.
+	switch name {
+	case "select":
+		k.hadSelect = true
+	case "noembed", "noframes", "plaintext", "title", "xmp":
+		if k.hadSelect {
+			z.NextIsNotRawText()
+		}
+	}
+
+	if k.tooDeep {
+		return // Only a link of the kit still counts.
+	}
+	if name == "html" || name == "head" || name == "body" || name == "form" && k.isOpen("form") {
+		return // A page has one of each, and a browser drops the next one.
+	}
+	if tableParts[name] != nil && !k.isOpen("table") {
+		k.lost = k.lost || k.isOpen("template") // Only there a browser keeps it.
+		return
+	}
+	k.endBefore(name)
+	top := len(k.open) - 1
+	if voidTags[name] || selfClosing && (name == "svg" || name == "math" || top >= 0 && k.open[top].drawing) {
+		return
+	}
+	if len(k.open) == maxDepth {
+		k.tooDeep = true
+		return
+	}
+
+	at := len(k.open)
+	e.same = k.place(name)
+	e.drawing = name == "svg" || name == "math"
+	isStep := false
+	if top >= 0 {
+		outer := &k.open[top]
+		e.figure, e.step = outer.figure, outer.step
+		if outer.number > 0 {
+			e.figure = top
+		}
+		if outer.stepState != "" {
+			e.step = top
+		}
+		e.drawing = e.drawing || outer.drawing
+		isStep = !k.lost && name == "li" && outer.steps && (outer.name == "ol" || outer.name == "ul")
+	}
+	// Nothing in a template shows, so its content is not judged.
+	if !k.isOpen("template") {
+		// On each other element a data-state is free, such as the key of a filter.
+		if hasState && (isState || isStep) {
 			if !slices.Contains(kitWords.states, state) {
-				states.add(quote(state) + " is not a state")
-			} else if !hasStateWord(n) {
-				states.add(quote(state) + " has no word")
+				k.states.add(quote(state), " is not a state")
+			} else {
+				if isState {
+					e.state = state
+				}
+				if isStep {
+					e.stepState = state
+				}
 			}
 		}
+		if name == "figure" {
+			k.figures++
+			e.number = k.figures
+		}
+	}
+	if flow && e.figure >= 0 {
+		k.open[e.figure].isFlow = true
+	}
+	k.open = append(k.open, e)
+	k.last[name] = at
+}
+
+// place returns the place of the nearest open element with one of the names, or -1.
+func (k *kitPass) place(names ...string) int {
+	nearest := -1
+	for _, name := range names {
+		if at, ok := k.last[name]; ok {
+			nearest = max(nearest, at)
+		}
+	}
+	return nearest
+}
+
+func (k *kitPass) isOpen(name string) bool { return k.place(name) >= 0 }
+
+func (k *kitPass) topName() string {
+	if n := len(k.open); n > 0 {
+		return k.open[n-1].name
+	}
+	return ""
+}
+
+// endBefore ends the elements that the start tag ends in a browser.
+func (k *kitPass) endBefore(name string) {
+	switch {
+	case (name == "a" || name == "button" || name == "nobr") && k.isOpen(name), // It ends the outer one.
+		headings[name] && headings[k.topName()], // It ends the outer one.
+		name == "table" && k.isOpen("p"),        // It ends the p only in a page with a doctype.
+		name != "option" && k.isOpen("select"),  // Not the same in each browser.
+		strays[name]:
+		k.lost = true
 	}
 
+	if at := k.place("p"); at >= 0 && pBlocks[name] {
+		k.closeTo(at)
+	}
+	switch name {
+	case "li":
+		if at := k.place("li"); at > k.place("menu", "ol", "ul") {
+			k.closeTo(at)
+		}
+	case "dd", "dt":
+		if at := k.place("dd", "dt"); at > k.place("dl") {
+			k.closeTo(at)
+		}
+	case "option":
+		if at := k.place("option"); at >= 0 {
+			k.closeTo(at)
+		}
+	}
+	if holders := tableParts[name]; holders != nil {
+		k.closeTo(k.place(holders...) + 1)
+	} else if onlyParts[k.topName()] {
+		k.lost = true // A browser puts the element before the table.
+	}
+}
+
+// end closes the nearest open element with the name, and each one inside it.
+func (k *kitPass) end(name string) {
+	if at := k.place(name); at >= 0 {
+		k.closeTo(at)
+	} else if tableParts[name] != nil || headings[name] {
+		// It can end a tr or a tbody that has no tag, or a heading of another level.
+		k.lost = true
+	}
+}
+
+// closeTo ends the open elements from this place on. Each one inside the first
+// must be an element that needs no end tag there.
+func (k *kitPass) closeTo(at int) {
+	for i := at + 1; i < len(k.open); i++ {
+		if !parents[k.open[i].name][k.open[i-1].name] {
+			k.lost = true
+		}
+	}
+	for len(k.open) > at {
+		k.pop()
+	}
+}
+
+// pop ends the last open element, gives its facts to the elements outside it,
+// and judges it.
+func (k *kitPass) pop() {
+	at := len(k.open) - 1
+	e := k.open[at]
+	k.open = k.open[:at]
+	if e.same >= 0 {
+		k.last[e.name] = e.same
+	} else {
+		delete(k.last, e.name)
+	}
+	if e.words {
+		if at > 0 {
+			k.open[at-1].words = true
+		}
+		if e.figure >= 0 {
+			figure := &k.open[e.figure]
+			figure.hasClaim = figure.hasClaim || e.claim
+			figure.hasSource = figure.hasSource || e.source
+		}
+		if e.step >= 0 && e.stepWd {
+			k.open[e.step].stepNamed = true
+		}
+	}
+	if k.lost {
+		return
+	}
+	if e.state != "" && !e.words {
+		k.states.add(quote(e.state), " has no word")
+	}
+	if e.stepState != "" && !e.stepNamed {
+		k.states.add(quote(e.stepState), " has no word")
+	}
+	if e.number > 0 && e.hasData && !e.hasClaim {
+		k.claims.add(fmt.Sprintf("figure %d", e.number))
+	}
+	// A flow has a key and no source line: it shows no measured data.
+	if e.number > 0 && !e.hasSource && !e.isFlow {
+		k.sources.add(fmt.Sprintf("figure %d", e.number))
+	}
+}
+
+func (k *kitPass) faults() []fault {
+	if k.tooDeep {
+		return []fault{{"house-link", fmt.Sprintf("The lint cannot read the page: it has more than %d elements inside each other. Write the end tag of each element.", maxDepth)}}
+	}
 	var faults []fault
-	if !linked {
+	if !k.linked {
 		faults = append(faults, fault{"house-link", noHouseLink})
 	}
 	add := func(rule string, found named, format string) {
@@ -133,102 +488,72 @@ func kitFaults(doc *html.Node) []fault {
 			faults = append(faults, fault{rule, fmt.Sprintf(format, strings.Join(found, ", "))})
 		}
 	}
-	add("own-style", styles, "The page has its own style (%s). Remove it: the kit styles each piece, and the only stylesheet is "+kitCSS+".")
-	add("own-script", scripts, "The page has its own script (%s). Remove it and use a piece of the kit: tabs, a segmented control, rows or a table that sorts. A page that needs its own program is not an artifact page.")
-	add("unknown-class", classes, "The kit does not have these classes: %s. Use the classes of its pieces, or remove the class.")
-	add("figure-claim", claims, `A figure has no claim (%s). Put the finding, with its numbers, in <figcaption class="claim">. If the figure has no data, set data-load="empty" or data-load="failed" on it.`)
-	add("figure-source", sources, `A figure has no source line (%s). Put the source, the metric, the units and the dates in <p class="source">, the last part of the figure.`)
-	add("state-word", states, `A state is a mark of the kit and its word, such as <span class="state" data-state="failed">Failed</span> (%s). Write the word, and use one of these values: `+strings.Join(kitWords.states, ", ")+".")
+	add("own-style", k.styles, "The page has its own style (%s). Remove it: the kit styles each piece, and the only stylesheet is "+kitCSS+". A cell with a number has the class num. The kit also makes each drawing: put the data in a table with data-chart, or write a list with the class flow.")
+	add("own-script", k.scripts, "The page has its own script (%s). Remove it and use a piece of the kit: tabs, a segmented control, rows or a table that sorts. A page that needs its own program is not an artifact page.")
+	add("unknown-class", k.classes, "The kit does not have these classes: %s. Use the classes of its pieces, or remove the class.")
+	add("figure-claim", k.claims, `A figure has no claim (%s). Put the finding, with its numbers, in <figcaption class="claim">. If the figure has no data, set data-load="empty" or data-load="failed" on it.`)
+	add("figure-source", k.sources, `A figure has no source line (%s). Put the source, the metric, the units and the dates in <p class="source">, the last part of the figure.`)
+	add("state-word", k.states, `A state is a mark of the kit and its word, such as <span class="state" data-state="failed">Failed</span> (%s). Write the word, and use one of these values: `+strings.Join(kitWords.states, ", ")+".")
 	return faults
 }
 
-// hasStateWord reports whether an element with a data-state has the word of
-// its mark. A step has the word in its .step-state. Only a .state and a step
-// have a mark.
-func hasStateWord(n *html.Node) bool {
-	if hasClass(n, "state") {
-		return hasWords(n)
+// isHouseFile reports whether the address is a house file, with or without the
+// host of the artifacts. A query or a fragment changes no file.
+func isHouseFile(address, path string) bool {
+	address = strings.TrimPrefix(strings.TrimSpace(address), artifactHost)
+	if end := strings.IndexAny(address, "?#"); end >= 0 {
+		address = address[:end]
 	}
-	if n.Data == "li" && n.Parent != nil && hasClass(n.Parent, "steps") {
-		return holds(n, wordsIn("step-state"))
-	}
-	return true
+	return address == path
 }
 
-func isFigure(n *html.Node) bool { return n.Data == "figure" && hasClass(n, "figure") }
-
-func isStylesheet(link *html.Node) bool {
-	return slices.Contains(strings.Fields(strings.ToLower(attr(link, "rel"))), "stylesheet")
-}
-
-// isHouseFile reports whether the attribute is the URL of a house file, with
-// or without the host of the artifacts. A query or a fragment changes no file.
-func isHouseFile(n *html.Node, key, path string) bool {
-	url := strings.TrimPrefix(strings.TrimSpace(attr(n, key)), artifactHost)
-	if end := strings.IndexAny(url, "?#"); end >= 0 {
-		url = url[:end]
-	}
-	return url == path
-}
-
-// holds reports whether an element inside n passes the test. A figure inside n
-// has parts of its own, so it does not count.
-func holds(n *html.Node, test func(*html.Node) bool) bool {
-	for c := range n.ChildNodes() {
-		if c.Type == html.ElementNode && !isFigure(c) && (test(c) || holds(c, test)) {
+// isProgram reports whether a browser runs the address as a program. It drops
+// spaces and control characters before the address, and tabs and line breaks in
+// each place.
+func isProgram(address []byte) bool {
+	rest := "javascript:"
+	for _, c := range address {
+		if c == '\t' || c == '\n' || c == '\r' || c <= ' ' && len(rest) == len("javascript:") {
+			continue
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != rest[0] {
+			return false
+		}
+		if rest = rest[1:]; rest == "" {
 			return true
 		}
 	}
 	return false
 }
 
-func wordsIn(class string) func(*html.Node) bool {
-	return func(n *html.Node) bool { return hasClass(n, class) && hasWords(n) }
-}
-
-// hasWords reports whether the text of n has a letter or a digit.
-func hasWords(n *html.Node) bool {
-	for c := range n.Descendants() {
-		if c.Type == html.TextNode && strings.ContainsFunc(c.Data, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasClass(n *html.Node, class string) bool {
-	return slices.Contains(strings.Fields(attr(n, "class")), class)
-}
-
-func hasAttr(n *html.Node, key string) bool {
-	return slices.ContainsFunc(n.Attr, func(a html.Attribute) bool { return a.Key == key })
-}
-
-// attr returns the first value of the attribute, as a browser does.
-func attr(n *html.Node, key string) string {
-	for _, a := range n.Attr {
-		if a.Key == key {
-			return a.Val
-		}
-	}
-	return ""
-}
-
-// named holds up to maxNamed distinct items, in the order of the page.
+// named holds up to maxNamed distinct items.
 type named []string
 
-func (n *named) add(item string) {
-	if len(*n) < maxNamed && !slices.Contains(*n, item) {
+func (n *named) add(parts ...string) {
+	if len(*n) == maxNamed {
+		return
+	}
+	if item := strings.Join(parts, ""); !slices.Contains(*n, item) {
 		*n = append(*n, item)
 	}
 }
 
 // clip keeps a name from the page short in the answer.
 func clip(s string) string {
-	if r := []rune(s); len(r) > 60 {
-		return string(r[:60]) + "…"
+	const most = 60
+	count := 0
+	for i := range s {
+		if count == most {
+			return s[:i] + "…"
+		}
+		count++
 	}
 	return s
 }
 
 func quote(s string) string { return fmt.Sprintf("%q", clip(s)) }
+
+func tagName(name string) string { return "<" + clip(name) + ">" }

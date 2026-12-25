@@ -11,9 +11,9 @@ import (
 
 // The lint finds the faults of an HTML page that leaves the house design
 // system, so the model can fix the page and put it again. LintMode says what a
-// fault does. The rules here are for each house. They use string and regular
-// expression checks only, so they can miss a case or find a fault in an
-// acceptable one. The rules of kit_lint.go are for a page of house-3.
+// fault does. The rules here use string and regular expression checks only, so
+// they can miss a case or find a fault in an acceptable one. A page of house-3
+// gets the rules of kit_lint.go, and of these the old-house and emoji rules.
 
 // LintMode says what put does with an HTML page that has a fault. The zero
 // value is LintWarn.
@@ -48,6 +48,15 @@ func (e lintError) Error() string {
 		lines = append(lines, f.rule+": "+f.text)
 	}
 	return strings.Join(append(lines, "Fix the page and put it again."), "\n")
+}
+
+// texts are the warnings of LintWarn.
+func (e lintError) texts() []string {
+	var texts []string
+	for _, f := range e {
+		texts = append(texts, f.text)
+	}
+	return texts
 }
 
 func (e lintError) rules() []string {
@@ -101,37 +110,33 @@ const maxNamed = 5
 const (
 	noHouseLink = `The page does not link the house stylesheet. Keep the <link rel="stylesheet" href="/_lib/house-N.css"> tag from the template tool's page.`
 
-	// The fix texts for a page of an older house, then for a page of the kit.
-	emojiText      = "The page contains emoji (%s). Use Lucide icons (<i data-lucide=\"name\"></i>) or words."
-	emojiTextKit   = "The page contains emoji (%s). Use a word or a state mark."
-	paletteText    = "A :root rule sets its own colour variables (%s). Remove them and use the house palette, such as var(--bg), var(--text) and var(--accent)."
-	paletteTextKit = "A :root rule sets its own colour variables (%s). Remove them: the kit colours the page."
-	colourText     = "The page sets its own colours (%s). Remove them: the house files colour the page, diagrams and charts. In CSS use a house token with no fallback, such as var(--muted); in a chart set no color, and mark one bar with opacity."
-	colourTextKit  = "The page sets its own colours (%s). Remove them: the kit colours the page, its figures and its charts."
+	emojiText    = "The page contains emoji (%s). Use Lucide icons (<i data-lucide=\"name\"></i>) or words."
+	emojiTextKit = "The page contains emoji (%s). Use a word or a state mark."
 )
 
-// lintHTML returns the texts of the faults of one HTML page.
-func lintHTML(page string) []string {
-	var texts []string
-	for _, f := range lintPage(page) {
-		texts = append(texts, f.text)
-	}
-	return texts
+// lintPage returns the faults of one HTML page. A panic in the lint is a fault
+// too, so put always has an answer.
+func lintPage(page string) []fault {
+	return guard(func() []fault { return findFaults(page) })
 }
 
-// lintPage returns the faults of one HTML page.
-func lintPage(page string) []fault {
-	var faults []fault
-	emojiFix, paletteFix, colourFix := emojiText, paletteText, colourText
-	kit, err := kitPage(page)
-	switch {
-	case err != nil:
-		faults = append(faults, fault{"house-link", fmt.Sprintf("The lint cannot read the page (%v). Use fewer elements inside each other.", err)})
-	case kit != nil:
-		faults = kitFaults(kit)
-		emojiFix, paletteFix, colourFix = emojiTextKit, paletteTextKit, colourTextKit
-	case !houseLink.MatchString(page):
-		faults = append(faults, fault{"house-link", noHouseLink})
+func guard(find func() []fault) (faults []fault) {
+	defer func() {
+		if recover() != nil {
+			faults = []fault{{"house-link", "The lint cannot read the page. Start again from the template tool's page."}}
+		}
+	}()
+	return find()
+}
+
+func findFaults(page string) []fault {
+	faults, kit := lintKit(page)
+	emojiFix := emojiTextKit
+	if !kit {
+		emojiFix = emojiText
+		if !houseLink.MatchString(page) {
+			faults = append(faults, fault{"house-link", noHouseLink})
+		}
 	}
 	if old := staleHouse(page); len(old) > 0 {
 		faults = append(faults, fault{"old-house", fmt.Sprintf("The page links an old house version (%s); the newest is house-%d. Call the template tool and copy its link and script tags exactly.", strings.Join(old, ", "), newestHouse)})
@@ -139,11 +144,16 @@ func lintPage(page string) []fault {
 	if found := emoji(page); len(found) > 0 {
 		faults = append(faults, fault{"emoji", fmt.Sprintf(emojiFix, strings.Join(found, " "))})
 	}
+	if kit {
+		// The kit rules leave no place for a colour, and these two rules also
+		// find a colour that a page shows as code.
+		return faults
+	}
 	if names := rootPalette(page); len(names) > 0 {
-		faults = append(faults, fault{"own-palette", fmt.Sprintf(paletteFix, strings.Join(names, ", "))})
+		faults = append(faults, fault{"own-palette", fmt.Sprintf("A :root rule sets its own colour variables (%s). Remove them and use the house palette, such as var(--bg), var(--text) and var(--accent).", strings.Join(names, ", "))})
 	}
 	if found := colourLiterals(page); len(found) > 0 {
-		faults = append(faults, fault{"own-colour", fmt.Sprintf(colourFix, strings.Join(found, ", "))})
+		faults = append(faults, fault{"own-colour", fmt.Sprintf("The page sets its own colours (%s). Remove them: the house files colour the page, diagrams and charts. In CSS use a house token with no fallback, such as var(--muted); in a chart set no color, and mark one bar with opacity.", strings.Join(found, ", "))})
 	}
 	return faults
 }

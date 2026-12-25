@@ -148,21 +148,20 @@ func (s *Store) Put(ctx context.Context, a PutArgs) (PutResult, error) {
 	} else if !utf8.Valid(body) {
 		return PutResult{}, &ParamError{"content", "must be UTF-8 text for this extension"}
 	}
-	isPage := strings.HasPrefix(ct, "text/html")
-	if isPage && s.Lint == LintBlock {
-		if faults := lintPage(string(body)); len(faults) > 0 {
-			return PutResult{}, lintError(faults)
-		}
+	// The lint runs before the storage call in each mode, so a page that breaks
+	// the lint is never stored with no answer.
+	var faults lintError
+	if strings.HasPrefix(ct, "text/html") {
+		faults = lintPage(string(body))
+	}
+	if s.Lint == LintBlock && len(faults) > 0 {
+		return PutResult{}, faults
 	}
 	key := prefix + a.Path
 	if err := s.S3.Put(ctx, key, body, ct); err != nil {
 		return PutResult{}, err
 	}
-	res := PutResult{URL: s.BaseURL + "/" + key, Path: a.Path, Bytes: len(body), ContentType: ct}
-	if isPage && s.Lint != LintBlock {
-		res.Warnings = lintHTML(string(body))
-	}
-	return res, nil
+	return PutResult{URL: s.BaseURL + "/" + key, Path: a.Path, Bytes: len(body), ContentType: ct, Warnings: faults.texts()}, nil
 }
 
 // Listed is one artifact in a list answer.

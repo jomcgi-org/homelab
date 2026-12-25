@@ -1,12 +1,15 @@
 package artifacts
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +27,9 @@ func kitPageWith(body string) string {
 	return `<!doctype html><html lang="en"><head><title>Plain</title>` + kitLink + kitScript +
 		`</head><body><main class="page">` + body + `</main></body></html>`
 }
+
+// lintHTML returns the warnings of LintWarn, for the tests of the old rules.
+func lintHTML(page string) []string { return lintError(lintPage(page)).texts() }
 
 func rulesOf(page string) []string { return lintError(lintPage(page)).rules() }
 
@@ -53,22 +59,70 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"own-palette", house2, `<style>:root{--bg:#000}</style>`, `<style>:root{--gap:4px}</style>`},
 		{"own-colour", house2, `<p style="color:#fff">x</p>`, `<p style="color:var(--muted)">x</p>`},
 
-		{"own-style", kit, `<style>p{margin:0}</style>`, `<p>A style</p>`},
+		// E: the link of the kit is one that a browser applies.
+		{"house-link", same, `<link rel="alternate stylesheet" href="/_lib/house-3.css">`, `<link rel=" Stylesheet " href="/_lib/house-3.css?v=1">`},
+		{"house-link", same, `<link rel="stylesheet" media="print" href="/_lib/house-3.css">`, `<link rel="stylesheet" href="/_lib/house&#45;3.css">`},
+		{"house-link", same, `<link rel="stylesheet" disabled href="/_lib/house-3.css">`, `<link rel="stylesheet" title="x" href="/_lib/house-3.css">`},
+		{"house-link", same, `<template>` + kitLink + `</b></template>`, `<template></template>` + kitLink},
+		{"unknown-class", same, `<link rel="stylesheet" href="/_lib/house&#45;3.css"><p class="tile">x</p>`, `<!-- ` + kitLink + ` --><link rel="stylesheet" href="/_lib/house-2.css"><p class="tile">x</p>`},
+
+		// D: each way to a look.
+		{"own-style", kit, `<style>p{margin:0}</style>`, `<p>&lt;style&gt;p{color:#fff}&lt;/style&gt;</p>`},
 		{"own-style", kit, `<p style="margin:0">x</p>`, `<p data-style="margin:0">x</p>`},
 		{"own-style", kit, `<link rel="stylesheet" href="/_lib/house-2.css">`, `<link rel="stylesheet" href="/_lib/house-3.css">`},
-		{"own-style", kit, `<noscript><style>p{margin:0}</style></noscript>`, `<noscript><p>x</p></noscript>`},
+		{"own-style", kit, `<svg viewBox="0 0 9 9">` + strings.Repeat(`<path d="M0 0"/>`, 600) + `</svg>`, `<table class="table" data-chart="bars"></table>`},
+		{"own-style", kit, `<math><mi>x</mi></math>`, `<p>x</p>`},
+		{"own-style", kit, `<font>x</font>`, `<span>x</span>`},
+		{"own-style", kit, `<center>x</center>`, `<div>x</div>`},
+		{"own-style", kit, `<marquee>x</marquee>`, `<p>x</p>`},
+		{"own-style", kit, `<blink>x</blink>`, `<strong>x</strong>`},
+		{"own-style", kit, `<big>x</big>`, `<em>x</em>`},
+		{"own-style", kit, `<tt>x</tt>`, `<code>x</code>`},
+		{"own-style", kit, `<strike>x</strike>`, `<del>x</del>`},
+		{"own-style", kit, `<basefont size="5">`, `<p>x</p>`},
+		{"own-style", kit, `<table class="table"><tr><td align="right">1</td></tr></table>`, `<table class="table"><tr><td class="num">1</td></tr></table>`},
+		{"own-style", kit, `<table class="table" width="90%"></table>`, `<img src="a.png" alt="A" width="90" height="40">`},
+		{"own-style", kit, `<hr height="9">`, `<hr>`},
+		{"own-style", kit, `<p VALIGN=top nowrap>x</p>`, `<p title="valign">x</p>`},
+
+		// C: each way to a program.
 		{"own-script", kit, `<script>go()</script>`, `<script src="/_lib/house-3.js"></script>`},
 		{"own-script", kit, `<script type="application/json">{}</script>`, `<!-- <script>go()</script> -->`},
+		{"own-script", kit, `<template><script>go()</script></template>`, `<template><p>x</p></template>`},
+		{"own-script", kit, `<select><title><script>go()</script></title></select>`, `<select><option>A<option>B</select>`},
 		{"own-script", kit, `<button class="btn" ONCLICK=go()>Go</button>`, `<button class="btn" data-on="1">Go</button>`},
-		{"unknown-class", same, `<link rel="stylesheet" href="/_lib/house-3.css?v=1"><p class="tile">x</p>`, `<link rel="stylesheet" href="/_lib/house-3.css?v=1"><p class="lede">x</p>`},
+		{"own-script", kit, `<iframe srcdoc="x"></iframe>`, `<p>&lt;iframe&gt;</p>`},
+		{"own-script", kit, `<object data="x"></object>`, `<img src="x" alt="X">`},
+		{"own-script", kit, `<embed src="x">`, `<img src="x" alt="X">`},
+		{"own-script", kit, `<applet></applet>`, `<div></div>`},
+		{"own-script", kit, `<portal src="x"></portal>`, `<a href="x">x</a>`},
+		{"own-script", kit, `<frame src="x">`, `<a href="x">x</a>`},
+		{"own-script", kit, `<noscript><style>p{margin:0}</style></noscript>`, `<p>x</p>`},
+		{"own-script", kit, `<meta http-equiv="refresh" content="0;url=x">`, `<meta name="description" content="x">`},
+		{"own-script", kit, `<base href="https://example.com/">`, `<a href="https://example.com/">x</a>`},
+		{"own-script", kit, "<a href=' \x01Java\tScr&#10;ipt:go()'>x</a>", `<a href="https://example.com/javascript:">x</a>`},
+		{"own-script", kit, `<form action="javascript:go()"></form>`, `<form action="/javascript"></form>`},
+		{"own-script", kit, `<button formaction="javascript:go()">x</button>`, `<button value="javascript:go()">x</button>`},
+		{"own-script", kit, `<a xlink:href="javascript:go()">x</a>`, `<a href="java script:go()">x</a>`},
+
 		{"unknown-class", kit, `<p class="lede tile">x</p>`, `<p class="lede">x</p>`},
+
+		// F: each figure, with or without the class.
 		{"figure-claim", kit, `<figure class="figure">` + source + `</figure>`, `<figure class="figure">` + claim + source + `</figure>`},
 		{"figure-claim", kit, `<figure class="figure"><figcaption class="claim">&nbsp;</figcaption>` + source + `</figure>`, `<figure class="figure" data-load="failed">` + source + `</figure>`},
+		{"figure-claim", kit, `<figure>` + source + `</figure>`, `<figure>` + claim + source + `</figure>`},
+		{"figure-claim", kit, `<figure data-load="">` + source + `</figure>`, `<figure data-load="empty">` + source + `</figure>`},
+		{"figure-claim", kit, `<figure data-load="done">` + source + `</figure>`, `<figure data-load="loading">` + source + `</figure>`},
+		{"figure-claim", kit, `<figure>` + source + `<figure>` + claim + source + `</figure></figure>`, `<figure>` + claim + source + `<figure>` + claim + source + `</figure></figure>`},
 		{"figure-source", kit, `<figure class="figure">` + claim + `<table class="table"></table></figure>`, `<figure class="figure">` + claim + `<ol class="flow"></ol></figure>`},
-		{"figure-source", kit, `<figure class="figure">` + claim + `<p class="source"><!-- later --></p></figure>`, `<figure class="figure">` + claim + `<div>` + source + `</div></figure>`},
-		{"state-word", kit, `<span class="state" data-state="broken">Broken</span>`, `<span class="state" data-state="failed">Failed</span>`},
+		{"figure-source", kit, `<figure>` + claim + `<p class="source"><!-- later --></p></figure>`, `<figure>` + claim + `<div>` + source + `</div></figure>`},
+		{"figure-source", kit, `<figure>` + claim + `<table><tr><td>1<tr><td>2</table></figure>`, `<figure>` + claim + `<table><tr><td>1<tr><td>2</table>` + source + `</figure>`},
+
+		// B: a state and a step only.
+		{"state-word", kit, `<span class="state" data-state="waiting">Waiting</span>`, `<ul class="rows"><li class="row" data-state="waiting"></li></ul>`},
 		{"state-word", kit, `<span class="state" data-state="failed" aria-label="Failed"></span>`, `<span class="state">12 min old</span>`},
-		{"state-word", kit, `<ol class="steps"><li data-state="done"><h3>Build</h3></li></ol>`, `<ol class="steps"><li data-state="done"><h3>Build</h3><span class="step-state">Done</span></li></ol>`},
+		{"state-word", kit, `<ol class="steps"><li data-state="late"><span class="step-state">Late</span></li></ol>`, `<ol><li data-state="late">x</li></ol>`},
+		{"state-word", kit, `<ol class="steps"><li data-state="done"><h3>Build</h3></ol>`, `<ol class="steps"><li data-state="done"><h3>Build</h3><span class="step-state">Done</span></ol>`},
 	} {
 		oneFault(t, c.page(c.bad), c.rule)
 		if faults := lintPage(c.page(c.good)); len(faults) != 0 {
@@ -86,28 +140,110 @@ func TestAKitFaultNamesWhatWasFound(t *testing.T) {
 	if !strings.Contains(text, "classes: a, b, c, d, e.") {
 		t.Errorf("text %q", text)
 	}
-	text = oneFault(t, kitPageWith(`<p data-state="`+strings.Repeat("x\n", 90)+`">x</p>`), "state-word")
-	if strings.Contains(text, "\n") || len(text) > 500 {
+	text = oneFault(t, kitPageWith(`<p class="state" data-state="`+strings.Repeat("x\n", 90)+`">x</p>`), "state-word")
+	if strings.Contains(text, "\n") || len(text) > 600 {
 		t.Errorf("text %q", text)
 	}
 }
 
-// The kit has no icon library and none of the house-2 tokens.
-func TestOldRulesNameNoOldPartOnAKitPage(t *testing.T) {
-	faults := lintPage(kitPageWith("<style>:root{--bg:#000} p{color:#fff}</style>\U0001F680"))
-	if got := strings.Join(lintError(faults).rules(), " "); got != "own-style emoji own-palette own-colour" {
-		t.Errorf("rules %s", got)
+// The kit has no icon library.
+func TestTheEmojiTextOfAKitPageNamesNoIcon(t *testing.T) {
+	if text := oneFault(t, kitPageWith("\U0001F680"), "emoji"); strings.Contains(text, "ucide") {
+		t.Errorf("text %q", text)
 	}
-	for _, f := range faults {
-		if strings.Contains(f.text, "var(--") || strings.Contains(f.text, "ucide") {
-			t.Errorf("%s: %q", f.rule, f.text)
+}
+
+// The two colour rules do not read a kit page. Each place where they find a
+// colour is a fault of another rule there.
+func TestAKitPageHasNoPlaceForAColour(t *testing.T) {
+	for part, rule := range map[string]string{
+		`<style>:root{--bg:#000} p{color:#fff}</style>`:                         "own-style",
+		`<p style="color:#fff">x</p>`:                                           "own-style",
+		`<svg><rect fill="#fff"/></svg>`:                                        "own-style",
+		`<table bgcolor="#ffffff"></table>`:                                     "own-style",
+		`<p color="#ffffff">x</p>`:                                              "own-style",
+		`<script type="application/json">{"mark":{"color":"#ffffff"}}</script>`: "own-script",
+		"<pre class=\"mermaid\">\nstyle A fill:#ffffff\n</pre>":                 "unknown-class",
+	} {
+		if rules := rulesOf(housePage + part); len(rules) == 0 {
+			t.Errorf("house-2: no colour fault for %s", part)
 		}
+		oneFault(t, kitPageWith(part), rule)
+	}
+	code := `<pre class="code">&lt;p style="color:#fff"&gt; fill="#ffffff" :root{--bg:#000}</pre>`
+	if rules := rulesOf(kitPageWith(code)); len(rules) != 0 {
+		t.Errorf("rules %q for a colour that is code", rules)
+	}
+}
+
+// A browser shows the words of each part, or can show them, though the tags are
+// in a wrong order. So the lint finds no fault in the content.
+func TestTagsInAWrongOrderMakeNoFault(t *testing.T) {
+	failed := `<span class="state" data-state="failed">`
+	for _, body := range []string{
+		`<figure><b><figcaption class="claim"></b>Words</figcaption>` + source + `</figure>`,
+		`<figure><span><figcaption class="claim"></span>Words</figcaption>` + source + `</figure>`,
+		`<figure><span><figure></span>` + source + `</figure>` + claim + source + `</figure>`,
+		`<figure>` + source + `<table><tr><td><figure>` + claim + source + `<td></table>` + claim + `</figure>`,
+		`<figure>` + source + `<table><tr><td><figure><td>` + claim + source,
+		`<div><table><tr><td class="state" data-state="failed"></div>Failed</td></tr></table></div>`,
+		`<div><td class="state" data-state="failed"></td></div>`,
+		`<p class="state" data-state="failed"></body>Failed`,
+		`<b>` + failed + `</b>Failed</span>`,
+		`<ol class="steps"><li data-state="done"><b></li><span class="step-state">Done</span></b></ol>`,
+		`<ul><li>` + failed + `<ul></li>Failed</ul></span></ul>`,
+		`<template><figure></figure>` + failed + `</span></template>`,
+		`</p></div></main>` + failed + `Failed</span>`,
+	} {
+		if rules := rulesOf(kitPageWith(body)); len(rules) != 0 {
+			t.Errorf("rules %q for %s", rules, body)
+		}
+	}
+}
+
+// Each page has an element with no end tag where HTML makes that tag optional.
+func TestAnOptionalEndTagHidesNoFault(t *testing.T) {
+	failed := `<span class="state" data-state="failed"></span>`
+	for _, before := range []string{
+		`<p>x`,
+		`<ul><li>x<li>x</ul>`,
+		`<ul><li><p>x</ul>`,
+		`<dl><dt>x<dd>x<dt>x<dd><p>x</dl>`,
+		`<table><caption>x</caption><thead><tr><th>x<tbody><tr><td>x<td><p>x<tr><td>x</table>`,
+		`<select><option>x<option>x</select>`,
+	} {
+		if rules := rulesOf(kitPageWith(before + "<div>" + failed + "</div>")); !slices.Equal(rules, []string{"state-word"}) {
+			t.Errorf("rules %q after %s", rules, before)
+		}
+	}
+}
+
+func TestADeepPage(t *testing.T) {
+	deep := strings.Repeat("<div>", maxDepth+1)
+	for _, page := range []string{kitLink + deep, deep + kitLink, deep + strings.Repeat("</div>", maxDepth+1) + kitLink} {
+		if faults := lintPage(page); len(faults) != 1 || !strings.HasPrefix(faults[0].text, "The lint cannot read the page") {
+			t.Errorf("faults %q", faults)
+		}
+	}
+	if rules := rulesOf(housePage + deep); len(rules) != 0 {
+		t.Errorf("house-2: rules %q", rules)
+	}
+	open := kitPageWith(strings.Repeat("<p>x<br><ul><li>x<li>x</ul><table><tr><td>x<tr><td>x</table>", maxDepth))
+	if rules := rulesOf(open); len(rules) != 0 {
+		t.Errorf("optional end tags: rules %q", rules)
+	}
+}
+
+func TestAPanicIsAFault(t *testing.T) {
+	faults := guard(func() []fault { panic("boom") })
+	if len(faults) != 1 || !strings.HasPrefix(faults[0].text, "The lint cannot read the page") || strings.Contains(faults[0].text, "boom") {
+		t.Errorf("faults %q", faults)
 	}
 }
 
 func TestAPageOfHouse2GetsNoKitRule(t *testing.T) {
 	page := housePage + `<!-- /_lib/house-3.css --><pre>&lt;link href="/_lib/house-3.css"&gt;</pre>
-<script>go()</script><p class="tile" style="margin:0" onclick="go()">x</p>
+<script>go()</script><p class="tile" style="margin:0" onclick="go()">x</p><iframe></iframe><svg></svg>
 <figure class="figure"></figure><span data-state="broken"></span>`
 	if rules := rulesOf(page); len(rules) != 0 {
 		t.Errorf("rules %q", rules)
@@ -118,7 +254,7 @@ func TestAPageOfHouse2GetsNoKitRule(t *testing.T) {
 func TestThePagesOfTheKitHaveNoFault(t *testing.T) {
 	paths := strings.Fields(os.Getenv("KIT_PAGES"))
 	if len(paths) == 0 {
-		t.Skip("KIT_PAGES is set only under Bazel")
+		t.Fatal("KIT_PAGES names no page; the BUILD file sets it")
 	}
 	for _, path := range paths {
 		file, err := os.ReadFile(filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), path))
@@ -126,8 +262,8 @@ func TestThePagesOfTheKitHaveNoFault(t *testing.T) {
 			t.Fatal(err)
 		}
 		page := strings.ReplaceAll(string(file), "/_lib/kit.", "/_lib/house-3.")
-		if doc, err := kitPage(page); doc == nil {
-			t.Errorf("%s does not link the kit (%v)", path, err)
+		if _, kit := lintKit(page); !kit {
+			t.Errorf("%s does not link the kit", path)
 		}
 		for _, f := range lintPage(page) {
 			t.Errorf("%s: %s: %s", path, f.rule, f.text)
@@ -167,7 +303,7 @@ func TestBlockStoresNoPageWithAFault(t *testing.T) {
 	}
 
 	bad := kitPageWith(`<style>:root{--bg:#000} p{color:#fff}</style><script>go()</script><p class="tile">` + "\U0001F680" +
-		`</p><figure class="figure"></figure><p data-state="broken"></p><script src="/_lib/house-1.js"></script>`)
+		`</p><figure class="figure"></figure><p class="state" data-state="broken"></p><script src="/_lib/house-1.js"></script>`)
 	faults := lintPage(bad)
 	text, res := put("a.html", bad)
 	if res["isError"] != true || res["structuredContent"] != nil || calls.Load() != 0 {
@@ -177,7 +313,7 @@ func TestBlockStoresNoPageWithAFault(t *testing.T) {
 		t.Error("the file from before did not stay")
 	}
 	lines := strings.Split(text, "\n")
-	if len(faults) != 10 || len(lines) != len(faults)+2 || lines[0] != "The page was not stored." ||
+	if len(faults) != 8 || len(lines) != len(faults)+2 || lines[0] != "The page was not stored." ||
 		lines[len(lines)-1] != "Fix the page and put it again." {
 		t.Fatalf("%d faults, answer %q", len(faults), text)
 	}
@@ -209,23 +345,85 @@ func TestParseLintMode(t *testing.T) {
 	}
 }
 
-// One run in time passes, so another test on the runner does not fail this one.
-func TestALargePageIsLintedInTime(t *testing.T) {
-	const limit = 50 * time.Millisecond
-	item := `<li class="row"><p class="row-title">` + strings.Repeat("a word ", 9) + "</p></li>\n"
-	page := kitPageWith(`<ul class="rows">` + strings.Repeat(item, 2500) + `</ul>`)
-	if len(page) < 256<<10 {
-		t.Fatalf("the page has %d bytes", len(page))
-	}
+// fastest returns the shortest of a few runs, so another test on the runner
+// does not fail a limit. It stops at the first run under the limit.
+func fastest(limit time.Duration, run func()) time.Duration {
 	best := time.Hour
-	for run := 0; run < 20 && best > limit; run++ {
+	for n := 0; n < 20 && best > limit; n++ {
 		start := time.Now()
-		if rules := rulesOf(page); len(rules) != 0 {
-			t.Fatalf("rules %q", rules)
-		}
+		run()
 		best = min(best, time.Since(start))
 	}
-	if best > limit {
-		t.Errorf("the lint took %v, want under %v", best, limit)
+	return best
+}
+
+func TestALargePageIsLintedInTime(t *testing.T) {
+	const limit = 50 * time.Millisecond
+	fill := strings.Repeat("a word ", 6)
+	css := strings.Repeat(".note { color: var(--muted); margin: 0 1rem; }\n", 200)
+	spec := strings.Repeat(`{"k":"#123","n":1},`, 500) + `{"k":"a","n":2}`
+	for name, page := range map[string]string{
+		"house-2": housePage + "<style>" + css + `</style><pre class="mermaid">` + strings.Repeat("A --> B\n", 500) +
+			`</pre><script type="application/json">{"data":{"values":[` + spec + `]},"mark":"bar"}</script>` +
+			strings.Repeat(`<li class="row"><p class="note">`+fill+"</p></li>\n", 3200),
+		"kit": kitPageWith(strings.Repeat(`<figure class="figure">`+claim+`<ul class="rows"><li class="row" data-state="a">`+
+			`<p class="row-title lede more">`+fill+fill+fill+`</p><span class="state" data-state="failed">Failed</span></li>`+
+			`<li>`+fill+`</li></ul>`+source+"</figure>\n", 625)),
+	} {
+		if elements := strings.Count(page, "</"); len(page) < 256<<10 || elements < 5000 {
+			t.Fatalf("%s: %d bytes and %d elements", name, len(page), elements)
+		}
+		var rules []string
+		best := fastest(limit, func() { rules = rulesOf(page) })
+		if len(rules) != 0 || best > limit {
+			t.Errorf("%s: %v for %d bytes, want under %v; rules %q", name, best, len(page), limit, rules)
+		}
+	}
+}
+
+// Each page is small enough to put, and it cost much time or memory when the
+// lint built a tree.
+func TestAHostilePageHasABound(t *testing.T) {
+	const limit = 500 * time.Millisecond
+	filled := func(start, fill, end string) string {
+		page := kitLink + start
+		return page + strings.Repeat(fill, (MaxBytes-len(page)-len(end))/len(fill)) + end
+	}
+	var formatting, classes, attributes strings.Builder
+	for i := range 400 {
+		fmt.Fprintf(&formatting, "<b id=%d>", i)
+	}
+	for i := 0; classes.Len() < 1<<20; i++ {
+		fmt.Fprintf(&classes, "c%d ", i)
+	}
+	for i := 0; attributes.Len() < 1<<20; i++ {
+		fmt.Fprintf(&attributes, "a%d ", i)
+	}
+	for name, page := range map[string]string{
+		"formatting elements": filled("<p>"+formatting.String(), "<p>x", ""),
+		"nested steps":        filled(strings.Repeat(`<ol class="steps"><li data-state="done">`, 240), "<i></i>", strings.Repeat("</li></ol>", 240)),
+		"classes":             filled(`<p class="`+classes.String()+`">`, "<i></i>", "</p>"),
+		"nested claims":       filled("<figure>"+strings.Repeat(`<div class="claim">`, 480), "<i></i>", strings.Repeat("</div>", 480)+"</figure>"),
+		"end tags":            filled(strings.Repeat("<b>", 500), "</i>", ""),
+		"attributes":          filled("<p "+attributes.String()+">", "<b></b>", "</p>"),
+	} {
+		if len(page) > MaxBytes || len(page) < MaxBytes-100 {
+			t.Fatalf("%s: %d bytes", name, len(page))
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		faults := lintPage(page)
+		runtime.ReadMemStats(&after)
+		if len(faults) == 0 && name != "formatting elements" && name != "end tags" && name != "attributes" {
+			t.Errorf("%s: no fault", name)
+		}
+		best := fastest(limit, func() { lintPage(page) })
+		memory := uint64(32 << 20)
+		if name == "attributes" {
+			memory = 64 << 20 // The tokenizer keeps the names of one tag.
+		}
+		if used := after.TotalAlloc - before.TotalAlloc; best > limit || used > memory {
+			t.Errorf("%s: %v and %d MiB, want under %v and %d MiB", name, best, used>>20, limit, memory>>20)
+		}
 	}
 }
