@@ -146,7 +146,8 @@ A pen is a finger here, and a pen that hovers is a mouse. A pinch zooms the page
 - **One answer.** A page has one answer at a time.
 - **Words.** `p.chart-status` says a held answer to a screen reader, and no peek.
 - **Room.** The box stays in the drawing, beside the hair. The names break into
-  lines when they have no room.
+  lines when they have no room. A text of the drawing that the box covers hides
+  while the answer shows, and so does its leader.
 - **New data.** A held answer stays at its row in a new drawing. A row is the same
   when it has the same name and date. Of rows with one name and date, the first
   stays the first, and the second stays the second. The answer leaves when the

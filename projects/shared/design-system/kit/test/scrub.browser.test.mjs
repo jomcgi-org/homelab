@@ -644,6 +644,27 @@ test("a text that the box must cover hides, and comes back", async () => {
   await page.close();
 });
 
+test("the leader of a name that the box covers hides with the name", async () => {
+  const page = await open({}, HARD["long names in pairs"]);
+  const shown = () =>
+    page.tab.evaluate(() =>
+      [".series-label", ".leader"].map(
+        (kind) =>
+          [...document.querySelectorAll(`.chart-svg ${kind}`)].filter(
+            (element) => getComputedStyle(element).visibility !== "hidden",
+          ).length,
+      ),
+    );
+  assert.deepEqual(await shown(), [2, 2]);
+  await page.plot(0).focus();
+  // The box of the last row stands on the name of the second series.
+  await page.tab.keyboard.press("End");
+  assert.deepEqual(await shown(), [1, 1]);
+  await page.tab.keyboard.press("Escape");
+  assert.deepEqual(await shown(), [2, 2]);
+  await page.close();
+});
+
 test("paper has no answer", async () => {
   const page = await open();
   const [, row] = await page.rows(RANGE);
