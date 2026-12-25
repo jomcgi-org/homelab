@@ -450,6 +450,22 @@ defmodule Mesh.StreamProxyTest do
 
   @tag :tmp_dir
   @tag mtls: :combined
+  test "route updates right after a 502 never kill a reused keep-alive socket", ctx do
+    %{route: route} = router(ctx)
+    client = Module.concat(__MODULE__, KeepAliveClient)
+    start_supervised!({Finch, name: client, pools: %{default: [size: 1, count: 1]}})
+
+    for epoch <- 3..32 do
+      {:ok, _} = RouteSync.put_route(%{route | runtime_ref: nil, route_epoch: epoch}, ctx.opts)
+
+      assert Finch.build(:get, ctx.url <> "/echo", headers(ctx))
+             |> Finch.request!(client)
+             |> Map.fetch!(:status) == 502
+    end
+  end
+
+  @tag :tmp_dir
+  @tag mtls: :combined
   test "a WebSocket upgrade crosses mTLS with the runtime target", ctx do
     router(ctx)
 
