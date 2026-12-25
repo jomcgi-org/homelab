@@ -73,19 +73,6 @@
   /* Diagram layouts are measured with this stack. Keep it apart from the
    * page typeface so a label still fits its node. */
   --font-family-diagram: "Avenir Next", "Segoe UI", system-ui, sans-serif;
-  --font-family-home:
-    "Schibsted Grotesk", "Avenir Next", "Segoe UI", system-ui, sans-serif;
-  --font-family-home-code: ui-monospace, "SF Mono", "Cascadia Mono", monospace;
-  --home-housing: light-dark(#f4f4f4, #22242a);
-  --home-panel-muted: light-dark(#fbfaf6, #1c1e26);
-  --home-edge: light-dark(#c2c1bf, #525359);
-  --home-line: light-dark(#e6e5e3, #313238);
-  --home-green: light-dark(#3d8f5f, #6fbf8d);
-  --home-green-ink: light-dark(#387950, #87c79d);
-  --home-glass: #0e100e;
-  --home-glass-text: #dfe3d2;
-  --home-glass-dim: #8f957f;
-  --home-mask: #000000;
   --portrait-light-0: #151618;
   --portrait-light-1: #4a4a48;
   --portrait-light-2: #8e8d87;
@@ -116,6 +103,40 @@
   --shadow-low: none;
   --shadow-med: none;
   --shadow-high: none;
+  /* The times and the curves of the house kit (motion_test.mjs): it slows down
+   * to its end, and a spring that never passes its end. */
+  --m-press: 90ms;
+  --m-fast: 140ms;
+  --m-base: 200ms;
+  --m-press-scale: 0.97;
+  --e-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --e-spring: linear(
+    0,
+    0.055,
+    0.173,
+    0.31,
+    0.442,
+    0.559,
+    0.657,
+    0.737,
+    0.801,
+    0.85,
+    0.888,
+    0.917,
+    0.939,
+    0.955,
+    0.967,
+    0.976,
+    0.983,
+    0.987,
+    0.991,
+    0.993,
+    0.995,
+    0.997,
+    0.998,
+    0.998,
+    1
+  );
   /* The hub's effort ramp. Marker size and a sheet stroke also encode effort. */
   --hikes-effort-0: #15a34a;
   --hikes-effort-1: #84c91e;

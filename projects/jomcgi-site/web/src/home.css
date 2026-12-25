@@ -1,62 +1,6 @@
-@font-face {
-  font-family: "Schibsted Grotesk";
-  src: url("../hub/preview/fonts/SchibstedGrotesk.ttf") format("truetype");
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-/* Layout copied from the hub home; colours live in palette.css. */
-html:has(.home) {
-  font-size: clamp(16px, 0.5vw + 11px, 19px);
-}
-.home {
-  min-height: 100vh;
-  background: var(--color-background-body);
-  color: var(--color-text-primary);
-  font-family: var(--font-family-home);
-  line-height: 1.55;
-}
-.home,
-.home * {
-  box-sizing: border-box;
-}
-.home a {
-  color: inherit;
-}
-.home .sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-.home .scheme {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  cursor: pointer;
-}
-.home .scheme:focus-visible,
-.home .writing a:focus-visible,
-.home .foot a:focus-visible {
-  outline: 2px solid var(--focus-outline-color);
-  outline-offset: 3px;
-}
-.home .portrait-still {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-}
-.home .print.ready .portrait-still {
-  visibility: hidden;
-}
+/* The home page: the title sheet of the site, after the hero of the house kit
+ * (projects/shared/design-system/kit/src/grammar/hero.css). The times and the
+ * curves are those of the kit too (palette.css, motion_test.mjs). */
 :root[data-home-scheme="light"],
 :root[data-home-scheme="light"] [data-astryx-theme] {
   color-scheme: light;
@@ -67,82 +11,56 @@ html:has(.home) {
 }
 
 .home {
-  padding: 1.6rem clamp(1rem, 4vw, 3rem) 4rem;
-  font-variant-numeric: tabular-nums;
-  /* The controls supply their own tap feedback. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.home,
+.home * {
+  box-sizing: border-box;
+}
+.home :where(h1, h2, p, ol, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.home li {
+  max-width: none;
+}
+
+/* The margin line: the name of the sheet at the left, the time at the right. */
+.home-margin {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  margin-bottom: var(--spacing-2);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+.home-place {
+  margin-right: auto;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.home-clock {
+  font-family: var(--font-family-code);
+  color: var(--color-text-secondary);
+}
+.home-scheme {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid var(--color-text-primary);
+  background: none;
+  color: var(--color-text-primary);
+  cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-
-.home .unit {
-  max-width: 60rem;
-  margin: 0 auto;
-  background: var(--home-housing);
-  border: 1px solid var(--home-edge);
-  border-radius: 10px;
-  box-shadow: 0 3px 0 var(--home-edge);
-  padding: 1rem;
-  display: grid;
-  gap: 1rem;
-}
-
-.home .plate {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.3rem 1.4rem;
-  padding: 0 0.2rem;
-  font-family: var(--font-family-home-code);
-  font-size: 0.875rem;
-  color: var(--color-text-secondary);
-}
-.home .plate .meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem 1.4rem;
-  min-width: 0;
-  line-height: 1.275;
-}
-.home .plate .brand {
-  color: var(--color-text-primary);
-  font-family: var(--font-family-home);
-  font-weight: 600;
-  font-size: 0.95rem;
-}
-.home .plate b {
-  color: var(--color-text-primary);
-  font-weight: 500;
-}
-.home .led {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-.home .led i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--home-green);
-  display: inline-block;
-}
-.home .led i.off {
-  background: var(--home-panel-muted);
-  box-shadow: 0 0 0 1px var(--home-edge) inset;
-}
-/* The day/night switch uses the same raised cap as the keypad. */
-.home .plate .scheme {
-  position: relative;
-  width: 1.9rem;
-  height: 1.9rem;
-  border-radius: 50%;
-  border: 1px solid var(--home-edge);
-  background: var(--color-background-surface);
-  color: var(--color-text-secondary);
-  box-shadow: 0 2px 0 var(--home-edge);
-  align-self: center;
-}
-/* The tap area is 44px, and the drawn disc keeps its size. */
-.home .plate .scheme::after {
+/* It takes a tap in 44px. */
+.home-scheme::after {
   content: "";
   position: absolute;
   inset: 50% auto auto 50%;
@@ -150,535 +68,486 @@ html:has(.home) {
   height: 2.75rem;
   transform: translate(-50%, -50%);
 }
-.home .plate .scheme:hover {
-  color: var(--color-text-primary);
+.home-scheme:active {
+  background: var(--color-text-primary);
+  color: var(--color-background-body);
 }
-.home .plate .scheme:active {
-  transform: translateY(2px);
-  box-shadow: none;
+.home :is(a, button):focus-visible {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: 2px;
+  border-radius: var(--radius-element);
 }
 
-.home .glass {
-  background: var(--home-glass);
-  color: var(--home-glass-text);
-  border-radius: 6px;
-  border: 1px solid var(--home-edge);
-  padding: 0.95rem 1.3rem;
-  /* Reserve two lines so readouts do not resize the housing. */
-  height: 6.3rem;
-  display: grid;
-  align-content: start;
-  gap: 0.4rem;
-  overflow: hidden;
+/* The neatline: 2px outside, a gap of 3px, 1px inside. */
+.home :is(.home-title, .home-plate) {
+  border: 2px solid var(--color-text-primary);
+  outline: 1px solid var(--color-border-emphasized);
+  outline-offset: -6px;
+  border-radius: var(--radius-container);
 }
-.home .glass .big {
-  font-family: var(--font-family-home);
+
+.home-title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.home-words {
+  position: relative;
+  margin: var(--spacing-5) var(--spacing-4) var(--spacing-4);
+}
+.home-words :is(h1, .home-readout-name) {
+  max-width: none;
+  margin: 0;
+  font-family: var(--font-family-heading);
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  font-weight: 600;
+  line-height: 1.1;
+}
+/* As wide as the words, for the wipe. */
+.home-words :is(h1, p) {
+  width: fit-content;
+}
+.home-words .commentary {
+  max-width: min(68ch, 100%);
+  margin-top: var(--spacing-3);
+  line-height: 1.45;
+}
+.home-words a,
+.home-contact a,
+.home-all {
   color: inherit;
-  font-weight: 400;
-  font-size: clamp(1.4rem, 0.9rem + 1.6vw, 2.1rem);
-  line-height: 1.12;
-  letter-spacing: -0.024em;
-  margin: 0;
-  /* Ellipsize long post titles to preserve the readout height. */
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.home .glass .small {
-  font-family: var(--font-family-home);
-  font-size: 0.98rem;
-  line-height: 1.35;
-  color: var(--home-glass-dim);
-  margin: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.home .glass .small a {
-  color: var(--home-glass-text);
-  text-decoration: none;
-  border-bottom: 1px solid var(--home-glass-dim);
-}
-.home .cursor {
-  display: inline-block;
-  width: 0.08em;
-  height: 0.9em;
-  background: currentColor;
-  vertical-align: -0.1em;
-  margin-left: 0.06em;
-}
-.home .cursor.off {
-  opacity: 0;
-}
-/* The primary readout strikes Software through, then slides Slop in. */
-.home .sw {
-  position: relative;
-}
-.home .sw::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 54%;
-  height: 2px;
-  width: 0;
-  background: currentColor;
-  transition: width 0.22s ease;
-}
-.home .sl {
-  display: inline-block;
-  max-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  vertical-align: bottom;
-  opacity: 0;
-  transition:
-    max-width 0.3s ease,
-    opacity 0.25s ease;
-}
-.home .glass.slop .sw::after {
-  width: 100%;
-}
-.home .glass.slop .sl {
-  max-width: 4em;
-  opacity: 1;
-  transition:
-    max-width 0.3s ease 0.18s,
-    opacity 0.25s ease 0.2s;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
-.home .deck {
-  display: grid;
-  grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
-  gap: 1rem;
-  align-items: stretch;
+/* The words of a row stand in the place of the words of the page, which keep
+ * their room and stay in the document. */
+.home-own.away {
+  opacity: 0;
 }
-/* A radial mask perforates the housing over the portrait. */
-.home .portrait {
-  position: relative;
-  aspect-ratio: 3 / 4;
-  background: var(--color-background-surface);
-  overflow: hidden;
-  border-radius: 6px;
-  border: 1px solid var(--home-edge);
-  touch-action: pan-y;
-}
-/* Keep the 3:4 canvas out of flow so sizing cannot feed back into its frame. */
-.home .print {
+.home-readout {
   position: absolute;
   inset: 0;
+  display: grid;
+  /* One line of the title, so the note of a row stands where the note of the
+   * page stood. */
+  grid-template-rows: calc(clamp(2rem, 5vw, 3.25rem) * 1.1) minmax(0, 1fr);
 }
-.home .print canvas {
+.home-readout-name {
+  white-space: nowrap;
+}
+/* The title of a post is long. Two lines of half the size take the place of one
+ * line, so each word of it is there. */
+.home-readout.post .home-readout-name {
+  align-self: end;
+  font-size: clamp(1rem, 2.5vw, 1.625rem);
+  white-space: normal;
+}
+.home-readout :is(.post .home-readout-name, .home-readout-note) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  /* A box that cuts lines cuts a descender too. */
+  margin-bottom: -0.25em;
+  padding-bottom: 0.25em;
+  overflow: hidden;
+}
+
+.home-cursor {
+  display: inline-block;
+  width: 0.06em;
+  height: 0.9em;
+  margin-left: 0.1em;
+  background: currentcolor;
+  vertical-align: -0.12em;
+}
+.home-cursor.off {
+  opacity: 0;
+}
+.home-struck {
+  position: relative;
+}
+.home-struck::after {
+  content: "";
+  position: absolute;
+  inset: 54% 0 auto;
+  height: 2px;
+  background: currentcolor;
+  transform-origin: 0 0;
+}
+.home-slop {
+  display: inline-block;
+  max-width: 4em;
+  overflow-x: clip;
+}
+
+.home-contact {
+  display: flex;
+  gap: var(--spacing-6);
+  margin: 0 4px 4px;
+  padding-inline: calc(var(--spacing-4) - 4px);
+  border-top: 1px solid var(--color-border-emphasized);
+}
+.home-contact a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+/* A short name, and a link in a sentence, take a tap in 44px too, and keep
+ * their place. */
+.home :is(.home-contact, .home-words) a {
+  position: relative;
+}
+.home :is(.home-contact, .home-words) a::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: max(100%, 2.75rem);
+  height: 100%;
+  transform: translate(-50%, -50%);
+}
+.home .home-words a::after {
+  height: 2.75rem;
+}
+
+/* The plate: the grille of dots over the print, in a neatline of its own. */
+.home-plate {
+  height: min(85vw, 30rem);
+  margin-top: var(--spacing-4);
+  padding: 4px;
+}
+.home-portrait {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  container-type: size;
+  background: var(--color-background-surface);
+  touch-action: pan-y;
+}
+/* The print keeps its 3:4 shape and fills the plate from side to side. A plate
+ * that is wide for its height shows two thirds of the print, from the cap to
+ * the chin. */
+.home-print {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+}
+@supports (width: 1cqh) {
+  .home-print {
+    width: min(max(100cqw, 75cqh), 112cqh);
+    top: calc((100cqh - min(max(100cqw * 4 / 3, 100cqh), 149cqh)) * 0.25);
+    left: calc((100cqw - min(max(100cqw, 75cqh), 112cqh)) * 0.4);
+  }
+}
+.home-print :is(img, canvas) {
   position: absolute;
   inset: 0;
   display: block;
   width: 100%;
   height: 100%;
 }
-.home .print.neg canvas {
+.home-print.ready .portrait-still {
+  visibility: hidden;
+}
+.home-print.neg canvas {
   filter: invert(1);
 }
-.home .holes {
+.home-holes {
   position: absolute;
   inset: 0;
-  background: var(--home-housing);
+  background: var(--color-background-body);
   pointer-events: none;
+  /* A finer grille for a small plate. */
   -webkit-mask: radial-gradient(
       circle at center,
-      transparent 0 2.2px,
-      var(--home-mask) 2.8px
+      transparent 0 1px,
+      currentcolor 1.25px
     )
-    0 0 / 6px 6px;
+    0 0 / 2.8px 2.8px;
   mask: radial-gradient(
       circle at center,
-      transparent 0 2.2px,
-      var(--home-mask) 2.8px
+      transparent 0 1px,
+      currentcolor 1.25px
     )
-    0 0 / 6px 6px;
+    0 0 / 2.8px 2.8px;
 }
 
-.home .right {
+.home-lists {
   display: grid;
-  grid-template-rows: auto 1fr;
-  gap: 1rem;
-  min-width: 0;
+  gap: var(--spacing-6);
+  align-content: space-between;
+  margin-top: var(--spacing-6);
 }
-/* The keypad: round convex keys with legends beneath. */
-.home .pad {
+.home-lists section {
   display: grid;
-  grid-template-columns: repeat(3, 6.2rem);
-  justify-content: start;
-  gap: 0.7rem 0.6rem;
-  align-content: start;
-  padding: 0.3rem 0.4rem 0;
-}
-.home .key {
-  display: grid;
-  justify-items: center;
-  gap: 0.45rem;
-  text-decoration: none;
-  color: var(--color-text-primary);
-  min-width: 0;
-  cursor: pointer;
-}
-.home .key .cap {
-  width: 3.4rem;
-  height: 3.4rem;
-  border-radius: 50%;
-  background: var(--color-background-surface);
-  border: 1px solid var(--home-edge);
-  box-shadow:
-    0 3px 0 var(--home-edge),
-    inset 0 1px 0 var(--color-background-surface);
-  display: grid;
-  place-items: center;
-  transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease;
-}
-.home .key .cap i {
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: var(--home-edge);
-  transition: background-color 0.16s ease;
-}
-.home .key .legend {
-  font-family: var(--font-family-home-code);
-  font-size: 0.875rem;
-  color: var(--color-text-secondary);
-  letter-spacing: 0.01em;
-  text-align: center;
-  line-height: 1.2;
-  transition: color 0.16s ease;
-}
-.home .key.go .cap {
-  background: var(--home-green);
-  border-color: var(--home-green-ink);
-  box-shadow: 0 3px 0 var(--home-green-ink);
-}
-.home .key.go .cap i {
-  background: var(--color-background-surface);
-}
-.home .key:focus-visible {
-  outline: none;
-}
-.home .key:focus-visible .cap,
-.home .key:active .cap {
-  background: var(--color-text-primary);
-  border-color: var(--color-text-primary);
-}
-.home .key:focus-visible .cap i,
-.home .key:active .cap i {
-  background: var(--home-housing);
-}
-.home .key:focus-visible .legend,
-.home .key:active .legend {
-  color: var(--color-text-primary);
-}
-.home .key:active .cap {
-  transform: translateY(3px);
-  box-shadow: 0 0 0 var(--home-edge);
-}
-.home .key.nudge .cap {
-  transform: translateY(1px);
-  box-shadow: 0 2px 0 var(--home-edge);
-}
-@media (hover: hover) {
-  .home .key:hover .cap {
-    background: var(--color-text-primary);
-    border-color: var(--color-text-primary);
-    transform: translateY(1px);
-    box-shadow: 0 2px 0 var(--home-edge);
-  }
-  .home .key:hover .cap i {
-    background: var(--home-housing);
-  }
-  .home .key.go:hover .cap {
-    background: var(--color-text-primary);
-    box-shadow: 0 2px 0 var(--home-green-ink);
-  }
-  .home .key.go:hover .cap i {
-    background: var(--home-green);
-  }
-  .home .key:hover .legend {
-    color: var(--color-text-primary);
-  }
-}
-
-.home .writing {
-  display: grid;
-  gap: 0.35rem;
-  align-content: end;
-  padding: 0.8rem 0.4rem 0;
-  border-top: 1px solid var(--home-line);
-}
-.home .writing .lab {
-  font-family: var(--font-family-home-code);
-  font-size: 0.875rem;
-  color: var(--color-text-secondary);
-  letter-spacing: 0.02em;
-}
-.home .writing a {
-  display: grid;
-  grid-template-columns: 6.2rem minmax(0, 1fr);
-  gap: 1rem;
-  text-decoration: none;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
-  padding: 0.25rem 0;
 }
-.home .writing time {
-  font-family: var(--font-family-home-code);
+.home-lists h2 {
+  margin-bottom: var(--spacing-2);
+}
+/* It takes a tap in 44px over the first row, on the line of the heading. */
+.home-all {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
+  min-height: 2.75rem;
+  margin-top: -0.6875rem;
+  padding-top: 0.5rem;
   font-size: 0.875rem;
-  line-height: 1.25;
+}
+.home-rows {
+  grid-column: 1 / -1;
+  border-bottom: 1px solid var(--color-border);
+}
+.home-rows li {
+  border-top: 1px solid var(--color-border);
+}
+
+/* A row is a link. Its face draws the band, the ink and the press, and reaches
+ * past the text on both sides. */
+.home-row {
+  position: relative;
+  display: block;
+  margin-inline: calc(var(--spacing-3) * -1);
+  color: inherit;
+  text-decoration: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.home-row:is(:focus-visible, :active, [data-pressed]) {
+  z-index: 1;
+}
+.home-face {
+  position: relative;
+  z-index: 0;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) 1rem;
+  column-gap: var(--spacing-2);
+  align-items: baseline;
+  padding: 0.625rem var(--spacing-3);
+  border-radius: var(--radius-element);
+}
+.home-face::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--color-background-muted);
+  opacity: 0;
+}
+.home-mark,
+.home-note {
+  font-size: 0.875rem;
+  line-height: 1.45;
   color: var(--color-text-secondary);
 }
-.home .writing span {
-  font-size: 0.98rem;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
-  transition: color 0.16s ease;
+.home-mark {
+  font-variant-numeric: tabular-nums;
+}
+.home-name {
+  grid-column: 2;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.home-note {
+  grid-column: 2;
+}
+.home-arrow {
+  grid-area: 1 / 3;
+  align-self: start;
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.2rem;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* A post has its date over its title. */
+.home-writing .home-face {
+  grid-template-columns: minmax(0, 1fr) 1rem;
+}
+.home-writing :is(.home-mark, .home-name, .home-note) {
+  grid-column: 1;
+}
+.home-writing .home-arrow {
+  grid-column: 2;
 }
 @media (hover: hover) {
-  .home .writing a:hover span {
-    color: var(--color-text-accent);
+  .home-row:hover .home-face::before {
+    opacity: 1;
   }
 }
-
-.home .foot {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.4rem 1.4rem;
-  padding: 0.2rem 0.2rem 0;
-  font-family: var(--font-family-home-code);
-  font-size: 0.875rem;
-  line-height: 1.275;
-  color: var(--color-text-secondary);
+.home-row:is(:active, [data-pressed]) .home-face {
+  background: var(--color-text-primary);
 }
-.home .foot .links,
-.home .foot nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem 1.1rem;
+.home-row:is(:active, [data-pressed]) .home-face::before {
+  opacity: 0;
+  transition: none;
 }
-.home .foot a {
-  color: var(--color-text-primary);
-  text-decoration: none;
-  border-bottom: 1px solid var(--home-edge);
-}
-.home .foot a:hover {
-  border-bottom-color: var(--color-text-primary);
+.home-row:is(:active, [data-pressed]) :is(.home-face, .home-mark, .home-note) {
+  color: var(--color-background-body);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .home .key .cap,
-  .home .key .cap i,
-  .home .key .legend,
-  .home .sw::after,
-  .home .sl,
-  .home .writing span {
-    transition: none;
-  }
-}
-@media (max-width: 760px) {
-  /* Fill the visible phone viewport; short screens scroll instead of shrinking keys. */
+@media (min-width: 760px) {
   .home {
-    display: flex;
-    flex-direction: column;
-    min-height: 100vh;
-    min-height: 100dvh;
-    padding: 0.5rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--spacing-8);
   }
-  .home .unit {
-    flex: 1 0 auto;
-    width: 100%;
-    margin: 0;
-    padding: 0.85rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.7rem;
-  }
-  /* Place the switch beside the brand, above the full-width readouts. */
-  .home .plate {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.35rem 1rem;
-  }
-  .home .plate .scheme {
-    grid-row: 1;
-    grid-column: 2;
-  }
-  .home .plate .meta {
+  .home > :is(.home-margin, .home-title) {
     grid-column: 1 / -1;
   }
-  /* Size the portrait within the deck while reserving the keypad width and gap. */
-  .home .deck {
-    flex: 1 1 0;
-    min-height: 13rem;
-    container: deck / size;
-    display: flex;
-    gap: 0.8rem;
-    align-items: center;
-    align-content: center;
+  .home-title {
+    grid-template-columns: minmax(0, 1fr) clamp(10rem, 18vw, 14rem);
   }
-  /* Fill the deck vertically, capped for tablets; retain a Safari 15 fallback size. */
-  .home .portrait {
-    /* The frame may shrink; the print keeps its 3:4 shape. */
-    flex: 0 1 auto;
-    min-width: 0;
-    aspect-ratio: auto;
-    width: 10.5rem;
-    width: min(100cqw - 9.6rem, 18rem, 75cqh);
-    height: 14rem;
-    height: 100cqh;
+  .home-words {
+    /* One line of the title and two of a note. */
+    min-height: calc(clamp(2rem, 5vw, 3.25rem) * 1.1 + 3.65rem);
+    margin: var(--spacing-6) var(--spacing-8) var(--spacing-5) var(--spacing-6);
   }
-  .home .print {
-    inset: 50% auto auto 50%;
-    height: min(100%, 32rem);
-    aspect-ratio: 3 / 4;
-    transform: translate(-50%, -50%);
+  .home-contact {
+    display: block;
+    margin: 4px 4px 4px 0;
+    padding: var(--spacing-5) var(--spacing-6);
+    border-top: 0;
+    border-left: 1px solid var(--color-border-emphasized);
   }
-  .home .right {
-    display: contents;
+  .home-plate,
+  .home-lists {
+    margin-top: var(--spacing-6);
   }
-  .home .pad {
-    flex: 1;
-    min-width: 8.7rem;
-    max-width: 14rem;
-    grid-template-columns: repeat(3, 1fr);
-    /* A row is never lower than its key, so two lines of legend have room. */
-    grid-template-rows: repeat(3, minmax(min-content, 1fr));
-    /* Match portrait height while keeping the keypad above its minimum. */
-    height: 14rem;
-    height: min(100cqh, max(13rem, min((100cqw - 9.6rem) * 4 / 3, 24rem)));
-    align-self: center;
-    justify-content: stretch;
-    align-content: stretch;
-    align-items: center;
-    gap: 0.55rem 0.2rem;
-    padding: 0.1rem 0 0 0.2rem;
+  .home-plate {
+    height: auto;
   }
-  /* A legend can be wider than its column. It then hangs over by the same
-   * amount on each side, so it stays clear of the portrait and of its
-   * neighbour. */
-  .home .key {
-    gap: 0.3rem;
-    justify-content: center;
-  }
-  .home .key .cap {
-    width: 2.5rem;
-    height: 2.5rem;
-  }
-  /* Legends are the only label on a touch screen. They have the 14px of the
-   * other text, with tighter tracking to fit the narrow keypad. */
-  .home .key .legend {
-    font-size: 0.875rem;
-    letter-spacing: -0.03em;
-  }
-  /* On phones, the footer blog link leads to the latest posts. */
-  .home .writing {
-    display: none;
-  }
-
-  /* Each footer link gets a touch area of 44px or more in both directions,
-   * without changing how the row looks. The gaps keep the areas of
-   * neighbouring links from overlapping. */
-  .home .foot {
-    row-gap: 1.6rem;
-  }
-  .home .foot .links {
-    gap: 1.6rem 0.75rem;
-  }
-  /* "cv" and "blog" are narrower than their touch areas, also in a narrow
-   * code font, so this gap is wider. */
-  .home .foot nav {
-    gap: 1.6rem 1.5rem;
-  }
-  .home .foot a {
-    position: relative;
-  }
-  .home .foot a::after {
-    content: "";
-    position: absolute;
-    /* The underline is a border, so the middle of the link is 0.5px lower. */
-    inset: calc(50% + 0.5px) auto auto 50%;
-    width: max(100%, 2.75rem);
-    height: 2.75rem;
-    transform: translate(-50%, -50%);
-  }
-
-  /* Use a finer grille for the smaller portrait. */
-  .home .holes {
+  .home-holes {
     -webkit-mask: radial-gradient(
         circle at center,
-        transparent 0 1px,
-        var(--home-mask) 1.25px
+        transparent 0 2.2px,
+        currentcolor 2.8px
       )
-      0 0 / 2.8px 2.8px;
+      0 0 / 6px 6px;
     mask: radial-gradient(
         circle at center,
-        transparent 0 1px,
-        var(--home-mask) 1.25px
+        transparent 0 2.2px,
+        currentcolor 2.8px
       )
-      0 0 / 2.8px 2.8px;
+      0 0 / 6px 6px;
   }
-  /* Wrap only when container units can size the stacked portrait. */
-  @supports (container-type: size) {
-    .home .deck {
-      flex-wrap: wrap;
-    }
+}
+
+/* The title block answers a row, so the row does not show its note. A screen
+ * reader still has the note, one time. */
+@media (hover: hover) and (min-width: 761px) {
+  .home-contact a {
+    min-height: 2.25rem;
   }
-  /* A tall deck stacks the portrait above the keypad. The 12.1rem offset is
-     the keypad and the gap of 0.8rem. The side-by-side 9.6rem width times 4/3
-     is 12.8rem, so the portrait changes by 0.7rem at the flip. */
-  @container deck (max-aspect-ratio: 3 / 4) {
-    .home .portrait {
-      width: 100%;
-      height: calc(100cqh - 12.1rem);
-      aspect-ratio: auto;
-    }
-    .home .print {
-      inset: auto auto 0 50%;
-      height: min(100%, 100cqw * 4 / 3);
-      aspect-ratio: 3 / 4;
-      transform: translateX(-50%);
-    }
-    .home .pad {
-      flex: none;
-      width: 100%;
-      max-width: none;
-      height: 11.3rem;
-      padding-left: 0;
-    }
-    .home .key .cap {
-      width: 2.7rem;
-      height: 2.7rem;
-    }
-    .home .key .legend {
-      font-size: 0.875rem;
-      letter-spacing: 0;
-    }
+  .home-rows .home-face {
+    grid-template-columns: 5.5rem minmax(0, 1fr) 1rem;
+    padding-block: 1rem;
   }
-  /* Phones keep the name readout, so its height can fit wrapped text. */
-  .home .glass {
-    height: auto;
-    min-height: 6.4rem;
+  .home-rows .home-name {
+    grid-column: 2;
   }
-  .home .glass .big {
-    font-family: var(--font-family-home);
-    color: inherit;
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+  .home-rows .home-arrow {
+    grid-column: 3;
   }
-  .home .glass .small {
-    white-space: normal;
-    font-size: 0.92rem;
+  .home-note {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@keyframes home-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+/* Each line has its first words in the frame of the input. */
+@keyframes home-wipe {
+  from {
+    clip-path: inset(-8px 60% -8px -8px);
+  }
+  to {
+    clip-path: inset(-8px);
+  }
+}
+@keyframes home-strike {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes home-slop-width {
+  from {
+    max-width: 0;
+  }
+}
+@keyframes home-slop-ink {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A reader who asks for less motion gets each answer with none of these. */
+@media (prefers-reduced-motion: no-preference) {
+  /* Arrive: the sheet comes in reading order, the title first. */
+  .home > *,
+  .home-lists > * {
+    animation: home-arrive var(--m-base) var(--e-out) backwards;
+  }
+  .home > .home-lists {
+    animation: none;
+  }
+  .home > .home-margin {
+    animation-delay: 30ms;
+  }
+  .home > .home-plate {
+    animation-delay: 90ms;
+  }
+  .home-key {
+    animation-delay: 120ms;
+  }
+  .home-writing {
+    animation-delay: 150ms;
+  }
+  .home-readout > *,
+  .home-own.back > * {
+    animation: home-wipe var(--m-fast) var(--e-out);
+  }
+  .home-struck::after {
+    animation: home-strike 220ms ease 60ms backwards;
+  }
+  .home-slop {
+    animation:
+      home-slop-width 300ms ease 240ms backwards,
+      home-slop-ink 250ms ease 260ms backwards;
+  }
+  .home-face {
+    transition: transform var(--m-base) var(--e-spring);
+  }
+  .home-face::before {
+    transition: opacity 120ms;
+  }
+  .home-row:is(:active, [data-pressed]) .home-face {
+    transform: scale(var(--m-press-scale));
+    transition: transform var(--m-press) var(--e-out);
+  }
+}
+/* With no animation here, the sheet would arrive again after paper. */
+@media print {
+  .home > *,
+  .home-lists > * {
+    animation-duration: 0s;
+    animation-delay: 0s;
   }
 }

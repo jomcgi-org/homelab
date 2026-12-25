@@ -34,6 +34,13 @@ js_run_binary(
     ],
 )
 
+# The times and the curves that a site copies into its own package.
+js_library(
+    name = "site_motion",
+    srcs = ["src/pieces/motion.css"],
+    visibility = ["//projects/jomcgi-site/web:__pkg__"],
+)
+
 # The command that writes a marked block. kit_block_test runs it.
 js_library(
     name = "blocks",

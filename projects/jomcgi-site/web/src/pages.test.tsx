@@ -13,7 +13,7 @@ function renderPage(page: ReactNode) {
 }
 
 describe("pages", () => {
-  it("shows the home heading and original keypad links", () => {
+  it("shows the home heading and the rows of the Key", () => {
     renderPage(<HomePage />);
     expect(
       screen.getByRole("heading", {
@@ -21,13 +21,11 @@ describe("pages", () => {
         name: "Joe McGinley, Scotland.",
       }),
     ).toBeTruthy();
-    const nav = screen.getByRole("navigation", { name: "Site" });
+    const list = screen.getByRole("region", { name: "Key" });
     for (const key of HOME_KEYS) {
       expect(
-        within(nav)
-          .getByRole("link", {
-            name: key.legend,
-          })
+        within(list)
+          .getByRole("link", { name: `${key.name} ${key.small}` })
           .getAttribute("href"),
       ).toBe(sectionHref(key.section));
     }

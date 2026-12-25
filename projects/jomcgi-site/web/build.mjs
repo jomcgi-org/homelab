@@ -46,7 +46,6 @@ Canonical: ${PUBLIC_BASE}/.well-known/security.txt
 for (const name of ["favicon.svg", "apple-touch-icon.png"]) {
   await copyFile(new URL(`static/${name}`, hub), join("dist", name));
 }
-await copyFile(new URL("preview/fonts/OFL.txt", hub), "dist/assets/OFL.txt");
 
 // Load prerender.tsx through Vite, as the tests do, without a second bundle.
 const server = await createServer({

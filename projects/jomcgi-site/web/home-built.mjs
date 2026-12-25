@@ -50,36 +50,38 @@ export function checkHome(dist) {
     text(source.match(/<h1[^>]*>([^{]+)/)[1]),
   );
   assert.equal(
-    text(find(".glass .small").textContent),
+    text(find(".home-own .commentary").textContent),
     text(source.match(/<p class="small">\s*(Building[\s\S]*?)<\/p>/)[1]),
   );
   assert.deepEqual(
-    [...find(".unit").children].map((node) => node.className),
-    ["plate", "glass", "deck", "foot"],
+    [...find(".home").children].map((node) => node.className),
+    ["home-margin", "home-title", "home-plate", "home-lists"],
   );
-  assert.equal(find(".brand").textContent, "jomcgi.dev");
-  assert.equal(find(".meta b").textContent, "--:--:--");
+  assert.equal(find(".home-place").textContent, "Scotland");
+  assert.equal(find(".home-clock").textContent, "--:--:--");
   const order = JSON.parse(source.match(/const ORDER = (\[[^;]+\]);/)[1]);
   const legends = [...source.matchAll(/legend: "([^"]+)"/g)].map(
     (match) => match[1],
   );
-  // Retired sections have no page, so they have no key (HOME-261).
+  // Retired sections have no page, so they have no row (HOME-261).
   const retired = new Set(["notes", "grimoire", "ships", "trips"]);
   assert.deepEqual(
-    all(".pad .legend").map((node) => node.textContent),
+    all(".home-key .home-name").map((node) => node.textContent.toLowerCase()),
     [...legends, ...order.filter((slug) => !retired.has(slug))]
       // Homelab replaced Docs on this site; the hub page still says docs.
       .map((legend) => (legend === "docs" ? "homelab" : legend)),
   );
   assert.deepEqual(
-    all(".writing a").map((node) => [
+    all(".home-writing .home-row").map((node) => [
       node.querySelector("time").textContent,
-      node.querySelector("span").textContent,
+      node.querySelector(".home-name").textContent,
+      node.querySelector(".home-note").textContent,
       new URL(node.getAttribute("href"), canonical).pathname,
     ]),
     latestPosts(posts).map((post) => [
       post.date,
       post.title,
+      post.summary,
       `/blog/${post.slug}`,
     ]),
   );
@@ -114,5 +116,4 @@ export function checkHome(dist) {
   for (const file of ["favicon.svg", "apple-touch-icon.png"]) {
     assert.deepEqual(read(file), original(`static/${file}`), file);
   }
-  assert.deepEqual(read("assets/OFL.txt"), original("preview/fonts/OFL.txt"));
 }

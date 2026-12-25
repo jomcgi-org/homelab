@@ -12,7 +12,7 @@ npm_link_all_packages(name = "node_modules")
 
 # hub/ keeps the files this site took from the retired hub frontend
 # (HOME-262), at the same paths they had in that frontend. These are build
-# inputs: posts, figures, the leaderboard snapshot, SEO data, fonts and icons.
+# inputs: posts, figures, the leaderboard snapshot, SEO data and icons.
 # The hub home page source is an input of the home-built check.
 js_library(
     name = "hub_site_inputs",
@@ -20,8 +20,6 @@ js_library(
         ["hub/src/lib/public/posts/**"],
         exclude = ["**/*.test.js"],
     ) + [
-        "hub/preview/fonts/OFL.txt",
-        "hub/preview/fonts/SchibstedGrotesk.ttf",
         "hub/src/lib/manifest.js",
         "hub/src/lib/public/llm-leaderboard/leaderboard.json",
         "hub/src/lib/public/llm-leaderboard/model.d.ts",
@@ -491,6 +489,17 @@ js_test(
     ],
     entry_point = "fonts_test.mjs",
     no_copy_to_bin = ["//projects/factory/discord/libs:sri_test.py"],
+)
+
+# The times and the curves of the site are those of the house kit.
+js_test(
+    name = "motion_test",
+    data = [
+        "src/home-page.tsx",
+        "src/palette.css",
+        "//projects/shared/design-system/kit:site_motion",
+    ],
+    entry_point = "motion_test.mjs",
 )
 
 js_test(
