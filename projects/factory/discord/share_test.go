@@ -36,12 +36,17 @@ func shareBridge(t *testing.T, answer string) (*Bridge, *actingReplies, *fakeSig
 	b.Share = &Sharing{Signer: signer, BaseURL: "https://artifact.jomcgi.dev"}
 	now := time.Date(2026, 11, 17, 12, 5, 0, 0, time.UTC)
 	b.Now = func() time.Time { return now }
-	// Each member can read the channel.
-	b.Places = &Places{}
-	b.Places.Apply("READY", json.RawMessage(`{}`))
-	b.Places.Apply("GUILD_CREATE", json.RawMessage(`{"id":"`+shareGuild+`","name":"lab","roles":[{"id":"`+shareGuild+`","permissions":"66560"}],
-		"channels":[{"id":"`+shareChannel+`","type":0,"permission_overwrites":[]}]}`))
+	b.Places = openPlaces(shareGuild, shareChannel)
 	return b, rep, signer, &now
+}
+
+// openPlaces knows one server with one channel, which each member can read.
+func openPlaces(guild, channel string) *Places {
+	p := &Places{}
+	p.Apply("READY", json.RawMessage(`{}`))
+	p.Apply("GUILD_CREATE", json.RawMessage(`{"id":"`+guild+`","name":"lab","roles":[{"id":"`+guild+`","permissions":"66560"}],
+		"channels":[{"id":"`+channel+`","type":0,"permission_overwrites":[]}]}`))
+	return p
 }
 
 func shareTurn(id string) Message {
@@ -149,6 +154,24 @@ func TestAShareOfABarePathMeansTheFolderOfTheTurn(t *testing.T) {
 				t.Errorf("signed %v, want %s", signer.keys, key)
 			}
 		})
+	}
+}
+
+// When the bridge does not know the channel, a share block asks Joe nothing.
+// That holds for a full key too.
+// invariant: HOME-2675-2
+func TestAShareInAnUnknownChannelIsRefused(t *testing.T) {
+	for _, path := range []string{"report.html", shareGuild + "/" + shareChannel + "/report.html", "private/" + shareChannel + "/report.html"} {
+		b, rep, signer, _ := shareBridge(t, "```share\n{\"path\": \""+path+"\"}\n```")
+		b.Places.disconnected()
+		b.Turn(t.Context(), shareTurn("1"))
+		if len(rep.sent) != 1 || !strings.Contains(text(rep.sent[0]), "only a file of this channel") || len(rep.actions) != 0 {
+			t.Errorf("%s: sent %+v, actions %v", path, rep.sent, rep.actions)
+		}
+		b.HandleReaction(t.Context(), reaction(shareJoe, "r1", "✅"))
+		if len(signer.keys) != 0 {
+			t.Errorf("%s: signed %v", path, signer.keys)
+		}
 	}
 }
 

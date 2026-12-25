@@ -299,58 +299,110 @@ func (pg *placeGuild) put(c placeChannel) {
 	}
 }
 
-// open reports whether every member of the server can read a channel's
-// messages: the role @everyone can, and no other role or member is refused.
-// What the bridge does not know is closed. p.mu is held.
-// invariant: HOME-2580-2
-func (pg *placeGuild) open(guildID string, c placeChannel) bool {
+// readers is who can read a channel, by what the current gateway session sent.
+type readers int
+
+const (
+	readersUnknown readers = iota
+	someMembers            // Some member cannot read it.
+	allMembers
+)
+
+// readers decides who can read c, a channel of the cache. It guesses nothing: a
+// permission that is missing or does not parse gives readersUnknown. p.mu is
+// held.
+func (pg *placeGuild) readers(guildID string, c placeChannel) readers {
+	if !pg.sent {
+		return readersUnknown
+	}
 	if threadTypes[c.Type] {
+		if c.Type == privateThread {
+			return someMembers
+		}
 		// A public thread has the permissions of its channel.
-		parent := pg.channels[c.ParentID]
-		return c.Type != privateThread && !threadTypes[parent.Type] && pg.open(guildID, parent)
+		parent, ok := pg.channels[c.ParentID]
+		if !ok || threadTypes[parent.Type] {
+			return readersUnknown
+		}
+		return pg.readers(guildID, parent)
 	}
 	have, err := strconv.ParseUint(pg.everyone, 10, 64)
-	if err != nil || !pg.sent || c.Overwrites == nil || c.NSFW {
-		return false
+	if err != nil || c.Overwrites == nil {
+		return readersUnknown
 	}
 	need := uint64(permView | permHistory)
 	if c.Type == 2 || c.Type == 13 {
 		need |= permConnect
 	}
+	refused := c.NSFW
 	for _, o := range c.Overwrites {
 		deny, derr := strconv.ParseUint(o.Deny, 10, 64)
 		allow, aerr := strconv.ParseUint(o.Allow, 10, 64)
 		switch {
 		case derr != nil || aerr != nil:
-			return false
+			return readersUnknown
 		case o.ID == guildID: // The ID of @everyone is the server's.
 			have = have&^deny | allow
 		case deny&need != 0:
-			return false
+			refused = true
 		}
 	}
-	return have&need == need
+	if refused || have&need != need {
+		return someMembers
+	}
+	return allMembers
 }
 
-// turnPlace is where the files of a turn in a channel go. The folder is the
-// server's only when each member can read the channel, as the gateway last said.
-// In each other case it is private: also in a direct message, without a gateway
-// session, and for a channel whose permissions the bridge does not know. A
-// change can be missing: a dead connection counts as live for up to about two
+// open reports whether every member of the server can read a channel's
+// messages: the role @everyone can, and no other role or member is refused.
+// What the bridge does not know is closed. p.mu is held.
+// invariant: HOME-2580-2
+func (pg *placeGuild) open(guildID string, c placeChannel) bool {
+	return pg.readers(guildID, c) == allMembers
+}
+
+// The reasons why a turn has no place. Each is a fixed word for the log.
+const (
+	unknownSession = "no_session"
+	unknownServer  = "server_not_sent"
+	unknownChannel = "channel_not_known"
+)
+
+// turnPlace is where the files of a turn in a channel go: the folder of the
+// server when each member can read the channel, and private when some member
+// cannot, as the gateway last said. When the bridge does not know, the turn has
+// no place, and unknown is the reason. It is not private then: a private place
+// can list, replace and delete the private files of the channel, and text of
+// every member can reach a turn in a channel that is open.
+//
+// A change can be missing: a dead connection counts as live for up to about two
 // heartbeat intervals (Gateway).
 // invariant: HOME-2675-1
-func (p *Places) turnPlace(guildID, channelID string) turnplace.Place {
-	at := turnplace.Place{Folder: turnplace.Private, Channel: channelID}
+// invariant: HOME-2675-2
+func (p *Places) turnPlace(guildID, channelID string) (place turnplace.Place, unknown string) {
 	if p == nil {
-		return at
+		return turnplace.Place{}, unknownSession
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	pg, ok := p.guilds[guildID]
-	if ok && p.live && pg.open(guildID, pg.channels[channelID]) {
-		at.Folder = guildID
+	if !p.live {
+		return turnplace.Place{}, unknownSession
 	}
-	return at
+	pg, ok := p.guilds[guildID]
+	if guildID == "" || !ok || !pg.sent {
+		return turnplace.Place{}, unknownServer
+	}
+	c, ok := pg.channels[channelID]
+	if !ok {
+		return turnplace.Place{}, unknownChannel
+	}
+	switch pg.readers(guildID, c) {
+	case allMembers:
+		return turnplace.Place{Folder: guildID, Channel: channelID}, ""
+	case someMembers:
+		return turnplace.Place{Folder: turnplace.Private, Channel: channelID}, ""
+	}
+	return turnplace.Place{}, unknownChannel
 }
 
 // GuildNames is the public display name of one Discord server and its current

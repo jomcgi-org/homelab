@@ -317,6 +317,7 @@ func (measuredAgent) Turn(ctx context.Context, _, _ string) (string, error) {
 func TestDiscordTurnMetadata(t *testing.T) {
 	b, _, _ := newBridge(&fakeAgent{})
 	b.Agent = measuredAgent{}
+	b.Places = openPlaces(guild, channel) // An unknown channel has a log line of its own.
 	var logs strings.Builder
 	b.Log = slog.New(slog.NewJSONHandler(&logs, nil))
 	b.Turn(context.Background(), tagged("1", "private question"))
