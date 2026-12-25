@@ -1,5 +1,24 @@
 /* Foot: footer.foot > dl.prov > div > dt, dd. Source, metric, as-of date
    and author, once for the page. */
+/* The look that a page with base.css gives these elements too. */
+:where(.foot) {
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+}
+:where(.prov p) {
+  margin: 0;
+}
+:where(.prov :is(dd, p)) {
+  text-wrap: pretty;
+}
+:where(.prov dd > a) {
+  box-sizing: border-box;
+}
+:where(.prov a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .foot {
   margin-top: calc(var(--section-gap) * 1.2);
   font-size: var(--fact-size);

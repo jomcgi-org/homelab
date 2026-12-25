@@ -7,7 +7,7 @@
 .section {
   counter-increment: section;
 }
-h2 {
+.page h2 {
   letter-spacing: -0.005em;
 }
 .section-head::before {

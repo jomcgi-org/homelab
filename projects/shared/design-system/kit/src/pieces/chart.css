@@ -37,6 +37,11 @@
    Without script the reader gets the table. With script the table is for a
    screen reader, and the drawing is hidden from it. A table that the script
    cannot draw stays, and the console says why. */
+/* The look that a page with base.css gives these elements too. */
+:where(.chart-plot, .chart-table, .chart-svg) {
+  box-sizing: border-box;
+}
+
 .chart {
   position: relative;
 }

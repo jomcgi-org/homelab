@@ -58,29 +58,6 @@ function parse(css) {
   return top;
 }
 
-/** True when each selector of the list names a class or an attribute. */
-function namesKit(head) {
-  const selectors = [""];
-  let depth = 0;
-  for (const mark of head) {
-    depth += (mark === "(") - (mark === ")");
-    if (mark === "," && !depth) selectors.push("");
-    else selectors[selectors.length - 1] += mark;
-  }
-  return selectors.every((selector) =>
-    /[.[]/.test(selector.replace(/:not\([^)]*\)/g, "")),
-  );
-}
-
-/** The rules without those for an element of any page, such as `h2`. */
-const kitOnly = (rules) =>
-  rules.flatMap((rule) => {
-    if (typeof rule === "string" || rule.head === ":root") return [rule];
-    if (!rule.head.startsWith("@")) return namesKit(rule.head) ? [rule] : [];
-    const body = kitOnly(rule.body);
-    return body.length ? [{ ...rule, body }] : [];
-  });
-
 /** The text of the rules, in the form of the formatter, one level deep. */
 function print(rules, indent = "  ") {
   // The later lines of a source have the indent of the source.
@@ -94,10 +71,11 @@ function print(rules, indent = "  ") {
     .join("");
 }
 
-/** The formatter breaks the list of an `:is()` in a line over 80 characters. */
+/** The formatter breaks the list of an `:is()` or a `:where()` in a line over
+ * 80 characters. */
 const breakLists = (css) =>
   css.replace(
-    /^(?=.{81})( *)(.*:is\()(.*)(\).*)$/gm,
+    /^(?=.{81})( *)(.*:(?:is|where)\()(.*)(\).*)$/gm,
     (_, indent, start, list, end) =>
       `${indent}${start}\n${list
         .split(", ")
@@ -107,8 +85,8 @@ const breakLists = (css) =>
 
 /**
  * The CSS of the named pieces, with each custom property that they read. No
- * name gives the tokens alone. Without `base` it has no rule for an element
- * that has no class or attribute of the kit.
+ * name gives the tokens alone. Without `base` it has the custom properties of
+ * base.css and none of its other rules.
  */
 export function cssOf(names) {
   const unknown = names.filter((name) => !NAMES.includes(name));
@@ -125,9 +103,13 @@ export function cssOf(names) {
   const layer = (folder, always) => {
     const rules = SOURCES[folder]
       .filter((file) => file === always || wanted.has(file.slice(0, -4)))
-      .flatMap((file) => parse(read(`src/${folder}/${file}`)));
-    const css = print(names.includes("base") ? rules : kitOnly(rules));
-    return `@layer ${folder} {\n${breakLists(css)}}\n`;
+      .flatMap((file) => {
+        const all = parse(read(`src/${folder}/${file}`));
+        return file !== "base.css" || wanted.has("base")
+          ? all
+          : all.filter(({ head }) => head === ":root");
+      });
+    return `@layer ${folder} {\n${breakLists(print(rules))}}\n`;
   };
   // Each block has the sizes of base.css and of the grammar.
   const css = `${layer("pieces", "base.css")}${layer("grammar", "tokens.css")}`;

@@ -1,6 +1,18 @@
 /* Segmented: div.seg[role="group"][aria-label] >
    button[type="button"][aria-pressed]. Two to four choices, and one is always
    pressed. A press sends a `change` event from the group. */
+/* The look that a page with base.css gives these elements too. */
+:where(.seg) {
+  overflow-wrap: break-word;
+}
+:where(.seg > button) {
+  box-sizing: border-box;
+}
+:where(.seg > button:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .seg {
   display: flex;
 }

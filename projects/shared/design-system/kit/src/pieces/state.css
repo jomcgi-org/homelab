@@ -1,6 +1,12 @@
 /* State: span.state[data-state] with its word. The mark is a mask in the
    tone of the state. README.md has the nine words. Only Blocked and Failed
    take a colour. Stopped takes the second ink, which is a neutral. */
+/* The look that a page with base.css gives these elements too. */
+:where(p.state) {
+  margin: 0;
+  text-wrap: pretty;
+}
+
 .state {
   --tone: var(--ink);
   display: inline-flex;
