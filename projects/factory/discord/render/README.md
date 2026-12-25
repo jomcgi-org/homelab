@@ -69,7 +69,8 @@ themes.
   and light themes.
 
 mmdr 0.3.1 has no setting for the corner radius of a node. It also picks its
-own colours for a gantt chart and for the fifth and later slices of a pie.
+own colours for a gantt chart. A pie has the colours of a chart: the fourth
+slice and each later one are grey.
 
 | Font | Version | Use |
 | --- | --- | --- |
@@ -141,8 +142,9 @@ running service.
 
 Six Mermaid fixtures come from mermaid-rs-renderer's basic conformance cases;
 `busy.mmd` is a 15-node flowchart with an emoji label, `marked.mmd` has one node
-of each class, and `five-series.json` and `titled-bar.json` show the series
-colours and the title face. `capabilities.table.json` (posted to `/table`) is a
+of each class, and `six-slices.mmd` is a pie with three grey slices.
+`five-series.json` and `titled-bar.json` show the series colours and the title
+face. `capabilities.table.json` (posted to `/table`) is a
 capability matrix with emoji, and `symbols.table.json` pins the order of the font
 folders. Review the images when you change the engines, fonts or theme.
 

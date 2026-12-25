@@ -294,7 +294,11 @@ function mermaid(t) {
       pie1: v.focal,
       pie2: v.comparison,
       pie3: v.third,
-      pie4: v.context,
+      // Three hues, then grey, as in a chart. mmdr has colours of its own for
+      // each slice that the theme does not name.
+      ...Object.fromEntries(
+        Array.from({ length: 9 }, (_, i) => [`pie${i + 4}`, v.context]),
+      ),
       pieStrokeColor: up(WHITE),
       pieStrokeWidth: 2,
       pieOuterStrokeWidth: 0,
