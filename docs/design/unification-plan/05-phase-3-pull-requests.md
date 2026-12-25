@@ -154,14 +154,14 @@ delivery owner, with no fault from `projects/shared/design-system/check/`.
 - **Goal:** One package gives State and Foot with the markup of the kit.
 - **Changes:** New `projects/shared/design-system/react/` with components, the piece CSS from S04, tests and a workspace entry in `pnpm-workspace.yaml`. No app uses it yet.
 - **Done when:** the React output equals the plain markup of the kit README; a browser test shows both bindings with equal pictures; no inline `style`; the seven state words have seven marks.
-- **Depends on:** S04. **Parallel with:** S01 to S03. **Size:** medium. **Live change:** none. **Gated:** none. **Collides with:** #10480 and #10410 in `pnpm-lock.yaml`.
+- **Depends on:** S04. **Parallel with:** S01 to S03. **Size:** medium. **Live change:** none. **Gated:** none. **Collides with:** #10480 and #10410 in `pnpm-lock.yaml`. The tracker has it as HOME-2676.
 
 #### S06. Add Callout and the data states in React
 - **Problem:** Empty, loading, stale and failed parts look different on each page. `kit.js` cannot serve them in React.
 - **Goal:** One component shows each data state with its reason and a retry.
 - **Changes:** `Callout` and `Part` in the package, with the attributes `data-part`, `data-load`, `data-at` and `data-cause` of the kit README.
 - **Done when:** a test covers each load state; a retry button is 44 px high; the age changes with a fixed test clock; both bindings have equal pictures.
-- **Depends on:** S05. **Parallel with:** S07, S08. **Size:** medium. **Live change:** none. **Gated:** none.
+- **Depends on:** S05, HOME-2677. **Parallel with:** S07, S08. **Size:** medium. **Live change:** none. **Gated:** none.
 
 #### S07. Add Compare in React and finish the catalog
 - **Problem:** The plan names Compare as a shared component. No page shows all pieces in both bindings.
@@ -185,7 +185,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 #### S08. Use the shared state marks on /factory
 - **Problem:** Blue is the only difference between review and shipped. An unread and a stopped issue have one mark in the grid.
 - **Goal:** Each state has its own shape and word, with no hue.
-- **Changes:** `Status` in `web/src/factory/parts.tsx:72` returns the shared State. Change the floor grid and its key in `factory/page.css:371-460` and `1306-1316`. Delete `--factory-review` and `--factory-stopped` (`palette.css:47-48`).
+- **Changes:** `Status` in `web/src/factory/parts.tsx:72` returns the shared State. Change the floor grid and its key in `factory/page.css:371-460` and `1306-1316`. Delete `--factory-review` and `--factory-stopped` (`palette.css:47-48`). Remove the `.factory .state` rules of `factory/page.css`: a rule with no cascade layer wins over the package.
 - **Done when:** the seven call sites of `Status` use one component; a grey picture still separates the five states and "unread"; the contrast test passes; picture check of `/factory`, one project, one issue and one session.
 - **Depends on:** S02, S05, answer a2. **Parallel with:** S15, S20 to S30. **Size:** medium. **Gated:** none. **Collides with:** unpushed work on the public storyboard.
 
@@ -509,8 +509,15 @@ changes a look.
    pinned Astryx version, and S03 compares the result. The token source, the
    kit, the check and the tools import nothing from the two folders, and a
    test holds that.
+10. **A piece gives its own elements all of their look.** Each element that
+    the markup of a piece names takes its margins, its markers and the line
+    and colour of its link from the piece. A block without `base` then needs
+    from its page only the font, the ground and the room around the piece.
+    The Foot meets the rule since S05. HOME-2677 does the other pieces in one
+    pull request before S06. In an app, the styles of Astryx load before the
+    React package, because a cascade layer that is named later wins.
 
-### b. Only Joe can decide
+### b. Decided by Joe
 
 1. **Decided 2026-12-25: the shared React parts live in
    `projects/shared/design-system/react/`, and the house theme for Astryx in
@@ -521,21 +528,22 @@ changes a look.
    library. The folder holds the package `check/` already, so both follow its
    pattern. Ruling 9 of section a keeps the token source and the kit free of
    framework code. This opens S05 to S14, S16 to S19, S28 and S32.
-2. **When does `jomcgi.dev` take the new look?** A merge changes only
-   `next.jomcgi.dev`. The promotion is Joe's choice (HOME-2499).
-   - **Three promotions (recommended):** today's stage once before S08, so
-     that the look is the only change later; one after S08 to S10 and S19;
-     one after the other pages.
-   - One promotion at the end of the phase.
-   - Each pull request as it merges.
-3. **May the public story show which issues an issue names?** The thread of
-   S32 draws a line to each issue whose key stands in a title or a
-   description. Joe agreed to that for the private page of round seven only.
-   S32 ships its bound and its hold without this answer.
-   - **Yes, the keys only (recommended).** No other word of a description
-     leaves it.
-   - Only the keys that a title names.
-   - No thread on the public page.
+2. **Decided 2026-12-25: `jomcgi.dev` takes the new look in three
+   promotions.** Joe's answer was "Three promotions"
+   ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2643#comment-38129)).
+   A merge changes only `next.jomcgi.dev`. This thread raises the production
+   pin (HOME-2499) three times: today's stage once before S08, so that the
+   look is the only change later; once after S08 to S10 and S19; once after
+   the other pages. Before each promotion it reads what else
+   `next.jomcgi.dev` holds. Work of another session with an open decision of
+   its own makes the promotion wait. The other choices were one promotion at
+   the end, each pull request as it merges, and a promotion by Joe.
+3. **Decided 2026-12-25: the public story shows which issues an issue
+   names, keys only.** Joe's answer was "Yes, keys only" (the same record).
+   The thread of S32 draws a line to each issue whose key stands in a title
+   or a description. No other word of a description leaves it. The other
+   choices were only the keys that a title names, and no thread on the
+   public page.
 
 Two surfaces have no reader today, and this phase does not style them: the
 notes viewer has no deployment, and no runbook links to the revert review

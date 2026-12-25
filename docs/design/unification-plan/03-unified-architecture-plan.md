@@ -1034,6 +1034,7 @@ at zero.
 | A widget can load the house files from `/_lib/` | Inference. If it fails, the page inlines them inside the 2 MiB limit |
 | An Authentik sign-in provider plugin is possible | Inference from the registry's shape. R0 builds it |
 | Roam host memory use | No figure found. R0 measures it |
+| A widget in a Roam frame reaches the outside by WebRTC (HOME-2626) | Accepted by Joe on 2026-12-25 ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2626#comment-38130)). Members are Viewers and make no widgets. The exit check of stage R0 is closed (HOME-2604) |
 | Where the render gate's browser runs | Open. It needs a design before P2 |
 | Bosun's live visual prompt is outside the repository | Open (audit Q1). P2 needs its location |
 | Font payload of Survey | 207 KiB for three families ([02](02-aesthetic-directions.md#what-each-direction-asks-joe-to-change)) |

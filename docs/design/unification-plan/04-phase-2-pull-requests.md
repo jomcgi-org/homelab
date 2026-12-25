@@ -222,9 +222,9 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 #### 20. Give Bosun the artifact tools in each server
 - **Problem:** Bosun cannot call `put`, and one turn gives it no chance to fix a page.
 - **Goal:** In each server, Bosun makes a page, reads its screenshots, repairs it and posts the link.
-- **Changes:** This list is from the time before Joe's answer, and it names one server. HOME-2675 sets how each server gets the tools, and the brief of 20 follows it. Add `bosun-artifacts` to `projects/factory/discord/mcp_servers.go:19-21`. Give the turn an MCP config, a list of allowed tools and more than one turn (`direct_ate_turn.go:50-60`). Give the homelab pool a model and a prompt (`projects/bosun/deploy/values.yaml:105-114`). Route the server to it with `serverAgents` in the bridge policy (`projects/factory/discord/policy.go:22-23`). Correct the prompt's "You have no tools" for that pool only.
+- **Changes:** HOME-2675 binds a write to the place of its turn first, in two pull requests that change no live turn. Then name `bosun-artifacts` in the `mcpServers` of the default pool. Give the turn an MCP config with a placeholder header, a list of allowed MCP tools and more than one model step (`direct_ate_turn.go:50-60`, HOME-2501). Correct the prompt's "You have no tools". Only the default runner gets the tools: the runners `unsafe`, `offer` and `explorer` get none.
 - **Done when:** the built-in tools stay off, by test; the default pool's command is unchanged, by test; one real page passes at 390 px with its screenshots in the turn record; a bad page is repaired in the same turn; the spend stays under the 2 USD cap.
-- **Depends on:** HOME-2675 (the check that the answer of 5b needs), 18, 19, HOME-2501. **Parallel with:** 21 to 26. **Size:** medium.
+- **Depends on:** HOME-2675 (the check that the answer of 5b needs), HOME-2678 (a storage limit for each server), 18, 19, HOME-2501. **Parallel with:** 21 to 26. **Size:** medium.
 - **Tickets that exist:** HOME-2501 owns the MCP configuration of a Bosun turn. Only the server that an atespace is named for gets the MCP servers of its pool (HOME-1936, `projects/factory/discord/mcp_servers.go:23-31`). HOME-2502 has the same route for Joe's server, and its choice about `personal-mcp` is Joe's. Read both before the brief for 20. Land HOME-2501 first, or do its work in 20 and close it there.
 - **Live change:** yes, in each server. The brief names the way back. **Gated:** yes, if it edits the text or a live test of `HOME-2535-1` (`projects/bosun/INVARIANTS.yaml:46-51`).
 
@@ -381,7 +381,11 @@ The design lead answered these on 2026-12-25. Each is a routine design choice in
 
 The servers share one atespace today, and the model names the server in the call (`artifacts/artifacts.go:69-77`). The service cannot check it, so text in one server could write a page into another. A new check comes first (HOME-2675): the service takes the Discord server of a write from the turn, from a value that the model cannot choose.
 
-The rule of HOME-1936 gives the MCP servers of a pool only to the server that an atespace is named for. Two ways are known: an atespace for each server, which keeps the rule, or a token for each turn that names the server, which changes the rule of the bridge. If the way changes a rule that Joe owns, Joe approves that head.
+**The place of a turn is in its signed token.** Joe decided this on 2026-12-25 ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2675#comment-38128)). For `bosun-artifacts`, the bridge adds a second audience to the actor JWT of a turn, and it names the server and the channel. The service takes both from the verified token, and the tools lose both arguments. The other choice was an atespace for each server.
+
+The rule of HOME-1936 gives the MCP servers of a pool only to the server that an atespace is named for. Its text in `projects/bosun/ARCHITECTURE.md` changes for `bosun-artifacts` only, and one new invariant records the binding. `personal-mcp` keeps its rule, and the statement of `HOME-1936-1` does not change.
+
+Rulings of the design lead: a token names one place; a turn in a server never writes to `private/`; each server gets a storage limit before a turn gets the tools (HOME-2678).
 
 `HOME-2535-1` can stay true, because it forbids Claude Code's built-in tools. If the builder must change its text or a live test, Joe approves that head.
 
