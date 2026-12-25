@@ -934,6 +934,10 @@ def test_the_artifact_service_admits_the_actors_of_the_named_pools() -> None:
         ),
         "LINT_MODE": "block",
         "GOMEMLIMIT": "200MiB",
+        "SERVER_MAX_MIB": "192",
+        "SERVER_MAX_FILES": "2000",
+        "PRIVATE_MAX_MIB": "128",
+        "PRIVATE_MAX_FILES": "1000",
     }
     # The notes vault stays off.
     rendered = yaml.safe_dump_all(docs)
@@ -1124,6 +1128,32 @@ def test_the_gate_pod_is_isolated() -> None:
     }
 
 
+def test_six_servers_with_the_default_limits_fit_into_the_bucket() -> None:
+    # The quota of the bucket: WEBSITES in
+    # projects/home-cluster/platform/garage/resources/garage_init.py.
+    bucket = {"mib": 2048, "files": 20000}
+    values = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())
+    limits = values["pages"]["limits"]
+    assert set(limits) == {"server", "private"}
+    for unit, most in bucket.items():
+        assert 6 * sum(limit[unit] for limit in limits.values()) <= most, unit
+
+
+def test_a_limit_of_the_artifact_service_is_a_whole_number() -> None:
+    for folder in ("server", "private"):
+        for unit in ("mib", "files"):
+            for value in ("null", "0", "-1", "1.5", "many", ""):
+                name = f"pages.limits.{folder}.{unit}"
+                args = ("pages.enabled=true", "pages.pools={agent}", f"{name}={value}")
+                res = _helm(
+                    "--values",
+                    str(_DEPLOY_VALUES),
+                    *(arg for item in args for arg in ("--set", item)),
+                )
+                assert res.returncode != 0, args
+                assert f"{name}: " in res.stderr, args
+
+
 def test_wrong_values_of_the_artifact_service_fail_the_render() -> None:
     for sets, message in (
         ((), "pages.pools is empty"),
@@ -1144,6 +1174,11 @@ def test_wrong_values_of_the_artifact_service_fail_the_render() -> None:
         (
             ("pages.pools={agent}", *_GATE_BLOCK, "networkPolicy.cilium=false"),
             "pages.gateMode block needs networkPolicy.cilium",
+        ),
+        (("pages.pools={agent}", "pages.limits=null"), "pages.limits.server.mib: "),
+        (
+            ("pages.pools={agent}", "pages.limits.private=null"),
+            "pages.limits.private.mib: ",
         ),
     ):
         args = [

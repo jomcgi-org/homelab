@@ -4,7 +4,9 @@
 // what the put tool does with an HTML page that has a fault: warn, the
 // default, stores the page, and block refuses it. With GATE_MODE=block, put
 // stores a kit page only after the render gate at GATE_URL finds no fault; off,
-// the default, calls no gate.
+// the default, calls no gate. SERVER_MAX_MIB and SERVER_MAX_FILES limit the folder
+// of each Discord server, and PRIVATE_MAX_MIB and PRIVATE_MAX_FILES its private
+// folder.
 package main
 
 import (
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -40,6 +43,25 @@ func list(name string) []string {
 	return out
 }
 
+// limit reads the limit of a folder from <folder>_MAX_MIB and <folder>_MAX_FILES.
+func limit(folder string) (artifacts.Limit, error) {
+	mib, err := whole(folder + "_MAX_MIB")
+	if err != nil {
+		return artifacts.Limit{}, err
+	}
+	files, err := whole(folder + "_MAX_FILES")
+	return artifacts.Limit{Bytes: int64(mib) << 20, Files: files}, err
+}
+
+// whole reads a whole number from 1 to 2^31-1, so its MiB in bytes fit in an int64.
+func whole(name string) (int, error) {
+	n, err := strconv.ParseUint(os.Getenv(name), 10, 31)
+	if err != nil || n == 0 {
+		return 0, errorString(name + " must be a whole number of 1 or more")
+	}
+	return int(n), nil
+}
+
 func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -50,6 +72,13 @@ func run(log *slog.Logger) error {
 	}
 	gate, err := artifacts.NewGate(os.Getenv("GATE_MODE"), os.Getenv("GATE_URL"))
 	if err != nil {
+		return err
+	}
+	var limits artifacts.Limits
+	if limits.Server, err = limit("SERVER"); err != nil {
+		return err
+	}
+	if limits.Private, err = limit("PRIVATE"); err != nil {
 		return err
 	}
 	s3, err := artifacts.NewS3(os.Getenv("AWS_ENDPOINT_URL"), os.Getenv("AWS_REGION"), os.Getenv("BUCKET"),
@@ -80,7 +109,7 @@ func run(log *slog.Logger) error {
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", &artifacts.Handler{
-		Store:    &artifacts.Store{S3: s3, BaseURL: strings.TrimRight(os.Getenv("ARTIFACT_BASE_URL"), "/"), Servers: servers, Lint: lint, Gate: gate},
+		Store:    &artifacts.Store{S3: s3, BaseURL: strings.TrimRight(os.Getenv("ARTIFACT_BASE_URL"), "/"), Servers: servers, Lint: lint, Gate: gate, Limits: limits},
 		Verifier: verifier,
 		Log:      log,
 	})

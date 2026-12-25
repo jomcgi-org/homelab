@@ -14,6 +14,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
@@ -61,6 +62,12 @@ type Store struct {
 	Lint LintMode
 	// Gate measures a kit page before it is stored. With nil, put skips it.
 	Gate *Gate
+	// Limits are the limits of each server. Without them, put stores nothing.
+	Limits Limits
+
+	// locks has one lock for each folder (Store.lock).
+	mu    sync.Mutex
+	locks map[string]chan struct{}
 }
 
 // serves reports whether files may go in a place: its server must be allowed,
@@ -153,6 +160,8 @@ type PutResult struct {
 	// report is the answer of the render gate, for a page that it measured. A
 	// page that it refused is not stored.
 	report *gateReport
+	// usage is what the folder holds after the call, for a file that was stored.
+	usage *usage
 }
 
 func (s *Store) Put(ctx context.Context, p turnplace.Place, a PutArgs) (PutResult, error) {
@@ -161,7 +170,8 @@ func (s *Store) Put(ctx context.Context, p turnplace.Place, a PutArgs) (PutResul
 		ctx, cancel = context.WithTimeout(ctx, putTimeout)
 		defer cancel()
 	}
-	prefix, err := s.prefix(a.in(p))
+	in := a.in(p)
+	prefix, err := s.prefix(in)
 	if err != nil {
 		return PutResult{}, err
 	}
@@ -210,29 +220,50 @@ func (s *Store) Put(ctx context.Context, p turnplace.Place, a PutArgs) (PutResul
 		}
 	}
 	key := prefix + a.Path
+	// The lock starts after the gate, which can take 45 seconds.
+	unlock, err := s.lock(ctx, in)
+	if err != nil {
+		return PutResult{}, err
+	}
+	defer unlock()
 	if a.onlyAdds(p) {
-		// The check and the write are two steps, so two calls at the same moment
-		// can both pass. That is acceptable: both come from the same channel, and
-		// the later one wins, as with any two puts at one path.
-		taken, err := s.stored(ctx, key)
+		// The check and the write are two steps, so calls in two pods at the same
+		// moment can both pass. That is acceptable: both come from the same channel,
+		// and the later one wins, as with any two puts at one path.
+		old, err := s.stored(ctx, key)
 		if err != nil {
 			return PutResult{}, err
 		}
-		if taken {
+		if old.found {
 			return PutResult{}, errPrivateFile
 		}
 	}
-	if err := s.S3.Put(ctx, key, body, ct); err != nil {
+	// invariant: HOME-2678-1
+	use, old, err := s.count(ctx, in, key)
+	if err != nil {
 		return PutResult{}, err
 	}
-	return PutResult{URL: s.BaseURL + "/" + key, Path: a.Path, Bytes: len(body), ContentType: ct, Warnings: faults.texts(), report: report}, nil
+	size := int64(len(body))
+	if !use.admits(old, size) {
+		return PutResult{}, folderFull(p, use)
+	}
+	if err := s.S3.Put(ctx, key, body, ct); errors.Is(err, ErrFull) {
+		return PutResult{}, bucketFull(err)
+	} else if err != nil {
+		return PutResult{}, err
+	}
+	use = use.after(old, size)
+	return PutResult{URL: s.BaseURL + "/" + key, Path: a.Path, Bytes: len(body), ContentType: ct, Warnings: faults.texts(), report: report, usage: &use}, nil
 }
 
-// stored reports whether a file is at key. In key order, key itself comes before
-// each longer key that starts with it.
-func (s *Store) stored(ctx context.Context, key string) (bool, error) {
+// stored returns the file at key. In key order, key itself comes before each longer
+// key that starts with it.
+func (s *Store) stored(ctx context.Context, key string) (file, error) {
 	objects, _, err := s.S3.List(ctx, key, 1)
-	return len(objects) > 0 && objects[0].Key == key, err
+	if err != nil || len(objects) == 0 || objects[0].Key != key {
+		return file{}, err
+	}
+	return file{size: objects[0].Size, found: true}, nil
 }
 
 // Listed is one artifact in a list answer.
@@ -287,11 +318,11 @@ func (s *Store) Delete(ctx context.Context, p turnplace.Place, a DeleteArgs) (ma
 	if a.onlyAdds(p) {
 		return nil, errPrivateFile
 	}
-	found, err := s.stored(ctx, prefix+a.Path)
+	old, err := s.stored(ctx, prefix+a.Path)
 	if err != nil {
 		return nil, err
 	}
-	if !found {
+	if !old.found {
 		if p.Private {
 			return nil, errNoPrivateFile
 		}

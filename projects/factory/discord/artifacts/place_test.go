@@ -34,7 +34,7 @@ func placeSetup(t *testing.T) (url string, fake *fakeS3, calls *int, log *bytes.
 		fake.ServeHTTP(w, r)
 	})
 	srv := httptest.NewServer(&Handler{
-		Store:    &Store{S3: s3, BaseURL: artifactHost, Servers: map[string]bool{guild: true, otherGuild: true}},
+		Store:    &Store{S3: s3, BaseURL: artifactHost, Servers: map[string]bool{guild: true, otherGuild: true}, Limits: roomy},
 		Verifier: fakeVerifier{},
 		Log:      slog.New(slog.NewTextHandler(log, nil)),
 	})
@@ -382,7 +382,7 @@ func TestAChangeNeedsTheAnswerOfTheStore(t *testing.T) {
 			w.WriteHeader(http.StatusInternalServerError)
 		}
 	})
-	s := &Store{S3: s3, BaseURL: artifactHost, Servers: map[string]bool{guild: true}}
+	s := &Store{S3: s3, BaseURL: artifactHost, Servers: map[string]bool{guild: true}, Limits: roomy}
 	_, err = s.Put(t.Context(), turnplace.Place{Server: guild, Channel: channel}, PutArgs{Visibility: Visibility{Private: true}, Path: "a.md", Content: "x"})
 	var pe *ParamError
 	if err == nil || errors.As(err, &pe) || !slices.Equal(methods, []string{http.MethodGet}) {
