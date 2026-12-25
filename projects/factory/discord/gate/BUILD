@@ -80,6 +80,7 @@ js_test(
     name = "child_test",
     size = "medium",
     data = [
+        "README.md",
         "fake.mjs",
         "main.mjs",
         ":src",

@@ -1,7 +1,7 @@
 // The child: measures one page in a browser of its own, and ends. The request
 // is on stdin. Each line on stdout is a state that starts, and the last line
-// is the answer. An error that nothing catches ends the process with a code,
-// and the parent names it `crash`.
+// is the answer. An error that nothing catches ends the process without an
+// answer, and the parent names it `crash`.
 import "./group.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import {
   checkPage,
   LIB_URL,
 } from "../../../shared/design-system/check/check.mjs";
-import { checked, stopped } from "./answer.mjs";
+import { checked, choose, stopped } from "./answer.mjs";
 
 /** The stylesheets whose font families must load on a page that links them. */
 const SHEETS = ["kit.css", "house-3.css"];
@@ -53,9 +53,8 @@ function reason(check, error, timeout) {
   }
 }
 
-const { folder, html, screens, png, timeout } = JSON.parse(
-  await text(process.stdin),
-);
+const request = JSON.parse(await text(process.stdin));
+const { folder, html, screens, timeout } = request;
 const libDir = join(folder, "lib");
 const browser = await launchBrowser();
 
@@ -96,19 +95,21 @@ async function measure() {
 }
 
 const report = await measure();
+const pictures = choose(report.screens, request);
 const answer = checked(
   {
     faults: report.faults,
-    screens: report.screens.map((one) => ({
+    screens: pictures.map((one) => ({
       ...one,
       png: one.png.toString("base64"),
     })),
+    omitted: report.screens.length - pictures.length,
   },
-  { screens, png },
+  request,
 );
 await write(
   answer ??
     stopped("not-measured", state, "a wrong or too large value", "a report"),
 );
-// The parent ends the browser with the group.
+// The parent ends this process and its browser when it has the answer.
 process.exit(0);

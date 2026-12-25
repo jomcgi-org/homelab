@@ -1,8 +1,14 @@
 // The parent with a made-up child, so no browser runs here.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter, once } from "node:events";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { request } from "node:http";
 import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
@@ -17,10 +23,22 @@ const MIB = 1024 * 1024;
 const root = mkdtempSync(join(process.env.TEST_TMPDIR ?? tmpdir(), "child-"));
 after(() => rmSync(root, { recursive: true, force: true }));
 
+const pause = (time) => new Promise((done) => setTimeout(done, time));
+/** The numbers in this list that are live processes. */
+const alive = (pids) =>
+  pids.filter((pid) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "latin1");
+      return !/^\) [ZX]/.test(stat.slice(stat.lastIndexOf(")")));
+    } catch {
+      return false;
+    }
+  });
+
 const command = [process.execPath, join(import.meta.dirname, "fake.mjs")];
 
 /** Starts a gate with made-up children, and keeps their process ids. */
-async function start(options = {}) {
+async function start({ spawn: make = spawn, ...options } = {}) {
   const pids = [];
   const log = [];
   const fatal = [];
@@ -30,7 +48,7 @@ async function start(options = {}) {
     log: (line) => log.push(line),
     fatal: (message) => fatal.push(message),
     spawn: (...args) => {
-      const child = spawn(...args);
+      const child = make(...args);
       pids.push(child.pid);
       return child;
     },
@@ -137,12 +155,11 @@ const CRASH = `${LIGHT} crash: html: the check ended (limit: an answer)`;
 for (const [name, line] of [
   [
     "huge",
-    `${LIGHT} not-measured: html: the answer is too long (limit: 32 MiB)`,
+    `${LIGHT} not-measured: html: the answer is too long (limit: 24 MiB)`,
   ],
   ...[
     "states",
     "json",
-    "second",
     "empty",
     "deep",
     "many",
@@ -158,6 +175,9 @@ for (const [name, line] of [
     "screensMany",
     "pngLong",
     "pngList",
+    "picturesLong",
+    "omittedText",
+    "omittedMany",
   ].map((name) => [name, SHAPE]),
   // A line without an end is no answer.
   ...["silent", "half", "code", "killed"].map((name) => [name, CRASH]),
@@ -171,6 +191,63 @@ for (const [name, line] of [
     await goodAfter();
   });
 
+// A complete answer is the result, and nothing after it counts.
+for (const name of ["second", "late", "stays"])
+  test(`a child that does "${name}" gave its answer`, async () => {
+    const other = await start({ limits: { call: 20_000 } });
+    try {
+      await other.healthy();
+      await other.post(name).then(({ status, body }) => {
+        assert.equal(status, 200);
+        assert.deepEqual(body.lines, []);
+        assert.equal(body.screens.length, 1);
+      });
+      await goodAfter(other);
+    } finally {
+      await other.close();
+    }
+  });
+
+test("an answer says how many pictures it does not have", async () => {
+  const { body } = await gate.post("omitted");
+  assert.equal(body.screens.length, 1);
+  assert.equal(body.omitted, 3);
+});
+
+test("the pictures of an answer go from the top of each state", () => {
+  const { choose, STATES } = answer;
+  const screens = STATES.flatMap((state) =>
+    [0, 1, 2].map((index) => ({ ...state, index, png: Buffer.alloc(300) })),
+  );
+  const chosen = (list, limits) =>
+    choose(list, limits).map((one) => [
+      STATES.findIndex(
+        ({ width, theme }) => width === one.width && theme === one.theme,
+      ),
+      one.index,
+    ]);
+  // 300 bytes have 400 characters. Six pictures have room.
+  assert.deepEqual(chosen(screens, { png: 400, pictures: 2_799 }), [
+    [0, 0],
+    [0, 1],
+    [1, 0],
+    [1, 1],
+    [2, 0],
+    [3, 0],
+  ]);
+  assert.equal(chosen(screens, { png: 400, pictures: 4_800 }).length, 12);
+  assert.equal(chosen(screens, { png: 399, pictures: 4_800 }).length, 0);
+  // A large picture takes the later ones of its state with it, and no other.
+  screens[4].png = Buffer.alloc(303);
+  assert.deepEqual(
+    chosen(screens, { png: 400, pictures: 4_800 }).filter(
+      ([state]) => state === 1,
+    ),
+    [[1, 0]],
+  );
+  assert.equal(chosen(screens, { png: 400, pictures: 4_800 }).length, 10);
+});
+
 test("the largest report of the library is an answer", async () => {
   const { body } = await gate.post("full");
   assert.equal(body.faults.length, answer.FAULTS);
@@ -181,6 +258,7 @@ test("an answer has the known fields only", async () => {
   const { body } = await gate.post("added");
   const [{ width, theme }] = answer.STATES;
   assert.deepEqual(body, {
+    omitted: 0,
     faults: [
       {
         check: "console",
@@ -198,20 +276,22 @@ test("an answer has the known fields only", async () => {
 
 for (const name of ["endless", "stubborn"])
   test(`a child that is "${name}" ends at the limit of the call`, async () => {
-    const other = await start({ limits: { call: 5_000 } });
+    // The child must start and write its states in this time.
+    const other = await start({ limits: { call: 20_000 } });
     try {
       await other.healthy();
       const begin = performance.now();
       const { status, body } = await other.post(name);
-      assert.ok(performance.now() - begin >= 4_900);
+      assert.ok(performance.now() - begin >= 19_900);
       assert.equal(status, 200);
       const state = name === "endless" ? "390 dark" : LIGHT;
       assert.deepEqual(body, {
         faults: body.faults,
         lines: [
-          `${state} time-limit: html: not finished (limit: 5 s for the page)`,
+          `${state} time-limit: html: not finished (limit: 20 s for the page)`,
         ],
         screens: [],
+        omitted: 0,
       });
       assert.equal(await other.health(), 200);
       await goodAfter(other);
@@ -219,6 +299,199 @@ for (const name of ["endless", "stubborn"])
       await other.close();
     }
   });
+
+test("a process that left the group ends with the child", async () => {
+  const other = await start({ limits: { call: 20_000 } });
+  try {
+    await other.healthy();
+    const file = join(root, "session");
+    const { body } = await other.post(`session ${file}`);
+    assert.match(body.lines[0], /time-limit/);
+    const pid = Number(readFileSync(file, "utf8"));
+    assert.ok(pid > 0);
+    assert.deepEqual(alive([pid]), []);
+    await goodAfter(other);
+  } finally {
+    await other.close();
+  }
+});
+
+test("a child that the signal to its group misses ends too", async () => {
+  const other = await start({
+    limits: { call: 5_000 },
+    // The child is in the group of this test, so it leads none.
+    spawn: (file, args, options) =>
+      spawn(file, args, { ...options, detached: false }),
+  });
+  try {
+    await other.healthy();
+    const { status, body } = await other.post("endless");
+    assert.equal(status, 200);
+    assert.match(body.lines[0], /time-limit/);
+    assert.deepEqual(alive(other.pids), []);
+    assert.deepEqual(other.fatal, []);
+  } finally {
+    await other.close();
+  }
+});
+
+test("a process that does not end stops the service at one deadline", async () => {
+  const proc = join(root, "proc");
+  mkdirSync(proc);
+  const close = 4_000;
+  let deaf = false;
+  const other = await start({
+    proc,
+    limits: { call: 1_000, close },
+    spawn: (...args) => {
+      const child = spawn(...args);
+      if (deaf) {
+        // This list says that the child lives, and its end makes no event.
+        const fields = `S 1 ${child.pid}${" 0".repeat(20)}`;
+        mkdirSync(join(proc, String(child.pid)));
+        writeFileSync(
+          join(proc, String(child.pid), "stat"),
+          `${child.pid} (node) ${fields}`,
+        );
+        const emit = child.emit;
+        child.emit = (name, ...rest) =>
+          name !== "exit" &&
+          name !== "close" &&
+          emit.call(child, name, ...rest);
+      }
+      return child;
+    },
+  });
+  try {
+    await other.healthy();
+    deaf = true;
+    const begin = performance.now();
+    await other.post("endless");
+    const time = performance.now() - begin;
+    assert.deepEqual(other.fatal, ["a process of a check did not end"]);
+    // The waits share the deadline, so they take it once and not three times.
+    assert.ok(time >= 1_000 + close - 100 && time < 1_000 + 2 * close);
+  } finally {
+    await other.close();
+  }
+});
+
+test("a call takes less than the 45 seconds that its caller waits", () => {
+  const { upload, uploads, wait, call, close } = LIMITS;
+  const sum = (upload + uploads + wait + call + close) / 1_000;
+  assert.ok(sum < 45, `${sum}`);
+  const readme = readFileSync(new URL("README.md", import.meta.url), "utf8");
+  assert.ok(readme.includes(`${sum} seconds at most`), `${sum}`);
+});
+
+test("a child that writes single bytes takes no more than the bytes", async () => {
+  let child;
+  const other = await start({
+    spawn: (...args) => {
+      child = spawn(...args);
+      return child;
+    },
+  });
+  try {
+    await other.healthy();
+    const first = child;
+    const call = other.post("endless");
+    while (child === first) await pause(10);
+    await once(child.stdout, "data"); // the states
+    const memory = () => {
+      const { heapUsed, arrayBuffers } = process.memoryUsage();
+      return heapUsed + arrayBuffers;
+    };
+    const before = memory();
+    const byte = Buffer.from("x");
+    for (let i = 0; i < 3e6; i++) child.stdout.emit("data", byte);
+    const grown = memory() - before;
+    assert.ok(grown < 64 * MIB, `${Math.round(grown / MIB)} MiB`);
+    child.stdout.emit("data", Buffer.from("\n"));
+    assert.match((await call).body.lines[0], /the answer has a wrong shape/);
+  } finally {
+    await other.close();
+  }
+});
+
+test("a spawn without streams is a failure of the service", async () => {
+  let full = false;
+  const other = await start({
+    spawn: (...args) => {
+      if (!full) return spawn(...args);
+      // What Node gives when the process has no free file.
+      const child = new EventEmitter();
+      process.nextTick(() =>
+        child.emit("error", Object.assign(new Error(), { code: "EMFILE" })),
+      );
+      return child;
+    },
+  });
+  try {
+    await other.healthy();
+    full = true;
+    assert.equal((await other.post("good")).status, 500);
+    full = false;
+    assert.equal((await other.post("good")).status, 200);
+    assert.match(other.log[0], /"result":500,"error":"EMFILE"/);
+    assert.deepEqual(other.fatal, []);
+  } finally {
+    await other.close();
+  }
+});
+
+/** The largest memory of the parent with the largest answers, in MiB. */
+const PARENT = 640;
+test(`the parent has less than ${PARENT} MiB for the largest answer`, async (t) => {
+  // The parent alone, so the memory of this test does not count.
+  const program = join(root, "parent.mjs");
+  writeFileSync(
+    program,
+    `import { createGate } from ${JSON.stringify(new URL("gate.mjs", import.meta.url).href)};
+    const gate = createGate({
+      folder: ".",
+      command: ${JSON.stringify(command)},
+      limits: { wait: 120_000, call: 120_000, start: 120_000 },
+      log() {},
+    });
+    gate.server.listen(0, "127.0.0.1", () => console.log(gate.server.address().port));`,
+  );
+  const parent = spawn(process.execPath, [program], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  try {
+    const [port] = await once(parent.stdout, "data");
+    const url = `http://127.0.0.1:${Number(port)}`;
+    while ((await fetch(`${url}/healthz`)).status !== 200) await pause(20);
+    let held = 0;
+    for (let i = 0; i < 5; i++) {
+      let running = true;
+      const call = fetch(`${url}/check?screens=12`, {
+        method: "POST",
+        headers: { "content-type": "text/html" },
+        body: "<b>largest</b>",
+      })
+        .then((response) => response.arrayBuffer())
+        .finally(() => (running = false));
+      while (running) {
+        const begin = performance.now();
+        await (await fetch(`${url}/healthz`)).text();
+        held = Math.max(held, performance.now() - begin);
+      }
+      const body = JSON.parse(Buffer.from(await call).toString("utf8"));
+      assert.equal(body.faults.length, answer.FAULTS);
+      assert.equal(body.screens.length, 48);
+    }
+    const status = readFileSync(`/proc/${parent.pid}/status`, "utf8");
+    const most = Number(/^VmHWM:\s+(\d+) kB/m.exec(status)[1]) / 1024;
+    t.diagnostic(
+      `${Math.round(most)} MiB, and /healthz waited ${Math.round(held)} ms`,
+    );
+    assert.ok(most < PARENT, `${Math.round(most)} MiB`);
+  } finally {
+    parent.kill("SIGKILL");
+  }
+});
 
 test("a child that fills the memory is ended", async () => {
   const other = await start({ limits: { memory: 400 * MIB } });
@@ -284,13 +557,19 @@ test("six calls at once run one after the other, or get a 503", async () => {
   });
   try {
     await other.healthy();
-    const answers = await Promise.all(
-      Array.from({ length: 6 }, (_, i) => other.post(`value ${i}`)),
-    );
-    const refused = answers.filter(({ status }) => status === 503);
-    assert.equal(refused.length, 1);
-    assert.equal(refused[0].headers.get("retry-after"), "5");
-    assert.deepEqual(refused[0].body, { error: "too many calls wait" });
+    // The first call holds the turn until one of the others is refused.
+    const go = join(root, "six");
+    const first = other.post(`hold ${go}`);
+    while (other.pids.length < 2) await pause(10);
+    const calls = Array.from({ length: 5 }, (_, i) => other.post(`value ${i}`));
+    const refused = await Promise.race(calls);
+    assert.equal(refused.status, 503);
+    assert.equal(refused.headers.get("retry-after"), "5");
+    assert.deepEqual(refused.body, { error: "too many calls wait" });
+    writeFileSync(go, "");
+    assert.equal((await first).status, 200);
+    const answers = await Promise.all(calls);
+    assert.equal(answers.filter(({ status }) => status === 503).length, 1);
     for (const [i, { status, body }] of answers.entries())
       if (status !== 503) assert.equal(body.faults[0].value, `${i}`);
     assert.equal(most, 1);
@@ -423,7 +702,7 @@ test("a wrong request gets its status and one line of JSON", async () => {
     );
 });
 
-test("a caller that leaves takes no turn", async () => {
+test("a caller that leaves before its check takes no turn", async () => {
   const go = join(root, "leave");
   const before = gate.pids.length;
   const first = gate.post(`hold ${go}`);

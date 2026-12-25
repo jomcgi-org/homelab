@@ -189,26 +189,48 @@ def test_the_image_checks_a_page_without_a_network():
                 assert report["lines"] == []
                 assert len(report["screens"]) == 4
 
-            files = inside("ls -A /tmp/render-gate")
-            for _ in range(3):
-                clean()
-            for html, line in [
-                (HOSTILE, "memory-limit: html: stopped (limit: 768 MiB)"),
-                (DRAWINGS, "memory-limit: html: stopped (limit: 768 MiB)"),
-                (THROWS, "crash: html: the check ended (limit: an answer)"),
-            ]:
+            def processes():
+                """The number and the line of each process but this shell."""
+                # Only the shell itself: another program would be in the list.
+                lines = inside(
+                    "echo $$; for f in /proc/[0-9]*/stat; do"
+                    ' read -r line < "$f" && echo "$line"; done 2>/dev/null; true'
+                )
+                own, *stats = lines.decode().splitlines()
+                return {pid: line for line in stats if (pid := line.split()[0]) != own}
+
+            def size():
+                return int(inside("du -sk /tmp").split()[0])
+
+            def hostile(html, line):
                 status, report = call("POST /check?screens=0", html)
                 assert status == 200
                 assert report["lines"] == [f"390 light {line}"]
+
+            files = inside("ls -A /tmp/render-gate")
+            clean()
+            first = processes()
+            clean()
+            second = size()
+            hostile(HOSTILE, "memory-limit: html: stopped (limit: 768 MiB)")
+            clean()
+            hostile(DRAWINGS, "memory-limit: html: stopped (limit: 768 MiB)")
+            clean()
+            hostile(THROWS, "crash: html: the check ended (limit: an answer)")
+            for _ in range(3):
                 clean()
-            # No browser is left, also none that waits for its parent.
-            names = inside("cat /proc/[0-9]*/comm").decode().split("\n")
-            print("processes:", names)
-            assert not [name for name in names if "chrom" in name or "head" in name]
+            # No process is new after ten checks, also none that ended and that
+            # its parent did not collect.
+            deadline = time.monotonic() + 10
+            while new := {
+                pid: line for pid, line in processes().items() if pid not in first
+            }:
+                assert time.monotonic() < deadline, new
+                time.sleep(0.5)
+            assert size() - second <= 1024
             assert inside("ls -A /tmp/render-gate") == files
-            for name_ in ["memory.peak", "pids.peak"]:
-                print(name_, inside(f"cat /sys/fs/cgroup/{name_} || true"))
-            print("files:", inside("du -sk /tmp"))
+            for peak in ["memory.peak", "pids.peak"]:
+                print(peak, inside(f"cat /sys/fs/cgroup/{peak} || true"))
             # The engine sends SIGKILL after 10 seconds, with exit code 137.
             run([docker, "stop", name], env=env)
             state = run(
