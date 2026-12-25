@@ -179,7 +179,16 @@ fn words(text: &str) -> Vec<String> {
 // wrap breaks text into lines no wider than limit: at spaces where it can,
 // inside a word where it must, after a hyphen if the word has one there. A
 // newline in the text always breaks.
-pub fn wrap(text: &str, limit: f64) -> Vec<String> {
+fn wrap(text: &str, limit: f64) -> Vec<String> {
+    fill(text, limit, false)
+}
+
+// wrap_words is wrap for a title: a word wider than limit has its own line.
+pub fn wrap_words(text: &str, limit: f64) -> Vec<String> {
+    fill(text, limit, true)
+}
+
+fn fill(text: &str, limit: f64, whole_words: bool) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let mut line = String::new();
@@ -196,7 +205,7 @@ pub fn wrap(text: &str, limit: f64) -> Vec<String> {
                 lines.push(std::mem::take(&mut line));
                 used = 0.0;
             }
-            if needed <= limit {
+            if needed <= limit || whole_words {
                 line = word;
                 used = needed;
                 continue;

@@ -259,6 +259,60 @@ class PhoneLayout(unittest.TestCase):
         self.draw(golden("legend-title.json"))
         self.assertEqual(lines("role-legend-title"), [2])
 
+    def test_a_title_from_a_time_unit_keeps_its_text(self):
+        name = "The day on which the weekly restore of the archive ran"
+        x = {"field": name, "timeUnit": "yearmonthdate", "type": "temporal"}
+        rows = [{name: f"2026-0{n}-15", "n": n} for n in range(1, 7)]
+        y = {"field": "n", "type": "quantitative"}
+        self.draw(
+            {"data": {"values": rows}, "mark": "point", "encoding": {"x": x, "y": y}}
+        )
+        titles = [box.text for box in drawn("role-axis-title")]
+        self.assertIn(f"{name} (year-month-date)", titles)
+
+    def test_a_line_break_in_a_title_is_a_line(self):
+        broken = "Duration\n(minutes)"
+        x = {"field": "n", "type": "quantitative"}
+        y = {"field": "job", "type": "nominal"}
+        rows = [{"job": "Build", "n": 3}, {"job": "Data", "n": 5}]
+        view = {"data": {"values": rows}, "mark": "bar"}
+        for title in (broken, [broken]):
+            one = {"title": title}
+            for role, encoding in (
+                ("axis", {"x": x | one, "y": y}),
+                ("axis", {"x": x, "y": y | one}),
+                ("legend", {"x": x, "y": y, "color": y | one}),
+            ):
+                with self.subTest(title=title, encoding=encoding):
+                    self.draw(view | {"encoding": encoding})
+                    titles = [box.text for box in drawn(f"role-{role}-title")]
+                    self.assertIn("Duration (minutes)", titles)
+            layers = {"layer": [{"mark": "bar"}, {"mark": "tick"}]}
+            self.draw(view | layers | {"encoding": {"x": x | one, "y": y}})
+            titles = [box.text for box in drawn("role-axis-title")]
+            self.assertIn("Duration (minutes)", titles)
+
+    def test_a_title_breaks_only_between_words(self):
+        rows = [{"job": "Build", "n": 3}, {"job": "Data", "n": 5}]
+        view = {"data": {"values": rows}, "mark": "bar"}
+        x = {"field": "n", "type": "quantitative"}
+        y = {"field": "job", "type": "nominal"}
+        word = "average_time_to_restore_the_archive_minutes"
+        for title in ("Department", word):
+            for height in (60, 40, 30, {"step": 24}):
+                with self.subTest(title=title, height=height):
+                    encoding = {"x": x, "y": y | {"title": title}}
+                    self.draw(view | {"height": height, "encoding": encoding})
+                    self.assertIn(title, [b.text for b in drawn("role-axis-title")])
+        # A word that is wider than the plot is whole beside long names too.
+        rows[0]["job"] = "The weekly restore of the archive"
+        color = y | {"title": word}
+        encoding = {"x": x | {"title": f"Mean of {word}"}, "y": y, "color": color}
+        self.draw(view | {"encoding": encoding})
+        titles = [box.text for box in drawn("role-axis-title")]
+        self.assertIn(f"Mean of {word}", titles)
+        self.assertEqual([box.text for box in drawn("role-legend-title")], [word])
+
     def test_every_name_shows(self):
         def names():
             return [
@@ -277,6 +331,61 @@ class PhoneLayout(unittest.TestCase):
         y = {"field": "v", "type": "quantitative"}
         self.draw(view | {"width": 600, "encoding": {"x": x, "y": y}})
         self.assertEqual(len(names()), len(places))
+
+    def test_names_that_the_chart_makes_show(self):
+        def bars(x, y, rows, **more):
+            encoding = {"x": x, "y": y}
+            return {
+                "data": {"values": rows},
+                "mark": "bar",
+                "encoding": encoding,
+            } | more
+
+        months = ["January", "February", "March", "April", "May", "June", "July"]
+        months = [
+            {"m": month, "n": n} for n, month in enumerate([*months, "August"], 1)
+        ]
+        jobs = [{"job": f"j{n}", "n": n + 1} for n in range(20)]
+        lists = [{"job": [row["job"] for row in jobs], "n": list(range(20))}]
+        n = {"field": "n", "type": "quantitative"}
+        job = {"field": "job", "type": "nominal"}
+        level = {"labelAngle": 0}
+        label = {"field": "label", "type": "nominal", "axis": level}
+        year = {"calculate": "datum.m + ' 2026'", "as": "label"}
+        short = level | {"labelExpr": "slice(datum.label, 0, 3)"}
+        month = {"field": "m", "type": "ordinal", "sort": None, "axis": short}
+        cases = {
+            # These stand upright.
+            "transform": (bars(label, n, months[:6], transform=[year]), 6),
+            "labelExpr": (bars(month, n, months), 8),
+            "short type": (bars(n | {"type": "Q"}, job | {"type": "N"}, jobs), 20),
+            "flatten": (bars(n, job, lists, transform=[{"flatten": ["job", "n"]}]), 20),
+        }
+        for axis in ("axisLeft", "axisYBand", "axisDiscrete"):
+            # A limit in config that is wider than the image.
+            long = "The weekly restore of the archive of the whole cluster in the house"
+            rows = [{"job": long, "n": 3}, {"job": "Backup", "n": 4}]
+            limit = {axis: {"labelLimit": 400}}
+            cases[axis] = (bars(n, job, rows, config=limit), 2)
+        for name, (chart, count) in cases.items():
+            with self.subTest(name):
+                self.draw(chart)
+                boxes = [
+                    b for b in drawn("role-axis-label") if re.search("[a-z]", b.text)
+                ]
+                self.assertEqual(len(boxes), count)
+                upright = boxes[0].bottom - boxes[0].top > 20
+                self.assertEqual(upright, name == "transform")
+
+    def test_a_legend_of_made_names_is_inside(self):
+        chart = golden("line.json")
+        made = (
+            "'The engine that draws the ' + datum.s + ' of each request of the server'"
+        )
+        # The transform writes a field that the rows have too.
+        chart["transform"] = [{"calculate": made, "as": "s"}]
+        self.draw(chart)
+        self.assertEqual(len(drawn("role-legend-label")), 2)
 
     def test_a_chart_of_more_views_keeps_its_names(self):
         chart = golden("long-names.json")
