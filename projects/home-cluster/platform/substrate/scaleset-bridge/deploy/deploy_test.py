@@ -83,6 +83,13 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["seedRefresh"]["imageRepo"] == "jomcgi-org/homelab/bazel-seed"
     assert values["seedRefresh"]["goldenTemplatePrefix"] == "bazel-rbe-gs-"
     assert values["seedRefresh"]["registryPullSecret"] == "ghcr-imagepull-secret"
+    assert values["seedRefresh"]["warmEnv"] == {
+        "BAZEL_WARM_WORKSPACE": "/ws",
+        "BAZEL_INSTALL_BASE": "/bazel-install",
+        "BAZEL_OUTPUT_USER_ROOT": "/bazel-out",
+        "LANG": "C.UTF-8",
+        "USER": "root",
+    }
 
     assert values["tagRefresh"]["enabled"] is True
     assert values["tagRefresh"]["schedule"] == "*/15 * * * *"
@@ -92,6 +99,11 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["tagRefresh"]["rbe"]["endpoint"] == (
         "grpc://nativelink-trusted.nativelink.svc:50052"
     )
+    assert values["tagRefresh"]["coldQueue"] == {
+        "enabled": True,
+        "maxIdleRunners": 5,
+        "maxTagAge": "45m",
+    }
     preflight = values["tagRefresh"]["preflight"]
     assert preflight["prometheusUrl"] == "http://prometheus.prometheus.svc:9090"
     checks = {c["name"]: c for c in preflight["checks"]}
@@ -99,17 +111,11 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
         "ate-free-bytes",
         "node-root-free-ratio",
         "node-io-headroom",
-        "runner-queue-cold",
     }
     assert checks["ate-free-bytes"]["minValue"] >= 32 * 1024**3
     assert checks["node-root-free-ratio"]["minValue"] >= 0.25
     assert "/dev/nvme0n1p2" in checks["node-root-free-ratio"]["query"]
     assert checks["node-io-headroom"]["minValue"] >= 0.30
-    assert checks["runner-queue-cold"]["minValue"] == 1
-    assert "ate_ci_runner_actors_active" in checks["runner-queue-cold"]["query"]
-    assert "ate_ci_runner_warm_tag_timestamp_seconds" in checks["runner-queue-cold"]["query"]
-    assert "<= bool 5" in checks["runner-queue-cold"]["query"]
-    assert "> bool 2700" in checks["runner-queue-cold"]["query"]
     assert values["rbe"]["endpoint"] == "grpc://nativelink.nativelink.svc:50051"
 
     assert values["networkPolicy"]["mode"] == "cilium"

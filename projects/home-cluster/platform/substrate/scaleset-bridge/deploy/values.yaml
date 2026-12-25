@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.16.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.17.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -135,6 +135,14 @@ seedRefresh:
     BAZEL_WARM_WORKSPACE: /ws
     BAZEL_INSTALL_BASE: /bazel-install
     BAZEL_OUTPUT_USER_ROOT: /bazel-out
+  # Applied identically to warm commands and Runner.Listener once the v0.5.17
+  # agent is active in bazel-seed:main (older agents ignore AGENT_WARM_ENV).
+  warmEnv:
+    BAZEL_WARM_WORKSPACE: /ws
+    BAZEL_INSTALL_BASE: /bazel-install
+    BAZEL_OUTPUT_USER_ROOT: /bazel-out
+    LANG: C.UTF-8
+    USER: root
   # Mount /bazel-out and /ws on host-backed Substrate DurableDir volumes so
   # external repositories and the git checkout stay off gVisor's 50%-RAM tmpfs
   # root overlay while still participating natively in incremental memory Tags.
@@ -151,7 +159,8 @@ seedRefresh:
 tagRefresh:
   enabled: true
   # Check main every 15 minutes. Skip unchanged revisions in about 3 seconds.
-  # The runner-queue-cold check permits refreshes under light load.
+  # Native coldQueue gating skips refreshes while more than 5 runners are
+  # active, unless the warm tag is older than 45 minutes.
   schedule: "*/15 * * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
@@ -216,6 +225,15 @@ tagRefresh:
   tagWait: "5m"
   scheduleTimeout: "15m"
   activeDeadlineSeconds: 4500
+  # Native cold-queue gate (ate-ci-runner 0.5.17): counts active runner actors
+  # directly in Substrate and allows a refresh at <= 5 active runners (leaving
+  # >= 2 of 7 slots free alongside the 4 warm standbys), or forces a refresh
+  # once the newest ready tag exceeds 45m so sustained PR bursts never starve
+  # trusted Action Cache freshness.
+  coldQueue:
+    enabled: true
+    maxIdleRunners: 5
+    maxTagAge: "45m"
   # Fail closed without starting any maintenance actor unless every node
   # hosting substrate-bazel-rbe has >= 32 GiB free on /var/lib/ate (a refresh
   # + checkpoint uses ~16 GiB median, leaving room even if 1 PR runner starts),
@@ -240,13 +258,6 @@ tagRefresh:
       - name: node-io-headroom
         minValue: 0.30
         query: 'min((1 - rate(container_pressure_io_stalled_seconds_total{id="/"}[5m])) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
-      # Refresh with no pending jobs and at most 5 active runners, including
-      # the 4 warm standbys. This leaves at least 2 of 7 slots free. After
-      # 45 minutes (2700s), ignore queue load to keep the trusted action
-      # cache warm during sustained PR bursts.
-      - name: runner-queue-cold
-        minValue: 1
-        query: '((max(ate_ci_runner_actors_active{job="ate-ci-runner",pool="bazel-rbe"}) <= bool 5) * (max(factory_worker_pool_demand{job="ate-ci-runner",pool="bazel-rbe",source="pending"}) == bool 0)) + ((time() - max(ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner",pool="bazel-rbe"})) > bool 2700)'
 
 networkPolicy:
   mode: cilium
