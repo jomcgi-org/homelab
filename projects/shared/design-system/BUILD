@@ -45,7 +45,7 @@ js_test(
 
 # The token block that the kit joins into its stylesheet.
 js_library(
-    name = "house_css",
-    srcs = ["tokens/survey/house.css"],
+    name = "roles_css",
+    srcs = ["tokens/survey/roles.css"],
     visibility = ["//projects/shared/design-system/kit:__pkg__"],
 )

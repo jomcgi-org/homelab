@@ -29,17 +29,16 @@ const decls = (d, roles) =>
   roles.map((r) => `  ${kebab(r)}: ${pair(d, r)};`).join("\n");
 
 // --- Every role and colourway as custom properties ---------------------------
-// `colourwaysWhen` in the seed is a selector that the root must also match
-// before a colourway applies.
-function rolesCss(id, d) {
-  const sel = `[data-direction="${id}"]`;
+// The roles are at :root, so a page needs no attribute. A theme and a colourway
+// work on the root and on a part of a page.
+function rolesCss(d) {
   const blocks = [
     `/* ${d.name}. ${stamp} */`,
-    `${sel} {\n  color-scheme: light dark;\n${decls(d, Object.keys(d.light))}\n}`,
-    ...THEMES.map((t) => `${sel}[data-theme="${t}"] { color-scheme: ${t}; }`),
+    `:root {\n  color-scheme: light dark;\n${decls(d, Object.keys(d.light))}\n}`,
+    ...THEMES.map((t) => `[data-theme="${t}"] { color-scheme: ${t}; }`),
     ...Object.entries(d.colourways ?? {}).map(
       ([name, c]) =>
-        `${sel}${d.colourwaysWhen ?? ""}[data-colourway="${name}"] {\n${decls(c, Object.keys(c.light))}\n}`,
+        `[data-colourway="${name}"] {\n${decls(c, Object.keys(c.light))}\n}`,
     ),
   ];
   return blocks.join("\n") + "\n";
@@ -390,7 +389,7 @@ Mermaid gives every pie slice one text colour. Where the worst slice is under 4.
 // --- Run ----------------------------------------------------------------------
 write("token-tables.md", tables() + whiteTable);
 for (const [id, d] of Object.entries(tokens.directions)) {
-  write(`${id}/roles.css`, rolesCss(id, d));
+  write(`${id}/roles.css`, rolesCss(d));
   write(
     `${id}/house.css`,
     adapterCss(d, id, {

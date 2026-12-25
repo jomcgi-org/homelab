@@ -7,12 +7,11 @@ import { fileURLToPath } from "node:url";
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 /** The generated token block. It goes into the kit byte for byte. */
-export const TOKENS = "../tokens/survey/house.css";
+export const TOKENS = "../tokens/survey/roles.css";
 
 /** Each file of `src/`, in the order of the built files. */
 export const SOURCES = {
   pieces: [
-    "roles.css",
     "fonts.css",
     "base.css",
     "page.css",

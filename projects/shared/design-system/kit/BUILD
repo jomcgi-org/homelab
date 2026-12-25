@@ -5,7 +5,7 @@ load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library", "js_run_binary"
 js_library(
     name = "src",
     srcs = ["build.mjs"] + glob(["src/**"]),
-    data = ["//projects/shared/design-system:house_css"],
+    data = ["//projects/shared/design-system:roles_css"],
 )
 
 js_binary(
