@@ -66,20 +66,22 @@ filesystem toward kubelet eviction (HOME-2537).
   - `/var/lib/ate` free space at least 32 GiB (`ate-free-bytes`).
   - Root filesystem free ratio at least 0.25 (`node-root-free-ratio`, below the
     78% `NodeDiskCritical` threshold, matching both LVM and raw NVMe root disks).
-  - Sustained 5m root I/O headroom at least 0.30 (`node-io-headroom`, stalling
-    70% or less on dedicated non-etcd CI workers).
-- **Runner capacity.** Native `tagRefresh.coldQueue` (`ate-ci-runner` `0.6.0`)
+  - Sustained 5m root I/O headroom at least 0.15 (`node-io-headroom`, stalling
+    85% or less on dedicated non-etcd CI workers).
+- **Runner capacity.** Native `tagRefresh.coldQueue` (`ate-ci-runner` `0.7.1`)
   sums live local active runner actors in Substrate with any sibling releases
   on the pool via Prometheus, and allows a refresh at most 5 active runners
-  (leaving at least 2 of 7 slots free). A tag older than 45 minutes bypasses
-  this busy gate. Busy worker pods are protected with per-atespace TTL lease
-  annotations merged into `pod-deletion-cost`. `bazel-refresh-trigger` stays a
-  separate loopback pod so the main scaleset controller holds no
-  `batch/jobs: create` permission in `ate-system`.
+  (leaving at least 2 of 7 slots free). A tag older than 45 minutes or whose
+  snapshot sandbox runtime has drifted from active workers bypasses this busy
+  gate. Busy worker pods are protected with per-atespace TTL lease annotations
+  merged into `pod-deletion-cost`. `bazel-refresh-trigger` stays a separate
+  loopback pod so the main scaleset controller holds no `batch/jobs: create`
+  permission in `ate-system`.
 - **Non-starving maintenance scheduling.** When `tagRefresh` creates a
-  maintenance actor, `bazel-scaleset` (`ate-ci-runner` `0.5.13`) yields one
-  runner slot while the maintenance actor is active so `tagRefresh` is never
-  starved behind a PR queue while remaining workers keep serving PRs.
+  maintenance or verify actor, `bazel-scaleset` (`ate-ci-runner` `0.7.1`)
+  lowers its effective runner cap and actively evicts an idle standby runner
+  when over cap so `tagRefresh` is never starved behind idle standbys while
+  remaining workers keep serving PRs.
 - **Staleness alert.** `ate-ci-runner` exports
   `ate_ci_runner_warm_tag_timestamp_seconds`, and `RunnerWarmTagStale` alerts if
   the active warm tag is missing or older than 24 hours for 1 hour.

@@ -67,10 +67,13 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["runners"]["min"] == 4
     assert values["runners"]["perWorker"] == 1
     assert values["runners"]["warmWorkers"] == 4
+    assert values["runners"]["extraEnv"] == {
+        "NATIVELINK_ENDPOINT": "grpc://nativelink.nativelink.svc:50051",
+    }
 
     assert values["substrate"]["atespace"] == "bazel-rbe"
     assert values["substrate"]["tagPrefix"] == "bazel-rbe-t-"
-    assert values["substrate"]["dispatchMode"] == "dispatch"
+    assert "dispatchMode" not in values["substrate"]
     assert values["substrate"]["clusterDomain"] == "cluster.local"
     assert values["workerPool"]["enabled"] is False
     assert values["workerPool"]["protectBusyPods"] is True
@@ -96,9 +99,10 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["tagRefresh"]["serviceAccountName"] == "ate-client"
     assert values["tagRefresh"]["tagPrefix"] == "bazel-rbe-t-"
     assert values["tagRefresh"]["keepTags"] == 1
-    assert values["tagRefresh"]["rbe"]["endpoint"] == (
-        "grpc://nativelink-trusted.nativelink.svc:50052"
-    )
+    assert values["tagRefresh"]["extraEnv"] == {
+        "NATIVELINK_ENDPOINT": "grpc://nativelink-trusted.nativelink.svc:50052",
+    }
+    assert "rbe" not in values["tagRefresh"]
     assert values["tagRefresh"]["coldQueue"] == {
         "enabled": True,
         "maxIdleRunners": 5,
@@ -115,8 +119,8 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert checks["ate-free-bytes"]["minValue"] >= 32 * 1024**3
     assert checks["node-root-free-ratio"]["minValue"] >= 0.25
     assert "/dev/nvme0n1p2" in checks["node-root-free-ratio"]["query"]
-    assert checks["node-io-headroom"]["minValue"] >= 0.30
-    assert values["rbe"]["endpoint"] == "grpc://nativelink.nativelink.svc:50051"
+    assert checks["node-io-headroom"]["minValue"] >= 0.15
+    assert "rbe" not in values
 
     assert values["networkPolicy"]["mode"] == "cilium"
     assert values["networkPolicy"]["allowSubstrateApiIngress"] is True
