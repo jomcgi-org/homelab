@@ -90,6 +90,10 @@ pnpm theme            # recompile src/theme/sheet.* after editing sheetTheme.ts
   `src/theme/colours.generated.json` is an exact copy of
   `projects/shared/design-system/tokens/survey/astryx-theme.json`. Change a
   colour there, copy the file, then run `pnpm theme`.
+  `theme-colours.test.mjs` fails when the compiled theme has another colour or
+  text under 14 px. Give the name a house role in
+  `projects/shared/design-system/tools/emit.mjs`, or list it in that test with a
+  reason.
 - **A toast renders its text twice**, once for screen readers. Tests use
   `findToast`.
 - **A Selector's listbox stays in the DOM while closed.** Tests use

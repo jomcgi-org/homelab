@@ -179,13 +179,16 @@ js_test(
     patch_node_fs = False,
 )
 
-# Fails when the copy of the theme colours differs from the token source.
+# Fails when the copy of the theme colours differs from the token source, or
+# when the compiled theme has a colour or a text size that is not of the house.
 js_test(
     name = "theme_colours_test",
     data = [
         "src/theme/colours.generated.json",
+        "src/theme/sheet.css",
         "src/theme/sheetTheme.ts",
         "//projects/shared/design-system:theme_pairs",
+        "//projects/shared/design-system/kit:source_rules",
     ],
     entry_point = "theme-colours.test.mjs",
 )

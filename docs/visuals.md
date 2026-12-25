@@ -201,7 +201,7 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 | Factory landing page (`projects/factory-landing/web/src/page.css`) | Names the Survey fonts but loads no font file. | P3, then into Roam in P4 |
 | Bosun notes viewer (`projects/factory/discord/notesview/static/notes.css`) | Hand-copied neutrals and a separate blue. | P3 |
 | Hindsight viewer (`projects/factory/discord/hindsightview/static/app.css`) | Hand-copied neutrals and Jasper; no focus outline on its fields. | P3 |
-| Grimoire friends app (`projects/grimoire/web/friends/`) | Names the Survey fonts but loads no font file; blue tags and banners for information; 13 px small text. | P3 |
+| Grimoire friends app (`projects/grimoire/web/friends/`) | Names the Survey fonts but loads no font file; plain buttons look like text. | P3 |
 | Grimoire corpus (`projects/grimoire/web/corpus/`) | A hand copy of the technical-drawing palette. | P3 |
 | Revert review page (`projects/factory/connector/cmd/connector/`) | No styles. No page links to it. | P3 |
 | Old Bosun pages (`projects/factory/discord/libs/house/house-1.css`) | The first house file. The pages are rewritten onto `house-3`, then the file goes. | P5 |
