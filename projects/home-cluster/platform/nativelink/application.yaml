@@ -16,8 +16,19 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: nativelink
-  # garage-init fills these bucket credential Secrets out of band.
   ignoreDifferences:
+    # The HPAs own worker replica counts after the first sync.
+    - group: apps
+      kind: Deployment
+      namespace: nativelink
+      name: nativelink-worker
+      jsonPointers: [/spec/replicas]
+    - group: apps
+      kind: Deployment
+      namespace: nativelink
+      name: nativelink-worker-trusted
+      jsonPointers: [/spec/replicas]
+    # garage-init fills these bucket credential Secrets out of band.
     - kind: Secret
       namespace: nativelink
       name: nativelink-cas-s3

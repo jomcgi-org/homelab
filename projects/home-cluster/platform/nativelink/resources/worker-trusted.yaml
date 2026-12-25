@@ -15,12 +15,12 @@ metadata:
   name: nativelink-worker-trusted
   namespace: nativelink
 spec:
-  replicas: 4
+  replicas: 1
   strategy:
     type: RollingUpdate
     rollingUpdate:
-      maxSurge: 0
-      maxUnavailable: 2
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: nativelink-worker-trusted
@@ -63,7 +63,8 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
-      terminationGracePeriodSeconds: 30
+      # Allow NativeLink to send GoingAway and finish active actions on SIGTERM.
+      terminationGracePeriodSeconds: 300
       initContainers:
         - name: copy-nativelink
           image: ghcr.io/tracemachina/nativelink-worker-init:v1.10.3@sha256:994f0a557cc39ddd0348cbf6af3e277c1ec5abc3bb09453d993f43dedf5659b2
@@ -150,7 +151,7 @@ spec:
           resources:
             requests:
               cpu: 500m
-              memory: 2Gi
+              memory: 3Gi
             limits:
               cpu: "6"
               memory: 12Gi
@@ -189,3 +190,36 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 2Gi
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: nativelink-worker-trusted
+  namespace: nativelink
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: nativelink-worker-trusted
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 80
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 3
+          periodSeconds: 15
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
