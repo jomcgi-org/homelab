@@ -81,9 +81,6 @@ message WorkerAssignment {
 message ActorStatus {
   ActorState state = 1;
   WorkerAssignment worker_assignment = 2;
-  // Read v1.0.1 seeds until all API servers run v1.1.0, then remove legacy_fork.
-  // v1.1.0 uses field 8 for external_volumes, which this cluster leaves empty.
-  ActorFork legacy_fork = 8;
   ActorFork fork = 1000;
 }
 

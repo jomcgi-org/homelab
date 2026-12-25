@@ -260,3 +260,16 @@ func TestActorLifecycleWireFormat(t *testing.T) {
 		}
 	}
 }
+
+func TestActorStatusForkWireFormat(t *testing.T) {
+	// ActorStatus.fork is field 1000. ActorFork.role is field 1.
+	wire := protowire.AppendTag(nil, 1000, protowire.BytesType)
+	wire = protowire.AppendBytes(wire, []byte{0x08, 1})
+	var status ActorStatus
+	if err := proto.Unmarshal(wire, &status); err != nil {
+		t.Fatal(err)
+	}
+	if got := status.GetFork().GetRole(); got != ForkRole_FORK_ROLE_SEED {
+		t.Errorf("fork role = %v, want seed", got)
+	}
+}

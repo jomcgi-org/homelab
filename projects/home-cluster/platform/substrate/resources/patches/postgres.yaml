@@ -8,8 +8,6 @@ kind: StatefulSet
 metadata:
   name: postgres
   namespace: ate-system
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
 spec:
   template:
     spec:
@@ -57,16 +55,6 @@ spec:
                       AS $$SELECT a.atespace::text, a.name::text, a.proto FROM substrate.actors a WHERE a.name LIKE 'session-%'$$;
                     REVOKE ALL ON FUNCTION public.scoped_reaper_actors() FROM PUBLIC;
                     GRANT EXECUTE ON FUNCTION public.scoped_reaper_actors() TO factory_reaper;
-                    -- Purge orphaned v1.0.1 field-8 seeds before migration 000003 (HOME-2496).
-                    -- Remove with v110-drain-job.yaml after the v1.1.0 rollout.
-                    DO $$ BEGIN
-                      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'substrate' AND table_name = 'actors')
-                         AND NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'substrate' AND table_name = 'external_volumes') THEN
-                        DELETE FROM substrate.worker_assignments
-                          WHERE actor_uid IN (SELECT uid FROM substrate.actors WHERE name ~ '^seed-[0-9a-f]{16}$');
-                        DELETE FROM substrate.actors WHERE name ~ '^seed-[0-9a-f]{16}$';
-                      END IF;
-                    END $$;
                     COMMIT;
                     SQL
           # Upstream sizes this for a dedicated node (2 CPU request, 16 limit);
