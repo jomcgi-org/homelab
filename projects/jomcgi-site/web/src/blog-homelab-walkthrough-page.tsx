@@ -26,11 +26,11 @@ const HEALTH_LABEL: Record<HealthState, string> = {
 };
 
 const ZONE_HEADERS = [
-  { label: "PUBLIC EDGE", x: 96 },
-  { label: "HOME INGRESS", x: 271 },
-  { label: "K3S CLUSTER", x: 474 },
-  { label: "EGRESS & DLP", x: 672 },
-  { label: "STATE & EXTERNAL", x: 839 },
+  { label: "Public edge", x: 96 },
+  { label: "Home ingress", x: 271 },
+  { label: "k3s cluster", x: 474 },
+  { label: "Egress & DLP", x: 672 },
+  { label: "State & external", x: 839 },
 ] as const;
 
 /** The part of the drawing's plane that has marks, in px at full size. */
@@ -423,7 +423,7 @@ export function PostHomelabWalkthroughPage() {
                       textAnchor="middle"
                       className="wt-boundary-label"
                     >
-                      NO PUBLIC HOME IP
+                      No public home IP
                     </text>
 
                     <line
@@ -439,7 +439,7 @@ export function PostHomelabWalkthroughPage() {
                       textAnchor="middle"
                       className="wt-boundary-label"
                     >
-                      SANDBOX EGRESS WALL
+                      Sandbox egress wall
                     </text>
 
                     {MAP_EDGES.map((edge) => (
