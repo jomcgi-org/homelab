@@ -51,26 +51,40 @@ characters, before Vega-Lite draws.
 
 - **Height.** `height` is that of the plot, 190 px when the chart has none. A y
   axis with more than nine names gives each name 20 px. So does one whose names
-  the renderer cannot count, because a transform or a time unit makes them or a
-  row has none.
-- **Titles.** The title of the chart, of an axis or of a legend wraps, also when
-  Vega-Lite makes it from the name of the field. A title ends after 500
-  characters.
+  the renderer cannot read.
+- **Titles.** The title of the chart, of an axis or of a legend wraps between
+  its words, also when Vega-Lite makes it from the name of the field. A line
+  break in a title starts a new line. A title of a y axis wraps into at most
+  three lines, and the image grows in height when they are longer than the plot.
+  A word that is wider than the image ends with an ellipsis, and so does a title
+  after 500 characters.
 - **Names on the y axis.** A name ends at 180 px, and a chart cannot ask for
   more.
 - **Names on the x axis.** Level names that do not fit beside each other stand
-  upright. With more than about 16 names, upright ones do not fit either, and
-  each second name hides. Horizontal bars are the form for many names or long
-  names.
+  upright. So do level names that the renderer cannot read, but another angle of
+  the chart stays. Dates that it cannot read (a time unit, or the type
+  `temporal`) stay level, and some can hide. An axis with a `labelExpr` keeps its
+  angle. With more than about 16 names, upright ones do not fit either, and each
+  second name hides. Horizontal bars are the form for many names or long names.
 - **Legend.** It goes under the plot, in two columns when its names fit and else
   in one. A legend that the chart puts beside or in the plot keeps its place only
   when its names and its title leave a plot of 120 px. When the renderer cannot
-  read the names (a transform, or a `labelExpr`), the legend has one column, and a
-  name that is too long ends with an ellipsis.
+  read the names, the legend has one column, and a name that is too long ends
+  with an ellipsis.
+- **Names that the renderer cannot read.** A time unit, a bin or a `labelExpr`
+  makes them, a row has none, or a transform writes their field. The renderer
+  knows the fields that each transform writes, for example those of `flatten` and
+  the `as` of a `calculate`. When it cannot tell them, as for `pivot`, it reads
+  no name of that view. A `filter` writes no field.
 - **Not kept.** `padding`, and the font sizes and limits that the chart gives to
-  an axis or a legend. The estimates count only the house sizes.
-- **Limit of the work.** The renderer reads at most 50,000 rows, counted again
-  for each layer and encoding. After that it takes the names as not known.
+  an axis or a legend. This holds in the encoding, in each block of `config` that
+  starts with `axis` and in a style. A `labelLimit` under 180 px stays. The
+  estimates count only the house sizes.
+- **Limit of the work.** One chart has 100,000 steps for its whole layout. A step
+  is a visit of a layer or a row, a lookup in a layer or in one around it, or 64
+  bytes of a name or a title. After the last step the renderer reads nothing
+  more: it takes each other name as one that it cannot read, and breaks no more
+  titles between their words.
 
 A long table that drops to rows can pass 4096 px of height. The renderer refuses
 it, and the bridge sends it as monospace text.
