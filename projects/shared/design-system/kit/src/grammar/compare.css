@@ -1,0 +1,63 @@
+/* Survey: options stand side by side with a hairline between them. The
+   recommended one hangs from a heavy ink rule. The key letter is a ring, and
+   a disc on the option that the reader chose. */
+.option {
+  padding-block: calc(var(--u) * 5);
+}
+.option:first-child {
+  padding-top: 0;
+}
+.option + .option {
+  border-top: var(--rule) solid var(--hairline);
+}
+.option.pick {
+  padding-top: calc(var(--u) * 2);
+  border-top: 4px solid var(--ink);
+}
+.pick-word {
+  margin-bottom: calc(var(--u) * 1.5);
+}
+.option h3 {
+  font-size: 1.125rem;
+}
+.option-key {
+  display: inline-grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  margin-right: calc(var(--u) * 0.5);
+  font: 700 0.875rem / 1 var(--font-text);
+  border: var(--rule-strong) solid var(--ink);
+  border-radius: 50%;
+}
+.option[data-chosen] .option-key {
+  color: var(--ground);
+  background: var(--ink);
+}
+.option-sub {
+  margin-top: calc(var(--u) * 1);
+  font: italic 400 1.03125rem / 1.45 var(--font-note);
+}
+.option :is(.pros, .cons) > li::before {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+@container page (width >= 760px) {
+  .option,
+  .option:first-child {
+    padding-block: calc(var(--u) * 2) 0;
+  }
+  .option + .option {
+    padding-left: calc(var(--u) * 6);
+    border-top: 0;
+    border-left: var(--rule) solid var(--edge);
+  }
+}
+/* Paper drops the ground of the disc, so there it is a heavy ring. */
+@media print {
+  .option[data-chosen] .option-key {
+    color: var(--ink);
+    background: transparent;
+    border-width: 4px;
+  }
+}

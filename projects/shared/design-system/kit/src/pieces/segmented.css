@@ -1,0 +1,50 @@
+/* Segmented: div.seg[role="group"][aria-label] >
+   button[type="button"][aria-pressed]. Two to four choices, and one is always
+   pressed. A press sends a `change` event from the group. */
+.seg {
+  display: flex;
+}
+.seg > button {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: calc(var(--u) * 2) calc(var(--u) * 3);
+  font: 500 1rem / 1.2 var(--font-text);
+  color: var(--ink);
+  background: var(--surface);
+  border: var(--rule) solid var(--ink);
+  border-radius: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.seg > button + button {
+  border-left-width: 0;
+}
+.seg > button:first-child {
+  border-radius: var(--r-control) 0 0 var(--r-control);
+}
+.seg > button:last-child {
+  border-radius: 0 var(--r-control) var(--r-control) 0;
+}
+/* The pick has weight and a heavy rule. A solid ground is for the one primary
+   button of the page. */
+.seg > button[aria-pressed="true"] {
+  font-weight: 600;
+  background: var(--band);
+}
+.seg > button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-bottom: 4px solid var(--select);
+}
+/* The ring stands over the next button. */
+.seg > button:focus-visible {
+  z-index: 1;
+}
+@media print {
+  .seg > button[aria-pressed] {
+    background: transparent;
+  }
+}

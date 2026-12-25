@@ -1,0 +1,12 @@
+/* The choice of the reader has a tick, a heavy edge and more weight. The
+   padding gives back what the edge takes, so the button keeps its height. */
+.actionbar .btn[aria-pressed="true"] {
+  padding-block: calc(var(--u) * 2 - var(--rule));
+  font-weight: 600;
+  border-width: var(--rule-strong);
+}
+/* The selected line is ink too, and not the blue of the browser. */
+.actionbar .readout::selection {
+  color: var(--on-action);
+  background: var(--action);
+}

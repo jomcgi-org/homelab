@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pick the snapshot store</title>
+    <link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/kit.css" />
+    <script defer src="https://artifact.jomcgi.dev/_lib/kit.js"></script>
+  </head>
+  <body>
+    <main class="page">
+      <header class="hero">
+        <p class="kicker">
+          <span class="kicker-name">Decision needed</span>
+          <span class="kicker-rev">rev 22 Dec</span>
+        </p>
+        <h1>
+          Pick the snapshot store: Garage writes 7× faster and costs 3× the disk
+        </h1>
+        <p class="lede">
+          Sandbox snapshots fill disks fast. This choice sets write speed, disk
+          use and recovery.
+        </p>
+        <dl class="meta">
+          <div>
+            <dt>Decide by</dt>
+            <dd>Fri 26 Dec</dd>
+          </div>
+          <div>
+            <dt>Owner</dt>
+            <dd>You</dd>
+          </div>
+          <div>
+            <dt>State</dt>
+            <dd><span class="state" data-state="blocked">Blocked</span></dd>
+          </div>
+        </dl>
+      </header>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>The options</h2>
+          <span class="head-fact">three stores</span>
+        </div>
+        <div class="section-body">
+          <div class="compare">
+            <article class="option pick" data-option="A">
+              <p class="pick-word">Recommended</p>
+              <h3><span class="option-key">A</span> Garage, three copies</h3>
+              <p class="option-sub">Three machines hold each snapshot.</p>
+              <ul class="pros" aria-label="For A">
+                <li>70 MB/s writes</li>
+                <li>survives the loss of one machine</li>
+                <li>no egress cost</li>
+              </ul>
+              <ul class="cons" aria-label="Against A">
+                <li>3× disk</li>
+                <li>needs a 1-hour expiry rule</li>
+              </ul>
+            </article>
+            <article class="option" data-option="B">
+              <h3>
+                <span class="option-key">B</span> One-machine object store
+              </h3>
+              <p class="option-sub">One process, one disk.</p>
+              <ul class="pros" aria-label="For B">
+                <li>1× disk</li>
+                <li>simplest to run</li>
+              </ul>
+              <ul class="cons" aria-label="Against B">
+                <li>9 MB/s writes</li>
+                <li>a machine loss loses the snapshots</li>
+              </ul>
+            </article>
+            <article class="option" data-option="C">
+              <h3><span class="option-key">C</span> Off-site bucket</h3>
+              <p class="option-sub">Snapshots leave the building.</p>
+              <ul class="pros" aria-label="For C">
+                <li>no local disk</li>
+                <li>survives a site loss</li>
+              </ul>
+              <ul class="cons" aria-label="Against C">
+                <li>12 MB/s on the uplink</li>
+                <li>restore waits on the network</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Your answer</h2>
+          <span class="head-fact">one line in the chat</span>
+        </div>
+        <div class="section-body">
+          <p>
+            Name one option. You can also set the start, keep the old snapshots,
+            or ask for a question before the store goes live.
+          </p>
+          <div class="answer" hidden>
+            <div class="seg" role="group" aria-label="When to start">
+              <button type="button" aria-pressed="true">Start now</button>
+              <button
+                type="button"
+                aria-pressed="false"
+                value="start on Monday"
+              >
+                Start on Monday
+              </button>
+            </div>
+            <label class="field">
+              <span>Old snapshots</span>
+              <select>
+                <option value="">Let them expire</option>
+                <option value="copy the old snapshots">
+                  Copy them to the new store
+                </option>
+              </select>
+            </label>
+            <label class="toggle">
+              <input type="checkbox" value="ask me before it goes live" />
+              <span>Ask me before it goes live</span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <div
+        class="actionbar"
+        data-decision="snapshot-store"
+        role="group"
+        aria-label="Your decision"
+      >
+        <p class="actionbar-how">Reply in the chat with A, B or C.</p>
+        <div class="actions" hidden>
+          <button
+            type="button"
+            class="btn primary"
+            data-option="A"
+            value="Garage, three copies"
+          >
+            Approve A
+          </button>
+          <button
+            type="button"
+            class="btn"
+            data-option="B"
+            value="One-machine object store"
+          >
+            Choose B
+          </button>
+          <button
+            type="button"
+            class="btn"
+            data-option="C"
+            value="Off-site bucket"
+          >
+            Choose C
+          </button>
+        </div>
+        <p class="readout" role="status" aria-live="polite"></p>
+        <div class="actionbar-copy" hidden>
+          <button type="button" class="btn">Copy answer</button>
+          <p class="copy-note" role="status"></p>
+        </div>
+      </div>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Side by side</h2>
+          <span class="head-fact">five criteria</span>
+        </div>
+        <div class="section-body">
+          <div
+            class="table-wrap"
+            tabindex="0"
+            role="region"
+            aria-label="The options side by side"
+          >
+            <table class="table stack">
+              <thead>
+                <tr>
+                  <th scope="col">Criterion</th>
+                  <th scope="col" class="num">A Garage</th>
+                  <th scope="col" class="num">B One machine</th>
+                  <th scope="col" class="num">C Off-site</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Write speed, MB/s</th>
+                  <td class="num" data-label="A Garage">70</td>
+                  <td class="num" data-label="B One machine">9</td>
+                  <td class="num" data-label="C Off-site">12</td>
+                </tr>
+                <tr>
+                  <th scope="row">Disk for each GiB stored, GiB</th>
+                  <td class="num" data-label="A Garage">3.0</td>
+                  <td class="num" data-label="B One machine">1.0</td>
+                  <td class="num" data-label="C Off-site">0</td>
+                </tr>
+                <tr>
+                  <th scope="row">Survives the loss of one machine</th>
+                  <td class="num" data-label="A Garage">yes</td>
+                  <td class="num" data-label="B One machine">no</td>
+                  <td class="num" data-label="C Off-site">yes</td>
+                </tr>
+                <tr>
+                  <th scope="row">Restore of 10 GiB, minutes</th>
+                  <td class="num" data-label="A Garage">2.4</td>
+                  <td class="num" data-label="B One machine">18.5</td>
+                  <td class="num" data-label="C Off-site">14.2</td>
+                </tr>
+                <tr>
+                  <th scope="row">Monthly cost</th>
+                  <td class="num" data-label="A Garage">£0</td>
+                  <td class="num" data-label="B One machine">£0</td>
+                  <td class="num" data-label="C Off-site">£4</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <aside class="callout" data-tone="warn">
+            <strong class="callout-title">Risk</strong>
+            <p>
+              Three copies fill a 256 GB disk in 9 days without the expiry rule.
+            </p>
+          </aside>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>After you choose</h2>
+          <span class="head-fact">about 40 min</span>
+        </div>
+        <div class="section-body">
+          <ol>
+            <li>
+              <em>Bosun opens the change.</em> One pull request sets the store
+              and its expiry rule.
+            </li>
+            <li>
+              <em>Checks run.</em> CI writes and restores one test snapshot.
+            </li>
+            <li>
+              <em>The store goes live.</em> New sandboxes use it. Old snapshots
+              expire, unless you ask for a copy.
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <footer class="foot">
+        <dl class="prov">
+          <div>
+            <dt>Source</dt>
+            <dd>Write test on the build host</dd>
+          </div>
+          <div>
+            <dt>Metric</dt>
+            <dd>10 GiB snapshot, three runs each</dd>
+          </div>
+          <div>
+            <dt>As of</dt>
+            <dd><time datetime="2026-12-17">17 December 2026</time></dd>
+          </div>
+          <div>
+            <dt>Made by</dt>
+            <dd>Bosun</dd>
+          </div>
+        </dl>
+      </footer>
+    </main>
+  </body>
+</html>

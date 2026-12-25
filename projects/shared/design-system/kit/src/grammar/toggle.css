@@ -1,0 +1,4 @@
+/* The tick of a control that is on: a toggle, and a choice of the action bar. */
+:root {
+  --mark-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.500 8.500 3.300 6.700 6.300 9.700 12.700 3.300 14.500 5.100 6.300 13.300z'/%3E%3C/svg%3E");
+}

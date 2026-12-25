@@ -1,0 +1,26 @@
+/* Field: label.field > span, then an input or a select. The span is the name
+   of the field. A select keeps the arrow of the browser. */
+.field {
+  display: grid;
+  gap: calc(var(--u) * 1);
+  min-width: 0;
+}
+.field > span {
+  font-size: var(--fact-size);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.field > :is(input, select) {
+  width: 100%;
+  min-height: var(--tap);
+  padding: 0 calc(var(--u) * 3);
+  /* A phone zooms in on a field whose text is smaller than this. */
+  font: 400 1rem / 1.2 var(--font-text);
+  color: var(--ink);
+  background: var(--surface);
+  border: var(--rule) solid var(--ink);
+  border-radius: var(--r-control);
+}
+.field > input {
+  appearance: none;
+}

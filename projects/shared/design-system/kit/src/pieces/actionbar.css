@@ -1,0 +1,113 @@
+/* Action bar: the answer to the one decision of a page. It is a direct child
+   of main.page, after the section with the options.
+
+     div.answer[hidden]                    optional, in a section before the bar
+       div.seg, label.toggle, label.field  the value of each one that is on or
+                                           selected goes into the answer. An
+                                           empty value adds nothing.
+     div.actionbar[data-decision="<name>"][role="group"][aria-label]
+       p.actionbar-how                     how to answer without script
+       div.actions[hidden]
+         button.btn[data-option="A"][value="<name of the option>"]
+                                           the recommended one first, .primary
+       p.readout[role="status"][aria-live="polite"]
+       div.actionbar-copy[hidden]
+         button.btn, p.copy-note[role="status"]
+
+   The script shows the hidden parts, so a page without it has no dead button.
+   A press writes one line, "Decision <name>: A, <name of the option>", and
+   the reader copies it into the chat. The page cannot answer by itself.
+
+   On a phone the bar sticks to the bottom of the screen, and it comes to rest
+   after the last line of the page. So it covers no text at the end, at each
+   height of the bar. */
+.actionbar {
+  margin-top: calc(var(--u) * 6);
+}
+.actionbar [hidden],
+.answer[hidden] {
+  display: none;
+}
+.actionbar .btn[aria-pressed="true"]::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-right: calc(var(--u) * 1.5);
+  background: var(--ink);
+  -webkit-mask: var(--mark-check) center / contain no-repeat;
+  mask: var(--mark-check) center / contain no-repeat;
+}
+.actionbar .readout {
+  font-weight: 600;
+}
+.actionbar .readout:not(:empty) {
+  margin-top: calc(var(--u) * 3);
+}
+.actionbar-copy {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 3);
+  margin-top: calc(var(--u) * 2);
+}
+.actionbar-copy > .btn {
+  flex: none;
+}
+.copy-note {
+  font-size: var(--fact-size);
+  line-height: 1.4;
+}
+.answer {
+  display: grid;
+  gap: calc(var(--u) * 3);
+}
+@container page (width >= 760px) {
+  .answer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: calc(var(--u) * 4) calc(var(--u) * 8);
+  }
+}
+
+/* A low window has no room for a bar over the text, so there it stays in the
+   flow. */
+@media screen and (min-height: 30rem) {
+  /* A control that takes the focus stops above the bar. */
+  html:has(.actionbar) {
+    scroll-padding-bottom: 12rem;
+  }
+  @container page (width < 760px) {
+    .page:has(> .actionbar) {
+      display: flex;
+      flex-direction: column;
+      padding-bottom: 0;
+    }
+    .actionbar {
+      position: sticky;
+      bottom: 0;
+      z-index: 1;
+      order: 1;
+      margin-inline: calc(var(--page-pad) * -1);
+      padding: calc(var(--u) * 3) var(--page-pad)
+        calc(var(--u) * 3 + env(safe-area-inset-bottom));
+      background: var(--ground);
+      border-top: var(--rule) solid var(--line);
+    }
+    .actionbar .actions > .btn {
+      flex: 1 1 auto;
+      padding-inline: calc(var(--u) * 2);
+    }
+  }
+}
+
+/* Nobody presses a button on paper. The answer line stays. */
+@media print {
+  .answer,
+  .actionbar :is(.actions, .actionbar-copy) {
+    display: none;
+  }
+  .actionbar-how[hidden] {
+    display: block;
+  }
+}
