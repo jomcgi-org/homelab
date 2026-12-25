@@ -528,6 +528,8 @@ Kit.piece("table[data-chart]", (table) => {
     // A drawing for paper can change the height of the box, and it stays.
     else if (box.clientWidth !== seen) fit();
   });
+  /** What has a new observation, until it has a width again. */
+  let asked;
   const change = () => {
     // A host can take the figure out, write in it and put it back.
     if (table.isConnected) {
@@ -535,11 +537,15 @@ Kit.piece("table[data-chart]", (table) => {
       fit();
     } else seen = 0;
     // What has no width now is read again when it gets one. Only a new
-    // observation reports a width that is the same as before.
+    // observation reports a width that is the same as before. One is enough:
+    // a box with a height and no width gets a report for each new one.
     const shown = keep.contains(table) ? box : table;
-    if (shown.clientWidth) return;
-    size.unobserve(shown);
-    size.observe(shown);
+    if (shown.clientWidth) asked = undefined;
+    else if (asked !== shown) {
+      asked = shown;
+      size.unobserve(shown);
+      size.observe(shown);
+    }
   };
   size.observe(box);
   change();

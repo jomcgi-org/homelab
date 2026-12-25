@@ -624,6 +624,35 @@ test("a figure that a host takes out and puts back has the right drawing", async
   assert.deepEqual(errors, []);
 });
 
+test("a chart with a height and no width waits for its width", async () => {
+  const { tab, errors } = await open(hostPage(outer(figure("", SLOTS))));
+  const result = await tab.evaluate(async () => {
+    const frames = async (count) => {
+      for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame);
+    };
+    // An observer that asks again in each frame tells the window each time.
+    const told = [];
+    addEventListener("error", ({ message }) => told.push(message));
+    const line = () =>
+      document.querySelector(".series-line")?.getAttribute("d");
+    const home = document.querySelector("figure").parentElement;
+    const box = document.querySelector(".chart");
+    await frames(3);
+    const first = line();
+    home.style.width = "0";
+    // A host writes in the table while the figure has no width.
+    document.querySelector("tbody td").textContent = "19";
+    await frames(30);
+    const narrow = [box.clientWidth, box.clientHeight > 0, told.length];
+    home.style.width = "";
+    await frames(3);
+    return { first, narrow, last: line() };
+  });
+  assert.deepEqual(result.narrow, [0, true, 0]);
+  assert.ok(result.last && result.last !== result.first);
+  assert.deepEqual(errors, []);
+});
+
 test("a value of data-load with no meaning hides no data", async () => {
   const { tab, errors } = await open(floor());
   await tab.evaluate(writeData, { at: NOW });
