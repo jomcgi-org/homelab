@@ -1,0 +1,7 @@
+/* The tabs stand on the line of the sheet. */
+.tabs {
+  border-bottom: var(--rule) solid var(--ink);
+}
+.count {
+  font: 400 0.875rem / 1 var(--font-mono);
+}

@@ -1,0 +1,32 @@
+/* Survey: hairlines between the rows. The body of an open row is a tint that
+   reaches to the edge of the frames, as a callout does. */
+:root {
+  --mark-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.500 4.500 8 10l5.500-5.500 1.300 1.300L8 12.600 1.200 5.800z'/%3E%3C/svg%3E");
+}
+.rows {
+  border-top: var(--rule) solid var(--line);
+}
+.row {
+  border-bottom: var(--rule) solid var(--edge);
+}
+.row-body {
+  margin-inline: calc(var(--out) * -1);
+  padding: calc(var(--u) * 1) var(--out) calc(var(--u) * 4);
+  background: var(--band);
+}
+.row-body > .spec > div {
+  border-color: var(--edge);
+}
+.empty {
+  font: italic 400 1.0625rem / 1.5 var(--font-note);
+}
+@media print {
+  .row-body {
+    padding-block: 0 calc(var(--u) * 3);
+    background: transparent;
+  }
+  .row-body > .spec > div {
+    padding-block: calc(var(--u) * 0.5);
+    border: 0;
+  }
+}

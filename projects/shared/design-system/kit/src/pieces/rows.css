@@ -1,0 +1,108 @@
+/* Rows: ul.rows > li.row[data-<key>] > details
+     summary       span.state, span.row-id, span.row-title, span.row-facts,
+                   span.chev[aria-hidden="true"]
+     div.row-body  dl.spec
+   A data-<key> is what a filter asks for (filterbar.css). More than one row can
+   be open, and a row opens without script.
+
+   Empty: p.empty[hidden] after the list, with its words and button.btn. The
+   script shows it when no row of the panel matches the filter, and the button
+   clears the filter. */
+.row > details > summary {
+  display: grid;
+  grid-template:
+    "state id chev"
+    "title title chev"
+    "facts facts chev" / auto minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: calc(var(--u) * 0.5) calc(var(--u) * 3);
+  min-height: var(--tap);
+  padding-block: calc(var(--u) * 2.5);
+  list-style: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.row > details > summary::-webkit-details-marker {
+  display: none;
+}
+.row summary > .state {
+  grid-area: state;
+}
+.row-id {
+  grid-area: id;
+  font-family: var(--font-mono);
+  font-size: var(--fact-size);
+}
+.row-title {
+  grid-area: title;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.row-facts {
+  grid-area: facts;
+  font-size: var(--fact-size);
+  line-height: 1.4;
+  color: var(--ink2);
+}
+.chev {
+  grid-area: chev;
+  justify-self: end;
+  width: 16px;
+  height: 16px;
+  background: var(--ink);
+  -webkit-mask: var(--mark-chevron) center / contain no-repeat;
+  mask: var(--mark-chevron) center / contain no-repeat;
+}
+details[open] > summary > .chev {
+  rotate: 180deg;
+}
+.empty:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 3) calc(var(--u) * 4);
+  padding-block: calc(var(--u) * 4);
+}
+
+@container page (width >= 760px) {
+  /* The parts of all rows share their left edges. */
+  .row > details > summary {
+    grid-template:
+      "state id title facts chev" / 6.5rem 6.5rem minmax(0, 1fr)
+      13rem 24px;
+    align-items: baseline;
+    gap: calc(var(--u) * 4);
+  }
+  .row summary > .chev {
+    align-self: center;
+  }
+  .row-body > .spec {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: calc(var(--u) * 10);
+  }
+}
+
+/* On paper each row shows, with its body. Nobody opens a row there, and a
+   filter is the view of one reader. */
+@media print {
+  .row[hidden] {
+    display: list-item;
+  }
+  .row {
+    break-inside: avoid;
+  }
+  .row > details::details-content {
+    display: block;
+    content-visibility: visible;
+  }
+  .row-body > .spec {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: calc(var(--u) * 6);
+  }
+  .chev,
+  .empty:not([hidden]) {
+    display: none;
+  }
+}
