@@ -126,7 +126,19 @@ spec:
         - ports:
             - port: "1883"
               protocol: TCP
-    # Zigbee OTA firmware images come from GitHub and vendor sites.
+    # Zigbee OTA firmware images come from GitHub and vendor sites, so each name
+    # resolves.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
     - toEntities: [world]
       toPorts:
         - ports:

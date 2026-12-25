@@ -34,6 +34,8 @@ def matches_expression(expression, labels):
 
 
 def reaches_coredns(rule, namespace):
+    if {"all", "cluster"} & set(rule.get("toEntities", [])):
+        return True
     # These are the destination labels in resources/baseline.yaml.
     labels = {"io.kubernetes.pod.namespace": "kube-system", "k8s-app": "kube-dns"}
     for peer in rule.get("toEndpoints", []):
@@ -58,7 +60,19 @@ def reaches_coredns(rule, namespace):
     return not any(key.startswith("to") and key != "toPorts" for key in rule)
 
 
-def inventory(documents, default_namespace):
+def covers(pattern, name):
+    """Compare as Cilium does: a leading `**.` is one label or more."""
+    labels = r"([^.]+[.])+" if pattern.startswith("**.") else ""
+    rest = re.escape(pattern.removeprefix("**.")).replace(r"\*", "[^.]*")
+    return re.fullmatch(labels + rest, name)
+
+
+def inventory(documents, default_namespace, any_name=True):
+    """Yield the DNS coverage of each outside name.
+
+    Port 53 without names declares `*`, because Cilium then allows every name. A
+    rule for `*` covers each name. Without `any_name`, it declares `*` instead.
+    """
     declarations = set()
     dns = []
     for doc in documents:
@@ -91,9 +105,23 @@ def inventory(documents, default_namespace):
                 if not reaches_coredns(rule, namespace):
                     continue
                 for port in rule.get("toPorts", []):
-                    if any(str(p["port"]) == "53" for p in port.get("ports", [])):
-                        for entry in port.get("rules", {}).get("dns", []):
-                            dns.append((namespace, selector, entry))
+                    protocols = {
+                        p.get("protocol", "ANY")
+                        for p in port.get("ports", [])
+                        if str(p["port"]) == "53"
+                    }
+                    entries = port.get("rules", {}).get("dns", [])
+                    named = [
+                        entry
+                        for entry in entries
+                        if any_name or entry.get("matchPattern") != "*"
+                    ]
+                    if protocols and (not entries or named != entries):
+                        declarations.add(
+                            (namespace, meta["name"], yaml.safe_dump(selector), "*")
+                        )
+                    if protocols & {"ANY", "UDP"}:
+                        dns += [(namespace, selector, entry) for entry in named]
 
     for namespace, policy, serialized, name in sorted(declarations):
         workload = yaml.safe_load(serialized)
@@ -111,10 +139,7 @@ def inventory(documents, default_namespace):
             if (
                 pattern == "*"
                 or pattern == name
-                or (
-                    "*" not in name
-                    and re.fullmatch(re.escape(pattern).replace(r"\*", "[^.]*"), name)
-                )
+                or ("*" not in name and covers(pattern, name))
             ):
                 status = "wildcard-only"
         yield namespace, policy, name, status

@@ -418,8 +418,8 @@ spec:
 {{- if .Values.networkPolicy.cilium }}
 ---
 # Only Substrate's egress gateway connects in. Out: the API server,
-# Prometheus, factory-db and the actor JWT issuer. DNS is the cluster
-# baseline's.
+# Prometheus, factory-db and the actor JWT issuer. DNS for cluster names is
+# the cluster baseline's.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -478,21 +478,11 @@ spec:
             - port: "8443"
               protocol: TCP
     {{- if $traces }}
-    - toFQDNs:
-        - matchName: api.honeycomb.io
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
+    {{- include "factory.outsideEgress" (list "api.honeycomb.io") | nindent 4 }}
     {{- end }}
     {{- if $bb }}
     # BuildBuddy's GetLog API, for ci_log.
-    - toFQDNs:
-        - matchName: {{ $bb.host }}
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
+    {{- include "factory.outsideEgress" (list $bb.host) | nindent 4 }}
     {{- end }}
 {{- end }}
 {{- end }}

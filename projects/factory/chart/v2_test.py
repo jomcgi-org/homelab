@@ -1176,6 +1176,22 @@ def test_v2_review_live_cutover_renders_zero_v1_or_kagent_resources() -> None:
             "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
         },
         {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "kube-system",
+                        "k8s:k8s-app": "kube-dns",
+                    }
+                }
+            ],
+            "toPorts": [
+                {
+                    "ports": [{"port": "53", "protocol": "ANY"}],
+                    "rules": {"dns": [{"matchName": "api.github.com"}]},
+                }
+            ],
+        },
+        {
             "toFQDNs": [{"matchName": "api.github.com"}],
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
         },

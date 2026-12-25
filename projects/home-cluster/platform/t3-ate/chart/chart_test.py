@@ -266,17 +266,6 @@ def test_network_policy_denies_all_ingress_and_allows_temporal_artifacts_ate() -
             "toEndpoints": [
                 {
                     "matchLabels": {
-                        "k8s:io.kubernetes.pod.namespace": "kube-system",
-                        "k8s:k8s-app": "kube-dns",
-                    }
-                }
-            ],
-            "toPorts": [{"ports": [{"port": "53", "protocol": "ANY"}]}],
-        },
-        {
-            "toEndpoints": [
-                {
-                    "matchLabels": {
                         "k8s:io.kubernetes.pod.namespace": "factory",
                         "app.kubernetes.io/name": "temporal-server",
                     }
@@ -312,7 +301,7 @@ def test_network_policy_denies_all_ingress_and_allows_temporal_artifacts_ate() -
     cnp_no_ate = _one(
         no_ate, "CiliumNetworkPolicy", "t3-ate-bridge", namespace="t3-ate"
     )["spec"]
-    assert len(cnp_no_ate["egress"]) == 3
+    assert len(cnp_no_ate["egress"]) == 2
     assert "ate-api-server" not in yaml.safe_dump(cnp_no_ate)
 
 

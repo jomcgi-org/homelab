@@ -839,7 +839,7 @@ def test_the_job_reads_the_same_prometheus_as_the_worker():
     served = {e["name"]: e["value"] for e in worker["containers"][0]["env"]}
     pod, _, env, _ = job(docs)
     assert env["PROMETHEUS_URL"] == served["PROMETHEUS_URL"]
-    # The worker's policy is the Job's route to Prometheus and DNS.
+    # The worker's policy is the Job's route to Prometheus.
     policy = docs["CiliumNetworkPolicy", "capacity-forecast"]["spec"]
     selector = policy["endpointSelector"]["matchLabels"]
     assert selector.items() <= pod["metadata"]["labels"].items()

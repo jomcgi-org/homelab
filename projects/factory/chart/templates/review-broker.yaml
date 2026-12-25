@@ -200,8 +200,6 @@ spec:
     - toEntities: [kube-apiserver]
       toPorts:
         - ports: [{port: "6443", protocol: TCP}]
-    - toFQDNs: [{matchName: api.github.com}]
-      toPorts:
-        - ports: [{port: "443", protocol: TCP}]
+    {{- include "factory.outsideEgress" (list "api.github.com") | nindent 4 }}
 {{- end }}
 {{- end }}

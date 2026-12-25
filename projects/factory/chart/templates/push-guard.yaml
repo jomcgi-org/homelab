@@ -197,10 +197,5 @@ spec:
             - port: "8443"
               protocol: TCP
   egress:
-    - toFQDNs:
-        - matchName: github.com
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
+    {{- include "factory.outsideEgress" (list "github.com") | nindent 4 }}
 {{- end }}
