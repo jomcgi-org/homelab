@@ -167,20 +167,42 @@ export default defineFacet((host) => {
     const peopleRef = self.get(People, {});
     const signInsRef = self.get(SignIns, {});
 
+    // Serializes identity changes, sign-ins, and revocations for one subject so
+    // concurrent admin and member requests cannot interleave a remap.
+    const subjectLocks = new Map<string, Promise<unknown>>();
+    const withSubjectLock = async <T>(
+      subject: string,
+      work: () => Promise<T>,
+    ): Promise<T> => {
+      const prior = subjectLocks.get(subject) ?? Promise.resolve();
+      const next = prior.catch(() => undefined).then(work);
+      subjectLocks.set(subject, next);
+      try {
+        return await next;
+      } finally {
+        if (subjectLocks.get(subject) === next) subjectLocks.delete(subject);
+      }
+    };
+
     // The person whom the host knows for a caller. An administrator is the owner
     // of the host. A person who lost the admin group keeps that identity in the
     // host, so without the group it names nobody.
     const personOf = async (
       caller: VerifiedCaller,
       context: Context,
-    ): Promise<PersonId | null> => {
+    ): Promise<{
+      person: PersonId | null;
+      owner: PersonId;
+      wasAdmin: boolean;
+    }> => {
       const owner = (await peopleRef.owner({}, context)).person;
-      if (caller.isAdmin) return owner;
+      if (caller.isAdmin) return { person: owner, owner, wasAdmin: false };
       const person = await flowRef.personOf(
         { provider: PROVIDER, subject: caller.subject },
         context,
       );
-      return person === owner ? null : person;
+      if (person === owner) return { person: null, owner, wasAdmin: true };
+      return { person, owner, wasAdmin: false };
     };
 
     // The requests that may act, each with the person whom the edge names. A
@@ -201,7 +223,21 @@ export default defineFacet((host) => {
         allowedGroups,
       );
       if (!caller) return undefined;
-      const person = await personOf(caller, context);
+      const { person, owner, wasAdmin } = await personOf(caller, context);
+      if (wasAdmin) {
+        // Only revoke owner sign-ins when a demoted administrator presents a
+        // live owner token (or no header token, i.e., a URL frame token). An
+        // already-revoked pre-promotion member token must not sign out owners.
+        if (token === undefined) {
+          await signInsRef.revokeOf({ persons: [owner] }, context);
+        } else {
+          const principal = await signInsRef.verify(token, context);
+          if (principal?.kind === "person" && principal.person === owner) {
+            await signInsRef.revokeOf({ persons: [owner] }, context);
+          }
+        }
+        return undefined;
+      }
       if (person === null) return undefined;
       if (token !== undefined) {
         const principal = await signInsRef.verify(token, context);
@@ -281,40 +317,69 @@ export default defineFacet((host) => {
             allowedGroups,
           );
           if (!caller) return { kind: "error", status: 403 };
-          const flow = await ctx.get(SignInFlow, {});
-          const { person: owner, name: ownerName } = await (
-            await ctx.get(People, {})
-          ).owner({}, ctx);
-          // The identity of a former administrator is still the owner.
-          const wasAdmin =
-            !caller.isAdmin &&
-            (await flow.personOf(
+          return withSubjectLock(caller.subject, async () => {
+            const flow = await ctx.get(SignInFlow, {});
+            const { person: owner, name: ownerName } = await (
+              await ctx.get(People, {})
+            ).owner({}, ctx);
+            const existing = await flow.personOf(
               { provider: PROVIDER, subject: caller.subject },
               ctx,
-            )) === owner;
-          if (!caller.allowed || wasAdmin) {
-            return {
-              kind: "json",
-              status: 403,
-              value: { refused: "no-access" },
-              headers: NO_STORE,
-            };
-          }
-          if (caller.isAdmin) {
-            await flow.identify(
-              {
-                provider: PROVIDER,
-                subject: caller.subject,
-                person: owner,
-              },
-              ctx,
             );
+            // The identity of a former administrator is still the owner; revoke
+            // owner sign-ins so an already-open admin socket closes immediately.
+            const wasAdmin = !caller.isAdmin && existing === owner;
+            if (wasAdmin) {
+              await signInsRef.revokeOf({ persons: [owner] }, ctx);
+            }
+            if (!caller.allowed || wasAdmin) {
+              return {
+                kind: "json",
+                status: 403,
+                value: { refused: "no-access" },
+                headers: NO_STORE,
+              };
+            }
+            if (caller.isAdmin) {
+              // Revoke the previous member person's sign-ins (including device
+              // links) before remapping the subject to the owner.
+              if (existing !== null && existing !== owner) {
+                await signInsRef.revokeOf({ persons: [existing] }, ctx);
+              }
+              await flow.identify(
+                {
+                  provider: PROVIDER,
+                  subject: caller.subject,
+                  person: owner,
+                },
+                ctx,
+              );
+              const done = await flow.complete(
+                {
+                  provider: PROVIDER,
+                  subject: caller.subject,
+                  name: ownerName,
+                  makes: "none",
+                  groups: [...caller.groups],
+                  label: browserLabel(request.headers.get("user-agent")),
+                  kind: "browser",
+                },
+                ctx,
+              );
+              if (done.kind !== "signed-in")
+                return { kind: "error", status: 403 };
+              return {
+                kind: "json",
+                value: { token: done.issued.token, open: "/" },
+                headers: NO_STORE,
+              };
+            }
             const done = await flow.complete(
               {
                 provider: PROVIDER,
                 subject: caller.subject,
-                name: ownerName,
-                makes: "none",
+                name: caller.name,
+                makes: "person",
                 groups: [...caller.groups],
                 label: browserLabel(request.headers.get("user-agent")),
                 kind: "browser",
@@ -323,30 +388,16 @@ export default defineFacet((host) => {
             );
             if (done.kind !== "signed-in")
               return { kind: "error", status: 403 };
+            const verified = await signInsRef.verify(done.issued.token, ctx);
+            if (verified?.kind !== "person" || verified.person === owner) {
+              return { kind: "error", status: 403 };
+            }
             return {
               kind: "json",
               value: { token: done.issued.token, open: "/" },
               headers: NO_STORE,
             };
-          }
-          const done = await flow.complete(
-            {
-              provider: PROVIDER,
-              subject: caller.subject,
-              name: caller.name,
-              makes: "person",
-              groups: [...caller.groups],
-              label: browserLabel(request.headers.get("user-agent")),
-              kind: "browser",
-            },
-            ctx,
-          );
-          if (done.kind !== "signed-in") return { kind: "error", status: 403 };
-          return {
-            kind: "json",
-            value: { token: done.issued.token, open: "/" },
-            headers: NO_STORE,
-          };
+          });
         },
       },
     });
@@ -368,15 +419,17 @@ export default defineFacet((host) => {
           throw new Error("revoke-authentik: subject string is required");
         }
         const identity = { provider: PROVIDER, subject: subject.trim() };
-        const person = await flowRef.personOf(identity, context);
-        await flowRef.revokeIdentity(identity, context);
-        // A device link signs in with the provider `link`, so only the person
-        // names all sign-ins. Administrators share one person, the owner: the
-        // command signs all of them out, and the others sign in again.
-        if (person !== null) {
-          await signInsRef.revokeOf({ persons: [person] }, context);
-        }
-        return { revoked: identity.subject, known: person !== null };
+        return withSubjectLock(identity.subject, async () => {
+          const person = await flowRef.personOf(identity, context);
+          await flowRef.revokeIdentity(identity, context);
+          // A device link signs in with the provider `link`, so only the person
+          // names all sign-ins. Administrators share one person, the owner: the
+          // command signs all of them out, and the others sign in again.
+          if (person !== null) {
+            await signInsRef.revokeOf({ persons: [person] }, context);
+          }
+          return { revoked: identity.subject, known: person !== null };
+        });
       },
     });
   });
