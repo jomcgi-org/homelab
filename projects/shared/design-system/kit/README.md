@@ -102,6 +102,15 @@ The tests take each file of `pages/`. A page passes the page checks in four
 states, shows its text without script ("Rules"), and prints as dark text on white
 in the width of A4.
 
+## Templates
+
+A model that makes a page copies one of five pages: `report`, `explainer`,
+`decision`, `console` or `charts`. `pages/templates.json` gives the page of each
+name. The text that the model gets with it is
+[`brief-house-3.md`](../../../factory/discord/artifacts/brief-house-3.md) in the
+artifacts package. `test/brief.test.mjs` keeps the two and the kit in agreement.
+So put a new class or `data-` attribute of a template in the brief too.
+
 ## Add a test
 
 A test file joins its target by its name:

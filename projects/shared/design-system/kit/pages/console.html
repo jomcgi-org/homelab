@@ -11,18 +11,20 @@
     <main class="page">
       <header class="hero">
         <p class="kicker">
-          <span class="kicker-name">Console</span>
-          <span class="kicker-rev">rev 22 Dec</span>
+          <span class="kicker-name">Factory floor</span>
+          <span class="kicker-rev"
+            >rev <time datetime="2026-12-22">22 Dec</time></span
+          >
         </p>
-        <h1>Factory floor</h1>
+        <h1>2 items are blocked and 1 failed</h1>
         <p class="lede">
-          <em>22 of 30</em> slots in use. <em>3 items</em> wait for you. Median
+          <em>3 items</em> wait for you. <em>22 of 30</em> slots in use. Median
           wait <em>4 min</em>.
         </p>
         <dl class="meta">
           <div>
             <dt>Shift</dt>
-            <dd>Tue 22 Dec</dd>
+            <dd><time datetime="2026-12-22">Tue 22 Dec</time></dd>
           </div>
           <div>
             <dt>Slots</dt>
@@ -30,37 +32,18 @@
           </div>
           <div>
             <dt>As of</dt>
-            <dd>09:20 UTC</dd>
+            <dd>
+              <time datetime="2026-12-22T09:20Z" data-fresh="P1D"
+                >09:20 UTC</time
+              >
+            </dd>
           </div>
         </dl>
       </header>
 
       <section class="section">
         <div class="section-head">
-          <h2>Today</h2>
-          <span class="head-fact">since 00:00 UTC</span>
-        </div>
-        <div class="section-body">
-          <dl class="stats">
-            <div class="stat lead">
-              <dt>Merged today</dt>
-              <dd class="value">31</dd>
-            </div>
-            <div class="stat">
-              <dt>Median wait</dt>
-              <dd class="value">4 min</dd>
-            </div>
-            <div class="stat">
-              <dt>Review rounds</dt>
-              <dd class="value">1.4</dd>
-            </div>
-          </dl>
-        </div>
-      </section>
-
-      <section class="section">
-        <div class="section-head">
-          <h2>Work</h2>
+          <h2>Work by stage</h2>
           <span class="head-fact">four stages</span>
         </div>
         <div class="section-body">
@@ -880,6 +863,29 @@
         </div>
       </section>
 
+      <section class="section">
+        <div class="section-head">
+          <h2>Today so far</h2>
+          <span class="head-fact">since 00:00 UTC</span>
+        </div>
+        <div class="section-body">
+          <dl class="stats">
+            <div class="stat lead">
+              <dt>Merged today</dt>
+              <dd class="value">31</dd>
+            </div>
+            <div class="stat">
+              <dt>Median wait</dt>
+              <dd class="value">4 min</dd>
+            </div>
+            <div class="stat">
+              <dt>Review rounds</dt>
+              <dd class="value">1.4</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
       <footer class="foot">
         <dl class="prov">
           <div>
@@ -893,7 +899,7 @@
           <div>
             <dt>As of</dt>
             <dd>
-              <time datetime="2026-12-22T09:20Z"
+              <time datetime="2026-12-22T09:20Z" data-fresh="P1D"
                 >22 December 2026, 09:20 UTC</time
               >
             </dd>

@@ -12,13 +12,13 @@
       <header class="hero">
         <p class="kicker">
           <span class="kicker-name">Explainer</span>
-          <span class="kicker-rev">revision 22 Dec</span>
+          <span class="kicker-rev"
+            >revision <time datetime="2026-12-22">22 Dec</time></span
+          >
         </p>
-        <h1>
-          A ticket reaches the cluster in six handoffs, each with one gate
-        </h1>
+        <h1>A ticket reaches the cluster in five stages, each with one gate</h1>
         <p class="lede">
-          No step trusts the one before it. Each handoff checks one thing and
+          No stage trusts the one before it. Each gate checks one thing and
           records the proof.
         </p>
         <dl class="meta">
@@ -134,27 +134,33 @@
           <ol class="steps">
             <li data-state="done">
               <h3>Claim</h3>
-              <p>The connector takes the ticket and holds one work slot.</p>
+              <p>
+                <em>Connector.</em> Takes the ticket and holds one work slot.
+              </p>
               <span class="step-state">Done</span>
             </li>
             <li data-state="done">
               <h3>Build</h3>
-              <p>The coder writes the change and its tests in a sandbox.</p>
+              <p>
+                <em>Coder.</em> Writes the change and its tests in a sandbox.
+              </p>
               <span class="step-state">Done</span>
             </li>
             <li data-state="done">
               <h3>Check</h3>
-              <p>CI runs the affected tests on the pushed head.</p>
+              <p><em>CI.</em> Runs the affected tests on the pushed head.</p>
               <span class="step-state">Done</span>
             </li>
             <li data-state="now" aria-current="step">
               <h3>Review</h3>
-              <p>The reviewer reads the diff and records a verdict.</p>
+              <p><em>Reviewer.</em> Reads the diff and records a verdict.</p>
               <span class="step-state">Now</span>
             </li>
             <li data-state="next">
               <h3>Land</h3>
-              <p>The queue merges it and the cluster rolls it out.</p>
+              <p>
+                <em>Merge queue.</em> Merges it, and the cluster rolls it out.
+              </p>
               <span class="step-state">Next</span>
             </li>
           </ol>
@@ -163,8 +169,39 @@
 
       <section class="section">
         <div class="section-head">
-          <h2>Limits</h2>
-          <span class="head-fact">set in config</span>
+          <h2>How it got there</h2>
+          <span class="head-fact">four records, in UTC</span>
+        </div>
+        <div class="section-body">
+          <ol class="timeline">
+            <li>
+              <time datetime="2026-12-21T14:02Z">21 Dec, 14:02</time>
+              <h3>Ticket claimed</h3>
+              <p>A slot was free, and the sandbox started.</p>
+            </li>
+            <li>
+              <time datetime="2026-12-21T14:31Z">21 Dec, 14:31</time>
+              <h3>Diff scanned</h3>
+              <p>The push guard found no secret in two files.</p>
+            </li>
+            <li>
+              <time datetime="2026-12-21T14:38Z">21 Dec, 14:38</time>
+              <h3>Checks passed</h3>
+              <p>All 41 affected tests passed in 7 minutes.</p>
+            </li>
+            <li>
+              <time datetime="2026-12-22T07:40Z">22 Dec, 07:40</time>
+              <h3>Review started</h3>
+              <p>The reviewer reads the head that passed.</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>The set limits</h2>
+          <span class="head-fact">five values in config</span>
         </div>
         <div class="section-body">
           <dl class="spec">
@@ -195,7 +232,7 @@
       <section class="section">
         <div class="section-head">
           <h2>What a gate reads</h2>
-          <span class="head-fact">two inputs</span>
+          <span class="head-fact">one input, one record</span>
         </div>
         <div class="section-body">
           <aside class="callout" data-tone="note">
@@ -248,7 +285,7 @@ record:
         <dl class="prov">
           <div>
             <dt>Source</dt>
-            <dd>Factory architecture notes</dd>
+            <dd>Factory architecture notes and the ticket record</dd>
           </div>
           <div>
             <dt>Metric</dt>
@@ -257,7 +294,9 @@ record:
           <div>
             <dt>As of</dt>
             <dd>
-              <time datetime="2026-12-22T08:00Z">22 Dec 2026, 08:00 UTC</time>
+              <time datetime="2026-12-22T08:00Z" data-fresh="P30D"
+                >22 Dec 2026, 08:00 UTC</time
+              >
             </dd>
           </div>
           <div>
