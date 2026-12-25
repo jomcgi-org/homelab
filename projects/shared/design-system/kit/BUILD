@@ -31,6 +31,7 @@ js_run_binary(
     visibility = [
         "//projects/factory/discord/artifacts:__pkg__",
         "//projects/factory/discord/gate:__pkg__",
+        "//projects/live-app:__pkg__",
     ],
 )
 

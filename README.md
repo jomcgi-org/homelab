@@ -62,6 +62,7 @@ current state, its direction and the reasons.
 - [**Scotland connector**](projects/scotland-connector/): Go service that answers Scottish dark-sky and walk-weather questions over REST and MCP.
 - [**Personal MCP**](projects/personal-mcp/): cluster-internal, read-only Go MCP service for Home Assistant, staged off with zero external ingress.
 - [**Roam**](projects/roam/): isolated Stage R1 Pi Roam host at `roam.jomcgi.dev` behind Authentik admins-only sign-in, backed by the cluster-internal `roam-broker` with zero raw keys and zero internet egress in the `roam` pod.
+- [**Live app**](projects/live-app/): Node runtime for one page that admins can change while it runs in an `ate` sandbox, with shared state and version restore; not deployed.
 - [**Session mesh**](projects/session-mesh/): Stage 3 runs three MCP coordination replicas with `ate-bridge` and FACT-12 metering through `broker-meter`. Envoy serves `mesh-auth.jomcgi.dev` and `*.jomcgi.dev` behind `edge`.
 - Three frontends (public site, factory landing and Grimoire friends app) use Astryx with local styles. See the [public site palette](projects/jomcgi-site/web/src/palette.css), [factory landing palette](projects/factory-landing/web/src/palette.css) and [Grimoire sheet styles](projects/grimoire/web/friends/src/theme/sheet.css).
 - [**Build system**](bazel/): Bazel rules for Helm and OCI images. Builds run remotely on BuildBuddy.
