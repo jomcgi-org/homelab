@@ -166,7 +166,7 @@ func (h *Handler) place(audiences []string) (turnplace.Place, error) {
 	if err != nil {
 		return turnplace.Place{}, err
 	}
-	if !h.Store.serves(p.Folder) {
+	if !h.Store.serves(p) {
 		return turnplace.Place{}, errServer
 	}
 	return p, nil

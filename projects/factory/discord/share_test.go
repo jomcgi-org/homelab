@@ -136,9 +136,9 @@ func TestAShareOfABarePathMeansTheFolderOfTheTurn(t *testing.T) {
 		folder         string
 	}{
 		"open":                   {true, true, shareGuild},
-		"closed":                 {false, false, "private"},
+		"closed":                 {false, false, "private/" + shareGuild},
 		"closed during the turn": {true, false, shareGuild},
-		"opened during the turn": {false, true, "private"},
+		"opened during the turn": {false, true, "private/" + shareGuild},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, rep, signer, _ := shareBridge(t, "")
@@ -161,7 +161,7 @@ func TestAShareOfABarePathMeansTheFolderOfTheTurn(t *testing.T) {
 // That holds for a full key too.
 // invariant: HOME-2675-2
 func TestAShareInAnUnknownChannelIsRefused(t *testing.T) {
-	for _, path := range []string{"report.html", shareGuild + "/" + shareChannel + "/report.html", "private/" + shareChannel + "/report.html"} {
+	for _, path := range []string{"report.html", shareGuild + "/" + shareChannel + "/report.html", "private/" + shareGuild + "/" + shareChannel + "/report.html"} {
 		b, rep, signer, _ := shareBridge(t, "```share\n{\"path\": \""+path+"\"}\n```")
 		b.Places.disconnected()
 		b.Turn(t.Context(), shareTurn("1"))

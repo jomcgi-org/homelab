@@ -63,14 +63,11 @@ type Store struct {
 	Gate *Gate
 }
 
-// Private is the folder for a file only Joe can open.
-const Private = turnplace.Private
-
-// serves reports whether files may go in a folder: an allowed server's, or
-// Private. The edge serves /<server>/ to that server's Authentik group and
-// authentik Admins, and every other path, private/ included, to authentik
-// Admins only.
-func (s *Store) serves(folder string) bool { return folder == Private || s.Servers[folder] }
+// serves reports whether files may go in a place: its server must be allowed,
+// also for a private place. The edge serves /<server>/ to that server's
+// Authentik group and authentik Admins, and every other path, private/<server>/
+// included, to authentik Admins only.
+func (s *Store) serves(p turnplace.Place) bool { return s.Servers[p.Server] }
 
 // prefix is the start of each key in a place. The place comes from the caller's
 // token (Handler.place), never from an argument, so a bad one is a fault of
@@ -79,7 +76,7 @@ func (s *Store) prefix(p turnplace.Place) (string, error) {
 	if _, err := p.Audience(); err != nil {
 		return "", err
 	}
-	if !s.serves(p.Folder) {
+	if !s.serves(p) {
 		return "", errors.New("the server of the place is not allowed")
 	}
 	return p.Prefix(), nil
@@ -108,7 +105,7 @@ func CleanPath(p string) (string, error) {
 
 // Visibility is the one choice that a call has about its place.
 type Visibility struct {
-	// Private works in the private folder of the token's channel. From a place
+	// Private works in the private folder of the token's server and channel. From a place
 	// that every member can read it only adds a file (onlyAdds). False keeps the
 	// folder that the token names, so it opens nothing.
 	Private bool `json:"private"`
@@ -117,7 +114,7 @@ type Visibility struct {
 // onlyAdds reports whether a call may only add a file. Text of every member can
 // reach a turn in an open channel, so such a turn gets no name of a private file
 // and changes none.
-func (v Visibility) onlyAdds(p turnplace.Place) bool { return v.Private && p.Folder != Private }
+func (v Visibility) onlyAdds(p turnplace.Place) bool { return v.Private && !p.Private }
 
 // errPrivateFile refuses a call that onlyAdds does not permit.
 var errPrivateFile = &ParamError{"private", "a private file cannot be listed, deleted or replaced from a channel that every member can read. Use a new path."}
@@ -131,9 +128,7 @@ var (
 
 // in returns the place that a call works in.
 func (v Visibility) in(p turnplace.Place) turnplace.Place {
-	if v.Private {
-		p.Folder = Private
-	}
+	p.Private = p.Private || v.Private
 	return p
 }
 
@@ -297,7 +292,7 @@ func (s *Store) Delete(ctx context.Context, p turnplace.Place, a DeleteArgs) (ma
 		return nil, err
 	}
 	if !found {
-		if p.Folder == Private {
+		if p.Private {
 			return nil, errNoPrivateFile
 		}
 		return nil, errNoOpenFile

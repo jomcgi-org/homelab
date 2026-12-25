@@ -94,14 +94,15 @@ func TestLinkRefusesBadLifetimesAndAnEmptyKey(t *testing.T) {
 
 func TestShareKeyAllowsOnlyTheCurrentChannel(t *testing.T) {
 	base := "https://artifact.jomcgi.dev"
+	private := "private/" + guild + "/" + channel
 	ok := map[string]string{
 		"report.html":                                       guild + "/" + channel + "/report.html",
 		guild + "/" + channel + "/charts/q3.png":            guild + "/" + channel + "/charts/q3.png",
-		"private/" + channel + "/notes.md":                  "private/" + channel + "/notes.md",
+		private + "/notes.md":                               private + "/notes.md",
 		base + "/" + guild + "/" + channel + "/report.html": guild + "/" + channel + "/report.html",
-		base + "/private/" + channel + "/notes.md":          "private/" + channel + "/notes.md",
+		base + "/" + private + "/notes.md":                  private + "/notes.md",
 	}
-	open, closed := turnplace.Place{Folder: guild, Channel: channel}, turnplace.Place{Folder: Private, Channel: channel}
+	open, closed := turnplace.Place{Server: guild, Channel: channel}, turnplace.Place{Server: guild, Channel: channel, Private: true}
 	for ref, want := range ok {
 		got, err := ShareKey(base, guild, open, ref)
 		if err != nil || got != want {
@@ -109,7 +110,7 @@ func TestShareKeyAllowsOnlyTheCurrentChannel(t *testing.T) {
 		}
 		// Only a bare path follows the place of the turn.
 		if ref == "report.html" {
-			want = "private/" + channel + "/report.html"
+			want = private + "/report.html"
 		}
 		if got, err := ShareKey(base, guild, closed, ref); err != nil || got != want {
 			t.Errorf("private place, %s: %q %v, want %q", ref, got, err, want)
@@ -119,7 +120,14 @@ func TestShareKeyAllowsOnlyTheCurrentChannel(t *testing.T) {
 		"https://evil.example/" + guild + "/" + channel + "/a.html",
 		"/" + guild + "/" + channel + "/a.html",
 		"../a.html",
-		"private/" + channel + "/../x.html",
+		private + "/../x.html",
+		// The keys of another server or channel, and a private key with no server.
+		otherGuild + "/" + channel + "/a.html",
+		guild + "/" + otherChannel + "/a.html",
+		"private/" + otherGuild + "/" + channel + "/a.html",
+		"private/" + guild + "/" + otherChannel + "/a.html",
+		base + "/private/" + otherGuild + "/" + channel + "/a.html",
+		"private/" + channel + "/a.html",
 		"a.js",
 		"",
 	} {
@@ -132,7 +140,7 @@ func TestShareKeyAllowsOnlyTheCurrentChannel(t *testing.T) {
 	if _, err := ShareKey(base, "", closed, "a.html"); err == nil {
 		t.Error("a direct message channel accepted")
 	}
-	for _, place := range []turnplace.Place{{}, {Channel: channel}, {Folder: otherGuild, Channel: channel}} {
+	for _, place := range []turnplace.Place{{}, {Channel: channel}, {Channel: channel, Private: true}, {Server: otherGuild, Channel: channel}, {Server: otherGuild, Channel: channel, Private: true}} {
 		if got, err := ShareKey(base, guild, place, "a.html"); err == nil {
 			t.Errorf("place %+v accepted as %q", place, got)
 		}

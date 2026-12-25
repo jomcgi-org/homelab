@@ -9,15 +9,20 @@ import (
 	"strings"
 )
 
-// Private is the folder that only Joe can open.
-const Private = "private"
-
-// prefix starts each place audience: bosun-place:<folder>/<channel>.
+// prefix starts each place audience: bosun-place:<server>/<channel>, or
+// bosun-place:private/<server>/<channel>.
 const prefix = "bosun-place:"
 
-// Place is where the files of a turn go. Folder is the ID of a Discord server,
-// or Private. Channel is the ID of the turn's channel or thread.
-type Place struct{ Folder, Channel string }
+// private starts the folder that only Joe can open.
+const private = "private/"
+
+// Place is where the files of a turn go. Server is the ID of a Discord server,
+// and Channel is the ID of the turn's channel or thread. Private says that only
+// Joe can open the files. A private place names its server too.
+type Place struct {
+	Server, Channel string
+	Private         bool
+}
 
 var snowflake = regexp.MustCompile(`^[0-9]{15,21}$`)
 
@@ -30,20 +35,29 @@ var (
 )
 
 func (p Place) valid() bool {
-	return (p.Folder == Private || snowflake.MatchString(p.Folder)) && snowflake.MatchString(p.Channel)
+	return snowflake.MatchString(p.Server) && snowflake.MatchString(p.Channel)
 }
 
-// Audience is the audience that names p. A place with a bad folder or channel
+// Audience is the audience that names p. A place with a bad server or channel
 // has none.
 func (p Place) Audience() (string, error) {
 	if !p.valid() {
 		return "", ErrBad
 	}
-	return prefix + p.Folder + "/" + p.Channel, nil
+	return prefix + p.Folder() + p.Channel, nil
+}
+
+// Folder starts the key of each file of the server of p that the same people can
+// open: <server>/ or private/<server>/.
+func (p Place) Folder() string {
+	if p.Private {
+		return private + p.Server + "/"
+	}
+	return p.Server + "/"
 }
 
 // Prefix starts the key of each file in p.
-func (p Place) Prefix() string { return p.Folder + "/" + p.Channel + "/" }
+func (p Place) Prefix() string { return p.Folder() + p.Channel + "/" }
 
 // FromAudiences returns the place that the audiences of one token name. A token
 // must name exactly one place.
@@ -62,8 +76,9 @@ func FromAudiences(audiences []string) (Place, error) {
 	default:
 		return Place{}, ErrMany
 	}
-	folder, channel, _ := strings.Cut(names[0], "/")
-	p := Place{Folder: folder, Channel: channel}
+	name, isPrivate := strings.CutPrefix(names[0], private)
+	server, channel, _ := strings.Cut(name, "/")
+	p := Place{Server: server, Channel: channel, Private: isPrivate}
 	if !p.valid() {
 		return Place{}, ErrBad
 	}

@@ -332,14 +332,14 @@ func TestContentTypeComesFromTheExtension(t *testing.T) {
 	}
 }
 
-// A private file goes under private/<channel>/, which the edge serves to
+// A private file goes under private/<server>/<channel>/, which the edge serves to
 // authentik Admins only. A turn in an open channel does not see it again.
 func TestPrivateFilesGoUnderPrivate(t *testing.T) {
 	srv, fake := setup(t)
 	res := call(t, srv.URL, "put", map[string]any{
 		"private": true, "path": "notes.md", "content": "# mine",
 	})
-	key := "private/" + channel + "/notes.md"
+	key := "private/" + guild + "/" + channel + "/notes.md"
 	if res["isError"] != false || res["structuredContent"].(map[string]any)["url"] != "https://artifact.jomcgi.dev/"+key {
 		t.Fatalf("private put: %v", res)
 	}
@@ -350,7 +350,7 @@ func TestPrivateFilesGoUnderPrivate(t *testing.T) {
 	if n := len(res["structuredContent"].(map[string]any)["artifacts"].([]any)); n != 0 {
 		t.Fatalf("server folder lists %d private files", n)
 	}
-	closed := placeToken("private", channel)
+	closed := placeToken("private/"+guild, channel)
 	res = callAs(t, srv.URL, closed, "list", map[string]any{"private": true})
 	if got := paths(res); len(got) != 1 || got[0] != "notes.md" {
 		t.Fatalf("list %v", got)
@@ -385,9 +385,9 @@ func TestPutDecodedSize(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
 			})
-			store := Store{S3: s3}
+			store := Store{S3: s3, Servers: map[string]bool{guild: true}}
 			content := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", tc.size)))
-			got, err := store.Put(context.Background(), turnplace.Place{Folder: Private, Channel: channel}, PutArgs{Path: "size.txt", Encoding: "base64", Content: content})
+			got, err := store.Put(context.Background(), turnplace.Place{Server: guild, Channel: channel, Private: true}, PutArgs{Path: "size.txt", Encoding: "base64", Content: content})
 			if wrote != tc.valid {
 				t.Errorf("sent PUT = %t, want %t", wrote, tc.valid)
 			}
