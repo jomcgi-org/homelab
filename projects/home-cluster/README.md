@@ -1118,6 +1118,7 @@ To upgrade Substrate:
 1. Change the pins in the script, rerun it and review the diff of `upstream/`.
 2. Compare the installer (`cmd/ate-setup`) of the two releases. It sets flags and settings that the manifests leave out.
 3. Read the [version skew policy](https://github.com/agent-substrate/substrate/blob/v1.1.0/docs/reference/version-skew-policy.md) of the release. Its order is the podcertificate controller, atelet, workers, then the API server. ArgoCD applies them in one sync and does not keep that order, so suspend the actors and stop new runs first.
+   For 1.1.0, the PreSync hook `substrate-v110-fork-drain` deletes the fork templates, their actors and their seeds first, because the new API server cannot read them. The wave 5 provisioning Jobs create the templates again. A failed hook stops the sync. If the API server is down, remove the hook in the repair PR.
 4. Back up the Substrate PostgreSQL. The new API server migrates the schema at its first start, and a rollback does not undo that. With a preview gate on, upstream does not support a rollback.
 
 Verify the installation:

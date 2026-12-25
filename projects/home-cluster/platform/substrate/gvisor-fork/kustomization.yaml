@@ -27,6 +27,8 @@ resources:
   - memory-audit-v2-pool.yaml
   - storyboard-agent-v2-pool.yaml
   - conformance-job.yaml
+  # PreSync hook: drains the fork templates and seeds before v1.1.0 (HOME-2496).
+  - v110-drain-job.yaml
   # Gate X5 for fork children (HOME-924).
   - x5
   # Serving code-runner atespace, Workers AI secret and provisioning Job (HOME-922, HOME-925, HOME-927).
