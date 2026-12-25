@@ -15,9 +15,11 @@ executor is network-less) and run natively on the Ubuntu 22.04 x86_64 executor:
     pcal.trans (the PlusCal-to-TLA+ translator that the tlc.sh driver runs for
     its translation-freshness check). No separate PlusCal install is required.
 
-    We pin v1.8.0, a release since 2026-12-16. Before that date it was a
-    prerelease whose jar upstream rebuilt in place, so its sha changed. The tag
-    `rolling` does that now, and a pinned fetch of it breaks at the next rebuild.
+    We pin v1.8.0. Upstream moves that tag to each new commit of its main
+    branch and rebuilds the jar in place, so its sha changes and this fetch
+    then fails until the sha below is pinned again (HOME-2671 has the repair
+    that lasts). The sha below is the build of 2026-12-24 from upstream commit
+    cc8aa01. The tag `rolling` is rebuilt in the same way.
 
   - The Temurin 21 JRE (not JDK: TLC only runs bytecode, it never compiles) is
     fetched as an http_archive. This repo has no rules_java and no hermetic JDK
@@ -55,7 +57,7 @@ def _tla_impl(_ctx):
     http_file(
         name = "tla2tools",
         urls = ["https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"],
-        sha256 = "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7",
+        sha256 = "9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1",
         downloaded_file_path = "tla2tools.jar",
     )
     http_archive(
