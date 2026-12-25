@@ -36,7 +36,7 @@ artifacts:
   tokenAudience: factory-artifacts
 
 workers:
-  image: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-005fcb5ff18b@sha256:6017cdae1d4a4f7804eff44eea46c36d44d3bc6d298055a58a37a875db2d67cb
+  image: ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.1.0@sha256:f2743fde2cf0a479ea4e0e058c62e4a3ca6ac09b3054384c1b3ce34aced9f6ca
   sandboxConfig: gvisor-default
   agentNodeLabel:
     key: factory.jomcgi.dev/agents

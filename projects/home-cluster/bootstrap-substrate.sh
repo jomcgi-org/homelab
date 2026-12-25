@@ -4,9 +4,10 @@
 # cluster. It keeps every generated Secret that already exists; a rerun only
 # rewrites actor-id-ca-certs from the current pool.
 #
-# `kubectl ate install` generates these on first install; the rest of what it
-# installs is declared in projects/home-cluster/platform/substrate/. Until this runs, that
-# Application's pods wait in ContainerCreating for the Secrets they mount.
+# Upstream's installer, ate-setup, generates these on first install; the rest
+# of what it installs is declared in projects/home-cluster/platform/substrate/.
+# Until this runs, that Application's pods wait in ContainerCreating for the
+# Secrets they mount.
 #
 #   podcertificate-controller-system/{service-dns,pod-identity,postgres}-ca-pool
 #       the podcertificate controller's three signing CAs
@@ -17,13 +18,13 @@
 #   ate-system/snapshot-store-credentials
 #       the access key of the in-cluster S3 snapshot store
 #
-# The Secret names and formats are the ones the kagent-dev fork's charts mount
-# and its `kubectl ate install` creates (cmd/kubectl-ate/internal/install/
-# bootstrap.go); the egress gateway mounts egress-mitm-ca-pool's tls.crt and
-# tls.key, and ate-controller publishes its root as the egress-mitm.ate.dev
-# trust bundle that actors project.
+# The Secret names and formats are the ones upstream's manifests mount and
+# ate-setup creates (cmd/ate-setup/internal/steps/create.go); the egress
+# gateway mounts egress-mitm-ca-pool's tls.crt and tls.key, and ate-controller
+# publishes its root as the egress-mitm.ate.dev trust bundle that actors
+# project.
 #
-# The CAs are valid for one year, as ate-setup makes them. Substrate 1.0 has
+# The CAs are valid for one year, as ate-setup makes them. Substrate 1.1 has
 # no CA rotation command (`kubectl ate admin` rotates only JWT keys), so the
 # local rehearsal and operator procedure are in substrate-ca-rotation.md.
 #
@@ -34,15 +35,15 @@ set -euo pipefail
 
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/factory.yaml}"
 
-# kubectl-ate from the jomcgi-org/substrate fork: the v1.0.1 release cannot
+# kubectl-ate from the jomcgi-org/substrate fork: the v1.1.0 release cannot
 # make ECDSAP384 pools. .github/workflows/substrate-fork-images.yml publishes
 # it as a ko image; the binary is /ko-app/kubectl-ate in the image's last
 # layer. Keep FORK_COMMIT in step with FORK_COMMIT in
 # projects/home-cluster/platform/substrate/render-upstream.sh.
-FORK_COMMIT="005fcb5ff18bf49edb0ac7d47f7de67f37050180"
+FORK_COMMIT="d2077e5332da5ec542503976c20f052690d3a1b6"
 KUBECTL_ATE_IMAGE="jomcgi-org/homelab/substrate-fork/kubectl-ate"
-KUBECTL_ATE_DIGEST="sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
-KUBECTL_ATE_SHA256="90a633d79bbefd060a3f5e636661a7d3798a7e2f0fee2a062eb56e8946ca3428"
+KUBECTL_ATE_DIGEST="sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
+KUBECTL_ATE_SHA256="47ed045a175c7656ddf794a786aeb2e57cc9228a0b14648ac8f3de6ad67f788b"
 # The image is linux/amd64 only.
 platform="$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
 if [[ "${platform}" != "linux-x86_64" ]]; then

@@ -2,10 +2,10 @@
 # needs, from jomcgi-org/substrate at one commit, and publishes them under their
 # own names. Manual only: nothing runs on a push or a pull request.
 #
-# The fork's release workflow publishes only for agent-substrate/substrate and
-# kagent-dev/substrate, so it cannot do this. These images go to
+# The fork's release workflow publishes only for agent-substrate/substrate, so
+# it cannot do this. These images go to
 # ghcr.io/jomcgi-org/homelab/substrate-fork/<component>:fork-<commit>, never to
-# the ghcr.io/kagent-dev/substrate names the cluster runs. Tags are not
+# the ghcr.io/agent-substrate/substrate release names. Tags are not
 # immutable: a later run with the same commit replaces them, so consumers pin
 # the digest the job summary prints. No deployment pin changes here. Switching the control plane to these images is a separate,
 # reviewed step (projects/home-cluster/README.md, "gVisor sandbox fork").
@@ -17,8 +17,8 @@ on:
       ref:
         description: Full commit of jomcgi-org/substrate to build
         required: true
-        # fork/seed-slice1 head.
-        default: 78f4530f5f4bbfd27ec0fe747c2490d10a2e7b69
+        # fork/v1.1.0 head.
+        default: d2077e5332da5ec542503976c20f052690d3a1b6
       publish:
         description: Push the images (off builds them and discards them)
         type: boolean
@@ -35,7 +35,7 @@ env:
   KO_DOCKER_REPO: ghcr.io/jomcgi-org/homelab/substrate-fork
   # ateapi and atecontroller are the control plane, atelet runs on each node,
   # ateworker-gvisor is the worker image of the kvm pool, and kubectl-ate is the
-  # CLI of the conformance Job (the fork's API has fields v1.0.1's CLI rejects).
+  # CLI of the conformance Job (the fork's API has fields the release's CLI rejects).
   COMPONENTS: ateapi atecontroller atelet ateworker-gvisor kubectl-ate
 
 jobs:

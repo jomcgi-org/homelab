@@ -521,7 +521,7 @@ def test_kvm_pool_runs_the_fork_worker_image_by_digest() -> None:
     image = _pool()["spec"]["workerImage"]
     assert image.startswith(_FORK_IMAGES + "ateworker-gvisor:")
     # Never one of the production names the cluster runs.
-    assert "ghcr.io/kagent-dev/" not in image
+    assert "ghcr.io/agent-substrate/" not in image
     assert "@sha256:" in image
 
 
@@ -746,7 +746,7 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
     assert pool["metadata"]["labels"] == {"workload": "bazel-rbe"}
     assert pool["spec"]["replicas"] == 4
     assert pool["spec"]["workerImage"].startswith(
-        "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:"
+        "ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.1.0@sha256:"
     )
     assert pool["spec"]["sandboxClasses"] == [
         {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
@@ -883,7 +883,7 @@ def test_pilot_systrap_pool_scales_to_zero_on_workers_wanted() -> None:
     # instead of treating a target born at 0 as manually paused.
     assert pool["spec"]["replicas"] == 1
     assert pool["spec"]["workerImage"].startswith(
-        "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:"
+        "ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.1.0@sha256:"
     )
     assert pool["spec"]["sandboxClasses"] == [
         {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
@@ -944,7 +944,7 @@ def test_v2_scheduled_systrap_pools_scale_to_zero_on_workers_wanted(
     assert pool["metadata"]["labels"] == {"workload": pool_name}
     assert pool["spec"]["replicas"] == 1
     assert pool["spec"]["workerImage"].startswith(
-        "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:"
+        "ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.1.0@sha256:"
     )
     assert pool["spec"]["sandboxClasses"] == [
         {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
@@ -1568,8 +1568,8 @@ def test_staged_images_name_the_published_fork_digests() -> None:
         + "kubectl-ate:fork-c7f37a993862@sha256:"
         + "7e9c7b9d285a5c3bfd897da797acf88521c526ed478af618d5d8958c3241e7a6",
         "worker": _FORK_IMAGES
-        + "ateworker-gvisor:fork-78f4530f5f4b@sha256:"
-        + "91104261879b892a1df8e01baba9db6755155d6cbc5a00ad57355a19da8c735b",
+        + "ateworker-gvisor:fork-d2077e5332da@sha256:"
+        + "416914606bc0c54c530bc842b58167cb161ced7f79a082f5f4e04b5afbb7e6d1",
     }
 
 

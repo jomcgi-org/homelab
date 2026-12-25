@@ -28,7 +28,7 @@
 # kustomization entries after reading the log. ArgoCD then prunes the Job.
 #
 # It runs as ate-system/ate-client, which the ate API already authorizes
-# (ateApi.authorization.bootstrapOwners in ../values/substrate.yaml), so it
+# (--authz-bootstrap-owners in ../resources/kustomization.yaml), so it
 # grants nobody anything. It reaches the ate API (443) and the Kubernetes API
 # (kubectl-ate lists the ClusterTrustBundles that verify the API's
 # certificate). kubectl-ate comes from the fork build as an

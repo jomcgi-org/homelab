@@ -1,5 +1,23 @@
-# Rendered by render-upstream.sh from oci://ghcr.io/kagent-dev/substrate/helm/substrate:1.0.1
-# (sha256:336c12f7f265e1b6400529eb1ef69c8d0765872d810f18f97525c66d2ba90f86) templates/atenet-router.yaml. Do not edit.
+# The ingress router: agentgateway in front of every actor. This cluster owns the
+# file. render-upstream.sh does not copy upstream's gateway: its agentgateway
+# component has no networkAuthorization rule, so any pod with a podidentity
+# certificate could reach every actor, and it opens the plaintext ports 80 and
+# 8081. When Substrate moves, compare this file with manifests/ate-install/
+# agentgateway-router at the new release.
+#
+# The router checks only the mTLS client's SPIFFE ID. An allowed ID can reach
+# any actor in any atespace.
+# The engine-gate ID (egress-scan/gate) was here from 2026-11-23 to 2026-11-24
+# and left when Joe deferred the Semgrep tier (egress-scan/ARCHITECTURE.md
+# "Decided" 9). egress-scan, which parses untrusted bytes, never held one.
+# ate-client (the fork Jobs, and later the fork runner, HOME-922) is here since
+# 2026-11-28 (Joe, HOME-924). It is already a global owner of the API.
+# factory-run (projects/factory/run, HOME-927) reaches single-use code-runner
+# fork children over the router.
+# bazel-scaleset-bridge (substrate/scaleset-bridge, HOME-2497) dispatches
+# ephemeral GitHub Actions JIT configs to forked bazel-rbe children.
+# session-mesh proxies authorized route requests over mTLS with ate-target-actor.
+# Its zone policy denies routes by default. Only human_operator can route to coder.
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -163,7 +181,7 @@ spec:
     protocol: TCP
   - name: stats
     port: 15020
-    targetPort: gw-metrics
+    targetPort: stats
     protocol: TCP
 ---
 apiVersion: apps/v1
@@ -211,7 +229,7 @@ spec:
           containerPort: 8444
         - name: readiness
           containerPort: 15021
-        - name: gw-metrics
+        - name: stats
           containerPort: 15020
         volumeMounts:
         - name: agentgateway-config

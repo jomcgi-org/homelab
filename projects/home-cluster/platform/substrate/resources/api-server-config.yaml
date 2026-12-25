@@ -1,6 +1,6 @@
 # Callers authenticate to ate-api-server with Kubernetes ServiceAccount
-# tokens. The substrate chart mounts this ConfigMap but leaves creating it to
-# the installer (kubectl-ate's install writes the same shape). The issuer is
+# tokens. Upstream's ate-api-server.yaml mounts this ConfigMap but leaves creating
+# it to the installer (ate-setup writes the same shape). The issuer is
 # this cluster's (/.well-known/openid-configuration on the apiserver).
 apiVersion: v1
 kind: ConfigMap

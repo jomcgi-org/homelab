@@ -1,5 +1,9 @@
-# Rendered by render-upstream.sh from oci://ghcr.io/kagent-dev/substrate/helm/substrate:1.0.1
-# (sha256:336c12f7f265e1b6400529eb1ef69c8d0765872d810f18f97525c66d2ba90f86) templates/atenet-egress.yaml. Do not edit.
+# The egress gateway: agentgateway behind every actor's atunnel. This cluster
+# owns the file. render-upstream.sh does not copy upstream's gateway.
+# atenet-egress-config.yaml replaces the ConfigMap below (kustomization.yaml);
+# resources_test.py compares the two, so the ConfigMap stays as the unscanned
+# base policy. When Substrate moves, compare this file with
+# manifests/ate-install/agentgateway-egress at the new release.
 ---
 apiVersion: v1
 kind: ServiceAccount

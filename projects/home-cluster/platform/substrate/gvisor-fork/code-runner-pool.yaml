@@ -69,8 +69,8 @@ spec:
   # forkd on v2 for code-runner-v5.
   replicas: 2
   # The fork build of ateworker-gvisor, published by
-  # .github/workflows/substrate-fork-images.yml at fork commit 78f4530f5f4b.
-  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-78f4530f5f4b@sha256:91104261879b892a1df8e01baba9db6755155d6cbc5a00ad57355a19da8c735b
+  # .github/workflows/substrate-fork-images.yml at fork commit d2077e5332da.
+  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-d2077e5332da@sha256:416914606bc0c54c530bc842b58167cb161ced7f79a082f5f4e04b5afbb7e6d1
   sandboxClasses:
     - name: gvisor
       platform: kvm

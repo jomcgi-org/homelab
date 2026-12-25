@@ -5,7 +5,7 @@
 
 serviceAccount:
   create: true
-  # Preserves the SPIFFE ID admitted by atenet-router (values/substrate.yaml)
+  # Preserves the SPIFFE ID admitted by atenet-router (resources/atenet-router.yaml)
   # and the bazel-rbe atespace editor binding.
   name: bazel-scaleset-bridge
 

@@ -30,8 +30,8 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- |
 | egress-scan | Live Betterleaks verdict in process (Gitleaks kept as a revert lever) | `main.go`, `scan.go`, `detect/` | live chart `0.75.30` (CI bumps it), image by digest | Request bytes from actors, through the gateway | None. `automountServiceAccountToken` is false |
 | engine-gate | StatefulSet, one replica. Keeps a pool of waiting children, sends one body to one child, relays the engine reply | `gate/` ([README](gate/README.md)) | image `ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan/gate`, pinned by digest in `gate/manifests/kustomization.yaml`, a hand pin that `resources_test.py` checks against the Bazel image digest | Text from egress-scan, which holds actor bytes | ate API token (editor of one atespace), router client certificate |
-| atenet-router | Routes a request to an actor by `ate-target-actor`. Resumes a suspended actor | `../resources/upstream/substrate/atenet-router.yaml` | Substrate chart `1.0.1` | Any client with an allowed SPIFFE ID | Pod identity certificate for atunnel |
-| Pool worker | Live (`replicas: 1`, limits `9 CPU / 2Gi`, requests `100m CPU / 640Mi`, on agent nodes; fork templates remain absent). Holds the seed and forks children | `../gvisor-fork/kvm-pool.yaml` | fork build `fork-8aafbf768247`, gVisor `0250f9acf` | None: only the router reaches it | KVM device, capabilities for forkd |
+| atenet-router | Routes a request to an actor by `ate-target-actor`. Resumes a suspended actor | `../resources/atenet-router.yaml` | agentgateway `v1.7.0` | Any client with an allowed SPIFFE ID | Pod identity certificate for atunnel |
+| Pool worker | Live (`replicas: 1`, limits `9 CPU / 2Gi`, requests `100m CPU / 640Mi`, on agent nodes; fork templates remain absent). Holds the seed and forks children | `../gvisor-fork/kvm-pool.yaml` | fork build `fork-d2077e5332da`, gVisor `0250f9acf` | None: only the router reaches it | KVM device, capabilities for forkd |
 | Engine image | Designed. Semgrep Pro Secrets engine, rules and a small server | none yet | Semgrep `1.186.0` | Request text, after the child's seccomp filter is on | A token file, real or placeholder (see "Pro engine image") |
 
 The gateway calls the scanner for three routes
@@ -467,7 +467,7 @@ does not fit. It prepares waiting children in batches of `POOL_BATCH`. The
 defaults are K of 2 and 4, so a run needs 5 children and the resized pool.
 
 The harness cannot split the control plane into hops, because the fork path
-writes no phase log and the traces are off (`values/common.yaml`). A split needs
+writes no phase log and the traces are off (`resources/patches/otel-config.yaml`). A split needs
 the `ateapi` step spans sent to a collector for one run.
 
 Read the result with these rules:

@@ -65,7 +65,7 @@ metadata:
     workload: microvm-spike
 spec:
   replicas: 1
-  workerImage: ghcr.io/kagent-dev/substrate/ateworker-microvm:v1.0.1@sha256:0090d0420d34537e885e8453cf3dccf57e6e479a77fc736d29c417ef05e486c3
+  workerImage: ghcr.io/agent-substrate/substrate/ateworker-microvm:v1.1.0@sha256:1b8424b56729560a33195862341bced4fb0c65b0579d87f9e25c2c63ec1e5364
   sandboxClasses:
     - name: microvm
       configRef:

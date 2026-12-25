@@ -3,7 +3,7 @@
 Runs in the code-runner-provision Job as the ate-system/ate-client
 ServiceAccount, with the fork's kubectl-ate (an image volume of the fork
 build). ate-client is a global owner of the ate API
-(ateApi.authorization.bootstrapOwners in values/substrate.yaml). Creating an
+(--authz-bootstrap-owners in resources/kustomization.yaml). Creating an
 atespace and a fork template needs that: an editor cannot create a fork
 template (can_create_fork_template).
 

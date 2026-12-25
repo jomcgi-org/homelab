@@ -1,0 +1,50 @@
+# The atelet for this cluster: its object-store plugin uses the snapshot Garage
+# (patches/ate-api-server.yaml).
+#
+# atelet peaked at 116Mi steady-state, but mkfs.erofs-amd64 runs inside the
+# atelet cgroup and transiently bursts above 1Gi when packing the 2.8 GiB /
+# ~122k-file warm Bazel seed EROFS (HOME-2497), so the limit is 4Gi against an
+# 80Mi request. Upstream sets no limits. Its snapshot plugin bursts while
+# sandboxes snapshot: median 20Mi, above 256Mi a fifth of the time, 90th
+# percentile 528Mi and peak 915Mi (14-16 Nov). It is requested at the 90th
+# percentile; a larger burst uses free node memory, then zram swap.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: atelet
+  namespace: ate-system
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: objectstore-plugin
+          resources:
+            requests:
+              memory: 544Mi
+          env:
+            - name: ATE_STORAGE_BACKEND
+              value: s3
+            - name: AWS_REGION
+              value: garage
+            - name: AWS_ENDPOINT_URL
+              value: http://garage.garage-snapshots.svc:3900
+            - name: AWS_S3_USE_PATH_STYLE
+              value: "true"
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: ate-snapshots-rf1-s3
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ate-snapshots-rf1-s3
+                  key: AWS_SECRET_ACCESS_KEY
+      containers:
+        - name: atelet
+          resources:
+            requests:
+              memory: 80Mi
+            limits:
+              cpu: "2"
+              memory: 4Gi

@@ -2,7 +2,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 # Factory v2 Agent Substrate provisioning (projects/factory/v2-architecture.md,
-# Slice 1): factory-v2-fork-provision-1 Job + CiliumNetworkPolicies + generated
+# Slice 1): factory-v2-fork-provision Job + CiliumNetworkPolicies + generated
 # ConfigMap holding provision.py and the five v2 ActorTemplates.
 resources:
   - network-policy.yaml

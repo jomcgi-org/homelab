@@ -1,40 +1,40 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-# Agent Substrate 1.0.1 from the kagent-dev fork, the release line kagent
-# v1.0.1 uses: its four Helm charts rendered by ../render-upstream.sh with ../values/
-# into upstream/, every image pinned by digest, plus the fork's bundled
-# PostgreSQL. ateapi, atecontroller, atelet and the WorkerPool CRD come from
-# the jomcgi-org/substrate fork (render-upstream.sh, "fork overlay"). The
-# patches below and the files beside this one are what this
-# cluster adds; the generated CA and JWT pools and the snapshot store's key
-# come from projects/home-cluster/bootstrap-substrate.sh.
+# Agent Substrate 1.1.0 from agent-substrate/substrate: its install manifests,
+# copied by ../render-upstream.sh into upstream/ with every image pinned by
+# digest. ateapi, atecontroller, atelet and the WorkerPool CRD come from the
+# jomcgi-org/substrate fork (render-upstream.sh, "Fork overlay"). The patches
+# below and the files beside this one are what this cluster adds: they hold the
+# settings upstream's installer, ate-setup, fills in. The generated CA and JWT
+# pools and the snapshot store's key come from
+# projects/home-cluster/bootstrap-substrate.sh.
 resources:
-  - upstream/substrate-crds/ate.dev_csidriverconfigs.yaml
-  - upstream/substrate-crds/ate.dev_sandboxconfigs.yaml
-  - upstream/substrate-crds/ate.dev_workerpools.yaml
-  - upstream/substrate-podcert/pod-certificate-controller.yaml
-  - upstream/substrate-atelet/atelet.yaml
-  - upstream/substrate/namespace.yaml
+  - upstream/ate.dev_sandboxconfigs.yaml
+  - upstream/ate.dev_workerpools.yaml
+  - upstream/pod-certificate-controller.yaml
+  - upstream/atelet.yaml
+  - atelet-image-credential-provider.yaml
   # ate-controller's only Secret grant is the ate-system Role for
-  # egress-mitm-ca-pool. The chart binds its worker controller cluster-wide:
+  # egress-mitm-ca-pool. Upstream binds its worker controller cluster-wide:
   # it watches pods, Deployments and WorkerPools across worker namespaces,
   # and reconciles cluster-scoped SandboxConfigs and ClusterTrustBundles.
-  - upstream/substrate/role.yaml
-  - upstream/substrate/sandboxconfig-validation.yaml
-  - upstream/substrate/sandboxconfig-gvisor.yaml
-  - upstream/substrate/ate-api-config.yaml
-  - upstream/substrate/ate-api-server-envvars.yaml
-  - upstream/substrate/ate-api-server.yaml
-  - upstream/substrate/ate-client.yaml
-  - upstream/substrate/ate-idp-server.yaml
-  - upstream/substrate/ate-controller.yaml
-  - upstream/substrate/atenet-router.yaml
-  - upstream/substrate/atenet-egress.yaml
-  - upstream/substrate/k8s-credential-provider.yaml
+  - upstream/role.yaml
+  - upstream/sandboxconfig-validation.yaml
+  - upstream/sandboxconfig-gvisor.yaml
+  - upstream/ate-otel-config.yaml
+  - upstream/ate-api-server.yaml
+  - upstream/ate-idp-server.yaml
+  # Holds the ate-system Namespace and the ate-client ServiceAccount too.
+  - upstream/ate-controller.yaml
+  # The gateways are this cluster's own (render-upstream.sh says why).
+  - atenet-router.yaml
+  - atenet-egress.yaml
+  - upstream/k8s-credential-provider.yaml
+  - credential-provider-policy.yaml
   # Ingress-only NetworkPolicies; network-policy.yaml adds egress under the
   # cluster-wide default-deny.
-  - upstream/substrate/ate-system-networkpolicies.yaml
+  - upstream/ate-system-networkpolicies.yaml
   - upstream/postgres.yaml
   - api-server-config.yaml
   - garage-snapshots.yaml
@@ -58,6 +58,23 @@ components:
   - egress-scan
 
 configMapGenerator:
+  # The settings ate-setup writes for ate-api-server. The generated names change
+  # with the content, so a change rolls the API server. Its database roles,
+  # schema and token issuer have no default: it exits when one is missing. An
+  # empty transfer account is right on S3, which has no credential exchange.
+  - name: ate-api-server-envvars
+    namespace: ate-system
+    literals:
+      - ATE_API_SNAPSHOT_LOCATION=s3://ate-snapshots/
+      - ATE_API_SNAPSHOT_TRANSFER_SERVICE_ACCOUNT=
+      - ATE_API_POSTGRES_READ_WRITE_ROLE=substrate_readwrite
+      - ATE_API_POSTGRES_OWNER_ROLE=substrate_owner
+      - ATE_API_POSTGRES_SCHEMA=substrate
+      - ATE_API_ACTOR_JWT_ISSUER=https://idp.ate-system.svc
+  - name: ate-api-config
+    namespace: ate-system
+    literals:
+      - 'apiconfig.textproto=logging: { level: "info" }'
   # Keep the upstream gateway policy and add the private receiver's mTLS route.
   # resources_test.py checks drift against the pinned upstream configuration.
   - name: atenet-egress-guard-config
@@ -77,9 +94,8 @@ configMapGenerator:
       - setup.sql=upstream/postgres-setup.sql
 
 secretGenerator:
-  # The connection strings the substrate chart reads from these two Secrets,
-  # as the fork's hack/install-postgres.sh writes them. They hold no
-  # credential: each login authenticates with the pod certificate the strings
+  # The connection strings patches/ate-api-server.yaml reads from these two
+  # Secrets, in the form ate-setup writes them. They hold no credential: each login authenticates with the pod certificate the strings
   # name (pg_hba.conf in upstream/postgres.yaml).
   - name: substrate-postgres-readwrite
     namespace: ate-system
@@ -139,34 +155,57 @@ patches:
         name: not-used
         annotations:
           argocd.argoproj.io/sync-options: Prune=false,Delete=false
-  # The chart sets the OTEL exporters on every component but the credential
-  # provider, which then retries an OTLP push to localhost:4317; turn it off
-  # here too, as values/common.yaml does for the rest.
+  # No OTLP push.
+  - path: patches/otel-config.yaml
+  - path: patches/ate-api-server.yaml
+  - path: patches/atelet.yaml
+  # Upstream sets no resources on these two.
   - target:
       kind: Deployment
-      name: k8s-credential-provider
+      name: (k8s-credential-provider|podcertificate-controller)
     patch: |-
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: k8s-credential-provider
-      spec:
-        template:
-          spec:
-            containers:
-              - name: k8s-credential-provider
-                env:
-                  - name: OTEL_TRACES_EXPORTER
-                    value: none
-                  - name: OTEL_METRICS_EXPORTER
-                    value: none
-                  - name: OTEL_LOGS_EXPORTER
-                    value: none
+      - op: add
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
   # The bundled PostgreSQL, sized for this cluster, with its role setup run on
   # every start rather than by an installer over kubectl exec.
   - path: patches/postgres.yaml
   # Private ghcr.io pulls through a kubelet credential plugin (HOME-539).
   - path: patches/atelet-image-credentials.yaml
+  # The preview gates: per-Harness snapshot locations and the golden egress
+  # policy that kagent's runtime bootstrap depends on, and ForkSeed (step 7 of
+  # the gVisor sandbox fork enable steps, projects/home-cluster/README.md), which
+  # lets a template with fork_config start actors by forking a seed.
+  # ate-api-server, ate-controller (and its workers) and atelet must agree.
+  # ForkSeed exists in the fork only. Its controller adds the gate to the
+  # --preview of workers of KVM pools only, because a release worker exits on an
+  # unknown gate. To turn it off, delete it only after the fork templates are
+  # gone (README, "Roll back").
+  - target:
+      name: (ate-api-server|ate-controller|atelet)
+      kind: (Deployment|DaemonSet)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --preview=PerTemplateSnapshotLocation,GoldenEgressPolicy,ForkSeed
+  # Global owners of the ate API. ate-client is what `kubectl ate` uses by
+  # default.
+  - target:
+      kind: Deployment
+      name: ate-api-server
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: ate-api-server
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --authz-bootstrap-owners=system:serviceaccount:ate-system:ate-client
   # Allow a minute for new checkpoints to accumulate before uploading. After five
   # minutes the atelet can detach a checkpoint with a durable remote copy. Cap
   # the node-local shared snapshot file cache at 24 GiB and the sandbox asset
@@ -226,62 +265,26 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --fork-workers-ai-secret-uri=ate-secret://k8s.io/default/{atespace}/factory-workers-ai/api-token
-  # Memory requests at the 99th-percentile working set plus 10% (14-16 Nov);
-  # the limits stay. The API server peaked at 68Mi against the chart's 256Mi,
-  # and its snapshot plugin, which the chart leaves without resources, at
-  # 37Mi.
   - target:
       kind: Deployment
-      name: ate-api-server
+      name: ate-controller
     patch: |-
       apiVersion: apps/v1
       kind: Deployment
       metadata:
-        name: ate-api-server
+        name: ate-controller
       spec:
         template:
           spec:
-            initContainers:
-              - name: objectstore-plugin
-                resources:
-                  requests:
-                    memory: 48Mi
             containers:
-              - name: ate-api-server
+              - name: ate-controller
                 resources:
                   requests:
-                    memory: 80Mi
-  # atelet peaked at 116Mi steady-state against 256Mi, but mkfs.erofs-amd64
-  # runs inside the atelet cgroup and transiently bursts above 1Gi when packing
-  # the 2.8 GiB / ~122k-file warm Bazel seed EROFS (HOME-2497). Raise only the
-  # transient limit to 4Gi while keeping the 80Mi request. Its snapshot plugin
-  # bursts while sandboxes snapshot: median 20Mi, above 256Mi a fifth of the
-  # time, 90th percentile 528Mi and peak 915Mi (14-16 Nov), against 128Mi. It
-  # is requested at the 90th percentile; a larger burst uses free node memory,
-  # then zram swap.
-  - target:
-      kind: DaemonSet
-      name: atelet
-    patch: |-
-      apiVersion: apps/v1
-      kind: DaemonSet
-      metadata:
-        name: atelet
-      spec:
-        template:
-          spec:
-            initContainers:
-              - name: objectstore-plugin
-                resources:
-                  requests:
-                    memory: 544Mi
-            containers:
-              - name: atelet
-                resources:
-                  requests:
-                    memory: 80Mi
+                    cpu: 50m
+                    memory: 128Mi
                   limits:
-                    memory: 4Gi
+                    cpu: "1"
+                    memory: 512Mi
   # The agentgateways peaked at 24Mi (router) and 39Mi (egress) over
   # 14-16 Nov against 128Mi each; the 1Gi limits stay.
   - target:
@@ -316,7 +319,19 @@ patches:
                 resources:
                   requests:
                     memory: 48Mi
-  # The chart sets no resources on the IdP server, so its pods were BestEffort.
+  # ate-setup adds the issuer; the IdP server exits without one. It must equal
+  # ATE_API_ACTOR_JWT_ISSUER above.
+  - target:
+      kind: Deployment
+      name: ate-idp-server
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: ate-idp-server
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --issuer=https://idp.ate-system.svc
+  # Upstream sets no resources on the IdP server, so its pods were BestEffort.
   # Measured 1m CPU and 9-23Mi per pod on 2026-11-16 (HOME-139).
   - target:
       kind: Deployment
@@ -358,9 +373,9 @@ patches:
           hostssl all postgres all reject
           hostssl atepg substrate_owner_user,substrate_readwrite_user,factory_reaper all cert
   # Every podCertificate projection of the rendered Substrate workloads requests
-  # a P-384 key (HOME-1426). The charts hard-code keyType: ECDSAP256, so each
+  # a P-384 key (HOME-1426). Upstream hard-codes keyType: ECDSAP256, so each
   # patch tests the volume name and the old key type before it replaces it: a
-  # chart change that moves a source fails the build, not a wrong field.
+  # release that moves a source fails the build, not a wrong field.
   # resources_test.py checks that no ECDSAP256 projection is left except in the
   # completed Job gvisor-fork-x5-6, whose pod template cannot change. Keep these
   # patches last: their indexes are those of the patched objects.
@@ -378,41 +393,41 @@ patches:
         path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
         value: ECDSAP384
       - op: test
-        path: /spec/template/spec/volumes/6/name
+        path: /spec/template/spec/volumes/2/name
         value: podidentity
       - op: test
-        path: /spec/template/spec/volumes/6/projected/sources/0/podCertificate/keyType
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
         value: ECDSAP256
       - op: replace
-        path: /spec/template/spec/volumes/6/projected/sources/0/podCertificate/keyType
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
         value: ECDSAP384
       - op: test
-        path: /spec/template/spec/volumes/7/name
+        path: /spec/template/spec/volumes/3/name
         value: postgres
       - op: test
-        path: /spec/template/spec/volumes/7/projected/sources/0/podCertificate/keyType
+        path: /spec/template/spec/volumes/3/projected/sources/0/podCertificate/keyType
         value: ECDSAP256
       - op: replace
-        path: /spec/template/spec/volumes/7/projected/sources/0/podCertificate/keyType
+        path: /spec/template/spec/volumes/3/projected/sources/0/podCertificate/keyType
         value: ECDSAP384
       - op: test
-        path: /spec/template/spec/volumes/7/projected/sources/1/podCertificate/keyType
+        path: /spec/template/spec/volumes/3/projected/sources/1/podCertificate/keyType
         value: ECDSAP256
       - op: replace
-        path: /spec/template/spec/volumes/7/projected/sources/1/podCertificate/keyType
+        path: /spec/template/spec/volumes/3/projected/sources/1/podCertificate/keyType
         value: ECDSAP384
   - target:
       kind: Deployment
       name: ate-controller
     patch: |-
       - op: test
-        path: /spec/template/spec/volumes/1/name
+        path: /spec/template/spec/volumes/0/name
         value: podidentity
       - op: test
-        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        path: /spec/template/spec/volumes/0/projected/sources/0/podCertificate/keyType
         value: ECDSAP256
       - op: replace
-        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        path: /spec/template/spec/volumes/0/projected/sources/0/podCertificate/keyType
         value: ECDSAP384
   - target:
       kind: Deployment
@@ -511,37 +526,11 @@ patches:
       name: atelet
     patch: |-
       - op: test
-        path: /spec/template/spec/volumes/9/name
+        path: /spec/template/spec/volumes/10/name
         value: podidentity
       - op: test
-        path: /spec/template/spec/volumes/9/projected/sources/0/podCertificate/keyType
+        path: /spec/template/spec/volumes/10/projected/sources/0/podCertificate/keyType
         value: ECDSAP256
       - op: replace
-        path: /spec/template/spec/volumes/9/projected/sources/0/podCertificate/keyType
+        path: /spec/template/spec/volumes/10/projected/sources/0/podCertificate/keyType
         value: ECDSAP384
-  # Add upstream gVisor release 20261214.0 as v8 on gvisor-default while
-  # keeping v6 and v7 enabled so existing snapshots can still restore.
-  - target:
-      kind: SandboxConfig
-      name: gvisor-default
-    patch: |-
-      - op: test
-        path: /spec/defaultVersion
-        value: v7
-      - op: add
-        path: /spec/versions/-
-        value:
-          name: v8
-          state: Enabled
-          assets:
-            amd64:
-              gvisor:
-                url: "gs://gvisor/releases/release/20261214.0/x86_64/gvisor.tar.zstd"
-                sha256: "4d4a82bee49a3ace8e6828f33a91e5415eeac0e46f43ad1cece21d86fc49f997"
-            arm64:
-              gvisor:
-                url: "gs://gvisor/releases/release/20261214.0/aarch64/gvisor.tar.zstd"
-                sha256: "ace8e6ff46818ad6fc37c6654e3df425a112aa52676b4870f1804bf869d329ea"
-      - op: replace
-        path: /spec/defaultVersion
-        value: v8

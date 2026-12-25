@@ -1,9 +1,9 @@
 """Provision Factory v2 atespaces, AccessPolicies, and ActorTemplates.
 
-Runs in the factory-v2-fork-provision-1 Job as the ate-system/ate-client
+Runs in the factory-v2-fork-provision Job as the ate-system/ate-client
 ServiceAccount, with the fork's kubectl-ate (an OCI image volume of the
-fork-005fcb5ff18b build). ate-client is a global owner of the ate API
-(ateApi.authorization.bootstrapOwners in values/substrate.yaml). Creating an
+fork-d2077e5332da build). ate-client is a global owner of the ate API
+(--authz-bootstrap-owners in resources/kustomization.yaml). Creating an
 atespace and a fork template requires global owner rights
 (can_create_fork_template).
 

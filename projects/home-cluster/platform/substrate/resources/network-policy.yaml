@@ -607,7 +607,7 @@ spec:
               protocol: TCP
 ---
 # The k8s.io credential provider reads the Secrets each actor's atespace is
-# granted (credentialProvider.namespacePolicies in ../values/substrate.yaml).
+# granted (credential-provider-policy.yaml).
 # Upstream's NetworkPolicy admits only the egress gateway.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

@@ -1,6 +1,6 @@
 """Validate Factory v2 Agent Substrate provisioning (Slice 1 + Slice 2):
 - all five v2 ActorTemplates match their JSON copies and pin published v2 seed digests
-- the four KVM fork templates satisfy fork-005fcb5ff18b validation rules
+- the four KVM fork templates satisfy fork-d2077e5332da validation rules
 - pilot-systrap-v2 is a non-fork Systrap template
 - pool capacity fits every provisioned seed plus one active child
 - provision.py is idempotent, preserves coexisting v1 objects, waits for KVM
@@ -50,10 +50,10 @@ _CLAUDE_SEED_IMAGE = (
     "@sha256:b5bd9e368d3debff3b4159d954d340a3258bb3fb7f6dd177144ec8d984b8ad09"
 )
 _CLI_IMAGE = (
-    "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b"
-    "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
+    "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
+    "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-19"
+_PROVISION_JOB = "factory-v2-fork-provision-20"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -202,7 +202,13 @@ def _pool(filename: str, pool_name: str) -> dict:
             "storyboard-agent-v2",
             _CODEX_SEED_IMAGE,
         ),
-        ("intsec-v2", "factory-intsec", "intsec-v2-r2", "intsec-v2", _CLAUDE_SEED_IMAGE_R11),
+        (
+            "intsec-v2",
+            "factory-intsec",
+            "intsec-v2-r2",
+            "intsec-v2",
+            _CLAUDE_SEED_IMAGE_R11,
+        ),
     ],
 )
 def test_template_yaml_and_json_match_and_pin_published_v2_seed(
@@ -363,7 +369,7 @@ _SHORT_NAME = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
 
 
 def fork_rule_violations(t: dict) -> list[str]:
-    """Every rule fork-005fcb5ff18b's apivalidation/fork.go enforces on a fork
+    """Every rule fork-d2077e5332da's apivalidation/fork.go enforces on a fork
     template (including Gap A read-only systemInfo trustBundle volumes)."""
     bad = []
     fork = t.get("forkConfig")
@@ -589,7 +595,7 @@ def test_worker_pools_fit_provisioned_seeds_and_children() -> None:
 # --- Job & NetworkPolicy ----------------------------------------------------
 
 
-def test_job_is_locked_down_and_uses_fork_005fcb5ff18b_cli() -> None:
+def test_job_is_locked_down_and_uses_the_pinned_fork_cli() -> None:
     job = _one("Job", _PROVISION_JOB)
     assert job["metadata"]["namespace"] == "ate-system"
     annotations = job["metadata"]["annotations"]

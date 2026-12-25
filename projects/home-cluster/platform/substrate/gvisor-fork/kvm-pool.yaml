@@ -7,8 +7,8 @@
 # projects/home-cluster/platform/substrate/egress-scan/ARCHITECTURE.md, "Capacity").
 #
 # platform: kvm exists only in the fork's WorkerPool CRD (jomcgi-org/substrate
-# fork/seed-slice1), which came with the fork control plane and atelet images
-# (step 4). ForkSeed (preview gate) is on in ../values/common.yaml since
+# fork/v1.1.0), which came with the fork control plane and atelet images
+# (step 4). ForkSeed (preview gate) is on in ../resources/kustomization.yaml since
 # step 7, after a worker had started. The gates X1 to X9 run at step 9 with the
 # gate on. Only this pool's workers can hold seeds. ForkSeed is a flag that
 # ateapi, atecontroller and atelet read. The controller gives it to workers of
@@ -20,8 +20,8 @@
 #   - the ate.dev/kvm extended resource as a limit, so /dev/kvm and node
 #     placement come from the device plugin (all three nodes advertise it);
 #   - the gVisor worker capabilities NET_ADMIN, SYS_ADMIN, SETUID, SETGID,
-#     DAC_OVERRIDE, FOWNER, CHOWN, NET_RAW, SETFCAP, plus SYS_CHROOT and SETPCAP
-#     for forkd's chroot and bounding-set drop;
+#     DAC_OVERRIDE, FOWNER, CHOWN, NET_RAW, SETFCAP, IPC_LOCK, plus SYS_CHROOT
+#     and SETPCAP for forkd's chroot and bounding-set drop;
 #   - seccomp and AppArmor Unconfined on the worker container (runsc pivots
 #     root and the worker remounts /sys/fs/cgroup; the sentry installs its own
 #     seccomp filter). The container runs as root, not privileged.
@@ -109,8 +109,8 @@ spec:
   # stays fixed, and it must never scale to zero while the engine tier is on.
   replicas: 1
   # The fork build of ateworker-gvisor, published by
-  # .github/workflows/substrate-fork-images.yml at fork commit 78f4530f5f4b.
-  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-78f4530f5f4b@sha256:91104261879b892a1df8e01baba9db6755155d6cbc5a00ad57355a19da8c735b
+  # .github/workflows/substrate-fork-images.yml at fork commit d2077e5332da.
+  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-d2077e5332da@sha256:416914606bc0c54c530bc842b58167cb161ced7f79a082f5f4e04b5afbb7e6d1
   sandboxClasses:
     - name: gvisor
       platform: kvm
