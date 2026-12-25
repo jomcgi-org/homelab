@@ -2,7 +2,7 @@ apiVersion: v2
 name: roam
 description: Isolated Stage R0 Pi Roam host behind Envoy Gateway and Authentik.
 type: application
-version: 0.15.5
+version: 0.21.3
 appVersion: "1.11.0"
 maintainers:
   - name: homelab
