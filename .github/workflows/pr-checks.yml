@@ -390,7 +390,7 @@ jobs:
 
           # Build parity binaries only if missing on disk or their inputs changed
           # since the warm seed commit (bazel-warm.sh pre-materializes them in 4b).
-          shellcheck_bin="$(find -L bazel-bin/external -path '*multitool*shellcheck*' -type f -perm /111 2>/dev/null | head -n 1 || true)"
+          shellcheck_bin="$(find -L bazel-bin/external -path '*multitool*shellcheck*' -name shellcheck -type f -perm /111 2>/dev/null | head -n 1 || true)"
           need_parity_build=0
           if [[ ! -x ./bazel-bin/projects/home-cluster/platform/network-policy/consumer_dns_inventory \
             || ! -f ./bazel-bin/projects/home-cluster/platform/network-policy/.consumer_dns_inventory/bin/activate \
@@ -422,7 +422,7 @@ jobs:
                 //bazel/tools/format/invariants:check_invariants \
                 //bazel/tools/format/doc_links:check_doc_links \
                 @multitool//tools/shellcheck
-            shellcheck_bin="$(find -L bazel-bin/external -path '*multitool*shellcheck*' -type f -perm /111 2>/dev/null | head -n 1 || true)"
+            shellcheck_bin="$(find -L bazel-bin/external -path '*multitool*shellcheck*' -name shellcheck -type f -perm /111 2>/dev/null | head -n 1 || true)"
           fi
 
           # Run bazel_sync_check before parallel/query gates so workspace files

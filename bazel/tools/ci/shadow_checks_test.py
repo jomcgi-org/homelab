@@ -239,3 +239,18 @@ def test_format_invariants_and_doc_links_run_from_prebuilt_binaries(jobs):
         'spawn_parity_gate "check_doc_links"',
     ):
         assert token in checks_run, f"missing {token!r} in pr-checks.yml"
+
+
+def test_shellcheck_bin_lookup_matches_exact_binary_name(jobs):
+    """shellcheck_bin lookup must filter with -name shellcheck so find never
+    picks sibling files like shellcheck.repo_mapping."""
+    checks_run = step_by_name(
+        jobs["pr-checks"],
+        "Run PR checks on warm gVisor-fork Bazel runner",
+    )["run"]
+    lookups = [
+        line.strip() for line in checks_run.splitlines() if "shellcheck_bin=" in line
+    ]
+    assert len(lookups) == 2, f"expected 2 shellcheck_bin lookups, got {lookups}"
+    for line in lookups:
+        assert "-name shellcheck" in line, f"missing -name shellcheck in {line!r}"
