@@ -1,5 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
+import { Icon } from "@astryxdesign/core/Icon";
 import { useEffect, useState } from "react";
 import { paths } from "./paths";
 import { parseStatus, type Status } from "./status";
@@ -152,26 +153,43 @@ export function App() {
                   <li key={item.key}>
                     {item.choices?.length ? (
                       <>
-                        <button
+                        <Button
+                          className="decision-row"
+                          variant="ghost"
+                          label={`${item.key}: ${item.title}`}
+                          icon={
+                            <Icon
+                              className="caret"
+                              icon="chevronRight"
+                              size="sm"
+                            />
+                          }
                           aria-expanded={expanded === item.key}
                           onClick={() =>
                             setExpanded(expanded === item.key ? "" : item.key)
                           }
                         >
-                          <span className="key">{item.key}:</span> {item.title}
-                        </button>{" "}
+                          <span className="record">
+                            <span className="key">{item.key}:</span>{" "}
+                            {item.title}
+                          </span>
+                        </Button>{" "}
                         <a href={item.url}>Open {item.key} in itsaplan</a>
                         {expanded === item.key && (
                           <div className="decision-choices">
                             {item.choices.map((choice, index) => (
-                              <button
+                              <Button
                                 key={index}
-                                disabled={pending}
+                                className={index === 0 ? undefined : "framed"}
+                                variant={index === 0 ? "primary" : "ghost"}
+                                label={
+                                  index === 0
+                                    ? `${choice} (Recommended)`
+                                    : choice
+                                }
+                                isDisabled={pending}
                                 onClick={() => void decide(item, index)}
-                              >
-                                {choice}
-                                {index === 0 && " (Recommended)"}
-                              </button>
+                              />
                             ))}
                           </div>
                         )}
@@ -191,20 +209,22 @@ export function App() {
                 ))}
               </ul>
               {visible.pages > 1 && (
-                <nav aria-label="Needs you pages">
-                  <button
-                    disabled={!visible.page}
+                <nav aria-label="Needs you pages" className="pager">
+                  <Button
+                    className="framed"
+                    variant="ghost"
+                    label="Previous"
+                    isDisabled={!visible.page}
                     onClick={() => setPage(visible.page - 1)}
-                  >
-                    Previous
-                  </button>{" "}
+                  />{" "}
                   {visible.page + 1} / {visible.pages}{" "}
-                  <button
-                    disabled={visible.page + 1 >= visible.pages}
+                  <Button
+                    className="framed"
+                    variant="ghost"
+                    label="Next"
+                    isDisabled={visible.page + 1 >= visible.pages}
                     onClick={() => setPage(visible.page + 1)}
-                  >
-                    Next
-                  </button>
+                  />
                 </nav>
               )}
             </>

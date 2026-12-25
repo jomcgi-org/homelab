@@ -198,7 +198,7 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 | `jomcgi.dev/factory` (`projects/jomcgi-site/web/src/factory/`) | Blue in-review state; one mark for an unread and a stopped issue. | P3 |
 | Engineering diagrams (`projects/jomcgi-site/web/src/diagrams/`) | Boxes outlined in ink; capitals. | P3 |
 | Blog posts (`projects/jomcgi-site/web/hub/`, `docs/posts/README.md`) | 11 px figure labels; capitals; memory tiers in ink and status colours. | P3 |
-| Factory landing page (`projects/factory-landing/web/src/page.css`) | Names the Survey fonts but loads no font file; the focus ring of a link and a plain button is that of the browser. | P3, then into Roam in P4 |
+| Factory landing page (`projects/factory-landing/web/src/page.css`) | Names the Survey fonts but loads no font file. | P3, then into Roam in P4 |
 | Bosun notes viewer (`projects/factory/discord/notesview/static/notes.css`) | Hand-copied neutrals and a separate blue. | P3 |
 | Hindsight viewer (`projects/factory/discord/hindsightview/static/app.css`) | Hand-copied neutrals and Jasper; no focus outline on its fields. | P3 |
 | Runbook pages (`projects/home-cluster/platform/grafana/resources/runbooks/server.py`) | Hand-copied technical-drawing palette; capitals. | P3 |

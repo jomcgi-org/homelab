@@ -281,3 +281,78 @@ it("offers the same choices again after the issue leaves Needs you", async () =>
     );
   }
 });
+
+it("gives each control a name and marks the row, the choices and the answer", async () => {
+  const needsYou = Array.from({ length: 6 }, (_, i) => ({
+    ...status.needsYou[0]!,
+    key: `HOME-${i + 1}`,
+    choices: ["Keep", "Change", "Wait"],
+    choiceRevision: "c".repeat(64),
+  }));
+  let answer!: (response: Response) => void;
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(Response.json({ ...status, needsYou }))
+    .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
+  const { container } = renderApp();
+
+  const row = await screen.findByRole("button", {
+    name: "HOME-1: Choose the backup target",
+  });
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  expect(row.querySelector(".caret")?.getAttribute("aria-hidden")).toBe("true");
+  fireEvent.click(row);
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+
+  const choices = () => [
+    ...container.querySelectorAll<HTMLButtonElement>(
+      ".decision-choices button",
+    ),
+  ];
+  expect(choices().map((choice) => choice.textContent)).toEqual([
+    "Keep (Recommended)",
+    "Change",
+    "Wait",
+  ]);
+  expect(choices().map((choice) => choice.dataset.variant)).toEqual([
+    "primary",
+    "ghost",
+    "ghost",
+  ]);
+  expect(
+    choices().map((choice) => choice.classList.contains("framed")),
+  ).toEqual([false, true, true]);
+
+  const controls = [
+    ...screen.getAllByRole("button"),
+    ...screen.getAllByRole("link"),
+  ];
+  expect(controls).toHaveLength(container.querySelectorAll("a, button").length);
+  for (const control of controls)
+    expect(
+      control.getAttribute("aria-label") ?? control.textContent?.trim(),
+    ).toBeTruthy();
+  expect(
+    [...container.querySelectorAll("[style]")].filter((element) =>
+      element.getAttribute("style"),
+    ),
+  ).toEqual([]);
+
+  expect(choices().map((choice) => choice.disabled)).toEqual([
+    false,
+    false,
+    false,
+  ]);
+  fireEvent.click(choices()[0]!);
+  expect(choices().map((choice) => choice.disabled)).toEqual([
+    true,
+    true,
+    true,
+  ]);
+  await act(async () => answer(new Response(null, { status: 503 })));
+  expect(choices().map((choice) => choice.disabled)).toEqual([
+    false,
+    false,
+    false,
+  ]);
+});
