@@ -2,7 +2,8 @@
 
 Assessment draft, 2026-12-22, on branch `t3/design-system-unification-plan`.
 It changes no production file. Each rule change in it needs Joe's decision
-(section 12). Joe chose direction 05 Survey on 2026-12-23 (D1).
+(section 12). Joe chose direction 05 Survey on 2026-12-23 (D1) and answered
+D2 to D6 on 2026-12-24.
 
 Read it with the [audit](01-inventory-and-ux-audit.md), the
 [ten directions](02-aesthetic-directions.md) and [showcase.html](showcase.html).
@@ -102,7 +103,7 @@ The canonical file holds 29 colour roles for light and dark. The prototype is
 
 A role names a job, never a colour. The guide has no focus token today, and the
 audit found four interface blues (C1, C2, C16). `action`, `select` and `focus`
-close that gap. In the house direction all three are ink.
+close that gap. All three are ink (D3).
 
 Structure tokens belong to the direction's grammar file: font families, title
 scale, corner radius, rule weights, the spacing unit and the chart switches.
@@ -160,7 +161,8 @@ One differs: gate 4, hierarchy.
 | Eosine | 3.07:1 | 3.50:1 | fails | fails by 0.001 (0.365) |
 
 A saturated orange reads stronger than a grey of slightly higher contrast,
-because WCAG contrast ignores chroma. Decision D4 asks Joe how to word the gate.
+because WCAG contrast ignores chroma. Joe chose the OKLab measure, with a
+context line that is a little lighter, so that Eosine also passes (D4).
 
 ## 5. Pieces: one kit, two bindings
 
@@ -670,8 +672,8 @@ Each phase ships by itself. A later phase does not block an earlier one.
 
 | Phase | Outcome | Main work | Exit check |
 | --- | --- | --- | --- |
-| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D21 | Read the showcase and the rounds on a phone. D1 and D16 to D21 are done | Decisions recorded in `docs/visuals.md` |
-| P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
+| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D21 | Read the showcase and the rounds on a phone. D1 to D6 and D16 to D21 are done | Decisions recorded in `docs/visuals.md` |
+| P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to `projects/shared/design-system/` (D6). Add the drift check. Record in the guide the direction, the answers to D2 to D5, the new rows of section 11 and the full Drift table. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
 | P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
 | P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
 | P4 Live | Signed-in artifacts run in Roam | Stages R0 to R4 | Section 7.4 |
@@ -687,22 +689,24 @@ needs Joe's decision. The list stays in `docs/visuals.md`.
 | Exception | Keeps | Still follows |
 | --- | --- | --- |
 | Discord inline images | Opaque `#FFFFFF` ground, light values | Token roles, 3:1 fills on white, the 2x phone layout |
-| Blog figures | The Haynes workshop-manual register | The 12 px floor (11 px today, C7), status colours never as data (C18) |
+| Blog figures | The Haynes workshop-manual register | The text floor of D5 (11 px today, C7), status colours never as data (C18) |
 | Home page hardware unit | Its `--home-*` tokens and its always-dark glass | Contrast gates. The generated palette does not define the glass |
 | Maps | The map style | Text and target sizes around the map |
 | Host-themed surfaces: GitHub Mermaid, Grafana, Home Assistant, Discord embeds, the itsaplan patch | The host's colours | Structure rules: claim titles, 12 nodes, verbs on edges, state words |
 | Chat frames | The host's ground and neutrals | House data hues, checked at 3:1 on the host ground |
 | Roam's own page controls | Roam's kit | Nothing of ours sits in them |
+| The lifecycle dial of the site (`/factory/models`) | Four hues of its own, one over the cap | 3:1 on its grounds, and a word beside each hue |
 | Grimoire | Its product register, if Joe keeps it (D13) | Token gates and the UX contract |
 
-The first four rows are in the guide today. The others are new and need Joe's
-decision before P1.
+The first four rows are in the guide today. On 2026-12-25 Joe accepted the
+next three: each is a host that we cannot restyle. P1 adds them to the guide.
+Grimoire waits for D13.
 
-One more case needs a ruling. The lifecycle dial on `/factory` uses four hues
-that no colourway lists (`palette.css:53-56`). The guide caps a chart at three.
-The dial either gets a row here or moves to a listed colourway. Round seven
-shows one way under the cap: four states as two hues and a grey, each full or
-hollow.
+The dial has four hues that no colourway lists (`palette.css:53-56`), and the
+guide caps a chart at three. Joe allowed that for this dial (HOME-1811). Only
+a comment in `palette.css` records it, so P1 also adds its row to the guide.
+Round seven shows one way under the cap: four states as two hues and a grey,
+each full or hollow.
 
 ## 12. Decisions for Joe
 
@@ -724,37 +728,64 @@ in P1:
 
 The advice before the choice was 04 Manual, then 02 Unigrid, then 01 Ink.
 
-**D2. Migrate, or carry forward?** On 2026-12-05 Joe chose carry forward with
-no migration.
-1. Phased migration, P1 to P3. The Drift table names 5 surfaces. The audit
-   found 15 more that the carry-forward rule does not name.
-2. Carry forward only.
-3. Tokens and gates only (P1), then carry forward.
+**D2. Migrate, or carry forward?** Decided on 2026-12-24: **a phased
+migration, P1 to P3** (section 10): the tokens and the gates, then the Bosun
+artifacts, then the sites. It replaces the choice of 2026-12-05, carry forward
+with no migration. The Drift table of the guide names 5 surfaces, and the
+audit found 15 more that the carry-forward rule does not name. The choice
+brings one change to `docs/visuals.md`, to record in P1: the Drift paragraph
+names the phase of each surface in place of "No migration is scheduled". The
+rules for new work, changed work and new values stay.
 
-**D3. Does any interface part keep a hue?**
-1. No. `action`, `select` and `focus` are ink. Blue leaves artifacts and the
-   site.
-2. Blue stays for the focus ring only.
-3. The direction decides. Flight Deck and Blotter use a hue for selection.
+The other options were carry forward only, and P1 followed by carry forward.
 
-**D4. How is the hierarchy gate measured?**
-1. By OKLab distance from the ground, and the focal mark is at least 1.5 times
-   the stroke weight of a context line. The light context line moves from
-   `#86868c` to `#88888e` (3.40:1), so that Eosine also passes.
-2. Keep contrast, and lighten the light context line to `#909096`. Its margin
-   over the 3:1 floor is then 0.07.
-3. Keep the wording and record a waiver.
+**D3. Does any interface part keep a hue?** Decided on 2026-12-24: **no.**
+`action`, `select` and `focus` are ink, so colour appears only in data. The
+guide gets a focus token, which it does not have today. Blue leaves the
+interface of the Bosun artifacts and of the site: the pick, the current step
+and the focus ring (C1, C2, C16).
 
-**D5. Which text floor?**
-1. 14 px for text and 12 px for chart ticks.
-2. 12 px everywhere.
-3. 14 px everywhere.
+The other options were blue for the focus ring only, and a hue that the
+direction chooses, as Flight Deck and Blotter do for selection.
 
-**D6. Where does the canonical source live?**
-1. A new `projects/house/`. It holds tokens, gates, pieces, the block contract
-   and generators, and no framework code.
-2. Stay in `projects/factory/discord/libs/house/`.
-3. Inside `projects/jomcgi-site/`.
+**D4. How is the hierarchy gate measured?** Decided on 2026-12-24: **by OKLab
+distance from the ground.** The focal mark is also at least 1.5 times the
+stroke weight of a context line. The light context line moves from `#86868c`
+to `#88888e`. Its contrast is then 3.40:1 and its distance 0.359, so that all
+four colourways pass, Eosine with 0.365 (section 4.4). The choice brings the
+new wording of gate 4 and the new line value to `docs/visuals.md`, to record
+in P1.
+
+The other options were to keep contrast as the measure with a context line of
+`#909096`, which has a margin of 0.07 over the 3:1 floor, and to keep the
+wording with a waiver.
+
+**D5. Which text floor?** Decided on 2026-12-24: **14 px for text and 12 px
+for the ticks of a chart.** The guide says 12 px everywhere today, and blog
+figures use 11 px (C7). The design file of the site says 12 px in one place
+and 14 px in another (C8). The render gate measures the size after scaling
+(section 8).
+
+The other options were 12 px everywhere and 14 px everywhere.
+
+**D6. Where does the canonical source live?** Decided on 2026-12-24:
+**`projects/shared/design-system/`.** It holds the tokens, the gates, the
+pieces, the block contract and the generators, and no framework code. Each
+surface loads a generated file from it.
+
+The first proposal was a new `projects/house/`. Joe asked for a name that says
+what the folder is, and for a place apart for the libraries that many projects
+use: "should we rename it like projects/design-system? or a top level
+shared/design-system". The repository has that place. `projects/shared/` holds
+the Helm chart library and the shared Go packages, so no build rule and no CI
+path rule changes. A top-level `shared/` would move those two libraries too:
+55 files name `projects/shared` today, and 17 charts load the Helm library by
+a relative path. The files that a page loads keep the name `house-N`, because
+published pages pin a version by hash (rule 4 of section 4.3).
+
+The other options were `projects/design-system/`, a top-level `shared/`,
+`projects/house/`, the Bosun folder `projects/factory/discord/libs/house/` of
+today, and a folder inside `projects/jomcgi-site/`.
 
 **D16. Which motion level is the default?** Decided on 2026-12-23:
 **Plotted for a page that shares information, Quiet for a console.** A

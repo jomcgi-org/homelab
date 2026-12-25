@@ -695,7 +695,8 @@ sample or real content, phone first.
 | 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |
 | 7 | Between pages | A list row that opens into its own page gives a site its sense of place | Round four showed the move inside one page, and Joe took the sheet (D18). A page for each item needs a shell with more than one page, so it comes with P3 |
 
-On 2026-12-24 Joe chose to answer D2 to D6 next, before another look
+On 2026-12-24 Joe chose to answer D2 to D6 before another look, and answered
+them on the same day
 ([the decisions](03-unified-architecture-plan.md#12-decisions-for-joe)).
 
 ## How to judge them

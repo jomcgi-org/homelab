@@ -25,9 +25,12 @@ held issue shows lines to the issues that it is linked to. Joe found that it
 holds. Round eight shows
 the states between: what a page says while its data loads, when there is
 none, when it is late, when the connection is off and when a part fails. Joe
-took its rules: each part has its own state (D21). The
-[open decisions](03-unified-architecture-plan.md#12-decisions-for-joe) are in
-the plan.
+took its rules: each part has its own state (D21). Joe then answered D2 to
+D6: a phased migration, an interface with no hue, a hierarchy gate that
+measures OKLab distance, a text floor of 14 px, and
+`projects/shared/design-system/` as the home of the one source. The
+[decisions](03-unified-architecture-plan.md#12-decisions-for-joe) are in the
+plan. D7 to D12 are open until the Roam work starts, and D13 to D15 can wait.
 
 ## Read in this order
 
