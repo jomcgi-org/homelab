@@ -160,6 +160,9 @@ metadata:
     app.kubernetes.io/name: factory-discord-bridge
 spec:
   replicas: {{ ternary 0 1 (not (empty .Values.paused)) }}
+  # With Recreate, the new pod starts only after the old one ends, which can take
+  # its whole grace (drainSeconds + 120). The default of 600 s is shorter.
+  progressDeadlineSeconds: {{ add (int $b.drainSeconds) 300 }}
   strategy:
     type: Recreate
   selector:
