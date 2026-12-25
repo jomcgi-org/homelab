@@ -334,8 +334,9 @@ test("the frame of a widget on the pinned host", async (t) => {
     const [bare] = encoded.split("?");
     const answerIn = async (edge, src) => {
       const { page } = await openWidget(edge, things.blank);
+      const { pathname } = new URL(src, edge.origin);
       const answer = page.waitForResponse(
-        (response) => response.url().includes("/%66rame/"),
+        (response) => new URL(response.url()).pathname === pathname,
         { timeout: WAIT_MS },
       );
       await page.evaluate((src) => {
@@ -346,21 +347,19 @@ test("the frame of a widget on the pinned host", async (t) => {
       }, src);
       return (await answer).status();
     };
-    // GAP (HOME-2618): the proxy passes this path. The host refuses it, because
-    // the one-time address of a frame is good for its exact path only.
-    assert.equal(await answerIn(edge, encoded), 401);
-    assert.deepEqual(arrived.of("encoded"), []);
-
-    // GAP (HOME-2618): with the token of the person in a header, the host gives
-    // the frame, and the proxy leaves the looser policy of the host on it. No
-    // browser sends that header for a frame, so the edge of this test adds it.
+    // The proxy refuses a path that has a second spelling (HOME-2618). The
+    // token of the person in a header changes nothing. No browser sends that
+    // header for a frame, so the edge of this test adds it. Before the proxy
+    // had this rule, the host gave the frame with its looser policy for it.
+    assert.equal(await answerIn(edge, encoded), 400);
     const authorization = `Bearer ${token}`;
     const tokenEdge = await startEdge(t, port, { ...ann, authorization });
-    assert.equal(await answerIn(tokenEdge, bare), 200);
-    await arrived.all("encoded", [...LOADS, "webrtc"]);
-    const still = ["frame", "link", "popup", "websocket"];
-    await refused.all("encoded", still);
-    assert.deepEqual(refused.of("encoded"), still);
+    assert.equal(await answerIn(tokenEdge, bare), 400);
+    assert.deepEqual(arrived.of("encoded"), []);
+    assert.deepEqual(refused.of("encoded"), []);
+    // The one-time address is still good, so the host did not read the two
+    // refused requests.
+    assert.equal(await answerIn(edge, url), 200);
   });
 
   await t.test("keeps two votes of the same moment", async (t) => {
