@@ -1,0 +1,17 @@
+{
+  "graph": "broker_meter_account_remaining_microdollars{path=~@path} / 1e6 and broker_meter_account_funded_microdollars{path=~@path} > 0",
+  "check": "broker_meter_account_remaining_microdollars{path=~@path} / 1e6 and broker_meter_account_funded_microdollars{path=~@path} > 0",
+  "condition": "ge",
+  "limit": 20,
+  "steps": "1. The value is the US dollars that the prefix can still reserve. The meter refuses calls when it is too low for a call.\n\n2. Open the spend panels of the Session Mesh dashboard. Find the prefix that spends fastest. Stop a run that loops.\n\n3. The meter tops up each prefix to its daily budget at 00:00 UTC. The refill keeps the recorded spend.\n\n4. If the work is legitimate, raise funded and daily_budget of the prefix in mesh_meter_accounts with a migration. Each call also spends the tenant=homelab prefix, so raise that budget too when it is the lower one.",
+  "links": [
+    {
+      "label": "Session Mesh dashboard",
+      "url": "https://factory-grafana.jomcgi.dev/d/session-mesh"
+    },
+    {
+      "label": "session-mesh architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/ARCHITECTURE.md"
+    }
+  ]
+}

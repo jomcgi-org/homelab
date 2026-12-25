@@ -51,6 +51,38 @@ groups:
           threshold: "0"
           graph: 'increase(session_mesh_meter_reserve_total{result="unavailable"}[5m])'
           runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterLedgerOutage"
+      - alert: SessionMeshMeterBudgetLow
+        expr: broker_meter_account_remaining_microdollars < 20000000 and broker_meter_account_funded_microdollars > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.path }} has {{ with printf "min(broker_meter_account_remaining_microdollars{path=%q}) / 1e6" $labels.path | query }}${{ . | first | value | printf "%.2f" }}{{ else }}less than $20{{ end }} left to reserve, below the $20 threshold'
+          action: "Find the caller that spends this prefix. The meter refuses its calls at $0 until the next refill at 00:00 UTC."
+          threshold: "20"
+          graph: 'min(broker_meter_account_remaining_microdollars{path={{ printf "%q" $labels.path }}}) / 1e6'
+          runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterBudgetLow"
+      - alert: SessionMeshMeterBudgetExhausted
+        expr: increase(broker_meter_rpc_requests_total{method="Reserve",code="ResourceExhausted"}[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: 'broker-meter refused {{ $value | printf "%.0f" }} reservations with ResourceExhausted in the last 5 minutes, above the threshold of 0'
+          action: "Compare the remaining budget of each account prefix with the limits of the turn grant and the charge token."
+          threshold: "0"
+          graph: 'sum(increase(broker_meter_rpc_requests_total{method="Reserve",code="ResourceExhausted"}[5m]))'
+          runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterBudgetExhausted"
+      - alert: SessionMeshMeterUsageBacklog
+        expr: max(broker_meter_pending_usage_events) > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value }} committed usage events wait for delivery, above the threshold of 50'
+          action: "Read the broker-meter logs for usage delivery failures and check its PostgreSQL connection."
+          threshold: "50"
+          graph: "max(broker_meter_pending_usage_events)"
+          runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterUsageBacklog"
       - alert: SessionMeshOverloadHigh
         expr: (sum(rate(session_mesh_mcp_requests_total{status="429"}[5m])) or vector(0)) + (sum(rate(session_mesh_ingress_requests_total{status="429"}[5m])) or vector(0)) > 5
         labels:

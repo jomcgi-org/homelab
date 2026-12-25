@@ -1,0 +1,17 @@
+{
+  "graph": "sum(increase(broker_meter_rpc_requests_total{method=\"Reserve\",code=\"ResourceExhausted\"}[5m]))",
+  "check": "sum(increase(broker_meter_rpc_requests_total{method=\"Reserve\",code=\"ResourceExhausted\"}[5m]))",
+  "condition": "le",
+  "limit": 0,
+  "steps": "1. The meter returned ResourceExhausted, so the provider call did not start. Four limits give this code: the account prefix, a prefix without an account, the charge token cap, and the turn grant (spend or concurrency).\n\n2. Check the remaining budget of each prefix on the Session Mesh dashboard. If one is near $0, follow SessionMeshMeterBudgetLow.\n\n3. If every prefix has budget, look for a new atespace without a row in mesh_meter_accounts. Add the row with a migration.\n\n4. If the row exists, compare the turn in turn_grant with its max_spend_micros and max_concurrency.",
+  "links": [
+    {
+      "label": "Session Mesh dashboard",
+      "url": "https://factory-grafana.jomcgi.dev/d/session-mesh"
+    },
+    {
+      "label": "session-mesh architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/ARCHITECTURE.md"
+    }
+  ]
+}
