@@ -27,6 +27,9 @@ DRAWING = None  # The last drawing that became a PNG.
 # The widest layout, the width of an image on a phone and the smallest text
 # there, in px (README.md, "Sizes").
 LAYOUT, PHONE, SMALLEST = 380, 340, 12
+# The narrowest plot of a golden with a legend, and the space between two labels
+# of an axis, in px.
+PLOT, LABEL_GAP = 300, 6
 
 
 def layout(route, spec):
@@ -41,6 +44,32 @@ def layout(route, spec):
         raise AssertionError("the drawing has a scaled group")
     width = float(ElementTree.fromstring(svg).get("viewBox").split()[2])
     return width, min(map(float, re.findall(r'font-size="([\d.]+)', svg)))
+
+
+def drawn(role):
+    """Yields each text of a role in the last chart: x of its two ends, text."""
+
+    def walk(node, left, inside):
+        move = re.match(r"translate\(([-\d.]+)", node.get("transform", ""))
+        left += float(move[1]) if move else 0
+        inside = inside or role in node.get("class", "").split()
+        if inside and node.tag.endswith("}text"):
+            # Source Sans 3 at 14 px: a digit has 7 px, and a letter 6.6 px.
+            narrow = sum(c in ".,' il" for c in node.text)
+            width = 7 * (len(node.text) - narrow) + 3.5 * narrow
+            start = {"start": 0, "middle": width / 2, "end": width}
+            left -= start[node.get("text-anchor")]
+            yield left, left + width, node.text
+        for child in node:
+            yield from walk(child, left, inside)
+
+    return list(walk(ElementTree.parse(DRAWING).getroot(), 0, False))
+
+
+def plot_width():
+    """Returns the width of the plot of the last chart."""
+    root = DRAWING.read_text().split("role-frame root")[1]
+    return float(re.search(r'class="background"[^>]* d="M[^h]*h([\d.]+)', root)[1])
 
 
 class PhoneLayout(unittest.TestCase):
@@ -58,6 +87,8 @@ class PhoneLayout(unittest.TestCase):
                 continue
             with self.subTest(golden=path.name):
                 self.assertGreaterEqual(text * PHONE / width, SMALLEST)
+                if route == "/vega-lite" and drawn("role-legend"):
+                    self.assertGreaterEqual(plot_width(), PLOT)
         # A new wide golden needs a reason in README.md, and one that fits
         # needs none.
         self.assertEqual(wide, named)
@@ -75,12 +106,51 @@ class PhoneLayout(unittest.TestCase):
         def width(chart):
             return layout("/vega-lite", json.dumps(chart).encode())[0]
 
-        self.assertEqual(width(view), 360)
+        self.assertEqual(width(view), LAYOUT)
         self.assertEqual(width(view | {"width": 600}), LAYOUT)
-        self.assertEqual(width({"layer": [view | {"width": 600}]}), 360)
+        self.assertEqual(width({"layer": [view | {"width": 600}]}), LAYOUT)
         # The renderer leaves the sizes of two views as they are.
         wide = view | {"width": 300}
         self.assertGreater(width({"hconcat": [wide, wide]}), 600)
+
+    def test_legends(self):
+        def draw(name, change=lambda chart: None):
+            chart = json.loads((fidelity.GOLDENS / name).read_text())
+            change(chart)
+            self.assertEqual(
+                layout("/vega-lite", json.dumps(chart).encode())[0], LAYOUT
+            )
+            ends = [end for _, end, _ in drawn("role-legend")]
+            self.assertLessEqual(max(ends), LAYOUT)
+            return plot_width(), {text for *_, text in drawn("role-legend-label")}
+
+        def long_rows(chart):
+            encoding = chart["encoding"]
+            chart["mark"] = "bar"
+            encoding["y"] = {"field": "job", "type": "nominal"}
+            for row in chart["data"]["values"]:
+                row["job"] = f"The weekly restore {row['h']}"
+
+        def beside(chart):
+            chart["encoding"]["color"]["legend"] = {"orient": "right", "columns": 2}
+
+        plot, _ = draw("line.json")
+        names = {"Mermaid drawing step", "Vega-Lite chart step"}
+        # Long names take nothing from the plot, and none is cut.
+        self.assertEqual(draw("long-names.json"), (plot, names))
+        # A legend beside the plot stays there only with short names.
+        self.assertEqual(draw("long-names.json", beside), (plot, names))
+        self.assertLess(draw("line.json", beside)[0], plot)
+        # Long names on the y axis leave a narrow plot, and the legend still fits.
+        self.assertEqual(draw("long-names.json", long_rows)[1], names)
+
+    def test_axis_labels_do_not_touch(self):
+        layout("/vega-lite", (fidelity.GOLDENS / "line.json").read_bytes())
+        labels = [label for label in drawn("role-axis-label") if "." in label[2]]
+        self.assertGreater(len(labels), 3)
+        labels.sort()
+        for (_, end, name), (start, _, after) in zip(labels, labels[1:]):
+            self.assertGreaterEqual(start - end, LABEL_GAP, f"{name} and {after}")
 
 
 class HouseTheme(unittest.TestCase):

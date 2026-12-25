@@ -1200,7 +1200,7 @@ HOME-909 sets one visual style for Bosun. These parts hold it:
 | Part | Where |
 | --- | --- |
 | One house theme for every Mermaid, Vega-Lite and SVG image: the Survey theme of `projects/shared/design-system/`, color emoji, white background, chart text of 14 px or larger, a PNG about 2048 px wide. The agent cannot replace it. | `render/src/theme.rs`, `render/README.md` |
-| The prompt's "Pictures" lines: inline blocks for images (one chart or one story of about 10 nodes at most, no groups, no emoji in Mermaid, Vega-Lite for data, layouts for a phone about 380 px wide, each Mermaid flowchart top to bottom) | `projects/bosun/chart/values.yaml` `systemPrompt` |
+| The prompt's "Pictures" lines: inline blocks for images (one chart or one story of about 10 nodes at most, no groups, no emoji in Mermaid, Vega-Lite for data, layouts for a phone about 380 px wide, each Mermaid flowchart top to bottom, a sequence or gantt chart only on request) | `projects/bosun/chart/values.yaml` `systemPrompt` |
 | The house template's diagrams and charts render in the browser from the pinned libraries at `/_lib/` | `artifacts/template.html`, `libs/` |
 | The prompt's accuracy rule: no invented motives, quotes or facts about real people; a joke must be obvious | `projects/bosun/chart/values.yaml` `systemPrompt` |
 

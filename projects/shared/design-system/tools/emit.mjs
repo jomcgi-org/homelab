@@ -200,6 +200,8 @@ const pieText = (t) =>
     .sort((a, b) => b[1] - a[1])[0];
 // The image of the renderer ships the first family and the fallbacks.
 const imageFont = (job) => fontStack([fonts[job][0], ...imageFallback]);
+// More than one legend stand one under the other.
+const legendRow = { anchor: "start", direction: "vertical" };
 function vegaLite(t) {
   const [ink, ink2, focal] = [t.ink, t.ink2, t.focal].map(up);
   const font = imageFont("text");
@@ -221,6 +223,7 @@ function vegaLite(t) {
       subtitleFontSize: 14,
       subtitlePadding: 6,
       color: ink,
+      subtitleColor: ink,
       anchor: "start",
       offset: 12,
     },
@@ -233,7 +236,9 @@ function vegaLite(t) {
       tickColor: up(t.edge),
       gridColor: up(t.hairline),
       labelPadding: 6,
-      titlePadding: 10,
+      titlePadding: 8,
+      // Numbers that stand closer than this leave some out.
+      labelSeparation: 8,
     },
     // A longer title would push the plot out of a chart with a fixed width.
     axisX: { grid: false, titleLimit: 260 },
@@ -244,6 +249,14 @@ function vegaLite(t) {
       labelColor: ink2,
       titleColor: ink2,
       symbolType: "circle",
+      // Under the plot, so that the plot has the whole width of a phone. Two
+      // columns of this limit, with their symbols, fit under a plot of 300 px.
+      orient: "bottom",
+      columns: 2,
+      labelLimit: 125,
+      titleLimit: 300,
+      titleOrient: "top",
+      layout: { bottom: legendRow, top: legendRow },
     },
     header: { ...text, labelColor: ink2, titleColor: ink },
     text: { font, color: ink, fontSize: 14 },

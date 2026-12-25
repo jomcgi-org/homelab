@@ -1,0 +1,68 @@
+{
+  "title": "Renders per hour",
+  "data": {
+    "values": [
+      {
+        "h": 0,
+        "s": "Mermaid drawing step",
+        "n": 4
+      },
+      {
+        "h": 1,
+        "s": "Mermaid drawing step",
+        "n": 7
+      },
+      {
+        "h": 2,
+        "s": "Mermaid drawing step",
+        "n": 5
+      },
+      {
+        "h": 3,
+        "s": "Mermaid drawing step",
+        "n": 9
+      },
+      {
+        "h": 0,
+        "s": "Vega-Lite chart step",
+        "n": 2
+      },
+      {
+        "h": 1,
+        "s": "Vega-Lite chart step",
+        "n": 3
+      },
+      {
+        "h": 2,
+        "s": "Vega-Lite chart step",
+        "n": 6
+      },
+      {
+        "h": 3,
+        "s": "Vega-Lite chart step",
+        "n": 4
+      }
+    ]
+  },
+  "mark": {
+    "type": "line",
+    "point": true
+  },
+  "encoding": {
+    "x": {
+      "field": "h",
+      "type": "quantitative",
+      "title": "Hour"
+    },
+    "y": {
+      "field": "n",
+      "type": "quantitative",
+      "title": "Renders"
+    },
+    "color": {
+      "field": "s",
+      "type": "nominal",
+      "title": "Route of the renderer"
+    }
+  }
+}
