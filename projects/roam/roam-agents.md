@@ -40,7 +40,7 @@ Every HTML widget, chart, diagram and interactive surface uses Survey, the homel
 - **Status:** `--good`, `--bad` and `--warn` mean state and never colour a series. A status has a shape and a word beside its colour.
 - **Colourways:** Survey's own hues are the default. A project can name Jasper, Peach, Russet or Eosine instead. The skill has their values.
 - **Type:** `--font-text` for text and labels, `--font-display` for titles, `--font-note` in italic for ledes and notes, `--font-mono` for code. Text is `14px` or more, and text in an input is `16px`. Chart tick labels can be `12px`. Use `font-variant-numeric: tabular-nums` for numbers.
-- **Shape:** Hairlines separate content. Every corner is `2px`. No shadows, glow halos, gradients or pill badges. Spaced capitals stand only on a section kicker.
+- **Shape:** Hairlines separate content. A section starts at a hairline and has no card frame. Every corner is `2px`. No shadows, glow halos, gradients or pill badges. Spaced capitals stand only on a section kicker.
 - **Data storytelling:** Title each visual with a single tight claim (`8–14` words). Label marks directly instead of legends. Start bar charts at zero. Put provenance in one compact footer line.
 - **Phone-first layout:** Design for `360–390px` portrait screens first, scaling cleanly to desktop. Never cause horizontal overflow; use fluid containers (`width: 100%`) and responsive SVGs (`viewBox` + `width: 100%; height: auto`).
 
