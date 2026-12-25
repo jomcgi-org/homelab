@@ -1,0 +1,10 @@
+/* A figure in a chat frame. The frame has no margin where the neatline can
+   stand, so the chart gives it that room and stays inside the figure. */
+@layer grammar {
+  :root {
+    --out: 16px;
+  }
+  .chart {
+    margin-inline: var(--out);
+  }
+}

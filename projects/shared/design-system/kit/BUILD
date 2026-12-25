@@ -36,9 +36,14 @@ TESTS = glob(
 )
 
 TEST_FILES = [
+    "inline.mjs",
     "kit.css",
     "kit.js",
+    ":src",
+    "//projects/shared/design-system:t3_bridge",
+    "//projects/shared/design-system:tools",
 ] + glob([
+    "inline/**",
     "pages/**",
     "test/**",
 ])
@@ -52,7 +57,7 @@ NODE_TEST = [
 js_test(
     name = "kit_test",
     args = ["$(rootpath %s)" % file for file in TESTS[1:]],
-    data = TEST_FILES + [":src"],
+    data = TEST_FILES,
     entry_point = TESTS[0],
     env = {"BUILT_CSS": "$(rootpath kit.css)"},
     node_options = NODE_TEST,

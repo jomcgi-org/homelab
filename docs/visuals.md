@@ -191,7 +191,6 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 | Bosun artifacts (`libs/house/house-2.css`, `artifacts/brief.md` and `artifacts/mcp.go` in `projects/factory/discord/`) | Blue interface accent; eight series colours; pills, shadows and an eyebrow; Schibsted Grotesk; two answers on what a page can load. | P2 |
 | Bosun inline Discord images (`projects/factory/discord/render/`) | No phone layout. | P2 |
 | Alert graphs (`projects/factory/alert-relay/graph.go`) | Colour literals; bitmap font; no title or unit. | P2 |
-| Inline HTML in a chat reply | Each reply picks its own colours. | P2 |
 | `jomcgi.dev` (`projects/jomcgi-site/web/src/palette.css`, `DESIGN.md`) | Inter; 6 and 10 px corners; blue focus; data palettes outside the colourways; a 12 px floor beside a 14 px one. | P3 |
 | `jomcgi.dev/factory` (`projects/jomcgi-site/web/src/factory/`) | Blue in-review state; one mark for an unread and a stopped issue. | P3 |
 | Engineering diagrams (`projects/jomcgi-site/web/src/diagrams/`) | Boxes outlined in ink; capitals. | P3 |
@@ -216,6 +215,24 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 - A chat frame keeps the ground and neutrals of its host. The house data hues are checked at `3:1` on that ground.
 - Roam's own page controls keep Roam's look.
 - The lifecycle dial (`jomcgi.dev/factory/models`) keeps four hues of its own, one over the cap ([HOME-1811](https://factory-plan.jomcgi.dev/factory/issue/HOME-1811)). Each has `3:1` on its grounds and a word beside it.
+
+## A figure in a chat reply
+
+A T3 Code thread can show an HTML frame in a reply. The host owns the ground, the text colour, the states and the font. The data colours, the chart forms and the frame of the chart are ours. Do not draw the chart by hand. Write a fragment, and let the tool add the kit and the host bridge, `projects/shared/design-system/tokens/survey/t3-bridge.css`:
+
+```bash
+node projects/shared/design-system/kit/inline.mjs fragment.html figure.html
+```
+
+```html
+<figure class="figure">
+  <figcaption class="claim">Review rounds per PR fell to 1.4 in week 51</figcaption>
+  <table class="table" data-chart="line">...</table>
+  <p class="source">Source, metric, units and dates</p>
+</figure>
+```
+
+Give `figure.html` to `html_preview`, then to `html_render`. The example is `projects/shared/design-system/kit/inline/figure.html`, and `projects/shared/design-system/kit/src/pieces/chart.css` lists the chart forms.
 
 ## Check
 
