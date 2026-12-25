@@ -357,6 +357,9 @@ async function checkState(browser, lab, url, state, options) {
       socket.close();
     });
     await context.addInitScript(watchPage);
+    // The timers of the page run on. Only its date stands still.
+    if (options.now !== undefined)
+      await context.clock.setFixedTime(options.now);
     const limit = new Promise((_, reject) => {
       timer = setTimeout(
         () =>
@@ -389,6 +392,8 @@ async function checkState(browser, lab, url, state, options) {
  * @param {string} [options.tick] Selector of an axis tick label.
  * @param {boolean} [options.screenshots] Also return one PNG for each state.
  * @param {number} [options.timeout] Milliseconds for each state.
+ * @param {string | number | Date} [options.now] The time that the page reads.
+ *   Without it the page reads the clock of the machine.
  * @param {import("playwright-core").Browser} [options.browser] A browser from
  *   `launchBrowser`, for a caller that checks more than one page.
  * @returns {Promise<{faults: object[], screenshots: object[]}>}
@@ -402,12 +407,13 @@ export async function checkPage(
     tick = ".tick",
     screenshots = false,
     timeout = 30_000,
+    now,
     browser,
   },
 ) {
   if (typeof policy !== "string" || !policy)
     throw new TypeError("checkPage needs the policy header of the page");
-  const options = { libDir, fonts, tick, screenshots, timeout };
+  const options = { libDir, fonts, tick, screenshots, timeout, now };
   const running = browser ?? (await launchBrowser());
   const server = await servePage(html, policy);
   let labContext;

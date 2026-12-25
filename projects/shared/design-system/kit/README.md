@@ -222,3 +222,89 @@ Failed take a colour.
 | `failed` | Failed | Cross |
 | `merged` | Merged | Disc |
 | `shipped` | Shipped | Flag |
+
+## Data states
+
+Each part of a page says its own state: its data loads, there is none, it is late,
+or it did not come. The kit shows a state and does not get data. The one who
+writes the page sets the state as an attribute: the author of a static page, or
+the script of a host.
+
+```mermaid
+stateDiagram-v2
+  [*] --> loading
+  loading --> fresh: data
+  loading --> empty: no item
+  loading --> failed: a cause
+  failed --> loading: Try again
+  fresh --> late: older than data-fresh
+  late --> fresh: new data
+```
+
+| Attribute | On | Meaning |
+| --- | --- | --- |
+| `data-part="name"` | A container: `figure.figure`, `section.section` or its `div.section-body`, `div.board` | A host changes the state of this container. The kit gives it a state place. The name is for the host |
+| `data-load` | The container | `loading`, `empty` or `failed`. No attribute: the part has its data |
+| `data-at` | The container | The time of its data, such as `2026-12-22T09:08Z` |
+| `data-fresh` | The container, or a `time` element | How long the data stays fresh: `PT15M`, `PT1H` or `P7D` |
+| `data-cause` | The container, with `failed` | A key of the list of causes |
+| `data-retry` | The container | The host can load again |
+| `p.why` | In the container | The sentence for no data: what is not there, and why |
+
+| State | From | Mark | Words at the state place | In the body |
+| --- | --- | --- | --- | --- |
+| Loading | `data-load="loading"` | Ring | "Loading", after 400 ms | The frame |
+| Late | `data-at` and `data-fresh`, each minute | Triangle | The age, such as "12 min old" | The data |
+| Empty | `data-load="empty"` | None | None | `p.why` |
+| Failed | `data-load="failed"` | Cross | "Did not load", then "Did not load, 2 tries" | The cause and, with `data-retry`, the button "Try again" |
+
+| `data-cause` | Sentence |
+| --- | --- |
+| `offline` | This device is offline. |
+| `timeout` | The source did not answer in time. |
+| `access` | You do not have access to this data. |
+| `missing` | The source does not have this data. |
+| `source` | The source has a fault. |
+| No key | The cause is not known. |
+
+Each other key shows the last sentence and writes one error on the console, so
+the page never shows a status code. Zero is a value: write 0. A number that does
+not exist is the word "none".
+
+- **A static page.** It has no `data-part`, and it reads without script. A part
+  with nothing in it has `data-load="empty"` and a `p.why` that names what was
+  looked for and the period. A part that the author could not fill has
+  `data-load="failed"`, `p.state[data-state="failed"]` with the words "No data",
+  the cause in `p.why` in the author's own words, and its source line. It has no
+  table and no claim. `pages/report-states.html` has both.
+- **A page with a host.** Each container has `data-part` from the start. The host
+  sets `data-load="loading"`, writes the data into the markup that is there, sets
+  `data-at` and removes `data-load`. The HTML has as many `li.row` with no content
+  as the list shows first. The host can write `p.why` ahead, because it shows only
+  when the part is empty.
+- **Events.** The container sends `kit:state` after its state changes, with
+  `detail: { from, to }`. A state is `loading`, `empty`, `failed`, `late` or
+  `fresh`. A press on "Try again" sends `kit:retry` on the container. Both bubble.
+- **The age of a page.** `<time datetime="2026-12-22T08:00Z" data-fresh="P7D">`
+  gets its age after it from one day on. When the age is over `data-fresh`, it has
+  the triangle. Without script and on paper the date stands alone.
+
+| Piece | While it loads | Empty | Failed |
+| --- | --- | --- | --- |
+| Stats | A ruled blank for each number | Closes to the sentence | The message in the place of the numbers |
+| Counts of tabs | A ruled blank | 0 | A ruled blank |
+| Chart | Its frame with the baseline, and two lines for the claim | The sentence in the frame | The message in the frame |
+| Rows, table | Ruled rows | Closes to the sentence | Closes to the message |
+| Each other piece | Its place, blank | Closes to the sentence | Closes to the message |
+
+Known limits:
+
+- The kit sees the parts, the charts and the dates that are there at the start,
+  and not an element that a host adds later. A board counts its rows again when
+  the state of its part changes.
+- A closed list is shorter than its rows, so what stands under it moves. A claim
+  of one line, a claim of three lines and a title of two lines also move it.
+- Ranked bars take the height of their rows, so their first load can move what
+  stands under them.
+- The time that assistive technology gets with an age is on the clock of the reader.
+- "Loading" stands still, and no line says that the connection is lost.

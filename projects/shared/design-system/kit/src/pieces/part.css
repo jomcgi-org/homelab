@@ -1,0 +1,288 @@
+/* Part: the data state of a container, and the age of a page. The README has
+   the contract ("Data states").
+
+   A page with no host. CSS alone shows it:
+
+     div.section-body[data-load="empty"] > p.why
+     figure.figure[data-load="failed"] >
+       p.state[data-state="failed"] "No data", p.why, p.source
+
+   A page with a host. The container is a figure.figure, a section.section, a
+   div.section-body or a div.board:
+
+     figure.figure[data-part="trend"][data-fresh="PT15M"][data-load="loading"]
+       figcaption.claim, table[data-chart], p.why, p.source
+
+   The script adds span.state.load[role="status"], the state place, and
+   div.fail > p, button.btn when the data did not come.
+
+   The age of a page: time[datetime][data-fresh="P7D"]. The script adds
+   span.state[role="status"] after it. */
+[data-state="loading"] {
+  --mark: var(--mark-queued);
+}
+[data-state="late"] {
+  --mark: var(--mark-blocked);
+  --tone: var(--warn);
+}
+/* An age with no mark is a fact and no state. */
+.state:not([data-state]) {
+  font-weight: 400;
+}
+.state:not([data-state])::before {
+  content: none;
+}
+
+/* The state place stands over a line that the piece has. The line keeps the
+   room for the longest words from the start, so no state moves a line. */
+[data-part] {
+  --state-room: 9.5rem;
+}
+.load {
+  position: absolute;
+  top: 0;
+  right: 0;
+  align-items: center;
+  line-height: inherit;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.load > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.figure[data-part] > .source {
+  position: relative;
+}
+.figure[data-part] > .source::before {
+  content: "";
+  float: right;
+  width: var(--state-room);
+  height: 1lh;
+}
+.board[data-part] {
+  display: flex;
+  flex-direction: column;
+}
+.board[data-part] > .readout {
+  padding-right: var(--state-room);
+}
+.board > .readout + .load {
+  --line: calc(var(--read-size) * 1.45);
+  position: static;
+  align-self: flex-end;
+  height: var(--line);
+  margin-top: calc((var(--u) * 4 + var(--line)) * -1);
+}
+/* A figure with no source line, or a board with no readout: the first line. */
+.figure[data-part]:not(:has(> .source)),
+.board[data-part]:not(:has(> .readout)) {
+  position: relative;
+}
+.figure[data-part]:not(:has(> .source)) > :first-child,
+.board[data-part]:not(:has(> .readout)) > :first-child {
+  margin-right: var(--state-room);
+}
+
+.why,
+.fail {
+  max-width: var(--measure);
+}
+.state + .why {
+  margin-top: calc(var(--u) * 1);
+}
+.figure > .state:has(+ .why) {
+  display: flex;
+}
+/* A host can write the sentence before it is true. */
+[data-part]:not([data-load="empty"]) .why {
+  display: none;
+}
+.fail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 3) calc(var(--u) * 4);
+}
+.board > :is(.why, .fail) {
+  padding-block: calc(var(--u) * 4);
+}
+/* A drawn piece keeps its place, and the message stands in it. */
+.stats:has(> .fail) {
+  position: relative;
+}
+:is(.chart, .stats) > :is(.why, .fail) {
+  position: absolute;
+  inset: 0;
+  align-content: center;
+  justify-content: center;
+  max-width: none;
+  margin: 0;
+  text-align: center;
+}
+.stats > .fail {
+  background: var(--ground);
+}
+.chart > .fail {
+  flex-direction: column;
+  flex-wrap: nowrap;
+}
+
+/* With no data, the frame stands and what comes from the data does not show. */
+[data-part][data-load]
+  :is(
+    .claim,
+    .value,
+    .delta,
+    .readout,
+    .more,
+    .table tbody,
+    .chart-table,
+    .key,
+    .spec dd,
+    .callout,
+    .compare,
+    .timeline,
+    .steps,
+    .code > *,
+    .flow > *,
+    .section-body > :is(p, ul, ol):not(.why, .rows)
+  ) {
+  visibility: hidden;
+}
+[data-part][data-load] .empty {
+  display: none;
+}
+
+/* A claim keeps two lines, because most claims have two on a phone. */
+.figure[data-part][data-load] > .claim {
+  min-height: 2lh;
+}
+
+/* The ruled blank of a number, and the ruled rows of a list and a table. */
+[data-part] .count {
+  display: inline-block;
+  min-width: 2ch;
+}
+[data-part]:is([data-load="loading"], [data-load="failed"])
+  :is(.value, .count) {
+  position: relative;
+  visibility: hidden;
+}
+[data-part]:is([data-load="loading"], [data-load="failed"])
+  :is(.value, .count)::after {
+  content: "";
+  position: absolute;
+  bottom: 0.2em;
+  left: 0;
+  width: 2ch;
+  border-bottom: var(--rule) solid var(--line);
+  visibility: visible;
+}
+[data-part]:is([data-load="loading"], [data-load="failed"])
+  :is(.value, .delta) {
+  min-width: 2ch;
+  min-height: 1lh;
+}
+/* The height of a closed row whose title has one line: the state, the title
+   and the facts of rows.css, its gaps, its padding and its hairline. */
+[data-part][data-load="loading"] .row {
+  height: calc(
+    var(--fact-size) * var(--read-leading) + var(--read-size) * 1.35 +
+      var(--fact-size) * 1.4 + var(--u) * 6 + var(--rule)
+  );
+}
+[data-part][data-load="loading"] .row > * {
+  display: none;
+}
+/* A filter has no rows to ask yet, so each ruled row stays. */
+[data-part][data-load="loading"] .row[hidden] {
+  display: list-item;
+}
+[data-part][data-load="loading"] .table tbody tr {
+  height: calc(1lh + var(--u) * 5 + var(--rule));
+}
+@container page (width >= 760px) {
+  [data-part][data-load="loading"] .row {
+    height: calc(
+      max(var(--tap), var(--read-size) * 1.35 + var(--u) * 5) + var(--rule)
+    );
+  }
+}
+
+/* Each piece with no frame of its own closes to the sentence. */
+[data-part]:is([data-load="empty"], [data-load="failed"])
+  :is(
+    .rows,
+    .more,
+    .table-wrap,
+    .key,
+    .spec,
+    .callout,
+    .compare,
+    .timeline,
+    .steps,
+    .code-box,
+    .flow,
+    .section-body > :is(p, ul, ol):not(.why, .rows)
+  ),
+[data-part]:is([data-load="empty"], [data-load="failed"])
+  .figure:not(:has(.chart))
+  > .claim,
+.figure[data-part]:is([data-load="empty"], [data-load="failed"]):not(
+    :has(.chart)
+  )
+  > :is(.claim, .table),
+.board[data-part][data-load="failed"] > section,
+.board[data-part][data-load="empty"] > section:not(:has(.why)),
+[data-part][data-load="empty"] .stats {
+  display: none;
+}
+[data-part]:is([data-load="empty"], [data-load="failed"]) .baseline {
+  visibility: hidden;
+}
+
+/* In a pair, a figure with no data starts where a claim stands, and its source
+   line follows the frame beside it. */
+@container page (width >= 760px) {
+  .grid.two > .figure[data-load]:not([data-part]) {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    align-items: start;
+  }
+  .grid.two > .figure[data-load]:not([data-part]) > :is(.state, .why) {
+    grid-area: 1 / 1 / 3 / 2;
+  }
+  .grid.two > .figure[data-load]:not([data-part]) > .state + .why {
+    padding-top: calc(var(--fact-size) * 1.4);
+  }
+  .grid.two > .figure[data-load]:not([data-part]) > .source {
+    grid-row: 3;
+  }
+}
+
+/* The mark and the words of an age never part. */
+time[data-fresh] + .state {
+  white-space: nowrap;
+}
+time[data-fresh]:has(+ .state:not(:empty)) {
+  margin-right: calc(var(--u) * 1);
+}
+time[data-fresh] + .state:empty {
+  display: none;
+}
+
+/* Nobody presses a button on paper, and the date says the age there. */
+@media print {
+  .fail > .btn,
+  time[data-fresh] + .state {
+    display: none;
+  }
+  .board > .readout + .load {
+    margin-top: 0;
+  }
+}

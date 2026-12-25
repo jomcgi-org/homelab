@@ -250,6 +250,31 @@ test("a page that never ends stops at the time limit", async () => {
   );
 });
 
+test("a page reads the time of the option now, and its timers run", async () => {
+  const now = "2027-03-01T09:08:00Z";
+  const html = page({
+    body: `<script>
+      const read = () => console.error(new Date().toISOString());
+      read();
+      setTimeout(read, 0);
+    </script>`,
+  });
+  const times = async (options) =>
+    (await check(html, options)).faults.map(({ value, count }) => [
+      value,
+      count,
+    ]);
+  const set = [new Date(now).toISOString(), 2];
+  assert.deepEqual(
+    await times({ now }),
+    STATES.map(() => set),
+  );
+  // Without the option the page reads the clock of the machine.
+  const before = Date.now();
+  for (const [value] of await times())
+    assert.ok(Math.abs(Date.parse(value) - before) < 60_000, value);
+});
+
 test("checkPage needs a policy", async () => {
   await assert.rejects(checkPage(page(), {}), TypeError);
 });

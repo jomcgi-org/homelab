@@ -473,13 +473,6 @@ const TOOLS = { FILL, known, touch, stepFor, keyRows };
 Kit.piece("table[data-chart]", (table) => {
   // The file of a form can come before or after this one, so read the map now.
   const form = Kit.charts.get(table.dataset.chart);
-  const data = readTable(table, form);
-  const fault = faultOf(data, form);
-  // An error on the console is a fault of the page checks.
-  if (fault) {
-    console.error(`Chart "${textOf(table.caption ?? table)}": ${fault}`);
-    return;
-  }
   const [box, plot, keep] = ["chart", "chart-plot", "chart-table"].map(
     (name) => {
       const div = document.createElement("div");
@@ -487,24 +480,67 @@ Kit.piece("table[data-chart]", (table) => {
       return div;
     },
   );
-  box.dataset.type = data.type;
-  table.before(box);
+  box.dataset.type = table.dataset.chart;
   box.append(plot, keep);
-  keep.append(table);
+
+  /** What to draw, or null for the frame alone: its part has no data. */
+  let data;
+  let fault;
+  /** Reads the table, and puts the drawing in its place or takes it away. */
+  const read = () => {
+    data = table.closest("[data-load]") ? null : readTable(table, form);
+    const found = data ? faultOf(data, form) : undefined;
+    // An error on the console is a fault of the page checks.
+    if (found && found !== fault)
+      console.error(`Chart "${textOf(table.caption ?? table)}": ${found}`);
+    fault = found;
+    if (fault) {
+      if (box.isConnected) box.replaceWith(table);
+    } else if (!box.isConnected) {
+      table.before(box);
+      keep.append(table);
+    }
+  };
 
   /** The width of the box at its last drawing. */
   let seen = 0;
+  /** The width and the height of the last drawing with data. */
+  let last = [];
   const draw = (width) => {
     plot.replaceChildren();
     // A box in a closed part of the page has no width yet.
-    if (width) form.draw(new Plot(plot, width), data, TOOLS);
+    if (!width) return;
+    const p = new Plot(plot, width);
+    if (data) {
+      form.draw(p, data, TOOLS);
+      last = [width, p.H];
+      return;
+    }
+    if (last[0] === width) p.resize(last[1]);
+    p.line(p.grid, "baseline", 0, p.floor + 0.5, width, p.floor + 0.5);
   };
   const fit = () => draw((seen = box.clientWidth));
-  fit();
+  const change = () => {
+    read();
+    fit();
+  };
+  change();
   // A drawing for paper can change the height of the box, and it stays.
   new ResizeObserver(() => box.clientWidth !== seen && fit()).observe(box);
   // The first drawing can have the sizes of a system font.
   document.fonts.addEventListener("loadingdone", fit);
   addEventListener("beforeprint", () => seen && draw(PAPER));
   addEventListener("afterprint", fit);
+
+  // A host can write the table later, and change the state of the part.
+  const watch = new MutationObserver(change);
+  watch.observe(table, {
+    attributes: true,
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
+  const partOf = (element) => element?.closest("[data-part]");
+  for (let part = partOf(table); part; part = partOf(part.parentElement))
+    watch.observe(part, { attributeFilter: ["data-load"] });
 });

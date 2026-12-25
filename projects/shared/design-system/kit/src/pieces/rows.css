@@ -12,6 +12,9 @@
    More: p.more after them, when the page does not hold each item of the list.
    It says how many are not on the page, such as "8 more wait in the queue." A
    filter does not count them. */
+.section-body > .rows {
+  max-width: none;
+}
 .row > details > summary {
   display: grid;
   grid-template:

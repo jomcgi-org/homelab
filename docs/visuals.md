@@ -85,7 +85,7 @@ A page shares information, or it is a console that a person opens many times a d
 | Loading | Its frame. The word "Loading" comes after 400 ms. |
 | Empty | One sentence that says what is not there. |
 | Late | Its data, with a triangle and the age. |
-| Failed | The cause and one button, "Try again". |
+| Failed | The cause and, when the page can load again, one button, "Try again". |
 
 ## Colour
 
