@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,21 +23,26 @@ import (
 //	bridge -> grant + assignment -> turn agent -> claude -> broker -> model
 //	bridge <- events <- factory-artifacts <- turn agent
 //
-// The command gives the model no tools, no MCP servers and no skills, and
-// attaches no file that the prompt names. Text from Discord can change what an
-// answer says, and nothing else.
+// The command gives the model none of Claude Code's own tools and no skills, and
+// attaches no file that the prompt names. So text from Discord can change what an
+// answer says. In a turn with a place-bound MCP server (mcpConfig), it can also
+// change which of that server's tools the model calls, in the place of the turn.
 const (
 	// maxTurnPrompt is the longest argument that Linux and gVisor pass to a
 	// new process.
 	maxTurnPrompt = 128<<10 - 1
 	// turnMaxSpend caps what a turn's model calls cost, in micro-dollars.
 	turnMaxSpend = 2_000_000
+	// mcpTurnSteps is the step limit of a turn with MCP tools: a page with two
+	// repairs takes five. A turn without them has one step.
+	mcpTurnSteps = "8"
 	// grantMargin is how long a turn's grant outlives its deadline.
 	grantMargin = time.Minute
 )
 
-// assignment is what the turn agent runs for prompt.
-func (p DirectAtePool) assignment(prompt string, timeout time.Duration) (*directATEAssignment, error) {
+// assignment is what the turn agent runs for prompt. servers are the MCP servers
+// that the turn has an egress rule for (turnServers).
+func (p DirectAtePool) assignment(prompt string, timeout time.Duration, servers []turnServer, clusterDomain string) (*directATEAssignment, error) {
 	if p.Model == "" {
 		return nil, &AgentUnavailable{Step: "pool has no model", Err: errors.New(p.Atespace + "/" + p.Pool)}
 	}
@@ -47,25 +53,36 @@ func (p DirectAtePool) assignment(prompt string, timeout time.Duration) (*direct
 	if len(prompt) > maxTurnPrompt {
 		return nil, fmt.Errorf("discord: prompt of %d bytes is over %d", len(prompt), maxTurnPrompt)
 	}
+	env := map[string]string{
+		// Else Claude Code asks again after the safety filter refused, and
+		// the bridge does not learn that it did.
+		"CLAUDE_CODE_DISABLE_REFUSAL_RETRY":    "1",
+		"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1",
+		"CLAUDE_CODE_MAX_OUTPUT_TOKENS":        "32000",
+		"CLAUDE_CODE_MAX_RETRIES":              "3",
+	}
+	// invariant: HOME-2683-1
+	steps, mcpFlags := "1", []string(nil)
+	if config, tools := mcpConfig(servers, clusterDomain); config != "" {
+		steps = mcpTurnSteps
+		// Each of these options takes a list, so another option must follow it.
+		mcpFlags = []string{"--mcp-config", config, "--allowedTools", strings.Join(tools, ",")}
+		// Tool search hides MCP tools behind a tool that `--tools ""` removes.
+		env["ENABLE_TOOL_SEARCH"] = "false"
+	}
 	return &directATEAssignment{
 		CLI:   "claude",
 		Model: p.Model,
 		// invariant: HOME-2535-1
-		Command: []string{
+		Command: slices.Concat([]string{
 			"claude", "--print", "--output-format", "json",
-			"--model", p.Model, "--effort", p.Effort, "--max-turns", "1",
+			"--model", p.Model, "--effort", p.Effort, "--max-turns", steps,
 			"--system-prompt", p.SystemPrompt,
+		}, mcpFlags, []string{
 			"--strict-mcp-config", "--disable-slash-commands", "--tools", "",
 			"--", prompt,
-		},
-		Env: map[string]string{
-			// Else Claude Code asks again after the safety filter refused, and
-			// the bridge does not learn that it did.
-			"CLAUDE_CODE_DISABLE_REFUSAL_RETRY":    "1",
-			"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1",
-			"CLAUDE_CODE_MAX_OUTPUT_TOKENS":        "32000",
-			"CLAUDE_CODE_MAX_RETRIES":              "3",
-		},
+		}),
+		Env:                env,
 		Interactive:        true, // Else the turn agent posts no events.
 		MaxLifetimeSeconds: int(timeout / time.Second),
 	}, nil
@@ -123,7 +140,9 @@ var (
 )
 
 // failure names why the command failed. It holds a reason code, an HTTP status
-// and the broker's code, or the exit code, and no other part of the text.
+// and the broker's code, or the exit code, and no other part of the text. It
+// cannot name the step limit: Claude Code reports that in the subtype of its
+// result, and the turn agent sends only the text, the usage and the exit code.
 func (o *turnOutput) failure() string {
 	status := apiStatus.FindStringSubmatch(o.text)
 	switch {

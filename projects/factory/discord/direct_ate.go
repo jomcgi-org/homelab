@@ -177,7 +177,8 @@ type DirectATERunner struct {
 	Pool DirectAtePool
 	// MCPServers names the cluster MCP servers that this runner's actors may
 	// call. wireServerAgents sets it from Pool.MCPServersFor, and the default
-	// runner has Pool.PlaceMCPServers.
+	// runner has Pool.PlaceMCPServers. Only a place-bound one is in the command
+	// of a turn (mcpConfig).
 	MCPServers           []string
 	Template             string
 	ATEClient            ateapi.ControlClient
@@ -445,7 +446,11 @@ func (r *DirectATERunner) runTurn(ctx context.Context, sessionID, messageID, pro
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	assignment, err := r.Pool.assignment(prompt, timeout)
+	servers, err := r.turnServers(ctx)
+	if err != nil {
+		return "", &AgentUnavailable{Step: "MCP servers not set", Err: err}
+	}
+	assignment, err := r.Pool.assignment(prompt, timeout, servers, r.clusterDomain())
 	if err != nil {
 		return "", err
 	}
@@ -642,19 +647,12 @@ func (r *DirectATERunner) ensureActorEgressPolicy(ateCtx context.Context, atespa
 			},
 		})
 	}
-	for _, name := range r.MCPServers {
-		server, ok := mcpServers[name]
-		if !ok {
-			return fmt.Errorf("discord: actor %s/%s: unknown MCP server %q", atespace, actorName, name)
-		}
-		audiences, err := server.audiences(ateCtx)
-		if err != nil {
-			return fmt.Errorf("discord: actor %s/%s: the turn has no place for MCP server %q: %w", atespace, actorName, name, err)
-		}
-		if len(audiences) == 0 {
-			continue // The bridge does not know the place of the turn.
-		}
-		rules = append(rules, server.egressRule(domain, audiences))
+	servers, err := r.turnServers(ateCtx)
+	if err != nil {
+		return fmt.Errorf("discord: actor %s/%s: %w", atespace, actorName, err)
+	}
+	for _, server := range servers {
+		rules = append(rules, server.egressRule(domain, server.signed))
 	}
 	if r.sessionMeshEnabledFor(atespace) {
 		if meshHosts := expandClusterHosts(r.sessionMeshHost(), domain); len(meshHosts) > 0 {
@@ -678,7 +676,7 @@ func (r *DirectATERunner) ensureActorEgressPolicy(ateCtx context.Context, atespa
 			})
 		}
 	}
-	_, err := r.ATEClient.CreateActorEgressPolicy(ateCtx, &ateapi.CreateActorEgressPolicyRequest{
+	_, err = r.ATEClient.CreateActorEgressPolicy(ateCtx, &ateapi.CreateActorEgressPolicyRequest{
 		Actor: &ateapi.ObjectRef{
 			Atespace: atespace,
 			Name:     actorName,

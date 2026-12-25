@@ -231,7 +231,7 @@ func TestEachTurnSignsItsOwnPlace(t *testing.T) {
 
 // Without a place-bound server in its pool, as the values of today, a default
 // turn has the two rules and the command of today. personal-mcp stays with the
-// runner of its own server. A place-bound server adds a rule and no tool.
+// runner of its own server.
 func TestADefaultTurnOfTodayDoesNotChange(t *testing.T) {
 	command := []string{
 		"claude", "--print", "--output-format", "json",
@@ -239,18 +239,13 @@ func TestADefaultTurnOfTodayDoesNotChange(t *testing.T) {
 		"--system-prompt", "You are Bosun.",
 		"--strict-mcp-config", "--disable-slash-commands", "--tools", "", "--",
 	}
-	for name, c := range map[string]struct {
-		servers []string
-		rules   int
-	}{
-		"today":              {nil, 2},
-		"personal-mcp":       {[]string{"personal-mcp"}, 2},
-		"the artifact tools": {[]string{"bosun-artifacts"}, 3},
+	for name, servers := range map[string][]string{
+		"today":        nil,
+		"personal-mcp": {"personal-mcp"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, fake, run, _ := placeTurns(t, c.servers...)
-			rules := run(placeGuildA, openA)
-			if len(rules) != c.rules || !slices.Equal(rules[:2], defaultTurnRules) {
+			_, fake, run, _ := placeTurns(t, servers...)
+			if rules := run(placeGuildA, openA); !slices.Equal(rules, defaultTurnRules) {
 				t.Errorf("egress rules:\n%s", strings.Join(rules, "\n"))
 			}
 			if got := fake.reserved.Assignment.Command; len(got) != len(command)+1 || !slices.Equal(got[:len(command)], command) {

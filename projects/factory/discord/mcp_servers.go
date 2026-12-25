@@ -2,6 +2,9 @@ package discord
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
 
 	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
@@ -18,14 +21,20 @@ type mcpServer struct {
 	// place of a call from the token. The rule of a turn then names a second
 	// audience, the place of that turn (turnplace).
 	placeBound bool
+	// tools are the tools of a place-bound server that a turn may call. A new
+	// tool of the server reaches no turn until this list names it.
+	tools []string
 }
 
 // mcpServers holds each server that a pool's mcpServers list can name. The
 // policy names a server and never gives a host, so it cannot send an actor
 // JWT to another service.
 var mcpServers = map[string]mcpServer{
-	"bosun-artifacts": {host: "bosun-artifacts.factory-discord.svc", port: 8080, audience: "bosun-artifacts", placeBound: true},
-	"personal-mcp":    {host: "personal-mcp.personal-mcp.svc", port: 8080, audience: "personal-mcp"},
+	"bosun-artifacts": {
+		host: "bosun-artifacts.factory-discord.svc", port: 8080, audience: "bosun-artifacts", placeBound: true,
+		tools: []string{"put", "template", "list", "delete"},
+	},
+	"personal-mcp": {host: "personal-mcp.personal-mcp.svc", port: 8080, audience: "personal-mcp"},
 }
 
 // MCPServersFor returns the MCP servers for turns of the Discord server guild.
@@ -81,6 +90,74 @@ func (s mcpServer) audiences(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return []string{s.audience, place}, nil
+}
+
+// turnServer is an MCP server that the actor of one turn may call.
+type turnServer struct {
+	mcpServer
+	name string
+	// signed are the audiences of the actor JWT for the server.
+	signed []string
+}
+
+// turnServers returns the MCP servers for the turn of ctx. The egress rules and
+// the command of a turn both come from this list, so the command names no server
+// without a rule.
+// invariant: HOME-2683-1
+func (r *DirectATERunner) turnServers(ctx context.Context) ([]turnServer, error) {
+	var servers []turnServer
+	for _, name := range r.MCPServers {
+		server, ok := mcpServers[name]
+		if !ok {
+			return nil, fmt.Errorf("unknown MCP server %q", name)
+		}
+		audiences, err := server.audiences(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("the turn has no place for MCP server %q: %w", name, err)
+		}
+		if len(audiences) == 0 {
+			continue // The bridge does not know the place of the turn.
+		}
+		servers = append(servers, turnServer{mcpServer: server, name: name, signed: audiences})
+	}
+	return servers, nil
+}
+
+// mcpConfig returns the value of Claude Code's --mcp-config for the place-bound
+// servers, and the full names of their tools. Both are empty without such a
+// server. The values come from mcpServers, and none from Discord or a policy.
+// invariant: HOME-2683-1
+func mcpConfig(servers []turnServer, clusterDomain string) (config string, tools []string) {
+	type entry struct {
+		Type    string            `json:"type"`
+		URL     string            `json:"url"`
+		Headers map[string]string `json:"headers"`
+		// AlwaysLoad shows the tools to the model from the first step.
+		AlwaysLoad bool `json:"alwaysLoad"`
+		Timeout    int  `json:"timeout"` // Of one call, in milliseconds.
+	}
+	entries := map[string]entry{}
+	for _, s := range servers {
+		if !s.placeBound {
+			continue
+		}
+		entries[s.name] = entry{
+			Type: "http",
+			URL:  "http://" + expandClusterHosts(s.host, clusterDomain)[0] + ":" + strconv.Itoa(int(s.port)) + "/mcp",
+			// The egress gateway puts the actor JWT in place of this fixed word.
+			Headers:    map[string]string{"Authorization": "Bearer actor-jwt"},
+			AlwaysLoad: true,
+			Timeout:    60_000,
+		}
+		for _, tool := range s.tools {
+			tools = append(tools, "mcp__"+s.name+"__"+tool)
+		}
+	}
+	if len(entries) == 0 {
+		return "", nil
+	}
+	raw, _ := json.Marshal(map[string]any{"mcpServers": entries}) // Strings and numbers always encode.
+	return string(raw), tools
 }
 
 // egressRule lets an actor call the server, with an actor JWT for audiences

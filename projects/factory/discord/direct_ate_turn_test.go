@@ -81,6 +81,7 @@ func (f *fakeArtifacts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// factory-artifacts refuses an unknown field too.
 		d := json.NewDecoder(bytes.NewReader(body))
 		d.DisallowUnknownFields()
+		f.reserved = directATEReserveRequest{} // Else a map keeps the keys of an earlier turn.
 		if err := d.Decode(&f.reserved); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -352,6 +353,11 @@ func TestATurnThatCannotRunSaysWhichStepFailed(t *testing.T) {
 		calls  string
 	}{
 		{"pool has no model", func(r *DirectATERunner, _ *fakeArtifacts, _ *fakeATEControl) { r.Pool.Model = "" }, ""},
+		{"MCP servers not set", func(r *DirectATERunner, _ *fakeArtifacts, _ *fakeATEControl) { r.MCPServers = []string{"artifacts"} }, ""},
+		// The context of the turn holds no place value.
+		{"MCP servers not set", func(r *DirectATERunner, _ *fakeArtifacts, _ *fakeATEControl) {
+			r.MCPServers = []string{"bosun-artifacts"}
+		}, ""},
 		{"turn not reserved", func(_ *DirectATERunner, f *fakeArtifacts, _ *fakeATEControl) { f.fail = map[string]int{"reserve": 409} }, "reserve revoke"},
 		{"image not stored", func(_ *DirectATERunner, f *fakeArtifacts, _ *fakeATEControl) { f.fail = map[string]int{"image-0": 502} }, "reserve image-0 revoke"},
 		{"actor not created", func(_ *DirectATERunner, _ *fakeArtifacts, a *fakeATEControl) {
