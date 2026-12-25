@@ -13,6 +13,7 @@ the gate.
 
 The gate takes each page as hostile input. One page must not end the service,
 fill its memory, slow the next call or put its words in the log.
+[Known gaps](#known-gaps) lists the pages that still can.
 
 ```mermaid
 flowchart LR
@@ -112,7 +113,25 @@ log says `no memory watch` once and the gate goes on.
 
 The service also starts a new browser after 50 pages. It kills a browser that
 does not close in 5 seconds. The program exits with code 1 in two cases: a
-browser does not start in 60 seconds, or an exception that nothing catches.
+browser does not start in 30 seconds, which is the limit of the library, or an
+exception that nothing catches.
+
+## Known gaps
+
+The measurement runs in the process of the service. So a value or an event of a
+page can reach code that the gate does not own, and these pages end or hold the
+service. HOME-2646 moves each check into a process of its own. No chart deploys
+the gate before that.
+
+| Page | Effect |
+| --- | --- |
+| One console call with more than 100,000 arguments | The program exits with code 1, and each call that waits is lost |
+| A report value that the page builds from lists that share their items | The service gives no answer for seconds to hours, `/healthz` included |
+| A report count that is no number | A 500, or an answer of 100 MB |
+| A loop of bad calls to a binding of the browser tool | One log line for each call |
+
+A page that leaves much memory in the browser, but stays under 30,000 px, can
+also count against the next page.
 
 ## What the image holds
 
@@ -145,8 +164,10 @@ without its own sandbox. The pull request that deploys the gate takes this list:
   shared volume.
 - A read-only root. A `/tmp` with a size limit that is empty at each start and
   allows execution. `image_test` runs with 1 GiB.
-- A memory limit above `LIMITS.memory` plus the browser file and Node.
-  `image_test` runs with 2 GiB, and `/tmp` counts in it.
+- A memory limit above `LIMITS.memory` plus the browser file, the growth of
+  Node (`gate_test` allows 768 MiB) and what a page adds between two looks of
+  the watch. If the pod reaches its limit first, the kernel can end the service
+  and not only the tab. `image_test` runs with 2 GiB, and `/tmp` counts in it.
 - A CPU limit and a process limit.
 - `/healthz` for startup and readiness only, never for liveness: it is 503 while
   a new browser starts.
