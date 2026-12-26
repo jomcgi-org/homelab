@@ -35,6 +35,7 @@ filegroup(
     name = "factory_render_inputs",
     srcs = [
         "application.yaml",
+        "bench/deploy/application.yaml",
         "kustomization.yaml",
         "//projects/session-mesh/homelab/ate-bridge/deploy:application.yaml",
         "//projects/session-mesh/homelab/ate-bridge/deploy:kustomization.yaml",
@@ -66,5 +67,21 @@ py_test(
         "//projects/session-mesh/homelab/ate-bridge/deploy:application.yaml",
         "//projects/session-mesh/homelab/broker-meter/deploy:application.yaml",
     ],
+    deps = ["@pip//pyyaml"],
+)
+
+py_test(
+    name = "bench_deploy_test",
+    srcs = ["bench_deploy_test.py"],
+    data = [
+        "bench/deploy/application.yaml",
+        "//projects/home-cluster/platform/onepassword:admission.yaml",
+        "//projects/session-mesh/deploy/bench/chart:package",
+        "@multitool//tools/helm",
+    ],
+    env = {
+        "HELM": "$(rootpath @multitool//tools/helm)",
+        "PACKAGE": "$(rootpath //projects/session-mesh/deploy/bench/chart:package)",
+    },
     deps = ["@pip//pyyaml"],
 )

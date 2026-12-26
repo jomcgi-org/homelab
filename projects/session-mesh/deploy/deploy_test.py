@@ -27,6 +27,7 @@ def test_stage_3_live_applications_and_values():
         "kind": "Kustomization",
         "resources": [
             "application.yaml",
+            "bench/deploy/application.yaml",
             "../homelab/ate-bridge/deploy",
             "../homelab/broker-meter/deploy",
         ],

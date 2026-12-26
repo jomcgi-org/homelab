@@ -44,7 +44,7 @@ For another deployment, set `MESH_MCP_URL`, `MESH_CREDENTIAL` and `--target`. Gr
 Use `--samples` and `--timeout` to change the default 20 trials and 60-second deadline.
 Report the unseen percentage separately. Percentiles include only observed actions. Compare against NATS `allow_responses`.
 
-## Measure ingress latency
+## Check SSE with Compose
 
 Run `ext_authz` with 100, 1000 and 3000 routes.
 Keep the listener, upstream and hardware fixed. Allow at least 8192 open files per process.
@@ -66,20 +66,117 @@ For a separate load generator, run `elixir benchmarks/ingress_load_bench.exs` wi
 Set `ENVOY_URL`, `ENVOY_ADMIN`, `MESH_CREDENTIAL` and `HOSTS_FILE` (one sandbox hostname per line).
 Keep the admin listener private. Use a local tunnel if needed.
 
-For the cluster run, publish 10 to 50 changes per second from the route owner.
-Time each publication until a probe through Envoy first observes the change.
-Report warm p99 latency, publication-to-probe p99 latency and stream resets.
-Run separate gRPC and WebSocket workloads. The script covers HTTP and SSE.
+## Run the three-node benchmark
 
-## Run the 24-hour soak
+The [Application](../deploy/bench/deploy/application.yaml) selects one Job at a time.
+CI packages the [standalone templates](../chart/templates) and both image digests in the [benchmark chart](../deploy/bench/chart).
+The chart adds node placement, an observer on port 4002 and a static Envoy on each pod.
+The namespace has no public route. Cilium allows the following traffic and DNS to CoreDNS.
 
-1. Set `DURATION_S=86400` on the external generator. Use peak load and credentials valid for the full run.
-2. Record resident memory, BEAM process counts, open streams and live route counts every minute.
-3. Roll one replica at a time. Keep mixed versions running during the upgrade.
-4. Stop traffic and compare the final counts with the idle baseline. Investigate growth, lost routes or manual repairs.
+```mermaid
+flowchart LR
+  subgraph Lab["session-mesh-bench"]
+    Runner["Job"] -- "SSE, gRPC, WebSocket and GET on 8080" --> Envoy["Mesh Envoy"]
+    Runner -- "GET on 8082" --> Static["Static Envoy"]
+    Runner -- "MCP and meter on 4000" --> Mesh["Three BEAM peers"]
+    Runner -- "Metrics and identity on 4002" --> Mesh
+    Envoy -- "Local authorization and proxy" --> Mesh
+    Mesh -- "TLS adapters on 50051" --> Fixture["Fixture"]
+    Mesh -- "Upstream on 8081" --> Fixture
+    Static -- "GET on 8081" --> Fixture
+  end
+```
 
-## Report results
+From the repository root, run the tests before deployment.
 
-Record the commit, CPU, memory, network, node count, client versions, model, configuration and timing window.
-Publish the raw JSON with sample counts, errors and p50, p95 and p99 in milliseconds.
-Keep single-machine checks separate from three-node results. Remove credentials from shared files.
+```bash
+ci test -- //projects/session-mesh/benchmarks/... //projects/session-mesh/deploy:bench_deploy_test
+```
+
+The release test uses loopback, nine streams, two Envoys and the packaged BEAM release.
+The Go tests simulate a roll, a restart outside the roll and a process leak.
+These tests cannot establish either RFC result.
+
+After CI publishes the chart, the first sync starts `bench-first`.
+Check that all three ordinals run on different hosts and each certificate is ready.
+Run these read-only commands from the operator host.
+
+```bash
+export KUBECONFIG="$HOME/.kube/factory-sessions.yaml"
+ns=session-mesh-bench
+kubectl -n "$ns" get pods -o wide
+kubectl -n "$ns" get certificates,jobs
+kubectl -n "$ns" wait --for=condition=complete job/bench-first --timeout=60m
+```
+
+Each 60-second trial starts after the driver verifies 100, 1,000 or 3,000 live routes on every replica.
+The runtime accepts only the numbered seed routes.
+The driver holds 667 SSE, 667 WebSocket and 666 gRPC streams across the three ordinals.
+It checks each event or echo and fails a stream after ten seconds without data.
+
+The owner adds 25 temporary routes each second with MCP `expose` and removes each with `unexpose`.
+Set `changesPerSecond` from 10 to 50 to change the combined rate.
+The wildcard listener has no xDS update. `PublishAck` times publication until every Envoy returns the new route ID.
+Warm GET pairs alternate order on the same ordinal with the same upstream.
+The Job fails on lost streams, incomplete coverage, publication p99 at least 2 seconds or warm p99 overhead at least 5 ms.
+
+## Observe a rolling upgrade
+
+Save the first report before changing Jobs. Use PRs for all changes to `spec.source.helm.valuesObject`.
+Keep the chart pin under CI control. The Job has no Kubernetes token or permission to restart pods.
+
+1. Select `run: soak` and a new `runID`, such as `upgrade1`.
+2. Set `controlDigest` to the previous compatible control image digest, including `sha256:`. Use the published image repository in the chart.
+3. For a smoke run, set `soakSeconds: 10` and `idleSeconds: 1`. Omit both settings for acceptance.
+4. Wait for 2,000 streams. Check each ordinal as shown below.
+5. In a second PR, remove only `controlDigest`. Keep the same Job and runner image.
+6. Check `kubectl -n "$ns" rollout status statefulset/run-session-mesh-bench --timeout=15m`.
+7. Wait for `kubectl -n "$ns" wait --for=condition=complete job/soak-upgrade1 --timeout=25h`.
+
+For each ordinal, forward its observer port from the operator host. In a second terminal, run the query and then stop the forward.
+Add the counts for ordinals 0, 1 and 2 before starting the upgrade.
+
+```bash
+kubectl -n "$ns" port-forward pod/run-session-mesh-bench-0 14002:4002
+curl -fsS http://127.0.0.1:14002/metrics | grep '^session_mesh_stream_proxy_active_streams '
+```
+
+The driver sets `DURATION_S=86400` for acceptance. It samples every minute and checks boot IDs and image digests each second.
+It requires an interval with both versions, then a complete roll in order 2, 1, 0.
+The StatefulSet waits 30 seconds after readiness before it moves to the next ordinal.
+The driver reconnects lost streams and records resets. A drop below peak for more than two minutes fails the run.
+
+The driver targets one admission and settlement per second. Every fifth call spends 11 units against a grant of 10.
+The mock ledger rejects the first attempt to reserve the extra unit. Each broker keeps its journal on a dedicated claim.
+At least 95% of the scheduled calls must settle. Every admitted call needs a receipt.
+The driver compares idle samples after 120 seconds of rest on each side of traffic.
+Each replica must retain 3,000 routes, return to zero streams and pending overages, and show no increase in RSS or process count.
+
+## Publish the evidence
+
+From `projects/session-mesh`, collect the Job log before switching runs. Use the actual count of manual repairs from the run log.
+Count interventions outside the planned version change. The observer can detect extra boots but cannot detect every manual repair.
+
+```bash
+job=bench-first  # or soak-upgrade1
+kubectl -n "$ns" logs "job/$job" >"/tmp/$job.json"
+python3 benchmarks/record.py --manual-repairs 0 <"/tmp/$job.json"
+git add benchmarks/results/
+```
+
+The recorder writes the original JSON and a separate review under `benchmarks/results/`.
+Names include the mode, UTC start and source commit. The recorder exits nonzero for failed, repaired or short runs.
+Keep failed reports. Inspect both files for private data and publish them together in a reviewed PR with `Refs HOME-2702`.
+
+`Config` identifies the source commit that CI stamped on the chart, the clients, network and workload.
+`Hardware` lists anonymous host labels, CPU models, logical CPUs, architecture, memory in KiB, interface MTU and initial image digests.
+`RawUS` contains microseconds. Each distribution reports nearest-rank p50, p95 and p99 in milliseconds.
+`Soak` contains minute samples, idle deltas per ordinal, meter totals and the observed version changes.
+
+## Remove the workloads
+
+After saving the reports, revert the activation in one PR.
+Set `enabled: false` in the benchmark Application and remove only the `session-mesh-bench` pull assignment from the admission inventory.
+Argo CD prunes the disposable namespace, including its claims. Check `kubectl get namespace session-mesh-bench` for `NotFound`.
+Keep the disabled child registered. The parent protects children from deletion.
+Start a new benchmark series in a fresh namespace so earlier routes cannot affect the first trial.

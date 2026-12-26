@@ -1,0 +1,8 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/session-mesh/benchmarks"
+entrypoint = ["/usr/local/bin/mesh-bench"]
+build_test = true
+
+[[binaries]]
+target = "//projects/session-mesh/benchmarks:mesh-bench"
+dest = "/usr/local/bin/mesh-bench"

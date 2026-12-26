@@ -1,0 +1,80 @@
+{{- if .Values.enabled }}
+{{- $v := mustMergeOverwrite (.Files.Get "mesh/defaults.tpl" | fromYaml) .Values }}
+{{- $mesh := include "session-mesh.fullname" . }}
+{{- $peers := list }}
+{{- range $i := until 3 }}
+{{- $peers = append $peers (printf "%s-%d.%s-peers.%s.svc" $mesh $i $mesh $.Release.Namespace) }}
+{{- end }}
+{{- if not (has .Values.run (list "bench" "soak" "idle")) }}{{ fail "unknown run" }}{{ end }}
+{{- range $kind := list "fixture" $.Values.run }}
+{{- if ne $kind "idle" }}
+{{- $fixture := eq $kind "fixture" }}
+---
+apiVersion: {{ ternary "apps/v1" "batch/v1" $fixture }}
+kind: {{ ternary "Deployment" "Job" $fixture }}
+metadata:
+  name: {{ ternary "fixture" (printf "%s-%s" $kind $.Values.runID) $fixture }}
+  {{- if not $fixture }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  {{- end }}
+spec:
+  {{- if $fixture }}
+  replicas: 1
+  selector:
+    matchLabels: {app: fixture}
+  {{- else }}
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ ternary (add $.Values.soakSeconds 3600) 3600 (eq $kind "soak") }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        app: {{ ternary "fixture" "runner" $fixture }}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: ghcr-imagepull-secret}]
+      securityContext:
+        {{- toYaml $v.podSecurityContext | nindent 8 }}
+      restartPolicy: {{ ternary "Always" "Never" $fixture }}
+      containers:
+        - name: {{ $kind }}
+          image: "{{ $v.runner.repository }}@{{ required "runner digest required" $v.runner.digest }}"
+          args: [{{ $kind }}]
+          securityContext:
+            {{- toYaml $v.securityContext | nindent 12 }}
+          resources:
+            requests: {cpu: 250m, memory: 128Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          {{- if $fixture }}
+          env:
+            - {name: UPSTREAM_URL, value: "http://fixture.session-mesh-bench.svc:8081"}
+          volumeMounts:
+            - {name: tls, mountPath: /tls, readOnly: true}
+          readinessProbe:
+            tcpSocket: {port: 50051}
+      volumes:
+        - name: tls
+          secret: {secretName: fixture-tls, defaultMode: 0440}
+          {{- else }}
+          env:
+            - name: PEERS
+              value: {{ join "," $peers | quote }}
+            - name: COMMIT_SHA
+              valueFrom:
+                configMapKeyRef: {name: observer, key: source-commit}
+            - name: NETWORK
+              value: "Cilium, pod DNS, cluster-internal TCP"
+            - name: ENVOY_IMAGE
+              value: "{{ $v.wedges.ingress.envoySidecar.image.repository }}:{{ $v.wedges.ingress.envoySidecar.image.tag }}"
+            - {name: STREAMS, value: "2000"}
+            - name: CHANGES_PER_S
+              value: {{ $.Values.changesPerSecond | quote }}
+            - name: IDLE_S
+              value: {{ $.Values.idleSeconds | quote }}
+            - name: DURATION_S
+              value: {{ ternary $.Values.soakSeconds 60 (eq $kind "soak") | quote }}
+          {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
