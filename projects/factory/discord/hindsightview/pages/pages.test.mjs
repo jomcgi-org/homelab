@@ -144,6 +144,54 @@ test("the root page", async () => {
   await look("root-nobody", `${viewer.nobody}/`);
 });
 
+test("the root page has a row for each server", async (t) => {
+  const { page } = await visit(t, `${viewer.five}/`, {
+    viewport: { width: 390, height: 844 },
+  });
+  const all = await page.locator(".rows > .row > a").evaluateAll((links) =>
+    links.map((link) => ({
+      href: link.getAttribute("href"),
+      name: link.querySelector(".row-title").textContent,
+      facts: link.querySelector(".row-facts").textContent.replace(" 2026", ""),
+      bottom: link.getBoundingClientRect().bottom,
+    })),
+  );
+  // Each server is in the first screen.
+  for (const { bottom } of all) assert.ok(bottom <= 844, `${bottom} px`);
+  assert.deepEqual(
+    all.map(({ href, name, facts }) => [href, name, facts]),
+    [
+      [
+        `/${GARDEN}/`,
+        "Bramble Garden Club",
+        "239 memories · Last change 24 December",
+      ],
+      [
+        `/${ROWING}/`,
+        "Quiet Harbour Rowing",
+        "2 memories · Last change 21 December",
+      ],
+      [
+        `/${ALLOTMENTS}/`,
+        "Moss Street Allotments",
+        "The numbers did not load.",
+      ],
+      [
+        `/${KITCHEN}/`,
+        "Hill Road Kitchen",
+        "5 memories · Last change 23 December",
+      ],
+      [`/${MARKET}/`, "Long Lane Market", "1 memory · Last change 22 December"],
+    ],
+  );
+  assert.equal(await page.locator(".row").count(), 5);
+  assert.equal(await page.locator(".chev, svg, script").count(), 0);
+  // The server without numbers opens too.
+  await page.getByRole("link", { name: "Moss Street Allotments" }).click();
+  await page.waitForURL(member(ALLOTMENTS).replace(viewer.member, viewer.five));
+  await shows(page, /does not know which channels are open/);
+});
+
 test("a server page", async () => {
   await look("server-member", member(), async (page) => {
     await loaded(page);
