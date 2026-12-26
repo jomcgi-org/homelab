@@ -317,6 +317,7 @@ func (r *liveGitHubReconciler) ReconcileGitHub(ctx context.Context, bucket, _ st
 		Head   struct {
 			SHA string `json:"sha"`
 		} `json:"head"`
+		UpdatedAt time.Time `json:"updated_at"`
 	}
 	p := fmt.Sprintf("/repos/%s/%s/pulls?state=open&per_page=100", url.PathEscape(owner), url.PathEscape(repo))
 	if err := r.GitHub.doJSON(ctx, owner+"/"+repo, http.MethodGet, p, &pulls); err != nil {
@@ -346,6 +347,7 @@ func (r *liveGitHubReconciler) ReconcileGitHub(ctx context.Context, bucket, _ st
 			EventKind:  "pull_request",
 			Action:     "reconcile",
 			Draft:      pr.Draft,
+			UpdatedAt:  pr.UpdatedAt,
 
 			MergeGroupHead: groups[pr.Number],
 		}

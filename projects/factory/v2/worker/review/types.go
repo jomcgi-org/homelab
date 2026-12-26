@@ -20,6 +20,7 @@ const (
 	VerdictWaitingHumanGate = "waiting_human_gate"
 	VerdictSuperseded       = "superseded"
 	VerdictAuthorApproved   = "author_approved"
+	VerdictNoReport         = "no_report" // no turn gave a complete report
 )
 
 // GitHub check run conclusions (never neutral or skipped).
@@ -71,6 +72,9 @@ const (
 	DefaultCheckApp    = "jomcgi-factory-review" // the slug of the reviewer App
 )
 
+// PublishAttempts is the number of attempts that VerifyAndPublishReview gets.
+const PublishAttempts = 3
+
 // Round classes (HOME-1519-1..3).
 const (
 	RoundPersistent = "persistent"
@@ -100,14 +104,14 @@ type PrepareReviewInput struct {
 	ReviewerAtespace     string `json:"reviewer_atespace,omitempty"`
 	ReviewerTemplate     string `json:"reviewer_template,omitempty"`
 	ReviewerModel        string `json:"reviewer_model,omitempty"`
-	ReviewerEffort       string `json:"reviewer_effort,omitempty"`
 	ReviewerCLI          string `json:"reviewer_cli,omitempty"`
-	ImageDigest          string `json:"image_digest,omitempty"`
-	PromptRevision       string `json:"prompt_revision,omitempty"`
-	ModelChecksEnabled   bool   `json:"model_checks_enabled,omitempty"`
 	LastReviewedHeadSHA  string `json:"last_reviewed_head_sha,omitempty"`
 	FirstReviewedHeadSHA string `json:"first_reviewed_head_sha,omitempty"`
 	MergeGroupHead       string `json:"merge_group_head,omitempty"`
+	// EarlierGroups are merge groups that asked for their check before it.
+	EarlierGroups []string `json:"earlier_groups,omitempty"`
+	// RejectedReviewID is a stored review that VerifyAndPublishReview rejected.
+	RejectedReviewID string `json:"rejected_review_id,omitempty"`
 }
 
 // PrepareReviewResult is the compact (< 4 KiB) receipt returned by PrepareReview.
@@ -131,6 +135,8 @@ type PrepareReviewResult struct {
 	AuthorApp string `json:"author_app,omitempty"`
 	Draft     bool   `json:"draft,omitempty"`
 	Closed    bool   `json:"closed,omitempty"`
+	// UpdatedAt is the time of the last change that the read shows.
+	UpdatedAt time.Time `json:"updated_at,omitzero"`
 
 	BasisHash           string `json:"basis_hash,omitempty"`
 	RulesDigest         string `json:"rules_digest,omitempty"`
@@ -155,18 +161,23 @@ type PrepareReviewResult struct {
 	SemgrepDigest            string `json:"semgrep_digest,omitempty"`
 	SemgrepUnavailableReason string `json:"semgrep_unavailable_reason,omitempty"`
 
+	// Passes: the head, or one of its merge groups, has a passing review check.
+	// The field is about ActionReview, and it is false in shadow mode.
+	Passes bool `json:"passes,omitempty"`
+
 	CandidateReused       bool   `json:"candidate_reused,omitempty"`
 	ReusedCandidateID     string `json:"reused_candidate_id,omitempty"`
 	CandidateRejectReason string `json:"candidate_reject_reason,omitempty"`
 
-	StagedInputs     []activities.InputRef `json:"staged_inputs,omitempty"`
-	TargetFiles      []string              `json:"target_files,omitempty"`
-	PromptInputName  string                `json:"prompt_input_name,omitempty"`
-	ReviewerAtespace string                `json:"reviewer_atespace,omitempty"`
-	ReviewerTemplate string                `json:"reviewer_template,omitempty"`
-	ReviewerPool     string                `json:"reviewer_pool,omitempty"`
-	ReviewerModel    string                `json:"reviewer_model,omitempty"`
-	ReviewerCLI      string                `json:"reviewer_cli,omitempty"`
+	StagedInputs []activities.InputRef `json:"staged_inputs,omitempty"`
+	// TargetFiles is empty when the list does not fit into a payload.
+	TargetFiles      []string `json:"target_files,omitempty"`
+	PromptInputName  string   `json:"prompt_input_name,omitempty"`
+	ReviewerAtespace string   `json:"reviewer_atespace,omitempty"`
+	ReviewerTemplate string   `json:"reviewer_template,omitempty"`
+	ReviewerPool     string   `json:"reviewer_pool,omitempty"`
+	ReviewerModel    string   `json:"reviewer_model,omitempty"`
+	ReviewerCLI      string   `json:"reviewer_cli,omitempty"`
 }
 
 // StageReviewInputsInput requests staging the PR-independent prompt.md
@@ -177,11 +188,20 @@ type StageReviewInputsInput struct {
 	PRNumber        int    `json:"pr_number"`
 	ExpectedHeadSHA string `json:"expected_head_sha,omitempty"`
 	TurnID          string `json:"turn_id"`
+
+	Binding             string `json:"binding,omitempty"`
+	ReviewerRole        string `json:"reviewer_role,omitempty"`
+	ReviewerModel       string `json:"reviewer_model,omitempty"`
+	InvariantBaseDigest string `json:"invariant_base_digest,omitempty"`
 }
 
 // StageReviewInputsResult is the compact (< 2 KiB) receipt returned by StageReviewInputs.
 type StageReviewInputsResult struct {
-	HeadSHA         string                `json:"head_sha,omitempty"`
+	HeadSHA string `json:"head_sha,omitempty"`
+	// BasisHash and RulesDigest are about the prompt. The PR can change after
+	// PrepareReview read it.
+	BasisHash       string                `json:"basis_hash,omitempty"`
+	RulesDigest     string                `json:"rules_digest,omitempty"`
 	Superseded      bool                  `json:"superseded,omitempty"`
 	StagedInputs    []activities.InputRef `json:"staged_inputs,omitempty"`
 	PromptInputName string                `json:"prompt_input_name,omitempty"`
@@ -215,9 +235,18 @@ type VerifyAndPublishInput struct {
 	LastReviewedHeadSHA  string   `json:"last_reviewed_head_sha,omitempty"`
 	FirstReviewedHeadSHA string   `json:"first_reviewed_head_sha,omitempty"`
 	MergeGroupHead       string   `json:"merge_group_head,omitempty"`
-	TargetFiles          []string `json:"target_files,omitempty"`
+	EarlierGroups        []string `json:"earlier_groups,omitempty"`
 	PriorBlockingIDs     []string `json:"prior_blocking_ids,omitempty"`
 	ClearedFindingIDs    []string `json:"cleared_finding_ids,omitempty"`
+
+	// NoReport says why the last turns for this input gave no report. It makes
+	// the check say so, and names the time of the next turn.
+	NoReport   string    `json:"no_report,omitempty"`
+	NextTurnAt time.Time `json:"next_turn_at,omitzero"`
+
+	// GateOnly publishes no review. The check fails when the PR needs a person
+	// now. Otherwise the activity writes nothing and gives no verdict.
+	GateOnly bool `json:"gate_only,omitempty"`
 }
 
 // VerifyAndPublishResult is the compact (< 4 KiB) receipt returned by VerifyAndPublishReview.
@@ -226,8 +255,9 @@ type VerifyAndPublishResult struct {
 	Verdict    string `json:"verdict"`
 	Conclusion string `json:"conclusion"`
 
-	Superseded     bool   `json:"superseded,omitempty"`
-	CurrentHeadSHA string `json:"current_head_sha,omitempty"`
+	Superseded     bool      `json:"superseded,omitempty"`
+	CurrentHeadSHA string    `json:"current_head_sha,omitempty"`
+	UpdatedAt      time.Time `json:"updated_at,omitzero"`
 
 	ShadowMode                    bool           `json:"shadow_mode,omitempty"`
 	ShadowDiffID                  string         `json:"shadow_diff_id,omitempty"`
@@ -365,23 +395,24 @@ type TurnResult struct {
 // CandidateReview is the full candidate_review_v1 record persisted on factory-artifacts.
 // It stores code-review findings only — NEVER verdicts or approvals.
 type CandidateReview struct {
-	CandidateID      string    `json:"candidate_id"`
-	BasisHash        string    `json:"basis_hash"`
-	Repository       string    `json:"repository"`
-	AuthorApp        string    `json:"author_app"`
-	Branch           string    `json:"branch"`
-	CommitSHA        string    `json:"commit_sha"`
-	TreeSHA          string    `json:"tree_sha"`
-	MergeBase        string    `json:"merge_base"`
-	RulesDigest      string    `json:"rules_digest"`
-	InvariantDigest  string    `json:"invariant_digest"`
-	CoverageStatus   string    `json:"coverage_status"`
-	CoverageComplete bool      `json:"coverage_complete"`
-	UnresolvedHold   bool      `json:"unresolved_hold"`
-	FindingsBlobKey  string    `json:"findings_blob_key,omitempty"`
-	FindingsSHA256   string    `json:"findings_sha256,omitempty"`
-	Findings         []Finding `json:"findings,omitempty"`
-	CreatedAt        time.Time `json:"created_at,omitempty"`
+	CandidateID      string     `json:"candidate_id"`
+	BasisHash        string     `json:"basis_hash"`
+	Repository       string     `json:"repository"`
+	AuthorApp        string     `json:"author_app"`
+	Branch           string     `json:"branch"`
+	CommitSHA        string     `json:"commit_sha"`
+	TreeSHA          string     `json:"tree_sha"`
+	MergeBase        string     `json:"merge_base"`
+	RulesDigest      string     `json:"rules_digest"`
+	InvariantDigest  string     `json:"invariant_digest"`
+	CoverageStatus   string     `json:"coverage_status"`
+	CoverageComplete bool       `json:"coverage_complete"`
+	UnresolvedHold   bool       `json:"unresolved_hold"`
+	FindingsBlobKey  string     `json:"findings_blob_key,omitempty"`
+	FindingsSHA256   string     `json:"findings_sha256,omitempty"`
+	Findings         []Finding  `json:"findings,omitempty"`
+	ModelRuns        []ModelRun `json:"model_runs,omitempty"`
+	CreatedAt        time.Time  `json:"created_at,omitempty"`
 }
 
 // RoundBlocker classifies one blocking finding on a later head (HOME-1519-1..3).
@@ -417,6 +448,7 @@ type PullRequest struct {
 	HeadSHA   string
 	HeadRepo  string
 	Labels    []string
+	UpdatedAt time.Time
 }
 
 // Closed reports whether the PR is closed or merged.
@@ -521,7 +553,7 @@ type ModelVerifyRequest struct {
 	Head   string            `json:"Head"`
 	Mode   string            `json:"Mode"`
 	Config string            `json:"Config"`
-	Input  string            `json:"Input,omitempty"`
+	Input  string            `json:"Input"` // the sidecar needs the key
 	Blobs  map[string][]byte `json:"Blobs"`
 }
 

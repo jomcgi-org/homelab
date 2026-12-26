@@ -106,6 +106,7 @@ allow_manual_build_files = [
     "projects/factory/v2/seeds/claude/BUILD",
     "projects/factory/v2/seeds/codex/BUILD",
     "projects/factory/v2/turn-agent/BUILD",
+    "projects/factory/v2/worker/specs/pr_review/BUILD",
     "projects/factory/v2/worker/specs/scheduled_pass/BUILD",
     "projects/factory/v2/worker/specs/work_item_delivery/BUILD",
     "projects/factory/v2/worker/specs/work_item_stop/BUILD",
@@ -677,6 +678,10 @@ exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"
 exports_files = ["apply.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
 
+[go.packages."projects/factory/v2/worker/review"]
+exports_files = ["activities.go", "clients.go", "verify.go"]
+exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
+
 [go.packages."projects/factory/v2/worker/schedules"]
 exports_files = ["orphan_sweep.go", "reconcile.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
@@ -684,7 +689,7 @@ exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"
 [go.packages."projects/factory/v2/worker/workflows"]
 test_shard_count = 3
 test_data = ["//projects/factory/v2/worker/testdata:golden_histories"]
-exports_files = ["scheduled_pass.go", "work_item.go", "workflows.go"]
+exports_files = ["pr_review.go", "scheduled_pass.go", "work_item.go", "workflows.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
 
 [go.packages."projects/home-cluster/platform/edge-admission/admission"]
