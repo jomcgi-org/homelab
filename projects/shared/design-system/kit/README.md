@@ -91,7 +91,8 @@ problems and changes nothing. Both print the bytes of each block.
   `base button callout`.
 - **Chart forms.** `chart` has the look of a line and of columns. `chart-hbars`,
   `chart-paired` and `chart-multiples` add the look of ranked bars, pairs and
-  small multiples, and each one brings `chart` with it.
+  small multiples, and each one brings `chart` with it. `units` brings `chart` and
+  `rows`.
 - **Not in a block.** The comments and the script of the kit, and `print.css`. A
   page that people print needs its own rules for paper.
 - **Formatter.** The block has the form of the formatter. The tokens keep their
@@ -302,6 +303,83 @@ A pen is a finger here, and a pen that hovers is a mouse. A pinch zooms the page
   stays the first, and the second stays the second. The answer leaves when the
   row, the data or the drawing is gone, and for paper. It does not come back.
 - **No cell.** A cell that a row does not have is a gap with the words "no data".
+
+## Unit plot
+
+One square for each item of a list, oldest first, down a column and then to the
+right. It answers two questions that bars cannot: where in the order the states
+lie, and which item is where. The markup is in `src/pieces/units.css`. The kit has
+no script for it yet, and [React has it](../react/README.md#unitplot). So no page
+of `pages/` uses it, and `kit.js` reports a table with `data-chart="units"` as no
+form of the kit. A block with `units` also names `figure`, `table` and `button`.
+
+- The table has the count of each state. The fold has the items, and each of its
+  lines has the mark and the name of a state. Without script the reader gets both.
+- The fold scrolls in a box of 420 px at most. Its lines are 44 px high or more,
+  and a press on a line is a press on its link.
+- A press on a state of the key fades the others. A second press ends that.
+- On paper the grid is whole, with no answer. A grid that scrolls takes the width
+  of the page.
+
+### The bound of the grid
+
+The grid is never higher than `--unit-height`, a square is never smaller than
+6 px, and the gap is 1 px. The pitch is the side of a square and its gap.
+
+```mermaid
+flowchart LR
+  L[A list] --> Q{Fits at a pitch of 7 to 11 px?}
+  Q -->|yes| F[Whole: the largest pitch that fits]
+  Q -->|no| S[Scrolls: 7 px, all rows that fit, all columns]
+```
+
+| Page | `--unit-height` | Items that fit | 1,367 items |
+| --- | --- | --- | --- |
+| 390 px | 260 px | 1,850 | Whole at 8 px, 255 px high |
+| 360 px | 260 px | 1,665 | Whole at 7 px |
+| 1360 px | 130 px | 2,880 | Whole at 10 px, 129 px high |
+| 390 px, `data-density="dense"` | 130 px | 900 | Scrolls, 881 in view |
+
+The value changes at 760 px of the page. The names of the first and the last item
+stand under the grid, and they do not count in its height. A grid that scrolls has
+a row with these names and two buttons.
+
+### The marks
+
+A full square reached its next stage, and a hollow one did not. The hue says if the
+work is open, so all the states take two hues and a grey.
+
+| State | Form | A story | A console, `data-units="open"` |
+| --- | --- | --- | --- |
+| `shipped`, `merged` | Full | `--focal` | `--context` |
+| `stopped`, `failed` | Hollow | `--context` | `--context` |
+| `review` | Full | `--comparison` | `--focal` |
+| Each other state | Hollow | `--comparison` | `--focal` |
+
+### Peek, hold and release
+
+```mermaid
+stateDiagram-v2
+  Rest --> Peek: a mouse over a square, or a finger that slides
+  Peek --> Rest: the mouse leaves the plot
+  Rest --> Hold: a click, a tap or an arrow key
+  Peek --> Hold: a click, or the finger lifts
+  Hold --> Hold: another square
+  Hold --> Rest: release
+```
+
+| State | The ring | The answer |
+| --- | --- | --- |
+| Rest | None | The hint |
+| Peek | One line of 2 px | The item, with its link |
+| Hold | A line of 2 px and a line of 1 px, as the frames of Survey | The same, with a cross to release |
+
+- **Hold.** In a hold a mouse that moves changes nothing, so the reader can go to
+  the link.
+- **Release.** The held square again, Escape, a press outside the chart, and the
+  cross.
+- **One height.** The answer has the same height for the hint and for each item, so
+  the page under it does not move.
 
 ## Add a page
 
