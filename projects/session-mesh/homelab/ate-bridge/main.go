@@ -194,6 +194,7 @@ func main() {
 	admins := flag.String("human-admin-zones", "human_operator", "comma-separated human-only policy zones")
 	templates := flag.String("template-map", "{}", "JSON object mapping zones to ATE template references")
 	egressPolicies := flag.String("egress-policy-map", "{}", "JSON object mapping zones to the protojson ATE EgressPolicy of their new actors")
+	flag.StringVar(&cfg.ClusterDomain, "cluster-domain", "cluster.local", "Kubernetes cluster DNS domain appended to .svc hostnames in egress policies")
 	flag.Parse()
 	if *authToken == "" {
 		*authToken = os.Getenv("MESH_ADAPTER_AUTH_TOKEN")
