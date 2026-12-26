@@ -15,10 +15,15 @@ argo-cd:
     image:
       repository: ecr-public.aws.com/docker/library/redis
       tag: 7.2.11-alpine
+  # Nothing here uses these. Sign-in goes to Authentik (oidc.config), alerts come
+  # from Prometheus, and Git holds no ApplicationSet. The chart cannot leave out
+  # the ApplicationSet controller.
   dex:
-    image:
-      repository: ghcr.io/dexidp/dex
-      tag: v2.44.0
+    enabled: false
+  notifications:
+    enabled: false
+  applicationSet:
+    replicas: 0
   configs:
     cm:
       # The OTEL_EXPORTER_OTLP_ENDPOINT / OTEL_EXPORTER_OTLP_PROTOCOL ignores
