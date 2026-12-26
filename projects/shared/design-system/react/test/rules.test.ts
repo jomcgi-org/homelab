@@ -118,6 +118,7 @@ test("the style is one block of the kit, and no rule of its own", () => {
     [
       ...["state", "foot", "page", "hero", "stats", "figure", "chart"],
       ...["chart-hbars", "chart-multiples", "chart-paired", "motion"],
+      ...["button", "steps", "rows", "row-link", "sheet"],
     ],
   ]);
   expect(ownRules(css)).toBe("");
@@ -128,9 +129,15 @@ test("the style is one block of the kit, and no rule of its own", () => {
   expect(ownRules(`${css}\n.state { gap: 0; }`)).toBe(".state { gap: 0; }");
 });
 
+/** The sheet says where its row is and how far a finger pulled it, in custom
+ * properties of its own name. The CSS of the kit reads them, so they are no
+ * look. */
+const PLACE =
+  /\.style\.(?:getPropertyValue|setProperty|removeProperty)\(\s*(?:"--sheet-[a-z]+"|`--sheet-\$\{\w+\}`)/g;
+
 /** The colours, the fonts and the styles that a script sets. */
 const looks = (text: string) => [
-  ...scriptFaults(text),
+  ...scriptFaults(text.replace(PLACE, "(")),
   ...(text.match(/\bfont\w*/gi) ?? []),
 ];
 
@@ -163,7 +170,12 @@ test("no script of the package has a colour, a font or a style", () => {
     "<span style={{ top: 0 }} />",
     'element.setAttribute("style", "top: 0");',
     'const text = { fontFamily: "Source Sans 3" };',
+    'sheet.style.setProperty("top", "0");',
+    'sheet.style.setProperty("--ink", "0");',
+    "sheet.style.setProperty(name, value);",
+    'sheet.style.setProperty("--sheet-top", "0"); sheet.style.top = 0;',
   ])
     expect(looks(text), text).not.toEqual([]);
+  expect(looks('sheet.style.setProperty("--sheet-top", "0");')).toEqual([]);
   expect(cssFaults(".state { color: #14181f; }")).toHaveLength(1);
 });

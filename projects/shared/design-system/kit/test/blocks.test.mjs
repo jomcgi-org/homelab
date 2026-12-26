@@ -106,7 +106,10 @@ test("a block has the marks of the kit only when a piece reads a mark", () => {
     ["stats"],
     ["part"],
     // These three read a mark of their own, and actionbar reads that of toggle.
+    // The two pieces after rows read the mark of rows.
     ["rows"],
+    ["row-link"],
+    ["sheet"],
     ["table-bars"],
     ["toggle"],
     ["actionbar"],

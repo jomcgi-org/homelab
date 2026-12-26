@@ -132,6 +132,7 @@ for running text gives that text more:
 | `spec`, `foot`, `table` | A `dd` or a cell | No margin on a `p`, a link |
 | `compare` | `p.option-sub` and the `li` | A link |
 | `steps`, `timeline` | The `p` | A link |
+| `sheet` | A `p`, `ul` or `ol` with no class in `div.sheet-body` | The space between them, the markers of the list, a link |
 | `figure` | `figcaption.claim` | An `em`, a link |
 | `figure`, `key`, `rows`, `part` | `p.source`, `td.prose`, a row and `p.more`, `p.why` | A link |
 
@@ -189,7 +190,9 @@ A Python package with no `BUILD` in Git takes steps 2 and 3 with
    `Kit.piece(selector, setup)`. `setup` gets each element of the selector when
    the page is ready.
 4. Use the piece on a page in `pages/`, add its root to `ROOTS` in
-   `test/own-look.browser.test.mjs`, and add its tests.
+   `test/own-look.browser.test.mjs`, and add its tests. A piece whose script is
+   not in the kit goes on a page in `test/` instead, as in `test/sheet-page.mjs`,
+   and that page joins `PAGES` in the same test.
 
 The build takes each new file in name order, and it keeps `kit.js` first and
 `print.css` last. List a file in `build.mjs` only when it needs another place.
@@ -469,6 +472,45 @@ and colours: see [Data states](#data-states).
 - **Stopped.** The work ended before it shipped, and nothing failed. A blocked
   item still waits. A stopped item does not.
 
+## Rows and the sheet
+
+A row that has an address is a link, and a row without one is a fold:
+
+| Row | Markup | A press |
+| --- | --- | --- |
+| Fold | `li.row > details > summary` | The row opens in its place, without script |
+| Link | `li.row > a[href]` | The address of the item opens. With `aria-haspopup="dialog"` a script opens it as a sheet |
+
+Both have the same five parts and the same look. `src/pieces/row-link.css` has
+the link, so a block with `rows` and no `row-link` does not hold it.
+
+A sheet shows one item over the list, and the list keeps its place. The markup
+is in `src/pieces/sheet.css`. The kit has no script for the sheet yet, and
+[React has it](../react/README.md#rows-and-the-sheet). So no page of `pages/` uses
+it. A block with `sheet` also names `state` and `button`.
+
+| Input | Result |
+| --- | --- |
+| Tap, click, Enter or Space on a row | The sheet opens as a modal `dialog`. The focus goes to the back control |
+| The back control, Escape, a click beside the sheet | It closes. The focus goes back to the row |
+| A drag down, on a phone | The sheet follows the finger after 6 px. It closes after 30% of the window height, or at more than 0.5 px per ms. A touch in content that can scroll up is a scroll |
+| Left, Right | The item before or after this one. The sheet stays |
+| Tab | Goes round in the sheet |
+| Up, Down, Page Up, Page Down, Home, End | Scroll the sheet |
+| Print | The open sheet is the document, and the page behind it does not print |
+
+| Move | Time | What moves |
+| --- | --- | --- |
+| Open | `--m-sheet`, 240 ms | A clip grows from the row to the place of the sheet. The text of the sheet stands still and fades in. A copy of the row goes up to the head and gives way to its words. From 760 px the sheet stands beside the row, so the copy stays in its place |
+| Close | `--m-sheet-back`, 200 ms | The copy comes back and goes down to its row, and the clip closes on it |
+| Let go of a short drag | 240 ms | The sheet goes back up |
+
+A move uses only `transform`, `opacity` and `clip-path`, with the curve
+`--e-sheet`. An input turns it round from where it is. The three tokens have a
+value only at `quiet` and `plotted`, on a screen, for a reader who does not ask
+for less motion. Without them each change is a cut. They stand in `sheet.css`,
+so a block with the sheet does not need `motion`.
+
 ## Data states
 
 Each part of a page says its own state: its data loads, there is none, it is late,
@@ -578,7 +620,7 @@ once, when the page is ready.
 
 | Move | Where | What the reader sees | Time |
 | --- | --- | --- | --- |
-| Press | A button, a tab, a head that sorts, the summary of a row | The control gets 3% smaller, then springs back | 90 ms down, 200 ms back |
+| Press | A button, a tab, a head that sorts, the summary or the link of a row | The control gets 3% smaller, then springs back | 90 ms down, 200 ms back |
 | Slide | Tabs, Segmented | The heavy rule goes to the new pick. The new panel fades in | 200 ms, the panel 140 ms |
 | Unfold | Rows | A row opens to its own height, and closes back | 200 ms, 160 ms |
 | Swap | Action bar | What a choice shows fades in and rises 6 px | 200 ms |

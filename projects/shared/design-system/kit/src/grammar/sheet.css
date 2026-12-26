@@ -1,0 +1,75 @@
+/* Survey: a row is an entry in the index of sheets, and its sheet is the map of
+   that one item: a double neatline, the letter of the sheet and a route. */
+.sheet {
+  --gutter: 20px;
+  --out: 14px;
+}
+/* The neatline stands over the sheet, and the content ends inside it. */
+.sheet[open] {
+  padding-block: 6px;
+}
+.sheet-frame {
+  border: var(--rule-strong) solid var(--ink);
+  outline: var(--rule) solid var(--line);
+  outline-offset: -6px;
+}
+.sheet-bar,
+.sheet-view {
+  margin-inline: 6px;
+  padding-inline: calc(var(--gutter) - 6px);
+}
+.sheet-bar {
+  border-bottom: var(--rule) solid var(--edge);
+}
+/* The letter of the page that the row belongs to, from grammar/page.css. */
+.sheet-bar::after {
+  content: var(--sheet, none);
+  flex: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  font: 600 0.875rem / 1 var(--font-mono);
+  border: var(--rule) solid var(--ink);
+}
+.sheet .sheet-title {
+  letter-spacing: -0.005em;
+}
+.sheet-view > * + *,
+.sheet-body > .actions {
+  border-top: var(--rule) solid var(--edge);
+}
+/* The frame of a chart is wider than the text, and it goes under the actions. */
+.sheet-body > .actions {
+  box-shadow:
+    calc(var(--out) * -1) 0 var(--ground),
+    var(--out) 0 var(--ground);
+}
+.sheet-ghost {
+  outline: var(--rule) solid var(--line);
+}
+@media (max-width: 759px) {
+  /* The two controls take the room of the letter. */
+  .sheet-bar:has(> .sheet-next)::after {
+    display: none;
+  }
+}
+@media (min-width: 760px) {
+  .sheet {
+    --gutter: 32px;
+    --out: 24px;
+  }
+}
+@media print {
+  .sheet,
+  .sheet[open] {
+    --gutter: 0px;
+    padding: 0;
+  }
+  .sheet-bar,
+  .sheet-view {
+    margin: 0;
+    padding: 0;
+  }
+}
