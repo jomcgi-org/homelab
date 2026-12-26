@@ -144,7 +144,12 @@ test("each control of a phone is 44 px high and wide", async () => {
 
 test("the page has each word and opens its fold with no script", async () => {
   const words = (page) =>
-    page.evaluate(() => document.querySelector("main").textContent);
+    page.evaluate(() => ({
+      text: document.querySelector("main").textContent,
+      heads: [...document.querySelectorAll("main :is(h1, h2, h3)")].map(
+        (head) => head.textContent,
+      ),
+    }));
   let hydrated;
   await visit({ width: 390 }, async (page) => {
     // The helper of a number that rolls has no text.
@@ -152,7 +157,8 @@ test("the page has each word and opens its fold with no script", async () => {
   });
   for (const width of [390, 1360])
     await visit({ width, script: false }, async (page) => {
-      assert.equal(await words(page), hydrated);
+      assert.deepEqual(await words(page), hydrated);
+      assert.ok(hydrated.heads.some((head) => /^Live \d+$/.test(head)));
       await unfold(page, width);
       const links = await page.evaluate(() =>
         [...document.querySelectorAll("main a")].map((a) => a.href),
@@ -216,7 +222,11 @@ test("the marks on the page are 14 px, each with its word beside it", async () =
   for (const width of [390, 1360])
     await visit({ width }, async (page) => {
       const marks = await page.evaluate(readMarks);
-      assert.ok(marks.length > 20);
+      // One mark for each group and one for the fold, not one for each row.
+      const groups = await page.locator("main h3:has(svg)").count();
+      assert.ok(groups > 0);
+      assert.equal(marks.length, groups + 1);
+      assert.equal(new Set(marks.map(({ word }) => word)).size, groups + 1);
       for (const { word, size, beside } of marks)
         assert.deepEqual([word, size, beside], [word, [14, 14], true]);
     });

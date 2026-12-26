@@ -34,7 +34,9 @@ test("the homelab page is pre-rendered with its sections and metadata", () => {
       doc.querySelector("h1")?.textContent,
       `${nodes} nodes at home run a software factory`,
     );
-    const live = doc.querySelectorAll('svg[data-stage="live"]').length;
+    const head = doc.querySelector('main h3 > svg[data-stage="live"]');
+    const live = head.parentElement.nextElementSibling.children.length;
+    assert.equal(head.parentElement.textContent, `Live ${live}`);
     const retired = doc.querySelectorAll("main details li").length;
     assert.ok(live > 0 && retired > 0);
     assert.deepEqual(
