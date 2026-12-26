@@ -220,7 +220,8 @@ const Fact = ({ children }: { children: string }) => (
 
 /** A finger that moves farther than this, in px, drags or scrolls. */
 const DRAG = 6;
-/** A tap this soon after a scroll of the grid only stops it, in ms. */
+/** A tap of a finger this soon after a scroll of the grid only stops it, in ms.
+ * A mouse stops no scroll, and the grid also scrolls by itself when it opens. */
 const STILL = 80;
 /** A tap can move the page after its lift, in ms. */
 const LATE = 400;
@@ -427,8 +428,8 @@ function Chart({
   const pointer = {
     onPointerDown: (event: PointerEvent) => {
       if (!event.isPrimary || event.button || !isGrid(event)) return;
-      if (event.timeStamp - (scroller.current?.moved() ?? -STILL) <= STILL)
-        return;
+      const since = event.timeStamp - (scroller.current?.moved() ?? -STILL);
+      if (event.pointerType !== "mouse" && since <= STILL) return;
       const { pointerId: id, clientX: x, clientY: y } = event;
       press.current = { id, x, y, isDrag: false };
     },

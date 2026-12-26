@@ -359,6 +359,10 @@ test("a line to a square out of view ends at the edge of the view", async () => 
   const { left } = await viewOf(page);
   await page.mouse.down();
   await page.mouse.up();
+  expect(await readerOf(page)).toMatchObject({
+    state: "hold",
+    id: items[at]!.id,
+  });
   expect((await viewOf(page)).left, "a hold does not scroll").toBe(left);
   expect(
     await page.evaluate(() => ({
@@ -755,6 +759,36 @@ test("a grid that scrolls opens at its newest end, and two buttons move it", asy
   await close(page);
 });
 
+test("a click just after a scroll of the grid holds", async () => {
+  const count = 2500;
+  const page = await pageWith({ count });
+  const { x, y } = await placeOf(page, count - 40, count);
+  // The grid scrolls to its newest end when it opens, and a slow page gives the
+  // event of that scroll late.
+  await page.evaluate(
+    (at) =>
+      new Promise<void>((done) => {
+        const view = document.querySelector(".unit-view")!;
+        const mouse = { bubbles: true, isPrimary: true, pointerType: "mouse" };
+        const press = () => {
+          for (const type of ["pointerdown", "pointerup"])
+            view.dispatchEvent(
+              new PointerEvent(type, { ...mouse, pointerId: 1, ...at }),
+            );
+          done();
+        };
+        view.addEventListener("scroll", press, { once: true });
+        view.scrollBy({ left: -1, behavior: "instant" });
+      }),
+    { clientX: x, clientY: y },
+  );
+  expect(await readerOf(page)).toMatchObject({
+    state: "hold",
+    id: unitItems(count)[count - 40]!.id,
+  });
+  await close(page);
+});
+
 test("a finger scrolls the grid, and a tap that stops it answers nothing", async () => {
   const count = 2500;
   const page = await pageWith({ count });
@@ -1103,10 +1137,17 @@ for (const [width, theme] of [
         .first()
         .boundingBox())!;
       const clip = { x: 0, y: top - 8, width, height: height + 24 };
+      // The window has room for the picture. For a picture of the full page the
+      // browser changes the size of the window, and then the mouse leaves the
+      // grid, and a press can land beside it.
+      await page.setViewportSize({
+        width,
+        height: Math.ceil(top + height) + 16,
+      });
       const shot = async (state: string) =>
         keep(
           `units-${name}-${state}-${width}-${theme}`,
-          await page.screenshot({ clip, fullPage: true }),
+          await page.screenshot({ clip }),
         );
       await shot("rest");
       const { x, y } = await placeOf(page, props.count - 200, props.count);
