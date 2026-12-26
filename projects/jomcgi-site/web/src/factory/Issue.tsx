@@ -13,6 +13,7 @@ import { LinkRow, LinkRows, PullRequestGlyph } from "../components/LinkRow";
 import { Prose } from "../components/Prose";
 import {
   elapsed,
+  formatDate,
   formatDay,
   formatInstant,
   lookup,
@@ -32,6 +33,7 @@ import {
   Status,
   Trail,
 } from "./parts";
+import { routeOf, spanText } from "./route";
 import { TranscriptTurn } from "./Session";
 import { queryName, queryOfAddress, results, workHref } from "./work";
 
@@ -720,8 +722,44 @@ function Brief({ issue }: { issue: Issue }) {
   );
 }
 
+/** The way of the issue through its states, with the time in each one. The
+ * step that took the most time stands out. */
+function Route({ issue }: { issue: Issue }) {
+  const steps = routeOf(issue);
+  if (!steps.length) return null;
+  const times = steps.map(({ from, to }) =>
+    from && to ? Date.parse(to) - Date.parse(from) : -1,
+  );
+  const longest = Math.max(...times);
+  const some = times.filter((time) => time >= 0).length > 1;
+  const over = issue.state === "Shipped" || issue.state === "Stopped";
+  return (
+    <ol className="way" aria-label="Time in each state">
+      {steps.map(({ name, from, to }, index) => {
+        const last = index === steps.length - 1;
+        return (
+          <li
+            key={name + index}
+            data-long={(some && times[index] === longest) || undefined}
+            data-open={(last && !over) || undefined}
+          >
+            <span className="way-name">{name}</span>{" "}
+            <span className="way-time">
+              {from &&
+                (to
+                  ? spanText(from, to)
+                  : `${last ? (over ? "" : "since ") : "from "}${formatDate(from)}`)}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /** What there is to read of an issue under its title, on its page and in the
- * sheet: where it stands, its pull requests, its brief and its history. */
+ * sheet: its way, where it stands, its pull requests, its brief and its
+ * history. A part with nothing in it has no heading. */
 export function IssueContent({
   issue,
   snapshot,
@@ -745,6 +783,7 @@ export function IssueContent({
   return (
     <>
       <div className="record-facts">
+        <Route issue={issue} />
         {/* What the dates do not say: the last review, or why work stopped. */}
         {now && (
           <p className="standing">
@@ -778,12 +817,12 @@ export function IssueContent({
         )}
       </div>
       <div className="record-body">
-        <Brief issue={issue} />
-        <section aria-labelledby={heading}>
+        {issue.description.trim() && <Brief issue={issue} />}
+        {!issue.timeline.length && <p>No events published yet.</p>}
+        <section aria-labelledby={heading} hidden={!issue.timeline.length}>
           <Heading level={sheet ? 3 : 2} id={heading}>
             History
           </Heading>
-          {!issue.timeline.length && <p>No events published yet.</p>}
           {gaps.map((note) => (
             <p className="timeline-note commentary" key={note}>
               {note}
@@ -869,8 +908,12 @@ export function IssuePage({
   // The panel beside the page lists each part and each event, so a reader
   // sees the whole course of the issue and jumps to any point of it.
   const outline: OutlineItem[] = [
-    { id: "brief-heading", label: "Brief", level: 1 },
-    { id: "timeline-heading", label: "History", level: 1 },
+    ...(issue.description.trim()
+      ? [{ id: "brief-heading", label: "Brief", level: 1 }]
+      : []),
+    ...(issue.timeline.length
+      ? [{ id: "timeline-heading", label: "History", level: 1 }]
+      : []),
     ...timelineRows(issue.timeline).map((row, index) => ({
       id: rowId(row, index),
       label:
