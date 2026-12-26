@@ -474,3 +474,80 @@ def exercise_household_invite():
 
 
 exercise_household_invite()
+
+
+def exercise_passkey_authentication():
+    from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
+
+    # default-authentication-flow links to the passkey flow and preserves the
+    # application query string.
+    browser = Client(HTTP_HOST="localhost")
+    default_url = reverse(
+        "authentik_api:flow-executor",
+        kwargs={"flow_slug": "default-authentication-flow"},
+    )
+    ident = advance(
+        browser,
+        browser.get(default_url + "?query=next%3D%2Fapplication%2Fo%2Fauthorize%2F"),
+    )
+    assert ident["component"] == "ak-stage-identification", ident
+    assert ident["passwordless_url"].startswith(
+        "/if/flow/factory-passkey-authentication/"
+    )
+
+    passkey_url = reverse(
+        "authentik_api:flow-executor",
+        kwargs={"flow_slug": "factory-passkey-authentication"},
+    )
+
+    def attempt(user):
+        device = WebAuthnDevice.objects.create(
+            user=user,
+            name="Passkey",
+            confirmed=True,
+            credential_id=f"cred-{user.username}",
+            public_key="pub",
+            rp_id="localhost",
+        )
+        client = Client(HTTP_HOST="localhost")
+        challenge = advance(client, client.get(passkey_url))
+        assert challenge["component"] == "ak-stage-authenticator-validate", challenge
+        (webauthn_challenge,) = challenge["device_challenges"]
+        assert webauthn_challenge["device_class"] == "webauthn"
+        assert webauthn_challenge["challenge"]["userVerification"] == "required"
+        with patch(
+            "authentik.stages.authenticator_validate.stage.validate_challenge_webauthn",
+            return_value=device,
+        ):
+            response = client.post(
+                passkey_url,
+                {
+                    "component": challenge["component"],
+                    "webauthn": {"id": device.credential_id},
+                },
+                content_type="application/json",
+            )
+            return advance(client, response)
+
+    # A household account signs in with its passkey.
+    household_user = User.objects.create_user(
+        username="passkey-household", email="passkey-household@example.org"
+    )
+    household_user.groups.add(Group.objects.get(name="household"))
+    result = attempt(household_user)
+    assert result["component"] == "xak-flow-redirect", result
+    assert sessions("passkey-household") == 1
+
+    # An account with a Discord server group is denied so server sync stays on
+    # Discord sign-in.
+    discord_user = User.objects.create_user(
+        username="passkey-discord", email="passkey-discord@example.org"
+    )
+    discord_user.groups.add(Group.objects.get(name="discord-1501965852042330302"))
+    denied = attempt(discord_user)
+    assert denied["component"] == "ak-stage-access-denied", denied
+    assert "Sign in with Discord" in denied["error_message"]
+    assert sessions("passkey-discord") == 0
+
+
+exercise_passkey_authentication()

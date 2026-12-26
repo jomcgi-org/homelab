@@ -59,7 +59,9 @@ To add a person, invite their email
    **Fixed data** to `{"household_email": "<their email>"}`.
 2. Ask them to open home.jomcgi.dev and sign in with Google, Discord or
    GitHub, using that verified email. After they set up a passkey or a TOTP code,
-   Authentik adds them to `household` and deletes the invitation.
+   Authentik adds them to `household` and deletes the invitation. On later
+   sign-ins, someone with an enrolled passkey can also choose **Use a security
+   key** on the Authentik login page.
 3. On their phone, open **Heating** and add it to the home screen.
    Profile → **Dashboard** sets it as their default.
 

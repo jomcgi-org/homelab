@@ -205,8 +205,12 @@ def test_client_contract(entries, client_id):
 
 
 def test_mesh_operator_claims_use_openid(entries):
-    assert clients(entries)["factory-session-mesh"]["include_claims_in_id_token"] is True
-    (claims,) = [e["attrs"] for e in of(entries, MAPPING) if e.get("id") == "mesh-claims"]
+    assert (
+        clients(entries)["factory-session-mesh"]["include_claims_in_id_token"] is True
+    )
+    (claims,) = [
+        e["attrs"] for e in of(entries, MAPPING) if e.get("id") == "mesh-claims"
+    ]
     assert claims["scope_name"] == "openid"
     user = SimpleNamespace(groups=Mock())
     user.groups.all.return_value = [SimpleNamespace(name="factory-operators")]
@@ -244,13 +248,22 @@ def test_each_sign_in_asks_for_a_second_factor(entries):
     assert set(stages) == {
         "default-authentication-mfa-validation",
         "factory-social-mfa",
+        "factory-passkey-validate",
     }
-    for attrs in stages.values():
+    for name in ("default-authentication-mfa-validation", "factory-social-mfa"):
+        attrs = stages[name]
         # Authentik's own default is `skip`, which lets an account with no
         # device through. Another key, such as last_auth_threshold, can skip
         # it too.
         assert set(attrs) == {"not_configured_action", "configuration_stages"}
         assert attrs["not_configured_action"] == "configure"
+    # Passkey sign-in requires a registered WebAuthn credential with user
+    # verification (possession + biometric/PIN) and never skips or enrols.
+    assert stages["factory-passkey-validate"] == {
+        "device_classes": ["webauthn"],
+        "not_configured_action": "deny",
+        "webauthn_user_verification": "required",
+    }
 
 
 def test_the_blueprints_leave_the_defaults_of_authentik_alone(entries):
@@ -294,5 +307,74 @@ def test_a_password_or_a_known_source_starts_each_sign_in(entries):
     }
     assert sources == {"github", "google", "discord"}
     (stage,) = of(entries, "authentik_stages_identification.identificationstage")
-    # Another key, such as passwordless_flow, adds a way around the password.
-    assert set(stage["attrs"]) == {"sources", "show_source_labels"}
+    assert set(stage["attrs"]) == {
+        "sources",
+        "show_source_labels",
+        "passwordless_flow",
+    }
+    flow_ref = stage["attrs"]["passwordless_flow"]
+    assert flow_ref.tag == "!Find"
+    model, lookup = flow_ref.value
+    assert (model.value, [part.value for part in lookup.value]) == (
+        "authentik_flows.flow",
+        ["slug", "factory-passkey-authentication"],
+    )
+
+
+def test_passkey_flow_requires_uv_and_blocks_discord_server_groups(entries):
+    by_id = {e["id"]: e for e in entries if "id" in e}
+    flow = by_id["passkey-authentication"]
+    assert flow["identifiers"] == {"slug": "factory-passkey-authentication"}
+    assert flow["attrs"]["designation"] == "authentication"
+    assert flow["attrs"]["authentication"] == "require_unauthenticated"
+
+    stage_bindings = sorted(
+        (
+            e
+            for e in of(entries, "authentik_flows.flowstagebinding")
+            if e["identifiers"]["target"].value == "passkey-authentication"
+        ),
+        key=lambda e: int(e["identifiers"]["order"]),
+    )
+    assert [b["identifiers"]["stage"].value for b in stage_bindings] == [
+        "passkey-validate",
+        "passkey-deny-discord-sync",
+        "passkey-login",
+    ]
+    deny_binding = by_id["passkey-deny-discord-sync-binding"]
+    assert deny_binding["attrs"] == {
+        "evaluate_on_plan": False,
+        "re_evaluate_policies": True,
+    }
+    (policy_binding,) = [
+        e
+        for e in of(entries, "authentik_policies.policybinding")
+        if e["identifiers"]["target"].value == "passkey-deny-discord-sync-binding"
+    ]
+    assert policy_binding["identifiers"]["policy"].value == (
+        "passkey-requires-discord-sync"
+    )
+    assert policy_binding["attrs"]["enabled"] is True
+    assert policy_binding["attrs"]["negate"] is False
+    # Fail closed if the policy raises.
+    assert policy_binding["attrs"]["failure_result"] is True
+    assert by_id["passkey-login"]["attrs"] == {"session_duration": "seconds=0"}
+
+    expression = by_id["passkey-requires-discord-sync"]["attrs"]["expression"]
+
+    def denied(user):
+        context = {"request": SimpleNamespace(context={"pending_user": user})}
+        exec("def evaluate():\n" + indent(expression, "    "), context)
+        return context["evaluate"]()
+
+    assert denied(None) is True
+    assert denied(SimpleNamespace(pk=None)) is True
+    discord_user = Mock(pk=5)
+    discord_user.groups.filter.return_value.exists.return_value = True
+    assert denied(discord_user) is True
+    discord_user.groups.filter.assert_called_with(
+        attributes__has_key="discord_server_id"
+    )
+    household_user = Mock(pk=6)
+    household_user.groups.filter.return_value.exists.return_value = False
+    assert denied(household_user) is False
