@@ -658,8 +658,10 @@ The value of a column or a bar fades in at the end of its growth.
   have no group, so there the first 100 bars grow, and each later one is there. The
   values after the first 99 of ranked bars are there too.
 - **Touch.** A press or a key on the plot ends the draw, and then it gets its
-  answer. A mouse that only moves does not end the draw, and the peek starts after
-  it. A sort ends the draw of its table.
+  answer. A tap, a click and a sideways drag are a press. A finger that lands and
+  scrolls the page is no press, so a chart that waits or draws keeps its draw. A
+  mouse that only moves does not end the draw, and the peek starts after it. A
+  sort ends the draw of its table.
 - **Still.** With less motion asked and at each other level nothing draws. Paper
   ends each draw, and a chart that waits does not draw after it.
 
