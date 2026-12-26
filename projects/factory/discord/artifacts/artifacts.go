@@ -26,16 +26,20 @@ const MaxBytes = 2 << 20
 // maxList caps one list answer.
 const maxList = 200
 
+const svgType = "image/svg+xml"
+
 // contentTypes maps each allowed extension to the type the object is stored
 // with. The type comes from the extension only, never from the caller.
 // Markdown is stored as plain text: every browser shows it, none renders it.
+// put stores no new SVG file. The type is here so that a call can still name an
+// old one.
 var contentTypes = map[string]string{
 	".html": "text/html; charset=utf-8",
 	".md":   "text/plain; charset=utf-8",
 	".txt":  "text/plain; charset=utf-8",
 	".csv":  "text/csv; charset=utf-8",
 	".json": "application/json",
-	".svg":  "image/svg+xml",
+	".svg":  svgType,
 	".png":  "image/png",
 }
 
@@ -89,6 +93,9 @@ func (s *Store) prefix(p turnplace.Place) (string, error) {
 	return p.Prefix(), nil
 }
 
+// errExtension refuses a path with an extension that put does not store.
+var errExtension = &ParamError{"path", "extension must be one of .html .md .txt .csv .json .png"}
+
 // CleanPath validates a relative artifact path and returns its content type.
 func CleanPath(p string) (string, error) {
 	if len(p) == 0 || len(p) > 200 {
@@ -105,7 +112,7 @@ func CleanPath(p string) (string, error) {
 	}
 	ct, ok := contentTypes[strings.ToLower(path.Ext(p))]
 	if !ok {
-		return "", &ParamError{"path", "extension must be one of .html .md .txt .csv .json .svg .png"}
+		return "", errExtension
 	}
 	return ct, nil
 }
@@ -178,6 +185,9 @@ func (s *Store) Put(ctx context.Context, p turnplace.Place, a PutArgs) (PutResul
 	ct, err := CleanPath(a.Path)
 	if err != nil {
 		return PutResult{}, err
+	}
+	if ct == svgType {
+		return PutResult{}, errExtension
 	}
 	var body []byte
 	switch a.Encoding {
