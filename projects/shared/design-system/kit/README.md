@@ -38,8 +38,8 @@ BuildBuddy with `ci test -- //projects/shared/design-system/kit/...`.
 ## Freeze
 
 The artifact service serves a copy of the built kit under a version name. The
-version now is `house-3`: the build of the kit at the commit that added it, and
-the test of the copy proved it there. No file of `house-3` follows the kit.
+version now is `house-3`: the build of the kit at the commit that added it. No
+file of `house-3` follows the kit.
 
 | Frozen file | Copy of |
 | --- | --- |
@@ -52,10 +52,10 @@ The upload to the store is final: its Job never replaces a stored name. So never
 edit a file of `house-3`, and never format one. A change of the kit reaches an
 artifact page only as `house-4`.
 
-`//projects/factory/discord/artifacts:frozen_copy_test` compares the three byte
-copies with the build. It has this text: "house-3 is frozen. If you changed the
-kit after the freeze, remove this test: the hash pins hold the copy." So the first
-change of the built kit after the freeze removes the test.
+A test of the copy compared the three byte copies with the build, and it proved
+`house-3` at the commit of the freeze. The first later change of the kit removed
+that test. The hash pins hold the copies now: `FROZEN` in `sri_test.py`, the two
+constants of the lint and `TestTheWordsOfHouse3AreFrozen` (steps 5 and 6).
 
 To make the copies:
 
@@ -72,7 +72,11 @@ To make the copies:
    tags of each of the five pages.
 6. Write the hash of the words file into `TestTheWordsOfHouse3AreFrozen` in
    `projects/factory/discord/artifacts/artifacts_test.go`.
-7. Run `ci test -- //projects/factory/discord/... //projects/shared/design-system/kit/...`.
+7. For a new version, add a test of the copy in
+   `projects/factory/discord/artifacts/BUILD`: the three files are equal to the
+   outputs of `:kit`, byte for byte. Give that package the visibility of `:kit`.
+   The first change of the built kit after the freeze removes the test.
+8. Run `ci test -- //projects/factory/discord/... //projects/shared/design-system/kit/...`.
 
 A new version also needs its two names in `projects/factory/discord/libs/libs.bzl`
 and in `projects/factory/discord/libs/BUILD`, and its number in the lint and the
