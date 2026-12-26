@@ -122,6 +122,14 @@ function showAgain(earlier: Press["before"]) {
   if (i === undefined) release();
   else show(earlier!.chart, i, earlier!.held);
 }
+/** Takes the answer of the page away for a drag in a part that draws its own.
+ * Returns what gives it back. */
+export function takeTurn() {
+  const before = answer ?? guest;
+  release();
+  dismiss();
+  return () => showAgain(before);
+}
 /** Ends the press with no tap. A drag gives back the answer before it. */
 function end() {
   if (!press) return;
@@ -362,18 +370,19 @@ function answerWith(frame: HTMLElement) {
   if (!count) listen();
   count += 1;
   change();
-  marks.observe(frame, {
-    attributes: true,
-    characterData: true,
-    childList: true,
-    subtree: true,
-  });
+  const all = { characterData: true, childList: true, subtree: true };
+  marks.observe(frame, { ...all, attributes: true });
+  // The claim names the plot, and it can change alone.
+  const claim = frame.closest(".figure")?.querySelector(".claim");
+  if (claim) marks.observe(claim, all);
   size.observe(area);
   return () => {
     marks.disconnect();
     size.disconnect();
     own.abort();
     if (press?.chart === chart) press = undefined;
+    // A drag in another part can still give an answer back.
+    chart.drawing = () => undefined;
     forget(chart);
     count -= 1;
     if (count) return;
@@ -421,10 +430,17 @@ export function useTurn<Now extends { held: boolean }>(
 ) {
   useLayoutEffect(() => {
     if (!now) return;
+    // A peek can come late, after a hold in another part.
+    if (!now.held && isHeld()) {
+      show(undefined);
+      return;
+    }
     const own: Guest = {
       held: now.held,
       clear: () => show(undefined),
-      again: () => show(now),
+      // A new object, because React can still have `now` when a drag ends in the
+      // frame of its start. The part must take its turn again then.
+      again: () => show({ ...now }),
     };
     release();
     dismiss();

@@ -288,7 +288,7 @@ const held = useRef<string>(undefined);
     held.current = id;
     setLinks(new Map());
     if (id === undefined) return;
-    const names = await readLinks(id);
+    const names = await readLinks(id).catch(() => []);
     if (held.current === id) setLinks(new Map([[id, names]]));
   }}
 />;
@@ -314,6 +314,10 @@ sequenceDiagram
   release. A peek does not call it.
 - **The room.** With `links` the answer has room for the row, before and after the
   links come. With no `links` it has no such room.
+- **A new hold.** The lines draw at the start of each hold, also at a second hold of
+  the same item. New data with the same links draws nothing again, and the row
+  stays where the reader put it.
+- **A narrow phone.** On a page 320 px wide, "12 of 40 linked" can break its line.
 
 ## Callout
 
@@ -520,9 +524,14 @@ release. The app calls nothing. The part needs two things in `chart`:
 - **Bars in a table.** They are the table, so they do not answer.
 - **With a `UnitPlot`.** The charts and the unit plots of a page share one answer.
   A hold in one part, also by a key, releases the hold of another part. While a
-  part holds, no part peeks, and one live region speaks. A drag that the browser
-  cancels gives the held square back, with its thread. `useTurn` in
-  `src/answers.ts` is the turn of a part that draws its own answers.
+  part holds, no part peeks, and one live region speaks. A finger that slides over
+  a unit plot peeks, so the slide first releases the hold. When the browser takes a
+  drag in one of the parts, the answer before it comes back, and a held square has
+  its thread again. `useTurn` and `takeTurn` in `src/answers.ts` are the turn of a
+  part that draws its own answers.
+- **In a modal dialog.** The live region of the charts is in `body`, which is inert
+  behind a modal `dialog`. So a held answer of a chart in such a dialog is not
+  spoken.
 - **Not here.** A line with a range, and small multiples.
 
 ## Rows and the sheet

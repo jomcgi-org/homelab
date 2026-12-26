@@ -15,7 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { isHeld, useTurn } from "./answers.ts";
+import { isHeld, takeTurn, useTurn } from "./answers.ts";
 import { useBuilt, useDraw } from "./draw.ts";
 import { type RootProps, rootProps } from "./root.ts";
 import { type StateKey, WORDS } from "./states.ts";
@@ -238,7 +238,9 @@ interface Press {
   id: number;
   x: number;
   y: number;
-  isDrag: boolean;
+  /** Gives back the answer before the slide. A press that does not slide has
+   * none. */
+  back?: () => void;
 }
 
 /** Whether the event is in a modal dialog that covers the plot. */
@@ -315,7 +317,9 @@ function Chart({
   useTurn(now, show);
   const answerWith = (i: number, held: boolean) => {
     const { id } = items[i]!;
-    if (now?.id !== id || now.held !== held) setNow({ i, id, held });
+    setNow((old) =>
+      old?.id === id && old.held === held ? old : { i, id, held },
+    );
   };
 
   const places = useMemo(
@@ -349,6 +353,8 @@ function Chart({
   const press = useRef<Press>(undefined);
   /** A scroll of the page that this plot started. */
   const isMoving = useRef(false);
+  /** The last press stopped it. */
+  const isStopped = useRef(false);
 
   /** The item at a pointer, or the nearest one. */
   const itemOf = (event: PointerEvent) => {
@@ -395,18 +401,25 @@ function Chart({
       document.addEventListener(type, listener as (event: Event) => void, {
         signal: off.signal,
       });
-    on("pointerdown", () => {
+    on<globalThis.PointerEvent>("pointerdown", ({ pointerType }) => {
       clearTimeout(later.current);
-      // A finger on the page stops its scroll.
-      if (isMoving.current) scrollBy({ behavior: "instant" });
+      // A finger on the page stops its scroll. A mouse stops none.
+      isStopped.current = isMoving.current && pointerType !== "mouse";
+      if (!isStopped.current) return;
+      scrollBy({ behavior: "instant" });
       isMoving.current = false;
     });
     on("pointerup", (event) => {
       press.current = undefined;
       const own = chart.current!;
       // The path says where the press was, also when its target left the page.
-      if (event.composedPath().includes(own) || isBehind(own, event)) return;
-      release();
+      const path = event.composedPath();
+      if (path.includes(own)) {
+        // The plot looks after its own presses. After one beside it, such as on
+        // the key, the move to a held answer goes on.
+        if (isStopped.current && !path.includes(plot.current!))
+          later.current = setTimeout(() => told.current && see(), LATE);
+      } else if (!isBehind(own, event)) release();
     });
     on<globalThis.KeyboardEvent>("keydown", (event) => {
       const own = chart.current!;
@@ -415,6 +428,8 @@ function Chart({
       // A dialog around the plot stays open.
       event.preventDefault();
       release();
+      // The rest of a slide shows nothing.
+      if (press.current?.back) press.current = undefined;
       // The link and the cross leave the page.
       if (own.contains(document.activeElement)) focusPlot();
     });
@@ -431,7 +446,7 @@ function Chart({
       const since = event.timeStamp - (scroller.current?.moved() ?? -STILL);
       if (event.pointerType !== "mouse" && since <= STILL) return;
       const { pointerId: id, clientX: x, clientY: y } = event;
-      press.current = { id, x, y, isDrag: false };
+      press.current = { id, x, y };
     },
     onPointerMove: (event: PointerEvent) => {
       if (event.pointerType === "mouse") {
@@ -444,24 +459,33 @@ function Chart({
       if (own?.id !== event.pointerId) return;
       const across = Math.abs(event.clientX - own.x);
       // In a grid that scrolls, a sideways drag is the scroll of the browser.
-      if (across > DRAG && across > Math.abs(event.clientY - own.y))
-        own.isDrag = !grid.scrolls;
-      if (own.isDrag) answerWith(itemOf(event), false);
+      if (
+        !grid.scrolls &&
+        across > DRAG &&
+        across > Math.abs(event.clientY - own.y)
+      )
+        own.back ??= takeTurn();
+      if (own.back) answerWith(itemOf(event), false);
     },
     onPointerUp: (event: PointerEvent) => {
       const own = press.current;
       if (own?.id !== event.pointerId) return;
       press.current = undefined;
       const i = itemOf(event);
-      if (now?.held && now.i === i && !own.isDrag) return release();
+      if (now?.held && now.i === i && !own.back) return release();
       answerWith(i, true);
       scroller.current?.keep(i);
-      later.current = setTimeout(see, own.isDrag ? 0 : LATE);
+      later.current = setTimeout(see, own.back ? 0 : LATE);
     },
-    // The browser took the finger, to scroll the page or the grid.
-    onPointerCancel: () => {
+    // The browser took the finger, for a scroll or a pinch. A slide gives back
+    // the answer before it.
+    onPointerCancel: (event: PointerEvent) => {
+      const own = press.current;
+      if (own?.id !== event.pointerId) return;
       press.current = undefined;
-      if (now) answerWith(now.i, true);
+      if (!own.back) return;
+      release();
+      own.back();
     },
     onPointerLeave: (event: PointerEvent) => {
       if (event.pointerType === "mouse" && !now?.held) release();
@@ -674,16 +698,28 @@ interface Thread extends Now {
 /** The lines of a thread. Those of a hold stay in the page after it, so that its
  * end can fade. */
 function Threads({ grid, thread }: { grid: Grid; thread: Thread | undefined }) {
-  const last = useRef<Thread>(undefined);
+  const last = useRef<{
+    /** The thread that shows, or the one of the hold that ended. */
+    shown?: Thread | undefined;
+    isOver: boolean;
+    /** How many threads there were. */
+    count: number;
+  }>({ isOver: true, count: 0 });
+  const { shown: before, isOver } = last.current;
+  // A second hold of the same item is a new thread.
+  const isNew =
+    thread &&
+    (isOver || before?.id !== thread.id || before.held !== thread.held);
+  const count = last.current.count + (isNew ? 1 : 0);
+  const shown = thread ?? (before?.held ? before : undefined);
   useLayoutEffect(() => {
-    if (thread) last.current = thread.held ? thread : undefined;
+    last.current = { shown, isOver: !thread, count };
   });
-  const shown = thread ?? last.current;
   if (!shown) return null;
   return (
     <g
       // A new thread draws, and does not fade in from the last one.
-      key={`${shown.id} ${shown.held}`}
+      key={count}
       className="chart-lines"
       data-held={shown.held || undefined}
       data-off={!thread || undefined}
@@ -854,12 +890,15 @@ function Row({
 }) {
   const row = useRef<HTMLDivElement>(null);
   const self = useRef<HTMLSpanElement>(null);
-  // A long row opens with the item itself in its middle.
+  const places = [at, ...near];
+  const ids = places.map((i) => items[i]!.id).join("\n");
+  // A long row opens with the item itself in its middle, and new data with the
+  // same items leaves it where the reader put it.
   useLayoutEffect(() => {
     const { offsetLeft, offsetWidth } = self.current!;
     row.current!.scrollLeft =
       offsetLeft + (offsetWidth - row.current!.clientWidth) / 2;
-  }, [at, near]);
+  }, [ids]);
   // A browser leaves a button that is half in view where it is. A press also gives
   // the focus, and a button must not move under a pointer.
   const show = ({ target }: FocusEvent<HTMLDivElement>) => {
@@ -879,7 +918,7 @@ function Row({
       ref={row}
       onFocus={show}
     >
-      {[at, ...near]
+      {places
         .sort((a, b) => a - b)
         .map((i) => {
           const item = items[i]!;
