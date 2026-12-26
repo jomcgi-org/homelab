@@ -503,6 +503,14 @@ func TestAnOldSVGFileCanBeListedAndDeleted(t *testing.T) {
 	}
 }
 
+func TestOnlyDeleteNamesAnOldSVGFile(t *testing.T) {
+	for _, tool := range Tools {
+		if names := strings.Contains(string(tool.InputSchema), ".svg"); names != (tool.Name == "delete") {
+			t.Errorf("%s: its schema names .svg: %v", tool.Name, names)
+		}
+	}
+}
+
 func TestContentTypeComesFromTheExtension(t *testing.T) {
 	for p, want := range map[string]string{
 		"a.md": "text/plain; charset=utf-8", "A.HTML": "text/html; charset=utf-8",
