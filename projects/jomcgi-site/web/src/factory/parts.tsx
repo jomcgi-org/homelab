@@ -19,11 +19,14 @@ export type Actions = {
   open: (link: HTMLAnchorElement) => void;
   /** Reads the snapshot again, for records that did not load. */
   reload: () => void;
+  /** Reads the record of one issue. Nothing when it does not load. */
+  record: (key: string, signal: AbortSignal) => Promise<Issue | null>;
 };
 export const ActionsContext = createContext<Actions>({
   go: () => {},
   open: () => {},
   reload: () => {},
+  record: () => Promise.resolve(null),
 });
 export const useActions = () => useContext(ActionsContext);
 

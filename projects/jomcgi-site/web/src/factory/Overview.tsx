@@ -1,4 +1,4 @@
-import { Fragment, useEffect, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, type ReactNode } from "react";
 import {
   type Action,
   Count,
@@ -58,8 +58,10 @@ import {
   meaning,
   type Age,
   type Counts,
+  type Finding,
 } from "./overview-text";
 import { kitStates, stateInText, stateWord } from "./states";
+import { useThread } from "./thread";
 import { wayCandidates, wayOf } from "./way";
 import { results, tally, workHref } from "./work";
 import "./overview.css";
@@ -169,6 +171,49 @@ const IssueRows = ({
   </Rows>
 );
 
+const issueNoun = { one: "issue", many: "issues" };
+/** One square for each issue with a known state. A held issue shows a line to
+ * each published issue that it names. */
+function IssuePlot({
+  index,
+  share,
+}: {
+  index: readonly Entry[];
+  share: Finding;
+}) {
+  const { links, onHold } = useThread(index);
+  // The links of a hold change no square.
+  const { items, states } = useMemo(() => {
+    const known = index.filter((entry) => entry.state);
+    return {
+      items: known.map((entry) => ({
+        id: entry.issueKey,
+        state: kitStates[entry.state!],
+        title: entry.title ?? "",
+        href: paths.issue(entry.issueKey),
+        facts: squareFacts(entry),
+      })),
+      states: keyStates
+        .filter((state) => known.some((entry) => entry.state === state))
+        .map((state) => ({ state: kitStates[state], name: stateWord(state) })),
+    };
+  }, [index]);
+  return (
+    <UnitPlot
+      claim={
+        <>
+          <b>{share.lead}</b>
+          {share.rest}
+        </>
+      }
+      source={meaning(index)}
+      hint={plotHint}
+      noun={issueNoun}
+      {...{ items, states, links, onHold }}
+    />
+  );
+}
+
 /** The two ways on from the first screen. */
 const waysOn: readonly [Action, Action] = [
   { name: "Explore the work", href: paths.work },
@@ -207,7 +252,6 @@ export function StoryPage({
   const age = ageOf(snapshot);
   // Every count on this page comes from the one index, so they agree.
   const counts = countsOf(index);
-  const known = index.filter((entry) => entry.state);
   const newest = results(snapshot, { words: "", sort: "active" });
   const open = newest.filter(isOpen);
   const latest = newest.filter((entry) => entry.state === "Shipped");
@@ -248,32 +292,9 @@ export function StoryPage({
           actions={waysOn}
         />
         <UnreadNotice unread={counts.unread} />
-        {known.length > 0 && (
+        {counts.total > 0 && (
           <div className="overview-proof">
-            <UnitPlot
-              claim={
-                <>
-                  <b>{share.lead}</b>
-                  {share.rest}
-                </>
-              }
-              source={meaning(index)}
-              hint={plotHint}
-              items={known.map((entry) => ({
-                id: entry.issueKey,
-                state: kitStates[entry.state!],
-                title: entry.title ?? "",
-                href: paths.issue(entry.issueKey),
-                facts: squareFacts(entry),
-              }))}
-              states={keyStates
-                .filter((state) => known.some((entry) => entry.state === state))
-                .map((state) => ({
-                  state: kitStates[state],
-                  name: stateWord(state),
-                }))}
-              noun={{ one: "issue", many: "issues" }}
-            />
+            <IssuePlot index={index} share={share} />
             <StateLists entries={index} />
           </div>
         )}

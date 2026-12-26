@@ -623,7 +623,9 @@ snapshot. When that event is more than 48 hours old, no page says "now".
   square for each issue), what is in work, the way of one issue from its
   opening to its merge, the merges of each week, and the latest shipped issues.
   Code makes each sentence from the data. The way is of the newest issue with
-  three steps or more; with none, that part is absent.
+  three steps or more; with none, that part is absent. A held square shows a line
+  to each published issue that its brief, or the reason that it stopped, names.
+  `web/src/factory/thread.ts` reads the keys in that text and nothing else of it.
 - **Work.** One list of issues at a time, under the count of the work in
   progress. The states, the search, the order and a line with the count and the
   filters in words stay in view while the list scrolls. `/` goes to the search,
@@ -667,7 +669,9 @@ flowchart LR
 The reader uses `projects/factory-storyboard/schema` and polls each minute.
 The story's `issues` index lists every published issue with its state and
 dates, so the Work page reads three objects. The Overview also reads up to
-eight shipped issues, to find one with a whole history. An issue page reads its
+eight shipped issues, to find one with a whole history, and the record of the
+issue that the reader holds in the unit plot. That read has one try. When it
+fails, the plot shows no links and no message. An issue page reads its
 own record and transcripts. A snapshot without the index makes the
 reader read every issue object. The publisher writes the index (HOME-1377).
 A site build from before the index rejects that story (see "Rollback"

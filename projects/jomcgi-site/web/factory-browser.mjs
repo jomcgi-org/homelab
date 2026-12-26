@@ -625,6 +625,79 @@ test("the pace and the way of the overview answer, one at a time", async () => {
     });
 });
 
+test("a held issue reads its record once, and shows the issues that it names", async () => {
+  const names = Array.from({ length: 14 }, (_, i) => `DEMO-${700 + i * 5}`);
+  const count = 1400;
+  const text = `Follows ${names.join(", ")}. <img src=x onerror=alert(1)> DEMO-9999`;
+  const files = overviewFiles("old", { count, names: { "DEMO-600": text } });
+  const { issues } = JSON.parse(files.get("/data/factory/manifest.json"));
+  const own = `/data/factory/${issues["DEMO-600"]}`;
+  for (const width of [390, 1360])
+    await visit(
+      "/factory",
+      files,
+      { width },
+      () =>
+        document.querySelector(".foot") && document.fonts.status === "loaded",
+      async (page) => {
+        const reads = [];
+        page.on("request", (request) => {
+          const { pathname } = new URL(request.url());
+          if (pathname.startsWith("/data/factory/objects/"))
+            reads.push(pathname);
+        });
+        const plot = page.locator(PLOT);
+        await plot.scrollIntoViewIfNeeded();
+        await plot.focus();
+        // The ring of a held square gives the size of the grid.
+        await page.keyboard.press("Home");
+        const { x, y } = await page.evaluate((plot) => {
+          const box = document
+            .querySelector(`${plot} svg`)
+            .getBoundingClientRect();
+          const marks = document
+            .querySelector(`${plot} .chart-marks`)
+            .getBoundingClientRect();
+          const ring = document.querySelector(".unit-now");
+          // The ring of the first square is the pitch and 7 px.
+          const pitch = Number(/h(\d+)/.exec(ring.getAttribute("d"))[1]) - 7;
+          const rows = Math.round(marks.height / pitch);
+          return {
+            x: box.left + (Math.floor(599 / rows) + 0.5) * pitch,
+            y: box.top + ((599 % rows) + 0.5) * pitch,
+          };
+        }, PLOT);
+        const high = () =>
+          page.evaluate(() => document.documentElement.scrollHeight);
+        const before = await high();
+        if (width === 390) await page.touchscreen.tap(x, y);
+        else await page.mouse.click(x, y);
+        const answer = page.locator(".unit-answer");
+        assert.match(await answer.innerText(), /DEMO-600/);
+        await page.locator(".unit-line").first().waitFor({ state: "attached" });
+        assert.equal(await page.locator(".unit-line").count(), 12);
+        assert.match(await answer.innerText(), /12 of 14 linked/);
+        assert.equal(await high(), before);
+        assert.equal(reads.filter((path) => path === own).length, 1);
+        assert.doesNotMatch(await page.content(), /onerror|DEMO-9999/);
+        const buttons = page.locator(".unit-links button");
+        const small = await buttons.evaluateAll(
+          (all) =>
+            all.filter((button) => {
+              const { width, height } = button.getBoundingClientRect();
+              return width < 44 || height < 44;
+            }).length,
+        );
+        assert.equal(small, 0);
+        const next = await buttons.nth(1).textContent();
+        await buttons.nth(1).click();
+        assert.equal(await answer.locator("code").textContent(), next);
+        await page.keyboard.press("Escape");
+        assert.equal(await answer.locator("code").count(), 0);
+      },
+    );
+});
+
 test("each figure of the overview draws once, and not with less motion", async () => {
   const through = async (page) => {
     for (const figure of await page.locator(".overview figure").all()) {
