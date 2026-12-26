@@ -5,7 +5,7 @@ factory-auth.jomcgi.dev (served on Gateway/edge's auth-internal HTTPS listener).
 cert-manager mints a self-signed internal CA (Secret/factory-auth-internal-ca)
 and a leaf TLS certificate for factory-auth.jomcgi.dev
 (Secret/factory-auth-internal-tls). The least-privilege Job
-factory-auth-trust-sync copies ca.crt from the CA Secret into:
+factory-auth-trust-sync copies ca.crt from both Secrets into:
   1. ConfigMap/factory-auth-internal-ca in edge (for BackendTLSPolicy below,
      with /data ignored by the edge Application).
   2. ClusterTrustBundle/factory-auth-internal (mounted by in-cluster OIDC
@@ -104,7 +104,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [factory-auth-internal-ca]
+    resourceNames: [factory-auth-internal-ca, factory-auth-internal-tls]
     verbs: [get]
   - apiGroups: [""]
     resources: [configmaps]
@@ -175,10 +175,15 @@ metadata:
   name: factory-auth-trust-sync
   namespace: {{ .Release.Namespace }}
   annotations:
-    # A Job's pod template is immutable; a changed script replaces the Job.
-    argocd.argoproj.io/sync-options: Replace=true,Force=true
+    # Argo CD cannot compare a changed Job, because its pod template is
+    # immutable. It does not compare a hook. Each full sync runs the Job.
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
   backoffLimit: 6
+  # A pod that cannot start never fails the Job, and the open sync would ignore
+  # each new commit.
+  activeDeadlineSeconds: 900
   template:
     metadata:
       labels:

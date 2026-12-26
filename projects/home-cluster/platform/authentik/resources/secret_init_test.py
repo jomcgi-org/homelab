@@ -235,8 +235,9 @@ def test_the_secrets_start_empty_and_keep_their_metadata():
     # would stay as the signing key.
     assert not any({"data", "stringData"} & set(doc) for doc in secrets.values())
     annotations = secrets["authentik-secrets"]["metadata"]["annotations"]
-    options = annotations["argocd.argoproj.io/sync-options"].split(",")
-    assert "Delete=false" in options
+    # `Delete=false` covers only the deletion of the Application.
+    options = annotations["argocd.argoproj.io/sync-options"]
+    assert options == "Prune=false,Delete=false"
     # Argo CD reads a Secret for its own settings only with this label.
     labels = secrets["argocd-authentik-oidc"]["metadata"]["labels"]
     assert labels == {"app.kubernetes.io/part-of": "argocd"}
