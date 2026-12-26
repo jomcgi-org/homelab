@@ -109,9 +109,6 @@
   font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
 }
-.factory .work-lead .facts {
-  margin: 0.25rem 0 0;
-}
 .factory .work-tools {
   position: sticky;
   /* The height of the bar over it. */
