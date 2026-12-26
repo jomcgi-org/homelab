@@ -309,17 +309,25 @@ def test_a_withdrawn_identifier_in_metadata_stops_the_step(field):
     assert store.commits == []
 
 
+def test_a_goal_id_cannot_name_a_withdrawn_session():
+    store = Store()
+    with store.change("story") as story:
+        story["workInProgress"][0]["goalId"] = "demo-build"
+    with pytest.raises(ValueError, match="goalId"):
+        store.withdraw(MERGED)
+    assert not store.commits
+
+
 @pytest.mark.parametrize("withheld", [True, False])
 def test_a_chart_alone_cannot_prove_a_connector_merge(withheld):
     store = Store()
-    before = store.story()["charts"]["issueToMergeHours"]
     with store.change("story") as story:
         story["charts"]["issueToMergeHours"].append({"label": "DEMO-102", "value": 1})
     facts = [fact(900002, "DEMO-102", "DEMO-101")] if withheld else []
     store.withdraw("DEMO-101", facts=facts)
     story, _, issues, _ = store.commits[0]
     assert ("DEMO-102" not in issues) == withheld
-    assert story["charts"]["issueToMergeHours"] == before
+    assert story["charts"]["issueToMergeHours"] == []
 
 
 def test_a_point_of_a_merge_needs_a_kept_issue_with_that_merge():
@@ -329,7 +337,7 @@ def test_a_point_of_a_merge_needs_a_kept_issue_with_that_merge():
         points.append({"label": "PR #900002", "value": 1})
     store.withdraw("DEMO-101")
     # DEMO-102 shows this pull request, but the connector recorded no merge.
-    assert store.commits[0][0]["charts"]["reviewRounds"] == points[:1]
+    assert store.commits[0][0]["charts"]["reviewRounds"] == []
 
 
 ALL = "DEMO-102", "DEMO-103", "DEMO-104", "DEMO-105"
@@ -412,7 +420,7 @@ def test_a_departing_issue_can_share_a_reviewed_pull_request(place, reason):
     assert {"DEMO-102", MERGED}.isdisjoint(store.commits[0][2])
 
 
-@pytest.mark.parametrize("other", ["present", "swapped", "missing"])
+@pytest.mark.parametrize("other", ["present", "swapped", "missing", "unlisted"])
 def test_two_allowed_issues_cannot_use_the_same_review_point(other):
     store = Store()
     merged = store.documents("issues")[MERGED]
@@ -428,6 +436,8 @@ def test_two_allowed_issues_cannot_use_the_same_review_point(other):
         issues[MERGED], sessions["demo-build"] = sessions["demo-build"], issues[MERGED]
     elif other == "missing":
         del store.data[issues[MERGED]]
+    elif other == "unlisted":
+        del store.manifest["issues"][MERGED]
     store.withdraw("DEMO-101", facts=[fact(900004, "DEMO-102", "DEMO-101")])
     assert {"DEMO-102", MERGED}.isdisjoint(store.commits[0][2])
 
