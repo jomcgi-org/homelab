@@ -23,8 +23,8 @@ runners:
   cpu: "4"
   memory: 10Gi
   # Keep 4 pre-unpacked warm standby runners so up to 4 concurrent PR or
-  # merge_group jobs start immediately. Burst to 7 runners on demand.
-  max: 7
+  # merge_group jobs start immediately. Burst to 6 runners on demand (max 3 per worker node).
+  max: 6
   min: 4
   perWorker: 1
   warmWorkers: 4
@@ -226,13 +226,13 @@ tagRefresh:
   activeDeadlineSeconds: 4500
   # Native cold-queue gate (ate-ci-runner 0.7.1): sums live local active runner
   # actors in Substrate with any sibling releases sharing the pool via
-  # Prometheus, allowing a refresh at <= 5 active runners (leaving >= 2 of 7
+  # Prometheus, allowing a refresh at <= 4 active runners (leaving >= 2 of 6
   # slots free alongside the 4 warm standbys), or forcing a refresh once the
   # newest ready tag exceeds 45m or drifts from active workers' sandbox runtime
   # so sustained PR bursts never starve trusted Action Cache freshness.
   coldQueue:
     enabled: true
-    maxIdleRunners: 5
+    maxIdleRunners: 4
     maxTagAge: "45m"
   # Fail closed without starting any maintenance actor unless every node
   # hosting substrate-bazel-rbe has >= 32 GiB free on /var/lib/ate (a refresh
