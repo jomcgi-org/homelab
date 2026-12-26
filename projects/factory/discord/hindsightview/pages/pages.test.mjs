@@ -16,6 +16,7 @@ import {
   BEDS,
   EVENTS,
   GARDEN,
+  KITCHEN,
   MARKET,
   POND,
   ROWING,
@@ -277,7 +278,7 @@ test("a name without an id shows only its memories", async (t) => {
 
   // The store finds a name that has an id.
   await page.getByRole("tab", { name: "Names" }).click();
-  await page.getByRole("button", { name: "Ravi" }).click();
+  await page.getByRole("link", { name: "Ravi" }).click();
   await shows(page, "1 memory with the name “Ravi”.");
   assert.deepEqual(reads().at(-1), ["50", "0", "name-1"]);
 });
@@ -877,7 +878,7 @@ const placeOf = (page) =>
     };
   });
 /** Presses this button of row `n`, and gives the place of that moment. */
-async function pressIn(page, n, name) {
+async function pressIn(page, n, name, role = "button") {
   await page.evaluate(() =>
     addEventListener("click", () => (globalThis.pressedAt = scrollY), {
       capture: true,
@@ -885,11 +886,7 @@ async function pressIn(page, n, name) {
     }),
   );
   const { rows, open } = await placeOf(page);
-  await page
-    .locator(".row:visible")
-    .nth(n)
-    .getByRole("button", { name })
-    .click();
+  await page.locator(".row:visible").nth(n).getByRole(role, { name }).click();
   const scroll = await page.evaluate(() => globalThis.pressedAt);
   return { rows, open, focus: n, scroll };
 }
@@ -925,7 +922,7 @@ test("a reload keeps the place and the words of a search", async (t) => {
   await shows(page, "50 of 122.");
   assert.equal((await placeOf(page)).rows, 50);
   assert.equal(await query(page), "?view=days");
-  await pressIn(page, 0, "#events");
+  await pressIn(page, 0, "#events", "link");
   await shows(page, /^1 memory from #events on 24 December( 2026)?\.$/);
   const day = await query(page);
   assert.match(day, /^\?day=discord%3A\d+%3A2026-12-24$/);
@@ -966,7 +963,7 @@ test("Back and Forward show the same rows and ask for nothing", async (t) => {
   await shows(page, "50 of 122.");
   await press(page, "Show 50 more");
   await shows(page, "100 of 122.");
-  const day = await pressIn(page, 60, /^#/);
+  const day = await pressIn(page, 60, /#/, "link");
   await shows(page, /^\d+ memor(y|ies) from #\w+ on /);
   const other = await readout(page);
   count = asked.length;
@@ -1020,7 +1017,7 @@ test("only a tab, a day, a name and all memories add an entry", async (t) => {
   });
   await adds(0, () => page.getByRole("tab", { name: "Days" }).click());
   await adds(1, async () => {
-    await pressIn(page, 0, "#events");
+    await pressIn(page, 0, "#events", "link");
     await shows(page, /^1 memory from #events on /);
   });
   const all = async () => {
@@ -1213,6 +1210,124 @@ test("the page comes back to its view after a new sign-in", async (t) => {
   await shows(page, "50 of 122.");
   assert.equal(await query(page), "?view=days");
   assert.equal(await page.locator(".callout").count(), 0);
+});
+
+const kitchen = () => `${viewer.kitchen}/${KITCHEN}/`;
+/** The words of each row of Days or Names. */
+const rowWords = (page) =>
+  page.locator(".row:visible").evaluateAll((all) =>
+    all.map((row) => {
+      const text = (part) => row.querySelector(part)?.textContent ?? "";
+      return {
+        tag: text(".row-tag").replace(/ 2026$/, ""),
+        title: text(".row-title"),
+        facts: text(".row-facts").replace(/ 2026$/, ""),
+        href: row.querySelector("a")?.getAttribute("href") ?? null,
+      };
+    }),
+  );
+
+test("a row of Days says when, where and how many", async (t) => {
+  const url = `${kitchen()}?view=days`;
+  await look("days-kinds", url, (page) => shows(page, "Saved on request"));
+  const { page } = await visit(t, url, {
+    viewport: { width: 1360, height: 900 },
+  });
+  await shows(page, "Saved on request");
+  const all = await rowWords(page);
+  assert.deepEqual(
+    all.map(({ tag, title, facts }) => [tag, title, facts]),
+    [
+      ["23 Dec", "#recipes", "2 memories"],
+      ["23 Dec", "#recipes", "1 memory · from the channel history"],
+      ["Saved on request", "#recipes", "1 memory"],
+      ["21 Dec", "#recipes", "1 memory"],
+    ],
+  );
+  for (const tag of await page.locator(".row-tag").all())
+    assert.ok((await tag.boundingBox()).width > 0);
+  // The address refuses the id of the last document, so its row is no link.
+  assert.deepEqual(
+    all.map(({ href }) => Boolean(href)),
+    [true, true, true, false],
+  );
+  assert.equal(await page.locator(".row-line").count(), 1);
+});
+
+test("the address of a row of Days opens its memories", async (t) => {
+  for (const n of [0, 1, 2]) {
+    const { page } = await visit(t, `${kitchen()}?view=days`);
+    await shows(page, "Saved on request");
+    // The words that found the row are no filter of its memories.
+    await page.locator("#q").fill("recipes");
+    await shows(page, "4 rows with “recipes”.");
+    const { href } = (await rowWords(page))[n];
+    await page.locator(".row > a").nth(n).click();
+    await shows(page, /^\d memor(y|ies) (from|saved on request in) #recipes/);
+    const line = await readout(page);
+    const titles = page.locator(".row-title:visible");
+    const texts = await titles.allTextContents();
+    assert.equal(new URL(page.url()).pathname + (await query(page)), href);
+
+    const { page: cold } = await visit(t, new URL(href, page.url()).href);
+    await shows(cold, line);
+    assert.deepEqual(
+      await cold.locator(".row-title:visible").allTextContents(),
+      texts,
+    );
+  }
+});
+
+test("a press with a key belongs to the browser", async (t) => {
+  const { page } = await visit(t, `${member()}?view=days`);
+  await shows(page, "Saved on request");
+  const link = page.locator(".row > a").first();
+  const opened = page.context().waitForEvent("page");
+  await link.click({ modifiers: ["Control"] });
+  await opened;
+  assert.equal(await query(page), "?view=days");
+  assert.equal((await placeOf(page)).rows, 50);
+});
+
+test("no row of Days or Names has the id of a document", async (t) => {
+  const { page } = await visit(t, `${member()}?view=days`);
+  await shows(page, "Saved on request");
+  const { page: all } = await visit(t, `${admin()}?view=days`);
+  await shows(all, "Saved on request");
+  const { page: named } = await visit(t, `${admin()}?view=names`);
+  await shows(named, "41 mentions");
+  for (const one of [page, all, named])
+    for (const words of await one.locator(".row:visible").allInnerTexts())
+      assert.doesNotMatch(words, /discord:|\d{15}/);
+});
+
+test("a row of Names opens the memories with the name", async (t) => {
+  const { page } = await visit(t, `${admin()}?view=names`);
+  await shows(page, "41 mentions");
+  const path = new URL(admin()).pathname;
+  assert.deepEqual(await rowWords(page), [
+    {
+      tag: "Person",
+      title: "Ann",
+      facts: "41 mentions · last 23 December",
+      href: `${path}?name=name-0`,
+    },
+    {
+      tag: "Person",
+      title: "Ravi",
+      facts: "17 mentions",
+      href: `${path}?name=name-1`,
+    },
+    {
+      tag: "Place",
+      title: "south wallThe warm wall behind the shed",
+      facts: "9 mentions · last 23 December",
+      href: `${path}?name=name-2`,
+    },
+  ]);
+  await page.getByRole("link", { name: "south wall" }).click();
+  await shows(page, "1 memory with the name “south wall”.");
+  assert.equal(await query(page), "?name=name-2");
 });
 
 test("the root page asks for its style and nothing else", async (t) => {
