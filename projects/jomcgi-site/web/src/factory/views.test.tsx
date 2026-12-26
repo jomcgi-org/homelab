@@ -384,7 +384,7 @@ it("shows the rows down to the issue a reader returns from, and marks its row", 
 it("keeps issue history in one timeline, with typed PR and session links", async () => {
   const snapshot = await fixtureSnapshot();
   render(<Pages snapshot={snapshot} path="/factory/issues/DEMO-104" />);
-  const timeline = document.querySelector<HTMLElement>(".timeline")!;
+  const timeline = document.querySelector<HTMLElement>(".issue-timeline")!;
   expect(within(timeline).getByText("Issue opened")).toBeDefined();
   expect(
     within(timeline).getByText("Review round 1: Changes requested"),
@@ -933,7 +933,7 @@ it("folds a review's findings and renders them without making HTML", async () =>
       path="/factory/issues/DEMO-104"
     />,
   );
-  const timeline = document.querySelector<HTMLElement>(".timeline")!;
+  const timeline = document.querySelector<HTMLElement>(".issue-timeline")!;
   // Folded, the row names the round and gives the count of findings. The
   // publisher's event text repeats the outcome, so it does not show.
   const fold = within(timeline).getByRole("button", {
@@ -1159,7 +1159,9 @@ it("opens and marks the session a reader returns from", async () => {
     "/factory/issues/DEMO-104",
   );
   render(<Pages snapshot={snapshot} path="/factory/issues/DEMO-104" />);
-  const marked = document.querySelectorAll(".timeline > li[data-current]");
+  const marked = document.querySelectorAll(
+    ".issue-timeline > li[data-current]",
+  );
   expect(marked).toHaveLength(1);
   expect(marked[0]!.getAttribute("data-select")).toBe(
     "session-demo-correction",

@@ -74,7 +74,7 @@ function WorkRow({
     return (
       <li className="work-row work-unread" aria-current={current || undefined}>
         <a href={href} aria-label={`${issueKey}: details did not load`}>
-          <span className="key">{issueKey}</span> Details did not load
+          <span className="issue-key">{issueKey}</span> Details did not load
         </a>
       </li>
     );
