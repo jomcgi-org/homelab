@@ -759,6 +759,26 @@ func TestWakeReconcilesEgressPolicyBeforeResume(t *testing.T) {
 	}
 }
 
+func TestEgressPolicyExpandsClusterDomain(t *testing.T) {
+	base, _ := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	policies, err := parseEgressPolicyMap(`{"coder":{"rules":[{"http":{"hostnames":["roam-broker.roam-broker.svc"],"ports":{"numbers":[8081]}}}]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := base.cfg
+	cfg.ClusterDomain = "homelab.test"
+	cfg.EgressPolicyMap = policies
+	b, err := newBridge(cfg, base.control, base.verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := b.cfg.EgressPolicyMap["coder"].GetRules()[0].GetHttp().GetHostnames()
+	want := []string{"roam-broker.roam-broker.svc.homelab.test", "roam-broker.roam-broker.svc"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("expanded hostnames = %v, want %v", got, want)
+	}
+}
+
 func TestEnsureActorSetsTheEgressPolicyOfAnActorCreatedActive(t *testing.T) {
 	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
 	policies, err := parseEgressPolicyMap(testPolicyMap)

@@ -41,6 +41,9 @@ type Config struct {
 	// EgressPolicyMap holds the egress rules of each actor that EnsureActor
 	// starts from the template of a zone. ATE sets the policy metadata.
 	EgressPolicyMap map[string]*ateapi.EgressPolicy
+	// ClusterDomain is appended to cluster-relative .svc hostnames in
+	// EgressPolicyMap so Substrate matches both short and FQDN service names.
+	ClusterDomain string
 }
 
 type bridge struct {
@@ -101,9 +104,42 @@ func parseEgressPolicyMap(raw string) (map[string]*ateapi.EgressPolicy, error) {
 	return policies, nil
 }
 
+// expandClusterHostnames clones policy and adds "<host>.<domain>" alongside
+// each cluster-relative ".svc" hostname so Substrate matches both forms.
+func expandClusterHostnames(policy *ateapi.EgressPolicy, domain string) *ateapi.EgressPolicy {
+	cloned := proto.Clone(policy).(*ateapi.EgressPolicy)
+	domain = strings.Trim(domain, ".")
+	if domain == "" {
+		return cloned
+	}
+	for _, rule := range cloned.GetRules() {
+		httpRule := rule.GetHttp()
+		if httpRule == nil || len(httpRule.Hostnames) == 0 {
+			continue
+		}
+		var expanded []string
+		for _, host := range httpRule.Hostnames {
+			if strings.HasSuffix(host, ".svc") {
+				fqdn := host + "." + domain
+				if !slices.Contains(expanded, fqdn) {
+					expanded = append(expanded, fqdn)
+				}
+			}
+			if !slices.Contains(expanded, host) {
+				expanded = append(expanded, host)
+			}
+		}
+		httpRule.Hostnames = expanded
+	}
+	return cloned
+}
+
 func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier) (*bridge, error) {
 	if cfg.TenantID == "" {
 		cfg.TenantID = "homelab"
+	}
+	if cfg.ClusterDomain == "" {
+		cfg.ClusterDomain = "cluster.local"
 	}
 	if len(cfg.ZoneMap) == 0 {
 		return nil, fmt.Errorf("an explicit atespace to zone map is required")
@@ -133,6 +169,7 @@ func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier)
 			return nil, fmt.Errorf("each template needs a zone, atespace and name")
 		}
 	}
+	expandedPolicies := make(map[string]*ateapi.EgressPolicy, len(cfg.EgressPolicyMap))
 	for zone, policy := range cfg.EgressPolicyMap {
 		// Only a zone with a template starts actors, so a policy for another
 		// zone would never apply.
@@ -142,7 +179,9 @@ func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier)
 		if len(policy.GetRules()) == 0 {
 			return nil, fmt.Errorf("egress policy for zone %q needs at least one rule", zone)
 		}
+		expandedPolicies[zone] = expandClusterHostnames(policy, cfg.ClusterDomain)
 	}
+	cfg.EgressPolicyMap = expandedPolicies
 	return &bridge{now: time.Now, cfg: cfg, control: control, verifier: verifier, byUID: make(map[string]actor)}, nil
 }
 

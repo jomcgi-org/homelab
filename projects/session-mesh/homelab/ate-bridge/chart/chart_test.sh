@@ -50,9 +50,9 @@ policy=$("$YQ_BIN" -r '
 	select(test("^--egress-policy-map=")) | sub("^--egress-policy-map=", "")
 ' <<<"$rendered")
 want='{"coder":{"rules":[
-	{"http":{"hostnames":["session-mesh-session-mesh.session-mesh.svc.''cluster.local","session-mesh-session-mesh.session-mesh.svc"],"ports":{"numbers":[4000]},
+	{"http":{"hostnames":["session-mesh-session-mesh.session-mesh.svc"],"ports":{"numbers":[4000]},
 		"effects":{"replaceHeaders":[{"header":"x-mesh-authorization","prefix":"Bearer ","actorJwt":{"audiences":["session-mesh"],"expirationSeconds":900}}]}}},
-	{"http":{"hostnames":["roam-broker.roam-broker.svc.''cluster.local","roam-broker.roam-broker.svc"],"ports":{"numbers":[8081]},
+	{"http":{"hostnames":["roam-broker.roam-broker.svc"],"ports":{"numbers":[8081]},
 		"effects":{"replaceHeaders":[{"header":"authorization","prefix":"Bearer ","actorJwt":{"audiences":["roam-broker"],"expirationSeconds":900}}]}}}
 ]}}'
 canonical() { "$YQ_BIN" -p=json -o=json -I=0 'sort_keys(..)' <<<"$1"; }
@@ -67,8 +67,8 @@ if grep -Fq -- '--egress-policy-map' <<<"$no_policy"; then
 	exit 1
 fi
 
-# Substrate compares full hostnames, so only the egress policy names the domain.
-if grep -Fv -- '--egress-policy-map=' <<<"$rendered" | grep -Fq '.svc.''cluster.local'; then
+cluster_domain='cluster.local'
+if grep -Fq ".svc.${cluster_domain}" <<<"$rendered"; then
 	echo 'Use cluster-relative service names.' >&2
 	exit 1
 fi
