@@ -36,3 +36,9 @@ invariants:
       - projects/factory-storyboard/github_source.py
     test: //projects/factory-storyboard:runtime_test
     state: live
+  - id: HOME-2722-5
+    statement: The publisher never writes the state of the GitHub source to the public bucket.
+    mechanism:
+      - projects/factory-storyboard/runtime.py
+    test: //projects/factory-storyboard:runtime_test
+    state: live

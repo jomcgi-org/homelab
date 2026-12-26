@@ -1664,6 +1664,7 @@ def answer(*facts):
 
 
 # invariant: HOME-2722-4
+# invariant: HOME-2722-5
 def test_the_state_stays_private_and_waits_for_the_first_fill(
     monkeypatch, full_cycle, github
 ):
@@ -1704,6 +1705,12 @@ def test_the_state_stays_private_and_waits_for_the_first_fill(
         assert call.kwargs["Bucket"] == "bucket"
         assert "github" not in call.kwargs["Key"]
         assert b"github-writer" not in call.kwargs["Body"]
+    # The mock keeps each call of every cycle, whatever its method.
+    calls = repr(public.mock_calls)
+    assert "Pull request 20" in calls
+    for private in ("github-pulls", "github-writer", "nextRead"):
+        assert private not in calls
+    assert list(github.private.data) == [("private", "github-pulls.json")]
 
 
 def pull(number, key, **changes):
@@ -1791,6 +1798,7 @@ def test_a_later_label_withdraws_the_facts_of_a_pull_request(
     assert "Pull request 20" not in json.dumps(written())
 
 
+# invariant: HOME-2722-5
 @pytest.mark.parametrize(
     "name, value, reason",
     [

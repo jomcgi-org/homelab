@@ -511,6 +511,7 @@ def state_store(boto3):
         return value
 
     bucket = text("STATE_BUCKET")
+    # invariant: HOME-2722-5
     if bucket == os.environ["BUCKET"]:
         raise RuntimeError("STATE_BUCKET is the public bucket")
     return boto3.client(
