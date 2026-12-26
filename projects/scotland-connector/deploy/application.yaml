@@ -12,7 +12,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: scotland-connector
-      targetRevision: 0.374.2
+      targetRevision: 0.387.3
       helm:
         releaseName: scotland-connector
         valueFiles:
