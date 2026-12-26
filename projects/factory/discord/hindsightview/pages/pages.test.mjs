@@ -64,7 +64,20 @@ const admin = () => `${viewer.admin}/admin/${GARDEN}/`;
 const loaded = (page) => shows(page, /seed swap is on/);
 const press = (page, name) => page.getByRole("button", { name }).click();
 const readout = (page) => page.locator("#readout").innerText();
-const rows = (page) => page.locator(".mem-row").count();
+/** The rows of the memories, or of the answers to a question. */
+const memoryRows = (page) => page.locator(".row > details:visible");
+const rows = (page) => memoryRows(page).count();
+const openRow = (page, n) => memoryRows(page).nth(n).locator("summary").click();
+/** The kit writes the state of a part here, and the reason of a failure. */
+const partState = (page, part) =>
+  page.locator(`[data-part="${part}"] .load`).innerText();
+const failure = (page, part) => page.locator(`[data-part="${part}"] .fail`);
+const activeRow = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(".row > details > summary")].indexOf(
+      document.activeElement,
+    ),
+  );
 
 /** Runs these steps while the store fails for these requests. */
 async function withStore(fault, steps) {
@@ -77,10 +90,11 @@ async function withStore(fault, steps) {
 }
 
 /** A page of its own, for a test of what the page does. */
-async function visit(t, url, { change, ...options } = {}) {
+async function visit(t, url, { change, before, ...options } = {}) {
   const context = await browser.newContext(options);
   t.after(() => context.close());
   const page = await context.newPage();
+  await before?.(page);
   const asked = [];
   await page.route("**/api/**", async (route) => {
     const address = new URL(route.request().url());
@@ -99,8 +113,11 @@ test("the style has the values of the house", () => {
   const own = css.replace(/^\/\* kit-block:begin[^]*kit-block:end \*\/$/m, "");
   assert.notEqual(own, css);
   assert.doesNotMatch(own, /#[\da-f]{3,8}\b|\b(?:rgb|hsl|oklch)a?\(/i);
-  // The policy of the pages permits no image of the block.
-  assert.doesNotMatch(css, /url\(|outline: none/);
+  assert.doesNotMatch(own, /url\(|outline: none/);
+  // The policy of the pages permits an image from a file, and no data image.
+  const images = [...css.matchAll(/url\(([^)]*)\)/g)].map(([, at]) => at);
+  assert.ok(images.length);
+  for (const at of images) assert.match(at, /^"mark-[a-z]+\.svg"$/);
 });
 
 test("the root page", async () => {
@@ -118,7 +135,7 @@ test("a server page", async () => {
   });
   await look("server-admin", admin(), async (page) => {
     await loaded(page);
-    await page.getByRole("button", { name: "Details" }).nth(1).click();
+    await openRow(page, 1);
     await shows(page, "document_id");
     await shows(page, /^Stored$/);
   });
@@ -133,14 +150,15 @@ test("a member reads no word and no field of the store", async (t) => {
     assert.doesNotMatch(await page.locator("html").innerText(), words);
   };
   await reads(/seed swap is on/);
-  for (const n of [1, 2, 3])
-    await page.getByRole("button", { name: "Details" }).nth(n).click();
+  for (const n of [1, 2, 3]) await openRow(page, n);
   await reads("Bosun put this together from more than one memory.");
   await reads("Something that Bosun itself said or did.");
-  const facts = await page.locator(".details:visible dt").allInnerTexts();
-  assert.deepEqual(facts, ["Kind", "Kind", "Kind"]);
+  for (const n of [1, 2, 3]) {
+    const facts = memoryRows(page).nth(n).locator("dt");
+    assert.deepEqual(await facts.allInnerTexts(), ["Where", "Kind"]);
+  }
   await page.getByRole("tab", { name: "Days" }).click();
-  await reads(/^24 December( 2026)?$/);
+  await reads(/^24 Dec( 2026)?$/);
   await press(page, "Try a question");
   await reads(/Bosun looks up memories/);
   assert.equal(await page.getByRole("tab", { name: "Names" }).count(), 0);
@@ -151,6 +169,11 @@ test("a search", async () => {
     await loaded(page);
     await page.locator("#q").fill("tomatoes");
     await shows(page, "2 memories with “tomatoes”.");
+  });
+  await look("search-empty", member(), async (page) => {
+    await loaded(page);
+    await page.locator("#q").fill("lanterns");
+    await shows(page, "Clear the search");
   });
 });
 
@@ -226,11 +249,12 @@ test("a name without an id shows only its memories", async (t) => {
         q.get("offset"),
         q.get("entity_id"),
       ]);
-  const named = page
-    .locator(".mem-row")
-    .filter({ has: page.getByRole("button", { name: "greenhouse" }) });
+  const named = memoryRows(page).filter({
+    has: page.locator("button", { hasText: /^greenhouse$/ }),
+  });
   await loaded(page);
   // The list of names does not have this name.
+  await openRow(page, 3);
   await press(page, "greenhouse");
   await shows(
     page,
@@ -298,10 +322,10 @@ test("the store does not answer in time", async () => {
       () => "hang",
       async () => {
         await page.locator("#q").fill("tomatoes");
-        await page.clock.runFor(300);
+        await page.clock.runFor(700);
         await shows(page, "Loading");
-        await page.clock.runFor(14_000);
-        assert.equal(await readout(page), "Loading");
+        await page.clock.runFor(13_600);
+        assert.equal(await partState(page, "memories"), "Loading");
         await page.clock.runFor(1_000);
         await shows(page, "The source did not answer in time.");
       },
@@ -319,9 +343,10 @@ test("a question has a longer time for its answer", async (t) => {
     () => "hang",
     async () => {
       await press(page, "Run");
+      await page.clock.runFor(400);
       await shows(page, "Loading");
-      await page.clock.runFor(34_000);
-      assert.equal(await readout(page), "Loading");
+      await page.clock.runFor(33_600);
+      assert.equal(await partState(page, "answers"), "Loading");
       await page.clock.runFor(1_000);
       await shows(page, "The source did not answer in time.");
     },
@@ -373,7 +398,7 @@ test("the open channels are not known", () =>
     member(ALLOTMENTS),
     async (page) => {
       await shows(page, /does not know which channels are open/);
-      assert.equal(await page.locator("#tools").isVisible(), false);
+      assert.equal(await page.locator("#lists").isVisible(), false);
     },
     { fails: true },
   ));
@@ -421,12 +446,12 @@ test("a question can go again after the seconds of the limit", async (t) => {
     page,
     "Too many questions on this server. Try again in 7 seconds.",
   );
-  const again = page.getByRole("button", { name: "Try again" });
-  assert.equal(await again.isDisabled(), true);
+  const run = page.getByRole("button", { name: "Run" });
+  assert.equal(await run.isDisabled(), true);
   limited = false;
   await page.clock.runFor(7_000);
   await shows(page, /You can ask again now\.$/);
-  await again.click();
+  await run.click();
   await shows(page, "2 memories for “Which tomatoes did well?”.");
 });
 
@@ -442,8 +467,9 @@ test("a failed read of more rows keeps the rows", async () => {
           await press(page, "Show 50 more");
           await shows(
             page,
-            "50 of 239. The next 50 did not load. The source has a fault.",
+            /^The next 50 did not load\. The source has a fault\.$/,
           );
+          await page.getByRole("button", { name: "Try again" }).waitFor();
         },
       );
       assert.equal(await rows(page), 50);
@@ -471,7 +497,6 @@ test("a new try does not send a question that is not in view", async (t) => {
   const { page, asked } = await visit(t, member());
   const count = (list) =>
     asked.filter((address) => address.pathname.endsWith(list)).length;
-  const notice = page.locator("#notice");
   await loaded(page);
   await withStore(
     (path) => /\/(recall|documents)$/.test(path),
@@ -479,11 +504,12 @@ test("a new try does not send a question that is not in view", async (t) => {
       await press(page, "Try a question");
       await page.locator("#q").fill("Which tomatoes did well?");
       await press(page, "Run");
-      await notice.getByText("The source has a fault.").waitFor();
+      const words = "The source has a fault.";
+      await failure(page, "answers").getByText(words).waitFor();
       // A search in the days would hide their rows.
       await page.locator("#q").fill("");
       await page.getByRole("tab", { name: "Days" }).click();
-      await notice.getByText("The source has a fault.").waitFor();
+      await failure(page, "days").getByText(words).waitFor();
     },
   );
   assert.deepEqual([count("/recall"), count("/documents")], [1, 1]);
@@ -491,7 +517,8 @@ test("a new try does not send a question that is not in view", async (t) => {
   await shows(page, "Saved on request");
   assert.deepEqual([count("/recall"), count("/documents")], [1, 2]);
   await page.getByRole("tab", { name: "Memories" }).click();
-  assert.equal(await notice.innerText(), "");
+  assert.equal(await page.locator("#notice").innerText(), "");
+  assert.equal(await page.locator(".fail").count(), 0);
 });
 
 test("an older question does not replace a newer one", async (t) => {
@@ -518,6 +545,344 @@ test("an older question does not replace a newer one", async (t) => {
   await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.equal(await readout(page), "2 memories with “tomatoes”.");
   assert.equal(await rows(page), 2);
+});
+
+test("a memory of 600 letters stands whole in its row", () =>
+  look("long-memory", member(ROWING), (page) =>
+    shows(page, /^The blue boat .* behind the oars\.$/),
+  ));
+
+test("a row says its day, its words, its channel and its kind", async (t) => {
+  const { page } = await visit(t, member());
+  await loaded(page);
+  const texts = (part) =>
+    memoryRows(page)
+      .locator(part)
+      .evaluateAll((all) => all.slice(0, 4).map((one) => one.textContent));
+  assert.deepEqual(
+    (await texts(".row-tag")).map((day) => day.replace(/ 2026$/, "")),
+    ["24 Dec", "23 Dec", "22 Dec", "19 Dec"],
+  );
+  assert.deepEqual(await texts(".row-facts"), [
+    "#events",
+    "#garden · Saved on request",
+    "#events / Seed swap table · By Bosun",
+    "#garden · Summary",
+  ]);
+  assert.equal(
+    (await texts(".row-title"))[2],
+    "Bosun gave Ravi the list of the seeds that nobody took last year.",
+  );
+});
+
+test("a phone shows the field and a row, and keeps the field in view", async (t) => {
+  const phone = { viewport: { width: 390, height: 844 }, hasTouch: true };
+  const box = (page, part) =>
+    page
+      .locator(part)
+      .first()
+      .evaluate((one) => {
+        const { top, bottom, height } = one.getBoundingClientRect();
+        return { top, bottom, height };
+      });
+  const stays = async (page) => {
+    await page.evaluate(() => scrollTo(0, 1500));
+    const { top, height } = await box(page, ".find");
+    assert.equal(top, 0);
+    assert.ok(height <= 120, `${height} px`);
+  };
+  const { page } = await visit(t, member(), phone);
+  await loaded(page);
+  await shows(page, "239 memories.");
+  assert.ok((await box(page, "#q")).bottom <= 844);
+  assert.ok((await box(page, ".row > details")).bottom <= 844);
+  await stays(page);
+
+  // A name without an id brings each button that can stand there.
+  const { page: more } = await visit(t, admin(), phone);
+  await loaded(more);
+  await openRow(more, 3);
+  await press(more, "greenhouse");
+  await shows(more, /^1 with the name “greenhouse”/);
+  for (const name of ["Look further", "All memories"])
+    assert.ok(await more.getByRole("button", { name }).isVisible());
+  // One row gives nothing to scroll.
+  assert.ok((await box(more, ".find")).height <= 120);
+});
+
+test("the browser refuses nothing of a page", async (t) => {
+  for (const url of [member(), admin()]) {
+    const faults = [];
+    const { page } = await visit(t, url, {
+      async before(page) {
+        page.on("pageerror", (error) => faults.push(error.message));
+        page.on("console", (message) => {
+          if (message.type() === "error") faults.push(message.text());
+        });
+        await page.addInitScript(() =>
+          document.addEventListener("securitypolicyviolation", (event) =>
+            console.error(event.effectiveDirective, event.blockedURI),
+          ),
+        );
+      },
+    });
+    await loaded(page);
+    await openRow(page, 0);
+    await page.getByRole("tab", { name: "Days" }).click();
+    await shows(page, "Saved on request");
+    await page.getByRole("tab", { name: "Memories" }).click();
+    const chevron = memoryRows(page).first().locator(".chev");
+    const { width, image } = await chevron.evaluate((one) => ({
+      width: one.getBoundingClientRect().width,
+      image: /url\("([^"]+)"\)/.exec(getComputedStyle(one).maskImage)[1],
+    }));
+    assert.ok(width > 0);
+    assert.equal(image, `${url}_static/mark-chevron.svg`);
+    const file = await page.waitForFunction(
+      (image) => performance.getEntriesByName(image)[0]?.responseStatus,
+      image,
+    );
+    assert.equal(await file.jsonValue(), 200);
+    assert.deepEqual(faults, []);
+  }
+});
+
+test("the keys open the lists and a row", async (t) => {
+  const { page } = await visit(t, admin());
+  await loaded(page);
+  const views = { Memories: "memories", Names: "names", Days: "days" };
+  const open = async (name) => {
+    const tab = page.getByRole("tab", { name, selected: true });
+    assert.equal(
+      await tab.evaluate((one) => one === document.activeElement),
+      true,
+    );
+    assert.deepEqual(
+      await page
+        .locator('[role="tab"]')
+        .evaluateAll((all) => all.map((one) => one.tabIndex).sort()),
+      [-1, -1, 0],
+    );
+    const view = `view-${views[name]}`;
+    assert.equal(await tab.getAttribute("aria-controls"), view);
+    assert.deepEqual(
+      await page
+        .locator('[role="tabpanel"]:visible')
+        .evaluateAll((all) => all.map((one) => one.id)),
+      [view],
+    );
+  };
+  await page.getByRole("tab", { name: "Memories" }).focus();
+  for (const [key, name] of [
+    ["ArrowRight", "Names"],
+    ["ArrowRight", "Days"],
+    ["ArrowRight", "Memories"],
+    ["ArrowLeft", "Days"],
+    ["Home", "Memories"],
+    ["End", "Days"],
+    ["Home", "Memories"],
+  ]) {
+    await page.keyboard.press(key);
+    await open(name);
+  }
+
+  await memoryRows(page).nth(1).locator("summary").focus();
+  for (const isOpen of [true, false]) {
+    await page.keyboard.press("Enter");
+    // A row closes at the end of its move.
+    await page.waitForFunction(
+      (isOpen) => document.activeElement.parentElement.open === isOpen,
+      isOpen,
+    );
+    assert.equal(await activeRow(page), 1);
+  }
+});
+
+test("a row and a tab move, and reduced motion stops each move", async (t) => {
+  /** What moves for each input, and the words of the page at the end. */
+  const moves = async (reducedMotion) => {
+    const { page } = await visit(t, member(), {
+      reducedMotion,
+      before: (page) =>
+        page.addInitScript(() => {
+          globalThis.moved = [];
+          const { animate } = Element.prototype;
+          Element.prototype.animate = function (...all) {
+            moved.push(this.closest(".rows") ? "row" : "page");
+            return animate.apply(this, all);
+          };
+        }),
+    });
+    await loaded(page);
+    await shows(page, "239 memories.");
+    const during = async (steps) => {
+      await page.evaluate(() => void (moved.length = 0));
+      await steps();
+      return page.evaluate(() => [
+        ...new Set(moved),
+        ...(document.getAnimations().length ? ["running"] : []),
+      ]);
+    };
+    const seen = {
+      row: await during(() => openRow(page, 1)),
+      tab: await during(async () => {
+        await page.getByRole("tab", { name: "Days" }).click();
+        await shows(page, "Saved on request");
+        await page.getByRole("tab", { name: "Memories" }).click();
+      }),
+      more: await during(async () => {
+        await press(page, "Show 50 more");
+        await shows(page, "100 of 239.");
+      }),
+      search: await during(async () => {
+        await page.locator("#q").fill("tomatoes");
+        await shows(page, "2 memories with “tomatoes”.");
+      }),
+    };
+    return { seen, words: await page.locator("body").innerText() };
+  };
+  const full = await moves("no-preference");
+  const calm = await moves("reduce");
+  assert.ok(full.seen.row.includes("row"));
+  assert.ok(full.seen.tab.includes("page"));
+  // New rows and the results of a search stand at once.
+  assert.ok(!full.seen.more.includes("row"));
+  assert.ok(!full.seen.search.includes("row"));
+  assert.deepEqual(calm.seen, { row: [], tab: [], more: [], search: [] });
+  assert.equal(calm.words, full.words);
+});
+
+test("the focus goes to the first new row", async (t) => {
+  const { page } = await visit(t, member());
+  await loaded(page);
+  await press(page, "Show 50 more");
+  await shows(page, "100 of 239.");
+  await page.waitForFunction(() => document.activeElement.matches("summary"));
+  assert.equal(await activeRow(page), 50);
+});
+
+test("an empty list has the button that helps", async (t) => {
+  const { page } = await visit(t, member());
+  await loaded(page);
+  await page.locator("#q").fill("lanterns");
+  await shows(page, "No memories with “lanterns”.");
+  await press(page, "Clear the search");
+  await shows(page, "239 memories.");
+  assert.equal(await page.locator("#q").inputValue(), "");
+  assert.equal(await rows(page), 50);
+
+  await page.locator("#kind-select").selectOption("experience");
+  await page.locator("#channel-select").selectOption(POND);
+  await shows(page, "No memories by Bosun from #pond.");
+  await press(page, "All channels");
+  await shows(page, /^\d+ memories by Bosun\.$/);
+  assert.equal(await page.locator("#channel-select").inputValue(), "all");
+});
+
+test("the kinds have the numbers of the store", async (t) => {
+  const { page } = await visit(t, member());
+  await loaded(page);
+  await shows(page, /^239 memories from/);
+  const kinds = page.locator("#kind-select option");
+  const words = (await kinds.allTextContents()).join(", ");
+  const [, ...numbers] =
+    /^All \(239\), Facts \((\d+)\), By Bosun \((\d+)\), Summaries \((\d+)\)$/.exec(
+      words,
+    ) ?? [];
+  assert.equal(
+    numbers.reduce((sum, one) => sum + Number(one), 0),
+    239,
+    words,
+  );
+  await page.locator("#kind-select").selectOption("world");
+  await shows(page, `${numbers[0]} facts.`);
+});
+
+test("one button removes the day and the name", async (t) => {
+  const { page } = await visit(t, admin());
+  await loaded(page);
+  const all = page.getByRole("button", { name: "All memories" });
+  assert.equal(await all.isVisible(), false);
+  await openRow(page, 2);
+  await press(page, "Ravi");
+  await shows(page, "1 memory with the name “Ravi”.");
+  await openRow(page, 0);
+  await press(page, "Show this day");
+  await shows(
+    page,
+    /^1 memory with the name “Ravi” from #events \/ Seed swap table on 22 December( 2026)?\.$/,
+  );
+  await all.click();
+  await shows(page, "240 memories.");
+  assert.equal(await all.isVisible(), false);
+  assert.equal(await rows(page), 50);
+});
+
+test("a new try reads only its part", async (t) => {
+  const { page, asked } = await visit(t, "about:blank");
+  await withStore(
+    (path) => path.endsWith("/stats"),
+    async () => {
+      await page.goto(admin());
+      await shows(page, "The count did not load.");
+      await loaded(page);
+    },
+  );
+  await press(page, "Try again");
+  await shows(page, "240 memories from all channels.");
+  assert.deepEqual(
+    asked.map(({ pathname }) => pathname.split("/").at(-1)).sort(),
+    ["entities", "memories", "stats", "stats"],
+  );
+});
+
+test("a list that loads", () =>
+  look("loading", member(), async (page) => {
+    await loaded(page);
+    await withStore(
+      () => "hang",
+      async () => {
+        await page.locator("#q").fill("seeds");
+        await shows(page, "Loading");
+      },
+    );
+  }));
+
+test("a list says its age after one hour", async (t) => {
+  const { page } = await visit(t, member(), {
+    before: (page) => page.clock.install(),
+  });
+  await loaded(page);
+  await page.clock.fastForward("59:00");
+  assert.equal(await partState(page, "memories"), "");
+  await page.clock.fastForward("02:00");
+  assert.match(await partState(page, "memories"), /^1 h old/);
+});
+
+test("the root page asks for its style and nothing else", async (t) => {
+  for (const url of [viewer.member, viewer.admin, viewer.nobody]) {
+    const asked = [];
+    const { page } = await visit(t, `${url}/`, {
+      before: (page) =>
+        page.on("request", (request) =>
+          asked.push(new URL(request.url()).pathname),
+        ),
+    });
+    await page.waitForLoadState("networkidle");
+    assert.deepEqual(asked, ["/", "/_static/app.css"]);
+    // A mark is a file that the edge does not open for this page.
+    const files = await page.evaluate(() =>
+      [...document.querySelectorAll("*")].flatMap((one) =>
+        [null, "::before", "::after", "::marker"].flatMap((part) => {
+          const style = getComputedStyle(one, part);
+          return ["maskImage", "backgroundImage", "content", "listStyleImage"]
+            .map((name) => style[name])
+            .filter((value) => value.includes("url("));
+        }),
+      ),
+    );
+    assert.deepEqual(files, []);
+  }
 });
 
 test("a server page without script says so", async (t) => {

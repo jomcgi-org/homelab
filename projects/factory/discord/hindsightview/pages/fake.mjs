@@ -129,6 +129,10 @@ while (garden.length < 240) {
 for (const n of [3, 220]) garden[n].entities = ["greenhouse"];
 garden[220].text = "The greenhouse needs a new door.";
 
+/** About 600 letters: the title of a row has each word of a memory. */
+const LONG =
+  "The blue boat has a new seat. Mara found the old one in two pieces on Monday, and the club has no spare part for it. She asked the yard for a price, and the yard wants two weeks for a seat of oak. Then Ravi brought a seat from the red boat, which nobody uses before spring. It fits after a small cut on the left side. The screws are of steel, so somebody must look at them each month. The club agreed on three points: the seat stays until April, the red boat gets the new seat of oak, and each crew writes a fault in the book on the same day. Mara keeps the pieces of the old seat in the shed, behind the oars.";
+
 const BANKS = {
   [MARKET]: [
     memory(950, 2, STALLS[0], "The first stall sells bread."),
@@ -136,7 +140,7 @@ const BANKS = {
   ],
   [GARDEN]: garden,
   [ROWING]: [
-    memory(900, 3, BOATS, "The blue boat has a new seat."),
+    memory(900, 3, BOATS, LONG),
     memory(901, 4, BOATS, "Training starts at seven on Tuesday."),
   ],
 };
