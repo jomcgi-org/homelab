@@ -43,17 +43,15 @@ let browser: Awaited<ReturnType<typeof launchBrowser>>;
 /** The script and the style of the parts as an app builds them, minified. */
 export const LIVE = { css: "", js: "" };
 
-// The browser unpacks into TMPDIR. A folder of its own keeps two tests apart.
-const folder = mkdtempSync(join(process.env.TEST_TMPDIR ?? tmpdir(), "live-"));
-beforeAll(async () => {
-  process.env.TMPDIR = folder;
-  browser = await launchBrowser();
-  // The test runner sets another value, and then the build is one for a developer.
-  process.env.NODE_ENV = "production";
+/** Builds the parts as an app does, or as its developer does. */
+export async function buildLive(mode: "production" | "development") {
+  // The test runner sets another value, and the build reads this one.
+  process.env.NODE_ENV = mode;
   const [{ output }] = (await bundle({
     configFile: false,
     logLevel: "error",
-    define: { "process.env.NODE_ENV": '"production"' },
+    mode,
+    define: { "process.env.NODE_ENV": JSON.stringify(mode) },
     build: {
       write: false,
       target: "esnext",
@@ -68,9 +66,19 @@ beforeAll(async () => {
       },
     },
   })) as [Rollup.RollupOutput];
+  const live = { css: "", js: "" };
   for (const file of output)
-    if (file.type === "chunk") LIVE.js += file.code;
-    else if (file.fileName.endsWith(".css")) LIVE.css += String(file.source);
+    if (file.type === "chunk") live.js += file.code;
+    else if (file.fileName.endsWith(".css")) live.css += String(file.source);
+  return live;
+}
+
+// The browser unpacks into TMPDIR. A folder of its own keeps two tests apart.
+const folder = mkdtempSync(join(process.env.TEST_TMPDIR ?? tmpdir(), "live-"));
+beforeAll(async () => {
+  process.env.TMPDIR = folder;
+  browser = await launchBrowser();
+  Object.assign(LIVE, await buildLive("production"));
 });
 afterAll(async () => {
   await browser?.close();

@@ -9,6 +9,7 @@ export { Part, type PartProps, type PartState } from "./Part.tsx";
 export type { Cause, Load, PartSpan, PartTime } from "./load.ts";
 export { useDraw } from "./draw.ts";
 export { useMarks } from "./marks.ts";
+export { useFigures } from "./figures.ts";
 export { Count } from "./Count.tsx";
 export { Figure } from "./Figure.tsx";
 export { Grid } from "./Grid.tsx";
