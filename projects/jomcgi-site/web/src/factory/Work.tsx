@@ -117,6 +117,11 @@ export function WorkPage({
     listId,
     Math.max(1, Math.ceil((selected + 1) / pageSize)) * pageSize,
   );
+  useEffect(() => {
+    // The issue in the sheet can go down the list and up again. The rows that
+    // are there stay, or the page under the sheet would jump.
+    if (shown > (recall().more?.[listId] ?? pageSize)) setShown(shown);
+  });
   const list = useRef<HTMLDivElement>(null);
   const [added, setAdded] = useState<{ from: number; count: number }>();
   useEffect(() => {

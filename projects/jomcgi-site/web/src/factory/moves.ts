@@ -36,7 +36,7 @@ const keys: Record<string, Move> = {
 };
 
 /** True when a key press belongs to the thing that has focus. */
-function ownsKeys(target: EventTarget | null) {
+export function ownsKeys(target: EventTarget | null) {
   if (!(target instanceof Element)) return false;
   return Boolean(
     target.closest(
@@ -65,6 +65,55 @@ function scrollsSideways(target: EventTarget | null, stop: Element) {
  * where the browser has its own back and forward gestures. */
 const swipe = { distance: 64, edge: 24, time: 600 };
 
+/** Calls `follow` for each swipe on the element. */
+export function onSwipe(
+  element: HTMLElement,
+  follow: (move: "prev" | "next") => void,
+) {
+  let start: { x: number; y: number; at: number } | undefined;
+  const touchstart = (event: TouchEvent) => {
+    const touch = event.touches[0];
+    start = undefined;
+    if (
+      !touch ||
+      event.touches.length > 1 ||
+      // On a zoomed page a sideways stroke pans the view.
+      (window.visualViewport?.scale ?? 1) > 1.01 ||
+      touch.clientX < swipe.edge ||
+      touch.clientX > window.innerWidth - swipe.edge ||
+      scrollsSideways(event.target, element)
+    )
+      return;
+    start = { x: touch.clientX, y: touch.clientY, at: performance.now() };
+  };
+  const touchend = (event: TouchEvent) => {
+    const touch = event.changedTouches[0];
+    const from = start;
+    start = undefined;
+    if (!from || !touch || performance.now() - from.at > swipe.time) return;
+    const dx = touch.clientX - from.x;
+    const dy = touch.clientY - from.y;
+    // Mostly sideways, and not the end of selecting text.
+    if (Math.abs(dx) < swipe.distance || Math.abs(dx) < 2 * Math.abs(dy))
+      return;
+    if (!document.getSelection()?.isCollapsed) return;
+    // The page follows the finger: a swipe to the left brings the next one.
+    follow(dx < 0 ? "next" : "prev");
+  };
+  const cancel = () => (start = undefined);
+  element.addEventListener("touchstart", touchstart, { passive: true });
+  element.addEventListener("touchend", touchend, { passive: true });
+  element.addEventListener("touchcancel", cancel, { passive: true });
+  return () => {
+    element.removeEventListener("touchstart", touchstart);
+    element.removeEventListener("touchend", touchend);
+    element.removeEventListener("touchcancel", cancel);
+  };
+}
+
+/** True while a sheet or another modal dialog is over the page. */
+export const isCovered = () => document.querySelector("dialog[open]") !== null;
+
 /** Moves between pages with ← and →, Esc, and sideways swipes. */
 export function useMoves(root: RefObject<HTMLElement | null>) {
   useEffect(() => {
@@ -89,52 +138,18 @@ export function useMoves(root: RefObject<HTMLElement | null>) {
         event.ctrlKey ||
         event.metaKey ||
         event.shiftKey ||
+        isCovered() ||
         ownsKeys(event.target) ||
         (move !== "up" && scrollsSideways(event.target, element))
       )
         return;
       if (follow(move)) event.preventDefault();
     };
-    let start: { x: number; y: number; at: number } | undefined;
-    const touchstart = (event: TouchEvent) => {
-      const touch = event.touches[0];
-      start = undefined;
-      if (
-        !touch ||
-        event.touches.length > 1 ||
-        // On a zoomed page a sideways stroke pans the view.
-        (window.visualViewport?.scale ?? 1) > 1.01 ||
-        touch.clientX < swipe.edge ||
-        touch.clientX > window.innerWidth - swipe.edge ||
-        scrollsSideways(event.target, element)
-      )
-        return;
-      start = { x: touch.clientX, y: touch.clientY, at: performance.now() };
-    };
-    const touchend = (event: TouchEvent) => {
-      const touch = event.changedTouches[0];
-      const from = start;
-      start = undefined;
-      if (!from || !touch || performance.now() - from.at > swipe.time) return;
-      const dx = touch.clientX - from.x;
-      const dy = touch.clientY - from.y;
-      // Mostly sideways, and not the end of selecting text.
-      if (Math.abs(dx) < swipe.distance || Math.abs(dx) < 2 * Math.abs(dy))
-        return;
-      if (!document.getSelection()?.isCollapsed) return;
-      // The page follows the finger: a swipe to the left brings the next one.
-      follow(dx < 0 ? "next" : "prev");
-    };
-    const cancel = () => (start = undefined);
     window.addEventListener("keydown", keydown);
-    element.addEventListener("touchstart", touchstart, { passive: true });
-    element.addEventListener("touchend", touchend, { passive: true });
-    element.addEventListener("touchcancel", cancel, { passive: true });
+    const still = onSwipe(element, follow);
     return () => {
       window.removeEventListener("keydown", keydown);
-      element.removeEventListener("touchstart", touchstart);
-      element.removeEventListener("touchend", touchend);
-      element.removeEventListener("touchcancel", cancel);
+      still();
     };
   }, [root]);
 }

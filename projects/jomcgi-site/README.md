@@ -606,6 +606,8 @@ flowchart TD
   W --> I["Issue /factory/issues/:key"]
   I --> S["Session /factory/sessions/:id"]
   I -->|back to the same results| W
+  O -.->|a link, in a sheet| I
+  W -.->|a row, in a sheet| I
   S -->|back to the same history row| I
 ```
 
@@ -631,6 +633,11 @@ A bar with Overview, Work and Metrics stays at the top of every factory page
   requests, the brief and the history. A panel beside the page gives the way
   back to the list the reader came from, the issue's place in that list, the
   issues before and after in the same list, and a jump to each event.
+- **Issue sheet.** A link to an issue on a Factory page opens the same content
+  in a sheet over that page, and the address becomes that of the issue. Back
+  closes the sheet: the page never left, so its scroll place, filters, folds
+  and rows are the same. A reload, a new tab and a link from another site give
+  the page of the issue. The links of a pager and of a trail stay on pages.
 - **Session.** Named by its place in the issue ("Session 2"), with a turn
   index and the way back to its row in the issue's history.
 
@@ -677,6 +684,8 @@ A label of a state is the mark and the word of the house kit, from the
 `web/src/factory/states.ts` maps each state of the story to a state of the kit.
 The data and the addresses keep the names of the story (`?state=working`).
 `web:factory_browser_test` compares the marks and the squares in Chromium.
+`web:factory_sheet_browser_test` opens and closes the issue sheet by each way,
+on invented snapshots of three ages ([factory-ages.mjs](web/factory-ages.mjs)).
 
 The [Factory acceptance evidence](validation/factory.md) maps each required
 case to its test and records the local commands and results.
