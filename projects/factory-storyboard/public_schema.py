@@ -23,9 +23,14 @@ _KEYWORDS = {
     "integer": {"minimum", "maximum"},
     "number": {"minimum", "maximum"},
 }
-# A pattern that has one meaning in both languages: it starts with ^ and ends
-# with $, and it has no other $, no plain dot and no escape such as \d.
+# The patterns that the check permits. A pattern starts with ^ and ends with $,
+# and it has no other $, no plain dot and no escape such as \d.
 _PORTABLE = re.compile(r"\^(?:[^\\$.]|\\[.{}])*\$")
+# It also has none of these forms, which Python and JavaScript read in two ways,
+# or which only one of them has: a group other than (?:, a possessive repeat, an
+# empty class, and a repeat with no lower bound. check-cases.test.mjs compiles
+# each pattern of the schema as the reader does.
+_NOT_PORTABLE = re.compile(r"\(\?(?!:)|[+*?}]\+|\[\^?\]|\{,")
 _MAX_SAFE_INTEGER = 2**53 - 1
 
 
@@ -33,7 +38,7 @@ def _load(document):
     """Return the definitions of a schema that the check can read in full."""
 
     def refuse(reason):
-        raise ValueError(f"the check cannot read the public schema: {reason}")
+        raise ValueError(reason)
 
     if unknown := document.keys() - _HEADER:
         refuse(f"unknown keywords {sorted(unknown)}")
@@ -69,9 +74,10 @@ def _load(document):
             if isinstance(value, (dict, list)):
                 refuse("const and enum need plain values")
         if "pattern" in keys:
-            if not _PORTABLE.fullmatch(schema["pattern"]):
+            pattern = schema["pattern"]
+            if not _PORTABLE.fullmatch(pattern) or _NOT_PORTABLE.search(pattern):
                 refuse("a pattern can have another meaning in the reader")
-            re.compile(schema["pattern"])
+            re.compile(pattern)
         if schema.get("uniqueItems") and not strings_only(schema.get("items", {})):
             # Reader: it compares the JSON text of two items.
             refuse("uniqueItems needs items that are strings")
@@ -89,8 +95,13 @@ def _load(document):
 
 @cache
 def definitions():
-    """Read the schema file. A keyword that the check does not know raises."""
-    return _load(json.loads(_FILE.read_text()))
+    """Read the schema file. Each fault of the file raises the same message."""
+    try:
+        return _load(json.loads(_FILE.read_text()))
+    except Exception as error:
+        raise ValueError(
+            f"the check cannot read the public schema: {type(error).__name__}: {error}"
+        ) from error
 
 
 @cache

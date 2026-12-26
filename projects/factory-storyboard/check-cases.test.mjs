@@ -10,6 +10,26 @@ const cases = JSON.parse(
   await readFile(new URL("check_cases.json", import.meta.url), "utf8"),
 );
 
+/** Each pattern of the schema file, wherever its rule stands. */
+function* patterns(rule) {
+  if (rule === null || typeof rule !== "object") return;
+  if (typeof rule.pattern === "string") yield rule.pattern;
+  for (const child of Object.values(rule)) yield* patterns(child);
+}
+
+test("the reader can compile each pattern of the schema", async () => {
+  const schema = JSON.parse(
+    await readFile(
+      new URL("schema/v1/snapshot.schema.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const found = [...patterns(schema)];
+  assert.ok(found.length > 0);
+  for (const pattern of found)
+    assert.doesNotThrow(() => new RegExp(pattern, "u"), pattern);
+});
+
 function fits({ kind, json }) {
   let value;
   try {
