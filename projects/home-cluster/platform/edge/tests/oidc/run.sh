@@ -56,6 +56,8 @@ for verb in get create; do
 done
 for denied in "create pods/storyboard-usage-ingest-1 --subresource=portforward" \
 	"create pods/storyboard-usage-ingest-0 --subresource=exec" \
+	"get secrets/factory-storyboard-storyboard-t3-usage-ingest-s3" \
+	"get secrets/factory-storyboard-storyboard-t3-usage-s3" \
 	"get secrets/factory-storyboard-storyboard-state-s3"; do
 	# shellcheck disable=SC2086 # Each fixture word is a separate kubectl argument.
 	kubectl auth can-i "${node_session[@]}" -n factory $denied --quiet && exit 1

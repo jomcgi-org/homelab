@@ -7,6 +7,20 @@ import yaml
 WORKLOADS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
 
 
+STATE_KEY = {
+    "prefix": "STATE_",
+    "secretRef": {"name": "factory-storyboard-storyboard-state-s3"},
+}
+T3_USAGE_KEY = {
+    "prefix": "T3_USAGE_",
+    "secretRef": {"name": "factory-storyboard-storyboard-t3-usage-s3"},
+}
+
+
+def buckets(docs):
+    return sorted(claim["bucket"] for claim in claims(docs))
+
+
 def render(*options):
     manifests = subprocess.check_output(
         [
@@ -82,14 +96,21 @@ def test_scheduled_writer():
         "factory-itsaplan-agent-factory-storyboard",
         "factory-storyboard-db",
     }
-    assert claims(docs) == [
+    assert sorted(claims(docs), key=lambda claim: claim["secretName"]) == [
         {
-            "access": "readwrite",
+            "access": access,
             "bucket": bucket,
             "namespace": "factory",
-            "secretName": f"factory-storyboard-{bucket}-s3",
+            "secretName": f"factory-storyboard-{name}-s3",
         }
-        for bucket in ("factory-public", "storyboard-state")
+        for name, bucket, access in (
+            ("factory-public", "factory-public", "readwrite"),
+            ("storyboard-state", "storyboard-state", "readwrite"),
+            # The ingest pod only writes the T3 usage, and the publisher only
+            # reads it.
+            ("storyboard-t3-usage-ingest", "storyboard-t3-usage", "write"),
+            ("storyboard-t3-usage", "storyboard-t3-usage", "read"),
+        )
     ]
     # The root filesystem stays read-only; the secret scan writes to /tmp.
     (container,) = pod["containers"]
@@ -205,11 +226,9 @@ def test_github_source():
     }
     # The pod gets the key of the private bucket under its own names, and no
     # credential of GitHub.
-    state = {"name": "factory-storyboard-storyboard-state-s3"}
-    assert container["envFrom"] == [{"prefix": "STATE_", "secretRef": state}]
+    assert container["envFrom"] == [STATE_KEY, T3_USAGE_KEY]
     assert {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"} == {
-        "factory-storyboard-factory-public-s3",
-        state["name"],
+        claim["secretName"] for claim in claims(docs)
     }
     # One host and one port leave the cluster.
     assert outside(docs) == [
@@ -229,11 +248,12 @@ def test_argo_cd_leaves_the_garage_keys_alone():
     default = Path(__file__).parent.parent / "deploy/application.yaml"
     app = yaml.safe_load(Path(os.getenv("APPLICATION_YAML", default)).read_text())
     assert app["spec"]["ignoreDifferences"] == [
-        {"kind": "Secret", "name": claim["secretName"], "jsonPointers": ["/data"]}
-        for claim in claims(render())
+        {"kind": "Secret", "name": name, "jsonPointers": ["/data"]}
+        for name in sorted(claim["secretName"] for claim in claims(render()))
     ]
 
 
+# invariant: HOME-2750-2
 def test_usage_ingest_pod():
     docs = render()
     (workload,) = [d for d in docs if d["kind"] == "StatefulSet"]
@@ -267,10 +287,16 @@ def test_usage_ingest_pod():
         "readOnlyRootFilesystem": True,
         "capabilities": {"drop": ["ALL"]},
     }
-    # The key of the private bucket is the only credential: no key of the
-    # public bucket, of the database or of the tracker.
-    state = "factory-storyboard-storyboard-state-s3"
-    assert container["envFrom"] == [{"prefix": "STATE_", "secretRef": {"name": state}}]
+    # The only credential is a key that writes the bucket of the T3 usage. The
+    # pod has no key of the state bucket, of the public bucket, of the database
+    # or of the tracker, and no other pod has its key.
+    secret = "factory-storyboard-storyboard-t3-usage-ingest-s3"
+    assert container["envFrom"] == [
+        {"prefix": "T3_USAGE_", "secretRef": {"name": secret}}
+    ]
+    (claim,) = [c for c in claims(docs) if c["secretName"] == secret]
+    assert (claim["bucket"], claim["access"]) == ("storyboard-t3-usage", "write")
+    assert secret not in yaml.safe_dump(job)
     assert "env" not in container
     assert "ports" not in container
     dump = yaml.safe_dump(workload)
@@ -307,7 +333,9 @@ def test_usage_ingest_reaches_only_garage():
 
 
 def test_publisher_reads_the_t3_usage():
-    env = {v["name"]: v.get("value") for v in container_of(render())["env"]}
+    container = container_of(render())
+    env = {v["name"]: v.get("value") for v in container["env"]}
+    assert T3_USAGE_KEY in container["envFrom"]
     assert env["T3_USAGE_SOURCE"] == "true"
     # The upload command refuses a summary that starts after this day.
     assert env["T3_USAGE_SINCE"] == "2026-12-15"
@@ -316,22 +344,21 @@ def test_publisher_reads_the_t3_usage():
 def test_t3_usage_off_leaves_no_trace():
     docs = render("--set", "t3Usage.enabled=false")
     assert "ingest" not in yaml.safe_dump_all(docs)
-    env = container_of(docs)["env"]
-    assert not [v for v in env if v["name"].startswith("T3_")]
-    # The GitHub source still has the private bucket.
-    assert [claim["bucket"] for claim in claims(docs)] == [
-        "factory-public",
-        "storyboard-state",
-    ]
+    assert "t3-usage" not in yaml.safe_dump_all(docs)
+    container = container_of(docs)
+    assert not [v for v in container["env"] if v["name"].startswith("T3_")]
+    # The GitHub source still has its private bucket.
+    assert container["envFrom"] == [STATE_KEY]
+    assert buckets(docs) == ["factory-public", "storyboard-state"]
 
 
-def test_t3_usage_alone_keeps_the_private_bucket():
+def test_t3_usage_alone_needs_no_state_bucket():
     docs = render("--set", "githubSource.enabled=false")
-    state = {"name": "factory-storyboard-storyboard-state-s3"}
-    assert container_of(docs)["envFrom"] == [{"prefix": "STATE_", "secretRef": state}]
-    assert [claim["bucket"] for claim in claims(docs)] == [
+    assert container_of(docs)["envFrom"] == [T3_USAGE_KEY]
+    assert buckets(docs) == [
         "factory-public",
-        "storyboard-state",
+        "storyboard-t3-usage",
+        "storyboard-t3-usage",
     ]
     assert outside(docs) == []
 
@@ -356,11 +383,13 @@ def test_narrative_and_github_share_one_bucket():
             "--set",
             f"githubSource.enabled={github}",
         )
-        assert [claim["bucket"] for claim in claims(docs)] == [
+        assert buckets(docs) == [
             "factory-public",
             "storyboard-state",
+            "storyboard-t3-usage",
+            "storyboard-t3-usage",
         ]
-        assert len(container_of(docs)["envFrom"]) == 1
+        assert container_of(docs)["envFrom"] == [STATE_KEY, T3_USAGE_KEY]
         assert len(outside(docs)) == (github == "true")
 
 

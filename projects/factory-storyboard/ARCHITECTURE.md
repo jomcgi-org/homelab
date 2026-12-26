@@ -43,8 +43,8 @@ flowchart LR
   H["api.github.com (pull requests)"] -->|no credential| P
   P <-->|facts of the pull requests| T[(Garage storyboard-state, private)]
   W["Workstation (T3 token counts)"] -->|node session port-forward| N[storyboard-usage-ingest-0]
-  N -->|t3-usage.json| T
-  T -->|T3 token counts| P
+  N -->|write-only key| Y[(Garage storyboard-t3-usage, private)]
+  Y -->|read-only key| P
   P -->|redact, gitleaks| G[(Garage factory-public)]
   G -->|mirror| R[(R2 factory-data.jomcgi.dev)]
 ```
@@ -117,12 +117,13 @@ The [README](README.md#token-usage) defines each field and the rollout order.
 
 The T3 usage of the operator's workstation joins two of these charts
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2748#comment-38856)).
-The upload command keeps only days, model IDs and counts, so paths, titles, host
+The upload command keeps only days, model names and counts, so paths, titles, host
 names and costs stay on the workstation. `t3_usage_source.py` holds the contract.
-The ingest pod and the publisher both apply it, and it admits no unknown field
-and no free text. The pod listens on its loopback, has no Service and no ingress
-rule, and reaches only Garage. Its one credential is the key of the private
-bucket. Kubernetes RBAC lets only the node session forward a port to it
+The ingest pod and the publisher both apply it, and it admits no unknown field,
+no free text and no model outside a fixed list. The pod listens on its loopback,
+has no Service and no ingress rule, and reaches only Garage. Its one credential
+is a key that writes the bucket `storyboard-t3-usage` and cannot read it. The
+publisher has a key of its own that only reads it. Kubernetes RBAC lets only the node session forward a port to it
 (`projects/home-cluster/platform/kube-access/resources/sessions.yaml`). The
 story gets sums by week and by model, and the newest day. The
 [README](README.md#t3-usage) has the steps and the mapping of the counts.

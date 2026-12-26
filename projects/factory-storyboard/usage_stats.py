@@ -9,12 +9,13 @@ from collections import defaultdict
 from datetime import date, timedelta, timezone
 import re
 
+from t3_usage_source import UNKNOWN_MODEL, public_t3_model
+
 # The store holds a run's model as free text. Only an ID in the style of
 # gpt-6.2-sol or vendor/model:tag publishes. Each part starts with a letter and
 # a dot needs a digit after it, so an IP address or a domain name has no match.
 NAME = r"[A-Za-z](?:[A-Za-z0-9_-]|\.[0-9])*"
 MODEL_ID = re.compile(rf"(?:{NAME}/)?{NAME}(?::{NAME})?")
-UNKNOWN_MODEL = "Not recorded"
 
 
 # invariant: HOME-1941-1
@@ -92,7 +93,7 @@ def usage_statistics(issues, extra_buckets=None):
         week = week_of(date.fromisoformat(bucket["day"]))
         cached[week] += bucket["cached_input_tokens"]
         read[week] += bucket["input_tokens"]
-        models[public_model(bucket["model"])] += tokens
+        models[public_t3_model(bucket["model"])] += tokens
         extra_tokens += tokens
 
     def stat(label, value, unit):

@@ -9,9 +9,14 @@ security settings and the egress to Garage. */}}
   "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "16Mi")) }}
 {{- $ingest := dict "root" . "name" "storyboard-usage-ingest" "workload" $workload }}
 {{- $pod := include "factory-library.pod" $ingest | fromYaml }}
-{{- /* This key is the only credential of the pod. */}}
-{{- $state := dict "name" (printf "%s-storyboard-state-s3" .Release.Name) }}
-{{- $_ := set (first $pod.spec.containers) "envFrom" (list (dict "prefix" "STATE_" "secretRef" $state)) }}
+{{- /* This key is the only credential of the pod. It can write the bucket of
+the T3 usage and cannot read it. The publisher has a key of its own that can
+only read.
+invariant: HOME-2750-2 */}}
+{{- $secret := printf "%s-storyboard-t3-usage-ingest-s3" .Release.Name }}
+{{- $_ := set (first $pod.spec.containers) "envFrom" (list (dict "prefix" "T3_USAGE_" "secretRef" (dict "name" $secret))) }}
+{{ include "factory-library.bucketSecret" (dict "root" . "name" $secret "bucket" "storyboard-t3-usage" "access" "write") }}
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

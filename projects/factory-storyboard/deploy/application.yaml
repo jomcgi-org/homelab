@@ -31,6 +31,12 @@ spec:
     - kind: Secret
       name: factory-storyboard-storyboard-state-s3
       jsonPointers: [/data]
+    - kind: Secret
+      name: factory-storyboard-storyboard-t3-usage-ingest-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      name: factory-storyboard-storyboard-t3-usage-s3
+      jsonPointers: [/data]
   syncPolicy:
     automated:
       prune: true

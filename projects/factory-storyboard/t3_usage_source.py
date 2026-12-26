@@ -3,14 +3,42 @@
 One document holds the tokens of the workstation's T3 sessions by day and
 model. The ingest server and the publisher use the same check, so no other
 text and no unknown field can enter the bucket or the story. The upload
-command imports this module, so it needs the standard library only.
+command and usage_stats.py import this module, so it needs the standard library
+only.
 """
 
 from datetime import date, datetime, timedelta
 import json
 import re
 
-from usage_stats import UNKNOWN_MODEL, public_model
+# The only model names of T3 that can become public. A model name is free text
+# in T3, so a pattern would also admit the name of a project or of a session.
+PUBLIC_T3_MODELS = frozenset(
+    {
+        "antigravity-unknown",
+        "claude-fable-5-2",
+        "claude-haiku-5-5",
+        "claude-mythos-5-1",
+        "claude-mythos-5-2",
+        "claude-opus-5-5",
+        "claude-opus-5-6",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
+        "gemini-4-carbon",
+        "gemini-4-helium",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "gemini-4-neon-control",
+        "gemini-4-neon-high",
+        "gpt-6-luna",
+        "gpt-6.1-terra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
+    }
+)
+# The name for all other models.
+UNKNOWN_MODEL = "Not recorded"
 
 STATE_KEY = "t3-usage.json"
 VERSION = 1
@@ -26,6 +54,10 @@ _TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 class InvalidUsage(ValueError):
     """The document breaks the contract. The text holds fixed words only."""
+
+
+class TooLarge(InvalidUsage):
+    """The document has more bytes than the publisher reads."""
 
 
 class StateError(RuntimeError):
@@ -48,6 +80,11 @@ def _day(value):
         return date.fromisoformat(value)
     except ValueError:
         raise InvalidUsage("a day is not in the calendar") from None
+
+
+def public_t3_model(model):
+    """The model if its name can become public, else UNKNOWN_MODEL."""
+    return model if model in PUBLIC_T3_MODELS else UNKNOWN_MODEL
 
 
 # invariant: HOME-2750-1
@@ -78,9 +115,8 @@ def validate_payload(document):
             f"a day is before {FIRST_DAY} or after updatedAt",
         )
         _require(
-            type(model) is str
-            and (model == UNKNOWN_MODEL or public_model(model) == model),
-            "a model is not a model ID",
+            type(model) is str and public_t3_model(model) == model,
+            "a model is not in the public list",
         )
         for name in COUNTS:
             _require(
@@ -104,9 +140,14 @@ def validate_payload(document):
     }
 
 
+def _check_size(body):
+    if len(body) > MAX_BYTES:
+        raise TooLarge(f"more than {MAX_BYTES} bytes")
+
+
 def parse(body):
     """Check the bytes of a document, from an upload or from the bucket."""
-    _require(len(body) <= MAX_BYTES, f"more than {MAX_BYTES} bytes")
+    _check_size(body)
     try:
         document = json.loads(body)
     except (ValueError, RecursionError):
@@ -115,8 +156,13 @@ def parse(body):
 
 
 def encode(document):
-    """Return the bytes of a document that validate_payload returned."""
-    return json.dumps(document).encode()
+    """Return the bytes of a document that validate_payload returned.
+
+    The limit is the one of parse, so the publisher can read what this gives.
+    """
+    body = json.dumps(document, separators=(",", ":")).encode()
+    _check_size(body)
+    return body
 
 
 def since_day(environ):
