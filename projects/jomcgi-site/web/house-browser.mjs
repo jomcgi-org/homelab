@@ -24,6 +24,12 @@ const factory = (path, shows) => ({
   shows,
   now: "2030-05-21T18:05:00Z",
 });
+/** A chapter of the walkthrough, which its address opens. */
+const chapter = (id) => ({
+  path: `/blog/homelab-walkthrough#${id}`,
+  shows: `h2[id$="${id}"]`,
+  now: NOW,
+});
 const PAGES = [
   { path: "/", now: NOW },
   { path: "/blog", now: NOW },
@@ -45,6 +51,10 @@ const PAGES = [
   { path: "/cv", now: NOW },
   // Two posts by name, so a new post does not change what this measures.
   { path: "/blog/homelab-walkthrough", now: NOW },
+  chapter("service-map"),
+  chapter("sandbox-boundaries"),
+  chapter("failure-modes"),
+  chapter("designed-solutions"),
   { path: "/blog/125b-on-a-4090", now: NOW },
 ];
 

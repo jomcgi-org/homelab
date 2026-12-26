@@ -254,6 +254,28 @@ js_test(
     ],
 )
 
+# Each chapter of the homelab walkthrough and each state that a control of it
+# opens, at three widths, in Chromium (HOME-2698).
+js_test(
+    name = "walkthrough_browser_test",
+    size = "medium",
+    args = [
+        "$(rootpath :build)",
+        "projects/factory-storyboard/fixtures",
+    ],
+    data = [
+        "preview-shots.mjs",
+        ":build",
+        "//projects/factory-storyboard:web_fixtures",
+        "//projects/shared/design-system/check",
+    ],
+    entry_point = "walkthrough-browser.mjs",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+)
+
 # The rules of house-faults.json, and faults planted in an invented site.
 js_test(
     name = "house_pages_test",
