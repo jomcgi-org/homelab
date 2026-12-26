@@ -270,6 +270,7 @@ js_test(
     data = [
         "factory-variants.mjs",
         ":build",
+        ":node_modules/axe-core",
         ":preview_shots",
         "//projects/factory-storyboard:web_fixtures",
         "//projects/shared/design-system/check",
