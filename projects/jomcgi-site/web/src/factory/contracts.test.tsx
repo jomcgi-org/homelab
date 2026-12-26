@@ -117,6 +117,9 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
           expect(declaration, element.outerHTML.slice(0, 200)).toMatch(/^--/);
       expect([...document.querySelectorAll("style")]).toEqual(styles);
     },
+    // The first scan of a page takes 1 to 2 seconds, and more on a loaded
+    // executor. The default limit of 5 seconds failed a run with no fault.
+    20_000,
   );
 });
 
