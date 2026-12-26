@@ -6,6 +6,7 @@ metadata:
   name: argocd-sync-healer
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -53,6 +54,7 @@ metadata:
   name: argocd-sync-healer
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   policyName: argocd-sync-healer
   validationActions: [Deny]

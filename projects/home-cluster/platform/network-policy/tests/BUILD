@@ -53,3 +53,29 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+py_test(
+    name = "kept_guards_test",
+    srcs = ["kept_guards_test.py"],
+    # The chart targets carry their own Python tests; collect only this file.
+    args = ["$(rootpath kept_guards_test.py)"],
+    data = [
+        "//projects/factory/chart",
+        "//projects/factory/deploy:deploy_values",
+        "//projects/home-cluster/platform/argocd/chart",
+        "//projects/home-cluster/platform/onepassword:factory_render_inputs",
+        "//projects/home-cluster/platform/pod-host-access:policy_resources",
+        "//projects/home-cluster/platform/substrate/gvisor-fork:kustomize_inputs",
+        "//projects/home-cluster/platform/substrate/resources:audit_manifests",
+        "@multitool//tools/helm",
+        "@multitool//tools/kustomize",
+    ],
+    env = {
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)",
+    },
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
