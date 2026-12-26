@@ -242,6 +242,7 @@ js_test(
         "projects/factory-storyboard/fixtures",
     ],
     data = [
+        "factory-variants.mjs",
         "preview-shots.mjs",
         ":build",
         "//projects/factory-storyboard:web_fixtures",
@@ -478,6 +479,8 @@ js_library(
         "budget.mjs",
         "factory-ages.d.mts",
         "factory-ages.mjs",
+        "factory-variants.d.mts",
+        "factory-variants.mjs",
         "home-built.mjs",
         "prerendered.d.mts",
         "prerendered.mjs",

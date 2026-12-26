@@ -1,8 +1,4 @@
 import { useEffect, type ReactNode } from "react";
-import {
-  MetadataList,
-  MetadataListItem,
-} from "@astryxdesign/core/MetadataList";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Link } from "@astryxdesign/core/Link";
@@ -13,39 +9,20 @@ import type {
   Story,
 } from "../../../../factory-storyboard/schema/types";
 import { states } from "../../../../factory-storyboard/schema/types";
-import { DashboardChart } from "../DashboardChart";
 import { BurnUp } from "./Charts";
 import {
   axisLabel,
-  cacheSentence,
-  coverage,
   duration,
-  everyWeek,
   fillStats,
-  firstPassSentence,
-  formatCompact,
   formatDate,
-  formatDay,
-  formatInstant,
   formatShort,
-  lookup,
   median,
-  mergeSentence,
-  modelSentence,
   paths,
   projectName,
-  roundsSentence,
   shippedSentence,
-  tallyCounts,
-  tallyHours,
-  tallyTokens,
-  tokensSentence,
   weekOpen,
-  weekSentence,
-  weeksAfter,
   type Entry,
   type Snapshot,
-  type Tally,
 } from "./data";
 import {
   Arrow,
@@ -63,18 +40,6 @@ import {
 import { stateInText, stateWord } from "./states";
 import { results, tally, workHref } from "./work";
 
-/** The columns of a weekly chart: a gap for a week without a measurement,
- * and one empty slot for the week to come. It has at least four columns, so a
- * short series does not leave half the plot empty. */
-function weekly(series: readonly Tally[]) {
-  const points = everyWeek(series);
-  const slots = Math.max(points.length + 1, 4);
-  return {
-    points,
-    slots,
-    slotLabels: weeksAfter(points, slots - points.length),
-  };
-}
 /** The overview shows this many rows of each list; the work browser has
  * the rest. */
 const sample = 4;
@@ -316,194 +281,6 @@ export function StoryPage({
           </div>
         </section>
       )}
-    </>
-  );
-}
-
-const countNote = (count: number, noun: string) =>
-  count ? `${count} ${noun}${count === 1 ? "" : "s"} measured` : undefined;
-const openNote = (label: string | undefined, now: string) =>
-  weekOpen(label, now)
-    ? `The week of ${axisLabel(label!)} has not ended: its column can still change.`
-    : undefined;
-
-/** How the two counts a reader meets differ, in one sentence from the
- * data: an issue's state, and the merge of a pull request. */
-function definition(snapshot: Snapshot): string {
-  const known = snapshot.index.filter((entry) => entry.state);
-  const shipped = known.filter((entry) => entry.state === "Shipped");
-  const merged = known.filter((entry) => entry.mergedAt);
-  const without = shipped.filter((entry) => !entry.mergedAt).length;
-  const stopped = merged.filter((entry) => entry.state !== "Shipped").length;
-  const word = stateInText("Shipped");
-  const parts = [
-    `An issue is ${word} when its work is done: ${plural(shipped.length, "issue")} of ${known.length}.`,
-    `An issue is merged when a pull request the factory opened for it has merged: ${plural(merged.length, "issue")}.`,
-  ];
-  if (without)
-    parts.push(
-      `${without === 1 ? `One ${word} issue has` : `${without} ${word} issues have`} no merged factory pull request on record.`,
-    );
-  if (stopped)
-    parts.push(
-      `${stopped === 1 ? "One merged issue is" : `${stopped} merged issues are`} not ${word}.`,
-    );
-  return parts.join(" ");
-}
-
-export function MetricsPage({
-  story,
-  snapshot,
-}: {
-  story: Story;
-  snapshot: Snapshot;
-}) {
-  const now = snapshot.manifest.generatedAt;
-  const mergeHours = story.charts.issueToMergeHours.map(({ value }) => value);
-  const reviewRounds = story.charts.reviewRounds.map(({ value }) => value);
-  const onlyGoal = story.goals.length === 1 ? story.goals[0] : undefined;
-  const first = onlyGoal
-    ? lookup(snapshot.goals, onlyGoal.goalId)?.burnUp[0]?.date
-    : undefined;
-  const { unread } = tally(snapshot.index);
-  // The publisher leaves these out until its usage flag is on.
-  const { tokensPerShippedIssue, weeklyCacheHitRate, tokensByModel } =
-    story.charts;
-  const issueTokens = (tokensPerShippedIssue ?? []).map(({ value }) => value);
-  const { usageMeasuredRuns, usageUnmeasuredRuns, usageUnmeasuredIssues } =
-    story.stats;
-  const runsNote = coverage(
-    usageMeasuredRuns?.value,
-    usageUnmeasuredRuns?.value,
-    "coding run",
-  );
-  return (
-    <>
-      <header className="factory-lead page-lead">
-        <Heading level={1}>Metrics</Heading>
-        <p className="facts">
-          Delivery {first ? `since ${formatDay(first)}` : "so far"}, measured on
-          the snapshot of <time dateTime={now}>{formatInstant(now)}</time>.
-        </p>
-        <p className="definition">{definition(snapshot)}</p>
-        {tokensPerShippedIssue && (
-          <p className="definition">
-            A token is a short piece of text that a model reads or writes. The
-            token counts cover the coding agents and leave out the review
-            agents.
-          </p>
-        )}
-        {/* Scope against delivery is a project's own chart, on its page. */}
-        <p className="list-more">
-          {story.goals.map((goal) => (
-            <Link
-              key={goal.goalId}
-              href={paths.goal(goal.goalId)}
-              type="inherit"
-              color="inherit"
-            >
-              Scope and delivery of {projectName(goal.goalId, goal.title)}
-              <Arrow to="right" />
-            </Link>
-          ))}
-        </p>
-      </header>
-      <UnreadNotice unread={unread} />
-      <MetadataList title={<h2>Delivery over the last 7 days</h2>}>
-        {(
-          [
-            ["sevenDayMerges", "Deploy frequency"],
-            ["changeFailureRate", "Change failure rate"],
-            ["restoreHours", "Time to restore"],
-          ] as const
-        ).map(([key, label]) => {
-          const stat = story.stats[key];
-          return (
-            <MetadataListItem key={key} label={label}>
-              {!stat
-                ? "no data"
-                : key === "sevenDayMerges"
-                  ? `${formatShort(stat.value / 7)} PRs/day`
-                  : `${formatShort(stat.value)} ${stat.unit}`}
-            </MetadataListItem>
-          );
-        })}
-      </MetadataList>
-      <div className="measures">
-        <DashboardChart
-          formatValue={formatShort}
-          title="Tokens per merged issue"
-          headline={tokensSentence(issueTokens)}
-          note={coverage(
-            issueTokens.length,
-            usageUnmeasuredIssues?.value,
-            "merged issue",
-          )}
-          category="Tokens"
-          unit="issues"
-          points={tallyTokens(issueTokens)}
-        />
-        <DashboardChart
-          formatValue={(value) => `${formatShort(value)}%`}
-          formatLabel={axisLabel}
-          title="Weekly cache hit rate"
-          headline={cacheSentence(weeklyCacheHitRate ?? [], now)}
-          note={[runsNote, openNote(weeklyCacheHitRate?.at(-1)?.label, now)]
-            .filter(Boolean)
-            .join(". ")}
-          category="Week"
-          unit="%"
-          {...weekly(weeklyCacheHitRate ?? [])}
-        />
-        <DashboardChart
-          formatValue={formatCompact}
-          title="Token usage by model"
-          headline={modelSentence(tokensByModel ?? [])}
-          note={runsNote}
-          category="Model"
-          unit="tokens"
-          points={tokensByModel ?? []}
-          rows
-        />
-        <DashboardChart
-          formatValue={formatShort}
-          formatLabel={axisLabel}
-          title="Merged per week"
-          headline={weekSentence(story.charts.shippedPerWeek, now)}
-          note={openNote(story.charts.shippedPerWeek.at(-1)?.label, now)}
-          unit="issues"
-          category="Week"
-          {...weekly(story.charts.shippedPerWeek)}
-        />
-        <DashboardChart
-          formatValue={formatShort}
-          title="Issue-to-merge time"
-          headline={mergeSentence(mergeHours)}
-          note={countNote(mergeHours.length, "merged issue")}
-          unit="issues"
-          category="Time from issue to merge"
-          points={tallyHours(mergeHours)}
-        />
-        <DashboardChart
-          formatValue={formatShort}
-          title="Review rounds per PR"
-          headline={roundsSentence(reviewRounds)}
-          note={countNote(reviewRounds.length, "merged PR")}
-          unit="PRs"
-          category="Review rounds"
-          points={tallyCounts(reviewRounds)}
-        />
-        <DashboardChart
-          formatValue={(value) => `${formatShort(value)}%`}
-          formatLabel={axisLabel}
-          title="First-pass review rate"
-          headline={firstPassSentence(story.charts.firstPassReviewRate, now)}
-          note={openNote(story.charts.firstPassReviewRate.at(-1)?.label, now)}
-          unit="%"
-          category="Week"
-          {...weekly(story.charts.firstPassReviewRate)}
-        />
-      </div>
     </>
   );
 }

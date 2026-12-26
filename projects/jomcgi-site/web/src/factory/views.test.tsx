@@ -250,28 +250,31 @@ it("shows each measure on the metrics page, with what it counts", async () => {
     <Pages snapshot={snapshot} path="/factory/metrics" />,
   );
   expect(
-    screen.getByRole("heading", { level: 1, name: "Metrics" }),
+    screen.getByRole("heading", {
+      level: 1,
+      name: "1 issue merged since 6 May",
+    }),
   ).toBeDefined();
-  // The models are a table with bars. The other measures are column charts.
+  // The models are a table with bars. The other measures are plots.
   expect(screen.getAllByRole("img")).toHaveLength(6);
   // Each chart has its table with no control to open.
   expect(container.querySelectorAll("table caption")).toHaveLength(7);
   expect(screen.queryByText(/View values/)).toBeNull();
   // Shipped is a state and merged is an event: the page says how they differ.
-  expect(container.querySelector(".definition")?.textContent).toBe(
-    "An issue is shipped when its work is done: 1 issue of 5. An issue is merged when a pull request the factory opened for it has merged: 1 issue.",
-  );
+  expect(
+    screen.getByText(
+      "An issue is shipped when its work is done: 1 issue of 5. An issue is merged when a pull request for it has merged: 1 issue.",
+    ),
+  ).toBeDefined();
   // The snapshot is from the middle of its last week.
   expect(
     screen.getByText(
-      "1 issue merged so far in the week of 20 May, after 0 in the whole week before.",
+      "The data has one week before it. The week of 20 May has 1 so far.",
     ),
   ).toBeDefined();
   expect(
-    screen.getAllByText(
-      "The week of 20 May has not ended: its column can still change.",
-    ).length,
-  ).toBeGreaterThan(0);
+    screen.getAllByText(/ · hollow: a week that has not ended$/),
+  ).toHaveLength(3);
   // The scope chart is the project's own.
   expect(
     screen.queryByRole("figure", { name: "Scope and delivery" }),
@@ -314,15 +317,16 @@ it("words the difference between shipped and merged from the index", async () =>
       path="/factory/metrics"
     />,
   );
-  expect(container.querySelector(".definition")?.textContent).toBe(
-    "An issue is shipped when its work is done: 3 issues of 4. An issue is merged when a pull request the factory opened for it has merged: 2 issues. 2 shipped issues have no merged factory pull request on record. One merged issue is not shipped.",
-  );
-  // A week that has ended is final: no "so far", no note.
   expect(
     screen.getByText(
-      "1 issue merged in the week of 20 May, after 0 in the week before.",
+      "An issue is shipped when its work is done: 3 issues of 4. An issue is merged when a pull request for it has merged: 2 issues. 2 shipped issues have no merged pull request on record. One merged issue is not shipped.",
     ),
   ).toBeDefined();
+  // A week that has ended is final: no "so far", no note.
+  expect(container.querySelector("figcaption")?.textContent).toMatch(
+    /^1 issue merged in the last week with data \(to 26 May\), 1 more than the week before /,
+  );
+  expect(container.textContent).not.toContain("so far");
   expect(screen.queryByText(/has not ended/)).toBeNull();
   expect(container.querySelectorAll(".load-notice")).toHaveLength(1);
 });
@@ -901,8 +905,8 @@ it.each([
     expect(container.querySelector(".figures dd")?.textContent).toBe(active);
     rerender(page("/factory/metrics"));
     expect(container.textContent).toContain(notice);
-    expect(container.querySelector(".definition")?.textContent).toBe(
-      `An issue is shipped when its work is done: ${shipped}. An issue is merged when a pull request the factory opened for it has merged: ${merged}.`,
+    expect(container.textContent).toContain(
+      `An issue is shipped when its work is done: ${shipped}. An issue is merged when a pull request for it has merged: ${merged}.`,
     );
     // All, the five states, and the issues that did not load.
     rerender(page("/factory/work"));
@@ -1560,12 +1564,18 @@ async function tokenMetrics(
     <Pages snapshot={{ ...snapshot, story }} path="/factory/metrics" />,
   );
 }
-const measure = (name: string) => within(screen.getByRole("figure", { name }));
+/** The figure that has the table of a measure. */
+const measure = (name: string) =>
+  screen
+    .getAllByRole("table")
+    .find((table) =>
+      table.querySelector("caption")?.textContent?.startsWith(`${name}, `),
+    )
+    ?.closest("figure");
 const rows = (name: string) =>
-  measure(name)
-    .getAllByRole("row")
-    .slice(1)
-    .map((row) => [...row.children].map((cell) => cell.textContent));
+  [...measure(name)!.querySelectorAll("tbody tr")].map((row) =>
+    [...row.children].map((cell) => cell.textContent),
+  );
 const tokenTitles = [
   "Tokens per merged issue",
   "Weekly cache hit rate",
@@ -1575,25 +1585,26 @@ const tokenTitles = [
 it("states the tokens of the coding agents, and how many runs have a count", async () => {
   const snapshot = await fixtureSnapshot();
   render(<Pages snapshot={snapshot} path="/factory/metrics" />);
-  for (const [title, headline, note] of [
+  for (const [title, claim, source] of [
     [
       "Tokens per merged issue",
-      "Coding agents use 1.3 million tokens on a typical merged issue.",
+      "Half of the merged issues use up to 1.3 million tokens",
       "1 of 1 merged issue measured",
     ],
     [
       "Weekly cache hit rate",
-      "Coding agents read 91.3% of their input from the cache so far in the week of 20 May.",
-      "9 of 11 coding runs measured. The week of 20 May has not ended: its column can still change.",
+      "68.5% of the input came from the cache in the week of 13 May",
+      "9 of 11 coding runs measured",
     ],
     [
       "Token usage by model",
-      "Coding agents spent 79.2% of 3.7 million measured tokens on demo-model-large.",
+      "demo-model-large used 79.2% of 3.7 million tokens",
       "9 of 11 coding runs measured",
     ],
   ] as const) {
-    expect(measure(title).getByText(headline)).toBeDefined();
-    expect(measure(title).getByText(note)).toBeDefined();
+    const figure = measure(title);
+    expect(figure?.querySelector("figcaption")?.textContent).toContain(claim);
+    expect(figure?.querySelector(".source")?.textContent).toContain(source);
   }
   expect(screen.getByText(/leave out the review agents/)).toBeDefined();
 });
@@ -1619,26 +1630,28 @@ it("counts merged issues by their tokens and gives each model a bar on one scale
     ["2–4m", "0"],
     ["4m+", "1"],
   ]);
-  expect(
-    measure("Tokens per merged issue").getByText(
-      "4 of 7 merged issues measured",
-    ),
-  ).toBeDefined();
+  expect(measure("Tokens per merged issue")?.textContent).toContain(
+    "4 of 7 merged issues measured",
+  );
   expect(rows("Token usage by model")).toEqual([
     ["model-a", "2bn"],
     ["model-b", "500m"],
     ["Not recorded", "0"],
   ]);
+  // The bar of the claim is the one of the largest model.
   expect(
-    [...container.querySelectorAll(".dashboard-chart-rows rect")].map((bar) =>
+    [...container.querySelectorAll('[data-mark="row"]')].map((bar) => [
       bar.getAttribute("width"),
-    ),
-  ).toEqual(["100%", "25%", "0%"]);
-  expect(
-    measure("Token usage by model").getByText(
-      "1,500 of 1,541 coding runs measured",
-    ),
-  ).toBeDefined();
+      bar.getAttribute("data-role"),
+    ]),
+  ).toEqual([
+    ["100%", "focal"],
+    ["25%", "context"],
+    ["0%", "context"],
+  ]);
+  expect(measure("Token usage by model")?.textContent).toContain(
+    "1,500 of 1,541 coding runs measured",
+  );
 });
 
 it("keeps the place of a week without a measured run", async () => {
@@ -1656,17 +1669,15 @@ it("keeps the place of a week without a measured run", async () => {
   ]);
 });
 
-it("states that no run has a token count, and draws no zero", async () => {
+it("draws no zero when no run has a token count", async () => {
   await tokenMetrics(
     { tokensPerShippedIssue: [], weeklyCacheHitRate: [], tokensByModel: [] },
     { measured: 0, unmeasured: 12, issues: 5 },
   );
-  for (const title of tokenTitles) {
-    expect(measure(title).getByText("No measurements yet.")).toBeDefined();
-    expect(measure(title).queryByRole("table")).toBeNull();
-  }
-  expect(screen.getByText("0 of 5 merged issues measured")).toBeDefined();
-  expect(screen.getAllByText("0 of 12 coding runs measured")).toHaveLength(2);
+  expect(
+    screen.getByText("The data has no count of tokens yet."),
+  ).toBeDefined();
+  for (const title of tokenTitles) expect(measure(title)).toBeUndefined();
 });
 
 it("makes no token claim while the publisher sends no token fields", async () => {
@@ -1675,8 +1686,13 @@ it("makes no token claim while the publisher sends no token fields", async () =>
     weeklyCacheHitRate: null,
     tokensByModel: null,
   });
-  for (const title of tokenTitles)
-    expect(measure(title).getByText("No measurements yet.")).toBeDefined();
-  expect(container.querySelectorAll(".definition")).toHaveLength(1);
-  expect(screen.queryByText(/Coding agents|coding run/)).toBeNull();
+  for (const title of tokenTitles) expect(measure(title)).toBeUndefined();
+  expect(container.textContent).not.toMatch(
+    /what it costs|coding (agents|run)/,
+  );
+  // One series of the three is enough for the chapter.
+  await tokenMetrics({ tokensPerShippedIssue: null, tokensByModel: null });
+  expect(
+    screen.getByText("Tokens per merged issue: no measurements yet."),
+  ).toBeDefined();
 });
