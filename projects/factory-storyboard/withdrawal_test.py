@@ -423,8 +423,9 @@ def test_a_published_title_can_name_an_issue_missing_from_the_facts(name):
     assert "DEMO-102" not in store.commits[0][2]
 
 
-def test_a_padded_key_in_a_title_names_the_allowed_issue():
-    issue = {"kind": "issue", "key": "HOME-5", "title": "Fix HOME-005"}
+@pytest.mark.parametrize("title", ["Fix HOME-005", "Fix homE-005"])
+def test_a_padded_key_in_a_title_names_the_allowed_issue(title):
+    issue = {"kind": "issue", "key": "HOME-5", "title": title}
     issue["timeline"] = [{"prNumber": 20}]
     issues = {"HOME-5": issue}
     kept, _ = withdrawal.reduce_issues(

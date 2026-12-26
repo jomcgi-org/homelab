@@ -14,6 +14,8 @@ import public_schema
 from publisher import HEADLINE, PUBLIC_PROJECTS, publish
 from usage_stats import ISSUE_KEY
 
+TITLE_KEY = re.compile(rf"(?<![A-Za-z0-9]){ISSUE_KEY.pattern}(?![A-Za-z0-9])")
+
 # Each chart of the story, by what the label of its points names.
 ISSUE_CHARTS = frozenset({"issueToMergeHours", "tokensPerShippedIssue"})
 MERGE_CHARTS = frozenset({"reviewRounds"})
@@ -60,7 +62,7 @@ def _titles_allowed(key, issue, allowed, story_titles):
         if not isinstance(title, str):
             return False
         names = github_source.named_keys(project, title)
-        for name in ISSUE_KEY.findall(title):
+        for name in TITLE_KEY.findall(title):
             if name.startswith(f"{project}-"):
                 name = f"{project}-{int(name.split('-')[1])}"
             names.add(name)
@@ -331,21 +333,24 @@ def withdraw(s3, bucket, now, allowed, last_facts, commit=publish):
         complete=complete,
         story=story,
     )
-    wanted = {sid for issue in issues.values() for sid in session_ids(issue)}
-    last_sessions = {
-        key: doc
-        for key, doc in session_docs.items()
-        if key in wanted and doc.get("kind") == "session" and doc.get("id") == key
-    }
-    issues, sessions = reduce_sessions(issues, last_sessions)
-    withdrawn_issues = manifest["issues"].keys() - issues.keys()
-    withdrawn_sessions = manifest["sessions"].keys() - sessions.keys()
-    withdrawn = all_ids - issues.keys() - sessions.keys()
     projects = PUBLIC_PROJECTS | {
         key.split("-", 1)[0]
         for key in manifest["issues"].keys() | allowed
         if "-" in key
     }
+    wanted = {sid for issue in issues.values() for sid in session_ids(issue)}
+    last_sessions = {
+        key: doc
+        for key, doc in session_docs.items()
+        if key in wanted
+        and doc.get("kind") == "session"
+        and doc.get("id") == key
+        and not _names_identifier(key, (), projects)
+    }
+    issues, sessions = reduce_sessions(issues, last_sessions)
+    withdrawn_issues = manifest["issues"].keys() - issues.keys()
+    withdrawn_sessions = manifest["sessions"].keys() - sessions.keys()
+    withdrawn = all_ids - issues.keys() - sessions.keys()
     reduced = (
         *reduce_story(story, goals, issues, merged, withdrawn, projects),
         issues,
