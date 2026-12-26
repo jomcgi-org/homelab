@@ -30,6 +30,8 @@ const ROUTE = 700;
 const FILL = { time: 300, cell: 120, step: 12 };
 /** The data of a part fades in, and then its charts draw. */
 const SETTLE = 200;
+/** A finger that moves farther than this, in px, drags or scrolls: scrub.js. */
+const DRAG = 6;
 
 /** The way of the pen at a share of its time: near constant speed, with a soft
     start and end. */
@@ -521,18 +523,38 @@ Kit.piece(':root[data-motion="plotted"]', (root) => {
     const state = draws.get(target.closest?.(".chart-plot")?.parentElement);
     return state && state.stage !== "done" ? state.own : undefined;
   };
-  // A touch ends the draw before scrub.js answers it.
-  for (const type of ["pointerdown", "keydown"])
-    document.addEventListener(type, (event) => drawAt(event)?.end(), {
-      capture: true,
-    });
-  // A mouse that only moves does not end it, and the peek waits for the end: a
-  // ring would stand around a point that is not there yet.
-  document.addEventListener(
-    "pointermove",
-    (event) => {
-      if (drawAt(event)) event.stopPropagation();
-    },
-    { capture: true },
-  );
+  // A press ends the draw before scrub.js answers it. A finger or a pen that
+  // lands is no press yet, because it can scroll the page: its lift or its
+  // sideways drag is the press.
+  let finger = null;
+  const listen = (type, listener) =>
+    document.addEventListener(type, listener, { capture: true });
+  listen("keydown", (event) => drawAt(event)?.end());
+  listen("pointerdown", (event) => {
+    if (event.pointerType === "mouse") drawAt(event)?.end();
+    // Two fingers are a gesture of the browser.
+    else finger = event.isPrimary && drawAt(event) ? event : null;
+  });
+  listen("pointermove", (event) => {
+    if (!drawAt(event)) return;
+    if (finger?.pointerId === event.pointerId) {
+      const [across, along] = ["clientX", "clientY"].map((key) =>
+        Math.abs(event[key] - finger[key]),
+      );
+      if (Math.max(across, along) <= DRAG) return;
+      if (across > along) drawAt(event).end();
+      finger = null;
+    } else if (event.pointerType === "mouse" || !event.buttons)
+      // A mouse that only moves does not end it, and the peek waits for the
+      // end: a ring would stand around a point that is not there yet.
+      event.stopPropagation();
+  });
+  listen("pointerup", (event) => {
+    if (finger?.pointerId !== event.pointerId) return;
+    drawAt(event)?.end();
+    finger = null;
+  });
+  listen("pointercancel", () => {
+    finger = null;
+  });
 });
