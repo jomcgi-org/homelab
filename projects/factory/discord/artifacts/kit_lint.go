@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -83,6 +84,23 @@ func readKitWords(file []byte) words {
 	return words{set(w.Classes...), w.States, w.Steps}
 }
 
+// houseTag is the exact form of a tag that names a house file.
+type houseTag struct {
+	attribute  string // the attribute that has the address
+	path, hash string // of the file
+	attributes map[string]bool
+	// text matches the attribute with the exact address in the text of the tag.
+	// The render gate looks for the house link with the same pattern (fontsOf in
+	// gate/worker.mjs), and only then checks that the page loads the kit fonts.
+	text *regexp.Regexp
+}
+
+func newHouseTag(attribute, path, hash string, attributes ...string) houseTag {
+	const space = "[" + asciiSpace + "]*"
+	return houseTag{attribute, path, hash, set(attributes...),
+		regexp.MustCompile("(?i)" + attribute + space + "=" + space + `["']?` + regexp.QuoteMeta(artifactHost+path))}
+}
+
 func set(names ...string) map[string]bool {
 	out := map[string]bool{}
 	for _, name := range names {
@@ -117,8 +135,11 @@ var (
 
 	urlAttrs = set("action", "formaction", "href", "xlink:href")
 
-	// linkAttrs are the attributes of the house link.
-	linkAttrs = set("crossorigin", "href", "integrity", "rel")
+	// houseTags are the tags that can name a house file.
+	houseTags = map[string]houseTag{
+		"link":   newHouseTag("href", kitCSS, kitCSSHash, "crossorigin", "href", "integrity", "rel"),
+		"script": newHouseTag("src", kitJS, kitJSHash, "crossorigin", "defer", "integrity", "src"),
+	}
 
 	// noData are the data-load values of a figure that has no data.
 	noData = set("empty", "failed", "loading")
@@ -209,8 +230,8 @@ type kitPass struct {
 	// in different ways. A page has none of them there.
 	hadSelect, hadTemplate bool
 
-	kit                                                                        bool
-	houseTags, links, styles, scripts, classes, claims, sources, states, steps named
+	kit                                                                      bool
+	inexact, links, styles, scripts, classes, claims, sources, states, steps named
 }
 
 // lintKit returns the faults of the kit rules, and whether the page links the
@@ -254,11 +275,12 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 	name := string(tag)
 	e := open{name: name, figure: -1, step: -1, hasData: true}
 	var rel, href, src, state, integrity, crossorigin string
-	var raw []byte // the tag of a link or a script, before the tokenizer changes it
-	if name == "link" || name == "script" {
+	house, canBeHouse := houseTags[name]
+	var raw []byte // the text of a link or a script tag, before the tokenizer changes it
+	if canBeHouse {
 		raw = bytes.Clone(z.Raw())
 	}
-	var extra named // the attributes of a link that the house link does not have
+	var extra named // the attributes that the house tag with this name does not have
 	var hasState, isState, flow bool
 	for n := 0; more; n++ {
 		if n == maxAttrs {
@@ -311,7 +333,7 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 		case "src":
 			src = string(val)
 		}
-		if name == "link" && !linkAttrs[string(key)] {
+		if canBeHouse && !house.attributes[string(key)] {
 			extra.add(clip(string(key)))
 		}
 		if lookAttrs[string(key)] || sizeTags[name] && (string(key) == "width" || string(key) == "height") {
@@ -328,8 +350,8 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 	switch {
 	case name == "link" && isHouseFile(href, kitCSS):
 		k.kit = true
-		k.checkHouseTag(name, href, integrity, crossorigin, kitCSSHash, raw)
-		k.checkHouseLink(tokens(rel), extra)
+		k.checkHouseTag(name, href, integrity, crossorigin, raw, extra)
+		k.checkHouseLink(tokens(rel))
 	case name == "link" && slices.Contains(tokens(rel), "stylesheet"):
 		k.styles.add("the stylesheet ", quote(href))
 	case name == "link":
@@ -338,7 +360,7 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 		k.scripts.add("the script ", quote(src))
 	case name == "script" && src != "":
 		e.kitJS = true
-		k.checkHouseTag(name, src, integrity, crossorigin, kitJSHash, raw)
+		k.checkHouseTag(name, src, integrity, crossorigin, raw, extra)
 	case name == "script", programTags[name]:
 		k.scripts.add(tagName(name))
 	}
@@ -560,7 +582,7 @@ func (k *kitPass) faults() []fault {
 			faults = append(faults, fault{rule, fmt.Sprintf(format, strings.Join(found, ", "))})
 		}
 	}
-	add("house-link", k.houseTags, kitTagText)
+	add("house-link", k.inexact, kitTagText)
 	add("house-link", k.links, otherLinkText)
 	add("own-style", k.styles, "The page has its own style (%s). Remove it: the kit styles each piece, and the only stylesheet is "+artifactHost+kitCSS+". A cell with a number has the class num. The kit also makes each drawing: put the data in a table with data-chart, or write a list with the class flow.")
 	add("own-script", k.scripts, "The page has its own script, or an element or an attribute that no kit page uses (%s). Remove it and use a piece of the kit: tabs, a segmented control, rows or a table that sorts. A page that needs its own program is not an artifact page.")
@@ -573,39 +595,48 @@ func (k *kitPass) faults() []fault {
 }
 
 // checkHouseTag finds what is wrong with a tag that names a house file. The
-// tokenizer drops an attribute that comes a second time, so the search for one
-// reads the text of the tag. It also counts the name inside another word.
-func (k *kitPass) checkHouseTag(name, address, integrity, crossorigin, hash string, raw []byte) {
+// tokenizer decodes an address and drops an attribute that comes a second time,
+// so the checks for these two read the text of the tag. The count of an
+// attribute also finds its name inside another word.
+func (k *kitPass) checkHouseTag(name, address, integrity, crossorigin string, raw []byte, extra named) {
+	house := houseTags[name]
+	add := func(parts ...string) { k.inexact.add(tagName(name) + strings.Join(parts, "")) }
 	if !strings.HasPrefix(strings.Trim(address, asciiSpace), artifactHost) {
-		k.houseTags.add(tagName(name), " has no host in its address")
+		add(" has no host in its address")
+	} else if address != artifactHost+house.path || !house.text.Match(raw) {
+		add(" does not have the exact address")
 	}
-	if integrity != hash {
-		k.houseTags.add(tagName(name), " does not have the integrity hash of its file")
+	if integrity != house.hash {
+		add(" does not have the integrity hash of its file")
 	}
 	if crossorigin != "anonymous" {
-		k.houseTags.add(tagName(name), ` does not have crossorigin="anonymous"`)
+		add(` does not have crossorigin="anonymous"`)
 	}
 	raw = bytes.ToLower(raw)
-	for _, attribute := range []string{"integrity", "crossorigin"} {
+	for _, attribute := range []string{house.attribute, "integrity", "crossorigin"} {
 		if bytes.Count(raw, []byte(attribute)) > 1 {
-			k.houseTags.add(tagName(name), " has ", attribute, " more than one time")
+			add(" has ", attribute, " more than one time")
 		}
+	}
+	// A house tag is outside each template. When the pass is lost after the start
+	// of a template, it does not know where that template ends.
+	if k.isOpen("template") {
+		add(" is inside a <template>")
+	} else if k.hadTemplate && k.lost {
+		add(" is after a <template> and a tag before it is not in order: move it into the head, before each <template>")
+	}
+	for _, attribute := range extra {
+		add(" has the attribute ", attribute)
 	}
 }
 
-// checkHouseLink finds what can stop a browser from applying the style sheet.
-func (k *kitPass) checkHouseLink(rel []string, extra named) {
+// checkHouseLink finds what else can stop a browser from applying the style sheet.
+func (k *kitPass) checkHouseLink(rel []string) {
 	if !slices.Equal(rel, []string{"stylesheet"}) {
-		k.houseTags.add(`<link> does not have rel="stylesheet"`)
-	}
-	for _, attribute := range extra {
-		k.houseTags.add("<link> has the attribute ", attribute)
-	}
-	if k.isOpen("template") {
-		k.houseTags.add("<link> is inside a <template>")
+		k.inexact.add(`<link> does not have rel="stylesheet"`)
 	}
 	if k.hadSelect {
-		k.houseTags.add("<link> is after a <select>")
+		k.inexact.add("<link> is after a <select>")
 	}
 }
 
@@ -614,8 +645,9 @@ func tokens(value string) []string {
 	return strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune(asciiSpace, r) })
 }
 
-// isHouseFile reports whether the address is a house file, with or without the
-// host of the artifacts. A query or a fragment changes no file.
+// isHouseFile reports whether the address names a house file, so that its tag
+// gets the rules of a house tag. The address need not be exact: it can have no
+// host, a query, a fragment, or white space around it.
 func isHouseFile(address, path string) bool {
 	address = strings.TrimPrefix(strings.Trim(address, asciiSpace), artifactHost)
 	if end := strings.IndexAny(address, "?#"); end >= 0 {
