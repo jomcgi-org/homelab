@@ -47,6 +47,14 @@ const part = (container: Element, id: string) =>
 const texts = (within: Element, selector: string) =>
   [...within.querySelectorAll(selector)].map((each) => each.textContent);
 const stages = Object.keys(STATUS_LABEL) as Status[];
+/** The groups of the projects: the stage of the mark, the head and the rows. */
+const groupsOf = (container: Element) =>
+  [...part(container, "projects").querySelectorAll("h3")].map((head) => ({
+    stage: head.querySelector("svg")?.dataset.stage,
+    head: head.textContent,
+    rows: [...head.nextElementSibling!.children],
+  }));
+const nameOf = (row: Element) => texts(row, ".row-title")[0];
 
 /** Every sentence the page prints, from its data. */
 const sentences = [
@@ -129,30 +137,50 @@ describe("homelab page", () => {
     expect(numbers(other)[1]).toBe("Live projects 2 of 8 listed");
     const list = part(other, "projects");
     expect(texts(list, "h2")).toEqual(["2 live projects, 3 retired"]);
-    expect(texts(list, ".row-title")).toEqual([
-      ...["live-0", "live-1", "moving-0", "not-deployed-0", "experiment-0"],
+    expect(
+      groupsOf(other).map(({ rows, ...group }) => ({
+        ...group,
+        names: rows.map(nameOf),
+      })),
+    ).toEqual([
+      { stage: "live", head: "Live 2", names: ["live-0", "live-1"] },
+      { stage: "moving", head: "Moving 1", names: ["moving-0"] },
+      {
+        stage: "not-deployed",
+        head: "Not deployed 1",
+        names: ["not-deployed-0"],
+      },
+      { stage: "experiment", head: "Experiment 1", names: ["experiment-0"] },
+    ]);
+    expect(texts(list.querySelector("details")!, ".row-title")).toEqual([
       ...["3 retired projects", "retired-0", "retired-1", "retired-2"],
     ]);
   });
 
-  it("has no fold when no project is retired", () => {
+  it("has no head, no list and no fold for a stage with no project", () => {
     const live = allProjects.filter(({ status }) => status === "live");
-    const list = part(mount(live).container, "projects");
+    const { container } = mount(live);
+    const list = part(container, "projects");
+    expect(groupsOf(container).map(({ head }) => head)).toEqual([
+      `Live ${live.length}`,
+    ]);
+    expect(list.querySelectorAll("ul")).toHaveLength(1);
     expect(texts(list, "h2")).toEqual([
       `${live.length} live projects, 0 retired`,
     ]);
     expect(list.querySelector("details")).toBeNull();
   });
 
-  it("labels Trips as not deployed", () => {
+  it("has Trips in the group of the projects that are not deployed", () => {
     const { container } = mount();
-    const row = [
-      ...part(container, "projects").querySelectorAll("li > a"),
-    ].find((each) => each.querySelector(".row-title")?.textContent === "trips");
-    expect(texts(row!, ".row-tag")).toEqual(["Not deployed"]);
+    const groups = groupsOf(container).filter(({ rows }) =>
+      rows.some((row) => nameOf(row) === "trips"),
+    );
+    expect(groups.map(({ stage }) => stage)).toEqual(["not-deployed"]);
+    expect(groups[0]!.head).toMatch(/^Not deployed \d+$/);
   });
 
-  it("lists every project once, with a known status and a repository link", () => {
+  it("lists every project once, in its stage and with a repository link", () => {
     const { container } = mount();
     const list = part(container, "projects");
     const names = allProjects.map((project) => project.name);
@@ -169,10 +197,21 @@ describe("homelab page", () => {
         `${REPO}/tree/${project.ref ?? "main"}/${project.path}`,
       );
       expect(texts(link, ".row-facts")).toEqual([project.what]);
-      // The fold says the stage of the projects in it.
-      const place = link.closest("details")?.querySelector("summary") ?? link;
-      expect(texts(place, ".row-tag")).toEqual([STATUS_LABEL[project.status]]);
+      // The head of the group or the fold says the stage, and the row does not.
+      expect(link.querySelector(".row-tag, svg")).toBeNull();
+      const place =
+        link.closest("details")?.querySelector("summary") ??
+        link.closest("ul")!.previousElementSibling!;
       expect(place.querySelector("svg")?.dataset.stage).toBe(project.status);
+      expect(place.textContent).toContain(STATUS_LABEL[project.status]);
+    }
+    const fold = list.querySelector("summary")!;
+    expect(texts(fold, ".row-tag")).toEqual(["Retired"]);
+    // The groups have the order of the data file.
+    for (const { stage, head, rows } of groupsOf(container)) {
+      const own = allProjects.filter(({ status }) => status === stage);
+      expect(rows.map(nameOf)).toEqual(own.map(({ name }) => name));
+      expect(head).toBe(`${STATUS_LABEL[stage as Status]} ${own.length}`);
     }
   });
 

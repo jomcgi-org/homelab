@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState } from "react";
 // The frame comes first: it names the layers of Astryx, so the reset of Astryx
 // cannot win over the package.
 import { Shell } from "./Shell";
@@ -21,6 +21,7 @@ import {
   REPO,
   REVIEWED,
   STALE_AFTER_DAYS,
+  STATUS_LABEL,
   allProjects,
   claim,
   cloudHub,
@@ -64,7 +65,7 @@ function useReviewAge() {
   return age;
 }
 
-/** The stages in the order of the list. The retired projects have a fold. */
+/** The stages in the order of their groups. The retired projects have a fold. */
 const LISTED: Status[] = ["live", "moving", "not-deployed", "experiment"];
 
 const principle = (id: PrincipleId) =>
@@ -86,16 +87,9 @@ const Sources = ({ of }: { of: Source }) => (
   </>
 );
 
-const ProjectRow = ({
-  project,
-  tag,
-}: {
-  project: Project;
-  tag?: ReactNode;
-}) => (
+const ProjectRow = ({ project }: { project: Project }) => (
   <Row
     href={repoDir(project.path, project.ref)}
-    tag={tag}
     title={project.name}
     facts={project.what}
   />
@@ -111,7 +105,10 @@ export function HomelabPage({
     projects.filter((project) => project.status === status);
   const live = inStage("live").length;
   const retired = inStage("retired");
-  const listed = LISTED.flatMap(inStage);
+  const groups = LISTED.map((status) => ({
+    status,
+    projects: inStage(status),
+  })).filter(({ projects }) => projects.length > 0);
   return (
     <Shell current="/homelab">
       <article className="homelab-room">
@@ -245,15 +242,21 @@ export function HomelabPage({
               architecture notes live.
             </p>
             <div className="homelab-projects">
-              <Rows label="Projects">
-                {listed.map((project) => (
-                  <ProjectRow
-                    key={project.name}
-                    project={project}
-                    tag={<Stage status={project.status} />}
-                  />
-                ))}
-                {retired.length > 0 && (
+              {groups.map(({ status, projects }) => (
+                <Fragment key={status}>
+                  <h3 className="homelab-stage">
+                    <Stage status={status} />{" "}
+                    <span>{number(projects.length)}</span>
+                  </h3>
+                  <Rows label={STATUS_LABEL[status]}>
+                    {projects.map((project) => (
+                      <ProjectRow key={project.name} project={project} />
+                    ))}
+                  </Rows>
+                </Fragment>
+              ))}
+              {retired.length > 0 && (
+                <Rows label={STATUS_LABEL.retired}>
                   <Row
                     tag={<Stage status="retired" />}
                     title={count(retired.length, "retired project")}
@@ -265,8 +268,8 @@ export function HomelabPage({
                       ))}
                     </Rows>
                   </Row>
-                )}
-              </Rows>
+                </Rows>
+              )}
             </div>
           </Section>
         </Page>
