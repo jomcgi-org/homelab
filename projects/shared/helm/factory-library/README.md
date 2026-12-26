@@ -349,18 +349,26 @@ flowchart LR
    again. A writer puts each payload before the manifest that names it, and
    keeps it as the writer rule below requires. Thus the two listings hold
    every payload that the saved manifest names.
-1. `rclone copy` uploads the payloads with Cache-Control: public,
-   max-age=31536000, immutable. It deletes nothing. Then the run lists R2. If
-   a listed payload is not in R2, the writer removed it before the copy. The
-   run then stops before the manifest, and the next run saves a new one.
+1. `rclone copy --checksum` uploads the payloads that R2 lacks or holds with
+   other bytes, with Cache-Control: public, max-age=31536000, immutable. It
+   compares the size and MD5 in the two listings, so a payload that did not
+   change costs no request. A source with `retainPrevious` copies without
+   `--checksum`. There, rclone reads the time of each payload with a HEAD
+   request to both sides. A payload that the writer puts again with equal bytes
+   then gets a new R2 time and loses its Cache-Control. The deletes in step 3
+   use that time, and the Stars page shows it as the date of its history. The
+   copy deletes nothing. Then the run lists R2. If a listed payload is not in
+   R2, the writer removed it before the copy. The run then stops before the
+   manifest, and the next run saves a new one.
 2. The run reads the R2 manifest. If it differs from the saved one, the run
    uploads the saved manifest with Cache-Control: public, max-age=60. If the
    bytes are equal, the run writes nothing: an R2 read is a Class B operation
    and a write is a Class A operation, which costs ten times more. If Garage
    had no manifest, the run removes the R2 manifest.
 3. `rclone delete --files-from-raw` removes the R2 payloads that neither
-   Garage listing holds. The saved manifest names none of them, also when the
-   writer removes payloads during the run. The next run deletes those.
+   Garage listing holds. With `retainPrevious`, it removes only those with an
+   R2 time older than 25 hours. The saved manifest names none of them, also
+   when the writer removes payloads during the run. A later run deletes those.
 
 A failed copy or listing stops publication.
 
@@ -381,14 +389,18 @@ out. After the manifest step, each key is copied from its bucket with the
 manifest's 60-second cache, or removed from R2 when its bucket lacks it.
 
 The publisher must write each immutable payload before the manifest that
-names it. It must not remove a payload that its current manifest names, or
-one that it wrote less than a minute before. After its manifest stops naming
-a payload, it must keep that payload for at least the mirror deadline plus
-90 seconds: 30 seconds of termination grace and 60 seconds of manifest cache.
+names it. The payload key holds a digest of the bytes, or the publisher uploads
+the payload with a single PUT: a multipart upload has no MD5, and `--checksum`
+then compares only the size. The publisher must not remove a payload that its
+current manifest names, or one that it wrote less than a minute before. After
+its manifest stops naming a payload, it must keep that payload for at least the
+mirror deadline plus 90 seconds: 30 seconds of termination grace and 60 seconds
+of manifest cache.
 A mirror pod stops within the deadline plus the grace, so the second listing
 holds every payload of the saved manifest that the first listing missed.
 Thus the writer can publish and remove payloads at any step of a mirror run.
-R2 loses a payload one run after Garage loses it.
+R2 loses a payload one run after Garage loses it. With `retainPrevious`, R2
+keeps it until its R2 time is more than 25 hours old.
 
 ### One public R2 bucket
 

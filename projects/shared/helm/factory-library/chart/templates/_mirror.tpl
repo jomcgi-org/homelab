@@ -62,8 +62,14 @@ fi
 payloads lsf -R --files-only "GARAGE:$GARAGE_BUCKET" > "$scratch/after"
 LC_ALL=C sort -u -o "$scratch/keep" "$scratch/before" "$scratch/after"
 # 1. Upload payloads and delete nothing, so the manifest that R2 still holds
-# keeps every object it names. A failed copy stops here.
-payloads copy "GARAGE:$GARAGE_BUCKET" "{{ .dest }}" \
+# keeps every object it names. A failed copy stops here. Without --checksum,
+# rclone compares times, with a HEAD request to both sides for each payload. If
+# only the time differs, it copies the R2 object onto itself: a Class A write
+# that drops Cache-Control.
+{{- if .retainPrevious }}
+# This source needs that copy: the deletes below and the readers use the R2 time.
+{{- end }}
+payloads copy {{ if not .retainPrevious }}--checksum {{ end }}"GARAGE:$GARAGE_BUCKET" "{{ .dest }}" \
   --header-upload "Cache-Control: public, max-age=31536000, immutable"
 {{- if .repairCacheKey }}
 # Copy skips matching bytes, even if the R2 object's metadata is old.

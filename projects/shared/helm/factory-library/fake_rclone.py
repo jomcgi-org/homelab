@@ -28,6 +28,9 @@ state = os.environ["FAKE_STATE"]
 with open(os.path.join(state, "calls.jsonl"), "a") as log:
     log.write(json.dumps(args) + "\n")
 assert args[:3] == ["--config", "/dev/null", "--s3-no-check-bucket"], args
+# An option in the environment would change rclone, and no test would see it.
+options = {name for name in os.environ if name.startswith("RCLONE_")}
+assert all(name.startswith("RCLONE_CONFIG_") for name in options), options
 command, rest = args[3], args[4:]
 roots = json.loads(os.environ["FAKE_REMOTES"])
 
@@ -38,7 +41,7 @@ FLAGS = {
     "cat": {},
     "touch": {"--no-create": False},
     "lsjson": {"--stat": False, "--metadata": False},
-    "copy": {"--exclude": True, "--header-upload": True},
+    "copy": {"--checksum": False, "--exclude": True, "--header-upload": True},
     "copyto": {"--ignore-times": False, "--header-upload": True},
     "delete": {"--include": True, "--files-from-raw": True},
 }
@@ -125,6 +128,10 @@ def same(a, b):
     return os.path.exists(b) and open(a, "rb").read() == open(b, "rb").read()
 
 
+def newer(a, b):
+    return os.path.getmtime(a) > os.path.getmtime(b)
+
+
 def snapshot(remote):
     target = os.environ.get("FAKE_SNAPSHOTS")
     if target:
@@ -132,14 +139,14 @@ def snapshot(remote):
         shutil.copytree(roots[remote], os.path.join(target, name))
 
 
-def upload(source, remote, target):
+def upload(source, remote, target, headers):
     spend()
     os.makedirs(os.path.dirname(target), exist_ok=True)
     shutil.copyfile(source, target + ".part")
     os.replace(target + ".part", target)
     path = os.path.join(state, "headers.json")
     seen = json.load(open(path)) if os.path.exists(path) else {}
-    seen[target] = flag("--header-upload")
+    seen[target] = headers
     json.dump(seen, open(path, "w"))
     snapshot(remote)
 
@@ -199,10 +206,13 @@ elif command == "copy":
         for name in sorted(files(source)):
             if matches(name, flag("--exclude")):
                 continue
-            path = os.path.join(source, name)
+            path, key = os.path.join(source, name), os.path.join(target, name)
             try:
-                if not same(path, os.path.join(target, name)):
-                    upload(path, remote, os.path.join(target, name))
+                if not same(path, key):
+                    upload(path, remote, key, flag("--header-upload"))
+                elif not flag("--checksum") and newer(path, key):
+                    # The server-side copy that stores the time has no headers.
+                    upload(path, remote, key, [])
             except FileNotFoundError:
                 failed = True
         if not failed:
@@ -215,7 +225,7 @@ elif command == "copyto":
         spend()
         shutil.copyfile(source, paths[1])
     else:
-        upload(source, *local(paths[1]))
+        upload(source, *local(paths[1]), flag("--header-upload"))
 elif command == "delete":
     remote, root = local(paths[0])
     if flag("--files-from-raw"):
