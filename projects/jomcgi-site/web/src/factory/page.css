@@ -652,6 +652,16 @@
     width: 100%;
     height: max(2.75rem, 44px);
   }
+  /* The words have the height of a finger around them. The box starts where the
+   * row ends, and its lower half lies in the room before the transcript. */
+  .factory .turn-latest {
+    min-height: max(2.75rem, 44px);
+    margin-block: -3px calc((1lh - max(2.75rem, 44px)) / 2);
+  }
+  .factory #transcript .tool summary {
+    min-height: max(2.75rem, 44px);
+    padding-block: calc((max(2.75rem, 44px) - 1lh) / 2);
+  }
 }
 @media (min-width: 50rem) and (max-width: 63.99rem) {
   .factory .turns li {
