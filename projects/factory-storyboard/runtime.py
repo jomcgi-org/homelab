@@ -26,7 +26,14 @@ from connector_source import (
     session_messages,
 )
 from delivery_stats import delivery_statistics
-from publisher import gitleaks, public_issue, public_texts, public_turns, publish
+from publisher import (
+    HEADLINE,
+    gitleaks,
+    public_issue,
+    public_texts,
+    public_turns,
+    publish,
+)
 from usage_stats import usage_statistics
 
 LOG = logging.getLogger(__name__)
@@ -523,7 +530,7 @@ def documents(
     story = dict(
         version=1,
         kind="story",
-        headline="Factory delivery",
+        headline=HEADLINE,
         notice="",
         narrative=[],
         stats=stats,

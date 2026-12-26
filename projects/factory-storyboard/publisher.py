@@ -20,6 +20,8 @@ LOG = logging.getLogger(__name__)
 _RULE = json.loads((Path(__file__).parent / "publishrule" / "rule.json").read_text())
 PUBLIC_PROJECTS = frozenset(_RULE["projects"])
 WITHHELD_LABELS = frozenset(label.casefold() for label in _RULE["withheldLabels"])
+# The headline of a story without the prose of a model.
+HEADLINE = "Factory delivery"
 
 
 def encode(value):

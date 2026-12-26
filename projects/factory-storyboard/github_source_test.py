@@ -733,6 +733,40 @@ def test_a_state_that_is_no_object_fails_the_cycle(monkeypatch, body):
         github_source.refresh(store, "private", CHOSEN, NOW)
 
 
+def test_the_last_facts_need_no_request_and_no_write(monkeypatch, caplog):
+    api = Api(monkeypatch, [pull(1), pull(2)])
+    store = Bucket()
+    facts = github_source.refresh(store, "private", CHOSEN, NOW)
+    pages, writes = list(api.pages), store.writes
+    caplog.clear()
+    assert github_source.last_facts(store, "private", CHOSEN) == facts
+    assert [fact["number"] for fact in facts] == [1, 2]
+    assert (api.pages, store.writes, caplog.messages) == (pages, writes, [])
+
+
+@pytest.mark.parametrize(
+    "fault", ["absent", "damaged", "not complete", "other settings", "no answer"]
+)
+def test_the_last_facts_are_not_known(monkeypatch, caplog, fault):
+    state = good_state(monkeypatch)
+    if fault == "not complete":
+        state["complete"] = False
+    elif fault == "other settings":
+        state["settings"]["since"] = "2026-12-02T00:00:00Z"
+    elif fault == "damaged":
+        del state["pulls"]["1"]["names"]
+    store = Bucket(None if fault == "absent" else state)
+    if fault == "no answer":
+
+        def lost(**kwargs):
+            raise ConnectionError("lost")
+
+        monkeypatch.setattr(store, "get_object", lost)
+    caplog.clear()
+    assert github_source.last_facts(store, "private", CHOSEN) is None
+    assert store.writes == 0 and caplog.messages == []
+
+
 @pytest.mark.parametrize("operation", ["get_object", "put_object"])
 def test_a_store_error_fails_the_cycle(monkeypatch, operation):
     api = Api(monkeypatch, [pull(1)])
