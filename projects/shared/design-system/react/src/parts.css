@@ -1,5 +1,5 @@
 /* The look of the parts. It is a copy, so change it in the kit. */
-/* kit-block:begin state foot page hero stats figure meter chart chart-hbars chart-multiples chart-paired scrub motion button steps rows row-link sheet table units */
+/* kit-block:begin callout part state foot page hero stats figure meter chart chart-hbars chart-multiples chart-paired scrub motion button steps rows row-link sheet table units */
 @layer tokens, pieces, grammar;
 /* prettier-ignore */
 @layer tokens {
@@ -386,6 +386,56 @@
     }
     .stat :is(dt, .delta) {
       min-width: 6rem;
+    }
+  }
+  :where(.callout) {
+    overflow-wrap: break-word;
+  }
+  :where(.callout, .callout p) {
+    box-sizing: border-box;
+  }
+  :where(.callout p) {
+    margin: 0;
+    text-wrap: pretty;
+  }
+  :where(.callout a) {
+    color: inherit;
+    text-decoration-line: underline;
+    text-underline-offset: 3px;
+  }
+  :where(.callout a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .callout {
+    --tone: var(--ink);
+  }
+  .callout[data-tone="good"] {
+    --tone: var(--good);
+  }
+  .callout[data-tone="warn"] {
+    --tone: var(--warn);
+  }
+  .callout[data-tone="bad"] {
+    --tone: var(--bad);
+  }
+  .callout-title {
+    display: block;
+    font-weight: 600;
+    color: var(--tone);
+  }
+  .callout p {
+    max-width: var(--measure);
+  }
+  @container page (width >= 760px) {
+    .callout {
+      display: grid;
+      grid-template-columns: 11rem minmax(0, 1fr);
+      align-items: baseline;
+      gap: calc(var(--u) * 4);
+    }
+    .callout > p {
+      grid-column: 2;
     }
   }
   :where(p.state) {
@@ -1010,6 +1060,311 @@
     from {
       opacity: 0;
       transform: translateY(6px);
+    }
+  }
+  :where(.why, .fail) {
+    box-sizing: border-box;
+    overflow-wrap: break-word;
+  }
+  :where(.why, .fail p) {
+    margin: 0;
+    text-wrap: pretty;
+  }
+  :where(.load, .load > span, .count) {
+    box-sizing: border-box;
+  }
+  :where(.why a) {
+    color: inherit;
+    text-decoration-line: underline;
+    text-underline-offset: 3px;
+  }
+  :where(.why a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  [data-state="loading"] {
+    --mark: var(--mark-queued);
+  }
+  [data-state="late"] {
+    --mark: var(--mark-blocked);
+    --tone: var(--warn);
+  }
+  .state:not([data-state]) {
+    font-weight: 400;
+  }
+  .state:not([data-state])::before {
+    content: none;
+  }
+  [data-part] {
+    --state-room: 9.5rem;
+  }
+  .load {
+    position: absolute;
+    top: 0;
+    right: 0;
+    align-items: center;
+    line-height: inherit;
+    white-space: nowrap;
+    color: var(--ink);
+  }
+  .load > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .figure[data-part] > .source {
+    position: relative;
+  }
+  .figure[data-part] > .source::before {
+    content: "";
+    float: right;
+    width: var(--state-room);
+    height: 1lh;
+  }
+  .board[data-part] {
+    display: flex;
+    flex-direction: column;
+  }
+  .board[data-part] > .readout {
+    padding-right: var(--state-room);
+  }
+  .board > .readout + .load {
+    --line: calc(var(--read-size) * 1.45);
+    position: static;
+    align-self: flex-end;
+    height: var(--line);
+    margin-top: calc((var(--u) * 4 + var(--line)) * -1);
+  }
+  .figure[data-part]:not(:has(> .source)),
+  .board[data-part]:not(:has(> .readout)) {
+    position: relative;
+  }
+  .figure[data-part]:not(:has(> .source)) > :first-child,
+  .board[data-part]:not(:has(> .readout)) > :first-child {
+    margin-right: var(--state-room);
+  }
+  .why,
+  .fail {
+    max-width: var(--measure);
+  }
+  .state + .why {
+    margin-top: calc(var(--u) * 1);
+  }
+  .figure > .state:has(+ .why) {
+    display: flex;
+  }
+  [data-part] {
+    --why: none;
+  }
+  :is([data-load="empty"], [data-load="failed"]:not([data-part])) {
+    --why: block;
+  }
+  [data-part]:is([data-load="loading"], [data-load="failed"])
+    :is([data-load="empty"], [data-load="failed"]) {
+    --why: none;
+  }
+  .why {
+    display: var(--why, block);
+  }
+  .fail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--u) * 3) calc(var(--u) * 4);
+  }
+  .board > :is(.why, .fail) {
+    padding-block: calc(var(--u) * 4);
+  }
+  .stats:has(> .fail) {
+    position: relative;
+  }
+  :is(.chart, .stats) > :is(.why, .fail) {
+    position: absolute;
+    inset: 0;
+    align-content: center;
+    justify-content: center;
+    max-width: none;
+    margin: 0;
+    text-align: center;
+  }
+  .stats > .fail {
+    background: var(--ground);
+  }
+  .chart > .fail {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+  [data-part]:is(
+      [data-load="loading"],
+      [data-load="empty"],
+      [data-load="failed"]
+    )
+    :is(
+      .claim,
+      .comment,
+      .value,
+      .delta,
+      .readout,
+      .more,
+      .table tbody,
+      .chart-table,
+      .key,
+      .spec dd,
+      .callout,
+      .compare,
+      .timeline,
+      .steps,
+      .code > *,
+      .flow > *,
+      .section-body > :is(p, ul, ol):not(.why, .rows)
+    ) {
+    visibility: hidden;
+  }
+  [data-part]:is(
+      [data-load="loading"],
+      [data-load="empty"],
+      [data-load="failed"]
+    )
+    .empty {
+    display: none;
+  }
+  .figure[data-part]:is(
+      [data-load="loading"],
+      [data-load="empty"],
+      [data-load="failed"]
+    )
+    > .claim {
+    min-height: 2lh;
+  }
+  [data-part] .count {
+    display: inline-block;
+    min-width: 2ch;
+  }
+  [data-part]:is([data-load="loading"], [data-load="failed"])
+    :is(.value, .count) {
+    position: relative;
+    visibility: hidden;
+  }
+  [data-part]:is([data-load="loading"], [data-load="failed"])
+    :is(.value, .count)::after {
+    content: "";
+    position: absolute;
+    bottom: 0.2em;
+    left: 0;
+    width: 2ch;
+    border-bottom: var(--rule) solid var(--line);
+    visibility: visible;
+  }
+  [data-part]:is([data-load="loading"], [data-load="failed"])
+    :is(.value, .delta) {
+    min-width: 2ch;
+    min-height: 1lh;
+  }
+  [data-part][data-load="loading"] .row {
+    height: calc(
+      var(--fact-size) * var(--read-leading) + var(--read-size) * 1.35 +
+        var(--fact-size) * 1.4 + var(--u) * 6 + var(--rule)
+    );
+  }
+  [data-part][data-load="loading"] .row > * {
+    display: none;
+  }
+  [data-part][data-load="loading"] .row[hidden] {
+    display: list-item;
+  }
+  [data-part][data-load="loading"] .table tbody tr {
+    height: calc(1lh + var(--u) * 5 + var(--rule));
+  }
+  @container page (width >= 760px) {
+    [data-part][data-load="loading"] .row {
+      height: calc(
+        max(var(--tap), var(--read-size) * 1.35 + var(--u) * 5) + var(--rule)
+      );
+    }
+  }
+  [data-part]:is([data-load="empty"], [data-load="failed"])
+    :is(
+      .rows,
+      .more,
+      .table-wrap,
+      .key,
+      .spec,
+      .callout,
+      .compare,
+      .timeline,
+      .steps,
+      .code-box,
+      .flow,
+      .section-body > :is(p, ul, ol):not(.why, .rows)
+    ),
+  [data-part]:is([data-load="empty"], [data-load="failed"])
+    .figure:not(:has(.chart))
+    > :is(.claim, .comment),
+  .figure[data-part]:is([data-load="empty"], [data-load="failed"]):not(
+      :has(.chart)
+    )
+    > :is(.claim, .comment, .table),
+  :is(
+      .board[data-part][data-load="failed"],
+      [data-part][data-load="failed"] .board
+    )
+    > section,
+  :is(
+      .board[data-part][data-load="empty"],
+      [data-part][data-load="empty"] .board
+    )
+    > section:not(
+      :has(.why:not(.board [data-part]:not([data-load="empty"]) .why))
+    ),
+  [data-part][data-load="empty"] .stats {
+    display: none;
+  }
+  [data-part]:is([data-load="empty"], [data-load="failed"]) .baseline {
+    visibility: hidden;
+  }
+  @container page (width >= 760px) {
+    .grid.two
+      > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part]) {
+      display: grid;
+      grid-row: span var(--lines, 3);
+      grid-template-rows: subgrid;
+      align-items: start;
+    }
+    .grid.two
+      > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
+      > :is(.state, .why) {
+      grid-area: 1 / 1 / var(--lines, 3) / 2;
+    }
+    .grid.two
+      > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
+      > .state
+      + .why {
+      padding-top: calc(var(--fact-size) * 1.4);
+    }
+    .grid.two
+      > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
+      > .source {
+      grid-row: var(--lines, 3);
+    }
+  }
+  time[data-fresh] + .state {
+    white-space: nowrap;
+  }
+  time[data-fresh]:has(+ .state:not(:empty)) {
+    margin-right: calc(var(--u) * 1);
+  }
+  time[data-fresh] + .state:empty {
+    display: none;
+  }
+  @media print {
+    .fail > .btn,
+    time[data-fresh] + .state {
+      display: none;
+    }
+    .board > .readout + .load {
+      margin-top: 0;
     }
   }
   :where(.row > a, .row-line) {
@@ -2180,6 +2535,17 @@
       border-left: var(--rule) solid var(--edge);
     }
   }
+  .callout {
+    margin-inline: calc(var(--out) * -1);
+    padding: calc(var(--u) * 3) var(--out) calc(var(--u) * 3.5);
+    background: var(--band);
+  }
+  .callout:is([data-tone="good"], [data-tone="warn"], [data-tone="bad"]) {
+    background: color-mix(in srgb, var(--tone) 11%, var(--ground));
+  }
+  .callout p {
+    font: italic 400 1.0625rem / 1.5 var(--font-note);
+  }
   .table thead th {
     border-bottom-color: var(--ink);
   }
@@ -2290,6 +2656,50 @@
   }
   .meter-cell[data-on] {
     fill: var(--focal);
+  }
+  :is(.section[data-part], .section:has(> .section-body[data-part]))
+    > .section-head {
+    --state-room: 9.5rem;
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(var(--state-room), 1fr);
+    grid-auto-flow: column;
+  }
+  .section-head > .load {
+    grid-area: 1 / 2 / 2 / 3;
+    inset: 0 0 0 auto;
+    height: fit-content;
+    margin-block: auto;
+    background: var(--ground);
+  }
+  .section-head > .load:not(:empty) {
+    padding-left: calc(var(--u) * 2);
+  }
+  @container page (width < 760px) {
+    :is(.section[data-part], .section:has(> .section-body[data-part]))
+      > .section-head {
+      grid-template-columns: auto minmax(var(--state-room), 1fr) auto;
+      grid-auto-flow: row;
+    }
+  }
+  [data-part][data-load="loading"] table[data-chart]:not(.chart-table > *) {
+    box-sizing: content-box;
+    display: block;
+    width: auto;
+    height: 230px;
+    margin-inline: calc(var(--out) * -1);
+    padding-block: calc(var(--u) * 4)
+      calc(var(--u) * 4 + clamp(0px, (100% - 479px) * 999, 60px));
+    background: var(--surface);
+    border: var(--rule-strong) solid var(--ink);
+    outline: var(--rule) solid var(--line);
+    outline-offset: -6px;
+  }
+  [data-part][data-load="loading"] table[data-chart]:not(.chart-table > *) > * {
+    display: none;
+  }
+  [data-part][data-load="loading"] .table tbody tr {
+    border-bottom: var(--rule) solid var(--hairline);
   }
   :root {
     --mark-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.500 4.500 8 10l5.500-5.500 1.300 1.300L8 12.600 1.200 5.800z'/%3E%3C/svg%3E");

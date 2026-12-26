@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from "react";
 import { useCount } from "./count.ts";
+import { useNote } from "./note.ts";
 import { type RootProps, rootProps } from "./root.ts";
 
 /** A key number: its name, its value and how it changed. */
@@ -21,13 +22,15 @@ const Value = ({ children }: { children: Stat["value"] }) => (
   </dd>
 );
 
-/** One to four key numbers. */
+/** One to four key numbers. In a `Part` whose data did not come, the message
+ * stands in their place. */
 export function Stats({
   numbers,
   ...root
 }: {
   numbers: readonly [first: LeadStat, second?: Stat, third?: Stat, last?: Stat];
 } & RootProps) {
+  const note = useNote();
   const all: readonly (LeadStat | undefined)[] = numbers;
   return (
     <dl {...rootProps("stats", root)}>
@@ -43,6 +46,7 @@ export function Stats({
             </div>
           ),
       )}
+      {note}
     </dl>
   );
 }
