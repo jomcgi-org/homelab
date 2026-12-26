@@ -377,6 +377,41 @@ export function MarkedChart({ marks }: { marks: Marked[] }) {
   );
 }
 
+/** A chart that an app draws beside its table. The drawing is one of the kit,
+ * and its marks have the names of an app. */
+export interface Answering {
+  claim: string;
+  /** The svg, and the table of its numbers. */
+  html: string;
+}
+function AnsweringChart({ html }: { html: string }) {
+  const ref = useMarks<HTMLDivElement>();
+  return <div ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+export const Answers = ({
+  charts,
+  level,
+}: {
+  charts: Answering[];
+  level?: SceneProps["level"];
+}) => (
+  <Page motion={level}>
+    {charts.map(({ claim, html }) => (
+      <Figure
+        key={claim}
+        claim={claim}
+        source="Source: planted"
+        chart={<AnsweringChart html={html} />}
+      />
+    ))}
+  </Page>
+);
+/** The same in the markup of the kit, which draws the tables itself. */
+export const answersMarkup = (charts: { claim: string; table: string }[]) =>
+  `<div class="page">${charts
+    .map(({ claim, table }) => figureMarkup(claim, table, "Source: planted"))
+    .join("")}</div>`;
+
 const statOf = (value: string, i: number): Stat => ({
   name: `Number ${i + 1}`,
   value,

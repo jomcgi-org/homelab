@@ -118,8 +118,8 @@ test("the style is one block of the kit, and no rule of its own", () => {
     [
       ...["state", "foot", "page", "hero", "stats", "figure", "meter"],
       "chart",
-      ...["chart-hbars", "chart-multiples", "chart-paired", "motion"],
-      ...["button", "steps", "rows", "row-link", "sheet"],
+      ...["chart-hbars", "chart-multiples", "chart-paired", "scrub"],
+      ...["motion", "button", "steps", "rows", "row-link", "sheet"],
       ...["table", "units"],
     ],
   ]);

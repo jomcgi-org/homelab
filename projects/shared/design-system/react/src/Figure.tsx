@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useAnswers } from "./answers.ts";
 import { useDraw } from "./draw.ts";
 import { type RootProps, rootProps } from "./root.ts";
 import { chartStrokes } from "./strokes.ts";
@@ -16,7 +17,8 @@ type Chart =
       children?: ReactNode;
     };
 
-/** A chart with its claim and its source line. A kit chart in it draws once. */
+/** A chart with its claim and its source line. A kit chart in it draws once, and
+ * a chart that the app draws answers a touch when its marks say their rows. */
 export function Figure({
   claim,
   comment,
@@ -34,6 +36,7 @@ export function Figure({
 } & Chart &
   RootProps) {
   const ref = useDraw<HTMLElement>(chartStrokes);
+  const answers = useAnswers<HTMLDivElement>();
   return (
     <figure {...rootProps("figure", root)} ref={ref}>
       <figcaption className="claim">{claim}</figcaption>
@@ -41,7 +44,7 @@ export function Figure({
       {chart === undefined ? (
         children
       ) : (
-        <div className="chart">
+        <div className="chart" ref={answers}>
           <div className="chart-plot">{chart}</div>
         </div>
       )}

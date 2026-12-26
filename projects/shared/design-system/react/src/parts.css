@@ -1,5 +1,5 @@
 /* The look of the parts. It is a copy, so change it in the kit. */
-/* kit-block:begin state foot page hero stats figure meter chart chart-hbars chart-multiples chart-paired motion button steps rows row-link sheet table units */
+/* kit-block:begin state foot page hero stats figure meter chart chart-hbars chart-multiples chart-paired scrub motion button steps rows row-link sheet table units */
 @layer tokens, pieces, grammar;
 /* prettier-ignore */
 @layer tokens {
@@ -1190,6 +1190,47 @@
       display: none;
     }
   }
+  :where(.chart-status) {
+    box-sizing: border-box;
+    margin: 0;
+  }
+  .chart-plot[tabindex] {
+    touch-action: pan-y pinch-zoom;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .hair {
+    fill: none;
+    stroke-width: 1px;
+  }
+  .ring {
+    stroke-width: 2px;
+  }
+  .scrub,
+  .hair {
+    pointer-events: none;
+  }
+  .chart[data-scrub]
+    :is(
+      .bar,
+      .point,
+      [data-mark="column"],
+      [data-mark="row"],
+      [data-mark="point"]
+    ):not([data-own]) {
+    opacity: 0.35;
+  }
+  .chart[data-scrub] [data-under] {
+    visibility: hidden;
+  }
+  .chart-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
   :where(.sheet) {
     overflow-wrap: break-word;
   }
@@ -2207,6 +2248,49 @@
       padding-block: calc(var(--u) * 0.5);
       border: 0;
     }
+  }
+  .chart-plot:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .hair {
+    stroke: var(--ink);
+  }
+  .ring {
+    fill: var(--surface);
+    stroke: var(--focal);
+  }
+  .ring[data-role="comparison"] {
+    stroke: var(--comparison);
+  }
+  .ring[data-role="ink"] {
+    stroke: var(--context);
+  }
+  .scrub-box {
+    fill: var(--surface);
+    stroke: var(--ink);
+    rx: var(--r-control);
+  }
+  .scrub-mark {
+    fill: var(--focal);
+  }
+  .scrub-mark[data-role="comparison"] {
+    fill: var(--comparison);
+  }
+  .scrub-mark[data-role="ink"] {
+    fill: var(--context);
+  }
+  .chart-svg .scrub text {
+    stroke: none;
+  }
+  .chart-svg :is(.scrub-name, .scrub-number) {
+    font-weight: 600;
+  }
+  .chart-svg .scrub-gap {
+    fill: var(--ink2);
+  }
+  .chart[data-type="hbars"][data-scrub] text:not([data-own]) {
+    fill: var(--ink2);
   }
   .sheet {
     --gutter: 20px;
