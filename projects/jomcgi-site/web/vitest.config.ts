@@ -25,6 +25,8 @@ export default defineConfig({
     include: ["src/**/*.test.tsx"],
     setupFiles: ["src/setup.ts"],
     css: false,
+    // A hosted executor with much load took 6.5 seconds for a test with no fault.
+    testTimeout: 15_000,
     // Node cannot load the TypeScript and the CSS of this package.
     server: { deps: { inline: ["@homelab/design-system-react"] } },
   },
