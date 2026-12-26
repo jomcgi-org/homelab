@@ -1198,9 +1198,23 @@
     inset: auto 0 0;
     border-bottom: 4px solid var(--select);
   }
+  @container page (width < 760px) {
+    .tabs[data-wrap] {
+      flex-wrap: wrap;
+    }
+    .tabs[data-wrap] > [role="tab"] {
+      padding-inline: calc(var(--u) * 2);
+    }
+  }
   .count {
     margin-left: calc(var(--u) * 1);
     font-variant-numeric: tabular-nums;
+  }
+  .tabs ~ [role="tabpanel"] > .section {
+    margin-top: calc(var(--u) * 4);
+  }
+  .tabs ~ [role="tabpanel"] > .section > :is(.section-head, .readout) {
+    margin-bottom: calc(var(--u) * 2);
   }
   @media print {
     .tabs,
