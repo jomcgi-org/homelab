@@ -191,15 +191,18 @@ flowchart LR
   M --> S["Storyboard CronJob uses the new image"]
   C --> R[storyboard_prose_messages ready]
   S -->|key absent| K["Cycle logs a warning and publishes nothing"]
-  S -->|view absent| N["Cycle logs an error and publishes nothing"]
+  S -->|view absent| N["Cycle fails and publishes nothing"]
   S -->|key and view present| P[Cycle publishes]
   R --> P
   B --> P
 ```
 
-1. A new publisher cycle that starts before the migration applies logs
-   `connector view storyboard_prose_messages is absent` and writes nothing. The
-   last manifest stays. The next cycle after the migration publishes.
+1. The publisher reads the views in schema `public` of `factory_connector` and
+   has no other source. A second source needs its own connection. A new
+   publisher cycle that starts before a migration applies fails with the
+   database error, which names the missing view or column. It writes nothing,
+   and the last manifest stays. The next cycle after the migration publishes.
+   `storyboard_run_usage` is necessary only while `PUBLISH_USAGE_STATS` is on.
 2. A cycle that starts before the bootstrap writes the key logs
    `itsaplan key not bootstrapped yet; skipping this cycle` and exits 0.
    The chart marks the key reference `optional`, so the pod starts without

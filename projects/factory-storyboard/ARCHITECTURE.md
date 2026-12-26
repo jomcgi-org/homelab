@@ -77,9 +77,15 @@ One more HOME view, `public.storyboard_run_usage`, exposes per-run token usage
 and timestamps for non-withheld HOME issues. The view joins
 `factory_private.issue_withheld` directly and excludes withheld, unrecorded and
 non-HOME issues. Unmeasured token counts stay `NULL`; prompts, errors and
-session secrets stay off the view. `connector_source.usage_view_ready` checks
-for the view before reads so the connector and storyboard charts roll out
-independently.
+session secrets stay off the view.
+
+The publisher has one source: the `public` views of `factory_connector`, on one
+connection and in one transaction. `connector_source.check_views` checks each
+view and each column before the first read. When one is missing, the cycle fails
+and the last manifest stays. The usage view counts only while
+`PUBLISH_USAGE_STATS` is on. A second source needs its own connection. An issue
+that one source withholds is absent from the story, whatever another source
+holds.
 
 `usage_stats.py` turns these rows into tokens per merged issue, a weekly cache
 hit rate and tokens by model (HOME-1941). It reads only issues that pass the
