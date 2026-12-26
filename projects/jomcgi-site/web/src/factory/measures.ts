@@ -16,6 +16,7 @@ import {
   type Entry,
   type Tally,
 } from "./data";
+import { missedWork } from "./pace-events";
 
 const day = 86_400_000;
 /** A series whose newest point is older than this is an archive. */
@@ -260,10 +261,14 @@ export function mergesClaim(
   const at = claimWeek(points, now);
   const point = points[at];
   if (!point) return undefined;
+  // A comparison with a week that misses work tells of a fall that was none.
+  const compared = missedWork(points, at)
+    ? ""
+    : change(points, at, formatShort);
   return [
     "",
     plural(point.value, "issue"),
-    ` merged ${when(points, at, age, now)}${change(points, at, formatShort)}`,
+    ` merged ${when(points, at, age, now)}${compared}`,
   ];
 }
 export function rateClaim(
@@ -290,7 +295,9 @@ export function weeksComment(
   const at = claimWeek(points, now);
   const [point, before] = [points[at], points.slice(0, at)];
   if (!point) return undefined;
-  const parts: string[] = [];
+  // Only the counts of merges miss work, and a rate has its own writer.
+  const missed = write === formatShort && missedWork(points, at);
+  const parts: string[] = missed ? [missed] : [];
   const name = ({ label }: Tally) => `the week of ${axisLabel(label)}`;
   if (before.length > 1) {
     const best = before.reduce((a, b) => (b.value > a.value ? b : a));

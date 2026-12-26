@@ -11,6 +11,7 @@ import {
   type Snapshot,
   type Tally,
 } from "./data";
+import { eventNotes, missedWork } from "./pace-events";
 import { stateInText } from "./states";
 import { tally } from "./work";
 
@@ -189,8 +190,11 @@ export function paceOf(series: readonly Tally[], age: Age): Pace | undefined {
       ? ` · hollow: the week of ${axisLabel(tail.label)}, with data to ${formatDate(age.end!)}`
       : " · hollow: a week that has not ended";
   }
+  pace.source = [pace.source, ...eventNotes(series)].join(" · ");
+  const missed = missedWork(points, newest < 0 ? last : newest);
   if (newest < 0) {
     claim.rest += end ? `, to ${end}` : " so far";
+    if (missed) pace.comment = missed;
     return pace;
   }
 
@@ -199,13 +203,15 @@ export function paceOf(series: readonly Tally[], age: Age): Pace | undefined {
     pace.fact = `${formatShort(tail.value ?? 0)} so far this week`;
   const others = points.filter((_, i) => i !== newest);
   const before = points[newest - 1]?.value;
-  if (
+  const ends = end ? ` The data ends on ${end}.` : "";
+  if (missed) pace.comment = missed + ends;
+  else if (
     others.length > 1 &&
     others.every(({ value }) => (value ?? 0) < lead.value!)
   )
     pace.comment = `The most of any week ${end ? `to ${end}` : "so far"}.`;
   else if (typeof before === "number")
-    pace.comment = `The week before had ${formatShort(before)}.${end ? ` The data ends on ${end}.` : ""}`;
+    pace.comment = `The week before had ${formatShort(before)}.${ends}`;
   return pace;
 }
 

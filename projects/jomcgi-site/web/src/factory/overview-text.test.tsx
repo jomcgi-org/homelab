@@ -122,10 +122,14 @@ it("leads the pace with the newest complete week", () => {
     lead: "90 issues",
     rest: " merged in the week of 14 Dec",
   });
-  expect(pace.comment).toBe("The most of any week so far.");
+  expect(pace.comment).toBe(
+    "That week misses work: Factory v2 replaced the first version on 15 Dec.",
+  );
   // The week that has not ended is hollow, and does not lead.
   expect([pace.focal, pace.open]).toEqual([1, 2]);
-  expect(pace.source).toMatch(/ · hollow: a week that has not ended$/);
+  expect(pace.source).toMatch(
+    / · hollow: a week that has not ended · The week of 14 Dec misses work: most of its pull requests did not name the issue that they close$/,
+  );
   expect(pace.fact).toBe("12 so far this week");
 
   // Late data: the week of 7 December has only six days.
