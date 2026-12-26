@@ -250,9 +250,7 @@ it("reads no issue record for the overview and the work browser when the story h
   expect(document.querySelectorAll(".records > li")).toHaveLength(5);
   expect(issueReads()).toEqual([]);
   // An issue's page reads that issue only.
-  fireEvent.click(
-    screen.getByRole("link", { name: "DEMO-104: Open a saved reading list" }),
-  );
+  move("/factory/issues/DEMO-104");
   await screen.findByRole("heading", {
     level: 1,
     name: "Open a saved reading list",
@@ -265,7 +263,10 @@ it("reads no issue record for the overview and the work browser when the story h
     [...document.querySelectorAll(".context-moves a")].map((link) =>
       link.getAttribute("aria-label"),
     ),
-  ).toEqual([expect.stringMatching(/^(Previous|Next) issue, DEMO-10\d: /)]);
+  ).toEqual([
+    expect.stringMatching(/^Previous issue, DEMO-103: /),
+    expect.stringMatching(/^Next issue, DEMO-105: /),
+  ]);
 });
 
 it("preserves the destination scroll position while its transcript loads", async () => {
@@ -347,11 +348,10 @@ it("navigates from the overview to a turn and back, with focus on the new conten
   expect(window.location.pathname + window.location.search).toBe(
     "/factory/work?project=reading-list",
   );
-  fireEvent.click(
-    await screen.findByRole("link", {
-      name: "DEMO-104: Open a saved reading list",
-    }),
-  );
+  await screen.findByRole("heading", { level: 1, name: "Work" });
+  move("/factory/issues/DEMO-104", {
+    factory: { from: "/factory/work?project=reading-list" },
+  });
   fireEvent.click(
     await screen.findByRole("link", {
       name: "Open the transcript of Session 1",
@@ -403,25 +403,17 @@ it("navigates from the overview to a turn and back, with focus on the new conten
   );
 });
 
-it("keeps the list a reader opens an issue from, through its neighbours and back to its row", async () => {
+it("keeps the list of an issue's page, through its neighbours and back to its row", async () => {
   mockFiles();
   const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const list = "/factory/work?q=reading&sort=oldest";
-  window.history.replaceState(null, "", list);
-  render(<App />);
-  const replace = vi.spyOn(window.history, "replaceState");
-  fireEvent.click(
-    await screen.findByRole("link", {
-      name: "DEMO-102: Review the empty reading list",
-    }),
-  );
-  // The entry the reader leaves marks the row they opened.
-  expect(replace).toHaveBeenCalledWith(
-    { factory: { y: 0, select: "DEMO-102" } },
+  // A reload of an issue in the sheet gives this entry (sheet.test.tsx).
+  window.history.replaceState(
+    { factory: { from: list } },
     "",
+    "/factory/issues/DEMO-102",
   );
-  // The new entry keeps the list's address.
-  expect(window.history.state).toEqual({ factory: { from: list } });
+  render(<App />);
   let context = await screen.findByRole("navigation", {
     name: "Issues in Search results",
   });
@@ -439,8 +431,8 @@ it("keeps the list a reader opens an issue from, through its neighbours and back
     name: "Issues in Search results",
   });
   expect(context.querySelector(".context-place")?.textContent).toBe("2 of 3");
-  // Both issues start at their top, just after their heading shows.
-  await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(2));
+  // The next issue starts at its top, just after its heading shows.
+  await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1));
   // The way back opens the same list at the issue the reader is on now.
   scrollTo.mockClear();
   const back = context.querySelector<HTMLElement>(".context-back a")!;

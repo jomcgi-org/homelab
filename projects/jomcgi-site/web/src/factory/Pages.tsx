@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Link } from "@astryxdesign/core/Link";
 import { ProseLinksProvider } from "../components/Prose";
@@ -20,6 +20,28 @@ export { NotAvailable, withheldMessage } from "./parts";
 export { issueSentence } from "./Issue";
 export { TranscriptTurn, SessionPage } from "./Session";
 
+/** Makes links of the records that the text of a page names. An issue key in
+ * running text opens that issue when the snapshot publishes it. The page's own
+ * key stays text. */
+export function RecordLinks({
+  snapshot,
+  path,
+  children,
+}: {
+  snapshot: Snapshot;
+  path: string;
+  children: ReactNode;
+}) {
+  const links = useMemo(() => {
+    const published = new Set(snapshot.index.map(({ issueKey }) => issueKey));
+    const issueLink: IssueLink = (key) =>
+      published.has(key) && paths.issue(key) !== path
+        ? paths.issue(key)
+        : undefined;
+    return factoryLinks(issueLink);
+  }, [snapshot, path]);
+  return <ProseLinksProvider value={links}>{children}</ProseLinksProvider>;
+}
 export function Pages({
   snapshot,
   path,
@@ -33,20 +55,10 @@ export function Pages({
   /** The fragment of the address, which names a turn or a review. */
   hash?: string;
 }) {
-  // An issue key in running text opens that issue when the snapshot
-  // publishes it. The page's own key stays text.
-  const links = useMemo(() => {
-    const published = new Set(snapshot.index.map(({ issueKey }) => issueKey));
-    const issueLink: IssueLink = (key) =>
-      published.has(key) && paths.issue(key) !== path
-        ? paths.issue(key)
-        : undefined;
-    return factoryLinks(issueLink);
-  }, [snapshot, path]);
   return (
-    <ProseLinksProvider value={links}>
+    <RecordLinks snapshot={snapshot} path={path}>
       <Page snapshot={snapshot} path={path} search={search} hash={hash} />
-    </ProseLinksProvider>
+    </RecordLinks>
   );
 }
 function Page({

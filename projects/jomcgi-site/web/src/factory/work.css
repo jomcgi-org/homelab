@@ -1,0 +1,10 @@
+/* An issue: the sentence of its dates, then where it stands and its code. */
+.factory .record-lead:has(+ .record-facts) {
+  margin-bottom: 0;
+}
+.factory .record-facts {
+  margin-bottom: 2.5rem;
+}
+.factory .record-facts .link-rows {
+  margin-top: 1rem;
+}
