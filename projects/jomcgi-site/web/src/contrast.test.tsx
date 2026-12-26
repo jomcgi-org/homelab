@@ -137,25 +137,18 @@ const declared = customProperties(paletteCss);
 // `on-accent` text sits on the accent fill instead. Decorative borders, such
 // as the dividers between list items, have no minimum under 1.4.11.
 type ColourRole =
-  | "text"
-  | "on-accent"
-  | "non-text"
-  | "data"
-  | "background"
-  | "decorative"
-  | "on-glass"
-  | "glass"
-  | "home-background"
-  | "home-indicator";
+  "text" | "on-accent" | "non-text" | "data" | "background" | "decorative";
 // Non-colour tokens have a role too, with a strict syntax that no colour
 // matches, so a colour cannot hide as one.
-type OtherRole = "font" | "radius" | "shadow";
+type OtherRole = "font" | "radius" | "shadow" | "motion";
 type Role = ColourRole | OtherRole;
 
 const SYNTAX: Record<OtherRole, RegExp> = {
   font: /^(?:"[^"#()]+"|[a-z][a-z0-9-]*)(?:\s*,\s*(?:"[^"#()]+"|[a-z][a-z0-9-]*))*$/i,
   radius: /^(?:0|\d+(?:\.\d+)?(?:px|rem|em|%))$/,
   shadow: /^none$/,
+  // A time in ms, a scale, or a curve of numbers alone.
+  motion: /^(?:\d+ms|0?\.\d+|(?:cubic-bezier|linear)\([\d.,\s]+\))$/,
 };
 const isOther = (role: Role): role is OtherRole => role in SYNTAX;
 
@@ -209,18 +202,6 @@ const ROLES: Record<string, Role> = {
   "--font-family-body": "font",
   "--font-family-diagram": "font",
   "--font-family-heading": "font",
-  "--font-family-home": "font",
-  "--font-family-home-code": "font",
-  "--home-housing": "home-background",
-  "--home-panel-muted": "home-background",
-  "--home-edge": "decorative",
-  "--home-line": "decorative",
-  "--home-green": "home-indicator",
-  "--home-green-ink": "decorative",
-  "--home-glass": "glass",
-  "--home-glass-text": "on-glass",
-  "--home-glass-dim": "on-glass",
-  "--home-mask": "decorative",
   "--portrait-light-0": "decorative",
   "--portrait-light-1": "decorative",
   "--portrait-light-2": "decorative",
@@ -249,6 +230,12 @@ const ROLES: Record<string, Role> = {
   "--shadow-low": "shadow",
   "--shadow-med": "shadow",
   "--shadow-high": "shadow",
+  "--site-motion-press": "motion",
+  "--site-motion-fast": "motion",
+  "--site-motion-base": "motion",
+  "--site-motion-press-scale": "motion",
+  "--site-ease-out": "motion",
+  "--site-ease-spring": "motion",
   "--hikes-effort-0": "decorative",
   "--hikes-effort-1": "decorative",
   "--hikes-effort-2": "decorative",
@@ -267,23 +254,6 @@ const withRole = (role: ColourRole) =>
 const backgrounds = withRole("background");
 
 const PAIRS: [string, string, number][] = [
-  ...withRole("on-glass").flatMap((token) =>
-    withRole("glass").map((bg): [string, string, number] => [token, bg, 4.5]),
-  ),
-  ...withRole("text").flatMap((token) =>
-    withRole("home-background").map((bg): [string, string, number] => [
-      token,
-      bg,
-      4.5,
-    ]),
-  ),
-  ...[...withRole("non-text"), ...withRole("home-indicator")].flatMap((token) =>
-    withRole("home-background").map((bg): [string, string, number] => [
-      token,
-      bg,
-      3,
-    ]),
-  ),
   ...withRole("text").flatMap((token) =>
     backgrounds.map((bg): [string, string, number] => [token, bg, 4.5]),
   ),
@@ -400,7 +370,7 @@ describe("token contrast", () => {
     expect(validOther("font", '"Iowan", rebeccapurple')).toBe(false);
     expect(colour("#fff")).toEqual({ light: "#ffffff", dark: "#ffffff" });
     expect(colour("rgb(0 0 0)")).toBeUndefined();
-    for (const role of ["font", "radius", "shadow"] as const) {
+    for (const role of ["font", "radius", "shadow", "motion"] as const) {
       expect("#fff").not.toMatch(SYNTAX[role]);
       expect("rgb(0 0 0)").not.toMatch(SYNTAX[role]);
     }

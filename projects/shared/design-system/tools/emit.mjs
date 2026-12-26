@@ -171,10 +171,6 @@ const ASTRYX_NONE = [
     "--dial-*",
     "the lifecycle dial, a recorded exception with four hues; keep its values",
   ],
-  [
-    "--home-*",
-    "the hardware unit of the home page, a recorded exception; keep its values",
-  ],
   ["--portrait-*", "image ramps, not interface colour"],
   ["--hikes-effort-*", "follows the map style, a recorded exception"],
   [
