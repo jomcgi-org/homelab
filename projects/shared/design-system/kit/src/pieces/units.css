@@ -1,0 +1,346 @@
+/* Unit plot: one square for each item of a list, in the order of the list. The
+   kit has the look and no script for it: README.md, "Unit plot".
+
+   An author writes the counts and the list. Without script the reader gets both:
+
+     figure.figure
+       figcaption.claim[id]                b with the count that leads
+       table.table[data-chart="units"]     a caption, and a row for each state:
+                                           tr[data-state] > th[scope="row"], td.num
+       p.source
+       details.units
+         summary                           span with the count, span.chev
+         ol > li.unit-mark[data-state]     a with the id, b with the word, span with
+                                           the title, small for each fact
+
+   In the place of the table a script draws:
+
+     div.chart[data-type="units"]
+       div.unit-key > button.unit-mark[data-state][aria-pressed]
+                                           b with the count, span with the name
+       div.chart-plot[tabindex="0"][role="group"][aria-labelledby]
+         svg.chart-svg[aria-hidden="true"]
+           g.chart-marks > path.unit[data-state]     one for each state. A press on
+                                           the key gives the others data-off
+           g.chart-front > path.unit-now, path.unit-ring, path.unit
+                                           the ring of the current square, and the
+                                           second ring of a held one
+           g.chart-text > text.unit-end    the first and the last id
+       div.unit-answer                     p with the hint, or p.unit-mark (b, code),
+                                           p.unit-title, p.unit-facts, a.btn, and
+                                           button.unit-clear[aria-label] in a hold
+       div.chart-table > table.table       for a screen reader
+       p.chart-status[role="status"]       the held item, for a screen reader
+
+   A grid that scrolls has in div.chart-plot, in place of the drawing:
+
+     div.unit-view[tabindex="-1"] > svg.chart-svg      with no g.chart-text
+     div.unit-row > button.btn, span, span, button.btn
+
+   The claim names the plot. The script sets --unit-view, the width of the view,
+   and no other style.
+   data-units="open" and data-density="dense" stand on the figure or on an
+   element around it. */
+/* The look that a page with base.css gives these elements too. */
+:where(.units, .unit-key, .unit-answer, .unit-row) {
+  overflow-wrap: break-word;
+}
+:where(
+  .chart[data-type="units"] > *,
+  .chart[data-type="units"] > .chart-plot *,
+  .unit-key *,
+  .unit-answer *,
+  .units *
+) {
+  box-sizing: border-box;
+}
+:where(.unit-answer > p, .units ol, .chart > .chart-status) {
+  margin: 0;
+}
+:where(.units ol) {
+  padding: 0;
+  list-style: none;
+}
+:where(.units li, .unit-answer > p) {
+  text-wrap: pretty;
+}
+:where(.units a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(
+  .chart[data-type="units"] > .chart-plot:focus-visible,
+  .unit-key button:focus-visible,
+  .unit-clear:focus-visible,
+  .units :is(summary, a):focus-visible
+) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The script reads the most height of the plot from here, in px. */
+.chart[data-type="units"] {
+  --unit-height: 260px;
+}
+@container page (width >= 760px) {
+  .chart[data-type="units"] {
+    --unit-height: 130px;
+  }
+}
+[data-density="dense"] .chart[data-type="units"] {
+  --unit-height: 130px;
+}
+
+.chart[data-type="units"] > .chart-plot {
+  /* A finger that goes up or down scrolls the page, and two fingers zoom it. */
+  touch-action: pan-y pinch-zoom;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+.unit {
+  stroke-width: 1px;
+  shape-rendering: crispEdges;
+}
+/* The script finds the square under a pointer. */
+.chart[data-type="units"] .chart-svg {
+  pointer-events: none;
+}
+.unit-now {
+  stroke-width: 2px;
+}
+.unit-ring {
+  stroke-width: 1px;
+}
+.chart-svg .unit-end {
+  font-weight: 600;
+}
+
+/* The view is a whole number of columns wide. The ring of a square at its edge
+   has 5 px, on each side. */
+.unit-view {
+  --unit-view: 100%;
+  width: var(--unit-view);
+  max-width: 100%;
+  margin-block: -5px;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+.unit-view > .chart-svg {
+  max-width: none;
+  margin: 5px 0 5px 5px;
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  :is([data-motion="quiet"], [data-motion="plotted"]) .unit-view {
+    scroll-behavior: smooth;
+  }
+}
+.unit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fact-size);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A square and its word: in the key, in the answer and in the list. */
+.unit-mark {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: calc(var(--u) * 1.5);
+}
+.unit-mark::before {
+  content: "";
+  box-sizing: border-box;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid;
+}
+:is(.unit-key, .unit-answer) button {
+  padding: 0;
+  font: 400 var(--fact-size) / 1.3 var(--font-text);
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.unit-key {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr));
+  gap: calc(var(--u) * 2);
+  max-width: 36rem;
+  margin-bottom: calc(var(--u) * 3);
+}
+.unit-key button {
+  min-height: 48px;
+}
+.unit-key b {
+  font-size: 1.0625rem;
+  font-variant-numeric: tabular-nums;
+}
+.unit-key span {
+  width: 100%;
+}
+
+/* Each row has a height, so the hint and each item have one height. A row for
+   the linked items of an item can join them at the end. */
+.unit-answer {
+  display: grid;
+  grid-template: 1.5rem 2.75rem 2.75rem / minmax(0, 1fr) auto;
+  font-size: var(--fact-size);
+  line-height: 1.3;
+}
+.unit-answer > * {
+  grid-column: 1 / -1;
+}
+.unit-answer > :only-child {
+  grid-row: 1 / -1;
+  align-self: center;
+}
+.unit-answer > .unit-mark {
+  grid-row: 1;
+}
+.unit-answer > .unit-mark code {
+  font: 400 1em / 1 var(--font-mono);
+}
+.unit-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  align-self: start;
+  font-size: 1rem;
+  line-height: 1.3125;
+}
+.unit-answer > .unit-facts {
+  grid-column: 1;
+  align-self: center;
+  overflow: hidden;
+  white-space: pre;
+}
+.unit-answer > .btn {
+  grid-column: 2;
+}
+/* The cross stands at the text edge, and its button reaches over it. */
+.unit-answer > .unit-clear {
+  grid-area: 1 / 2;
+  justify-self: end;
+  width: var(--tap);
+  height: var(--tap);
+  margin: -10px -16px;
+}
+.unit-clear::before {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  margin: 16px;
+  background: var(--ink);
+  -webkit-mask: var(--mark-failed) center / contain no-repeat;
+  mask: var(--mark-failed) center / contain no-repeat;
+}
+@container page (width >= 760px) {
+  .unit-answer {
+    grid-template: 1.5rem 1.5rem / minmax(0, 1fr) auto auto 28px;
+    column-gap: calc(var(--u) * 6);
+  }
+  .unit-answer > :is(.unit-mark, .unit-title) {
+    grid-column: 1;
+  }
+  .unit-title {
+    -webkit-line-clamp: 1;
+  }
+  .unit-answer > .unit-facts {
+    grid-area: 1 / 2 / -1;
+  }
+  .unit-answer > .btn {
+    grid-area: 1 / 3 / -1;
+    align-self: center;
+  }
+  .unit-answer > .unit-clear {
+    grid-area: 1 / 4;
+  }
+}
+
+.chart[data-type="units"] > .chart-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* The list scrolls in its own box, so an open fold stays short. The link of a
+   line takes the whole line. */
+.units summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 3);
+  min-height: var(--tap);
+  font-size: var(--fact-size);
+  font-weight: 600;
+  line-height: 1.4;
+  list-style: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.units summary::-webkit-details-marker {
+  display: none;
+}
+.units ol {
+  max-height: 420px;
+  overflow-y: auto;
+  font-size: var(--fact-size);
+  line-height: 1.4;
+}
+.units li {
+  position: relative;
+  min-height: var(--tap);
+  padding-block: calc(var(--u) * 2);
+}
+.units a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.units li > span {
+  flex-basis: 100%;
+}
+.units small {
+  font-size: inherit;
+}
+
+/* Paper has the whole grid and no answer. A grid that scrolls takes the width of
+   the page. */
+@media print {
+  .unit-answer,
+  .unit-row,
+  .chart[data-type="units"] .chart-front {
+    display: none;
+  }
+  .unit-view {
+    width: 100%;
+    margin-block: 0;
+    overflow: visible;
+  }
+  .unit-view > .chart-svg {
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+  }
+  .units ol {
+    max-height: none;
+    overflow: visible;
+  }
+}
