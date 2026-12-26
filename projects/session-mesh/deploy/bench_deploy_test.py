@@ -97,6 +97,16 @@ def test_bench_is_internal():
                     assert rule["toPorts"][0]["ports"][0]["port"] == "53"
 
 
+def test_upstream_needs_no_dns():
+    pod = render()["Deployment", "fixture"]["spec"]["template"]["spec"]
+    env = pod["containers"][0]["env"]
+    # Kubernetes expands only a variable that an earlier entry defines.
+    assert env == [
+        {"name": "POD_IP", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}},
+        {"name": "UPSTREAM_URL", "value": "http://$(POD_IP):8081"},
+    ]
+
+
 def test_opt_in_and_teardown():
     for mode, duration in [("bench", "60"), ("soak", "86400")]:
         docs = render(run=mode)
@@ -109,7 +119,8 @@ def test_opt_in_and_teardown():
         assert len(set(env["PEERS"].split(","))) == 3
     old = render(run="soak", controlDigest="sha256:" + "b" * 64)
     new = render(run="soak")
-    assert old["Job", "soak-first"] == new["Job", "soak-first"]
+    job = "soak-" + APP["source"]["helm"]["valuesObject"]["runID"]
+    assert old["Job", job] == new["Job", job]
     sts = old["StatefulSet", "run-session-mesh-bench"]
     assert sts["spec"]["template"]["spec"]["containers"][0]["image"].endswith("b" * 64)
     assert not render(enabled=False)

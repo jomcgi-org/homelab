@@ -72,6 +72,7 @@ The [Application](../deploy/bench/deploy/application.yaml) selects one Job at a 
 CI packages the [standalone templates](../chart/templates) and both image digests in the [benchmark chart](../deploy/bench/chart).
 The chart adds node placement, an observer on port 4002 and a static Envoy on each pod.
 The namespace has no public route. Cilium allows the following traffic and DNS to CoreDNS.
+The fixture publishes its pod IP as the upstream, so a proxied request needs no DNS lookup.
 
 ```mermaid
 flowchart LR
