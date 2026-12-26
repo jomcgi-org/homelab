@@ -2,12 +2,20 @@ import type { ReactNode } from "react";
 import type { Fact } from "./Foot.tsx";
 import { type RootProps, rootProps } from "./root.ts";
 
-/** The head of a story: its name, its claim, a comment and its facts. */
+/** A way on from the head of a story. */
+export interface Action {
+  name: ReactNode;
+  href: string;
+}
+
+/** The head of a story: its name, its claim, a comment, its facts and the ways
+ * on. */
 export function Hero({
   kicker,
   title,
   lede,
   facts,
+  actions,
   ...root
 }: {
   kicker: { name: ReactNode; note: ReactNode };
@@ -15,6 +23,8 @@ export function Hero({
   title: ReactNode;
   lede: ReactNode;
   facts: readonly Fact[];
+  /** The first one is the main button, and each other one is a link. */
+  actions?: readonly [main: Action, link?: Action, last?: Action];
 } & RootProps) {
   return (
     <header {...rootProps("hero", root)}>
@@ -32,6 +42,22 @@ export function Hero({
           </div>
         ))}
       </dl>
+      {actions && (
+        <div className="actions">
+          {actions.map(
+            (action, i) =>
+              action && (
+                <a
+                  key={i}
+                  className={i ? undefined : "btn primary"}
+                  href={action.href}
+                >
+                  {action.name}
+                </a>
+              ),
+          )}
+        </div>
+      )}
     </header>
   );
 }

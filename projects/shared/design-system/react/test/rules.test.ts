@@ -116,7 +116,8 @@ test("the style is one block of the kit, and no rule of its own", () => {
   expect(problemsIn(STYLE, css)).toEqual([]);
   expect(fill(css).blocks.map(({ names }) => names)).toEqual([
     [
-      ...["state", "foot", "page", "hero", "stats", "figure", "chart"],
+      ...["state", "foot", "page", "hero", "stats", "figure", "meter"],
+      "chart",
       ...["chart-hbars", "chart-multiples", "chart-paired", "motion"],
       ...["button", "steps", "rows", "row-link", "sheet"],
       ...["table", "units"],

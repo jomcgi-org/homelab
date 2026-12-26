@@ -1,6 +1,8 @@
 /* Hero: header.hero > p.kicker (.kicker-name, .kicker-rev), h1, p.lede,
-   dl.meta > div > dt, dd. The h1 is a claim with its numbers. An em
-   in it holds the key numbers. */
+   dl.meta > div > dt, dd, div.actions. The h1 is a claim with its numbers. An
+   em in it holds the key numbers.
+   The actions are optional: a.btn.primary, and then one or two links. They
+   stand under the frame. button.css has the look of the button. */
 /* The look that a page with base.css gives these elements too. */
 :where(.hero) {
   overflow-wrap: break-word;
@@ -64,4 +66,14 @@
 .meta .state {
   line-height: inherit;
   vertical-align: top;
+}
+.hero > .actions {
+  align-items: center;
+  gap: calc(var(--u) * 1) calc(var(--u) * 6);
+}
+.hero > .actions > a:not(.btn) {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
 }

@@ -245,18 +245,25 @@ function cells(table, { tokens, most }) {
   return own.map(([bar, row]) => grow(bar, "X", time, row * pace, tokens.out));
 }
 
-/** A number of Stats: each digit rolls to its value. The number stays in the
+/** The numbers that roll: one of Stats, and one in text. */
+const NUMBER = ".stat .value, [data-roll] > span";
+/** The words that a number stands in. Its numbers start one after the other. */
+const WORDS = ".stats, h1, .claim, p";
+
+/** A number that rolls: each digit rolls to its value. The number stays in the
     page, for a screen reader and a copy, and does not show for this time. A
     helper in its place shows the roll. The helper has no text: motion.css writes
     its digits. */
 function count(value, { tokens }, state) {
   const text = value.textContent.trim();
   if (value.childElementCount || !/\d/.test(text)) return [];
-  const all = value.closest(".stats").querySelectorAll(".value:not(.roll)");
-  const start = Math.min([...all].indexOf(value), ROLL.most) * ROLL.step;
-  const roll = document.createElement("dd");
+  const all = [
+    ...(value.closest(WORDS)?.querySelectorAll(NUMBER) ?? [value]),
+  ].filter((each) => !each.matches(".roll") && !each.childElementCount);
+  const start = Math.min(all.indexOf(value), ROLL.most) * ROLL.step;
+  const roll = document.createElement(value.localName);
   // The class of the number gives the helper its place and its type.
-  roll.className = "value roll";
+  roll.className = `${value.className} roll`.trim();
   roll.setAttribute("aria-hidden", "true");
   let turns = 0;
   const digits = text.match(/\d|\D+/g).flatMap((part) => {
@@ -323,7 +330,7 @@ function fill(meter, { tokens }) {
 
 /** What a part with no data does not show (pieces/part.css), the rows that a
     host fills, and the names in a chart. */
-const DATA = `.claim, .value, .count, .delta, .readout, .more, .table tbody, .key,
+const DATA = `.claim, .comment, .value, .count, .delta, .readout, .more, .table tbody, .key,
   .spec dd, .callout, .compare, .timeline, .steps, .code > *, .flow > *, .row > *,
   .section-body > :is(p, ul, ol):not(.why, .rows), .chart-text`;
 /** Settle: the data of a part fades in. */
@@ -474,7 +481,7 @@ Kit.piece(':root[data-motion="plotted"]', (root) => {
   for (const [selector, draw, there] of [
     ["table[data-bars]", cells],
     [".meter", fill],
-    [".stat .value", count, true],
+    [NUMBER, count, true],
     [".steps, .timeline", route, true],
   ])
     for (const element of document.querySelectorAll(selector)) {
