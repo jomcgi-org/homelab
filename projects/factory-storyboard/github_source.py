@@ -161,6 +161,7 @@ def _pull(item, chosen):
         for key in closing_keys(title, text)[0]
         if key.startswith(chosen.project + "-")
     ]
+    # invariant: HOME-2722-1
     if not (
         _typed(base["ref"], str) == "main"
         and own
@@ -171,6 +172,8 @@ def _pull(item, chosen):
         return number, updated, None
     # A lone surrogate is valid JSON, but no public object can hold it.
     title = title.encode("utf-8", "replace").decode()
+    # The text gives its issue keys only.
+    # invariant: HOME-2722-3
     return (
         number,
         updated,
@@ -366,6 +369,7 @@ def refresh(store, bucket, chosen, now):
             if error.until:
                 state["nextRead"] = max(now + READ_EVERY, error.until).isoformat()
         _save(store, bucket, state)
+    # invariant: HOME-2722-4
     if not state["complete"]:
         return None
     return [
@@ -374,6 +378,7 @@ def refresh(store, bucket, chosen, now):
     ]
 
 
+# invariant: HOME-2722-2
 def public_work(facts, allowed):
     """Return the pull requests that close each issue, by issue key.
 

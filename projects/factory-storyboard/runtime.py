@@ -202,6 +202,7 @@ def documents(
         for c in project.get("columns", [])
         if c.get("stateType") in TRACKER_CLOSED
     }
+    # invariant: HOME-2722-2
     work = github_source.public_work(
         facts or [], {item["identifier"] for item in allowed}
     )

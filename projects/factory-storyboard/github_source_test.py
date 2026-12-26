@@ -151,6 +151,7 @@ def fact(item):
     return github_source._pull(item, CHOSEN)[2]
 
 
+# invariant: HOME-2722-3
 def test_a_source_keeps_its_facts_and_no_text():
     item = pull(
         7,
@@ -175,6 +176,7 @@ def test_a_source_keeps_its_facts_and_no_text():
     assert fact(pull(title="A \ud800"))["title"] == "A ?"
 
 
+# invariant: HOME-2722-1
 @pytest.mark.parametrize(
     "changes",
     [
@@ -577,6 +579,7 @@ def test_a_store_error_fails_the_cycle(monkeypatch, operation):
     assert api.pages == []
 
 
+# invariant: HOME-2722-2
 def test_a_pull_request_that_names_another_issue_gives_nothing():
     facts = [
         dict(fact(pull(1, body=body)), number=number)
