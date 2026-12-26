@@ -48,7 +48,7 @@ it.each([
     "Session 1 · DEMO-104",
   ],
   ["/factory/work", "Work in progress 3", "Work"],
-  ["/factory/metrics", "Metrics", ""],
+  ["/factory/metrics", "1 issue merged since 6 May", "Metrics"],
 ])(
   "hydrates the site's pre-rendered Factory shell from fixtures at %s",
   async (path, title, prefix) => {
