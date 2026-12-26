@@ -91,6 +91,8 @@ A page that cannot load `kit.css` holds a marked block: the CSS of the pieces
 that it names, in a `.css` file of its own. One such page is a runbook, which
 must open when storage is down. A command writes the block, and a test in the
 package of the reader fails when the block differs from the sources of the kit.
+Such a page can take the script of the kit as a marked file too
+([The script of a page](#the-script-of-a-page)).
 
 ```css
 /* kit-block:begin base state button spec callout */
@@ -108,10 +110,10 @@ or of the kit. From the root of the repository:
 node projects/shared/design-system/kit/blocks.mjs --write <file>...
 ```
 
-With no file it takes each tracked `.css` file that has the marker, so
-`git grep -l kit-block:begin -- '*.css'` lists the readers. `--check` prints the
-problems, each with the command that repairs it, and changes nothing. Both print
-the bytes of each block.
+With no file it takes each tracked `.css` or `.js` file that has a marker, so
+`git grep -lE 'kit-(block:begin|script:)' -- '*.css' '*.js'` lists the readers.
+`--check` prints the problems, each with the command that repairs it, and changes
+nothing. Both print the bytes of each block and of each script.
 
 | Marker | The block holds |
 | --- | --- |
@@ -143,8 +145,8 @@ the bytes of each block.
   `chart-paired` and `chart-multiples` add the look of ranked bars, pairs and
   small multiples, and each one brings `chart` with it. `units` brings `chart` and
   `rows`.
-- **Not in a block.** The comments and the script of the kit, and `print.css`. A
-  page that people print needs its own rules for paper.
+- **Not in a block.** The comments of the kit, and `print.css`. A page that people
+  print needs its own rules for paper. The script is a file of its own.
 - **Formatter.** The block has the form of the formatter. The tokens keep their
   own form, behind `prettier-ignore`.
 
@@ -159,13 +161,17 @@ has one with a strict policy.
 ### A page with a strict policy
 
 A page can have a policy that takes files of its own host only, such as
-`default-src 'none'; style-src 'self'; img-src 'self'`. Its files stand in one
-folder, and the page loads each one by its name.
+`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'`. Its files
+stand in one folder, and the page loads each one by its name.
 
 | The page needs | The marker | The command writes |
 | --- | --- | --- |
 | The look of the pieces | `/* kit-block:begin base rows state */` | The block, in the style file |
 | Their marks, such as the chevron of a fold | The word `mark-files` in the same marker | Also `mark-<name>.svg` beside the style file, one for each mark that the block reads |
+| The behaviour of the pieces, such as "Loading", "Try again" and tabs | `/* kit-script: part motion tabs */`, the first line of a `.js` file | The rest of that file |
+
+The page loads the script with `<script defer src="kit.js"></script>`, before the
+script of its host. The policy needs no `unsafe-inline`, no hash and no `data:`.
 
 - **The word.** `mark-files` is no piece, and its place in the marker has no
   meaning.
@@ -175,6 +181,62 @@ folder, and the page loads each one by its name.
   origin of the page, and a page from a `file:` address shows none.
 - **A mark that is late.** The browser loads a mark when an element first shows it.
   The word of the state is there without it.
+
+### The script of a page
+
+The first line of the file names scripts of `src/script/` without `.js`, in any
+order. The command writes all that follows, so the page has its own code in another
+file. The file holds `kit.js` first, and then each named script as in the built
+`kit.js`, in the same order.
+
+| Script | Style names | What it does | Without it |
+| --- | --- | --- | --- |
+| `part` | `part`, `state`, `button` | The words of a [data state](#data-states), "Try again" with `kit:retry`, and the age of a page | A part that loads or failed has its blank frame and no words |
+| `tabs` | `tabs`, with `filterbar`, `field`, `toggle` and `readout` for a filter | The tabs of a board, their counts and the filter | Each section shows, one under the other |
+| `segmented` | `segmented` | A press selects one button of the group | The buttons do nothing |
+| `motion` | `motion` | The moves of `quiet` ([Motion](#motion)) | Only Press and, at `plotted`, Arrive move |
+| `plotted` | `motion` | The draws of `plotted` | The data is there at once |
+| `chart` | `chart`, `figure`, `table` | A line and columns | The table shows |
+| `chart-hbars`, `chart-paired`, `chart-multiples` | The same name | The drawing of that form | The table shows, and the console has an error of `chart` |
+| `scrub` | `scrub` | The answer to a touch on a chart ([Touch](#touch)) | A chart with no answer |
+| `table-bars` | `table-bars`, `table` | The bars of a table and its sort | A plain table |
+| `meter` | `meter` | The cells or the bar | The words of the meter |
+| `actionbar` | `actionbar`, `button` | The choice, the line and its copy | The sentence that says how to answer |
+
+Each other piece needs no script. A fold row opens without one, and `motion` gives
+it the move.
+
+The file also holds a script that a named one cannot work without:
+
+| Named | Also in the file | Why |
+| --- | --- | --- |
+| `plotted` | `motion` | It runs and ends each draw |
+| `scrub` | `chart` | It sends the drawings that a touch answers |
+| `chart-hbars`, `chart-paired`, `chart-multiples` | `chart` | It draws each form |
+
+Two pairs depend on the page, so name both scripts yourself:
+
+- **`tabs` and `part`**, when a host writes rows later. A board counts its rows
+  again at `kit:state`, which `part` sends.
+- **`segmented` with `tabs` or `actionbar`**, when the filter bar or the answer has a
+  `div.seg`.
+
+A new script that does nothing without another one gets a line in `SCRIPT_NEEDS` in
+`blocks.mjs`.
+
+What the script does not do for a host:
+
+- **No data.** It asks for nothing and writes no data. The host writes the data and
+  sets `data-load`, `data-at` and `data-cause`, and it loads again at `kit:retry`.
+- **No later part.** It sets up the parts, the boards, the charts and the dates that
+  are there when the page is ready. So put each `data-part` and each section of a
+  board in the HTML. The host can write rows later: a fold row opens with its move.
+- **No count without a state.** Rows that change while `data-load` stays the same do
+  not change the count of a tab. The host sets `loading`, waits for its data, and
+  then takes `data-load` away. Two changes in one task are no change.
+- **No later level.** It reads `data-motion` once.
+
+`test/strict/` has a page with both files. Its `host.js` is an example of a host.
 
 ### What the host gives
 
@@ -226,8 +288,8 @@ kit_block_test(
 )
 ```
 
-With `mark-files`, name the mark files too:
-`marks = glob(["mark-*.svg"])`.
+With `mark-files`, name the mark files too: `marks = glob(["mark-*.svg"])`. A script
+file has a test of its own, with `src = "kit.js"`.
 
 **A Python reader.** Read the file beside the module, with
 `Path(__file__).with_name("style.css").read_text()`. Add it to the `data` of the
@@ -247,7 +309,7 @@ stand there:
    exports_files_visibility = ["//projects/<service>:__pkg__"]
    ```
 
-   With `mark-files`, export and embed each mark file too.
+   Export and embed each mark file and the script file too, if the page has them.
 
 3. Add the test to the nearest `BUILD` that is in `allow_manual_build_files` of
    `bazel.toml`, with the label of the file:
@@ -814,9 +876,9 @@ console. Zero is a value: write 0. A number that does not exist is the word
 
 Known limits:
 
-- The kit sees the parts, the charts and the dates that are there at the start,
-  and not an element that a host adds later. A board counts its rows again when
-  the state of its part changes.
+- The kit sees the parts, the boards, the charts and the dates that are there at
+  the start, and not an element that a host adds later. A board counts its rows
+  again when the state of its part changes.
 - A closed list is shorter than its rows, so what stands under it moves. A claim
   of one line, a claim of three lines and a title of two lines also move it.
 - Ranked bars take the height of their rows, so their first load can move what

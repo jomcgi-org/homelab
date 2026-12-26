@@ -1,10 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-motion="quiet">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>The copies of one night</title>
     <link rel="stylesheet" href="page.css" />
+    <script defer src="kit.js"></script>
+    <script defer src="host.js"></script>
   </head>
   <body>
     <main class="page">
@@ -57,6 +59,70 @@
           </ul>
         </div>
       </section>
+      <section
+        class="section"
+        data-part="space"
+        data-load="failed"
+        data-cause="timeout"
+        data-retry
+      >
+        <div class="section-head">
+          <h2>Space</h2>
+          <span class="head-fact">second disk</span>
+        </div>
+        <div class="section-body">
+          <dl class="spec">
+            <div>
+              <dt>Free</dt>
+              <dd id="free"></dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+      <section class="section">
+        <div class="section-head">
+          <h2>Checks</h2>
+          <span class="head-fact">each file</span>
+        </div>
+        <div class="section-body">
+          <div class="board" data-part="checks" data-retry>
+            <div
+              class="tabs"
+              role="tablist"
+              aria-label="Checks by state"
+              hidden
+            ></div>
+            <section id="done">
+              <h3>Done</h3>
+              <ul class="rows">
+                <li class="row"></li>
+                <li class="row"></li>
+              </ul>
+            </section>
+            <section id="waiting">
+              <h3>Waiting</h3>
+              <ul class="rows">
+                <li class="row"></li>
+              </ul>
+            </section>
+            <p class="why">No check ran since midnight.</p>
+          </div>
+        </div>
+      </section>
     </main>
+    <template id="row">
+      <li class="row">
+        <details>
+          <summary>
+            <span class="state"></span>
+            <span class="row-id"></span>
+            <span class="row-title"></span>
+            <span class="row-facts"></span>
+            <span class="chev" aria-hidden="true"></span>
+          </summary>
+          <div class="row-body"><p></p></div>
+        </details>
+      </li>
+    </template>
   </body>
 </html>

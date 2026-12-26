@@ -1,0 +1,41 @@
+{
+  "at": "2026-12-22T12:00Z",
+  "lists": {
+    "done": [
+      {
+        "state": "merged",
+        "word": "Merged",
+        "id": "CHECK-31",
+        "title": "Notes against their source",
+        "facts": "03:10, 310 files",
+        "body": "Each file has the hash of its source."
+      },
+      {
+        "state": "failed",
+        "word": "Failed",
+        "id": "CHECK-30",
+        "title": "Photos against their source",
+        "facts": "04:20, 1,204 files",
+        "body": "The copy stopped at file 877, so 327 files have no copy."
+      },
+      {
+        "state": "merged",
+        "word": "Merged",
+        "id": "CHECK-29",
+        "title": "Free space of the disk",
+        "facts": "02:00, 1 disk",
+        "body": "The disk has room for 28 more nights."
+      }
+    ],
+    "waiting": [
+      {
+        "state": "queued",
+        "word": "Queued",
+        "id": "CHECK-32",
+        "title": "Photos against their source, again",
+        "facts": "at 05:00",
+        "body": "It starts after the next copy of the photos."
+      }
+    ]
+  }
+}

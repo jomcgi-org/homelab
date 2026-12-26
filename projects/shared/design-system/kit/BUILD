@@ -55,11 +55,16 @@ kit_block_test(
     src = "test/block/page.css",
 )
 
-# A reader with a strict policy: its marks are files.
+# A reader with a strict policy: its marks and the script of the kit are files.
 kit_block_test(
     name = "strict_block_test",
     src = "test/strict/page.css",
     marks = glob(["test/strict/mark-*.svg"]),
+)
+
+kit_block_test(
+    name = "strict_script_test",
+    src = "test/strict/kit.js",
 )
 
 # The page of the test of the render gate.
