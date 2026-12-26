@@ -498,6 +498,15 @@ test("the plot of a project has readable numbers and dates that fit", async () =
 });
 
 const PLOT = ".unit-key + .chart-plot";
+/** Waits until the answer of a held square is in the window. A hold moves the
+ * page by the least that shows it, so the page is at rest then. */
+const inWindow = (page) =>
+  page.waitForFunction(() => {
+    const { top, bottom } = document
+      .querySelector(".unit-answer")
+      .getBoundingClientRect();
+    return top >= 0 && Math.floor(bottom) <= innerHeight;
+  });
 /** Opens the overview, or a project page, with an invented snapshot. */
 const overview = (
   { variant = "old", count, path = "/factory", ...options },
@@ -668,6 +677,7 @@ test("a held issue reads its record once, and shows the issues that it names", a
         await plot.focus();
         // The ring of a held square gives the size of the grid.
         await page.keyboard.press("Home");
+        await inWindow(page);
         const { x, y } = await page.evaluate((plot) => {
           const box = document
             .querySelector(`${plot} svg`)
@@ -771,6 +781,7 @@ test("a held square and a held column of the overview take turns", async () => {
           await plot.scrollIntoViewIfNeeded();
           await plot.focus();
           await page.keyboard.press("Home");
+          await inWindow(page);
           await page
             .locator(".chart-lines:not([data-off]) .unit-line")
             .first()
