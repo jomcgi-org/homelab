@@ -129,11 +129,7 @@ export const cloudHub = {
   body: `The cloud hub was retired on 2026-11-25. Its code is kept at the ${HUB_FINAL} tag.`,
   source: ["README.md", "projects/home-cluster"],
 };
-export const thisSite = {
-  body: "Static files served by a Cloudflare Worker. No script runs per request, and no public request reaches a cluster.",
-  source: ["projects/jomcgi-site"],
-};
-export const layout = [homeCluster, cloudHub, thisSite];
+export const layout = [homeCluster, cloudHub];
 
 export type PrincipleId =
   | "edge"
