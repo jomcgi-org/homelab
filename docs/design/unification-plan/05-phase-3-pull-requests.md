@@ -380,7 +380,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** Component rules in `sheetTheme.ts`: a frame of 1 px inside a secondary and a destructive button (2 px on hover), a line under the words of a ghost button, and a skeleton at full strength with no animation. A check on the compiled theme for these forms.
 - **Done when:** no box of the app changes its size or place; each button kind differs between rest, hover, press and focus; the check fails when a form is lost; the Drift row loses the words about plain buttons.
 - **Depends on:** S27b. **Size:** small. **Gated:** none. **Live change:** all of `grimoire.jomcgi.dev`. Revert. The tracker has it as HOME-2664.
-- **Built:** #10964, with the work of S27b and of this entry as two joined commits, one for each entry, on `main` of 2026-12-26. The tree of its head equals the tree of the five commits of the builders, whose checks passed. It is in the merge queue since 06:45 UTC on 2026-12-26. #10960 had the commits of S27b and is closed for it. Two files needed a merge by hand: one row of the Drift table, and the BUILD file of the kit, where `main` got a target at the same place. The token emitter writes the committed token files again on the new head.
+- **Built:** #10964, with the work of S27b and of this entry as two joined commits, one for each entry, on `main` of 2026-12-26. The tree of its head equals the tree of the five commits of the builders, whose checks passed. It merged at 07:10 UTC on 2026-12-26. CI published chart 0.200.0 of the campaign app at 07:18 UTC, and Argo CD shows it synced and healthy since 07:22 UTC. #10960 had the commits of S27b and is closed for it. Two files needed a merge by hand: one row of the Drift table, and the BUILD file of the kit, where `main` got a target at the same place. The token emitter writes the committed token files again on the new head.
 
 #### S28. Use the shared state marks in a Grimoire session
 - **Problem:** `Session.tsx:256-260` uses an Astryx `StatusDot`. The dot has one shape, and only its colour and the word beside it change.
@@ -472,10 +472,31 @@ the kit line: Work, then Metrics, then the Overview, with the head
 `a84b3989f1` of the branch `t3/site-fit-overview`. Hosted tests of the site
 and of the design system on that head: 62 of 62 pass. The 18 commits of
 the three builders become nine, three for each page. They are #11027.
-It stands on `main` since the kit line landed, with the same diff as
-before, and it takes a round of the merge queue alone. S09, S10, S19, S34,
-S18 and S45 are on `main`. The branch `t3/site-fit-base` is not used any
-more.
+It stands on `main` since the kit line landed, and it takes a round of the
+merge queue alone. S09, S10, S19, S34, S18 and S45 are on `main`. The branch
+`t3/site-fit-base` is not used any more.
+
+**Two failed checks, and what they showed.** The checks of #11027 and of
+#11028 failed at 07:05 UTC on 2026-12-26, each in one case of a browser
+test. Both cases had passed before, and each passed only by its speed.
+
+- The sheet test presses the up arrow one time more than the list has rows
+  above. The page leaves that key to the browser, the browser scrolls a
+  line with an animation, and the case read the scroll place while the page
+  moved (`242 !== 243`). The case now waits until the page is at rest. No
+  assertion changed.
+- Enter on a held square opened the sheet, and the sheet put the focus on
+  its back control. The keypress of the same key press then pressed that
+  control, so the sheet closed at once. The case passed when it read the
+  address before the sheet closed. This fault is in the unit plot of
+  #11026, and the Overview of #11027 is its first user. #11027 has the
+  repair as its commit 8: Enter in the plot cancels the key press. The test
+  of the package fails when a keypress comes after Enter, and the case of
+  the site fails when the press that opens the sheet presses the back
+  control.
+
+The two small phone repairs of #11027 are one commit now, so it stays at
+nine. Its head is `7a2b659b8e`, on `main` of 07:18 UTC.
 
 **The answers and the thread.** S43 and the thread of S32 are built, as
 #11028: nine commits. Commits 1 to 4 give each chart of a Factory page an
@@ -489,7 +510,10 @@ one for the package and the kit and one for the site. It lands alone in a
 round of the merge queue, after #11027. Its landing changes three pieces
 of the kit, so CI publishes the charts of the kit readers one more time.
 Entry 19 of phase 2 (the kit as `house-3`) starts after it, because both
-change the kit.
+change the kit. After the repair of #11027 it stands on that head as
+`f7f87c6a3d`: the same nine commits, with one line of `UnitPlot.tsx` joined
+by hand (the rule of the thread for a key that stays down, and the repair
+of Enter).
 
 #### S35. Say the age of the Factory data
 - **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
@@ -591,6 +615,109 @@ change the kit.
 - **Done when:** each of the five has a test in the package; Metrics has no helper and no own rule for them; the React output equals the plain markup of the kit.
 - **Depends on:** S38. The repair of the draw hook lands with S38 or before a fitted page. **Size:** medium. **Gated:** none.
 - **Built, with a part open:** the package has each part, in #11026. Metrics uses the parts of the package with commit 1 of #11028. Open: the four gaps of Work stay for a later change. The repair of the draw hook exists, and its five test cases fail without it. The Overview found four more gaps, and they join this entry: the roll of a number is not exported; the unit plot prints a count with no separator; there is no `Meter` part and no place for actions in `Hero`; a row that is a plain link shows the mark of a row that opens in place. A row has one of three marks: down for a row that opens in place, right for a row that opens a sheet or a page, and none for a row with no action.
+
+### Track H: the fit of the other pages of jomcgi.dev
+
+Section 8d has the fit. Live change for each entry: `next.jomcgi.dev`
+after the merge, and `jomcgi.dev` with promotion 3. Rulings 20 to 24 of
+section 6a hold for each entry. S57, S61 and S62 have no entry: the
+number S57 is not used, and `/stars` and `/hikes` are not built now.
+
+#### S48. Check the text of /homelab against main
+- **Problem:** Seven statements describe the factory and the cluster of before 15 December.
+- **Goal:** Each sentence of the page is true on its review date.
+- **Changes:** `homelab-data.ts` and `homelab.test.tsx`. Each static fact gets a `source` field with a path in the repository. `REVIEWED` gets the new day. No change of layout. The three-node sentence of the root README goes in the same pull request.
+- **Done when:** a test fails when a directory of `projects/` is in no list; a test fails when a `source` path does not exist; no line of the table above is left; a reviewer other than the author read the page against the threat model.
+- **Depends on:** nothing. **Size:** small. **Live change:** the words of `/homelab`. **Gated:** none.
+- **Tracker:** HOME-2732. A builder started on 2026-12-26.
+
+#### S49. Let a row and a sheet hold any thing
+- **Problem:** `Row` and `Sheet` take one of nine states of work and a key such as HOME-12. A model, a project or a post has neither.
+- **Goal:** Each list of the site uses one row and one sheet.
+- **Changes:** The optional `state` and `id`, the slot, and the fold row in the package. The kit piece and its README get the same form.
+- **Done when:** the pictures of Work and its sheet do not change; a row with no state has no empty column; a fold works with no script; the React output equals the plain markup.
+- **Depends on:** S39, S47. **Size:** medium. **Gated:** none.
+
+#### S50. Give React the flow, the table and the bar
+- **Problem:** The kit has `flow`, `key`, `table` and the bars of a table. The package exports none.
+- **Goal:** A React page uses each with the markup of the kit.
+- **Changes:** `Flow`, `Key` and `Table` in the package, and the bar as a part of `Row` and `Table`.
+- **Done when:** both bindings have equal pictures at 390 and 1360 px; `Flow` refuses an edge with no verb in its types; a table with `.stack` needs a label for each cell in its types; no inline style.
+- **Depends on:** S47. **Size:** medium. **Gated:** none.
+
+#### S51. Give ready HTML the draw and the answer of the package
+- **Problem:** The body of a post is ready HTML from the build. A React `Figure` cannot hold it, so a post cannot draw a figure or answer a touch.
+- **Goal:** One hook takes a container and starts the draw and the answer of each kit figure in it.
+- **Changes:** A hook in the package, such as `useFigures(ref)`. It finds `figure.figure` and the marks with `data-mark` and `data-index`. It uses the same code as `Figure`.
+- **Done when:** a page of ready HTML and the same page in React have equal pictures; each figure draws once; with less motion nothing moves; one answer is open at a time; no inline style.
+- **Depends on:** S43 (#11028), S47. **Size:** medium. **Gated:** none.
+
+#### S52. Tell /homelab as a story
+- **Problem:** The page is seven lists. No sentence says why a reader should care, and three paths look like three rows of buttons.
+- **Goal:** One claim, three figures, one table and one list.
+- **Changes:** `homelab-page.tsx`, `homelab.css` (most of its 260 lines go), the test, and the deploy step that writes the Factory number. Takes the work of S13.
+- **Done when:** the title and "live projects" are calculated, and a test changes the list and reads the new number; each edge has a verb; five stage words have five shapes in a grey picture; with no script the page has each word; a build with no Factory number passes the same tests; picture check at 390 and 1360 px.
+- **Depends on:** S06 (Callout), S48, S49, S50, and S46 or the `revert-layer` rule. **Size:** medium. **Gated:** none.
+
+#### S53. Make the blog index a list
+- **Problem:** Twelve filters stand above three posts, and an unknown tag says "Nothing published yet."
+- **Goal:** The three posts stand on the first phone screen.
+- **Changes:** `blog-page.tsx`, `blog.css`, `blog.test.tsx`.
+- **Done when:** at 390 by 844 px each of the three titles is in the window; no control is lower than 44 px, and the two `/blog` lines leave `house-faults.json`; an old `?tag=` address shows its posts; a test with 12 posts and 3 useful tags shows the filter.
+- **Depends on:** S49 for the row. **Size:** small. **Gated:** none.
+
+#### S54. Give a post its hero, its measure and its foot
+- **Problem:** A post starts with a small date and ends with nothing. A reader from another site has no way on.
+- **Goal:** Each post has the frame of a story.
+- **Changes:** `blog-post.tsx`, `blog-shared.tsx`, `blog.css`, the post manifest with the key `mark`.
+- **Done when:** the text is at most 68 characters wide at 1360 px; each post ends with a next post or a way on; the 4090 post and the EmberVM post each say that their code is retired; the text of each post equals its markdown; Back from a section link returns to the place before it.
+- **Depends on:** S06 (Callout), S38. **Size:** medium. **Gated:** none.
+
+#### S55. Give the figures of the 4090 post a claim, a source and one draw
+- **Problem:** Nine figures have a frame of their own, text from 10.4 px, no source line and status colours as data.
+- **Goal:** They are figures of the kit.
+- **Changes:** The frame `ix/Fig.svelte`, the nine figures, their data files with a `claim()` each, `blog-content.mjs`, and S17 for the Haynes figure. Ship it in two parts: first the frame, the text size and the colours, then the draw and the answer.
+- **Done when:** a test calculates each claim from its data; no `/blog/125b-on-a-4090` line is left in `house-faults.json`; at most three hues, and none is a status colour; each of the nine figures has its table from the markdown; picture check.
+- **Depends on:** S51 for the second part, S54. **Size:** large. **Takes over:** S17. **Gated:** none.
+
+#### S56. Tell the walkthrough as one page
+- **Problem:** The deck breaks Back and Page Down, and the post does not say that its factory is gone.
+- **Goal:** One story to scroll, with the same words and the same four figures.
+- **Changes:** `blog-homelab-walkthrough-page.tsx`, `homelab-walkthrough.css` and the tests. The state note can land first, alone, with no decision.
+- **Done when:** each of the four old addresses opens its section; Back after a section link stays in the post; no key works outside a focused figure; the text of the post is equal before and after; at 390 px only the map scrolls sideways, in its frame; picture check of each figure in two states.
+- **Depends on:** S54 and Joe. **Size:** large. **Gated:** Joe's choice (decision 3).
+
+#### S58. Close /engineering and publish its texts as dated posts
+- **Problem:** Eleven articles describe retired systems as current, with no date.
+- **Goal:** Each text has its date, and one address has each system.
+- **Changes:** `public: true`, tags and a state for each of the ten posts. The redirect in `web/public/_redirects`, beside `/docs`. Remove the page, its data, its CSS, its diagrams and its tests (about 1,750 lines), and its entry in `sections.ts`. Correct `edge/apply.test.mjs`, `home-built.mjs` and `house-browser.mjs`.
+- **Done when:** `/engineering` answers 301 in the edge test; each of the ten posts shows its date and its state in the first screen at 390 px; the text of each post equals its markdown; no `/engineering` line is left in `house-faults.json`.
+- **Depends on:** S54 and Joe. Best after S53. **Size:** medium, most of it removal. **Replaces:** S16. **Gated:** Joe's choice (decision 1).
+
+If Joe picks B, the entry is the same with no posts. If he picks C, S16 stays,
+and the page needs a title with its date and a state for each article.
+
+#### S59. Say the truth on the leaderboard
+- **Problem:** The page opens with an old factory table, gives its date in a tile and calls a model with 5 results the leader.
+- **Goal:** A reader of the first screen knows what the data is, and from when.
+- **Changes:** Remove `factory-outcomes.tsx`, its JSON file, the index part and its types. The head gets the date sentence. The tiles "Leader" and "Cheapest full marks" go. The summary line comes from a function over the shared tasks. The table gets a column with the number of hard tasks that the model ran.
+- **Done when:** a test calculates the summary line from the file, and a changed file changes it; at 390 px the date is on the first screen; no text says "leader" or "updated"; `factory-outcomes` is in no file of `web/src`.
+- **Depends on:** nothing. Only this page and its test read the outcomes file. **Size:** small. **Live change:** words and one table. **Gated:** none.
+- **Tracker:** HOME-2733. A builder started on 2026-12-26.
+
+#### S60. Make the leaderboard one list with a sheet
+- **Problem:** Six views show the same 27 models, only a mouse gets an answer, and eight hues stand for providers.
+- **Goal:** One list that a reader sorts, searches and opens.
+- **Changes:** New list and sheet. Remove `leaderboard-charts.tsx` (566 lines), `leaderboard-selector.tsx`, most of `leaderboard.css` and the names `--lb-provider-*`.
+- **Done when:** no `--lb-provider-` name is left; each value of the old table is in a row or a sheet; the keys and a touch open a model, and Back closes it at the same row; a link with `?m=` shows its models; the tools stay in view at 390 px and take at most a quarter of the window; the static page has all 27 models; picture check.
+- **Depends on:** S59, S49, S50 and Joe. **Size:** large. Ship the list first and the sheet second. **Replaces:** S14. **Gated:** Joe's choice (decision 2).
+
+#### S63. Correct the not-found page and print the CV
+- **Problem:** The not-found page says that a move is in progress. No test looks at the CV on paper.
+- **Goal:** Both pages are true and plain.
+- **Changes:** `not-found-page.tsx`, `SectionGrid.tsx`, a print block in the CV style, and the page check gets `/404`.
+- **Done when:** no sentence speaks of a move; each listed section is a row of 44 px or more; a PDF picture of the CV has no menu and no divided job.
+- **Depends on:** S49 for the row. **Size:** small. **Gated:** none.
 
 ## 4. Dependencies
 
@@ -790,6 +917,31 @@ changes a look.
     review ends with notes on texts only, the delivery owner writes the
     corrections as one docs commit and says in the pull request that no
     review read that commit. A change of code gets a new review.
+20. **Three plain kinds of page (2026-12-26).** The blog index and the
+    not-found page are lists, and the CV is a document. Each is plain: no
+    hero and no draw. Section 8b has them.
+21. **The words of Joe's own pages (2026-12-26).** The other pages of
+    `jomcgi.dev` are Joe's own pages. A builder cuts, orders, titles and
+    frames what is there. It writes a claim only as a statement that code
+    calculates from data. It writes no opinion and no history in Joe's
+    voice. The text of a post does not change (`docs/posts/README.md`), and
+    a note about the state of a post stands above its text.
+22. **A correction of `/homelab` (2026-12-26).** A sentence that is true
+    stays to the letter. A new sentence states only what a public document
+    on `main` states, in its smallest true form. The page names no new
+    weakness: a sentence that claims too much loses its false part. The
+    claim "no open internet port" stands in a hero only when a document on
+    `main` states it. The page reaches `jomcgi.dev` only with promotion 3,
+    after Joe's look.
+23. **The figure titles of the 4090 post wait for Joe (2026-12-26).** The
+    fit proposes nine claims that the data states. A title of a figure in a
+    post is a word of the post, so decision 5 of section 8d asks Joe.
+24. **S13, S14, S16 and S17 go into S52, S60, S58 and S55 (2026-12-26).**
+    Nobody builds them alone. If Joe keeps `/engineering`, S16 stays.
+25. **A key press that opens something ends there (2026-12-26).** A part
+    that takes a key press to open or to pick something cancels that
+    press. Then the rest of the press cannot reach a control that gets the
+    focus. The unit plot did not do this for Enter (track G).
 
 ### b. Decided by Joe
 
@@ -936,7 +1088,10 @@ A fit comes before the brief of a page. It has seven statements:
 | Factory: Work, an issue, a session | Console | Joe, decision 6 |
 | Factory: a project | Story | The design lead: it is a chapter of the Overview |
 | Home | Title sheet | Joe, decision 4 |
-| Homelab, Engineering, the blog and a post | Story | The design lead. Joe saw the proposal |
+| Homelab, a post | Story | The design lead. Joe saw the proposal |
+| Engineering | Story, or it closes | Joe: decision 1 of section 8d, not asked yet |
+| The blog index, the not-found page | List | The design lead, ruling 20 |
+| The CV | Document | The design lead, ruling 20 |
 | Leaderboard, Stars, Hikes, Trips | Console | The design lead. Joe saw the proposal |
 
 A story page has the hero of the kit with its neatline, a claim as its
@@ -1033,13 +1188,53 @@ The tokens of a session need a new source and a security review.
 
 The facts are in the research report, part 3 and part 4. The fit of each
 page follows the Factory pages, in this order: the other pages of
-`jomcgi.dev`, the factory landing page, the server pages, Grimoire. Three
-facts set the content work:
+`jomcgi.dev`, the factory landing page, the server pages, Grimoire.
 
-- The leaderboard shows a file of 2026-10-02 whose writer is deleted, and
-  its table of factory outcomes has no date.
-- Engineering is a copy of an old page. It describes systems that are
-  retired, and it does not say its age.
+**The other pages of `jomcgi.dev`.** Their fit is written (2026-12-26), and
+track H has its entries. Truth comes before form: S48 and S59 change words
+and not the look, and they started first.
+
+| Page | Kind | What it says or does | The largest change |
+| --- | --- | --- | --- |
+| `/homelab` | Story | One claim about the machines and the factory, from the checked facts | The text is checked against `main` first (S48). Then three figures, one table and one list replace seven lists (S52) |
+| `/blog` | List | The posts, newest first | The row of 12 tag filters goes (S53) |
+| A post | Story | Its own title is the claim | A hero, a text measure, figures with claim and source, and a foot (S54, S55) |
+| The walkthrough post | Story | The homelab on 9 December 2026 | One page to scroll replaces the deck, if Joe agrees (S56) |
+| `/engineering` | Closes, if Joe agrees | Its texts become dated posts | A redirect (S58) |
+| `/llm-leaderboard` | Console | A summary that code calculates over the tasks that the models share | The date and the true summary first (S59). Then one list with a sheet, if Joe agrees (S60) |
+| `/stars`, `/hikes` | Console | Not built now | Other sessions have open work there |
+| `/cv` | Document | Work history | Almost nothing (S63) |
+| Not found | List | "This page isn't here." | One false sentence goes (S63) |
+
+The statements of `/homelab` that do not match `main` any more, as the fit
+found them: the number of machines, who holds a credential, who opens a
+pull request, the public routes, what replicates, two links to analyses
+that are gone, and the list of projects. S48 checks each one, by ruling 22.
+
+The package needs four things for these pages: a row and a sheet for any
+thing, and a row that opens in place (S49); the flow, the table and the bar
+as React parts (S50); the draw and the answer on ready HTML (S51); and the
+callout (S06).
+
+**Decisions for Joe, not asked yet.** Nothing is built for them until Joe
+answers. The first choice is the proposal.
+
+1. `/engineering`: publish its ten drafts as posts of 22 August 2026 and
+   redirect the page; or redirect only; or keep it as a dated archive page.
+2. The leaderboard, whose results are from 2 October 2026 and whose writer
+   is deleted: rebuild it as one short list with a sheet for each model,
+   unlisted; or make it one dated post with one table; or close it with a
+   redirect.
+3. The walkthrough post: one page to scroll with the same words and
+   figures; or keep the deck and repair Back and Page Down; or only a note
+   about its date.
+4. The CV: Joe reads it once, and the page gets "As of" with that month;
+   or the date of the last change in Git; or no date.
+5. The nine figure titles of the 4090 post: claims that code calculates
+   from the data; or Joe's titles stay, with a source line only.
+
+**The other surfaces.** Two facts set their content work:
+
 - The landing page has no data source (HOME-2510), so it shows tool links
   only.
-
+- The server pages and Grimoire have their look. Their fit is not written.
