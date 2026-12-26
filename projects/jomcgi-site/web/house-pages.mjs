@@ -25,7 +25,8 @@ const beacon = (url) =>
  * @param {string} options.fixtures The files of /data/factory/.
  * @param {string} [options.out] A folder for one PNG of each page and state.
  * @param {import("playwright-core").Browser} options.browser
- * @param {object[]} options.pages For each page: `path`; `now`, the time that
+ * @param {object[]} options.pages For each page: `path`, which can end with
+ *   the `#` address of a part that the page opens; `now`, the time that
  *   the page reads; `shows`, a selector that is there only when the page has
  *   its data; `answer`, for a request to another origin; and `timeout`, for
  *   each state in milliseconds.
@@ -39,7 +40,8 @@ export async function measurePages({ dist, fixtures, out, browser, pages }) {
   const measured = [];
   try {
     for (const { path, now, shows, answer, timeout } of pages) {
-      const { faults, screenshots } = await checkUrl(origin + path, {
+      const [address, part] = path.split("#");
+      const { faults, screenshots } = await checkUrl(origin + address, {
         browser,
         now,
         timeout,
@@ -48,6 +50,8 @@ export async function measurePages({ dist, fixtures, out, browser, pages }) {
         maxFaults: 5_000,
         answer: (url) => beacon(url) ?? answer?.(url),
         async ready(page) {
+          // The check opens an address without a part.
+          if (part) await page.evaluate((id) => (location.hash = id), part);
           if (shows) await page.locator(shows).first().waitFor();
           await page.waitForLoadState("networkidle");
         },

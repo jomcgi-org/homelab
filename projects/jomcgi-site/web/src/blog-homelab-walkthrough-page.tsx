@@ -26,12 +26,15 @@ const HEALTH_LABEL: Record<HealthState, string> = {
 };
 
 const ZONE_HEADERS = [
-  { label: "PUBLIC EDGE", x: 96 },
-  { label: "HOME INGRESS", x: 271 },
-  { label: "K3S CLUSTER", x: 474 },
-  { label: "EGRESS & DLP", x: 672 },
-  { label: "STATE & EXTERNAL", x: 839 },
+  { label: "Public edge", x: 96 },
+  { label: "Home ingress", x: 271 },
+  { label: "k3s cluster", x: 474 },
+  { label: "Egress & DLP", x: 672 },
+  { label: "State & external", x: 839 },
 ] as const;
+
+/** The part of the drawing's plane that has marks, in px at full size. */
+const MAP_VIEW = { x: 5, width: 914, height: 446 };
 
 function parseSlideHash(hash: string): SlideId | null {
   const clean = hash.replace(/^#/, "");
@@ -109,7 +112,7 @@ export function PostHomelabWalkthroughPage() {
     if (!wrap || wrap.scrollWidth <= wrap.clientWidth) return;
     const node = MAP_NODES.find((n) => n.id === currentStep.node);
     if (!node) return;
-    const centerRatio = (node.x + node.w / 2) / 924;
+    const centerRatio = (node.x + node.w / 2 - MAP_VIEW.x) / MAP_VIEW.width;
     const target = centerRatio * wrap.scrollWidth - wrap.clientWidth / 2;
     wrap.scrollLeft = Math.max(0, target);
   }, [slideId, journey.id, currentStep.node]);
@@ -391,7 +394,7 @@ export function PostHomelabWalkthroughPage() {
                 <div className="wt-map-wrap" ref={mapWrapRef}>
                   <svg
                     className="wt-map-svg"
-                    viewBox="0 0 924 446"
+                    viewBox={`${MAP_VIEW.x} 0 ${MAP_VIEW.width} ${MAP_VIEW.height}`}
                     role="group"
                     aria-label={`Interactive cluster service map showing ${journey.label}, step ${safeStep + 1} of ${journey.steps.length}: ${currentStep.title}`}
                   >
@@ -420,7 +423,7 @@ export function PostHomelabWalkthroughPage() {
                       textAnchor="middle"
                       className="wt-boundary-label"
                     >
-                      NO PUBLIC HOME IP
+                      No public home IP
                     </text>
 
                     <line
@@ -436,7 +439,7 @@ export function PostHomelabWalkthroughPage() {
                       textAnchor="middle"
                       className="wt-boundary-label"
                     >
-                      SANDBOX EGRESS WALL
+                      Sandbox egress wall
                     </text>
 
                     {MAP_EDGES.map((edge) => (
@@ -478,7 +481,7 @@ export function PostHomelabWalkthroughPage() {
                           />
                           <text
                             x={node.x + node.w / 2}
-                            y={node.y + 23}
+                            y={node.y + 22}
                             textAnchor="middle"
                             className="wt-node-title"
                           >
@@ -486,7 +489,7 @@ export function PostHomelabWalkthroughPage() {
                           </text>
                           <text
                             x={node.x + node.w / 2}
-                            y={node.y + 40}
+                            y={node.y + 41}
                             textAnchor="middle"
                             className="wt-node-sub"
                           >
@@ -495,14 +498,14 @@ export function PostHomelabWalkthroughPage() {
                           {stepNum !== undefined && (
                             <>
                               <circle
-                                cx={node.x + node.w - 4}
-                                cy={node.y + 4}
-                                r={10}
+                                cx={node.x + node.w - 1}
+                                cy={node.y + 1}
+                                r={11}
                                 className="wt-node-badge"
                               />
                               <text
-                                x={node.x + node.w - 4}
-                                y={node.y + 7.5}
+                                x={node.x + node.w - 1}
+                                y={node.y + 6}
                                 textAnchor="middle"
                                 aria-hidden="true"
                                 className="wt-node-badge-text"
