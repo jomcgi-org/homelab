@@ -1050,7 +1050,7 @@ flowchart LR
 | Discord sign-in sets the `discord-<server-id>` groups (blueprint groups marked `discord_server_id`) from the `guilds` scope; it adds and removes them at each sign-in | Authentik `factory-social.yaml`, `factory-auth.yaml` |
 | The edge token's `groups` claim holds only the groups the edge checks | Authentik `factory-auth.yaml` `factory-edge-profile` |
 | One route rule and SecurityPolicy per server folder; each merges into the gateway sign-in and allows only its group and `authentik Admins`; default deny | edge `artifact-route.yaml` |
-| Extensions `.html .md .txt .csv .json .png`; the type comes from the extension; at most 2 MiB; PNG checked by magic bytes; Markdown served as plain text | `artifacts/artifacts.go` |
+| `put` takes the extensions `.html .md .txt .csv .json .png`; an old `.svg` file can be listed and deleted; the type comes from the extension; at most 2 MiB; PNG checked by magic bytes; Markdown served as plain text | `artifacts/artifacts.go` |
 | Each server has a limit for its open folder and one for its private folder ("The limits of a server" below) | `artifacts/limits.go`, `projects/bosun/chart/values.yaml` `pages.limits` |
 | Bucket quota 2 GiB and 20,000 objects for all servers; website access on this bucket and `bosun-libs` only | `garage_init.py` `WEBSITES` |
 | Every response: `Content-Security-Policy: sandbox allow-scripts allow-popups` with fetch directives that allow only inline and `data:` content, and scripts from `https://artifact.jomcgi.dev/_lib/`, `nosniff`, `Referrer-Policy: no-referrer`, `CORP: same-origin`; `Set-Cookie` and `Access-Control-Allow-Origin` removed; `Cookie` and `Authorization` not sent to Garage | edge `artifact-route.yaml` |
@@ -1058,13 +1058,15 @@ flowchart LR
 
 The sandbox gives each page an opaque origin. Thus a page cannot read
 cookies or storage, and it cannot load other artifacts. The fetch
-directives (`default-src 'none'`, `connect-src 'none'`) stop a page from
-reaching any origin, so it cannot send what it holds past the egress
-gateway's scanner. A kit page has no CSS of its own. It loads its style sheet,
-script and fonts only from `/_lib/`, and an image is in the page as a `data:`
-URL; a CDN library does not load. The tools'
-descriptions tell the model this. Residual: a page can still navigate
-itself to another URL.
+directives (`default-src 'none'`, `connect-src 'none'`) let a page load files
+from no address but `/_lib/`. With `LINT_MODE=block`, `put` stores only a page
+that has no `link` but the house style sheet, no script but the house script, and
+none of the other elements and attributes in the lists below. A kit page has no
+CSS of its own. It loads its style sheet, script and fonts only from `/_lib/`, and
+an image is in the page as a `data:` URL; a CDN library does not load. The tools'
+descriptions tell the model this. Residual: a reader can follow a link to another
+site. A page with its own script, stored under `warn` or before these rules, can
+also navigate itself to another URL.
 
 **Libraries at `/_lib/`.** The read-only `template` tool gives the start of a
 page. With no name it returns the house version, the design brief and the names of
@@ -1089,11 +1091,24 @@ lines or chart specs. A page of `house-3` has no place for a colour, so seven
 rules take the place of the colour rules (`artifacts/kit_lint.go`):
 
 - a tag of a house file that is not exact: no host in the address, or an
-  `integrity` or `crossorigin` that is not the one of the template;
-- its own style: a `style`, another stylesheet, an `svg`, or an old tag or
-  attribute that sets a look;
-- its own script: a script, text in the house script, an event attribute, a
-  `javascript:` address, or an element that loads another page;
+  `integrity` or `crossorigin` that is not the one of the template. The house
+  `link` has no other attribute, its `rel` is `stylesheet`, and it is not in a
+  `template` or after a `select`. Each other `link` is a fault too;
+- its own style: another stylesheet, one of the elements `basefont`, `big`,
+  `blink`, `center`, `font`, `marquee`, `math`, `strike`, `style`, `svg` and `tt`,
+  or one of the attributes `align`, `background`, `bgcolor`, `border`,
+  `cellpadding`, `cellspacing`, `color`, `face`, `hspace`, `nowrap`, `style`,
+  `valign` and `vspace`. A part of a table, an `hr` and a `pre` have no `width`
+  and no `height`;
+- its own script, or a tag that no kit page uses:
+  - a script, text in the house script, or a `javascript:` address;
+  - an attribute that starts with `on`, `shadowroot` or `attribution`, or
+    `referrerpolicy`;
+  - a `meta` with `http-equiv`, or with the name `referrer` or `apple-itunes-app`;
+  - one of the elements `applet`, `audio`, `base`, `embed`, `fencedframe`,
+    `frame`, `frameset`, `iframe`, `model`, `noembed`, `noframes`, `noscript`,
+    `object`, `plaintext`, `portal`, `video` and `xmp`;
+  - a `title` after a `select`, or a `col` after a `template`;
 - a class that the kit does not have;
 - a figure with no claim, unless `data-load` says that it has no data;
 - a figure with no source line, unless it holds a flow;
@@ -1116,7 +1131,8 @@ The lint reads the source, so it cannot see a chart that runs out of its box or
 a text that is cut. With `GATE_MODE=block`, `put` also sends a page to the
 [render gate](gate/README.md), which measures it in a browser
 (`artifacts/gate.go`). Only a page that links `house-3` and has no lint fault goes
-there. Each other file is stored as before.
+there. Each other HTML page has a lint fault: `warn` stores it, and `block` refuses
+it. A file that is not HTML goes to neither check.
 
 ```mermaid
 flowchart LR
