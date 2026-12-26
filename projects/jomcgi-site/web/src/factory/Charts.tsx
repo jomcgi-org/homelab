@@ -2,7 +2,7 @@ import { lazy, Suspense, useId } from "react";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import type { BurnPoint } from "../../../../factory-storyboard/schema/types";
 import { LazyBoundary } from "../LazyBoundary";
-import { formatDay } from "./data";
+import { formatDay, formatShort } from "./data";
 
 const BurnUpPlot = lazy(() => import("./BurnUpPlot"));
 
@@ -15,7 +15,7 @@ export function scopeSentence(
   const first = points[0];
   const last = points.at(-1);
   if (!first || !last) return undefined;
-  return `${last.shipped} of ${last.total} issues have merged since ${formatDay(first.date)}.`;
+  return `${formatShort(last.shipped)} of ${formatShort(last.total)} issues have merged since ${formatDay(first.date)}.`;
 }
 
 /** Scope and delivery over time, read the same way as the other measures:
@@ -71,8 +71,8 @@ export function BurnUp({
                 {points.map((point, index) => (
                   <tr key={index}>
                     <th scope="row">{point.date}</th>
-                    <td>{point.shipped}</td>
-                    <td>{point.total}</td>
+                    <td>{formatShort(point.shipped)}</td>
+                    <td>{formatShort(point.total)}</td>
                   </tr>
                 ))}
               </tbody>

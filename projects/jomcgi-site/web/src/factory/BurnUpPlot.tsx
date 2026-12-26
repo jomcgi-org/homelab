@@ -3,13 +3,17 @@ import {
   Chart,
   ChartAxis,
   ChartGrid,
+  ChartSwatch,
   line,
+  swatchVariantForType,
   useChart,
   xPixel,
 } from "@astryxdesign/charts";
 import "@astryxdesign/charts/charts.css";
+import { HStack, VStack } from "@astryxdesign/core/Layout";
+import { Text } from "@astryxdesign/core/Text";
 import type { BurnPoint } from "../../../../factory-storyboard/schema/types";
-import { axisLabel } from "./data";
+import { axisLabel, formatShort } from "./data";
 
 /** Each line ends in a dot and its name, so the plot needs no legend. */
 function EndLabels({ last }: { last: BurnPoint }) {
@@ -23,10 +27,10 @@ function EndLabels({ last }: { last: BurnPoint }) {
       <circle cx={x} cy={yScale(last.total)} r="4" data-series="scope" />
       <circle cx={x} cy={shipped} r="4" data-series="shipped" />
       <text x={x + 12} y={scope} dominantBaseline="middle">
-        <tspan>{last.total}</tspan> scope
+        <tspan>{formatShort(last.total)}</tspan> scope
       </text>
       <text x={x + 12} y={shipped} dominantBaseline="middle">
-        <tspan>{last.shipped}</tspan> merged
+        <tspan>{formatShort(last.shipped)}</tspan> merged
       </text>
     </g>
   );
@@ -53,17 +57,43 @@ export default function BurnUpPlot({ points }: { points: BurnPoint[] }) {
           curve: "linear",
         }),
       ]}
-      height={300}
-      margin={{ right: 104, left: 36 }}
+      height={230}
+      margin={{ right: 104, left: 44 }}
       yBaseline="auto"
-      grid={<ChartGrid horizontal />}
+      grid={<ChartGrid horizontal tickCount={4} />}
       axes={
         <>
-          <ChartAxis position="left" tickCount={4} />
-          <ChartAxis position="bottom" maxTicks={8} />
+          <ChartAxis
+            position="left"
+            tickCount={4}
+            tickFormat={(value) => formatShort(Number(value))}
+          />
+          {/* Astryx leaves out the dates that have no room. */}
+          <ChartAxis position="bottom" />
         </>
       }
-      tooltip
+      tooltip={{
+        // The card of Astryx prints a number without its separators.
+        render: (date, values) => (
+          <VStack gap={1}>
+            <Text type="body" weight="semibold">
+              {String(date)}
+            </Text>
+            {values.map(({ key, color, type, label, value }) => (
+              <HStack key={key} gap={2} vAlign="center">
+                <ChartSwatch
+                  color={color}
+                  variant={swatchVariantForType(type)}
+                />
+                <Text type="supporting">{label}</Text>
+                <Text type="supporting" weight="semibold">
+                  {formatShort(Number(value))}
+                </Text>
+              </HStack>
+            ))}
+          </VStack>
+        ),
+      }}
     >
       <EndLabels last={points.at(-1)!} />
     </Chart>
