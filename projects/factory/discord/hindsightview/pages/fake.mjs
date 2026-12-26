@@ -271,8 +271,10 @@ async function listen(server) {
  * - `store(path)` returns true for a request that fails, and "hang" for one
  *   that gets no answer.
  * - `signedOut` makes the edge send a request of the script to the sign-in.
+ *
+ * `questions` is the limit of questions in one minute.
  */
-export async function startViewer(program) {
+export async function startViewer(program, questions = 6000) {
   const faults = { store: () => false, signedOut: false };
   const servers = [];
   const serve = async (handler) => {
@@ -311,6 +313,7 @@ export async function startViewer(program) {
       HINDSIGHT_KEY_FILE: join(folder, "key"),
       HINDSIGHT_SERVERS: `${GARDEN},${ROWING},${MARKET},${KITCHEN},${ALLOTMENTS}=Moss Street Allotments`,
       PLACES_URL: `http://127.0.0.1:${store}/places`,
+      RECALL_RPM: String(questions),
     },
     stdio: ["ignore", "ignore", "inherit"],
   });
@@ -347,6 +350,11 @@ export async function startViewer(program) {
     member: await edge(`discord-${GARDEN},discord-${ROWING}`),
     market: await edge(`discord-${MARKET}`),
     kitchen: await edge(`discord-${KITCHEN}`),
+    five: await edge(
+      [GARDEN, ROWING, MARKET, KITCHEN, ALLOTMENTS]
+        .map((id) => `discord-${id}`)
+        .join(),
+    ),
     admin: await edge("authentik Admins"),
     nobody: await edge("discord-999999999999999999"),
     async close() {

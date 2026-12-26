@@ -28,13 +28,17 @@ mkdirSync(out, { recursive: true });
 
 let browser;
 let viewer;
+/** A viewer with the limit of questions of the program. */
+let limited;
 before(async () => {
   viewer = await startViewer(resolve(process.env.VIEWER));
+  limited = await startViewer(resolve(process.env.VIEWER), 10);
   browser = await launchBrowser();
 });
 after(async () => {
   await browser?.close();
   await viewer?.close();
+  await limited?.close();
 });
 
 /** Waits until the page shows these words. */
@@ -66,7 +70,16 @@ const member = (server = GARDEN) => `${viewer.member}/${server}/`;
 const admin = () => `${viewer.admin}/admin/${GARDEN}/`;
 const loaded = (page) => shows(page, /seed swap is on/);
 const press = (page, name) => page.getByRole("button", { name }).click();
-const readout = (page) => page.locator("#readout").innerText();
+/** The line of the open tab. */
+const readout = (page) => page.locator(".readout:visible").innerText();
+const openTab = (page, name) => page.getByRole("tab", { name }).click();
+/** Opens the question tool of a page, and runs this question. */
+async function ask(page, words) {
+  await openTab(page, "Try a question");
+  await page.getByLabel("Your question").fill(words);
+  await press(page, "Run");
+}
+const QUESTION = "Which tomatoes did well?";
 /** The rows of the memories, or of the answers to a question. */
 const memoryRows = (page) => page.locator(".row > details:visible");
 const rows = (page) => memoryRows(page).count();
@@ -162,7 +175,7 @@ test("a member reads no word and no field of the store", async (t) => {
   }
   await page.getByRole("tab", { name: "Days" }).click();
   await reads(/^24 Dec( 2026)?$/);
-  await press(page, "Try a question");
+  await openTab(page, "Try a question");
   await reads(/Bosun looks up memories/);
   assert.equal(await page.getByRole("tab", { name: "Names" }).count(), 0);
 });
@@ -177,6 +190,7 @@ test("a search", async () => {
     await loaded(page);
     await page.locator("#q").fill("lanterns");
     await shows(page, "Clear the search");
+    await shows(page, "Try it as a question");
   });
 });
 
@@ -191,13 +205,11 @@ test("days and names", async () => {
 });
 
 test("the question tool", async () => {
-  await look("question", member(), async (page) => {
-    await loaded(page);
-    await press(page, "Try a question");
-    await page.locator("#q").fill("Which tomatoes did well?");
-    await press(page, "Run");
-    await shows(page, "2 memories for “Which tomatoes did well?”.");
+  await look("question", `${member()}?view=question`, async (page) => {
+    await ask(page, QUESTION);
+    await shows(page, `2 memories for “${QUESTION}”.`);
   });
+  await look("question-empty", `${admin()}?view=question`);
 });
 
 test("the channel choice says how much it read", async (t) => {
@@ -229,14 +241,11 @@ test("a page without every channel says so after a channel choice", async (t) =>
   const { page } = await visit(t, `${viewer.market}/${MARKET}/`);
   await shows(page, "The first stall sells bread.");
   // The lists read 400 channels, and a question reads all 401.
-  await press(page, "Try a question");
-  await page.locator("#q").fill("Who sells lanterns?");
-  await press(page, "Run");
+  await ask(page, "Who sells lanterns?");
   await shows(page, "The last stall sells lanterns.");
+  assert.equal(await rows(page), 2);
+  await openTab(page, "Memories");
   await page.locator("#channel-select").selectOption({ label: "#stall-401" });
-  assert.equal(await rows(page), 1);
-  await page.locator("#q").fill("");
-  await page.getByRole("button", { name: "Search", exact: true }).click();
   await shows(page, /^No memories from #stall-401\./);
   assert.equal(
     await readout(page),
@@ -342,12 +351,10 @@ test("a question has a longer time for its answer", async (t) => {
   const { page } = await visit(t, member());
   await loaded(page);
   await page.clock.install();
-  await press(page, "Try a question");
-  await page.locator("#q").fill("Which tomatoes did well?");
   await withStore(
     () => "hang",
     async () => {
-      await press(page, "Run");
+      await ask(page, QUESTION);
       await page.clock.runFor(400);
       await shows(page, "Loading");
       await page.clock.runFor(33_600);
@@ -411,13 +418,14 @@ test("the open channels are not known", () =>
 test("too many questions", async () => {
   await look(
     "failed-questions",
-    member(ROWING),
+    `${limited.member}/${ROWING}/?view=question`,
     async (page) => {
-      await press(page, "Try a question");
-      await page.locator("#q").fill("When does the training start?");
+      await page
+        .getByLabel("Your question")
+        .fill("When does the training start?");
       const run = page.getByRole("button", { name: "Run" });
       const full = page.getByText(/Try again in \d+ seconds?\.$/);
-      const found = page.locator("#readout", { hasText: "for “When" });
+      const found = page.locator("#answer", { hasText: "for “When" });
       for (let n = 0; n < 9 && !(await full.isVisible()); n++) {
         await run.click();
         await found.or(full).first().waitFor();
@@ -430,10 +438,10 @@ test("too many questions", async () => {
 });
 
 test("a question can go again after the seconds of the limit", async (t) => {
-  let limited = true;
+  let full = true;
   const { page } = await visit(t, member(), {
     async change(address, route) {
-      if (!limited || !address.pathname.endsWith("/recall")) return false;
+      if (!full || !address.pathname.endsWith("/recall")) return false;
       await route.fulfill({
         status: 429,
         headers: { "retry-after": "7" },
@@ -444,20 +452,19 @@ test("a question can go again after the seconds of the limit", async (t) => {
   });
   await loaded(page);
   await page.clock.install();
-  await press(page, "Try a question");
-  await page.locator("#q").fill("Which tomatoes did well?");
-  await press(page, "Run");
+  await ask(page, QUESTION);
   await shows(
     page,
     "Too many questions on this server. Try again in 7 seconds.",
   );
   const run = page.getByRole("button", { name: "Run" });
   assert.equal(await run.isDisabled(), true);
-  limited = false;
+  full = false;
   await page.clock.runFor(7_000);
   await shows(page, /You can ask again now\.$/);
   await run.click();
-  await shows(page, "2 memories for “Which tomatoes did well?”.");
+  await shows(page, `2 memories for “${QUESTION}”.`);
+  assert.equal(await readout(page), `2 memories for “${QUESTION}”.`);
 });
 
 test("a failed read of more rows keeps the rows", async () => {
@@ -506,13 +513,9 @@ test("a new try does not send a question that is not in view", async (t) => {
   await withStore(
     (path) => /\/(recall|documents)$/.test(path),
     async () => {
-      await press(page, "Try a question");
-      await page.locator("#q").fill("Which tomatoes did well?");
-      await press(page, "Run");
+      await ask(page, QUESTION);
       const words = "The source has a fault.";
       await failure(page, "answers").getByText(words).waitFor();
-      // A search in the days would hide their rows.
-      await page.locator("#q").fill("");
       await page.getByRole("tab", { name: "Days" }).click();
       await failure(page, "days").getByText(words).waitFor();
     },
@@ -654,7 +657,12 @@ test("the browser refuses nothing of a page", async (t) => {
 test("the keys open the lists and a row", async (t) => {
   const { page } = await visit(t, admin());
   await loaded(page);
-  const views = { Memories: "memories", Names: "names", Days: "days" };
+  const views = {
+    Memories: "memories",
+    Days: "days",
+    Names: "names",
+    "Try a question": "question",
+  };
   const open = async (name) => {
     const tab = page.getByRole("tab", { name, selected: true });
     assert.equal(
@@ -665,7 +673,7 @@ test("the keys open the lists and a row", async (t) => {
       await page
         .locator('[role="tab"]')
         .evaluateAll((all) => all.map((one) => one.tabIndex).sort()),
-      [-1, -1, 0],
+      [-1, -1, -1, 0],
     );
     const view = `view-${views[name]}`;
     assert.equal(await tab.getAttribute("aria-controls"), view);
@@ -678,12 +686,13 @@ test("the keys open the lists and a row", async (t) => {
   };
   await page.getByRole("tab", { name: "Memories" }).focus();
   for (const [key, name] of [
-    ["ArrowRight", "Names"],
     ["ArrowRight", "Days"],
+    ["ArrowRight", "Names"],
+    ["ArrowRight", "Try a question"],
     ["ArrowRight", "Memories"],
-    ["ArrowLeft", "Days"],
+    ["ArrowLeft", "Try a question"],
     ["Home", "Memories"],
-    ["End", "Days"],
+    ["End", "Try a question"],
     ["Home", "Memories"],
   ]) {
     await page.keyboard.press(key);
@@ -1016,6 +1025,13 @@ test("only a tab, a day, a name and all memories add an entry", async (t) => {
     await shows(page, "Saved on request");
   });
   await adds(0, () => page.getByRole("tab", { name: "Days" }).click());
+  await adds(1, () => openTab(page, "Try a question"));
+  assert.equal(await query(page), "?view=question");
+  await adds(0, async () => {
+    await ask(page, QUESTION);
+    await shows(page, /^2 memories for /);
+  });
+  await adds(1, () => openTab(page, "Days"));
   await adds(1, async () => {
     await pressIn(page, 0, "#events", "link");
     await shows(page, /^1 memory from #events on /);
@@ -1060,7 +1076,9 @@ test("no address has a word, and nothing keeps a question", async (t) => {
     assert.doesNotMatch(href, /compost|which|tomato|well|ravi|\bann\b/i);
     const { n, q = "", name = "", ...rest } = state;
     assert.ok(Number.isInteger(n));
-    assert.match(q, /^(compost)?$/);
+    assert.match(q, /^(compost|which pots)?$/);
+    // The words of a search can be a question too.
+    if (href.includes("view=question")) assert.equal(q, "");
     assert.match(name, /^(Ann|Ravi)?$/);
     assert.deepEqual(rest, {});
   };
@@ -1070,42 +1088,51 @@ test("no address has a word, and nothing keeps a question", async (t) => {
     await shows(page, words);
     await check();
   };
-  const tab = (name) => () => page.getByRole("tab", { name }).click();
-  const ask = async () => {
-    await press(page, "Try a question");
-    await page.locator("#q").fill("");
-    await page.locator("#q").pressSequentially("Which tomatoes did well?");
+  const tab = (name) => () => openTab(page, name);
+  const field = page.getByLabel("Your question");
+  const run = async () => {
+    await openTab(page, "Try a question");
+    await field.fill("");
+    await field.pressSequentially(QUESTION);
     // The timer of a search has 250 ms.
     await page.waitForTimeout(300);
     await check();
     await press(page, "Run");
   };
-  const answers = "2 memories for “Which tomatoes did well?”.";
+  const answers = `2 memories for “${QUESTION}”.`;
   await step(() => {}, /seed swap is on/);
   await step(() => page.locator("#q").fill("compost"), /with “compost”\.$/);
-  await step(ask, answers);
+  await step(run, answers);
+  await step(
+    tab("Days"),
+    /^None with “compost” in the first 50 of 123 rows\.$/,
+  );
+  await step(() => page.goBack(), answers);
+  await step(() => page.goBack(), /memories with “compost”\.$/);
   await step(
     () => page.locator("#kind-select").selectOption("world"),
-    /for “Which tomatoes did well\?”/,
-  );
-  await step(tab("Days"), "Days");
-  await step(() => page.goBack(), /facts with “compost”\.$/);
-  await step(ask, /for “Which tomatoes did well\?”/);
-  await step(
-    () => page.getByRole("button", { name: "Search", exact: true }).click(),
     /facts with “compost”\.$/,
   );
+  await step(run, answers);
+  await step(tab("Memories"), /facts with “compost”\.$/);
   await step(() => page.locator("#q").fill(""), /^\d+ facts\.$/);
   await step(
     () => page.locator("#kind-select").selectOption("all"),
     "240 memories.",
   );
-  await step(ask, answers);
+  await step(() => page.locator("#q").fill("which pots"), /^No memories with/);
+  await step(() => press(page, "Try it as a question"), /Bosun looks up/);
+  await step(() => field.pressSequentially(" do well?"), /Bosun looks up/);
+  assert.equal(await field.inputValue(), "which pots do well?");
+  await step(tab("Memories"), /^No memories with “which pots”\.$/);
+  await step(() => press(page, "Clear the search"), "240 memories.");
+  await step(run, answers);
   await step(async () => {
     await openRow(page, 0);
     await press(page, "Ann");
   }, "1 memory with the name “Ann”.");
   assert.equal(await page.locator("#q").inputValue(), "");
+  await step(() => page.goBack(), answers);
   await step(() => page.goBack(), "240 memories.");
   await step(async () => {
     await openRow(page, 2);
@@ -1328,6 +1355,306 @@ test("a row of Names opens the memories with the name", async (t) => {
   await page.getByRole("link", { name: "south wall" }).click();
   await shows(page, "1 memory with the name “south wall”.");
   assert.equal(await query(page), "?name=name-2");
+});
+
+/** The requests of the page that send a question. */
+const questions = (asked) =>
+  asked
+    .filter(({ pathname }) => pathname.endsWith("/recall"))
+    .map(({ searchParams }) => searchParams.get("q"));
+
+test("only Run and Enter send a question", async (t) => {
+  const { page, asked } = await visit(t, `${member()}?view=question`);
+  const field = page.getByLabel("Your question");
+  await field.pressSequentially(QUESTION);
+  await page.waitForTimeout(400);
+  assert.deepEqual(questions(asked), []);
+  await press(page, "Run");
+  await shows(page, `2 memories for “${QUESTION}”.`);
+  assert.deepEqual(questions(asked), [QUESTION]);
+  const other = "Does the greenhouse need a door?";
+  await field.fill(other);
+  assert.equal(await readout(page), `2 memories for “${QUESTION}”.`);
+  await field.press("Enter");
+  await shows(page, / memor(y|ies) for “Does the greenhouse need a door\?”\.$/);
+  assert.deepEqual(questions(asked), [QUESTION, other]);
+  // The tool alone needs no list.
+  assert.ok(!asked.some(({ pathname }) => /memories|docu/.test(pathname)));
+});
+
+test("the limit of questions keeps Enter off too", async (t) => {
+  const { page, asked } = await visit(t, `${member()}?view=question`, {
+    async change(address, route) {
+      if (!address.pathname.endsWith("/recall")) return false;
+      const headers = { "retry-after": "7" };
+      await route.fulfill({ status: 429, headers, json: {} });
+      return true;
+    },
+  });
+  await page.clock.install();
+  await ask(page, QUESTION);
+  const words = "Too many questions on this server. Try again in 7 seconds.";
+  await shows(page, words);
+  await page.getByLabel("Your question").press("Enter");
+  // Another tab does not end the time.
+  await openTab(page, "Days");
+  await shows(page, "Saved on request");
+  await page.goBack();
+  assert.equal(await readout(page), words);
+  const run = page.getByRole("button", { name: "Run" });
+  // The clock of the page goes on during the test.
+  await page.clock.runFor(5_000);
+  assert.equal(await run.isDisabled(), true);
+  await page.clock.runFor(2_000);
+  assert.equal(await run.isDisabled(), false);
+  assert.deepEqual(questions(asked), [QUESTION]);
+});
+
+test("an empty search can be a question", async (t) => {
+  const { page, asked } = await visit(t, member());
+  await loaded(page);
+  await ask(page, QUESTION);
+  await shows(page, `2 memories for “${QUESTION}”.`);
+  await openTab(page, "Memories");
+  await page.locator("#q").fill("lanterns");
+  await shows(page, "No memories with “lanterns”.");
+  await press(page, "Try it as a question");
+  const field = page.getByLabel("Your question");
+  assert.equal(await field.inputValue(), "lanterns");
+  assert.ok(await field.evaluate((one) => one === document.activeElement));
+  assert.equal(await query(page), "?view=question");
+  assert.deepEqual([await readout(page), await rows(page)], ["", 0]);
+  await page.waitForTimeout(400);
+  assert.deepEqual(questions(asked), [QUESTION]);
+  await page.goBack();
+  await shows(page, "No memories with “lanterns”.");
+  assert.equal(await page.locator("#q").inputValue(), "lanterns");
+  // The entry before has its own question and its answer.
+  await page.goBack();
+  await shows(page, `2 memories for “${QUESTION}”.`);
+  assert.equal(await field.inputValue(), QUESTION);
+  assert.deepEqual(questions(asked), [QUESTION]);
+});
+
+test("Back shows the last question, and a reload shows none", async (t) => {
+  const { page, asked } = await visit(t, `${member()}?view=question`);
+  await ask(page, QUESTION);
+  await shows(page, `2 memories for “${QUESTION}”.`);
+  await openRow(page, 1);
+  const from = await pressIn(page, 1, "Show this day");
+  await shows(page, /^1 memory from #garden on 19 December( 2026)?\.$/);
+  await page.goBack();
+  await shows(page, `2 memories for “${QUESTION}”.`);
+  assert.deepEqual(await placeOf(page), from);
+  const field = page.getByLabel("Your question");
+  assert.equal(await field.inputValue(), QUESTION);
+  await page.reload();
+  await shows(page, /Bosun looks up memories/);
+  assert.equal(await query(page), "?view=question");
+  assert.equal(await field.inputValue(), "");
+  assert.deepEqual([await readout(page), await rows(page)], ["", 0]);
+  assert.deepEqual(questions(asked), [QUESTION]);
+});
+
+test("a row of an answer brings no filter that is not in view", async (t) => {
+  const { page } = await visit(t, `${member()}?kind=bosun`);
+  await page.locator("#q").fill("slugs");
+  await shows(page, /with “slugs”\.$/);
+  await ask(page, QUESTION);
+  await openRow(page, 1);
+  await press(page, "Show this day");
+  await shows(page, /^1 memory from #garden on 19 December( 2026)?\.$/);
+});
+
+test("an answer comes to a reader who left and came back", async (t) => {
+  let release;
+  const held = new Promise((done) => (release = done));
+  const { page, asked } = await visit(t, `${member()}?view=question`, {
+    async change(address, route) {
+      if (!address.pathname.endsWith("/recall")) return false;
+      await held;
+      await route.continue();
+      return true;
+    },
+  });
+  await ask(page, QUESTION);
+  assert.ok(await page.getByRole("button", { name: "Run" }).isDisabled());
+  await openTab(page, "Days");
+  await shows(page, "Saved on request");
+  await page.goBack();
+  release();
+  await shows(page, `2 memories for “${QUESTION}”.`);
+  assert.deepEqual(questions(asked), [QUESTION]);
+});
+
+test("a row of an answer has its place, and the score for the admin", async (t) => {
+  for (const [url, names] of [
+    [member(), ["Where", "Kind"]],
+    [admin(), ["Where", "Kind", "Stored", "Names", "score", "id"]],
+  ]) {
+    const { page } = await visit(t, `${url}?view=question`);
+    await ask(page, QUESTION);
+    await shows(page, `2 memories for “${QUESTION}”.`);
+    // No filter hides a row of the answer.
+    assert.equal(await rows(page), 2);
+    for (const id of ["#channel-select", "#kind-select", "#q"])
+      assert.equal(await page.locator(id).isVisible(), false);
+    const texts = (part) =>
+      memoryRows(page)
+        .locator(part)
+        .evaluateAll((all) =>
+          all.map((one) => one.textContent.replace(" 2026", "")),
+        );
+    assert.deepEqual(await texts(".row-id"), ["1", "2"]);
+    assert.deepEqual(await texts(".row-tag"), []);
+    assert.deepEqual(await texts(".row-facts"), [
+      "23 Dec · #garden · Saved on request",
+      "19 Dec · #garden · Summary",
+    ]);
+    await openRow(page, 0);
+    const facts = await memoryRows(page).first().locator("dt").allInnerTexts();
+    if (url === member()) assert.deepEqual(facts, names);
+    else assert.deepEqual(facts.slice(0, names.length), names);
+    assert.equal(
+      await page.getByText("0.91").count(),
+      url === member() ? 0 : 1,
+    );
+  }
+});
+
+test("the question tool says where it looks", async (t) => {
+  const { page } = await visit(t, `${member()}?view=question`);
+  const line = (page) => page.locator("#view-question .reach");
+  assert.equal(
+    (await line(page).innerText()).trim(),
+    "This looks in the channels that every member can read. Bosun does the same in those channels. Its real turn reads fewer memories.",
+  );
+  assert.equal(await line(page).locator("a").count(), 0);
+  const { page: all } = await visit(t, `${admin()}?view=question`);
+  assert.equal(
+    (await line(all).innerText()).trim(),
+    "This looks in all memories of the server. A turn of Bosun in an open channel looks only in open channels: see that view.",
+  );
+  await all.getByRole("link", { name: "see that view" }).click();
+  await all.waitForURL(`${viewer.admin}/${GARDEN}/?view=question`);
+  await shows(all, /channels that every member can read\. Bosun/);
+});
+
+test("the field says what it finds, and Escape clears it", async (t) => {
+  const { page } = await visit(t, admin());
+  await loaded(page);
+  const letters = "that have these letters.";
+  for (const [tab, label, hint, all] of [
+    [
+      "Memories",
+      "Search these memories",
+      "Finds each memory that has these letters.",
+      "240 memories.",
+    ],
+    [
+      "Days",
+      "Find a channel or a day",
+      `Finds the rows on this page ${letters}`,
+      "Saved on request",
+    ],
+    [
+      "Names",
+      "Find a name",
+      `Finds the names on this page ${letters}`,
+      "41 mentions",
+    ],
+  ]) {
+    await openTab(page, tab);
+    await shows(page, all);
+    const field = page.getByRole("searchbox", { name: label, exact: true });
+    assert.equal(await field.getAttribute("placeholder"), label);
+    const id = await field.getAttribute("aria-describedby");
+    assert.equal(await page.locator(`#${id}`).innerText(), hint);
+    const before = await rows(page);
+    await field.fill("lanterns");
+    await shows(page, /^No.* with “lanterns”/);
+    assert.equal(
+      await page.getByRole("button", { name: "Try it as a question" }).count(),
+      tab === "Memories" ? 1 : 0,
+    );
+    await field.press("Escape");
+    await shows(page, all);
+    assert.equal(await field.inputValue(), "");
+    assert.equal(await rows(page), before);
+    assert.equal(await page.evaluate(() => history.state.q), undefined);
+  }
+});
+
+test("the first choice of a channel says how many", async (t) => {
+  for (const [url, words] of [
+    [member(), "All 4"],
+    [admin(), "All"],
+    [`${viewer.market}/${MARKET}/`, "All"],
+  ]) {
+    const { page } = await visit(t, url);
+    await shows(page, /^\d+ memor(y|ies)\.$/);
+    const first = page.locator("#channel-select option").first();
+    assert.equal(await first.textContent(), words);
+  }
+});
+
+test("a narrow page shows each tab whole", async (t) => {
+  for (const width of [320, 390])
+    for (const url of [member(), admin()]) {
+      const viewport = { width, height: 800 };
+      const { page } = await visit(t, url, { viewport });
+      await loaded(page);
+      await shows(page, /^\d+ memories from .* channels/);
+      const tabs = page.getByRole("tab");
+      assert.equal(await tabs.count(), url === member() ? 3 : 4);
+      for (const tab of await tabs.all()) {
+        await tab.click();
+        const box = await tab.boundingBox();
+        assert.ok(box.height >= 44, `${box.height} px`);
+        assert.ok(box.x >= 0 && box.x + box.width <= width);
+        const [scroll, row] = await page.evaluate(() => {
+          const over = (one) => one.scrollWidth - one.clientWidth;
+          const row = document.querySelector('[role="tablist"]');
+          return [over(document.documentElement), over(row)];
+        });
+        assert.deepEqual([scroll, row], [0, 0]);
+      }
+    }
+});
+
+test("a new try sends the words that the field shows", async (t) => {
+  const { page, asked } = await visit(t, `${member()}?view=question`);
+  await withStore(
+    (path) => path.endsWith("/recall"),
+    async () => {
+      await ask(page, "Where is the pond?");
+      await failure(page, "answers").waitFor();
+    },
+  );
+  await page.getByLabel("Your question").fill(QUESTION);
+  await press(page, "Try again");
+  await shows(page, `2 memories for “${QUESTION}”.`);
+  assert.deepEqual(questions(asked), ["Where is the pond?", QUESTION]);
+});
+
+test("the button of the callout sends no question", async (t) => {
+  let closed = true;
+  const { page, asked } = await visit(t, `${member()}?view=question`, {
+    async change(address, route) {
+      if (!closed || !address.pathname.endsWith("/recall")) return false;
+      await route.fulfill({ status: 503, json: {} });
+      return true;
+    },
+  });
+  await ask(page, QUESTION);
+  await shows(page, /does not know which channels are open/);
+  closed = false;
+  await press(page, "Try again");
+  const field = page.getByLabel("Your question");
+  await field.waitFor();
+  assert.equal(await field.inputValue(), QUESTION);
+  await page.waitForTimeout(400);
+  assert.deepEqual(questions(asked), [QUESTION]);
 });
 
 test("the root page asks for its style and nothing else", async (t) => {
