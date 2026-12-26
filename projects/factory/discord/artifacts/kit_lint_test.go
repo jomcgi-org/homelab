@@ -160,6 +160,40 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"own-script", kit, `<frame src="x">`, `<a href="x">x</a>`},
 		{"own-script", kit, `<frameset cols="*"></frameset>`, `<div></div>`},
 		{"own-script", kit, `<template></template><table class="table"><col></table>`, `<table class="table"><col></table><template></template>`},
+		{"own-script", kit, `<FRAMESET COLS="*"></FRAMESET>`, `<DIV></DIV>`},
+		{"own-script", kit, `<TEMPLATE></TEMPLATE><TABLE CLASS="table"><COL></TABLE>`, `<TABLE CLASS="table"><COL></TABLE><TEMPLATE></TEMPLATE>`},
+		{"own-script", kit, `<SELECT></SELECT><TITLE>x</TITLE>`, `<SELECT></SELECT><P TITLE="x">x</P>`},
+		{"own-script", kit, `<SELECT></SELECT><XMP>x</XMP>`, `<SELECT></SELECT><PRE>x</PRE>`},
+
+		// These elements and attributes are in no kit page.
+		{"own-script", kit, `<noembed><script>go()</script></noembed>`, `<pre>&lt;script&gt;go()&lt;/script&gt;</pre>`},
+		{"own-script", kit, `<NoEmbed>x</NoEmbed>`, `<pre>x</pre>`},
+		{"own-script", kit, `<noframes><p onclick="go()">x</p></noframes>`, `<p>x</p>`},
+		{"own-script", kit, `<NOFRAMES>x</NOFRAMES>`, `<p>x</p>`},
+		{"own-script", kit, `<xmp><script>go()</script></xmp>`, `<pre>x</pre>`},
+		{"own-script", kit, `<XMP>x</XMP>`, `<pre>x</pre>`},
+		{"own-script", kit, `<plaintext><script>go()</script>`, `<pre>x</pre>`},
+		{"own-script", kit, `<PlainText>x`, `<pre>x</pre>`},
+		{"own-script", kit, `<div><template shadowrootmode="open"><figure>x</figure></template></div>`, `<div><template><figure>x</figure></template></div>`},
+		{"own-script", kit, `<TEMPLATE ShadowRootMode=closed></TEMPLATE>`, `<TEMPLATE></TEMPLATE>`},
+		{"own-script", kit, `<template shadowroot="open"></template>`, `<template id="shadowroot"></template>`},
+		{"own-script", kit, `<p shadowrootclonable>x</p>`, `<p data-shadowroot>x</p>`},
+		{"own-script", kit, `<meta name="referrer" content="unsafe-url">`, `<meta name="viewport" content="width=device-width">`},
+		{"own-script", kit, `<META NAME=" Referrer&#10;" CONTENT="origin">`, `<META NAME="Description" CONTENT="referrer">`},
+		{"own-script", kit, `<a href="https://example.com" referrerpolicy="unsafe-url">x</a>`, `<a href="https://example.com" rel="noreferrer">x</a>`},
+		{"own-script", kit, `<IMG SRC="a.png" ALT="A" ReferrerPolicy="origin">`, `<IMG SRC="a.png" ALT="A">`},
+		{"own-script", kit, `<meta name="apple-itunes-app" content="app-id=1">`, `<meta name="author" content="x">`},
+		{"own-script", kit, `<META NAME="Apple-iTunes-App" CONTENT="app-id=1">`, `<p>x</p>`},
+		{"own-script", kit, `<img src="a.png" alt="A" attributionsrc="https://example.com/a">`, `<img src="a.png" alt="A">`},
+		{"own-script", kit, `<IMG SRC="a.png" ALT="A" AttributionSrc>`, `<img src="a.png" alt="attributionsrc">`},
+		{"own-script", kit, `<video src="data:video/mp4,"></video>`, `<img src="a.png" alt="A">`},
+		{"own-script", kit, `<VIDEO></VIDEO>`, `<p>x</p>`},
+		{"own-script", kit, `<audio src="data:audio/mpeg,"></audio>`, `<p>x</p>`},
+		{"own-script", kit, `<Audio></Audio>`, `<p>x</p>`},
+		{"own-script", kit, `<model src="a.usdz"></model>`, `<p>x</p>`},
+		{"own-script", kit, `<MODEL></MODEL>`, `<p>x</p>`},
+		{"own-script", kit, `<fencedframe></fencedframe>`, `<p>x</p>`},
+		{"own-script", kit, `<FencedFrame></FencedFrame>`, `<p>x</p>`},
 		{"own-script", kit, `<noscript><style>p{margin:0}</style></noscript>`, `<p>x</p>`},
 		{"own-script", kit, `<meta http-equiv="refresh" content="0;url=x">`, `<meta name="description" content="x">`},
 		{"own-script", kit, `<base href="https://example.com/">`, `<a href="https://example.com/">x</a>`},
@@ -222,8 +256,21 @@ func TestAnElementThatBrowsersReadInDifferentWaysIsAFault(t *testing.T) {
 			}
 		}
 	}
-	if text := oneFault(t, kitLink+`<frameset><xmp><frame src="x"></xmp></frameset>`, "own-script"); !strings.Contains(text, "(<frameset>)") {
-		t.Errorf("text %q", text)
+	for body, want := range map[string]string{
+		`<frameset><xmp><frame src="x"></xmp></frameset>`:     "(<frameset>, <xmp>)",
+		`<frameset><title><frame src="x"></title></frameset>`: "(<frameset>)",
+	} {
+		if text := oneFault(t, kitLink+body, "own-script"); !strings.Contains(text, want) {
+			t.Errorf("text %q for %s", text, body)
+		}
+	}
+
+	// The lint reads the content after a select, so the answer names its faults too.
+	for _, name := range []string{"noembed", "noframes", "plaintext", "title", "xmp"} {
+		body := `<select></select><` + name + `><p class="tile">x</p></` + name + `>`
+		if rules := rulesOf(kitPageWith(body)); !slices.Equal(rules, []string{"own-script", "unknown-class"}) {
+			t.Errorf("rules %q for %s", rules, body)
+		}
 	}
 
 	// The title of the page is in its head, before each select.
