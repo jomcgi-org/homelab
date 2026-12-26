@@ -7,7 +7,8 @@ This page says where to find the tokens and the cost of model calls.
 | What did a turn of factory v2 cost? | [`factory_v2`](#cost-of-a-v2-turn) |
 | Which calls were large, slow or failed? | [Honeycomb](#model-calls-in-honeycomb) |
 | What did an issue use in v1? | [`factory_connector`](#records-of-factory-v1) |
-| What did the T3 sessions on a workstation use? | [Local T3 Codex export](#local-t3-codex-export) |
+| What did the T3 sessions on a workstation use, by week and model? | [Storyboard](#t3-usage-on-the-storyboard) |
+| What did the Codex turns of T3 use in each allowance window? | [Local T3 Codex export](#local-t3-codex-export) |
 
 No table or report gives the tokens of a v2 turn or issue yet
 ([HOME-2534](https://factory-plan.jomcgi.dev/factory/issue/HOME-2534)).
@@ -99,11 +100,19 @@ connection:
 - [`delivery_timings.sql`](connector/store/delivery_timings.sql) gives the
   queue, PR, review and merge times (`FACT-713`). It covers the last 30 days.
 
-The storyboard can publish totals from the same data, but its chart keeps them
-off ([token usage](../factory-storyboard/README.md#token-usage)). The [last
+The storyboard publishes totals from the same data
+([token usage](../factory-storyboard/README.md#token-usage)). The [last
 version](https://github.com/jomcgi-org/homelab/blob/2d5803b6828ac7a87d2b44bc8904cd3e4e9589c6/projects/factory/token-usage.md)
 of this page explains how v1 matched a call to a run, its tests, and the code
 mode experiment (HOME-506).
+
+## T3 usage on the storyboard
+
+`projects/factory-storyboard/upload_t3_usage.py` reads the usage summary that T3
+saves. It uploads the tokens of all T3 sessions by day and model, and the
+storyboard publishes the sums from 2026-12-15 on. The input includes the cached
+tokens and the tokens written to the cache. The output includes the reasoning
+tokens ([steps and mapping](../factory-storyboard/README.md#t3-usage)).
 
 ## Local T3 Codex export
 

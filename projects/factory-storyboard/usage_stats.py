@@ -6,15 +6,16 @@ joins no sum and no rate, and the stats count it, so it never reads as zero.
 """
 
 from collections import defaultdict
-from datetime import timedelta, timezone
+from datetime import date, timedelta, timezone
 import re
+
+from t3_usage_source import UNKNOWN_MODEL, public_t3_model
 
 # The store holds a run's model as free text. Only an ID in the style of
 # gpt-6.2-sol or vendor/model:tag publishes. Each part starts with a letter and
 # a dot needs a digit after it, so an IP address or a domain name has no match.
 NAME = r"[A-Za-z](?:[A-Za-z0-9_-]|\.[0-9])*"
 MODEL_ID = re.compile(rf"(?:{NAME}/)?{NAME}(?::{NAME})?")
-UNKNOWN_MODEL = "Not recorded"
 
 
 # invariant: HOME-1941-1
@@ -43,12 +44,20 @@ def public_model(model):
     return model if known else UNKNOWN_MODEL
 
 
-def usage_statistics(issues):
+def week_of(day):
+    return day - timedelta(days=day.weekday())
+
+
+def usage_statistics(issues, extra_buckets=None):
     """Rows contain issue_key, merged_at and runs.
 
     A merged issue has a total only when it has a run and every run is
     measured. A run belongs to the week in which it closed, so the rate of a
     past week stays the same.
+
+    extra_buckets holds the masked T3 usage of each day and model
+    (t3_usage_source.py). It has no issue and no run, so it adds to the weeks
+    and to the models only, and t3Tokens tells its part of them.
     """
     totals = []
     cached = defaultdict(int)
@@ -67,7 +76,7 @@ def usage_statistics(issues):
             tokens = run["input_tokens"] + run["output_tokens"]
             total += tokens
             day = run["closed_at"].astimezone(timezone.utc).date()
-            week = day - timedelta(days=day.weekday())
+            week = week_of(day)
             cached[week] += run["cached_input_tokens"]
             read[week] += run["input_tokens"]
             models[public_model(run["model"])] += tokens
@@ -77,11 +86,20 @@ def usage_statistics(issues):
             totals.append({"label": row["issue_key"], "value": total})
         else:
             unmeasured_issues += 1
+    extra_tokens = 0
+    # invariant: HOME-2750-1
+    for bucket in extra_buckets or []:
+        tokens = bucket["input_tokens"] + bucket["output_tokens"]
+        week = week_of(date.fromisoformat(bucket["day"]))
+        cached[week] += bucket["cached_input_tokens"]
+        read[week] += bucket["input_tokens"]
+        models[public_t3_model(bucket["model"])] += tokens
+        extra_tokens += tokens
 
     def stat(label, value, unit):
         return {"label": label, "value": value, "unit": unit}
 
-    return {
+    stats = {
         "usageMeasuredRuns": stat("Runs with a token count", measured_runs, "runs"),
         "usageUnmeasuredRuns": stat(
             "Runs without a token count", unmeasured_runs, "runs"
@@ -89,7 +107,12 @@ def usage_statistics(issues):
         "usageUnmeasuredIssues": stat(
             "Merged issues without a token total", unmeasured_issues, "issues"
         ),
-    }, {
+    }
+    if extra_buckets:
+        stats["t3Tokens"] = stat(
+            "Tokens of T3 Code sessions on a workstation", extra_tokens, "tokens"
+        )
+    return stats, {
         "tokensPerShippedIssue": totals,
         # A week that read no input has no rate.
         "weeklyCacheHitRate": [

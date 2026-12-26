@@ -7,6 +7,20 @@ import yaml
 WORKLOADS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
 
 
+STATE_KEY = {
+    "prefix": "STATE_",
+    "secretRef": {"name": "factory-storyboard-storyboard-state-s3"},
+}
+T3_USAGE_KEY = {
+    "prefix": "T3_USAGE_",
+    "secretRef": {"name": "factory-storyboard-storyboard-t3-usage-s3"},
+}
+
+
+def buckets(docs):
+    return sorted(claim["bucket"] for claim in claims(docs))
+
+
 def render(*options):
     manifests = subprocess.check_output(
         [
@@ -82,14 +96,21 @@ def test_scheduled_writer():
         "factory-itsaplan-agent-factory-storyboard",
         "factory-storyboard-db",
     }
-    assert claims(docs) == [
+    assert sorted(claims(docs), key=lambda claim: claim["secretName"]) == [
         {
-            "access": "readwrite",
+            "access": access,
             "bucket": bucket,
             "namespace": "factory",
-            "secretName": f"factory-storyboard-{bucket}-s3",
+            "secretName": f"factory-storyboard-{name}-s3",
         }
-        for bucket in ("factory-public", "storyboard-state")
+        for name, bucket, access in (
+            ("factory-public", "factory-public", "readwrite"),
+            ("storyboard-state", "storyboard-state", "readwrite"),
+            # The ingest pod only writes the T3 usage, and the publisher only
+            # reads it.
+            ("storyboard-t3-usage-ingest", "storyboard-t3-usage", "write"),
+            ("storyboard-t3-usage", "storyboard-t3-usage", "read"),
+        )
     ]
     # The root filesystem stays read-only; the secret scan writes to /tmp.
     (container,) = pod["containers"]
@@ -123,6 +144,8 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
         "PUBLISH_ISSUE_INDEX",
         "PUBLISH_REVIEW_DETAIL",
         "PUBLISH_USAGE_STATS",
+        "T3_USAGE_SINCE",
+        "T3_USAGE_SOURCE",
     }
     assert env["PUBLISH_ISSUE_INDEX"]["value"] == "true"
     assert env["PUBLISH_USAGE_STATS"]["value"] == "true"
@@ -150,16 +173,23 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
 def test_no_pod_reaches_the_kagent_controller():
     # kagent's trusted-proxy listener (:8083) trusts unverified bearer JWTs
     # (projects/factory/ARCHITECTURE.md finding 5). Task history comes from
-    # the connector's journal in factory-db, so the chart runs one pod whose
-    # default-deny egress allows only factory-db, itsaplan, Garage and
-    # api.github.com, and name lookups at CoreDNS.
+    # the connector's journal in factory-db, so the publisher's default-deny
+    # egress allows only factory-db, itsaplan, Garage and api.github.com, and
+    # name lookups at CoreDNS. test_usage_ingest_pod checks the only other pod.
     docs = render()
     workloads = [(d["kind"], d["metadata"]["name"]) for d in docs]
     assert [w for w in workloads if w[0] in WORKLOADS] == [
-        ("CronJob", "factory-storyboard")
+        ("StatefulSet", "storyboard-usage-ingest"),
+        ("CronJob", "factory-storyboard"),
     ]
     assert not [w for w in workloads if w[0] == "Service"]
-    (policy,) = [d["spec"] for d in docs if d["kind"] == "CiliumNetworkPolicy"]
+    policies = {
+        d["metadata"]["name"]: d["spec"]
+        for d in docs
+        if d["kind"] == "CiliumNetworkPolicy"
+    }
+    assert set(policies) == {"factory-storyboard", "storyboard-usage-ingest"}
+    policy = policies["factory-storyboard"]
     assert policy["endpointSelector"] == {
         "matchLabels": {"app.kubernetes.io/name": "factory-storyboard"}
     }
@@ -196,11 +226,9 @@ def test_github_source():
     }
     # The pod gets the key of the private bucket under its own names, and no
     # credential of GitHub.
-    state = {"name": "factory-storyboard-storyboard-state-s3"}
-    assert container["envFrom"] == [{"prefix": "STATE_", "secretRef": state}]
+    assert container["envFrom"] == [STATE_KEY, T3_USAGE_KEY]
     assert {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"} == {
-        "factory-storyboard-factory-public-s3",
-        state["name"],
+        claim["secretName"] for claim in claims(docs)
     }
     # One host and one port leave the cluster.
     assert outside(docs) == [
@@ -220,13 +248,125 @@ def test_argo_cd_leaves_the_garage_keys_alone():
     default = Path(__file__).parent.parent / "deploy/application.yaml"
     app = yaml.safe_load(Path(os.getenv("APPLICATION_YAML", default)).read_text())
     assert app["spec"]["ignoreDifferences"] == [
-        {"kind": "Secret", "name": claim["secretName"], "jsonPointers": ["/data"]}
-        for claim in claims(render())
+        {"kind": "Secret", "name": name, "jsonPointers": ["/data"]}
+        for name in sorted(claim["secretName"] for claim in claims(render()))
     ]
 
 
-def test_github_source_off_leaves_no_trace():
+# invariant: HOME-2750-2
+def test_usage_ingest_pod():
+    docs = render()
+    (workload,) = [d for d in docs if d["kind"] == "StatefulSet"]
+    # RBAC names the pod storyboard-usage-ingest-0 in namespace factory.
+    assert workload["metadata"]["name"] == "storyboard-usage-ingest"
+    assert workload["metadata"].get("namespace", "factory") == "factory"
+    assert workload["spec"]["replicas"] == 1
+    template = workload["spec"]["template"]
+    name = {"app.kubernetes.io/name": "storyboard-usage-ingest"}
+    assert workload["spec"]["selector"] == {"matchLabels": name}
+    # Garage admits only pods with the second label.
+    assert template["metadata"]["labels"] == {
+        **name,
+        "factory.jomcgi.dev/garage-client": "true",
+    }
+    pod = template["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert "serviceAccountName" not in pod
+    (job,) = [d for d in docs if d["kind"] == "CronJob"]
+    publisher = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    assert pod["imagePullSecrets"] == publisher["imagePullSecrets"]
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    assert pod["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}
+    assert pod["volumes"] == [{"name": "tmp", "emptyDir": {"sizeLimit": "16Mi"}}]
+    assert "initContainers" not in pod
+    (container,) = pod["containers"]
+    assert container["image"] == publisher["containers"][0]["image"]
+    assert container["args"] == ["--mode", "ingest"]
+    assert container["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    # The only credential is a key that writes the bucket of the T3 usage. The
+    # pod has no key of the state bucket, of the public bucket, of the database
+    # or of the tracker, and no other pod has its key.
+    secret = "factory-storyboard-storyboard-t3-usage-ingest-s3"
+    assert container["envFrom"] == [
+        {"prefix": "T3_USAGE_", "secretRef": {"name": secret}}
+    ]
+    (claim,) = [c for c in claims(docs) if c["secretName"] == secret]
+    assert (claim["bucket"], claim["access"]) == ("storyboard-t3-usage", "write")
+    assert secret not in yaml.safe_dump(job)
+    assert "env" not in container
+    assert "ports" not in container
+    dump = yaml.safe_dump(workload)
+    assert dump.count("secretRef") == 1 and "secretKeyRef" not in dump
+
+
+def test_usage_ingest_reaches_only_garage():
+    (policy,) = [
+        d["spec"]
+        for d in render()
+        if d["kind"] == "CiliumNetworkPolicy"
+        and d["metadata"]["name"] == "storyboard-usage-ingest"
+    ]
+    # No ingress rule: kubectl port-forward enters through the kubelet.
+    assert policy == {
+        "endpointSelector": {
+            "matchLabels": {"app.kubernetes.io/name": "storyboard-usage-ingest"}
+        },
+        "enableDefaultDeny": {"ingress": True, "egress": True},
+        "egress": [
+            {
+                "toEndpoints": [
+                    {
+                        "matchLabels": {
+                            "k8s:io.kubernetes.pod.namespace": "garage",
+                            "app.kubernetes.io/name": "garage",
+                        }
+                    }
+                ],
+                "toPorts": [{"ports": [{"port": "3900", "protocol": "TCP"}]}],
+            }
+        ],
+    }
+
+
+def test_publisher_reads_the_t3_usage():
+    container = container_of(render())
+    env = {v["name"]: v.get("value") for v in container["env"]}
+    assert T3_USAGE_KEY in container["envFrom"]
+    assert env["T3_USAGE_SOURCE"] == "true"
+    # The upload command refuses a summary that starts after this day.
+    assert env["T3_USAGE_SINCE"] == "2026-12-15"
+
+
+def test_t3_usage_off_leaves_no_trace():
+    docs = render("--set", "t3Usage.enabled=false")
+    assert "ingest" not in yaml.safe_dump_all(docs)
+    assert "t3-usage" not in yaml.safe_dump_all(docs)
+    container = container_of(docs)
+    assert not [v for v in container["env"] if v["name"].startswith("T3_")]
+    # The GitHub source still has its private bucket.
+    assert container["envFrom"] == [STATE_KEY]
+    assert buckets(docs) == ["factory-public", "storyboard-state"]
+
+
+def test_t3_usage_alone_needs_no_state_bucket():
     docs = render("--set", "githubSource.enabled=false")
+    assert container_of(docs)["envFrom"] == [T3_USAGE_KEY]
+    assert buckets(docs) == [
+        "factory-public",
+        "storyboard-t3-usage",
+        "storyboard-t3-usage",
+    ]
+    assert outside(docs) == []
+
+
+def test_both_sources_off_leave_no_trace():
+    docs = render(
+        "--set", "githubSource.enabled=false", "--set", "t3Usage.enabled=false"
+    )
     container = container_of(docs)
     assert not [v for v in container["env"] if v["name"].startswith("GITHUB_")]
     assert "envFrom" not in container
@@ -243,11 +383,13 @@ def test_narrative_and_github_share_one_bucket():
             "--set",
             f"githubSource.enabled={github}",
         )
-        assert [claim["bucket"] for claim in claims(docs)] == [
+        assert buckets(docs) == [
             "factory-public",
             "storyboard-state",
+            "storyboard-t3-usage",
+            "storyboard-t3-usage",
         ]
-        assert len(container_of(docs)["envFrom"]) == 1
+        assert container_of(docs)["envFrom"] == [STATE_KEY, T3_USAGE_KEY]
         assert len(outside(docs)) == (github == "true")
 
 

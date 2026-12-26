@@ -27,6 +27,7 @@
   "stars-forecast": { "factory-public": "read", "stars-forecast": "readwrite" },
   "stars-state": { "stars-forecast": "readwrite" },
   "storyboard-state": { "factory": "readwrite" },
+  "storyboard-t3-usage": { "factory": "readwrite" },
   "temporal-db-backups": {},
   "trips-public": { "trips": "readwrite" },
   "ukv-summits": { "factory-public": "read", "hikes": "readwrite" },

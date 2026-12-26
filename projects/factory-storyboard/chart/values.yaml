@@ -70,6 +70,14 @@ githubSource:
   # Only pull requests of these logins can put a title into the story.
   authors: [jomcgi, "jomcgi-factory[bot]"]
   since: "2026-12-01"
+# The token usage of the workstation's T3 sessions, by day and model only
+# (HOME-2750). enabled adds the settings, the private bucket storyboard-t3-usage
+# and the pod storyboard-usage-ingest-0, which takes the uploads. The pod can
+# only write that bucket, and the publisher can only read it.
+t3Usage:
+  enabled: true
+  # The day on which factory v1 stopped. upload_t3_usage.py has the same day.
+  since: "2026-12-15"
 narrative:
   harnessDigest: ""
   relayURL: ""

@@ -185,7 +185,10 @@ def test_every_subject_is_an_access_group_or_the_node_session():
     ]
     for d in by_kind("ClusterRoleBinding") + by_kind("RoleBinding"):
         for subject in d["subjects"]:
-            if d["roleRef"]["name"] == "factory-sessions" and subject == NODE_SESSION:
+            if subject == NODE_SESSION and d["roleRef"]["name"] in {
+                "factory-sessions",
+                "factory-node1-storyboard-ingest",
+            }:
                 continue
             assert subject["kind"] == "Group"
             assert subject["name"] in {
@@ -489,6 +492,66 @@ def test_session_core_requests(verb, resource, name, namespace, allowed, subject
     ],
 )
 def test_site_preview_port_forward(subject, verb, resource, name, namespace, allowed):
+    assert _allows(subject, verb, resource, name, namespace) == allowed
+
+
+# The storyboard's usage ingest (HOME-2750) shares namespace factory with the
+# remote sessions' grants, so its Role and binding are the node session's alone.
+def test_storyboard_ingest_role():
+    name = "factory-node1-storyboard-ingest"
+    (role,) = [d for d in by_kind("Role") if d["metadata"]["name"] == name]
+    assert role["metadata"]["namespace"] == "factory"
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["pods/portforward"],
+            "resourceNames": ["storyboard-usage-ingest-0"],
+            "verbs": ["get", "create"],
+        }
+    ]
+    (binding,) = [d for d in by_kind("RoleBinding") if d["roleRef"]["name"] == name]
+    assert binding["metadata"]["namespace"] == "factory"
+    assert binding["subjects"] == [NODE_SESSION]
+
+
+@pytest.mark.parametrize(
+    "subject,verb,resource,name,namespace,allowed",
+    [
+        (NODE_SESSION["name"], verb, resource, name, namespace, allowed)
+        for verb in ("get", "create")
+        for resource, name, namespace, allowed in [
+            ("pods/portforward", "storyboard-usage-ingest-0", "factory", True),
+            ("pods/portforward", "storyboard-usage-ingest-1", "factory", False),
+            ("pods/portforward", "factory-storyboard-example", "factory", False),
+            ("pods/portforward", "storyboard-usage-ingest-0", "default", False),
+            ("pods/exec", "storyboard-usage-ingest-0", "factory", False),
+            ("pods/attach", "storyboard-usage-ingest-0", "factory", False),
+            ("pods/proxy", "storyboard-usage-ingest-0", "factory", False),
+            ("secrets", "factory-storyboard-storyboard-state-s3", "factory", False),
+            (
+                "secrets",
+                "factory-storyboard-storyboard-t3-usage-ingest-s3",
+                "factory",
+                False,
+            ),
+            ("secrets", "factory-storyboard-storyboard-t3-usage-s3", "factory", False),
+        ]
+    ]
+    + [
+        (
+            SESSIONS,
+            verb,
+            "pods/portforward",
+            "storyboard-usage-ingest-0",
+            "factory",
+            False,
+        )
+        for verb in ("get", "create")
+    ],
+)
+def test_storyboard_ingest_port_forward(
+    subject, verb, resource, name, namespace, allowed
+):
     assert _allows(subject, verb, resource, name, namespace) == allowed
 
 

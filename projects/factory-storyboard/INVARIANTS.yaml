@@ -48,3 +48,16 @@ invariants:
       - projects/factory-storyboard/runtime.py
     test: //projects/factory-storyboard:runtime_test
     state: live
+  - id: HOME-2750-1
+    statement: From an upload of T3 usage, the public story takes only token sums (in total, by week and by a model of a fixed list) and the date of the newest day.
+    mechanism:
+      - projects/factory-storyboard/t3_usage_source.py
+      - projects/factory-storyboard/usage_stats.py
+    test: //projects/factory-storyboard:runtime_test
+    state: live
+  - id: HOME-2750-2
+    statement: The only credential of the pod that takes the T3 usage is a key that can write the bucket storyboard-t3-usage and can read no bucket.
+    mechanism:
+      - projects/factory-storyboard/chart/templates/ingest.yaml
+    test: //projects/factory-storyboard/chart:scheduled_test
+    state: live
