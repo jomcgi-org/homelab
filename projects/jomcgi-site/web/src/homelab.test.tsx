@@ -4,7 +4,7 @@ import type {
   FlowGroup,
   FlowNode,
 } from "@homelab/design-system-react";
-import { act, render, screen } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HomelabPage } from "./homelab-page";
@@ -28,6 +28,7 @@ import {
   positions,
   principles,
   reviewAge,
+  wholePrinciples,
   type Path,
   type Project,
   type Status,
@@ -58,7 +59,7 @@ const nameOf = (row: Element) => texts(row, ".row-title")[0];
 
 /** Every sentence the page prints, from its data. */
 const sentences = [
-  claim,
+  `nodes ${claim}`,
   lede,
   containmentIntro,
   method.body,
@@ -77,6 +78,7 @@ const words = ({ flow }: Path) =>
 const copy = [
   ...sentences,
   ...paths.flatMap(words),
+  ...paths.flatMap((path) => path.source),
   ...allProjects.map((project) => project.name),
 ];
 
@@ -85,9 +87,7 @@ describe("homelab page", () => {
 
   it("has one h1 and the four sections of the old addresses", () => {
     const { container } = mount();
-    expect(texts(container, "h1")).toEqual([
-      "6 nodes at home run a software factory",
-    ]);
+    expect(texts(container, "h1")).toEqual(["6 nodes at home"]);
     expect(texts(container, "h1 em")).toEqual(["6 nodes"]);
     const of = (status: Status) =>
       allProjects.filter((project) => project.status === status).length;
@@ -118,7 +118,7 @@ describe("homelab page", () => {
       );
     const live = allProjects.filter(({ status }) => status === "live").length;
     expect(numbers(container)).toEqual([
-      "Nodes 6 3 servers and 3 agents",
+      "Nodes 6 3 k3s servers and 3 k3s agents",
       `Live projects ${live} of ${allProjects.length} listed`,
     ]);
 
@@ -244,11 +244,12 @@ describe("homelab page", () => {
     });
   });
 
-  it("puts each principle beside a node of its flow, and one under the table", () => {
+  it("puts each principle beside a node of its flow or under the table", () => {
     const { container } = mount();
     container.querySelectorAll("figure").forEach((figure, index) => {
       const { principles: ids } = paths[index]!;
       const numbers = ids.map((_, i) => String(i + 1));
+      expect(numbers).not.toEqual([]);
       expect(texts(figure, "ol .node-no")).toEqual(numbers);
       expect(texts(figure, "table .node-no")).toEqual(numbers);
       expect(texts(figure, "td b")).toEqual(
@@ -256,13 +257,25 @@ describe("homelab page", () => {
       );
     });
     expect(
-      [...paths.flatMap((path) => path.principles), "operators"].sort(),
+      [...paths.flatMap((path) => path.principles), ...wholePrinciples].sort(),
     ).toEqual(principles.map(({ id }) => id).sort());
+    const heads = [...part(container, "containment").querySelectorAll("h3")];
     expect(
-      screen.getByRole("heading", {
-        name: "Operators get short, narrow credentials",
+      heads.map((head) => [
+        head.textContent,
+        head.nextElementSibling!.textContent,
+      ]),
+    ).toEqual(
+      wholePrinciples.map((id) => {
+        const { title, body } = principles.find((each) => each.id === id)!;
+        return [title, body];
       }),
-    ).toBeTruthy();
+    );
+    expect(heads.map((head) => head.textContent)).toEqual([
+      "Nothing listens openly",
+      "Operators get short, narrow credentials",
+      "Recovery is part of the design",
+    ]);
   });
 
   it("shows the reach of each position in one table", () => {

@@ -37,6 +37,7 @@ import {
   repoDir,
   repoFile,
   reviewAge,
+  wholePrinciples,
   type PrincipleId,
   type Project,
   type Source,
@@ -70,7 +71,6 @@ const LISTED: Status[] = ["live", "moving", "not-deployed", "experiment"];
 
 const principle = (id: PrincipleId) =>
   principles.find((each) => each.id === id)!;
-const operators = principle("operators");
 
 /** The places in the repository that state a path. */
 const Sources = ({ of }: { of: Source }) => (
@@ -152,7 +152,7 @@ export function HomelabPage({
                 {
                   name: "Nodes",
                   value: number(nodes.servers + nodes.agents),
-                  delta: `${count(nodes.servers, "server")} and ${count(nodes.agents, "agent")}`,
+                  delta: `${count(nodes.servers, "k3s server")} and ${count(nodes.agents, "k3s agent")}`,
                 },
                 {
                   name: "Live projects",
@@ -215,8 +215,12 @@ export function HomelabPage({
                 cells: [who, reach],
               }))}
             />
-            <h3>{operators.title}</h3>
-            <p>{operators.body}</p>
+            {wholePrinciples.map(principle).map(({ id, title, body }) => (
+              <Fragment key={id}>
+                <h3>{title}</h3>
+                <p>{body}</p>
+              </Fragment>
+            ))}
             <Callout tone="note" title="What this does not cover">
               {limits.map(({ text }) => text).join(" ")}
             </Callout>

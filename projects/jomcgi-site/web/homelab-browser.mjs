@@ -70,7 +70,7 @@ async function unfold(page, width) {
   await link.waitFor();
 }
 
-test("the first screen of a phone has the claim and both numbers", async () => {
+test("the first screen of a phone has the claim, both numbers and a way on", async () => {
   await visit({ width: 390 }, async (page) => {
     const found = await page.evaluate(() => {
       const ends = (selector) =>
@@ -81,11 +81,13 @@ test("the first screen of a phone has the claim and both numbers", async () => {
         title: ends("h1"),
         lede: ends("h1 + p"),
         numbers: ends(".homelab-numbers dl > div"),
+        way: ends('main a[href="/factory"]'),
       };
     });
     assert.equal(found.title.length, 1);
     assert.equal(found.lede.length, 1);
     assert.equal(found.numbers.length, 2);
+    assert.equal(found.way.length, 1);
     for (const [name, ends] of Object.entries(found))
       for (const end of ends)
         assert.ok(end > 0 && end < 844, `${name} ends at ${end}`);
