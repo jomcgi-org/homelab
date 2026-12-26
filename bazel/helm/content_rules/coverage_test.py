@@ -11,7 +11,7 @@ import yaml
 
 # Platform charts that run Agent Substrate WorkerPools in project default, not
 # restricted `apps` applications.
-NOT_APPLICATIONS = {"bosun", "factory"}
+NOT_APPLICATIONS = {"bosun", "factory", "live-app"}
 
 
 def applications(kustomization):

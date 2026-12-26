@@ -215,6 +215,8 @@ allow_manual_build_files = [
     "projects/jomcgi-site/web/BUILD",
     "projects/jomcgi-site/wrangler/BUILD",
     "projects/live-app/BUILD",
+    "projects/live-app/chart/BUILD",
+    "projects/live-app/deploy/BUILD",
     "projects/personal-mcp/BUILD",
     "projects/personal-mcp/chart/BUILD",
     "projects/personal-mcp/deploy/BUILD",

@@ -106,6 +106,7 @@ py_test(
         "//projects/home-cluster/platform/t3-ate/chart",
         "//projects/inference/chart",
         "//projects/jomcgi-site/chart",
+        "//projects/live-app/chart",
         "//projects/personal-mcp/chart",
         "//projects/roam/broker/chart",
         "//projects/roam/chart",

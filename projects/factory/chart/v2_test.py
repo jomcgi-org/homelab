@@ -259,6 +259,7 @@ def test_v2_artifacts_and_intsec_isolation() -> None:
         "discord-explorer/explorer",
         "discord-unsafe/unsafe",
         "t3-operator/t3-operator",
+        "live-apps/live-apps",
     }
     internal_subjects_arg = next(
         a for a in std_c["args"] if a.startswith("--allowed-internal-subjects=")
@@ -515,6 +516,7 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
                 ("discord-explorer", "discord-explorer", "explorer", 0),
                 ("discord-unsafe", "discord-unsafe", "unsafe", 0),
                 ("t3-operator", "t3-operator", "t3-operator", 0),
+                ("live-apps", "live-apps", "live-apps", 0),
             }
         if role == "intsec-runner":
             assert cfg["censusTargets"] == [

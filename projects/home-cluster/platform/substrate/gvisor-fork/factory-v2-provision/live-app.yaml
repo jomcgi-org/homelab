@@ -1,0 +1,59 @@
+# live-app.json is this template as JSON, the copy provision.py
+# compares a stored template to (the container cannot parse YAML). Edit both:
+# provision_test.py fails if they differ.
+# ActorTemplate (protojson ateapi.ActorTemplate) for durable live-app actors on
+# the scale-to-zero Systrap pool live-apps/live-apps (projects/live-app/ARCHITECTURE.md).
+# No forkConfig: a standard Systrap actor, whose /data survives a suspend.
+metadata:
+  atespace: live-apps
+  name: live-app-r1
+workerSelector:
+  matchLabels:
+    ate.dev/worker-pool-name: live-apps
+    ate.dev/worker-pool-namespace: live-apps
+containers:
+  - name: live-app
+    image: ghcr.io/jomcgi/homelab/projects/live-app:2026.12.26.03.11.24-f4e21c29d@sha256:75e1fd0d3117040c98aaaab419622db4a8a5c40c4fa1177cbe3fbb6c2dbd26fb # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published live-app image)
+    command:
+      - /usr/bin/node
+      - /app/projects/live-app/server.runfiles/_main/projects/live-app/server.mjs
+    env:
+      - name: LIVE_APP_PORT
+        value: "80"
+      - name: LIVE_APP_DIR
+        value: /data/app
+      - name: LIVE_APP_DATA_DIR
+        value: /data/state
+      - name: LIVE_APP_REQUIRE_MESH_HEADERS
+        value: "true"
+      - name: LIVE_APP_ALLOW_ALL_ADMIN
+        value: "false"
+      - name: LIVE_APP_LLM_URL
+        value: http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic/v1/messages
+      - name: LIVE_APP_MESH_URL
+        value: http://session-mesh-session-mesh.session-mesh.svc.${CLUSTER_DOMAIN}:4000/mcp
+      - name: NODE_EXTRA_CA_CERTS
+        value: /etc/substrate/ca/egress-mitm.crt
+    volumeMounts:
+      - name: egress-mitm-ca
+        mountPath: /etc/substrate/ca
+    wakeupProbe:
+      httpGet:
+        path: /healthz
+        port: 80
+      timeoutSeconds: 30
+volumes:
+  - name: egress-mitm-ca
+    systemInfo:
+      dataSources:
+        - trustBundle:
+            names:
+              - egress-mitm.ate.dev
+            path: egress-mitm.crt
+resources:
+  limits:
+    cpuMillicores: 1000
+    memoryBytes: 536870912
+snapshotConfig:
+  goldenSnapshotConfig:
+    mode: GOLDEN_SNAPSHOT_MODE_DISABLED

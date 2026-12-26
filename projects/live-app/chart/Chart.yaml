@@ -1,0 +1,6 @@
+apiVersion: v2
+name: live-app
+description: Scale-to-zero Systrap WorkerPool for durable live-app actors behind session-mesh
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
