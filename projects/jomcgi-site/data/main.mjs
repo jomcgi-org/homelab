@@ -7,7 +7,8 @@
 //     Exits 20 when the output is complete, but a new Factory object did not
 //     fit the schema of this build. run.sh deploys the output, and then a
 //     refresh fails. A sync can always deploy, so it needs no answer of the
-//     live site.
+//     live site. A refresh exits 1 when it cannot read an object of a story
+//     that it can keep, and run.sh then deploys nothing.
 //   snapshot fence-check
 //     Env: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, WORKER, RELEASE.
 //     Exits 0 when the live deployment is this release, 10 when it is

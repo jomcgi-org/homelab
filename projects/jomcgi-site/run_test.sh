@@ -249,7 +249,14 @@ grep -q "^confirmed: " "$work/out" || {
 	echo "sync: a misfit should still confirm its release"
 	exit 1
 }
-# Another code of the snapshot, such as a failed read of the site in a refresh,
+# When another release became live during the snapshot, a refresh with a misfit
+# deploys nothing and ends with 0.
+reset $'0\n10\n'
+run env STAGE=prod MODE=refresh SNAPSHOT_EXIT=20 >/dev/null
+expect "$F_PROD
+$S
+$F_PROD" "a refresh with a misfit skips before the deploy"
+# Another code of the snapshot, such as a failed read of an object of the site,
 # stops the run before the deploy.
 reset
 if run env STAGE=dev MODE=refresh SNAPSHOT_EXIT=1 2>/dev/null; then

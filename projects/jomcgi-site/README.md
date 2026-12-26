@@ -108,7 +108,8 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   `run.sh` copies the site to `/tmp`, runs the snapshot (`data/`) to fill
   `web/dist/data`, then deploys the copy. The Sync-hook Job runs it on every
   sync and the `jomcgi-site-refresh` CronJob every 30 minutes, so data is at
-  most one refresh interval plus one deploy behind R2. Each deploy carries its
+  most one refresh interval plus one deploy behind R2. A kept Factory story is
+  the exception (see "Kept Factory story" below). Each deploy carries its
   release (chart version and image digest) as its deployment message. A
   refresh deploys only while the live deployment is its own release: it
   checks at the start and just before deploying, and every step runs under
@@ -120,9 +121,8 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   under a timeout. A failed check fails the refresh Job. A Worker with another
   release or with no deployment is a skip.
   A failed refresh has no retry: it waits for the next run of the schedule.
-  The snapshot can keep the Factory data that the site has (see "Kept Factory
-  story" below). A wrong digest or an invalid manifest of the new Factory data
-  ends the run before the deploy, and the site stays as it is.
+  A wrong digest or an invalid manifest of the new Factory data ends the run
+  before the deploy, and the site stays as it is.
   Same-origin static assets need no
   CORS and cost nothing per request. HOME-178 planned a public bucket on
   `data.jomcgi.dev`; until it exists, this is the data path, and moving to it
@@ -154,24 +154,32 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
 
 The snapshot checks each new Factory object against the schema of its own build
 (HOME-2714). When one does not fit, the release can keep all the Factory data
-that the site has. The job reads that data from the site (`/data/factory/`).
-Stars and Hikes refresh in the same run. "Names" are the goals, issues and
-sessions of the manifest that the site has, and its age comes from
-`generatedAt`:
+that the site has. The job reads that data from the site (`/data/factory/`):
+first the manifest, then its objects. Stars and Hikes refresh in the same run.
+"Names" are the goals, issues and sessions of the manifest that the site has,
+and its age is the time of the run minus its `generatedAt`:
 
-| New data | Data of the site                   | Names in the new manifest | Age          | Factory data of the release | Sync     | Refresh                 |
-| -------- | ---------------------------------- | ------------------------- | ------------ | --------------------------- | -------- | ----------------------- |
-| fits     | not read                           |                           |              | new                         | as usual | as usual                |
-| misfit   | fits                               | all                       | 24 h or less | kept                        | as usual | fails after the deploy  |
-| misfit   | fits                               | one or more gone          | any          | new                         | as usual | fails after the deploy  |
-| misfit   | fits                               | all                       | over 24 h    | new                         | as usual | fails after the deploy  |
-| misfit   | none, or this build cannot read it |                           |              | new                         | as usual | fails after the deploy  |
-| misfit   | the read fails                     |                           |              | sync: new. Refresh: none    | as usual | fails before the deploy |
+| New data | Data of the site                   | Names in the new manifest | Age                                 | Factory data of the release | Sync     | Refresh                 |
+| -------- | ---------------------------------- | ------------------------- | ----------------------------------- | --------------------------- | -------- | ----------------------- |
+| fits     | not read                           |                           |                                     | new                         | as usual | as usual                |
+| misfit   | fits                               | all                       | 23 h or less                        | kept                        | as usual | fails after the deploy  |
+| misfit   | fits                               | one or more gone          | any                                 | new                         | as usual | fails after the deploy  |
+| misfit   | fits                               | all                       | over 23 h                           | new                         | as usual | fails after the deploy  |
+| misfit   | fits                               | all                       | dated more than 5 min after the run | new                         | as usual | fails after the deploy  |
+| misfit   | none, or this build cannot read it |                           |                                     | new                         | as usual | fails after the deploy  |
+| misfit   | the read of the manifest fails     |                           |                                     | new                         | as usual | fails after the deploy  |
+| misfit   | the read of an object fails        | all                       | 23 h or less                        | sync: new. Refresh: none    | as usual | fails before the deploy |
 
+- **Refresh.** "Fails after the deploy" is exit code 20. When another release
+  became live during the run, the check just before the deploy stops the
+  refresh: it deploys nothing and ends with 0.
+- **Age.** The job keeps a story only while it is 23 hours old or less at the
+  time of the run. With a refresh each 30 minutes, a kept story leaves the site
+  about 24 hours after its `generatedAt`.
 - **Withdrawal.** A name that the publisher withdraws leaves the site with the
-  next copy, also during a misfit. A text that changed inside an object that
-  keeps its name can stay while the story is kept, which is at most 24 hours
-  after its `generatedAt`.
+  next copy that a run deploys. This is also true during a misfit, and when the
+  job cannot read the manifest of the site. A text that changed inside an object
+  that keeps its name can stay while the story is kept.
 - **Log.** One line starts with `factory:`. It gives the kinds, the counts, the
   first rule of the schema and what the release got. It has no name and no value.
 - **Repair.** Promote a chart that reads the new field, or turn off the flag of
