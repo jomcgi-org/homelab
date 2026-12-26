@@ -558,7 +558,7 @@ level on the root and writes no motion:
 | --- | --- |
 | None | Still: nothing moves |
 | `quiet` | The moves below. For a console |
-| `plotted` | The moves of `quiet`, and the data of each chart draws once. For a page that shares information |
+| `plotted` | The moves of `quiet`, and the first screen arrives and the data draws, once. For a page that shares information |
 
 A reader who asks for less motion gets Still at each level, and so does paper.
 Another value is Still too, and the console says so. The script reads the level
@@ -589,10 +589,16 @@ once, when the page is ready.
 - **The event.** A table sends `kit:sort` before it moves its rows, in the same
   task. It bubbles.
 
-At `plotted`, a pen draws a line and bars grow. The author writes nothing for it:
+At `plotted`, a pen draws a line, bars grow and a number rolls to its value. The
+author writes nothing for it:
 
-| Form | The draw | Time |
+| Part | The draw | Time |
 | --- | --- | --- |
+| The first screen | Arrive: the blocks of the hero and of the first two sections fade in and rise 6 px, in reading order, the `h1` first | 200 ms each, all in at 350 ms |
+| Stats | Count: each digit rolls to its value, and each number starts 60 ms after the one before | 700 ms each, all in at 1,000 ms |
+| Steps, Timeline | Route: the line runs from stop to stop, and the mark of a stop comes as the line gets to it. The words are there | 700 ms at most |
+| Meter | Fill: the cells take their colour in order, 12 ms apart. One bar grows from the left | 300 ms at most |
+| A part that loaded | Settle: the frame stands, the data fades in, and then its charts draw | 200 ms, then the chart |
 | Line | The pen draws each line at near constant speed. A point, a value, a range and the words of a gap come as the pen gets to them. The target runs ahead of the pen. The name at the end and the note come last | 700 ms for the pen |
 | Small multiples | Each panel draws as a line. All of them start together | 700 ms for the pen |
 | Columns | Each column grows from the axis, 30 ms after the one before | 420 ms each |
@@ -603,17 +609,36 @@ At `plotted`, a pen draws a line and bars grow. The author writes nothing for it
 The value of a column or a bar fades in at the end of its growth.
 
 - **What is there.** The names on the axis, the scale, the names of the panels,
-  the claim and the source line are there from the first frame. Only what belongs
-  to a mark comes with it.
+  the claim and the source line are there from the first frame of a chart. Only
+  what belongs to a mark comes with it. The action bar does not arrive.
 - **One end.** A draw ends in the Still page too, to the pixel, and it writes
-  nothing in the page at any time. The same watchdog ends it.
-- **When.** A draw starts when 35% of the chart is in the window. A chart that is
+  nothing in the page at any time. The same watchdog ends it. Only Count adds an
+  element, `.roll`, which has `aria-hidden` and no text, and leaves at the end.
+- **A number is its value.** The text of a number that rolls is its value at each
+  moment, for a screen reader and for a copy. When a host writes another number,
+  the roll ends.
+- **No script for Arrive.** It is a rule of `motion.css`, so it runs at the first
+  paint. A page whose script did not come arrives too.
+- **Arrive runs once.** When the first arrival ends, the script turns the rule off
+  with one sheet in `document.adoptedStyleSheets`. A block that a host adds, puts
+  in or shows later is there at once. On a page with no script such a block
+  arrives.
+- **What the reader has seen stays.** The script draws a chart and a meter, so
+  they always start empty. A number or a route is in the page before the script.
+  If it is in the window when the script starts after the first paint, it stays as
+  it is.
+- **When.** A draw starts when 35% of its part is in the window. A part that is
   higher than the window starts when it fills 35% of the window. Until then the
-  chart has its frame and no marks. A page in a hidden tab starts when it shows.
-- **Once.** A chart draws once in a view of the page. A new width or new data does
+  part has its frame and no marks. A page in a hidden tab starts when it shows.
+- **In a frame.** In a frame that is higher than the screen, a draw starts when
+  160 px of its part are in view, or 35% of the part or of the screen if that is
+  less.
+- **Once.** A part draws once in a view of the page. A new width or new data does
   not draw it again. A new drawing during the draw goes on from the same time, for
   example when a font comes late. A part with no data has no draw, and its chart
-  draws when it gets its first data.
+  draws when it gets its first data. Settle is the exception: it runs each time a
+  part goes from `loading` to data. A number in such a part fades in and does not
+  roll.
 - **In 1,000 ms.** The draw of a chart ends in that time. With many rows, the time
   between two rows gets smaller, and the growth of a bar stays the same.
 - **Many marks.** A chart has at most 100 animations. With more marks, one clip
@@ -641,6 +666,7 @@ To add a move to a piece:
 
 `src/script/plotted.js` has the draws. For a new chart form, add a function to
 `FORMS`. It gets the `detail` of `kit:draw` and returns strokes, each an element,
-its keyframes, its time, its delay and its easing. Animate `transform`, `opacity`,
-`clip-path` or a dash. Add a table to `MANY` in `test/plotted.browser.test.mjs`. A
+its keyframes, its time, its delay and its easing. For a part that is not a chart,
+add its selector to the list that calls `put`. Animate `transform`, `opacity`,
+`clip-path` or a dash. Only Fill moves a colour. Add a table to `MANY` in `test/plotted.browser.test.mjs`. A
 form that is not in `FORMS` does not draw.
