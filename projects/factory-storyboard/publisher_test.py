@@ -147,7 +147,22 @@ def test_commit_and_retention():
 
 
 # What a cycle can find in place of the last manifest. None is no object.
-NO_MANIFEST = [None, b"", b"\xff", b"{}", b"[]", b'{"story": 1}', b'{"story": "x"}']
+NO_MANIFEST = {
+    "absent": None,
+    "empty": b"",
+    "not text": b"\xff",
+    "no story": b"{}",
+    "list": b"[]",
+    "number": b'{"story": 1}',
+    "no key": b'{"story": "x"}',
+    "deep": b"[" * 100_000,
+    # json.loads can read this one, and a walk of its values can still fail.
+    "deep value": b'{"story": "objects/%s.json", "x": %s}'
+    % (b"a" * 64, b"[" * 2000 + b"]" * 2000),
+}
+each_no_manifest = pytest.mark.parametrize(
+    "body", NO_MANIFEST.values(), ids=NO_MANIFEST.keys()
+)
 
 
 class Crash(Exception):
@@ -157,11 +172,12 @@ class Crash(Exception):
 class Bucket:
     """The S3 calls of the publisher on an in-memory bucket with its own clock.
 
-    Each write takes a second. `crash_after` ends a cycle after that many.
+    Each write takes a `step`. `crash_after` ends a cycle after that many.
     """
 
     exceptions = SimpleNamespace(NoSuchKey=KeyError)
     etags = True
+    step = timedelta(seconds=1)
 
     def __init__(self):
         self.now = datetime(2026, 11, 18, 9, tzinfo=UTC)
@@ -171,6 +187,8 @@ class Bucket:
         self.dropped = {}
         self.committed = set()
         self.started = self.now
+        # The marks that a test made, with their times.
+        self.aged = {}
 
     def _write(self, name, key, value):
         if self.crash_after is not None:
@@ -178,8 +196,10 @@ class Bucket:
                 self.crash_after = None
                 raise Crash
             self.crash_after -= 1
-        self.now += timedelta(seconds=1)
+        self.now += self.step
         self.writes.append((name, key))
+        if value is not None:
+            value = (*value, self.now)
         if key == "manifest.json":
             # The last manifest can be lost or damaged after its commit.
             before = self.committed
@@ -206,7 +226,7 @@ class Bucket:
 
     def referenced(self):
         body, *_ = self.objects.get("manifest.json", (None,))
-        if body in NO_MANIFEST:
+        if body in NO_MANIFEST.values():
             return set()
         manifest = json.loads(body)
         records = [manifest[name] for name in ("goals", "issues", "sessions")]
@@ -216,7 +236,12 @@ class Bucket:
         return {key for key, (_, meta, _) in self.objects.items() if meta}
 
     def get_object(self, Bucket, Key):
-        return {"Body": BytesIO(self.objects[Key][0])}
+        body, _, written = self.objects[Key]
+        # The header of the store has whole seconds. Its list has milliseconds.
+        return {
+            "Body": BytesIO(body),
+            "LastModified": written.replace(microsecond=0),
+        }
 
     def head_object(self, Bucket, Key):
         _, metadata, written = self.objects[Key]
@@ -237,19 +262,31 @@ class Bucket:
 
     def put_object(self, Bucket, Key, Body, ContentType):
         assert ContentType == "application/json"
-        self._write("put", Key, (Body, {}, self.now))
+        self._write("put", Key, (Body, {}))
 
     def copy_object(
         self, Bucket, Key, CopySource, Metadata, MetadataDirective, ContentType
     ):
         assert (MetadataDirective, ContentType) == ("REPLACE", "application/json")
         body, _, _ = self.objects[CopySource["Key"]]
-        self._write("mark", Key, (body, Metadata, self.now))
+        self._write("mark", Key, (body, Metadata))
 
     def age_mark(self, key):
         """Put a mark on a payload, with the time of its last write."""
         body, _, written = self.objects[key]
         self.objects[key] = (body, {"dropped": "1"}, written)
+        self.aged[key] = written
+
+    def aged_marks(self):
+        """Return the marks of `age_mark` that are no later than the manifest."""
+        body, _, committed = self.objects.get("manifest.json", (None, {}, None))
+        if body in NO_MANIFEST.values():
+            return set()
+        return {
+            key
+            for key in self.marked()
+            if self.aged.get(key) == self.objects[key][2] <= committed
+        }
 
     def damage_manifest(self, body):
         """Replace the manifest with another body, or remove it."""
@@ -315,6 +352,7 @@ def test_an_object_with_other_content_is_written_again_and_logged(caplog):
     bucket.cycle({"s1": "text"})
     body, *rest = bucket.objects[key_of("text")]
     bucket.objects[key_of("text")] = (body.upper(), *rest)
+    caplog.clear()
     assert bucket.cycle({"s1": "text"}) == [
         ("put", key_of("text")),
         ("put", "manifest.json"),
@@ -413,13 +451,75 @@ def test_an_old_mark_on_a_live_payload_and_a_cycle_that_stops(hours, stop):
 
 
 # invariant: STORYBOARD-1
-@pytest.mark.parametrize("body", NO_MANIFEST)
-def test_a_cycle_without_a_last_manifest_marks_the_payloads_that_it_drops(body):
-    # A cycle that stops before its manifest leaves a mark on a live payload.
+def test_the_next_cycle_clears_the_mark_that_a_stopped_cycle_left(caplog):
     bucket = Bucket()
     bucket.cycle({"s1": "text"})
     with pytest.raises(Crash):
         bucket.cycle({"s1": "changed"}, crash_after=2)
+    assert key_of("text") in bucket.marked() & bucket.referenced()
+    caplog.clear()
+    bucket.now += timedelta(minutes=5)
+    assert bucket.cycle({"s1": "text"}) == [
+        ("put", key_of("text")),
+        ("put", "manifest.json"),
+    ]
+    assert not bucket.marked()
+    assert caplog.messages == [
+        f"{key_of('text')} changed after the last manifest: writing it again"
+    ]
+    bucket.now += timedelta(minutes=5)
+    assert bucket.cycle({"s1": "text"}) == [("put", "manifest.json")]
+    # A later cycle drops the payload.
+    bucket.now += timedelta(hours=25)
+    assert ("mark", key_of("text")) in bucket.cycle({"s1": "changed"})
+    kept = bucket.expire(key_of("text"), {"s1": "changed"})
+    assert kept >= timedelta(hours=23, minutes=59)
+
+
+def test_an_object_of_the_same_second_as_its_manifest_gets_no_second_write():
+    bucket = Bucket()
+    bucket.step = timedelta(milliseconds=100)
+    bucket.cycle({"s1": "text"})
+    written, committed = (
+        bucket.objects[key][2] for key in (key_of("text"), "manifest.json")
+    )
+    assert written.microsecond and written.replace(microsecond=0) == (
+        committed.replace(microsecond=0)
+    )
+    bucket.now += timedelta(minutes=5)
+    assert bucket.cycle({"s1": "text"}) == [("put", "manifest.json")]
+
+
+@each_no_manifest
+def test_a_cycle_logs_that_it_has_no_last_manifest(body, caplog):
+    bucket = Bucket()
+    bucket.objects["objects/notes.json"] = (b"{}", {}, bucket.now)
+    bucket.cycle({"s1": "text"})
+    bucket.damage_manifest(body)
+    caplog.clear()
+    bucket.cycle({"s1": "text"})
+    state = "absent" if body is None else "not a manifest"
+    assert caplog.messages == [
+        f"the last manifest is {state}: 2 listed objects count as live"
+    ]
+
+
+def test_only_the_first_of_the_normal_cycles_logs(caplog):
+    bucket = Bucket()
+    for text in ("text", "text", "changed", "text"):
+        bucket.cycle({"s1": text})
+        bucket.now += timedelta(hours=25)
+    assert caplog.messages == [
+        "the last manifest is absent: 0 listed objects count as live"
+    ]
+
+
+# invariant: STORYBOARD-1
+@each_no_manifest
+def test_a_cycle_without_a_last_manifest_marks_the_payloads_that_it_drops(body):
+    bucket = Bucket()
+    bucket.cycle({"s1": "text"})
+    bucket.age_mark(key_of("text"))
     bucket.now += timedelta(hours=25)
     bucket.cycle({"s1": "text"})
     assert key_of("text") in bucket.marked() & bucket.referenced()
@@ -434,7 +534,7 @@ def test_a_cycle_without_a_last_manifest_marks_the_payloads_that_it_drops(body):
 
 
 # invariant: STORYBOARD-1
-@pytest.mark.parametrize("body", NO_MANIFEST)
+@each_no_manifest
 def test_a_cycle_without_a_last_manifest_starts_each_expiry_again(body):
     bucket = Bucket()
     bucket.cycle({"s1": "text"})
@@ -501,13 +601,14 @@ def test_random_cycles_keep_every_manifest_complete(seed):
         if live and choice.random() < 0.3:
             bucket.age_mark(choice.choice(live))
         if "manifest.json" in bucket.objects and choice.random() < 0.1:
-            bucket.damage_manifest(choice.choice(NO_MANIFEST))
-        marked = bucket.marked()
+            bucket.damage_manifest(choice.choice([*NO_MANIFEST.values()]))
+        aged = bucket.aged_marks()
         crash_after = choice.choice([None, None, choice.randrange(8)])
         try:
             bucket.cycle(texts, crash_after)
-            # A complete cycle puts no mark on a payload that it publishes.
-            assert bucket.marked() & bucket.referenced() <= marked
+            # A complete cycle leaves no mark on a payload that it publishes,
+            # but it cannot see a mark that is no later than the last manifest.
+            assert bucket.marked() & bucket.referenced() <= aged
         except Crash:
             pass
         bucket.now += choice.choice(

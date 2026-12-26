@@ -188,17 +188,22 @@ def _references(body):
     """Return the object keys in a manifest, or None if the body is not one."""
     try:
         manifest = json.loads(body)
-    except ValueError:
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("story"), str):
+            return None
+        if not _OBJECT_KEY.fullmatch(manifest["story"]):
+            return None
+        return {text for text in _strings(manifest) if _OBJECT_KEY.fullmatch(text)}
+    except (ValueError, RecursionError):
+        # A body with very deep nesting is no manifest of this publisher.
         return None
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("story"), str):
-        return None
-    if not _OBJECT_KEY.fullmatch(manifest["story"]):
-        return None
-    return {text for text in _strings(manifest) if _OBJECT_KEY.fullmatch(text)}
 
 
 def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
-    """Commit pre-sanitized documents, then expire unreachable objects."""
+    """Commit pre-sanitized documents, then expire unreachable objects.
+
+    The cycle also writes again a published object that the bucket lost, that
+    has other content, or that changed after the last manifest.
+    """
     objects = {}
 
     def put(document):
@@ -219,10 +224,10 @@ def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
     if scan([*objects.values(), commit]):
         raise ValueError("secret detected in public object")
     try:
-        last = s3.get_object(Bucket=bucket, Key="manifest.json")["Body"].read()
+        last = s3.get_object(Bucket=bucket, Key="manifest.json")
     except s3.exceptions.NoSuchKey:
-        last = b""
-    committed = _references(last)
+        last = None
+    committed = None if last is None else _references(last["Body"].read())
     pages = s3.get_paginator("list_objects_v2").paginate(
         Bucket=bucket, Prefix="objects/"
     )
@@ -235,15 +240,29 @@ def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
     if committed is None:
         committed = set()
         live = {key for key in stored if _OBJECT_KEY.fullmatch(key)}
+        LOG.warning(
+            "the last manifest is %s: %d listed objects count as live",
+            "absent" if last is None else "not a manifest",
+            len(live),
+        )
+
+    def second(entry):
+        # The list can have milliseconds, and get_object has whole seconds.
+        return entry["LastModified"].replace(microsecond=0)
+
     for key, body in objects.items():
         # The name of an object is its content, so an object that the last
         # manifest references needs no write while the bucket has that content.
         if key in committed and key in stored:
             # The ETag of an object is the MD5 of its body.
             etag = stored[key].get("ETag")
-            if etag == f'"{hashlib.md5(body, usedforsecurity=False).hexdigest()}"':
+            if etag != f'"{hashlib.md5(body, usedforsecurity=False).hexdigest()}"':
+                LOG.warning("%s has the wrong ETag %s: writing it again", key, etag)
+            # A complete cycle writes its objects before its manifest.
+            elif second(stored[key]) > second(last):
+                LOG.warning("%s changed after the last manifest: writing it again", key)
+            else:
                 continue
-            LOG.warning("%s has the wrong ETag %s: writing it again", key, etag)
         s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json")
 
     def mark(key):
@@ -261,7 +280,9 @@ def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
     # A cycle marks each object that it drops before it commits the manifest. A
     # later cycle deletes the object when that mark is a day old. So each drop
     # has a mark of its own cycle, also when the cycle stops at any write. The
-    # put of an object that returns clears the mark.
+    # put of an object that returns clears the mark. A cycle that stops can leave
+    # the mark of a drop on a payload that is still live. The next cycle that
+    # publishes that payload writes it again, and the put clears the mark.
     for key in sorted((live & stored.keys()) - objects.keys()):
         mark(key)
     s3.put_object(
