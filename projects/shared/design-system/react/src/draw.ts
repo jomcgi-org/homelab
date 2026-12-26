@@ -209,6 +209,18 @@ export function draw(
 
 const never = () => () => {};
 
+/** Whether the server made the markup of a component. It stays true. */
+export function useBuilt() {
+  const [built] = useState(
+    useSyncExternalStore(
+      never,
+      () => false,
+      () => true,
+    ),
+  );
+  return built;
+}
+
 /** Starts the draw of a part. `built` says that the server made its markup, so
  * the reader can have seen it. It calls `finish` when the part needs no draw any
  * more, and it returns the function that takes the draw away. */
@@ -221,13 +233,7 @@ type Begin = (
 
 /** The ref of an element that draws once. Below Plotted it does nothing. */
 export function useOnce<E extends HTMLElement>(begin: Begin): RefCallback<E> {
-  const [built] = useState(
-    useSyncExternalStore(
-      never,
-      () => false,
-      () => true,
-    ),
-  );
+  const built = useBuilt();
   const done = useRef(false);
   const latest = useRef(begin);
   useLayoutEffect(() => {

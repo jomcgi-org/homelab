@@ -119,6 +119,7 @@ test("the style is one block of the kit, and no rule of its own", () => {
       ...["state", "foot", "page", "hero", "stats", "figure", "chart"],
       ...["chart-hbars", "chart-multiples", "chart-paired", "motion"],
       ...["button", "steps", "rows", "row-link", "sheet"],
+      ...["table", "units"],
     ],
   ]);
   expect(ownRules(css)).toBe("");
@@ -135,9 +136,13 @@ test("the style is one block of the kit, and no rule of its own", () => {
 const PLACE =
   /\.style\.(?:getPropertyValue|setProperty|removeProperty)\(\s*(?:"--sheet-[a-z]+"|`--sheet-\$\{\w+\}`)/g;
 
+/** The unit plot says how wide its view is, in a custom property of its own
+ * name. The CSS of the kit reads it, so it is no look. */
+const WIDTH = /\.style\.setProperty\(\s*"--unit-[a-z]+"/g;
+
 /** The colours, the fonts and the styles that a script sets. */
 const looks = (text: string) => [
-  ...scriptFaults(text.replace(PLACE, "(")),
+  ...scriptFaults(text.replace(PLACE, "(").replace(WIDTH, "(")),
   ...(text.match(/\bfont\w*/gi) ?? []),
 ];
 
@@ -174,8 +179,13 @@ test("no script of the package has a colour, a font or a style", () => {
     'sheet.style.setProperty("--ink", "0");',
     "sheet.style.setProperty(name, value);",
     'sheet.style.setProperty("--sheet-top", "0"); sheet.style.top = 0;',
+    'view.style.setProperty("width", "0");',
+    'view.style.setProperty("--ink", "0");',
+    "view.style.setProperty(name, value);",
+    'view.style.setProperty("--unit-view", "0"); view.style.width = 0;',
   ])
     expect(looks(text), text).not.toEqual([]);
   expect(looks('sheet.style.setProperty("--sheet-top", "0");')).toEqual([]);
+  expect(looks('view.style.setProperty("--unit-view", "0");')).toEqual([]);
   expect(cssFaults(".state { color: #14181f; }")).toHaveLength(1);
 });
