@@ -90,15 +90,16 @@ type houseTag struct {
 	path, hash string // of the file
 	attributes map[string]bool
 	// text matches the attribute with the exact address in the text of the tag.
-	// The render gate looks for the house link with the same pattern (fontsOf in
-	// gate/worker.mjs), and only then checks that the page loads the kit fonts.
+	// The render gate looks for the house link with a pattern of its own (fontsOf
+	// in gate/worker.mjs), and only then checks that the page loads the kit fonts.
+	// That pattern accepts each link text that this one accepts.
 	text *regexp.Regexp
 }
 
 func newHouseTag(attribute, path, hash string, attributes ...string) houseTag {
 	const space = "[" + asciiSpace + "]*"
 	return houseTag{attribute, path, hash, set(attributes...),
-		regexp.MustCompile("(?i)" + attribute + space + "=" + space + `["']?` + regexp.QuoteMeta(artifactHost+path))}
+		regexp.MustCompile("(?i:" + attribute + ")" + space + "=" + space + `["']?` + regexp.QuoteMeta(artifactHost+path))}
 }
 
 func set(names ...string) map[string]bool {
@@ -223,8 +224,8 @@ type kitPass struct {
 	figures int
 	tooDeep bool
 	tooWide bool
-	// scriptText says that the house script has text, so the page after it is
-	// probably script text too.
+	// scriptText says that the house script has text or no end tag. The page after
+	// its start tag is then probably script text too.
 	scriptText bool
 	// After a select or a template, a browser and the lint can read some elements
 	// in different ways. A page has none of them there.
@@ -245,6 +246,9 @@ func lintKit(page string) ([]fault, bool) {
 		case html.ErrorToken:
 			if !k.kit {
 				return nil, false
+			}
+			if n := len(k.open); n > 0 && k.open[n-1].kitJS {
+				k.scriptText = true // The page ends before the end tag of the script.
 			}
 			for len(k.open) > 0 && !k.tooDeep {
 				k.pop()
@@ -606,6 +610,9 @@ func (k *kitPass) checkHouseTag(name, address, integrity, crossorigin string, ra
 	} else if address != artifactHost+house.path || !house.text.Match(raw) {
 		add(" does not have the exact address")
 	}
+	if bytes.IndexByte(raw, '&') >= 0 {
+		add(" has a & in its text: write each value as plain text, with no character reference")
+	}
 	if integrity != house.hash {
 		add(" does not have the integrity hash of its file")
 	}
@@ -623,7 +630,7 @@ func (k *kitPass) checkHouseTag(name, address, integrity, crossorigin string, ra
 	if k.isOpen("template") {
 		add(" is inside a <template>")
 	} else if k.hadTemplate && k.lost {
-		add(" is after a <template> and a tag before it is not in order: move it into the head, before each <template>")
+		add(" is after a <template>, and the lint cannot follow the order of the tags before it: move it into the head, before each <template>")
 	}
 	for _, attribute := range extra {
 		add(" has the attribute ", attribute)
