@@ -42,3 +42,9 @@ invariants:
       - projects/factory-storyboard/runtime.py
     test: //projects/factory-storyboard:runtime_test
     state: live
+  - id: HOME-2722-6
+    statement: With the GitHub source on, each series of the connector (review rounds, hours from issue to merge, first-pass rate, failure rate, hours to restore and tokens) equals the series with the source off.
+    mechanism:
+      - projects/factory-storyboard/runtime.py
+    test: //projects/factory-storyboard:runtime_test
+    state: live

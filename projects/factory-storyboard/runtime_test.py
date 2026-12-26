@@ -1520,6 +1520,7 @@ CONNECTOR_CHARTS = {
 } | USAGE_CHARTS
 
 
+# invariant: HOME-2722-6
 @pytest.mark.parametrize("recent", [True, False])
 def test_github_changes_only_the_counts(monkeypatch, recent):
     at = datetime.now(timezone.utc)
