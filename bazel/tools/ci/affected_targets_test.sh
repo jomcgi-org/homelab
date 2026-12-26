@@ -528,6 +528,23 @@ check_no_change() {
 	[[ -z "$(cat "$1")" ]] && pass "no_changes" || fail "no_changes" "expected empty"
 }
 
+# A base that git cannot compare with the head runs everything, never nothing.
+# A clone with one commit has no merge base, like these unrelated commits.
+setup_no_merge_base() {
+	mkdir -p p
+	echo "" >p/BUILD
+	git add .
+	git commit -q -m "change"
+	git branch origin/main "$(git commit-tree -m "base" "HEAD^{tree}")"
+}
+check_no_merge_base() {
+	[[ "$(cat "$1")" == "//..." ]] && grep -q "git cannot diff origin/main...HEAD" "$2" && pass "no_merge_base_fallback" || fail "no_merge_base_fallback" "stdout='$(cat "$1")' stderr='$(cat "$2")'"
+}
+setup_missing_base() { git commit -q --allow-empty -m "change"; }
+check_missing_base() {
+	[[ "$(cat "$1")" == "//..." ]] && pass "missing_base_fallback" || fail "missing_base_fallback" "stdout='$(cat "$1")' stderr='$(cat "$2")'"
+}
+
 setup_unowned() {
 	setup_no_change
 	touch p/notes.md
@@ -656,6 +673,8 @@ check_gitignored_build() {
 }
 
 run_test "no_change" "setup_no_change"
+run_test "no_merge_base" "setup_no_merge_base"
+run_test "missing_base" "setup_missing_base"
 run_test "bazel_toml" "setup_bazel_toml"
 run_test "gitignored_build" "setup_gitignored_build"
 

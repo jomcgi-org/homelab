@@ -17,7 +17,8 @@
 # Exit: label probe errors propagate; timeouts fall back to //...
 #
 # Algorithm:
-#   1. Collect all changed files (merge-base, working tree, staged, and untracked)
+#   1. Collect all changed files (merge-base, working tree, staged, and untracked).
+#      Fallback to //... if git cannot diff the base and the head
 #   2. Fallback to //... if any file in the graph-mutation set changed:
 #      - The root BUILD file (its directives reach every package)
 #      - Workspace files: WORKSPACE, WORKSPACE.bazel, MODULE.bazel, MODULE.bazel.lock
@@ -83,8 +84,16 @@ if [[ $# -gt 0 && "$1" == "--" ]]; then
 	bazel_args=("$@")
 fi
 
-# Get changed files relative to the merge base
 echo "affected-targets: diffing $base_ref...$head_ref" >&2
+# Without this check a git error, such as "no merge base", reads as no change
+# and the run passes with no test.
+if ! git diff --name-only "$base_ref...$head_ref" >/dev/null; then
+	echo "affected-targets: fallback to //... because git cannot diff $base_ref...$head_ref" >&2
+	echo "//..."
+	exit 0
+fi
+
+# Get changed files relative to the merge base
 changed_files=()
 while IFS= read -r file; do
 	[[ -n "$file" ]] && changed_files+=("$file")
