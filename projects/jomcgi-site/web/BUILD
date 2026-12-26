@@ -233,6 +233,23 @@ js_test(
     ],
 )
 
+# The not-found page as a list of links, in Chromium (HOME-2735).
+js_test(
+    name = "small_pages_browser_test",
+    size = "medium",
+    args = ["$(rootpath :build)"],
+    data = [
+        "preview-shots.mjs",
+        ":build",
+        "//projects/shared/design-system/check",
+    ],
+    entry_point = "small-pages-browser.mjs",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+)
+
 # The marks of the states on the built Factory pages, in Chromium (HOME-2680).
 js_test(
     name = "factory_browser_test",

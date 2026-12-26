@@ -39,10 +39,18 @@ describe("pages", () => {
     ).toBeTruthy();
     expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(4);
     const live = GROUPS.flatMap(sectionsIn).map(({ path }) => path);
-    const cards = [...container.querySelectorAll("a.site-card-link")].map(
-      (link) => link.getAttribute("href"),
+    const rows = [...container.querySelectorAll("main a")];
+    expect(rows.map((link) => link.getAttribute("href"))).toEqual(live);
+    // The whole row is the link, with the name and the summary.
+    expect(
+      rows.map((link) => [...link.children].map((part) => part.textContent)),
+    ).toEqual(
+      GROUPS.flatMap(sectionsIn).map(({ name, summary }) => [
+        name,
+        summary,
+        "",
+      ]),
     );
-    expect(cards).toEqual(live);
     for (const section of SECTIONS.filter(({ live }) => !live)) {
       expect(screen.queryAllByRole("link", { name: section.name })).toEqual([]);
     }
