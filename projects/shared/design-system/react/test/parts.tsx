@@ -1,4 +1,5 @@
 // The parts of the tests: the plain markup of the kit, and the same as React.
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   type Fact,
   Figure,
@@ -9,6 +10,7 @@ import {
   Page,
   Section,
   State,
+  type Stat,
   Stats,
   type Strokes,
   useDraw,
@@ -252,9 +254,14 @@ export interface SceneProps {
   level?: "quiet" | "plotted";
   /** The figure starts under the first screen. */
   below?: boolean;
-  chart?: Drawing;
+  /** A chart of the kit. With `false` its figure is not there yet. */
+  chart?: Drawing | false;
   /** Shows a chart of the app that has its own strokes. */
   own?: boolean;
+  /** The values of the key numbers. */
+  values?: readonly [string, string, string?, string?];
+  /** The paragraphs of the first section. */
+  words?: string[];
   onPress?: () => void;
 }
 
@@ -276,24 +283,137 @@ function OwnChart() {
   );
 }
 
-export const Scene = ({ level, below, chart, own, onPress }: SceneProps) => (
-  <Page motion={level}>
-    {below && <div className="room" />}
-    <Figure
-      claim={
-        <>
-          The number is <Mark>12</Mark>
-        </>
-      }
-      source="Source: planted"
-    >
-      {chart && (
-        <div className="press" onPointerDown={onPress}>
-          <KitChart {...chart} />
-        </div>
+const statOf = (value: string, i: number): Stat => ({
+  name: `Number ${i + 1}`,
+  value,
+});
+
+export const Scene = ({
+  level,
+  below,
+  chart,
+  own,
+  values,
+  words,
+  onPress,
+}: SceneProps) => {
+  const text = {
+    claim: (
+      <>
+        The number is <Mark>12</Mark>
+      </>
+    ),
+    source: "Source: planted",
+  };
+  return (
+    <Page motion={level}>
+      {words && (
+        <Section title="Words">
+          {words.map((each) => (
+            <p key={each}>{each}</p>
+          ))}
+        </Section>
       )}
-      {own && <OwnChart />}
-    </Figure>
-    <div className="room" />
+      {below && <div className="room" />}
+      {values && (
+        <Stats
+          numbers={[
+            statOf(values[0], 0),
+            statOf(values[1], 1),
+            values[2] === undefined ? undefined : statOf(values[2], 2),
+            values[3] === undefined ? undefined : statOf(values[3], 3),
+          ]}
+        />
+      )}
+      {own ? (
+        <Figure {...text} chart={<OwnChart />} />
+      ) : (
+        chart !== false && (
+          <div onPointerDown={onPress}>
+            <Figure {...text}>{chart && <KitChart {...chart} />}</Figure>
+          </div>
+        )
+      )}
+      <div className="room" />
+    </Page>
+  );
+};
+
+/** A chart that an app draws, as wide as its place: the drawing has a width in
+ * px, as in a chart library that measures its parent. */
+export function AppChart({ height }: { height: number }) {
+  const place = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const parent = place.current;
+    if (!parent) return;
+    const eye = new ResizeObserver(() => setWidth(parent.clientWidth));
+    eye.observe(parent);
+    setWidth(parent.clientWidth);
+    return () => eye.disconnect();
+  }, []);
+  return (
+    <div ref={place}>
+      <AppDrawing width={width} height={height} />
+    </div>
+  );
+}
+export const AppDrawing = ({ width = 0, height = 0 }) => (
+  <svg width={width} height={height} display="block" fill="currentColor">
+    {[0.4, 0.7, 1].map((share, i) => (
+      <rect
+        key={share}
+        x={(i * width) / 3}
+        y={height * (1 - share)}
+        width={width / 4}
+        height={height * share}
+      />
+    ))}
+  </svg>
+);
+
+const PAIR = [
+  {
+    claim: "Half of the runs merge in a day, and the longest one needs a week",
+    source: "Source: planted · Hours · 2026",
+    height: 220,
+  },
+  {
+    claim: "Three runs failed",
+    source: "Source: planted · Runs that failed, of the 148 that ended · 2026",
+    height: 140,
+  },
+];
+/** Two figures side by side, each with a chart of the app. */
+export const Pair = ({ framed = true }: { framed?: boolean }) => (
+  <Page>
+    <Section title="Two charts of the app">
+      <Grid>
+        {PAIR.map(({ height, ...text }) =>
+          framed ? (
+            <Figure
+              key={height}
+              {...text}
+              chart={<AppChart height={height} />}
+            />
+          ) : (
+            <Figure key={height} {...text}>
+              <AppChart height={height} />
+            </Figure>
+          ),
+        )}
+      </Grid>
+    </Section>
   </Page>
 );
+/** The same in the plain markup of the kit. `drawings` are the charts. */
+export const pairMarkup = (drawings: string[]) =>
+  '<div class="page"><section class="section"><div class="section-head"><h2>Two charts of the app</h2></div>' +
+  `<div class="section-body"><div class="grid two">${PAIR.map(
+    ({ claim, source }, i) =>
+      figureMarkup(
+        claim,
+        `<div class="chart"><div class="chart-plot">${drawings[i] ?? ""}</div></div>`,
+        source,
+      ),
+  ).join("")}</div></div></section></div>`;

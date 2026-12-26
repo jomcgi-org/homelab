@@ -130,9 +130,14 @@ test.each([
   [
     "Figure",
     <Figure claim="A claim" source="A source">
-      <svg />
+      <div className="chart" />
     </Figure>,
-    '<figure class="figure"><figcaption class="claim">A claim</figcaption><svg></svg><p class="source">A source</p></figure>',
+    '<figure class="figure"><figcaption class="claim">A claim</figcaption><div class="chart"></div><p class="source">A source</p></figure>',
+  ],
+  [
+    "Figure with a chart of the app",
+    <Figure claim="A claim" source="A source" chart={<svg />} />,
+    '<figure class="figure"><figcaption class="claim">A claim</figcaption><div class="chart"><div class="chart-plot"><svg></svg></div></div><p class="source">A source</p></figure>',
   ],
   ["Grid", <Grid>Two</Grid>, '<div class="grid two">Two</div>'],
 ])("%s gives the markup of the kit", (_, part, markup) => {

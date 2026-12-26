@@ -1,5 +1,5 @@
 /* The look of the parts. It is a copy, so change it in the kit. */
-/* kit-block:begin state foot page hero stats figure motion */
+/* kit-block:begin state foot page hero stats figure chart chart-hbars chart-multiples chart-paired motion */
 @layer tokens, pieces, grammar;
 /* prettier-ignore */
 @layer tokens {
@@ -466,6 +466,36 @@
       justify-content: space-between;
     }
   }
+  :where(.chart-plot, .chart-table, .chart-svg) {
+    box-sizing: border-box;
+  }
+  .chart {
+    position: relative;
+  }
+  .chart-table {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .chart-svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+  .chart-svg text {
+    font-family: var(--font-text);
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .chart-svg .tick {
+    font-size: 0.75rem;
+  }
+  .chart-svg .series-label[data-role="focal"] {
+    font-weight: 600;
+  }
   :where(.figure) {
     overflow-wrap: break-word;
   }
@@ -925,6 +955,100 @@
     padding-block: calc(var(--u) * 3);
     border-top: var(--rule-strong) solid var(--ink);
     border-bottom: var(--rule) solid var(--line);
+  }
+  .chart-svg .bar-label {
+    stroke-width: 2px;
+  }
+  .series-line[data-role="ink"] {
+    stroke: var(--context);
+    stroke-width: 2px;
+  }
+  .point[data-role="ink"] {
+    fill: var(--context);
+  }
+  .range[data-role="ink"] {
+    fill: color-mix(in oklab, var(--context) 22%, var(--surface));
+  }
+  .chart-svg .scale {
+    fill: var(--ink2);
+  }
+  .bar[data-role="comparison"] {
+    fill: var(--comparison);
+  }
+  .bar[data-role="both"] {
+    fill: var(--overprint);
+  }
+  .chart-plot {
+    margin-inline: calc(var(--out) * -1);
+    padding: calc(var(--u) * 4) calc(var(--out) - var(--rule-strong));
+    background: var(--surface);
+    border: var(--rule-strong) solid var(--ink);
+    outline: var(--rule) solid var(--line);
+    outline-offset: -6px;
+  }
+  .gridline {
+    stroke: var(--hairline);
+  }
+  .baseline {
+    stroke: var(--edge);
+  }
+  .target {
+    stroke: var(--context);
+    stroke-width: 1.5px;
+    stroke-dasharray: 7 5;
+  }
+  .leader {
+    stroke: var(--ink2);
+  }
+  .series-line {
+    fill: none;
+    stroke-width: 2.5px;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  .series-line[data-role="focal"] {
+    stroke: var(--focal);
+  }
+  .series-line[data-role="comparison"] {
+    stroke: var(--comparison);
+  }
+  .range {
+    fill: var(--tint-focal);
+  }
+  :is(.bar, .point)[data-role="focal"] {
+    fill: var(--focal);
+  }
+  .point[data-role="comparison"] {
+    fill: var(--comparison);
+  }
+  .bar[data-role="ink"] {
+    fill: var(--context);
+  }
+  .chart-svg text {
+    fill: var(--ink);
+    stroke: var(--surface);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+    paint-order: stroke;
+  }
+  .chart-svg :is(.tick, .gap, .value) {
+    stroke-width: 2px;
+  }
+  .chart-svg:has(.range) .value {
+    stroke: none;
+  }
+  .chart-svg :is(.tick, .gap, .target-label) {
+    fill: var(--ink2);
+  }
+  .chart-svg :is(.note, .target-label) {
+    font: italic 400 0.9375rem / 1 var(--font-note);
+  }
+  .chart-svg .value[data-role="focal"] {
+    font-weight: 700;
+  }
+  .chart-svg .endpoint-label {
+    font-size: 0.9375rem;
+    font-weight: 600;
   }
 }
 /* kit-block:end */

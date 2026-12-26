@@ -1,4 +1,4 @@
-// The draw of a figure at the Plotted level: README.md, "The draw".
+// The draw of a part at the Plotted level: README.md, "The draw".
 import {
   type RefCallback,
   useCallback,
@@ -14,6 +14,8 @@ const SHARE = 0.35;
 /** In a frame that is higher than the screen, this height of the part is enough,
  * in px. */
 const IN_FRAME = 160;
+/** A finger that moves farther than this, in px, drags or scrolls. */
+const DRAG = 6;
 /** The watchdog ends a draw this long after its time, in ms. */
 const LATE = 600;
 
@@ -39,9 +41,14 @@ function enoughOf({ height }: DOMRectReadOnly) {
   return innerHeight > most ? Math.min(enough, IN_FRAME) : enough;
 }
 
+/** The frame of the chart that a part is, holds or stands in. The kit measures
+ * this one too, so both start a draw at the same place. */
+const frameOf = (part: HTMLElement) =>
+  part.closest(".chart") ?? part.querySelector(".chart") ?? part;
+
 /** Whether the reader can have seen the part before the script ran. */
-function wasSeen(part: HTMLElement) {
-  const { top, bottom } = part.getBoundingClientRect();
+export function wasSeen(part: HTMLElement) {
+  const { top, bottom } = frameOf(part).getBoundingClientRect();
   return (
     performance.getEntriesByName("first-contentful-paint").length > 0 &&
     bottom > 0 &&
@@ -50,12 +57,14 @@ function wasSeen(part: HTMLElement) {
 }
 
 /** Draws the marks of a part once, and calls `done` after it. Returns the
- * function that takes the draw away. */
-function draw(
+ * function that takes the draw away. A part of `words` is no chart: other words
+ * end its draw, and a press does not. */
+export function draw(
   part: HTMLElement,
   strokesOf: Strokes,
   pace: Pace,
   done: () => void,
+  words = false,
 ) {
   let own: Animation[] = [];
   let runs = false;
@@ -111,10 +120,12 @@ function draw(
     else look();
   };
 
-  // A new observation reports the part again.
+  // A new observation reports the frame again.
+  let frame = frameOf(part);
   const look = () => {
-    eye.unobserve(part);
-    eye.observe(part);
+    eye.unobserve(frame);
+    frame = frameOf(part);
+    eye.observe(frame);
   };
   const eye = new IntersectionObserver(
     (entries) => {
@@ -128,33 +139,63 @@ function draw(
     { threshold: Array.from({ length: 101 }, (_, i) => i / 100) },
   );
   // The answer comes before the next paint, so no mark shows before its draw.
-  const marks = new MutationObserver(arm);
-  marks.observe(part, { attributes: true, childList: true, subtree: true });
+  const marks = new MutationObserver(words ? end : arm);
+  marks.observe(part, {
+    attributes: !words,
+    characterData: words,
+    childList: true,
+    subtree: true,
+  });
 
-  const on = (
+  const on = <E extends Event>(
     target: EventTarget,
     type: string,
-    listener: (event: Event) => void,
+    listener: (event: E) => void,
   ) =>
-    target.addEventListener(type, listener, {
+    target.addEventListener(type, listener as (event: Event) => void, {
       capture: true,
       signal: off.signal,
     });
-  /** Whether an event is on a part that still has a draw. */
+  /** Whether an event is on a chart that still has a draw. */
   const isOwn = ({ target }: Event) =>
-    own.length > 0 && target instanceof Node && part.contains(target);
-  // The draw ends before the chart answers. A finger that scrolls the page also
-  // presses, so a part that waits keeps its draw until the press is a click.
-  for (const type of ["pointerdown", "keydown", "click"])
+    !words &&
+    own.length > 0 &&
+    target instanceof Node &&
+    frameOf(part).contains(target);
+  // The draw ends before the chart answers. A finger or a pen that lands is no
+  // press yet, because it can scroll the page: its lift or its sideways drag is
+  // the press. A screen reader can send a click alone.
+  let finger: PointerEvent | undefined;
+  for (const type of ["keydown", "click"])
     on(document, type, (event) => {
-      const scrolls =
-        event.type === "pointerdown" &&
-        (event as PointerEvent).pointerType === "touch";
-      if (isOwn(event) && (runs || !scrolls)) end();
+      if (isOwn(event)) end();
     });
-  // A mouse that only moves does not end it. Its answer waits for the end.
-  on(document, "pointermove", (event) => {
-    if (isOwn(event)) event.stopPropagation();
+  on<PointerEvent>(document, "pointerdown", (event) => {
+    const press = isOwn(event);
+    const mouse = event.pointerType === "mouse";
+    // Two fingers are a gesture of the browser.
+    finger = press && !mouse && event.isPrimary ? event : undefined;
+    if (press && mouse) end();
+  });
+  on<PointerEvent>(document, "pointermove", (event) => {
+    if (!isOwn(event)) return;
+    if (finger?.pointerId === event.pointerId) {
+      const across = Math.abs(event.clientX - finger.clientX);
+      const along = Math.abs(event.clientY - finger.clientY);
+      if (Math.max(across, along) <= DRAG) return;
+      finger = undefined;
+      if (across > along) end();
+    } else if (event.pointerType === "mouse" || !event.buttons)
+      // A mouse that only moves does not end it. Its answer waits for the end.
+      event.stopPropagation();
+  });
+  on<PointerEvent>(document, "pointerup", (event) => {
+    if (finger?.pointerId !== event.pointerId) return;
+    finger = undefined;
+    if (isOwn(event)) end();
+  });
+  on(document, "pointercancel", () => {
+    finger = undefined;
   });
   on(document, "visibilitychange", look);
   on(window, "beforeprint", end);
@@ -168,15 +209,18 @@ function draw(
 
 const never = () => () => {};
 
-/**
- * Draws the marks of an element once, when 35% of it is in the window. Give the
- * ref that it returns to the element. `strokes` reads the marks from the page.
- * Below Plotted, and with less motion asked, it does nothing.
- */
-export function useDraw<E extends HTMLElement>(
-  strokes: Strokes,
-): RefCallback<E> {
-  // True when the server made the markup, so the reader can have seen it.
+/** Starts the draw of a part. `built` says that the server made its markup, so
+ * the reader can have seen it. It calls `finish` when the part needs no draw any
+ * more, and it returns the function that takes the draw away. */
+type Begin = (
+  part: HTMLElement,
+  pace: Pace,
+  built: boolean,
+  finish: () => void,
+) => (() => void) | undefined;
+
+/** The ref of an element that draws once. Below Plotted it does nothing. */
+export function useOnce<E extends HTMLElement>(begin: Begin): RefCallback<E> {
   const [built] = useState(
     useSyncExternalStore(
       never,
@@ -185,24 +229,42 @@ export function useDraw<E extends HTMLElement>(
     ),
   );
   const done = useRef(false);
-  const latest = useRef(strokes);
+  const latest = useRef(begin);
   useLayoutEffect(() => {
-    latest.current = strokes;
+    latest.current = begin;
   });
   return useCallback(
     (part: E) => {
       // React can put the ref in place again, and a part draws once.
       const pace = done.current ? undefined : paceOf(part);
       if (!pace) return;
-      const finish = () => {
+      return latest.current(part, pace, built, () => {
         done.current = true;
-      };
-      const strokesOf: Strokes = (...given) => latest.current(...given);
-      // What the reader has seen stays.
-      if (built && wasSeen(part) && strokesOf(part, pace).length)
-        return finish();
-      return draw(part, strokesOf, pace, finish);
+      });
     },
     [built],
   );
+}
+
+/**
+ * Draws the marks of an element once, when 35% of its chart is in the window.
+ * Give the ref that it returns to the element. `strokes` reads the marks from
+ * the page. Below Plotted, and with less motion asked, it does nothing.
+ */
+export function useDraw<E extends HTMLElement>(
+  strokes: Strokes,
+): RefCallback<E> {
+  const latest = useRef(strokes);
+  useLayoutEffect(() => {
+    latest.current = strokes;
+  });
+  return useOnce((part, pace, built, finish) => {
+    const strokesOf: Strokes = (...given) => latest.current(...given);
+    // What the reader has seen stays. A chart that comes later has no marks yet.
+    if (built && wasSeen(part) && strokesOf(part, pace).length) {
+      finish();
+      return undefined;
+    }
+    return draw(part, strokesOf, pace, finish);
+  });
 }
