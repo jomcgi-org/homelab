@@ -163,6 +163,7 @@ component. These stay, for these reasons (HOME-965):
 | Site header menus (`details` in `Shell.tsx`)     | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.                                                           |
 | Issue sheet (`factory/IssueSheet.tsx`)           | The `Sheet` of the house kit. Its moves, its keys and its focus come from the package; the site has the history (`factory-page.tsx`).                                |
 | Rows of Work and Blog (`.work-row`, `.blog-row`) | The `Rows` and `Row` of the house kit. The site draws the band under the pointer and the row of an issue that did not load, which the kit does not have.             |
+| Sections of a post (`.post-sections`)            | A fold on a phone and an open list on a wide page. It must work before script runs, and Astryx `Collapsible` needs script.                                           |
 | Time in each state (`ol.way`)                    | A record of past times, with no control. Astryx `Stepper` shows a flow with an active step, and the steps of the house kit have no place for a time.                 |
 | Page moves (`factory/moves.ts`)                  | ← and → follow the pager, Esc follows the trail up, and a sideways swipe follows the pager. In Work, / goes to the search, and ↑ and ↓ go through the rows. Astryx has no page-level shortcuts; key caps use Astryx `Kbd`. |
 

@@ -1,4 +1,5 @@
 import type { PostSummary } from "./blog-types";
+import { SECTIONS, hrefFor } from "./sections";
 
 export function formatDate(date: string) {
   return new Intl.DateTimeFormat("en-CA", {
@@ -44,4 +45,25 @@ export const RETIRED_PROJECTS: Record<string, string> = {
 export function retiredProject(tags: string[]): string | undefined {
   const tag = tags.find((tag) => Object.hasOwn(RETIRED_PROJECTS, tag));
   return tag ? RETIRED_PROJECTS[tag] : undefined;
+}
+
+/** The next older post. After the oldest one comes the newest one. */
+export function nextPost(
+  posts: readonly PostSummary[],
+  { slug, date }: Pick<PostSummary, "slug" | "date">,
+): PostSummary | undefined {
+  const others = posts.filter((post) => post.slug !== slug);
+  // The list has the newest post first, and one day has its posts by address.
+  return (
+    others.find(
+      (post) => post.date < date || (post.date === date && post.slug > slug),
+    ) ?? others[0]
+  );
+}
+
+/** The page of the site that a reader of a post can go to next. */
+export function wayOn(tags: readonly string[]) {
+  const path = tags.includes("factory") ? "/factory" : "/homelab";
+  const section = SECTIONS.find((section) => section.path === path)!;
+  return { name: section.name, href: hrefFor(section) };
 }

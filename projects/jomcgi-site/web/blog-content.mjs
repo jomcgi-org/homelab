@@ -16,7 +16,7 @@ export const manifest = JSON.parse(
   readFileSync(resolve(postsDir, "posts-manifest.json"), "utf8"),
 );
 export const summaries = manifest.map(
-  ({ content, figures, path, ...post }) => post,
+  ({ content, figures, path, mark, ...post }) => post,
 );
 const figureFiles = {
   fit: "Fit",
@@ -138,7 +138,7 @@ async function posts() {
         /<div class="table-scroll">/g,
         '<div class="table-scroll" tabindex="0" role="group" aria-label="Data table">',
       );
-    const { content, figures: _figures, path, ...metadata } = entry;
+    const { content, figures: _figures, ...metadata } = entry;
     return { ...metadata, html: body, toc };
   });
   return rendered;
