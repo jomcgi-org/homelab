@@ -366,22 +366,55 @@ stateDiagram-v2
   Peek --> Rest: the mouse leaves the plot
   Rest --> Hold: a click, a tap or an arrow key
   Peek --> Hold: a click, or the finger lifts
-  Hold --> Hold: another square
+  Hold --> Hold: another square, or a button of the row
   Hold --> Rest: release
 ```
 
-| State | The ring | The answer |
-| --- | --- | --- |
-| Rest | None | The hint |
-| Peek | One line of 2 px | The item, with its link |
-| Hold | A line of 2 px and a line of 1 px, as the frames of Survey | The same, with a cross to release |
+| State | The ring | The answer | The other squares |
+| --- | --- | --- | --- |
+| Rest | None | The hint | At full strength |
+| Peek | One line of 2 px | The item, with its link and its thread | At full strength |
+| Hold | A line of 2 px and a line of 1 px, as the frames of Survey | The same, with a cross to release | 30% of their colour, if the item has a thread |
 
 - **Hold.** In a hold a mouse that moves changes nothing, so the reader can go to
   the link.
 - **Release.** The held square again, Escape, a press outside the chart, and the
   cross.
-- **One height.** The answer has the same height for the hint and for each item, so
-  the page under it does not move.
+- **One height.** The answer has the same height for the hint and for each item,
+  with and without links, so the page under it does not move.
+
+### The thread
+
+An item can name other items of the list. Its thread is the item, its linked items
+and a straight line of 1 px to each.
+
+A page names the links of an item in `data-links`, on the line of the item in the
+fold: the ids, with a space between two.
+
+```html
+<li class="unit-mark" data-state="shipped" data-links="JOB-7 JOB-12">...</li>
+```
+
+- **Both ways.** A script reads a link in both directions, so write each one once.
+  It ignores an id that is not in the list, and the item itself.
+- **React.** The part takes the links in a property, and a page can give them after
+  the hold starts ([UnitPlot](../react/README.md#the-thread)).
+- **The marks.** A linked square has a ring of 1 px and its full colour, also when a
+  press on the key fades its state. The rings cover the ends of a line.
+- **The bound.** The plot draws the 12 links that are nearest in the list. If an item
+  has more, the answer says "12 of 40 linked".
+- **The row.** `div.unit-links` stands last in the answer and has the same items as
+  buttons, in the order of the list. The square with a ring is the item itself. A
+  press on a button holds that item. The row is one line, and it scrolls sideways.
+- **Its room.** `data-linked` on `div.unit-answer` keeps the room of the row, also
+  at rest and for an item with no links.
+- **A grid that scrolls.** A line to a square out of view ends at the edge of the view.
+
+| Change | Still, or less motion | Quiet | Plotted |
+| --- | --- | --- | --- |
+| Peek | Cut | Cut | Cut |
+| The lines of a hold | Cut | Fade in, 120 ms | Each line draws from the held square, 240 ms |
+| The other squares, and a release | Cut | 120 ms | 120 ms |
 
 ## Add a page
 
