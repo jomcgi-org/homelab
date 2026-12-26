@@ -224,6 +224,32 @@ export function createLoader() {
     all: Record<string, Issue | null> | null;
   };
   let shared: Shared | undefined;
+  /** The snapshot with the records of an issue that are here already. */
+  const held = (snapshot: Snapshot, key: string): Snapshot => {
+    const { manifest, issues, sessions } = snapshot;
+    const at = (path?: ObjectPath) => path && cache.get(path);
+    const issue = at(lookup(manifest.issues, key)) as Issue | undefined;
+    if (!issue) return snapshot;
+    const found: Snapshot["sessions"] = {};
+    for (const event of issue.timeline) {
+      if (event.kind !== "session") continue;
+      const { sessionId: id } = event;
+      const session = at(lookup(manifest.sessions, id));
+      if (session) found[id] = session as Session;
+    }
+    return {
+      ...snapshot,
+      issues: { ...issues, [key]: issue },
+      sessions: { ...found, ...sessions },
+    };
+  };
+  /** Reads records before the reader asks for them. */
+  const warm = (keys: readonly string[], signal: AbortSignal) => {
+    for (const key of keys) {
+      const path = shared && lookup(shared.manifest.issues, key);
+      if (path && !cache.has(path)) void object("issue", path, signal, key);
+    }
+  };
   async function readShared(signal: AbortSignal): Promise<Shared> {
     const manifest = parse(await read("/data/factory/manifest.json", signal));
     if (!validate("manifest", manifest))
@@ -267,10 +293,13 @@ export function createLoader() {
     index.sort((a, b) => natural.compare(a.issueKey, b.issueKey));
     return { manifest, story, goals, index, all };
   }
-  return async (
+  /** `route` is the page, and the issue in the sheet over it when one is open.
+   * `quick` leaves out the transcripts of an issue. */
+  const load = async (
     signal: AbortSignal,
-    route?: string,
+    route?: string | readonly string[],
     previous?: Snapshot | null,
+    quick = false,
   ): Promise<Snapshot> => {
     if (!previous || shared?.manifest !== previous.manifest)
       shared = await readShared(signal);
@@ -286,12 +315,13 @@ export function createLoader() {
     if (route === undefined) {
       await Promise.all(Object.keys(manifest.issues).map(issue));
     } else {
-      const { kind, id } = factoryRoute(route);
       const ids = new Set<string>();
-      if (kind === "sessions") ids.add(id);
-      if (kind === "issues")
-        for (const event of (await issue(id))?.timeline ?? [])
-          if (event.kind === "session") ids.add(event.sessionId);
+      for (const { kind, id } of [route].flat().map(factoryRoute)) {
+        if (kind === "sessions") ids.add(id);
+        if (kind === "issues")
+          for (const event of (await issue(id))?.timeline ?? [])
+            if (event.kind === "session" && !quick) ids.add(event.sessionId);
+      }
       entries = Object.fromEntries(
         [...ids]
           .filter((key) => Object.hasOwn(manifest.sessions, key))
@@ -300,13 +330,28 @@ export function createLoader() {
     }
     const sessions = await collection("session", entries, signal);
     // A transcript page names its place in its issue's history.
-    if (route !== undefined && factoryRoute(route).kind === "sessions")
+    if ([route ?? []].flat().some((at) => factoryRoute(at).kind === "sessions"))
       for (const session of Object.values(sessions))
         if (session) await issue(session.issueKey);
     signal.throwIfAborted();
     return { manifest, story, goals, index, issues, sessions };
   };
+  return Object.assign(load, { held, warm });
 }
+
+/** The time of the newest event of the story. The snapshot has a new time each
+ * cycle, also when nothing happened. */
+export function newestEvent(snapshot: Snapshot): string | undefined {
+  let newest: string | undefined;
+  for (const { updatedAt } of snapshot.index)
+    if (updatedAt && !(Date.parse(updatedAt) <= Date.parse(newest ?? "")))
+      newest = updatedAt;
+  return newest;
+}
+/** After this time without an event, no part of a page says "now". */
+export const lateAfter = 48 * 3_600_000;
+export const isLate = (snapshot: Snapshot, now = Date.now()) =>
+  now - Date.parse(newestEvent(snapshot) ?? "") > lateAfter;
 
 export function factoryRoute(path: string) {
   const page = /^\/factory\/(work|metrics)\/?$/.exec(path);

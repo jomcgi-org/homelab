@@ -1,0 +1,263 @@
+// The console of the built Factory pages in Chromium: an issue opens in a
+// sheet over the page of the reader, and each way back gives the page as it
+// was (HOME-2711). factory-ages.mjs has the invented data.
+// CI target :factory_sheet_browser_test.
+// Usage: node factory-sheet-browser.mjs <dist> <folder of the factory fixtures>
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, before, test } from "node:test";
+import { launchBrowser } from "../../shared/design-system/check/browser.mjs";
+import { NOW, snapshotOf } from "./factory-ages.mjs";
+import { BEACON, siteServer } from "./preview-shots.mjs";
+
+const [dist, fixtures] = process.argv.slice(2).map((path) => resolve(path));
+// Chromium treats an existing output as unpacked, so this process gets a
+// folder of its own.
+const root = mkdtempSync(join(process.env.TEST_TMPDIR ?? tmpdir(), "sheet-"));
+process.env.TMPDIR = root;
+const server = siteServer(dist, fixtures);
+const ages = Object.fromEntries(
+  ["old", "mixed", "fresh"].map((age) => [age, snapshotOf(age)]),
+);
+let browser;
+before(async () => {
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  browser = await launchBrowser();
+});
+after(async () => {
+  await browser?.close();
+  server.closeAllConnections();
+  await new Promise((done) => server.close(done));
+  rmSync(root, { recursive: true, force: true });
+});
+
+/** Opens a page on the data of an age, and gives it to `run`. */
+async function visit(path, { width = 1360, age = "old", still = true }, run) {
+  const phone = width < 760;
+  const context = await browser.newContext({
+    viewport: { width, height: phone ? 844 : 900 },
+    hasTouch: phone,
+    isMobile: phone,
+    reducedMotion: still ? "reduce" : "no-preference",
+  });
+  try {
+    const page = await context.newPage();
+    const refused = [];
+    page.on("console", (message) => {
+      if (/Content Security Policy/.test(message.text()))
+        refused.push(message.text());
+    });
+    page.on("pageerror", (error) => refused.push(error.message));
+    await page.clock.setFixedTime(new Date(NOW));
+    await page.route(BEACON, (route) =>
+      route.fulfill({ contentType: "text/javascript", body: "" }),
+    );
+    await page.route("**/data/factory/**", (route) => {
+      const name = new URL(route.request().url()).pathname.slice(14);
+      const body = ages[age].files.get(name);
+      return route.fulfill(
+        body
+          ? { contentType: "application/json", body }
+          : { status: 404, body: "" },
+      );
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}${path}`);
+    await page
+      .locator(".factory-bar time")
+      .first()
+      .waitFor({ state: "attached" });
+    await run(page);
+    assert.deepEqual(refused, []);
+  } finally {
+    await context.close();
+  }
+}
+
+/** What the reader has in front of them. */
+const read = (page) =>
+  page.evaluate(() => ({
+    address: location.pathname + location.search,
+    y: Math.round(scrollY),
+    open: document.querySelector("dialog")?.open ?? false,
+    title: document.querySelector("dialog[open] h2")?.textContent,
+    focus: document.activeElement?.getAttribute("href"),
+  }));
+const opened = (page) => page.locator("dialog[open] ol.timeline").waitFor();
+const closed = (page) =>
+  page.waitForFunction(() => !document.querySelector("dialog[open]"));
+const ROWS = '#work-results a[href^="/factory/issues/"]';
+const hrefs = (page) =>
+  page.$$eval(ROWS, (links) => links.map((link) => link.getAttribute("href")));
+
+test("Back gives the same list: its filter, its scroll place and its row", async () => {
+  for (const width of [390, 1360])
+    await visit("/factory/work?sort=oldest", { width }, async (page) => {
+      // A list that the reader made longer stays so.
+      await page.getByRole("button", { name: "Show 50 more" }).click();
+      const list = await hrefs(page);
+      assert.equal(list.length, 100);
+      const row = page.locator(ROWS).nth(70);
+      await row.evaluate((link) => link.scrollIntoView({ block: "center" }));
+      const before = await read(page);
+      await row.click();
+      await opened(page);
+      const open = await read(page);
+      assert.deepEqual([open.address, open.y], [list[70], before.y]);
+      await page.goBack();
+      await closed(page);
+      assert.deepEqual(await read(page), { ...before, focus: list[70] });
+      assert.equal((await hrefs(page)).length, 100);
+
+      // The keys go through the list. Escape goes back to the last issue.
+      await page.keyboard.press("Enter");
+      await opened(page);
+      await page.keyboard.press("ArrowRight");
+      await page.waitForURL(`**${list[71]}`);
+      await page.keyboard.press("Escape");
+      await closed(page);
+      const after = await read(page);
+      assert.deepEqual([after.address, after.y], [before.address, before.y]);
+      assert.equal(after.focus, list[71]);
+    });
+});
+
+test("a list that ends before the next issue gets longer under the sheet", async () => {
+  await visit("/factory/work?sort=oldest", {}, async (page) => {
+    const row = page.locator(ROWS).nth(49);
+    await row.click();
+    await opened(page);
+    await page.keyboard.press("ArrowRight");
+    await page.waitForURL("**/factory/issues/DEMO-51");
+    await page.goBack();
+    await closed(page);
+    assert.equal((await read(page)).focus, "/factory/issues/DEMO-51");
+    assert.ok(await page.locator(ROWS).nth(50).isVisible());
+  });
+});
+
+test("a reload of the address gives the page of the issue", async () => {
+  await visit("/factory/work", {}, async (page) => {
+    await page.locator(ROWS).nth(3).click();
+    await opened(page);
+    const { address, title } = await read(page);
+    await page.reload();
+    await page.locator("h1", { hasText: title }).waitFor();
+    assert.deepEqual(
+      [(await read(page)).address, (await read(page)).open],
+      [address, false],
+    );
+  });
+});
+
+test("a link of the Overview opens over the Overview", async () => {
+  for (const age of ["old", "mixed", "fresh"])
+    await visit("/factory", { age }, async (page) => {
+      const link = page.locator('#factory-content a[href^="/factory/issues/"]');
+      const row = link.locator("visible=true").last();
+      await row.scrollIntoViewIfNeeded();
+      const before = await read(page);
+      const href = await row.getAttribute("href");
+      await row.click();
+      await opened(page);
+      assert.equal((await read(page)).address, href);
+      await page.keyboard.press("Escape");
+      await closed(page);
+      assert.deepEqual(await read(page), { ...before, focus: href });
+    });
+});
+
+test("Back from a session gives the sheet at the same place", async () => {
+  for (const width of [390, 1360])
+    await visit("/factory/work?state=shipped", { width }, async (page) => {
+      await page.locator(ROWS).nth(2).click();
+      await opened(page);
+      const link = page.locator('dialog a[href^="/factory/sessions/"]').first();
+      await link.scrollIntoViewIfNeeded();
+      const place = () =>
+        page.evaluate(() => document.querySelector(".sheet-view").scrollTop);
+      const [top, before] = [await place(), await read(page)];
+      const href = await link.getAttribute("href");
+      await link.click();
+      await page.locator("#transcript").waitFor();
+      assert.equal((await read(page)).address, href);
+      await page.goBack();
+      await opened(page);
+      assert.deepEqual(await read(page), { ...before, focus: href });
+      assert.ok(Math.abs((await place()) - top) <= 1);
+      await page.goBack();
+      await closed(page);
+      assert.equal((await read(page)).address, "/factory/work?state=shipped");
+    });
+});
+
+test("a press beside the sheet and a drag close it, and a swipe turns it", async () => {
+  await visit("/factory/work", {}, async (page) => {
+    await page.locator(ROWS).nth(1).click();
+    await opened(page);
+    await page.mouse.click(40, 400);
+    await closed(page);
+  });
+  await visit("/factory/work", { width: 390 }, async (page) => {
+    const list = await hrefs(page);
+    await page.locator(ROWS).nth(1).click();
+    await opened(page);
+    const stroke = async (from, to) => {
+      const touch = await page.context().newCDPSession(page);
+      const send = (type, x, y) =>
+        touch.send("Input.dispatchTouchEvent", {
+          type,
+          touchPoints: type === "touchEnd" ? [] : [{ x, y }],
+        });
+      await send("touchStart", ...from);
+      for (let step = 1; step <= 6; step++)
+        await send(
+          "touchMove",
+          from[0] + ((to[0] - from[0]) * step) / 6,
+          from[1] + ((to[1] - from[1]) * step) / 6,
+        );
+      await send("touchEnd");
+    };
+    await stroke([320, 300], [120, 305]);
+    await page.waitForURL(`**${list[2]}`);
+    await stroke([120, 300], [320, 305]);
+    await page.waitForURL(`**${list[1]}`);
+    await stroke([190, 20], [190, 420]);
+    await closed(page);
+    assert.equal((await read(page)).focus, list[1]);
+  });
+});
+
+test("the sheet moves at the quiet level, and is a cut with less motion", async () => {
+  const moves = (page) =>
+    page.evaluate(() => {
+      const times = [];
+      const { animate } = Element.prototype;
+      Element.prototype.animate = function (frames, options) {
+        times.push(options.duration + (options.delay ?? 0));
+        return animate.call(this, frames, options);
+      };
+      window.times = times;
+    });
+  const longest = (page) =>
+    page.evaluate(() => Math.max(0, ...window.times.splice(0)));
+  for (const still of [false, true])
+    await visit("/factory/work", { still }, async (page) => {
+      await moves(page);
+      await page.locator(ROWS).nth(4).click();
+      await opened(page);
+      const open = await longest(page);
+      await page.waitForFunction(
+        () => !document.querySelector("dialog").getAnimations().length,
+      );
+      await page.keyboard.press("Escape");
+      await closed(page);
+      const close = await longest(page);
+      // The kit has these times: 240 ms to open, 200 ms to close.
+      assert.deepEqual(
+        [open, close].map(Math.round),
+        still ? [0, 0] : [240, 200],
+      );
+    });
+});
