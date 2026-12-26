@@ -18,7 +18,7 @@ spec:
       valuesObject:
         enabled: true
         run: bench
-        runID: first
+        runID: second
   destination:
     server: https://kubernetes.default.svc
     namespace: session-mesh-bench
