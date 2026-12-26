@@ -56,7 +56,8 @@ const server = await createServer({
   server: { middlewareMode: true, hmr: false, watch: null },
 });
 try {
-  const { MARK, render } = await server.ssrLoadModule("/src/prerender.tsx");
+  const { MARK, THEME, render } =
+    await server.ssrLoadModule("/src/prerender.tsx");
   const { marketplace } = await server.ssrLoadModule("/src/scotland-data.ts");
   await mkdir("dist/scotland", { recursive: true });
   await writeFile(
@@ -80,6 +81,7 @@ try {
     }
     const html = parts
       .join(assetUrls(render(entry)))
+      .replace("<html", `<html data-astryx-theme="${THEME}"`)
       .replace(
         "</head>",
         `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"2724d79dd3e443aa82519de68347ea39"}'></script></head>`,

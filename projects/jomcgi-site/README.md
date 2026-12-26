@@ -389,7 +389,9 @@ press a control first: Work with an issue in the sheet has one.
 fails when a label of the service map lies over another mark, or when the active
 box is out of view. The page of a dead link has a line at its own address,
 `/404`. `web:small_pages_browser_test` opens it at an unknown address, also with
-no script, and it prints the CV. These pages are not in the list:
+no script, and it prints the CV. It also proves that five pages have the ground
+and the ink of their scheme before the script starts. These pages are not in the
+list:
 
 | Page | Reason |
 | --- | --- |

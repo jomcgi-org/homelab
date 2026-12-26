@@ -1,9 +1,11 @@
 // Fails when a built page was not pre-rendered: its marker is still there, or
-// its root holds no markup or its assets still point into the source tree.
+// its root holds no markup or its assets still point into the source tree. Each
+// page must name the theme on its root element.
 // The homepage machine-readable files and icons must also be built.
 // Usage: node prerendered.mjs <dist directory>
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { htmlPages } from "./budget.mjs";
 import assert from "node:assert/strict";
 import { checkHome } from "./home-built.mjs";
@@ -34,7 +36,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       readFileSync(join(dist, entry), "utf8"),
       "text/html",
     );
+  assert.ok(neutralTheme.name);
   for (const entry of htmlPages(dist)) {
+    assert.equal(
+      document(entry).documentElement.getAttribute("data-astryx-theme"),
+      neutralTheme.name,
+      entry,
+    );
     const origin = "https://jomcgi.dev";
     const external = [
       ...document(entry).querySelectorAll("script[src]"),

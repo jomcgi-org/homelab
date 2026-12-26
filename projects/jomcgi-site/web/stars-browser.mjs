@@ -254,10 +254,9 @@ try {
         r.url().includes("/summary-"),
       );
       release();
+      // The page asks for the summary in an effect. So the script has hydrated
+      // the page when the answer is there.
       await refreshed;
-      await page.waitForFunction(
-        () => document.documentElement.dataset.astryxTheme === "neutral",
-      );
       assert.ok(
         await heading.evaluate((node) => node === document.querySelector("h1")),
         "hydration replaced the heading",
