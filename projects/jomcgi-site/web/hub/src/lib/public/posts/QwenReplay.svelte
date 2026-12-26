@@ -275,22 +275,16 @@
     color: var(--color-text-primary);
     font-family: var(--font-family-body);
   }
-  .landing {
-    container-type: inline-size;
-  }
   .landing .question {
     margin-bottom: 0.75rem;
     font-size: 1rem;
   }
-  /* Reserve the final graph: 415 / 840 high, using 1.8 / 2.8 of the width,
-     but no taller than the viewport leaves (IncidentGraph caps the graph to
-     the same 100svh - 35rem budget; the compact trace below takes about 6rem). */
+  /* Reserve the final graph, 22rem high (IncidentGraph draws it at one size),
+     but no taller than the viewport leaves; the compact trace below takes about
+     6rem. */
   .landing .demo-body,
   .landing .demo-body.output-expanded {
-    min-height: max(
-      15.5rem,
-      min(calc((100cqw - 1.5rem) * 0.3176), calc(100svh - 35rem))
-    );
+    min-height: max(15.5rem, min(22rem, calc(100svh - 35rem)));
   }
   /* The code view gives up height before the page does: the chrome above,
      the trace and the link below take about 36.5rem. */
@@ -335,26 +329,26 @@
   .input-scan {
     align-self: center;
     padding: 1rem;
-    border-left: 3px solid var(--color-blog-success);
+    border-left: 3px solid var(--color-text-primary);
     background: var(--color-background-muted);
   }
   .scan-heading {
     display: flex;
     justify-content: space-between;
     gap: 0.5rem;
-    color: var(--color-blog-success);
-    font: 0.7rem var(--font-family-code);
+    color: var(--color-text-primary);
+    font: 0.875rem var(--font-family-body);
     margin-bottom: 0.9rem;
   }
   .scan-section {
     margin: 0 0 0.6rem;
     min-height: 1.4em;
     color: var(--color-text-primary);
-    font: 0.75rem/1.4 var(--font-family-code);
+    font: 0.875rem/1.4 var(--font-family-body);
   }
   .question a {
     color: inherit;
-    text-decoration-color: var(--color-blog-success);
+    text-decoration-color: var(--color-text-primary);
     text-underline-offset: 0.2em;
   }
   .document-pages {
@@ -368,11 +362,12 @@
   .document-pages li {
     width: 1.5rem;
     aspect-ratio: 17 / 22;
-    border: 1px solid var(--color-blog-success);
+    border: 1px solid var(--color-border-emphasized);
     background: var(--color-background-surface);
   }
   .document-pages li.read {
-    background: var(--color-blog-success);
+    border-color: var(--color-text-primary);
+    background: var(--color-text-primary);
   }
   .post-answer {
     font-size: 0.9rem;
@@ -397,20 +392,18 @@
     color: var(--color-text-accent);
   }
   dt {
-    font: 0.65rem var(--font-family-code);
+    font: 0.875rem var(--font-family-body);
     color: var(--color-text-secondary);
   }
   dd {
     margin: 0.35rem 0 0;
-    font: 1.3rem var(--font-family-code);
+    font: 1.3rem var(--font-family-body);
+    font-variant-numeric: tabular-nums;
     color: var(--color-text-accent);
-  }
-  .prefill-rate dd {
-    color: var(--color-blog-success);
   }
   dd small {
     color: var(--color-text-secondary);
-    font-size: 0.65rem;
+    font-size: 0.875rem;
   }
   .controls {
     display: flex;
@@ -424,7 +417,7 @@
     color: var(--color-text-secondary);
     background: transparent;
     border: 0;
-    font: 0.7rem var(--font-family-code);
+    font: 0.875rem var(--font-family-body);
     cursor: pointer;
     text-align: left;
   }
@@ -435,19 +428,26 @@
   input {
     display: block;
     width: 100%;
-    height: 3px;
+    height: 1.5rem;
     accent-color: var(--color-text-accent);
   }
   .time {
     color: var(--color-text-secondary);
-    font: 0.65rem var(--font-family-code);
+    font: 0.875rem var(--font-family-body);
+    font-variant-numeric: tabular-nums;
   }
   pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     max-height: 12rem;
     overflow-y: auto;
-    font: 0.75rem/1.5 var(--font-family-code);
+    font: 0.875rem/1.5 var(--font-family-code);
+  }
+  /* A finger gets 44px. */
+  @media (max-width: 40rem), (pointer: coarse) {
+    input {
+      height: 2.75rem;
+    }
   }
   button:focus-visible,
   input:focus-visible {
@@ -475,10 +475,11 @@
       transition: none;
     }
   }
-  @media (max-width: 900px) {
+  /* The inspector stands under the graph here. */
+  @media (max-width: 999px) {
     .landing .demo-body,
     .landing .demo-body.output-expanded {
-      min-height: max(28.25rem, calc(100cqw * 0.49405 + 12rem));
+      min-height: 34rem;
     }
   }
   /* On short laptop screens the code view may shrink further, so the

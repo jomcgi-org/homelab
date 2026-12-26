@@ -68,7 +68,7 @@ export function layoutIncidentGraph(graph) {
   const nodes = graph.nodes.map((node) => {
     const column = boundaries.indexOf(node.boundary);
     // Rows start below a 24-unit band that carries long edges between lanes.
-    return { ...node, x: column * 280 + 30, y: rows[column]++ * 105 + 88 };
+    return { ...node, x: column * 280 + 30, y: rows[column]++ * 120 + 88 };
   });
-  return { nodes, height: Math.max(2, ...rows) * 105 + 100 };
+  return { nodes, height: Math.max(2, ...rows) * 120 + 100 };
 }

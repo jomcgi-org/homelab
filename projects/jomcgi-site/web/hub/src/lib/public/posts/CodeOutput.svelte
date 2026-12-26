@@ -55,7 +55,7 @@
   }
   .code-head {
     color: var(--color-text-accent);
-    font: 0.7rem var(--font-family-code);
+    font: 0.875rem var(--font-family-code);
   }
   pre {
     margin: 0;
@@ -65,7 +65,7 @@
     border-left: 3px solid var(--color-text-accent);
     background: var(--color-background-muted);
     color: var(--color-text-primary);
-    font: 0.68rem/1.45 var(--font-family-code);
+    font: 0.875rem/1.45 var(--font-family-code);
     scrollbar-width: thin;
     scrollbar-color: var(--color-text-accent) var(--color-border);
   }

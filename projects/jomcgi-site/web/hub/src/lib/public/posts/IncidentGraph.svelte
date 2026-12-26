@@ -104,17 +104,29 @@
     }
     return `${result} L${points.at(-1).join(",")}`;
   }
-  const tone = (item) =>
-    item.kind === "failure"
-      ? "disk"
-      : item.kind === "feedback" || item.role === "monitor"
-        ? "ram"
-        : "gpu";
+  // The failed path is the focus of the graph. Each other mark is ink: feedback
+  // has a dashed line, and the role of a node is a word.
+  const tone = (edge) => (edge.kind === "failure" ? "focal" : "ink");
+  // The failed path comes last, so its lines and their tap areas stand on top.
+  let drawn = $derived(
+    graph.edges
+      .map((edge, index) => ({ edge, index }))
+      .sort(
+        (a, b) =>
+          Number(a.edge.kind === "failure") - Number(b.edge.kind === "failure"),
+      ),
+  );
   const choose = (item) => (selected = selected === item.id ? null : item.id);
 </script>
 
 <div class="incident-graph" class:landing>
-  <div class="graph-scroll">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the graph.) -->
+  <div
+    class="graph-scroll"
+    tabindex="0"
+    role="group"
+    aria-label="Control graph"
+  >
     <div class="graph-canvas">
       <div class="boundaries" aria-hidden="true">
         <span>Evaluation</span><span>Shared infrastructure</span><span>
@@ -127,7 +139,7 @@
         aria-label="Incident control actions, feedback and failed boundaries"
       >
         <defs>
-          {#each ["gpu", "ram", "disk"] as color}<marker
+          {#each ["ink", "focal"] as color}<marker
               id={`${instance}-${color}`}
               viewBox="0 0 10 10"
               refX="9"
@@ -140,7 +152,7 @@
               <path d="M0 0 L10 5 L0 10 z" class={`arrow tone-${color}`} />
             </marker>{/each}
         </defs>
-        {#each graph.edges as edge, i (edge.id)}
+        {#each drawn as { edge, index } (edge.id)}
           <g
             class={`connection tone-${tone(edge)}`}
             class:chosen={active?.id === edge.id ||
@@ -149,12 +161,12 @@
             <path
               class="post-edge"
               class:feedback={edge.kind === "feedback"}
-              d={path(edge, i)}
+              d={path(edge, index)}
               marker-end={`url(#${instance}-${tone(edge)})`}
             />
             <path
               class="edge-hit"
-              d={path(edge, i)}
+              d={path(edge, index)}
               role="button"
               tabindex="0"
               aria-label={`${edge.label}: ${edge.detail}`}
@@ -173,7 +185,7 @@
           {#if graph.nodes.some((n) => n.id === node.id)}
             <foreignObject x={node.x} y={node.y} width="210" height="62">
               <button
-                class={`graph-node tone-${tone(node)}`}
+                class="graph-node"
                 class:chosen={active?.id === node.id ||
                   active?.from === node.id ||
                   active?.to === node.id}
@@ -240,18 +252,12 @@
   .inspector {
     min-width: 0;
   }
-  @media (min-width: 901px) {
+  @media (min-width: 1000px) {
     .landing {
       display: grid;
-      grid-template-columns: minmax(0, 1.8fr) minmax(16rem, 1fr);
+      grid-template-columns: minmax(640px, 1.8fr) minmax(16rem, 1fr);
       gap: 1.5rem;
       align-items: start;
-    }
-    /* Fit the landing in one screen: the graph narrows (and so shortens)
-       until the page chrome above, the draft trace and the link below fit. */
-    .landing .graph-canvas {
-      min-width: 500px;
-      max-width: 840px;
     }
     .landing .graph-detail {
       border-top: 0;
@@ -261,35 +267,13 @@
       height: 10rem;
     }
   }
-  @media (max-width: 900px) {
-    .landing .graph-canvas {
-      min-width: 560px;
-    }
-    .landing .boundaries span {
-      padding: 12px 16px;
-      font-size: 0.6rem;
-    }
-    .landing .role {
-      display: none;
-    }
-    .landing pre {
-      height: 3.5rem;
-    }
+  @media (max-width: 999px) {
     .landing .graph-detail {
       padding-block: 0.5rem;
     }
     .landing .graph-detail p {
-      font-size: 0.85rem;
+      font-size: 0.875rem;
       line-height: 1.4;
-    }
-  }
-  @container (max-width: 640px) {
-    .landing .role {
-      display: none;
-    }
-    .landing .boundaries span {
-      padding: 12px 16px;
-      font-size: 0.6rem;
     }
   }
   .graph-scroll {
@@ -304,20 +288,19 @@
   .graph-scroll::-webkit-scrollbar-thumb {
     background: var(--color-text-accent);
   }
+  /* The drawing has a width of 840 units, so one unit is 0.762px here. A page
+     that is narrower scrolls it sideways. */
   .graph-canvas {
     position: relative;
-    width: 100%;
-    max-width: 840px;
-    min-width: 638px;
-    container-type: inline-size;
+    width: 640px;
   }
   .interaction-hint {
     position: absolute;
     bottom: 10px;
-    left: 30px;
+    left: 23px;
     margin: 0;
     color: var(--color-text-accent);
-    font: 0.7rem var(--font-family-code);
+    font: 0.875rem var(--font-family-body);
   }
   .boundaries {
     position: absolute;
@@ -328,9 +311,9 @@
   }
   .boundaries span {
     border-right: 1px dashed var(--color-border);
-    padding: 20px 30px;
+    padding: 12px 23px;
     color: var(--color-text-secondary);
-    font: 0.7rem var(--font-family-code);
+    font: 0.875rem / 1.3 var(--font-family-body);
   }
   .boundaries span:last-child {
     border: 0;
@@ -352,12 +335,28 @@
   .feedback {
     stroke-dasharray: 5 5;
   }
+  .tone-focal .post-edge {
+    stroke-width: 4;
+    opacity: 1;
+  }
   .edge-hit {
     fill: none;
     stroke: transparent;
     stroke-width: 16;
     cursor: pointer;
     outline: none;
+  }
+  /* A finger gets 44px. */
+  @media (max-width: 40rem), (pointer: coarse) {
+    .edge-hit {
+      stroke-width: 58;
+    }
+    .detail-source a {
+      display: inline-flex;
+      align-items: center;
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
   }
   .connection:has(.edge-hit:focus-visible) .post-edge {
     stroke: var(--color-text-primary);
@@ -375,7 +374,8 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    font-size: clamp(0.75rem, 1.85cqw, 0.8rem);
+    /* 14px on the screen. */
+    font: 18.4px var(--font-family-body);
     text-align: left;
     background: var(--color-background-surface);
     color: var(--color-text-primary);
@@ -389,17 +389,16 @@
     background: var(--color-background-muted);
   }
   .role {
-    font: 0.7em/1.1 var(--font-family-code);
+    line-height: 1.1;
     color: var(--color-text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
   }
   .graph-node strong {
     font-size: inherit;
     line-height: 1.2;
     font-weight: 500;
   }
-  button:focus-visible {
+  button:focus-visible,
+  .graph-scroll:focus-visible {
     outline: 2px solid var(--color-text-accent);
     outline-offset: 3px;
   }
@@ -430,7 +429,7 @@
     margin-top: 0.35rem;
   }
   .detail-source a {
-    font: 0.65rem var(--font-family-code);
+    font: 0.875rem var(--font-family-body);
     color: var(--color-text-secondary);
   }
   pre {
@@ -441,7 +440,7 @@
     border: 1px solid var(--color-border);
     background: var(--color-background-muted);
     color: var(--color-text-secondary);
-    font: 0.7rem/1.5 var(--font-family-code);
+    font: 0.875rem/1.5 var(--font-family-code);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     overflow: auto;
@@ -486,14 +485,11 @@
       animation: none;
     }
   }
-  .tone-gpu {
-    color: var(--color-text-accent);
+  .tone-ink {
+    color: var(--color-text-primary);
   }
-  .tone-ram {
-    color: var(--color-blog-success);
-  }
-  .tone-disk {
-    color: var(--color-blog-warning);
+  .tone-focal {
+    color: var(--data-focal);
   }
   .arrow {
     fill: currentColor;
