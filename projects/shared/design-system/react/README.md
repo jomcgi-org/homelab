@@ -174,7 +174,8 @@ one of Astryx, goes in `chart`. The figure gives it the frame of the kit:
 
 A chart of the kit has its frame already, so it goes in as a child: a whole
 `div.chart` with its `data-type`. It draws once at Plotted. A chart in `chart`
-draws when the app gives it a draw ([The draw](#the-draw)).
+draws when the app gives it a draw ([The draw](#the-draw)), and answers a touch
+when its marks say their rows ([The answer](#the-answer)).
 
 ## Meter
 
@@ -339,6 +340,67 @@ function Merges() {
   one draws.
 - **The level.** The hook reads it when the part mounts.
 
+## The answer
+
+A chart in `chart` of a `Figure` answers a finger, a mouse and the arrow keys as a
+chart of the kit. [Touch](../kit/README.md#touch) has the peek, the hold and the
+release. The app calls nothing. The part needs two things in `chart`:
+
+1. A `table`. The answer has the texts of its cells and of its column heads, and no
+   other number. A table in an element with `aria-hidden="true"` does not count, so
+   give a chart of Astryx that attribute.
+2. An SVG with marks that say their row of the table.
+
+```tsx
+<Figure
+  claim="Merges rose for four weeks"
+  source="Source: the list of merges"
+  chart={
+    <>
+      <svg aria-hidden="true">
+        {weeks.map(({ x, y, height, merged }, i) =>
+          merged === null ? (
+            <circle key={x} data-mark="place" data-index={i} cx={x} cy={0} />
+          ) : (
+            <rect key={x} data-mark="column" data-index={i} x={x} y={y} />
+          ),
+        )}
+        <line data-mark="floor" x2="100%" y1={floor} y2={floor} />
+      </svg>
+      <WeeksTable weeks={weeks} />
+    </>
+  }
+/>
+```
+
+| Name | It says |
+| --- | --- |
+| `data-mark="column"`, `"point"` | A mark of its row. A point gets a ring |
+| `data-mark="row"` | A bar of a ranked list. The rows go down, and the own row keeps its ink, also as a `tr` with `data-own` |
+| `data-mark="place"` | Where a row stands that has no mark of its own. It gets a small ring when its cell has a number, and only the hair at a gap |
+| `data-mark="floor"` | The axis. The hair ends there and stands on the grid, under the marks. Without it the hair ends at the foot of the columns |
+| `data-index` | The row of the table body, from 0. A mark without it is in no answer |
+| `data-series` | The column of the table after the names, from 0. The first one can leave it out |
+| `data-role` | `focal`, `comparison` or `ink`: the hue of the ring and of the mark in the box |
+
+- **The name.** The claim names the plot for a screen reader, and a live region
+  says a held answer. The SVG has `aria-hidden`, and the table is the full text.
+- **A date.** A row can have `data-at` or a `time`. Two rows with one name are then
+  two rows in new data.
+- **New marks.** The answer reads the marks again when the app changes them or when
+  the plot changes its size, and it stays at its row. The SVG keeps its nodes: the
+  part adds the hair, the rings and the box, and takes them away.
+- **Another role.** A mark can have a role of the app. Its ring is a `circle` with
+  this role and no `data-mark`, and its mark in the box is a `rect` with it in
+  `[data-answer]`. The app gives the two their colour.
+- **A rule for `text`.** A rule of the app for each `text` of the SVG also takes the
+  words of the box. Leave `[data-answer]`, the group around the box, out of it.
+- **Bars in a table.** They are the table, so they do not answer.
+- **With a `UnitPlot`.** A held square stops the peek of each chart, and a press on
+  the one releases the other. A held chart does not stop the peek of a square yet,
+  and a hold by a key does not release the other one.
+- **Not here.** A line with a range, and small multiples.
+
 ## Rows and the sheet
 
 A row is a link to its item. With `onOpen` a plain click, Enter and Space open
@@ -432,7 +494,8 @@ ground and the room around them
 A rule of the app with no cascade layer wins over the package. So the app has no
 rule of its own for the classes of the kit in the markup of a part, such as
 `state`, `foot`, `page`, `section`, `stat`, `value`, `figure`, `comment`, `source`,
-`chart`, `meter`, `grid`, `row`, `actions`, `btn`, `steps` and `sheet`.
+`chart`, `hair`, `ring`, `scrub`, `meter`, `grid`, `row`, `actions`, `btn`, `steps`
+and `sheet`.
 
 ## Rules
 
@@ -447,6 +510,8 @@ rule of its own for the classes of the kit in the markup of a part, such as
 - **Strokes.** `src/strokes.ts`, `src/marks.ts` and `src/count.ts` follow `plotted.js` of the kit.
   Change a stroke or a time there first. The kit has no script for the unit plot,
   so its arithmetic and its stroke are in `src/units.ts`.
+- **Answers.** `src/answer.ts` and `src/answers.ts` follow `scrub.js` of the kit.
+  Change a state, a key or a size there first.
 
 ## Add a part
 
@@ -471,6 +536,7 @@ rule of its own for the classes of the kit in the markup of a part, such as
 | --- | --- |
 | `:test` | The markup, a key or a word differs from the kit, a rule above does not hold, or a Vite app cannot build with the package |
 | `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1360 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure, a meter or a number draws at a wrong time, draws two times, or has other strokes than the kit. A named mark of an app draws at a wrong time. A jump to a chapter does not move the focus. A block arrives after the first arrival. |
+| `:answers_test` | A chart of an app and the same chart of the kit give another answer to a mouse, a key, a click or a finger, or an answer differs in one pixel at 390 px or 1360 px, light or dark. A page has two answers. A held answer leaves its row in new data, or stays on paper. A press does not end the draw first |
 | `:sheet_test` | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property |
 | `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
 | `:style_block_test` | The block differs from the sources of the kit |
