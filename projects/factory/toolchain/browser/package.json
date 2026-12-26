@@ -2,7 +2,7 @@
   "private": true,
   "name": "factory-browser-tools",
   "dependencies": {
-    "@playwright/cli": "0.1.26",
+    "@playwright/cli": "0.1.27",
     "pngjs": "7.0.0"
   }
 }
