@@ -240,10 +240,11 @@ export function useOnce<E extends HTMLElement>(begin: Begin): RefCallback<E> {
     latest.current = begin;
   });
   return useCallback(
-    (part: E) => {
-      // React can put the ref in place again, and a part draws once.
-      const pace = done.current ? undefined : paceOf(part);
-      if (!pace) return;
+    (part: E | null) => {
+      // React can put the ref in place again, and a part draws once. A ref that
+      // gave no function back gets null when React removes the part.
+      const pace = !part || done.current ? undefined : paceOf(part);
+      if (!part || !pace) return;
       return latest.current(part, pace, built, () => {
         done.current = true;
       });

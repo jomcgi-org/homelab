@@ -457,6 +457,32 @@ test.each([
   },
 );
 
+test.each([
+  ["at Quiet", { level: "quiet" }, true, {}],
+  ["with no level", {}, true, {}],
+  ["with less motion", { level: "plotted" }, true, { motion: false }],
+  ["with no style", { level: "plotted" }, false, {}],
+  ["before its draw", { level: "plotted", below: true }, true, {}],
+] as [string, SceneProps, boolean, object][])(
+  "React removes the parts %s, and nothing fails",
+  async (_, props, styled, options) => {
+    const chart = await line();
+    const page = await openPage(
+      pageOf(styled ? LIVE.css + APP : "", "", LIVE.js),
+      { motion: true, ...options },
+    );
+    const faults: string[] = [];
+    page.on("pageerror", (error) => faults.push(error.message));
+    await show(page, { ...props, chart, values: ["12", "34"] });
+    await page.evaluate(() => live.clear());
+    await page.evaluate(() => live.units({ count: 60, level: "quiet" }));
+    await page.evaluate(() => live.clear());
+    expect(await page.locator("main > *").count()).toBe(0);
+    expect(faults).toEqual([]);
+    await page.context().close();
+  },
+);
+
 test("a chart that waits is whole when the reader asks for less motion", async () => {
   const page = await scene({
     level: "plotted",

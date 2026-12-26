@@ -44,6 +44,8 @@ const live = {
   hydrateUnits: (props: UnitsProps) => {
     root = hydrateRoot(place(), <Units {...props} />);
   },
+  /** Removes all that the page shows. */
+  clear: () => show(null),
   pair: (framed?: boolean) => show(<Pair framed={framed} />),
   /** Takes over the markup of the server. */
   hydrate: (props: SceneProps) => {
