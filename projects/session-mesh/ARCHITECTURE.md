@@ -37,6 +37,7 @@ Regional peers use mutual TLS and verify the SPIFFE URI SAN against `data_region
 
 `Mesh.Ingress.EnvoyBootstrap` renders static routes. Envoy fails closed if `ext_authz` cannot authorize a request.
 `Mesh.OptInSup` starts `Mesh.RouteSync` before the ingress workers.
+`Mesh.Adapter.GRPC.Pool` holds eight HTTP/2 channels to the runtime adapter and ends each after 15 minutes at most, so a new TLS file takes effect. A call without a live channel opens its own connection.
 `Mesh.StreamProxy` cuts active streams on deny tombstones or lease expiry (`MESH-4..8`).
 Spend uses replay-safe `Reserve` and `Settle` with disk-backed pre-dispatch attempts (`MESH-10`).
 A service that calls the provider itself, such as `factory-broker`, admits and settles over HTTP. The replica that admits an attempt owns it in its journal, and the other replicas forward the settlement to it.

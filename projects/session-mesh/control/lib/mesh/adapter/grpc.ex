@@ -1,8 +1,17 @@
 defmodule Mesh.Adapter.GRPC do
-  @moduledoc "Unary RuntimeService bridge. Accepts a shared channel or a configured endpoint."
+  @moduledoc """
+  Unary RuntimeService bridge. Accepts a shared channel or a configured endpoint.
+  With `:pool`, calls to the endpoint share the channels of `Mesh.Adapter.GRPC.Pool`.
+  """
   @behaviour Mesh.Runtime
+  alias Mesh.Adapter.GRPC.Pool
   alias Mesh.V1
   alias Mesh.V1.RuntimeService.Stub
+
+  # The server enforces the deadline first. Past this margin the channel is lost.
+  @grace_ms 500
+  # grpc 1.0.3 reports a request that a closed connection refused in this form.
+  @refused "error occurred while receiving data"
 
   @impl true
   def verify_caller(credential, opts) do
@@ -134,23 +143,17 @@ defmodule Mesh.Adapter.GRPC do
           method.(opts[:channel], request, call_opts)
 
         is_binary(opts[:endpoint]) ->
-          with {:ok, tls} <- tls_options(opts, ca),
-               {:ok, channel} <-
-                 GRPC.Stub.connect(
-                   opts[:endpoint],
-                   tls ++
-                     [
-                       adapter: GRPC.Client.Adapters.Mint,
-                       connect_timeout: timeout,
-                       adapter_opts: [transport_opts: [timeout: timeout]]
-                     ]
-                 ) do
-            try do
-              method.(channel, request, call_opts)
-            after
-              GRPC.Stub.disconnect(channel)
-            end
+          call = fn channel, left ->
+            method.(channel, request, Keyword.put(call_opts, :timeout, left))
           end
+
+          # A CA in the options says nothing about a channel that is already open.
+          trusted? = fn channel ->
+            verified_channel?(channel) or
+              bearer_transport(opts, call_opts, nil, caller_credential?) == :ok
+          end
+
+          dispatch(call, trusted?, opts, now() + timeout, [])
 
         true ->
           {:error, :unavailable}
@@ -158,7 +161,7 @@ defmodule Mesh.Adapter.GRPC do
 
     case result do
       {:ok, _} = response -> response
-      {:error, :tls_required} = error -> error
+      {:error, reason} = error when reason in [:tls_required, :timeout] -> error
       {:error, %GRPC.RPCError{status: 4}} -> {:error, :timeout}
       {:error, %GRPC.RPCError{status: 5}} -> {:error, :not_found}
       {:error, %GRPC.RPCError{status: status}} when status in [7, 16] -> {:error, :unauthorized}
@@ -167,6 +170,87 @@ defmodule Mesh.Adapter.GRPC do
   catch
     :exit, _ -> {:error, :unavailable}
   end
+
+  # Try two pooled channels, then a connection of its own. A repeat is safe:
+  # three of the calls only read, and repeated wakes share one wake.
+  defp dispatch(call, trusted?, opts, deadline, tried) do
+    left = max(deadline - now(), 1)
+    channel = if length(tried) < 2, do: Pool.checkout(opts[:pool], opts[:endpoint], tried)
+
+    if channel && trusted?.(channel) do
+      case bounded(fn -> call.(channel, left) end, left + @grace_ms) do
+        {:lost, reason} ->
+          Pool.report(opts[:pool], channel.ref, reason)
+
+          if reason == :timeout,
+            do: {:error, :timeout},
+            else: dispatch(call, trusted?, opts, deadline, [channel.ref | tried])
+
+        result ->
+          result
+      end
+    else
+      with {:ok, channel} <- connect(opts, left) do
+        try do
+          call.(channel, left)
+        after
+          GRPC.Stub.disconnect(channel)
+        end
+      end
+    end
+  end
+
+  # The Mint adapter waits for a reply without a limit. On a long-lived channel
+  # a peer that vanished would hold the caller, so a worker bounds the wait.
+  defp bounded(call, limit) do
+    caller = self()
+
+    task =
+      Task.async(fn ->
+        result =
+          try do
+            call.()
+          catch
+            kind, reason -> {:lost, {kind, reason}}
+          end
+
+        # A refused request leaves its response process behind.
+        {:links, links} = Process.info(self(), :links)
+
+        for pid <- links, is_pid(pid) and pid != caller do
+          Process.unlink(pid)
+          Process.exit(pid, :kill)
+        end
+
+        result
+      end)
+
+    case Task.yield(task, limit) || Task.shutdown(task, :brutal_kill) do
+      nil -> {:lost, :timeout}
+      {:exit, reason} -> {:lost, reason}
+      {:ok, {:error, %GRPC.RPCError{status: 2, message: @refused <> _}}} -> {:lost, :refused}
+      {:ok, {:error, reason}} when not is_struct(reason, GRPC.RPCError) -> {:lost, reason}
+      {:ok, result} -> result
+    end
+  end
+
+  @doc false
+  def connect(opts, timeout, extra \\ []) do
+    with {:ok, tls} <- tls_options(opts, tls_path(opts, :tls_ca_file, "CA_FILE")) do
+      GRPC.Stub.connect(
+        opts[:endpoint],
+        extra ++
+          tls ++
+          [
+            adapter: GRPC.Client.Adapters.Mint,
+            connect_timeout: timeout,
+            adapter_opts: [transport_opts: [timeout: timeout, nodelay: true]]
+          ]
+      )
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   defp call_opts(opts, timeout) do
     auth =
