@@ -981,8 +981,8 @@ export const TABLE_SCENES = {
     part: <Numbers sort />,
   },
   long: {
-    markup: numbersMarkup('data-bars=""', -1, "", LONG),
-    part: <Numbers rows={LONG} />,
+    markup: numbersMarkup('data-bars="" data-sort=""', -1, "", LONG),
+    part: <Numbers rows={LONG} sort />,
   },
   fault: {
     markup: numbersMarkup('data-bars=""', -1, "", [

@@ -617,7 +617,9 @@ Rows of numbers or words, in a box that scrolls when the page is too narrow.
 - **`sort`.** Each head is a button. The first press puts the largest number first, or
   the names from A to Z, and the next one turns the order. A row with no number stays
   last, and equal rows keep the order of `rows`. Give `sort` alone when the order of
-  `rows` is no sort. The rows go to their new places with a cut.
+  `rows` is no sort. At Quiet and at Plotted the rows slide to their
+  new places in 200 ms, as in the [kit](../kit/README.md#motion). A press during the
+  move ends it and sorts again.
 - **`stack`.** Each row is a record on a narrow page. Then each column after the first
   one needs a `label`, and the table does not sort.
 - **The draw.** In a `Page` with `motion="plotted"` the bars draw once, as a chart does
@@ -670,6 +672,7 @@ rule of its own for the classes of the kit in the markup of a part, such as
   `UnitPlot` sets `--unit-view`, and `src/move.ts` sets `--sheet-*` on the dialog.
   If a look is wrong, repair the kit and write the block again.
 - **Strokes.** `src/strokes.ts`, `src/marks.ts` and `src/count.ts` follow `plotted.js` of the kit.
+  `src/slide.ts` follows the Sort of `motion.js`.
   Change a stroke or a time there first. The kit has no script for the unit plot,
   so its arithmetic and its stroke are in `src/units.ts`.
 - **Answers.** `src/answer.ts` and `src/answers.ts` follow `scrub.js` of the kit.
@@ -701,6 +704,6 @@ rule of its own for the classes of the kit in the markup of a part, such as
 | `:answers_test` | A chart of an app and the same chart of the kit give another answer to a mouse, a key, a click or a finger, or an answer differs in one pixel at 390 px or 1360 px, light or dark. A page has two answers, or a chart and a unit plot hold or peek at the same time. A held answer leaves its row in new data, or stays on paper. A press does not end the draw first |
 | `:sheet_test` | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property |
 | `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
-| `:table_test` | A flow, a key or a table differs from the kit after its script: in one pixel at 390 px or 1360 px, light or dark, in the rules of a sort with a mouse or a key, or in the draw of its bars. A reset takes a bar away from its number. React changes a pixel of the page of the server |
+| `:table_test` | A flow, a key or a table differs from the kit after its script: in one pixel at 390 px or 1360 px, light or dark, in the rules of a sort with a mouse or a key, in the slide of its rows, or in the draw of its bars. A reset takes a bar away from its number. React changes a pixel of the page of the server |
 | `:style_block_test` | The block differs from the sources of the kit |
 | `:typecheck` | The types are wrong, or a state that does not exist compiles |
