@@ -549,7 +549,9 @@ export const duration = (hours: number) =>
     ? `${formatShort(hours)} ${hours === 1 ? "hour" : "hours"}`
     : `${formatShort(hours / 24)} days`;
 export function shippedSentence(shipped: number, total: number) {
-  return total > 0 ? `${shipped} of ${total} issues shipped.` : undefined;
+  return total > 0
+    ? `${formatShort(shipped)} of ${formatShort(total)} issues shipped.`
+    : undefined;
 }
 /** True when the week that starts on the label's date has not ended at
  * the time of the snapshot. Its count is not final. */

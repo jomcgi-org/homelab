@@ -214,8 +214,13 @@ export function variantParts(variant) {
   return { story, goal };
 }
 
-/** The files of a snapshot, by their address. `change` can alter the story. */
-export function variantFiles(variant, change = (story) => story) {
+/** The files of a snapshot, by their address. `change` can alter the story, and
+ * `changeGoal` the project. */
+export function variantFiles(
+  variant,
+  change = (story) => story,
+  changeGoal = (goal) => goal,
+) {
   const parts = variantParts(variant);
   const files = new Map();
   const write = (value) => {
@@ -229,7 +234,7 @@ export function variantFiles(variant, change = (story) => story) {
     version: 1,
     generatedAt: VARIANT_NOW,
     story: write(story),
-    goals: { "reading-list": write(parts.goal) },
+    goals: { "reading-list": write(changeGoal(parts.goal)) },
     // The index lists every issue, so no page of these tests reads a record.
     issues: Object.fromEntries(
       story.issues.map((issue) => [
