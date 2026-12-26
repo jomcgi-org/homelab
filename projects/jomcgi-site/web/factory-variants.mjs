@@ -214,6 +214,18 @@ export function variantParts(variant) {
   return { story, goal };
 }
 
+/** The files of a snapshot, by their address, and the way to add an object. */
+function snapshotFiles() {
+  const files = new Map();
+  const write = (value) => {
+    const text = JSON.stringify(value);
+    const path = `objects/${createHash("sha256").update(text).digest("hex")}.json`;
+    files.set(`/data/factory/${path}`, text);
+    return path;
+  };
+  return { files, write };
+}
+
 /** The files of a snapshot, by their address. `change` can alter the story, and
  * `changeGoal` the project. */
 export function variantFiles(
@@ -222,13 +234,7 @@ export function variantFiles(
   changeGoal = (goal) => goal,
 ) {
   const parts = variantParts(variant);
-  const files = new Map();
-  const write = (value) => {
-    const text = JSON.stringify(value);
-    const path = `objects/${createHash("sha256").update(text).digest("hex")}.json`;
-    files.set(`/data/factory/${path}`, text);
-    return path;
-  };
+  const { files, write } = snapshotFiles();
   const story = change(parts.story);
   const manifest = {
     version: 1,
@@ -242,6 +248,196 @@ export function variantFiles(
         `objects/${createHash("sha256").update(issue.issueKey).digest("hex")}.json`,
       ]),
     ),
+    sessions: {},
+  };
+  files.set("/data/factory/manifest.json", JSON.stringify(manifest));
+  return files;
+}
+
+// The overview and a project page also show the issues that did not merge, and
+// the history of one issue.
+const VERBS = ["Keep", "Show", "Sort", "Import", "Check", "Mark", "Count"];
+const THINGS = [
+  "the place of a reader in a long book",
+  "a reading list from another library",
+  "the notes on each chapter",
+  "books that a friend lent",
+  "the shelf of finished books on a small screen",
+  "covers that did not load",
+  "the export of a year of reading, with its dates and its ratings",
+];
+/** The part of the issues with a merge, and the states of the others. */
+const MERGED = 0.7;
+const OTHERS = [
+  ["Stopped", 0.55],
+  ["Shipped", 0.76],
+  ["In review", 0.87],
+  ["Working", 0.96],
+  ["In merge queue", 1],
+];
+
+/** The history of an issue from its opening to its merge. */
+function history(issue, opened, merged, rounds, roll) {
+  const pull = { prNumber: 900_000 + Number(issue.split("-")[1]) };
+  const at = (share) => iso(Math.round(opened + (merged - opened) * share));
+  const work = (name, from, to, turns) =>
+    Array.from({ length: turns }, (_, i) => ({
+      kind: "session",
+      at: at(from + ((to - from) * i) / Math.max(1, turns - 1)),
+      text: "Session turn",
+      sessionId: `${issue.toLowerCase()}-${name}`,
+      turn: i + 1,
+    }));
+  const events = [
+    { kind: "opened", at: at(0), text: "Issue opened" },
+    ...work("build", 0.05, 0.4, 4 + Math.floor(roll() * 12)),
+    { kind: "pullRequest", at: at(0.42), text: "Pull request opened", ...pull },
+  ];
+  const step = 0.5 / rounds;
+  for (let round = 1; round <= rounds; round++) {
+    const from = 0.42 + step * (round - 1);
+    const text = round === rounds ? "Approved" : "Changes requested";
+    events.push({
+      ...{ kind: "review", at: at(from + step / 2), text, ...pull, round },
+      outcome: text,
+    });
+    if (round < rounds)
+      events.push(...work(`fix-${round}`, from + step * 0.6, from + step, 3));
+  }
+  const text = "Pull request merged";
+  return [...events, { kind: "merged", at: at(1), text, ...pull }];
+}
+/** The history of an issue that a pull request closed: it has two events. */
+const short = (issue, opened, merged) =>
+  history(issue, opened, merged, 1, () => 0).filter(
+    ({ kind }) => kind === "pullRequest" || kind === "merged",
+  );
+
+/** Every issue with its history, the oldest first. */
+function storyIssues(variant, count) {
+  const roll = dice(11);
+  const pick = (list) => list[Math.floor(roll() * list.length)];
+  const rows = merges(variant);
+  const total = count ?? Math.round(rows.length / MERGED);
+  const kept = rows.slice(-Math.max(1, Math.round(total * MERGED)));
+  const rest = total - kept.length;
+  // Only the merges of the mixed snapshot are current.
+  const last = variant === "fresh" ? Date.parse(VARIANT_NOW) : ownEnd(rows);
+  const list = kept.map((row) => ({
+    ...{ state: "Shipped", end: row.mergedAt, rounds: row.rounds },
+    // The tracker did not open the issues of the other coders.
+    isShort: !row.own,
+    start: row.mergedAt - (row.own ? row.hours : 1.5) * HOUR,
+  }));
+  for (let i = 0; i < rest; i++) {
+    let [state] = OTHERS.find(([, share]) => (i + 0.5) / rest < share);
+    if (variant === "mixed" && state === "Working") state = "Stopped";
+    const isOpen = state !== "Stopped" && state !== "Shipped";
+    const end = isOpen
+      ? last - (2 + roll() * 50) * HOUR
+      : pick(rows).mergedAt - roll() * 20 * HOUR;
+    list.push({ state, end, rounds: 2, start: end - (4 + roll() * 20) * HOUR });
+  }
+  return list
+    .sort((a, b) => a.start - b.start)
+    .map(({ state, start, end, rounds, isShort }, i) => {
+      const key = `DEMO-${i + 1}`;
+      const whole = history(key, start, end, rounds, roll);
+      const isMerged = kept.some(({ mergedAt }) => mergedAt === end);
+      const until = {
+        Working: ["opened", "session"],
+        "In review": ["opened", "session", "pullRequest"],
+        Shipped: ["opened"],
+        Stopped: ["opened"],
+      }[state];
+      let timeline = whole;
+      if (isShort) timeline = short(key, start, end);
+      else if (!isMerged)
+        timeline = whole.filter(({ kind }) =>
+          until ? until.includes(kind) : kind !== "merged",
+        );
+      if (state === "Stopped")
+        timeline.push({ kind: "stopped", at: iso(end), text: "Work stopped" });
+      return { key, title: `${pick(VERBS)} ${pick(THINGS)}`, state, timeline };
+    });
+}
+/** The newest merge of the coders of the factory. */
+const ownEnd = (rows) =>
+  Math.max(...rows.filter(({ own }) => own).map(({ mergedAt }) => mergedAt));
+
+/** The scope and the merges at the end of each day with a change. */
+function burnUpOf(issues) {
+  const days = new Map();
+  const add = ({ at }, part) => {
+    const day = at.slice(0, 10);
+    const both = days.get(day) ?? { total: 0, shipped: 0 };
+    both[part]++;
+    days.set(day, both);
+  };
+  for (const { timeline } of issues) {
+    add(timeline[0], "total");
+    const merged = timeline.find(({ kind }) => kind === "merged");
+    if (merged) add(merged, "shipped");
+  }
+  let [shipped, total] = [0, 0];
+  return [...days].sort().map(([date, more]) => {
+    shipped += more.shipped;
+    total += more.total;
+    return { date, shipped, total };
+  });
+}
+
+/** The files of a snapshot for the overview and a project page: the charts of
+ * `variantParts`, issues in every state and a record for each. `count` is the
+ * number of issues, and it does not change a chart. */
+export function overviewFiles(
+  variant,
+  { count, second = false, narrative = [] } = {},
+) {
+  const { story, goal } = variantParts(variant);
+  const { files, write } = snapshotFiles();
+  const projects = [
+    [goal.id, goal.title],
+    ...(second ? [["quiet-shelf", "A shelf for later"]] : []),
+  ];
+  const issues = storyIssues(variant, count).map((issue, i) => ({
+    ...{ version: 1, kind: "issue", description: "An invented issue." },
+    ...issue,
+    goalId: projects[second && i % 9 === 4 ? 1 : 0][0],
+  }));
+  const index = issues.map(({ key, goalId, title, state, timeline }) => {
+    const time = (kind) => timeline.find((event) => event.kind === kind)?.at;
+    const [openedAt, mergedAt] = [time("opened"), time("merged")];
+    return {
+      ...{ issueKey: key, goalId, title, state },
+      ...(openedAt && { openedAt }),
+      ...(mergedAt && { mergedAt }),
+      updatedAt: timeline.at(-1).at,
+    };
+  });
+  const goals = projects.map(([id, title]) => {
+    const own = issues.filter(({ goalId }) => goalId === id);
+    return {
+      ...goal,
+      ...{ id, title, issueKeys: own.map(({ key }) => key) },
+      burnUp: burnUpOf(own),
+    };
+  });
+  const manifest = {
+    version: 1,
+    generatedAt: VARIANT_NOW,
+    story: write({
+      ...{ ...story, narrative, issues: index },
+      goals: goals.map(({ id: goalId, title, issueKeys }) => ({
+        ...{ goalId, title, chapter: [], state: "Working" },
+        shipped: index.filter(
+          (entry) => entry.goalId === goalId && entry.state === "Shipped",
+        ).length,
+        total: issueKeys.length,
+      })),
+    }),
+    goals: Object.fromEntries(goals.map((each) => [each.id, write(each)])),
+    issues: Object.fromEntries(issues.map((each) => [each.key, write(each)])),
     sessions: {},
   };
   files.set("/data/factory/manifest.json", JSON.stringify(manifest));
