@@ -10,15 +10,15 @@
   </head>
   <body data-server="{{.Server}}" data-base="{{.Base}}" data-from="{{.From}}"{{if .Partial}} data-partial{{end}}{{if .Admin}} data-admin{{end}}>
     <div class="page console">
-      <header class="head">
-        <nav class="head-links" aria-label="Pages">
-          <a class="alone" href="/">← Servers</a>
+      <header class="console-head">
+        <nav class="console-links" aria-label="Pages">
+          <a href="/">← Servers</a>
           {{- if .Admin}}
-          <a class="alone" href="/{{.Server}}/">See what members see</a>
+          <a href="/{{.Server}}/">See what members see</a>
           {{- end}}
         </nav>
         <h1>{{.ServerName}}</h1>
-        <div id="scope" class="scope" data-part="count" data-retry>
+        <div id="scope" class="console-scope" data-part="count" data-retry>
           <p>
             <span id="count">Memories from {{.From}}.</span>
             <span id="change"></span>
@@ -32,7 +32,7 @@
       <main id="lists">
         <noscript><p>This page needs its script to show memories.</p></noscript>
 
-        <div class="tabs" role="tablist" aria-label="Lists">
+        <div class="tabs" data-wrap role="tablist" aria-label="Lists">
           <button id="tab-memories" role="tab" type="button" aria-controls="view-memories" aria-selected="true">Memories <span class="count" id="cnt-memories"></span></button>
           <button id="tab-days" role="tab" type="button" aria-controls="view-days" aria-selected="false" tabindex="-1">Days <span class="count" id="cnt-days"></span></button>
           {{- if .Admin}}
@@ -41,10 +41,10 @@
           <button id="tab-question" role="tab" type="button" aria-controls="view-question" aria-selected="false" tabindex="-1">Try a question</button>
         </div>
 
-        <p id="hint" class="hint quiet">Finds each memory that has these letters.</p>
+        <p id="hint" class="tools-hint">Finds each memory that has these letters.</p>
 
         <div id="tools" class="tools">
-          <div id="choices" class="choices">
+          <div id="choices" class="tools-choices">
             <label class="field">
               <span>Channel</span>
               <select id="channel-select">
@@ -61,14 +61,14 @@
               </select>
             </label>
           </div>
-          <div class="find">
-            <form id="search-form">
+          <div class="tools-find">
+            <form id="search-form" class="tools-search">
               <div class="field">
                 <input id="q" type="search" maxlength="200" placeholder="Search these memories" aria-label="Search these memories" aria-describedby="hint" />
               </div>
             </form>
-            <div class="line">
-              <p id="readout" class="readout" role="status" tabindex="-1"></p>
+            <div class="tools-line">
+              <p id="readout" class="readout" data-bounded role="status" tabindex="-1"></p>
               <button id="further" class="btn" type="button" hidden>Look further</button>
               <button id="all-memories" class="btn" type="button" hidden>All memories</button>
             </div>
@@ -97,7 +97,7 @@
         {{- end}}
         <div id="view-question" role="tabpanel" aria-labelledby="tab-question" hidden>
           <p class="intro">Bosun looks up memories before it answers. See what it finds.</p>
-          <form id="question-form" class="ask">
+          <form id="question-form" class="ask field-row">
             <label class="field">
               <span>Your question</span>
               <input id="question" type="text" maxlength="200" autocomplete="off" />
@@ -113,13 +113,13 @@
             {{- end}}
           </p>
           <section class="section" data-part="answers" data-fresh="PT1H" data-retry>
-            <p id="answer" class="readout" role="status" tabindex="-1"></p>
+            <p id="answer" class="readout" data-bounded role="status" tabindex="-1"></p>
             <div class="section-body"><ul class="rows" hidden></ul></div>
           </section>
         </div>
       </main>
 
-      <footer class="footer">
+      <footer class="console-foot">
         <p>
           A new message can take some minutes to get here.
           {{- if not .Admin}} Private channels, private threads and age-restricted channels are not on this page.{{end}}
