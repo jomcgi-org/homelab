@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { act } from "react";
+import figureStyles from "virtual:blog/figure-styles";
 import inference from "virtual:blog/125b-on-a-4090";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -172,4 +174,38 @@ describe("words of the figures of the 4090 post", () => {
     },
     30000,
   );
+});
+
+describe("look of the figures of the 4090 post", () => {
+  const POSTS = "hub/src/lib/public/posts";
+  const sheets: [name: string, css: string][] = [
+    ["figures", figureStyles],
+    ...[
+      "CodeOutput",
+      "DemoDisclosure",
+      "DraftTrace",
+      "IncidentGraph",
+      "QwenReplay",
+    ].map((name): [string, string] => [
+      name,
+      readFileSync(`${POSTS}/${name}.svelte`, "utf8").match(
+        /<style>([\s\S]*)<\/style>/,
+      )![1]!,
+    ]),
+  ];
+
+  // The house check opens the page with each recording at its start. This rule
+  // holds the later parts of a recording too.
+  it.each(sheets)("has no small text and no capitals in %s", (_name, css) => {
+    const sizes = [...css.matchAll(/font(?:-size)?:[^;]*?([\d.]+)(rem|px)/g)];
+    for (const [rule, size, unit] of sizes)
+      expect(Number(size) * (unit === "rem" ? 16 : 1), rule).toBeGreaterThan(
+        13.99,
+      );
+    expect(css).not.toMatch(/text-transform/);
+  });
+
+  it.each(sheets)("has no status colour and no pattern in %s", (_name, css) => {
+    expect(css).not.toMatch(/success|warning|error|danger|gradient/);
+  });
 });
