@@ -8,10 +8,9 @@ import {
   type MouseEvent,
 } from "react";
 import { flushSync } from "react-dom";
-import { Heading } from "@astryxdesign/core/Heading";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Shell } from "./Shell";
-import { Pages } from "./factory/Pages";
+import { PagePending, Pages } from "./factory/Pages";
 import {
   createLoader,
   factoryRoute,
@@ -34,7 +33,6 @@ import {
   type Memory,
 } from "./factory/memory";
 import { moveOf, useMoves, type Move } from "./factory/moves";
-import { OverviewPending } from "./factory/Overview";
 import { spansTransition } from "./factory/pace-events";
 import { ActionsContext, type Actions } from "./factory/parts";
 import { queryOfAddress, results } from "./factory/work";
@@ -609,8 +607,9 @@ export function FactoryPage() {
   const newest = snapshot ? newestEvent(snapshot) : undefined;
   const section = sectionOf(pathOf(request) || path);
   const story = snapshot?.story;
-  // The publisher's chart notice is for older readers; Overview and Metrics
+  // The publisher's chart notice is for older readers. Overview and Metrics
   // explain their own coverage during the transition, with or without T3 usage.
+  // Work and a project have none of the charts that the notice is about.
   const chartNotice =
     story &&
     (/^The review, speed and token charts count only the factory's own coders\. Their newest data is from \d+ [A-Za-z]+ \d{4}\.$/.test(
@@ -619,12 +618,15 @@ export function FactoryPage() {
       /^The review and speed charts and the tokens of each merged issue count only the factory's own coders\. Their newest data is from \d+ [A-Za-z]+ \d{4}\. The cache hit rate and the tokens by model also count T3 Code sessions on a workstation, to \d+ [A-Za-z]+ \d{4}\.$/.test(
         story.notice,
       ));
+  const { kind } = factoryRoute(path);
   const showNotice =
     story?.notice &&
     !(
       chartNotice &&
-      /^\/factory(?:\/metrics)?\/?$/.test(path) &&
-      spansTransition(story.charts.shippedPerWeek, newest)
+      (kind === "work" ||
+        kind === "goals" ||
+        (/^\/factory(?:\/metrics)?\/?$/.test(path) &&
+          spansTransition(story.charts.shippedPerWeek, newest)))
     );
   const page = (
     <Shell current="/factory">
@@ -646,7 +648,6 @@ export function FactoryPage() {
           )}
         </div>
         <div id="factory-content" tabIndex={-1}>
-          {showNotice && <p className="notice">{story.notice}</p>}
           {error && (
             <p role="status" className="unavailable">
               Latest snapshot not available.
@@ -665,20 +666,13 @@ export function FactoryPage() {
                 hash={hash}
               />
             </ActionsContext.Provider>
-          ) : factoryRoute(pathOf(request)).kind === undefined ? (
-            <OverviewPending>{!error && <Pending />}</OverviewPending>
           ) : (
-            <>
-              <header className="factory-lead page-lead">
-                <Heading level={1}>Factory</Heading>
-                <p className="facts commentary">
-                  A software factory: coding agents take each issue from its
-                  brief, through review, to a merged pull request.
-                </p>
-              </header>
+            <PagePending path={pathOf(request)}>
               {!error && <Pending />}
-            </>
+            </PagePending>
           )}
+          {/* It comes with the data, so nothing stands under it. */}
+          {showNotice && <p className="notice">{story.notice}</p>}
         </div>
       </div>
     </Shell>

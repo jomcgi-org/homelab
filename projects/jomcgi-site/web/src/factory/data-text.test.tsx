@@ -8,7 +8,9 @@ import {
   formatDate,
   formatDay,
   formatInstant,
+  keyIn,
   median,
+  projectName,
   weekOpen,
   sessionLabel,
   tallyCounts,
@@ -122,4 +124,30 @@ it("states days, clock times, elapsed time and the weeks after a series", () => 
   ]);
   expect(weeksAfter([{ label: "PR 1", value: 1 }], 2)).toEqual([]);
   expect(weeksAfter([], 2)).toEqual([]);
+});
+
+it("reads the name of a project from its own table only", () => {
+  expect([projectName("home"), projectName("INTSEC", "Title")]).toEqual([
+    "Homelab",
+    "Security",
+  ]);
+  for (const id of ["constructor", "__proto__", "toString"]) {
+    expect(projectName(id)).toBe(id);
+    expect(projectName(id, "A title")).toBe("A title");
+  }
+});
+
+it("takes an issue key from an address and no other text", () => {
+  const long = `DEMO-${"1".repeat(19)}`;
+  for (const key of ["DEMO-104", "A1-9", long]) expect(keyIn(key)).toBe(key);
+  for (const text of [
+    "",
+    "demo-104",
+    "DEMO-0",
+    "DEMO-104 now",
+    "DEMO-104\n",
+    " DEMO-104",
+    `${long}1`,
+  ])
+    expect(keyIn(text), text).toBeUndefined();
 });

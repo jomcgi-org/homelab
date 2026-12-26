@@ -61,14 +61,17 @@ const lines: Strokes = (part, { pen }) =>
 export const ScopeFigure = ({
   points,
   scope,
+  meaning,
 }: {
   points: BurnPoint[];
   scope: Finding;
+  /** What the two counts of the project mean. */
+  meaning: string;
 }) => (
   <Figure
     claim={<Claim {...scope} />}
     comment="A stopped issue stays in the scope."
-    source="Issues at the end of each day"
+    source={`Issues at the end of each day · ${meaning}`}
     chart={
       <div ref={useDraw<HTMLDivElement>(lines)}>
         <div

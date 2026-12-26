@@ -10,6 +10,7 @@ import type {
   State,
   Story,
 } from "../../../../factory-storyboard/schema/types";
+import contract from "../../../../factory-storyboard/schema/v1/snapshot.schema.json" with { type: "json" };
 import { validate } from "../../../../factory-storyboard/schema/validate";
 import { withLimit } from "../data-file";
 import { wayCandidates } from "./way";
@@ -36,8 +37,11 @@ const projectNames: Record<string, string> = {
   home: "Homelab",
   intsec: "Security",
 };
+/** The name of a project that this page knows with no data. */
+export const knownProject = (id: string) =>
+  lookup(projectNames, id.toLowerCase());
 export const projectName = (id: string, title?: string) =>
-  projectNames[id.toLowerCase()] ?? title ?? id;
+  knownProject(id) ?? title ?? id;
 
 export const paths = {
   work: "/factory/work",
@@ -398,6 +402,12 @@ export function factoryRoute(path: string) {
   }
   return { kind: match?.[1], id };
 }
+
+const issueKey = new RegExp(contract.definitions.issueKey.pattern);
+/** The text of an address as an issue key, when it has the form of one. A page
+ * without its data writes no other text of the address. */
+export const keyIn = (text: string): string | undefined =>
+  text.length <= 24 && issueKey.test(text) ? text : undefined;
 
 const short = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
 /** Headline figures and chart labels: one decimal place at most. */

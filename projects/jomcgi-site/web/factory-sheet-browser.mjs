@@ -33,8 +33,13 @@ after(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** Opens a page on the data of an age, and gives it to `run`. */
-async function visit(path, { width = 1360, age = "old", still = true }, run) {
+/** Opens a page on the data of an age, and gives it to `run`. With `waits` the
+ * data comes when `run` calls the function that it gets. */
+async function visit(
+  path,
+  { width = 1360, age = "old", still = true, waits = false },
+  run,
+) {
   const phone = width < 760;
   const context = await browser.newContext({
     viewport: { width, height: phone ? 844 : 900 },
@@ -44,6 +49,8 @@ async function visit(path, { width = 1360, age = "old", still = true }, run) {
   });
   try {
     const page = await context.newPage();
+    const data = Promise.withResolvers();
+    if (!waits) data.resolve();
     const refused = [];
     page.on("console", (message) => {
       if (/Content Security Policy/.test(message.text()))
@@ -54,7 +61,8 @@ async function visit(path, { width = 1360, age = "old", still = true }, run) {
     await page.route(BEACON, (route) =>
       route.fulfill({ contentType: "text/javascript", body: "" }),
     );
-    await page.route("**/data/factory/**", (route) => {
+    await page.route("**/data/factory/**", async (route) => {
+      await data.promise;
       const name = new URL(route.request().url()).pathname.slice(14);
       const body = ages[age].files.get(name);
       return route.fulfill(
@@ -64,11 +72,13 @@ async function visit(path, { width = 1360, age = "old", still = true }, run) {
       );
     });
     await page.goto(`http://127.0.0.1:${server.address().port}${path}`);
-    await page
-      .locator(".factory-bar time")
-      .first()
-      .waitFor({ state: "attached" });
-    await run(page);
+    const loaded = () =>
+      page.locator(".factory-bar time").first().waitFor({ state: "attached" });
+    if (!waits) await loaded();
+    await run(page, () => {
+      data.resolve();
+      return loaded();
+    });
     assert.deepEqual(refused, []);
   } finally {
     await context.close();
@@ -248,6 +258,47 @@ test("the arrows never put a row under the tools", async () => {
       await rest(page);
       assert.equal((await read(page)).y, y);
     });
+});
+
+test("the head of a page stands still when its data comes", async () => {
+  // The title and the first line of the page, with the box of each.
+  const head = (page) =>
+    page.evaluate(() => {
+      const title = document.querySelector("#factory-content h1");
+      const { left, top } = title.getBoundingClientRect();
+      const { fontSize, fontFamily } = getComputedStyle(title);
+      const { className, tagName } = title.parentElement;
+      return {
+        words: title.textContent,
+        left,
+        top,
+        look: [tagName, className, fontSize, fontFamily].join(" "),
+      };
+    });
+  for (const [path, before, after] of [
+    ["/factory/work", /^Work in progress$/, /^Work in progress 41$/],
+    ["/factory/issues/DEMO-90", /^DEMO-90$/, /^Move a book/],
+    // The first issue of its project has one neighbour.
+    ["/factory/issues/DEMO-1", /^DEMO-1$/, /^Show the date/],
+    ["/factory/metrics", /^Metrics$/, /^26 issues merged/],
+    ["/factory/goals/quiet-shelf", /^Project$/, /^8 of 14 issues/],
+  ])
+    for (const width of [390, 800, 1360])
+      await visit(path, { width, waits: true }, async (page, load) => {
+        await page.locator("h1", { hasText: before }).waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        const waiting = await head(page);
+        await load();
+        await page.locator("h1", { hasText: after }).waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        const loaded = await head(page);
+        assert.equal(loaded.look, waiting.look, `${path} ${width}`);
+        for (const side of ["left", "top"])
+          assert.ok(
+            Math.abs(loaded[side] - waiting[side]) <= 1,
+            `${path} ${width}: ${side} ${waiting[side]} ${loaded[side]}`,
+          );
+      });
 });
 
 test("a list that ends before the next issue gets longer under the sheet", async () => {
