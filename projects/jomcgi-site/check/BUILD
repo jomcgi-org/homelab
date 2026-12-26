@@ -4,6 +4,16 @@ load("@npm//:defs.bzl", "npm_link_all_packages")
 
 npm_link_all_packages(name = "node_modules")
 
+# How the asset server matches a path to public/_redirects.
+js_library(
+    name = "redirects",
+    srcs = [
+        "redirects.d.mts",
+        "redirects.mjs",
+    ],
+    visibility = ["//projects/jomcgi-site/web:__pkg__"],
+)
+
 js_library(
     name = "src",
     srcs = [
@@ -22,6 +32,7 @@ js_library(
         ":node_modules/parse5",
         ":node_modules/playwright-core",
         ":node_modules/undici",
+        ":redirects",
         "//projects/factory-storyboard:web_fixtures",
         "//projects/jomcgi-site/data:snapshot_inputs",
         "//projects/jomcgi-site/edge:migration_routes",

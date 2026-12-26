@@ -14,38 +14,11 @@ import { compressed, serve } from "./fixture.mjs";
 import { scopeFor } from "./scope.mjs";
 import { snapshot } from "../data/snapshot.mjs";
 import { publishHikesSummary } from "../data/hikes-page.mjs";
+import { matchRedirect, redirectRules } from "./redirects.mjs";
 
 const sources = JSON.parse(
   readFileSync(new URL("../data/sources.json", import.meta.url)),
 );
-
-// The Worker's asset server applies dist/_redirects before it serves a file:
-// a 200 rule rewrites to its target, any other status redirects. A rule's
-// trailing `/*` matches the prefix. The first matching rule wins, once.
-export function redirectRules(dist) {
-  let text;
-  try {
-    text = readFileSync(join(dist, "_redirects"), "utf8");
-  } catch {
-    return [];
-  }
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("#"))
-    .map((line) => {
-      const [from, to, status = "302"] = line.split(/\s+/);
-      return { from, to, status: Number(status) };
-    });
-}
-
-export function matchRedirect(rules, path) {
-  return rules.find((rule) =>
-    rule.from.endsWith("/*")
-      ? path.startsWith(rule.from.slice(0, -1))
-      : path === rule.from,
-  );
-}
 
 // One walk in the real snapshot format, so the hikes summary publishes.
 const FIXTURE_WALKS = JSON.stringify({

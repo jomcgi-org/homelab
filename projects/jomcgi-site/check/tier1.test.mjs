@@ -22,12 +22,8 @@ import {
   tier1,
 } from "./tier1.mjs";
 import { snapshotTrips } from "../data/trips.mjs";
-import {
-  fixtureObject,
-  matchRedirect,
-  redirectRules,
-  serveRelease,
-} from "./release-fixture.mjs";
+import { matchRedirect, redirectRules } from "./redirects.mjs";
+import { fixtureObject, serveRelease } from "./release-fixture.mjs";
 import {
   checkNotFoundCache,
   checkReleasePage,
@@ -646,6 +642,32 @@ test("the release fixture applies _redirects like the Worker's asset server", ()
     assert.equal(matchRedirect(rules, "/factoryx"), undefined);
     assert.equal(matchRedirect(rules, "/app/old/x"), undefined);
     assert.deepEqual(redirectRules(join(dist, "missing")), []);
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
+});
+
+test("a named part of a rule matches one part of a path", () => {
+  const dist = mkdtempSync(join(tmpdir(), "site-check-redirects-"));
+  try {
+    writeFileSync(
+      join(dist, "_redirects"),
+      "/a/:id /a/one 200\n/a/:id/ /a/one 200\n/v1.0/x /dot 200\n/a/* /a/ 200\n",
+    );
+    const rules = redirectRules(dist);
+    for (const [path, to] of [
+      ["/a/x", "/a/one"],
+      ["/a/x/", "/a/one"],
+      ["/a/x%2Fy", "/a/one"],
+      ["/a/x%20y", "/a/one"],
+      ["/a/", "/a/"],
+      ["/a/x/y", "/a/"],
+      ["/a/x//", "/a/"],
+      ["/v1.0/x", "/dot"],
+      ["/v1-0/x", undefined],
+      ["/a", undefined],
+    ])
+      assert.equal(matchRedirect(rules, path)?.to, to, path);
   } finally {
     rmSync(dist, { recursive: true, force: true });
   }
