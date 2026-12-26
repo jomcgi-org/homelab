@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 
+import public_schema
 from publisher import (
     _scan_inputs,
     encode,
@@ -24,6 +25,24 @@ AWS_KEY = "AKIA" + "Q3EHB5XKT7NW2ZPD"
 GCP_KEY = "AIza" + "SyD3x9QmK2vLr8TnWb5Yc7Hf1Gj4Zp6Ua0e"
 PLAIN_KEY = "8f4Kq2ZxW9" + "pLm3Tv7Rb1"
 KEY_HEADER = "-----BEGIN " + "PRIVATE KEY-----"
+
+
+ROOT = Path(__file__).parent
+
+
+@pytest.fixture
+def real_schema():
+    """The test publishes complete documents, so the schema check stays on."""
+
+
+@pytest.fixture(autouse=True)
+def small_documents(request, monkeypatch):
+    """Most tests here publish short stand-ins for the documents.
+
+    They test the scan and the storage, so the schema check is off for them.
+    """
+    if "real_schema" not in request.fixturenames:
+        monkeypatch.setattr(public_schema, "refuse_misfits", lambda bodies: None)
 
 
 def matching(word):
@@ -819,3 +838,81 @@ def test_public_turn_strips_private_fields_at_both_levels():
     assert public_turns([turn], [], matching(b"private")) == [
         dict(header, text="done", withheld=False, toolCalls=[call])
     ]
+
+
+def fixture_documents():
+    """Return the story, goals, issues and sessions of the fixtures."""
+
+    def read(path):
+        return json.loads((ROOT / "fixtures" / path).read_text())
+
+    manifest = read("manifest.json")
+    records = [
+        {key: read(path) for key, path in manifest[name].items()}
+        for name in ("goals", "issues", "sessions")
+    ]
+    return [read(manifest["story"]), *records]
+
+
+def no_scan(bodies):
+    return set()
+
+
+def test_a_cycle_that_fits_the_schema_writes_each_object(real_schema):
+    bucket = Bucket()
+    documents = fixture_documents()
+    publish(bucket, "b", bucket.now, *documents, no_scan)
+    story, *records = documents
+    bodies = [encode(story)]
+    bodies += [encode(group[key]) for group in records for key in sorted(group)]
+    keys = [f"objects/{hashlib.sha256(body).hexdigest()}.json" for body in bodies]
+    assert bucket.writes == [("put", key) for key in [*keys, "manifest.json"]]
+    assert [bucket.objects[key][0] for key in keys] == bodies
+
+
+@pytest.mark.parametrize(
+    "group, kind",
+    enumerate(["story", "goal", "issue", "session"]),
+    ids=["story", "goal", "issue", "session"],
+)
+def test_an_unknown_field_writes_nothing(real_schema, caplog, group, kind):
+    bucket = Bucket()
+    publish(bucket, "b", bucket.now, *fixture_documents(), no_scan)
+    before, bucket.writes = dict(bucket.objects), []
+    documents = fixture_documents()
+    changed = documents[group]
+    if group:
+        changed = changed[sorted(changed)[0]]
+    changed["newField"] = "words that stay private"
+    caplog.clear()
+    with pytest.raises(ValueError) as error:
+        publish(bucket, "b", bucket.now, *documents, no_scan)
+    # The manifest of the cycle before is still the newest one.
+    assert (bucket.writes, bucket.objects) == ([], before)
+    assert str(error.value) == (
+        f"1 of 11 objects do not fit the public schema ({kind} 1), first rule "
+        f"#/definitions/{kind}/additionalProperties: this cycle publishes nothing"
+    )
+    assert error.value.__context__ is None and not caplog.messages
+
+
+def test_a_manifest_that_does_not_fit_writes_nothing(real_schema):
+    bucket = Bucket()
+    story, goals, issues, sessions = fixture_documents()
+    issues["words that stay private"] = issues.pop(sorted(issues)[0])
+    with pytest.raises(ValueError) as error:
+        publish(bucket, "b", bucket.now, story, goals, issues, sessions, no_scan)
+    assert bucket.writes == []
+    assert "(manifest 1), first rule #/definitions/issueKey/pattern:" in str(
+        error.value
+    )
+    assert "private" not in str(error.value)
+
+
+def test_the_secret_scan_comes_before_the_schema_check(real_schema):
+    s3 = Mock()
+    with pytest.raises(ValueError, match="secret detected"):
+        publish(
+            s3, "b", datetime.now(UTC), {"text": "leak"}, {}, {}, {}, matching(b"leak")
+        )
+    s3.put_object.assert_not_called()
