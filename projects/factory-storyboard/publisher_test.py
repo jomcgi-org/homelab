@@ -343,13 +343,16 @@ class Bucket:
         for name, text in texts.items():
             records[name[0]][name] = {"text": text}
         for name, goal in records["g"].items():
-            goal.update(id=name, chapter=[], issueKeys=sorted(records["i"]))
+            goal.update(
+                kind="goal", id=name, chapter=[], issueKeys=sorted(records["i"])
+            )
         for name, session in records["s"].items():
-            session.update(id=name, issueKey=f"i{name[1:]}")
+            session.update(kind="session", id=name, issueKey=f"i{name[1:]}")
         for name, issue in records["i"].items():
-            issue["key"] = name
+            issue.update(kind="issue", key=name)
             issue["timeline"] = [{"kind": "session", "sessionId": f"s{name[1:]}"}]
         story = {
+            "kind": "story",
             "issues": [{"issueKey": key} for key in sorted(records["i"])],
             "narrative": [],
             "goals": [],
@@ -373,7 +376,7 @@ class Bucket:
 
 
 def key_of(text):
-    body = encode({"text": text, "id": "s1", "issueKey": "i1"})
+    body = encode({"kind": "session", "text": text, "id": "s1", "issueKey": "i1"})
     return f"objects/{hashlib.sha256(body).hexdigest()}.json"
 
 

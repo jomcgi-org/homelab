@@ -161,7 +161,7 @@ GitHub state without writing it. An issue leaves if a pull request it shows
 names a withheld issue. Without GitHub facts, each issue with a pull request
 leaves. An exemption requires an `issueToMergeHours` point for the issue.
 Each pull request it shows must have a `reviewRounds` point and both review
-and merge events on that issue. A departing issue cannot share the pull request.
+and merge events on that issue. No other issue can share the pull request.
 
 The step drops points from totals if their labels name an issue, a pull
 request or a withdrawn session. It keeps the other numbers and replaces
