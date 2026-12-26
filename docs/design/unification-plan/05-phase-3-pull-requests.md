@@ -167,6 +167,7 @@ An entry that changes a page follows the fit of that page (section 8).
 - **Tracker:** HOME-2736. A builder started on 2026-12-26. It changes no source of the kit.
 - **Built, not landed:** one commit on the branch `t3/react-callout-part`. `Callout` takes a tone, a title and one paragraph. `Part` gives a chapter or a figure the states of the kit: it takes the name of the part, the load state, a cause, a reason, a time and a retry. A test compares the kit and React in 12 states: the markup is the same except for the hidden table of a kit chart and the name of the button, and the pictures are equal in each pixel at 390 and 1360 px, light and dark. Hosted tests of the design system: 16 of 16 pass. The style of the package grows from 59,608 to 69,228 bytes.
 - **Decision of the delivery owner:** the `part` piece brings the kit names `key` and `timeline`, and four Factory files of the site use these names for their own elements. The builder proposed to narrow `kit-classes.test.tsx`. The test stays as it is, and the two site classes get names of their own (ruling 14). The reason: the kit rules for these names apply inside a part, and a Factory page will use `Part`. The builder renames them on top of #11028 and gives the chart of a `Part` the answers of a `Figure`. S06 lands after #11028.
+- **Ready to land after #11028:** two commits on the head of #11028. Commit 1 is the rename: `key` is `issue-key` and `timeline` is `issue-timeline`, with 12 rules before and after for the history and 1 for the key, and tests that changed only in the name that they select. Commit 2 has the two parts, and a test gives one chart in a `Part` and in a `Figure` the same 14 steps of a mouse, a finger and the keys. The style of the package grows from 62,914 to 72,809 bytes. Hosted tests of the site and of the design system: 64 of 64 pass.
 
 #### S07. Add Compare in React and finish the catalog
 - **Problem:** The plan names Compare as a shared component. No page shows all pieces in both bindings.
@@ -715,6 +716,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** The optional `state` and `id`, the slot, and the fold row in the package. The kit piece and its README get the same form.
 - **Done when:** the pictures of Work and its sheet do not change; a row with no state has no empty column; a fold works with no script; the React output equals the plain markup.
 - **Depends on:** S39, S47. **Size:** medium. **Gated:** none.
+- **Tracker:** HOME-2740. It also takes the bar of a row from S50, because both change the file of the rows. The builder of the sheet started it on 2026-12-26 at 09:24 UTC, on top of the branch of S06. The kit has the fold, the link and the line of a row already, so the kit change is the optional state and key, the place for a mark and a word of the page, and the bar. If entry 19 of phase 2 (the kit as `house-3`) lands first, this entry removes the test that holds the frozen copy against the kit.
 
 #### S50. Give React the flow, the table and the bar
 - **Problem:** The kit has `flow`, `key`, `table` and the bars of a table. The package exports none.
@@ -722,6 +724,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** `Flow`, `Key` and `Table` in the package, and the bar as a part of `Row` and `Table`.
 - **Done when:** both bindings have equal pictures at 390 and 1360 px; `Flow` refuses an edge with no verb in its types; a table with `.stack` needs a label for each cell in its types; no inline style.
 - **Depends on:** S47. **Size:** medium. **Gated:** none.
+- **Tracker:** HOME-2741. A builder started on 2026-12-26 at 09:22 UTC, on the head of #11028. It builds `Flow`, `Key` and `Table`, with the bars and the sort of a table in the render, so that a page has them with no script. The bar of a row goes to S49. The builder reports each class name of the new pieces that a sheet of the site has too, and changes no file of the site.
 
 #### S51. Give ready HTML the draw and the answer of the package
 - **Problem:** The body of a post is ready HTML from the build. A React `Figure` cannot hold it, so a post cannot draw a figure or answer a touch.
@@ -729,6 +732,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** A hook in the package, such as `useFigures(ref)`. It finds `figure.figure` and the marks with `data-mark` and `data-index`. It uses the same code as `Figure`.
 - **Done when:** a page of ready HTML and the same page in React have equal pictures; each figure draws once; with less motion nothing moves; one answer is open at a time; no inline style.
 - **Depends on:** S43 (#11028), S47. **Size:** medium. **Gated:** none.
+- **Tracker:** HOME-2742. It starts after the reviews of #11028, so that the builder of the answers is free for their findings.
 
 #### S52. Tell /homelab as a story
 - **Problem:** The page is seven lists. No sentence says why a reader should care, and three paths look like three rows of buttons.
