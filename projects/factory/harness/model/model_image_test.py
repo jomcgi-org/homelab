@@ -227,6 +227,13 @@ def test_image_python_is_the_toolchain_python(rootfs: Path) -> None:
     assert run.stdout.strip() == sys.version
 
 
+def test_image_python_has_no_debug_symbols(rootfs: Path) -> None:
+    """rules_python falls back to the archive with symbols without a warning."""
+    interpreter = _which(rootfs, _env(Path(os.environ["IMAGE_LAYOUT"])), "python3")
+    assert interpreter is not None
+    assert b".debug_info" not in interpreter.read_bytes()
+
+
 def test_factory_model_starts_in_the_image(rootfs: Path) -> None:
     env = _env(Path(os.environ["IMAGE_LAYOUT"]))
     run = _chroot(rootfs, env, "/usr/local/bin/factory-model", "--help")
