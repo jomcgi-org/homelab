@@ -159,6 +159,27 @@
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
+  :where(.spec) {
+    overflow-wrap: break-word;
+  }
+  :where(.spec > div) {
+    box-sizing: border-box;
+  }
+  :where(.spec, .spec :is(dd, p)) {
+    margin: 0;
+  }
+  :where(.spec :is(dd, p)) {
+    text-wrap: pretty;
+  }
+  :where(.spec a) {
+    color: inherit;
+    text-decoration-line: underline;
+    text-underline-offset: 3px;
+  }
+  :where(.spec a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
   .spec > div {
     display: grid;
     grid-template-columns: 6.5rem minmax(0, 1fr);
@@ -176,6 +197,25 @@
     .spec > div {
       grid-template-columns: 11rem minmax(0, 1fr);
     }
+  }
+  :where(.callout) {
+    overflow-wrap: break-word;
+  }
+  :where(.callout, .callout p) {
+    box-sizing: border-box;
+  }
+  :where(.callout p) {
+    margin: 0;
+    text-wrap: pretty;
+  }
+  :where(.callout a) {
+    color: inherit;
+    text-decoration-line: underline;
+    text-underline-offset: 3px;
+  }
+  :where(.callout a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
   .callout {
     --tone: var(--ink);
@@ -207,6 +247,10 @@
     .callout > p {
       grid-column: 2;
     }
+  }
+  :where(p.state) {
+    margin: 0;
+    text-wrap: pretty;
   }
   .state {
     --tone: var(--ink);
@@ -256,6 +300,14 @@
   .state[data-state="stopped"] {
     --mark: var(--mark-stopped);
     --tone: var(--ink2);
+  }
+  :where(.btn) {
+    box-sizing: border-box;
+    overflow-wrap: break-word;
+  }
+  :where(.btn:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
   .btn {
     display: inline-flex;

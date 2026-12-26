@@ -1,5 +1,26 @@
 /* Callout: aside.callout[data-tone="note|good|warn|bad"] >
    strong.callout-title, p. The title is the word, such as Warning. */
+/* The look that a page with base.css gives these elements too. */
+:where(.callout) {
+  overflow-wrap: break-word;
+}
+:where(.callout, .callout p) {
+  box-sizing: border-box;
+}
+:where(.callout p) {
+  margin: 0;
+  text-wrap: pretty;
+}
+:where(.callout a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.callout a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .callout {
   --tone: var(--ink);
 }

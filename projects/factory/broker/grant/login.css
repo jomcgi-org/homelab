@@ -158,6 +158,30 @@
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
+  :where(.page) {
+    box-sizing: border-box;
+    overflow-wrap: break-word;
+  }
+  :where(.page :is(h2, h3)) {
+    margin: 0;
+    text-wrap: balance;
+  }
+  :where(.section-body > :is(p, ul, ol):not([class])) {
+    box-sizing: border-box;
+    margin: 0;
+  }
+  :where(.section-body > p:not([class]), .section-body > :not([class]) > li) {
+    text-wrap: pretty;
+  }
+  :where(.section-body > :is(p, ul, ol):not([class]) a) {
+    color: inherit;
+    text-decoration-line: underline;
+    text-underline-offset: 3px;
+  }
+  :where(.section-body > :is(p, ul, ol):not([class]) a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
   .page {
     --page-pad: max(var(--gutter), (100cqi - var(--page)) / 2);
     padding: 0 var(--page-pad) calc(var(--u) * 8);
@@ -171,7 +195,7 @@
     gap: calc(var(--u) * 1) calc(var(--u) * 3);
     margin-bottom: calc(var(--u) * 4);
   }
-  h2 {
+  .page h2 {
     font-family: var(--font-display);
     font-size: var(--h2-size);
     font-weight: 600;
@@ -180,7 +204,7 @@
   .head-fact {
     color: var(--ink2);
   }
-  h3 {
+  .page h3 {
     font-size: var(--read-size);
     font-weight: 600;
     line-height: 1.35;
@@ -210,12 +234,34 @@
   .section-body > :is(ul, ol):not([class]) > li + li {
     margin-top: calc(var(--u) * 1.5);
   }
-  h1 {
+  :where(.hero) {
+    overflow-wrap: break-word;
+  }
+  :where(.hero, .kicker, .lede, .meta) {
+    box-sizing: border-box;
+  }
+  :where(.kicker, .lede, .meta, .meta dd) {
+    margin: 0;
+  }
+  :where(.kicker, .lede, .meta dd) {
+    text-wrap: pretty;
+  }
+  :where(.hero a) {
+    color: inherit;
+    text-decoration-line: underline;
+    text-underline-offset: 3px;
+  }
+  :where(.hero a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .hero h1 {
     font-family: var(--font-display);
     font-size: var(--title-size);
     font-weight: 600;
     letter-spacing: -0.01em;
     line-height: 1.1;
+    text-wrap: balance;
   }
   .kicker {
     display: flex;
@@ -246,6 +292,27 @@
     line-height: inherit;
     vertical-align: top;
   }
+  :where(.spec) {
+    overflow-wrap: break-word;
+  }
+  :where(.spec > div) {
+    box-sizing: border-box;
+  }
+  :where(.spec, .spec :is(dd, p)) {
+    margin: 0;
+  }
+  :where(.spec :is(dd, p)) {
+    text-wrap: pretty;
+  }
+  :where(.spec a) {
+    color: inherit;
+    text-decoration-line: underline;
+    text-underline-offset: 3px;
+  }
+  :where(.spec a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
   .spec > div {
     display: grid;
     grid-template-columns: 6.5rem minmax(0, 1fr);
@@ -263,6 +330,14 @@
     .spec > div {
       grid-template-columns: 11rem minmax(0, 1fr);
     }
+  }
+  :where(.btn) {
+    box-sizing: border-box;
+    overflow-wrap: break-word;
+  }
+  :where(.btn:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
   .btn {
     display: inline-flex;
@@ -334,7 +409,7 @@
   .section {
     counter-increment: section;
   }
-  h2 {
+  .page h2 {
     letter-spacing: -0.005em;
   }
   .section-head::before {
@@ -395,7 +470,7 @@
     content: "Sheet " var(--sheet) " \B7  ";
     color: var(--ink);
   }
-  h1 {
+  .hero h1 {
     grid-area: 2 / 1;
     margin-block: calc(var(--u) * 5) calc(var(--u) * 4);
   }
@@ -421,7 +496,7 @@
     .hero::before {
       grid-row: 2 / 4;
     }
-    h1 {
+    .hero h1 {
       margin: calc(var(--u) * 9) calc(var(--u) * 8) calc(var(--u) * 4) 0;
     }
     .lede {

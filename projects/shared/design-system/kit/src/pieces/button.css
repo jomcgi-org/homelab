@@ -1,5 +1,15 @@
 /* Button: button.btn or a.btn, one .primary in a view. div.actions holds a
    row of them. */
+/* The look that a page with base.css gives these elements too. */
+:where(.btn) {
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+}
+:where(.btn:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

@@ -8,6 +8,19 @@
    over the words. With whole numbers and 40 units or fewer, each unit is a
    cell, in rows of 15. Else the meter is one bar from zero. The console says
    why a meter has no drawing. */
+/* The look that a page with base.css gives these elements too. */
+:where(.meter) {
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+}
+:where(.meter-svg) {
+  box-sizing: border-box;
+}
+:where(.meter-label) {
+  margin: 0;
+  text-wrap: pretty;
+}
+
 .meter {
   /* The largest side of a cell is 32 px. */
   max-width: 482px;

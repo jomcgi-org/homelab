@@ -12,6 +12,39 @@
    More: p.more after them, when the page does not hold each item of the list.
    It says how many are not on the page, such as "8 more wait in the queue." A
    filter does not count them. */
+/* The look that a page with base.css gives these elements too. */
+:where(.rows, .more, .empty) {
+  overflow-wrap: break-word;
+}
+:where(.rows) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+:where(.row) {
+  text-wrap: pretty;
+}
+:where(.row, .row summary, .chev, .row-body, .more, .empty) {
+  box-sizing: border-box;
+}
+:where(.more, .empty) {
+  margin: 0;
+  text-wrap: pretty;
+}
+:where(.row summary:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+:where(:is(.rows, .more) a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(:is(.rows, .more) a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .section-body > .rows {
   max-width: none;
 }

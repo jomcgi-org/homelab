@@ -1,5 +1,18 @@
 /* Toggle: label.toggle > input[type="checkbox"], span. The whole label takes
    a tap. */
+/* The look that a page with base.css gives these elements too. */
+:where(.toggle) {
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+}
+:where(.toggle > input) {
+  box-sizing: border-box;
+}
+:where(.toggle > input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .toggle {
   display: inline-flex;
   align-items: center;
