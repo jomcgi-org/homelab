@@ -8,3 +8,82 @@
 .factory .record-facts .link-rows {
   margin-top: 1rem;
 }
+
+/* The way of an issue: one row of steps on one line, with the time under each
+ * name. */
+.factory .way {
+  display: flex;
+  margin: 1.25rem 0 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+.factory .way li {
+  font-size: 0.875rem;
+  line-height: 1.4;
+  position: relative;
+  display: grid;
+  flex: 1 1 auto;
+  align-content: start;
+  padding: 0.75rem 0.5rem 0 0;
+  border-top: 1px solid var(--color-border-emphasized);
+}
+/* The last step is a point and not a time, so the line ends there. */
+.factory .way li:last-child {
+  flex-grow: 0;
+  padding-right: 0;
+  border-top-color: transparent;
+}
+.factory .way li::before {
+  content: "";
+  position: absolute;
+  top: -4.5px;
+  left: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  background: var(--color-text-primary);
+}
+.factory .way li[data-open]::before {
+  background: var(--color-background-body);
+  box-shadow: inset 0 0 0 1.5px var(--color-text-primary);
+}
+.factory .way-name {
+  font-weight: 600;
+}
+.factory .way-time {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.factory .way li[data-long] .way-time {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+/* The content of the sheet. The sheet gives no space over it. */
+.factory.issue-sheet {
+  padding-block: 0.25rem 2rem;
+}
+.issue-sheet .record-facts {
+  margin-bottom: 1.75rem;
+}
+.issue-sheet .record-body {
+  gap: 2rem;
+}
+.issue-sheet .record-body h3 {
+  margin-bottom: 0.5rem;
+}
+/* The sheet has a frame, so the history needs none. */
+.issue-sheet .timeline {
+  padding: 0.5rem 0 0 0.25rem;
+  border: 0;
+}
+/* The record comes in a moment, or its blocks show that it is on its way. */
+.issue-sheet .pending {
+  padding-top: 1rem;
+  animation: sheet-wait 1ms 250ms both;
+}
+@keyframes sheet-wait {
+  from {
+    opacity: 0;
+  }
+}
