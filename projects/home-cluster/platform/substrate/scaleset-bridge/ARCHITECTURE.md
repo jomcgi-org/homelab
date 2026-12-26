@@ -11,7 +11,7 @@ flowchart LR
   GH["GitHub Actions scaleset"] -- "job demand" --> C["bazel-scaleset (ate-ci-runner)"]
   C -- "CreateActor, ResumeActor" --> API["ate API (ate-system)"]
   C -- "POST /dispatch (mTLS)" --> R["atenet-router"]
-  API --> WP["WorkerPool/bazel-rbe (4..7 across dedicated workers)"]
+  API --> WP["WorkerPool/bazel-rbe (4..6, max 3 per dedicated worker)"]
   R -- "mTLS CONNECT" --> PR["PR runner actor (untrusted)"]
   PR -- "gRPC :50051 (read-only AC, PR_SCHEDULER)" --> NL["nativelink (verified CAS + AC)<br/>2.5 GiB RAM over local PVC"]
   TR["tag-refresh CronJob"] -- "PromQL pre-flight" --> PROM["prometheus-0 :9090"]
@@ -26,7 +26,7 @@ flowchart LR
 | Component | Namespace | Source | Role | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
 | `bazel-scaleset` | `ate-system` | `deploy/application.yaml`, `deploy/values.yaml` | Consumes `oci://ghcr.io/jomcgi-org/charts/ate-ci-runner`. Spawns one single-use PR runner per job from the newest ready `bazel-rbe-t-*` tag. | GitHub Actions scaleset job messages | GitHub App private key (`bazel-runners-github-app`), ate API token (`bazel-rbe` editor), router mTLS cert |
-| `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (176 GiB `/var/lib/ate`). Keeps 4 warm pods and bursts up to 7 (`HPA` `4..7`, `runners.warmWorkers: 4`, `runners.max: 7`, `requests.memory: "7Gi"` and `requests.cpu: "1200m"` capping a 29 GiB worker at 3 pods and keeping a 45 GiB worker at 4 pods within peak RAM). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
+| `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (176 GiB `/var/lib/ate`). Keeps 4 warm pods and bursts up to 6 (`HPA` `4..6`, `runners.warmWorkers: 4`, `runners.max: 6`, `requests.memory: "7Gi"` and `requests.cpu: "2600m"` strictly capping each 11-CPU dedicated worker at 3 pods to avoid NVMe write saturation). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
 | `bazel-scaleset-ate-ci-runner-refresh` | `ate-system` | `deploy/values.yaml` (`seedRefresh`) | Reconciles `bazel-seed:main` into `bazel-rbe-gs-*` templates. Keeps the prior template until the new template has a completed tag (HOME-2537). | Registry image manifest digest | `ghcr-imagepull-secret`, `ate-client` API token |
 | `bazel-scaleset-ate-ci-runner-tag-refresh` | `ate-system` | `deploy/values.yaml` (`tagRefresh`) | Tracks `main` on a rolling `bazel-rbe-t-*` tag chain. The immutable `bazel-seed` bootstrap shim syncs `/ws` to `TARGET_REVISION` and execs `../gvisor-fork/bazel-seed-refresh/bazel-warm.sh` from the repository against writable NativeLink `:50052`, suspends asynchronously, verifies `/healthz`, and prunes old tags. | None (reads trusted `main` branch only) | `ate-client` API token, router mTLS cert |
 | `bazel-refresh-trigger` | `ate-system` | `deploy/trigger/` | Loopback-only (`127.0.0.1:8080`, zero ingress) on-demand trigger for `seedRefresh` and `tagRefresh` CronJobs via `kubectl port-forward` from `factory-node1-sessions`. Enforces single-flight and accepts zero user inputs. | None (fixed CronJob allowlist only) | `bazel-refresh-trigger` SA (`get` on the two CronJobs, `list`/`create` on `batch/jobs` in `ate-system`) |
@@ -50,10 +50,12 @@ filesystem toward kubelet eviction (HOME-2537).
 - **Bounded burst per dedicated worker.** Dedicated Bazel worker nodes mount a
   176 GiB `/var/lib/ate` loopback (`ATE_IMAGE_GIB=176`), trimmed online with
   `loop,discard` so unused blocks stay free on the host root disk.
-  `WorkerPool/bazel-rbe` requests `7Gi` memory and `1200m` CPU per pod so a
-  29 GiB worker caps at 3 pods and a 45 GiB worker hosts 4 pods. NativeLink
-  workers require agent nodes without the `bazel-rbe` label. The `bazel-rbe`
-  HPA scales from 4 to 7 pods on queue depth.
+  `WorkerPool/bazel-rbe` requests `7Gi` memory and `2600m` CPU per pod so each
+  11-CPU dedicated worker strictly caps at 3 pods (`3 * 2600m = 7800m` plus
+  base pods fits; `4 * 2600m = 10400m` exceeds allocatable CPU), preventing a
+  45 GiB worker from taking 4 concurrent 10 GiB sandboxes on one NVMe drive.
+  NativeLink workers require agent nodes without the `bazel-rbe` label. The
+  `bazel-rbe` HPA scales from 4 to 6 pods on queue depth.
 - **Eager tag pruning.** `tagRefresh.keepTags: 1` deletes superseded tags from
   Substrate and S3 immediately after the new tag passes `/healthz` (skipping
   any tag still referenced by an active actor).
@@ -70,8 +72,8 @@ filesystem toward kubelet eviction (HOME-2537).
     85% or less on dedicated non-etcd CI workers).
 - **Runner capacity.** Native `tagRefresh.coldQueue` (`ate-ci-runner` `0.7.1`)
   sums live local active runner actors in Substrate with any sibling releases
-  on the pool via Prometheus, and allows a refresh at most 5 active runners
-  (leaving at least 2 of 7 slots free). A tag older than 45 minutes or whose
+  on the pool via Prometheus, and allows a refresh at most 4 active runners
+  (leaving at least 2 of 6 slots free). A tag older than 45 minutes or whose
   snapshot sandbox runtime has drifted from active workers bypasses this busy
   gate. Busy worker pods are protected with per-atespace TTL lease annotations
   merged into `pod-deletion-cost`. `bazel-refresh-trigger` stays a separate
@@ -98,10 +100,10 @@ node:
 
 1. Grow `/var/lib/ate` on the dedicated agent node (`ATE_IMAGE_GIB=176 K3S_SERVICE=k3s-agent bash cap-ate.sh`) and label it `factory.jomcgi.dev/bazel-rbe=true`.
 2. Increase `HPA/bazel-rbe` `maxReplicas` in `../gvisor-fork/bazel-rbe-pool.yaml`
-   by `floor((allocatable_ram - 6 GiB) / 7 GiB)` per added worker node.
+   by `min(floor((allocatable_ram - 6 GiB) / 7 GiB), 3)` per added worker node.
 3. Increase `runners.max` in `deploy/values.yaml` by the same amount.
-4. Keep `runners.perWorker: 1` and `requests.memory: "7Gi"` so each actor has
-   its own worker pod and each node stays within RAM and `/var/lib/ate` bounds.
+4. Keep `runners.perWorker: 1`, `requests.cpu: "2600m"`, and `requests.memory: "7Gi"` so each actor has
+   its own worker pod and each node stays within CPU, RAM, and NVMe I/O bounds.
 
 ## Direction
 

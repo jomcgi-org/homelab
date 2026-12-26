@@ -63,7 +63,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
 
     assert values["runners"]["cpu"] == "4"
     assert values["runners"]["memory"] == "10Gi"
-    assert values["runners"]["max"] == 7
+    assert values["runners"]["max"] == 6
     assert values["runners"]["min"] == 4
     assert values["runners"]["perWorker"] == 1
     assert values["runners"]["warmWorkers"] == 4
@@ -105,7 +105,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert "rbe" not in values["tagRefresh"]
     assert values["tagRefresh"]["coldQueue"] == {
         "enabled": True,
-        "maxIdleRunners": 5,
+        "maxIdleRunners": 4,
         "maxTagAge": "45m",
     }
     preflight = values["tagRefresh"]["preflight"]
