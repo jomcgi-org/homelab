@@ -7,7 +7,14 @@ import sys
 import yaml
 
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
-K3S_ADDONS = {"coredns", "local-path-provisioner", "metrics-server", "traefik"}
+
+# The repository of the image that k3s deploys by tag for each add-on. Each
+# add-on is a Deployment in kube-system.
+K3S_ADDONS = {
+    "coredns": "rancher/mirrored-coredns-coredns",
+    "local-path-provisioner": "rancher/local-path-provisioner",
+    "metrics-server": "rancher/mirrored-metrics-server",
+}
 
 
 def images(node):
@@ -37,18 +44,34 @@ def images(node):
                 yield from images(value)
 
 
+def audited_spec(doc):
+    """Return the spec without the image that k3s sets in an add-on's Pod."""
+    spec = doc.get("spec", {})
+    meta = doc.get("metadata", {})
+    if doc.get("kind") != "Pod" or meta.get("namespace") != "kube-system":
+        return spec
+    for owner in meta.get("ownerReferences", []):
+        # A ReplicaSet is named after its Deployment and one hash.
+        repository = K3S_ADDONS.get(owner["name"].rpartition("-")[0])
+        if owner["kind"] == "ReplicaSet" and repository:
+            containers = [
+                container
+                for container in spec["containers"]
+                if container["image"].rpartition(":")[0] != repository
+            ]
+            return {**spec, "containers": containers}
+    return spec
+
+
 def violations(doc):
     if doc.get("kind") in {"List", "PodList"}:
         for item in doc["items"]:
-            yield from violations(item)
+            # The API server leaves the kind out of the items of a PodList.
+            yield from violations({"kind": "Pod", **item})
         return
     meta = doc.get("metadata", {})
     namespace = meta.get("namespace", "")
     name = meta.get("name", "")
-    if namespace == "kube-system" and any(
-        name == addon or name.startswith(addon + "-") for addon in K3S_ADDONS
-    ):
-        return
     if doc.get("kind") == "ConfigMap" and "envoy-gateway.yaml" in doc.get("data", {}):
         config = yaml.safe_load(doc["data"]["envoy-gateway.yaml"])
         if config and config.get("kind") == "EnvoyGateway":
@@ -63,7 +86,7 @@ def violations(doc):
                 image = container.get("image", "")
                 if not DIGEST.search(image):
                     yield f"{namespace}/{name}: {role}: {image or 'missing image'}"
-    spec = doc.get("spec", {})
+    spec = audited_spec(doc)
     if (
         doc.get("apiVersion") == "postgresql.cnpg.io/v1"
         and doc.get("kind") == "Cluster"
