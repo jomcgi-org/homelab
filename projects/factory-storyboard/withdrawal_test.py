@@ -412,6 +412,20 @@ def test_a_departing_issue_can_share_a_reviewed_pull_request(place, reason):
     assert {"DEMO-102", MERGED}.isdisjoint(store.commits[0][2])
 
 
+def test_two_allowed_issues_cannot_use_the_same_review_point():
+    store = Store()
+    merged = store.documents("issues")[MERGED]
+    with store.change("issues", "DEMO-102") as issue:
+        issue["pullRequests"] = merged["pullRequests"]
+        issue["timeline"] = [
+            e for e in merged["timeline"] if e["kind"] in ("review", "merged")
+        ]
+    with store.change("story") as story:
+        story["charts"]["issueToMergeHours"].append({"label": "DEMO-102", "value": 6})
+    store.withdraw("DEMO-101", facts=[fact(900004, "DEMO-102", "DEMO-101")])
+    assert {"DEMO-102", MERGED}.isdisjoint(store.commits[0][2])
+
+
 def test_an_allowed_key_cannot_keep_a_withdrawn_issue_under_another_name():
     store = Store()
     store.manifest["issues"]["DEMO-101"] = store.manifest["issues"][MERGED]
@@ -488,6 +502,16 @@ def test_a_session_missing_from_the_manifest_leaves_the_totals_too(leaving):
     with store.change("story") as story:
         story["charts"]["tokensByModel"].append({"label": "demo-build", "value": 1})
     assert store.withdraw(leaving) == (1, int(leaving == MERGED))
+    assert "demo-build" not in strings(list(store.commits[0]))
+
+
+def test_a_session_in_the_issue_index_leaves_the_totals():
+    store = Store()
+    manifest = store.manifest
+    manifest["issues"][MERGED] = manifest["sessions"].pop("demo-build")
+    with store.change("story") as story:
+        story["charts"]["tokensByModel"].append({"label": "demo-build", "value": 1})
+    store.withdraw(MERGED)
     assert "demo-build" not in strings(list(store.commits[0]))
 
 
