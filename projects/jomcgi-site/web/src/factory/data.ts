@@ -348,6 +348,12 @@ export function newestEvent(snapshot: Snapshot): string | undefined {
       newest = updatedAt;
   return newest;
 }
+/** That day beside the words "Data to". It has its year when the year is not
+ * that of the reader. */
+export const dataDay = (at: string, now = new Date()) =>
+  new Date(at).getUTCFullYear() === now.getUTCFullYear()
+    ? formatDate(at)
+    : formatDay(at);
 /** After this time without an event, no part of a page says "now". */
 export const lateAfter = 48 * 3_600_000;
 export const isLate = (snapshot: Snapshot, now = Date.now()) =>

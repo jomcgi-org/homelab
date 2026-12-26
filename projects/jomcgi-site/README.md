@@ -292,7 +292,7 @@ with the factory fixtures and an invented forecast.
 flowchart LR
   B[Built site and fixtures] --> C[Shared page check]
   C -->|faults of today| D{Equal to house-faults.json?}
-  C -->|68 PNG files| O[Undeclared test outputs]
+  C -->|76 PNG files| O[Undeclared test outputs]
   D -->|a new fault| F[Fails: fix the page]
   D -->|a listed fault is gone| R[Fails: remove the line]
   D -->|yes| P[Passes]
@@ -315,7 +315,8 @@ that list to the file only when it lost lines. Take it from a hosted run: the
 fonts or the browser of another machine can give other heights.
 
 The page list is in [house-browser.mjs](web/house-browser.mjs). Each chapter of
-the homelab walkthrough has a line there, with its `#` address.
+the homelab walkthrough has a line there, with its `#` address. A line can also
+press a control first: Work with an issue in the sheet has one.
 `web:walkthrough_browser_test` opens each state of each chapter at 320, 390 and
 1360 px, and it allows no fault except the size of the brand link. It also
 fails when a label of the service map lies over another mark, or when the active
@@ -612,11 +613,17 @@ flowchart TD
 ```
 
 A bar with Overview, Work and Metrics stays at the top of every factory page
-([UX review](https://github.com/jomcgi-org/homelab/issues/9193)).
+([UX review](https://github.com/jomcgi-org/homelab/issues/9193)). On a phone the
+tools of Work take its place while the list scrolls. The bar says to which day
+the data goes ("Data to 6 Jun"): the day of the newest event, and not of the
+snapshot. When that event is more than 48 hours old, no page says "now".
 
 - **Overview.** The count of shipped issues, one action into the work, three
   figures, the floor and two short lists. It fits one desktop screen.
-- **Work.** One list of issues at a time. The address holds the state, the
+- **Work.** One list of issues at a time, under the count of the work in
+  progress. The states, the search, the order and a line with the count and the
+  filters in words stay in view while the list scrolls. `/` goes to the search,
+  and the up and down arrows go from row to row. The address holds the state, the
   search words, the project and the order (`?state=shipped&q=review&sort=oldest`),
   so a link, a reload and Back return to the same list. A long list shows 50
   rows and adds 50 on request.
@@ -629,8 +636,9 @@ A bar with Overview, Work and Metrics stays at the top of every factory page
   token fields (HOME-1941). Without them, the charts are empty.
 - **Project.** Its progress, its scope chart and its count for each state.
   The floor is on the Overview only and the scope chart is here only.
-- **Issue.** The state and dates, what the last review said, the pull
-  requests, the brief and the history. A panel beside the page gives the way
+- **Issue.** The state and dates, the time in each state from its events, what
+  the last review said, the pull requests, the brief and the history. A part
+  with nothing in it has no heading. A panel beside the page gives the way
   back to the list the reader came from, the issue's place in that list, the
   issues before and after in the same list, and a jump to each event.
 - **Issue sheet.** A link to an issue on a Factory page opens the same content
@@ -684,8 +692,8 @@ A label of a state is the mark and the word of the house kit, from the
 `web/src/factory/states.ts` maps each state of the story to a state of the kit.
 The data and the addresses keep the names of the story (`?state=working`).
 `web:factory_browser_test` compares the marks and the squares in Chromium.
-`web:factory_sheet_browser_test` opens and closes the issue sheet by each way,
-on invented snapshots of three ages ([factory-ages.mjs](web/factory-ages.mjs)).
+`web:factory_sheet_browser_test` opens and closes the issue sheet by each way
+and measures the tools and rows of Work, on invented snapshots of three ages ([factory-ages.mjs](web/factory-ages.mjs)).
 
 The [Factory acceptance evidence](validation/factory.md) maps each required
 case to its test and records the local commands and results.

@@ -98,6 +98,10 @@ export function tally(entries: readonly Entry[]) {
   return { counts, unread, total: entries.length };
 }
 
+/** True for an issue that is neither done nor stopped. */
+export const inProgress = ({ state }: Entry) =>
+  state !== undefined && state !== "Shipped" && state !== "Stopped";
+
 /** The name of a list of results, for the link back to it. */
 export function queryName(query: Query): string {
   if (query.words.trim()) return "Search results";

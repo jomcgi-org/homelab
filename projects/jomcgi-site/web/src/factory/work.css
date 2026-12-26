@@ -8,6 +8,17 @@
 .factory .record-facts .link-rows {
   margin-top: 1rem;
 }
+/* The whole name of a pull request, and its facts at the size of a fact. */
+.factory .record-facts .link-rows span {
+  white-space: normal;
+}
+.factory .record-facts .pull-facts {
+  font-size: 0.875rem;
+}
+/* The words that a folded part starts with are short, and all of them show. */
+.factory .fold-excerpt {
+  display: block;
+}
 
 /* The way of an issue: one row of steps on one line, with the time under each
  * name. */
@@ -86,4 +97,191 @@
   from {
     opacity: 0;
   }
+}
+
+/* Work: the count, then the tools, which stay under the bar of the Factory
+ * pages while the rows scroll. */
+.factory .work-lead {
+  margin-bottom: 0.5rem;
+}
+.factory .work-lead h1 {
+  margin-block: 0;
+}
+.factory .work-active {
+  margin-left: 0.25rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+.factory .work-lead .facts {
+  margin: 0.25rem 0 0;
+}
+.factory .work-tools {
+  position: sticky;
+  /* The height of the bar over it. */
+  top: 2rem;
+  z-index: 2;
+  display: grid;
+  gap: 0.75rem;
+  padding: 0 0 0.5rem;
+  background: var(--color-background-body);
+  border-bottom: 1px solid var(--color-border);
+  /* It covers the band of a row too. */
+  box-shadow:
+    -0.75rem 0 0 var(--color-background-body),
+    0.75rem 0 0 var(--color-background-body);
+}
+.factory .work-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+}
+.factory .work-search {
+  position: relative;
+  flex: 1 1 11rem;
+}
+.factory .work-search input {
+  font-size: 1rem;
+}
+.factory .work-key {
+  position: absolute;
+  inset: 0 0.75rem 0 auto;
+  height: max-content;
+  margin-block: auto;
+  pointer-events: none;
+}
+.factory .work-count {
+  margin: 0;
+}
+/* The rows of the package take their form from the width of this part. */
+.factory .work-results {
+  container: page / inline-size;
+}
+/* The reader chose another list. With few rows the page keeps its height, so
+ * the tools stay at their place in the window. */
+.factory .work-results[data-kept] {
+  min-height: calc(100svh - 8rem);
+  overflow-anchor: none;
+}
+/* The line under the tools is the line over the first row. */
+.factory .work-results > ul {
+  border-top: 0;
+}
+.factory .work-row {
+  position: relative;
+  isolation: isolate;
+  max-width: none;
+  border-bottom: 1px solid var(--color-border);
+}
+/* The band of a row goes past the text on each side, and so does its ring.
+ * The text of all rows and of the page keeps one edge. */
+.factory .work-row > a::after {
+  content: "";
+  position: absolute;
+  inset: 0 -0.75rem;
+  z-index: -1;
+}
+.factory .work-row > a:focus-visible {
+  outline: none;
+}
+.factory .work-row > a:focus-visible::after {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .factory .work-row > a:hover::after {
+    background: var(--color-background-muted);
+  }
+}
+/* The issue that the reader opened last. */
+.factory .work-row[aria-current] > a::after {
+  background: var(--color-background-muted);
+  box-shadow: inset 3px 0 0 var(--color-text-primary);
+}
+.factory .work-unread > a {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+  text-decoration: none;
+  color: var(--color-text-secondary);
+}
+/* The project of a row has its place: after the title where the row is one
+ * line, and after the date where it is three. The sheet shows a copy of the row
+ * while it moves, and that copy is not in the page. */
+.work-beside {
+  display: none;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+.work-under::before {
+  content: "· ";
+}
+@container page (width >= 760px) {
+  .work-beside {
+    display: inline-block;
+    margin-left: 0.5rem;
+  }
+  .work-under {
+    display: none;
+  }
+}
+@media (max-width: 40rem) {
+  .factory .work-lead h1 {
+    font-size: 1.5rem;
+  }
+  .factory .factory-bar-time {
+    display: block;
+  }
+  /* The tools of Work need the room that the bar has on a wide screen. */
+  .factory .factory-bar:has(~ * .work-tools) {
+    position: relative;
+  }
+  .factory .work-tools {
+    top: 0;
+    gap: 0.5rem;
+  }
+  .factory .work-fields > * {
+    flex-grow: 1;
+  }
+}
+/* The box of a control for a finger. */
+@media (max-width: 40rem), (pointer: coarse) {
+  .factory :is(.factory-bar, .work-tools) .astryx-tab,
+  .factory .work-fields :is(input, button),
+  .factory .records-more button,
+  .factory .timeline :is(.astryx-collapsible-trigger, .fold-link a),
+  .factory .timeline .event-heading > a,
+  .factory .record-facts .link-rows a {
+    min-height: 44px;
+  }
+  .factory .work-fields :is(.astryx-text-input, .astryx-selector) {
+    height: auto;
+    padding-block: 0;
+  }
+  .factory .session-fold > .fold-link {
+    margin-bottom: -44px;
+  }
+}
+@media (min-width: 40.01rem) and (pointer: coarse) {
+  .factory .work-tools {
+    top: 2.75rem;
+  }
+}
+/* No keyboard, no hint. */
+@media not ((hover: hover) and (pointer: fine)) {
+  .factory .work-key {
+    display: none;
+  }
+}
+/* On a window with little height the rows need the room. */
+@media (max-height: 30rem) {
+  .factory .work-tools {
+    position: static;
+  }
+}
+/* A heading inside the brief of the sheet is as large as its text. */
+.issue-sheet .brief :is(h4, h5, h6) {
+  font-family: inherit;
+  font-size: 1rem;
 }
