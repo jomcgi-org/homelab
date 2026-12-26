@@ -40,15 +40,14 @@ await withSiteBrowser(
           );
           assert.deepEqual(violations, [], label);
           if (entry === "homelab.html") {
-            // Each in-page link lands on a section that exists. The stale
-            // notice depends on the clock, so homelab.test.tsx covers it with
-            // a fake one.
-            const page_ = await page.evaluate(() => ({
-              missing: [...document.querySelectorAll(".homelab-index a")]
-                .map((link) => link.getAttribute("href").slice(1))
-                .filter((id) => !document.getElementById(id)),
-            }));
-            assert.deepEqual(page_.missing, [], `${label}: index anchors`);
+            // An old link to a section lands on it. The stale notice depends
+            // on the clock, so homelab.test.tsx covers it with a fake one.
+            const missing = await page.evaluate(() =>
+              ["fit", "containment", "method", "projects"].filter(
+                (id) => !document.getElementById(id)?.closest("main section"),
+              ),
+            );
+            assert.deepEqual(missing, [], `${label}: section anchors`);
           }
           if (entry === "scotland.html") {
             // A page with a title, running text and code. The browser of this

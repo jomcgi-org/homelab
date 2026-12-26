@@ -1,22 +1,48 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+// The frame comes first: it names the layers of Astryx, so the reset of Astryx
+// cannot win over the package.
 import { Shell } from "./Shell";
+import {
+  Callout,
+  Count,
+  Figure,
+  Flow,
+  Hero,
+  Key,
+  Mark,
+  Page,
+  Row,
+  Rows,
+  Section,
+  Stats,
+  Table,
+} from "@homelab/design-system-react";
 import {
   REPO,
   REVIEWED,
   STALE_AFTER_DAYS,
-  STATUS_LABEL,
+  allProjects,
+  claim,
+  cloudHub,
   containmentIntro,
-  groups,
-  intro,
-  layout,
+  homeCluster,
+  lede,
   limits,
   method,
+  nodes,
   paths,
   positions,
   principles,
   repoDir,
+  repoFile,
   reviewAge,
+  thisSite,
+  type PrincipleId,
+  type Project,
+  type Source,
+  type Status,
 } from "./homelab-data";
+import { Stage } from "./homelab-stage";
 import "./homelab.css";
 
 const reviewedOn = new Date(`${REVIEWED}T12:00:00Z`).toLocaleDateString(
@@ -24,12 +50,11 @@ const reviewedOn = new Date(`${REVIEWED}T12:00:00Z`).toLocaleDateString(
   { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" },
 );
 
-const PARTS = [
-  { id: "fit", label: "How it fits" },
-  { id: "containment", label: "Containing a threat" },
-  { id: "method", label: "Method" },
-  { id: "projects", label: "Projects" },
-];
+/** A count in the form of the Factory pages. Their helper comes with the reader
+ * of the Factory data, which this page does not need. */
+const number = (value: number) => value.toLocaleString("en-GB");
+const count = (value: number, noun: string) =>
+  `${number(value)} ${noun}${value === 1 ? "" : "s"}`;
 
 /** How many days old the review is, known only in the browser. The page is
  * built once and viewed later, so the age is read at view time; the built
@@ -40,143 +65,213 @@ function useReviewAge() {
   return age;
 }
 
-export function HomelabPage() {
+/** The stages in the order of the list. The retired projects have a fold. */
+const LISTED: Status[] = ["live", "moving", "not-deployed", "experiment"];
+
+const principle = (id: PrincipleId) =>
+  principles.find((each) => each.id === id)!;
+const operators = principle("operators");
+
+/** The places in the repository that state a path. */
+const Sources = ({ of }: { of: Source }) => (
+  <>
+    Source:{" "}
+    {of.map((path, i) => (
+      <Fragment key={path}>
+        {i > 0 && ", "}
+        <a href={path.endsWith(".md") ? repoFile(path) : repoDir(path)}>
+          {path}
+        </a>
+      </Fragment>
+    ))}
+  </>
+);
+
+const ProjectRow = ({
+  project,
+  tag,
+}: {
+  project: Project;
+  tag?: ReactNode;
+}) => (
+  <Row
+    href={repoDir(project.path, project.ref)}
+    tag={tag}
+    title={project.name}
+    facts={project.what}
+  />
+);
+
+export function HomelabPage({
+  projects = allProjects,
+}: {
+  projects?: readonly Project[];
+} = {}) {
   const age = useReviewAge();
+  const inStage = (status: Status) =>
+    projects.filter((project) => project.status === status);
+  const live = inStage("live").length;
+  const retired = inStage("retired");
+  const listed = LISTED.flatMap(inStage);
   return (
     <Shell current="/homelab">
-      <article className="homelab">
-        <header>
-          <h1>The homelab</h1>
-          <p className="homelab-lede commentary">{intro}</p>
-          <p className="homelab-meta">
-            Reviewed <time dateTime={REVIEWED}>{reviewedOn}</time> ·{" "}
-            <a href={REPO}>Source in the repository</a>
-          </p>
+      <article className="homelab-room">
+        <Page className="homelab" sheet="H" motion="plotted">
+          <Hero
+            kicker={{ name: "Homelab", note: "Overview" }}
+            title={
+              <>
+                <Mark>
+                  <Count>{number(nodes.servers + nodes.agents)}</Count> nodes
+                </Mark>{" "}
+                {claim}
+              </>
+            }
+            lede={lede}
+            facts={[
+              {
+                name: "Reviewed",
+                value: <time dateTime={REVIEWED}>{reviewedOn}</time>,
+              },
+            ]}
+            actions={[
+              { name: "Factory", href: "/factory" },
+              { name: "Blog", href: "/blog" },
+              { name: "Repository", href: REPO },
+            ]}
+          />
           {age !== null && age > STALE_AFTER_DAYS && (
-            <p className="homelab-stale commentary" role="note">
-              This page was last reviewed {age} days ago. Treat what it says as
-              history until it is checked again.
-            </p>
+            <div className="homelab-stale">
+              <Callout
+                tone="note"
+                title={`This page was last reviewed ${number(age)} days ago.`}
+              >
+                Treat what it says as history until it is checked again.
+              </Callout>
+            </div>
           )}
-          <nav aria-label="On this page">
-            <ul className="homelab-index">
-              {PARTS.map((part) => (
-                <li key={part.id}>
-                  <a href={`#${part.id}`}>{part.label}</a>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        </header>
-
-        <section id="fit" aria-labelledby="fit-heading">
-          <h2 id="fit-heading">How it fits</h2>
-          <dl className="homelab-layout">
-            {layout.map((part) => (
-              <div key={part.title}>
-                <dt>{part.title}</dt>
-                <dd>{part.body}</dd>
-              </div>
-            ))}
-          </dl>
-          <h3>Three paths that matter for safety</h3>
-          <div className="homelab-paths">
-            {paths.map((path) => (
-              <section key={path.id} aria-labelledby={`path-${path.id}`}>
-                <h4 id={`path-${path.id}`}>{path.title}</h4>
-                <p>{path.summary}</p>
-                <ol className="homelab-steps">
-                  {path.steps.map((step, index) => (
-                    <li key={step}>
-                      <span className="homelab-step">{step}</span>
-                      {index < path.steps.length - 1 && (
-                        <span className="homelab-arrow" aria-hidden="true" />
-                      )}
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            ))}
+          <div className="homelab-numbers">
+            <Stats
+              numbers={[
+                {
+                  name: "Nodes",
+                  value: number(nodes.servers + nodes.agents),
+                  delta: `${count(nodes.servers, "server")} and ${count(nodes.agents, "agent")}`,
+                },
+                {
+                  name: "Live projects",
+                  value: number(live),
+                  delta: `of ${number(projects.length)} listed`,
+                },
+              ]}
+            />
           </div>
-        </section>
 
-        <section id="containment" aria-labelledby="containment-heading">
-          <h2 id="containment-heading">Containing a threat</h2>
-          <p>{containmentIntro}</p>
-          <ol className="homelab-principles">
-            {principles.map((principle) => (
-              <li key={principle.id}>
-                <h3>{principle.title}</h3>
-                <p>{principle.body}</p>
-              </li>
+          <Section id="fit" title="How it fits">
+            <p>{homeCluster.body}</p>
+            {paths.map((path) => (
+              <Fragment key={path.id}>
+                <h3 className="homelab-path">{path.title}</h3>
+                <Figure
+                  claim={path.summary}
+                  comment={path.id === "visit" ? thisSite.body : undefined}
+                  source={<Sources of={path.source} />}
+                >
+                  <Flow parts={path.flow} aria-label={path.title} />
+                  <Key
+                    rows={path.principles.map(principle).map((each, i) => ({
+                      no: i + 1,
+                      part: (
+                        <>
+                          <b className="homelab-principle">{each.title}</b>{" "}
+                          {each.body}
+                        </>
+                      ),
+                    }))}
+                  />
+                </Figure>
+              </Fragment>
             ))}
-          </ol>
-          <h3>How far each position can reach</h3>
-          <p>By design. These are claims about the design, not test results.</p>
-          <dl className="homelab-positions">
-            {positions.map((position) => (
-              <div key={position.who}>
-                <dt>{position.who}</dt>
-                <dd>{position.reach}</dd>
-              </div>
-            ))}
-          </dl>
-          <h3>What this does not cover</h3>
-          <ul className="homelab-limits">
-            {limits.map((limit) => (
-              <li key={limit.text}>{limit.text}</li>
-            ))}
-          </ul>
-        </section>
+          </Section>
 
-        <section id="method" aria-labelledby="method-heading">
-          <h2 id="method-heading">Method</h2>
-          <p>{method.body}</p>
-          <p className="homelab-method">
-            {method.links.map((link, index) => (
-              <span key={link.href}>
-                {index > 0 && " · "}
-                <a href={link.href}>{link.label}</a>
-              </span>
-            ))}
-          </p>
-        </section>
+          <Section id="containment" title="Containing a threat">
+            <p>{containmentIntro}</p>
+            <Table
+              stack
+              label="How far each position can reach"
+              caption={
+                <>
+                  <b>How far each position can reach</b>{" "}
+                  <span className="homelab-by-design">
+                    By design. These are claims about the design, not test
+                    results.
+                  </span>
+                </>
+              }
+              columns={[
+                { head: "Position" },
+                {
+                  head: "Reach by design",
+                  label: "Reach by design",
+                  kind: "prose",
+                },
+              ]}
+              rows={positions.map(({ who, reach }) => ({
+                cells: [who, reach],
+              }))}
+            />
+            <h3>{operators.title}</h3>
+            <p>{operators.body}</p>
+            <Callout tone="note" title="What this does not cover">
+              {limits.map(({ text }) => text).join(" ")}
+            </Callout>
+          </Section>
 
-        <section id="projects" aria-labelledby="projects-heading">
-          <h2 id="projects-heading">Projects</h2>
-          <p>
-            Each name links to the project's directory, where its README or
-            architecture notes live.
-          </p>
-          {groups.map((group) => (
-            <section
-              key={group.title}
-              aria-labelledby={`group-${group.title.replace(/\W+/g, "-")}`}
-            >
-              <h3 id={`group-${group.title.replace(/\W+/g, "-")}`}>
-                {group.title}
-              </h3>
-              <ul className="homelab-projects">
-                {group.projects.map((project) => (
-                  <li key={project.name}>
-                    <div className="homelab-project-head">
-                      <a href={repoDir(project.path, project.ref)}>
-                        {project.name}
-                      </a>
-                      <span
-                        className="homelab-status"
-                        data-status={project.status}
-                      >
-                        {STATUS_LABEL[project.status]}
-                      </span>
-                    </div>
-                    <p>{project.what}</p>
-                  </li>
+          <Section id="method" title="Method">
+            <p>{method.body}</p>
+            <p className="homelab-method">
+              {method.links.map((link) => (
+                <a key={link.href} href={link.href}>
+                  {link.label}
+                </a>
+              ))}
+            </p>
+          </Section>
+
+          <Section
+            id="projects"
+            title={`${count(live, "live project")}, ${number(retired.length)} retired`}
+          >
+            <p>
+              Each name links to the project's directory, where its README or
+              architecture notes live.
+            </p>
+            <div className="homelab-projects">
+              <Rows label="Projects">
+                {listed.map((project) => (
+                  <ProjectRow
+                    key={project.name}
+                    project={project}
+                    tag={<Stage status={project.status} />}
+                  />
                 ))}
-              </ul>
-            </section>
-          ))}
-        </section>
+                {retired.length > 0 && (
+                  <Row
+                    tag={<Stage status="retired" />}
+                    title={count(retired.length, "retired project")}
+                  >
+                    <p>{cloudHub.body}</p>
+                    <Rows label="Retired projects">
+                      {retired.map((project) => (
+                        <ProjectRow key={project.name} project={project} />
+                      ))}
+                    </Rows>
+                  </Row>
+                )}
+              </Rows>
+            </div>
+          </Section>
+        </Page>
       </article>
     </Shell>
   );

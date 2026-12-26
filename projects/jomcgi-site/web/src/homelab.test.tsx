@@ -1,115 +1,248 @@
 import { readFileSync } from "node:fs";
+import type {
+  FlowEdge,
+  FlowGroup,
+  FlowNode,
+} from "@homelab/design-system-react";
 import { act, render, screen } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HomelabPage } from "./homelab-page";
+import { Stage } from "./homelab-stage";
 import {
   REPO,
   REVIEWED,
   STALE_AFTER_DAYS,
   STATUS_LABEL,
   allProjects,
+  claim,
   containmentIntro,
-  groups,
-  intro,
+  homeCluster,
   isStale,
   layout,
+  lede,
   limits,
   method,
+  nodes,
   paths,
   positions,
   principles,
   reviewAge,
+  type Path,
+  type Project,
+  type Status,
 } from "./homelab-data";
+import { render as prerender } from "./prerender";
 import { Root } from "./root";
 
-const mount = () =>
+const mount = (projects?: readonly Project[]) =>
   render(
     <Root>
-      <HomelabPage />
+      <HomelabPage projects={projects} />
     </Root>,
   );
+/** The part of the page with this id on its head. */
+const part = (container: Element, id: string) =>
+  container.querySelector(`#${id}`)!.closest("section")!;
+const texts = (within: Element, selector: string) =>
+  [...within.querySelectorAll(selector)].map((each) => each.textContent);
+const stages = Object.keys(STATUS_LABEL) as Status[];
 
 /** Every sentence the page prints, from its data. */
-const copy = [
-  intro,
+const sentences = [
+  claim,
+  lede,
   containmentIntro,
   method.body,
-  ...layout.flatMap((part) => [part.title, part.body]),
-  ...paths.flatMap((path) => [path.title, path.summary, ...path.steps]),
+  ...layout.map((part) => part.body),
+  ...paths.flatMap((path) => [path.title, path.summary]),
   ...principles.flatMap((principle) => [principle.title, principle.body]),
   ...positions.flatMap((position) => [position.who, position.reach]),
   ...limits.map((limit) => limit.text),
-  ...allProjects.flatMap((project) => [project.name, project.what]),
+  ...allProjects.map((project) => project.what),
+];
+/** The names of the nodes, and the verbs between them. */
+const words = ({ flow }: Path) =>
+  (flow as readonly (FlowNode | FlowEdge | FlowGroup)[]).map((step) =>
+    "verb" in step ? step.verb : "name" in step ? String(step.name) : "",
+  );
+const copy = [
+  ...sentences,
+  ...paths.flatMap(words),
+  ...allProjects.map((project) => project.name),
 ];
 
 describe("homelab page", () => {
   afterEach(() => vi.useRealTimers());
 
-  it("has one h1 and the four sections the index links to", () => {
+  it("has one h1 and the four sections of the old addresses", () => {
     const { container } = mount();
-    expect(container.querySelectorAll("h1")).toHaveLength(1);
-    const headings = [...container.querySelectorAll("main h2")].map(
-      (h) => h.textContent,
-    );
-    expect(headings).toEqual([
+    expect(texts(container, "h1")).toEqual([
+      "6 nodes at home run a software factory",
+    ]);
+    expect(texts(container, "h1 em")).toEqual(["6 nodes"]);
+    const of = (status: Status) =>
+      allProjects.filter((project) => project.status === status).length;
+    expect(texts(container, "main h2")).toEqual([
       "How it fits",
       "Containing a threat",
       "Method",
-      "Projects",
+      `${of("live")} live projects, ${of("retired")} retired`,
     ]);
-    for (const link of container.querySelectorAll(".homelab-index a")) {
-      const id = link.getAttribute("href")!.slice(1);
-      expect(container.querySelector(`#${id}`), id).toBeTruthy();
-    }
+    expect(
+      [...container.querySelectorAll("main h2")].map(({ id }) => id),
+    ).toEqual(["fit", "containment", "method", "projects"]);
+  });
+
+  it("has each sentence one time, also in the HTML of the server", () => {
+    const page = document.createElement("div");
+    page.innerHTML = prerender("homelab.html");
+    for (const root of [mount().container, page])
+      for (const text of sentences)
+        expect(root.textContent!.split(text), text).toHaveLength(2);
+  });
+
+  it("counts the nodes and the projects from the data", () => {
+    const { container } = mount();
+    const numbers = (root: Element) =>
+      [...root.querySelectorAll(".homelab-numbers dl > div")].map((each) =>
+        texts(each, "dt, dd").join(" "),
+      );
+    const live = allProjects.filter(({ status }) => status === "live").length;
+    expect(numbers(container)).toEqual([
+      "Nodes 6 3 servers and 3 agents",
+      `Live projects ${live} of ${allProjects.length} listed`,
+    ]);
+
+    const [first] = allProjects;
+    const project = (status: Status, i: number): Project => ({
+      ...{ ...first!, status },
+      ...{ name: `${status}-${i}`, path: `projects/${status}-${i}` },
+    });
+    const other = mount([
+      ...[0, 1, 2].map((i) => project("retired", i)),
+      project("experiment", 0),
+      project("not-deployed", 0),
+      project("moving", 0),
+      ...[0, 1].map((i) => project("live", i)),
+    ]).container;
+    expect(numbers(other)[1]).toBe("Live projects 2 of 8 listed");
+    const list = part(other, "projects");
+    expect(texts(list, "h2")).toEqual(["2 live projects, 3 retired"]);
+    expect(texts(list, ".row-title")).toEqual([
+      ...["live-0", "live-1", "moving-0", "not-deployed-0", "experiment-0"],
+      ...["3 retired projects", "retired-0", "retired-1", "retired-2"],
+    ]);
+  });
+
+  it("has no fold when no project is retired", () => {
+    const live = allProjects.filter(({ status }) => status === "live");
+    const list = part(mount(live).container, "projects");
+    expect(texts(list, "h2")).toEqual([
+      `${live.length} live projects, 0 retired`,
+    ]);
+    expect(list.querySelector("details")).toBeNull();
   });
 
   it("labels Trips as not deployed", () => {
-    mount();
-    const row = screen.getByRole("link", { name: "trips" }).closest("li");
-    expect(row?.querySelector(".homelab-status")?.textContent).toBe(
-      "Not deployed",
-    );
+    const { container } = mount();
+    const row = [
+      ...part(container, "projects").querySelectorAll("li > a"),
+    ].find((each) => each.querySelector(".row-title")?.textContent === "trips");
+    expect(texts(row!, ".row-tag")).toEqual(["Not deployed"]);
   });
 
   it("lists every project once, with a known status and a repository link", () => {
     const { container } = mount();
+    const list = part(container, "projects");
     const names = allProjects.map((project) => project.name);
     expect(new Set(names).size).toBe(names.length);
-    for (const group of groups)
-      expect(group.projects.length).toBeGreaterThan(0);
+    const links = [...list.querySelectorAll("li > a")];
+    expect(links).toHaveLength(names.length);
     for (const project of allProjects) {
       expect(Object.keys(STATUS_LABEL)).toContain(project.status);
       expect(project.path).toMatch(/^projects\/[a-z0-9-]+$/);
-      const link = screen.getByRole("link", { name: project.name });
+      const link = links.find(
+        (each) => texts(each, ".row-title")[0] === project.name,
+      )!;
       expect(link.getAttribute("href")).toBe(
         `${REPO}/tree/${project.ref ?? "main"}/${project.path}`,
       );
+      expect(texts(link, ".row-facts")).toEqual([project.what]);
+      // The fold says the stage of the projects in it.
+      const place = link.closest("details")?.querySelector("summary") ?? link;
+      expect(texts(place, ".row-tag")).toEqual([STATUS_LABEL[project.status]]);
+      expect(place.querySelector("svg")?.dataset.stage).toBe(project.status);
     }
-    expect(container.querySelectorAll(".homelab-status")).toHaveLength(
-      names.length,
-    );
   });
 
-  it("draws each path as an ordered list, with the arrows hidden from readers", () => {
+  it("has a mark of its own for each stage, with the word beside it", () => {
+    const drawn = stages.map((status) => {
+      const box = document.createElement("div");
+      box.innerHTML = renderToStaticMarkup(<Stage status={status} />);
+      expect(box.textContent).toBe(STATUS_LABEL[status]);
+      const mark = box.firstElementChild!;
+      expect(mark.getAttribute("aria-hidden")).toBe("true");
+      expect(mark.nextSibling?.textContent).toBe(STATUS_LABEL[status]);
+      return mark.innerHTML;
+    });
+    expect(drawn).toHaveLength(5);
+    expect(new Set(drawn).size).toBe(5);
+  });
+
+  it("draws each path as a flow, with a verb on each edge", () => {
     const { container } = mount();
-    const lists = container.querySelectorAll("ol.homelab-steps");
+    const lists = [...container.querySelectorAll("figure > ol")];
     expect(lists).toHaveLength(paths.length);
     lists.forEach((list, index) => {
-      const steps = paths[index]!.steps;
-      expect(list.querySelectorAll("li")).toHaveLength(steps.length);
-      expect(list.querySelectorAll(".homelab-arrow")).toHaveLength(
-        steps.length - 1,
+      const path = paths[index]!;
+      expect(texts(list, ".node-name, .edge")).toEqual(words(path));
+      for (const word of words(path)) expect(word).not.toBe("");
+      expect(list.querySelectorAll(".edge")).toHaveLength(
+        (words(path).length - 1) / 2,
       );
-      for (const arrow of list.querySelectorAll(".homelab-arrow"))
-        expect(arrow.getAttribute("aria-hidden")).toBe("true");
+      expect(list.querySelectorAll('[data-role="focal"]')).toHaveLength(1);
     });
   });
 
+  it("puts each principle beside a node of its flow, and one under the table", () => {
+    const { container } = mount();
+    container.querySelectorAll("figure").forEach((figure, index) => {
+      const { principles: ids } = paths[index]!;
+      const numbers = ids.map((_, i) => String(i + 1));
+      expect(texts(figure, "ol .node-no")).toEqual(numbers);
+      expect(texts(figure, "table .node-no")).toEqual(numbers);
+      expect(texts(figure, "td b")).toEqual(
+        ids.map((id) => principles.find((each) => each.id === id)!.title),
+      );
+    });
+    expect(
+      [...paths.flatMap((path) => path.principles), "operators"].sort(),
+    ).toEqual(principles.map(({ id }) => id).sort());
+    expect(
+      screen.getByRole("heading", {
+        name: "Operators get short, narrow credentials",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("shows the reach of each position in one table", () => {
+    const { container } = mount();
+    const table = part(container, "containment").querySelector("table")!;
+    expect(texts(table, "caption")).toEqual([
+      "How far each position can reach By design. These are claims about the design, not test results.",
+    ]);
+    expect(texts(table, "thead th")).toEqual(["Position", "Reach by design"]);
+    expect(texts(table, "tbody :is(th, td)")).toEqual(
+      positions.flatMap(({ who, reach }) => [who, reach]),
+    );
+  });
+
   it("states what the design does not cover", () => {
-    mount();
-    expect(screen.getByRole("heading", { name: "What this does not cover" }));
-    for (const limit of limits)
-      expect(screen.getByText(limit.text)).toBeTruthy();
+    const { container } = mount();
+    const note = part(container, "containment").querySelector("aside")!;
+    expect(texts(note, "strong")).toEqual(["What this does not cover"]);
+    for (const limit of limits) expect(note.textContent).toContain(limit.text);
   });
 
   it("claims no freshness in the built HTML, and warns after 90 days", async () => {
@@ -164,6 +297,7 @@ describe("homelab data against the repository", () => {
       ...directories.map((name) => `projects/${name}`),
     ]);
     const statements = [
+      nodes,
       ...layout,
       ...paths,
       ...principles,
@@ -178,6 +312,17 @@ describe("homelab data against the repository", () => {
     }
     for (const link of method.links)
       expect(link.href).toBe(`${REPO}/blob/main/${link.source[0]}`);
+  });
+});
+
+describe("the count of the nodes", () => {
+  it("agrees with the sentence about the home cluster", () => {
+    const word = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven"];
+    expect(homeCluster.body).toMatch(
+      new RegExp(
+        `^${word[nodes.servers]} k3s servers and ${word[nodes.agents]!.toLowerCase()} k3s agents `,
+      ),
+    );
   });
 });
 

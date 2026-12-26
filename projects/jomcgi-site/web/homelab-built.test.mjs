@@ -27,10 +27,24 @@ test("the homelab page is pre-rendered with its sections and metadata", () => {
     window.document.write(html);
     const doc = window.document;
     assert.equal(doc.querySelectorAll("h1").length, 1);
-    assert.equal(doc.querySelector("h1")?.textContent, "The homelab");
+    // The numbers of the heads are those of the page.
+    const nodes = doc.querySelector(".homelab-numbers dd")?.textContent;
+    assert.match(nodes, /^[1-9]\d*$/);
+    assert.equal(
+      doc.querySelector("h1")?.textContent,
+      `${nodes} nodes at home run a software factory`,
+    );
+    const live = doc.querySelectorAll('svg[data-stage="live"]').length;
+    const retired = doc.querySelectorAll("main details li").length;
+    assert.ok(live > 0 && retired > 0);
     assert.deepEqual(
       [...doc.querySelectorAll("main h2")].map((h) => h.textContent),
-      ["How it fits", "Containing a threat", "Method", "Projects"],
+      [
+        "How it fits",
+        "Containing a threat",
+        "Method",
+        `${live} live projects, ${retired} retired`,
+      ],
     );
     assert.equal(
       doc.querySelector("link[rel='canonical']")?.getAttribute("href"),

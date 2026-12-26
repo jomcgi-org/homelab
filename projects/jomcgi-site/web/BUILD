@@ -425,6 +425,26 @@ js_test(
     entry_point = "homelab-built.test.mjs",
 )
 
+# The first screen, the table, the marks and the controls of the built homelab
+# page, and the page with no script, in Chromium (HOME-2744).
+js_test(
+    name = "homelab_browser_test",
+    size = "medium",
+    args = ["dist"],
+    chdir = package_name(),
+    data = [
+        "preview-shots.mjs",
+        ":build",
+        ":src",
+        "//projects/shared/design-system/check",
+    ],
+    entry_point = "homelab-browser.mjs",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+)
+
 # The actual published pages, including generated diagrams, under the hosting
 # CSP in light/dark and desktop/mobile. Chromium is pinned and runs offline.
 js_test(
