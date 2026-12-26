@@ -289,7 +289,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** A React form of the unit plot in the shared package, after the contract "Unit plot" of the prototype (`showcase-src/HOOKS.md`), and its use in `web/src/factory/`. P2-24 ports the plain form later, to the same contract. The four counts become the key of the plot. Delete the square code of the grid in `factory/page.css` and the names `--factory-review` and `--factory-stopped`.
 - **Done when:** the grid is 260 px high at most at 390 px, and 130 px at 1360 px; a square is 6 px or more; a list that does not fit scrolls from its newest end; a press holds an answer, and four things release it; the keyboard reaches each square; picture check of `/factory` with 1,367 and with 20,000 issues.
 - **Depends on:** S08, S10. The thread also needs answer b3. **Parallel with:** S11 to S19. **Size:** large. Ship the bound and the hold first, and the thread second. **Gated:** none. **Collides with:** unpushed work on the public storyboard.
-- **Built:** the branch `t3/design-system-react-units`, with the kit piece `units` and the React part `UnitPlot`. The delivery owner accepted it from its pictures at 390 and 1360 px. It lands with the sheet, as group D of the kit line (track G). S42 puts it into the Overview and deletes the square code of the grid.
+- **Built:** the branch `t3/design-system-react-units`, with the kit piece `units` and the React part `UnitPlot`. The delivery owner accepted it from its pictures at 390 and 1360 px. It lands with the sheet, as group D of the kit line (track G). S42 puts it into the Overview and deletes the square code of the grid. Open after #11026: the thread from a held issue to the issues that its text names. It is in work since 2026-12-26 on the branch `t3/site-unit-thread`. The page reads the keys from the public object of the held issue, so no public field is new.
 
 ### Track C: the factory landing page
 
@@ -430,24 +430,32 @@ groups, and a group stands on the group before it:
 | --- | --- | --- |
 | A | Each piece gives its own look (HOME-2677) | #10965, commit 1 |
 | B | The draws of a Plotted page (HOME-2657) and the marker (P2-13b) | #10965, commits 2 and 3 |
-| C | The gaps of the kit and the React parts of a story page (S38) | one with D, after S45 |
-| D | The sheet (S39), the unit plot (S32) and the gaps of S47 | the branch `t3/design-system-kit-story-sheet` |
+| C | The gaps of the kit and the React parts of a story page (S38) | #11026, commit 3 |
+| D | The sheet (S39), the unit plot (S32) and the gaps of S47 | #11026, commits 4 to 6 |
 
-#10965 is in the merge queue since 04:34 UTC on 2026-12-26. Groups C and D
-are one branch, and they become one pull request of seven commits at most.
+#10965 merged at 04:56 UTC on 2026-12-26. Groups C and D are #11026, on
+`main` after the site batch (#10999, merged at 05:41 UTC). It has six
+commits: each kit commit stands with its React commit, so that the pull
+request can share a round of the merge queue with the switch of the story
+source. Its first two commits are of the site: the rename of the class
+names `prose` and `stack` (S45), and a limit of 15 seconds for a unit test
+(ruling 18 of section 6a).
 
-Groups A, B and C change the marked style block of the login page of the
-broker, of the join page of Grimoire and of the runbook pages, so each
-landing starts those three services again. Group A changed no picture of
-the three pages in 456 pairs. The marker of group B adds rules for a marked
-phrase only, and none of the three pages has one.
+Each group changes the marked style block of the login page of the broker,
+of the join page of Grimoire and of the runbook pages. A landing publishes
+a new chart for each service whose image holds the kit. #10965 published
+five: Bosun, the factory, the two Grimoire web apps and the site. So those
+services start again, and not only the three server pages. Group A changed
+no picture of the three pages in 456 pairs. The marker of group B adds
+rules for a marked phrase only, and none of the three pages has one.
 
-**The fit base.** S40, S41 and S42 are in work since 2026-12-26, each on
-its own branch from `t3/site-fit-base`. That branch joins the kit line and
-the site changes (S09, S10, S19, S34 and S18), and it never merges. S09 is
-on `main`. The other four and S45 are six commits in #10999. The builders
-move their branches to `main` in one order when the parents are there:
-Work, then Metrics, then the Overview.
+**The fit chain.** S40, S41 and S42 are built. They stand in one order on
+the kit line: Work, then Metrics, then the Overview, with the head
+`a84b3989f1` of the branch `t3/site-fit-overview`. Hosted tests of the site
+and of the design system on that head: 62 of 62 pass. The 18 commits of
+the three builders become nine, three for each page, and they land as one
+pull request after #11026. S09, S10, S19, S34, S18 and S45 are on `main`.
+The branch `t3/site-fit-base` is not used any more.
 
 #### S35. Say the age of the Factory data
 - **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
@@ -494,7 +502,7 @@ Work, then Metrics, then the Overview.
 - **Changes:** The Metrics page in `web/src/factory/` on the parts of S38: the hero with the marker and three key numbers, the three chapters, "How we count" and the foot. In `DashboardChart.tsx`, `DashboardPlot.tsx` and `BurnUpPlot.tsx`: the mark of the claim takes `--data-focal` and each other mark the context grey, a lead figure is 230 px high, and a rate over the weeks is a line.
 - **Done when:** each chapter has one lead figure and one calculated line of comment; the three measures of the last 7 days stand in their chapters; a chart draws once; no chart has more than three hues; picture check of Metrics, which also joins the page check.
 - **Depends on:** S10, S38. **Parallel with:** S41. **Size:** medium. **Gated:** none.
-- **Built:** the branch `t3/site-fit-metrics`. The delivery owner accepted the page from its pictures with old and with fresh data. Choices of the builder that hold: the claim of the page is each merge since the first week; a claim about a week takes the last week that has ended, and the open week is hollow; a line that stays in the upper half has a scale from 50%, and its axis says so. The page has one `all: revert-layer` rule, because a rule of the site with no layer wins over the kit (S46). Its work found five gaps of the React parts (S47).
+- **Built:** the branch `t3/site-fit-metrics`. The delivery owner accepted the page from its pictures with old and with fresh data. Choices of the builder that hold: the claim of the page is each merge since the first week; a claim about a week takes the last week that has ended, and the open week is hollow; a line that stays in the upper half has a scale from 50%, and its axis says so. The page has one `all: revert-layer` rule, because a rule of the site with no layer wins over the kit (S46). Its work found five gaps of the React parts (S47). In the fit chain Metrics stands on Work. Its builder also fitted the plot of a project page to a phone: 230 px high, only the dates that have room, and a thousands separator.
 
 #### S41. Make Work a console with the issue sheet
 - **Problem:** A row is 112 px high on a phone, and it opens a new page.
@@ -502,7 +510,7 @@ Work, then Metrics, then the Overview.
 - **Changes:** `Work.tsx`, `Issue.tsx`, the rows of `parts.tsx` and the router of `factory-page.tsx`. The page takes the form of `showcase-src/content/real-work.html` (ruling 13 of section 6a): the head with the count of the work in progress, the state tabs with their counts, the filter bar, the readout line and the rows of the kit. A link to an issue inside Factory opens the sheet of S39 with the content of the issue page, and the arrows go to the next issue of the list. The sheet has the route of the states of the issue, with the time in each state from its timeline.
 - **Done when:** a row has the three lines of the kit row at 390 px, with a tap box of 44 px; Back closes the sheet at the same row; a reload of the address gives the page of the issue; the route agrees with the timeline; the Quiet level, with no draw; picture check of Work with a sheet open, which also joins the page check.
 - **Depends on:** S10, S39. **Parallel with:** S40. **Size:** medium. **Gated:** none.
-- **Built:** the branch `t3/site-fit-work`. The delivery owner accepted the page and its sheet from 50 pictures as a base. The tabs of the shell are 44 px high on a phone now, so their 16 entries left the list of known faults. Repairs before it lands: a row that opens a sheet gets the right chevron; the steps of a route with a time, a row without a state and the space above the content of a sheet move to the package (S47); on late data the first screen gives the date of the data once, not three times.
+- **Built:** the branch `t3/site-fit-work`. The delivery owner accepted the page and its sheet from 50 pictures as a base. The tabs of the shell are 44 px high on a phone now, so their 16 entries left the list of known faults. Done before it lands: a row that opens a sheet has the right chevron, from the package, and on late data the first screen gives the date of the data once. Open, in S47: the steps of a route with a time, a row without a state and the space above the content of a sheet move to the package.
 
 #### S42. Tell the Overview as a story
 - **Problem:** The Overview has a plain title, three numbers of equal weight and no word on how an issue gets from a brief to a merge.
@@ -510,7 +518,7 @@ Work, then Metrics, then the Overview.
 - **Changes:** The hero with the marker and the two counts, the unit plot of S32 as the proof, a figure "The way of one issue" from the timeline of the newest shipped issue, one roomy chart of merges for each week, the rows and the foot. The project page gets the same hero and its burn-up as a roomy figure.
 - **Done when:** the first screen at 390 px has the claim and the start of the plot; the way of the issue agrees with its timeline; each row and each square opens the sheet of S39; picture check of the Overview and of a project.
 - **Depends on:** S32, S38, S39. **Size:** medium. **Gated:** none.
-- **Built:** the branch `t3/site-fit-overview`. The delivery owner accepted both pages from 60 pictures as a base. Choices of the builder that hold: the way of an issue shows its real steps on a scale of time; the loader reads up to 8 shipped issues to find one with enough steps; a row of links to Work stands under the plot, because a key entry has no address. Repairs before it lands: the numbers of the hero roll; a week that is not complete is a hollow column, as on Metrics; the burn-up plot gets the Roomy height, tick labels that fit at 390 px and a thousands separator; the way of one issue shows an issue with three steps or more, or the section is absent; the trail link gets a tap box of 44 px.
+- **Built:** the branch `t3/site-fit-overview`. The delivery owner accepted both pages from 60 pictures as a base. Choices of the builder that hold: the way of an issue shows its real steps on a scale of time; the loader reads up to 8 shipped issues to find one with enough steps; a row of links to Work stands under the plot, because a key entry has no address. Each repair is done in the fit chain: the numbers of the hero roll; a week that is not complete is a hollow column, as on Metrics; the way of one issue shows an issue with three steps or more, or the section is absent; a link of the trail has a tap box of 44 px. Both pages use the parts of the package and hold no copy of them. The sentence on a merge says "a pull request that closes it", because the story will also count session work.
 
 #### S43. Let a Factory chart answer
 - **Problem:** No Metrics chart answers a touch, a pointer or a key.
@@ -518,6 +526,7 @@ Work, then Metrics, then the Overview.
 - **Changes:** The contract Scrub of the kit README for the Astryx charts of the site: a peek with a mouse, a hold with a tap or a key, a release with Escape or a press outside, and one answer for each page.
 - **Done when:** touch, mouse and keys give the numbers of the table of each chart; a press ends a draw and then gets its answer; the plot has a name for assistive technology.
 - **Depends on:** S40. **Size:** medium. **Gated:** none.
+- **In work:** since 2026-12-26 on the branch `t3/site-chart-answers`. The package gets the answers first, and the charts of the site use them. The same builder moves Metrics to the parts of S47.
 
 #### S44. Keep the last good story when a reader rejects new data
 - **Problem:** The site rejects a story with a field that its build does not know, and `/factory` and `/factory/metrics` then say "Story not available.". The copy job of the site checks only the manifest against the schema of its build, and the publisher does not check its objects against the public schema. So a new field can blank a site that runs an older chart.
@@ -532,7 +541,7 @@ Work, then Metrics, then the Overview.
 - **Changes:** The three names get a prefix of the site (ruling 14 of section 6a). A new site test follows the imports of each page: a page that loads the package fails when its sheets or its markup have a class of the kit. The sheet of the leaderboard is the one exception, until that page loads the package.
 - **Done when:** the pictures of ten Factory pages are equal before and after; with the 83 names no picture changes; the test fails on a new clash.
 - **Depends on:** nothing. Group C of the kit line lands after it. **Size:** small. **Live change:** none. **Gated:** none.
-- **Built:** the branch `t3/jomcgi-site-kit-class-names`. It lands in #10999, as commit 5. On the fixtures, 30 of 30 pictures of ten Factory pages are equal before and after. With the 83 names, 6 of 21 pictures change without the change, and none with it. The test reads the source with patterns, so it does not see a class name that a script puts together.
+- **Built:** the branch `t3/jomcgi-site-kit-class-names`. It lands in #10999, as commit 5. On the fixtures, 30 of 30 pictures of ten Factory pages are equal before and after. With the 83 names, 6 of 21 pictures change without the change, and none with it. The test reads the source with patterns, so it does not see a class name that a script puts together. A later look found two more names, `prose` and `stack`: the unit plot brings them with the table of the kit. The first check of the delivery owner read only two sheets. The rename is the first commit of #11026, and the class test fails without it.
 
 #### S46. Put the own rules of the site in a cascade layer under the kit
 - **Problem:** The rules of `site.css` and of the page sheets have no cascade layer, so each of them wins over a rule of the kit. A page on the React parts must undo the site rules on the elements of those parts. Metrics does this with one `all: revert-layer` rule.
@@ -547,7 +556,7 @@ Work, then Metrics, then the Overview.
 - **Changes:** Each repair in the package with a test, and in the kit piece where the markup changes. Metrics drops its helper and its own rules for them.
 - **Done when:** each of the five has a test in the package; Metrics has no helper and no own rule for them; the React output equals the plain markup of the kit.
 - **Depends on:** S38. The repair of the draw hook lands with S38 or before a fitted page. **Size:** medium. **Gated:** none.
-- **In work:** on the branch of groups C and D. The repair of the draw hook exists, and its five test cases fail without it. The Overview found four more gaps, and they join this entry: the roll of a number is not exported; the unit plot prints a count with no separator; there is no `Meter` part and no place for actions in `Hero`; a row that is a plain link shows the mark of a row that opens in place. A row has one of three marks: down for a row that opens in place, right for a row that opens a sheet or a page, and none for a row with no action.
+- **Built, with a part open:** the package has each part, in #11026. Open: Metrics and Work still hold their own code for these gaps. The builder of S43 moves Metrics, and the four gaps of Work stay for a later change. The repair of the draw hook exists, and its five test cases fail without it. The Overview found four more gaps, and they join this entry: the roll of a number is not exported; the unit plot prints a count with no separator; there is no `Meter` part and no place for actions in `Hero`; a row that is a plain link shows the mark of a row that opens in place. A row has one of three marks: down for a row that opens in place, right for a row that opens a sheet or a page, and none for a row with no action.
 
 ## 4. Dependencies
 
@@ -738,6 +747,15 @@ changes a look.
     names of the site, and `motion_test` holds each value equal to the kit.
     The change is in the commit of the home page in #10999, so `main`
     never has the clash.
+18. **A unit test of the site has 15 seconds (2026-12-26).** The default
+    limit of the test runner is 5 seconds. A hosted executor with much
+    load took 6.5 seconds for a test with no fault, and a check of a pull
+    request failed on it. The limit is a setting of the runner, and no
+    assertion changes. A longer limit is not a weaker check.
+19. **A text correction after the last review (2026-12-26).** When a
+    review ends with notes on texts only, the delivery owner writes the
+    corrections as one docs commit and says in the pull request that no
+    review read that commit. A change of code gets a new review.
 
 ### b. Decided by Joe
 
