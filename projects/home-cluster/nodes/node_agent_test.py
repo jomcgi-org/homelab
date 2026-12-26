@@ -62,6 +62,7 @@ def test_cap_ate_writes_drop_in_for_selected_k3s_service():
     script = (HERE / "cap-ate.sh").read_text()
     assert 'k3s_service="${K3S_SERVICE:-k3s}"' in script
     assert '"/etc/systemd/system/${k3s_service}.service.d/20-ate.conf"' in script
+    assert 'chmod 0755 "$state"' in script
 
 
 def test_bootstrap_copies_agent_config_and_joins_agents_without_internal_auth():
