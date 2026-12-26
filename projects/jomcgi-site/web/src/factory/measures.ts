@@ -16,7 +16,7 @@ import {
   type Entry,
   type Tally,
 } from "./data";
-import { missedWork } from "./pace-events";
+import { missedWork, spansTransition, transition } from "./pace-events";
 
 const day = 86_400_000;
 /** A series whose newest point is older than this is an archive. */
@@ -49,9 +49,8 @@ export function ageOf(
   return { last: new Date(last).toISOString(), old: end - last > old };
 }
 
-/** The ages of the three groups of series. The merges of each week hold every
- * issue. The reviews and the tokens can hold fewer issues, so they can end on
- * an earlier day. */
+/** Issue-level measurements can end while merge counts and weekly usage
+ * continue. Model totals have no dates. The cache series dates those uploads. */
 export function agesOf(story: Story, index: readonly Entry[], now: string) {
   const merged = new Map(
     index.map(({ issueKey, mergedAt }) => [issueKey, mergedAt]),
@@ -59,23 +58,34 @@ export function agesOf(story: Story, index: readonly Entry[], now: string) {
   const of = (points: readonly Tally[] = []) =>
     points.map(({ label }) => merged.get(label));
   const { charts } = story;
-  return {
-    merges: ageOf(
-      [...merged.values()],
-      charts.shippedPerWeek.at(-1)?.label,
-      now,
-    ),
-    reviews: ageOf(
-      of(charts.issueToMergeHours),
-      charts.firstPassReviewRate.at(-1)?.label,
-      now,
-    ),
-    tokens: ageOf(
-      of(charts.tokensPerShippedIssue),
-      charts.weeklyCacheHitRate?.at(-1)?.label,
-      now,
-    ),
-  };
+  const merges = ageOf(
+    [...merged.values()],
+    charts.shippedPerWeek.at(-1)?.label,
+    now,
+  );
+  const reviews = ageOf(
+    of(charts.issueToMergeHours),
+    charts.firstPassReviewRate.at(-1)?.label,
+    now,
+  );
+  const measured = of(charts.tokensPerShippedIssue);
+  const issueTokens = ageOf(measured, undefined, now);
+  const cacheWeek = charts.weeklyCacheHitRate?.at(-1)?.label;
+  const tokens = ageOf(measured, cacheWeek, now);
+  const ended = (age: Age) => !age.last || age.last.slice(0, 10) <= transition;
+  const retired =
+    spansTransition(charts.shippedPerWeek, merges.last) &&
+    ended(reviews) &&
+    ended(issueTokens);
+  // A weekly point for 14 Dec alone cannot distinguish the two sources.
+  const uploaded = retired && labelTime(cacheWeek) > Date.parse(transition);
+  if (retired) {
+    // These series are final even before the usual 14 days pass.
+    if (reviews.last) reviews.old = true;
+    if (issueTokens.last) issueTokens.old = true;
+    if (!uploaded && tokens.last) tokens.old = true;
+  }
+  return { merges, reviews, issueTokens, tokens, retired, uploaded };
 }
 export type Ages = ReturnType<typeof agesOf>;
 
@@ -157,7 +167,18 @@ export function pageClaim(weeks: readonly Tally[], age: Age): Claim {
 }
 
 /** What the page tells, and which of its numbers are from an archive. */
-export function pageLede({ merges, reviews, tokens }: Ages, cost: boolean) {
+export function pageLede(
+  { merges, reviews, tokens, retired, uploaded }: Ages,
+  cost: boolean,
+) {
+  if (retired) {
+    return [
+      `I retired Factory v1 on ${formatDate(transition)}. Only v1 recorded lead times${cost ? ", reviews and tokens per issue" : " and reviews"}.`,
+      uploaded && "T3 uploads add token totals and cache hit rates.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   const what = `How fast the factory works${cost ? ", what it costs" : ""} and how often it is right the first time.`;
   const on = ({ last }: Age) => formatDate(last!);
   if (merges.old) return `${what} The data stops on ${on(merges)}.`;
@@ -187,11 +208,12 @@ const leading = (numbers: readonly (KeyNumber | undefined)[]) =>
 /** One key number for each chapter that has one. */
 export function keyNumbers(story: Story, ages: Ages, now: string) {
   const { stats, charts } = story;
-  const { reviews, tokens, merges } = ages;
+  const { reviews, tokens, issueTokens, merges } = ages;
   const middle = median(charts.issueToMergeHours.map(({ value }) => value));
   const spent = median(
     (charts.tokensPerShippedIssue ?? []).map(({ value }) => value),
   );
+  const modelTokens = total(charts.tokensByModel ?? []);
   const rates = charts.firstPassReviewRate;
   const cache = charts.weeklyCacheHitRate ?? [];
   const rate = (
@@ -233,12 +255,19 @@ export function keyNumbers(story: Story, ages: Ages, now: string) {
         : undefined,
     ]),
     cost: leading([
+      ages.uploaded && modelTokens
+        ? {
+            value: formatCompact(modelTokens),
+            note: "tokens across Factory v1 and T3 sessions",
+            age: tokens,
+          }
+        : undefined,
       spent === undefined
         ? undefined
         : {
             value: formatCompact(spent),
             note: "tokens for a typical merged issue",
-            age: tokens,
+            age: issueTokens,
           },
       rate(cache, tokens, "of the input came from the cache"),
     ]),
@@ -262,7 +291,7 @@ export function mergesClaim(
   const point = points[at];
   if (!point) return undefined;
   // A comparison with a week that misses work tells of a fall that was none.
-  const compared = missedWork(points, at)
+  const compared = missedWork(points, at, age.last ?? now)
     ? ""
     : change(points, at, formatShort);
   return [
@@ -291,12 +320,13 @@ export function weeksComment(
   points: readonly Tally[],
   now: string,
   write: (value: number) => string,
+  end = now,
 ): string | undefined {
   const at = claimWeek(points, now);
   const [point, before] = [points[at], points.slice(0, at)];
   if (!point) return undefined;
   // Only the counts of merges miss work, and a rate has its own writer.
-  const missed = write === formatShort && missedWork(points, at);
+  const missed = write === formatShort && missedWork(points, at, end);
   const parts: string[] = missed ? [missed] : [];
   const name = ({ label }: Tally) => `the week of ${axisLabel(label)}`;
   if (before.length > 1) {

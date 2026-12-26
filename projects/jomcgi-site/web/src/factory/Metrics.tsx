@@ -57,7 +57,7 @@ import {
   type SideNumber,
 } from "./measures";
 import { UnreadNotice } from "./Overview";
-import { eventNotes } from "./pace-events";
+import { eventNotes, transition, transitionMark } from "./pace-events";
 import { Arrow } from "./parts";
 import { stateInText } from "./states";
 import { tally } from "./work";
@@ -81,6 +81,7 @@ function weekly(series: readonly Tally[], age: Age, now: string) {
   return {
     points,
     slots,
+    annotation: transitionMark(points, age.last),
     slotLabels: weeksAfter(points, slots - points.length),
     formatLabel: axisLabel,
     formatName: nameLabel,
@@ -224,7 +225,7 @@ export function MetricsPage({
   const now = snapshot.manifest.generatedAt;
   const { charts, stats } = story;
   const ages = agesOf(story, snapshot.index, now);
-  const { merges, reviews, tokens } = ages;
+  const { merges, reviews, issueTokens, tokens, retired, uploaded } = ages;
   const values = (points: readonly Tally[] = []) =>
     points.map(({ value }) => value);
 
@@ -243,6 +244,7 @@ export function MetricsPage({
     stats.usageUnmeasuredRuns?.value,
     "coding run",
   );
+  const usageSource = uploaded ? "Factory v1 and masked T3 totals" : runs;
   const keys = keyNumbers(story, ages, now);
   const numbers = chapters.flatMap(([id, name]): Stat[] => {
     const key = keys[id];
@@ -297,15 +299,22 @@ export function MetricsPage({
         )}
         <UnreadNotice unread={unread} />
         <Section id="speed" title="Speed" fact={dayNote(merges)}>
+          {retired && (
+            <p>
+              I switched to interactive T3 sessions on {formatDate(transition)}.
+              GitHub pull requests still show which issues merged. Lead times
+              cover Factory v1 only.
+            </p>
+          )}
           <Measure
             title="Merged per week"
             claim={mergesClaim(weeks, merges, now)}
-            comment={weeksComment(weeks, now, formatShort)}
+            comment={weeksComment(weeks, now, formatShort, merges.last)}
             source={line(
               "Merged issues by week",
               period(weeks[0]?.label, merges),
               openNote(weeks, now),
-              ...eventNotes(weeks),
+              ...eventNotes(weeks, merges.last ?? now),
             )}
             chart={
               <PlottedChart
@@ -347,9 +356,16 @@ export function MetricsPage({
         >
           {cost ? (
             <>
+              {retired && (
+                <p>
+                  {uploaded
+                    ? "I upload masked totals for T3 sessions. These update the model and cache charts. The chart per issue covers Factory v1 only."
+                    : "Factory v1 recorded tokens per issue. T3 sessions have no public token totals yet."}
+                </p>
+              )}
               <Measure
                 title="Tokens per merged issue"
-                claim={tokensClaim(spent, tokens)}
+                claim={tokensClaim(spent, issueTokens)}
                 comment={tokensComment(spent)}
                 source={line(
                   coverage(
@@ -358,7 +374,7 @@ export function MetricsPage({
                     "merged issue",
                   ) ?? plural(spent.length, "merged issue"),
                   "by tokens of the coding agents",
-                  period(undefined, tokens),
+                  period(undefined, issueTokens),
                   middleNote(spent),
                 )}
                 chart={
@@ -383,7 +399,7 @@ export function MetricsPage({
                   ])}
                   source={line(
                     "Share of input tokens by week",
-                    runs,
+                    usageSource,
                     period(cache[0]?.label, tokens),
                     openNote(cache, now),
                   )}
@@ -403,7 +419,7 @@ export function MetricsPage({
                   claim={modelsClaim(models, tokens)}
                   source={line(
                     "Tokens by model",
-                    runs,
+                    usageSource,
                     period(undefined, tokens),
                   )}
                   chart={
@@ -427,6 +443,12 @@ export function MetricsPage({
           )}
         </Section>
         <Section id="quality" title="Quality" fact={dayNote(reviews)}>
+          {retired && (
+            <p>
+              Review rounds and first-pass rates cover Factory v1. I publish no
+              transcripts or review records for T3 sessions.
+            </p>
+          )}
           <Measure
             title="First-pass review rate"
             claim={rateClaim(rates, reviews, now, [
@@ -484,8 +506,10 @@ export function MetricsPage({
           </p>
           {cost && (
             <p>
-              A token is a short piece of text that a model reads or writes. The
-              counts cover the coding agents and leave out the review agents.
+              A token is a short piece of text that a model reads or writes.{" "}
+              {uploaded
+                ? "Factory v1 counted only coding agents."
+                : "The counts cover the coding agents and leave out the review agents."}{" "}
               Input from the cache is text that the model has read before.
             </p>
           )}

@@ -60,6 +60,7 @@ import {
   type Counts,
   type Finding,
 } from "./overview-text";
+import { eras, spansTransition } from "./pace-events";
 import { kitStates, stateInText, stateWord } from "./states";
 import { useThread } from "./thread";
 import { wayCandidates, wayOf } from "./way";
@@ -260,6 +261,7 @@ export function StoryPage({
   const share = outcome(counts, age);
   const way = newestWay(snapshot);
   const pace = paceOf(story.charts.shippedPerWeek, age);
+  const transition = spansTransition(story.charts.shippedPerWeek, age.end);
   return (
     // The count is the title of the page, and the tab reads "Factory".
     <div className="overview-room" data-title="">
@@ -273,7 +275,12 @@ export function StoryPage({
               fillStats(story.headline, story.stats) || "Factory"
             )
           }
-          lede={told(story.narrative, story) || standfirst}
+          lede={
+            told(story.narrative, story) ||
+            (transition
+              ? "I retired Factory v1 on 15 Dec. It ran coding agents autonomously. I work with agents in T3 while I build Factory v2."
+              : standfirst)
+          }
           facts={[
             ...(only
               ? [
@@ -288,6 +295,7 @@ export function StoryPage({
                 ]
               : []),
             { name: "Data", value: days ?? "No issues yet" },
+            ...(transition ? eras : []),
           ]}
           actions={waysOn}
         />

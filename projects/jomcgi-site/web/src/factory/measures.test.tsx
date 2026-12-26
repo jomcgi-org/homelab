@@ -4,12 +4,14 @@ import {
   VARIANT_NOW,
   VARIANTS,
   variantFiles,
+  variantParts,
   type Variant,
 } from "../../factory-variants.mjs";
 import type { Stat, Story } from "../../../../factory-storyboard/schema/types";
 import { createLoader, type Tally } from "./data";
 import {
   ageOf,
+  agesOf,
   failureNumbers,
   hoursClaim,
   mergesClaim,
@@ -89,7 +91,17 @@ it("writes the claim of the page for old, current and no data", () => {
 it("says in the lede which numbers stop, and when", () => {
   const all = "How fast the factory works, what it costs and how often it is";
   const lede = (merges: Age, reviews: Age, tokens: Age, cost = true) =>
-    pageLede({ merges, reviews, tokens }, cost);
+    pageLede(
+      {
+        merges,
+        reviews,
+        tokens,
+        issueTokens: tokens,
+        retired: false,
+        uploaded: false,
+      },
+      cost,
+    );
   expect(lede(current, current, current)).toBe(`${all} right the first time.`);
   expect(lede(archive, archive, archive)).toBe(
     `${all} right the first time. The data stops on 12 Dec.`,
@@ -397,4 +409,92 @@ describe("the page of each age of the data", () => {
       "Change failure rate and time to restore: no data for the last 7 days.",
     ]);
   });
+});
+
+// The last v1 run falls inside the week of 14 Dec. Only the aggregates can
+// advance after that run. Keep the v1 run counts in both snapshots.
+function atRetirement(story: Story, upload: boolean) {
+  const { charts } = story;
+  const last = charts.tokensPerShippedIssue!.at(-1)!;
+  story.issues!.find(({ issueKey }) => issueKey === last.label)!.mergedAt =
+    "2026-12-15T10:00:00Z";
+  charts.firstPassReviewRate.push(...weeks([68], "2026-12-14"));
+  charts.weeklyCacheHitRate!.push(
+    ...weeks(upload ? [83, 94, 91] : [83], "2026-12-14"),
+  );
+  if (upload)
+    charts.tokensByModel = [
+      { label: "demo-model-large", value: 3e9 },
+      { label: "Not recorded", value: 1e9 },
+    ];
+  return story;
+}
+
+it.each([false, true])(
+  "dates per-issue and aggregate costs separately with T3 uploads = %s",
+  async (upload) => {
+    const { all, container } = await metrics("mixed", (story) =>
+      atRetirement(story, upload),
+    );
+    const lede = all("header .lede")[0]!;
+    expect(lede).toContain("I retired Factory v1 on 15 Dec.");
+    expect(lede).toContain(
+      "Only v1 recorded lead times, reviews and tokens per issue.",
+    );
+    expect(all(".metrics-keys dt")).toEqual([
+      "Speed",
+      upload ? "Cost" : "Cost, to 15 Dec",
+      "Quality, to 15 Dec",
+    ]);
+    expect(all(".metrics-keys .value")[1]).toBe(upload ? "4bn" : "1.2m");
+    const section = (id: string) =>
+      container.querySelector(`#${id}`)!.closest("section")!;
+    expect(section("speed").textContent).toContain(
+      "GitHub pull requests still show which issues merged",
+    );
+    expect(section("quality").textContent).toContain(
+      "transcripts or review records for T3 sessions",
+    );
+    const cost = section("cost");
+    const [issues, cache, models] = [...cost.querySelectorAll("figure")].map(
+      (figure) => figure.textContent!,
+    );
+    expect(issues).toContain("To 15 Dec, half of the merged issues used");
+    expect(issues).toContain("to 15 Dec 2026");
+    expect(all("figure .claim").at(-1)).toContain(
+      "To 15 Dec, a typical PR took",
+    );
+    if (upload) {
+      expect(lede).toContain(
+        "T3 uploads add token totals and cache hit rates.",
+      );
+      expect(cost.textContent).toContain("data to 30 Dec");
+      expect(cache).toContain(
+        "94% of the input came from the cache in the week of 21 Dec",
+      );
+      expect(models).toContain("75% of 4 billion tokens");
+      for (const aggregate of [cache, models]) {
+        expect(aggregate).toContain("masked T3 totals");
+        expect(aggregate).toContain("to 30 Dec 2026");
+        expect(aggregate).not.toMatch(/coding runs measured|to 15 Dec 2026 ·/);
+      }
+    } else {
+      expect(lede).not.toContain("T3 uploads");
+      expect(cost.textContent).toContain("data to 15 Dec");
+      for (const aggregate of [cache, models]) {
+        expect(aggregate).toContain("coding runs measured");
+        expect(aggregate).toContain("to 15 Dec 2026");
+      }
+    }
+  },
+);
+
+it("treats v1 as final before the 14-day archive threshold", () => {
+  const story = atRetirement(variantParts("mixed").story, false);
+  const ages = agesOf(story, story.issues!, "2026-12-26T12:00:00Z");
+  expect(ages.merges.old).toBe(false);
+  expect(ages.reviews.old).toBe(true);
+  expect(ages.issueTokens.old).toBe(true);
+  expect(ages.tokens.old).toBe(true);
+  expect(ages.uploaded).toBe(false);
 });

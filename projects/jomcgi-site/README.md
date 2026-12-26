@@ -622,7 +622,9 @@ snapshot. When that event is more than 48 hours old, no page says "now".
 - **Overview.** A story: the claim with its two counts, the unit plot (one
   square for each issue), what is in work, the way of one issue from its
   opening to its merge, the merges of each week, and the latest shipped issues.
-  Code makes each sentence from the data. The way is of the newest issue with
+  For weeks that span 15 Dec 2026, the title facts show the three
+  [Factory eras](https://factory-plan.jomcgi.dev/factory/issue/HOME-2748#comment-38856).
+  The way is of the newest issue with
   three steps or more; with none, that part is absent. A held square shows a line
   to the nearest 12 of the published issues that its brief, or the reason that it
   stopped, names. `web/src/factory/thread.ts` reads the keys in that text and
@@ -637,13 +639,16 @@ snapshot. When that event is more than 48 hours old, no page says "now".
 - **Metrics.** One claim, three key numbers and three chapters: Speed, Cost
   and Quality. Each chapter has one lead chart with a line of comment, and the
   title of each chart is its finding. `web/src/factory/measures.ts` writes each
-  sentence from the snapshot, and one rule there sets its tense. A series whose
-  newest point is over 14 days old is in the past tense and names its last day.
+  sentence from the snapshot. A series over 14 days old names its last day.
+  When Factory v1 retired, lead times, reviews and tokens per issue ended.
+  The pages replace the v1 chart notice with dates for each series.
+  A cache week after 15 Dec identifies masked T3 uploads. The model totals
+  have no date of their own and use the same week.
   A claim about a week is about the last week that has ended; a week that has
   not ended is hollow. A 7-day measure without data has one quiet line, never a
   zero. The last part states how "shipped" (an issue's state) and "merged" (a
-  pull request event) differ, with the counts. The token charts say how many
-  issues or runs have a measurement. The publisher sends the token fields
+  pull request event) differ, with the counts. Only v1 counts measured runs
+  and issues. The publisher sends the token fields
   (HOME-1941); without them, the chapter Cost has one quiet line.
 - **Project.** Its claim and its meter, its scope chart and its count for each
   state. The unit plot is on the Overview only and the scope chart is here only.
