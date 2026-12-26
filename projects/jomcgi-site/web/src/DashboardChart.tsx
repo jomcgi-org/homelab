@@ -11,7 +11,7 @@ const DashboardPlot = lazy(() => import("./DashboardPlot"));
 
 /** The chart of a figure: its marks, which draw once, and its table. The
  * figure around it has the claim. In a plot the table is for assistive
- * technology. With `form="rows"` the table is the chart, with a bar for each
+ * technology, and its texts are the answer to a touch, a mouse and the keys. With `form="rows"` the table is the chart, with a bar for each
  * value, because a long name has no place under a column on a phone. */
 export function PlottedChart({
   title,
@@ -27,6 +27,7 @@ export function PlottedChart({
   tall = false,
   formatValue,
   formatLabel,
+  formatName = (label) => label,
 }: {
   /** What the chart measures. It names the plot and the table. */
   title: string;
@@ -47,8 +48,10 @@ export function PlottedChart({
   /** The height of the lead figure of a chapter. */
   tall?: boolean;
   formatValue: (value: number) => string;
-  /** A shorter label for the axis. The table keeps the full label. */
+  /** A shorter label for the axis. */
   formatLabel?: (label: string) => string;
+  /** The name of a row of the table, which an answer also says. */
+  formatName?: (label: string) => string;
 }) {
   const top = maximum ?? Math.max(1, ...points.map(({ value }) => value ?? 0));
   const rows = form === "rows";
@@ -97,13 +100,18 @@ export function PlottedChart({
           <thead>
             <tr>
               <th scope="col">{category}</th>
-              <th scope="col">{unit}</th>
+              {/* A rate has no noun, so an answer names what it measures. */}
+              <th scope="col">
+                {unit === "%"
+                  ? title
+                  : `${unit.charAt(0).toUpperCase()}${unit.slice(1)}`}
+              </th>
             </tr>
           </thead>
           <tbody>
             {points.map((point, index) => (
               <tr key={index}>
-                <th scope="row">{point.label}</th>
+                <th scope="row">{formatName(point.label)}</th>
                 <td>
                   {point.value === null ? "no data" : formatValue(point.value)}
                   {rows && (

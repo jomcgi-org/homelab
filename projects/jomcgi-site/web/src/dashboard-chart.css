@@ -8,8 +8,9 @@
 .dashboard-chart-plot svg {
   overflow: visible;
 }
-/* The plot uses the page's typeface. Axis text is quiet; values are ink. */
-.dashboard-chart-plot svg text {
+/* The plot uses the page's typeface. Axis text is quiet; values are ink. The
+ * words of an answer have the look of the house kit. */
+.dashboard-chart-plot svg > :not([data-answer]) text {
   font: 0.875rem var(--font-family-body);
   fill: var(--color-text-secondary);
 }
@@ -65,6 +66,15 @@
   }
   [data-mark="point"][data-role="open"] {
     fill: var(--color-background-surface);
+    stroke: var(--color-context);
+  }
+}
+/* In an answer, a column that is not the one of the claim is grey too. */
+.dashboard-chart-plot {
+  [data-answer] rect:is([data-role="context"], [data-role="open"]) {
+    fill: var(--color-context);
+  }
+  circle[data-role="open"]:not([data-mark]) {
     stroke: var(--color-context);
   }
 }

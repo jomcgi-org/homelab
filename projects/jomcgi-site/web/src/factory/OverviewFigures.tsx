@@ -8,7 +8,7 @@ import {
 import type { BurnPoint } from "../../../../factory-storyboard/schema/types";
 import { PlottedChart } from "../DashboardChart";
 import { LazyBoundary } from "../LazyBoundary";
-import { axisLabel, elapsed, formatShort } from "./data";
+import { axisLabel, elapsed, formatDay, formatShort, nameLabel } from "./data";
 import { plural, type Finding, type Pace } from "./overview-text";
 import type { Way } from "./way";
 import { WayPlot } from "./WayPlot";
@@ -41,6 +41,7 @@ export const PaceFigure = ({ pace }: { pace: Pace }) => (
         slots={fewest}
         formatValue={formatShort}
         formatLabel={axisLabel}
+        formatName={nameLabel}
       />
     }
   />
@@ -96,8 +97,8 @@ export const ScopeFigure = ({
             </thead>
             <tbody>
               {points.map((point) => (
-                <tr key={point.date}>
-                  <th scope="row">{point.date}</th>
+                <tr key={point.date} data-at={point.date}>
+                  <th scope="row">{formatDay(point.date)}</th>
                   <td>{formatShort(point.shipped)}</td>
                   <td>{formatShort(point.total)}</td>
                 </tr>

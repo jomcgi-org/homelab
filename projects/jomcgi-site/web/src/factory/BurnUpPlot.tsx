@@ -3,16 +3,13 @@ import {
   Chart,
   ChartAxis,
   ChartGrid,
-  ChartSwatch,
   line,
-  swatchVariantForType,
   useChart,
   xPixel,
 } from "@astryxdesign/charts";
 import "@astryxdesign/charts/charts.css";
-import { HStack, VStack } from "@astryxdesign/core/Layout";
-import { Text } from "@astryxdesign/core/Text";
 import type { BurnPoint } from "../../../../factory-storyboard/schema/types";
+import { Floor } from "../DashboardPlot";
 import { axisLabel, formatShort } from "./data";
 
 /** Each line ends in a dot and its name, so the plot needs no legend. */
@@ -24,14 +21,41 @@ function EndLabels({ last }: { last: BurnPoint }) {
   const scope = Math.min(yScale(last.total), shipped - 18);
   return (
     <g className="burn-up-ends">
-      <circle cx={x} cy={yScale(last.total)} r="4" data-series="scope" />
-      <circle cx={x} cy={shipped} r="4" data-series="shipped" />
       <text x={x + 12} y={scope} dominantBaseline="middle">
         <tspan>{formatShort(last.total)}</tspan> scope
       </text>
       <text x={x + 12} y={shipped} dominantBaseline="middle">
         <tspan>{formatShort(last.shipped)}</tspan> merged
       </text>
+    </g>
+  );
+}
+
+/** The two series, in the order of the table: Merged, then Scope. */
+const series = [
+  ["shipped", "merged"],
+  ["total", "scope"],
+] as const;
+/** The place of each day on the two lines, which an answer finds. The last day
+ * has a dot. */
+function Days({ points }: { points: BurnPoint[] }) {
+  const { xScale, yScale } = useChart();
+  return (
+    <g>
+      {points.flatMap((point, i) =>
+        series.map(([key, role], k) => (
+          <circle
+            key={`${i} ${key}`}
+            data-mark={point === points.at(-1) ? "point" : "place"}
+            data-index={i}
+            data-series={k}
+            data-role={role}
+            cx={xPixel({ date: axisLabel(point.date) }, "date", xScale)}
+            cy={yScale(point[key])}
+            r={point === points.at(-1) ? 4 : 0}
+          />
+        )),
+      )}
     </g>
   );
 }
@@ -49,7 +73,6 @@ export default function BurnUpPlot({ points }: { points: BurnPoint[] }) {
           strokeWidth: 2,
           curve: "linear",
         }),
-        // One series draws the wash and its line, so the tooltip lists it once.
         area("shipped", {
           label: "Merged",
           color: "var(--color-text-primary)",
@@ -60,7 +83,12 @@ export default function BurnUpPlot({ points }: { points: BurnPoint[] }) {
       height={230}
       margin={{ right: 104, left: 44 }}
       yBaseline="auto"
-      grid={<ChartGrid horizontal tickCount={4} />}
+      grid={
+        <>
+          <ChartGrid horizontal tickCount={4} />
+          <Floor />
+        </>
+      }
       axes={
         <>
           <ChartAxis
@@ -72,29 +100,8 @@ export default function BurnUpPlot({ points }: { points: BurnPoint[] }) {
           <ChartAxis position="bottom" />
         </>
       }
-      tooltip={{
-        // The card of Astryx prints a number without its separators.
-        render: (date, values) => (
-          <VStack gap={1}>
-            <Text type="body" weight="semibold">
-              {String(date)}
-            </Text>
-            {values.map(({ key, color, type, label, value }) => (
-              <HStack key={key} gap={2} vAlign="center">
-                <ChartSwatch
-                  color={color}
-                  variant={swatchVariantForType(type)}
-                />
-                <Text type="supporting">{label}</Text>
-                <Text type="supporting" weight="semibold">
-                  {formatShort(Number(value))}
-                </Text>
-              </HStack>
-            ))}
-          </VStack>
-        ),
-      }}
     >
+      <Days points={points} />
       <EndLabels last={points.at(-1)!} />
     </Chart>
   );

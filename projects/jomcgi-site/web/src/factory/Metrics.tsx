@@ -22,6 +22,7 @@ import {
   formatInstant,
   formatShort,
   median,
+  nameLabel,
   paths,
   projectName,
   tallyCounts,
@@ -82,6 +83,7 @@ function weekly(series: readonly Tally[], age: Age, now: string) {
     slots,
     slotLabels: weeksAfter(points, slots - points.length),
     formatLabel: axisLabel,
+    formatName: nameLabel,
     focal: points.findIndex((point) => point.label === label),
     open: weekOpen(points[last]?.label, now) ? last : undefined,
   };
@@ -364,6 +366,7 @@ export function MetricsPage({
                     title="Tokens per merged issue"
                     unit="issues"
                     category="Tokens"
+                    formatName={(bin) => `${bin} tokens`}
                     form="bins"
                     tall
                     formatValue={formatShort}
@@ -462,6 +465,9 @@ export function MetricsPage({
                   title="Review rounds per PR"
                   unit="PRs"
                   category="Review rounds"
+                  formatName={(rounds) =>
+                    `${rounds} ${rounds === "1" ? "round" : "rounds"}`
+                  }
                   form="bins"
                   formatValue={formatShort}
                   {...middled(tallyCounts, rounds)}

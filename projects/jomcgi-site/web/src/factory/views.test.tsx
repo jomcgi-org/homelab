@@ -1473,11 +1473,11 @@ it("counts merged issues by their tokens and gives each model a bar on one scale
     { measured: 1500, unmeasured: 41, issues: 3 },
   );
   expect(rows("Tokens per merged issue")).toEqual([
-    ["0–0.5m", "1"],
-    ["0.5–1m", "2"],
-    ["1–2m", "0"],
-    ["2–4m", "0"],
-    ["4m+", "1"],
+    ["0–0.5m tokens", "1"],
+    ["0.5–1m tokens", "2"],
+    ["1–2m tokens", "0"],
+    ["2–4m tokens", "0"],
+    ["4m+ tokens", "1"],
   ]);
   expect(measure("Tokens per merged issue")?.textContent).toContain(
     "4 of 7 merged issues measured",
@@ -1511,10 +1511,10 @@ it("keeps the place of a week without a measured run", async () => {
     ],
   });
   expect(rows("Weekly cache hit rate")).toEqual([
-    ["Week of 2030-04-29", "0%"],
-    ["Week of 2030-05-06", "no data"],
-    ["Week of 2030-05-13", "no data"],
-    ["Week of 2030-05-20", "75%"],
+    ["Week of 29 Apr 2030", "0%"],
+    ["Week of 6 May 2030", "no data"],
+    ["Week of 13 May 2030", "no data"],
+    ["Week of 20 May 2030", "75%"],
   ]);
 });
 

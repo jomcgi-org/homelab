@@ -240,6 +240,36 @@ function Names({
   );
 }
 
+/** Where the hair of an answer stands: the foot of the plot, over its grid. */
+export function Floor() {
+  const { width, height } = useChart();
+  return <path data-mark="floor" fill="none" d={`M0 ${height}H${width}`} />;
+}
+
+/** The place of each week without a measurement. The answer says the words of
+ * its row there. An empty slot after the series has no row, and no place. */
+function Gaps({ count }: { count: number }) {
+  const { data, xScale } = useChart();
+  if (!isBandScale(xScale)) return null;
+  return (
+    <g>
+      {data
+        .slice(0, count)
+        .map(({ slot, value }, index) =>
+          value === null ? (
+            <circle
+              key={index}
+              data-mark="place"
+              fill="none"
+              data-index={index}
+              cx={(xScale(String(slot)) ?? 0) + xScale.bandwidth() / 2}
+            />
+          ) : null,
+        )}
+    </g>
+  );
+}
+
 export type PlotForm = "columns" | "bins" | "line";
 
 export default function DashboardPlot({
@@ -306,7 +336,12 @@ export default function DashboardPlot({
       height={height}
       margin={{ top: 24, right: 0, left: isLine ? 44 : 0 }}
       yDomain={[minimum, maximum]}
-      grid={isLine && <ChartGrid horizontal tickCount={ticks} />}
+      grid={
+        <>
+          {isLine && <ChartGrid horizontal tickCount={ticks} />}
+          <Floor />
+        </>
+      }
       axes={
         <>
           {isLine && (
@@ -321,6 +356,7 @@ export default function DashboardPlot({
         </>
       }
     >
+      <Gaps count={points.length} />
       {isLine && <Points focal={focal} open={open} />}
       <CapValues
         format={formatValue}
