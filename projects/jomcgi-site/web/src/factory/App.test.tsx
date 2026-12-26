@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { variantFiles } from "../../factory-variants.mjs";
 import { FactoryPage as App } from "../factory-page";
 import { render as prerender } from "../prerender";
 import { Root } from "../root";
@@ -638,4 +639,12 @@ it("sends an older link to a project's state list on to the work browser", async
       row.getAttribute("href"),
     ),
   ).toEqual(["/factory/issues/DEMO-105"]);
+});
+
+it("keeps the publisher's late notice during the transition", async () => {
+  const notice = "The newest work in this data is from 29 December 2026.";
+  mockFiles(variantFiles("mixed", (story) => ({ ...story, notice })));
+  window.history.replaceState(null, "", "/factory/metrics");
+  render(<App />);
+  expect(await screen.findByText(notice)).toBeDefined();
 });

@@ -35,6 +35,7 @@ import {
 } from "./factory/memory";
 import { moveOf, useMoves, type Move } from "./factory/moves";
 import { OverviewPending } from "./factory/Overview";
+import { spansTransition } from "./factory/pace-events";
 import { ActionsContext, type Actions } from "./factory/parts";
 import { queryOfAddress, results } from "./factory/work";
 import "./factory/page.css";
@@ -607,6 +608,21 @@ export function FactoryPage() {
 
   const newest = snapshot ? newestEvent(snapshot) : undefined;
   const section = sectionOf(pathOf(request) || path);
+  const story = snapshot?.story;
+  // The v1 publisher dates every chart from the last measured lead time.
+  // Overview and Metrics explain their own coverage during the transition.
+  const chartNotice =
+    story &&
+    /^The review, speed and token charts count only the factory's own coders\. Their newest data is from \d+ [A-Za-z]+ \d{4}\.$/.test(
+      story.notice,
+    );
+  const showNotice =
+    story?.notice &&
+    !(
+      chartNotice &&
+      /^\/factory(?:\/metrics)?\/?$/.test(path) &&
+      spansTransition(story.charts.shippedPerWeek, newest)
+    );
   const page = (
     <Shell current="/factory">
       <div className="factory" onClick={navigate} ref={factory}>
@@ -627,9 +643,7 @@ export function FactoryPage() {
           )}
         </div>
         <div id="factory-content" tabIndex={-1}>
-          {snapshot?.story?.notice && (
-            <p className="notice">{snapshot.story.notice}</p>
-          )}
+          {showNotice && <p className="notice">{story.notice}</p>}
           {error && (
             <p role="status" className="unavailable">
               Latest snapshot not available.

@@ -36,6 +36,7 @@ export const PaceFigure = ({ pace }: { pace: Pace }) => (
         form="columns"
         tall
         points={pace.points}
+        annotation={pace.annotation}
         focal={pace.focal}
         open={pace.open}
         slots={fewest}

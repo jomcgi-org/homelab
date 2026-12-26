@@ -24,6 +24,7 @@ export function PlottedChart({
   maximum,
   slots,
   slotLabels,
+  annotation,
   tall = false,
   formatValue,
   formatLabel,
@@ -45,6 +46,8 @@ export function PlottedChart({
   slots?: number;
   /** Axis labels for the empty slots after the series, in order. */
   slotLabels?: readonly string[];
+  /** A note at one slot, also read with its table row. */
+  annotation?: { index: number; text: string };
   /** The height of the lead figure of a chapter. */
   tall?: boolean;
   formatValue: (value: number) => string;
@@ -80,6 +83,7 @@ export function PlottedChart({
                 maximum={top}
                 slots={slots}
                 slotLabels={slotLabels}
+                annotation={annotation}
                 minimum={minimum}
                 form={form}
                 focal={focal}
@@ -111,7 +115,10 @@ export function PlottedChart({
           <tbody>
             {points.map((point, index) => (
               <tr key={index}>
-                <th scope="row">{formatName(point.label)}</th>
+                <th scope="row">
+                  {formatName(point.label)}
+                  {annotation?.index === index && `, ${annotation.text}`}
+                </th>
                 <td>
                   {point.value === null ? "no data" : formatValue(point.value)}
                   {rows && (

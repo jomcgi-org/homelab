@@ -123,12 +123,12 @@ it("leads the pace with the newest complete week", () => {
     rest: " merged in the week of 14 Dec",
   });
   expect(pace.comment).toBe(
-    "That week misses work: Factory v2 replaced the first version on 15 Dec.",
+    "That week misses work. I retired Factory v1 on 15 Dec.",
   );
   // The week that has not ended is hollow, and does not lead.
   expect([pace.focal, pace.open]).toEqual([1, 2]);
   expect(pace.source).toMatch(
-    / · hollow: a week that has not ended · The week of 14 Dec misses work: most of its pull requests did not name the issue that they close$/,
+    / · hollow: a week that has not ended · The week of 14 Dec misses work because most pull requests did not name the issue they closed$/,
   );
   expect(pace.fact).toBe("12 so far this week");
 

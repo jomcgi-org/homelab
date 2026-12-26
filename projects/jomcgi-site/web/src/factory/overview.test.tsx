@@ -57,7 +57,7 @@ it("tells the story in the order of the brief", async () => {
   ).toEqual(["/factory/work", "/factory/metrics"]);
   expect(texts(container.querySelectorAll("figure .comment"))).toEqual([
     expect.stringMatching(/^It took \d+ sessions? and \d+ review rounds?\.$/),
-    "The week before counts 38 and misses work: Factory v2 replaced the first version on 15 Dec.",
+    "The week before counts 38 and misses work. I retired Factory v1 on 15 Dec.",
   ]);
   // The three numbers of equal weight are gone.
   expect(container.textContent).not.toMatch(/median/i);
@@ -101,9 +101,43 @@ it.each(["old", "mixed", "fresh"] as const)(
   },
 );
 
+it("names the three eras beside the dates of the overview", async () => {
+  const { container } = await show("mixed");
+  const facts = container.querySelector("header dl")!;
+  expect(texts(facts.querySelectorAll("dt")).slice(-3)).toEqual([
+    "Factory v1",
+    "Transition",
+    "Factory v2",
+  ]);
+  expect(texts(facts.querySelectorAll("dd")).slice(-3)).toEqual([
+    "14 Nov to 15 Dec 2026",
+    "Interactive T3 sessions",
+    "Launch date TBD",
+  ]);
+  expect(container.querySelector("header")?.textContent).toContain(
+    "I retired Factory v1 on 15 Dec.",
+  );
+  expect(container.textContent).toContain(
+    "Week of 14 Dec 2026, T3 from 15 Dec",
+  );
+});
+
+it.each(["/factory", "/factory/metrics"])(
+  "keeps the 2030 fixture free of homelab history on %s",
+  async (path) => {
+    const snapshot = await fixtureSnapshot();
+    const { container } = render(<Pages snapshot={snapshot} path={path} />);
+    expect(container.textContent).toContain("2030");
+    expect(container.textContent).not.toMatch(
+      /Factory v[12]|T3|Transition|14 Dec|15 Dec/,
+    );
+  },
+);
+
 it("says nothing is now when the data has ended", async () => {
   const { all } = await show("old");
   expect(all).toContain("24 Oct to 12 Dec 2026");
+  expect(all).not.toMatch(/Factory v[12]|T3|Transition/);
   expect(heads()).toContain("In work on 12 Dec 2026");
   expect(all).toMatch(/\d+% were in work on 12 Dec 2026/);
   expect(all).toContain("hollow: the week of 7 Dec, with data to 12 Dec");
@@ -168,7 +202,7 @@ it("links each row to its issue, the newest first", async () => {
 
 it("shows the narrative of the publisher in place of its own words", async () => {
   const own = await show("fresh");
-  expect(own.all).toContain("A software factory: coding agents take an issue");
+  expect(own.all).toContain("I retired Factory v1 on 15 Dec.");
   own.container.remove();
   const told = await show("fresh", "/factory", {
     narrative: ["This month was for readers.", "It has one more week."],
@@ -176,7 +210,7 @@ it("shows the narrative of the publisher in place of its own words", async () =>
   expect(told.container.querySelector("header p + h1 + p")?.textContent).toBe(
     "This month was for readers. It has one more week.",
   );
-  expect(told.all).not.toContain("A software factory");
+  expect(told.all).not.toContain("I work with agents in T3");
 });
 
 it("lists the projects only when there are two or more", async () => {

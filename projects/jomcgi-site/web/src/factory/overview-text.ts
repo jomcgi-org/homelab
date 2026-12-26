@@ -11,7 +11,7 @@ import {
   type Snapshot,
   type Tally,
 } from "./data";
-import { eventNotes, missedWork } from "./pace-events";
+import { eventNotes, missedWork, transitionMark } from "./pace-events";
 import { stateInText } from "./states";
 import { tally } from "./work";
 
@@ -154,6 +154,7 @@ const endOfDay = (at: string) =>
 
 export interface Pace {
   points: ReturnType<typeof everyWeek>;
+  annotation?: ReturnType<typeof transitionMark>;
   /** The place of the week that the claim is about, when it has ended. */
   focal?: number;
   /** The place of a week that is not complete. */
@@ -183,15 +184,21 @@ export function paceOf(series: readonly Tally[], age: Age): Pace | undefined {
   const source = "Merged issues by week, from Monday";
   const tail = points[last]!;
   const isOpen = weekOpen(tail.label, until);
-  const pace: Pace = { points, claim, source };
+  const through = age.end ?? age.now;
+  const pace: Pace = {
+    points,
+    claim,
+    source,
+    annotation: transitionMark(points, through),
+  };
   if (isOpen) {
     pace.open = last;
     pace.source += end
       ? ` · hollow: the week of ${axisLabel(tail.label)}, with data to ${formatDate(age.end!)}`
       : " · hollow: a week that has not ended";
   }
-  pace.source = [pace.source, ...eventNotes(series)].join(" · ");
-  const missed = missedWork(points, newest < 0 ? last : newest);
+  pace.source = [pace.source, ...eventNotes(series, through)].join(" · ");
+  const missed = missedWork(points, newest < 0 ? last : newest, through);
   if (newest < 0) {
     claim.rest += end ? `, to ${end}` : " so far";
     if (missed) pace.comment = missed;

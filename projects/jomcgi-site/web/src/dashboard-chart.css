@@ -14,6 +14,10 @@
   font: 0.875rem var(--font-family-body);
   fill: var(--color-text-secondary);
 }
+.dashboard-chart-plot svg text.dashboard-chart-note {
+  font: italic 0.875rem var(--font-family-heading);
+  fill: var(--color-text-primary);
+}
 .dashboard-chart-plot svg line {
   stroke: var(--color-border);
 }

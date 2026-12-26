@@ -18,9 +18,9 @@ const weeks = (first: string, values: readonly number[]): Tally[] =>
   }));
 /** The merges of each week on 26 December 2026. */
 const TODAY = weeks("2026-11-09", [18, 127, 41, 330, 326, 2, 107]);
-const cause = "Factory v2 replaced the first version on 15 Dec.";
+const cause = "I retired Factory v1 on 15 Dec.";
 const note =
-  "The week of 14 Dec misses work: most of its pull requests did not name the issue that they close";
+  "The week of 14 Dec misses work because most pull requests did not name the issue they closed";
 
 const emDash = String.fromCharCode(0x2014);
 
@@ -53,14 +53,14 @@ describe.each([
   {
     day: "2026-12-26T12:00:00Z",
     claim: "2 issues merged in the week of 14 Dec",
-    line: `That week misses work: ${cause}`,
+    line: `That week misses work. ${cause}`,
     more: "The highest week was the week of 30 Nov, with 330. The week of 21 Dec has 107 so far.",
     caption: `hollow: a week that has not ended · ${note}`,
   },
   {
     day: "2026-12-30T12:00:00Z",
     claim: "107 issues merged in the week of 21 Dec",
-    line: `The week before counts 2 and misses work: ${cause}`,
+    line: `The week before counts 2 and misses work. ${cause}`,
     more: "The highest week was the week of 30 Nov, with 330.",
     caption: note,
   },
@@ -128,7 +128,7 @@ it("keeps the words of a pace with no event", () => {
   expect(weeksComment(points, now, formatShort)).toBe(
     "The highest week was the week of 12 Oct, with 330. The week of 2 Nov has 107 so far.",
   );
-  expect(eventNotes(points)).toEqual([]);
+  expect(eventNotes(points, now)).toEqual([]);
 
   // Two weeks after the event, only the caption has it.
   const later = "2027-01-06T12:00:00Z";
@@ -138,7 +138,7 @@ it("keeps the words of a pace with no event", () => {
   expect(
     paceOf(weeks("2026-12-14", [2, 107, 90, 4]), age(later))!.comment,
   ).toBe("The week before had 107.");
-  expect(eventNotes(weeks("2026-12-14", [2, 107]))).toEqual([note]);
+  expect(eventNotes(weeks("2026-12-14", [2, 107]), later)).toEqual([note]);
 });
 
 it("does not give the words of the merges to a rate", () => {
@@ -158,18 +158,31 @@ it("does not give the words of the merges to a rate", () => {
 it("gives no count to a week that has no point", () => {
   const points = weeks("2026-12-07", [326, 2, 107]).filter((_, i) => i !== 1);
   const now = "2026-12-30T12:00:00Z";
-  const line = `The week before misses work: ${cause}`;
+  const line = `The week before misses work. ${cause}`;
   expect(paceOf(points, age(now))!.comment).toBe(line);
   expect(weeksComment(points, now, formatShort)).toMatch(
     new RegExp(`^${line}`),
   );
-  expect(eventNotes(points)).toEqual([note]);
+  expect(eventNotes(points, now)).toEqual([note]);
 });
 
 it("keeps the last day of data that ended", () => {
   const end = "2026-12-26T12:00:00Z";
   const late = { ...age("2027-01-02T12:00:00Z"), end, isLate: true };
   expect(paceOf(TODAY, late)!.comment).toBe(
-    `That week misses work: ${cause} The data ends on 26 Dec 2026.`,
+    `That week misses work. ${cause} The data ends on 26 Dec 2026.`,
   );
+});
+
+it("waits for data from 15 Dec even when the week of 14 Dec is visible", () => {
+  const series = weeks("2026-12-14", [2]);
+  const before = paceOf(series, age("2026-12-14T23:59:59Z"))!;
+  expect(before.annotation).toBeUndefined();
+  expect(before.comment).toBeUndefined();
+  expect(before.source).not.toContain("misses work");
+  const on = paceOf(series, age("2026-12-15T00:00:00Z"))!;
+  expect(on.annotation).toEqual({ index: 0, text: "T3 from 15 Dec" });
+  const after = paceOf(weeks("2026-12-21", [107]), age("2026-12-31"))!;
+  expect(after.annotation).toBeUndefined();
+  expect(after.comment).toBeUndefined();
 });

@@ -240,6 +240,25 @@ function Names({
   );
 }
 
+/** Put a note under its tick, keeping the words inside the plot at either end. */
+function Annotation({ index, text }: { index: number; text: string }) {
+  const { height, width, xScale } = useChart();
+  if (!isBandScale(xScale)) return null;
+  const x = (xScale(String(index)) ?? 0) + xScale.bandwidth() / 2;
+  const half = textWidth(text) / 2;
+  const centre = Math.max(half, Math.min(x, width - half));
+  return (
+    <text
+      className="dashboard-chart-note"
+      x={centre}
+      y={height + 40}
+      textAnchor="middle"
+    >
+      {text}
+    </text>
+  );
+}
+
 /** Where the hair of an answer stands: the foot of the plot, over its grid. */
 export function Floor() {
   const { width, height } = useChart();
@@ -279,6 +298,7 @@ export default function DashboardPlot({
   maximum,
   slots = 0,
   slotLabels = [],
+  annotation,
   form = "columns",
   focal,
   open,
@@ -293,6 +313,7 @@ export default function DashboardPlot({
   maximum: number;
   slots?: number;
   slotLabels?: readonly string[];
+  annotation?: { index: number; text: string };
   /** A count for each period, a distribution, or a rate over time. */
   form?: PlotForm;
   /** The place of the mark that the claim is about. */
@@ -334,7 +355,12 @@ export default function DashboardPlot({
           : columns(unit, form === "bins" ? 128 : 64, focal, open),
       ]}
       height={height}
-      margin={{ top: 24, right: 0, left: isLine ? 44 : 0 }}
+      margin={{
+        top: 24,
+        right: 0,
+        left: isLine ? 44 : 0,
+        bottom: annotation ? 48 : 32,
+      }}
       yDomain={[minimum, maximum]}
       grid={
         <>
@@ -353,6 +379,7 @@ export default function DashboardPlot({
             />
           )}
           <Names focal={focal} count={data.length} labelFor={labelFor} />
+          {annotation && <Annotation {...annotation} />}
         </>
       }
     >

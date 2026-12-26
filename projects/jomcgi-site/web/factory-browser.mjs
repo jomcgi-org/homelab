@@ -168,11 +168,18 @@ function countStrokes() {
 
 /** Opens a page with the files of an invented snapshot, and gives it to `run`
  * when `ready` is true in the page. */
-async function visit(path, files, { width, reduced = false }, ready, run) {
+async function visit(
+  path,
+  files,
+  { width, reduced = false, colorScheme },
+  ready,
+  run,
+) {
   const phone = width === 390;
   const context = await browser.newContext({
     viewport: { width, height: phone ? 844 : 900 },
     ...{ isMobile: phone, hasTouch: phone },
+    colorScheme,
     reducedMotion: reduced ? "reduce" : "no-preference",
   });
   try {
@@ -519,6 +526,50 @@ const overview = (
     () => document.querySelector(".foot") && document.fonts.status === "loaded",
     run,
   );
+
+test("the transition fits the first screen and labels the same week in both schemes", async () => {
+  for (const width of [390, 1360])
+    for (const colorScheme of ["light", "dark"]) {
+      const options = { width, colorScheme, reduced: true };
+      const check = async (page) => {
+        const mark = page.locator(".dashboard-chart-note").first();
+        await mark.waitFor();
+        assert.equal(await mark.textContent(), "T3 from 15 Dec");
+        const fits = await mark.evaluate((note) => {
+          const box = note.getBoundingClientRect();
+          const plot = note.closest("svg").getBoundingClientRect();
+          return (
+            box.left >= plot.left &&
+            box.right <= plot.right &&
+            box.bottom <= plot.bottom &&
+            parseFloat(getComputedStyle(note).fontSize) >= 14
+          );
+        });
+        assert.ok(fits);
+        assert.equal(
+          await page.locator("#factory-content > .notice").count(),
+          0,
+        );
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+          width,
+        );
+      };
+      await overview(
+        { ...options, variant: "mixed", count: 1400 },
+        async (page) => {
+          await check(page);
+          assert.match(
+            await page.locator(".overview header").innerText(),
+            /Interactive T3 sessions/,
+          );
+          const box = await page.locator(PLOT).boundingBox();
+          assert.ok(box.y + 14 < (await page.viewportSize()).height);
+        },
+      );
+      await metrics("mixed", options, check);
+    }
+});
 
 test("the first screen of a phone has the claim and the start of the plot", async () => {
   await overview({ count: 1400, width: 390 }, async (page) => {
