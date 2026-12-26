@@ -255,6 +255,8 @@ marks and the states are in
 - **Keys.** The plot is one stop of the Tab key. Up and Down go to the item
   before and after, Left and Right to the next column, Home and End to the two
   ends. Enter opens the held item, and Escape releases it.
+- **One answer.** The plot shares the one answer of the page with each chart that
+  answers: [The answer](#the-answer).
 - **Elements.** Each state is one path, so 20,000 items have as many elements as
   5,000. The lines of the list come when the reader opens it.
 - **A page of the server.** The markup has the table and the list. The script puts
@@ -446,9 +448,11 @@ release. The app calls nothing. The part needs two things in `chart`:
 - **A rule for `text`.** A rule of the app for each `text` of the SVG also takes the
   words of the box. Leave `[data-answer]`, the group around the box, out of it.
 - **Bars in a table.** They are the table, so they do not answer.
-- **With a `UnitPlot`.** A held square stops the peek of each chart, and a press on
-  the one releases the other. A held chart does not stop the peek of a square yet,
-  and a hold by a key does not release the other one.
+- **With a `UnitPlot`.** The charts and the unit plots of a page share one answer.
+  A hold in one part, also by a key, releases the hold of another part. While a
+  part holds, no part peeks, and one live region speaks. A drag that the browser
+  cancels gives the held square back, with its thread. `useTurn` in
+  `src/answers.ts` is the turn of a part that draws its own answers.
 - **Not here.** A line with a range, and small multiples.
 
 ## Rows and the sheet
@@ -586,7 +590,7 @@ and `sheet`.
 | --- | --- |
 | `:test` | The markup, a key or a word differs from the kit, a rule above does not hold, or a Vite app cannot build with the package |
 | `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1360 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure, a meter or a number draws at a wrong time, draws two times, or has other strokes than the kit. A named mark of an app draws at a wrong time. A jump to a chapter does not move the focus. A block arrives after the first arrival. |
-| `:answers_test` | A chart of an app and the same chart of the kit give another answer to a mouse, a key, a click or a finger, or an answer differs in one pixel at 390 px or 1360 px, light or dark. A page has two answers. A held answer leaves its row in new data, or stays on paper. A press does not end the draw first |
+| `:answers_test` | A chart of an app and the same chart of the kit give another answer to a mouse, a key, a click or a finger, or an answer differs in one pixel at 390 px or 1360 px, light or dark. A page has two answers, or a chart and a unit plot hold or peek at the same time. A held answer leaves its row in new data, or stays on paper. A press does not end the draw first |
 | `:sheet_test` | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property |
 | `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
 | `:style_block_test` | The block differs from the sources of the kit |
