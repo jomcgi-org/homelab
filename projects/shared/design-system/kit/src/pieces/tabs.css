@@ -15,7 +15,25 @@
 
    The filter bar, the readout and the lists are optional: a board with only
    the tab row and its sections has tabs with no count. A section with no id
-   gets one. */
+   gets one.
+
+   Tabs from a server, for views that each read their own data. The row and the
+   views share a parent outside any div.board.
+
+     div.tabs[role="tablist"][aria-label]
+       button[id][role="tab"][type="button"][aria-controls][aria-selected]
+                                       one is "true". Each other one has
+                                       tabindex="-1". Its name, then
+                                       span.count if the view has a number
+     div[id][role="tabpanel"][aria-labelledby][hidden]
+       section.section                 page.css. If the tab names the view, omit
+                                       div.section-head and start with p.readout.
+
+   The script of the kit leaves this row alone. The page has a script that shows
+   one view and answers Left, Right, Home and End.
+
+   Option data-wrap on div.tabs, for two to five tabs: on a narrow page the row
+   has a second line, so each tab is in view. */
 /* The look that a page with base.css gives these elements too. */
 :where(.board) {
   overflow-wrap: break-word;
@@ -62,7 +80,7 @@
   }
 }
 
-/* A row that is too long scrolls in its own box. It never wraps. */
+/* By default a long row scrolls in its own box. */
 .tabs {
   display: flex;
   overflow-x: auto;
@@ -99,9 +117,25 @@
   inset: auto 0 0;
   border-bottom: 4px solid var(--select);
 }
+@container page (width < 760px) {
+  .tabs[data-wrap] {
+    flex-wrap: wrap;
+  }
+  .tabs[data-wrap] > [role="tab"] {
+    padding-inline: calc(var(--u) * 2);
+  }
+}
 .count {
   margin-left: calc(var(--u) * 1);
   font-variant-numeric: tabular-nums;
+}
+
+/* The tab is the name of its view, so the view starts close under it. */
+.tabs ~ [role="tabpanel"] > .section {
+  margin-top: calc(var(--u) * 4);
+}
+.tabs ~ [role="tabpanel"] > .section > :is(.section-head, .readout) {
+  margin-bottom: calc(var(--u) * 2);
 }
 
 /* Paper has no tabs, so it shows each section with its heading. */
