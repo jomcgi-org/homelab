@@ -79,13 +79,23 @@ and timestamps for non-withheld HOME issues. The view joins
 non-HOME issues. Unmeasured token counts stay `NULL`; prompts, errors and
 session secrets stay off the view.
 
-The publisher has one source: the `public` views of `factory_connector`, on one
-connection and in one transaction. `connector_source.check_views` checks each
+The publisher reads the `public` views of `factory_connector` on one connection
+and in one transaction. `connector_source.check_views` checks each
 view and each column before the first read. When one is missing, the cycle fails
 and the last manifest stays. The usage view counts only while
-`PUBLISH_USAGE_STATS` is on. A second source needs its own connection. An issue
-that one source withholds is absent from the story, whatever another source
-holds.
+`PUBLISH_USAGE_STATS` is on. A second database needs its own connection.
+
+A second source, `github_source.py`, reads the pull requests that GitHub shows
+to everyone (HOME-2722). It is off. It uses no credential and follows no
+redirect, and it treats each field of an answer as untrusted. It admits only
+pull requests of the listed authors from branches of the same repository, so no
+fork can put a title into the story. Its facts stay in a private bucket, and
+the text of a pull request is never kept. The publisher applies the publish rule
+to the live labels before it uses a fact: an issue that one source withholds is
+absent from the story, whatever another source holds. A pull request that names
+such an issue gives nothing to any issue. GitHub's facts change only the counts
+and the lists. The [README](README.md#github-pull-requests) has the rules, the
+state and the faults.
 
 A cycle also fails when a source is empty: a board with no issue, or a delivery
 view with no row of the project. When the view has rows and each one belongs to

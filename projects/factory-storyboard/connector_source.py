@@ -1,8 +1,8 @@
 """Read the story from the v1 views of factory_connector in one transaction.
 
-This is the one source of the story. A second source needs its own connection
-(ARCHITECTURE.md). Each read of a row takes one issue that the board already
-allows.
+This is the database source of the story. A second database needs its own
+connection (ARCHITECTURE.md). Each read of a row takes one issue that the board
+already allows.
 """
 
 ALLOWED_PROJECTS = frozenset({"HOME"})

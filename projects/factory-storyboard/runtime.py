@@ -1,6 +1,7 @@
 """Publish one complete snapshot. A failed source read aborts the cycle."""
 
 import hashlib
+import github_source
 import narrative
 import json
 import logging
@@ -37,11 +38,20 @@ STATES = {
 
 TRACKER_CLOSED = {"completed": "Shipped", "canceled": "Stopped"}
 
+# These series count every merged issue. The others need facts that only the
+# connector has, so they never count a merge that only GitHub shows.
+COUNT_STATS = ("shipped", "active", "sevenDayMerges")
+COUNT_CHARTS = ("shippedPerWeek",)
+
 # Factory v1 stopped, so the story says that its data is old until HOME-2498 adds v2.
 LATE_AFTER = timedelta(hours=48)
 LATE_NOTICE = (
     "The newest work in this data is from {date}. "
     "Newer work of the factory is not published here yet."
+)
+CHARTS_NOTICE = (
+    "The review, speed and token charts count only the factory's own coders. "
+    "Their newest data is from {date}."
 )
 
 
@@ -74,6 +84,23 @@ def late_notice(issues, now):
     return LATE_NOTICE.format(date=f"{newest.day} {newest:%B %Y}")
 
 
+def charts_notice(story, issues, now):
+    """Return the notice for charts that are older than the story, else "".
+
+    issueToMergeHours has one point for each merge that the connector recorded.
+    """
+    merges = [
+        datetime.fromisoformat(event["at"])
+        for point in story["charts"]["issueToMergeHours"]
+        for event in issues[point["label"]]["timeline"]
+        if event["kind"] == "merged"
+    ]
+    if not merges or now - max(merges) <= LATE_AFTER:
+        return ""
+    newest = max(merges)
+    return CHARTS_NOTICE.format(date=f"{newest.day} {newest:%B %Y}")
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # The itsaplan key belongs only to the configured API.
@@ -99,6 +126,33 @@ def read_board(key):
     return project, get("/issues/board")["issues"]
 
 
+def with_pull_requests(state, work):
+    """Join the pull requests of GitHub to an issue without a recorded merge.
+
+    state is None for an issue that the connector does not have. Return the
+    state, the merge time and the pull requests whose events the issue gets.
+    """
+    merges = [pull["mergedAt"] for pull in work if pull["mergedAt"]]
+    if merges:
+        # The first merge ships the issue, so a week that ended keeps its count.
+        return "Shipped", datetime.fromisoformat(min(merges)), work
+    if state in ("Shipped", "Stopped"):
+        return state, None, []
+    if not work:
+        # Factory v1 does no work, so an issue without a pull request stopped.
+        return "Stopped", None, []
+    drafts = all(pull["draft"] for pull in work)
+    return "Working" if drafts else "In review", None, work
+
+
+def lead_title(work):
+    """The title of the first pull request that merged, else of the newest."""
+    merged = [pull for pull in work if pull["mergedAt"]]
+    if merged:
+        return min(merged, key=lambda p: (p["mergedAt"], p["number"]))["title"]
+    return max(work, key=lambda p: (p["openedAt"], p["number"]))["title"]
+
+
 def documents(
     cursor,
     key,
@@ -107,12 +161,14 @@ def documents(
     scan=gitleaks,
     review_detail=False,
     usage_stats=False,
+    facts=None,
 ):
     """Return the snapshot documents. A source with nothing to read raises.
 
     review_detail adds PR titles and review findings. usage_stats adds the
     token metrics of the coder runs. The site's schema must accept these
-    fields before they publish (HOME-965, HOME-1941).
+    fields before they publish (HOME-965, HOME-1941). facts holds the pull
+    requests of GitHub, or None while that source is off or not complete.
     """
     check_views(cursor, usage_stats)
     labels = {entry["id"]: entry["name"] for entry in project["labels"]}
@@ -139,11 +195,25 @@ def documents(
             {"project": key, "labels": [labels[i] for i in item["labelIds"]]}
         )
     ]
-    eligible = []
+    # A closed tracker issue settles a work item the connector still holds
+    # open, such as an activation follow-up that needs no PR.
+    closed = {
+        c["id"]: TRACKER_CLOSED[c["stateType"]]
+        for c in project.get("columns", [])
+        if c.get("stateType") in TRACKER_CLOSED
+    }
+    work = github_source.public_work(
+        facts or [], {item["identifier"] for item in allowed}
+    )
+    eligible, recorded = [], 0
     for item in allowed:
+        pulls = work.get(item["identifier"], [])
         row = delivery(cursor, key, item["id"])
         if not row:
+            if pulls:
+                eligible.append((item, None, [], [], [], pulls))
             continue
+        recorded += 1
         if row["issue_key"] != item["identifier"]:
             raise ValueError("connector issue key mismatch")
         # The label gate above runs before these reads too.
@@ -152,36 +222,53 @@ def documents(
         if usage_stats:
             row = dict(row, runs=run_usage(cursor, key, item["id"]))
         eligible.append(
-            (item, row, session_messages(cursor, key, item["id"]), prs, verdicts)
+            (item, row, session_messages(cursor, key, item["id"]), prs, verdicts, pulls)
         )
     # An empty view is a fault. A view whose rows all belong to withdrawn issues
     # is not: the story goes on without them.
-    if allowed and not eligible and not has_delivery(cursor, key):
+    if allowed and not recorded and not has_delivery(cursor, key):
         raise RuntimeError(f"storyboard_delivery has no row of project {key}")
     # One scan covers every title, description, PR title and review text.
     # Each issue's texts start at its offset: title, description, then the
     # PR titles and review findings when review_detail is set.
-    sources, offsets = [], []
-    for item, _, _, prs, verdicts in eligible:
+    sources, offsets, joined = [], [], []
+    for item, row, _, prs, verdicts, pulls in eligible:
         offsets.append(len(sources))
-        sources += [item["title"], brief_text(item.get("description") or "")]
+        if row:
+            sources += [item["title"], brief_text(item.get("description") or "")]
+            state = STATES[row["state"]]
+            if state not in ("Shipped", "Stopped"):
+                state = closed.get(item.get("columnId"), state)
+            merged_at = row["merged_at"]
+        else:
+            # No text and no time of the tracker leaves it for such an issue.
+            sources += [lead_title(pulls), ""]
+            state = merged_at = None
+        # The state and the merge that the connector's own series count.
+        own = (state, merged_at)
+        if facts is None or merged_at:
+            pulls = []
+        else:
+            state, merged_at, pulls = with_pull_requests(state, pulls)
+        # The second loop reads the same list. pulls gives the opening event.
+        listed = {pr["pr_number"] for pr in prs}
+        prs += [
+            dict(pr_number=pull["number"], title=pull["title"], opened_at=None)
+            for pull in pulls
+            if pull["number"] not in listed
+        ]
+        joined.append((own, state, merged_at, pulls))
         if review_detail:
             sources += [pr["title"] or "" for pr in prs]
             sources += [review_findings(v["title"], v["summary"]) for v in verdicts]
     texts = public_texts(sources, users, scan)
-    # A closed tracker issue settles a work item the connector still holds
-    # open, such as an activation follow-up that needs no PR.
-    closed = {
-        c["id"]: TRACKER_CLOSED[c["stateType"]]
-        for c in project.get("columns", [])
-        if c.get("stateType") in TRACKER_CLOSED
-    }
-    rows, issues, sessions, summaries = [], {}, {}, []
-    for index, (item, row, messages, prs, verdicts) in enumerate(eligible):
-        issue_key = row["issue_key"]
-        state = STATES[row["state"]]
-        if state not in ("Shipped", "Stopped"):
-            state = closed.get(item.get("columnId"), state)
+    # rows holds each public issue. connector_rows holds the issues of the
+    # connector as they are without GitHub.
+    rows, connector_rows = [], []
+    issues, sessions, summaries = {}, {}, []
+    for index, (item, row, messages, prs, verdicts, _) in enumerate(eligible):
+        issue_key = item["identifier"]
+        own, state, merged_at, pulls = joined[index]
         start = offsets[index]
         title, description = texts[start : start + 2]
         if title is None or description is None:
@@ -197,12 +284,20 @@ def documents(
             goalId=goal_id, title=title or issue_key, state=state, issueKey=issue_key
         )
         summaries.append(summary)
-        rows.append(
-            dict(row, created_at=datetime.fromisoformat(item["createdAt"]), state=state)
-        )
-        timeline = [
-            dict(kind="opened", at=timestamp(item["createdAt"]), text="Issue opened")
-        ]
+        timeline = []
+        if row:
+            created_at = datetime.fromisoformat(item["createdAt"])
+            own_state, own_merge = own
+            connector_rows.append(
+                dict(row, created_at=created_at, state=own_state, merged_at=own_merge)
+            )
+            timeline.append(
+                dict(kind="opened", at=timestamp(created_at), text="Issue opened")
+            )
+        else:
+            created_at = datetime.fromisoformat(min(p["openedAt"] for p in pulls))
+            row = dict(issue_key=issue_key, pr_number=None, review_rounds=0)
+        rows.append(dict(row, created_at=created_at, state=state, merged_at=merged_at))
         # The view's rows: the text of each assistant message in a completed
         # task of this issue, in session and task order.
         for message in messages:
@@ -267,15 +362,30 @@ def documents(
                     issue_key,
                 )
             timeline.append(event)
-        if row["merged_at"]:
+        if own[1]:
             timeline.append(
                 dict(
                     kind="merged",
-                    at=timestamp(row["merged_at"]),
+                    at=timestamp(own[1]),
                     prNumber=row["pr_number"],
                     text="Pull request merged",
                 )
             )
+        known = {(event["kind"], event.get("prNumber")) for event in timeline}
+        for pull in pulls:
+            for kind, at, text in (
+                ("pullRequest", pull["openedAt"], "Pull request opened"),
+                ("merged", pull["mergedAt"], "Pull request merged"),
+            ):
+                if at and (kind, pull["number"]) not in known:
+                    timeline.append(
+                        dict(
+                            kind=kind,
+                            at=timestamp(at),
+                            prNumber=pull["number"],
+                            text=text,
+                        )
+                    )
         issue = dict(
             version=1,
             kind="issue",
@@ -321,9 +431,14 @@ def documents(
                     session["id"],
                     session["issueKey"],
                 )
-    stats, charts = delivery_statistics(rows, datetime.now(timezone.utc))
+    captured_at = datetime.now(timezone.utc)
+    stats, charts = delivery_statistics(connector_rows, captured_at)
+    if facts is not None:
+        all_stats, all_charts = delivery_statistics(rows, captured_at)
+        stats |= {k: all_stats[k] for k in COUNT_STATS if k in all_stats}
+        charts |= {k: all_charts[k] for k in COUNT_CHARTS}
     if usage_stats:
-        run_counts, token_charts = usage_statistics(rows)
+        run_counts, token_charts = usage_statistics(connector_rows)
         stats.update(run_counts)
         charts.update(token_charts)
     shipped = sorted(
@@ -386,6 +501,26 @@ def documents(
     return story, goals, issues, sessions
 
 
+def state_store(boto3):
+    """Return the client and the bucket of the private state."""
+
+    def text(name):
+        if not (value := os.environ.get(name)):
+            raise RuntimeError(f"{name} is not set")
+        return value
+
+    bucket = text("STATE_BUCKET")
+    if bucket == os.environ["BUCKET"]:
+        raise RuntimeError("STATE_BUCKET is the public bucket")
+    return boto3.client(
+        "s3",
+        endpoint_url=text("STATE_AWS_ENDPOINT_URL"),
+        region_name=text("STATE_AWS_REGION"),
+        aws_access_key_id=text("STATE_AWS_ACCESS_KEY_ID"),
+        aws_secret_access_key=text("STATE_AWS_SECRET_ACCESS_KEY"),
+    ), bucket
+
+
 def main():
     logging.basicConfig(format="%(levelname)s %(message)s")
     if not os.environ.get("ITSAPLAN_KEY"):
@@ -396,6 +531,13 @@ def main():
     import psycopg
     from psycopg.rows import dict_row
 
+    facts = None
+    if os.environ.get("GITHUB_SOURCE") == "true":
+        # Before the board, so that the labels are the newest read.
+        chosen = github_source.settings(os.environ)
+        facts = github_source.refresh(
+            *state_store(boto3), chosen, datetime.now(timezone.utc)
+        )
     key = os.environ["PUBLIC_PROJECT"]
     project, board = read_board(key)
     with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as db:
@@ -408,22 +550,15 @@ def main():
                 board,
                 review_detail=os.environ.get("PUBLISH_REVIEW_DETAIL") == "true",
                 usage_stats=os.environ.get("PUBLISH_USAGE_STATS") == "true",
+                facts=facts,
             )
     s3 = boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"])
     now = datetime.now(timezone.utc)
     if url := os.environ.get("STORYBOARD_AGENT_URL"):
-        state_store = boto3.client(
-            "s3",
-            endpoint_url=os.environ["NARRATIVE_AWS_ENDPOINT_URL"],
-            region_name=os.environ["NARRATIVE_AWS_REGION"],
-            aws_access_key_id=os.environ["NARRATIVE_AWS_ACCESS_KEY_ID"],
-            aws_secret_access_key=os.environ["NARRATIVE_AWS_SECRET_ACCESS_KEY"],
-        )
         narrative.refresh(
             s3,
             os.environ["BUCKET"],
-            state_store,
-            os.environ["NARRATIVE_BUCKET"],
+            *state_store(boto3),
             now,
             docs[0],
             docs[1],
@@ -433,6 +568,8 @@ def main():
     # After the narrative, so that no model answer sets the notice.
     story, _, issues, _ = docs
     story["notice"] = late_notice(issues, now)
+    if facts is not None and not story["notice"]:
+        story["notice"] = charts_notice(story, issues, now)
     publish(
         s3,
         os.environ["BUCKET"],

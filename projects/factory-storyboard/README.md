@@ -31,7 +31,9 @@ The story carries its headline, narrative, goal chapters and progress,
 named stats, chart series, work in progress and recently shipped issues.
 The reader shows a non-empty `notice` on every factory page. When the newest
 event is more than 48 hours older than the snapshot, the publisher writes a
-fixed notice with the UTC date of that event, and an empty one otherwise.
+fixed notice with the UTC date of that event, and an empty one otherwise. With
+the [GitHub source](#github-pull-requests) on, a second fixed notice gives the
+date of the review, speed and token charts when only they are old.
 The story's optional `issues` index lists every published issue with its
 goal, title, state and the times it opened, merged and last changed. A
 reader lists and counts issues from it without reading each issue object
@@ -196,8 +198,8 @@ flowchart LR
   B --> P
 ```
 
-The publisher reads the views in schema `public` of `factory_connector` and has
-no other source. A second source needs its own connection. A cycle that finds
+The publisher reads the views in schema `public` of `factory_connector`. A
+second database needs its own connection. A cycle that finds
 nothing to read fails. It writes nothing, and the last manifest stays:
 
 | Error | Cause |
@@ -206,6 +208,8 @@ nothing to read fails. It writes nothing, and the last manifest stays:
 | A database error that names a view or a column | The cycle started before a migration applied, or the view is gone. To publish without `storyboard_run_usage`, set `PUBLISH_USAGE_STATS` to `"false"`. The other four views have no such switch: the cycle reads `storyboard_reviews` and `storyboard_pull_requests` also with `PUBLISH_REVIEW_DETAIL` off. For them, apply the migration or lower the chart pin. |
 | `the board has no issue of project HOME` | itsaplan gives an empty board, issues of other projects only, or archived issues only. |
 | `storyboard_delivery has no row of project HOME` | The view is empty, or it holds rows of other projects only. Repair the source, or lower the chart pin. |
+| A name that starts with `GITHUB_` or `STATE_` and the words `is not set` | The [GitHub source](#github-pull-requests) is on, and one of its settings is missing. |
+| `the store of the GitHub state` or `the GitHub state github-pulls.json is not valid` | The private bucket does not answer, or its state object is damaged. |
 
 The first cycle after the fault publishes again. The alert
 `CronJobNotSucceeding` fires when no cycle succeeds for about two hours. On a
@@ -403,6 +407,83 @@ list the three token series for each host.
 Before you roll `jomcgi.dev` back below that chart, set `PUBLISH_USAGE_STATS`
 and `PUBLISH_ISSUE_INDEX` to `"false"` in `chart/values.yaml`. Then wait until
 the verifier lists no token series for `jomcgi.dev`.
+
+## GitHub pull requests
+
+With `GITHUB_SOURCE: "true"`, the publisher also reads the pull requests that
+GitHub shows to everyone, and the story counts each public issue that one of
+them closes, whoever built it
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2498#comment-38445)).
+The source is off. While it is off, the publisher sends no request to GitHub,
+and the story has the work of the connector only.
+
+```mermaid
+flowchart LR
+  G[api.github.com] -->|"title, times, author, keys"| R[Reader, at most each 15 minutes]
+  R <--> S[(Private bucket storyboard-state)]
+  S -->|complete| J{Is each key that it names public now?}
+  B[Live labels of the board] --> J
+  J -->|yes| T[Story]
+  J -->|no| N[Gives nothing to any issue]
+```
+
+| Setting | Value |
+| --- | --- |
+| `GITHUB_REPOSITORY` | The repository, as `owner/name`. |
+| `GITHUB_AUTHORS` | The logins whose pull requests count, with commas. |
+| `GITHUB_SINCE` | The date at which the first fill starts. |
+| `STATE_BUCKET` and `STATE_AWS_*` | The private bucket and its key. The generated narrative uses the same bucket. |
+
+### Which pull request counts
+
+A pull request counts only when all of these are true:
+
+- its base branch is `main`, and its branch is in the same repository, not in a
+  fork;
+- its author is in `GITHUB_AUTHORS`;
+- it is open or merged;
+- its title or its text has a line such as `Closes HOME-1` outside a code block.
+  The grammar is the one of `ClosingKeys` in
+  `projects/factory/v2/worker/schedules/session_merge.go`.
+
+The reader sees the title and the text only. A closing line that is only in a
+commit message does not count, and a `Refs` line closes nothing.
+
+An issue that one source withholds is absent from the story, whatever another
+source holds. So a pull request that names a withheld issue, an archived issue
+or a key that the board does not have gives nothing to any issue. A key counts
+as named in any place of the title or the text. The check runs on the live
+labels of each cycle.
+
+### What a reader sees
+
+| Issue | In the story |
+| --- | --- |
+| The connector merged it | The connector's record. GitHub changes nothing. |
+| The connector has it without a merge | The connector's title, text and events. A merged pull request makes it Shipped. For an issue that is still open, an open pull request makes it In review, or Working when each one is a draft. Without one it is Stopped, because factory v1 does no work. |
+| Only GitHub has it | The title of the first pull request that merged, else of the newest open one, an empty description, and the times of its pull requests. No text and no time of the tracker. |
+
+The merged and the open issues of GitHub count in the totals, the lists, the
+burn-up and the issues shipped per week. An issue counts in the week of its
+first merge. The issue-to-merge time, the review rounds, the first-pass rate,
+the change failure rate, the time to restore and the token metrics count only
+the connector's issues, because GitHub alone does not have their facts.
+
+### State and faults
+
+The facts are in the object `github-pulls.json` of the private bucket. It holds
+the number, the title, the times, the author and the issue keys of each pull
+request, and never its text. A read sends at most ten requests and goes on
+where the last one stopped, so the first fill takes some reads. Until the fill
+reaches `GITHUB_SINCE`, the story has no fact of GitHub.
+
+The requests have no credential. GitHub limits such requests for each address,
+and other callers of the cluster can share that address. When GitHub refuses or
+does not answer, the cycle logs one warning, keeps the facts that it has and
+waits as long as GitHub asks. A fault of the private bucket or a damaged state
+fails the cycle, and the last manifest stays. An operator can delete the state
+object: the story then has no fact of GitHub until the next fill ends. A change
+of the settings also starts the fill again.
 
 ## Generated narrative
 

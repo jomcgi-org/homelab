@@ -165,7 +165,7 @@ def test_narrative_agent():
     )
     (job,) = [d for d in enabled if d["kind"] == "CronJob"]
     container = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
-    assert {"prefix": "NARRATIVE_", "secretRef": {"name": state_secret}} in container[
+    assert {"prefix": "STATE_", "secretRef": {"name": state_secret}} in container[
         "envFrom"
     ]
     env = {v["name"]: v.get("value") for v in container["env"]}
