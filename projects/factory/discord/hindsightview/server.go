@@ -416,11 +416,17 @@ func (h *Handler) apiMemories(w http.ResponseWriter, r *http.Request, server str
 		writeJSONError(w, http.StatusBadRequest, "invalid offset")
 		return
 	}
+	channel := qv.Get("channel")
+	if channel != "" && !validChannelID(channel) {
+		writeJSONError(w, http.StatusBadRequest, "invalid channel filter")
+		return
+	}
 	mq := MemoryQuery{
 		Type:       typ,
 		Query:      trimUTF8(qv.Get("q"), maxQueryBytes),
 		DocumentID: trimUTF8(qv.Get("document_id"), maxParamBytes),
 		EntityID:   trimUTF8(qv.Get("entity_id"), maxParamBytes),
+		Channel:    channel,
 		Limit:      limit,
 		Offset:     offset,
 	}
@@ -516,6 +522,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
+
+// validChannelID reports whether s can be the ID of a channel: 1 to 20 digits.
+func validChannelID(s string) bool { return len(s) <= 20 && ValidServerID(s) }
 
 func parseBoundedInt(raw string, lo, hi, def int) (int, bool) {
 	raw = strings.TrimSpace(raw)
