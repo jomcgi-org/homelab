@@ -299,6 +299,29 @@ js_test(
     ],
 )
 
+# The index of the blog and the frame of a post, in Chromium (HOME-2745).
+js_test(
+    name = "blog_browser_test",
+    size = "medium",
+    args = [
+        "$(rootpath :build)",
+        "projects/factory-storyboard/fixtures",
+    ],
+    data = [
+        "preview-shots.mjs",
+        "site-inputs.mjs",
+        ":build",
+        ":hub_site_inputs",
+        "//projects/factory-storyboard:web_fixtures",
+        "//projects/shared/design-system/check",
+    ],
+    entry_point = "blog-browser.mjs",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+)
+
 # The rules of house-faults.json, and faults planted in an invented site.
 js_test(
     name = "house_pages_test",

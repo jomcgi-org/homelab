@@ -1,3 +1,58 @@
+/* The index: a head, then one row for each post. The rows of the package take
+ * their form from the width of this part. */
+.blog-index {
+  container: page / inline-size;
+}
+.blog-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.25rem;
+}
+.blog-chosen p {
+  margin: 0;
+}
+.blog-chosen a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: inherit;
+  text-decoration: underline 1px var(--color-border-emphasized);
+  text-underline-offset: 0.25em;
+}
+.blog-chosen a:hover {
+  text-decoration-color: currentcolor;
+}
+.blog-chosen a:focus-visible {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: 2px;
+}
+/* The band of a row and its ring go past the text on each side, and the text
+ * keeps the edge of the page. */
+.site-main .blog-row {
+  position: relative;
+  isolation: isolate;
+  max-width: none;
+}
+.blog-row > a::after {
+  content: "";
+  position: absolute;
+  inset: 0 -0.75rem;
+  z-index: -1;
+}
+.blog-row > a:focus-visible {
+  outline: none;
+}
+.blog-row > a:focus-visible::after {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .blog-row > a:hover::after {
+    background: var(--color-background-muted);
+  }
+}
+
 .blog {
   display: grid;
   gap: 1.5rem;
@@ -25,10 +80,6 @@
 .blog time {
   color: var(--color-text-secondary);
 }
-.blog article {
-  padding-block: 1.5rem;
-  border-bottom: 1px solid var(--color-border);
-}
 .blog-tags {
   display: flex;
   flex-wrap: wrap;
@@ -47,6 +98,16 @@
 }
 .blog-tags a:hover {
   border-color: var(--color-border-emphasized);
+}
+/* A finger gets 44px. */
+@media (max-width: 40rem), (pointer: coarse) {
+  .blog-tags a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
 }
 .blog-tags [aria-current] {
   color: var(--color-on-accent);
@@ -175,9 +236,6 @@
   }
   .blog > nav > a {
     margin-block: -0.5rem;
-  }
-  .blog article h2 a {
-    padding-block: 0.5rem;
   }
 }
 /* A range of numbers stays on one line (blog-content.mjs). */
