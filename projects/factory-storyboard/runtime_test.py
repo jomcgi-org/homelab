@@ -965,7 +965,9 @@ def test_only_true_turns_a_flag_on(monkeypatch, full_cycle, detail, usage):
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
         "read",
     ]
-    assert flags == [dict(review_detail=detail == "true", usage_stats=usage == "true")]
+    assert flags == [
+        dict(review_detail=detail == "true", usage_stats=usage == "true", facts=None)
+    ]
 
 
 def test_pr_without_open_time_keeps_title_and_skips_timeline_event(monkeypatch):
@@ -1234,3 +1236,578 @@ def test_cycle_fails_when_the_row_has_another_issue_key(views, full_cycle):
     with pytest.raises(ValueError, match="issue key mismatch"):
         full_cycle(DAY_AFTER, items)
     assert written() == {}
+
+
+def source(number, *closes, names=(), opened=1, merged=None, **changes):
+    """One fact of the GitHub state. opened and merged are hours after NEW."""
+    return {
+        "number": number,
+        "title": f"Pull request {number}",
+        "draft": False,
+        "openedAt": hour(opened),
+        "mergedAt": merged and hour(merged),
+        "updatedAt": hour(merged or opened),
+        "author": "github-writer",
+        "closes": [f"HOME-{n}" for n in closes],
+        "names": [f"HOME-{n}" for n in (*closes, *names)],
+        **changes,
+    }
+
+
+NEW = datetime(2026, 11, 20, tzinfo=timezone.utc)
+
+
+def hour(count):
+    return (NEW + timedelta(hours=count)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def told(items, facts, detail=True, columns=(), scan=no_secrets):
+    project = dict(PROJECT, columns=list(columns))
+    docs = runtime.documents(
+        None, "HOME", project, items, scan, review_detail=detail, facts=facts
+    )
+    validate(docs)
+    return docs
+
+
+def events(issue):
+    return [(e["kind"], e.get("prNumber"), e["at"]) for e in issue["timeline"]]
+
+
+class Rows(Store):
+    """The connector has a row of some issues only. rows gives their changes."""
+
+    def __init__(self, monkeypatch, rows, **kwargs):
+        super().__init__(monkeypatch, [], **kwargs)
+        self.rows = rows
+
+    def delivery(self, cursor, project, issue_id):
+        if issue_id not in self.rows:
+            return None
+        row = super().delivery(cursor, project, issue_id)
+        return dict(row, reverted_at=None, **self.rows[issue_id])
+
+
+MERGED = dict(state="done", merged_at=FINISHED)
+
+
+def test_an_issue_that_the_connector_merged_does_not_change(monkeypatch):
+    Rows(monkeypatch, {4: MERGED})
+    items = board((4, 1, []))
+    off = told(items, None)
+    assert told(items, [source(20, 4, merged=2)]) == off
+
+
+@pytest.mark.parametrize(
+    "state, facts, result, added",
+    [
+        # A merge ships the issue, whatever the connector has.
+        (
+            "review",
+            [source(20, 4, merged=2)],
+            "Shipped",
+            [("pullRequest", 20, 1), ("merged", 20, 2)],
+        ),
+        (
+            "stopped",
+            [source(20, 4, merged=2), source(21, 4, opened=3)],
+            "Shipped",
+            [("pullRequest", 20, 1), ("merged", 20, 2), ("pullRequest", 21, 3)],
+        ),
+        ("active", [source(20, 4)], "In review", [("pullRequest", 20, 1)]),
+        ("merging", [source(20, 4, draft=True)], "Working", [("pullRequest", 20, 1)]),
+        (
+            "active",
+            [source(20, 4, draft=True), source(21, 4, opened=2)],
+            "In review",
+            [("pullRequest", 20, 1), ("pullRequest", 21, 2)],
+        ),
+        # An open pull request does not open a closed issue.
+        ("stopped", [source(20, 4)], "Stopped", []),
+        ("done", [source(20, 4)], "Shipped", []),
+        ("review", [], "Stopped", []),
+        # The connector has the opening of pull request 10 already.
+        ("review", [source(10, 4, merged=2)], "Shipped", [("merged", 10, 2)]),
+    ],
+)
+def test_an_issue_that_the_connector_did_not_merge(
+    monkeypatch, state, facts, result, added
+):
+    old = (4, dict(pr_number=10, title="First", opened_at=OPENED))
+    Rows(monkeypatch, {4: dict(state=state)}, prs=[old])
+    items = board((4, 1, []))
+    before = told(items, None)[2]["HOME-4"]
+    story, _, issues, _ = told(items, facts)
+    issue = issues["HOME-4"]
+    assert issue["state"] == result
+    assert events(issue) == events(before) + [
+        (kind, number, hour(at).replace("Z", ".000Z")) for kind, number, at in added
+    ]
+    # The form of the connector stays.
+    assert issue["title"] == before["title"] == "[redacted] shipped"
+    assert issue["description"] == before["description"] != ""
+    assert issue["pullRequests"] == [dict(number=10, title="First")] + [
+        dict(number=f["number"], title=f["title"])
+        for f in facts
+        if f["number"] != 10 and any(f["number"] == number for _, number, _ in added)
+    ]
+    assert [s["issueKey"] for s in story["recentlyShipped"]] == (
+        ["HOME-4"] if any(f["mergedAt"] for f in facts) else []
+    )
+
+
+def test_the_tracker_closes_an_issue_before_an_open_pull_request(monkeypatch):
+    Rows(monkeypatch, {4: dict(state="review")})
+    items = board((4, 1, []))
+    items[0]["columnId"] = 5
+    columns = [dict(id=5, stateType="canceled")]
+    issue = told(items, [source(20, 4)], columns=columns)[2]["HOME-4"]
+    assert issue["state"] == "Stopped"
+    issue = told(items, [source(20, 4, merged=2)], columns=columns)[2]["HOME-4"]
+    assert issue["state"] == "Shipped"
+
+
+@pytest.mark.parametrize(
+    "facts, state, title, times",
+    [
+        (
+            [source(20, 5, merged=2)],
+            "Shipped",
+            "Pull request 20",
+            [("pullRequest", 20, 1), ("merged", 20, 2)],
+        ),
+        (
+            [
+                source(20, 5, opened=4),
+                source(21, 5, opened=2, merged=6),
+                source(22, 5, opened=3, merged=5),
+            ],
+            "Shipped",
+            "Pull request 22",
+            [
+                ("pullRequest", 21, 2),
+                ("pullRequest", 22, 3),
+                ("pullRequest", 20, 4),
+                ("merged", 22, 5),
+                ("merged", 21, 6),
+            ],
+        ),
+        (
+            [source(20, 5, opened=1), source(21, 5, opened=2, draft=True)],
+            "In review",
+            "Pull request 21",
+            [("pullRequest", 20, 1), ("pullRequest", 21, 2)],
+        ),
+        (
+            [source(20, 5, draft=True)],
+            "Working",
+            "Pull request 20",
+            [("pullRequest", 20, 1)],
+        ),
+    ],
+)
+def test_an_issue_that_only_github_has(monkeypatch, facts, state, title, times):
+    monkeypatch.setenv("PUBLISH_ISSUE_INDEX", "true")
+    Rows(monkeypatch, {4: MERGED})
+    items = board((4, 1, []), (5, 1, []), (6, 1, []))
+    items[1].update(title="Tracker words", description="Tracker words", columnId=9)
+    story, goals, issues, sessions = docs = told(items, facts)
+    # HOME-6 has no source at all.
+    assert list(issues) == goals["home"]["issueKeys"] == ["HOME-4", "HOME-5"]
+    at = [(kind, n, hour(h).replace("Z", ".000Z")) for kind, n, h in times]
+    pulls = [dict(number=f["number"], title=f["title"]) for f in facts]
+    assert issues["HOME-5"] == dict(
+        version=1,
+        kind="issue",
+        key="HOME-5",
+        goalId="home",
+        title=title,
+        state=state,
+        description="",
+        pullRequests=pulls,
+        timeline=[
+            dict(
+                kind=kind,
+                prNumber=number,
+                at=when,
+                text="Pull request opened"
+                if kind == "pullRequest"
+                else "Pull request merged",
+            )
+            for kind, number, when in at
+        ],
+    )
+    assert sessions == {}
+    entry = dict(
+        issueKey="HOME-5", goalId="home", title=title, state=state, updatedAt=at[-1][2]
+    )
+    if state == "Shipped":
+        entry["mergedAt"] = at[-1][2]
+    assert story["issues"][1] == entry
+    assert ("HOME-5" in [s["issueKey"] for s in story["workInProgress"]]) == (
+        state != "Shipped"
+    )
+    text = json.dumps(docs)
+    for private in ("Tracker words", "github-writer", "2026-11-02T00", '"names"'):
+        assert private not in json.dumps(issues["HOME-5"])
+    for private in ("Tracker words", "github-writer", '"names"', '"closes"'):
+        assert private not in text
+    assert "pullRequests" not in told(items, facts, detail=False)[2]["HOME-5"]
+
+
+def test_the_scan_withholds_the_title_of_a_pull_request(monkeypatch):
+    Rows(monkeypatch, {4: MERGED})
+    items = board((4, 1, []), (5, 1, []), (6, 1, []))
+    facts = [
+        source(20, 5, merged=2, title="A SECRET"),
+        source(21, 6, title="Asked by a@test.dev and private-user"),
+    ]
+    docs = told(items, facts, scan=secret_scan)
+    assert docs[2]["HOME-5"]["title"] == "HOME-5"
+    assert docs[2]["HOME-5"]["pullRequests"] == []
+    assert docs[2]["HOME-6"]["title"] == "Asked by [redacted] and [redacted]"
+    assert "SECRET" not in json.dumps(docs)
+
+
+@pytest.mark.parametrize(
+    "third",
+    [
+        dict(labelIds=[7]),
+        dict(labelIds=[8]),
+        dict(archivedAt="2026-11-03T00:00:00Z"),
+        dict(projectId=2),
+        None,
+    ],
+    ids=["private", "security", "archived", "other project", "not on the board"],
+)
+def test_a_pull_request_that_names_a_withheld_issue_gives_nothing(monkeypatch, third):
+    Rows(monkeypatch, {4: MERGED, 6: dict(state="review")})
+    items = board((4, 1, []), (5, 1, []), (6, 1, []), (7, 1, []))
+    facts = [
+        source(20, 5, names=[7], merged=2),
+        source(21, 6, 7, merged=2),
+        source(22, 5, opened=3),
+    ]
+    # The next cycle reads the change of HOME-7 from the board.
+    assert told(items, facts)[2]["HOME-5"]["state"] == "Shipped"
+    if third:
+        items[3].update(third)
+    else:
+        items.pop()
+    docs = told(items, facts)
+    assert list(docs[2]) == ["HOME-4", "HOME-5", "HOME-6"]
+    assert docs[2]["HOME-5"]["title"] == "Pull request 22"
+    assert docs[2]["HOME-5"]["state"] == "In review"
+    assert docs[2]["HOME-6"]["state"] == "Stopped"
+    for private in ("Pull request 20", "Pull request 21", "HOME-7"):
+        assert private not in json.dumps(docs)
+
+
+CONNECTOR_STATS = {
+    "changeFailureRate",
+    "restoreHours",
+    "mergeHours",
+    "reviewRounds",
+    "firstPass",
+} | USAGE_STATS
+CONNECTOR_CHARTS = {
+    "issueToMergeHours",
+    "reviewRounds",
+    "firstPassReviewRate",
+} | USAGE_CHARTS
+
+
+@pytest.mark.parametrize("recent", [True, False])
+def test_github_changes_only_the_counts(monkeypatch, recent):
+    at = datetime.now(timezone.utc)
+    merged = at - timedelta(days=3 if recent else 30)
+    done = dict(state="done", merged_at=merged)
+    rows = {
+        1: dict(done, reverted_at=merged + timedelta(hours=5)),
+        2: dict(done, review_rounds=2),
+        3: dict(state="review", review_rounds=1),
+        4: dict(state="active"),
+    }
+    usage_store(monkeypatch, {n: [(1000, 750, 50), None] for n in rows})
+    usage = runtime.run_usage
+    Rows(monkeypatch, {})
+    monkeypatch.setattr(
+        runtime,
+        "delivery",
+        lambda cursor, project, n: (
+            rows.get(n)
+            and dict(
+                dict(
+                    issue_key=f"HOME-{n}",
+                    pr_number=n,
+                    merged_at=None,
+                    reverted_at=None,
+                    review_rounds=0,
+                ),
+                **rows[n],
+            )
+        ),
+    )
+    monkeypatch.setattr(runtime, "run_usage", usage)
+    items = board(*((n, 1, []) for n in range(1, 8)))
+
+    def when(hours):
+        return (at - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    facts = [
+        source(20, 1, openedAt=when(9), mergedAt=when(8)),
+        source(21, 3, openedAt=when(9), mergedAt=when(7)),
+        source(22, 5, openedAt=when(80), mergedAt=when(6)),
+        source(23, 6, openedAt=when(5)),
+    ]
+
+    def run(facts):
+        docs = runtime.documents(
+            None, "HOME", PROJECT, items, no_secrets, usage_stats=True, facts=facts
+        )
+        validate(docs)
+        return docs
+
+    (off, off_goals, _, _), (on, on_goals, _, _) = run(None), run(facts)
+    assert {k: on["stats"].get(k) for k in CONNECTOR_STATS} == {
+        k: off["stats"].get(k) for k in CONNECTOR_STATS
+    }
+    assert ("changeFailureRate" in on["stats"]) is recent
+    assert {k: on["charts"][k] for k in CONNECTOR_CHARTS} == {
+        k: off["charts"][k] for k in CONNECTOR_CHARTS
+    }
+    # No other series exists, so each one has its rule.
+    assert set(on["charts"]) == CONNECTOR_CHARTS | {"shippedPerWeek"}
+    assert set(on["stats"]) <= CONNECTOR_STATS | {"shipped", "active", "sevenDayMerges"}
+
+    def counts(story, goals):
+        return (
+            story["stats"]["shipped"]["value"],
+            story["stats"]["active"]["value"],
+            story["stats"].get("sevenDayMerges", {}).get("value", 0),
+            sum(p["value"] for p in story["charts"]["shippedPerWeek"]),
+            story["goals"][0]["shipped"],
+            story["goals"][0]["total"],
+            len(story["recentlyShipped"]),
+            len(story["workInProgress"]),
+            goals["home"]["burnUp"][-1]["shipped"],
+            goals["home"]["burnUp"][-1]["total"],
+        )
+
+    seven = 2 if recent else 0
+    assert counts(off, off_goals) == (2, 2, seven, 2, 2, 4, 2, 2, 2, 4)
+    # HOME-3 and HOME-5 shipped, HOME-4 stopped, and HOME-6 is in review.
+    assert counts(on, on_goals) == (4, 1, seven + 2, 4, 4, 6, 4, 1, 4, 6)
+    # HOME-5 counts from the day of its pull request.
+    days = {p["date"]: p["total"] for p in on_goals["home"]["burnUp"]}
+    assert days[when(80)[:10]] == 5
+
+
+class PrivateBucket:
+    exceptions = types.SimpleNamespace(NoSuchKey=KeyError)
+
+    def __init__(self):
+        self.data = {}
+
+    def get_object(self, Bucket, Key):
+        from io import BytesIO
+
+        return {"Body": BytesIO(self.data[Bucket, Key])}
+
+    def put_object(self, Bucket, Key, Body, ContentType):
+        self.data[Bucket, Key] = Body
+
+
+@pytest.fixture
+def github(monkeypatch, full_cycle):
+    """Turn the source on with an own private store and a simulated answer."""
+    for name, value in {
+        "GITHUB_SOURCE": "true",
+        "GITHUB_REPOSITORY": "example/repo",
+        "GITHUB_AUTHORS": "github-writer",
+        "GITHUB_SINCE": "2026-11-01",
+        "STATE_BUCKET": "private",
+        "STATE_AWS_ENDPOINT_URL": "private-store",
+        "STATE_AWS_REGION": "region",
+        "STATE_AWS_ACCESS_KEY_ID": "id",
+        "STATE_AWS_SECRET_ACCESS_KEY": "key",
+    }.items():
+        monkeypatch.setenv(name, value)
+    private = PrivateBucket()
+    boto3 = sys.modules["boto3"]
+    public = boto3.client
+    boto3.client = lambda *args, **options: (
+        private
+        if options.get("endpoint_url") == "private-store"
+        else public(*args, **options)
+    )
+    pages = []
+
+    def fetch(chosen, page, now, deadline):
+        assert chosen.project == "HOME"
+        pages.append(page)
+        if not api.answers:
+            raise runtime.github_source.Unavailable("no answer")
+        return api.answers.pop(0)
+
+    api = types.SimpleNamespace(answers=[], pages=pages, private=private)
+    monkeypatch.setattr(runtime.github_source, "fetch", fetch)
+    return api
+
+
+def answer(*facts):
+    return [
+        (f["number"], f["updatedAt"], {k: v for k, v in f.items() if k != "number"})
+        for f in facts
+    ]
+
+
+def test_the_state_stays_private_and_waits_for_the_first_fill(
+    monkeypatch, full_cycle, github
+):
+    Rows(monkeypatch, {4: MERGED})
+    items = board((4, 1, []), (5, 1, []))
+    at = NEW + timedelta(hours=10)
+    monkeypatch.setenv("GITHUB_SOURCE", "false")
+    base = full_cycle(at, items)
+    off = written()
+    assert github.pages == [] and github.private.data == {}
+    monkeypatch.setenv("GITHUB_SOURCE", "true")
+    public = sys.modules["boto3"].client()
+    # The first read stops after one page, so the story is the one of before.
+    github.answers = [answer(source(20, 5, merged=2))]
+    public.put_object.reset_mock()
+    assert full_cycle(at, items) == base and written() == off
+    ((bucket, key),) = github.private.data
+    assert (bucket, key) == ("private", "github-pulls.json")
+    # The second read ends the fill.
+    github.answers = [[]]
+    public.put_object.reset_mock()
+    at += timedelta(minutes=15)
+    story = full_cycle(at, items)
+    assert [s["issueKey"] for s in story["recentlyShipped"]] == ["HOME-5", "HOME-4"]
+    assert github.pages == [1, 2, 2]
+    # Then GitHub does not answer, and the facts stay.
+    public.put_object.reset_mock()
+    at += timedelta(minutes=15)
+    assert full_cycle(at, items) == story
+    assert github.pages == [1, 2, 2, 1]
+    # A label withdraws the issue at once.
+    public.put_object.reset_mock()
+    items[1]["labelIds"] = [7]
+    full_cycle(at + timedelta(minutes=5), items)
+    assert list(written()["manifest.json"]["issues"]) == ["HOME-4"]
+    assert "Pull request 20" not in json.dumps(written())
+    for call in public.put_object.call_args_list:
+        assert call.kwargs["Bucket"] == "bucket"
+        assert "github" not in call.kwargs["Key"]
+        assert b"github-writer" not in call.kwargs["Body"]
+
+
+@pytest.mark.parametrize(
+    "name, value, reason",
+    [
+        ("GITHUB_REPOSITORY", None, "GITHUB_REPOSITORY is not set"),
+        ("GITHUB_AUTHORS", None, "GITHUB_AUTHORS is not set"),
+        ("GITHUB_SINCE", "", "GITHUB_SINCE is not set"),
+        ("STATE_BUCKET", None, "STATE_BUCKET is not set"),
+        ("STATE_BUCKET", "bucket", "STATE_BUCKET is the public bucket"),
+        ("STATE_AWS_ENDPOINT_URL", "", "STATE_AWS_ENDPOINT_URL is not set"),
+        ("STATE_AWS_SECRET_ACCESS_KEY", None, "STATE_AWS_SECRET_ACCESS_KEY is not set"),
+    ],
+)
+def test_cycle_fails_without_a_setting_of_the_source(
+    monkeypatch, full_cycle, github, name, value, reason
+):
+    Rows(monkeypatch, {4: MERGED})
+    if value is None:
+        monkeypatch.delenv(name)
+    else:
+        monkeypatch.setenv(name, value)
+    with pytest.raises(RuntimeError, match=reason):
+        full_cycle(FINISHED, board((4, 1, [])))
+    assert written() == {} and github.private.data == {} and github.pages == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(labelIds=[7]),
+        dict(labelIds=[8]),
+        dict(archivedAt="2026-11-03T00:00:00Z"),
+    ],
+    ids=["private", "security", "archived"],
+)
+def test_an_issue_of_github_stays_when_each_recorded_issue_is_withdrawn(
+    views, full_cycle, github, change
+):
+    items = board((4, 1, []), (6, 1, []))
+    items[0].update(change)
+    facts = [source(20, 6, merged=2), source(21, 4, merged=3)]
+    github.answers = [answer(*facts), []]
+    story = full_cycle(NEW + timedelta(hours=10), items)
+    objects = written()
+    assert list(objects["manifest.json"]["issues"]) == ["HOME-6"]
+    assert objects["manifest.json"]["sessions"] == {}
+    assert [s["issueKey"] for s in story["recentlyShipped"]] == ["HOME-6"]
+    for private in ("HOME-4", "Ship it", "Coded it", "Pull request 21"):
+        assert private not in json.dumps(objects)
+
+
+def test_cycle_fails_on_a_damaged_state(monkeypatch, full_cycle, github):
+    Rows(monkeypatch, {4: MERGED})
+    github.private.data["private", "github-pulls.json"] = b"{}"
+    with pytest.raises(runtime.github_source.StateError, match="is not valid"):
+        full_cycle(FINISHED, board((4, 1, [])))
+    assert written() == {}
+
+
+@pytest.mark.parametrize("value", [None, "", "True", "1", "false"])
+def test_only_true_turns_the_source_on(monkeypatch, full_cycle, github, value):
+    Rows(monkeypatch, {4: MERGED})
+    for name in list(runtime.os.environ):
+        if name.startswith(("GITHUB_", "STATE_")):
+            monkeypatch.delenv(name)
+    if value is not None:
+        monkeypatch.setenv("GITHUB_SOURCE", value)
+    full_cycle(FINISHED, board((4, 1, [])))
+    assert github.pages == [] and github.private.data == {}
+
+
+@pytest.mark.parametrize(
+    "hours, notice",
+    [
+        # The merge of the connector is not old yet.
+        (47, ""),
+        (
+            50,
+            "The review, speed and token charts count only the factory's own coders. "
+            "Their newest data is from 2 November 2026.",
+        ),
+        # The newest event of all is old too, so only that notice shows.
+        (30 + 49, late("3 November 2026")),
+    ],
+)
+def test_a_story_has_one_notice(monkeypatch, full_cycle, github, hours, notice):
+    # The merge on GitHub is 30 hours after the merge of the connector.
+    Rows(monkeypatch, {4: MERGED})
+    merge = FINISHED + timedelta(hours=30)
+    pull = source(
+        20,
+        5,
+        openedAt="2026-11-03T10:00:00Z",
+        mergedAt=merge.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        updatedAt=merge.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+    github.answers = [answer(pull), []]
+    story = full_cycle(FINISHED + timedelta(hours=hours), board((4, 1, []), (5, 1, [])))
+    assert story["notice"] == notice
+
+
+def test_a_story_without_a_merge_of_the_connector_has_no_notice(
+    monkeypatch, full_cycle, github
+):
+    Rows(monkeypatch, {4: dict(state="review")})
+    github.answers = [answer(source(20, 5, merged=2)), []]
+    story = full_cycle(NEW + timedelta(hours=3), board((4, 1, []), (5, 1, [])))
+    assert story["notice"] == ""
