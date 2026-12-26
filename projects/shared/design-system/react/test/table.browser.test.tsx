@@ -40,7 +40,12 @@ const openKit = (props: TableSceneProps, options = {}) =>
 /** The page of an app. */
 async function openReact(props: TableSceneProps, options = {}) {
   const page = await openPage(pageOf(LIVE.css + APP, "", LIVE.js), options);
-  await page.evaluate((given) => live.table(given), props);
+  // The first text of a page starts the load of its fonts.
+  await page.evaluate(async (given) => {
+    live.table(given);
+    document.body.getBoundingClientRect();
+    await document.fonts.ready;
+  }, props);
   return page;
 }
 /** The page that the server made, before React runs. */
@@ -282,6 +287,104 @@ for (const width of [390, 1360])
     },
   );
 
+/** Presses a head in one task, and holds the rows at 80 ms of their move.
+ * Returns each row that moves, with the way that it has and its place then. */
+const slideOf = async (page: Page, head: string) =>
+  page.evaluate(async (name) => {
+    [...document.querySelectorAll<HTMLElement>(".sort")]
+      .find((button) => button.textContent === name)!
+      .click();
+    // The two scripts start the move before the next paint.
+    await new Promise(requestAnimationFrame);
+    return document
+      .getAnimations()
+      .flatMap((animation) => {
+        const effect = animation.effect as KeyframeEffect;
+        if (!effect.target?.matches("tbody tr")) return [];
+        animation.pause();
+        animation.currentTime = 80;
+        const { duration, easing } = effect.getTiming();
+        const [from, to] = effect.getKeyframes();
+        const row = effect.target as HTMLTableRowElement;
+        return [
+          {
+            row: row.cells[0]!.textContent,
+            from: String(from!.transform),
+            top: row.getBoundingClientRect().top,
+            to: String(to!.transform),
+            duration,
+            easing: String(easing),
+          },
+        ];
+      })
+      .sort((a, b) => (a.row < b.row ? -1 : 1));
+  }, head);
+/** Lets the held rows go on, and waits for the end of each move. */
+const letGo = async (page: Page) => {
+  await page.evaluate(() => {
+    for (const animation of document.getAnimations()) animation.play();
+  });
+  await settled(page);
+};
+
+for (const level of ["quiet", "plotted"] as const)
+  test(`the rows slide as in the kit, ${level}`, async () => {
+    const props = { scene: "focal", level } as const;
+    const pages = [
+      await openKit(props, { motion: true }),
+      await openReact(props, { motion: true }),
+    ] as const;
+    const [kit, react] = pages;
+    // At Plotted the page arrives and the bars draw first.
+    await Promise.all(pages.map((page) => page.waitForTimeout(100)));
+    await Promise.all(pages.map(settled));
+    // The second press comes in the middle of the first move.
+    for (const [head, , said] of [STEPS[2]!, STEPS[6]!]) {
+      const wanted = await slideOf(kit, head);
+      const own = await slideOf(react, head);
+      expect(wanted.length).toBeGreaterThan(1);
+      expect(own, said).toEqual(wanted);
+      for (const { duration, to } of own)
+        expect([duration, to]).toEqual([200, "none"]);
+    }
+    expect(await namesIn(react)).toEqual(STEPS[6]![1]);
+    const moving = await picture(react);
+    await Promise.all(pages.map(letGo));
+    // In the move a browser can round the place of a text by one pixel, so the
+    // pictures are equal at the end, and the places above at each moment.
+    const end = await picture(react);
+    expect(end.equals(await picture(kit))).toBe(true);
+    expect(end.equals(moving)).toBe(false);
+    expect(await react.locator(".figure [style]").count()).toBe(0);
+    await close(...pages);
+  });
+
+test("in a long table the nearest rows slide, as in the kit", async () => {
+  const props = { scene: "long", level: "quiet" } as const;
+  const kit = await openKit(props, { motion: true });
+  const react = await openReact(props, { motion: true });
+  const wanted = await slideOf(kit, "Median wait");
+  expect(wanted.length).toBeGreaterThan(20);
+  expect(wanted.length).toBeLessThanOrEqual(100);
+  expect(await slideOf(react, "Median wait")).toEqual(wanted);
+  await close(kit, react);
+});
+
+test.each([
+  ["at Still", undefined, true],
+  ["with less motion asked", "quiet", false],
+] as const)("no row slides %s, as in the kit", async (_, level, motion) => {
+  const props = { scene: "focal", level } as const;
+  const kit = await openKit(props, { motion });
+  const react = await openReact(props, { motion });
+  for (const page of [kit, react]) {
+    expect(await slideOf(page, "Median wait")).toEqual([]);
+    expect(await namesIn(page)).toEqual(STEPS[2]![1]);
+  }
+  expect((await picture(react)).equals(await picture(kit))).toBe(true);
+  await close(kit, react);
+});
+
 test("a bar stays beside its number under a reset", async () => {
   const markup = renderToString(<TableScene scene="focal" />);
   const pictureOf = async (reset: string, css = LIVE.css) => {
@@ -422,6 +525,10 @@ test("the bars of a page of the server draw only when nobody saw them", async ()
     const props = { scene: "focal", level: "plotted", below } as const;
     const page = await openBuilt(props, { motion: true });
     await settled(page);
+    // Before its first paint nobody saw the page, and each bar draws.
+    await page.waitForFunction(
+      () => performance.getEntriesByName("first-contentful-paint").length > 0,
+    );
     await page.evaluate((given) => {
       live.hydrateTable(given);
       return new Promise((done) => setTimeout(done, 100));
