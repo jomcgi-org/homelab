@@ -428,24 +428,25 @@ def test_session_permissions():
                 assert set(rule["verbs"]) == READ_VERBS
 
 
-def test_session_grants_in_one_namespace():
-    subjects = {SESSIONS, NODE_SESSION["name"]}
-    bindings = [
-        d
-        for d in by_kind("RoleBinding")
-        if subjects.intersection(s["name"] for s in d["subjects"])
+def test_node_session_role_bindings():
+    bindings = []
+    for binding in by_kind("RoleBinding"):
+        if NODE_SESSION not in binding["subjects"]:
+            continue
+        ref = binding["roleRef"]
+        assert ref["apiGroup"] == "rbac.authorization.k8s.io"
+        assert ref["kind"] == "Role"
+        bindings.append((binding["metadata"]["namespace"], ref["name"]))
+    assert sorted(bindings) == [
+        ("ate-system", "factory-sessions"),
+        ("factory", "factory-node1-storyboard-ingest"),
+        ("factory", "factory-sessions"),
+        ("jomcgi-site-dev", "factory-sessions"),
+        ("prometheus", "factory-sessions"),
     ]
-    assert [(d["metadata"]["namespace"], d["roleRef"]) for d in bindings] == [
-        (
-            namespace,
-            {
-                "apiGroup": "rbac.authorization.k8s.io",
-                "kind": "Role",
-                "name": "factory-sessions",
-            },
-        )
-        for namespace in ("factory", "jomcgi-site-dev", "prometheus")
-    ]
+
+
+def test_site_preview_role():
     (site,) = [
         d
         for d in by_kind("Role")
