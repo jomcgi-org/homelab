@@ -32,7 +32,9 @@ export function DGroup({
   return (
     <div className="dgroup">
       <span className="dgroup-label">{label}</span>
-      <div className={`dgroup-body${stack ? " stack" : ""}`}>{children}</div>
+      <div className={`dgroup-body${stack ? " dgroup-stack" : ""}`}>
+        {children}
+      </div>
     </div>
   );
 }

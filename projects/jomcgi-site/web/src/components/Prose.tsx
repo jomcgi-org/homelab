@@ -121,7 +121,7 @@ export function Prose({
   }, [links]);
   return (
     <Markdown
-      className="prose"
+      className="prose-text"
       headingLevelStart={headingLevel}
       contentWidth="100%"
       autolink="gfm"
