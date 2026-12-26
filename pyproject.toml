@@ -32,7 +32,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "httpx~=0.29.0",
-    "markdown-it-py==4.3.0",
+    "markdown-it-py==4.4.0",
     "pyproj==3.8.0",
     "pytest",
     "pytest-asyncio",
