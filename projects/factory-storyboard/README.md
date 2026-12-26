@@ -249,7 +249,7 @@ out:
 | `the GitHub state github-pulls.json is not valid` | The state object is damaged. Delete `github-pulls.json` from the private bucket, and the fill starts again. To publish without GitHub, set `githubSource.enabled: false`. |
 | `objects do not fit the public schema` | The publisher made an object that breaks the [schema](#schema-check), at the rule that the error names. After a new release, turn off the flag of the new field in `chart/values.yaml`, or lower the chart pin to a version without the fault. A lower chart with the same check refuses the same object. When new source data causes the misfit, a lower pin does not help: repair the publisher or the schema. |
 | `the check cannot read the public schema` | The schema file in the image is absent or damaged, it lacks a kind of document, or it has a keyword or a pattern that `public_schema.py` does not permit. The error names the fault. Lower the chart pin. |
-| `the withdrawal step failed` and the class of an error | The first step of the cycle changed nothing. The rest of the cycle still runs, and a good cycle withdraws the same issues. If the cycle fails too, its error names the cause in most cases: repair that one first. |
+| `the withdrawal step failed` and the class of an error | Check the current manifest. If cleanup failed after the manifest write, the withdrawal already took effect. The rest of the cycle still runs. If it fails too, repair that fault first. |
 
 The first cycle after the fault publishes again. The alert
 `CronJobNotSucceeding` fires if no cycle succeeds within two hours of the
@@ -340,22 +340,24 @@ page.
 
 ### Withdraw a published issue
 
-The publisher withdraws whole issues, with all their sessions. Each cycle does
-this first, before it reads another source
-([flow](ARCHITECTURE.md#withdrawal)). The step commits the last story again
-without the issues that the publish rule does not allow on the live board. So an
-issue leaves also while the rest of the cycle fails.
+The publisher checks the last manifest against the live board before it reads
+the other sources ([flow](ARCHITECTURE.md#withdrawal)). If the rule now
+withholds a listed issue, the step removes it and its sessions. The withdrawal
+can take effect even if the rest of the cycle fails.
 
-Until the next good cycle, that story keeps the numbers and the `generatedAt` of
-the last good cycle. It has the fixed headline and no generated prose. An issue
-that the connector did not merge also leaves when it shows a pull request of
-[GitHub](#github-pull-requests) that names a withheld issue. While the facts of
-GitHub are not known, one pull request of any kind is enough for that.
+During withdrawal, an issue without a connector merge also leaves if it shows
+a [pull request](#github-pull-requests) that names a withheld issue. If GitHub
+facts are unavailable, the step drops any such issue that shows a pull request.
+If all listed issues still qualify, the step reads only the manifest from the
+bucket. The next good cycle checks pull requests for withheld keys outside
+the manifest.
 
-1. Record the affected issue key, its session IDs in the public manifest,
-   and the old object paths from both the mirror and preview manifests.
-   Include previous versions that carry the withdrawn text. Keep this
-   inventory private.
+Until then, the reduced story keeps the numbers and `generatedAt` of the last
+good cycle. It has the fixed headline and no generated prose.
+
+1. Record the affected issue key, its session IDs and the old object paths
+   from the mirror, preview and production manifests. Include previous
+   versions that carry the withdrawn text. Keep this inventory private.
 2. Add the label `private` to the issue in itsaplan. For a security issue,
    add `security` instead. Wait for the next publisher Job. Its log has a line
    such as `withdrew 1 issues and 2 sessions`. If the issue stays, use the
@@ -369,13 +371,14 @@ GitHub are not known, one pull request of any kind is enough for that.
    `node projects/factory-storyboard/verify-rollout.mjs --mirror-only` fails
    on the age of the manifest. That failure says nothing about the
    withdrawal. Run the command after the next good cycle.
-4. If preview has served the affected snapshot, sync the Argo CD Application
-   `jomcgi-site-dev` after the mirror check. Its Sync-hook Job builds a fresh
-   Worker deployment from the mirrored manifest. Wait for the deploy and site
-   checks to succeed. Fetch `https://next.jomcgi.dev/data/factory/manifest.json`
-   and repeat the content and reference checks. Its `generatedAt` must be at
-   least the mirror timestamp recorded in step 3. An equal time can also be the
-   story before the withdrawal, so check for the absent key here too. Run
+4. After the mirror check, sync each site that served the affected snapshot.
+   The Argo CD Applications are `jomcgi-site-dev` for preview and
+   `jomcgi-site-prod` for production. Wait for each deployment and its site
+   checks to succeed. Repeat the content and reference checks on
+   `https://next.jomcgi.dev/data/factory/manifest.json` and
+   `https://jomcgi.dev/data/factory/manifest.json`. Each `generatedAt` must be
+   at least the mirror timestamp from step 3. Both stories can have the same
+   time, so check for the absent key on each site. Run
    `node projects/factory-storyboard/verify-rollout.mjs` to check the objects.
 5. Check the old keys separately. The publisher normally expires unreachable
    Garage objects in two passes. The commit that drops a payload marks it before
@@ -392,13 +395,13 @@ GitHub are not known, one pull request of any kind is enough for that.
    remove, resume. Confirm the deletions reach R2. Use authenticated listings
    of both buckets. Preserve objects still referenced by a current snapshot and
    resolve any remaining reference before deletion.
-6. After origin removal and preview redeployment, have the Cloudflare zone
-   operator purge the exact old object URLs and manifest URLs on both hosts.
+6. After origin removal and site redeployment, have the Cloudflare zone
+   operator purge the exact old object URLs and manifest URLs on all three hosts.
    The mirror gives immutable objects a one-year cache lifetime. Check each
    original URL with an ordinary GET from outside the cluster. Expect HTTP
    404 or 410 for withdrawn objects at both `/objects/…` on the mirror and
-   `/data/factory/objects/…` on preview. Repeat the manifest checks after the
-   purge. If a deployment-specific Worker URL still serves an old copy,
+   `/data/factory/objects/…` on preview and production. Repeat the manifest
+   checks after the purge. If a deployment-specific Worker URL still serves an old copy,
    disable access to that deployment and verify its URL too. Keep that
    revision out of rollback while it contains withdrawn data. Copies already downloaded by readers can persist.
 

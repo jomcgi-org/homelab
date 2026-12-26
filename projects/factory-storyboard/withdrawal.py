@@ -4,11 +4,13 @@ The step only removes. It keeps each number and the time of the last complete
 cycle, because the public objects do not hold the data behind the numbers.
 """
 
-from datetime import datetime
 import hashlib
 import json
+import re
 
+import public_schema
 from publisher import HEADLINE, publish
+from usage_stats import ISSUE_KEY
 
 # Each chart of the story, by what the label of its points names.
 ISSUE_CHARTS = frozenset({"issueToMergeHours", "tokensPerShippedIssue"})
@@ -72,6 +74,23 @@ def session_ids(issues):
 
 
 # invariant: HOME-2761-1
+def reduce_sessions(issues, sessions):
+    """Keep a session and its events only on the timeline of its owner."""
+    filtered, kept = {}, {}
+    for key, issue in issues.items():
+        timeline = []
+        for event in issue["timeline"]:
+            if event["kind"] == "session":
+                sid = event["sessionId"]
+                if sid not in sessions or sessions[sid].get("issueKey") != key:
+                    continue
+                kept[sid] = sessions[sid]
+            timeline.append(event)
+        filtered[key] = dict(issue, timeline=timeline)
+    return filtered, kept
+
+
+# invariant: HOME-2761-1
 def reduce_story(story, goals, issues, merged):
     """Return the story and the goals with the entries of the issues only.
 
@@ -87,10 +106,16 @@ def reduce_story(story, goals, issues, merged):
     # A chart that is in no group raises, so no label of it stays unread.
     labels = dict.fromkeys(ISSUE_CHARTS, issues.keys())
     labels |= dict.fromkeys(MERGE_CHARTS, merges)
+
+    def keep(name, label):
+        if name in TOTAL_CHARTS:
+            return not (
+                ISSUE_KEY.fullmatch(label) or re.fullmatch(r"PR #[0-9]+", label)
+            )
+        return label in labels[name]
+
     charts = {
-        name: points
-        if name in TOTAL_CHARTS
-        else [point for point in points if point["label"] in labels[name]]
+        name: [point for point in points if keep(name, point["label"])]
         for name, points in story["charts"].items()
     }
     lists = {
@@ -147,19 +172,21 @@ def withdraw(s3, bucket, now, allowed, last_facts, commit=publish):
         body = s3.get_object(Bucket=bucket, Key="manifest.json")["Body"].read()
     except s3.exceptions.NoSuchKey:
         return 0, 0
+    public_schema.refuse_misfits([("manifest", body)])
     manifest = json.loads(body)
     if manifest["issues"].keys() <= allowed:
         return 0, 0
 
     def read(name, keys):
-        """Read the objects of these keys. One without its content leaves too,
-        because no reader can show it."""
-        found = {
-            key: _read(s3, bucket, path)
-            for key, path in manifest[name].items()
-            if key in keys
-        }
-        return {key: document for key, document in found.items() if document}
+        """Ignore a missing object or one that belongs to another entry."""
+        identity = "key" if name == "issues" else "id"
+        found = {}
+        for key, path in manifest[name].items():
+            if key in keys:
+                document = _read(s3, bucket, path)
+                if document and document.get(identity) == key:
+                    found[key] = document
+        return found
 
     story = _read(s3, bucket, manifest["story"])
     goals = read("goals", manifest["goals"])
@@ -168,16 +195,11 @@ def withdraw(s3, bucket, now, allowed, last_facts, commit=publish):
     merged = {point["label"] for point in story["charts"]["issueToMergeHours"]}
     last_issues = read("issues", allowed)
     issues = reduce_issues(last_issues, merged, allowed, last_facts())
-    sessions = read("sessions", session_ids(issues))
+    last_sessions = read("sessions", session_ids(issues))
+    issues, sessions = reduce_sessions(issues, last_sessions)
     reduced = (*reduce_story(story, goals, issues, merged), issues, sessions)
-    refuse_additions((story, goals, last_issues, sessions), reduced)
-    commit(
-        s3,
-        bucket,
-        now,
-        *reduced,
-        generated_at=datetime.fromisoformat(manifest["generatedAt"]),
-    )
+    refuse_additions((story, goals, last_issues, last_sessions), reduced)
+    commit(s3, bucket, now, *reduced, withdraw_from=manifest)
     return (
         len(manifest["issues"]) - len(issues),
         len(manifest["sessions"]) - len(sessions),

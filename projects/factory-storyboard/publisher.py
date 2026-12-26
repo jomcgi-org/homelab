@@ -202,6 +202,22 @@ def _references(body):
         return None
 
 
+# invariant: HOME-2761-2
+def _check_withdrawal(previous, body):
+    """Only the paths can change when the reduced objects get new hashes."""
+    current = json.loads(body)
+    if (
+        current.keys() != previous.keys()
+        or current["version"] != previous["version"]
+        or current["generatedAt"] != previous["generatedAt"]
+        or any(
+            current[name].keys() - previous[name].keys()
+            for name in ("goals", "issues", "sessions")
+        )
+    ):
+        raise ValueError("the withdrawal adds to the last manifest")
+
+
 def publish(
     s3,
     bucket,
@@ -211,12 +227,12 @@ def publish(
     issues,
     sessions,
     scan=gitleaks,
-    generated_at=None,
+    withdraw_from=None,
 ):
     """Commit pre-sanitized documents, then expire unreachable objects.
 
-    generated_at is the time that the manifest gives its data, and now when it
-    is absent. The age of an object always counts to now.
+    A withdrawal keeps the time of its input manifest. The age of an object
+    always counts to now.
 
     The cycle also writes again a published object that the bucket lost, that
     has other content, or that changed after the last manifest.
@@ -231,16 +247,21 @@ def publish(
         checked.append((kind, body))
         return key
 
-    at = generated_at or now
     manifest = {
-        "version": 1,
-        "generatedAt": at.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "version": 1 if withdraw_from is None else withdraw_from["version"],
+        "generatedAt": (
+            withdraw_from["generatedAt"]
+            if withdraw_from is not None
+            else now.isoformat(timespec="seconds").replace("+00:00", "Z")
+        ),
         "story": put("story", story),
     }
     for name, records in (("goals", goals), ("issues", issues), ("sessions", sessions)):
         kind = name.removesuffix("s")
         manifest[name] = {key: put(kind, records[key]) for key in sorted(records)}
     commit = encode(manifest)
+    if withdraw_from is not None:
+        _check_withdrawal(withdraw_from, commit)
     # One scan covers every body before the first write.
     if scan([*objects.values(), commit]):
         raise ValueError("secret detected in public object")

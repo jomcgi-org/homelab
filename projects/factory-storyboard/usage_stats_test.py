@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from usage_stats import UNKNOWN_MODEL, usage_statistics
+from usage_stats import UNKNOWN_MODEL, public_model, usage_statistics
 
 # A Wednesday, in the week of 2026-12-07.
 CLOSED = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
@@ -218,6 +218,11 @@ def test_text_that_is_no_model_id_stays_private(model):
 def test_a_model_id_publishes_as_it_is(model):
     _, charts = usage_statistics([issue("HOME-1", run(model=model))])
     assert charts["tokensByModel"] == [{"label": model, "value": 1050}]
+
+
+@pytest.mark.parametrize("key", ["HOME-2", "A-1", "B2-123"])
+def test_an_issue_key_is_no_model_id(key):
+    assert public_model(key) == UNKNOWN_MODEL
 
 
 def test_models_are_in_order_of_use_and_unknown_is_last():
