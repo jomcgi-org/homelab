@@ -271,6 +271,27 @@ def test_a_stat_that_names_an_issue_or_a_withdrawn_session_stops_the_step(label)
     assert store.commits == []
 
 
+def test_a_stat_key_that_names_a_withdrawn_session_stops_the_step():
+    store = Store()
+    sessions = store.manifest["sessions"]
+    sessions["s731"] = sessions.pop("demo-build")
+    with store.change("sessions", "s731") as session:
+        session["id"] = "s731"
+    with store.change("issues", MERGED) as issue:
+        for event in issue["timeline"]:
+            if event.get("sessionId") == "demo-build":
+                event["sessionId"] = "s731"
+    with store.change("story") as story:
+        story["stats"]["s731"] = {
+            "label": "Tokens for this session",
+            "value": 5,
+            "unit": "tokens",
+        }
+    with pytest.raises(ValueError, match="stats"):
+        store.withdraw(MERGED)
+    assert store.commits == []
+
+
 @pytest.mark.parametrize("field", ["notice", "summary", "goal"])
 def test_a_withdrawn_identifier_in_metadata_stops_the_step(field):
     store = Store()
@@ -364,6 +385,33 @@ def test_a_connector_merge_does_not_cover_another_pull_request(facts):
     assert MERGED not in store.commits[0][2]
 
 
+def test_both_charts_cannot_replace_a_review_on_the_timeline():
+    store = Store()
+    with store.change("issues", MERGED) as issue:
+        issue["timeline"] = [e for e in issue["timeline"] if e["kind"] != "review"]
+    store.withdraw("DEMO-101", facts=None)
+    assert MERGED not in store.commits[0][2]
+
+
+@pytest.mark.parametrize("place", ["timeline", "pullRequests"])
+@pytest.mark.parametrize("reason", ["withheld", "misfiled", "GitHub"])
+def test_a_departing_issue_can_share_a_reviewed_pull_request(place, reason):
+    store = Store()
+    with store.change("issues", "DEMO-102") as issue:
+        if reason == "misfiled":
+            issue["key"] = "DEMO-999"
+        if place == "timeline":
+            timeline = store.documents("issues")[MERGED]["timeline"]
+            issue["timeline"].append(next(e for e in timeline if e["kind"] == "merged"))
+        else:
+            # The public schema also accepts an integer written with a decimal.
+            issue["pullRequests"] = [{"number": 900004.0, "title": "Shared change"}]
+    leaving = "DEMO-102" if reason == "withheld" else "DEMO-101"
+    facts = [fact(900002, "DEMO-102", leaving), fact(900004, MERGED, leaving)]
+    store.withdraw(leaving, facts=facts)
+    assert {"DEMO-102", MERGED}.isdisjoint(store.commits[0][2])
+
+
 def test_an_allowed_key_cannot_keep_a_withdrawn_issue_under_another_name():
     store = Store()
     store.manifest["issues"]["DEMO-101"] = store.manifest["issues"][MERGED]
@@ -417,6 +465,20 @@ def test_a_session_under_another_id_leaves_with_its_events():
     _, _, issues, sessions = store.commits[0]
     assert "demo-build" not in strings([issues, sessions])
     assert "demo-correction" in sessions
+
+
+def test_the_id_inside_a_misfiled_session_leaves_the_totals():
+    store = Store()
+    with store.change("sessions", "demo-build") as session:
+        assert session["issueKey"] == MERGED
+        session["id"] = "other-session"
+    before = store.story()["charts"]["tokensByModel"]
+    with store.change("story") as story:
+        story["charts"]["tokensByModel"].append(
+            {"label": "(other-session)", "value": 1}
+        )
+    assert store.withdraw(MERGED) == (1, 2)
+    assert store.commits[0][0]["charts"]["tokensByModel"] == before
 
 
 @pytest.mark.parametrize("leaving", ["DEMO-101", MERGED])
