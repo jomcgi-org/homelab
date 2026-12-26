@@ -7,10 +7,13 @@ import re
 import sqlite3
 from contextlib import closing, nullcontext
 from functools import partial
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import sys
+import threading
 import types
 from unittest.mock import MagicMock
+from urllib.error import HTTPError
 
 import pytest
 from jsonschema import Draft7Validator
@@ -440,42 +443,70 @@ def test_private_issue_reviews_are_never_read(monkeypatch, label):
     assert issues == {} and store.queried == []
 
 
-@pytest.mark.parametrize("value", [None, ""])
-def test_cycle_without_itsaplan_key_skips_cleanly(monkeypatch, caplog, value):
-    # The CronJob can run before the factory chart's PostSync bootstrap
-    # writes the key. The chart reads it as optional, so the pod starts.
-    if value is None:
-        monkeypatch.delenv("ITSAPLAN_KEY", raising=False)
-    else:
-        monkeypatch.setenv("ITSAPLAN_KEY", value)
+@pytest.fixture
+def plan(monkeypatch):
+    """An itsaplan API with project HOME. A test changes its answers."""
+    api = types.SimpleNamespace(
+        requests=[],
+        answers={
+            "/api/projects/HOME": {
+                "project": {"id": 1, "key": "HOME"},
+                "permissions": {"work_items": {"read": True, "write": False}},
+            },
+            "/api/projects/HOME/issues/board": {"issues": [{"id": 4}]},
+        },
+    )
 
-    def read_board(key):
-        raise AssertionError("read the board without a key")
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            api.requests.append((self.path, self.headers["x-api-key"]))
+            answer = api.answers[self.path]
+            if isinstance(answer, str):
+                self.send_response(302)
+                self.send_header("location", answer)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(answer).encode())
 
-    monkeypatch.setattr(runtime, "read_board", read_board)
-    with caplog.at_level(logging.WARNING, logger=runtime.__name__):
-        runtime.main()
-    assert caplog.messages == ["itsaplan key not bootstrapped yet; skipping this cycle"]
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setenv("ITSAPLAN_URL", f"http://127.0.0.1:{server.server_port}/api")
+        monkeypatch.setenv("ITSAPLAN_KEY", "key")
+        yield api
+        server.shutdown()
 
 
-def test_cycle_with_itsaplan_key_reads_the_board(monkeypatch):
-    monkeypatch.setenv("ITSAPLAN_KEY", "key")
-    monkeypatch.setenv("PUBLIC_PROJECT", "HOME")
-    for name in ("boto3", "psycopg", "psycopg.rows"):
-        module = types.ModuleType(name)
-        module.dict_row = None
-        monkeypatch.setitem(sys.modules, name, module)
+def test_board_comes_with_its_project(plan):
+    project, issues = runtime.read_board("HOME")
+    assert project["project"]["id"] == 1 and issues == [{"id": 4}]
+    assert plan.requests == [(path, "key") for path in plan.answers]
 
-    class Read(Exception):
-        pass
 
-    def read_board(key):
-        assert key == "HOME"
-        raise Read
+@pytest.mark.parametrize(
+    "field, value, reason",
+    [
+        ("project", {"id": 1, "key": "INTSEC"}, "unexpected project"),
+        ("permissions", {"work_items": {}}, "read-only"),
+        ("permissions", {"work_items": {"read": True, "write": True}}, "read-only"),
+    ],
+)
+def test_board_read_fails_on_a_wrong_project_or_right(plan, field, value, reason):
+    plan.answers["/api/projects/HOME"][field] = value
+    with pytest.raises(ValueError, match=reason):
+        runtime.read_board("HOME")
+    assert len(plan.requests) == 1
 
-    monkeypatch.setattr(runtime, "read_board", read_board)
-    with pytest.raises(Read):
-        runtime.main()
+
+def test_itsaplan_key_does_not_follow_a_redirect(plan):
+    plan.answers["/api/projects/HOME"] = "/elsewhere"
+    with pytest.raises(HTTPError, match="302"):
+        runtime.read_board("HOME")
+    assert len(plan.requests) == 1
 
 
 @pytest.fixture
@@ -587,9 +618,64 @@ def test_newest_event_can_be_a_review_of_any_issue(
     assert story["notice"] == notice
 
 
-def test_story_without_an_issue_has_no_notice(monkeypatch, full_cycle):
+def test_labels_can_empty_the_story(monkeypatch, full_cycle):
+    store = Store(monkeypatch, [])
+    story = full_cycle(FINISHED, board((4, 1, [7]), (5, 1, [8])))
+    assert story["notice"] == ""
+    assert written()["manifest.json"]["issues"] == {}
+    assert store.queried == []
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_cycle_fails_without_the_itsaplan_key(monkeypatch, full_cycle, value):
+    # The CronJob can run before the factory chart's PostSync bootstrap
+    # writes the key. The chart reads it as optional, so the pod starts.
+    if value is None:
+        monkeypatch.delenv("ITSAPLAN_KEY")
+    else:
+        monkeypatch.setenv("ITSAPLAN_KEY", value)
     Store(monkeypatch, [])
-    assert full_cycle(FINISHED, board())["notice"] == ""
+    with pytest.raises(RuntimeError, match="ITSAPLAN_KEY is empty"):
+        full_cycle(FINISHED, board((4, 1, [])))
+    assert written() == {}
+
+
+@pytest.mark.parametrize("read", ["read_board", "check_views", "delivery", "reviews"])
+def test_cycle_fails_when_a_read_fails(monkeypatch, full_cycle, read):
+    Store(monkeypatch, [])
+    monkeypatch.setattr(runtime, "read_board", lambda key: (PROJECT, board((4, 1, []))))
+
+    def lost(*args):
+        raise ConnectionError("lost")
+
+    monkeypatch.setattr(runtime, read, lost)
+    with pytest.raises(ConnectionError, match="lost"):
+        runtime.main()
+    assert written() == {}
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        [],
+        board((4, 2, [])),
+        board((4, "1", [])),
+        [dict(item, archivedAt=FINISHED.isoformat()) for item in board((4, 1, []))],
+    ],
+    ids=["empty", "other project", "other type of ID", "archived"],
+)
+def test_cycle_fails_when_the_board_has_no_issue(monkeypatch, full_cycle, items):
+    store = Store(monkeypatch, [])
+    with pytest.raises(RuntimeError, match="the board has no issue of project HOME"):
+        full_cycle(FINISHED, items)
+    assert store.queried == [] and written() == {}
+
+
+def test_cycle_fails_on_a_label_that_the_board_does_not_define(monkeypatch, full_cycle):
+    store = Store(monkeypatch, [])
+    with pytest.raises(KeyError, match="77"):
+        full_cycle(FINISHED, board((4, 1, []), (5, 1, [77])))
+    assert store.queried == [] and written() == {}
 
 
 def test_model_answer_cannot_set_the_notice():
@@ -851,36 +937,35 @@ def test_private_issue_usage_is_never_read_or_counted(monkeypatch, label):
     assert story["charts"]["tokensByModel"][0]["value"] == 1050
 
 
-@pytest.mark.parametrize("value", [None, "false", "1", "true"])
-def test_only_true_turns_usage_stats_on(monkeypatch, value):
-    monkeypatch.setenv("ITSAPLAN_KEY", "key")
-    monkeypatch.setenv("PUBLIC_PROJECT", "HOME")
-    monkeypatch.setenv("DATABASE_URL", "postgresql://db")
-    if value is None:
-        monkeypatch.delenv("PUBLISH_USAGE_STATS", raising=False)
-    else:
-        monkeypatch.setenv("PUBLISH_USAGE_STATS", value)
-    for name in ("boto3", "psycopg", "psycopg.rows"):
-        module = types.ModuleType(name)
-        module.dict_row = None
-        monkeypatch.setitem(sys.modules, name, module)
-    cursor = types.SimpleNamespace(execute=lambda sql: None)
+@pytest.mark.parametrize("detail, usage", [(None, "true"), ("true", None), ("1", "1")])
+def test_only_true_turns_a_flag_on(monkeypatch, full_cycle, detail, usage):
+    for name, value in [
+        ("PUBLISH_REVIEW_DETAIL", detail),
+        ("PUBLISH_USAGE_STATS", usage),
+    ]:
+        monkeypatch.delenv(name)
+        if value:
+            monkeypatch.setenv(name, value)
+    statements, flags = [], []
+    cursor = types.SimpleNamespace(execute=statements.append)
     db = types.SimpleNamespace(cursor=lambda: nullcontext(cursor))
     sys.modules["psycopg"].connect = lambda url, row_factory: nullcontext(db)
-    monkeypatch.setattr(runtime, "read_board", lambda key: (PROJECT, []))
-    seen = []
+    Store(monkeypatch, [])
+    documents = runtime.documents
 
-    class Read(Exception):
-        pass
+    def seen(cursor, *args, **chosen):
+        cursor.execute("read")
+        flags.append(chosen)
+        return documents(cursor, *args)
 
-    def documents(*args, **flags):
-        seen.append(flags["usage_stats"])
-        raise Read
-
-    monkeypatch.setattr(runtime, "documents", documents)
-    with pytest.raises(Read):
-        runtime.main()
-    assert seen == [value == "true"]
+    monkeypatch.setattr(runtime, "documents", seen)
+    full_cycle(FINISHED, board((4, 1, [])))
+    # Every read sees one state of the database.
+    assert statements == [
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+        "read",
+    ]
+    assert flags == [dict(review_detail=detail == "true", usage_stats=usage == "true")]
 
 
 def test_pr_without_open_time_keeps_title_and_skips_timeline_event(monkeypatch):
@@ -1082,3 +1167,50 @@ def test_cycle_without_token_metrics_needs_no_usage_view(
     story = full_cycle(DAY_AFTER, board((4, 1, [])))
     assert USAGE_STATS.isdisjoint(story["stats"])
     assert USAGE_CHARTS.isdisjoint(story["charts"])
+
+
+NO_ROW = "storyboard_delivery has no row of a public issue of project HOME"
+
+
+@pytest.mark.parametrize(
+    "rows, items",
+    [
+        ("1", board((4, 1, []))),
+        ("itsaplan_project = 'HOME'", board((4, 1, []), (5, 1, []))),
+        ("0", board((6, 1, []), (7, 1, []))),
+        ("0", board((4, 1, [7]), (6, 1, []))),
+    ],
+    ids=["empty view", "other project", "no issue of the board", "labelled issue"],
+)
+def test_cycle_fails_when_no_public_issue_has_a_row(views, full_cycle, rows, items):
+    views.execute(f"DELETE FROM public.storyboard_delivery WHERE {rows}")
+    with pytest.raises(RuntimeError, match=NO_ROW):
+        full_cycle(DAY_AFTER, items)
+    assert written() == {}
+
+
+def test_one_withdrawn_issue_leaves_the_story(views, full_cycle):
+    views.execute(
+        "INSERT INTO public.storyboard_delivery VALUES "
+        "('HOME', 6, 'HOME-6', 'review', 0, 60, NULL, NULL)"
+    )
+    full_cycle(DAY_AFTER, board((4, 1, [7]), (6, 1, [])))
+    objects = written()
+    assert list(objects["manifest.json"]["issues"]) == ["HOME-6"]
+    assert objects["manifest.json"]["sessions"] == {}
+    assert "HOME-4" not in json.dumps(objects)
+
+
+@pytest.mark.parametrize("state", ["done", "stopped"])
+def test_the_row_of_a_closed_issue_is_enough(views, full_cycle, state):
+    views.execute(f"UPDATE public.storyboard_delivery SET state = '{state}'")
+    full_cycle(DAY_AFTER, board((4, 1, [])))
+    assert list(written()["manifest.json"]["issues"]) == ["HOME-4"]
+
+
+def test_cycle_fails_when_the_row_has_another_issue_key(views, full_cycle):
+    items = board((4, 1, []))
+    items[0]["identifier"] = "HOME-9"
+    with pytest.raises(ValueError, match="issue key mismatch"):
+        full_cycle(DAY_AFTER, items)
+    assert written() == {}

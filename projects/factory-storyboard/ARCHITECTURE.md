@@ -86,6 +86,10 @@ and the last manifest stays. The usage view counts only while
 that one source withholds is absent from the story, whatever another source
 holds.
 
+A cycle also fails when it finds no public issue to read: an empty board, or no
+delivery row for any issue that the publish rule allows. Only the labels can
+empty the story. The [README](README.md#rollout-order) lists the errors.
+
 `usage_stats.py` turns these rows into tokens per merged issue, a weekly cache
 hit rate and tokens by model (HOME-1941). It reads only issues that pass the
 publish rule. The run ID, origin and arm stay private. A run that lacks a

@@ -101,7 +101,7 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
     assert env["PUBLISH_ISSUE_INDEX"]["value"] == "true"
     assert env["PUBLISH_USAGE_STATS"]["value"] == "true"
     # The CronJob can run before that PostSync bootstrap. An optional
-    # reference lets the pod start, and the publisher then skips the cycle.
+    # reference lets the pod start, and the cycle then fails at once.
     assert env["ITSAPLAN_KEY"]["valueFrom"] == {
         "secretKeyRef": {
             "name": "factory-itsaplan-agent-factory-storyboard",
