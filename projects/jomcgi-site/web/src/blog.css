@@ -53,14 +53,79 @@
   }
 }
 
+/* A post. Its words stand on the edge of the site header, and a frame of the
+ * house package hangs into the margin. The parts of the package ask this
+ * container for their width. */
+.post-room {
+  container: page / inline-size;
+  margin-inline: -1rem;
+}
+@media (min-width: 40.01rem) {
+  .post-room {
+    margin-inline: -1.25rem;
+  }
+}
+@media (min-width: 47.5rem) {
+  .post-room {
+    margin-inline: -1.5rem;
+  }
+}
+@media (min-width: 75rem) {
+  .post-room {
+    margin-inline: -2rem;
+  }
+}
+/* The rules of the site for plain elements have no layer, so they win over each
+ * layer of the package. Here each element of a part takes its layers again. */
+.post-page .post-hero :is(h1, p, dl, dt, dd, em, time),
+.post-page .blog-note :is(p, strong),
+.post-page .post-foot :is(dl, dt, dd, time) {
+  all: revert-layer;
+}
+.post-up {
+  display: inline-flex;
+  align-items: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  /* The room of a finger moves nothing. */
+  margin-block: -0.75rem;
+}
+.post-hero .blog-tags {
+  gap: 0.5rem;
+  margin: 0;
+}
+.post-hero .blog-tags a {
+  color: inherit;
+}
+/* A link of two lines is higher than its row in the foot of the package. */
+@media (max-width: 47.99rem) {
+  .post-page .post-foot {
+    padding-bottom: 1.5rem;
+  }
+  .post-page .post-foot dl {
+    row-gap: 1.5rem;
+  }
+}
+/* A post about a project that no longer runs says so, above its text. */
+.blog-note {
+  margin-top: 1.5rem;
+}
+.post-page .blog-note p {
+  max-width: 31rem;
+}
+
 .blog {
   display: grid;
   gap: 1.5rem;
   min-width: 0;
+  margin-top: 2rem;
+  /* The page of the package breaks a long word, and a table here scrolls. */
+  overflow-wrap: normal;
 }
 .blog h2,
 .blog h3 {
   margin-block: 1.5rem 1rem;
+  letter-spacing: normal;
 }
 .blog p {
   line-height: 1.65;
@@ -114,11 +179,76 @@
   background: var(--color-accent);
   border-color: var(--color-accent);
 }
+/* The list of the sections: a fold on a phone, and an open list on a wide
+ * page. */
+.post-sections summary {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.post-sections summary::-webkit-details-marker {
+  display: none;
+}
+.post-sections summary::after {
+  content: "";
+  width: 0.45em;
+  height: 0.45em;
+  margin-left: 0.6em;
+  border-right: 1.5px solid currentcolor;
+  border-bottom: 1.5px solid currentcolor;
+  transform: translateY(-0.2em) rotate(45deg);
+}
+.post-sections [open] > summary::after {
+  transform: translateY(0.1em) rotate(-135deg);
+}
+.post-sections ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.post-sections a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
 .blog-subsection {
   margin-left: 1.5rem;
 }
+@media (min-width: 48rem) {
+  /* With no script the fold is closed, and its list shows here too. */
+  .post-sections details::details-content {
+    display: block;
+    content-visibility: visible;
+  }
+  .post-sections summary {
+    pointer-events: none;
+  }
+  .post-sections summary::after {
+    display: none;
+  }
+}
+@media (min-width: 48rem) and (pointer: fine) {
+  .post-sections a {
+    min-height: 2rem;
+  }
+}
 .blog-prose {
   min-width: 0;
+}
+/* A line of text has at most 68 characters. A figure, a table, a recording and
+ * code take the full width. */
+.blog-prose > :is(p, ul, ol, blockquote, details),
+.blog > section > p {
+  max-width: 27rem;
+  text-wrap: pretty;
+}
+/* The one sentence of the demo has 67 characters, and stands in one line. */
+.blog > section > p {
+  max-width: 29rem;
 }
 /* A long post needs section headings that stand out from the body. Short
  * pages keep the 1.25rem section size from site.css. */
@@ -215,27 +345,25 @@
   outline: 2px solid var(--focus-outline-color);
 }
 
-/* A post about a project that no longer runs says so, above its text. */
-.blog-note {
-  padding: 0.6rem 0.9rem;
-  border: 1px solid var(--color-border-emphasized);
-  border-left-width: 4px;
-  border-radius: var(--radius-element);
+/* The package has a margin of 20px on a phone and the site one of 16px. The wide
+ * parts of a post take the difference, so they have the width of the site. */
+@media (max-width: 40rem) {
+  .blog-prose > :is(figure, table, pre, .table-scroll),
+  .blog > section > table,
+  .blog-embed {
+    width: calc(100% + 0.5rem);
+    margin-inline: -0.25rem;
+  }
 }
-
 /* On a phone a link that stands alone, and the fold of a prompt, take a tap in
  * a box of 44px. The negative margin keeps the title in its place. */
 @media (max-width: 40rem) {
-  .blog > nav a,
   .blog > section > a,
   .blog .disclosure-toggle {
     display: inline-flex;
     align-items: center;
     min-width: 2.75rem;
     min-height: 2.75rem;
-  }
-  .blog > nav > a {
-    margin-block: -0.5rem;
   }
 }
 /* A range of numbers stays on one line (blog-content.mjs). */

@@ -1,5 +1,9 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { act } from "react";
+import inference from "virtual:blog/125b-on-a-4090";
+import conformance from "virtual:blog/ember-conformance";
+import walkthrough from "virtual:blog/homelab-walkthrough";
 import {
   fireEvent,
   render,
@@ -10,13 +14,20 @@ import {
 import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
 import type { PostSummary } from "./blog-types";
-const manifest: (PostSummary & { content: string })[] = JSON.parse(
-  readFileSync("hub/src/lib/public/posts/posts-manifest.json", "utf8"),
-);
+const manifest: (PostSummary & { content: string; path: string })[] =
+  JSON.parse(
+    readFileSync("hub/src/lib/public/posts/posts-manifest.json", "utf8"),
+  );
 import { atom } from "../machine-readable.mjs";
 import { BlogIndex, BlogPage } from "./blog-page";
 import { BlogPost } from "./blog-post";
-import { RETIRED_PROJECTS, filterTags, formatDate } from "./blog-shared";
+import {
+  RETIRED_PROJECTS,
+  filterTags,
+  formatDate,
+  nextPost,
+  wayOn,
+} from "./blog-shared";
 import { retiredTags } from "../site-inputs.mjs";
 import { BlogEmbed, type EmbedKind } from "./blog-embed";
 import { PAGES } from "./pages";
@@ -262,6 +273,133 @@ describe("tag filter", () => {
   });
 });
 
+describe("a post", () => {
+  const built = [inference, conformance];
+  const prerendered = (slug: string) => {
+    const container = document.createElement("div");
+    container.innerHTML = prerender(`blog/${slug}.html`);
+    return container;
+  };
+
+  // A post is never updated (docs/posts/README.md), so its words have one
+  // digest. The tags of the HTML, and so its class names, are not in it.
+  it.each([
+    [
+      walkthrough,
+      "ddd35b4fb2fca53e5c8b59ec274828b2464943cef3088385caf24ff2144f9517",
+    ],
+    [
+      conformance,
+      "355d3e188e17a8cf208d5c30fc85e168930a0f37f561811fbbbbce79687ea753",
+    ],
+    [
+      inference,
+      "ef67bd902638165a67bac32f3c770cde91e75236c1be487581f613b43beb6415",
+    ],
+  ])("keeps the words of $slug", ({ html }, digest) => {
+    const words = html
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    expect(createHash("sha256").update(words).digest("hex")).toBe(digest);
+  });
+
+  it.each(built)("puts the whole body of $slug on its page", (post) => {
+    const demo = /<h2 id="inference-demo">.*?<\/h2>\n/;
+    expect(prerender(`blog/${post.slug}.html`)).toContain(
+      post.html.replace(demo, ""),
+    );
+  });
+
+  it.each(built)("starts $slug with its hero", (post) => {
+    const article = prerendered(post.slug).querySelector("article")!;
+    const hero = article.querySelector(".post-hero")!;
+    expect(article.querySelectorAll("h1")).toHaveLength(1);
+    expect(hero.querySelector("h1")!.textContent).toBe(post.title);
+    expect(hero.querySelector('a[href="/blog"]')!.textContent).toBe("Blog");
+    expect(hero.querySelector("time")!.getAttribute("datetime")).toBe(
+      post.date,
+    );
+    expect(hero.textContent).toContain(formatDate(post.date));
+    expect(hero.textContent).toContain(post.summary);
+    expect(
+      [...hero.querySelectorAll(".blog-tags a")].map((a) => a.textContent),
+    ).toEqual(post.tags);
+    expect(
+      [...hero.querySelectorAll("h1 em")].map((m) => m.textContent),
+    ).toEqual(post.mark ?? []);
+  });
+
+  it("marks two parts of one title", () => {
+    expect(inference.mark).toEqual(["134 GB", "24 GB VRAM / 64 GB RAM"]);
+    expect(conformance.mark).toBeUndefined();
+  });
+
+  it.each(built)("ends $slug with its source and two ways on", (post) => {
+    const foot = prerendered(post.slug).querySelector(".post-foot")!;
+    const facts = [...foot.querySelectorAll("dt")].map((name) => {
+      const value = name.nextElementSibling!;
+      return [
+        name.textContent,
+        value.textContent,
+        value.querySelector("a")?.getAttribute("href"),
+      ];
+    });
+    const source = manifest.find(({ slug }) => slug === post.slug)!;
+    const next = nextPost(manifest, post)!;
+    expect(facts).toEqual([
+      ["Date", formatDate(post.date), undefined],
+      [
+        "Source",
+        source.path.split("/").at(-1),
+        `https://github.com/jomcgi-org/homelab/blob/main/${source.path}`,
+      ],
+      ["Next post", next.title, `/blog/${next.slug}`],
+      ["jomcgi.dev", "Homelab", "/homelab"],
+    ]);
+  });
+
+  it("goes from each post to the next older one, and then to the newest", () => {
+    const slugs = manifest.map(({ slug }) => slug);
+    expect(manifest.map((post) => nextPost(manifest, post)?.slug)).toEqual([
+      ...slugs.slice(1),
+      slugs[0],
+    ]);
+    // Two posts of one day come in the order of their addresses.
+    const day = ["a", "b", "c"].map((slug) => ({
+      ...manifest[0]!,
+      slug,
+      date: "2026-01-01",
+    }));
+    expect(day.map((post) => nextPost(day, post)?.slug)).toEqual([
+      "b",
+      "c",
+      "a",
+    ]);
+    expect(nextPost(day.slice(0, 1), day[0]!)).toBeUndefined();
+  });
+
+  it("leads a post about Factory to Factory and each other one to Homelab", () => {
+    expect(wayOn(["homelab", "factory"])).toEqual({
+      name: "Factory",
+      href: "/factory",
+    });
+    for (const tags of [[], ["homelab"], ["factory-floor"]])
+      expect(wayOn(tags)).toEqual({ name: "Homelab", href: "/homelab" });
+  });
+
+  it("closes the list of the sections until the page is wide", () => {
+    const fold = prerendered(inference.slug).querySelector(
+      'nav[aria-label="Sections"] details',
+    )!;
+    expect(fold.hasAttribute("open")).toBe(false);
+    expect(fold.querySelector("summary")!.textContent).toBe("Sections");
+    expect(
+      [...fold.querySelectorAll("a")].map((a) => a.getAttribute("href")),
+    ).toEqual(inference.toc.map(({ id }) => `#${id}`));
+  });
+});
+
 describe("replay intent", () => {
   it("keeps landmarks distinct when both inference demos are loaded", async () => {
     const { container } = page(
@@ -378,6 +516,7 @@ describe("retired projects", () => {
           summary: "s",
           date: "2026-10-02",
           tags: ["embervm", "tla"],
+          path: "posts/old.md",
           toc: [],
           html: "<p>body</p>",
         }}

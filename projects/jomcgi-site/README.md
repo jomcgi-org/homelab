@@ -182,6 +182,14 @@ at least three tags each have two posts or more and fewer than all posts
 (`filterTags` in [blog-shared.tsx](web/src/blog-shared.tsx)). An address with
 `?tag=` works with no filter too.
 
+A post ([blog-post.tsx](web/src/blog-post.tsx)) has the hero and the foot of
+the house package. Its text is at most 68 characters wide, and a figure, a
+table or a recording takes the full width. The list of its sections is a fold on
+a phone and is open on a wide page, also with no script. The foot has the date,
+the source file, the next older post, and Factory for a post with the tag
+`factory` or Homelab for each other post. The page of the walkthrough is not
+made with this part.
+
 [blog-embed.tsx](web/src/blog-embed.tsx) starts imports only after its Load
 button is activated. Conformance loads `ConformanceReplay`; research and
 coding load `QwenReplay` with their respective `qwen-replay.json` and
@@ -198,6 +206,8 @@ are relative to `//projects/jomcgi-site/web`.
 | Every manifest post has an emitted page, title, sections and index link                            | [prerendered.mjs](web/prerendered.mjs) opens the built HTML and compares it with the manifest                                                    | `:prerendered_test` |
 | Original content, figures, tags and preview metadata; tag history navigation                       | [blog.test.tsx](web/src/blog.test.tsx), including all nine figures and the original title, description, canonical, Open Graph and Twitter values | `:test`             |
 | The first screen of a phone has three titles; a row is one link; Back returns to the tag            | [blog-browser.mjs](web/blog-browser.mjs) opens the built index in Chromium                                                                       | `:blog_browser_test` |
+| The words of each post stay as they are; its hero, its foot and the rule for the way on              | [blog.test.tsx](web/src/blog.test.tsx) has one digest for the words of each post                                                                  | `:test`             |
+| A line of a post is short; section links, Back and a reload keep the place; the fold needs no script | [blog-browser.mjs](web/blog-browser.mjs) opens the built posts in Chromium                                                                        | `:blog_browser_test` |
 | Intent loading, retries, disposal, play, scrub and graph interaction                               | The replay tests in [blog.test.tsx](web/src/blog.test.tsx) mount the shared components and run axe on the loaded embeds                          | `:test`             |
 | Every route has its own entry and passes structural axe checks                                     | [a11y.test.tsx](web/src/a11y.test.tsx) enumerates all HTML entries and registered pages                                                          | `:test`             |
 | Light/dark contrast, distinct replay keys, no inline styles or colour literals outside the palette | [contrast.test.tsx](web/src/contrast.test.tsx) checks the site, shared replay styles and generated figure CSS                                    | `:test`             |
