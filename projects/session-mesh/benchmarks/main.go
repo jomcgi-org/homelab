@@ -93,7 +93,15 @@ func (d *distribution) summarize() {
 func host(id string) string { return "a-" + id + ".apps.localhost" }
 func seed(i int) string     { return fmt.Sprintf("%032x", i+1) }
 
-var client = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var client = &http.Client{Timeout: 5 * time.Second, Transport: reuse(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// Overlapping publications exceed the default of two idle connections per
+// host. Each new connection costs a DNS lookup and a handshake.
+func reuse() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns, t.MaxIdleConnsPerHost = 0, 128
+	return t
+}
 
 func call(addr, path, authority string, input any) ([]byte, error) {
 	method := "GET"
@@ -296,7 +304,7 @@ func run(c config, out *report) error {
 				time.Sleep(75 * time.Millisecond)
 			}
 			if err = probe(c.Peers[0]+":8080", seed(i)); err != nil {
-				return err
+				return fmt.Errorf("seed %d of %d routes: %w", i+1, routes, err)
 			}
 		}
 		if err = waitRoutes(c, routes); err != nil {
