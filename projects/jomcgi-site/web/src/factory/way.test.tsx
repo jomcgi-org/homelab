@@ -73,10 +73,10 @@ it("follows the timeline of the issue, and nothing else", async () => {
   );
 
   show(way);
-  const rows = screen.getAllByRole("listitem");
+  const [, ...rows] = screen.getAllByRole("row");
   expect(rows).toHaveLength(way.steps.length);
   expect(rows[0]!.textContent).toBe(
-    `Issue opened ${formatClock(way.from).replace(" UTC", "")}`,
+    `Issue opened${formatClock(way.from).replace(" UTC", "")}`,
   );
   rows.forEach((row, i) =>
     expect(row.querySelector("time")!.getAttribute("datetime")).toBe(

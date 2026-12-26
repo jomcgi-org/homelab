@@ -35,7 +35,8 @@ const clock = (at: string, before?: string) => {
 };
 
 /** The way of an issue: one row for each step, and its place in time from the
- * opening to the merge. The marks are those of the unit plot. */
+ * opening to the merge. The marks are those of the unit plot. An answer keeps the
+ * ink of its row. */
 export function WayPlot({ way }: { way: Way }) {
   const start = Date.parse(way.from);
   const span = Math.max(1, Date.parse(way.to) - start);
@@ -47,17 +48,27 @@ export function WayPlot({ way }: { way: Way }) {
   const percent = (value: number) => `${Number(value.toFixed(2))}%`;
   return (
     <div className="issue-way" ref={useDraw<HTMLDivElement>(strokes)}>
-      <ol className="way-steps">
-        {steps.map(({ kind, name, note, from }, i) => (
-          <li key={i} data-kind={kind}>
-            <b>{name}</b>{" "}
-            <span>
-              <time dateTime={from}>{clock(from, steps[i - 1]?.from)}</time>
-              {note && `, ${note}`}
-            </span>
-          </li>
-        ))}
-      </ol>
+      {/* A table with the layout of a grid can lose its roles in a browser. */}
+      <table className="way-steps" role="table">
+        <caption>The steps of {way.key}, in UTC</caption>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th role="columnheader">Step</th>
+            <th role="columnheader">Start</th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {steps.map(({ kind, name, note, from }, i) => (
+            <tr key={i} role="row" data-kind={kind}>
+              <th role="rowheader">{name}</th>
+              <td role="cell">
+                <time dateTime={from}>{clock(from, steps[i - 1]?.from)}</time>
+                {note && `, ${note}`}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
       <div className="way-track">
         <svg aria-hidden="true" width="100%" height="100%">
           {scale.map(({ label, share }) => (
@@ -103,6 +114,8 @@ export function WayPlot({ way }: { way: Way }) {
               <g key={i} transform={`translate(${isBar ? 0 : -6} -6)`}>
                 <rect
                   className="way-mark"
+                  data-mark="row"
+                  data-index={i}
                   data-kind={kind}
                   data-step={i}
                   data-grows={isBar ? "x" : undefined}
