@@ -1,7 +1,7 @@
 # Phase 3: the sites, as small pull requests
 
 Read on 2026-12-25 from `origin/main` at `06ead15ac3`. Line numbers are from
-that commit. The pull requests of this phase are S01 to S43, and five that
+that commit. The pull requests of this phase are S01 to S44, and five that
 the work added: S04b, S20b, S20c, S27b and S27c. A number with P2 in front, such as
 P2-19, is a pull request of [phase 2](04-phase-2-pull-requests.md).
 
@@ -412,41 +412,44 @@ with S18, S20, S21, S23, S25, S26, and the last of S22, S27 and S30. #10937 edit
 ### Track G: the fit of the Factory pages
 
 Section 8 has the fit. Live change for each site entry: as in track B.
+The tracker has S35a as HOME-2705, S35b as HOME-2706, S36 as HOME-2498, S37
+as HOME-1710 and HOME-1941, S38 as HOME-2707, S39 as HOME-2708, S32 as
+HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, and S44 as HOME-2714.
 
 #### S35. Say the age of the Factory data
 - **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
 - **Goal:** A reader knows to which day the data goes, on `jomcgi.dev` too.
 - **Changes:** Two pull requests. (a) The publisher writes one sentence with the date into `story.notice` when its newest event is older than 48 hours. The site of today shows that notice on each page, so `jomcgi.dev` gets it with no promotion. (b) The site shows "Data to D" in place of the snapshot time, on a phone too. On late data, each sentence has the date in the place of "now".
 - **Done when:** with a clock of the test, fresh data has no notice and late data has one on each page; no sentence says "now" on late data; the notice holds a date and no word of an issue.
-- **Depends on:** S10 for (b). **Size:** two small. **Gated:** none. The publisher is a publication boundary, so an independent review reads (a).
+- **Depends on:** S10 for (b). **Size:** two small. Part (a) is #11016. **Gated:** none. The publisher is a publication boundary, so an independent review reads (a).
 
-#### S36. Read factory v2 in the public story
-- **Problem:** No view of the schema `factory_v2` exists for the storyboard, so the story ends on 12 December (HOME-2498).
-- **Goal:** The story shows the work of today within 40 minutes.
-- **Changes:** A design first. Then the projections of the storyboard in the v2 database with the embargo of the Security project, the reader of the publisher, and the join with the history of v1.
-- **Done when:** the newest event of the story is less than one hour old while the factory works; an issue of the Security project and a row of another project never get to the bucket, with a test for each; the public schema has no new kind of data; an independent security review has read each pull request.
-- **Depends on:** nothing in this phase. The open findings of the earlier review of the storyboard come first. **Size:** large, with its own breakdown. **Gated:** a change to the statement of an invariant of the storyboard.
+#### S36. Make the public story current again
+- **Problem:** The story reads the delivery of factory v1, which stopped on 13 December. Since 15 December sessions deliver the work (fact 7 of section 8c), and no source of the story has it. The reader of the publisher has one connection, and factory v2 is in another database (HOME-2498).
+- **Goal:** The story shows the work of today within an hour.
+- **Changes:** [The story source](06-factory-story-source.md) has the design and its pull requests P01 to P17: repairs of the publisher first, then a small projection in the v2 database with its own read-only login, the issues that a session delivered (decision 10 of section 6b), and the join with the history of v1.
+- **Done when:** the newest event of the story is less than one hour old while work lands; an issue that one source withholds is absent, whatever another source holds, with a test for each source; an issue of the Security project and a row of another project never get to the bucket, with a test for each; the public schema gets the origin of an issue and no other new kind of data; an independent security review has read each pull request.
+- **Depends on:** nothing in this phase. **Size:** large, 17 pull requests. **Gated:** a change to the statement of an invariant of the storyboard. The design has none.
 
 #### S37. Turn on the issue index and the token measures of the story
 - **Problem:** The first visit reads each issue file, 1,367 in the capture of 23 December. Three token charts of Metrics are empty. Both wait for a flag of the publisher (HOME-1377, HOME-1941).
 - **Goal:** One file gives the list of the issues, and the token charts have data.
-- **Changes:** Both values of the publisher in one pull request, after a check that the site chart of `jomcgi.dev` knows both fields.
+- **Changes:** Both values of the publisher in one pull request. The site chart of `jomcgi.dev` knows both fields since the first promotion (0.275.13). The README of the site gets a rollback rule: a chart below 0.275.13 cannot read a story with these fields, so the flags go off before such a rollback. S44 ends that rule. The pull request lands after S35a, and never together with a promotion.
 - **Done when:** `verify-rollout.mjs` passes after the next copy; the first load of `/factory` asks for no issue file; the three token charts show data on `jomcgi.dev` and on `next.jomcgi.dev`.
-- **Depends on:** the first promotion, which is done. **Size:** small. **Gated:** none.
+- **Depends on:** the first promotion, which is done, and S35a. **Size:** small. **Gated:** none.
 
 #### S38. Give React the parts of a story page
 - **Problem:** The React package has State and Foot only. A story page needs the hero, the figure with its claim and source line, the key numbers and the section head of the kit, and the Plotted level.
 - **Goal:** A React page builds a story from shared parts, with the markup of the kit.
 - **Changes:** `Hero`, `Figure`, `Mark`, `Stats` and `Section` in the package. The level `data-motion` on the root of a React page, with the times of the kit, and one hook that starts the draw of a figure once, when 35% of it is in the window.
 - **Done when:** the React output equals the plain markup of the kit; both bindings have equal pictures; a figure draws once, and with less motion nothing moves; no inline style.
-- **Depends on:** S05, HOME-2677 and P2-13b. **Parallel with:** S39, S32. **Size:** medium. **Live change:** none. **Gated:** none.
+- **Depends on:** S05, HOME-2677, HOME-2657 and P2-13b. Until those land, the work stands on the base branch `t3/design-system-kit-next`, which joins the open pull requests of the kit and never merges. **Parallel with:** S39, S32. **Size:** medium. **Live change:** none. **Gated:** none.
 
 #### S39. Give React the sheet with an address
 - **Problem:** A row of Work opens a new page. The sheet of the prototype (D18) is plain script that moves elements, and it has no address.
 - **Goal:** An issue opens as a sheet over the page of the reader, and Back closes it.
-- **Changes:** `Sheet` in the package, after the contract "Sheet" of the prototype (`showcase-src/HOOKS.md`): the two poses, the moves of 240 ms and 200 ms, the drag on a phone, the focus and the keys. New is the address: the router of the caller opens and closes the sheet.
+- **Changes:** Two parts. The kit gets the piece `sheet`, CSS only, and a row with an address (rulings 11 and 12 of section 6a). The package gets `Rows`, `Row` and `Sheet`, after the contract "Sheet" of the prototype (`showcase-src/HOOKS.md`): the two poses, the moves of 240 ms and 200 ms, the drag on a phone, the focus and the keys. New is the address: the router of the caller opens and closes the sheet.
 - **Done when:** Back closes the sheet and the list keeps its place; the address of the sheet, opened from another site, gives the page of the issue; the focus goes back to the row; Escape and a drag of 30% of the window close it; with less motion each change is a cut.
-- **Depends on:** S05. **Parallel with:** S38, S32. **Size:** medium. **Live change:** none. **Gated:** none.
+- **Depends on:** S05, and the base branch of S38. **Parallel with:** S38, S32. **Size:** medium. **Live change:** none. **Gated:** none.
 
 #### S40. Tell Metrics in three chapters
 - **Problem:** Seven charts of equal weight stand in one column, with ink bars. Joe chose three chapters (decision 7 of section 6b).
@@ -457,9 +460,9 @@ Section 8 has the fit. Live change for each site entry: as in track B.
 
 #### S41. Make Work a console with the issue sheet
 - **Problem:** A row is 112 px high on a phone, and it opens a new page.
-- **Goal:** A reader scans twice as many issues and opens one without a loss of place.
-- **Changes:** `Work.tsx`, `Issue.tsx`, the rows of `parts.tsx` and the router of `factory-page.tsx`. A row has two lines. A link to an issue inside Factory opens the sheet of S39 with the content of the issue page, and the arrows go to the next issue of the list. The sheet has the route of the states of the issue, with the time in each state from its timeline.
-- **Done when:** a row is 64 px high or less at 390 px with a tap box of 44 px; Back closes the sheet at the same row; a reload of the address gives the page of the issue; the route agrees with the timeline; the Quiet level, with no draw; picture check of Work with a sheet open, which also joins the page check.
+- **Goal:** A reader finds an issue in the form of the console that Joe approved, and opens it without a loss of place.
+- **Changes:** `Work.tsx`, `Issue.tsx`, the rows of `parts.tsx` and the router of `factory-page.tsx`. The page takes the form of `showcase-src/content/real-work.html` (ruling 13 of section 6a): the head with the count of the work in progress, the state tabs with their counts, the filter bar, the readout line and the rows of the kit. A link to an issue inside Factory opens the sheet of S39 with the content of the issue page, and the arrows go to the next issue of the list. The sheet has the route of the states of the issue, with the time in each state from its timeline.
+- **Done when:** a row has the three lines of the kit row at 390 px, with a tap box of 44 px; Back closes the sheet at the same row; a reload of the address gives the page of the issue; the route agrees with the timeline; the Quiet level, with no draw; picture check of Work with a sheet open, which also joins the page check.
 - **Depends on:** S10, S39. **Parallel with:** S40. **Size:** medium. **Gated:** none.
 
 #### S42. Tell the Overview as a story
@@ -475,6 +478,13 @@ Section 8 has the fit. Live change for each site entry: as in track B.
 - **Changes:** The contract Scrub of the kit README for the Astryx charts of the site: a peek with a mouse, a hold with a tap or a key, a release with Escape or a press outside, and one answer for each page.
 - **Done when:** touch, mouse and keys give the numbers of the table of each chart; a press ends a draw and then gets its answer; the plot has a name for assistive technology.
 - **Depends on:** S40. **Size:** medium. **Gated:** none.
+
+#### S44. Keep the last good story when a reader rejects new data
+- **Problem:** The site rejects a story with a field that its build does not know, and `/factory` and `/factory/metrics` then say "Story not available.". The copy job of the site checks only the manifest against the schema of its build, and the publisher does not check its objects against the public schema. So a new field can blank a site that runs an older chart.
+- **Goal:** A story that a reader cannot read never replaces a good one.
+- **Changes:** The publisher checks each object against the public schema before its first write. The copy job checks the story and the goals with the schema of its own build. On a failed check it keeps the Factory snapshot that it has, says so in its log and its exit state, and still refreshes the other data.
+- **Done when:** a story with an unknown field does not reach the bucket, with a test; a site build whose schema rejects the newest story keeps its last good story, with a test; the rollback rule of S37 goes.
+- **Depends on:** nothing. It lands before the publisher writes a new field (P15 of the story source). **Size:** two small. **Gated:** none. The publisher is a publication boundary, so an independent review reads that part.
 
 ## 4. Dependencies
 
@@ -616,6 +626,21 @@ changes a look.
     The Foot meets the rule since S05. HOME-2677 does the other pieces in one
     pull request before S06. In an app, the styles of Astryx load before the
     React package, because a cascade layer that is named later wins.
+11. **The sheet is a piece of the kit.** Its CSS is a piece like each
+    other, and the React package reads it as a block: the package holds
+    one block of the kit and no CSS of its own. The kit has no script for
+    the sheet yet, no page of `kit/pages/` shows it, and the brief for a
+    model does not name it. A test page proves its look. The route of the
+    sheet is in ink, with the form of `steps` (D3).
+12. **A row with an address is a link, and a row without one is a
+    fold.** A plain press on a link row opens the sheet. A press with a
+    modifier key, or with the middle button, opens the address in a new
+    tab. Without script the link opens the page of the issue.
+13. **Work keeps the form of the approved console.** The page
+    `showcase-src/content/real-work.html` is the form that Joe approved in
+    round six: the head with the count, the state tabs with their counts,
+    the filter bar, the readout line and the rows of the kit. An earlier
+    draft of S41 had a row of two lines and 64 px. It is withdrawn.
 
 ### b. Decided by Joe
 
@@ -691,6 +716,18 @@ changes a look.
    one feel on each surface, so the fit covers each surface of this phase.
    The rules of the public story do not change: decision 3, and the rules
    for an issue of the Security project.
+10. **Decided 2026-12-26: the public story counts the work of the factory
+    and of sessions, with GitHub facts only.** The question gave fact 7 of
+    section 8c. The answer was "Factory + sessions, GitHub facts"
+    ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2498#comment-38445)).
+    Each `HOME` issue that a merged pull request closes counts, whoever
+    built it. For session work the page shows only what GitHub shows: the
+    title of the pull request, its times and the issue key. No text of the
+    tracker leaves it. The other choices were session work with its
+    briefs, factory v2 only, and to close the story. The publish rule
+    holds: a withheld issue is absent also when a public pull request
+    names it. P15 of [the story source](06-factory-story-source.md) builds
+    it.
 
 Two surfaces have no reader today, and this phase does not style them: the
 notes viewer has no deployment, and no runbook links to the revert review
@@ -790,13 +827,17 @@ live request.
 6. Data that no page shows: the time between the events of an issue, which
    issue took how long, which pull request had how many rounds, and the
    links between issues.
+7. Since 15 December the factory bot merged 0 pull requests, and sessions
+   merged 600 (GitHub, read on 2026-12-25). From 1 to 12 December the bot
+   merged 639. So the story is current only with the work of sessions
+   (decision 10 of section 6b).
 
 | Page | It says | Display | Interaction | Data |
 | --- | --- | --- | --- | --- |
 | Overview | "N of M issues shipped", with its proof: one square for each issue. Then what runs, how one issue got from its brief to its merge, and the pace | The hero with the marker. The unit plot. The figure "The way of one issue". One roomy chart of the merges of each week. Rows. The foot with the date of the data | Plotted. A square and a row open the issue as a sheet | The index, and the timeline of one issue |
 | Metrics | One claim for the page, then Speed, Cost and Quality | The hero with the marker and three key numbers, each a link to its chapter. A chapter has a head line, a lead figure of 230 px, its other figures in two columns on a wide window, and one line of comment that the page calculates. "How we count" stands last | Plotted: a chart draws once, at 35% in the window. A touch, a pointer and the keys read a value | The charts and `stats` of the story. The token charts need S37 |
 | A project | Its name, how far it is, and the burn-up | The hero, the meter, the burn-up as a roomy figure with the marker | Plotted | `Goal.burnUp` and the index |
-| Work | Each issue, to find and to open | A plain head. Search, order and state tabs stay in view. A row has two lines: mark and title, then key, state, project and date | Quiet. A row opens the issue as a sheet, and Back closes it at the same row. The arrows go to the next issue | The index |
+| Work | Each issue, to find and to open | The head with the count of the work in progress. The state tabs with their counts, the filter bar and the readout line stay in view. A row is the row of the kit: state and key, title, facts | Quiet. A row opens the issue as a sheet, and Back closes it at the same row. The arrows go to the next issue | The index |
 | An issue | One way: brief, sessions, reviews, merge | The sheet: state, key, title and facts. The route of its states, with the time in each. Pull requests, brief, history | Quiet. A sheet from a list, a page from a link of another site | The issue file |
 | A session | The words of the agent, turn by turn | A page. Dense turns, the turn links, folds | Quiet. Arrows and swipe as today | The session file |
 
@@ -813,9 +854,11 @@ Three rules hold for each Factory page:
   sheet over the page of the reader. The address is that of the issue, so a
   link from another site opens the same content as a page.
 
-The fit publishes no new kind of data. Cost in dollars, tool calls, diffs,
-checks and queue events are in factory v2 and not in the public schema. Each
-of them is a decision for Joe.
+The fit publishes no new kind of data but the origin of an issue (decision
+10). Cost in dollars, tool calls, diffs, checks and queue events are in
+factory v2 and not in the public schema. Each of them is a decision for Joe.
+Until the story source lands, the pages say that their data ends on 12
+December (S35).
 
 ### d. The other pages and surfaces
 

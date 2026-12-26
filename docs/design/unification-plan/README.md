@@ -61,6 +61,7 @@ artifact service and the upload of `/_lib/`. Phase 2 restores both first
 | [01-inventory-and-ux-audit.md](01-inventory-and-ux-audit.md) | What exists today, where it drifts and where it fails a reader |
 | [04-phase-2-pull-requests.md](04-phase-2-pull-requests.md) | Which 26 pull requests move Bosun artifacts to the new kit, in which order, and what Joe must decide first |
 | [05-phase-3-pull-requests.md](05-phase-3-pull-requests.md) | Which 32 pull requests move the sites and the server pages to Survey, in which order, what must not change, and what Joe must decide |
+| [06-factory-story-source.md](06-factory-story-source.md) | Which source makes the public Factory story current again, which rule keeps a withheld issue out, and which 17 pull requests build it |
 
 `showcase.html` is one file of 1.9 MB. Rounds two to five are 0.5 to 0.6 MB
 each. Round six is 2.2 MB, because it holds four pictures of the pages of

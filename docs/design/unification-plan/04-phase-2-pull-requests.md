@@ -162,9 +162,9 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 #### 13b. Draw the marker under the key numbers of a claim
 - **Problem:** Joe chose the Marker as one of the three marks of Survey (D17). In the approved pages a stroke of the focal hue stands under the key numbers of the title. The kit has no rule for it, and `docs/visuals.md` describes a wash on `highlight`, which is half as strong.
 - **Goal:** An `em` in the title of the hero and in the claim of a figure has the stroke of the approved pages.
-- **Changes:** One rule in the hero and one in the figure, with a colour from the focal role and the surface. The sentence of `docs/visuals.md`, the kit README and one sentence in the brief for the model. At Plotted the stroke draws once after the title arrives: that part follows HOME-2657.
+- **Changes:** One rule in the hero and one in the figure, with a colour from the focal role and the surface. The sentence of `docs/visuals.md`, the kit README and one sentence in the brief for the model. At Plotted the stroke draws once after the title arrives: that part follows HOME-2657. One marker has one place against the letters: the stroke starts 0.235em under the baseline and ends 0.185em over it, in the title and in a claim, so it covers about 40% of the letter x in both fonts. In forced colours the stroke goes away.
 - **Done when:** ink on the stroke has 4.5 to 1 or more in both schemes; a marked phrase that wraps keeps the stroke on each line; no new colour value and no new token name; each block that holds the hero or the figure equals a fresh build.
-- **Depends on:** 05. It lands before 19. **Size:** small. The tracker has it as HOME-2704.
+- **Depends on:** 05. It lands after HOME-2677 and before 19: without `base`, a marked phrase needs the upright weight from its piece, and that rule goes into this pull request. **Size:** small. The tracker has it as HOME-2704.
 - **Live change:** none. **Gated:** none.
 
 #### 14. Write the artifact brief for the five archetypes
