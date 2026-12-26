@@ -1338,6 +1338,42 @@ test("a wrong value in the address shows the plain list", async (t) => {
   assert.equal(await query(page), kept);
 });
 
+test("a channel that the server refuses leaves the address", async (t) => {
+  // This page does not have every channel, so its lists cannot refuse one.
+  const market = `${viewer.market}/${MARKET}/`;
+  const digits = (n) => "1234567890".repeat(3).slice(0, n);
+  const { page, asked } = await visit(t, `${market}?channel=${digits(21)}`);
+  await shows(page, "The first stall sells bread.");
+  await shows(page, "1 memory.");
+  assert.equal(await query(page), "");
+  assert.equal(await page.locator("#channel-select").inputValue(), "all");
+  assert.equal(await page.locator(".fail, .callout").count(), 0);
+  assert.deepEqual(memoryReads(asked), [{ limit: "50", offset: "0" }]);
+
+  const kept = `?channel=${digits(20)}`;
+  const { page: other } = await visit(t, market + kept);
+  await shows(other, /^No memories from Channel …7890\./);
+  assert.equal(await query(other), kept);
+});
+
+test("the page makes its address from its own base", async (t) => {
+  // The server sends such an address to the one with one slash. Here the page
+  // itself stands at it.
+  const url = `${viewer.member}//${GARDEN}/`;
+  const { page } = await visit(t, `${url}?view=days`, {
+    before: (page) =>
+      page.route(`${url}*`, async (route) => {
+        const response = await route.fetch({ url: member() });
+        await route.fulfill({ response });
+      }),
+  });
+  await shows(page, "Saved on request");
+  assert.equal(page.url(), `${member()}?view=days`);
+  await openTab(page, "Memories");
+  await loaded(page);
+  assert.equal(page.url(), member());
+});
+
 test("a copied address shows its day and its name", async (t) => {
   const { page } = await visit(t, admin());
   await loaded(page);
@@ -1772,6 +1808,68 @@ test("a new try sends the words that the field shows", async (t) => {
   await press(page, "Try again");
   await shows(page, `2 memories for “${QUESTION}”.`);
   assert.deepEqual(questions(asked), ["Where is the pond?", QUESTION]);
+});
+
+test("a new try keeps the wait of the limit", async (t) => {
+  const answers = [502, 429];
+  const { page, asked } = await visit(t, `${member()}?view=question`, {
+    async change(address, route) {
+      if (!address.pathname.endsWith("/recall") || !answers.length)
+        return false;
+      const headers = { "retry-after": "30" };
+      await route.fulfill({ status: answers.shift(), headers, json: {} });
+      return true;
+    },
+  });
+  await page.clock.install();
+  const first = "Where is the pond?";
+  await ask(page, first);
+  await failure(page, "answers").waitFor();
+  await openTab(page, "Memories");
+  await loaded(page);
+  await ask(page, QUESTION);
+  const wait = "Too many questions on this server. Try again in 30 seconds.";
+  await shows(page, wait);
+  await page.goBack();
+  await loaded(page);
+  await page.goBack();
+
+  const run = page.getByRole("button", { name: "Run" });
+  const again = failure(page, "answers").getByRole("button");
+  await again.waitFor();
+  assert.equal(await page.getByLabel("Your question").inputValue(), first);
+  assert.deepEqual(
+    [await run.isDisabled(), await again.isDisabled()],
+    [true, true],
+  );
+  await again.click({ force: true });
+  // The event of the button has no effect too.
+  await page
+    .locator('[data-part="answers"]')
+    .evaluate((part) =>
+      part.dispatchEvent(new CustomEvent("kit:retry", { bubbles: true })),
+    );
+  await page.clock.runFor(400);
+  assert.deepEqual(questions(asked), [first, QUESTION]);
+  assert.equal(await run.isDisabled(), true);
+  await page.goForward();
+  await loaded(page);
+  await page.goForward();
+  await shows(page, wait);
+
+  // After the wait, it sends the question that the field shows.
+  await page.goBack();
+  await loaded(page);
+  await page.goBack();
+  await again.waitFor();
+  await page.clock.runFor(30_000);
+  assert.deepEqual(
+    [await run.isDisabled(), await again.isDisabled()],
+    [false, false],
+  );
+  await again.click();
+  await shows(page, "Bosun finds no memory for this question.");
+  assert.deepEqual(questions(asked), [first, QUESTION, first]);
 });
 
 test("the button of the callout sends no question", async (t) => {
