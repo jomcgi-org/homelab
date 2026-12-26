@@ -1,7 +1,7 @@
 # Factory storyboard snapshots
 
 The public, read-only storyboard publishes the factory's story from goals
-through individual agent sessions every five minutes (`PUBLISH_REVIEW_DETAIL: "true"`)
+through individual agent sessions daily (`PUBLISH_REVIEW_DETAIL: "true"`)
 via Garage and R2 to `https://jomcgi.dev/factory`. This package holds the
 publisher, the snapshot contract and synthetic test fixtures (no real sessions
 appear in the fixtures).
@@ -107,8 +107,8 @@ without generating code. The reader verifies hashes before displaying objects.
 Missing or invalid objects leave the rest of the page readable. Vite serves
 fixtures at those paths in development and tests; production builds contain none.
 
-The factory-storyboard CronJob runs in the factory namespace every five
-minutes. Its ServiceAccount uses the read-only connector database login and
+The factory-storyboard CronJob runs in the factory namespace daily at
+05:17 UTC. Its ServiceAccount uses the read-only connector database login and
 Garage read-write claims for `factory-public` and for the private bucket
 `storyboard-state`, and a read claim for the private bucket
 `storyboard-t3-usage`. The publisher reads the last
@@ -249,8 +249,8 @@ nothing to read fails. It writes nothing, and the last manifest stays:
 | `the check cannot read the public schema` | The schema file in the image is absent or damaged, it lacks a kind of document, or it has a keyword or a pattern that `public_schema.py` does not permit. The error names the fault. Lower the chart pin. |
 
 The first cycle after the fault publishes again. The alert
-`CronJobNotSucceeding` fires when no cycle succeeds for about two hours. On a
-first install, that time starts when the CronJob is created.
+`CronJobNotSucceeding` fires if no cycle succeeds within two hours of the
+scheduled run.
 
 Two things take an issue out of the story: a label that the publish rule
 withholds, and the archive of the issue while another issue of the board is not
@@ -313,9 +313,9 @@ After publisher rollout, run the [rollout verifier](./verify-rollout.mjs) with
 Node 22.18 or later:
 `node projects/factory-storyboard/verify-rollout.mjs --mirror-only`.
 It checks the mirror at `factory-data.jomcgi.dev`. A pass means that the
-manifest is valid and its `generatedAt` is between zero and ten minutes old. A
-healthy mirror is up to nine minutes old, because a run starts every five
-minutes and can take three. A pass also means that every referenced object
+manifest is valid and its `generatedAt` is between zero and 25 hours old.
+This gives the daily publisher and mirror one hour to finish. A pass also
+means that every referenced object
 matches the SHA-256 digest in its path, matches the schema and belongs to its
 manifest entry.
 
@@ -529,7 +529,7 @@ work of the connector only.
 
 ```mermaid
 flowchart LR
-  G[api.github.com] -->|"title, times, author, keys"| R[Reader, at most each 15 minutes]
+  G[api.github.com] -->|"title, times, author, keys"| R[Reader, once per daily run]
   R <--> S[(Private bucket storyboard-state)]
   S -->|complete| J{Is each key that it names public now?}
   B[Live labels of the board] --> J
@@ -602,9 +602,8 @@ between two reads. It does not get more of them, and a read that got one page
 only starts at the next page. The first read thus gets ten pages, and each
 later one gets nine new pages. On 26 December 2026, 2,133 pull requests had a
 change since 1 December. They have 43 pages, so that fill takes 47 requests in
-five reads. It ends 60 to 80 minutes after its first read, with at most 40
-requests each hour. After the fill, a read mostly needs one request, so about
-four each hour.
+five reads. With one read per day, the fifth read starts four days after the
+first. New changes can extend the fill.
 
 Each cycle writes one line with counts, also when no read is due. A read
 happened when the number of pages is not 0, and the fill ended when `complete`

@@ -76,7 +76,7 @@ def test_scheduled_writer():
     jobs = [d for d in docs if d["kind"] == "CronJob"]
     assert len(jobs) == 1
     job = jobs[0]["spec"]
-    assert job["schedule"] == "*/5 * * * *"
+    assert job["schedule"] == "17 5 * * *"
     assert job["concurrencyPolicy"] == "Forbid"
     pod = job["jobTemplate"]["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "factory-storyboard"

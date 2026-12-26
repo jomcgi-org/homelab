@@ -9,7 +9,8 @@ buckets:
 workloads:
   factory-storyboard:
     kind: CronJob
-    schedule: "*/5 * * * *"
+    # Run daily at 05:17 UTC to reduce cluster load and R2 writes. Refs HOME-2563
+    schedule: "17 5 * * *"
     concurrencyPolicy: Forbid
     backoffLimit: 0
     resources:

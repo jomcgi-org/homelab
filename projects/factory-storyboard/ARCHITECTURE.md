@@ -1,6 +1,6 @@
 # Factory storyboard
 
-The storyboard publishes versioned, sanitized snapshots every five minutes via
+The storyboard publishes versioned, sanitized snapshots daily at 05:17 UTC via
 Garage and R2 to `https://jomcgi.dev/factory` without connecting to private
 factory APIs. This package defines the wire contract, the publisher and
 synthetic test fixtures ([HOME-68](https://factory-plan.jomcgi.dev/factory/issue/HOME-68)).
@@ -73,7 +73,7 @@ human-gate hold keeps the round before it, as `review_rounds` does.
 findings after the same redaction and secret scan as issue text; a matched
 text keeps only the event header. Before its first write to the public bucket,
 a cycle also checks each object against the public schema, and one misfit stops
-the cycle (HOME-2714). Every five minutes the publisher writes the
+the cycle (HOME-2714). Each run, the publisher writes the
 new immutable objects to Garage, marks the objects that it drops, and then
 commits the manifest. The mirror copies them to
 R2 for `https://jomcgi.dev/factory`, and the site checks each hash before it

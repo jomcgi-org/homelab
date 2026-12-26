@@ -6,9 +6,8 @@ import { pathToFileURL } from "node:url";
 import { validate } from "./schema/validate.ts";
 
 const concurrency = 16;
-/** A publisher run starts every five minutes and writes for up to three. The
- * mirror copies once a minute. After a missed run the manifest gets older. */
-const mirrorAge = 10 * 60_000;
+// Allow one hour for the daily publisher and the mirror to finish.
+export const mirrorAge = 25 * 60 * 60_000;
 
 const tokenSeries = [
   "tokensPerShippedIssue",
