@@ -3,6 +3,7 @@ import json
 import logging
 import socket
 import threading
+import time
 
 import pytest
 
@@ -79,7 +80,9 @@ def test_an_upload_writes_one_key(port, store, caplog):
     assert status == 200
     assert json.loads(body) == {"buckets": 1, "updatedAt": "2026-12-26T11:00:00Z"}
     (write,) = store.writes
-    assert json.loads(write.pop("Body")) == DOCUMENT
+    body = write.pop("Body")
+    assert json.loads(body) == DOCUMENT
+    assert b" " not in body
     assert write == {
         "Bucket": "private",
         "Key": "t3-usage.json",
@@ -128,18 +131,99 @@ def test_a_wrong_length_is_refused_before_the_body(port, store, length, status):
     assert store.writes == []
 
 
-def test_a_chunked_body_is_refused(port, store):
-    headers = {"Transfer-Encoding": "chunked"}
-    status, _ = call(port, "PUT", "/v1/t3-usage", headers=headers)
-    assert status == 411
+def raw(port, *parts, pause=0):
+    """Send the parts of a request as they are, and return the full answer."""
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
+        for part in parts:
+            try:
+                connection.sendall(part)
+            except OSError:
+                break
+            time.sleep(pause)
+        answer = b""
+        try:
+            while more := connection.recv(4096):
+                answer += more
+        except ConnectionResetError:
+            pass
+        return answer
+
+
+@pytest.mark.parametrize(
+    "headers, status",
+    [
+        (["Transfer-Encoding: chunked"], 400),
+        (["Transfer-Encoding: identity", "Content-Length: 2"], 400),
+        (["Content-Length: 2", "Content-Length: 2"], 400),
+        (["Content-Length: 2", "content-length: 9"], 400),
+        ([], 411),
+    ],
+)
+def test_a_request_without_one_clear_length_is_refused(port, store, headers, status):
+    lines = ["PUT /v1/t3-usage HTTP/1.1", *headers, "", ""]
+    answer = raw(port, "\r\n".join(lines).encode())
+    assert answer.startswith(b"HTTP/1.0 %d " % status)
+    assert store.writes == []
+
+
+LINE = b"PUT /v1/t3-usage HTTP/1.1\r\n"
+
+
+@pytest.mark.parametrize(
+    "start, drip",
+    [
+        (b"", b"P"),
+        (LINE, b"X-A: b\r\n"),
+        (LINE + b"Content-Length: 9999\r\n\r\n", b"{"),
+    ],
+)
+def test_a_slow_request_ends_at_one_moment(port, store, monkeypatch, start, drip):
+    # Each byte comes in time, but the request does not.
+    monkeypatch.setattr(ingest, "READ_SECONDS", 0.4)
+    began = time.monotonic()
+    answer = raw(port, start, *[drip] * 40, pause=0.05)
+    assert answer.startswith(b"HTTP/1.0 408 ")
+    assert time.monotonic() - began < 5
+    assert store.writes == []
+
+
+def test_a_third_request_at_one_time_is_refused(port, store):
+    address = ("127.0.0.1", port)
+    with (
+        socket.create_connection(address, timeout=10) as first,
+        socket.create_connection(address, timeout=10) as second,
+    ):
+        status, answer = call(port, "GET", "/healthz")
+        assert (status, json.loads(answer)) == (503, {"error": "Service Unavailable"})
+        # The two others still get an answer.
+        for held in (first, second):
+            held.sendall(b"GET /healthz HTTP/1.0\r\n\r\n")
+            assert held.recv(4096).startswith(b"HTTP/1.0 200 ")
+    # A slot comes back after its connection closed.
+    for _ in range(100):
+        if (last := call(port, "GET", "/healthz")[0]) == 200:
+            break
+        time.sleep(0.02)
+    assert last == 200
+    assert store.writes == []
+
+
+def test_a_document_above_the_limit_of_the_reader_is_not_written(
+    port, store, monkeypatch
+):
+    def encode(document):
+        raise t3_usage_source.TooLarge("more than 1 bytes")
+
+    monkeypatch.setattr(t3_usage_source, "encode", encode)
+    assert send(port, json.dumps(DOCUMENT).encode())[0] == 413
     assert store.writes == []
 
 
 def test_a_body_that_stops_early_is_refused(port, store):
-    with socket.create_connection(("127.0.0.1", port), timeout=10) as raw:
-        raw.sendall(b"PUT /v1/t3-usage HTTP/1.0\r\nContent-Length: 9\r\n\r\n{}")
-        raw.shutdown(socket.SHUT_WR)
-        assert raw.recv(4096).startswith(b"HTTP/1.0 400 ")
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as caller:
+        caller.sendall(b"PUT /v1/t3-usage HTTP/1.0\r\nContent-Length: 9\r\n\r\n{}")
+        caller.shutdown(socket.SHUT_WR)
+        assert caller.recv(4096).startswith(b"HTTP/1.0 400 ")
     assert store.writes == []
 
 
@@ -152,7 +236,7 @@ def test_a_body_that_stops_early_is_refused(port, store):
         json.dumps(
             {
                 **DOCUMENT,
-                "buckets": [{**DOCUMENT["buckets"][0], "model": "/private-words"}],
+                "buckets": [{**DOCUMENT["buckets"][0], "model": "private-words"}],
             }
         ).encode(),
     ],

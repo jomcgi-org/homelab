@@ -33,7 +33,8 @@ The reader shows a non-empty `notice` on every factory page. When the newest
 event is more than 48 hours older than the snapshot, the publisher writes a
 fixed notice with the UTC date of that event, and an empty one otherwise. A
 second fixed notice gives the date of the review, speed and token charts when
-only they are old.
+only they are old. While the [T3 usage](#t3-usage) counts,
+the notice also gives its newest day.
 The story's optional `issues` index lists every published issue with its
 goal, title, state and the times it opened, merged and last changed. A
 reader lists and counts issues from it without reading each issue object
@@ -104,7 +105,8 @@ fixtures at those paths in development and tests; production builds contain none
 The factory-storyboard CronJob runs in the factory namespace every five
 minutes. Its ServiceAccount uses the read-only connector database login and
 Garage read-write claims for `factory-public` and for the private bucket
-`storyboard-state`. The publisher reads the last
+`storyboard-state`, and a read claim for the private bucket
+`storyboard-t3-usage`. The publisher reads the last
 manifest and lists the objects, so it writes only the objects that this
 manifest or the bucket lacks, and the objects that it repairs (below). The
 same list shows it which objects can
@@ -210,7 +212,7 @@ nothing to read fails. It writes nothing, and the last manifest stays:
 | A database error that names a view or a column | The cycle started before a migration applied, or the view is gone. To publish without `storyboard_run_usage`, set `PUBLISH_USAGE_STATS` to `"false"`. The other four views have no such switch: the cycle reads `storyboard_reviews` and `storyboard_pull_requests` also with `PUBLISH_REVIEW_DETAIL` off. For them, apply the migration or lower the chart pin. |
 | `the board has no issue of project HOME` | itsaplan gives an empty board, issues of other projects only, or archived issues only. |
 | `storyboard_delivery has no row of project HOME` | The view is empty, or it holds rows of other projects only. Repair the source, or lower the chart pin. |
-| A name that starts with `GITHUB_` or `STATE_` and the words `is not set` | A setting of the [GitHub source](#github-pull-requests) is missing. A `STATE_` name is also missing until `garage-init` fills the key of the private bucket, which it does each ten minutes. |
+| A name that starts with `GITHUB_`, `STATE_` or `T3_USAGE_` and the words `is not set` | A setting of the [GitHub source](#github-pull-requests) or of the [T3 usage](#t3-usage) is missing. A name of a private bucket or of its key is also missing until `garage-init` fills the Secret, which it does each ten minutes. |
 | `the store of the GitHub state` | The private bucket does not answer. Repair the bucket or its key. To publish without GitHub until then, set `githubSource.enabled: false` in `chart/values.yaml`. |
 | `T3_USAGE_SINCE is not a date` | The setting of the [T3 usage](#t3-usage) is missing or wrong. |
 | `the store of the T3 usage` | The private bucket does not answer. Repair the bucket or its key. To publish without the T3 usage until then, set `t3Usage.enabled: false`. |
@@ -434,8 +436,8 @@ flowchart LR
     C["T3 usage cache: paths, hosts, costs"] --> U["upload_t3_usage.py keeps days, models, counts"]
   end
   U -->|kubectl port-forward| I["storyboard-usage-ingest-0 checks each field"]
-  I -->|t3-usage.json| S[(Private bucket storyboard-state)]
-  S -->|"checked again, days since 2026-12-15"| P[Publisher]
+  I -->|"t3-usage.json, key can only write"| S[(Private bucket storyboard-t3-usage)]
+  S -->|"checked again, key can only read"| P[Publisher]
   P -->|"sums by week and by model, newest day"| T[Public story]
 ```
 
@@ -443,13 +445,18 @@ flowchart LR
    before 2026-12-15. T3 then saves its summary.
 2. Examine the document:
    `python3 projects/factory-storyboard/upload_t3_usage.py --dry-run`. It has
-   only a day, a model ID, three token counts and a number of sessions for each
-   bucket. The model IDs become public.
+   only a day, a model name, three token counts and a number of sessions for each
+   bucket.
 3. Run the command again without `--dry-run`. It uses the
    [node session](../home-cluster/README.md) and closes the port-forward at
    the end.
-4. The next cycle publishes the new sums. They are in the notice, in the two
-   charts and in `stats.t3Tokens`.
+4. The next cycle publishes the new sums in the two charts and in
+   `stats.t3Tokens`. While an upload has a day that counts, the notice names the
+   T3 usage and its newest day.
+
+Only the names in `PUBLIC_T3_MODELS` of `t3_usage_source.py` can become public.
+The command counts each other model under "Not recorded", and the pod refuses a
+document with another name. To publish a new model, add its name to that list.
 
 `--input` names another copy of the cache. The cache has three parts of the
 input that do not overlap:
@@ -461,9 +468,10 @@ input that do not overlap:
 | `output_tokens` | `outputTokens`, which already includes `reasoningTokens` |
 | `sessions` | `sessions`. A session with two days or two models counts in each bucket, so a sum of them is too high. It stays private. |
 
-- An upload replaces the last one. So the command refuses a summary that
-  starts after `--since`, which has the same default as `t3Usage.since` in
-  `chart/values.yaml`. The longest period of T3 is 90 days. Thus from the
+- An upload replaces the last one. So the command refuses a summary that does
+  not hold the day `--since`, which has the same default as `t3Usage.since` in
+  `chart/values.yaml`. It uploads no earlier day. It also refuses to upload no
+  usage, except with `--allow-empty`, which removes the last upload. The longest period of T3 is 90 days. Thus from the
   middle of March 2027 both days must move, and the days before them leave the
   story.
 - A day is a day in the time zone of the workstation. A run of the connector
@@ -472,8 +480,8 @@ input that do not overlap:
   point of `tokensPerShippedIssue`.
 - Before the first upload the story is the same as without this source. A
   damaged object fails the cycle ([errors](#rollout-order)).
-- The key of the pod can read and write the full private bucket. The code of
-  the server writes only `t3-usage.json`, and it never sends an object back.
+- The pod answers two requests at a time and refuses each other one with 503.
+  A request that does not arrive in 15 seconds gets 408.
 
 To take the T3 usage out of the story, set `t3Usage.enabled: false` in
 `chart/values.yaml`. The change also removes the pod. The object stays in the
@@ -506,7 +514,7 @@ flowchart LR
 | `GITHUB_REPOSITORY` | The repository, as `owner/name`. |
 | `GITHUB_AUTHORS` | The logins whose pull requests count, with commas: the owner and the factory bot. |
 | `GITHUB_SINCE` | The start of the source, 1 December 2026. It is the date of the first merge that counts and of the oldest change that the first fill reads. |
-| `STATE_BUCKET` and `STATE_AWS_*` | The private bucket and its key. The generated narrative and the T3 usage use the same bucket. |
+| `STATE_BUCKET` and `STATE_AWS_*` | The private bucket and its key. The generated narrative uses the same bucket. |
 
 ### Which pull request counts
 
@@ -611,8 +619,8 @@ quotes the facts in a new SendMessage to the storyboard Agent, which uses the
 broker model relay. Deploy the updated connector before enabling generation.
 The scheduled writer records the input digest and attempt time in
 `narrative-attempt.json` in the private Garage bucket `storyboard-state` before dispatch.
-The GitHub source and the T3 usage use the same bucket, and the chart declares
-the claim while one of the three is on. The publisher needs the
+The GitHub source uses the same bucket, and the chart declares the claim while
+one of the two is on. The publisher needs the
 claim credential before its first generated story. Each attempt
 requires changed facts and at least one hour since the previous attempt.
 The writer secret-scans candidate prose before accepting it. A valid answer supplies the headline and paragraphs for the story

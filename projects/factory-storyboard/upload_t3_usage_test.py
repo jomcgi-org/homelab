@@ -68,7 +68,9 @@ CACHE = cache(
         # Two providers can have the same model on one day.
         usage("2026-12-16", "claude-opus-5-6", (10, 0, 0, 1, 1), sessions=1),
         usage("2026-12-15", "a private title", (1, 2, 3, 4, 0)),
-        usage("2026-12-15", "/private/model", (1, 2, 3, 4, 0)),
+        usage("2026-12-15", "private/model-1", (1, 2, 3, 4, 0)),
+        # The story does not count this day, so it stays here.
+        usage("2026-12-14", "claude-opus-5-6", (1, 2, 3, 4, 0)),
     )
 )
 
@@ -113,16 +115,18 @@ def test_the_newest_whole_summary_counts_once():
     def of(model, **changes):
         return summary(usage("2026-12-16", model, (1, 0, 0, 1, 0)), **changes)
 
+    later = "2026-12-25T20:00:00Z"
     chosen = upload.payload(
         cache(
-            of("model-old", readAt="2026-12-23T20:00:00.000Z"),
-            of("model-new", sinceDay="2026-12-15"),
+            of("gpt-6-luna", readAt="2026-12-23T20:00:00.000Z"),
+            of("gpt-6.3-astra", sinceDay="2026-12-15"),
             # A later read of fewer days or of fewer models drops usage.
-            of("model-short", readAt="2026-12-25T20:00:00Z", sinceDay="2026-12-16"),
-            of("model-one", readAt="2026-12-25T20:00:00Z", modelFilter={"include": []}),
+            of("gpt-6.2-sol", readAt=later, sinceDay="2026-12-16"),
+            of("gpt-6.2-sol", readAt=later, untilDay="2026-12-23"),
+            of("gpt-6.2-sol", readAt=later, modelFilter={"include": []}),
         )
     )
-    assert [bucket["model"] for bucket in chosen["buckets"]] == ["model-new"]
+    assert [bucket["model"] for bucket in chosen["buckets"]] == ["gpt-6.3-astra"]
 
 
 @pytest.mark.parametrize(
@@ -130,6 +134,14 @@ def test_the_newest_whole_summary_counts_once():
     [
         (cache(), "no saved summary"),
         (cache(summary(sinceDay="2026-12-16")), "choose a longer period"),
+        # The last day is before the start, or before the first day.
+        (cache(summary(untilDay="2026-12-14")), "no saved summary"),
+        (cache(summary(untilDay="2026-11-01")), "no saved summary"),
+        (cache(summary(untilDay="private")), "another form"),
+        (cache(summary(untilDay=None)), "another form"),
+        (cache(summary(sinceDay="private")), "another form"),
+        (cache(summary()), "no usage from 2026-12-15 on"),
+        (cache(summary(usage("2026-12-14", "m", (1, 1, 1, 1, 1)))), "no usage from"),
         (cache(summary(), version=7), "another usage contract"),
         ({}, "another form"),
         ([], "another form"),
@@ -144,6 +156,19 @@ def test_a_cache_of_another_form_sends_nothing(broken, reason):
     with pytest.raises(upload.UploadError, match=reason) as error:
         upload.payload(broken)
     assert "private" not in str(error.value)
+
+
+def test_an_empty_upload_needs_its_own_option(tmp_path, capsys):
+    path = tmp_path / "cache.json"
+    path.write_text(json.dumps(cache(summary())))
+    with pytest.raises(SystemExit, match="use --allow-empty"):
+        upload.main(["--input", str(path), "--dry-run"])
+    upload.main(["--input", str(path), "--dry-run", "--allow-empty"])
+    assert json.loads(capsys.readouterr().out)["buckets"] == []
+    # The option does not admit a summary of another period.
+    path.write_text(json.dumps(cache(summary(untilDay="2026-12-14"))))
+    with pytest.raises(SystemExit, match="no saved summary"):
+        upload.main(["--input", str(path), "--allow-empty"])
 
 
 def test_the_first_day_is_the_one_of_the_chart():

@@ -3,9 +3,12 @@ kind: ServiceAccount
 metadata:
   name: factory-storyboard
 automountServiceAccountToken: false
-{{- $state := or .Values.narrative.enabled .Values.githubSource.enabled .Values.t3Usage.enabled }}
+{{- $state := or .Values.narrative.enabled .Values.githubSource.enabled }}
 {{- if $state }}
 {{- $_ := set .Values "buckets" (append .Values.buckets (dict "name" "storyboard-state" "access" "readwrite")) }}
+{{- end }}
+{{- if .Values.t3Usage.enabled }}
+{{- $_ := set .Values "buckets" (append .Values.buckets (dict "name" "storyboard-t3-usage" "access" "read")) }}
 {{- end }}
 {{- if .Values.githubSource.enabled }}
 {{- $network := (index .Values.workloads "factory-storyboard").network }}
@@ -30,6 +33,7 @@ automountServiceAccountToken: false
 {{- $_ := set $container "env" (concat $container.env $github) }}
 {{- end }}
 {{- if $.Values.t3Usage.enabled }}
+{{- $_ := set $container "envFrom" (append ($container.envFrom | default (list)) (dict "prefix" "T3_USAGE_" "secretRef" (dict "name" (printf "%s-storyboard-t3-usage-s3" $.Release.Name)))) }}
 {{- $usage := list
   (dict "name" "T3_USAGE_SOURCE" "value" "true")
   (dict "name" "T3_USAGE_SINCE" "value" $.Values.t3Usage.since) }}

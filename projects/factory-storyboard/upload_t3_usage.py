@@ -25,7 +25,6 @@ import sys
 import threading
 
 import t3_usage_source
-from usage_stats import public_model
 
 CACHE = "~/.t3/userdata/usage-summary-cache-v1.json"
 KUBECONFIG = "~/.kube/factory-sessions.yaml"
@@ -64,10 +63,11 @@ def token_counts(totals):
 
 
 def newest_summary(cache, since):
-    """Return the last read of T3 that holds each day from since on.
+    """Return the summary of T3 that holds each day from since to its last day.
 
     The cache has one entry for each view that a person opened. An entry can
-    cover fewer days or, with a filter, fewer models.
+    cover fewer days or, with a filter, fewer models. The entry with the latest
+    last day wins, and the newest read of these.
     """
     if cache["contractVersion"] != CONTRACT_VERSION:
         raise UploadError(
@@ -77,18 +77,30 @@ def newest_summary(cache, since):
     whole = [
         summary
         for summary in (entry["summary"] for entry in cache["entries"])
-        if not summary.get("modelFilter") and summary["sinceDay"] <= since
+        if not summary.get("modelFilter")
+        and date.fromisoformat(summary["sinceDay"])
+        <= date.fromisoformat(since)
+        <= date.fromisoformat(summary["untilDay"])
     ]
     if not whole:
         raise UploadError(
-            f"T3 has no saved summary of all models from {since} on: open Usage "
+            f"T3 has no saved summary of all models that holds {since}: open Usage "
             "in T3, choose a longer period and try again"
         )
-    return max(whole, key=lambda summary: datetime.fromisoformat(summary["readAt"]))
+    return max(
+        whole,
+        key=lambda summary: (
+            date.fromisoformat(summary["untilDay"]),
+            datetime.fromisoformat(summary["readAt"]),
+        ),
+    )
 
 
-def payload(cache, since=SINCE):
-    """Return the document to upload. It takes named fields only."""
+def payload(cache, since=SINCE, allow_empty=False):
+    """Return the document to upload. It takes named fields only.
+
+    An upload replaces the last one, so a document without usage is an error.
+    """
     try:
         summary = newest_summary(cache, since)
         read_at = datetime.fromisoformat(summary["readAt"]).astimezone(timezone.utc)
@@ -96,7 +108,9 @@ def payload(cache, since=SINCE):
         for bucket in summary["buckets"]:
             counts = token_counts(bucket["totals"])
             counts["sessions"] = bucket["sessions"]
-            total = sums[bucket["day"], public_model(bucket["model"])]
+            total = sums[
+                bucket["day"], t3_usage_source.public_t3_model(bucket["model"])
+            ]
             for name, count in counts.items():
                 total[name] += count
         document = {
@@ -112,9 +126,17 @@ def payload(cache, since=SINCE):
         name = type(error).__name__
         raise UploadError(f"the T3 cache has another form ({name})") from None
     try:
-        return t3_usage_source.validate_payload(document)
+        document = t3_usage_source.validate_payload(document)
     except t3_usage_source.InvalidUsage as error:
         raise UploadError(f"the T3 usage is not valid: {error}") from None
+    # The story counts no day before since, so these days stay here.
+    document["buckets"] = [b for b in document["buckets"] if b["day"] >= since]
+    if not document["buckets"] and not allow_empty:
+        raise UploadError(
+            f"T3 has no usage from {since} on, and an upload would remove the "
+            "last one: use --allow-empty to do that"
+        )
+    return document
 
 
 @contextmanager
@@ -183,6 +205,11 @@ def main(arguments=None):
         help=f"first day the story counts, default: {SINCE}",
     )
     parser.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="upload also when T3 has no usage, which removes the last upload",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="print the upload and send nothing"
     )
     chosen = parser.parse_args(arguments)
@@ -191,7 +218,7 @@ def main(arguments=None):
     except (OSError, ValueError) as error:
         sys.exit(f"error: cannot read the T3 cache ({type(error).__name__})")
     try:
-        document = payload(cache, chosen.since)
+        document = payload(cache, chosen.since, chosen.allow_empty)
         # The time tells whether T3 must read its sessions again first.
         print(
             f"{len(document['buckets'])} buckets, "

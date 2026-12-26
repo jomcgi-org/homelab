@@ -250,7 +250,9 @@ def test_t3_usage_adds_to_the_weeks_and_the_models_only():
         # The Sunday of the week of the run, and the Monday after it.
         bucket("2026-12-13", "gpt-6.2-astra", (1000, 100, 10)),
         bucket("2026-12-14", "claude-opus-5-6", (400, 300, 5)),
-        bucket("2026-12-16", "Not recorded", (100, 100, 1)),
+        bucket("2026-12-16", "Not recorded", (60, 60, 0)),
+        # The form of a model ID is not enough for the T3 usage.
+        bucket("2026-12-16", "team/project", (40, 40, 1)),
     ]
     stats, charts = usage_statistics(issues, extra)
     assert charts == {

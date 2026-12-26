@@ -103,6 +103,7 @@ py_test(
 py_test(
     name = "usage_stats_test",
     srcs = [
+        "t3_usage_source.py",
         "usage_stats.py",
         "usage_stats_test.py",
     ],
@@ -135,7 +136,6 @@ py_test(
     srcs = [
         "t3_usage_source.py",
         "t3_usage_source_test.py",
-        "usage_stats.py",
     ],
     deps = ["@pip//pytest"],
 )
@@ -146,7 +146,6 @@ py_test(
         "t3_usage_ingest.py",
         "t3_usage_ingest_test.py",
         "t3_usage_source.py",
-        "usage_stats.py",
     ],
     deps = ["@pip//pytest"],
 )
@@ -159,7 +158,6 @@ py_test(
         "t3_usage_source.py",
         "upload_t3_usage.py",
         "upload_t3_usage_test.py",
-        "usage_stats.py",
     ],
     data = ["//projects/factory-storyboard/chart:values.yaml"],
     deps = [

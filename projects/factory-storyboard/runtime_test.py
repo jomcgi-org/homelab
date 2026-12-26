@@ -2006,9 +2006,20 @@ def t3_usage(monkeypatch, github):
     monkeypatch.setenv("PUBLISH_USAGE_STATS", "true")
     monkeypatch.setenv("T3_USAGE_SOURCE", "true")
     monkeypatch.setenv("T3_USAGE_SINCE", "2026-11-03")
+    for name in ("AWS_ENDPOINT_URL", "AWS_REGION"):
+        monkeypatch.setenv(f"T3_USAGE_{name}", "private-store")
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
+        monkeypatch.setenv(f"T3_USAGE_{name}", "t3")
+    monkeypatch.setenv("T3_USAGE_BUCKET", "t3-private")
     data = github.private.data
-    data["private", "t3-usage.json"] = runtime.t3_usage_source.encode(T3_USAGE)
+    data["t3-private", "t3-usage.json"] = runtime.t3_usage_source.encode(T3_USAGE)
     return data
+
+
+T3_NOTICE = (
+    "The cache hit rate and the tokens by model also count T3 Code sessions on a "
+    "workstation, to 4 November 2026."
+)
 
 
 # invariant: HOME-2750-1
@@ -2029,9 +2040,11 @@ def test_the_t3_usage_joins_two_token_charts(monkeypatch, full_cycle, github, t3
         {"label": "claude-opus-5-6", "value": 420},
     ]
     assert on["stats"].pop("t3Tokens")["value"] == 1430
+    assert (off.pop("notice"), on.pop("notice")) == ("", T3_NOTICE)
     del off["charts"]["weeklyCacheHitRate"], off["charts"]["tokensByModel"]
     assert on == off
     # The document stays private, with its days and its count of sessions.
+    assert ("private", "t3-usage.json") not in t3_usage
     public = json.dumps(written())
     for private in ("t3-usage", 'sessions": 77', "2026-11-04", "input_tokens"):
         assert private not in public
@@ -2039,8 +2052,9 @@ def test_the_t3_usage_joins_two_token_charts(monkeypatch, full_cycle, github, t3
 
 def test_the_t3_usage_waits_for_the_first_upload(monkeypatch, full_cycle, t3_usage):
     usage_store(monkeypatch, {4: [(1000, 750, 50)]})
-    del t3_usage["private", "t3-usage.json"]
+    del t3_usage["t3-private", "t3-usage.json"]
     story = full_cycle(DAY_AFTER, board((4, 1, [])))
+    assert story["notice"] == ""
     assert "t3Tokens" not in story["stats"]
     assert story["charts"]["tokensByModel"] == [
         {"label": "gpt-6.2-astra", "value": 1050}
@@ -2049,7 +2063,7 @@ def test_the_t3_usage_waits_for_the_first_upload(monkeypatch, full_cycle, t3_usa
 
 def test_cycle_fails_on_a_damaged_t3_usage(monkeypatch, full_cycle, t3_usage):
     usage_store(monkeypatch, {4: []})
-    t3_usage["private", "t3-usage.json"] = b'{"version": 1, "title": "x"}'
+    t3_usage["t3-private", "t3-usage.json"] = b'{"version": 1, "title": "x"}'
     with pytest.raises(runtime.t3_usage_source.StateError, match="is not valid"):
         full_cycle(DAY_AFTER, board((4, 1, [])))
     assert written() == {}
@@ -2092,16 +2106,53 @@ def test_the_notice_gives_the_date_of_each_token_source(
     )
 
 
-def test_ingest_uses_only_the_settings_of_the_private_bucket(monkeypatch, full_cycle):
+@pytest.mark.parametrize("source", ["true", "false"])
+def test_a_late_story_still_names_the_t3_usage(
+    monkeypatch, full_cycle, github, t3_usage, source
+):
+    monkeypatch.setenv("GITHUB_SOURCE", source)
+    usage_store(monkeypatch, {4: [(1000, 750, 50)]})
+    at = datetime(2026, 11, 20, tzinfo=timezone.utc)
+    story = full_cycle(at, board((4, 1, [])))
+    late = runtime.LATE_NOTICE.format(date="2 November 2026")
+    assert story["notice"] == f"{late} {T3_NOTICE}"
+
+
+def test_the_t3_usage_has_a_notice_without_the_github_source(
+    monkeypatch, full_cycle, github, t3_usage
+):
+    monkeypatch.setenv("GITHUB_SOURCE", "false")
+    usage_store(monkeypatch, {4: [(1000, 750, 50)]})
+    assert full_cycle(DAY_AFTER, board((4, 1, [])))["notice"] == T3_NOTICE
+
+
+@pytest.mark.parametrize(
+    "value, reason",
+    [(None, "is not set"), ("bucket", "is the public bucket")],
+)
+def test_the_t3_usage_needs_its_own_private_bucket(
+    monkeypatch, full_cycle, t3_usage, value, reason
+):
+    usage_store(monkeypatch, {4: []})
+    if value:
+        monkeypatch.setenv("T3_USAGE_BUCKET", value)
+    else:
+        monkeypatch.delenv("T3_USAGE_BUCKET")
+    with pytest.raises(RuntimeError, match=f"T3_USAGE_BUCKET {reason}"):
+        full_cycle(DAY_AFTER, board((4, 1, [])))
+    assert written() == {}
+
+
+def test_ingest_uses_only_the_settings_of_its_bucket(monkeypatch, full_cycle):
     for name in list(runtime.os.environ):
-        if name.startswith("AWS_") or name in ("BUCKET", "DATABASE_URL"):
+        if name.startswith(("AWS_", "STATE_")) or name in ("BUCKET", "DATABASE_URL"):
             monkeypatch.delenv(name)
     settings = {
-        "STATE_BUCKET": "private",
-        "STATE_AWS_ENDPOINT_URL": "private-store",
-        "STATE_AWS_REGION": "region",
-        "STATE_AWS_ACCESS_KEY_ID": "id",
-        "STATE_AWS_SECRET_ACCESS_KEY": "key",
+        "T3_USAGE_BUCKET": "private",
+        "T3_USAGE_AWS_ENDPOINT_URL": "private-store",
+        "T3_USAGE_AWS_REGION": "region",
+        "T3_USAGE_AWS_ACCESS_KEY_ID": "id",
+        "T3_USAGE_AWS_SECRET_ACCESS_KEY": "key",
     }
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
@@ -2119,6 +2170,6 @@ def test_ingest_uses_only_the_settings_of_the_private_bucket(monkeypatch, full_c
         aws_access_key_id="id",
         aws_secret_access_key="key",
     )
-    monkeypatch.delenv("STATE_BUCKET")
-    with pytest.raises(RuntimeError, match="STATE_BUCKET is not set"):
+    monkeypatch.delenv("T3_USAGE_BUCKET")
+    with pytest.raises(RuntimeError, match="T3_USAGE_BUCKET is not set"):
         runtime.ingest()

@@ -528,6 +528,13 @@ def test_storyboard_ingest_role():
             ("pods/attach", "storyboard-usage-ingest-0", "factory", False),
             ("pods/proxy", "storyboard-usage-ingest-0", "factory", False),
             ("secrets", "factory-storyboard-storyboard-state-s3", "factory", False),
+            (
+                "secrets",
+                "factory-storyboard-storyboard-t3-usage-ingest-s3",
+                "factory",
+                False,
+            ),
+            ("secrets", "factory-storyboard-storyboard-t3-usage-s3", "factory", False),
         ]
     ]
     + [

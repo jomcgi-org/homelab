@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from io import BytesIO
 import json
 import types
@@ -112,11 +113,24 @@ def test_the_first_and_the_last_day_pass():
         "https://example.com/v1",
         "claude-opus-5-6\n",
         "192.0.2.7",
-        "x" * 65,
+        # Each of these has the form of a model ID.
+        "team/project",
+        "session-1234",
+        "Claude-opus-5-6",
+        "claude-opus-5-6-project",
+        ["claude-opus-5-6"],
     ],
 )
-def test_only_a_model_id_passes(model):
-    assert refused(document({**GOOD, "model": model})) == "a model is not a model ID"
+def test_only_a_model_of_the_public_list_passes(model):
+    reason = refused(document({**GOOD, "model": model}))
+    assert reason == "a model is not in the public list"
+
+
+def test_each_model_of_the_public_list_passes():
+    for model in (*source.PUBLIC_T3_MODELS, source.UNKNOWN_MODEL):
+        source.validate_payload(document({**GOOD, "model": model}))
+        assert source.public_t3_model(model) == model
+    assert source.public_t3_model("session-1234") == "Not recorded"
 
 
 @pytest.mark.parametrize("name", source.COUNTS)
@@ -133,9 +147,31 @@ def test_the_limits_of_the_counts():
 
 
 def test_the_number_of_buckets_has_a_limit():
-    buckets = [{**GOOD, "model": f"model-{n}"} for n in range(source.MAX_BUCKETS + 1)]
-    source.validate_payload(document(*buckets[1:]))
-    refused(document(*buckets))
+    # Each bucket has the longest model name and the largest counts.
+    counts = dict.fromkeys(source.COUNTS, 2**63 - 1)
+    first = date(2026, 1, 1)
+    models = sorted(source.PUBLIC_T3_MODELS, key=len)[-10:]
+    buckets = [
+        {**GOOD, **counts, "day": str(first + timedelta(days=n)), "model": model}
+        for n in range(source.MAX_BUCKETS // 10 + 1)
+        for model in models
+    ]
+    later = {"updatedAt": "2029-12-26T11:00:00Z"}
+    most = document(*buckets[: source.MAX_BUCKETS], **later)
+    # The full document passes the limit of the bytes too.
+    assert source.parse(source.encode(most)) == source.validate_payload(most)
+    refused(document(*buckets[: source.MAX_BUCKETS + 1], **later))
+
+
+def test_the_writer_has_the_size_limit_of_the_reader(monkeypatch):
+    body = source.encode(document(GOOD))
+    assert b" " not in body
+    monkeypatch.setattr(source, "MAX_BYTES", len(body))
+    assert source.parse(source.encode(document(GOOD))) == document(GOOD)
+    monkeypatch.setattr(source, "MAX_BYTES", len(body) - 1)
+    for call in (lambda: source.encode(document(GOOD)), lambda: source.parse(body)):
+        with pytest.raises(source.TooLarge):
+            call()
 
 
 @pytest.mark.parametrize(
