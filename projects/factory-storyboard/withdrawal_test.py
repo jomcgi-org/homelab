@@ -104,6 +104,7 @@ def fact(number, *names):
     return {"number": number, "names": list(names)}
 
 
+# invariant: HOME-2761-1
 @pytest.mark.parametrize("leaving", [*([key] for key in KEYS), KEYS], ids="-".join)
 def test_an_issue_leaves_with_each_field_that_names_it(leaving):
     store = Store()
@@ -210,6 +211,7 @@ def naming_fields(schema, at):
     }
 
 
+# invariant: HOME-2761-1
 def test_the_step_knows_each_field_of_the_schema_that_can_name_an_issue():
     """For a new field or chart, change the step first and then this list."""
     kinds = ("manifest", "story", "goal", "issue", "session")
@@ -398,6 +400,7 @@ ADDITIONS = {
 }
 
 
+# invariant: HOME-2761-2
 @pytest.mark.parametrize("change", ADDITIONS.values(), ids=ADDITIONS.keys())
 def test_the_guard_refuses_each_addition(change):
     documents = fixed()
@@ -407,6 +410,7 @@ def test_the_guard_refuses_each_addition(change):
         withdrawal.refuse_additions(snapshot(), documents)
 
 
+# invariant: HOME-2761-2
 def test_the_guard_runs_before_the_commit(monkeypatch):
     reduce_story = withdrawal.reduce_story
 
