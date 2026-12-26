@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { build as bundle, type Rollup } from "vite";
 import { afterAll, beforeAll } from "vitest";
 import { launchBrowser } from "../../check/browser.mjs";
-import { cssOf } from "../../kit/blocks.mjs";
 import { build } from "../../kit/build.mjs";
 import { read } from "./files.ts";
 import type { Drawing } from "./parts.tsx";
@@ -23,17 +22,14 @@ const FACES = read("kit/src/pieces/fonts.css");
 const kit: Record<string, string> = build();
 export const KIT = { css: kit["kit.css"] ?? "", js: kit["kit.js"] ?? "" };
 
-/** What an app gives the parts: the font, the ground and the room. The look of
- * a kit chart is a block of the app, because no part draws a chart. A block does
- * not hold the look that ranked bars add to it. */
-export const APP = `${FACES}${cssOf(["chart"])}
-  @layer grammar { ${read("kit/src/grammar/chart-hbars.css")} }
+/** What an app gives the parts: the font, the ground and the room. */
+export const APP = `${FACES}
+  html { background: var(--ground); }
   body {
     container: page / inline-size;
     margin: 0;
     font: 400 var(--read-size) / var(--read-leading) var(--font-text);
     color: var(--ink);
-    background: var(--ground);
   }
   .room { height: 1500px; }`;
 
