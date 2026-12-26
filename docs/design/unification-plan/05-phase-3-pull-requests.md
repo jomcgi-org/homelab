@@ -94,11 +94,11 @@ then the shared component, and nothing built by hand in a page.
   The join page has a strict CSP with a nonce (`join_landing.py:363-368`). So
   neither loads a file from another host. This differs from the P3 row of the
   plan, which says `house-3` (question a1).
-- **Hindsight viewer: `house-3` from its own host.** The viewer runs from the
-  connector image. That image already holds each library file and font in
-  `/usr/share/bosun-libs` (`projects/factory/connector/image/BUILD`, layer
-  `libs_layer`). The viewer can serve them under `/_static/`. Its CSP allows only
-  its own host (`hindsightview/server.go:24`), so this needs no CSP change.
+- **Hindsight viewer: a block, like the other server pages.** Its style file
+  takes the tokens and the pieces of the kit by a marked block (ruling of
+  2026-12-26, section 8e). Its CSP allows only its own host and no `data:` image
+  (`hindsightview/server.go:24`), so its marks are files of its own host. It
+  loads no `house-3` file, and its CSP does not change.
 
 **How the delivery owner sees a new look before the merge.** S02 adds a browser
 test that writes PNG files at 390 and 1360 px, light and dark. It runs on
@@ -344,18 +344,10 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Depends on:** S04. **Parallel with:** all of track D. **Size:** small. **Gated:** none. **Live change:** one operator page. Revert. The folder holds credential code, so keep the diff inside `loginPage`.
 
 #### S24. Load the Survey tokens in the Hindsight viewer
-- **Problem:** `app.css:2-33` is a hand copy. Two rules remove the focus outline (lines 230 and 720).
-- **Goal:** House colours, a visible focus and 14 px text.
-- **Changes:** A marked roles block in `static/app.css`, 2 px corners, and the 33 small text rules raised to the floor. No new layout.
-- **Done when:** no hex outside the block; no `outline: none`; `hindsightview_test.go` passes; picture check of the index, one server and one search, with invented data.
-- **Depends on:** S04. **Parallel with:** S21 to S23, S26 to S30. **Size:** medium. **Gated:** none. **Live change:** `hindsight.jomcgi.dev`. Revert.
+- **Replaced:** the fit of the memory viewer (section 8e) has this work as S66.
 
 #### S25. Use house-3 pieces in the Hindsight viewer
-- **Problem:** The viewer has its own cards, chips, bars and notices. A long memory list is hard to scan on a phone.
-- **Goal:** The lists and states use the pieces of the kit.
-- **Changes:** Serve `house-3.css`, `house-3.js` and the fonts from the library folder of the image under `/_static/`. Use rows, meter and data states in `app.js` and the templates. The script builds parts late, so it must set the states itself. The index route allows members only `/_static/app.css` (`hindsight-route.yaml:85-91`). Open each new static file by its exact path, and no data path.
-- **Done when:** a member of one server gets each static file and no data of another server, by test; a missing library folder gives plain, readable pages; loading, empty and failed states show a reason; picture check.
-- **Depends on:** S24, P2-19. **Parallel with:** S21 to S23, S26 to S30. **Size:** medium. If the route change needs a long review, ship it first. **Gated:** none, but the edge rules of `projects/home-cluster/platform/REVIEW.md` apply. **Live change:** `hindsight.jomcgi.dev`. Revert.
+- **Replaced:** the fit of the memory viewer (section 8e) has this work as S67 to S76. The viewer loads no `house-3` file.
 
 #### S26. Draw the alert graphs with house values
 - **Problem:** `graph.go:138-177` has its own colours, four series hues, no title and no unit. The guide lists it under P2, but no pull request of phase 2 covers it.
@@ -577,7 +569,7 @@ project page says what its two counts mean; the up arrow at the first row
 of Work does not scroll the page. A waiting page shows a key only in the
 form of an issue key, and the name of a project only when the code has it.
 Each other address waits with the word of its kind. Pull request: #11057,
-a draft since 14:34 UTC on 2026-12-26. A comment of the generated
+checks green, in the merge queue since 14:53 UTC on 2026-12-26. A comment of the generated
 palette file still names the two removed colours: a small debt of the kit.
 
 **Three more cases that passed by their speed.** The check of #11028 failed
@@ -732,7 +724,8 @@ alone at 09:53 UTC and merged at 10:22 UTC. `next.jomcgi.dev` had it at
 - **Done when:** a story with an unknown field does not reach the bucket, with a test; a site build whose schema rejects the newest story keeps its last good story, with a test; the rollback rule of S37 goes.
 - **Depends on:** nothing. It lands before the publisher writes a new field (P18 of the story source). **Size:** two small. **Gated:** none. The publisher is a publication boundary, so an independent review reads that part.
 - **Tracker:** HOME-2714. A builder started on 2026-12-26 at 13:55 UTC, on two branches from `main`: `t3/site-keep-last-story` and `t3/story-schema-check`.
-- **Built, with rulings open:** the copy job part is on `t3/site-keep-last-story` (hosted tests 48 of 48). The job reads the Factory data that the site of its own stage serves, because the mirror keeps old objects for about a day only. That adds one egress rule: the two jobs reach the site of their own stage on port 443. The builder changes four things before the pull request opens (the second list of rulings). The publisher part stopped: the image of the publisher has no JSON Schema library.
+- **Built:** two pull requests, both drafts since 15:00 UTC on 2026-12-26. #11059 is the copy job part (hosted tests 48 of 48). The job reads the Factory data that the site of its own stage serves, because the mirror keeps old objects for about a day only. That adds one egress rule: the two jobs reach the site of their own stage on port 443. A table of six cases in the README of the site says what a release gets, and a test holds each row. #11060 is the publisher part (hosted tests 20 of 20): a checker of its own in the standard library, held to the reader by 40 shared cases and compared with the library of the tests on 13,786 changed fixtures. Each gets an independent security review after its check passes.
+- **The data of today fits:** on 2026-12-26 the reader and the new checker both accept the manifest and each of the 2,632 objects that `next.jomcgi.dev` serves (one story, one goal, 1,518 issues, 1,112 sessions). So neither check stops a run at its rollout.
 - **Rulings:** the Factory snapshot is one set: if one object fails the check of the copy job, the release keeps the snapshot that the site has, and Stars and Hikes still refresh. The run then ends with a failed exit state, so that a person sees it, and no alert rule changes. The publisher checks only an object that the cycle would write. A failed check writes no object and no manifest, and its log line has no value of an object. The site chart of the second promotion should have the copy job part, so that P18 can follow that promotion.
 - **Rulings after the first build (2026-12-26):** a sync never fails for data that does not fit, because a failed sync stops the edge Job and the site check, and Argo CD starts it again with a new deploy. Only a refresh ends with the failed state, and it has no second try in its slot. A kept story never outlives a withdrawal: the job keeps a story only when each name of its manifest is in the new manifest too, so the withdrawal steps of the publisher stay true. A kept story is at most 24 hours old, because a text can change inside an object that keeps its name. The image of the publisher gets no new package, because the publisher holds credentials: it gets a small checker of its own, which tests hold to the reader of the site and compare with the library of the tests.
 
@@ -855,7 +848,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Tracker:** HOME-2745, with S54 on one branch, `t3/site-blog-fit`, because both change the same files. The builder of the leaderboard started on 2026-12-26 at 10:17 UTC, on the head of the rows branch.
 - **Rulings:** a post is a `Row` of the package: its tag is the date, its title the title, and its facts the one sentence. The filter shows when at least three tags each have two posts or more, and fewer than all posts.
 - **Built:** with S54, as five commits on the branch `t3/site-blog-fit`, on the rows branch of S49. Hosted tests of the site: 48 of 48 pass. The first screen of a phone has the three titles. On a wide page the summary first stood in the 13rem column of a row, far from its title, so the index is at most 44rem wide and a row keeps its phone form on each width. A limit stays: the wide form of a row starts at a fixed 760 px, and 44rem follows the font size of the browser, so at a root size of 20 px the summary goes back to the small column. The same holds for the list of `/homelab`. The repair belongs to the row of the package.
-- **Pull request:** #11053, a draft of five commits on `main` after #11043, since 13:34 UTC on 2026-12-26. The replay onto `main` kept each patch equal. Its first check passed at 13:49 UTC. It stays a draft until the merge queue has room for five commits.
+- **Pull request:** #11053, a draft of five commits on `main` after #11043, since 13:34 UTC on 2026-12-26. The replay onto `main` kept each patch equal. Its first check passed at 13:49 UTC. It is in the merge queue since 14:53 UTC.
 
 #### S54. Give a post its hero, its measure and its foot
 - **Problem:** A post starts with a small date and ends with nothing. A reader from another site has no way on.
@@ -919,7 +912,8 @@ and the page needs a title with its date and a state for each article.
 - **Tracker:** HOME-2735. The sentence about a move is gone: it landed with #11030, and a not-found address of `next.jomcgi.dev` shows only "Every section is listed below."
 - **Built:** two commits on the branch `t3/site-notfound-cv`, on the joined branch of S49 and S50. Each group of the not-found page is one list of rows with the name over the summary, and the full row is the link, with no script. The page check opens `/404` and has no new known fault. On paper the CV is black on white with no menu and no jump links, and a link is its text. The screen pictures are equal before and after, and no word changed. Hosted tests of the site: 48 of 48 pass.
 - **Ruling changed:** the first rule kept each job whole. That left the lower half of the first sheet blank, because the longest job moved whole to the second sheet. Now a job with named parts can break between its parts, each part stays whole, and the head of a job stays with what follows it. Changed a second time: a part of the page with a list can break between its items, because one such part stayed whole at 31% of a sheet, near the limit of a third. An A4 print has 3 sheets with blank feet of 21%, 6% and 44%, and the last sheet has no limit. The branch has four commits now.
-- **Pull request:** #11052, four commits on `main` after #11043, since 13:31 UTC on 2026-12-26. The replay onto `main` kept each patch equal. Its first check passed at 13:49 UTC, and it is in the merge queue since 13:50 UTC.
+- **Pull request:** #11052, four commits on `main` after #11043, since 13:31 UTC on 2026-12-26. The replay onto `main` kept each patch equal. Its first check passed at 13:49 UTC. It merged at 14:34 UTC.
+- **Live on next:** site chart 0.446.3, in sync since 14:53 UTC on 2026-12-26. A wrong address answers 404 with the sections as rows, at 390 px and at 1280 px. `/cv` answers 200, and the style sheet that the site serves has both print blocks.
 
 ## 4. Dependencies
 
@@ -971,9 +965,7 @@ flowchart LR
   S04[S04 blocks] -->|gives style block| SMALL[S21, S23]
   S04 --> S04B[S04b block marks]
   S04B -->|gives a block with no image| S22[S22 join page]
-  S04 -->|gives roles| S24[S24 Hindsight tokens]
-  S24 --> S25[S25 Hindsight pieces]
-  P19[P2-19 house-3] -->|gives files| S25
+  S04 -->|gives the block| S66[S66 to S76 memory viewer]
   S01[S01 palette] --> S27[S27 friends theme]
   S03[S03 theme check] -->|guards output| S27
   S27 --> S28[S28 session state]
@@ -1008,8 +1000,8 @@ changes a look.
    when the block differs from a fresh build. These pages load no file from
    another host, so a runbook opens in an outage, and the join page keeps its
    CSP. The P3 row of the plan says that they load `house-3`: the block gives
-   the same roles and pieces from the same source. The Hindsight viewer serves
-   `house-3` from its own image.
+   the same roles and pieces from the same source. The Hindsight viewer takes
+   a block too (changed on 2026-12-26, section 8e).
 2. **A state of work has one of the words of the kit, with its mark.**
    No surface draws a shape of its own for a state of work. A word that the
    kit does not hold gets its mark in the kit first, in one pull request, and
@@ -1270,7 +1262,7 @@ page. S31 lists both with the reader "none". The cleanup of the v1 core
 | A kit class name meets an old rule of a page | The adopting pull request deletes the old rule, and a component loads its CSS only where it is used |
 | A shared role name has another value in an old file, such as `--ink` in the corpus | S29 replaces the old block in one change and keeps one alias list |
 | The runbook page breaks and an operator has no steps in an incident | The style is in the page, with no other host, and tests cover the page without live data |
-| A style change opens a data path of the Hindsight viewer to the wrong member | S25 opens exact static paths only, with a test for each group |
+| A style change opens a data path of the Hindsight viewer to the wrong member | The server pages need no new path. S76 opens exact static paths of the root page only, with a test for each group and a security review |
 | Two Astryx versions render the shared package in different ways | S05 tests the package with both pinned versions |
 
 ## 8. The fit of each page
@@ -1455,6 +1447,92 @@ HOME-2734.
 - The landing page has no data source (HOME-2510), so it shows tool links
   only.
 - The server pages and Grimoire have their look. Their fit is not written.
-- The Hindsight viewer has neither. Its fit comes first (HOME-2756, a design
-  task since 14:40 UTC on 2026-12-26), and its build entries then replace S24
-  and S25. The fit changes nothing of what a member can see.
+- The Hindsight viewer has its fit: section 8e.
+
+### e. The fit of the memory viewer (2026-12-26)
+
+The design is done (HOME-2756). It read the code and opened no live page. It
+changes nothing of what a member can see.
+
+| View | Kind | The reader comes to |
+| --- | --- | --- |
+| Root page | Console | Pick a server. The admin also sees if each server still stores |
+| Server page, member | Console | Look something up, and see its channel and day |
+| Server page, admin | Console | Try a question, inspect a memory, compare with the member view |
+
+**What changes for the reader**
+
+- The page has the name of its job: "What Bosun remembers". The words of the
+  store go. A member reads "Day", "Saved on request", "Fact", "About Bosun" and
+  "Summary". The builder confirms two of these meanings against the documents
+  of the store.
+- The search field comes first and stays in view. A memory opens in its place,
+  with its channel, its day and a link to that day. It gets no sheet: the
+  viewer cannot read one memory by its id, and a repair of a day can change
+  the id.
+- The bar of three colours goes on both pages, and no chart replaces it. It
+  makes no claim, and no task uses the share. The numbers stand in the kind
+  select. So no view has a data hue.
+- The page says its limits in the first screen: read only, which channels, and
+  the last change.
+- The channel filter becomes true. Today it hides loaded rows, so "No stored
+  memories match" can be false. The page says "12 from this channel, in the
+  first 200 of 2,310" with "Look further".
+- Each failure has a reason and "Try again". The page finds an ended sign-in.
+  A failed read of more rows keeps the rows that are there.
+- The address keeps the view, the channel, the kind and the day, and Back
+  returns to the same row.
+
+**Rulings of the design lead**
+
+1. **The viewer takes the kit by a block.** This replaces "the viewer serves
+   `house-3`". Three server pages already take the living kit this way. The
+   frozen files lack the rows that this page needs, and their marks are
+   `data:` images, which the policy of the viewer refuses. The script stays
+   the viewer's own.
+2. **Shared first.** A row of running text, its numbered form, tools that stay
+   in view and a "more" line go into the living kit when the kit lacks them.
+   The viewer then names them in its block. Only layout that is special to
+   this page is a rule of its own.
+3. **Marks are files of the same host,** each one equal to its mark in the
+   kit, by test. The policy does not change.
+4. **The words of a search stay out of the address.** They live in the history
+   entry of the tab, so Back and a reload keep them, and a link holds none. A
+   question is never in an address.
+5. **The store may filter one channel of the scope** (S75). The server takes
+   the channel only from its own list, and each item still passes the check of
+   the full scope. It gets an independent security review.
+6. **Members and the admin keep one shared limit of questions.**
+
+**The entries.** One builder does S66 to S68 in one pull request.
+
+| Entry | Work | Size |
+| --- | --- | --- |
+| S66 | Token block, 14 px floor, visible focus, a test page with invented answers | Small |
+| S67 | Plain words, the true channel filter, the bars go, the last change on the root page | Small |
+| S68 | Reasons for a failure, "Try again", the ended sign-in, the `noscript` sentence | Small |
+| S69 | The kit pieces that the console lacks, and marks as files | Small |
+| S70 | The server page as a console: head, tabs, tools that stay, rows that open | Medium |
+| S71 | The address and Back | Medium |
+| S72 | Days and Names as rows | Small |
+| S73 | "Try a question" as a tool | Small |
+| S74 | The root page as a list. The row of the viewer leaves the Drift table of `docs/visuals.md` | Small |
+| S75 | The store filters one channel of the scope. Security review | Small |
+| S76 | Survey fonts, and a mark for the root page, by exact paths at the edge. Only after a look at the live page. Security review | Small |
+
+**What no entry changes:** which servers exist, who reads which server, the
+admin paths, what a member sees, the rule "no list of open channels, no page",
+no names for a member, the paths at the edge (before S76), the policy and the
+other headers, that the viewer only reads, the limit of questions, the size
+limits, no search words in a log, and that a row is text and never HTML. The
+text of a memory stands only on the server page. No view joins two servers,
+exports, or keeps a memory in the storage of the browser.
+
+**For Joe, with no need to answer:** members can try a question today, and
+each run costs a model call from a shared limit. The fit keeps that. The page
+tells a member nothing about how to correct a memory, because the viewer
+cannot change one.
+
+**Not verified:** the live pages and real data, the order of the lists of the
+store, the meaning of two kinds, and what the edge answers to the script
+after the sign-in ends. S68 confirms the last one after its rollout.
