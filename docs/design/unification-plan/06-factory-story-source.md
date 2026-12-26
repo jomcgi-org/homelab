@@ -490,7 +490,7 @@ The work is where the sessions are, and GitHub shows it. So the session work com
 
 1. Track 1, P01 to P04. They hold under each answer.
 2. P15: the reader of GitHub, and then its switch. The story is then current on `jomcgi.dev`, with the site of today.
-3. After the second promotion of `jomcgi.dev`: S44 of phase 3, and then P18.
+3. S44 of phase 3, in the site chart of the second promotion of `jomcgi.dev` if it lands in time. After the promotion that has it: P18.
 4. P06 to P14, the work items of v2. This part waits until factory v2 delivers work items again. Since 15 December it merged none.
 
 **Why the publisher reads GitHub itself.** The research pass put the session work into the projection of v2. The delivery owner moved it on 2026-12-26, for these reasons:
