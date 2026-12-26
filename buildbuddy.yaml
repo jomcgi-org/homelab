@@ -10,6 +10,13 @@ actions:
       disk: "120GB"
     # Full history for chart-version and commit guards; see CI runner history.
     git_fetch_depth: 0
+    # BuildBuddy cleans ignored files before each run. Without these four, the
+    # warm Bazel server drops its graph; see "What a runner keeps".
+    git_clean_exclude:
+      - "MODULE.bazel.lock"
+      - "bazel/generated.MODULE.bazel"
+      - "bazel/.homelab-gazelle"
+      - "bazel/.gazelle-binary.stamp"
     # Shared two-hour ceiling; historical timeout evidence is in CI runner history.
     timeout: "2h"
     triggers:
@@ -50,8 +57,9 @@ actions:
             du -shx /var/lib/docker /usr /opt 2>/dev/null || true
           }
 
+          # The run that saved this disk logged its directory sizes at the end.
+          # A second `du` here reads 1.5 GB of the snapshot.
           echo "DISK pr-checks start:"; df -h /
-          workspace_breakdown "pr-checks start"
 
           # Registry logins retry with backoff: ghcr.io answered EOF during
           # the GitHub incident of 2026-12-02 (bazel/ARCHITECTURE.md).

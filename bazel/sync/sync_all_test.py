@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 _SOURCES = [
     label.removeprefix("//").removeprefix(":").replace(":", "/")
@@ -29,6 +30,13 @@ _INPUTS = sorted(
         *_SOURCES,
     }
 )
+# What a CI runner keeps for its next run. Every other ignored file is written again.
+_KEPT = {
+    "MODULE.bazel.lock",
+    "bazel/.gazelle-binary.stamp",
+    "bazel/.homelab-gazelle",
+    "bazel/generated.MODULE.bazel",
+}
 _TOOLS = ("bash", "cat", "chmod", "cp", "mkdir", "mv", "touch")
 _STUBS = {
     "bin/python3": f'exec "{sys.executable}" "$@"\n',
@@ -38,8 +46,10 @@ echo "$*" >>"$BUILDS"
 mkdir -p bazel-bin/gazelle_binary_
 printf '#!/usr/bin/env bash\\necho "$*" >>"$RUNS"\\n' >bazel-bin/gazelle_binary_/gazelle_binary
 chmod 0755 bazel-bin/gazelle_binary_/gazelle_binary
+touch MODULE.bazel.lock
 """,
     "bazel/sync/bazel-sync": """\
+touch bazel/generated.MODULE.bazel
 case "$1" in
 --check-go-stamp) [[ -e synced ]] ;;
 --seed-go) touch bazel/generated.go_repo_config.WORKSPACE ;;
@@ -50,8 +60,9 @@ esac
 
 
 class Workspace:
-    def __init__(self, root: Path) -> None:
-        self.root = root
+    def __init__(self, tmp_path: Path) -> None:
+        self.root = root = tmp_path / "workspace"
+        self.logs = {name: tmp_path / name for name in ("BUILDS", "RUNS")}
         for rel in _INPUTS:
             self.write(rel, "first\n")
         for rel, body in _STUBS.items():
@@ -74,7 +85,6 @@ class Workspace:
 
     def sync(self) -> tuple[int, int]:
         """Runs the script and returns the builds and runs of Gazelle so far."""
-        logs = {"BUILDS": self.root / "builds", "RUNS": self.root / "runs"}
         subprocess.run(
             ["bash", "bazel/sync/sync-all.sh"],
             cwd=self.root,
@@ -82,15 +92,25 @@ class Workspace:
                 "BUILD_WORKSPACE_DIRECTORY": str(self.root),
                 # No other directory: it could hold an installed homelab-gazelle.
                 "PATH": f"{self.root}/bin",
-                **{name: str(path) for name, path in logs.items()},
+                **{name: str(path) for name, path in self.logs.items()},
             },
             check=True,
         )
         builds, runs = (
             len(path.read_text().splitlines()) if path.exists() else 0
-            for path in logs.values()
+            for path in self.logs.values()
         )
         return builds, runs
+
+    def git(self, *args: str) -> list[str]:
+        identity = ("-c", "user.name=test", "-c", "user.email=test@example.invalid")
+        return subprocess.run(
+            ["git", *identity, *args],
+            cwd=self.root,
+            check=True,
+            stdout=subprocess.PIPE,
+            text=True,
+        ).stdout.splitlines()
 
 
 @pytest.fixture
@@ -143,6 +163,22 @@ def test_an_installed_gazelle_ignores_the_kept_binary(workspace: Workspace) -> N
     workspace.change("go.mod")
     assert workspace.sync() == (1, 1)
     (workspace.root / "synced").unlink()
+    assert workspace.sync() == (1, 2)
+
+
+def test_a_ci_runner_keeps_the_binary_and_the_bazel_inputs(
+    workspace: Workspace,
+) -> None:
+    workflow = yaml.safe_load(Path(os.environ["WORKFLOW"]).read_text())
+    (action,) = workflow["actions"]
+    workspace.git("init", "--quiet")
+    workspace.git("add", "--all")
+    workspace.git("commit", "--quiet", "--message=first")
+    workspace.sync()
+    # The command that BuildBuddy runs before the workflow.
+    keep = [arg for path in action["git_clean_exclude"] for arg in ("-e", path)]
+    workspace.git("clean", "-x", "-d", "--force", *keep)
+    assert set(workspace.git("ls-files", "--others")) == _KEPT
     assert workspace.sync() == (1, 2)
 
 
