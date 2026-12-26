@@ -468,9 +468,10 @@
   }
 
   /* A block with a head stays on one sheet when it fits there. A job with named
-   * parts can break between them: whole, it can leave half a sheet blank. */
+   * parts can break between them, and a part of the page with a list can break
+   * between its items: whole, they can leave half a sheet blank. */
   .cv-head,
-  .cv > section:not(:has(.cv-job)),
+  .cv > section:not(:has(.cv-job, .cv-bullets, .cv-skills)),
   .cv-job:not(:has(.cv-highlight)),
   .cv-highlight,
   .cv-skills > div,
@@ -481,7 +482,8 @@
   .cv :is(h1, h2, h3, h4),
   .cv-job-head,
   .cv-role,
-  .cv-job :not(.cv-highlight):has(+ .cv-highlight) {
+  .cv-job :not(.cv-highlight):has(+ .cv-highlight),
+  .cv :has(+ :is(.cv-bullets, .cv-skills)) {
     break-after: avoid;
   }
 
