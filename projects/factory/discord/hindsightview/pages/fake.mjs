@@ -17,7 +17,7 @@ export const ALLOTMENTS = "444444444444444444";
 const EVENTS = "333333333333333301";
 const BEDS = "333333333333333302";
 const TABLE = "333333333333333303";
-/** Its only memory is the last one of the store. */
+/** Its only memory is row 201 of the list that a member gets. */
 export const POND = "333333333333333304";
 const COMMITTEE = "333333333333333399";
 const BOATS = "555555555555555501";
@@ -55,7 +55,7 @@ function memory(n, back, channel, text, more = {}) {
     document_id,
     tags: [`channel:${channel}`],
     date: `${day(back)}T18:20:00Z`,
-    created_at: `${day(back - 1)}T03:10:00Z`,
+    created_at: `${day(back)}T19:10:00Z`,
     context: "discord channel log",
     state: "active",
     entities: [],
@@ -95,8 +95,13 @@ const JOBS = ["got new compost", "needs water", "has slugs", "is free"];
 const garden = FIRST.map(([back, channel, text, more], n) =>
   memory(n, back, channel, text, more),
 );
-while (garden.length < 239) {
+while (garden.length < 240) {
   const n = garden.length;
+  // A member does not get the memory of the committee.
+  if (n === 201) {
+    garden.push(memory(n, 57, POND, "The pond has a leak at the north side."));
+    continue;
+  }
   garden.push(
     memory(
       n,
@@ -107,7 +112,6 @@ while (garden.length < 239) {
     ),
   );
 }
-garden.push(memory(239, 400, POND, "The pond has a leak at the north side."));
 
 const BANKS = {
   [GARDEN]: garden,
@@ -116,9 +120,6 @@ const BANKS = {
     memory(901, 4, BOATS, "Training starts at seven on Tuesday."),
   ],
 };
-/** The members of the garden server see one memory less than the admin. */
-export const OPEN_MEMORIES = garden.length - 1;
-
 const NAMES = [
   { canonical_name: "Ann", type: "Person", mention_count: 41 },
   { canonical_name: "Ravi", type: "Person", mention_count: 17 },
@@ -170,7 +171,7 @@ function answer(path, query, body) {
         nodes_by_fact_type: Object.fromEntries(
           [...kinds].map(([kind, all]) => [kind, all.length]),
         ),
-        last_memory_write_at: "2026-12-24T18:20:00.123456+00:00",
+        last_memory_write_at: "2026-12-24T19:10:00.123456+00:00",
       },
     ];
   }

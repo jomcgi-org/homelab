@@ -1,87 +1,100 @@
 (function () {
   "use strict";
 
-  const SVG_NS = "http://www.w3.org/2000/svg";
-  const apiBase = (document.body.dataset.base || "") + "/api";
-  const shownChannels = document.body.dataset.channels || "";
+  const page = document.body.dataset;
+  const apiBase = (page.base || "") + "/api";
+  const admin = "admin" in page;
+  // The page says that its lists do not have every channel.
+  const partial = "partial" in page;
+
+  /** The most rows of one read, and the last place where a read can start. */
+  const MAX_ROWS = 200;
+  const MAX_OFFSET = 10000;
+
+  // "Hindsight is 20/20" (arXiv 2512.12818) has the meanings of the kinds.
+  const KINDS = {
+    all: { one: "memory", many: "memories" },
+    world: {
+      name: "Fact",
+      means: "Something about the world, such as a person, a plan or an event.",
+      one: "fact",
+      many: "facts",
+    },
+    experience: {
+      name: "By Bosun",
+      means: "Something that Bosun itself said or did.",
+      one: "memory by Bosun",
+      many: "memories by Bosun",
+    },
+    observation: {
+      name: "Summary",
+      means: "Bosun put this together from more than one memory.",
+      one: "summary",
+      many: "summaries",
+    },
+  };
+
+  /** A list of the store: what the page has of it, and its last read. */
+  const newList = (path) => ({
+    path,
+    params: {},
+    rows: [],
+    total: 0,
+    next: 0, // Where the next read starts.
+    loaded: false,
+    loading: false,
+    failure: null,
+    asked: 0, // The number of the last read. An older answer has no effect.
+  });
+  const memories = newList("/memories");
+  const names = newList("/entities");
+  const days = newList("/documents");
+  const lists = { memories, names, days };
+
+  const count = { stats: null, failure: null, asked: 0 };
+  const question = {
+    text: "",
+    rows: [],
+    loaded: false,
+    loading: false,
+    failure: null,
+    asked: 0,
+  };
 
   const state = {
-    tab: "memories", // memories | entities | documents
-    mode: "filter", // filter | recall
+    tab: "memories", // memories | names | days
+    asking: false, // The field takes a question, and no search.
     q: "",
-    type: "all", // all | world | experience | observation | remembered
+    type: "all", // A key of KINDS.
     channel: "all",
-    entityId: "",
-    entityLabel: "",
-    documentId: "",
+    name: null, // { id, name }
+    day: "", // The id of a document.
     expanded: new Set(),
     channels: new Set(),
     channelNames: {},
-
-    stats: null,
-    memories: [],
-    memoriesTotal: 0,
-    memoriesOffset: 0,
-    memoriesLoading: false,
-    memoriesError: "",
-
-    recallQuery: "",
-    recallResults: [],
-    recallRan: false,
-    recallLoading: false,
-    recallError: "",
-
-    entities: [],
-    entitiesTotal: 0,
-    entitiesOffset: 0,
-    entitiesLoaded: false,
-    entitiesLoading: false,
-    entitiesError: "",
-    entityNameToId: new Map(),
-
-    documents: [],
-    documentsTotal: 0,
-    documentsOffset: 0,
-    documentsLoaded: false,
-    documentsLoading: false,
-    documentsError: "",
   };
+  /** The other tabs have no question, so the field there is a search. */
+  const isAsking = () => state.asking && state.tab === "memories";
 
-  const elSummaryClaim = document.getElementById("summary-claim");
-  const elSummaryMeta = document.getElementById("summary-meta");
-  const elSummaryBarWrap = document.getElementById("summary-bar-wrap");
-  const elSummaryBar = document.getElementById("summary-bar");
-  const elStatWorld = document.getElementById("stat-world");
-  const elStatExp = document.getElementById("stat-exp");
-  const elStatObs = document.getElementById("stat-obs");
-
-  const elSearchForm = document.getElementById("search-form");
-  const elQ = document.getElementById("q");
-  const elRecallSubmit = document.getElementById("recall-submit");
-  const elModeFilter = document.getElementById("mode-filter");
-  const elModeRecall = document.getElementById("mode-recall");
-  const elModeHint = document.getElementById("mode-hint");
-
-  const elCntMemories = document.getElementById("cnt-memories");
-  const elCntEntities = document.getElementById("cnt-entities"); // Admins only.
-  const elCntDocs = document.getElementById("cnt-docs");
-
-  const elFilters = document.getElementById("memory-filters");
-  const elChannelSelect = document.getElementById("channel-select");
-  const elEntityChip = document.getElementById("entity-chip");
-  const elEntityChipText = document.getElementById("entity-chip-text");
-  const elClearEntity = document.getElementById("clear-entity");
-  const elDocChip = document.getElementById("doc-chip");
-  const elDocChipText = document.getElementById("doc-chip-text");
-  const elClearDoc = document.getElementById("clear-doc");
-
-  const elContent = document.getElementById("content");
-  const elPager = document.getElementById("pager");
-  const elLoadMore = document.getElementById("load-more");
-  const elPagerMeta = document.getElementById("pager-meta");
-
-  let filterTimer = null;
-  let memoriesReqSeq = 0;
+  const $ = (id) => document.getElementById(id);
+  const elCount = $("count");
+  const elChange = $("change");
+  const elQ = $("q");
+  const elRun = $("run");
+  const elModeSearch = $("mode-search");
+  const elModeQuestion = $("mode-question");
+  const elModeHint = $("mode-hint");
+  const elFilters = $("memory-filters");
+  const elChannel = $("channel-select");
+  const elNameChip = $("name-chip"); // Admins only.
+  const elDayChip = $("day-chip");
+  const elReadout = $("readout");
+  const elFurther = $("further");
+  const elNotice = $("notice");
+  const elContent = $("content");
+  const elPager = $("pager");
+  const elPagerText = $("pager-text");
+  const elLoadMore = $("load-more");
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -90,670 +103,458 @@
     return node;
   }
 
-  function svgEl(tag, attrs) {
-    const node = document.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      node.setAttribute(k, String(v));
-    }
+  function button(className, text, press) {
+    const node = el("button", className, text);
+    node.type = "button";
+    node.addEventListener("click", press);
     return node;
   }
 
-  function errorBox(text) {
-    const box = el("aside", "callout");
-    box.dataset.tone = "warn";
-    box.appendChild(el("p", "", text));
-    return box;
-  }
+  // Words
 
-  function clear(node) {
-    while (node.firstChild) {
-      node.removeChild(node.firstChild);
-    }
-  }
+  const number = (n) => n.toLocaleString("en-US");
+  const plural = (n, one, many) => number(n) + " " + (n === 1 ? one : many);
 
-  function formatDate(raw) {
+  /** A day in UTC, such as "24 December", and its time when `clock` is true. */
+  function formatDay(raw, clock) {
     if (!raw) return "";
-    const d = new Date(raw);
-    if (Number.isNaN(d.getTime())) return raw;
-    return d.toISOString().replace("T", " ").slice(0, 16) + " UTC";
+    // A time with no zone is in UTC.
+    const zoned = /T.*(Z|[+-]\d\d:?\d\d)$/.test(raw) || !raw.includes("T");
+    const at = new Date(zoned ? raw : raw + "Z");
+    if (Number.isNaN(at.getTime())) return "";
+    const options = { day: "numeric", month: "long", timeZone: "UTC" };
+    if (at.getUTCFullYear() !== new Date().getUTCFullYear())
+      options.year = "numeric";
+    const day = at.toLocaleDateString("en-GB", options);
+    return clock ? day + ", " + at.toISOString().slice(11, 16) + " UTC" : day;
   }
 
-  function typeMeta(t) {
-    if (t === "observation") return { label: "Observation", cls: "swatch-obs" };
-    if (t === "experience") return { label: "Experience", cls: "swatch-exp" };
-    return { label: "World fact", cls: "swatch-world" };
-  }
-
-  async function fetchJSON(path) {
-    const resp = await fetch(apiBase + path, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    let payload = null;
-    try {
-      payload = await resp.json();
-    } catch (_err) {
-      payload = null;
-    }
-    if (!resp.ok) {
-      const msg =
-        (payload && payload.error) || "Request failed (" + resp.status + ")";
-      const err = new Error(msg);
-      err.status = resp.status;
-      throw err;
-    }
-    return payload;
+  /** The parts of a document id: one channel on one day, or a saved memory. */
+  function partsOf(id) {
+    const [, channel, day, history] =
+      /^discord:(\d+):(\d{4}-\d\d-\d\d)(:history)?$/.exec(id) || [];
+    if (day) return { channel, day, history: Boolean(history) };
+    const [, savedIn] = /^discord:(\d+):remembered:/.exec(id) || [];
+    return { channel: savedIn, saved: Boolean(savedIn) };
   }
 
   function channelLabel(id) {
-    if (!id) return "";
     const name = state.channelNames[id];
-    return name ? "#" + name : "channel:" + id;
+    return name ? "#" + name : "Channel …" + id.slice(-4);
   }
 
-  function rebuildChannelSelect() {
-    const prev = state.channel;
-    const sorted = Array.from(state.channels).sort((a, b) =>
-      channelLabel(a).localeCompare(channelLabel(b), undefined, {
+  /** The words of a document in a sentence, such as "from #garden on 24 December". */
+  function dayWords(id) {
+    const { channel, day, saved } = partsOf(id);
+    if (day) return "from " + channelLabel(channel) + " on " + formatDay(day);
+    if (saved) return "saved on request in " + channelLabel(channel);
+    return "from one day";
+  }
+
+  // Reads
+
+  /** One answer of the API. */
+  async function fetchJSON(path) {
+    const resp = await fetch(apiBase + path, {
+      headers: { Accept: "application/json" },
+      credentials: "same-origin",
+    });
+    const body = await resp.json().catch(() => null);
+    if (resp.ok && body) return body;
+    throw new Error(
+      (body && body.error) || "Request failed (" + resp.status + ")",
+    );
+  }
+
+  /** Runs one read of a part. The answer of an older read has no effect. */
+  async function ask(part, path, take, more) {
+    const asked = ++part.asked;
+    part.loading = true;
+    part.failure = null;
+    render();
+    try {
+      const answer = await fetchJSON(path);
+      if (asked !== part.asked) return;
+      take(answer);
+      part.loaded = true;
+    } catch (err) {
+      if (asked !== part.asked) return;
+      part.failure = { text: err.message, more: Boolean(more) };
+    }
+    part.loading = false;
+    render();
+  }
+
+  /** Reads a list from its start, with these filters. */
+  function readList(list, limit, params) {
+    Object.assign(list, { rows: [], total: 0, next: 0, loaded: false });
+    list.params = params || {};
+    list.limit = limit;
+    return readMore(list);
+  }
+
+  /** Reads the next rows of a list. The rows that are there stay. */
+  function readMore(list) {
+    const params = new URLSearchParams(list.params);
+    params.set("limit", String(list.limit));
+    params.set("offset", String(list.next));
+    return ask(
+      list,
+      list.path + "?" + params,
+      (answer) => {
+        const rows = answer.items || [];
+        list.rows = list.rows.concat(rows);
+        list.total = answer.total || 0;
+        // The server can drop a row, so the number of rows is not the place.
+        list.next += list.limit;
+        recordChannels(rows);
+      },
+      list.next > 0,
+    );
+  }
+
+  const hasMore = (list) => list.loaded && list.next < list.total;
+  const canRead = (list) => hasMore(list) && list.next <= MAX_OFFSET;
+
+  function loadMemories() {
+    const params = {};
+    if (state.type !== "all") params.type = state.type;
+    if (state.q.trim()) params.q = state.q.trim();
+    if (state.name && state.name.id) params.entity_id = state.name.id;
+    if (state.day) params.document_id = state.day;
+    // The page itself finds the memories of a channel, so it reads more rows.
+    return readList(memories, state.channel === "all" ? 50 : MAX_ROWS, params);
+  }
+
+  const loadNames = () => readList(names, 100);
+  const loadDays = () => readList(days, 50);
+
+  function loadCount() {
+    return ask(count, "/stats", (answer) => {
+      count.stats = answer;
+      state.channelNames = answer.channels || {};
+      rebuildChannels();
+    });
+  }
+
+  function runQuestion(text) {
+    question.text = text;
+    question.rows = [];
+    question.loaded = false;
+    if (!text) {
+      question.asked++;
+      question.loading = false;
+      question.failure = null;
+      return render();
+    }
+    return ask(question, "/recall?q=" + encodeURIComponent(text), (answer) => {
+      question.rows = answer.results || [];
+      recordChannels(question.rows);
+    });
+  }
+
+  // Channels
+
+  function rebuildChannels() {
+    const ids = new Set(state.channels);
+    if (!partial) Object.keys(state.channelNames).forEach((id) => ids.add(id));
+    if (state.channel !== "all") ids.add(state.channel);
+    const sorted = Array.from(ids).sort((a, b) =>
+      channelLabel(a).localeCompare(channelLabel(b), "en", {
         sensitivity: "base",
       }),
     );
-    clear(elChannelSelect);
-    const allOpt = el("option", "", shownChannels);
-    allOpt.value = "all";
-    elChannelSelect.appendChild(allOpt);
-    for (const ch of sorted) {
-      const opt = el("option", "", channelLabel(ch));
-      opt.value = ch;
-      elChannelSelect.appendChild(opt);
-    }
-    elChannelSelect.value = state.channels.has(prev) ? prev : "all";
-  }
-
-  function recordChannels(items) {
-    let added = false;
-    for (const item of items) {
-      if (item.channel_id && !state.channels.has(item.channel_id)) {
-        state.channels.add(item.channel_id);
-        added = true;
-      }
-    }
-    if (added) {
-      rebuildChannelSelect();
-    }
-  }
-
-  function renderStats() {
-    const s = state.stats;
-    if (!s) return;
-    const by = s.nodes_by_fact_type || {};
-    const world = by.world || 0;
-    const exp = by.experience || 0;
-    const obs = by.observation || 0;
-    const total = s.total_memories || world + exp + obs;
-
-    if (s.empty || total === 0) {
-      elSummaryClaim.textContent = "No stored memories in these channels yet";
-    } else {
-      const parts = [
-        total.toLocaleString() +
-          " stored " +
-          (total === 1 ? "memory" : "memories"),
-      ];
-      if (s.total_documents > 0) {
-        parts.push(
-          s.total_documents.toLocaleString() +
-            " " +
-            (s.total_documents === 1 ? "document" : "documents"),
-        );
-      }
-      if (s.total_entities > 0) {
-        parts.push(
-          s.total_entities.toLocaleString() +
-            " " +
-            (s.total_entities === 1 ? "entity" : "entities"),
-        );
-      }
-      elSummaryClaim.textContent = parts.join(" · ");
-    }
-
-    if (s.last_updated) {
-      elSummaryMeta.textContent =
-        "Updated " + formatDate(s.last_updated) + " · " + shownChannels;
-    } else {
-      elSummaryMeta.textContent = shownChannels;
-    }
-
-    const denom = world + exp + obs;
-    const pct = (n) => (denom > 0 ? Math.round((n / denom) * 100) + "%" : "0%");
-    elStatWorld.textContent = world.toLocaleString() + " (" + pct(world) + ")";
-    elStatExp.textContent = exp.toLocaleString() + " (" + pct(exp) + ")";
-    elStatObs.textContent = obs.toLocaleString() + " (" + pct(obs) + ")";
-
-    clear(elSummaryBar);
-    if (denom > 0) {
-      const segs = [
-        { n: world, cls: "seg-world" },
-        { n: exp, cls: "seg-exp" },
-        { n: obs, cls: "seg-obs" },
-      ].filter((x) => x.n > 0);
-      const gap = segs.length > 1 ? 4 : 0;
-      const avail = 1000 - gap * (segs.length - 1);
-      let x = 0;
-      for (const seg of segs) {
-        const w = Math.max(4, Math.round((seg.n / denom) * avail));
-        elSummaryBar.appendChild(
-          svgEl("rect", { x: x, y: 0, width: w, height: 8, class: seg.cls }),
-        );
-        x += w + gap;
-      }
-    }
-    elSummaryBarWrap.setAttribute(
-      "aria-label",
-      world + " world facts, " + exp + " experiences, " + obs + " observations",
+    elChannel.replaceChildren(
+      ...[["all", page.channels], ...sorted.map((id) => [id])].map(
+        ([id, words]) => {
+          const option = el("option", "", words || channelLabel(id));
+          option.value = id;
+          return option;
+        },
+      ),
     );
-
-    if (s.total_memories > 0 || s.empty) {
-      elCntMemories.textContent = String(total);
-    }
-    if (s.total_entities > 0) {
-      elCntEntities.textContent = String(s.total_entities);
-    }
-    if (s.total_documents > 0) {
-      elCntDocs.textContent = String(s.total_documents);
-    }
+    elChannel.value = state.channel;
   }
 
-  async function loadStats() {
-    try {
-      state.stats = await fetchJSON("/stats");
-      if (
-        state.stats &&
-        state.stats.channels &&
-        typeof state.stats.channels === "object"
-      ) {
-        state.channelNames = state.stats.channels;
-        rebuildChannelSelect();
-      }
-      renderStats();
-      render();
-    } catch (err) {
-      elSummaryClaim.textContent = "Memory bank statistics unavailable";
-      elSummaryMeta.textContent = err.message;
-    }
+  function recordChannels(rows) {
+    const before = state.channels.size;
+    for (const { channel_id: id } of rows) if (id) state.channels.add(id);
+    if (state.channels.size > before) rebuildChannels();
   }
 
-  async function loadMemories(append) {
-    const seq = ++memoriesReqSeq;
-    const offset = append ? state.memoriesOffset : 0;
-    state.memoriesLoading = true;
-    state.memoriesError = "";
-    if (!append) {
-      state.memories = [];
-      state.memoriesOffset = 0;
-    }
-    render();
+  const inChannel = (row) =>
+    state.channel === "all" || row.channel_id === state.channel;
 
-    const params = new URLSearchParams();
-    params.set("limit", "50");
-    params.set("offset", String(offset));
-    if (state.type !== "all" && state.type !== "remembered") {
-      params.set("type", state.type);
-    }
-    if (state.q.trim()) {
-      params.set("q", state.q.trim());
-    }
-    if (state.entityId) {
-      params.set("entity_id", state.entityId);
-    }
-    if (state.documentId) {
-      params.set("document_id", state.documentId);
-    }
+  // The page
 
-    try {
-      const page = await fetchJSON("/memories?" + params.toString());
-      if (seq !== memoriesReqSeq) return;
-      const items = Array.isArray(page.items) ? page.items : [];
-      state.memories = append ? state.memories.concat(items) : items;
-      state.memoriesTotal =
-        typeof page.total === "number" ? page.total : state.memories.length;
-      state.memoriesOffset = offset + items.length;
-      recordChannels(items);
-      elCntMemories.textContent = String(state.memoriesTotal);
-    } catch (err) {
-      if (seq !== memoriesReqSeq) return;
-      state.memoriesError = err.message;
-    } finally {
-      if (seq === memoriesReqSeq) {
-        state.memoriesLoading = false;
-        render();
-      }
-    }
-  }
-
-  async function runRecall() {
-    const q = state.q.trim();
-    if (!q) {
-      state.recallRan = false;
-      state.recallResults = [];
-      state.recallError = "";
-      render();
+  function renderCount() {
+    const { stats, failure } = count;
+    if (failure) {
+      elCount.textContent = "The count did not load.";
+      elChange.textContent = "";
       return;
     }
-    state.recallLoading = true;
-    state.recallError = "";
-    state.recallRan = true;
-    state.recallQuery = q;
-    render();
-    try {
-      const res = await fetchJSON("/recall?q=" + encodeURIComponent(q));
-      const items = Array.isArray(res.results) ? res.results : [];
-      state.recallResults = items;
-      recordChannels(items);
-    } catch (err) {
-      state.recallError = err.message;
-      state.recallResults = [];
-    } finally {
-      state.recallLoading = false;
-      render();
+    if (!stats) {
+      elCount.textContent = "Memories from " + page.from + ".";
+      return;
     }
-  }
+    elCount.textContent = stats.total_memories
+      ? plural(stats.total_memories, "memory", "memories") +
+        " from " +
+        page.from +
+        "."
+      : noneYet("memories");
+    const change = formatDay(stats.last_updated, true);
+    elChange.textContent = change ? "Last change " + change + "." : "";
 
-  async function loadEntities(append) {
-    const offset = append ? state.entitiesOffset : 0;
-    state.entitiesLoading = true;
-    state.entitiesError = "";
-    render();
-    try {
-      const page = await fetchJSON("/entities?limit=100&offset=" + offset);
-      const items = Array.isArray(page.items) ? page.items : [];
-      state.entities = append ? state.entities.concat(items) : items;
-      state.entitiesTotal =
-        typeof page.total === "number" ? page.total : state.entities.length;
-      state.entitiesOffset = offset + items.length;
-      state.entitiesLoaded = true;
-      for (const ent of items) {
-        if (ent.name && ent.id) {
-          state.entityNameToId.set(ent.name, ent.id);
-        }
-      }
-      elCntEntities.textContent = String(state.entitiesTotal);
-    } catch (err) {
-      state.entitiesError = err.message;
-    } finally {
-      state.entitiesLoading = false;
-      render();
-    }
-  }
-
-  async function loadDocuments(append) {
-    const offset = append ? state.documentsOffset : 0;
-    state.documentsLoading = true;
-    state.documentsError = "";
-    render();
-    try {
-      const page = await fetchJSON("/documents?limit=50&offset=" + offset);
-      const items = Array.isArray(page.items) ? page.items : [];
-      state.documents = append ? state.documents.concat(items) : items;
-      state.documentsTotal =
-        typeof page.total === "number" ? page.total : state.documents.length;
-      state.documentsOffset = offset + items.length;
-      state.documentsLoaded = true;
-      recordChannels(items);
-      elCntDocs.textContent = String(state.documentsTotal);
-    } catch (err) {
-      state.documentsError = err.message;
-    } finally {
-      state.documentsLoading = false;
-      render();
-    }
-  }
-
-  function applyClientFilters(list) {
-    return list.filter((m) => {
-      if (state.type === "remembered" && !m.remembered) return false;
-      if (
-        state.mode === "recall" &&
-        state.type !== "all" &&
-        state.type !== "remembered"
-      ) {
-        if (m.type !== state.type) return false;
-      }
-      if (state.channel !== "all" && m.channel_id !== state.channel)
-        return false;
-      if (state.entityLabel && !state.entityId) {
-        const ents = Array.isArray(m.entities) ? m.entities : [];
-        if (!ents.includes(state.entityLabel)) return false;
-      }
-      return true;
+    const kinds = stats.nodes_by_fact_type || {};
+    document.querySelectorAll(".filter-btn").forEach((btn) => {
+      const n =
+        btn.dataset.type === "all"
+          ? stats.total_memories
+          : kinds[btn.dataset.type];
+      btn.querySelector(".count").textContent = number(n || 0);
     });
+    $("cnt-memories").textContent = number(stats.total_memories || 0);
+    $("cnt-days").textContent = number(stats.total_documents || 0);
+    if (admin) $("cnt-names").textContent = number(stats.total_entities || 0);
   }
 
-  function buildMemoryRow(m) {
-    const meta = typeMeta(m.type);
-    const expanded = state.expanded.has(m.id);
+  const noneYet = (what) =>
+    "No " + what + (admin ? " yet." : " from these channels yet.");
 
-    const row = el("article", "mem-row");
-
-    const head = el("div", "mem-head");
-    const typeSpan = el("span", "mem-type");
-    typeSpan.appendChild(el("span", "swatch " + meta.cls));
-    typeSpan.appendChild(document.createTextNode(meta.label));
-    if (m.remembered) {
-      typeSpan.appendChild(el("span", "mem-badge", "· Remembered"));
-    }
-    head.appendChild(typeSpan);
-
-    const metaSpan = el("span", "mem-meta");
-    if (typeof m.score === "number") {
-      metaSpan.appendChild(el("span", "score", "score " + m.score.toFixed(2)));
-    }
-    if (m.channel_id) {
-      const chSpan = el(
-        "span",
-        state.channelNames[m.channel_id] ? "" : "mono",
-        channelLabel(m.channel_id),
+  /** Says how many rows match, and never "none" before the page read all. */
+  function lineOf(list, found, what, channel, filters) {
+    const read = number(Math.min(list.next, list.total));
+    if (hasMore(list))
+      return (
+        (found ? number(found) + channel + "," : "None" + channel) +
+        " in the first " +
+        read +
+        " of " +
+        plural(list.total, what.one, what.many) +
+        filters +
+        "."
       );
-      chSpan.title = "channel:" + m.channel_id;
-      metaSpan.appendChild(chSpan);
-    }
-    const when = formatDate(m.date || m.created_at);
-    if (when) {
-      metaSpan.appendChild(el("span", "", when));
-    }
-    head.appendChild(metaSpan);
-    row.appendChild(head);
+    return (
+      (found ? plural(found, what.one, what.many) : "No " + what.many) +
+      channel +
+      filters +
+      "."
+    );
+  }
 
-    row.appendChild(el("p", "mem-text", m.text || "(empty memory)"));
+  const withLetters = (q) => (q ? " with “" + q + "”" : "");
+
+  function memoriesLine(rows) {
+    const { params, total } = memories;
+    const what = KINDS[params.type || "all"];
+    const filters =
+      withLetters(params.q) +
+      (state.name ? " with the name “" + state.name.name + "”" : "") +
+      (state.day ? " " + dayWords(state.day) : "");
+    if (state.channel !== "all")
+      return lineOf(
+        memories,
+        rows.length,
+        what,
+        " from " + channelLabel(state.channel),
+        filters,
+      );
+    if (!total && !filters) return noneYet(what.many);
+    if (!rows.length) return lineOf(memories, 0, what, "", filters);
+    return plural(total, what.one, what.many) + filters + ".";
+  }
+
+  function questionLine(rows) {
+    const all = question.rows.length;
+    if (!all) return "Bosun finds no memory for this question.";
+    if (rows.length < all)
+      return (
+        (rows.length ? number(rows.length) : "None") +
+        " of the " +
+        plural(all, "memory", "memories") +
+        " for “" +
+        question.text +
+        "” " +
+        (rows.length === 1 || !rows.length ? "has" : "have") +
+        " this kind and channel."
+      );
+    return plural(all, "memory", "memories") + " for “" + question.text + "”.";
+  }
+
+  function buildMemory(m) {
+    const row = el("article", "mem-row");
+    const { day } = partsOf(m.document_id || "");
+    const kind = KINDS[m.type] || KINDS.world;
+
+    const facts = [
+      formatDay(day || m.date || m.created_at),
+      m.channel_id && channelLabel(m.channel_id),
+      m.remembered && "Saved on request",
+      kind !== KINDS.world && kind.name,
+      admin && typeof m.score === "number" && "score " + m.score.toFixed(2),
+    ];
+    row.appendChild(el("p", "quiet", facts.filter(Boolean).join(" · ")));
+    row.appendChild(el("p", "mem-text", m.text || "(no text)"));
 
     const foot = el("div", "mem-foot");
-    const entities = Array.isArray(m.entities) ? m.entities : [];
-    if (entities.length > 0) {
-      foot.appendChild(el("span", "", "Entities:"));
-      for (const name of entities) {
-        const btn = el("button", "entity-link", name);
-        btn.type = "button";
-        btn.addEventListener("click", () =>
-          selectEntity(state.entityNameToId.get(name) || "", name),
-        );
-        foot.appendChild(btn);
-      }
+    const inText = m.entities || []; // Empty for a member.
+    if (inText.length > 0) foot.appendChild(el("span", "", "Names:"));
+    for (const name of inText) {
+      foot.appendChild(
+        button("link", name, () => {
+          const known = names.rows.find((n) => n.name === name);
+          selectName({ id: known && known.id, name });
+        }),
+      );
     }
 
-    const toggle = el(
-      "button",
-      "details-toggle",
-      expanded ? "Hide details" : "Details",
-    );
-    toggle.type = "button";
-    toggle.setAttribute("aria-expanded", String(expanded));
-    toggle.addEventListener("click", () => {
-      if (state.expanded.has(m.id)) {
-        state.expanded.delete(m.id);
-      } else {
-        state.expanded.add(m.id);
-      }
-      render();
+    const pairs = [
+      ["Kind", kind.name + ". " + kind.means],
+      ["Stored", formatDay(m.created_at, true)],
+    ];
+    if (admin)
+      pairs.push(
+        ["id", m.id],
+        ["document_id", m.document_id],
+        ["tags", (m.tags || []).join(", ")],
+        ["context", m.context],
+        ["state", m.state],
+      );
+    const details = el("dl", "details");
+    for (const [name, value] of pairs) {
+      if (!value) continue;
+      details.appendChild(el("dt", "", name));
+      details.appendChild(el("dd", /^[a-z]/.test(name) ? "mono" : "", value));
+    }
+
+    const toggle = button("link", "Details", () => {
+      if (!state.expanded.delete(m.id)) state.expanded.add(m.id);
+      showDetails();
     });
+    toggle.classList.add("last");
+    const showDetails = () => {
+      const open = state.expanded.has(m.id);
+      toggle.setAttribute("aria-expanded", String(open));
+      details.hidden = !open;
+    };
+    showDetails();
     foot.appendChild(toggle);
-    row.appendChild(foot);
-
-    if (expanded) {
-      const dl = el("dl", "provenance");
-      const pairs = [
-        ["memory_id", m.id || "—"],
-        ["document_id", m.document_id || "—"],
-        [
-          "tags",
-          Array.isArray(m.tags) && m.tags.length > 0 ? m.tags.join(", ") : "—",
-        ],
-      ];
-      if (m.context) pairs.push(["context", m.context]);
-      if (m.state) pairs.push(["state", m.state]);
-      for (const [k, v] of pairs) {
-        dl.appendChild(el("dt", "", k));
-        dl.appendChild(el("dd", "", v));
-      }
-      row.appendChild(dl);
-    }
-
+    row.append(foot, details);
     return row;
   }
 
-  function renderMemoriesTab() {
-    if (state.mode === "recall") {
-      if (state.recallLoading) {
-        elContent.appendChild(
-          el("div", "status-msg", "Running semantic recall…"),
-        );
-        return;
-      }
-      if (state.recallError) {
-        elContent.appendChild(errorBox(state.recallError));
-        return;
-      }
-      if (!state.recallRan) {
-        elContent.appendChild(
-          el(
-            "div",
-            "status-msg",
-            "Enter a question above and press Enter or Run recall to see what it finds in these channels.",
-          ),
-        );
-        return;
-      }
-      const items = applyClientFilters(state.recallResults);
-      if (items.length === 0) {
-        elContent.appendChild(
-          el(
-            "div",
-            "status-msg",
-            'No memories recalled for "' + state.recallQuery + '".',
-          ),
-        );
-        return;
-      }
-      for (const m of items) {
-        elContent.appendChild(buildMemoryRow(m));
-      }
-      return;
-    }
-
-    if (state.memoriesError) {
-      elContent.appendChild(errorBox(state.memoriesError));
-      return;
-    }
-    if (state.memoriesLoading && state.memories.length === 0) {
-      elContent.appendChild(el("div", "status-msg", "Loading memories…"));
-      return;
-    }
-    const items = applyClientFilters(state.memories);
-    if (items.length === 0) {
-      elContent.appendChild(
-        el("div", "status-msg", "No stored memories match the current filter."),
-      );
-      return;
-    }
-    for (const m of items) {
-      elContent.appendChild(buildMemoryRow(m));
-    }
+  function buildName(name) {
+    const row = button("entry", "", () => selectName(name));
+    const left = el("span");
+    left.appendChild(el("span", "entry-name", name.name));
+    const about = [name.kind, name.description].filter(Boolean).join(" · ");
+    if (about) left.appendChild(el("span", "quiet", about));
+    const mentions = plural(name.mention_count || 0, "mention", "mentions");
+    row.append(left, el("span", "quiet", mentions));
+    return row;
   }
 
-  function renderEntitiesTab() {
-    if (state.entitiesError) {
-      elContent.appendChild(errorBox(state.entitiesError));
-      return;
-    }
-    if (state.entitiesLoading && state.entities.length === 0) {
-      elContent.appendChild(el("div", "status-msg", "Loading entities…"));
-      return;
-    }
+  /** The title of a row of Days. */
+  function dayTitle(d) {
+    const { day, saved } = partsOf(d.id);
+    if (saved) return "Saved on request";
+    return formatDay(day || d.updated_at) || "A day without a date";
+  }
+
+  function buildDay(d) {
+    const row = button("entry", "", () => selectDay(d.id));
+    const left = el("span");
+    left.appendChild(el("span", "entry-name", dayTitle(d)));
+    if (admin) left.appendChild(el("span", "quiet mono", d.id));
+    const facts = [
+      d.channel_id && channelLabel(d.channel_id),
+      d.memory_unit_count > 0 &&
+        plural(d.memory_unit_count, "memory", "memories"),
+      partsOf(d.id).history && "from the channel history",
+    ];
+    row.append(left, el("span", "quiet", facts.filter(Boolean).join(" · ")));
+    return row;
+  }
+
+  /** The rows of the open tab, how to build one, and the line above them. */
+  function view() {
     const q = state.q.trim().toLowerCase();
-    const list = state.entities.filter((e) => {
-      if (!q) return true;
-      return (
-        (e.name || "").toLowerCase().includes(q) ||
-        (e.kind || "").toLowerCase().includes(q) ||
-        (e.description || "").toLowerCase().includes(q)
-      );
-    });
-    if (list.length === 0) {
-      elContent.appendChild(
-        el("div", "status-msg", "No extracted entities found."),
-      );
-      return;
+    const has = (...texts) =>
+      texts.some((text) => (text || "").toLowerCase().includes(q));
+    if (state.tab === "names") {
+      const rows = names.rows.filter((n) => has(n.name, n.kind, n.description));
+      const what = { one: "name", many: "names" };
+      const line = q
+        ? lineOf(names, rows.length, what, withLetters(state.q.trim()), "")
+        : names.total
+          ? ""
+          : "No names in this server yet.";
+      return { part: names, rows, build: buildName, line };
     }
-    const maxMentions = Math.max(1, ...list.map((e) => e.mention_count || 0));
-    for (const ent of list) {
-      const btn = el("button", "entity-row");
-      btn.type = "button";
-      btn.addEventListener("click", () => selectEntity(ent.id, ent.name));
-
-      const left = el("span");
-      left.appendChild(el("span", "entity-name", ent.name));
-      const subParts = [];
-      if (ent.kind) subParts.push(ent.kind);
-      if (ent.description) subParts.push(ent.description);
-      if (subParts.length > 0) {
-        left.appendChild(el("span", "entity-sub", subParts.join(" · ")));
-      }
-      btn.appendChild(left);
-
-      const barWrap = el("span", "entity-bar-wrap");
-      barWrap.setAttribute("aria-hidden", "true");
-      const svg = svgEl("svg", {
-        viewBox: "0 0 1000 6",
-        preserveAspectRatio: "none",
-        class: "bar-svg",
-      });
-      const w = Math.max(
-        20,
-        Math.round(((ent.mention_count || 0) / maxMentions) * 1000),
+    if (state.tab === "days") {
+      const rows = days.rows.filter((d) =>
+        has(dayTitle(d), d.channel_id && channelLabel(d.channel_id)),
       );
-      svg.appendChild(
-        svgEl("rect", {
-          x: 0,
-          y: 0,
-          width: w,
-          height: 6,
-          class: "entity-bar-rect",
-        }),
-      );
-      barWrap.appendChild(svg);
-      btn.appendChild(barWrap);
-
-      const countText =
-        ent.mention_count > 0
-          ? ent.mention_count.toLocaleString() +
-            " " +
-            (ent.mention_count === 1 ? "mention" : "mentions")
-          : "—";
-      btn.appendChild(el("span", "entity-count", countText));
-
-      elContent.appendChild(btn);
+      const what = { one: "row", many: "rows" };
+      const line = q
+        ? lineOf(days, rows.length, what, withLetters(state.q.trim()), "")
+        : days.total
+          ? ""
+          : noneYet("days");
+      return { part: days, rows, build: buildDay, line };
     }
+    if (isAsking()) {
+      const rows = question.rows.filter(
+        (m) => inChannel(m) && (state.type === "all" || m.type === state.type),
+      );
+      const line = question.loaded ? questionLine(rows) : "";
+      return { part: question, rows, build: buildMemory, line };
+    }
+    const rows = memories.rows.filter(inChannel);
+    const line = memoriesLine(rows);
+    return { part: memories, rows, build: buildMemory, line };
   }
 
-  function renderDocumentsTab() {
-    if (state.documentsError) {
-      elContent.appendChild(errorBox(state.documentsError));
-      return;
-    }
-    if (state.documentsLoading && state.documents.length === 0) {
-      elContent.appendChild(el("div", "status-msg", "Loading documents…"));
-      return;
-    }
-    const q = state.q.trim().toLowerCase();
-    const list = state.documents.filter((d) => {
-      if (!q) return true;
-      return (
-        (d.id || "").toLowerCase().includes(q) ||
-        (d.channel_id || "").toLowerCase().includes(q) ||
-        channelLabel(d.channel_id).toLowerCase().includes(q) ||
-        (d.kind || "").toLowerCase().includes(q)
-      );
-    });
-    if (list.length === 0) {
-      elContent.appendChild(
-        el("div", "status-msg", "No ingested documents found."),
-      );
-      return;
-    }
-    for (const doc of list) {
-      const row = el("button", "doc-row");
-      row.type = "button";
-      row.addEventListener("click", () => selectDocument(doc.id));
-
-      row.appendChild(el("span", "doc-id", doc.id));
-      const metaParts = [];
-      if (doc.kind) metaParts.push(doc.kind);
-      if (doc.channel_id) metaParts.push(channelLabel(doc.channel_id));
-      if (doc.memory_unit_count > 0) {
-        metaParts.push(
-          doc.memory_unit_count.toLocaleString() +
-            " " +
-            (doc.memory_unit_count === 1 ? "fact" : "facts"),
-        );
-      }
-      const when = formatDate(doc.updated_at || doc.created_at);
-      if (when) metaParts.push(when);
-      row.appendChild(el("span", "doc-meta", metaParts.join(" · ")));
-
-      elContent.appendChild(row);
-    }
+  /** One callout above the list, with the reason of a failure. */
+  function renderNotice(failure) {
+    if (!failure) return elNotice.replaceChildren();
+    const box = el("aside", "callout");
+    box.dataset.tone = "warn";
+    box.append(
+      el("strong", "callout-title", "Did not load"),
+      el("p", "", failure.text),
+    );
+    elNotice.replaceChildren(box);
   }
 
-  function renderPager() {
-    let loaded = 0;
-    let total = 0;
-    let loading = false;
-    if (state.tab === "memories" && state.mode === "filter") {
-      loaded = state.memories.length;
-      total = state.memoriesTotal;
-      loading = state.memoriesLoading;
-    } else if (state.tab === "entities") {
-      loaded = state.entities.length;
-      total = state.entitiesTotal;
-      loading = state.entitiesLoading;
-    } else if (state.tab === "documents") {
-      loaded = state.documents.length;
-      total = state.documentsTotal;
-      loading = state.documentsLoading;
-    }
-    if (total > loaded && loaded > 0) {
-      elPager.hidden = false;
-      elLoadMore.disabled = loading;
-      elLoadMore.textContent = loading ? "Loading…" : "Load more";
-      elPagerMeta.textContent =
-        "Showing " + loaded.toLocaleString() + " of " + total.toLocaleString();
-    } else {
-      elPager.hidden = true;
-    }
+  /** The button for the next rows, and what the page says beside it. */
+  function renderMore(btn, list, words) {
+    btn.hidden = !canRead(list);
+    // A disabled button loses the focus, and the reader can press it again.
+    btn.setAttribute("aria-disabled", String(list.loading));
+    btn.textContent = list.loading ? "Loading" : words;
   }
 
   function render() {
-    elModeFilter.setAttribute("aria-pressed", String(state.mode === "filter"));
-    elModeRecall.setAttribute("aria-pressed", String(state.mode === "recall"));
-    elRecallSubmit.hidden = state.mode !== "recall";
-    elRecallSubmit.disabled = state.recallLoading;
+    const { part, rows, build, line } = view();
+    const own = part.failure && !part.failure.more ? part.failure : null;
 
-    clear(elModeHint);
-    if (state.mode === "recall") {
-      elModeHint.appendChild(document.createTextNode("Test recall runs "));
-      elModeHint.appendChild(el("span", "mono", "POST /memories/recall"));
-      elModeHint.appendChild(
-        document.createTextNode(
-          " on submit to show what a question finds in these channels (rate-limited per server).",
-        ),
-      );
-    } else {
-      elModeHint.appendChild(document.createTextNode("Filter reads "));
-      elModeHint.appendChild(el("span", "mono", "GET /memories/list"));
-      elModeHint.appendChild(
-        document.createTextNode(" directly (substring match, no model call)."),
-      );
-    }
+    renderCount();
+    renderNotice(own);
+
+    const asking = isAsking();
+    elModeSearch.setAttribute("aria-pressed", String(!asking));
+    elModeQuestion.setAttribute("aria-pressed", String(asking));
+    const field = asking ? "Your question" : "Search these memories";
+    elQ.placeholder = field;
+    elQ.setAttribute("aria-label", field);
+    elModeHint.textContent = asking
+      ? "Bosun looks up memories before it answers. See what it finds."
+      : "Finds each memory that has these letters.";
+    elRun.hidden = !asking;
+    elRun.disabled = question.loading;
 
     document.querySelectorAll(".tab").forEach((btn) => {
       btn.setAttribute("aria-selected", String(btn.dataset.tab === state.tab));
@@ -761,88 +562,99 @@
     document.querySelectorAll(".filter-btn").forEach((btn) => {
       btn.setAttribute("aria-pressed", String(btn.dataset.type === state.type));
     });
-
     elFilters.hidden = state.tab !== "memories";
+    if (elNameChip) {
+      elNameChip.hidden = !state.name || asking;
+      $("name-chip-text").textContent = state.name
+        ? "Name: " + state.name.name
+        : "";
+    }
+    elDayChip.hidden = !state.day || asking;
+    $("day-chip-text").textContent = state.day
+      ? "Only " + dayWords(state.day)
+      : "";
 
-    if (state.entityLabel) {
-      elEntityChip.hidden = false;
-      elEntityChipText.textContent = "Entity: " + state.entityLabel;
-    } else {
-      elEntityChip.hidden = true;
-    }
-    if (state.documentId) {
-      elDocChip.hidden = false;
-      elDocChipText.textContent = "Document: " + state.documentId;
-    } else {
-      elDocChip.hidden = true;
-    }
+    elReadout.textContent = part.loaded ? line : part.loading ? "Loading" : "";
+    elContent.replaceChildren(...rows.map(build));
 
-    clear(elContent);
-    if (state.tab === "memories") {
-      renderMemoriesTab();
-    } else if (state.tab === "entities") {
-      renderEntitiesTab();
-    } else {
-      renderDocumentsTab();
-    }
-    renderPager();
+    // After a channel choice the button stands beside the line that needs it.
+    const list = part === question ? null : part;
+    const further = list === memories && state.channel !== "all";
+    elFurther.hidden = true;
+    elPager.hidden = !list || !hasMore(list);
+    if (!list) return;
+    const left = Math.min(list.limit, list.total - list.next);
+    const reason =
+      list.failure && list.failure.more
+        ? "The next " + left + " did not load. " + list.failure.text
+        : hasMore(list) && !canRead(list)
+          ? "The page stops here. Search to find older words."
+          : "";
+    if (further) renderMore(elFurther, list, "Look further");
+    if (further && reason) elReadout.textContent = line + " " + reason;
+    if (further) elPager.hidden = true;
+    else renderMore(elLoadMore, list, "Show " + left + " more");
+    elPagerText.textContent = [
+      number(list.rows.length) + " of " + number(list.total) + ".",
+      reason,
+    ].join(" ");
   }
 
-  function selectEntity(id, name) {
-    state.entityId = id || "";
-    state.entityLabel = name || id || "";
+  // Actions
+
+  function selectName(name) {
+    state.name = name;
+    showMemories();
+  }
+
+  function selectDay(id) {
+    state.day = id;
+    state.channel = elChannel.value = "all"; // A day has one channel.
+    showMemories();
+  }
+
+  /** Shows the memories for the filters, from the start. */
+  function showMemories() {
     state.tab = "memories";
-    if (state.mode === "recall") {
-      state.mode = "filter";
-    }
-    loadMemories(false);
+    state.asking = false;
+    loadMemories();
   }
 
-  function selectDocument(docId) {
-    state.documentId = docId || "";
-    state.tab = "memories";
-    if (state.mode === "recall") {
-      state.mode = "filter";
-    }
-    loadMemories(false);
-  }
+  let typing = null;
 
-  // Event bindings
-  elSearchForm.addEventListener("submit", (e) => {
+  $("search-form").addEventListener("submit", (e) => {
     e.preventDefault();
+    window.clearTimeout(typing);
     state.q = elQ.value;
-    if (state.mode === "recall") {
-      state.tab = "memories";
-      runRecall();
+    if (isAsking()) {
+      runQuestion(state.q.trim());
     } else if (state.tab === "memories") {
-      loadMemories(false);
+      loadMemories();
     } else {
       render();
     }
   });
 
-  elQ.addEventListener("input", (e) => {
-    state.q = e.target.value;
-    if (state.mode === "recall") {
-      return;
-    }
-    if (state.tab === "memories") {
-      if (filterTimer) window.clearTimeout(filterTimer);
-      filterTimer = window.setTimeout(() => loadMemories(false), 250);
-    } else {
+  elQ.addEventListener("input", () => {
+    state.q = elQ.value;
+    if (state.tab !== "memories") {
       render();
+    } else if (!state.asking) {
+      window.clearTimeout(typing);
+      typing = window.setTimeout(loadMemories, 250);
     }
   });
 
-  elModeFilter.addEventListener("click", () => {
-    if (state.mode === "filter") return;
-    state.mode = "filter";
-    loadMemories(false);
+  elModeSearch.addEventListener("click", () => {
+    if (!isAsking()) return;
+    state.asking = false;
+    loadMemories();
   });
 
-  elModeRecall.addEventListener("click", () => {
-    if (state.mode === "recall") return;
-    state.mode = "recall";
+  elModeQuestion.addEventListener("click", () => {
+    if (isAsking()) return;
+    window.clearTimeout(typing);
+    state.asking = true;
     state.tab = "memories";
     render();
     elQ.focus();
@@ -851,76 +663,50 @@
   document.querySelectorAll(".tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.tab = btn.dataset.tab;
-      if (
-        state.tab === "entities" &&
-        !state.entitiesLoaded &&
-        !state.entitiesLoading
-      ) {
-        loadEntities(false);
-      } else if (
-        state.tab === "documents" &&
-        !state.documentsLoaded &&
-        !state.documentsLoading
-      ) {
-        loadDocuments(false);
-      } else {
-        render();
-      }
+      const list = lists[state.tab];
+      // The field can have other letters since the last read.
+      const stale = (memories.params.q || "") !== state.q.trim();
+      if (list === memories && !state.asking && stale) loadMemories();
+      else if (list.asked) render();
+      else if (list === names) loadNames();
+      else loadDays();
     });
   });
+
+  /** The question keeps its answer when a filter changes. */
+  const filtersChanged = () => (isAsking() ? render() : loadMemories());
 
   document.querySelectorAll(".filter-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const next = btn.dataset.type;
-      if (state.type === next) return;
-      state.type = next;
-      if (state.mode === "filter") {
-        loadMemories(false);
-      } else {
-        render();
-      }
+      state.type = btn.dataset.type;
+      filtersChanged();
     });
   });
 
-  elChannelSelect.addEventListener("change", (e) => {
-    state.channel = e.target.value;
-    render();
+  elChannel.addEventListener("change", () => {
+    state.channel = elChannel.value;
+    filtersChanged();
   });
 
-  elClearEntity.addEventListener("click", () => {
-    state.entityId = "";
-    state.entityLabel = "";
-    if (state.mode === "filter") {
-      loadMemories(false);
-    } else {
-      render();
-    }
+  if (elNameChip)
+    $("clear-name").addEventListener("click", () => {
+      state.name = null;
+      filtersChanged();
+    });
+
+  $("clear-day").addEventListener("click", () => {
+    state.day = "";
+    filtersChanged();
   });
 
-  elClearDoc.addEventListener("click", () => {
-    state.documentId = "";
-    if (state.mode === "filter") {
-      loadMemories(false);
-    } else {
-      render();
-    }
-  });
+  for (const btn of [elFurther, elLoadMore])
+    btn.addEventListener("click", () => {
+      const list = lists[state.tab];
+      if (!list.loading) readMore(list);
+    });
 
-  elLoadMore.addEventListener("click", () => {
-    if (state.tab === "memories" && state.mode === "filter") {
-      loadMemories(true);
-    } else if (state.tab === "entities") {
-      loadEntities(true);
-    } else if (state.tab === "documents") {
-      loadDocuments(true);
-    }
-  });
-
-  // Initial load: stats + memories + entities index in parallel so entity clicks resolve IDs.
-  render();
-  loadStats();
-  loadMemories(false);
-  if (elCntEntities) {
-    loadEntities(false);
-  }
+  loadCount();
+  loadMemories();
+  // The links of the names in a memory need their ids.
+  if (admin) loadNames();
 })();

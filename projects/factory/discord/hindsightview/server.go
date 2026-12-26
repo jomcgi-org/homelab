@@ -40,7 +40,7 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-var pages = template.Must(template.ParseFS(templateFS, "templates/*.html"))
+var pages = template.Must(template.New("").Funcs(template.FuncMap{"number": number}).ParseFS(templateFS, "templates/*.html"))
 
 // Options configures a Handler.
 type Options struct {
@@ -52,7 +52,7 @@ type Options struct {
 	RecallMaxTokens int
 	// Places resolves live Discord server and channel display names. Optional.
 	Places PlacesProvider
-	// Now overrides the clock for rate limiting in tests.
+	// Now overrides the clock in tests.
 	Now func() time.Time
 }
 
@@ -68,6 +68,7 @@ type Handler struct {
 	Log             *slog.Logger
 	recallMaxTokens int
 	limiter         *rateLimiter
+	now             func() time.Time
 	mux             *http.ServeMux
 }
 
@@ -80,12 +81,17 @@ func NewHandler(store Store, log *slog.Logger, opts Options) *Handler {
 	if maxTokens <= 0 {
 		maxTokens = defaultTokens
 	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
 	h := &Handler{
 		Store:           store,
 		Places:          opts.Places,
 		Log:             log,
 		recallMaxTokens: maxTokens,
 		limiter:         newRateLimiter(opts.RecallRPM, opts.RecallBurst, opts.Now),
+		now:             now,
 		mux:             http.NewServeMux(),
 	}
 	static, _ := fs.Sub(staticFS, "static")
@@ -205,31 +211,19 @@ func (h *Handler) withScope(admin bool, next func(http.ResponseWriter, *http.Req
 	})
 }
 
-type barSegment struct {
-	Class string
-	X     int
-	Width int
-}
-
 type rootServerCard struct {
-	Path           string
-	ServerName     string
-	BankID         string
-	TotalMemories  int
-	TotalDocuments int
-	TotalEntities  int
-	World          int
-	Experience     int
-	Observation    int
-	Bar            []barSegment
-	BarLabel       string
-	Empty          bool
-	StatsErr       bool
+	Path          string
+	ServerName    string
+	TotalMemories int
+	LastChange    string
+	Empty         bool
+	StatsErr      bool
 }
 
 type rootData struct {
 	IsAdmin bool
 	Servers []rootServerCard
+	ReadAt  string
 }
 
 // visibleServers returns the subset of allowlisted servers that groups may
@@ -270,38 +264,27 @@ func (h *Handler) visibleServers(groupsHeader string) ([]string, bool) {
 	return out, false
 }
 
-func buildBarSegments(world, exp, obs int) []barSegment {
-	type part struct {
-		n   int
-		cls string
+// number writes a count with a comma at each thousand.
+func number(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
 	}
-	var active []part
-	for _, p := range []part{
-		{world, "seg-world"},
-		{exp, "seg-exp"},
-		{obs, "seg-obs"},
-	} {
-		if p.n > 0 {
-			active = append(active, p)
+	return s
+}
+
+// dayOf is the day in UTC of a time from the store, or "" for a text that is
+// no time. A day of another year than now has its year.
+func dayOf(raw string, now time.Time) string {
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05"} {
+		if at, err := time.Parse(layout, raw); err == nil {
+			if at = at.UTC(); at.Year() != now.UTC().Year() {
+				return at.Format("2 January 2006")
+			}
+			return at.Format("2 January")
 		}
 	}
-	denom := world + exp + obs
-	if denom <= 0 || len(active) == 0 {
-		return nil
-	}
-	gap := 0
-	if len(active) > 1 {
-		gap = 4
-	}
-	avail := 1000 - gap*(len(active)-1)
-	x := 0
-	out := make([]barSegment, 0, len(active))
-	for _, p := range active {
-		w := max(4, int(math.Round(float64(p.n)/float64(denom)*float64(avail))))
-		out = append(out, barSegment{Class: p.cls, X: x, Width: w})
-		x += w + gap
-	}
-	return out
+	return ""
 }
 
 func (h *Handler) resolveServerName(ctx context.Context, server string) (string, map[string]string) {
@@ -328,7 +311,6 @@ func (h *Handler) serveRoot(w http.ResponseWriter, r *http.Request) {
 		cards[i] = rootServerCard{
 			Path:       basePath(id, isAdmin) + "/",
 			ServerName: name,
-			BankID:     BankID(id),
 		}
 		wg.Add(1)
 		go func(idx int, serverID string) {
@@ -343,23 +325,14 @@ func (h *Handler) serveRoot(w http.ResponseWriter, r *http.Request) {
 				cards[idx].StatsErr = true
 				return
 			}
-			world := stats.NodesByFactType["world"]
-			exp := stats.NodesByFactType["experience"]
-			obs := stats.NodesByFactType["observation"]
 			cards[idx].TotalMemories = stats.TotalMemories
-			cards[idx].TotalDocuments = stats.TotalDocuments
-			cards[idx].TotalEntities = stats.TotalEntities
-			cards[idx].World = world
-			cards[idx].Experience = exp
-			cards[idx].Observation = obs
-			cards[idx].Bar = buildBarSegments(world, exp, obs)
-			cards[idx].BarLabel = strconv.Itoa(world) + " world, " + strconv.Itoa(exp) + " experience, " + strconv.Itoa(obs) + " observation"
+			cards[idx].LastChange = dayOf(stats.LastUpdated, h.now())
 			cards[idx].Empty = stats.Empty
 		}(i, id)
 	}
 	wg.Wait()
 
-	if err := pages.ExecuteTemplate(w, "root.html", rootData{IsAdmin: isAdmin, Servers: cards}); err != nil {
+	if err := pages.ExecuteTemplate(w, "root.html", rootData{IsAdmin: isAdmin, Servers: cards, ReadAt: h.now().UTC().Format("2 January, 15:04 UTC")}); err != nil {
 		h.Log.Error("render root", "err", err)
 	}
 }
@@ -370,8 +343,11 @@ type indexData struct {
 	BankID     string
 	Base       string
 	Admin      bool
-	// Channels says which channels the page shows.
-	Channels string
+	// Channels says which channels the page shows, and From says it in a
+	// sentence with their number.
+	Channels, From string
+	// Partial is a page whose lists do not have all its channels.
+	Partial bool
 }
 
 func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request, server string, admin bool) {
@@ -384,12 +360,21 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request, server stri
 		Base:       basePath(server, admin),
 		Admin:      admin,
 		Channels:   "All channels",
+		From:       "all channels",
 	}
 	if !admin {
 		data.Channels = "Channels that every member can read"
+		data.From = "the channels that every member can read"
 		scope, _ := h.scope(r.Context(), server, false)
-		if n := len(scope.Channels); n > maxScopeTags {
+		switch n := len(scope.Channels); {
+		case n > maxScopeTags:
+			data.Partial = true
 			data.Channels += fmt.Sprintf(" (%d of %d)", maxScopeTags, n)
+			data.From = fmt.Sprintf("%d of %s channels and threads that every member can read", maxScopeTags, number(n))
+		case n > 1:
+			data.From = number(n) + " channels and threads that every member can read"
+		case n == 1:
+			data.From = "1 channel that every member can read"
 		}
 	}
 	if err := pages.ExecuteTemplate(w, "index.html", data); err != nil {

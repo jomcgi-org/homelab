@@ -3,131 +3,115 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{.ServerName}} — Hindsight memory viewer</title>
+    <title>What Bosun remembers: {{.ServerName}}</title>
     <link rel="stylesheet" href="{{.Base}}/_static/app.css" />
   </head>
-  <body data-server="{{.Server}}" data-bank="{{.BankID}}" data-base="{{.Base}}" data-channels="{{.Channels}}">
+  <body data-server="{{.Server}}" data-base="{{.Base}}" data-channels="{{.Channels}}" data-from="{{.From}}"{{if .Partial}} data-partial{{end}}{{if .Admin}} data-admin{{end}}>
     <div class="app">
       <header class="topbar">
         <div class="brand-row">
-          <a class="back-link" href="/">← Servers</a>
+          <a class="alone" href="/">← Servers</a>
           <h1 class="server-name">{{.ServerName}}</h1>
-          <span class="host">hindsight.jomcgi.dev{{.Base}}/</span>
+          <span class="quiet">What Bosun remembers</span>
         </div>
-        <div class="scope-note">
-          <span>Read-only</span>
-          <span aria-hidden="true">·</span>
-          <span class="mono">bank: {{.BankID}}</span>
-          {{- if .Admin}}
-          <span aria-hidden="true">·</span>
-          <a class="alone" href="/{{.Server}}/">See what members see</a>
-          {{- end}}
-        </div>
+        {{- if .Admin}}
+        <a class="alone" href="/{{.Server}}/">See what members see</a>
+        {{- end}}
       </header>
 
-      <section class="summary" aria-label="Bank summary">
-        <div class="summary-head">
-          <span id="summary-claim" class="summary-claim">Loading memory bank…</span>
-          <span id="summary-meta" class="summary-meta">{{.Channels}}</span>
-        </div>
-        <div id="summary-bar-wrap" class="bar-track" role="img" aria-label="Memory type breakdown">
-          <svg id="summary-bar" class="bar-svg" viewBox="0 0 1000 8" preserveAspectRatio="none" aria-hidden="true"></svg>
-        </div>
-        <div id="series-labels" class="series-labels">
-          <span class="series-item">
-            <span class="swatch swatch-world"></span>World facts
-            <span id="stat-world" class="n">—</span>
-          </span>
-          <span class="series-item">
-            <span class="swatch swatch-exp"></span>Experiences
-            <span id="stat-exp" class="n">—</span>
-          </span>
-          <span class="series-item">
-            <span class="swatch swatch-obs"></span>Observations
-            <span id="stat-obs" class="n">—</span>
-          </span>
-        </div>
+      <section class="summary" aria-label="What this page shows">
+        <p>
+          <span id="count">Memories from {{.From}}.</span>
+          <span id="change"></span>
+          You can read here and change nothing.
+        </p>
       </section>
 
-      <section class="controls" aria-label="Search and recall">
-        <form id="search-form" class="search-row">
+      <div id="tools" class="tools">
+        <section class="controls" aria-label="Search">
+          <form id="search-form" class="search-row">
+            <div class="field">
+              <input id="q" type="search" maxlength="200" placeholder="Search these memories" aria-label="Search these memories" />
+            </div>
+            <button id="run" class="btn primary" type="submit" hidden>Run</button>
+            <div class="seg" role="group" aria-label="What the field does">
+              <button id="mode-search" type="button" aria-pressed="true">Search</button>
+              <button id="mode-question" type="button" aria-pressed="false">Try a question</button>
+            </div>
+          </form>
+          <p id="mode-hint" class="quiet"></p>
+        </section>
+
+        <div class="tabs" role="tablist" aria-label="Lists">
+          <button class="tab" role="tab" type="button" data-tab="memories" aria-selected="true">
+            Memories<span class="count" id="cnt-memories"></span>
+          </button>
+          {{- if .Admin}}
+          <button class="tab" role="tab" type="button" data-tab="names" aria-selected="false">
+            Names<span class="count" id="cnt-names"></span>
+          </button>
+          {{- end}}
+          <button class="tab" role="tab" type="button" data-tab="days" aria-selected="false">
+            Days<span class="count" id="cnt-days"></span>
+          </button>
+        </div>
+
+        <div id="memory-filters" class="filters">
+          <div class="filter-group" role="group" aria-label="Kind">
+            <button class="filter-btn" type="button" data-type="all" aria-pressed="true">
+              All<span class="count"></span>
+            </button>
+            <button class="filter-btn" type="button" data-type="world" aria-pressed="false">
+              Facts<span class="count"></span>
+            </button>
+            <button class="filter-btn" type="button" data-type="experience" aria-pressed="false">
+              By Bosun<span class="count"></span>
+            </button>
+            <button class="filter-btn" type="button" data-type="observation" aria-pressed="false">
+              Summaries<span class="count"></span>
+            </button>
+          </div>
           <div class="field">
-            <input
-              id="q"
-              type="search"
-              maxlength="200"
-              placeholder="Filter stored memories, or switch to Test recall to see what a question finds…"
-              aria-label="Search memories"
-            />
+            <select id="channel-select" aria-label="Channel">
+              <option value="all">{{.Channels}}</option>
+            </select>
           </div>
-          <button id="recall-submit" class="btn primary" type="submit" hidden>Run recall</button>
-          <div class="seg" role="group" aria-label="Search mode">
-            <button id="mode-filter" type="button" aria-pressed="true">Filter</button>
-            <button id="mode-recall" type="button" aria-pressed="false">Test recall</button>
-          </div>
-        </form>
-        <div id="mode-hint" class="mode-hint">
-          Filter reads <span class="mono">GET /memories/list</span> directly (substring match, no model call).
+          {{- if .Admin}}
+          <span id="name-chip" class="active-chip" hidden>
+            <span id="name-chip-text"></span>
+            <button id="clear-name" type="button" aria-label="Remove the name from the search">×</button>
+          </span>
+          {{- end}}
+          <span id="day-chip" class="active-chip" hidden>
+            <span id="day-chip-text"></span>
+            <button id="clear-day" type="button" aria-label="Remove the day from the search">×</button>
+          </span>
         </div>
-      </section>
 
-      <div class="tabs" role="tablist">
-        <button class="tab" role="tab" type="button" data-tab="memories" aria-selected="true">
-          Memories<span class="count" id="cnt-memories">—</span>
-        </button>
-        {{- if .Admin}}
-        <button class="tab" role="tab" type="button" data-tab="entities" aria-selected="false">
-          Entities<span class="count" id="cnt-entities">—</span>
-        </button>
-        {{- end}}
-        <button class="tab" role="tab" type="button" data-tab="documents" aria-selected="false">
-          Documents<span class="count" id="cnt-docs">—</span>
-        </button>
+        <div class="more">
+          <p id="readout" role="status"></p>
+          <button id="further" class="btn" type="button" hidden>Look further</button>
+        </div>
       </div>
 
-      <div id="memory-filters" class="filters">
-        <div class="filter-group" role="group" aria-label="Memory type">
-          <button class="filter-btn" type="button" data-type="all" aria-pressed="true">All</button>
-          <button class="filter-btn" type="button" data-type="world" aria-pressed="false">
-            <span class="swatch swatch-world"></span>World
-          </button>
-          <button class="filter-btn" type="button" data-type="experience" aria-pressed="false">
-            <span class="swatch swatch-exp"></span>Experience
-          </button>
-          <button class="filter-btn" type="button" data-type="observation" aria-pressed="false">
-            <span class="swatch swatch-obs"></span>Observation
-          </button>
-          <button class="filter-btn" type="button" data-type="remembered" aria-pressed="false">
-            Remembered
-          </button>
-        </div>
-        <div class="field">
-          <select id="channel-select" aria-label="Channel">
-            <option value="all">{{.Channels}}</option>
-          </select>
-        </div>
-        <span id="entity-chip" class="active-chip" hidden>
-          <span id="entity-chip-text"></span>
-          <button id="clear-entity" type="button" aria-label="Clear entity filter">×</button>
-        </span>
-        <span id="doc-chip" class="active-chip" hidden>
-          <span id="doc-chip-text"></span>
-          <button id="clear-doc" type="button" aria-label="Clear document filter">×</button>
-        </span>
-      </div>
+      <div id="notice" role="alert"></div>
 
-      <main id="content" class="list" aria-live="polite">
-        <div class="status-msg">Loading memories…</div>
-      </main>
+      <main id="content" class="list"></main>
 
-      <div id="pager" class="pager" hidden>
-        <button id="load-more" class="btn" type="button">Load more</button>
-        <span id="pager-meta" class="pager-meta"></span>
+      <div id="pager" class="more" hidden>
+        <p id="pager-text" role="status"></p>
+        <button id="load-more" class="btn" type="button">Show 50 more</button>
       </div>
 
       <footer class="footer">
-        <span>Source: hindsight-discord (bank {{.BankID}}) · Read-only</span>
-        <span>Access: {{if .Admin}}Authentik admins{{else}}Authentik group discord-{{.Server}}{{end}}</span>
+        <p>
+          A new message can take some minutes to get here.
+          {{- if not .Admin}} Private channels, private threads and age-restricted channels are not on this page.{{end}}
+          Days and times are in UTC.
+        </p>
+        {{- if .Admin}}
+        <p>Store: <span class="mono">{{.BankID}}</span></p>
+        {{- end}}
       </footer>
     </div>
     <script src="{{.Base}}/_static/app.js" defer></script>
