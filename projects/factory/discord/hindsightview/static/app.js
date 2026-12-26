@@ -10,6 +10,8 @@
   /** The most rows of one read, and the last place where a read can start. */
   const MAX_ROWS = 200;
   const MAX_OFFSET = 10000;
+  /** The blank rows of a list that loads. */
+  const BLANK_ROWS = 8;
   const TIME_LIMIT = 15000; // Milliseconds.
   // The server itself waits 30 seconds for the answer to a question.
   const QUESTION_LIMIT = 35000;
@@ -37,6 +39,7 @@
     },
   };
 
+  /** The sentences for the next rows. A part of the kit has the first three. */
   const REASONS = {
     source: "The source has a fault.",
     timeout: "The source did not answer in time.",
@@ -46,32 +49,37 @@
       "The page does not know which channels are open to every member. It shows no memories without that list.",
   };
 
+  const partOf = (name) => {
+    const box = document.querySelector('[data-part="' + name + '"]');
+    const find = (selector) => box && box.querySelector(selector);
+    return {
+      box,
+      list: find(".rows"),
+      empty: find(".empty"),
+      more: find(".more"),
+      loaded: false,
+      loading: false,
+      failure: null,
+      asked: 0, // The number of the last read. An older answer has no effect.
+    };
+  };
   /** A list of the store: what the page has of it, and its last read. */
-  const newList = (path) => ({
+  const newList = (name, path) => ({
+    ...partOf(name),
     path,
     params: {},
     rows: [],
     total: 0,
     next: 0, // Where the next read starts.
-    loaded: false,
-    loading: false,
-    failure: null,
-    asked: 0, // The number of the last read. An older answer has no effect.
   });
-  const memories = newList("/memories");
-  const names = newList("/entities");
-  const days = newList("/documents");
+  const memories = newList("memories", "/memories");
+  const names = newList("names", "/entities"); // Admins only.
+  const days = newList("days", "/documents");
   const lists = { memories, names, days };
 
-  const count = { stats: null, failure: null, asked: 0 };
-  const question = {
-    text: "",
-    rows: [],
-    loaded: false,
-    loading: false,
-    failure: null,
-    asked: 0,
-  };
+  const count = { ...partOf("count"), stats: null };
+  const question = { ...partOf("answers"), text: "", rows: [] };
+  const parts = [count, memories, names, days, question].filter((p) => p.box);
 
   const state = {
     tab: "memories", // memories | names | days
@@ -81,7 +89,6 @@
     channel: "all",
     name: null, // { id, name }
     day: "", // The id of a document.
-    expanded: new Set(),
     channels: new Set(),
     channelNames: {},
   };
@@ -89,26 +96,23 @@
   const isAsking = () => state.asking && state.tab === "memories";
 
   const $ = (id) => document.getElementById(id);
+  const elScope = $("scope");
   const elCount = $("count");
   const elChange = $("change");
-  const elCountAgain = $("count-again");
-  const elTools = $("tools");
-  const elQ = $("q");
-  const elRun = $("run");
+  const elNotice = $("notice");
+  const elLists = $("lists");
+  const elTabs = [...document.querySelectorAll('[role="tab"]')];
   const elModeSearch = $("mode-search");
   const elModeQuestion = $("mode-question");
   const elModeHint = $("mode-hint");
-  const elFilters = $("memory-filters");
+  const elChoices = $("choices");
   const elChannel = $("channel-select");
-  const elNameChip = $("name-chip"); // Admins only.
-  const elDayChip = $("day-chip");
+  const elKind = $("kind-select");
+  const elQ = $("q");
+  const elRun = $("run");
   const elReadout = $("readout");
   const elFurther = $("further");
-  const elNotice = $("notice");
-  const elContent = $("content");
-  const elPager = $("pager");
-  const elPagerText = $("pager-text");
-  const elLoadMore = $("load-more");
+  const elAll = $("all-memories");
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -129,18 +133,22 @@
   const number = (n) => n.toLocaleString("en-US");
   const plural = (n, one, many) => number(n) + " " + (n === 1 ? one : many);
 
-  /** A day in UTC, such as "24 December", and its time when `clock` is true. */
-  function formatDay(raw, clock) {
+  /** A day in UTC, such as "24 December". `form` can be "short", as in
+   * "24 Dec", or "time", which adds the time. */
+  function formatDay(raw, form) {
     if (!raw) return "";
     // A time with no zone is in UTC.
     const zoned = /T.*(Z|[+-]\d\d:?\d\d)$/.test(raw) || !raw.includes("T");
     const at = new Date(zoned ? raw : raw + "Z");
     if (Number.isNaN(at.getTime())) return "";
-    const options = { day: "numeric", month: "long", timeZone: "UTC" };
+    const month = form === "short" ? "short" : "long";
+    const options = { day: "numeric", month, timeZone: "UTC" };
     if (at.getUTCFullYear() !== new Date().getUTCFullYear())
       options.year = "numeric";
     const day = at.toLocaleDateString("en-GB", options);
-    return clock ? day + ", " + at.toISOString().slice(11, 16) + " UTC" : day;
+    return form === "time"
+      ? day + ", " + at.toISOString().slice(11, 16) + " UTC"
+      : day;
   }
 
   /** The parts of a document id: one channel on one day, or a saved memory. */
@@ -186,7 +194,7 @@
       if (resp.type === "opaqueredirect") {
         reason = "signin";
       } else {
-        if (resp.status === 429) {
+        if (resp.status === 429 && path.startsWith("/recall?")) {
           reason = "busy";
           seconds = Number(resp.headers.get("Retry-After")) || 1;
         }
@@ -214,6 +222,7 @@
       const answer = await fetchJSON(path);
       if (asked !== part.asked) return;
       take(answer);
+      if (!part.loaded) part.box.dataset.at = new Date().toISOString();
       part.loaded = true;
     } catch (err) {
       if (asked !== part.asked) return;
@@ -239,6 +248,7 @@
     Object.assign(list, { rows: [], total: 0, next: 0, loaded: false });
     list.params = params || {};
     list.limit = limit;
+    if (list === view().part) fromStart = true;
     return readMore(list);
   }
 
@@ -281,6 +291,8 @@
     return ask(count, "/stats", (answer) => {
       count.stats = answer;
       state.channelNames = answer.channels || {};
+      // The rows have the names of the channels.
+      built = new WeakMap();
       rebuildChannels();
     });
   }
@@ -289,6 +301,7 @@
     question.text = text;
     question.rows = [];
     question.loaded = false;
+    fromStart = true;
     if (!text) {
       question.asked++;
       question.loading = false;
@@ -346,36 +359,26 @@
 
   function renderCount() {
     const { stats, failure } = count;
-    // The notice has these two reasons for the whole page.
-    const own = failure && !["signin", "channels"].includes(failure.reason);
-    elCountAgain.hidden = !own;
-    if (own) {
-      elCount.textContent = "The count did not load. " + reasonWords(failure);
-      elChange.textContent = "";
-      return;
-    }
     if (!stats) {
-      elCount.textContent = "Memories from " + page.from + ".";
+      elCount.textContent = isKitCause(failure)
+        ? "The count did not load."
+        : "Memories from " + page.from + ".";
       return;
     }
-    elCount.textContent = stats.total_memories
-      ? plural(stats.total_memories, "memory", "memories") +
-        " from " +
-        page.from +
-        "."
+    const total = stats.total_memories || 0;
+    elCount.textContent = total
+      ? plural(total, "memory", "memories") + " from " + page.from + "."
       : noneYet("memories");
-    const change = formatDay(stats.last_updated, true);
+    const change = formatDay(stats.last_updated, "time");
     elChange.textContent = change ? "Last change " + change + "." : "";
 
-    const kinds = stats.nodes_by_fact_type || {};
-    document.querySelectorAll(".filter-btn").forEach((btn) => {
-      const n =
-        btn.dataset.type === "all"
-          ? stats.total_memories
-          : kinds[btn.dataset.type];
-      btn.querySelector(".count").textContent = number(n || 0);
-    });
-    $("cnt-memories").textContent = number(stats.total_memories || 0);
+    const kinds = { all: total, ...stats.nodes_by_fact_type };
+    for (const option of elKind.options) {
+      option.dataset.word ??= option.textContent;
+      option.textContent =
+        option.dataset.word + " (" + number(kinds[option.value] || 0) + ")";
+    }
+    $("cnt-memories").textContent = number(total);
     $("cnt-days").textContent = number(stats.total_documents || 0);
     if (admin) $("cnt-names").textContent = number(stats.total_entities || 0);
   }
@@ -451,97 +454,118 @@
     return plural(all, "memory", "memories") + " for “" + question.text + "”.";
   }
 
-  function buildMemory(m) {
-    const row = el("article", "mem-row");
-    const { day } = partsOf(m.document_id || "");
-    const kind = KINDS[m.type] || KINDS.world;
-
-    const facts = [
-      formatDay(day || m.date || m.created_at),
-      m.channel_id && channelLabel(m.channel_id),
-      m.remembered && "Saved on request",
-      kind !== KINDS.world && kind.name,
-      admin && typeof m.score === "number" && "score " + m.score.toFixed(2),
+  /** The parts of a row of the kit: a tag, a title and facts. */
+  function rowParts(tag, title, facts) {
+    const name = el("span", "row-title");
+    name.append(title);
+    return [
+      ...(tag ? [el("span", "row-tag", tag)] : []),
+      name,
+      el("span", "row-facts", facts.filter(Boolean).join(" · ")),
     ];
-    row.appendChild(el("p", "quiet", facts.filter(Boolean).join(" · ")));
-    row.appendChild(el("p", "mem-text", m.text || "(no text)"));
+  }
 
-    const foot = el("div", "mem-foot");
-    const inText = m.entities || []; // Empty for a member.
-    if (inText.length > 0) foot.appendChild(el("span", "", "Names:"));
-    for (const name of inText) {
-      foot.appendChild(
-        button("link", name, () => {
-          const known = names.rows.find((n) => n.name === name);
-          selectName({ id: known && known.id, name });
-        }),
+  function buildMemory(m) {
+    const { day } = partsOf(m.document_id || "");
+    const at = day || m.date || m.created_at;
+    const kind = KINDS[m.type] || KINDS.world;
+    const channel = m.channel_id && channelLabel(m.channel_id);
+
+    const summary = el("summary");
+    const chevron = el("span", "chev");
+    chevron.setAttribute("aria-hidden", "true");
+    summary.append(
+      ...rowParts(formatDay(at, "short"), m.text || "(no text)", [
+        channel,
+        m.remembered && "Saved on request",
+        kind !== KINDS.world && kind.name,
+      ]),
+      chevron,
+    );
+
+    const where = [[channel, formatDay(at)].filter(Boolean).join(", ")];
+    if (day)
+      where.push(
+        button("link", "Show this day", () => selectDay(m.document_id)),
       );
-    }
-
-    const pairs = [["Kind", kind.name + ". " + kind.means]];
+    const inText = (m.entities || []).map((name) =>
+      button("link", name, () => {
+        const known = names.rows.find((n) => n.name === name);
+        selectName({ id: known && known.id, name });
+      }),
+    );
+    const pairs = [
+      ["Where", ...where],
+      ["Kind", kind.name + ". " + kind.means],
+    ];
     if (admin)
       pairs.push(
-        ["Stored", formatDay(m.created_at, true)],
+        ["Stored", formatDay(m.created_at, "time")],
+        ["Names", ...inText],
+        ["score", typeof m.score === "number" && m.score.toFixed(2)],
         ["id", m.id],
         ["document_id", m.document_id],
         ["tags", (m.tags || []).join(", ")],
         ["context", m.context],
         ["state", m.state],
       );
-    const details = el("dl", "details");
-    for (const [name, value] of pairs) {
-      if (!value) continue;
-      details.appendChild(el("dt", "", name));
-      details.appendChild(el("dd", /^[a-z]/.test(name) ? "mono" : "", value));
+    const spec = el("dl", "spec");
+    for (const [name, ...values] of pairs) {
+      const shown = values.filter(Boolean);
+      if (!shown.length) continue;
+      const line = el("div");
+      const value = el("dd", /^[a-z]/.test(name) ? "mono" : "");
+      value.append(...shown);
+      line.append(el("dt", "", name), value);
+      spec.append(line);
     }
+    const body = el("div", "row-body");
+    body.append(spec);
+    const details = el("details");
+    details.append(summary, body);
+    return details;
+  }
 
-    const toggle = button("link", "Details", () => {
-      if (!state.expanded.delete(m.id)) state.expanded.add(m.id);
-      showDetails();
-    });
-    toggle.classList.add("last");
-    const showDetails = () => {
-      const open = state.expanded.has(m.id);
-      toggle.setAttribute("aria-expanded", String(open));
-      details.hidden = !open;
-    };
-    showDetails();
-    foot.appendChild(toggle);
-    row.append(foot, details);
-    return row;
+  /** A row whose title is a button. */
+  function buildLine(tag, title, facts, about) {
+    const line = el("div", "row-line");
+    line.append(...rowParts(tag, title, facts));
+    if (about) line.querySelector(".row-title").append(about);
+    return line;
   }
 
   function buildName(name) {
-    const row = button("entry", "", () => selectName(name));
-    const left = el("span");
-    left.appendChild(el("span", "entry-name", name.name));
-    const about = [name.kind, name.description].filter(Boolean).join(" · ");
-    if (about) left.appendChild(el("span", "quiet", about));
-    const mentions = plural(name.mention_count || 0, "mention", "mentions");
-    row.append(left, el("span", "quiet", mentions));
-    return row;
+    return buildLine(
+      name.kind,
+      button("link", name.name, () => selectName(name)),
+      [plural(name.mention_count || 0, "mention", "mentions")],
+      name.description && el("span", "quiet", name.description),
+    );
   }
 
-  /** The title of a row of Days. */
+  /** The day of a row of Days, or "" for a memory saved on request. */
+  const dayOfRow = (d) =>
+    partsOf(d.id).saved ? "" : partsOf(d.id).day || d.updated_at;
+
+  /** The title of a row of Days: its channel, because the tag has the day. */
   function dayTitle(d) {
-    const { day, saved } = partsOf(d.id);
-    if (saved) return "Saved on request";
-    return formatDay(day || d.updated_at) || "A day without a date";
+    const channel = d.channel_id && channelLabel(d.channel_id);
+    if (partsOf(d.id).saved)
+      return "Saved on request" + (channel ? " in " + channel : "");
+    return channel || "A day without a channel";
   }
 
   function buildDay(d) {
-    const row = button("entry", "", () => selectDay(d.id));
-    const left = el("span");
-    left.appendChild(el("span", "entry-name", dayTitle(d)));
-    if (admin) left.appendChild(el("span", "quiet mono", d.id));
-    const facts = [
-      d.channel_id && channelLabel(d.channel_id),
-      d.memory_unit_count > 0 &&
-        plural(d.memory_unit_count, "memory", "memories"),
-      partsOf(d.id).history && "from the channel history",
-    ];
-    row.append(left, el("span", "quiet", facts.filter(Boolean).join(" · ")));
-    return row;
+    return buildLine(
+      formatDay(dayOfRow(d), "short"),
+      button("link", dayTitle(d), () => selectDay(d.id)),
+      [
+        d.memory_unit_count > 0 &&
+          plural(d.memory_unit_count, "memory", "memories"),
+        partsOf(d.id).history && "from the channel history",
+      ],
+      admin && el("span", "quiet mono", d.id),
+    );
   }
 
   /** The rows of the open tab, how to build one, and the line above them. */
@@ -561,7 +585,7 @@
     }
     if (state.tab === "days") {
       const rows = days.rows.filter((d) =>
-        has(dayTitle(d), d.channel_id && channelLabel(d.channel_id)),
+        has(dayTitle(d), formatDay(dayOfRow(d))),
       );
       const what = { one: "row", many: "rows" };
       const line = q
@@ -594,46 +618,103 @@
     );
   }
 
-  /** Reads each part that failed again. It sends a question only from the
+  /** A cause that a part of the kit shows itself. */
+  const isKitCause = (failure) =>
+    Boolean(failure) &&
+    !failure.more &&
+    ["source", "timeout", "offline"].includes(failure.reason);
+
+  /** Reads these parts again if they failed. It sends a question only from the
    * question tool, and drops the failure of a hidden one. */
-  function tryAgain() {
+  function tryAgain(failed) {
     if (!isAsking()) question.failure = null;
-    if (count.failure) loadCount();
-    for (const list of Object.values(lists)) if (list.failure) readMore(list);
-    if (question.failure && !question.failure.seconds)
-      runQuestion(question.text);
+    for (const part of failed) {
+      if (!part.failure) continue;
+      if (part === count) loadCount();
+      else if (part === question) runQuestion(question.text);
+      else readMore(part);
+    }
     render();
   }
 
   let shownNotice = "";
 
-  /** One callout above the list. It changes only with its words, so the focus
-   * stays on its button. */
+  /** The callout for a state of the whole page. It changes only with its words,
+   * so the focus stays on its button. */
   function renderNotice(failure) {
-    const words = failure ? reasonWords(failure) : "";
+    const words = failure ? REASONS[failure.reason] : "";
     if (words === shownNotice) return;
     shownNotice = words;
     if (!failure) return elNotice.replaceChildren();
     const box = el("aside", "callout");
     box.dataset.tone = "warn";
-    if (failure.reason === "signin") {
+    if (failure.reason === "signin")
       box.append(
         el("strong", "callout-title", words),
         button("btn", "Load the page again", () => window.location.reload()),
       );
-    } else {
-      const again = button("btn", "Try again", tryAgain);
-      again.disabled = Boolean(failure.seconds);
+    else
       box.append(
         el("strong", "callout-title", "Did not load"),
         el("p", "", words),
-        again,
+        button("btn", "Try again", () => tryAgain(parts)),
       );
-    }
     elNotice.replaceChildren(box);
   }
 
-  /** The button for the next rows, and what the page says beside it. */
+  /** Tells the kit the state of a part. The kit writes its words. */
+  function renderState({ box, loading, loaded, failure }) {
+    const failed = isKitCause(failure);
+    if (failed) box.dataset.cause = failure.reason;
+    const load = loading && !loaded ? "loading" : failed ? "failed" : "";
+    if (load) box.dataset.load = load;
+    else delete box.dataset.load;
+  }
+
+  /** The element of each row. A row that stays keeps its element, so it stays
+   * open and keeps the focus. */
+  let built = new WeakMap();
+  function elementOf(row, build) {
+    if (!built.has(row)) {
+      const item = el("li", "row");
+      item.append(build(row));
+      built.set(row, item);
+    }
+    return built.get(row);
+  }
+
+  /** Writes the rows of a part. A list that loads has blank rows. */
+  function renderRows({ list, loading, loaded }, rows, build) {
+    const blank = loading && !loaded;
+    if (blank && list.querySelector(".row:empty")) return;
+    const next = blank
+      ? Array.from({ length: BLANK_ROWS }, () => el("li", "row"))
+      : rows.map((row) => elementOf(row, build));
+    list.hidden = !next.length;
+    const now = [...list.children];
+    // New rows come after the ones that are there.
+    if (now.every((item, i) => item === next[i]))
+      list.append(...next.slice(now.length));
+    else list.replaceChildren(...next);
+  }
+
+  /** The button under an empty list, when an action helps. */
+  function renderEmpty(part, rows) {
+    const all = part.loaded && !rows.length && !(part.path && hasMore(part));
+    const own = part === memories || part === question;
+    const searched = part !== question && state.q.trim();
+    let press = null;
+    if (all && searched && !(own && part.total)) press = clearSearch;
+    else if (all && own && part.rows.length && state.channel !== "all")
+      press = showAllChannels;
+    part.empty.hidden = !press;
+    const btn = part.empty.firstElementChild;
+    btn.textContent =
+      press === clearSearch ? "Clear the search" : "All channels";
+    btn.onclick = press;
+  }
+
+  /** The button for the next rows. */
   function renderMore(btn, list, words) {
     const failed = list.failure && list.failure.more;
     btn.hidden = !canRead(list);
@@ -642,19 +723,26 @@
     btn.textContent = list.loading ? "Loading" : failed ? "Try again" : words;
   }
 
+  /** The next render shows the first row, because the rows are new. */
+  let fromStart = false;
+  /** The tools can stand over the first row of a list that the reader scrolled. */
+  function toStart({ box }) {
+    const gap =
+      box.getBoundingClientRect().top -
+      elReadout.getBoundingClientRect().bottom;
+    if (gap < 0) window.scrollBy(0, gap - 16);
+  }
+
   function render() {
-    const parts = [count, memories, names, days, question];
     const failed = (reason) =>
       parts.map((p) => p.failure).find((f) => f && f.reason === reason);
     // Without the list of open channels the page shows no memory at all.
     const closed = failed("channels");
     const { part, rows, build, line } = view();
-    const own = part.failure && !part.failure.more ? part.failure : null;
 
     renderCount();
-    renderNotice(closed || failed("signin") || own);
-    elTools.hidden = Boolean(closed);
-    elContent.hidden = Boolean(closed);
+    renderNotice(closed || failed("signin"));
+    elScope.hidden = elLists.hidden = Boolean(closed);
 
     const asking = isAsking();
     elModeSearch.setAttribute("aria-pressed", String(!asking));
@@ -666,35 +754,38 @@
       ? "Bosun looks up memories before it answers. See what it finds."
       : "Finds each memory that has these letters.";
     elRun.hidden = !asking;
+    const waits = question.failure && question.failure.reason === "busy";
     elRun.disabled =
-      question.loading || Boolean(question.failure && question.failure.seconds);
+      question.loading || Boolean(waits && question.failure.seconds);
 
-    document.querySelectorAll(".tab").forEach((btn) => {
-      btn.setAttribute("aria-selected", String(btn.dataset.tab === state.tab));
-    });
-    document.querySelectorAll(".filter-btn").forEach((btn) => {
-      btn.setAttribute("aria-pressed", String(btn.dataset.type === state.type));
-    });
-    elFilters.hidden = state.tab !== "memories";
-    if (elNameChip) {
-      elNameChip.hidden = !state.name || asking;
-      $("name-chip-text").textContent = state.name
-        ? "Name: " + state.name.name
-        : "";
+    for (const tab of elTabs) {
+      const on = tab.id === "tab-" + state.tab;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      $(tab.getAttribute("aria-controls")).hidden = !on;
     }
-    elDayChip.hidden = !state.day || asking;
-    $("day-chip-text").textContent = state.day
-      ? "Only " + dayWords(state.day)
-      : "";
+    question.box.hidden = !asking;
+    memories.box.hidden = asking;
+    elChoices.hidden = state.tab !== "memories";
 
-    elReadout.textContent = part.loaded ? line : part.loading ? "Loading" : "";
-    elContent.replaceChildren(...rows.map(build));
+    renderRows(part, rows, build);
+    renderEmpty(part, rows);
+    parts.forEach(renderState);
 
-    // When the page finds the rows, the button stands beside their line.
+    elReadout.textContent = part.loaded
+      ? line
+      : asking && waits
+        ? reasonWords(question.failure)
+        : "";
+    if (fromStart) toStart(part);
+    fromStart = false;
+    elAll.hidden = asking || part !== memories || !(state.name || state.day);
+
     const list = part === question ? null : part;
+    // When the page finds the rows, the button stands beside their line.
     const further = list === memories && pageFinds();
     elFurther.hidden = true;
-    elPager.hidden = Boolean(closed) || !list || !hasMore(list);
+    part.more.hidden = !list || !hasMore(list) || Boolean(further);
     if (!list) return;
     const left = Math.min(list.limit, list.total - list.next);
     const reason =
@@ -703,14 +794,14 @@
         : hasMore(list) && !canRead(list)
           ? "The page stops here. Search to find older words."
           : "";
-    if (further) renderMore(elFurther, list, "Look further");
-    if (further && reason) elReadout.textContent = line + " " + reason;
-    if (further) elPager.hidden = true;
-    else renderMore(elLoadMore, list, "Show " + left + " more");
-    elPagerText.textContent = [
-      number(list.rows.length) + " of " + number(list.total) + ".",
-      reason,
-    ].join(" ");
+    if (further) {
+      renderMore(elFurther, list, "Look further");
+      if (reason) elReadout.textContent = line + " " + reason;
+    }
+    const [words, btn] = list.more.children;
+    renderMore(btn, list, "Show " + left + " more");
+    words.textContent =
+      reason || number(list.rows.length) + " of " + number(list.total) + ".";
   }
 
   // Actions
@@ -726,11 +817,15 @@
     showMemories();
   }
 
+  /** The control that had the focus is gone, so the line of the list gets it. */
+  const focusLine = () => elReadout.focus({ preventScroll: true });
+
   /** Shows the memories for the filters, from the start. */
   function showMemories() {
     state.tab = "memories";
     state.asking = false;
     loadMemories();
+    focusLine();
   }
 
   let typing = null;
@@ -773,27 +868,42 @@
     elQ.focus();
   });
 
-  document.querySelectorAll(".tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.tab = btn.dataset.tab;
-      const list = lists[state.tab];
-      // The field can have other letters since the last read.
-      const stale = (memories.params.q || "") !== state.q.trim();
-      if (list === memories && !state.asking && stale) loadMemories();
-      else if (list.asked) render();
-      else if (list === names) loadNames();
-      else loadDays();
+  function selectTab(tab) {
+    state.tab = tab.id.slice("tab-".length);
+    fromStart = true;
+    const list = lists[state.tab];
+    // The field can have other letters since the last read.
+    const stale = (memories.params.q || "") !== state.q.trim();
+    if (list === memories && !state.asking && stale) loadMemories();
+    else if (list.asked) render();
+    else if (list === names) loadNames();
+    else loadDays();
+  }
+
+  elTabs.forEach((tab, i) => {
+    tab.addEventListener("click", () => selectTab(tab));
+    // The keys of the tabs of the kit.
+    tab.addEventListener("keydown", (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const to = {
+        ArrowRight: (i + 1) % elTabs.length,
+        ArrowLeft: i - 1,
+        Home: 0,
+        End: -1,
+      }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      selectTab(elTabs.at(to));
+      elTabs.at(to).focus({ preventScroll: true });
     });
   });
 
   /** The question keeps its answer when a filter changes. */
   const filtersChanged = () => (isAsking() ? render() : loadMemories());
 
-  document.querySelectorAll(".filter-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.type = btn.dataset.type;
-      filtersChanged();
-    });
+  elKind.addEventListener("change", () => {
+    state.type = elKind.value;
+    filtersChanged();
   });
 
   elChannel.addEventListener("change", () => {
@@ -801,27 +911,53 @@
     filtersChanged();
   });
 
-  if (elNameChip)
-    $("clear-name").addEventListener("click", () => {
-      state.name = null;
-      filtersChanged();
-    });
-
-  $("clear-day").addEventListener("click", () => {
-    state.day = "";
+  function showAllChannels() {
+    state.channel = elChannel.value = "all";
     filtersChanged();
+    elChannel.focus();
+  }
+
+  function clearSearch() {
+    state.q = elQ.value = "";
+    if (state.tab === "memories") loadMemories();
+    else render();
+    elQ.focus();
+  }
+
+  elAll.addEventListener("click", () => {
+    state.name = null;
+    state.day = "";
+    loadMemories();
+    focusLine();
   });
 
-  for (const btn of [elFurther, elLoadMore])
-    btn.addEventListener("click", () => {
-      const list = lists[state.tab];
-      if (!list.loading) readMore(list);
-    });
+  /** Reads the next rows. The focus goes from the button to the first new row,
+   * but not from "Look further": it stays in view for the next press. */
+  async function pressMore({ currentTarget: btn }) {
+    const list = lists[state.tab];
+    if (list.loading) return;
+    const before = list.list.children.length;
+    await readMore(list);
+    if (list.failure || (btn === elFurther && !btn.hidden)) return;
+    // The reader can be at another place now.
+    if (![btn, document.body].includes(document.activeElement)) return;
+    const first = list.list.children[before];
+    if (first) first.querySelector("summary, button").focus();
+    else focusLine();
+  }
 
-  elCountAgain.addEventListener("click", loadCount);
+  elFurther.addEventListener("click", pressMore);
+  for (const list of Object.values(lists))
+    if (list.box)
+      list.more.lastElementChild.addEventListener("click", pressMore);
+
+  // "Try again" of a part.
+  document.addEventListener("kit:retry", ({ target }) =>
+    tryAgain(parts.filter((part) => part.box === target)),
+  );
 
   loadCount();
   loadMemories();
-  // The links of the names in a memory need their ids.
+  // The buttons of the names in a memory need their ids.
   if (admin) loadNames();
 })();
