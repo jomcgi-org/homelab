@@ -800,7 +800,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Joined with S49:** the branch `t3/react-parts-other-pages` has the three commits of the rows, then the parts of this entry, the repair of the bar in the kit and the slide of a sorted table. The block of the package is written again with the kit command. No class of the site needed a new name, because the leaderboard does not load the package. The classes `key` and `edge` of the post parts get their new names with S54. Hosted tests: 88 of 88 pass, with each reader of the kit.
 - **Landing branch:** `t3/react-parts-landing`, by the builder of this entry. Its first commit removes the test of the frozen `house-3` copy, by the rule of that test: the hash pins hold the three copies. Then come the six commits of the join. The last commit repairs the kit test of HOME-2746: with script, a look waits until each part that loads has its words, before it reads a size. A planted delay of 600 ms after the picture fails in exactly the two pieces of the failed run when the repair is absent. Hosted tests: 89 of 89 pass. The delivery owner replays the eight commits onto `main` after entry 19 of phase 2 lands.
 - **Pull request:** #11043, a draft of the eight commits on `main` after entry 19 of phase 2 landed, since 11:31 UTC on 2026-12-26. Each commit has the same patch as on the landing branch. Outside the package it changes four pieces of the kit, one kit test, the files of the freeze test, and the kit block of the runbook style sheet and no other line of that file. It closes HOME-2740, HOME-2741 and HOME-2746.
-- **First check:** it failed in one case of `units_test` that this change does not touch (HOME-2752). The check runs again since 12:14 UTC. A trial merge of the head with `main` at 12:10 UTC is clean.
+- **Checks:** the first check failed in one case of `units_test` that this change does not touch (HOME-2752). The second attempt passed at 12:27 UTC. A trial merge of the head with `main` at 12:30 UTC is clean. The merge queue takes eight commits only when the entries ahead hold one commit at most, so the pull request stays a draft until the queue has room.
 
 #### S51. Give ready HTML the draw and the answer of the package
 - **Problem:** The body of a post is ready HTML from the build. A React `Figure` cannot hold it, so a post cannot draw a figure or answer a touch.
@@ -810,7 +810,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Depends on:** S43 (#11028), S47. **Size:** medium. **Gated:** none.
 - **Tracker:** HOME-2742.
 - **Built:** one commit on the branch `t3/react-figures-ready`, on the head of the callout branch (S06). `useFigures` gives a container a ref. Each kit figure in it draws once and answers, with the code of `Figure`. Two choices of the builder that the design lead accepts: a kit chart with no named marks draws and does not answer, as in a `Figure`, and new HTML in the container draws again. Hosted tests: 65 of 65 pass. The pull request opens after S06 lands.
-- **Replayed:** the commit stands on `main` after #11036, with an equal patch. Its pull request opens when one check run of this work ends.
+- **Pull request:** #11048, a draft of one commit, since 12:22 UTC on 2026-12-26. The commit stands on `main` after #11036, with an equal patch. A trial merge of its head with `main`, and with `main` plus #11043, is clean.
 
 #### S52. Tell /homelab as a story
 - **Problem:** The page is seven lists. No sentence says why a reader should care, and three paths look like three rows of buttons.
