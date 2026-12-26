@@ -62,13 +62,13 @@
           {{end}}
         </div>
         {{else}}
-        <div class="empty-card">
-          <p class="empty-card-title">No servers matched your current session</p>
-          <p class="empty-card-body">
+        <aside class="callout">
+          <strong class="callout-title">No servers matched your current session</strong>
+          <p>
             Your sign-in token did not list any allowlisted Discord server groups. If you were just added to a server or
-            signed in before this index rolled out, sign out at <a class="inline-link" href="/oauth2/logout">/oauth2/logout</a> and sign in again.
+            signed in before this index rolled out, sign out at <a href="/oauth2/logout">/oauth2/logout</a> and sign in again.
           </p>
-        </div>
+        </aside>
         {{end}}
       </main>
 

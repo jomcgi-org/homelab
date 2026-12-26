@@ -27,3 +27,9 @@ kit_block_test(
     name = "broker_login_style_block_test",
     src = "//projects/factory/broker/grant:login.css",
 )
+
+# The style of the memory viewer holds a block too.
+kit_block_test(
+    name = "memory_viewer_style_block_test",
+    src = "//projects/factory/discord/hindsightview:static/app.css",
+)

@@ -20,7 +20,7 @@
           <span class="mono">bank: {{.BankID}}</span>
           {{- if .Admin}}
           <span aria-hidden="true">·</span>
-          <a class="inline-link" href="/{{.Server}}/">See what members see</a>
+          <a class="alone" href="/{{.Server}}/">See what members see</a>
           {{- end}}
         </div>
       </header>
@@ -51,18 +51,19 @@
 
       <section class="controls" aria-label="Search and recall">
         <form id="search-form" class="search-row">
-          <input
-            id="q"
-            class="search-input"
-            type="search"
-            maxlength="200"
-            placeholder="Filter stored memories, or switch to Test recall to see what a question finds…"
-            aria-label="Search memories"
-          />
-          <button id="recall-submit" class="action-btn" type="submit" hidden>Run recall</button>
-          <div class="mode-group" role="group" aria-label="Search mode">
-            <button id="mode-filter" class="mode-btn" type="button" aria-pressed="true">Filter</button>
-            <button id="mode-recall" class="mode-btn" type="button" aria-pressed="false">Test recall</button>
+          <div class="field">
+            <input
+              id="q"
+              type="search"
+              maxlength="200"
+              placeholder="Filter stored memories, or switch to Test recall to see what a question finds…"
+              aria-label="Search memories"
+            />
+          </div>
+          <button id="recall-submit" class="btn primary" type="submit" hidden>Run recall</button>
+          <div class="seg" role="group" aria-label="Search mode">
+            <button id="mode-filter" type="button" aria-pressed="true">Filter</button>
+            <button id="mode-recall" type="button" aria-pressed="false">Test recall</button>
           </div>
         </form>
         <div id="mode-hint" class="mode-hint">
@@ -70,20 +71,18 @@
         </div>
       </section>
 
-      <div class="tabs-row">
-        <div class="tabs" role="tablist">
-          <button class="tab" role="tab" type="button" data-tab="memories" aria-selected="true">
-            Memories<span class="count" id="cnt-memories">—</span>
-          </button>
-          {{- if .Admin}}
-          <button class="tab" role="tab" type="button" data-tab="entities" aria-selected="false">
-            Entities<span class="count" id="cnt-entities">—</span>
-          </button>
-          {{- end}}
-          <button class="tab" role="tab" type="button" data-tab="documents" aria-selected="false">
-            Documents<span class="count" id="cnt-docs">—</span>
-          </button>
-        </div>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" type="button" data-tab="memories" aria-selected="true">
+          Memories<span class="count" id="cnt-memories">—</span>
+        </button>
+        {{- if .Admin}}
+        <button class="tab" role="tab" type="button" data-tab="entities" aria-selected="false">
+          Entities<span class="count" id="cnt-entities">—</span>
+        </button>
+        {{- end}}
+        <button class="tab" role="tab" type="button" data-tab="documents" aria-selected="false">
+          Documents<span class="count" id="cnt-docs">—</span>
+        </button>
       </div>
 
       <div id="memory-filters" class="filters">
@@ -102,9 +101,11 @@
             Remembered
           </button>
         </div>
-        <select id="channel-select" class="select-ctrl" aria-label="Channel">
-          <option value="all">{{.Channels}}</option>
-        </select>
+        <div class="field">
+          <select id="channel-select" aria-label="Channel">
+            <option value="all">{{.Channels}}</option>
+          </select>
+        </div>
         <span id="entity-chip" class="active-chip" hidden>
           <span id="entity-chip-text"></span>
           <button id="clear-entity" type="button" aria-label="Clear entity filter">×</button>
@@ -120,7 +121,7 @@
       </main>
 
       <div id="pager" class="pager" hidden>
-        <button id="load-more" class="secondary-btn" type="button">Load more</button>
+        <button id="load-more" class="btn" type="button">Load more</button>
         <span id="pager-meta" class="pager-meta"></span>
       </div>
 
