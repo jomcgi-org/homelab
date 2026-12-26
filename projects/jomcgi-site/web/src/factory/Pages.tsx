@@ -72,7 +72,7 @@ function Page({
     // Without its story the snapshot still lists its projects and issues.
     return (
       <>
-        <header className="lead page-lead">
+        <header className="factory-lead page-lead">
           <Heading level={1}>Factory</Heading>
           <NotAvailable label="Story" />
         </header>
@@ -125,7 +125,7 @@ function Page({
       return (
         <>
           <Trail />
-          <header className="lead page-lead">
+          <header className="factory-lead page-lead">
             <Heading level={1}>Session</Heading>
           </header>
           <LoadNotice>

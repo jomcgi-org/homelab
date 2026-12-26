@@ -176,7 +176,7 @@ export function StoryPage({
     <>
       {/* The count is the page's title. The publisher's headline names the
        * page only when there are no issues to count. */}
-      <header className="lead story-lead" data-title="">
+      <header className="factory-lead story-lead" data-title="">
         <div className="story-words">
           <Heading level={1}>
             {statement ?? fillStats(story.headline, story.stats)}
@@ -379,7 +379,7 @@ export function MetricsPage({
   );
   return (
     <>
-      <header className="lead page-lead">
+      <header className="factory-lead page-lead">
         <Heading level={1}>Metrics</Heading>
         <p className="facts">
           Delivery {first ? `since ${formatDay(first)}` : "so far"}, measured on
@@ -538,7 +538,7 @@ export function GoalPage({
   return (
     <>
       <Trail current={name} />
-      <header className="lead page-lead">
+      <header className="factory-lead page-lead">
         <Heading level={1}>{name}</Heading>
         <p className="facts">
           <Status state={goal.state} />
