@@ -14,7 +14,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: live-app
-    targetRevision: 0.1.0
+    targetRevision: 0.1.4
     helm:
       releaseName: live-app
   destination:
