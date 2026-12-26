@@ -2,14 +2,17 @@
 
 from datetime import datetime, timedelta, timezone
 from email.message import Message
+from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO
 import json
 import random
+import re
+import ssl
 import threading
 import time
 import types
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -24,6 +27,9 @@ SETTINGS = {
     "PUBLIC_PROJECT": "HOME",
 }
 CHOSEN = github_source.settings(SETTINGS)
+
+
+READ = github_source.READ_EVERY
 
 
 def stamp(at):
@@ -222,11 +228,15 @@ def test_no_other_pull_request_is_a_source(changes):
 def test_an_unexpected_field_stops_the_read(monkeypatch, caplog, changes):
     api = Api(monkeypatch, [pull()])
     api.fault = lambda: json.dumps([pull(1, **changes)]).encode()
+    size = len(api.fault())
     store = Bucket()
     assert github_source.refresh(store, "private", CHOSEN, NOW) is None
-    assert caplog.messages == [
-        "GitHub pull requests: status 200 with an unexpected body; the last facts stay"
-    ]
+    (message,) = caplog.messages
+    assert re.fullmatch(
+        rf"GitHub pull requests: wrong form in {size} bytes "
+        r"\((ValueError|TypeError|KeyError)\); the last facts stay",
+        message,
+    )
     assert store.state["pulls"] == {} and store.state["pass"] is None
 
 
@@ -271,7 +281,7 @@ def test_a_request_has_no_credential_and_a_plain_name(server):
     for path, headers in server.requests:
         assert path == (
             "/repos/example/repo/pulls"
-            "?state=all&sort=updated&direction=desc&per_page=100&page=3"
+            "?state=all&sort=updated&direction=desc&per_page=50&page=3"
         )
         assert {name.lower() for name in headers} == {
             "accept",
@@ -319,25 +329,84 @@ def test_a_refused_request_gives_its_status_and_wait(server, status, headers, wa
     server.status, server.headers, server.body = status, headers, b"SECRET"
     with pytest.raises(github_source.Unavailable) as error:
         fetch()
-    assert str(error.value) == f"status {status}"
+    assert str(error.value) == f"HTTP status {status} (HTTPError)"
     assert error.value.until == (wait and NOW + wait)
     assert len(server.requests) == 1
 
 
-@pytest.mark.parametrize("body", [b"{}", b"<html>", b"[3]", b"[" * 100000, b"\xff"])
-def test_a_wrong_body_is_no_answer(server, body):
+@pytest.mark.parametrize(
+    "body, name",
+    [
+        (b"{}", "TypeError"),
+        (b"<html>", "JSONDecodeError"),
+        (b"[3]", "TypeError"),
+        (b"[" * 100000, "RecursionError"),
+        (b"\xff", "UnicodeDecodeError"),
+    ],
+    ids=["object", "markup", "number", "deep", "bytes"],
+)
+def test_a_wrong_body_is_no_answer(server, body, name):
     server.body = body
-    with pytest.raises(github_source.Unavailable, match="unexpected body"):
+    with pytest.raises(github_source.Unavailable) as error:
         fetch()
+    assert str(error.value) == f"wrong form in {len(body)} bytes ({name})"
 
 
 def test_an_answer_has_a_limit_of_size_and_time(monkeypatch, server):
     server.body = b" " * 200_000
-    with pytest.raises(github_source.Unavailable, match="too slow"):
+    with pytest.raises(github_source.Unavailable, match="^time limit of 60 seconds$"):
         github_source.fetch(CHOSEN, 1, NOW, time.monotonic() - 1)
     monkeypatch.setattr(github_source, "MAX_BYTES", 100_000)
-    with pytest.raises(github_source.Unavailable, match="too large"):
+    with pytest.raises(github_source.Unavailable, match="^size limit of 100000 bytes$"):
         fetch()
+
+
+def test_a_page_of_the_longest_texts_fits_in_one_answer(monkeypatch):
+    """A character can take six bytes in JSON, and a text has 65,536 at most."""
+    count = github_source.PAGE_SIZE
+    items = []
+    for n in range(1, count + 1):
+        line = f"\nCloses HOME-{n}"
+        text = "\x01" * (65_536 - len(line)) + line
+        # The other fields of a pull request have about 20 KB.
+        items.append(pull(n, title="\x01" * 256, body=text, links="x" * 20_000))
+    assert len(items[0]["body"]) == 65_536
+    size = len(json.dumps(items).encode())
+    assert count * 65_000 * 6 < size < github_source.MAX_BYTES
+    api = Api(monkeypatch, items)
+    facts = github_source.refresh(Bucket(), "private", CHOSEN, NOW)
+    assert [f["closes"] for f in facts] == [[f"HOME-{n}"] for n in range(1, count + 1)]
+    assert api.pages == [1, 2]
+
+
+def test_a_lost_connection_gives_its_kind_and_no_text(monkeypatch, server):
+    """A server without TLS, no server, and no answer in time."""
+    monkeypatch.setattr(
+        github_source, "API", github_source.API.replace("http", "https")
+    )
+    with pytest.raises(github_source.Unavailable, match=r"^TLS error \d+ \(SSL\w+\)$"):
+        fetch()
+    api = Api(monkeypatch)
+    denied = ssl.SSLCertVerificationError(1, "SECRET")
+    denied.verify_code = 20
+    for error, reason in [
+        (URLError(denied), "TLS error 20 (SSLCertVerificationError)"),
+        (URLError(TimeoutError("SECRET")), "time limit of 15 seconds (TimeoutError)"),
+        (TimeoutError("SECRET"), "time limit of 15 seconds (TimeoutError)"),
+        (
+            URLError(ConnectionRefusedError(111, "SECRET")),
+            "connection error 111 (ConnectionRefusedError)",
+        ),
+        (IncompleteRead(b"SECRET"), "connection error 0 (IncompleteRead)"),
+    ]:
+
+        def fail(error=error):
+            raise error
+
+        api.fault = fail
+        with pytest.raises(github_source.Unavailable) as lost:
+            fetch()
+        assert str(lost.value) == reason
 
 
 def random_change(rng, items, at):
@@ -444,13 +513,47 @@ def test_the_first_fill_continues_and_then_the_facts_count(monkeypatch):
     early = NOW + timedelta(minutes=14, seconds=59)
     assert github_source.refresh(store, "private", CHOSEN, early) is None
     assert len(api.pages) == 3 and store.writes == writes
-    facts = github_source.refresh(store, "private", CHOSEN, NOW + timedelta(minutes=15))
-    assert api.pages == [1, 2, 3, 4, 5, 6]
+    # Each later read starts with the last page of the read before.
+    later = NOW + timedelta(minutes=15)
+    assert github_source.refresh(store, "private", CHOSEN, later) is None
+    assert api.pages[3:] == [3, 4, 5] and not store.state["complete"]
+    facts = github_source.refresh(store, "private", CHOSEN, NOW + timedelta(minutes=30))
+    assert api.pages[6:] == [5, 6]
     assert [f["number"] for f in facts] == list(range(1, 56))
     assert store.state["cursor"] == items[0]["updated_at"]
     # The next read asks for the first page only.
-    github_source.refresh(store, "private", CHOSEN, NOW + timedelta(minutes=30))
-    assert api.pages[6:] == [1]
+    github_source.refresh(store, "private", CHOSEN, NOW + timedelta(minutes=45))
+    assert api.pages[8:] == [1]
+
+
+@pytest.mark.parametrize("gone", [1, 7, 10])
+def test_a_read_of_the_fill_starts_one_page_early(monkeypatch, gone):
+    """Up to one page of pull requests leaves the list between two reads."""
+    monkeypatch.setattr(github_source, "PAGE_SIZE", 10)
+    monkeypatch.setattr(github_source, "MAX_REQUESTS", 3)
+    items = [pull(n, updated_at=stamp(NOW - timedelta(hours=n))) for n in range(1, 56)]
+    api = Api(monkeypatch, items)
+    store = Bucket()
+    assert github_source.refresh(store, "private", CHOSEN, NOW) is None
+    del api.items[:gone]
+    at, facts = NOW, None
+    while facts is None:
+        at += timedelta(minutes=15)
+        facts = github_source.refresh(store, "private", CHOSEN, at)
+    # The reader keeps the facts that it has of those that left.
+    assert [f["number"] for f in facts] == list(range(1, 56))
+
+
+def test_a_read_that_gets_one_page_still_gets_further(monkeypatch):
+    monkeypatch.setattr(github_source, "PAGE_SIZE", 10)
+    items = [pull(n, updated_at=stamp(NOW - timedelta(hours=n))) for n in range(1, 36)]
+    api = Api(monkeypatch, items)
+    api.fault = lambda: None if len(api.pages) % 2 else b""
+    store = Bucket()
+    reads = 0
+    while github_source.refresh(store, "private", CHOSEN, NOW + reads * READ) is None:
+        reads += 1
+    assert api.pages == [1, 2, 2, 3, 3, 4, 4, 5, 5]
 
 
 def test_a_time_after_now_hides_no_later_change(monkeypatch):
