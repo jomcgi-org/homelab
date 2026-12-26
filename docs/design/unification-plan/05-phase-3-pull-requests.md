@@ -724,7 +724,7 @@ alone at 09:53 UTC and merged at 10:22 UTC. `next.jomcgi.dev` had it at
 - **Done when:** a story with an unknown field does not reach the bucket, with a test; a site build whose schema rejects the newest story keeps its last good story, with a test; the rollback rule of S37 goes.
 - **Depends on:** nothing. It lands before the publisher writes a new field (P18 of the story source). **Size:** two small. **Gated:** none. The publisher is a publication boundary, so an independent review reads that part.
 - **Tracker:** HOME-2714. A builder started on 2026-12-26 at 13:55 UTC, on two branches from `main`: `t3/site-keep-last-story` and `t3/story-schema-check`.
-- **Built:** two pull requests, both drafts since 15:00 UTC on 2026-12-26. #11059 is the copy job part (hosted tests 48 of 48). The job reads the Factory data that the site of its own stage serves, because the mirror keeps old objects for about a day only. That adds one egress rule: the two jobs reach the site of their own stage on port 443. A table in the README of the site says what a release gets, and a test holds each row. #11060 is the publisher part (hosted tests 20 of 20): a checker of its own in the standard library, held to the reader by 40 shared cases and compared with the library of the tests on 13,786 changed fixtures. The check of each passed, and an independent security review read each first commit. Each branch then got one repair commit: the copy job got the three rules after the review (below), and the publisher check got a stricter rule for a pattern of the schema and one message for each fault of the schema file. The check of each new head passed, and a second review of both repairs runs since 15:58 UTC.
+- **Built:** two pull requests, both drafts since 15:00 UTC on 2026-12-26. #11059 is the copy job part (hosted tests 48 of 48). The job reads the Factory data that the site of its own stage serves, because the mirror keeps old objects for about a day only. That adds one egress rule: the two jobs reach the site of their own stage on port 443. A table in the README of the site says what a release gets, and a test holds each row. #11060 is the publisher part (hosted tests 20 of 20): a checker of its own in the standard library, held to the reader by 40 shared cases and compared with the library of the tests on 13,786 changed fixtures. The check of each passed, and an independent security review read each first commit. Each branch then got one repair commit: the copy job got the three rules after the review (below), and the publisher check got a stricter rule for a pattern of the schema and one message for each fault of the schema file. The check of each new head passed. A second review read both repairs and said that each part can land: no finding that blocks, and six notes. Both pull requests are in the merge queue since 16:23 UTC. The notes ask for one more test case, the reason of a failed read in the log, exact sentences in the two READMEs and one more refusal of the schema file. They go into one later pull request.
 - **The data of today fits:** on 2026-12-26 the reader and the new checker both accept the manifest and each of the 2,632 objects that `next.jomcgi.dev` serves (one story, one goal, 1,518 issues, 1,112 sessions). So neither check stops a run at its rollout.
 - **Rulings:** the Factory snapshot is one set: if one object fails the check of the copy job, the release keeps the snapshot that the site has, and Stars and Hikes still refresh. The run then ends with a failed exit state, so that a person sees it, and no alert rule changes. The publisher checks only an object that the cycle would write. A failed check writes no object and no manifest, and its log line has no value of an object. The site chart of the second promotion should have the copy job part, so that P18 can follow that promotion.
 - **Rulings after the first build (2026-12-26):** a sync never fails for data that does not fit, because a failed sync stops the edge Job and the site check, and Argo CD starts it again with a new deploy. Only a refresh ends with the failed state, and it has no second try in its slot. A kept story never outlives a withdrawal: the job keeps a story only when each name of its manifest is in the new manifest too, so the withdrawal steps of the publisher stay true. A run keeps a story only while it is 23 hours old or less, because a text can change inside an object that keeps its name. With a refresh each 30 minutes, a kept story then leaves the site about 24 hours after its `generatedAt`. The image of the publisher gets no new package, because the publisher holds credentials: it gets a small checker of its own, which tests hold to the reader of the site and compare with the library of the tests.
@@ -1491,13 +1491,18 @@ changes nothing of what a member can see.
    frozen files lack the rows that this page needs, and their marks are
    `data:` images, which the policy of the viewer refuses. Its own script
    gets the data. The script of the kit pieces that it uses comes as a file
-   of its own host, which the block tool writes and checks (S69). So the page
-   has the data states, the tabs and the moves of the kit, and builds none of
-   them a second time.
-2. **Shared first.** A row of running text, its numbered form, tools that stay
-   in view and a "more" line go into the living kit when the kit lacks them.
-   The viewer then names them in its block. Only layout that is special to
-   this page is a rule of its own.
+   of its own host, which the block tool writes and checks (S69). That file
+   holds the data states and the moves. The tabs have the look, the slide and
+   the keys of the kit, and the page keeps its own switch: the tabs script of
+   the kit counts and filters rows that are all on the page, and each view
+   here reads its own data from the server.
+2. **Shared first, after a page proved the form.** The console (S70) needs
+   four forms that the living kit lacks: a row of running text, tools that
+   stay in view, a "more" line with the reason of a failed read, and tabs for
+   views that come from a server. The viewer builds them as rules of its own,
+   after its block. S77 then moves them into the kit, and the viewer names
+   them in its block. Only layout that is special to this page stays a rule
+   of its own.
 3. **Marks are files of the same host,** each one equal to its mark in the
    kit, by test. The policy does not change.
 4. **The words of a search stay out of the address.** They live in the history
@@ -1533,19 +1538,33 @@ text of the built `kit.js`. The built kit is equal byte for byte, and no
 present reader changes. A test page with the policy of the viewer holds the
 folds, a failed part, rows that come late and the tabs.
 
+The first check of #11062 failed in two cases of the unit test of the tool.
+The test copied its page with the file modes, and the files of a hosted build
+are read-only, so the test could not change its copy. The copy is now by
+content, inside the same two commits (head `02a815445e`). The delivery owner
+saw both cases fail and then pass with read-only files.
+
+S70 started at about 16:08 UTC (HOME-2762), in the thread of the viewer
+builder. Its base is the branch `t3/viewer-console`: the four commits of
+#11061 and the two of #11062, so that the builder has the tool. Its commits
+move onto `main` after both pull requests merged. In the merge queue, #11062
+goes behind the two pull requests of S44 and #11061 behind #11062, so that no
+three entries side by side have more than nine commits (HOME-2654).
+
 | Entry | Work | Size |
 | --- | --- | --- |
 | S66 | Token block, 14 px floor, visible focus, a test page with invented answers | Small |
 | S67 | Plain words, the true channel filter, the bars go, the last change on the root page | Small |
 | S68 | Reasons for a failure, "Try again", the ended sign-in, the `noscript` sentence | Small |
 | S69 | The block tool gives a page with a strict policy its marks and the script of kit pieces as files (HOME-2760). A new kit piece only if the console finds a gap in the living kit | Small |
-| S70 | The server page as a console: head, tabs, tools that stay, rows that open | Medium |
+| S70 | The server page as a console: head, tabs, tools that stay, rows that open (HOME-2762) | Medium |
 | S71 | The address and Back | Medium |
 | S72 | Days and Names as rows | Small |
 | S73 | "Try a question" as a tool | Small |
 | S74 | The root page as a list. The row of the viewer leaves the Drift table of `docs/visuals.md` | Small |
 | S75 | The store filters one channel of the scope. Security review | Small |
 | S76 | Survey fonts, and a mark for the root page, by exact paths at the edge. Only after a look at the live page. Security review | Small |
+| S77 | The kit gets the four forms that the console proved, and the viewer names them in its block (HOME-2763). After S70 | Small |
 
 **What no entry changes:** which servers exist, who reads which server, the
 admin paths, what a member sees, the rule "no list of open channels, no page",
