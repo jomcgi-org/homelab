@@ -87,7 +87,16 @@ const MANY = {
   "a table of 60 rows": tablePage(60),
 };
 
-const PART = ".chart, table[data-bars]";
+const PART = ".chart, table[data-bars], .meter, .stat, .steps, .timeline";
+/** The page as it is when its script runs before the first paint. */
+const early = (html) =>
+  html.replace(
+    /<meta charset="utf-8"[^>]*>/,
+    "$&<script>performance.getEntriesByName = () => [];</script>",
+  );
+/** The page as it is when its script comes after the first paint. */
+const painted = (html) =>
+  early(html).replace("=> [];", '=> [{ name: "first-contentful-paint" }];');
 const count = (tab) =>
   tab.evaluate(() => document.getAnimations({ subtree: true }).length);
 /** Keeps the target of each animation from the start of the page. */
@@ -103,6 +112,9 @@ const calls = (tab) => tab.evaluate(() => globalThis.moved.length);
 const drawAll = (tab) =>
   tab.evaluate(async (selector) => {
     const parts = [...document.querySelectorAll(selector)];
+    // Arrive is of the page, and not of a part.
+    for (const each of document.getAnimations())
+      if (each.animationName) each.finish();
     for (const part of parts) {
       const own = document
         .getAnimations()
@@ -159,7 +171,7 @@ test("the end of each draw is the Still page, to the pixel", async () => {
   for (const [name, html, width, theme] of cases) {
     const ends = [];
     for (const level of ["", "plotted"]) {
-      const page = counted(at(html, level));
+      const page = early(counted(at(html, level)));
       const tab = await openPage(page, { width, theme, motion: true });
       const parts = await tab.locator(PART).count();
       assert.equal(await drawAll(tab), level ? parts : 0, `${name}: draws`);
@@ -175,9 +187,40 @@ test("the end of each draw is the Still page, to the pixel", async () => {
   }
 });
 
+const stats = (...values) =>
+  `<!doctype html><html lang="en" data-motion="plotted"><meta charset="utf-8"><title>Stats</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="${KIT_CSS}"><script defer src="${KIT_JS}"></script>
+  <body><main class="page"><div data-part="a"><dl class="stats">${values
+    .map(
+      (value) =>
+        `<div class="stat"><dt>Name</dt><dd class="value">${value}</dd></div>`,
+    )
+    .join("")}</dl></div></main>`;
+const list = (name, stops) =>
+  below(
+    stats("1").replace(
+      /<div data-part[^]*<\/div>/,
+      `<ol class="${name}">${'<li data-state="done"><h3>Stop</h3><p>Words</p></li>'.repeat(stops)}</ol>`,
+    ),
+  );
+const meter = (value, max) =>
+  below(
+    stats("1").replace(
+      /<div data-part[^]*<\/div>/,
+      `<div class="meter" data-value="${value}" data-max="${max}"><p class="meter-label">${value} of ${max}</p></div>`,
+    ),
+  );
+
 test("a draw writes nothing in the page", async () => {
-  for (const [name, html] of Object.entries({ ...HARD, ...MANY })) {
-    const tab = await openPage(plotted(below(html)), { motion: true });
+  const cases = Object.entries({ ...HARD, ...MANY }).map(([name, html]) => [
+    name,
+    below(html),
+  ]);
+  cases.push(["steps", list("steps", 4)], ["a timeline", list("timeline", 4)]);
+  cases.push(["cells", meter(5, 8)], ["one bar", meter(46, 100)]);
+  for (const [name, html] of cases) {
+    const tab = await openPage(plotted(html), { motion: true });
     const found = await tab.evaluate(async (selector) => {
       const written = [];
       const watch = new MutationObserver((records) =>
@@ -616,6 +659,13 @@ test("without the level, with less motion and for paper nothing draws", async ()
   const html = read("report-charts.html");
   const still = async (page, options, why) => {
     const tab = await openPage(counted(page), options);
+    const rules = await tab.evaluate(
+      () =>
+        [...document.querySelectorAll("*")].filter(
+          (each) => getComputedStyle(each).animationName !== "none",
+        ).length,
+    );
+    assert.equal(rules, 0, why);
     assert.equal(await drawAll(tab), 0, why);
     assert.deepEqual([await calls(tab), await count(tab)], [0, 0], why);
     return tab;
@@ -627,9 +677,14 @@ test("without the level, with less motion and for paper nothing draws", async ()
   await less.emulateMedia({ reducedMotion: "no-preference" });
   await less.evaluate(() => frame());
   assert.deepEqual([await calls(less), await count(less)], [0, 0]);
+  await still(at(read("explainer.html"), "quiet"), { motion: true }, "steps");
 
   const paper = await openPage(counted(html), { motion: true, stopped: true });
   assert.ok((await stopAt(paper, 300)) > 0 && (await calls(paper)) > 0);
+  // Arrive is a rule, so the event does not end it.
+  await paper.evaluate(() =>
+    document.getAnimations().forEach((a) => a.animationName && a.finish()),
+  );
   const left = await paper.evaluate(async () => {
     const found = [];
     for (const type of ["beforeprint", "afterprint"]) {
@@ -654,4 +709,559 @@ test("the watchdog ends a draw that does not end", async () => {
   assert.equal(await count(tab), own, "it still waits");
   await tab.clock.runFor(200);
   assert.equal(await count(tab), 0);
+});
+
+test("the first screen arrives with no script, in 350 ms, the h1 first", async () => {
+  for (const file of PAGES) {
+    const html = read(file).replace(/<script[^]*?<\/script>/g, "");
+    const tab = await openPage(html, { motion: true });
+    const { all, late } = await tab.evaluate(() => {
+      const own = document.getAnimations();
+      const targets = own.map(({ effect }) => effect.target);
+      const words = document.createTreeWalker(document.body, 4);
+      const alone = [];
+      while (words.nextNode()) {
+        const { data, parentElement } = words.currentNode;
+        const { top, height } = parentElement.getBoundingClientRect();
+        if (!data.trim() || !height || top > innerHeight || top < 0) continue;
+        // The action bar is a control, and it is there.
+        if (parentElement.closest(".actionbar")) continue;
+        if (!targets.some((each) => each.contains(parentElement)))
+          alone.push(data.trim());
+      }
+      return {
+        late: alone,
+        all: own.map(({ animationName, effect }) => ({
+          name: animationName,
+          tag: effect.target.tagName,
+          from: effect.getTiming().delay,
+          to: effect.getComputedTiming().endTime,
+        })),
+      };
+    });
+    assert.ok(all.length > 3, `${file}: ${all.length} blocks`);
+    assert.deepEqual([...new Set(all.map((each) => each.name))], ["arrive"]);
+    assert.ok(Math.max(...all.map((each) => each.to)) <= 350, file);
+    const first = all.filter(({ from }) => !from).map(({ tag }) => tag);
+    assert.deepEqual(first, ["H1"], file);
+    assert.deepEqual(late, [], `${file}: words that do not arrive`);
+
+    // Paper has none of it, and the page does not arrive again after it.
+    await tab.emulateMedia({ media: "print" });
+    assert.equal(await count(tab), 0, `${file}, paper`);
+    await tab.emulateMedia({ media: "screen" });
+    await tab.evaluate(() =>
+      Promise.all(document.getAnimations().map((each) => each.finished)),
+    );
+    await tab.emulateMedia({ media: "print" });
+    assert.equal(await count(tab), 0);
+    await tab.emulateMedia({ media: "screen" });
+    assert.equal(await count(tab), 0, `${file}, after paper`);
+    await tab.context().close();
+  }
+  const less = await openPage(read("report.html"));
+  assert.equal(await count(less), 0);
+});
+
+test("a number rolls, and its text is its value at each moment", async () => {
+  const values = ["148", "1.4", "92%", "0", "12,480", "6 h 5 min", "none"];
+  const tab = await openPage(early(stats(...values)), {
+    motion: true,
+    stopped: true,
+  });
+  const { text, helpers, ends, first, styled } = await tab.evaluate(
+    async () => {
+      const own = document.getAnimations();
+      const end = (each) => each.effect.getComputedTiming().endTime;
+      const found = { text: [], helpers: [], styled: 0 };
+      const rolls = [...document.querySelectorAll(".roll")];
+      found.first = rolls.map((roll) =>
+        Math.min(
+          ...own
+            .filter(({ effect }) => roll.contains(effect.target))
+            .map(({ effect }) => effect.getTiming().delay),
+        ),
+      );
+      found.ends = Math.max(...own.map(end));
+      for (const share of [0, 0.25, 0.5, 0.75, 1]) {
+        for (const each of own) {
+          each.pause();
+          if (share === 1) each.finish();
+          else each.currentTime = share * found.ends;
+        }
+        if (share === 1)
+          while (own.some((each) => each.playState !== "idle")) await frame();
+        // What a reader hears and copies.
+        const said = [...document.querySelectorAll("dd:not([aria-hidden])")];
+        found.text.push(said.map((each) => each.textContent));
+        getSelection().selectAllChildren(document.querySelector("dl"));
+        found.text.push(
+          getSelection()
+            .toString()
+            .split(/\s*\n\s*/)
+            .filter((line) => line && line !== "Name"),
+        );
+        found.helpers.push(document.querySelectorAll(".roll").length);
+        found.styled += document.querySelectorAll("[style]").length;
+      }
+      return found;
+    },
+  );
+  for (const each of text) assert.deepEqual(each, values);
+  // "none" has no digit.
+  assert.deepEqual(helpers, [6, 6, 6, 6, 0]);
+  assert.deepEqual(first, [0, 60, 120, 180, 240, 300]);
+  assert.equal(ends, 1000);
+  assert.equal(styled, 0);
+});
+
+test("a number that a host writes during its roll is there at once", async () => {
+  // In a part, Wash ends the roll.
+  const page = early(stats("148", "19")).replace(' data-part="a"', "");
+  const tab = await openPage(page, { motion: true, stopped: true });
+  const left = await tab.evaluate(async () => {
+    document.querySelector(".value").textContent = "150";
+    for (let i = 0; i < 9; i++) await null;
+    return [...document.querySelectorAll(".value")].map(
+      (each) => each.textContent + getComputedStyle(each).opacity,
+    );
+  });
+  // The other number still rolls: its text does not show, and its helper does.
+  assert.deepEqual(left, ["1501", "190", "0"]);
+});
+
+test("a number or a route that the reader has seen does not draw", async () => {
+  const seen = read("explainer.html").match(/<ol class="steps">[^]*?<\/ol>/)[0];
+  const page = stats("148", "19").replace("</dl></div>", `$&${seen}`);
+  const targets = async (html) => {
+    const tab = await openPage(counted(html), { motion: true });
+    const names = await tab.evaluate(() => [
+      ...new Set(moved.map((each) => each.closest(".stats, .steps").className)),
+    ]);
+    await tab.context().close();
+    return names;
+  };
+  assert.deepEqual(await targets(painted(page)), []);
+  assert.deepEqual(await targets(early(page)), ["stats", "steps"]);
+  // Under the first screen nobody has seen them.
+  assert.deepEqual(await targets(painted(below(page))), ["stats", "steps"]);
+});
+
+test("a route runs from stop to stop in 700 ms, and the words are there", async () => {
+  for (const [name, stops, width, side] of [
+    ["steps", 4, 390, "0px 0px 100%"],
+    ["steps", 4, 1360, "0px 100% 0px 0px"],
+    ["timeline", 4, 390, "0px 0px 100%"],
+    ["timeline", 80, 390, "0px 0px 100%"],
+  ]) {
+    const why = `${stops} stops of ${name}, ${width} px`;
+    const tab = await openPage(list(name, stops), { motion: true, width });
+    const strokes = await tab.evaluate(() =>
+      document.getAnimations().map(({ effect }) => ({
+        part: effect.pseudoElement,
+        stop: [...effect.target.parentElement.children].indexOf(effect.target),
+        from: effect.getTiming().delay,
+        to: effect.getComputedTiming().endTime,
+        clip: effect.getKeyframes()[0].clipPath,
+      })),
+    );
+    await tab.context().close();
+    const of = (part) => strokes.filter((each) => each.part === part);
+    const [marks, legs] = [of("::before"), of("::after")];
+    assert.equal(marks.length + legs.length, strokes.length, why);
+    assert.equal(marks.length, Math.min(50, stops), why);
+    assert.ok(strokes.length <= 100, why);
+    assert.ok(Math.max(...strokes.map((each) => each.to)) <= 700.01, why);
+    // A mark comes when the line before it is there.
+    for (const { stop, from } of marks.slice(1))
+      assert.ok(Math.abs(from - legs[stop - 1].to) < 0.01, `${why}: ${stop}`);
+    assert.ok(
+      legs.every(({ clip }) => clip.includes(side)),
+      legs[0].clip,
+    );
+  }
+});
+
+test("a meter fills in order, in 300 ms", async () => {
+  for (const [value, max, step, end] of [
+    [5, 8, 12, 168],
+    [40, 40, 180 / 39, 300],
+    [0, 8],
+    [46, 100, 0, 300],
+  ]) {
+    const why = `${value} of ${max}`;
+    const tab = await openPage(meter(value, max), { motion: true });
+    const cells = await tab.evaluate(() =>
+      document.getAnimations().map(({ effect }) => ({
+        from: effect.getTiming().delay,
+        to: effect.getComputedTiming().endTime,
+        ground: getComputedStyle(effect.target).fill,
+      })),
+    );
+    await tab.context().close();
+    assert.equal(cells.length, max > 40 ? 1 : value, why);
+    if (!value) continue;
+    cells.forEach(({ from }, i) =>
+      assert.ok(Math.abs(from - i * step) < 0.01, `${why}: ${from}`),
+    );
+    assert.ok(Math.abs(cells.at(-1).to - end) < 0.01, why);
+  }
+});
+
+test("a part that loaded fades in, and then its chart draws", async () => {
+  const chart = chartPage('data-chart="bars"', [">A"], rows(6, wave));
+  const html = counted(plotted(chart))
+    .replace("<figure ", '<figure data-part="a" data-load="loading" ')
+    .replace(/<table/, '<p class="claim">A claim</p>$&');
+  const load = (tab, value) =>
+    tab.evaluate(async (state) => {
+      const part = document.querySelector("[data-part]");
+      if (state) part.dataset.load = state;
+      else delete part.dataset.load;
+      for (let i = 0; i < 9; i++) await null;
+      const { top, height } = part.getBoundingClientRect();
+      scrollBy(0, top + Math.min(0, (height - innerHeight) / 2));
+      return document.getAnimations().map(({ effect }) => ({
+        name: effect.target.getAttribute("class"),
+        from: effect.getTiming().delay,
+        to: effect.getComputedTiming().endTime,
+      }));
+    }, value);
+  const tab = await openPage(html, { motion: true });
+  assert.equal(await count(tab), 0);
+  // Each change from loading to data.
+  for (const time of ["the first time", "the second time"]) {
+    const all = await load(tab, "");
+    const of = (name) => all.filter((each) => each.name === name);
+    assert.deepEqual(of("claim"), [{ name: "claim", from: 0, to: 200 }], time);
+    assert.deepEqual(
+      of("bar").map(({ from }) => from),
+      [200, 230, 260, 290, 320, 350],
+      time,
+    );
+    const styled = await tab.evaluate(async () => {
+      const own = document.getAnimations();
+      const found = [];
+      for (const moment of [0, 150, 300, 450, 600]) {
+        for (const each of own) {
+          each.pause();
+          each.currentTime = moment;
+        }
+        await frame();
+        found.push(document.querySelectorAll("[style]").length);
+      }
+      for (const each of own) each.play();
+      return found;
+    });
+    assert.deepEqual(styled, [0, 0, 0, 0, 0], time);
+    assert.equal(await drawAll(tab), 1, time);
+    assert.equal(await count(tab), 0, time);
+    assert.equal((await load(tab, "failed")).length, 0, time);
+    assert.equal((await load(tab, "")).length, 0, `${time}, from failed`);
+    assert.equal((await load(tab, "loading")).length, 0, time);
+  }
+  await tab.context().close();
+
+  // The number of such a part comes with it, and does not roll.
+  const number = await openPage(
+    early(stats("148")).replace('data-part="a"', '$& data-load="loading"'),
+    { motion: true },
+  );
+  assert.equal(await number.locator(".roll").count(), 0);
+  const all = await load(number, "");
+  assert.deepEqual(all, [{ name: "value", from: 0, to: 200 }]);
+  assert.equal(await number.locator(".roll").count(), 0);
+});
+
+test("a real print shows the end of each draw", async () => {
+  const chart = chartPage('data-chart="bars"', [">A"], rows(6, wave));
+  const more = chart.match(/<figure[^]*<\/figure>/)[0];
+  const html = chart.replace(
+    "</figure>",
+    `$&${"<p>After</p>".repeat(60)}${more}`,
+  );
+  const tab = await openPage(counted(plotted(below(html))), {
+    motion: true,
+    stopped: true,
+  });
+  // The first chart draws, and the second one waits.
+  await stopAt(tab, 200, ".chart");
+  await tab.evaluate(() => {
+    globalThis.onPaper = [];
+    // After each listener of the kit, as the last one of the page.
+    addEventListener("beforeprint", () =>
+      onPaper.push(document.getAnimations().length),
+    );
+  });
+  assert.ok((await count(tab)) > 9);
+  const before = await calls(tab);
+  await tab.pdf();
+  assert.deepEqual(await tab.evaluate(() => onPaper), [0]);
+  await tab.evaluate(() => frame());
+  assert.equal(await count(tab), 0);
+  // After paper the waiting chart is there, and it stays.
+  const after = await calls(tab);
+  assert.ok(after >= before);
+  await tab.evaluate(async () => {
+    scrollTo(0, document.documentElement.scrollHeight);
+    for (let i = 0; i < 4; i++) await frame();
+  });
+  assert.deepEqual([await count(tab), await calls(tab)], [0, after]);
+});
+
+/** Opens a host page with a frame that is as high as its content, as a chat or
+    a viewer has it. The frame has another origin. The window of the reader is
+    `height` px high, on a screen of `screen` px. */
+async function framed(html, height, screen) {
+  const text = html.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+  const tab = await openPage(
+    `<!doctype html><meta charset="utf-8"><title>Host</title>
+    <style>body { margin: 1000px 0 0 } iframe { width: 100%; border: 0 }</style>
+    <iframe sandbox="allow-scripts" srcdoc="${text}"></iframe>`,
+    { motion: true },
+  );
+  const session = await tab.context().newCDPSession(tab);
+  await session.send("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height,
+    deviceScaleFactor: 1,
+    mobile: false,
+    screenWidth: 390,
+    screenHeight: screen,
+  });
+  const inner = tab.frames().at(-1);
+  await inner.waitForFunction(() => document.querySelector(".chart svg"));
+  await inner.evaluate(() => document.fonts.ready.then(() => {}));
+  const size = await inner.evaluate(
+    () => document.documentElement.scrollHeight,
+  );
+  await tab.evaluate((all) => {
+    document.querySelector("iframe").style.height = `${all}px`;
+  }, size);
+  await inner.waitForFunction((all) => innerHeight === all, size);
+  return { tab, inner };
+}
+
+test("in a frame as high as its content, a tall part draws when the reader gets to it", async () => {
+  const more = chartPage('data-chart="bars"', [">A"], rows(6, wave))
+    .match(/<figure[^]*<\/figure>/)[0]
+    .replace("<figure ", '<figure id="last" ');
+  const end = `${"<p>After</p>".repeat(60)}${more}</main>`;
+  const ranked = chartPage('data-chart="hbars"', [">A"], rows(80, wave));
+  const pages = {
+    "80 ranked bars": [ranked.replace("</main>", end), ".chart"],
+    "a table of 100 rows": [
+      tablePage(100).replace("</main>", end),
+      "table[data-bars]",
+    ],
+    "a timeline of 60 stops": [
+      list("timeline", 60).replace("</main>", end),
+      ".timeline",
+    ],
+  };
+  for (const [name, [html, part]] of Object.entries(pages)) {
+    const still = await framed(at(early(html), ""), 750, 844);
+    const markup = await still.inner.evaluate(() => document.body.outerHTML);
+    await still.tab.context().close();
+    for (const [height, screen, shown] of [
+      [750, 844, 215],
+      [300, 844, 215],
+      // 35% of a low screen is less than the 160 px.
+      [300, 300, 158],
+    ]) {
+      const why = `${name}, ${height} px on ${screen} px`;
+      const { tab, inner } = await framed(plotted(early(html)), height, screen);
+      const tall = await inner.evaluate(
+        ([selector]) =>
+          document.querySelector(selector).getBoundingClientRect().height,
+        [part],
+      );
+      // More than the 2.9 windows of a page that thinks it is all in view.
+      assert.ok(tall > 2.9 * height, `${why}: ${tall}`);
+      /** Scrolls the host until this many px of the part are in its window, and
+          returns the states of the draws of the part. */
+      const show = async (selector, px) => {
+        const top = await inner.evaluate(
+          (each) => document.querySelector(each).getBoundingClientRect().top,
+          selector,
+        );
+        await tab.evaluate(
+          ([y, px]) => scrollTo(0, 1000 + y - innerHeight + px),
+          [top, px],
+        );
+        for (let i = 0; i < 5; i++)
+          await tab.evaluate(
+            () => new Promise((done) => requestAnimationFrame(done)),
+          );
+        return inner.evaluate((each) => {
+          const element = document.querySelector(each);
+          const own = document
+            .getAnimations()
+            .filter(({ effect }) => element.contains(effect.target));
+          return [...new Set(own.map((each) => each.playState))];
+        }, selector);
+      };
+      const last = "#last .chart";
+      assert.deepEqual(await show(part, -200), ["paused"], why);
+      assert.deepEqual(await show(part, 60), ["paused"], why);
+      assert.deepEqual(await show(part, shown), ["running"], why);
+      assert.deepEqual(await show(last, -100), ["paused"], `${why}: last`);
+      assert.deepEqual(await show(last, 170), ["running"], `${why}: last`);
+      await inner.evaluate(() =>
+        document.getAnimations().forEach((each) => each.finish()),
+      );
+      await inner.waitForFunction(() => !document.getAnimations().length);
+      assert.equal(
+        await inner.evaluate(() => document.body.outerHTML),
+        markup,
+        why,
+      );
+      await tab.context().close();
+    }
+  }
+});
+
+test("after the first arrival no block arrives", async () => {
+  const section = (body, load = "") =>
+    `<section class="section"><div class="section-head"><h2>Head</h2></div><div class="section-body"${load}>${body}</div></section>`;
+  const page = stats("148").replace(
+    /<div data-part[^]*<\/div>/,
+    `<header class="hero"><h1>Title</h1></header>
+    ${section('<p id="old">Old</p><p id="hid" hidden>Hidden</p>')}
+    ${section('<p id="words">Words</p>', ' data-part="a" data-load="failed"')}`,
+  );
+  /** What each change shows in its first frame: the opacity of the element and
+      the number of its animations. */
+  const changes = (tab) =>
+    tab.evaluate(async () => {
+      const [old, hid, words] = ["old", "hid", "words"].map((id) =>
+        document.getElementById(id),
+      );
+      const found = {};
+      const look = async (name, element) => {
+        // The mutation observers of the kit answer first.
+        for (let i = 0; i < 9; i++) await null;
+        const { opacity } = getComputedStyle(element);
+        found[name] = [opacity, element.getAnimations().length];
+      };
+      const next = Object.assign(document.createElement("p"), {
+        textContent: "New",
+      });
+      old.replaceWith(next);
+      await look("a new block in the place of the old one", next);
+      const added = next.cloneNode(true);
+      next.after(added);
+      await look("one more block", added);
+      hid.hidden = false;
+      await look("a block that was hidden", hid);
+      delete words.parentElement.dataset.load;
+      await look("a part that failed before", words);
+      return found;
+    });
+  const there = {
+    "a new block in the place of the old one": ["1", 0],
+    "one more block": ["1", 0],
+    "a block that was hidden": ["1", 0],
+    "a part that failed before": ["1", 0],
+  };
+  const sheets = (tab) =>
+    tab.evaluate(async () => {
+      for (let i = 0; i < 9; i++) await null;
+      return document.adoptedStyleSheets.length;
+    });
+  const hold = `<script>addEventListener("DOMContentLoaded", () => {
+    globalThis.first = document.getAnimations();
+    for (const each of first) each.pause();
+  }, { capture: true });</script>`;
+  const held = page.replace("<script defer", `${hold}$&`);
+
+  // Each block of the load ends, or something ends it.
+  for (const end of ["finish", "cancel"]) {
+    const tab = await openPage(held, { motion: true });
+    const names = () =>
+      tab.evaluate(() => first.map((each) => each.animationName));
+    assert.deepEqual(await names(), Array(4).fill("arrive"));
+    assert.equal(await sheets(tab), 0, "it arrives");
+    await tab.evaluate((act) => first.slice(1).forEach((a) => a[act]()), end);
+    assert.equal(await sheets(tab), 0, "one block still arrives");
+    await tab.evaluate((act) => first[0][act](), end);
+    assert.equal(await sheets(tab), 1, end);
+    assert.deepEqual(await changes(tab), there, end);
+    assert.equal(await tab.locator("[style]").count(), 0);
+    await tab.context().close();
+  }
+
+  // The script comes after the arrival.
+  const [script] = page.match(/<script defer[^]*?<\/script>/);
+  const late = await openPage(page.replace(script, ""), { motion: true });
+  await late.waitForFunction(() => !document.getAnimations().length);
+  await late.addScriptTag({ url: KIT_JS });
+  assert.equal(await sheets(late), 1);
+  assert.deepEqual(await changes(late), there, "a late script");
+
+  // A reader who wants motion later gets no arrival either.
+  const calm = await openPage(page);
+  await calm.emulateMedia({ reducedMotion: "no-preference" });
+  assert.equal(await count(calm), 0);
+  assert.deepEqual(await changes(calm), there, "motion later");
+});
+
+test("a part that loads draws what the reader can see", async () => {
+  const chart = chartPage('data-chart="bars"', [">A"], rows(6, wave)).replace(
+    "<figure ",
+    '<figure data-part="a" data-load="loading" ',
+  );
+  /** Loads the part, and gives the first start and the marks of each move. */
+  const load = (tab) =>
+    tab.evaluate(async () => {
+      delete document.querySelector("[data-part]").dataset.load;
+      for (let i = 0; i < 9; i++) await null;
+      return document.getAnimations().map(({ effect }) => ({
+        name: effect.target.getAttribute("class"),
+        from: effect.getTiming().delay,
+      }));
+    });
+  // Nobody saw it load, so its chart does not wait for a fade.
+  const under = await openPage(plotted(below(chart)), { motion: true });
+  const bars = (await load(under)).filter(({ name }) => name === "bar");
+  assert.deepEqual(
+    bars.map(({ from }) => from),
+    [0, 30, 60, 90, 120, 150],
+  );
+  await under.context().close();
+
+  // Only the words in the window fade in.
+  const words = stats("148")
+    .replace('data-part="a"', '$& data-load="loading"')
+    .replace(
+      "</dl>",
+      `$&<p class="claim">Seen</p>${"<p>Between</p>".repeat(60)}<p class="claim">Not seen</p>`,
+    );
+  const part = await openPage(words, { motion: true });
+  const names = (await load(part)).map(({ name }) => name);
+  assert.deepEqual(names, ["value", "claim"]);
+});
+
+test("a chart draws at each load, also after paper ended its wait", async () => {
+  const html = chartPage('data-chart="bars"', [">A"], rows(6, wave)).replace(
+    "<figure ",
+    '<figure data-part="a" ',
+  );
+  const tab = await openPage(plotted(below(html)), { motion: true });
+  const states = await tab.evaluate(async () => {
+    const part = document.querySelector("[data-part]");
+    dispatchEvent(new Event("beforeprint"));
+    dispatchEvent(new Event("afterprint"));
+    part.scrollIntoView({ block: "center" });
+    for (let i = 0; i < 4; i++) await frame();
+    const found = [document.getAnimations().length];
+    part.dataset.load = "loading";
+    await frame();
+    delete part.dataset.load;
+    // The page does not move now, so only a new observation starts the draw.
+    for (let i = 0; i < 6; i++) await frame();
+    const bar = document.querySelector(".bar").getAnimations()[0];
+    return [...found, bar?.playState];
+  });
+  assert.deepEqual(states, [0, "running"]);
 });
