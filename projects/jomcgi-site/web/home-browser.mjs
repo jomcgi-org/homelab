@@ -135,6 +135,15 @@ const nextFrame = (page, type) =>
                 .getAnimations()
                 .filter(({ animationName }) => animationName === "home-wipe")
                 .map(({ effect }) => effect.getTiming().duration),
+              joke: document
+                .getAnimations()
+                .filter(({ animationName }) =>
+                  /strike|slop/.test(animationName),
+                )
+                .map(({ animationName, effect }) => {
+                  const { delay, duration } = effect.getTiming();
+                  return [animationName, delay, duration];
+                }),
             });
           }),
         { once: true },
@@ -153,17 +162,24 @@ async function device(options) {
   );
   await page.addInitScript(() => {
     window.addEventListener("click", (event) => event.preventDefault(), true);
-    // The names of the animations that run at the first paint.
-    window.firstPaint = new Promise((done) =>
-      new PerformanceObserver(() =>
-        done(
-          document.getAnimations().map(({ animationName, effect }) => {
-            const { delay, duration } = effect.getTiming();
-            return [effect.target.className, animationName, delay + duration];
-          }),
-        ),
-      ).observe({ type: "paint", buffered: true }),
-    );
+    // Each animation of the page until it is at rest. The callback of a frame
+    // sees an animation before its time starts, so a slow frame misses none.
+    window.arrival = new Promise((done) => {
+      const all = new Map();
+      const look = () => {
+        const running = document.getAnimations();
+        for (const animation of running) {
+          const { animationName, effect } = animation;
+          const { delay, duration } = effect.getTiming();
+          const end = delay + duration;
+          all.set(animation, [effect.target.className, animationName, end]);
+        }
+        if (running.length || document.readyState !== "complete")
+          requestAnimationFrame(look);
+        else done([...all.values()]);
+      };
+      requestAnimationFrame(look);
+    });
   });
   await page.goto(origin, { waitUntil: "networkidle" });
   return page;
@@ -174,7 +190,7 @@ const settled = (page) =>
 /** The device that can hover: the title block answers a row. */
 async function mouseAndKeys() {
   const page = await device({ viewport: { width: 1360, height: 900 } });
-  const arrived = await page.evaluate(() => window.firstPaint);
+  const arrived = await page.evaluate(() => window.arrival);
   assert.deepEqual(
     arrived.filter(([, name]) => name === "home-arrive").map(([part]) => part),
     ["home-margin", "home-title", "home-plate", "home-key", "home-writing"],
@@ -253,23 +269,13 @@ async function mouseAndKeys() {
   assert.ok((await shown(page)).own);
 
   // The joke of the first row, with its times.
+  await nextFrame(page, "pointerover");
   await row(page, "Software factory").hover();
-  assert.deepEqual(
-    await page.evaluate(() =>
-      document
-        .getAnimations()
-        .filter(({ animationName }) => /strike|slop/.test(animationName))
-        .map(({ animationName, effect }) => {
-          const { delay, duration } = effect.getTiming();
-          return [animationName, delay, duration];
-        }),
-    ),
-    [
-      ["home-strike", 60, 220],
-      ["home-slop-width", 240, 300],
-      ["home-slop-ink", 260, 250],
-    ],
-  );
+  assert.deepEqual((await frame(page)).joke, [
+    ["home-strike", 60, 220],
+    ["home-slop-width", 240, 300],
+    ["home-slop-ink", 260, 250],
+  ]);
 
   // A press of the mouse: ink in the next frame, then the ripple.
   const ground = await page.evaluate(() => {
@@ -513,7 +519,7 @@ async function lessMotion() {
     viewport: { width: 1360, height: 900 },
     reducedMotion: "reduce",
   });
-  assert.deepEqual(await page.evaluate(() => window.firstPaint), []);
+  assert.deepEqual(await page.evaluate(() => window.arrival), []);
   const still = () => page.evaluate(() => document.getAnimations().length);
   await page.evaluate(() => {
     window.blinks = 0;
