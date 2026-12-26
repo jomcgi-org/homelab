@@ -200,8 +200,21 @@ def _references(body):
         return None
 
 
-def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
+def publish(
+    s3,
+    bucket,
+    now,
+    story,
+    goals,
+    issues,
+    sessions,
+    scan=gitleaks,
+    generated_at=None,
+):
     """Commit pre-sanitized documents, then expire unreachable objects.
+
+    generated_at is the time that the manifest gives its data, and now when it
+    is absent. The age of an object always counts to now.
 
     The cycle also writes again a published object that the bucket lost, that
     has other content, or that changed after the last manifest.
@@ -216,9 +229,10 @@ def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
         checked.append((kind, body))
         return key
 
+    at = generated_at or now
     manifest = {
         "version": 1,
-        "generatedAt": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "generatedAt": at.isoformat(timespec="seconds").replace("+00:00", "Z"),
         "story": put("story", story),
     }
     for name, records in (("goals", goals), ("issues", issues), ("sessions", sessions)):

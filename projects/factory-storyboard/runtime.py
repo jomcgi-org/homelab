@@ -162,6 +162,33 @@ def read_board(key):
     return project, get("/issues/board")["issues"]
 
 
+def allowed_issues(key, project, board):
+    """Return the issues of the board that the publish rule allows, by key.
+
+    The rule (publishrule/rule.json) runs on the live labels of the board, so a
+    newly labelled issue is not in the list of the next read. A board outside
+    the projects of the rule gives an empty list.
+    """
+    labels = {entry["id"]: entry["name"] for entry in project["labels"]}
+    # A read that finds no issue would withdraw every issue from the site. It
+    # fails the cycle, and the last manifest stays. An archive of every issue
+    # also ends here.
+    ours = [
+        item
+        for item in sorted(board, key=lambda row: row["identifier"])
+        if item["projectId"] == project["project"]["id"] and not item.get("archivedAt")
+    ]
+    if not ours:
+        raise RuntimeError(f"the board has no issue of project {key}")
+    return [
+        item
+        for item in ours
+        if public_issue(
+            {"project": key, "labels": [labels[i] for i in item["labelIds"]]}
+        )
+    ]
+
+
 def with_pull_requests(state, work):
     """Join the pull requests of GitHub to an issue without a recorded merge.
 
@@ -209,30 +236,9 @@ def documents(
     t3_usage holds the masked T3 usage, which joins the token metrics only.
     """
     check_views(cursor, usage_stats)
-    labels = {entry["id"]: entry["name"] for entry in project["labels"]}
+    allowed = allowed_issues(key, project, board)
     users = [entry["userId"] for entry in project["assignees"]]
     goal_id = key.lower()
-    # A read that finds no issue would withdraw every issue from the site. It
-    # fails the cycle, and the last manifest stays. An archive of every issue
-    # also ends here.
-    ours = [
-        item
-        for item in sorted(board, key=lambda row: row["identifier"])
-        if item["projectId"] == project["project"]["id"] and not item.get("archivedAt")
-    ]
-    if not ours:
-        raise RuntimeError(f"the board has no issue of project {key}")
-    # The publish rule (publishrule/rule.json) runs here on the board's live
-    # labels, before the reads of an issue, so a newly labelled issue stops
-    # publishing on the next cycle. A board outside the rule's projects
-    # publishes nothing.
-    allowed = [
-        item
-        for item in ours
-        if public_issue(
-            {"project": key, "labels": [labels[i] for i in item["labelIds"]]}
-        )
-    ]
     # A closed tracker issue settles a work item the connector still holds
     # open, such as an activation follow-up that needs no PR.
     closed = {
@@ -240,6 +246,7 @@ def documents(
         for c in project.get("columns", [])
         if c.get("stateType") in TRACKER_CLOSED
     }
+    # The publish rule ran above, before the first read of an issue.
     # invariant: HOME-2722-2
     work = github_source.public_work(
         facts or [], {item["identifier"] for item in allowed}
