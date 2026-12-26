@@ -13,7 +13,9 @@ defmodule Mesh.UpstreamTls do
   @spec transport_opts(URI.t(), map() | nil) :: {:ok, keyword()} | {:error, atom()}
   def transport_opts(%URI{scheme: "https", host: host}, tls) when is_map(tls) do
     if Enum.all?(Map.values(tls), &is_nil/1) do
-      {:ok, []}
+      # Pin TLS SNI and hostname verification to the upstream URI host even when
+      # StreamProxy sets Mint's HTTP :authority to the public route hostname.
+      {:ok, [server_name_indication: String.to_charlist(host)]}
     else
       with {:ok, cacerts} <- cacerts(tls[:ca_file]),
            {:ok, identity} <- identity(tls[:cert_file], tls[:key_file]) do
@@ -34,6 +36,9 @@ defmodule Mesh.UpstreamTls do
     # :public_key raises on malformed PEM, certificates and keys.
     _ -> {:error, :invalid_pem}
   end
+
+  def transport_opts(%URI{scheme: "https", host: host}, nil) when is_binary(host),
+    do: {:ok, [server_name_indication: String.to_charlist(host)]}
 
   def transport_opts(_, _), do: {:ok, []}
 

@@ -266,7 +266,7 @@ defmodule Mesh.StreamProxyTest do
     def init(opts), do: opts
 
     def call(conn, {observer, header}) do
-      send(observer, {:routed, get_http_protocol(conn), get_req_header(conn, header)})
+      send(observer, {:routed, get_http_protocol(conn), get_req_header(conn, header), conn.host})
       DevIngress.Sandbox.call(conn, [])
     end
   end
@@ -357,6 +357,8 @@ defmodule Mesh.StreamProxyTest do
       router(ctx, http2: ctx.http2)
       protocol = ctx.protocol
 
+      hostname = ctx.route.hostname
+
       for spoof <- [
             [],
             [{@target, "other/victim"}],
@@ -364,7 +366,7 @@ defmodule Mesh.StreamProxyTest do
             [{@target, "other/victim"}, {"connection", @target}]
           ] do
         assert get_status(ctx, spoof) == 200
-        assert_receive {:routed, ^protocol, ["space/app"]}
+        assert_receive {:routed, ^protocol, ["space/app"], ^hostname}
       end
     end
   end
@@ -374,7 +376,7 @@ defmodule Mesh.StreamProxyTest do
   test "mTLS accepts a separate certificate and SEC1 key file", ctx do
     router(ctx)
     assert get_status(ctx) == 200
-    assert_receive {:routed, _, ["space/app"]}
+    assert_receive {:routed, _, ["space/app"], _}
   end
 
   @tag :tmp_dir
@@ -390,7 +392,7 @@ defmodule Mesh.StreamProxyTest do
       client = issue(root, "mesh.example.test", key)
       write_pem(ctx, "credential-bundle.pem", [client.cert, client.pkcs8])
       assert get_status(ctx) == 200
-      assert_receive {:routed, _, ["space/app"]}
+      assert_receive {:routed, _, ["space/app"], _}
     end
   end
 
@@ -421,7 +423,7 @@ defmodule Mesh.StreamProxyTest do
         else: File.rm!(Path.join(ctx.tmp_dir, file))
 
       assert {file, content, get_status(ctx)} == {file, content, 502}
-      refute_received {:routed, _, _}
+      refute_received {:routed, _, _, _}
       write_pem(ctx, file, valid[file])
     end
 
@@ -444,7 +446,7 @@ defmodule Mesh.StreamProxyTest do
     for {ref, epoch} <- Enum.with_index([nil, "", "a\r\nx-evil: 1", "a\nb", "a\0b", "a b", 7], 3) do
       {:ok, _} = RouteSync.put_route(%{route | runtime_ref: ref, route_epoch: epoch}, ctx.opts)
       assert {ref, get_status(ctx, [{@target, "other/victim"}])} == {ref, 502}
-      refute_received {:routed, _, _}
+      refute_received {:routed, _, _, _}
     end
   end
 
@@ -484,7 +486,8 @@ defmodule Mesh.StreamProxyTest do
       ])
 
     assert {:ok, "HTTP/1.1 101" <> _} = :gen_tcp.recv(socket, 0, 5_000)
-    assert_receive {:routed, :"HTTP/1.1", ["space/app"]}
+    hostname = ctx.route.hostname
+    assert_receive {:routed, :"HTTP/1.1", ["space/app"], ^hostname}
     skip_headers(socket)
     :ok = :inet.setopts(socket, packet: :raw)
     # A masked text frame carrying "ok".

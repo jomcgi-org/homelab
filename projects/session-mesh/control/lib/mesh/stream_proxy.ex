@@ -539,20 +539,23 @@ defmodule Mesh.StreamProxy do
            %{"http" => :http, "https" => :https}[uri.scheme],
          {:ok, target} <- target_header(route, opts),
          {:ok, tls} <- UpstreamTls.transport_opts(uri, ingress_option(opts, :upstream_tls)),
-         {:ok, http} <-
-           HTTP.connect(scheme, uri.host, uri.port,
+         connect_opts =
+           [
              protocols: protocols,
              transport_opts: [timeout: 5_000] ++ tls
-           ) do
+           ] ++ connect_hostname(route),
+         {:ok, http} <- HTTP.connect(scheme, uri.host, uri.port, connect_opts) do
       try do
         path = String.trim_trailing(uri.path || "", "/") <> conn.request_path
         path = if conn.query_string == "", do: path, else: path <> "?" <> conn.query_string
+
+        host = if HTTP.protocol(http) == :http1, do: host_header(route, conn, opts), else: []
 
         request_headers =
           Enum.reject(end_to_end(headers), fn {key, _} ->
             key = String.downcase(key, :ascii)
             key in ["host", "expect"] or List.keymember?(target, key, 0)
-          end) ++ target
+          end) ++ host ++ target
 
         request_headers =
           cond do
@@ -593,6 +596,46 @@ defmodule Mesh.StreamProxy do
       _ -> {:respond, conn, 502, "upstream unavailable"}
     end
   end
+
+  # Set Mint's HTTP/2 :authority to the canonical public route hostname so
+  # upstream sandboxes see their own host rather than the internal router.
+  # UpstreamTls pins TLS SNI separately to the router's own server_name/host.
+  defp connect_hostname(%{hostname: host}) when is_binary(host) and host != "",
+    do: [hostname: host]
+
+  defp connect_hostname(_), do: []
+
+  # Preserve the canonical public route hostname on HTTP/1.1 so upstream
+  # verify same-origin writes (Origin vs Host) instead of seeing the internal
+  # router service address. Never forward raw client Host bytes.
+  defp host_header(%{hostname: host}, conn, opts) when is_binary(host) and host != "" do
+    if ingress_option(opts, :local_dev_only) do
+      case get_req_header(conn, "host") do
+        [authority] ->
+          case String.split(authority, ":", parts: 2) do
+            [_, port_str] ->
+              case Integer.parse(port_str) do
+                {port, ""} when port in 1..65_535 ->
+                  default = if conn.scheme == :https, do: 443, else: 80
+                  if port == default, do: [{"host", host}], else: [{"host", "#{host}:#{port}"}]
+
+                _ ->
+                  [{"host", host}]
+              end
+
+            _ ->
+              [{"host", host}]
+          end
+
+        _ ->
+          [{"host", host}]
+      end
+    else
+      [{"host", host}]
+    end
+  end
+
+  defp host_header(_, _, _), do: []
 
   # A shared upstream router selects the actor by this header. Only the
   # runtime's own binding may supply it, so a route without one is refused.
