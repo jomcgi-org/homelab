@@ -2330,6 +2330,7 @@
     color: var(--ink2);
   }
   .cell-bar {
+    display: inline-block;
     width: clamp(48px, 14cqi, 120px);
     height: 12px;
     margin-left: calc(var(--u) * 2);
