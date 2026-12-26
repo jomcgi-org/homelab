@@ -67,6 +67,23 @@ test("rejects a story that the site cannot read", async (t) => {
   await assert.rejects(check(url), /invalid story/);
 });
 
+test("rejects a token series with no point, not an absent one", async (t) => {
+  const names = [
+    "tokensPerShippedIssue",
+    "weeklyCacheHitRate",
+    "tokensByModel",
+  ];
+  for (const name of names) {
+    const story = await load(manifest.story);
+    for (const other of names) delete story.charts[other];
+    story.charts[name] = [];
+    const [path, body] = address(story);
+    serve(t, { changes: { story: path }, objects: { [path]: body } });
+    const fault = new RegExp(`^token series with no point: ${name}$`);
+    await assert.rejects(check(url), { message: fault });
+  }
+});
+
 test("rejects a valid object of another entry", async (t) => {
   const [first, second] = Object.keys(manifest.issues);
   const swap = (path) => ({

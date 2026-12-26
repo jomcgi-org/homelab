@@ -53,8 +53,9 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   one confirmed to read both. On a chart that cannot read them, the Overview
   and Metrics pages say "Story not available." Before you go below 0.275.13,
   turn off `PUBLISH_ISSUE_INDEX` and `PUBLISH_USAGE_STATS` in
-  `projects/factory-storyboard/chart/values.yaml`. Then wait for one publisher
-  cycle and one site copy, about 40 minutes. Never go below 0.165.6. While
+  `projects/factory-storyboard/chart/values.yaml`. When the storyboard chart
+  with these values is live, wait for one publisher cycle and one site copy,
+  about 40 minutes from that time. Never go below 0.165.6. While
   the Scotland API cache is on, go to its staged image first (see "Scotland
   API cache" below).
   Leave `edge.serveRoutes` on: with it off, the edge Job deletes all routes of

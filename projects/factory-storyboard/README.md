@@ -192,17 +192,20 @@ nothing to read fails. It writes nothing, and the last manifest stays:
 | Error | Cause |
 | --- | --- |
 | `ITSAPLAN_KEY is empty` | The cycle started before the bootstrap wrote the key. The chart marks the key reference `optional`, so the pod starts without it. |
-| A database error that names a view or a column | The cycle started before a migration applied. `storyboard_run_usage` is necessary only while `PUBLISH_USAGE_STATS` is on. |
+| A database error that names a view or a column | The cycle started before a migration applied, or the view is gone. To publish without `storyboard_run_usage`, set `PUBLISH_USAGE_STATS` to `"false"`. The other four views have no such switch: the cycle reads `storyboard_reviews` and `storyboard_pull_requests` also with `PUBLISH_REVIEW_DETAIL` off. For them, apply the migration or lower the chart pin. |
 | `the board has no issue of project HOME` | itsaplan gives an empty board, issues of other projects only, or archived issues only. |
-| `storyboard_delivery has no row of a public issue of project HOME` | The view is empty, or its rows belong to no issue that the publish rule allows. |
+| `storyboard_delivery has no row of project HOME` | The view is empty, or it holds rows of other projects only. Repair the source, or lower the chart pin. |
 
 The first cycle after the fault publishes again. The alert
 `CronJobNotSucceeding` fires when no cycle succeeds for about two hours. On a
 first install, that time starts when the CronJob is created.
 
-An archive of every issue does not empty the story. The labels can: when they
-hold back each issue that is not archived, the cycle publishes a story without
-an issue. To withdraw an issue, use a label
+Two things take an issue out of the story: a label that the publish rule
+withholds, and the archive of the issue while another issue of the board is not
+archived. Each works also for the last issue that has a delivery row, and the
+cycle then publishes a story without an issue of the connector. The archive of
+every issue of the board takes nothing out: the cycle fails, and the last story
+stays. To withdraw an issue, use a label
 ([steps](#withdraw-a-published-issue)).
 
 To roll back the publisher, lower `targetRevision` in
@@ -232,8 +235,11 @@ site copy can pass because the verifier checks age only on the mirror. The
 sites copy the mirror every 30 minutes.
 
 The verifier prints the number of points in each series of the story, so it
-shows which staged series are live. It uses the schema of your checkout. An
-older site build can still reject the snapshot, so also open the page.
+shows which staged series are live. It fails when a token series is in the story
+with no point. While `PUBLISH_USAGE_STATS` is on, a story in which no published
+issue has a measured coder run also fails. The verifier uses the schema of your
+checkout. An older site build can still reject the snapshot, so also open the
+page.
 
 ### Withdraw a published issue
 
@@ -244,7 +250,9 @@ The publisher withdraws whole issues, with all their sessions.
    Include previous versions that carry the withdrawn text. Keep this
    inventory private.
 2. Add the label `private` to the issue in itsaplan. For a security issue,
-   add `security` instead. Wait for the next successful publisher Job.
+   add `security` instead. Wait for the next successful publisher Job. While
+   the Job fails, the issue stays public. Read the error in its log and repair
+   the cause that the [table of errors](#rollout-order) names.
 3. Fetch `https://factory-data.jomcgi.dev/manifest.json`. Record its
    `generatedAt`. Check that the issue key and its session IDs have
    disappeared from the indexes and from the story. Check all current

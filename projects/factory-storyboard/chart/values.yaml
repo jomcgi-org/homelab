@@ -54,8 +54,7 @@ workloads:
       # The read-only HOME key of itsaplan agent factory-storyboard. The
       # factory chart's PostSync itsaplan bootstrap writes this Secret; this
       # chart only reads it. A cycle can run before the bootstrap, so the key
-      # is optional: the pod starts without it and the publisher skips the
-      # cycle.
+      # is optional: the pod starts without it, and the cycle fails at once.
       - name: ITSAPLAN_KEY
         valueFrom:
           secretKeyRef:

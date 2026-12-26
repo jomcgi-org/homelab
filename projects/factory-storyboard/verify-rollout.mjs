@@ -10,6 +10,12 @@ const concurrency = 16;
  * mirror copies once a minute. After a missed run the manifest gets older. */
 const mirrorAge = 10 * 60_000;
 
+const tokenSeries = [
+  "tokensPerShippedIssue",
+  "weeklyCacheHitRate",
+  "tokensByModel",
+];
+
 async function read(url) {
   const response = await fetch(url, {
     redirect: "error",
@@ -64,6 +70,9 @@ export async function check(url, maxAge) {
       }
     }),
   );
+  const empty = tokenSeries.filter((name) => charts[name]?.length === 0);
+  if (empty.length > 0)
+    throw new Error(`token series with no point: ${empty.join(", ")}`);
   const points = Object.entries(charts).map(
     ([name, { length }]) => `${name} ${length}`,
   );
