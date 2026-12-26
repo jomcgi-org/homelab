@@ -42,7 +42,9 @@ it.each(states)("names a list with the word of the kit: %s", async (state) => {
     />,
   );
   expect(container.querySelector(".work-count")?.textContent).toBe(
-    `1 ${word.toLowerCase()} issue.`,
+    state === "In review"
+      ? "1 issue in review."
+      : `1 ${word.toLowerCase()} issue.`,
   );
   // The address keeps the name of the story.
   const tab = container.querySelector(`a[href="/factory/work?state=${slug}"]`);

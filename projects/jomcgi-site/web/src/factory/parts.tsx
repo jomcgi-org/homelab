@@ -30,11 +30,14 @@ export type Actions = {
   /** Goes to an address of the factory. `replace` keeps the history entry;
    * `stay` keeps the scroll position and the focus. */
   go: (url: string, options?: { replace?: boolean; stay?: boolean }) => void;
+  /** Opens the issue of a link in the sheet over this page. */
+  open: (link: HTMLAnchorElement) => void;
   /** Reads the snapshot again, for records that did not load. */
   reload: () => void;
 };
 export const ActionsContext = createContext<Actions>({
   go: () => {},
+  open: () => {},
   reload: () => {},
 });
 export const useActions = () => useContext(ActionsContext);

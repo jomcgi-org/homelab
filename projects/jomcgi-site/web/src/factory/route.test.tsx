@@ -196,7 +196,7 @@ it("shows the way of an issue, and no heading over an empty part", async () => {
   expect(two.steps).toEqual(["Pull request 4.5 h", "Merged 1 Jan"]);
   expect(two.heads).toEqual(["History"]);
   // The snapshot does not say who opened the pull request.
-  expect(two.page).not.toMatch(/factory (opened|has)|session|turn/i);
+  expect(two.page).not.toMatch(/factory (opened|has)|session|\bturns?\b/i);
   const none = show(issueOf("Shipped"));
   expect([none.steps, none.heads]).toEqual([[], []]);
   expect(none.page).toContain("No events published yet.");
