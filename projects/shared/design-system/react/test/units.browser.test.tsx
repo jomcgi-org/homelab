@@ -1103,10 +1103,17 @@ for (const [width, theme] of [
         .first()
         .boundingBox())!;
       const clip = { x: 0, y: top - 8, width, height: height + 24 };
+      // The window has room for the picture. For a picture of the full page the
+      // browser changes the size of the window, and then the mouse leaves the
+      // grid, and a press can land beside it.
+      await page.setViewportSize({
+        width,
+        height: Math.ceil(top + height) + 16,
+      });
       const shot = async (state: string) =>
         keep(
           `units-${name}-${state}-${width}-${theme}`,
-          await page.screenshot({ clip, fullPage: true }),
+          await page.screenshot({ clip }),
         );
       await shot("rest");
       const { x, y } = await placeOf(page, props.count - 200, props.count);
