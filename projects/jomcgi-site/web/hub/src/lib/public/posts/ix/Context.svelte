@@ -10,6 +10,18 @@
     return { tokens, kv, experts: VRAM - DENSE - kv.bytes };
   });
   const pct = (bytes) => `${(bytes / VRAM) * 100}%`;
+  // The key repeats the place of each part on the longest cache.
+  const { kv, experts } = rows.at(-1);
+  const parts = [
+    { key: "b-dense", label: "dense weights", from: 0, bytes: DENSE },
+    { key: "b-kv", label: "KV cache", from: DENSE, bytes: kv.bytes },
+    {
+      key: "b-experts",
+      label: "expert records",
+      from: VRAM - experts,
+      bytes: experts,
+    },
+  ];
 </script>
 
 <Fig title="KV cache and experts share the same VRAM">
@@ -34,9 +46,14 @@
     {/each}
   </div>
   <div class="post-key" aria-hidden="true">
-    <span class="k dense">dense weights</span>
-    <span class="k kv">KV cache</span>
-    <span class="k experts">expert records</span>
+    {#each parts as p}
+      <span class="k">
+        <span class="place">
+          <i class={p.key} style={`left:${pct(p.from)};width:${pct(p.bytes)}`}
+          ></i>
+        </span>{p.label}
+      </span>
+    {/each}
     <span class="post-scale">bar = 24 GB VRAM</span>
   </div>
 </Fig>
@@ -48,10 +65,10 @@
   }
   .post-row {
     display: grid;
-    grid-template-columns: 7.5rem minmax(0, 1fr) 14.5rem;
+    grid-template-columns: 7rem minmax(0, 1fr) 13.5rem;
     gap: 0.75rem;
     align-items: center;
-    font: 0.7rem var(--font-code);
+    font: 0.875rem / 1.4 var(--font-ui);
   }
   .tokens {
     color: var(--ink);
@@ -59,21 +76,24 @@
   }
   .post-bar {
     display: flex;
-    height: 1.1rem;
+    height: 1.25rem;
     border: 1px solid var(--ink);
   }
   .post-bar i {
     display: block;
+    box-sizing: border-box;
     height: 100%;
   }
-  .b-dense {
-    background: var(--ink-3);
+  /* The dense part and the experts are both weights, so they share a hue. */
+  .b-dense,
+  .b-experts {
+    background: var(--data-focal);
+  }
+  .post-bar .b-dense {
+    border-right: 1.5px solid var(--sheet);
   }
   .b-kv {
-    background: var(--tone-hot);
-  }
-  .b-experts {
-    background: var(--tone-gpu);
+    background: var(--data-comparison);
   }
   .post-value {
     color: var(--ink-2);
@@ -88,28 +108,24 @@
     flex-wrap: wrap;
     gap: 0.25rem 1rem;
     margin-top: 0.85rem;
-    color: var(--ink-2);
-    font: 0.68rem var(--font-code);
+    color: var(--ink);
+    font: 0.875rem / 1.4 var(--font-ui);
   }
-  .k::before {
-    content: "";
+  .place {
+    position: relative;
     display: inline-block;
-    width: 0.65rem;
-    height: 0.65rem;
+    width: 3rem;
+    height: 0.6rem;
     margin-right: 0.4rem;
-    vertical-align: -0.05rem;
+    background: var(--band);
   }
-  .dense::before {
-    background: var(--ink-3);
-  }
-  .kv::before {
-    background: var(--tone-hot);
-  }
-  .experts::before {
-    background: var(--tone-gpu);
+  .place i {
+    position: absolute;
+    height: 100%;
   }
   .post-scale {
     margin-left: auto;
+    color: var(--ink-2);
   }
   @media (max-width: 600px) {
     .post-row {
@@ -119,6 +135,9 @@
     .post-bar {
       grid-column: 1 / -1;
       grid-row: 2;
+    }
+    .post-scale {
+      margin-left: 0;
     }
   }
 </style>

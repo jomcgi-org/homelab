@@ -56,7 +56,7 @@
   .post-row,
   .axis {
     display: grid;
-    grid-template-columns: 11rem minmax(0, 1fr) 7.5rem;
+    grid-template-columns: 11rem minmax(0, 1fr) 7.75rem;
     gap: 0.75rem;
     align-items: center;
   }
@@ -64,7 +64,7 @@
     row-gap: 0.2rem;
     padding-block: 0.35rem;
     color: var(--ink);
-    font: 0.7rem var(--font-code);
+    font: 0.875rem / 1.4 var(--font-ui);
   }
   .track {
     position: relative;
@@ -80,26 +80,30 @@
   }
   .post-bar {
     left: 0;
-    border: 1.5px solid var(--ink-3);
+    border: 1.5px solid var(--color-context);
   }
   .post-bar.post-spec {
     border: 0;
-    background: var(--ink-3);
+    background: var(--color-context);
   }
+  /* The spread of a rate: a line from its low end to a stop at its high end. */
   .post-range {
-    background: repeating-linear-gradient(
-      135deg,
-      var(--ink-3) 0 3px,
-      transparent 3px 6px
-    );
+    border-right: 2px solid var(--ink);
+  }
+  .post-range::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    width: 100%;
+    border-top: 2px solid var(--ink);
+    transform: translateY(-50%);
   }
   .post-row.ours .post-bar.post-spec {
-    background: var(--tone-hot);
+    background: var(--data-focal);
   }
   .caveat {
     grid-column: 2 / -1;
     color: var(--ink-2);
-    font: 0.78rem / 1.4 var(--font-ui);
   }
   .post-value {
     text-align: right;
@@ -107,12 +111,13 @@
   }
   .axis {
     margin-top: 0.15rem;
-    color: var(--ink-3);
-    font: 0.65rem var(--font-code);
+    color: var(--ink-2);
+    font: 0.875rem / 1.4 var(--font-ui);
+    font-variant-numeric: tabular-nums;
   }
   .ticks {
     position: relative;
-    height: 1rem;
+    height: 1.4rem;
     border-top: 1px solid var(--line);
   }
   .ticks span {
@@ -131,8 +136,8 @@
     flex-wrap: wrap;
     gap: 0.25rem 1rem;
     margin-top: 0.6rem;
-    color: var(--ink-2);
-    font: 0.7rem var(--font-code);
+    color: var(--ink);
+    font: 0.875rem / 1.4 var(--font-ui);
   }
   .post-key span {
     display: inline-flex;
@@ -141,18 +146,18 @@
   }
   .post-key i {
     width: 0.9rem;
-    height: 0.6rem;
-    border: 1.5px solid var(--ink-3);
+    height: 0.75rem;
+    border: 1.5px solid var(--color-context);
     box-sizing: border-box;
   }
   .post-key i.post-spec {
     border: 0;
-    background: var(--ink-3);
+    background: var(--color-context);
   }
   @media (max-width: 600px) {
     .post-row,
     .axis {
-      grid-template-columns: minmax(0, 1fr) 6.5rem;
+      grid-template-columns: minmax(0, 1fr) 7.75rem;
       grid-template-areas: "label value" "track track" "caveat caveat";
       gap: 0.2rem 0.5rem;
     }
