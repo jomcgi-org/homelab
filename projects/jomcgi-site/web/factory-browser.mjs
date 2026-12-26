@@ -698,6 +698,86 @@ test("a held issue reads its record once, and shows the issues that it names", a
     );
 });
 
+test("a held square and a held column of the overview take turns", async () => {
+  const names = { "DEMO-1": "Follows DEMO-4 and DEMO-9." };
+  const files = overviewFiles("fresh", { count: 449, names });
+  /** What answers: a chart, a square, and the parts that speak. */
+  const turns = (page) =>
+    page.evaluate(() => {
+      const has = (selector) =>
+        [...document.querySelectorAll(selector)].some(
+          (status) => status.textContent,
+        );
+      return {
+        charts: document.querySelectorAll(".chart[data-scrub]").length,
+        square: document.querySelector(".unit-answer code")?.textContent ?? "",
+        lines: document.querySelectorAll(
+          ".chart-lines:not([data-off]) .unit-line",
+        ).length,
+        speaks: [
+          ...(has("body > .chart-status") ? ["chart"] : []),
+          ...(has('.chart[data-type="units"] > .chart-status')
+            ? ["square"]
+            : []),
+        ],
+      };
+    });
+  const column = { charts: 1, square: "", lines: 0, speaks: ["chart"] };
+  for (const width of [390, 1360])
+    await visit(
+      "/factory",
+      files,
+      { width },
+      () =>
+        document.querySelector(".foot") && document.fonts.status === "loaded",
+      async (page) => {
+        const press = (x, y) =>
+          width === 390 ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+        const plot = page.locator(PLOT);
+        const pressSquare = async () => {
+          await plot.scrollIntoViewIfNeeded();
+          const { x, y } = await plot.locator("svg").boundingBox();
+          await press(x + 60, y + 20);
+        };
+        const pressColumn = async (selector) => {
+          const figure = page.locator(selector);
+          await figure.locator("svg").first().waitFor();
+          await figure.scrollIntoViewIfNeeded();
+          const mark = figure.locator("svg [data-mark][data-index='1']");
+          const at = await mark.first().boundingBox();
+          await press(at.x + at.width / 2, at.y + at.height / 2);
+        };
+        for (const chart of [
+          "figure:has(.dashboard-chart-plot)",
+          "figure:has(.issue-way)",
+        ]) {
+          await plot.scrollIntoViewIfNeeded();
+          await plot.focus();
+          await page.keyboard.press("Home");
+          await page
+            .locator(".chart-lines:not([data-off]) .unit-line")
+            .first()
+            .waitFor({ state: "attached" });
+          assert.deepEqual(await turns(page), {
+            ...{ charts: 0, square: "DEMO-1", lines: 2 },
+            speaks: ["square"],
+          });
+          await pressColumn(chart);
+          assert.deepEqual(await turns(page), column, chart);
+          if (width !== 390) {
+            await plot.hover({ position: { x: 300, y: 40 } });
+            assert.deepEqual(await turns(page), column, `no peek: ${chart}`);
+          }
+          await pressSquare();
+          const last = await turns(page);
+          assert.match(last.square, /^DEMO-\d+$/);
+          assert.deepEqual([last.charts, last.speaks], [0, ["square"]]);
+          await page.keyboard.press("Escape");
+        }
+      },
+    );
+});
+
 test("each figure of the overview draws once, and not with less motion", async () => {
   const through = async (page) => {
     for (const figure of await page.locator(".overview figure").all()) {
