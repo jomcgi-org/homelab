@@ -210,6 +210,8 @@ def test_text_that_is_no_model_id_stays_private(model):
     [
         "gpt-6.2-astra",
         "claude-opus-5-5",
+        "claude-opus-5-6",
+        "qwen2.5-72b",
         "deepseek/deepseek-v4.1-flash-1017",
         "openrouter/vendor:free",
         "x" * 64,
@@ -228,6 +230,8 @@ def test_a_model_id_publishes_as_it_is(model):
         "B2-123",
         "vendor/DEMO-104",
         "vendor/HOME-4-preview",
+        "vendor/home-004-preview",
+        "Home-04",
         "HOME-2/model",
         "vendor/model:A-1",
     ],

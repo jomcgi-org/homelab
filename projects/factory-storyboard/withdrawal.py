@@ -11,7 +11,7 @@ import re
 
 import github_source
 import public_schema
-from publisher import HEADLINE, publish
+from publisher import HEADLINE, PUBLIC_PROJECTS, publish
 from usage_stats import ISSUE_KEY
 
 # Each chart of the story, by what the label of its points names.
@@ -159,24 +159,27 @@ def reduce_sessions(issues, sessions):
     return filtered, kept
 
 
-def _names_identifier(value, withdrawn):
+def _names_identifier(value, withdrawn, projects=()):
     """Check every string in a label or in the metadata that stays."""
     if isinstance(value, str):
-        return bool(ISSUE_KEY.search(value)) or any(
-            key in value for key in withdrawn if key
+        return (
+            bool(ISSUE_KEY.search(value))
+            or any(github_source.named_keys(project, value) for project in projects)
+            or any(key in value for key in withdrawn if key)
         )
     if isinstance(value, dict):
         return any(
-            _names_identifier(key, withdrawn) or _names_identifier(item, withdrawn)
+            _names_identifier(key, withdrawn, projects)
+            or _names_identifier(item, withdrawn, projects)
             for key, item in value.items()
         )
     if isinstance(value, list):
-        return any(_names_identifier(item, withdrawn) for item in value)
+        return any(_names_identifier(item, withdrawn, projects) for item in value)
     return False
 
 
 # invariant: HOME-2761-1
-def reduce_story(story, goals, issues, merged, withdrawn):
+def reduce_story(story, goals, issues, merged, withdrawn, projects):
     """Return the story and the goals with the entries of the issues only.
 
     A model wrote the headline and the prose from the titles of the issues, so
@@ -196,7 +199,8 @@ def reduce_story(story, goals, issues, merged, withdrawn):
     def keep(name, label):
         if name in TOTAL_CHARTS:
             return not (
-                _names_identifier(label, withdrawn) or re.search(r"PR #[0-9]+", label)
+                _names_identifier(label, withdrawn, projects)
+                or re.search(r"PR #[0-9]+", label)
             )
         return label in labels[name]
 
@@ -224,12 +228,12 @@ def reduce_story(story, goals, issues, merged, withdrawn):
         if (
             name not in ISSUE_LISTS
             and name != "charts"
-            and _names_identifier(value, withdrawn)
+            and _names_identifier(value, withdrawn, projects)
         ):
             raise ValueError(f"story {name} names an issue or a withdrawn session")
     for goal in reduced_goals.values():
         for name, value in goal.items():
-            if name != "issueKeys" and _names_identifier(value, withdrawn):
+            if name != "issueKeys" and _names_identifier(value, withdrawn, projects):
                 raise ValueError("a goal names an issue or a withdrawn session")
     return reduced, reduced_goals
 
@@ -337,7 +341,16 @@ def withdraw(s3, bucket, now, allowed, last_facts, commit=publish):
     withdrawn_issues = manifest["issues"].keys() - issues.keys()
     withdrawn_sessions = manifest["sessions"].keys() - sessions.keys()
     withdrawn = all_ids - issues.keys() - sessions.keys()
-    reduced = (*reduce_story(story, goals, issues, merged, withdrawn), issues, sessions)
+    projects = PUBLIC_PROJECTS | {
+        key.split("-", 1)[0]
+        for key in manifest["issues"].keys() | allowed
+        if "-" in key
+    }
+    reduced = (
+        *reduce_story(story, goals, issues, merged, withdrawn, projects),
+        issues,
+        sessions,
+    )
     for records in (
         issues.values(),
         sessions.values(),
@@ -348,7 +361,7 @@ def withdraw(s3, bucket, now, allowed, last_facts, commit=publish):
             if goal_id is not None and (
                 not isinstance(goal_id, str)
                 or goal_id not in goals
-                or _names_identifier(goal_id, withdrawn)
+                or _names_identifier(goal_id, withdrawn, projects)
             ):
                 raise ValueError("invalid goalId in the reduced snapshot")
     refuse_additions((story, goals, last_issues, last_sessions), reduced)

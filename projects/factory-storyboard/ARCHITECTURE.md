@@ -171,8 +171,9 @@ and merge events on that issue. No other issue can share the pull request.
 The step drops points from totals if their labels name an issue, a pull
 request or a withdrawn session. It keeps the other numbers and replaces
 generated prose with the fixed headline. An issue key or withdrawn session ID
-in the remaining story or goal metadata stops the step. The step does not
-scan the free text of retained issues for references.
+in the remaining story or goal metadata stops the step. For each non-exempt
+issue with a pull request, the step checks published issue and pull request
+titles for withheld keys. It skips other free text in retained issues.
 
 A guard checks the reduced objects and the serialized manifest before any
 write. The usual scan and schema checks apply. Only changed objects need new
