@@ -464,8 +464,9 @@ flowchart LR
 #### P18. Mark the origin of an issue
 - **Problem:** A page cannot count the work of the factory and the work of sessions apart.
 - **Goal:** Each issue of the story says whether the factory or a session delivered it.
-- **Changes:** The public schema gets one field, the origin of an issue. GitHub shows the author of a pull request, so the field is a fact of GitHub. New series for the pages of the fit: the shipped issues of each week by origin, and the hours from the opening of a pull request to its merge.
-- **Done when:** the site learned the field first (S44 of phase 3), and `jomcgi.dev` runs that site; an older site is named in the rollback rule of the flags.
+- **Changes:** The public schema gets one field, the origin of an issue. GitHub shows the author of a pull request, so the field is a fact of GitHub. The field is on an entry of the index and says only `factory` or `session`. The site calculates the series of the fit from the index, so the schema gets no new chart: the shipped issues of each week by origin, and the hours from the opening of a pull request to its merge.
+- **Steps:** P18a, the readers learn the field: the schema, the types and the site accept it, and no writer writes it. A builder started on 2026-12-26 at 14:00 UTC, on the branch `t3/story-origin-reader`. P18b, the publisher writes the field, after the promotion of `jomcgi.dev` that has P18a, with an independent security review. P18c, the Overview shows the shipped issues of each week by origin, after P18b, so that Joe sees it on `next.jomcgi.dev` first.
+- **Done when:** the readers learned the field first (P18a), and `jomcgi.dev` runs that site; S44 of phase 3 keeps the last good story of a site that does not know a field.
 - **Depends on:** P15, S44, the second promotion of `jomcgi.dev`. **Size:** small. **Gated:** none. **Ticket:** HOME-2724.
 
 #### P16. Add the merge times that v1 missed
