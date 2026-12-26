@@ -33,50 +33,83 @@ def _read(s3, bucket, key):
     return json.loads(body)
 
 
+def _records(issue, name):
+    """Read the entries we can even if a departing issue is damaged."""
+    entries = issue.get(name)
+    if isinstance(entries, list):
+        yield from (entry for entry in entries if isinstance(entry, dict))
+
+
 def _pulls(issue):
     """Return the number of each pull request that an issue shows."""
-    shown = {event["prNumber"] for event in issue["timeline"] if "prNumber" in event}
-    return shown | {pull["number"] for pull in issue.get("pullRequests", [])}
+    return {
+        entry[field]
+        for name, field in (("timeline", "prNumber"), ("pullRequests", "number"))
+        for entry in _records(issue, name)
+        if type(entry.get(field)) in (int, float)
+    }
 
 
 # invariant: HOME-2761-1
 def reduce_issues(issues, charts, allowed, facts):
-    """Keep a connector merge only if both charts confirm the timeline.
+    """Require a review on this issue and both chart points for each merge.
 
-    GitHub can also supply a merge event. If any pull request lacks proof,
-    check all of them for withheld issues. Without facts, drop such an issue.
+    GitHub can supply a merge event. A departing issue can supply the review
+    point. If either source is ambiguous, check all the pull requests against
+    GitHub facts. Without facts, drop such an issue.
     """
     charted = {point["label"] for point in charts["issueToMergeHours"]}
     reviewed = {point["label"] for point in charts["reviewRounds"]}
     named = {
         fact["number"] for fact in facts or [] if not allowed.issuperset(fact["names"])
     }
-    kept, merged = {}, set()
+    kept, merged, needs_proof = {}, {}, {}
+    departing_pulls = set()
     for key, issue in issues.items():
-        if key not in allowed:
-            continue
         pulls = _pulls(issue)
+        if key not in allowed or issue.get("key") != key:
+            departing_pulls.update(pulls)
+            continue
+        kept[key] = issue
+        reviews = {
+            event["prNumber"]
+            for event in issue["timeline"]
+            if event["kind"] == "review"
+        }
         confirmed = {
             event["prNumber"]
             for event in issue["timeline"]
-            if event["kind"] == "merged" and f"PR #{event['prNumber']}" in reviewed
+            if event["kind"] == "merged"
+            and event["prNumber"] in reviews
+            and f"PR #{event['prNumber']}" in reviewed
         }
         if key in charted and confirmed and pulls == confirmed:
-            merged.add(key)
-        elif pulls and (facts is None or not pulls.isdisjoint(named)):
-            continue
-        kept[key] = issue
-    return kept, merged
+            merged[key] = pulls
+        if pulls and (facts is None or not pulls.isdisjoint(named)):
+            needs_proof[key] = pulls
+
+    # An issue that fails the facts check can also share a pull request.
+    # Each pass removes at least one issue or finishes the check.
+    while True:
+        merged = {
+            key: pulls
+            for key, pulls in merged.items()
+            if pulls.isdisjoint(departing_pulls)
+        }
+        leaving = needs_proof.keys() - merged.keys()
+        if not leaving:
+            return kept, set(merged)
+        for key in leaving:
+            del kept[key]
+            departing_pulls.update(needs_proof.pop(key))
 
 
 def session_ids(issue):
     """Read even a departing timeline that lacks a matching manifest entry."""
-    if not isinstance(issue, dict) or not isinstance(issue.get("timeline"), list):
-        return set()
     return {
         event["sessionId"]
-        for event in issue["timeline"]
-        if isinstance(event, dict) and isinstance(event.get("sessionId"), str)
+        for event in _records(issue, "timeline")
+        if isinstance(event.get("sessionId"), str)
     }
 
 
@@ -104,7 +137,10 @@ def _names_identifier(value, withdrawn):
             key in value for key in withdrawn if key
         )
     if isinstance(value, dict):
-        return any(_names_identifier(item, withdrawn) for item in value.values())
+        return any(
+            _names_identifier(key, withdrawn) or _names_identifier(item, withdrawn)
+            for key, item in value.items()
+        )
     if isinstance(value, list):
         return any(_names_identifier(item, withdrawn) for item in value)
     return False
@@ -211,35 +247,36 @@ def withdraw(s3, bucket, now, allowed, last_facts, commit=publish):
     if manifest["issues"].keys() <= allowed:
         return 0, 0
 
-    def read(name, keys):
-        """Ignore a missing object or one that belongs to another entry."""
-        found = {}
+    def read(name):
+        """Read misfiled objects too. Their identifiers can appear in totals."""
         for key, path in manifest[name].items():
-            if key in keys:
-                document = _read(s3, bucket, path)
-                if document and document.get("id") == key:
-                    found[key] = document
-        return found
+            document = _read(s3, bucket, path)
+            if isinstance(document, dict):
+                yield key, document
 
     story = _read(s3, bucket, manifest["story"])
-    goals = read("goals", manifest["goals"])
+    goals = {key: goal for key, goal in read("goals") if goal.get("id") == key}
     if not story or goals.keys() != manifest["goals"].keys():
         raise ValueError("the last story or one of its goals is damaged")
-    # Even a departing or misfiled issue can name a session absent from the
-    # manifest. Read each timeline once before discarding such issues.
-    last_issues, timeline_ids = {}, set()
-    for key, path in manifest["issues"].items():
-        document = _read(s3, bucket, path)
-        timeline_ids.update(session_ids(document))
-        if key in allowed and isinstance(document, dict) and document.get("key") == key:
-            last_issues[key] = document
+    # A departing timeline can name a session absent from the manifest.
+    last_issues = dict(read("issues"))
+    issue_keys, session_keys = set(manifest["issues"]), set(manifest["sessions"])
+    for document in last_issues.values():
+        session_keys.update(session_ids(document))
+        if isinstance(document.get("key"), str):
+            issue_keys.add(document["key"])
     issues, merged = reduce_issues(last_issues, story["charts"], allowed, last_facts())
     wanted = {sid for issue in issues.values() for sid in session_ids(issue)}
-    last_sessions = read("sessions", wanted)
+    last_sessions = {}
+    for key, document in read("sessions"):
+        if isinstance(document.get("id"), str):
+            session_keys.add(document["id"])
+        if key in wanted and document.get("id") == key:
+            last_sessions[key] = document
     issues, sessions = reduce_sessions(issues, last_sessions)
     withdrawn_issues = manifest["issues"].keys() - issues.keys()
     withdrawn_sessions = manifest["sessions"].keys() - sessions.keys()
-    withdrawn = withdrawn_issues | withdrawn_sessions | (timeline_ids - sessions.keys())
+    withdrawn = (issue_keys - issues.keys()) | (session_keys - sessions.keys())
     reduced = (*reduce_story(story, goals, issues, merged, withdrawn), issues, sessions)
     refuse_additions((story, goals, last_issues, last_sessions), reduced)
     commit(s3, bucket, now, *reduced, withdraw_from=manifest)

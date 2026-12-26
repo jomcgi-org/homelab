@@ -2198,7 +2198,7 @@ LATER = NEW + timedelta(hours=10)
 
 
 @pytest.fixture
-def last_story(monkeypatch, views, full_cycle, github, t3_usage):
+def last_story(monkeypatch, views, full_cycle, github, t3_usage, request):
     """Publish a story of three issues to a bucket that keeps its objects.
 
     The connector merged HOME-4. HOME-5 and HOME-6 come from GitHub, and the
@@ -2212,7 +2212,8 @@ def last_story(monkeypatch, views, full_cycle, github, t3_usage):
     s3.put_object.side_effect = lambda Bucket, Key, Body, ContentType: data.update(
         {Key: Body}
     )
-    facts = [source(20, 5, names=[4], merged=2), source(21, 6, merged=3)]
+    number = getattr(request, "param", 20)
+    facts = [source(number, 5, names=[4], merged=2), source(21, 6, merged=3)]
     github.answers = [answer(*facts), []]
     full_cycle(LATER, board((4, 1, []), (5, 1, []), (6, 1, [])))
 
@@ -2323,12 +2324,17 @@ def test_an_issue_leaves_the_story_when_the_cycle_fails(
     assert not any(text in caplog.text for text in PRIVATE_TEXTS)
 
 
+@pytest.mark.parametrize(
+    "last_story", [20, 42], indirect=True, ids=["own PR", "shared PR"]
+)
 @pytest.mark.parametrize("facts", [True, False])
 def test_a_github_merge_with_an_issue_duration_still_leaves(
     monkeypatch, last_story, facts
 ):
     manifest, documents = last_story.live()
     story = documents["story"]
+    # Even when HOME-5 shows PR #42, the review belongs to HOME-4.
+    assert [p["label"] for p in story["charts"]["reviewRounds"]] == ["PR #42"]
     story["charts"]["issueToMergeHours"].append({"label": "HOME-5", "value": 1})
     body = json.dumps(story).encode()
     manifest["story"] = f"objects/{hashlib.sha256(body).hexdigest()}.json"
@@ -2341,6 +2347,7 @@ def test_a_github_merge_with_an_issue_duration_still_leaves(
     manifest, documents = last_story.live()
     assert list(manifest["issues"]) == (["HOME-6"] if facts else [])
     assert "HOME-5" not in json.dumps(documents)
+    assert documents["story"]["charts"]["reviewRounds"] == []
 
 
 @pytest.mark.parametrize(

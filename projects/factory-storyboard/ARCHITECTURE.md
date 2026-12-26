@@ -152,16 +152,16 @@ flowchart TD
 allows every listed issue, the step reads no other object. The next good cycle
 checks pull requests for withheld keys outside the manifest.
 
-When a listed issue leaves, the step checks each object it keeps against its
-manifest key. It reads even departing timelines for session IDs missing from
-the manifest. Only the owner of a session can keep its timeline events.
+When a listed issue leaves, the step checks each object against its manifest
+key. It also reads IDs inside misfiled objects and departing timelines.
+Only the owner of a session can keep its timeline events.
 
 The step has no credential or network path of its own. It reads the private
 GitHub state without writing it. An issue leaves if a pull request it shows
 names a withheld issue. Without GitHub facts, each issue with a pull request
-leaves. An issue is exempt only if `issueToMergeHours` lists it and every
-pull request it shows has both a merge event and a `reviewRounds` point.
-Even a first-pass approval has one round.
+leaves. An exemption requires an `issueToMergeHours` point for the issue.
+Each pull request it shows must have a `reviewRounds` point and both review
+and merge events on that issue. A departing issue cannot share the pull request.
 
 The step drops points from totals if their labels name an issue, a pull
 request or a withdrawn session. It keeps the other numbers and replaces
