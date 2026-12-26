@@ -7,41 +7,40 @@
     <link rel="stylesheet" href="/_static/app.css" />
   </head>
   <body>
-    <div class="app">
-      <header class="topbar">
-        <h1 class="server-name">What Bosun remembers</h1>
-      </header>
-
-      <main>
-        {{if .Servers}}
-        <p class="root-intro">
+    <div class="page console">
+      <header class="head">
+        <h1>What Bosun remembers</h1>
+        {{- if .Servers}}
+        <p class="scope">
           {{- if .IsAdmin}}
           All servers, with all channels. You can read here and change nothing.
           {{- else}}
           Your Discord servers. You see memories from channels that every member can read. You can read here and change nothing.
           {{- end}}
         </p>
-        <div class="server-grid">
-          {{range .Servers}}
-          <a class="server-card" href="{{.Path}}">
-            <div class="server-card-head">
-              <span class="server-card-name">{{.ServerName}}</span>
-              <span class="quiet" aria-hidden="true">Open →</span>
-            </div>
-            {{if .StatsErr}}
-            <div>The numbers did not load.</div>
-            {{else if .Empty}}
-            <div>No memories yet</div>
-            {{else}}
-            <div>{{number .TotalMemories}} {{if eq .TotalMemories 1}}memory{{else}}memories{{end}}</div>
-            {{end}}
-            {{- if .LastChange}}
-            <div class="quiet">Last change {{.LastChange}}</div>
-            {{- end}}
-          </a>
-          {{end}}
-        </div>
-        {{else}}
+        {{- end}}
+      </header>
+
+      <main>
+        {{- if .Servers}}
+        {{- /* The edge gives this page no file of a mark, so its rows have none. */}}
+        <ul class="rows">
+          {{- range .Servers}}
+          <li class="row">
+            <a href="{{.Path}}">
+              <span class="row-title">{{.ServerName}}</span>
+              <span class="row-facts">
+                {{- if .StatsErr}}The numbers did not load.
+                {{- else if .Empty}}No memories yet
+                {{- else}}{{number .TotalMemories}} {{if eq .TotalMemories 1}}memory{{else}}memories{{end}}
+                {{- end}}
+                {{- if .LastChange}} · Last change {{.LastChange}}{{end -}}
+              </span>
+            </a>
+          </li>
+          {{- end}}
+        </ul>
+        {{- else}}
         <aside class="callout">
           <strong class="callout-title">No server for this sign-in</strong>
           <p>
@@ -49,7 +48,7 @@
             <a href="/oauth2/logout">sign out here</a>.
           </p>
         </aside>
-        {{end}}
+        {{- end}}
       </main>
 
       <footer class="footer">
