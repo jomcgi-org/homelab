@@ -151,7 +151,10 @@ describe("homelab data against the repository", () => {
     const onMain = allProjects
       .filter((project) => !project.ref)
       .map((project) => project.path.replace("projects/", ""));
-    expect([...onMain, ...Object.keys(NOT_LISTED)].sort()).toEqual(directories);
+    expect(
+      [...onMain, ...Object.keys(NOT_LISTED)].sort(),
+      "Each directory of projects/ needs a row in homelab-data.ts, or a reason in NOT_LISTED of this test.",
+    ).toEqual(directories);
   });
 
   it("names sources that exist", () => {
