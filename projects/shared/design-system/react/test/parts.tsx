@@ -1,5 +1,5 @@
 // The parts of the tests: the plain markup of the kit, and the same as React.
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type Fact,
   Figure,
@@ -17,9 +17,13 @@ import {
   type Stat,
   Stats,
   type Strokes,
+  type UnitItem,
+  UnitPlot,
+  type UnitPlotProps,
   useDraw,
 } from "../src/index.ts";
 import type { StateKey } from "../src/states.ts";
+import { UNIT_STATES, unitItems } from "../../kit/test/units-page.mjs";
 
 export const stateMarkup = (key: string, word: string) =>
   `<span class="state" data-state="${key}">${word}</span>`;
@@ -338,6 +342,62 @@ export const Scene = ({
           </div>
         )
       )}
+      <div className="room" />
+    </Page>
+  );
+};
+
+/** A unit plot of a page, for its tests. */
+export interface UnitsProps extends Pick<
+  UnitPlotProps,
+  "leads" | "dense" | "onOpen"
+> {
+  /** The length of an invented list. */
+  count: number;
+  /** What stands in place of some items, by their index. */
+  other?: Record<number, Partial<UnitItem>>;
+  level?: SceneProps["level"];
+  /** The plot starts under the first screen. */
+  below?: boolean;
+}
+const LISTS = new Map<number, UnitItem[]>();
+export const unitList = (count: number): UnitItem[] => {
+  const list = LISTS.get(count) ?? (unitItems(count) as UnitItem[]);
+  LISTS.set(count, list);
+  return list;
+};
+const KEY = UNIT_STATES.map(([state = "", name = ""]) => ({
+  state: state as StateKey,
+  name,
+}));
+const NOUN = { one: "issue", many: "issues" };
+export const Units = ({ count, other, level, below, ...given }: UnitsProps) => {
+  const items = useMemo(
+    () =>
+      other
+        ? unitList(count).map((item, i) => ({ ...item, ...other[i] }))
+        : unitList(count),
+    [count, other],
+  );
+  const shipped = items.filter(({ state }) => state === "shipped").length;
+  return (
+    <Page motion={level}>
+      {below && <div className="room" />}
+      <Section title="The project" fact="one square each">
+        <UnitPlot
+          {...given}
+          claim={
+            <>
+              <b>73%</b> {shipped} shipped of {items.length} issues
+            </>
+          }
+          source="One square for each issue, oldest first, newest on the right."
+          hint="Touch a square to read its issue."
+          items={items}
+          states={KEY}
+          noun={NOUN}
+        />
+      </Section>
       <div className="room" />
     </Page>
   );

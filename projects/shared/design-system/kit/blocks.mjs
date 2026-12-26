@@ -36,6 +36,7 @@ const NEEDS = {
   ...Object.fromEntries(FORMS.map((name) => [name, ["chart"]])),
   "row-link": ["rows"],
   sheet: ["rows", "steps"],
+  units: ["chart", "rows"],
 };
 
 /** Reads a mark. `--mark-size` is a size and no image. */

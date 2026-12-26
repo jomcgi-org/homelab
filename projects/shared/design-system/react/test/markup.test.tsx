@@ -15,8 +15,11 @@ import {
   State,
   type StateKey,
   Stats,
+  type UnitItem,
+  UnitPlot,
   WORDS,
 } from "../src/index.ts";
+import { plainUnits, unitItems } from "../../kit/test/units-page.mjs";
 import { kitStates } from "./files.ts";
 import {
   FACTS,
@@ -26,6 +29,7 @@ import {
   stateMarkup,
   Story,
   storyMarkup,
+  Units,
 } from "./parts.tsx";
 
 /** React writes the attribute `dateTime`. HTML reads both forms as one name. */
@@ -150,6 +154,42 @@ test.each([
   expect(render(part)).toBe(markup);
 });
 
+const NOUN = { one: "job", many: "jobs" };
+
+test("without script a unit plot is the table and the list of the kit", () => {
+  // React makes the id that joins the plot to its claim.
+  const page = render(<Units count={60} />).replace(
+    / id="_[^"]*"/,
+    ' id="claim"',
+  );
+  const [figure] = /<figure.*<\/figure>/.exec(page) ?? [];
+  expect(figure).toBe(plainUnits(unitItems(60)));
+});
+
+test("a unit plot counts each state, also one that the key does not name", () => {
+  const items = (["shipped", "blocked", "shipped"] as const).map(
+    (state, i): UnitItem => ({
+      ...{ id: `JOB-${i}`, title: "A title", href: "#" },
+      state,
+    }),
+  );
+  const rowsOf = (given: UnitItem[]) =>
+    [
+      ...render(
+        <UnitPlot
+          {...{ claim: "", source: "", hint: "", noun: NOUN }}
+          items={given}
+          states={[
+            { state: "running", name: "Working" },
+            { state: "shipped", name: "Done" },
+          ]}
+        />,
+      ).matchAll(/<th scope="row">(.*?)<\/th><td class="num">(.*?)</g),
+    ].map(([, name, count]) => `${name} ${count}`);
+  expect(rowsOf(items)).toEqual(["Working 0", "Done 2", "Blocked 1"]);
+  expect(rowsOf([])).toEqual(["Working 0", "Done 0"]);
+});
+
 test("the root of each part of a story takes className, id and aria-*", () => {
   const given = {
     className: "mine",
@@ -187,6 +227,18 @@ test("the root of each part of a story takes className, id and aria-*", () => {
     ],
     ["section", <Section {...given} title="" />],
     ["figure", <Figure {...given} claim="" source="" />],
+    [
+      "figure",
+      <UnitPlot
+        {...given}
+        claim=""
+        source=""
+        hint=""
+        items={[]}
+        states={[]}
+        noun={NOUN}
+      />,
+    ],
     ["grid two", <Grid {...given}>1</Grid>],
   ] as [string, React.ReactNode][]) {
     const markup = render(part);

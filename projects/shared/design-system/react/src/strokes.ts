@@ -78,7 +78,7 @@ interface Place {
 
 /** Shows a mark from the left as the pen gets to each place. The negative sides
  * keep a mark whole that reaches out of the drawing. */
-const wipe = (
+export const wipe = (
   mark: Element,
   wide: number,
   places: Place[],
