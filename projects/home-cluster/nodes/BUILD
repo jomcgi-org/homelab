@@ -43,6 +43,12 @@ exports_files(
     visibility = ["//bazel/helm:__pkg__"],
 )
 
+# The page /homelab of the site counts the nodes. Its test reads the node lists.
+exports_files(
+    ["bootstrap-nodes.sh"],
+    visibility = ["//projects/jomcgi-site/web:__pkg__"],
+)
+
 py_test(
     name = "agent_pool_test",
     srcs = ["agent_pool_test.py"],

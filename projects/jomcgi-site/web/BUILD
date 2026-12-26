@@ -4,6 +4,7 @@
 # gazelle:exclude src
 load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library", "js_run_binary", "js_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//projects/jomcgi-site/web:typescript/package_json.bzl", typescript_bin = "bin")
 load("@npm//projects/jomcgi-site/web:vitest/package_json.bzl", vitest_bin = "bin")
@@ -492,6 +493,14 @@ js_test(
     entry_point = "stars-browser.mjs",
 )
 
+# The node lists of the home cluster. The test of /homelab compares its count of
+# the nodes with them.
+copy_file(
+    name = "cluster_node_lists",
+    src = "//projects/home-cluster/nodes:bootstrap-nodes.sh",
+    out = "cluster-node-lists.sh",
+)
+
 js_library(
     name = "test_src",
     srcs = glob(["src/**/*.test.tsx"]) + [
@@ -509,6 +518,7 @@ js_library(
         "vitest.config.ts",
     ],
     data = [
+        ":cluster_node_lists",
         "//:document_paths",
         "//projects:project_directories",
     ],
