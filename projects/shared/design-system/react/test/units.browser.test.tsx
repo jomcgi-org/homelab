@@ -498,10 +498,13 @@ test("a finger scrolls the grid, and a tap that stops it answers nothing", async
         clientX: left + 100,
         clientY: top + 100,
       };
-      const isOver = new Promise((done) =>
-        view.addEventListener("scroll", done, { once: true }),
-      );
-      view.scrollTo({ left: view.scrollLeft - 7, behavior: "instant" });
+      const isOver = new Promise<void>((done, fail) => {
+        view.addEventListener("scroll", () => done(), { once: true });
+        setTimeout(() => fail(new Error("the grid did not scroll")), 5000);
+      });
+      // At the oldest end a step back changes nothing, and no event comes.
+      const by = view.scrollLeft < 7 ? 7 : -7;
+      view.scrollTo({ left: view.scrollLeft + by, behavior: "instant" });
       await isOver;
       if (time) await new Promise((done) => setTimeout(done, time));
       for (const type of ["pointerdown", "pointerup"])
