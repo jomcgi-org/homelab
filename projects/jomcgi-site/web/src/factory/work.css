@@ -66,6 +66,20 @@
   color: var(--color-text-primary);
 }
 
+/* The sheet stands beside the page, in a room as wide as its content. So the
+ * copy of a row that moves with the sheet has the columns of its list. */
+.issue-over {
+  container: page / inline-size;
+  box-sizing: border-box;
+  max-width: 72rem;
+  margin-inline: auto;
+  padding-inline: var(--spacing-6);
+}
+@media (max-width: 40rem) {
+  .issue-over {
+    padding-inline: 1rem;
+  }
+}
 /* The content of the sheet. The sheet gives no space over it. */
 .factory.issue-sheet {
   padding-block: 0.25rem 2rem;
@@ -159,6 +173,11 @@
 /* The line under the tools is the line over the first row. */
 .factory .work-results > ul {
   border-top: 0;
+}
+/* The copy of a row in the sheet is not in the page, so the row says the height
+ * of its lines itself. */
+.work-row {
+  line-height: 1.6;
 }
 .factory .work-row {
   position: relative;
