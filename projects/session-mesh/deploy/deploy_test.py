@@ -141,6 +141,7 @@ def test_stage_3_live_applications_and_values():
     assert values["extensions"]["meter"] == {
         "enabled": True,
         "chargeTokenMintZones": ["llm_broker"],
+        "chargeHandleAdmitZones": ["roam_ui"],
         "outbox": {"persistent": True, "size": "1Gi"},
     }
     assert values["networkPolicy"] == {"enabled": False}
@@ -176,7 +177,8 @@ def test_stage_3_live_applications_and_values():
     assert meter_app["metadata"]["name"] == "session-mesh-broker-meter"
     assert meter_app["spec"]["source"]["chart"] == "session-mesh-broker-meter"
     assert meter_app["spec"]["source"]["helm"]["valuesObject"] == {
-        "tokenReview": {"brokerCallers": ["factory/factory-broker"]}
+        "accountOnlyAtespaces": ["live-apps"],
+        "tokenReview": {"brokerCallers": ["factory/factory-broker"]},
     }
     assert meter_app["spec"]["destination"]["namespace"] == NAMESPACE
     assert "managedNamespaceMetadata" not in meter_app["spec"]["syncPolicy"]

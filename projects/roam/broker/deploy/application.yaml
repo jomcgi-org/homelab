@@ -24,6 +24,9 @@ spec:
       releaseName: roam-broker
       valuesObject:
         replicas: 1
+        actorAuth:
+          meter:
+            enabled: true
   destination:
     server: https://kubernetes.default.svc
     namespace: roam-broker

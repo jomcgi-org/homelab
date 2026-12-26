@@ -113,11 +113,11 @@ Planned follow-ups (not yet deployed):
 | --- | --- | --- |
 | Wake an actor when the pool has no free worker | `ate-bridge` must raise the demand of the pool on a wake. The HPA counts turn grants and live actors, and a suspended actor is neither. Until then the pool keeps one worker | `designed` |
 | Create an actor for a user | No caller creates one for a browser route, so an operator does it ([README](README.md#start-an-app)). `EnsureActor` through the mesh must also accept an actor whose UID differs from the requested name | `designed` |
-| Bill each model call to the user who made it | `x-mesh-charge-handle` exchange in `session-mesh` and `roam-broker` | `designed` |
+| Bill each model call to the user who made it | `x-mesh-charge-handle` exchange in `session-mesh`, `broker-meter` and `roam-broker` | `live` |
 
 ### Step 2: bill the user
 
-The ingress makes one opaque `x-mesh-charge-handle` for each request. The server sends it to `roam-broker`, with `x-mesh-user`, `x-mesh-route-id` and `traceparent`. The code for the bill is in place, and each switch is off by default in its chart.
+The ingress makes one opaque `x-mesh-charge-handle` for each request. The server sends it to `roam-broker`, with `x-mesh-user`, `x-mesh-route-id` and `traceparent`. All three switches below are active on the cluster.
 
 ```mermaid
 sequenceDiagram
