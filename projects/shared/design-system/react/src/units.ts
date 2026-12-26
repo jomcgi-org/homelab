@@ -48,18 +48,58 @@ export function squareOf(
   return `M${x} ${y}h${side}v${side}h${-side}z`;
 }
 
-/** One path for each state. */
+/** One path for each state, of all the items or of those in `places`. */
 export function pathsOf<S extends string>(
   grid: Grid,
   items: readonly { state: S }[],
+  places: Iterable<number> = items.keys(),
 ) {
   const paths = new Map<S, string[]>();
-  items.forEach(({ state }, i) => {
+  for (const i of places) {
+    const { state } = items[i]!;
     const path = paths.get(state) ?? [];
     if (!path.length) paths.set(state, path);
     path.push(squareOf(grid, i));
-  });
+  }
   return new Map([...paths].map(([state, path]) => [state, path.join("")]));
+}
+
+/** The ids that each item names. */
+export type Links = ReadonlyMap<string, readonly string[]>;
+
+/** The most lines that a plot draws from one item. */
+const LINES = 12;
+
+/** The items that an item is linked with, in either direction: how many, and the
+ * places of the nearest ones in the order of the list. `places` has the place of
+ * each id, so an id that is not in the list has none. */
+export function linkedTo(
+  places: ReadonlyMap<string, number>,
+  links: Links | undefined,
+  id: string,
+) {
+  const linked = new Set<number>();
+  const add = (other: string) => {
+    const i = places.get(other);
+    if (i !== undefined && other !== id) linked.add(i);
+  };
+  links?.get(id)?.forEach(add);
+  links?.forEach((names, from) => names.includes(id) && add(from));
+  const at = places.get(id) ?? 0;
+  const near = [...linked]
+    .sort((a, b) => Math.abs(a - at) - Math.abs(b - at) || a - b)
+    .slice(0, LINES)
+    .sort((a, b) => a - b);
+  return { count: linked.size, near };
+}
+
+/** The line between the middles of two squares. */
+export function lineOf({ pitch, rows }: Grid, from: number, to: number) {
+  const middle = (i: number) =>
+    [Math.floor(i / rows), i % rows]
+      .map((step) => step * pitch + (pitch - 1) / 2)
+      .join(" ");
+  return `M${middle(from)}L${middle(to)}`;
 }
 
 const within = (value: number, most: number) =>
