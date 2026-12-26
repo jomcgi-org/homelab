@@ -89,7 +89,7 @@ func randomSearch(rng *rand.Rand) (rows []row, q WindowsQuery, date time.Time) {
 func exhaustive(ds *Dataset, rows []row, q WindowsQuery, date time.Time) []Window {
 	type candidate struct {
 		Window
-		zone, metres int
+		twilightOnly, metres int
 	}
 	var found []candidate
 	for _, r := range rows {
@@ -134,13 +134,16 @@ func exhaustive(ds *Dataset, rows []row, q WindowsQuery, date time.Time) []Windo
 		if month := date.Month(); site.HasClimate {
 			w.Climate = &Climate{Month: int(month), ClearDark: site.ClimateClear[month-1], Dark: site.ClimateDark[month-1]}
 		}
-		found = append(found, candidate{w, slices.Index([]string{"pristine", "excellent", "rural", "other"}, r.Zone), int(km * 1000)})
+		c := candidate{Window: w, metres: int(km * 1000)}
+		if w.ClearDark == 0 {
+			c.twilightOnly = w.ClearTwilight
+		}
+		found = append(found, c)
 	}
 	slices.SortFunc(found, func(a, b candidate) int {
 		return cmp.Or(
-			cmp.Compare(a.rank, b.rank), cmp.Compare(b.score, a.score),
-			cmp.Compare(b.ClearDark, a.ClearDark), cmp.Compare(b.ClearTwilight, a.ClearTwilight),
-			cmp.Compare(a.zone, b.zone), cmp.Compare(a.metres, b.metres), cmp.Compare(a.Site.ID, b.Site.ID),
+			cmp.Compare(a.rank, b.rank), cmp.Compare(b.score, a.score), cmp.Compare(b.twilightOnly, a.twilightOnly),
+			cmp.Compare(a.metres, b.metres), cmp.Compare(a.Site.ID, b.Site.ID),
 		)
 	})
 	var out []Window

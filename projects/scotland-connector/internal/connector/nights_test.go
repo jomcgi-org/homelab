@@ -1,10 +1,13 @@
 package connector
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/bits"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,7 +85,7 @@ func clockHours(from time.Time, n int) []time.Time {
 }
 
 // More sites than the shortlist holds, all of them worse than one other site,
-// which is behind them by clear hours, light pollution or distance.
+// which is behind them by clear hours or by distance.
 func TestNightSearchKeepsTheBestSite(t *testing.T) {
 	now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
 	night := stars.NightDay(now.Add(8 * time.Hour))
@@ -106,7 +109,7 @@ func TestNightSearchKeepsTheBestSite(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sites []nightSite
-			for n := 0; n < 60; n++ {
+			for n := range nightCandidates + 10 {
 				s := tc.crowd
 				s.id, s.zone, s.lat, s.lon, s.fetched = fmt.Sprintf("crowd-%02d", n), "pristine", 57+float64(n)*0.0005, -3.5, now
 				sites = append(sites, s)
@@ -132,34 +135,89 @@ func TestNightSearchKeepsTheBestSite(t *testing.T) {
 	}
 }
 
+// Each of five places is a full 2 km grid: one site and the 20 others within
+// 5 km of it. All sites of a place rank before the sites of the next place. The
+// searches must still reach each place.
+func TestNightSearchReachesEachPlace(t *testing.T) {
+	const lat, lon = 57.2, -3.6
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) // new moon
+	night := stars.NightDay(now.Add(8 * time.Hour))
+	hours := clockHours(time.Date(2026, 12, 8, 18, 0, 0, 0, time.UTC), 12)
+	const north = 180 / (math.Pi * 6371.0088) // degrees in a kilometre
+	east := north / math.Cos(lat*math.Pi/180)
+	sites := []nightSite{{id: "here", lat: lat, lon: lon, fetched: now}}
+	var want []string
+	for place := range MaxOptions {
+		sin, cos := math.Sincos(2 * math.Pi * float64(place) / MaxOptions)
+		for dx := -2; dx <= 2; dx++ {
+			for dy := -2; dy <= 2; dy++ {
+				if dx*dx+dy*dy > 5 {
+					continue // more than 5 km away
+				}
+				s := nightSite{
+					id:  fmt.Sprintf("place%d%+d%+d", place, dx, dy),
+					lat: lat + (20*cos+2*float64(dy))*north, lon: lon + (20*sin+2*float64(dx))*east,
+					fetched: now, dark: hours[:len(hours)-2*place-1],
+				}
+				if dx == 0 && dy == 0 {
+					s.dark = hours[:len(hours)-2*place]
+					want = append(want, s.id)
+				}
+				sites = append(sites, s)
+			}
+		}
+	}
+	ds := nightSky(t, sites)
+	ids := func(options []NightOption) []string {
+		return siteIDs(options, func(o NightOption) string { return o.SiteID })
+	}
+	for limit := 1; limit <= MaxOptions; limit++ {
+		if options, note := planNights(ds, PlanQuery{Lat: lat, Lon: lon, RadiusKm: 30, Limit: limit}, night, now); !slices.Equal(ids(options), want[:limit]) {
+			t.Errorf("a plan of %d offers %v %q, want %v", limit, ids(options), note, want[:limit])
+		}
+	}
+	if r := checkNight(ds, night, lat, lon, now, nil); r.Verdict != verdict.No || !slices.Equal(ids(r.NearbyNights), want[:2]) {
+		t.Errorf("a check is %s and offers %v, want %v", r.Verdict, ids(r.NearbyNights), want[:2])
+	}
+}
+
 func checkNight(ds *stars.Dataset, night int32, lat, lon float64, now time.Time, screen *warningScreen) CheckResultItem {
 	return (&Service{}).checkNight(ds, checkPlan{item: CheckItem{Activity: ActivityStargaze, Date: dayName(night)}, day: night, lat: lat, lon: lon}, now, screen)
 }
 
-// The best site by the search is the best site by an assessment of each site
-// alone, for any mix of moon, warnings, forecast age and capped hour lists.
+// Invariant: a plan and a check offer what an assessment of each site alone
+// gives, in one order: verdict, dark score, clear-twilight hours without a dark
+// one, distance and ID. The options are 5 km apart. That holds for any mix of
+// moon, warnings, forecast age and capped hour lists.
 func TestNightSearchAgreesWithEachSiteAlone(t *testing.T) {
-	const lat, lon, planKm = 57.2, -3.6, 20
+	const lat, lon, planKm = 57.2, -3.6, 25
 	now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
 	night := stars.NightDay(now.Add(8 * time.Hour))
-	lit := stars.NightMoonLit(night)
 	hours := clockHours(time.Date(2026, 10, 20, 18, 0, 0, 0, time.UTC), 12) // the moon sets between the two halves
 	// A forecast ends 48 hours after its fetch. Two of these ages reach the
 	// morning of the 21st, one ends in the night and one before it.
 	ages := []time.Duration{0, 26 * time.Hour, 34 * time.Hour, 50 * time.Hour}
-	// A result is a verdict, with the dark score for a night that can be offered.
-	type result struct {
-		verdict verdict.Verdict
-		score   float64
+	type alone struct {
+		NightOption
+		score, km float64
+		twilight  int
 	}
-	resultOf := func(o NightOption) result {
-		if o.Verdict != verdict.Go && o.Verdict != verdict.Marginal {
-			return result{o.Verdict, 0}
+	// offered are the IDs of the first few sites that suit.
+	offered := func(ranked []alone, radius float64, limit, worst int) []string {
+		var out []alone
+		for _, a := range ranked {
+			near := func(o alone) bool { return stars.DistanceKm(o.Lat, o.Lon, a.Lat, a.Lon) < 5 }
+			if a.km <= radius && a.Verdict.Rank() <= worst && len(out) < limit && !slices.ContainsFunc(out, near) {
+				out = append(out, a)
+			}
 		}
-		return result{o.Verdict, stars.DarkScore(&stars.NightWindow{ClearDark: o.ClearDark, MoonlessDark: o.MoonlessDark, MoonLit: lit})}
+		return siteIDs(out, func(a alone) string { return a.SiteID })
 	}
-	seen := map[verdict.Verdict]int{}
-	for seed := uint64(1); seed <= 60; seed++ {
+	optionIDs := func(options []NightOption) []string {
+		return siteIDs(options, func(o NightOption) string { return o.SiteID })
+	}
+	seen := map[string]int{}
+	for seed := uint64(1); seed <= 80; seed++ {
 		rng := rand.New(rand.NewPCG(seed, 0))
 		// Each site is in one of four groups that share weather, a warning
 		// region and a forecast. The first two hold most of the sites.
@@ -167,78 +225,165 @@ func TestNightSearchAgreesWithEachSiteAlone(t *testing.T) {
 			region string
 			age    time.Duration
 			clear  [2]float64 // the chance of a clear hour in each half
+			dark   float64    // the chance that a clear hour is dark
 		}
 		var groups [4]group
 		for g := range groups {
-			groups[g] = group{[]string{"gr", "he"}[rng.IntN(2)], ages[rng.IntN(len(ages))], [2]float64{rng.Float64() * rng.Float64(), rng.Float64() * rng.Float64()}}
+			groups[g] = group{
+				[]string{"gr", "he"}[rng.IntN(2)], ages[rng.IntN(len(ages))],
+				[2]float64{rng.Float64() * rng.Float64(), rng.Float64() * rng.Float64()},
+				[]float64{0, 0.85, 1}[rng.IntN(3)],
+			}
 		}
-		sites := make([]nightSite, 300)
-		for n := range sites {
+		centre := []float64{1, 0.2, 0}[rng.IntN(3)] // of the chances, near the point
+		var sites []nightSite
+		for n, id := range rng.Perm(24 * 24) { // a 2 km grid
 			g := groups[min(bits.TrailingZeros32(rng.Uint32()), len(groups)-1)]
 			s := nightSite{
-				id: fmt.Sprintf("s%03d", n), zone: []string{"pristine", "excellent", "rural"}[rng.IntN(3)], region: g.region,
-				lat: lat + (rng.Float64()-0.5)*0.3, lon: lon + (rng.Float64()-0.5)*0.6, fetched: now.Add(-g.age),
+				id: fmt.Sprintf("s%03d", id), zone: []string{"pristine", "excellent", "rural"}[rng.IntN(3)], region: g.region,
+				lat: lat - 0.21 + float64(n/24)*0.018, lon: lon - 0.38 + float64(n%24)*0.0332, fetched: now.Add(-g.age),
+			}
+			chance := 1.0
+			if stars.DistanceKm(lat, lon, s.lat, s.lon) < 12 {
+				chance = centre
 			}
 			for i, h := range hours {
-				if rng.Float64() >= g.clear[2*i/len(hours)] {
+				if rng.Float64() >= chance*g.clear[2*i/len(hours)] {
 					continue
 				}
-				if rng.IntN(6) == 0 {
-					s.twilight = append(s.twilight, h)
-				} else {
+				if rng.Float64() < g.dark {
 					s.dark = append(s.dark, h)
+				} else {
+					s.twilight = append(s.twilight, h)
 				}
 			}
 			if rng.IntN(10) == 0 {
 				s.unlisted = 5
 			}
-			sites[n] = s
+			sites = append(sites, s)
 		}
 		ds := nightSky(t, sites)
 		screen := grampianWarning(now, []string{"", "Yellow", "Amber"}[rng.IntN(3)])
 
-		wantPlan, wantCheck := result{verdict: verdict.No}, result{verdict: verdict.No}
+		var ranked []alone
 		for i := range ds.Sites {
 			site := &ds.Sites[i]
 			w := ds.Windows(stars.WindowsQuery{SiteID: site.ID, Lat: site.Lat, Lon: site.Lon, RadiusKm: 0.01, Nights: 1, Night: night, Limit: 1, Now: now})
-			o, _ := nightOption(ds, &w[0], night, now, screen, stars.NightAssessmentOptions{OmitMoonAdvice: true})
-			for _, want := range []struct {
-				best   *result
-				radius float64
-			}{{&wantPlan, planKm}, {&wantCheck, siteKm}} {
-				r := resultOf(o)
-				if stars.DistanceKm(lat, lon, o.Lat, o.Lon) <= want.radius && (r.verdict.Rank() < want.best.verdict.Rank() || r.verdict == want.best.verdict && r.score > want.best.score) {
-					*want.best = r
-				}
+			a := alone{NightOption: nightOption(ds, &w[0], night, now, screen), score: stars.DarkScore(&w[0].Nights[0]), km: stars.DistanceKm(lat, lon, site.Lat, site.Lon)}
+			if a.ClearDark == 0 {
+				a.twilight = w[0].ClearTwilight
 			}
+			ranked = append(ranked, a)
 		}
-		seen[wantPlan.verdict]++
+		slices.SortFunc(ranked, func(a, b alone) int {
+			return cmp.Or(
+				cmp.Compare(a.Verdict.Rank(), b.Verdict.Rank()), cmp.Compare(b.score, a.score), cmp.Compare(b.twilight, a.twilight),
+				cmp.Compare(a.km, b.km), cmp.Compare(a.SiteID, b.SiteID),
+			)
+		})
 
-		options, note := planNights(ds, PlanQuery{Lat: lat, Lon: lon, RadiusKm: planKm, Limit: 3}, night, now, screen)
-		if wantPlan.verdict == verdict.Go || wantPlan.verdict == verdict.Marginal {
-			if len(options) == 0 || resultOf(options[0]) != wantPlan {
-				t.Fatalf("seed %d: plan offers %+v %q, want %+v", seed, options, note, wantPlan)
+		for _, limit := range []int{1, 3, MaxOptions} {
+			options, _ := planNights(ds, PlanQuery{Lat: lat, Lon: lon, RadiusKm: planKm, Limit: limit}, night, now, screen)
+			if got, want := optionIDs(options), offered(ranked, planKm, limit, verdict.Marginal.Rank()); !slices.Equal(got, want) {
+				t.Fatalf("seed %d: a plan of %d offers %v, want %v", seed, limit, got, want)
 			}
-		} else if len(options) != 0 {
-			t.Fatalf("seed %d: plan offers %+v, want no option: the best is %s", seed, options, wantPlan.verdict)
 		}
-		if r := checkNight(ds, night, lat, lon, now, screen); r.Night == nil || resultOf(r.Night.NightOption) != wantCheck {
-			t.Fatalf("seed %d: check = %s %+v, want %+v", seed, r.Verdict, r.Night, wantCheck)
+		best := ranked[slices.IndexFunc(ranked, func(a alone) bool { return a.km <= 10 })]
+		seen[string(best.Verdict)]++
+		r := checkNight(ds, night, lat, lon, now, screen)
+		if r.Verdict != best.Verdict || r.Night.SiteID != best.SiteID {
+			t.Fatalf("seed %d: a check gives %s at %s, want %s at %s", seed, r.Verdict, r.Night.SiteID, best.Verdict, best.SiteID)
 		}
+		if got, want := optionIDs(r.NearbyNights), offered(ranked, 30, 2, min(best.Verdict.Rank()-1, verdict.Marginal.Rank())); !slices.Equal(got, want) {
+			t.Fatalf("seed %d: a check that is %s offers %v, want %v", seed, best.Verdict, got, want)
+		}
+		seen["alternatives"] += min(len(r.NearbyNights), 1)
 	}
-	for _, v := range []verdict.Verdict{verdict.Go, verdict.Marginal, verdict.Unknown} {
-		if seen[v] < 3 {
-			t.Errorf("too few seeds have a best night of %s: %v", v, seen)
+	for _, kind := range []string{"go", "marginal", "unknown", "alternatives"} {
+		if seen[kind] < 5 {
+			t.Errorf("too few seeds of a kind: %v", seen)
 		}
 	}
 }
 
-func TestMidsummerPlanDoesNotBlameCloud(t *testing.T) {
+func siteIDs[T any](options []T, id func(T) string) []string {
+	var out []string
+	for _, o := range options {
+		out = append(out, id(o))
+	}
+	return out
+}
+
+// The nights of Lerwick do not get dark in June. A plan and a check say so for
+// each day, also after the end of the forecast.
+func TestMidsummerNightsDoNotWaitForTheForecast(t *testing.T) {
+	const why = "The sky does not get dark this night: the sun stays less than 10 degrees below the horizon. Moon illumination"
 	now := time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC)
 	ds := nightSky(t, []nightSite{{id: "lerwick", lat: 60.15, lon: -1.15, fetched: now}})
-	options, note := planNights(ds, PlanQuery{Lat: 60.15, Lon: -1.2, RadiusKm: 30, Limit: 3}, stars.FirstNight(now), now)
-	if len(options) != 0 || strings.Contains(note, "Cloudy") || !strings.Contains(note, "does not get dark") {
-		t.Fatalf("plan = %+v %q", options, note)
+	for ahead := range int32(13) {
+		night := stars.FirstNight(now) + ahead
+		options, note := planNights(ds, PlanQuery{Lat: 60.15, Lon: -1.2, RadiusKm: 30, Limit: 3}, night, now)
+		if len(options) != 0 || !strings.HasPrefix(note, why) {
+			t.Errorf("%s: plan = %+v %q", dayName(night), options, note)
+		}
+		if r := checkNight(ds, night, 60.15, -1.2, now, nil); r.Verdict != verdict.No || !strings.HasPrefix(r.Why, why) {
+			t.Errorf("%s: check = %s %q", dayName(night), r.Verdict, r.Why)
+		}
+	}
+}
+
+type nightSource struct{ ds *stars.Dataset }
+
+func (s nightSource) Current() *stars.Dataset { return s.ds }
+
+// A plan, a check and the light answer agree on a night that never gets dark,
+// however old the forecast of the site is.
+func TestMidsummerNightsNeedNoForecast(t *testing.T) {
+	const why = "The sky does not get dark this night: the sun stays less than 10 degrees below the horizon."
+	now := time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC)
+	lat, lon, date := 60.15, -1.2, "2026-06-23"
+	for _, fetched := range []time.Time{now, now.Add(-49 * time.Hour), now.Add(10 * time.Minute), {}} {
+		ds := nightSky(t, []nightSite{{id: "lerwick", lat: 60.15, lon: -1.15, fetched: fetched}, {id: "far", lat: 55, lon: -4, fetched: now}})
+		if fetched.IsZero() {
+			ds.Sites[0].ForecastFetchedAt = time.Time{}
+		}
+		svc := &Service{Data: nightSource{ds}, Now: func() time.Time { return now }}
+		if r := checkNight(ds, stars.FirstNight(now)+2, lat, lon, now, nil); r.Verdict != verdict.No || !strings.HasPrefix(r.Why, why) {
+			t.Errorf("fetched %s: check = %s %q", fetched, r.Verdict, r.Why)
+		}
+		env, err := svc.Light(LightParams{Lat: &lat, Lon: &lon, From: &date, To: &date})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range env.Data.(LightResult).Nights {
+			if n.Verdict != verdict.No || n.Why != why {
+				t.Errorf("fetched %s: light on %s = %s %q", fetched, n.Night, n.Verdict, n.Why)
+			}
+		}
+	}
+}
+
+// A plan without options gives the reason of its best site. Clear sites that a
+// warning rules out are not cloudy, and neither is a night past the forecast.
+func TestEmptyPlanDoesNotBlameCloud(t *testing.T) {
+	october, may := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC), time.Date(2027, 5, 18, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		now    time.Time
+		ahead  int32
+		lat    float64
+		site   nightSite
+		screen *warningScreen
+		want   string
+	}{
+		{"an amber warning", october, 0, 57, nightSite{id: "clear", region: "gr", lat: 57.01, lon: -1.63, fetched: october, dark: clockHours(time.Date(2026, 10, 21, 1, 0, 0, 0, time.UTC), 4)}, grampianWarning(october, "Amber"), "Amber warning of wind affecting Grampian"},
+		// The point is just south of the edge of the dark, and the site north of it.
+		{"a light night north of the point", may, 4, 59.45, nightSite{id: "fair-isle", lat: 59.53, lon: -1.63, fetched: may}, nil, "The sky does not get dark this night"},
+	} {
+		options, note := planNights(nightSky(t, []nightSite{tc.site}), PlanQuery{Lat: tc.lat, Lon: -1.63, RadiusKm: 30, Limit: 3}, stars.FirstNight(tc.now)+tc.ahead, tc.now, tc.screen)
+		if len(options) != 0 || strings.Contains(note, "Cloudy") || !strings.Contains(note, tc.want) {
+			t.Errorf("%s: plan = %+v %q, want %q", tc.name, options, note, tc.want)
+		}
 	}
 }
 
@@ -247,13 +392,14 @@ func TestMidsummerPlanDoesNotBlameCloud(t *testing.T) {
 func TestUndecidedPlanKeepsTheWarningAtThePoint(t *testing.T) {
 	now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
 	night := stars.NightDay(now.Add(8 * time.Hour))
-	unknown := now.Add(-50 * time.Hour) // a forecast that ends before the night
+	early := now.Add(-38 * time.Hour) // a forecast that ends at 22:00
 	var crowd []nightSite
-	for n := 0; n < 60; n++ {
-		crowd = append(crowd, nightSite{id: fmt.Sprintf("crowd-%02d", n), zone: "pristine", region: "he", lat: 57.05 + float64(n)*0.0005, lon: -3.5, fetched: unknown})
+	for n := range nightCandidates + 10 {
+		crowd = append(crowd, nightSite{id: fmt.Sprintf("crowd-%02d", n), region: "he", lat: 57.05 + float64(n)*0.0005, lon: -3.5, fetched: early, dark: []time.Time{now.Add(8 * time.Hour)}})
 	}
-	point := nightSite{id: "point", zone: "rural", region: "gr", lat: 57.001, lon: -3.5, fetched: unknown}
-	cloudy := nightSite{id: "cloudy", zone: "rural", region: "gr", lat: 57.001, lon: -3.5, fetched: now}
+	point := nightSite{id: "point", region: "gr", lat: 57.001, lon: -3.5, fetched: early}
+	cloudy := nightSite{id: "cloudy", region: "gr", lat: 57.001, lon: -3.5, fetched: now}
+	const words = "Weather uncertain for the rest of the night."
 	const amber = " At site %s, 0.1 km away:\nAmber warning of wind affecting Grampian\n"
 	const unread = " At site %s, 0.1 km away: Met Office warnings unknown: "
 	for _, tc := range []struct {
@@ -261,11 +407,12 @@ func TestUndecidedPlanKeepsTheWarningAtThePoint(t *testing.T) {
 		sites          []nightSite
 		first, warning string
 	}{
-		{"amber", "Amber", append(crowd, point), "Night weather unknown.", fmt.Sprintf(amber, "point")},
-		{"unread feed", "", append(crowd, point), "Night weather unknown.", fmt.Sprintf(unread, "point")},
-		{"yellow does not decide a night", "Yellow", append(crowd, point), "Night weather unknown.", ""},
-		{"no unknown site but the point", "", []nightSite{point}, "Night weather unknown. ", ""},
-		{"cloudy at the point", "Amber", append(crowd[:3:3], cloudy), "At site crowd-00, 5.6 km away: Night weather unknown.", fmt.Sprintf(amber, "cloudy")},
+		{"amber past the shortlist", "Amber", append(crowd, point), words, fmt.Sprintf(amber, "point")},
+		{"amber", "Amber", append(crowd[:3:3], point), "At site crowd-00, 5.6 km away: " + words, fmt.Sprintf(amber, "point")},
+		{"unread feed", "", append(crowd, point), words, fmt.Sprintf(unread, "point")},
+		{"yellow does not decide a night", "Yellow", append(crowd, point), words, ""},
+		{"no unknown site but the point", "", []nightSite{point}, words + " ", ""},
+		{"cloudy at the point", "Amber", append(crowd[:3:3], cloudy), "At site crowd-00, 5.6 km away: " + words, fmt.Sprintf(amber, "cloudy")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			options, note := planNights(nightSky(t, tc.sites), PlanQuery{Lat: 57, Lon: -3.5, RadiusKm: 30, Limit: 3}, night, now, grampianWarning(now, tc.severity))

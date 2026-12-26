@@ -109,7 +109,7 @@ var Tools = []Tool{
 		Title: "Check a Scottish outdoor plan",
 		Description: "Check whether a plan is on: a named walk on a date, or stargazing at a place on a night, or several at once (a walk then stargazing the same day). " +
 			"Use this when someone already has a plan: is Ben Nevis on for Saturday, if not Saturday then when, does a walk in Glencoe then stargazing on Rannoch Moor work on Friday. " +
-			"For each item it returns a verdict (go, marginal, no, or unknown beyond the hourly forecast, about two and a half days ahead) with a one-line why, " +
+			"For each item it returns a verdict (go, marginal, no, or unknown while the hourly forecast, about two and a half days ahead, cannot decide it) with a one-line why, " +
 			"the timing (for a walk: its slot hour by hour with rain, wind, temperature, cloud, low cloud and fog, the window to start in, sunrise and sunset; for a night: the clear window at the best dark-sky site near the point and the moon; clear_sky_odds is that month's historical share of clear dark hours), " +
 			"the other forecast days that suit it, and better options nearby the same day (for a walk, walks of similar length). " +
 			"Walks are found by walk_name (words from the Walkhighlands name, for example \"Ben Nevis\") or walk_id from plan; match_note says when a misspelt word was corrected or several walks match equally, and also_matched lists others. " +

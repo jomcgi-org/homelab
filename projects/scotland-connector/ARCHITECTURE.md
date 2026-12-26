@@ -18,7 +18,7 @@ tool can be implemented by returning a single cached R2 object.
 
 Factory adds a tunnel round trip on cache misses. Its pods load snapshots
 before readiness and conditionally refresh in the background. The representative
-warm plans below took 0.9–5 ms and a ten-item check took 2 ms, excluding network
+warm plans below took 5 and 48 ms and a ten-item check took 2 ms, excluding network
 latency. No end-to-end Worker latency has been measured. At low traffic there
 is no query that warrants moving these datasets into Postgres.
 
@@ -342,10 +342,10 @@ because about half of the sites are newer.
 Distances use a mid-latitude equirectangular approximation with
 precomputed cosines, which within the 100 km cap is well under 0.1 km from
 haversine. Over a grid three times the real site density and 3000 walks
-(`internal/connector/bench_test.go`), on one core, a default plan (30 km,
-three days) takes about 0.9 ms, the widest (100 km, seven days, five options
-each) about 5 ms and a ten-item check about 2 ms. A plan ranks walks on their
-verdict alone and builds the full answer only for the ones it returns.
+(`internal/connector/bench_test.go`), on one core of a hosted runner (AMD EPYC),
+a default plan (30 km, three days) takes about 5 ms, the widest (100 km, seven
+days, five options each) about 48 ms and a ten-item check about 2 ms. A plan ranks
+walks on their verdict and builds the full answer only for the ones it returns.
 
 The walk-name fallback keeps the existing ten-item `BenchmarkCheck` workload
 on the prefix-match path. Five alternating runs on the same i5-12500T host
@@ -390,8 +390,8 @@ flowchart TD
 An object that the connector cannot use stays unusable, because its name holds its
 digest. Each fallback logs `loading capped stars snapshot`. On the public object, a
 night past the last listed hour of a capped site is `unknown` unless it is already
-a go. More hours do not extend a horizon: the coverage of a site still ends 48
-hours after its own fetch.
+a go or never gets dark. More hours do not extend a horizon: the coverage of a site
+still ends 48 hours after its own fetch.
 
 The writer refuses a full object above 64 MiB, the most that the connector reads.
 As after a failed upload, that run publishes nothing and the last generation stays.
@@ -531,12 +531,13 @@ and shared across sites. Each night reports the lit fraction and
 moonless clear-dark hours. A night's dark score weighs each clear-dark hour
 by the moon: a moonless hour counts 1 and a moonlit one 1 minus the lit
 fraction, so a long night under a thin crescent still beats one moonless
-hour. A score of 3 is a go. The parser marks the moonless hours, and a search
-ranks each site in range by its verdict, warnings included, then by its dark
-score, before it keeps the best 50. `internal/astro` also gives sunrise and
-sunset, the times at which that sun is 0.833 degrees below the horizon, for
-every plan day and check item. A test holds them to the published times of the
-US Naval Observatory.
+hour. A score of 3 is a go. The parser marks the moonless hours. A search ranks
+each site in range by its verdict, warnings included, then by its dark score, then
+by its distance. Among sites without a clear-dark hour, the hours of clear twilight
+count before the distance. It keeps the first 85, which on the 2 km grid is enough
+for five options 5 km apart. `internal/astro` also gives sunrise and sunset, the
+times at which that sun is 0.833 degrees below the horizon, for every plan day and
+check item. A test holds them to the published times of the US Naval Observatory.
 
 **Why.** Moonlight decides a stargazing night as much as cloud, and a
 computed moon needs no data source or licence.

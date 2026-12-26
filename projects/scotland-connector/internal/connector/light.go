@@ -525,7 +525,9 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 				a := ds.AssessNight(site, &ws[0].Nights[0], night, now.UTC().Truncate(time.Hour), ws[0].Climate, stars.NightAssessmentOptions{OmitMoonAdvice: true})
 				n.Verdict, n.Coverage, n.Why = a.Verdict, a.Coverage, a.Why
 			}
-			if site.ForecastFetchedAt.IsZero() || site.ForecastFetchedAt.After(now) || !site.Horizon(ds.HourlyUntil).After(now) {
+			// A night that never gets dark is a no without a forecast.
+			stale := site.ForecastFetchedAt.IsZero() || site.ForecastFetchedAt.After(now) || !site.Horizon(ds.HourlyUntil).After(now)
+			if stale && stars.GetsDark(night, site.Lat, site.Lon) {
 				n.Verdict, n.Coverage, n.Why = verdict.Unknown, stars.CoverageNone, "Missing, future-dated or expired site forecast."
 			}
 		}
@@ -554,5 +556,5 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 	if site != nil && !site.ForecastFetchedAt.IsZero() && !site.ForecastFetchedAt.After(now) && site.Horizon(ds.HourlyUntil).After(now) {
 		freshness = "fresh"
 	}
-	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag("light-v7", meta.DataVersion, meta.AsOf, freshness, canonical(query)), Results: len(res.Days)}, nil
+	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag("light-v8", meta.DataVersion, meta.AsOf, freshness, canonical(query)), Results: len(res.Days)}, nil
 }

@@ -19,8 +19,8 @@ time.
 MET Norway's forecast is hourly for about two and a half days, and the
 connector counts 48 hours from each fetch as hourly. Days further out, up to
 13 days ahead, come back **unknown**; for nights the `why` quotes how often
-the site has been clear in that month. A plan lists only go and marginal
-options. Plan data includes `hourly_until`, the latest UTC cutoff among the requested datasets (null if unavailable). Individual locations may end earlier. A day with none says why in `walk_note` or `stargazing_note`.
+the site has been clear in that month. A night that never gets dark is **no** on
+each of these days. A plan lists only go and marginal options. Plan data includes `hourly_until`, the latest UTC cutoff among the requested datasets (null if unavailable). Individual locations may end earlier. A day with none says why in `walk_note` or `stargazing_note`.
 
 ## Walks
 
@@ -289,23 +289,25 @@ counts 1, a moonlit one 1 minus the moon's lit fraction.
   few clear-dark hours, or a bright moon.
 - **no** when it is cloudy all night, or when the sun stays less than 10
   degrees below the horizon, as it does in the north around midsummer. `why`
-  says which.
+  says which. The second does not wait for the forecast.
 - **unknown** when the hourly forecast ends before the night does and what is
   forecast is not already a go.
 
 An answer counts every clear hour up to 48 hours after the fetch of a site. When
 the full snapshot is not available, it uses the public one, which lists at most
 the first 25 clear hours of a site. A night past the end of such a list is
-**unknown** unless it is already a go: its later hours were left out of the
-snapshot, not forecast cloudy.
+**unknown** unless it is already a go or never gets dark: its later hours were left
+out of the snapshot, not forecast cloudy.
 
 `clear_from` and `clear_until` bound the night's clear-dark hours (its
 clear-twilight hours when none is dark), which may have gaps.
 
-**In a plan**, sites within `radius_km` are ranked by verdict, then dark
-score, then distance, and kept at least 5 km apart. **In a check**, the
-answer is the best site within 10 km of the point, widening to 30 km with a
-`site_note` when none is that close.
+Sites are ranked by verdict, then dark score, then distance. Among sites
+without a clear-dark hour, as at midsummer, more clear-twilight hours come
+before distance. **In a plan**, the options are the first sites within
+`radius_km`, at least 5 km apart. **In a check**, the answer is the first site
+within 10 km of the point, widening to 30 km with a `site_note` when none is
+that close.
 
 **Clear-sky odds** are the share of dark hours that were clear in that
 calendar month over the Copernicus CERRA reanalysis record.
