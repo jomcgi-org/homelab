@@ -29,7 +29,6 @@ js_run_binary(
     chdir = package_name(),
     tool = ":build",
     visibility = [
-        "//projects/factory/discord/artifacts:__pkg__",
         "//projects/factory/discord/gate:__pkg__",
         "//projects/live-app:__pkg__",
     ],
