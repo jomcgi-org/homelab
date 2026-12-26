@@ -112,10 +112,14 @@ listener accepts unverified bearer tokens
 (`projects/factory/ARCHITECTURE.md` finding 5).
 
 The publisher writes an object again when its listed ETag is not the MD5 of
-its content, and logs `has the wrong ETag` with its key. A site refresh fails
-on such an object, so the sites keep their last copy. A cache can hold the
-wrong content for one year: purge the URLs of that key on each host. The list
-cannot show a data block that Garage lost, because the ETag stays.
+its content, and logs `has the wrong ETag` with its key. It also does this
+when a published object changed after the last manifest, and logs `changed
+after the last manifest`. When it has no last manifest to compare with, it
+logs `the last manifest is absent` or `the last manifest is not a manifest`.
+A site refresh fails on an object with other content, so the sites keep their
+last copy. A cache can hold the wrong content for one year: purge the URLs of
+that key on each host. The list cannot show a data block that Garage lost,
+because the ETag stays.
 
 The publisher reads kagent session text through the connector store and
 publishes it by default
@@ -206,8 +210,21 @@ To roll back the publisher, lower `targetRevision` in
 current connector views. Do not go below chart 0.19.34. An older publisher
 deletes an object in the cycle that drops it when that object was written at
 least 24 hours ago. The current publisher writes an unchanged object once,
-so most live objects are that old. After a rollback, the first cycle writes
-every object again.
+so most live objects are that old.
+
+Before the pin goes down to a chart whose publisher is older than HOME-2717,
+one cycle of the current publisher must complete, and no other cycle may start
+after it. A cycle that stopped can leave the mark of a drop on a live payload,
+and only the current publisher clears it. The operator does these steps:
+
+1. Do steps 1 to 3 of the write by hand below.
+2. Go to step 5 if the newest Job of the CronJob shows Complete, that Job wrote
+   the `generatedAt` of the manifest, and no person put a manifest back.
+3. Read the metadata of each object that the manifest names.
+4. Put each object that has `dropped` again, with the same body, the content
+   type `application/json` and no metadata.
+5. Lower the pin, and wait until Argo CD shows the new revision as Synced.
+6. Set `suspend` to `false`.
 
 Never start a Job, and never write an object or a manifest to the bucket,
 while a cycle can run. This rule holds at all times. The operator does each
@@ -282,10 +299,11 @@ The publisher withdraws whole issues, with all their sessions.
    after the first manifest that drops it, also when a cycle stops at any
    write, and after an outage. The next
    mirror sync removes them from R2. For an urgent takedown, have the bucket
-   operator remove the affected, unreferenced Garage keys immediately and
-   confirm the deletions reach R2. Use authenticated listings of both buckets.
-   Preserve objects still referenced by a current snapshot and resolve any
-   remaining reference before deletion.
+   operator remove the affected, unreferenced Garage keys with the steps for a
+   write by hand ([rollout order](#rollout-order)): suspend, wait, check,
+   remove, resume. Confirm the deletions reach R2. Use authenticated listings
+   of both buckets. Preserve objects still referenced by a current snapshot and
+   resolve any remaining reference before deletion.
 6. After origin removal and preview redeployment, have the Cloudflare zone
    operator purge the exact old object URLs and manifest URLs on both hosts.
    The mirror gives immutable objects a one-year cache lifetime. Check each
