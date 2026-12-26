@@ -24,6 +24,14 @@ const onOpen: UnitsProps["onOpen"] = (id, link) => {
   opened.push([id, link.textContent]);
 };
 
+/** What a unit plot said that the reader holds. */
+const holds: (string | undefined)[] = [];
+/** The props of a unit plot, as a test can send them to the page. */
+type Sent = Omit<UnitsProps, "links"> & {
+  opens?: boolean;
+  links?: [id: string, names: string[]][];
+};
+
 let root: Root | undefined;
 const place = () => document.querySelector("main") as HTMLElement;
 const show = (page: React.ReactNode) => {
@@ -39,8 +47,16 @@ const live = {
   opened,
   /** Makes a list before a test takes the time of its plot. */
   makeList: (count: number) => unitList(count).length,
-  units: ({ opens, ...props }: UnitsProps & { opens?: boolean }) =>
-    show(<Units {...props} onOpen={opens ? onOpen : undefined} />),
+  holds,
+  units: ({ opens, links, ...props }: Sent) =>
+    show(
+      <Units
+        {...props}
+        links={links && new Map(links)}
+        onHold={(id) => holds.push(id)}
+        onOpen={opens ? onOpen : undefined}
+      />,
+    ),
   hydrateUnits: (props: UnitsProps) => {
     root = hydrateRoot(place(), <Units {...props} />);
   },

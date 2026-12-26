@@ -2,7 +2,12 @@
 // does for a mouse, a finger and the keys.
 import { renderToString } from "react-dom/server";
 import { expect, test } from "vitest";
-import { drawnUnits, unitGrid, unitItems } from "../../kit/test/units-page.mjs";
+import {
+  drawnUnits,
+  linksOf,
+  unitGrid,
+  unitItems,
+} from "../../kit/test/units-page.mjs";
 import {
   APP,
   finger,
@@ -14,11 +19,11 @@ import {
   type Theme,
 } from "./browser.ts";
 import type { Live } from "./live.tsx";
-import { Units, type UnitsProps } from "./parts.tsx";
+import { Units } from "./parts.tsx";
 
 declare const live: Live;
 type Page = Awaited<ReturnType<typeof openPage>>;
-type Props = UnitsProps & { opens?: boolean };
+type Props = Parameters<Live["units"]>[0];
 
 const close = (page: Page) => page.context().close();
 
@@ -155,6 +160,282 @@ test.each([
     await close(page);
   },
 );
+
+/** The links of an item to `count` other items, by their ids. */
+const linksFrom = (items: typeof LIST, at: number, count: number) =>
+  linksOf(items, at, count).map((i) => items[i]!.id);
+
+test.each([
+  { count: 1367, width: 390, most: 260, many: 1 },
+  { count: 1367, width: 1360, most: 130, many: 12 },
+  { count: 1367, width: 390, most: 130, dense: true, many: 40 },
+])(
+  "a thread is the markup of the kit: $many links, $width px, dense: $dense",
+  async ({ count, width, most, dense, many }) => {
+    const items = unitItems(count);
+    const at = count - 30;
+    const own = items[at]!.id;
+    const props = { count, dense };
+    const page = await pageWith({ ...props, links: [] }, { width });
+    await page.evaluate(() =>
+      document.querySelector<HTMLElement>("summary")!.click(),
+    );
+    const room = await page
+      .locator(".chart")
+      .evaluate((chart) => chart.clientWidth);
+    const base = { width: room, most, dense, links: [] };
+    const compare = async (now: object) =>
+      expect(
+        await differenceFrom(page, drawnUnits(items, { ...base, ...now })),
+      ).toBe("");
+    const give = (links: [string, string[]][]) =>
+      page.evaluate((given) => live.units(given), { ...props, links });
+    await compare({});
+    const { x, y } = await placeOf(page, at, count);
+    await page.mouse.move(x, y);
+    await compare({ at });
+    const links = linksOf(items, at, many);
+    const names = linksFrom(items, at, many);
+    // A name of no item, and the item itself, are no links.
+    await give([[own, [...names, "JOB-0", own]]]);
+    await compare({ at, links });
+    await page.mouse.down();
+    await page.mouse.up();
+    await compare({ at, links, held: true });
+    // The other items give the same links.
+    await give(names.map((name) => [name, [own]]));
+    await compare({ at, links, held: true });
+    await close(page);
+  },
+);
+
+/** The thread that the plot shows. */
+const threadOf = (page: Page) =>
+  page.evaluate(() => {
+    const own = document.querySelector(".chart") as HTMLElement;
+    const seen = (selector: string) =>
+      [...own.querySelectorAll<HTMLElement>(selector)].filter(
+        (each) => getComputedStyle(each.parentElement!).opacity !== "0",
+      );
+    const [, count] = own.querySelectorAll("[role=status]");
+    return {
+      lines: seen(".unit-line").length,
+      faint: own.querySelector(".chart-marks")!.hasAttribute("data-thread"),
+      row: seen(".unit-links button").map(({ textContent }) => textContent),
+      said: count?.textContent ?? "",
+      elements: own.querySelectorAll("*").length,
+      high: own.offsetHeight,
+      top: scrollY,
+    };
+  });
+const NONE = { lines: 0, faint: false, row: [], said: "" };
+
+test("links that come after the hold draw, and the page does not move", async () => {
+  for (const width of [390, 1360]) {
+    const { page, move, click } = await plotOf({ links: [] }, { width });
+    const give = (links: [string, string[]][]) =>
+      page.evaluate((given) => live.units(given), { count: COUNT, links });
+    const rest = await threadOf(page);
+    await move(700);
+    expect(await page.evaluate(() => live.holds), "a peek").toEqual([]);
+    await click(700);
+    expect(await page.evaluate(() => live.holds)).toEqual([idOf(700)]);
+    const { high, top } = rest;
+    expect(await threadOf(page)).toMatchObject({ ...NONE, high, top });
+    await give([[idOf(700), linksFrom(LIST, 700, 3)]]);
+    const three = await threadOf(page);
+    expect(three).toMatchObject({
+      ...{ lines: 3, faint: true, said: "3 linked issues", high, top },
+      // The order of the list, and not that of the app.
+      row: linksOf(LIST, 700, 3)
+        .sort((a, b) => a - b)
+        .map(idOf),
+    });
+    expect((await readerOf(page)).said, "the item is said once").not.toContain(
+      "linked",
+    );
+    await give([[idOf(700), linksFrom(LIST, 700, 40)]]);
+    const forty = await threadOf(page);
+    expect(forty).toMatchObject({
+      ...{ lines: 12, faint: true, said: "40 linked issues", high, top },
+    });
+    expect(await page.locator(".unit-answer > .unit-mark").innerText()).toMatch(
+      /12 of 40 linked$/,
+    );
+    // Nine more lines and nine more buttons, and some for the states.
+    expect(forty.elements - three.elements).toBeLessThan(24);
+
+    await page.keyboard.press("Escape");
+    expect(await threadOf(page)).toMatchObject({ ...NONE, high, top });
+    expect(await page.evaluate(() => live.holds)).toEqual([
+      idOf(700),
+      undefined,
+    ]);
+    await close(page);
+  }
+});
+
+test("a button of the row holds its item, and the grid stays quiet until its links come", async () => {
+  const names = linksFrom(LIST, 700, 2);
+  const [first] = linksOf(LIST, 700, 2);
+  const links: [string, string[]][] = [[idOf(700), names]];
+  const { page, click } = await plotOf({ links });
+  await click(700);
+  const button = page.getByRole("button", { name: new RegExp(names[0]!) });
+  // The app takes the old links away and reads the new ones.
+  await button.focus();
+  await page.keyboard.press("Enter");
+  expect(await readerOf(page)).toMatchObject({
+    state: "hold",
+    id: idOf(first!),
+    focus: "plot",
+  });
+  const give = (links: [string, string[]][]) =>
+    page.evaluate((given) => live.units(given), { count: COUNT, links });
+  await give([]);
+  expect(await threadOf(page)).toMatchObject({ ...NONE, faint: true });
+  await give([[idOf(first!), []]]);
+  expect(await threadOf(page)).toMatchObject(NONE);
+  // A hold with no thread before it starts at full strength.
+  await give([]);
+  expect(await threadOf(page)).toMatchObject(NONE);
+  await close(page);
+});
+
+test("the Tab key goes to each button of the row, and Escape goes back to the plot", async () => {
+  const names = linksFrom(LIST, 700, 12);
+  const { page, click } = await plotOf({ links: [[idOf(700), names]] });
+  await click(700);
+  await page.locator(".unit-answer a").focus();
+  const row = await threadOf(page).then((thread) => thread.row);
+  for (const name of row) {
+    await page.keyboard.press("Tab");
+    const { focus, isIn } = await page.evaluate(() => {
+      const own = document.activeElement!.getBoundingClientRect();
+      const view = document
+        .querySelector(".unit-links")!
+        .getBoundingClientRect();
+      return {
+        focus: document.activeElement!.getAttribute("aria-label"),
+        isIn: own.left >= view.left - 1 && own.right <= view.right + 1,
+      };
+    });
+    expect(focus).toMatch(new RegExp(`^${name}, [A-Z]`));
+    expect(isIn, `${name} is in the row`).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  expect(await readerOf(page)).toMatchObject({ state: "rest", focus: "plot" });
+  await close(page);
+});
+
+test("a long row opens with the item itself in its middle", async () => {
+  const { page, click } = await plotOf({
+    links: [[idOf(700), linksFrom(LIST, 700, 12)]],
+  });
+  await click(700);
+  const off = await page.evaluate(() => {
+    const middle = (selector: string) => {
+      const { left, width } = document
+        .querySelector(selector)!
+        .getBoundingClientRect();
+      return left + width / 2;
+    };
+    return middle(".unit-links > span") - middle(".unit-links");
+  });
+  expect(Math.abs(off)).toBeLessThan(2);
+  await close(page);
+});
+
+test("a line to a square out of view ends at the edge of the view", async () => {
+  const count = 2500;
+  const items = unitItems(count);
+  const at = count - 40;
+  const links: [string, string[]][] = [
+    [items[at]!.id, [items[3]!.id, items[count - 200]!.id]],
+  ];
+  const page = await pageWith({ count, links });
+  const { x, y } = await placeOf(page, at, count);
+  await page.mouse.move(x, y);
+  const { left } = await viewOf(page);
+  await page.mouse.down();
+  await page.mouse.up();
+  expect((await viewOf(page)).left, "a hold does not scroll").toBe(left);
+  expect(
+    await page.evaluate(() => ({
+      clipped: getComputedStyle(document.querySelector(".unit-view")!)
+        .overflowX,
+      side: document.documentElement.scrollWidth - innerWidth,
+    })),
+  ).toEqual({ clipped: "auto", side: 0 });
+  // A press in the row does.
+  await page
+    .getByRole("button", { name: new RegExp(`^${items[3]!.id},`) })
+    .click();
+  expect(await viewOf(page)).toMatchObject({ left: 0, isIn: true });
+  await close(page);
+});
+
+test("the lines of a hold draw once, and a release fades them", async () => {
+  const links: [string, string[]][] = [[idOf(700), linksFrom(LIST, 700, 3)]];
+  for (const [level, name, time] of [
+    ["quiet", "unit-fade", 120],
+    ["plotted", "unit-draw", 240],
+  ] as const) {
+    const { page, move, click } = await plotOf(
+      { links, level },
+      { motion: true },
+    );
+    // The first press ends the draw of the grid.
+    await click(20);
+    await click(20);
+    await move(700);
+    const movesOf = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll(".unit-line")]
+          .flatMap((line) => line.getAnimations())
+          .map((each) => [
+            (each as CSSAnimation).animationName,
+            each.effect!.getTiming().duration,
+          ]),
+      );
+    expect(await movesOf(), "a peek").toEqual([]);
+    // A line that has ended has no animation, so a slow clock keeps them.
+    const rows = await page.evaluate(() => {
+      const plot = document.querySelector(".chart-plot")!;
+      const svg = document.querySelector(".chart-svg")!.getBoundingClientRect();
+      const ring = document.querySelector(".unit-now")!.getBoundingClientRect();
+      const at = {
+        ...{ bubbles: true, isPrimary: true, pointerType: "mouse" },
+        ...{ pointerId: 1, clientX: ring.left + ring.width / 2 },
+        clientY: Math.max(svg.top, ring.top + ring.height / 2),
+      };
+      return new Promise<unknown[]>((done) => {
+        const eye = new MutationObserver(() => {
+          const lines = [
+            ...document.querySelectorAll(".chart-lines[data-held] > *"),
+          ];
+          if (!lines.length) return;
+          eye.disconnect();
+          done(
+            lines
+              .flatMap((line) => line.getAnimations())
+              .map((each) => [
+                (each as CSSAnimation).animationName,
+                each.effect!.getTiming().duration,
+              ]),
+          );
+        });
+        eye.observe(plot, { childList: true, subtree: true });
+        for (const type of ["pointerdown", "pointerup"])
+          plot.dispatchEvent(new PointerEvent(type, at));
+      });
+    });
+    expect(rows).toEqual(Array.from({ length: 3 }, () => [name, time]));
+    await page.keyboard.press("Escape");
+    await expect.poll(() => threadOf(page)).toMatchObject(NONE);
+    await close(page);
+  }
+});
 
 test("the script takes over the table and the list of the server", async () => {
   const page = await openPage(
@@ -794,6 +1075,14 @@ for (const [width, theme] of [
       open: { count: COUNT, leads: "open" },
       scrolls: { count: 20000 },
       "open-scrolls": { count: 20000, leads: "open", dense: true },
+      thread: {
+        count: COUNT,
+        links: [[idOf(COUNT - 200), linksFrom(LIST, COUNT - 200, 5)]],
+      },
+      forty: {
+        count: COUNT,
+        links: [[idOf(COUNT - 200), linksFrom(LIST, COUNT - 200, 40)]],
+      },
     })) {
       const page = await pageWith(props, { width, theme });
       const { y: top, height } = (await page

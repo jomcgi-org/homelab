@@ -14,11 +14,11 @@ flowchart LR
 
 ## What belongs here
 
-| Belongs here | Goes elsewhere |
-| --- | --- |
+| Belongs here                                               | Goes elsewhere                                          |
+| ---------------------------------------------------------- | ------------------------------------------------------- |
 | A piece of the kit that Astryx lacks, as a React component | A look, or a change of one: the [kit](../kit/README.md) |
-| The type of what a caller can say, such as the nine states | A theme for Astryx: `astryx/` beside this folder |
-| | A component that only one app needs: that app |
+| The type of what a caller can say, such as the nine states | A theme for Astryx: `astryx/` beside this folder        |
+|                                                            | A component that only one app needs: that app           |
 
 Joe decided on 2026-12-25 that the shared React parts live here
 ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2643#comment-38114)).
@@ -247,6 +247,7 @@ marks and the states are in
 - **`leads`.** With `"shipped"` the shipped work has the leading colour, for a
   story. With `"open"` the open work has it, for a console.
 - **`dense`.** The grid is 130 px high at most, also on a phone.
+- **`links` and `onHold`.** The items that an item names: the next section.
 - **`onOpen`.** It gets the id and the link that the reader pressed. A press with a
   modifier key or the middle button goes to the address, as on each link. With no
   `onOpen` the link is a plain link, and so is each link of the list.
@@ -261,6 +262,55 @@ marks and the states are in
   live region says the held item. It is silent for a peek.
 - **The draw.** One clip draws the grid from the oldest square in 700 ms. In a grid
   that scrolls it draws the part in view.
+
+### The thread
+
+A held item shows its linked items: the look, the bound and the row are in
+[The thread](../kit/README.md#the-thread) of the kit. `links` has the ids that an
+item names, by its id.
+
+An app that knows each link gives them all. An app that must read an item first
+gives them after the hold:
+
+```tsx
+const [links, setLinks] = useState<ReadonlyMap<string, readonly string[]>>(
+  new Map(),
+);
+const held = useRef<string>(undefined);
+
+<UnitPlot
+  {...plot}
+  links={links}
+  onHold={async (id) => {
+    held.current = id;
+    setLinks(new Map());
+    if (id === undefined) return;
+    const names = await readLinks(id);
+    if (held.current === id) setLinks(new Map([[id, names]]));
+  }}
+/>;
+```
+
+```mermaid
+sequenceDiagram
+  participant Reader
+  participant UnitPlot
+  participant App
+  Reader->>UnitPlot: holds JOB-12
+  UnitPlot->>Reader: the ring and the answer, at once
+  UnitPlot->>App: onHold("JOB-12")
+  App->>UnitPlot: links with an entry for JOB-12
+  UnitPlot->>Reader: the lines, the row and the count
+```
+
+- **No entry.** The links are not known yet. The page says nothing about that. An
+  empty list says that the item has no links, so give one also after a failure.
+- **A late answer.** The app drops an answer for an item that the reader holds no
+  more.
+- **`onHold`.** It gets the id at the start of each hold, and `undefined` at a
+  release. A peek does not call it.
+- **The room.** With `links` the answer has room for the row, before and after the
+  links come. With no `links` it has no such room.
 
 ## The draw
 
@@ -294,13 +344,13 @@ function Merges({ weeks }: { weeks: Week[] }) {
 }
 ```
 
-| `data-mark` | The draw |
-| --- | --- |
-| `column` | Grows from its foot, from the left to the right |
-| `row` | Grows from its left end, from the top down |
-| `line` | The pen draws it. A part that starts after the last one goes on with the same line, over the gap |
-| `point` | Grows when the pen gets to it |
-| `value` | Fades in when its column, its row or its place on the line is there |
+| `data-mark` | The draw                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `column`    | Grows from its foot, from the left to the right                                                  |
+| `row`       | Grows from its left end, from the top down                                                       |
+| `line`      | The pen draws it. A part that starts after the last one goes on with the same line, over the gap |
+| `point`     | Grows when the pen gets to it                                                                    |
+| `value`     | Fades in when its column, its row or its place on the line is there                              |
 
 A mark with no name stands from the first frame, such as an axis. Over 100 marks,
 one clip shows them all in 700 ms.
@@ -418,16 +468,16 @@ A part gives its own elements all of their look. The app gives the text, the
 ground and the room around them
 ([What the host gives](../kit/README.md#what-the-host-gives)):
 
-| The app gives | Without it |
-| --- | --- |
-| `container: page / inline-size` on an element around the `Page`, or around a Foot that stands alone | Each part keeps its narrow layout on a wide page |
-| `--section-gap` on an element around a Foot that is not in a `Page` | The Foot has no space above it |
-| `font-family`, `font-size` and `line-height`, and `var(--ink)` on `var(--ground)` | The words have the font and the colour of the app |
-| `img-src data:` in its content policy | A state has no mark |
-| A motion level: `motion` of a `Page` around the `Sheet`, or `data-motion` on `html` | The sheet opens and closes with a cut |
-| `Sheet` inside the element with `container: page / inline-size`, as `Rows` | The copy of the row has the narrow layout on a wide page |
-| A `Page` around the `Sheet`, or `--sheet` on another element around it, such as `"D"` | The bar of the sheet has no letter |
-| The styles of Astryx, when it has them, before the import of this package | A layer that is named later wins, so the reset of Astryx takes the line of a link away |
+| The app gives                                                                                       | Without it                                                                             |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `container: page / inline-size` on an element around the `Page`, or around a Foot that stands alone | Each part keeps its narrow layout on a wide page                                       |
+| `--section-gap` on an element around a Foot that is not in a `Page`                                 | The Foot has no space above it                                                         |
+| `font-family`, `font-size` and `line-height`, and `var(--ink)` on `var(--ground)`                   | The words have the font and the colour of the app                                      |
+| `img-src data:` in its content policy                                                               | A state has no mark                                                                    |
+| A motion level: `motion` of a `Page` around the `Sheet`, or `data-motion` on `html`                 | The sheet opens and closes with a cut                                                  |
+| `Sheet` inside the element with `container: page / inline-size`, as `Rows`                          | The copy of the row has the narrow layout on a wide page                               |
+| A `Page` around the `Sheet`, or `--sheet` on another element around it, such as `"D"`               | The bar of the sheet has no letter                                                     |
+| The styles of Astryx, when it has them, before the import of this package                           | A layer that is named later wins, so the reset of Astryx takes the line of a link away |
 
 A rule of the app with no cascade layer wins over the package. So the app has no
 rule of its own for the classes of the kit in the markup of a part, such as
@@ -467,11 +517,11 @@ rule of its own for the classes of the kit in the markup of a part, such as
 
 `ci test -- //projects/shared/design-system/react/...` runs them on BuildBuddy.
 
-| Target | Fails when |
-| --- | --- |
-| `:test` | The markup, a key or a word differs from the kit, a rule above does not hold, or a Vite app cannot build with the package |
-| `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1360 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure, a meter or a number draws at a wrong time, draws two times, or has other strokes than the kit. A named mark of an app draws at a wrong time. A jump to a chapter does not move the focus. A block arrives after the first arrival. |
-| `:sheet_test` | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property |
-| `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
-| `:style_block_test` | The block differs from the sources of the kit |
-| `:typecheck` | The types are wrong, or a state that does not exist compiles |
+| Target              | Fails when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `:test`             | The markup, a key or a word differs from the kit, a rule above does not hold, or a Vite app cannot build with the package                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `:browser_test`     | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1360 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure, a meter or a number draws at a wrong time, draws two times, or has other strokes than the kit. A named mark of an app draws at a wrong time. A jump to a chapter does not move the focus. A block arrives after the first arrival. |
+| `:sheet_test`       | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `:units_test`       | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `:style_block_test` | The block differs from the sources of the kit                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `:typecheck`        | The types are wrong, or a state that does not exist compiles                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
