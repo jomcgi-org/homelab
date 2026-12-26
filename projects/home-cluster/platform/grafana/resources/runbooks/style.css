@@ -702,7 +702,7 @@
     .grid.two > .figure:has(> .chart) {
       display: grid;
       grid-row: span 3;
-      grid-template-rows: subgrid;
+      grid-template: subgrid / minmax(0, 1fr);
       align-items: start;
     }
     .grid.two .claim {
@@ -710,10 +710,12 @@
     }
     .grid.two > .figure > .chart {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       align-self: stretch;
     }
     .grid.two .chart-plot {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       align-content: center;
     }
   }
