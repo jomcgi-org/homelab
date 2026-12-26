@@ -104,11 +104,26 @@ again. A key that changes in 1Password reaches Authentik in the same way.
 Revert the factory social configuration and wait for the worker to reconcile
 the reverted ConfigMap. Using a local administrator account through the admin
 port-forward, edit **Flows and Stages → Stages → default-authentication-identification**.
-Remove GitHub, Google and Discord from Sources and save. Under **Directory →
+Remove GitHub, Google and Discord from Sources, clear **Passwordless flow** if
+rolling back passkey sign-in, and save. Under **Directory →
 Federation and Social login**, disable each of the three sources. Keeping the
 disabled source records preserves existing account connections. Check that
 the local sign-in page offers password login and the three source redirects
 are unavailable before closing the administrator session.
+
+### Passkey sign-in
+
+`factory-auth.yaml` defines `factory-passkey-authentication`, bound as the
+`passwordless_flow` of `default-authentication-identification`
+(`factory-social.yaml`). Accounts with a registered discoverable passkey can
+select **Use a security key** on the login page without a password or social
+redirect. The validation stage requires WebAuthn user verification
+(`webauthn_user_verification: required`) and sets `not_configured_action: deny`.
+Accounts in any `discord-<server-id>` group are denied by
+`factory-passkey-deny-discord-sync` (fail-closed) so Discord server membership
+sync stays enforced. To roll back, revert the blueprint changes, clear
+**Passwordless flow** on `default-authentication-identification`, and delete
+`factory-passkey-authentication` in the admin UI.
 
 ### Factory social sign-in validation
 

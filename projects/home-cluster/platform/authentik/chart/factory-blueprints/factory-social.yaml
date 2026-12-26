@@ -441,3 +441,5 @@ entries:
         - !KeyOf google
         - !KeyOf discord
       show_source_labels: true
+      passwordless_flow:
+        !Find [authentik_flows.flow, [slug, factory-passkey-authentication]]
