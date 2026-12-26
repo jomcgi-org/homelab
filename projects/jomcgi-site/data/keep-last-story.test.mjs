@@ -319,15 +319,20 @@ const MISFIT =
   "factory: 1 of 5 new objects do not fit the schema of this build " +
   "(story 1), first rule #/definitions/story/additionalProperties: ";
 const before = run({ ...sections(OLD), ...good });
-/** One row in both modes: the release gets `wanted`, and the line ends with `outcome`. */
+/** One row in both modes: the release gets `wanted`, and the line ends with
+ * `outcome`. Returns the two runs. */
 function row(site, wanted, outcome, { next = unknown, now = LIMIT } = {}) {
-  for (const mode of ["sync", "refresh"]) {
+  return ["sync", "refresh"].map((mode) => {
     const after = run({ ...sections(NEW), ...next, ...site }, { mode, now });
     assert.equal(after.status, 20, after.stderr);
     assert.equal(line(after.stderr), MISFIT + outcome);
     assert.deepEqual(factory(after.files), wanted);
-  }
+    return after;
+  });
 }
+const SITE_MANIFEST = `${SITE}/data/factory/manifest.json`;
+const siteReads = ({ asks }) =>
+  asks.filter((address) => address.startsWith(SITE));
 
 test("row 1: a good set is new in a sync and in a refresh", () => {
   for (const mode of ["sync", "refresh"]) {
@@ -382,6 +387,11 @@ test("row 3: a withdrawn name takes the kept story off the site", () => {
       next,
       now: LIMIT + 1,
     });
+    // The names come before the objects: a site that has only its manifest
+    // gives the same result, and the job asks for no object of the site.
+    const site = { [SITE_MANIFEST]: live(before.files)[SITE_MANIFEST] };
+    for (const after of row(site, copyOf(next), outcome(count), { next }))
+      assert.deepEqual(siteReads(after), [SITE_MANIFEST]);
   }
 });
 
@@ -432,14 +442,23 @@ test("row 7: a failed read of the manifest of the site copies the new set", () =
   const next = without(rename("issues", "DEMO-2"));
   const outcome =
     "the read of the snapshot that the site has failed, so copied the new one";
-  for (const [reply, tries] of [
-    [403, 1],
-    [302, 1],
-    [503, 3],
-    ["no answer", 3],
+  const late = "TimeoutError: The operation was aborted due to timeout";
+  for (const [reply, tries, reason] of [
+    [403, 1, "403"],
+    [302, 1, "302"],
+    [503, 3, "503"],
+    ["no answer", 3, late],
   ]) {
     const site = { ...live(before.files), [manifest]: reply };
-    row(site, copyOf(next), outcome, { next });
+    for (const { stderr } of row(site, copyOf(next), outcome, { next }))
+      // The log has one line for each try, with the address and the reason.
+      assert.deepEqual(
+        stderr.split("\n").filter((text) => text.startsWith("GET ")),
+        Array.from(
+          { length: tries },
+          (_, index) => `GET ${manifest}, attempt ${index + 1}: ${reason}`,
+        ),
+      );
     const after = run({ ...sections(NEW), ...next, ...site });
     const { issues } = JSON.parse(after.files["factory/manifest.json"]);
     assert.deepEqual(Object.keys(issues).sort(), ["DEMO-1", "DEMO-9"]);
