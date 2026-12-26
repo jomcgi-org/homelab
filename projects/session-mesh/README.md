@@ -237,6 +237,42 @@ A caller that lost the answer of an admission can settle with `idempotency_key` 
 `ttl_seconds` is optional, from 5 to 3600, and must outlast the provider call.
 The public listener answers 404 for these paths.
 
+### Charge the user of an ingress stream
+
+An application behind the ingress can cause a provider call for the user of its request.
+A service that relays such calls does not have to trust the application, and the mesh does not have to trust the service with the attribution.
+
+```mermaid
+sequenceDiagram
+  participant U as user
+  participant P as ingress proxy
+  participant W as application
+  participant S as relay service
+  U->>P: request
+  P->>W: request with x-mesh-charge-handle
+  W->>S: model call with the same header
+  S->>P: POST /.mesh/meter/admit with charge_handle
+  P-->>S: admission for the user of the open stream
+```
+
+1. List the zone of the relay service in `extensions.meter.chargeHandleAdmitZones`. The list is empty by default.
+2. Verify the runtime identity of the application in the relay service.
+3. Admit with the fields above, but with `charge_handle` in place of `subjects`. Set `actor_uid` to the verified UID of the application.
+
+The control plane builds the subjects from the stream: tenant, atespace, user, actor and actor UID.
+It takes the atespace and the actor from a `runtime_ref` of the form `atespace/actor`.
+It charges a user ID outside the claim alphabet by a digest with the prefix `h_`.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | `charge_handle` is malformed, or the request also has `subjects` |
+| 403 `invalid_charge_handle` | No open stream has the handle, or its tenant or application is another one |
+| 403 `forbidden` | The zone sent no `charge_handle` |
+
+The handle ends with its stream: at the end of the answer, a revocation, or the end of the credential or lease.
+A settlement does not need the stream.
+These zones never get a charge token. Their attempts are separate from those of the mint zones, and neither can settle the other's.
+
 ### Mint charge tokens for an external broker
 
 A service with its own meter client can mint a charge token and call the meter itself.

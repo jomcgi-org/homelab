@@ -719,6 +719,9 @@ exports_files_visibility = ["//projects/home-cluster/platform/t3-ate/syncer/spec
 exports_files = ["state.go", "syncer.go", "t3client.go"]
 exports_files_visibility = ["//projects/home-cluster/platform/t3-ate/syncer/specs:__pkg__"]
 
+[go.packages."projects/roam/broker"]
+test_data = ["//projects/roam/broker/chart:values.yaml"]
+
 [go.packages."projects/scotland-connector/cmd/hikes-writer"]
 test_data_glob = ["testdata/**"]
 

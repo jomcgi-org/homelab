@@ -39,6 +39,52 @@ $$;
 
 REVOKE ALL ON FUNCTION factory_v2.mesh_meter_refill_accounts(timestamptz) FROM PUBLIC;
 
+-- default_user_daily_budget of an atespace account is the daily budget that each
+-- new user below it gets. Zero means that the atespace has no user accounts.
+ALTER TABLE factory_v2.mesh_meter_accounts
+    ADD COLUMN IF NOT EXISTS default_user_daily_budget bigint NOT NULL DEFAULT 0
+        CHECK (default_user_daily_budget >= 0);
+
+-- Open the account of one user below an atespace that has a default user
+-- budget, and report whether the atespace has one. An atespace without a default
+-- gets no user accounts. The meter roles have no INSERT, so they cannot choose
+-- the budget. An account that exists keeps its own budget.
+CREATE OR REPLACE FUNCTION factory_v2.mesh_meter_ensure_user_account(
+    p_tenant text,
+    p_atespace text,
+    p_user text
+) RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = factory_v2, pg_catalog, pg_temp
+AS $$
+DECLARE
+    v_id constant text := '^[A-Za-z0-9_.-]{1,128}$';
+    v_parent text;
+    v_budget bigint;
+BEGIN
+    -- A slash or an equals sign would name another account. NULL is no match.
+    IF (p_tenant ~ v_id AND p_atespace ~ v_id AND p_user ~ v_id) IS NOT TRUE THEN
+        RETURN false;
+    END IF;
+    v_parent := 'tenant=' || p_tenant || '/atespace=' || p_atespace;
+
+    SELECT a.default_user_daily_budget INTO v_budget
+    FROM factory_v2.mesh_meter_accounts a
+    WHERE a.path = v_parent;
+    IF NOT FOUND OR v_budget <= 0 THEN
+        RETURN false;
+    END IF;
+
+    INSERT INTO factory_v2.mesh_meter_accounts (path, funded, daily_budget)
+    VALUES (v_parent || '/user=' || p_user, v_budget, v_budget)
+    ON CONFLICT (path) DO NOTHING;
+    RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION factory_v2.mesh_meter_ensure_user_account(text, text, text) FROM PUBLIC;
+
 -- Claim, request, reservation, event and CPU records share one retention
 -- policy. A reservation has a lease until the FACT-12 close commits.
 CREATE TABLE IF NOT EXISTS factory_v2.mesh_meter_records (
@@ -63,3 +109,4 @@ CREATE INDEX IF NOT EXISTS mesh_meter_retention
 GRANT SELECT, UPDATE (used) ON factory_v2.mesh_meter_accounts TO factory_broker_accounting;
 GRANT SELECT, INSERT, UPDATE, DELETE ON factory_v2.mesh_meter_records TO factory_broker_accounting;
 GRANT EXECUTE ON FUNCTION factory_v2.mesh_meter_refill_accounts(timestamptz) TO factory_broker_accounting;
+GRANT EXECUTE ON FUNCTION factory_v2.mesh_meter_ensure_user_account(text, text, text) TO factory_broker_accounting;

@@ -45,10 +45,12 @@ type bridge struct {
 	store           LedgerStore
 	verifier        *chargeVerifier
 	defaultAtespace string
-	sink            UsageSink
-	now             func() time.Time
-	auth            callers
-	metrics         *meterMetrics
+	// accountOnly lists the atespaces whose calls for a user have no turn grant.
+	accountOnly []string
+	sink        UsageSink
+	now         func() time.Time
+	auth        callers
+	metrics     *meterMetrics
 	// refillTried is the time of the last refill call. Only sweep uses it, and
 	// one goroutine runs every sweep.
 	refillTried time.Time
@@ -72,6 +74,9 @@ type reservation struct {
 	Attempt                       string
 	LastSettlement                []byte
 	Unresolved, Final, Uncertain  bool
+	// AccountOnly marks a call that has no FACT-12 row. The accounts of its
+	// tenant, atespace and user are its only budget.
+	AccountOnly bool
 }
 
 type replay struct {
@@ -153,6 +158,35 @@ func identity(c *chargeClaims, fallback string) (actorjwt.Identity, error) {
 	}
 	id.Subject = "actor/" + id.Atespace + "/" + id.ActorName
 	return id, nil
+}
+
+// accountUser returns the user that pays for a call without a turn grant. It
+// returns an empty user for each call that FACT-12 must reserve: another
+// atespace, or no user to charge.
+func (b *bridge) accountUser(c *chargeClaims, atespace string) (string, error) {
+	if !slices.Contains(b.accountOnly, atespace) {
+		return "", nil
+	}
+	user, found := "", false
+	for _, s := range c.Subjects {
+		if s.Kind != "user" {
+			continue
+		}
+		if found || !opaque(s.ID) {
+			return "", invalidReserve
+		}
+		user, found = s.ID, true
+	}
+	if !found {
+		return "", nil
+	}
+	// The debit must reach exactly the accounts of the tenant, the atespace and
+	// the user. Another order or an extra kind would name other accounts.
+	scope := "tenant=" + c.TenantID + "/atespace=" + atespace
+	if !slices.Equal(prefixes(c), []string{"tenant=" + c.TenantID, scope, scope + "/user=" + user}) {
+		return "", invalidReserve
+	}
+	return user, nil
 }
 
 // A nil result acknowledges delivery. Sinks must deduplicate by UsageEventID
@@ -296,6 +330,10 @@ func (b *bridge) Reserve(ctx context.Context, req *meshv1.ReserveRequest) (*mesh
 	if err != nil {
 		return nil, err
 	}
+	user, err := b.accountUser(token, actor.Atespace)
+	if err != nil {
+		return nil, err
+	}
 	provider := req.CostBasis.CredentialSource
 	if provider == "" {
 		provider = "mesh"
@@ -345,17 +383,26 @@ func (b *bridge) Reserve(ctx context.Context, req *meshv1.ReserveRequest) (*mesh
 		// One FACT-12 slot covers one provider call, even when the broker
 		// asks for a larger bucket. Never let a second attempt use this slot.
 		grant := req.MinUnits
+		if user != "" {
+			if ok, err := tx.ensureUserAccount(token.TenantID, actor.Atespace, user); err != nil {
+				return err
+			} else if !ok {
+				return exhausted
+			}
+		}
 		if err := c.change(tx, 0, grant); err != nil {
 			return err
 		}
 		rid := rand.Text()
-		if err := tx.reserve(rid, actor, provider, req.CostBasis.Model, int64(grant)); err != nil {
-			return err
+		if user == "" {
+			if err := tx.reserve(rid, actor, provider, req.CostBasis.Model, int64(grant)); err != nil {
+				return err
+			}
 		}
 		if b.invalid(token) {
 			return status.Error(codes.Unauthenticated, "expired or revoked charge token")
 		}
-		r := reservation{Token: token, Holder: req.HolderId, Model: req.CostBasis.Model, Epoch: 1, TTL: time.Duration(req.TtlSeconds) * time.Second}
+		r := reservation{Token: token, Holder: req.HolderId, Model: req.CostBasis.Model, Epoch: 1, TTL: time.Duration(req.TtlSeconds) * time.Second, AccountOnly: user != ""}
 		r.renew(b.now())
 		result = &meshv1.ReserveResponse{ReservationId: rid, FencingEpoch: r.Epoch, GrantedUnits: grant, ExpiresAt: timestamppb.New(r.Expires)}
 		r.Original = result
@@ -396,8 +443,10 @@ func (r *reservation) ack() *meshv1.SettleResponse {
 }
 
 func (r *reservation) finish(tx ledgerTx, uncertain bool) error {
-	if err := tx.settle(r.Original.ReservationId, int64(r.Spent), uncertain); err != nil {
-		return err
+	if !r.AccountOnly {
+		if err := tx.settle(r.Original.ReservationId, int64(r.Spent), uncertain); err != nil {
+			return err
+		}
 	}
 	r.Final, r.Uncertain = true, uncertain
 	return nil

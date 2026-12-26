@@ -97,6 +97,9 @@ data:
         {{- with .Values.extensions.meter.chargeTokenMintZones }}
         charge_token_mint_zones: {{ toJson . }}
         {{- end }}
+        {{- with .Values.extensions.meter.chargeHandleAdmitZones }}
+        charge_handle_admit_zones: {{ toJson . }}
+        {{- end }}
     adapters:
       {{- range $name, $adapter := .Values.adapters }}
       {{ $name }}:

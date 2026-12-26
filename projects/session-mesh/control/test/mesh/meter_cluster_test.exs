@@ -1,7 +1,8 @@
 defmodule Mesh.Meter.ClusterTest do
   use ExUnit.Case, async: false
   import Mesh.TestSupport
-  alias Mesh.{Adapter.Stub, Config, Router}
+  alias Mesh.{Adapter.Stub, Config, RouteSync, Router, StreamProxy}
+  alias Mesh.Ingress.Hostname
   alias Mesh.Meter.{Broker, GRPC, Outbox}
 
   @bin System.get_env("METER_ADAPTER_BIN") || System.find_executable("meter-adapter")
@@ -178,6 +179,71 @@ defmodule Mesh.Meter.ClusterTest do
     assert :ok = remote(peer, Broker, :flush_all, [])
   end
 
+  test "a replica finds the charge handle of a stream on another one", %{tmp_dir: dir} do
+    {_, 0} = System.cmd("epmd", ["-daemon"], env: [{"ERL_EPMD_ADDRESS", "127.0.0.1"}])
+
+    # This ledger needs an account for each prefix of the subjects.
+    user_a =
+      "h_" <>
+        String.slice(Base.url_encode64(:crypto.hash(:sha256, "a"), padding: false), 0, 32)
+
+    path =
+      for {kind, id} <- [tenant: "t", atespace: "space", user: user_a, actor: "app", actor_uid: "uid-app"],
+          do: %{kind: kind, id: id}
+
+    {endpoint, _} = ledger(dir, "127.0.0.1:0", for(n <- 1..5, do: Enum.take(path, n)))
+    config = config(endpoint)
+    key = {"test", :crypto.strong_rand_bytes(32)}
+    options = [config: config, initial_policy: policy(), allow_insecure_dist: true, reply_key: key]
+    cookie = :crypto.strong_rand_bytes(24) |> Base.url_encode64() |> String.to_charlist()
+    [a, b, c] = for i <- 1..3, do: peer(i, cookie, dir, options)
+    for {x, y} <- [{a, b}, {b, c}, {a, c}], do: assert(remote(x, Node, :connect, [y.name]))
+    # Only the first replica runs a proxy, so the others give no answer.
+    for {module, extra} <- [{RouteSync, [clustered: false]}, {StreamProxy, [auto_renew: true]}] do
+      args = [module, [config: config, name: module] ++ extra, [name: module]]
+      assert {:ok, _} = remote(a, GenServer, :start, args)
+    end
+
+    route = %{
+      route_id: Hostname.mint_route_id(),
+      shard: "dev",
+      tenant_id: "t",
+      owner_actor_id: "app",
+      owner_actor_uid: "uid-app",
+      owner_zone: "reviewer",
+      activation_id: "first",
+      runtime_ref: "space/app",
+      upstream_url: "http://127.0.0.1:1",
+      interstitial_enabled: false
+    }
+
+    {:ok, route} = remote(a, RouteSync, :put_route, [route, []])
+    # The process that opens a stream owns it, so it must outlive this call.
+    owner = remote(a, :erlang, :spawn, [:timer, :sleep, [:infinity]])
+    open = {:open, route, principal("a", "client"), nil, "handle-1"}
+    remote(a, :erlang, :send, [StreamProxy, {:"$gen_call", {owner, make_ref()}, open}])
+    assert remote(a, StreamProxy, :active_stream_count, []) == 1
+
+    opts = [config: config]
+
+    call = fn id ->
+      call(id)
+      |> Map.delete(:subjects)
+      |> Map.merge(%{charge_handle: "handle-1", actor_uid: "uid-app"})
+    end
+
+    for {p, i} <- Enum.with_index([a, b, c]) do
+      assert {200, %{"handle" => handle}} = post(p, :admit, call.("app-#{i}"), opts, "edge.jwt.sig")
+      settle = %{handle: handle, actual_units: 10}
+      assert {200, _} = post(b, :settle, settle, opts, "edge.jwt.sig")
+    end
+
+    {:ok, _} = remote(a, RouteSync, :revoke_route, ["t", route.route_id, []])
+    assert {403, _} = post(c, :admit, call.("app-4"), opts, "edge.jwt.sig")
+    # A replica that is gone holds no stream.
+    :peer.stop(a.control)
+    assert {403, _} = post(c, :admit, call.("app-5"), opts, "edge.jwt.sig")
+  end
   test "the shared channel connects again after the ledger restarts", %{tmp_dir: dir} do
     {endpoint, _} = ledger(dir)
     keys = start_supervised!({Mesh.Keys, name: nil})
@@ -237,10 +303,10 @@ defmodule Mesh.Meter.ClusterTest do
     }
   end
 
-  defp post(peer, action, body, opts) do
+  defp post(peer, action, body, opts, token \\ "broker.jwt.sig") do
     path = "/.mesh/meter/#{action}"
     conn = remote(peer, Plug.Test, :conn, [:post, path, Jason.encode!(body)])
-    conn = %{conn | req_headers: [{"authorization", "Bearer broker.jwt.sig"}]}
+    conn = %{conn | req_headers: [{"authorization", "Bearer " <> token}]}
     conn = remote(peer, Router, :call, [conn, opts])
     {conn.status, Jason.decode!(conn.resp_body)}
   end
@@ -262,7 +328,13 @@ defmodule Mesh.Meter.ClusterTest do
     {:ok, config} =
       Config.validate(%{
         http: %{enabled: false},
-        extensions: %{meter: %{enabled: true, charge_token_mint_zones: ["broker"]}},
+        extensions: %{
+          meter: %{
+            enabled: true,
+            charge_token_mint_zones: ["broker"],
+            charge_handle_admit_zones: ["edge"]
+          }
+        },
         adapters: %{meter: %{endpoint: endpoint}}
       })
 
@@ -288,20 +360,24 @@ defmodule Mesh.Meter.ClusterTest do
     :ok = remote(peer, Application, :put_env, [:session_mesh, :options, opts, [persistent: true]])
     {:ok, _} = remote(peer, Application, :ensure_all_started, [:session_mesh])
     :ok = remote(peer, Stub, :put_token, [Stub, "broker.jwt.sig", principal("broker", "broker")])
+    :ok = remote(peer, Stub, :put_token, [Stub, "edge.jwt.sig", principal("edge", "edge")])
     peer
   end
 
-  defp ledger(dir, listen \\ "127.0.0.1:0") do
-    account = %{
-      subjects: [%{kind: "tenant", id: "t"}],
-      unit_kind: @cash,
-      balance: 100_000,
-      outstanding_cap: 100_000,
-      strategy: "bucket"
-    }
+  defp ledger(dir, listen \\ "127.0.0.1:0", paths \\ [[%{kind: "tenant", id: "t"}]]) do
+    accounts =
+      for subjects <- paths do
+        %{
+          subjects: subjects,
+          unit_kind: @cash,
+          balance: 100_000,
+          outstanding_cap: 100_000,
+          strategy: "bucket"
+        }
+      end
 
     path = Path.join(dir, "fixture.json")
-    File.write!(path, Jason.encode!(%{accounts: [account]}))
+    File.write!(path, Jason.encode!(%{accounts: accounts}))
 
     port =
       Port.open({:spawn_executable, @bin}, [

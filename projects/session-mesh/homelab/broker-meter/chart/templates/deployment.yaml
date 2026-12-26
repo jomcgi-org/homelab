@@ -54,6 +54,9 @@ spec:
             {{- with .Values.tokenReview.brokerCallers }}
             - {{ printf "--broker-callers=%s" (join "," .) | quote }}
             {{- end }}
+            {{- with .Values.accountOnlyAtespaces }}
+            - {{ printf "--account-only-atespaces=%s" (join "," .) | quote }}
+            {{- end }}
             {{- if .Values.defaultAtespace }}
             - {{ printf "--default-atespace=%s" .Values.defaultAtespace | quote }}
             {{- end }}

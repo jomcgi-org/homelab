@@ -50,6 +50,18 @@ if ! grep -Fq -- '"--broker-callers=one/broker,two/broker"' <<<"$callers"; then
 	exit 1
 fi
 
+# The same holds for the atespaces that need no turn grant.
+if grep -Fq -- '--account-only-atespaces' <<<"$rendered"; then
+	echo 'Default render must not pass --account-only-atespaces' >&2
+	exit 1
+fi
+account_only=$("$helm" template broker-meter "$chart" --namespace session-mesh --set-string "image.digest=$digest" \
+	--set-json 'accountOnlyAtespaces=["one","two"]')
+if ! grep -Fq -- '"--account-only-atespaces=one,two"' <<<"$account_only"; then
+	echo 'Missing account-only atespaces' >&2
+	exit 1
+fi
+
 without_metrics=$("$helm" template broker-meter "$chart" --namespace session-mesh --set-string "image.digest=$digest" \
 	--set metrics.enabled=false)
 if grep -Eq -- '--metrics-listen|9090|name: metrics' <<<"$without_metrics"; then

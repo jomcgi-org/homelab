@@ -32,6 +32,9 @@ tokenReview:
   brokerCallers: []
   kubeTokenExpirationSeconds: 3600
 defaultAtespace: ""
+# Atespaces whose calls need no turn grant when the charge token names a user.
+# The accounts of the tenant, the atespace and the user are then the only budget.
+accountOnlyAtespaces: []
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 65532

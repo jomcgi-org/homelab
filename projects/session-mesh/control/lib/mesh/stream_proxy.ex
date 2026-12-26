@@ -14,6 +14,7 @@ defmodule Mesh.StreamProxy do
 
   @hop ~w(connection keep-alive proxy-authenticate proxy-authorization te trailer transfer-encoding upgrade content-length)
   @handoff_ms 5_000
+  @lookup_ms 5_000
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -53,6 +54,67 @@ defmodule Mesh.StreamProxy do
     else
       _ -> :error
     end
+  end
+
+  @doc """
+  Finds the open stream whose upstream request carried this charge handle, on
+  this node or a connected one. Returns promptly on the first matching peer so
+  a slow peer cannot stall admission. A handle ends with its stream.
+  """
+  @spec lookup_charge_handle(String.t(), keyword()) :: {:ok, map()} | :error
+  def lookup_charge_handle(handle, opts \\ []) do
+    name = server(opts)
+
+    with :error <- local_charge_handle(handle, name) do
+      remote_charge_handle(handle, name, Node.list())
+    end
+  end
+
+  defp remote_charge_handle(_handle, _name, []), do: :error
+
+  defp remote_charge_handle(handle, name, peers) do
+    caller = self()
+    tag = make_ref()
+
+    pids =
+      for peer <- peers do
+        spawn(fn ->
+          reply =
+            try do
+              :erpc.call(peer, __MODULE__, :local_charge_handle, [handle, name], @lookup_ms)
+            catch
+              _, _ -> :error
+            end
+
+          send(caller, {tag, reply})
+        end)
+      end
+
+    try do
+      await_first_handle(tag, length(pids), System.monotonic_time(:millisecond) + @lookup_ms)
+    after
+      Enum.each(pids, &Process.exit(&1, :kill))
+    end
+  end
+
+  defp await_first_handle(_tag, 0, _deadline), do: :error
+
+  defp await_first_handle(tag, pending, deadline) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {^tag, {:ok, stream}} -> {:ok, stream}
+      {^tag, _} -> await_first_handle(tag, pending - 1, deadline)
+    after
+      remaining -> :error
+    end
+  end
+
+  @doc false
+  def local_charge_handle(handle, server) do
+    GenServer.call(server, {:charge_handle, handle}, @lookup_ms)
+  catch
+    :exit, _ -> :error
   end
 
   defp authorized(_, :deny, response, _), do: {:deny, response}
@@ -100,6 +162,8 @@ defmodule Mesh.StreamProxy do
       disabled: false,
       cuts: :ets.new(:terminating_streams, [:private]),
       streams: :ets.new(:active_streams, [:private]),
+      # Charge handle that the upstream received => stream ID.
+      handles: :ets.new(:stream_charge_handles, [:private]),
       grants: %{},
       sync: ref,
       ttl: ttl,
@@ -190,9 +254,26 @@ defmodule Mesh.StreamProxy do
   end
 
   def handle_call({:open, route, principal}, from, state),
-    do: handle_call({:open, route, principal, nil}, from, state)
+    do: handle_call({:open, route, principal, nil, nil}, from, state)
 
-  def handle_call({:open, route, principal, downstream}, {pid, _}, state) do
+  # Revocations arrive in the same mailbox, so a lookup after one misses.
+  # Revalidate current route/policy ownership before returning the handle.
+  def handle_call({:charge_handle, handle}, _, state) do
+    reply =
+      with true <- valid?(state),
+           [{_, id}] <- :ets.lookup(state.handles, handle),
+           [{_, stream}] <- :ets.lookup(state.streams, id),
+           true <- stream.expires_at_ms > wall_time(),
+           true <- allowed?(stream.route, stream.principal, state.opts) do
+        {:ok, %{principal: stream.principal, route: stream.route, stream_id: id}}
+      else
+        _ -> :error
+      end
+
+    {:reply, reply, state}
+  end
+
+  def handle_call({:open, route, principal, downstream, charge_handle}, {pid, _}, state) do
     # Capture the version before authorization so a concurrent reload cannot
     # mark a decision taken on the old snapshot as already rechecked.
     version = Policy.version(state.opts)
@@ -213,6 +294,8 @@ defmodule Mesh.StreamProxy do
           downstream: downstream,
           principal: principal,
           policy_version: version,
+          charge_handle: charge_handle,
+          route: route,
           route_id: route.route_id,
           route_epoch: route.route_epoch,
           activation_id: route.activation_id,
@@ -223,6 +306,7 @@ defmodule Mesh.StreamProxy do
         }
 
         :ets.insert(state.streams, {id, stream})
+        if charge_handle, do: :ets.insert(state.handles, {charge_handle, id})
         {:reply, {:ok, id}, state}
     end
   end
@@ -388,6 +472,7 @@ defmodule Mesh.StreamProxy do
     :ets.insert(state.cuts, {id, reason, started})
     Process.cancel_timer(stream.timer)
     :ets.delete(state.streams, id)
+    :ets.delete(state.handles, stream.charge_handle)
     Process.exit(stream.pid, :kill)
     reset_stream(stream.downstream)
   end
@@ -395,6 +480,7 @@ defmodule Mesh.StreamProxy do
   defp remove(state, id) do
     case :ets.take(state.streams, id) do
       [{_, stream}] ->
+        :ets.delete(state.handles, stream.charge_handle)
         Process.cancel_timer(stream.timer)
         Process.demonitor(id, [:flush])
 
@@ -406,7 +492,11 @@ defmodule Mesh.StreamProxy do
   def proxy_conn(conn, %{route: route, principal: principal} = decision, opts) do
     proxy = GenServer.whereis(server(opts))
 
-    case GenServer.call(proxy, {:open, route, principal, downstream(conn)}) do
+    # sanitize_request/4 makes a new handle each time, so the handle of the grant
+    # is a different one. Register the handle that the upstream receives.
+    [handle] = Headers.values(decision.forwarded_headers, "x-mesh-charge-handle")
+
+    case GenServer.call(proxy, {:open, route, principal, downstream(conn), handle}) do
       {:ok, id} ->
         monitor = Process.monitor(proxy)
 

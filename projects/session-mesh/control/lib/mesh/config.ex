@@ -45,7 +45,8 @@ defmodule Mesh.Config do
                 enabled: false,
                 bucket_pct: 10,
                 outage_fallback_units: 0,
-                charge_token_mint_zones: []
+                charge_token_mint_zones: [],
+                charge_handle_admit_zones: []
               }
             },
             adapters: %{
@@ -226,7 +227,8 @@ defmodule Mesh.Config do
   defp field("extensions.meter.outage_fallback_units", value, _),
     do: check(value, is_integer(value) and value >= 0)
 
-  defp field("extensions.meter.charge_token_mint_zones", zones, _) do
+  defp field("extensions.meter." <> key, zones, _)
+       when key in ["charge_token_mint_zones", "charge_handle_admit_zones"] do
     valid =
       is_list(zones) and Enum.uniq(zones) == zones and
         Enum.all?(zones, &(is_binary(&1) and Regex.match?(~r/\A[A-Za-z0-9_.-]{1,128}\z/, &1)))

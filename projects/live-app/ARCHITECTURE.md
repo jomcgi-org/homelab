@@ -117,14 +117,30 @@ Planned follow-ups (not yet deployed):
 
 ### Step 2: bill the user
 
-The ingress makes one opaque `x-mesh-charge-handle` for each request. The server sends it to `roam-broker` now, with `x-mesh-user`, `x-mesh-route-id` and `traceparent`. `roam-broker` does not read it yet.
+The ingress makes one opaque `x-mesh-charge-handle` for each request. The server sends it to `roam-broker`, with `x-mesh-user`, `x-mesh-route-id` and `traceparent`. The code for the bill is in place, and each switch is off by default in its chart.
 
 ```mermaid
-flowchart LR
-  A[server.mjs] -- "charge handle (now)" --> L["roam-broker"]
-  L -. "mint for the handle (step 2)" .-> C["session-mesh meter"]
-  C -. "mesh-charge+jwt (step 2)" .-> L
-  L -. "Reserve, Settle (step 2)" .-> BM["broker-meter"]
+sequenceDiagram
+  participant A as server.mjs
+  participant L as roam-broker
+  participant C as session-mesh
+  participant BM as broker-meter
+  A->>L: Messages call with the charge handle
+  L->>C: admit(handle, actor UID, estimate)
+  C->>C: find the open stream of the handle
+  C->>BM: Reserve for tenant, live-apps, user
+  C-->>L: admitted, or 402
+  L->>L: OpenRouter call
+  L->>C: settle(cost)
+  C->>BM: Settle
 ```
 
-In step 2 the broker exchanges the handle for a `mesh-charge+jwt` and reserves the spend of that user in `broker-meter`. The app needs no change. The handle never goes to the page: `/_api/me` says only that there is one.
+`session-mesh` finds the user, so neither the app nor `roam-broker` can name another one. `roam-broker` sends the actor UID of the verified actor JWT, and the stream must go to that actor. `broker-meter` makes the budget row of a user at the first call, from `default_user_daily_budget` of the atespace. The app needs no change. The handle never goes to the page: `/_api/me` says only that there is one.
+
+| Order | Switch | Chart |
+| --- | --- | --- |
+| 1 | `accountOnlyAtespaces: [live-apps]` | `broker-meter` |
+| 2 | `extensions.meter.chargeHandleAdmitZones`, with the zone of `roam-broker` | `session-mesh` |
+| 3 | `actorAuth.meter.enabled: true` | `roam-broker` |
+
+Turn them off in the opposite order. `roam-broker` refuses a call without a charge handle from switch 3 on, and `broker-meter` must keep a version with switch 1 until each open lease has ended.

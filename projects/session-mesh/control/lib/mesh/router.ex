@@ -134,15 +134,25 @@ defmodule Mesh.Router do
 
   # The public listener answers 404 for these three paths. See Mesh.Ingress.EnvoyBootstrap.
   post "/.mesh/meter/charge-token" do
-    meter(conn, :session_mesh_meter_charge_tokens_total, &charge_token/3)
+    meter(conn, :session_mesh_meter_charge_tokens_total, &Mint.authorize/2, &charge_token/3)
   end
 
   post "/.mesh/meter/admit" do
-    meter(conn, :session_mesh_meter_admissions_total, &Service.admit/3)
+    meter(
+      conn,
+      :session_mesh_meter_admissions_total,
+      &Mint.authorize_metering/2,
+      &Service.admit/3
+    )
   end
 
   post "/.mesh/meter/settle" do
-    meter(conn, :session_mesh_meter_settlements_total, &Service.settle/3)
+    meter(
+      conn,
+      :session_mesh_meter_settlements_total,
+      &Mint.authorize_metering/2,
+      &Service.settle/3
+    )
   end
 
   match "/.mesh/ext_authz" do
@@ -162,11 +172,11 @@ defmodule Mesh.Router do
   end
 
   # Each meter endpoint serves only the services of the listed zones.
-  defp meter(conn, metric, action) do
+  defp meter(conn, metric, authorize, action) do
     opts = conn.private.mesh
 
     if opts[:config].extensions.meter.enabled do
-      {conn, result, response} = meter_reply(conn, action, opts)
+      {conn, result, response} = meter_reply(conn, authorize, action, opts)
       Metrics.inc(metric, %{result: result}, 1, metrics_table: opts[:metrics_table])
       conn |> put_resp_header("cache-control", "no-store") |> json(response)
     else
@@ -174,10 +184,10 @@ defmodule Mesh.Router do
     end
   end
 
-  defp meter_reply(conn, action, opts) do
+  defp meter_reply(conn, authorize, action, opts) do
     with {:ok, credential} <- service_credential(conn),
          {:ok, principal} <- Runtime.verify_caller(credential, opts),
-         :ok <- Mint.authorize(principal, opts),
+         :ok <- authorize.(principal, opts),
          {:ok, body, conn} <- read_body(conn, length: 65_536),
          {:ok, request} <- Jason.decode(body) do
       {result, response} = action.(principal, request, opts)

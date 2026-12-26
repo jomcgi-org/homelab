@@ -5,6 +5,10 @@ defmodule Mesh.Meter.Mint do
   zones and is empty by default. The token always carries the tenant of the
   verified caller. The caller states every other attribution field, so list
   only zones that belong to trusted services, never a zone of a workload.
+
+  extensions.meter.charge_handle_admit_zones lists the zones that never get a
+  token. Such a caller can only admit a call for the charge handle of an open
+  ingress stream, and Mesh.Meter.Service takes the attribution from that stream.
   """
   alias Mesh.{Audit, Principal}
   alias Mesh.Meter.ChargeToken
@@ -23,10 +27,23 @@ defmodule Mesh.Meter.Mint do
       else: {:error, :forbidden}
   end
 
+  @doc "Allows the zones that may admit and settle calls."
+  @spec authorize_metering(Principal.t(), keyword()) :: :ok | {:error, :forbidden}
+  def authorize_metering(principal, opts) do
+    if principal.zone in opts[:config].extensions.meter.charge_handle_admit_zones,
+      do: :ok,
+      else: authorize(principal, opts)
+  end
+
   @spec mint(Principal.t(), term(), keyword()) :: {:ok, map()} | {:error, atom()}
   def mint(principal, request, opts) do
-    with :ok <- authorize(principal, opts),
-         {:ok, ttl} <- validate(principal, request) do
+    with :ok <- authorize(principal, opts), do: issue(principal, request, opts)
+  end
+
+  @doc false
+  # Only for a request whose attribution the control plane made itself.
+  def issue(principal, request, opts) do
+    with {:ok, ttl} <- validate(principal, request) do
       jti = Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
       exp = System.system_time(:second) + ttl
 

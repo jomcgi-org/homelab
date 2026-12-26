@@ -2,7 +2,8 @@ defmodule Mesh.Meter.ServiceTest do
   use ExUnit.Case, async: true
   import Mesh.TestSupport
   alias Mesh.Adapter.Stub
-  alias Mesh.{Metrics, Router}
+  alias Mesh.{Metrics, RouteSync, Router, StreamProxy}
+  alias Mesh.Ingress.Hostname
   alias Mesh.Meter.{Broker, Outbox}
 
   @moduletag :tmp_dir
@@ -235,7 +236,15 @@ defmodule Mesh.Meter.ServiceTest do
     %{opts: opts} = mesh(Module.concat(__MODULE__, "T#{line}"))
     Stub.put_token(opts[:stub], "broker.jwt.sig", principal("broker", "broker"))
     Stub.put_token(opts[:stub], "other.jwt.sig", principal("foreign-broker", "broker", "other"))
-    meter = %{enabled: true, charge_token_mint_zones: ["broker"]}
+    Stub.put_token(opts[:stub], "edge.jwt.sig", principal("edge", "edge"))
+    Stub.put_token(opts[:stub], "foreign-edge.jwt.sig", principal("edge", "edge", "other"))
+
+    meter = %{
+      enabled: true,
+      charge_token_mint_zones: ["broker"],
+      charge_handle_admit_zones: ["edge"]
+    }
+
     opts = update_in(opts[:config].extensions.meter, &Map.merge(&1, meter))
     ledger = start_supervised!({Ledger, @budget})
     ctx = %{opts: opts, ledger: ledger, dir: dir}
@@ -630,5 +639,213 @@ defmodule Mesh.Meter.ServiceTest do
     copies = for _ <- 1..20, do: Task.async(fn -> post(ctx, :settle, settle) end)
     assert [{200, %{"overage_units" => 100}}] = Enum.uniq(Task.await_many(copies))
     assert %{spent: 1_100, held: 0, reservations: 2, events: [_, _]} = totals(ctx)
+  end
+
+  # An open ingress stream of the user to an actor, as the proxy registers it.
+  defp stream(ctx, handle, user \\ principal("a", "client"), changes \\ %{}) do
+    proxy = ctx.opts[:stream_proxy]
+
+    if !Process.whereis(proxy) do
+      start_supervised!({RouteSync, Keyword.put(ctx.opts, :name, ctx.opts[:route_sync])})
+      start_supervised!({StreamProxy, Keyword.put(ctx.opts, :name, proxy)})
+    end
+
+    route =
+      Map.merge(
+        %{
+          route_id: Hostname.mint_route_id(),
+          shard: "dev",
+          tenant_id: "t",
+          owner_actor_id: "app",
+          owner_actor_uid: "uid-app",
+          owner_zone: "reviewer",
+          activation_id: "w:uid-app:1",
+          runtime_ref: "space/app",
+          upstream_url: "http://127.0.0.1:1",
+          interstitial_enabled: false
+        },
+        changes
+      )
+
+    {:ok, route} = RouteSync.put_route(route, ctx.opts)
+    test = self()
+
+    # A cut kills the process that owns the stream.
+    owner =
+      spawn(fn ->
+        send(test, {:open, GenServer.call(proxy, {:open, route, user, nil, handle})})
+        Process.sleep(:infinity)
+      end)
+
+    on_exit(fn -> Process.exit(owner, :kill) end)
+    assert_receive {:open, {:ok, id}}, 1_000
+    %{id: id, route: route}
+  end
+
+  defp handle_call(changes \\ %{}) do
+    Map.merge(
+      %{
+        charge_handle: "handle-1",
+        actor_uid: "uid-app",
+        activation_id: "uid-app",
+        session_id: "forged-session",
+        trace_id: "trace-1",
+        unit_kind: @cash,
+        estimated_units: 1_000,
+        request_id: "app-1",
+        cost_basis: %{model: "vendor/model", credential_source: "gateway"},
+        ttl_seconds: 3_600
+      },
+      changes
+    )
+  end
+
+  test "a charge handle charges the user and the actor of its stream", ctx do
+    stream(ctx, "handle-1")
+    assert {200, %{"allowed" => true} = one} = post(ctx, :admit, handle_call(), "edge.jwt.sig")
+    assert {_, [attempt]} = journal(ctx)
+
+    digest_a = Base.url_encode64(:crypto.hash(:sha256, "a"), padding: false)
+    user_a = "h_" <> String.slice(digest_a, 0, 32)
+
+    assert attempt.subjects == [
+             %{kind: "tenant", id: "t"},
+             %{kind: "atespace", id: "space"},
+             %{kind: "user", id: user_a},
+             %{kind: "actor", id: "app"},
+             %{kind: "actor_uid", id: "uid-app"}
+           ]
+
+    # The activation of the route has another alphabet, so the next one counts.
+    assert {attempt.actor_uid, attempt.activation_id, attempt.session_id, attempt.trace_id} ==
+             {"uid-app", "uid-app", "app", "trace-1"}
+
+    settle = %{handle: one["handle"], actual_units: 250}
+    assert {200, %{"charged_units" => 250}} = post(ctx, :settle, settle, "edge.jwt.sig")
+    assert %{spent: 250, held: 0} = totals(ctx)
+
+    # A lost answer of the admission leaves only the key.
+    assert {200, _} = post(ctx, :admit, handle_call(%{request_id: "app-2"}), "edge.jwt.sig")
+    settle = %{idempotency_key: "app-2"}
+    assert {200, %{"charged_units" => 0}} = post(ctx, :settle, settle, "edge.jwt.sig")
+    assert %{spent: 250, held: 0} = totals(ctx)
+
+    # The settlement needs no open stream.
+    assert {200, last} = post(ctx, :admit, handle_call(%{request_id: "app-3"}), "edge.jwt.sig")
+    :ok = StreamProxy.expire_lease(ctx.opts[:stream_proxy])
+    settle = %{handle: last["handle"], uncertain: true}
+    assert {200, %{"status" => "uncertain"}} = post(ctx, :settle, settle, "edge.jwt.sig")
+  end
+
+  test "every user ID is hashed consistently without namespace overlap", ctx do
+    id = "first.last@example.test"
+    stream(ctx, "handle-1", principal(id, "client"))
+    assert {200, _} = post(ctx, :admit, handle_call(), "edge.jwt.sig")
+    assert {_, [attempt]} = journal(ctx)
+    digest = Base.url_encode64(:crypto.hash(:sha256, id), padding: false)
+    user = "h_" <> String.slice(digest, 0, 32)
+    assert %{kind: "user", id: user} in attempt.subjects
+
+    # A literal actor_id equal to another user's digest hashes to a distinct ID.
+    stream(ctx, "handle-2", principal(user, "client"))
+    assert {200, _} = post(ctx, :admit, handle_call(%{charge_handle: "handle-2", request_id: "app-2"}), "edge.jwt.sig")
+    assert {_, attempts} = journal(ctx)
+    second = Enum.find(attempts, &(&1.request_id == "app-2"))
+    digest2 = Base.url_encode64(:crypto.hash(:sha256, user), padding: false)
+    user2 = "h_" <> String.slice(digest2, 0, 32)
+    assert user2 != user
+    assert %{kind: "user", id: user2} in second.subjects
+  end
+
+  test "an exhausted budget refuses a call with a charge handle", ctx do
+    stream(ctx, "handle-1")
+    :ok = Ledger.refuse(ctx.ledger, true)
+
+    assert {402, %{"allowed" => false, "reason" => "budget_exceeded"}} =
+             post(ctx, :admit, handle_call(), "edge.jwt.sig")
+  end
+
+  test "a charge handle is refused outside its stream, actor and tenant", ctx do
+    refused = fn changes, token ->
+      assert {403, %{"error" => "invalid_charge_handle"}} =
+               post(ctx, :admit, handle_call(changes), token)
+    end
+
+    # No proxy runs yet.
+    refused.(%{}, "edge.jwt.sig")
+    %{route: route} = stream(ctx, "handle-1")
+    refused.(%{charge_handle: "handle-2"}, "edge.jwt.sig")
+    refused.(%{actor_uid: "uid-other"}, "edge.jwt.sig")
+    refused.(%{actor_uid: nil}, "edge.jwt.sig")
+    refused.(%{}, "foreign-edge.jwt.sig")
+
+    for {ref, i} <- Enum.with_index(["local", "space/app/extra", "space/", "a b/app"]) do
+      stream(ctx, "bad-#{i}", principal("a", "client"), %{runtime_ref: ref})
+      refused.(%{charge_handle: "bad-#{i}"}, "edge.jwt.sig")
+    end
+
+    # The same handle works until the stream ends.
+    assert {200, _} = post(ctx, :admit, handle_call(), "edge.jwt.sig")
+    {:ok, _} = RouteSync.revoke_route("t", route.route_id, ctx.opts)
+    refused.(%{request_id: "app-2"}, "edge.jwt.sig")
+
+    %{id: id} = stream(ctx, "handle-3")
+    :ok = GenServer.call(ctx.opts[:stream_proxy], {:close, id})
+    refused.(%{charge_handle: "handle-3", request_id: "app-3"}, "edge.jwt.sig")
+    assert %{reservations: 1} = totals(ctx)
+  end
+
+  test "a zone for charge handles cannot state who pays or get a token", ctx do
+    stream(ctx, "handle-1")
+    subjects = call().subjects
+    without = Map.delete(handle_call(), :charge_handle)
+
+    for body <- [call(), without, Map.put(without, :subjects, subjects)] do
+      assert {403, %{"error" => "forbidden"}} = post(ctx, :admit, body, "edge.jwt.sig")
+    end
+
+    for token <- ["edge.jwt.sig", "broker.jwt.sig"],
+        {bad, error} <- [
+          {%{subjects: subjects}, "subjects_not_allowed"},
+          {%{subjects: nil}, "subjects_not_allowed"},
+          {%{charge_handle: ""}, "malformed_charge_handle"},
+          {%{charge_handle: nil}, "malformed_charge_handle"},
+          {%{charge_handle: 7}, "malformed_charge_handle"},
+          {%{charge_handle: String.duplicate("a", 129)}, "malformed_charge_handle"}
+        ] do
+      assert {400, %{"error" => ^error}} = post(ctx, :admit, handle_call(bad), token)
+    end
+
+    claims = call() |> Map.take(~w(subjects actor_uid activation_id session_id request_id trace_id)a)
+    claims = Map.put(claims, :limits, [%{unit_kind: @cash, max_units: 1}])
+    assert {403, _} = post(ctx, "charge-token", claims, "edge.jwt.sig")
+    assert {200, _} = post(ctx, "charge-token", claims)
+    assert {403, _} = post(ctx, :admit, handle_call(), "a")
+    assert %{reservations: 0} = totals(ctx)
+
+    # The list is empty by default.
+    off = update_in(ctx.opts[:config].extensions.meter, &%{&1 | charge_handle_admit_zones: []})
+    assert {403, _} = post(off, :admit, handle_call(), "edge.jwt.sig")
+  end
+
+  test "handle zones and mint zones cannot settle the attempts of each other", ctx do
+    stream(ctx, "handle-1")
+    mine = admit(ctx, %{request_id: "same"})
+    body = handle_call(%{request_id: "same"})
+    assert {200, theirs} = post(ctx, :admit, body, "edge.jwt.sig")
+    assert mine["attempt_id"] != theirs["attempt_id"]
+
+    for {attempt, token} <- [{mine, "edge.jwt.sig"}, {theirs, "broker.jwt.sig"}],
+        ids <- [Map.take(attempt, ["handle"]), Map.take(attempt, ["attempt_id"])] do
+      assert {404, _} = post(ctx, :settle, Map.put(ids, "actual_units", 0), token)
+    end
+
+    assert %{held: 2_000, spent: 0} = totals(ctx)
+    settle = %{idempotency_key: "same", actual_units: 10}
+    assert {200, %{"attempt_id" => id}} = post(ctx, :settle, settle, "edge.jwt.sig")
+    assert id == theirs["attempt_id"]
+    assert {200, %{"attempt_id" => id}} = post(ctx, :settle, settle)
+    assert id == mine["attempt_id"]
+    assert %{held: 0, spent: 20} = totals(ctx)
   end
 end

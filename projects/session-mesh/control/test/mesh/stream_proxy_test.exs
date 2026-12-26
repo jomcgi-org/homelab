@@ -668,6 +668,98 @@ defmodule Mesh.StreamProxyTest do
     assert Finch.request!(req, __MODULE__.Client).status == 403
   end
 
+  defmodule Hold do
+    import Plug.Conn
+
+    def init(observer), do: observer
+
+    def call(conn, observer) do
+      send(observer, {:charge_handle, get_req_header(conn, "x-mesh-charge-handle"), self()})
+
+      receive do
+        :answer -> send_resp(conn, 200, "done")
+      after
+        5_000 -> send_resp(conn, 504, "")
+      end
+    end
+  end
+
+  # Opens a request that the upstream holds, and returns the handle it received.
+  defp held(ctx, path) do
+    upstream =
+      start_supervised!(
+        {Bandit, plug: {Hold, self()}, ip: {127, 0, 0, 1}, port: 0, startup_log: false},
+        id: :hold
+      )
+
+    {:ok, _} =
+      RouteSync.put_route(%{ctx.route | route_epoch: 2, upstream_url: url(upstream)}, ctx.opts)
+
+    {url, headers} =
+      if path == :envoy do
+        check =
+          Finch.build(:get, ctx.url <> "/.mesh/ext_authz/hold", headers(ctx))
+          |> Finch.request!(__MODULE__.Client)
+
+        assert check.status == 200
+        selectors = Enum.filter(check.headers, &String.starts_with?(elem(&1, 0), "x-mesh-"))
+        {ctx.proxy, [{"host", ctx.route.hostname} | selectors]}
+      else
+        {ctx.url, headers(ctx)}
+      end
+
+    ref = Finch.build(:get, url <> "/hold", headers) |> Finch.async_request(__MODULE__.Client)
+    assert_receive {:charge_handle, [handle], upstream}, 2_000
+    %{ref: ref, handle: handle, upstream: upstream, sent: headers}
+  end
+
+  for path <- [:direct, :envoy] do
+    @tag path: path
+    test "the #{path} upstream receives a charge handle that ends with its request", ctx do
+      %{ref: ref, handle: handle} = open = held(ctx, ctx.path)
+
+      assert {:ok, %{principal: principal, route: route}} =
+               StreamProxy.lookup_charge_handle(handle, ctx.opts)
+
+      assert {principal.tenant_id, principal.actor_id} == {"t", "a"}
+      assert {route.route_id, route.owner_actor_uid} == {ctx.route.route_id, "uid-app"}
+      assert StreamProxy.lookup_charge_handle(handle <> "x", ctx.opts) == :error
+
+      # The handle of the authorization answer is not the one of the upstream.
+      for {"x-mesh-charge-handle", grant} <- open.sent do
+        assert grant != handle
+        assert StreamProxy.lookup_charge_handle(grant, ctx.opts) == :error
+      end
+
+      send(open.upstream, :answer)
+      assert_receive {^ref, {:status, 200}}, 2_000
+      assert_receive {^ref, :done}, 2_000
+      assert StreamProxy.lookup_charge_handle(handle, ctx.opts) == :error
+    end
+  end
+
+  for cut <- [:principal, :route, :lease] do
+    @tag cut: cut
+    test "a #{cut} cut ends the charge handle at once", ctx do
+      %{handle: handle} = held(ctx, :direct)
+      assert {:ok, _} = StreamProxy.lookup_charge_handle(handle, ctx.opts)
+
+      case ctx.cut do
+        :principal -> {:ok, _} = RouteSync.revoke_principal("t", "uid-a", ctx.opts)
+        :route -> {:ok, _} = RouteSync.revoke_route("t", ctx.route.route_id, ctx.opts)
+        :lease -> :ok = StreamProxy.expire_lease(ctx.server)
+      end
+
+      assert StreamProxy.lookup_charge_handle(handle, ctx.opts) == :error
+      assert StreamProxy.active_stream_count(ctx.server) == 0
+    end
+  end
+
+  test "a lookup without a proxy finds nothing", ctx do
+    opts = Keyword.put(ctx.opts, :stream_proxy, :no_such_proxy)
+    assert StreamProxy.lookup_charge_handle("handle", opts) == :error
+  end
+
   test "an unverified selector cannot bypass the proxy listener", ctx do
     forged = [
       {"x-mesh-route-id", ctx.route.route_id},
