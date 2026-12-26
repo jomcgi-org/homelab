@@ -90,6 +90,33 @@ tests:
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded"
               summary: "authentik-pg first recoverability point is 5.04 days old (threshold 5 days)"
 
+  - name: grimoire backup age exceeds 5 days for one hour
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_first_recoverability_point{job="cnpg",namespace="grimoire",cluster="grimoire"}'
+        values: "1794700860x62"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CNPGBackupRetentionExceeded
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: CNPGBackupRetentionExceeded
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: CNPGBackupRetentionExceeded
+        exp_alerts:
+          - exp_labels:
+              cluster: grimoire
+              namespace: grimoire
+              severity: warning
+            exp_annotations:
+              action: "Check the latest scheduled backup and its retention cleanup logs."
+              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="grimoire",cluster="grimoire"}) / 86400'
+              threshold: "5"
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded"
+              summary: "grimoire first recoverability point is 5.04 days old (threshold 5 days)"
+
   - name: CNPGBackupFailed fires and recovers
     start_timestamp: 2026-11-20T00:00:00Z
     interval: 1m
