@@ -353,6 +353,7 @@ class Bucket:
             "records": sorted(texts),
             "narrative": [],
             "goals": [],
+            "stats": {},
             "charts": {"issueToMergeHours": []},
         }
         publish(self, "b", self.now, story, *records.values(), no_scan)

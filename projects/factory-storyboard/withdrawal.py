@@ -40,14 +40,18 @@ def _pulls(issue):
 
 
 # invariant: HOME-2761-1
-def reduce_issues(issues, merged, allowed, facts):
-    """Return the issues that stay.
+def reduce_issues(issues, charted, allowed, facts):
+    """Return the issues that stay and the keys of their connector merges.
 
-    merged holds the issues whose merge the connector recorded. They show no
-    fact of GitHub. Each other issue leaves when it shows a pull request that
-    names an issue which is not in allowed. When the facts are None, no pull
-    request of such an issue is known, so one is enough.
+    A connector merge needs both a chart point and a timeline event. Each
+    other issue leaves if it shows a pull request that names a withheld issue.
+    When the facts are unknown, any pull request is enough.
     """
+    merged = {
+        key
+        for key in charted & issues.keys() & allowed
+        if any(event["kind"] == "merged" for event in issues[key]["timeline"])
+    }
     named = {
         fact["number"] for fact in facts or [] if not allowed.issuperset(fact["names"])
     }
@@ -60,7 +64,7 @@ def reduce_issues(issues, merged, allowed, facts):
         pulls = _pulls(issue)
         return not pulls if facts is None else pulls.isdisjoint(named)
 
-    return {key: issue for key, issue in issues.items() if stays(key, issue)}
+    return {key: issue for key, issue in issues.items() if stays(key, issue)}, merged
 
 
 def session_ids(issues):
@@ -91,26 +95,35 @@ def reduce_sessions(issues, sessions):
 
 
 # invariant: HOME-2761-1
-def reduce_story(story, goals, issues, merged):
+def reduce_story(story, goals, issues, merged, withdrawn):
     """Return the story and the goals with the entries of the issues only.
 
     A model wrote the headline and the prose from the titles of the issues, so
     the fixed headline takes their place.
     """
+    for stat in story["stats"].values():
+        for value in stat.values():
+            if isinstance(value, str) and (
+                ISSUE_KEY.search(value) or any(key in value for key in withdrawn)
+            ):
+                raise ValueError("a stat names an issue or a withdrawn session")
+
     merges = {
         f"PR #{event['prNumber']}"
-        for key in merged & issues.keys()
+        for key in merged
         for event in issues[key]["timeline"]
         if event["kind"] == "merged"
     }
     # A chart that is in no group raises, so no label of it stays unread.
     labels = dict.fromkeys(ISSUE_CHARTS, issues.keys())
+    labels["issueToMergeHours"] = merged
     labels |= dict.fromkeys(MERGE_CHARTS, merges)
 
     def keep(name, label):
         if name in TOTAL_CHARTS:
-            return not (
-                ISSUE_KEY.fullmatch(label) or re.fullmatch(r"PR #[0-9]+", label)
+            return not re.search(r"PR #[0-9]+", label) and all(
+                part not in withdrawn and not ISSUE_KEY.fullmatch(part)
+                for part in re.split(r"[/\s:]", label)
             )
         return label in labels[name]
 
@@ -192,15 +205,20 @@ def withdraw(s3, bucket, now, allowed, last_facts, commit=publish):
     goals = read("goals", manifest["goals"])
     if not story or goals.keys() != manifest["goals"].keys():
         raise ValueError("the last story or one of its goals is damaged")
-    merged = {point["label"] for point in story["charts"]["issueToMergeHours"]}
+    charted = {point["label"] for point in story["charts"]["issueToMergeHours"]}
     last_issues = read("issues", allowed)
-    issues = reduce_issues(last_issues, merged, allowed, last_facts())
+    issues, merged = reduce_issues(last_issues, charted, allowed, last_facts())
     last_sessions = read("sessions", session_ids(issues))
     issues, sessions = reduce_sessions(issues, last_sessions)
-    reduced = (*reduce_story(story, goals, issues, merged), issues, sessions)
+    withdrawn_issues = manifest["issues"].keys() - issues.keys()
+    withdrawn_sessions = manifest["sessions"].keys() - sessions.keys()
+    # A timeline can also name a session absent from the manifest.
+    withdrawn = (
+        withdrawn_issues
+        | withdrawn_sessions
+        | (session_ids(last_issues) - sessions.keys())
+    )
+    reduced = (*reduce_story(story, goals, issues, merged, withdrawn), issues, sessions)
     refuse_additions((story, goals, last_issues, last_sessions), reduced)
     commit(s3, bucket, now, *reduced, withdraw_from=manifest)
-    return (
-        len(manifest["issues"]) - len(issues),
-        len(manifest["sessions"]) - len(sessions),
-    )
+    return len(withdrawn_issues), len(withdrawn_sessions)

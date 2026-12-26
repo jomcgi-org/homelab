@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 import public_schema
+import publisher
 import withdrawal
 from publisher import HEADLINE, encode
 
@@ -238,15 +239,45 @@ def test_an_unknown_chart_stops_the_step():
 
 
 @pytest.mark.parametrize("name", sorted(withdrawal.TOTAL_CHARTS))
-def test_totals_drop_issue_and_pull_request_labels(name):
+def test_totals_drop_issue_session_and_pull_request_labels(name):
     store = Store()
     before = store.story()["charts"][name]
+    labels = (
+        MERGED,
+        "HOME-2",
+        "vendor/DEMO-104",
+        "model:HOME-2",
+        "demo-build",
+        "vendor/demo-build:free",
+        "PR #900004",
+    )
     with store.change("story") as story:
-        story["charts"][name][1:1] = [
-            {"label": label, "value": 1} for label in (MERGED, "HOME-2", "PR #900004")
-        ]
+        story["charts"][name][1:1] = [{"label": label, "value": 1} for label in labels]
     store.withdraw(MERGED)
     assert store.commits[0][0]["charts"][name] == before
+
+
+@pytest.mark.parametrize("label", [MERGED, "Count for HOME-2", "Runs of demo-build"])
+def test_a_stat_that_names_an_issue_or_a_withdrawn_session_stops_the_step(label):
+    store = Store()
+    with store.change("story") as story:
+        story["stats"]["shipped"]["label"] = label
+    with pytest.raises(ValueError, match="stat"):
+        store.withdraw(MERGED)
+    assert store.commits == []
+
+
+@pytest.mark.parametrize("withheld", [True, False])
+def test_a_chart_alone_cannot_prove_a_connector_merge(withheld):
+    store = Store()
+    before = store.story()["charts"]["issueToMergeHours"]
+    with store.change("story") as story:
+        story["charts"]["issueToMergeHours"].append({"label": "DEMO-102", "value": 1})
+    facts = [fact(900002, "DEMO-102", "DEMO-101")] if withheld else []
+    store.withdraw("DEMO-101", facts=facts)
+    story, _, issues, _ = store.commits[0]
+    assert ("DEMO-102" not in issues) == withheld
+    assert story["charts"]["issueToMergeHours"] == before
 
 
 def test_a_point_of_a_merge_needs_a_kept_issue_with_that_merge():
@@ -358,6 +389,15 @@ def test_a_session_under_another_id_leaves_with_its_events():
     assert "demo-correction" in sessions
 
 
+def test_a_session_missing_from_the_manifest_leaves_the_totals_too():
+    store = Store()
+    del store.manifest["sessions"]["demo-build"]
+    with store.change("story") as story:
+        story["charts"]["tokensByModel"].append({"label": "demo-build", "value": 1})
+    assert store.withdraw("DEMO-101") == (1, 0)
+    assert "demo-build" not in strings(list(store.commits[0]))
+
+
 def test_a_session_that_no_kept_issue_names_leaves():
     store = Store()
     with store.change("issues", MERGED) as issue:
@@ -387,9 +427,12 @@ def damage(request):
 )
 def test_a_damaged_issue_or_session_leaves_too(damage, name, key, counts):
     store = Store()
+    with store.change("story") as story:
+        story["charts"]["tokensByModel"].append({"label": key, "value": 1})
     damage(store, store.manifest[name][key])
     assert store.withdraw("DEMO-101") == counts
-    _, _, issues, sessions = store.commits[0]
+    story, _, issues, sessions = store.commits[0]
+    assert key not in strings(story["charts"]["tokensByModel"])
     assert key not in issues.keys() | sessions.keys()
     assert MERGED in issues and "demo-correction" in sessions
 
@@ -484,6 +527,23 @@ def test_the_guard_refuses_each_addition(change):
     change(documents)
     with pytest.raises(ValueError, match="holds more than the last one"):
         withdrawal.refuse_additions(snapshot(), documents)
+
+
+# invariant: HOME-2761-2
+def test_the_publisher_refuses_a_new_time_in_the_serialized_manifest(monkeypatch):
+    store = Store()
+
+    def change_time(document):
+        body = encode(document)
+        if "generatedAt" in document and "story" in document:
+            return body.replace(
+                store.manifest["generatedAt"].encode(), b"2030-05-23T00:00:00Z"
+            )
+        return body
+
+    monkeypatch.setattr(publisher, "encode", change_time)
+    with pytest.raises(ValueError, match="adds to the last manifest"):
+        withdrawal.withdraw(store, "b", NOW, set(KEYS) - {MERGED}, lambda: [])
 
 
 # invariant: HOME-2761-2

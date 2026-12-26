@@ -43,7 +43,9 @@ def measured(run):
 def public_model(model):
     """The model ID of a run, or UNKNOWN_MODEL for any other text."""
     known = model and len(model) <= 64 and MODEL_ID.fullmatch(model)
-    return model if known and not ISSUE_KEY.fullmatch(model) else UNKNOWN_MODEL
+    if not known or any(ISSUE_KEY.fullmatch(part) for part in re.split(r"[/:]", model)):
+        return UNKNOWN_MODEL
+    return model
 
 
 def week_of(day):
