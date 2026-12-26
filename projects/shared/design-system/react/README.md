@@ -2,7 +2,7 @@
 
 The pieces of the [kit](../kit/README.md) that a React page needs and that
 Astryx does not have: `State`, `Foot`, `UnitPlot`, the parts of a story page,
-`Meter`, `Rows` with `Row`, `Sheet`, `Callout` and `Part`. One import gives the markup of the kit and its
+`Meter`, `Rows` with `Row`, `Sheet`, `Callout`, `Part`, `Flow` with its `Key`, and `Table`. One import gives the markup of the kit and its
 look. The [Factory pages](../../../jomcgi-site/README.md) use `State`.
 
 ```mermaid
@@ -529,8 +529,9 @@ release. The app calls nothing. The part needs two things in `chart`:
 
 A row is a link to its item. With `onOpen` a plain click, Enter and Space open
 the item over the list instead. A click with a modifier key or with the middle
-button follows the link, so the reader gets a new tab. A row with no `href` goes
-nowhere: it is no link, and it has no mark at its end.
+button follows the link, so the reader gets a new tab. A row with children is a
+fold, and a row with no `href` and no children is a line. The mark at its end
+[says what a press does](../kit/README.md#rows-and-the-sheet), and a line has none.
 
 ```tsx
 <Rows label="Work in progress">
@@ -563,6 +564,19 @@ nowhere: it is no link, and it has no mark at its end.
 </Sheet>
 ```
 
+A row needs only its title, so it can be a project, a post or a model:
+
+| Prop | What it gives | Example |
+| --- | --- | --- |
+| No `state`, no `id` | The row has no empty place for them, and a `Sheet` too | `<Row href="/notes" title="Notes" facts="38 posts" />` |
+| `tag` | A mark or a word of the page in the place of the state. The types refuse both in one row | `<Row href="/crew" tag="Live" title="Night crew" />` |
+| Children | A fold: the body opens under the row, also with no script. `open` opens it at the start. The types refuse a fold with an `href` | `<Row title="Old hub" facts="2021 to 2024"><p>It ran in one room.</p></Row>` |
+| `bar` | The number of a ranked list as text, and its bar from zero. `max` is the largest number of the list. `focal` marks the row of the claim | `<Row title="Kestrel" bar={{ value: 1105, max: 1240, text: "1,105", focal: true }} />` |
+
+Some rows of a list can have a state or a key, and other ones not. The titles
+start on one line all the same. A `value` that is not from 0 to `max` has no bar,
+only its text, so `text` can be "no data".
+
 The [kit README](../kit/README.md#rows-and-the-sheet) has the keys, the drag and
 the moves. The package has no router, so the address belongs to the app:
 
@@ -584,9 +598,121 @@ the moves. The package has no router, so the address belongs to the app:
   grows from its box, with no copy of a row. Without `origin` it fades.
 - **`id`** is the key of the item. A new one cuts the content over and scrolls to
   the top. So `Row` and `Sheet` pass only `className` and `aria-*` to their root.
+  A `Sheet` with no `id` knows its item by a `title` that is a text, and then by its
+  `origin`.
 - **Style.** The script sets custom properties with the name `--sheet-*` on the
   dialog, through the CSSOM, and no other style. The server render has no `style`
   attribute.
+
+## Flow
+
+A path through a system: its parts, and what each one does to the next. It goes in
+a `Figure` as a child, with its `Key` after it.
+
+```tsx
+<Figure claim="Each change passes the push guard" source="Source: the chart">
+  <Flow
+    parts={[
+      { name: "Tracker" },
+      { verb: "starts" },
+      {
+        label: "Sandbox",
+        parts: [
+          { no: 1, name: "Coder" },
+          { verb: "pushes through" },
+          { no: 2, name: "Push guard", note: "new", role: "focal" },
+        ],
+      },
+      { verb: "opens" },
+      { no: 3, name: "Pull request" },
+    ]}
+  />
+  <Key rows={keyRows} />
+</Figure>
+```
+
+- **The list.** It starts and ends with a node or a group, and an edge with its verb
+  stands between two of them. The types hold this. Give a list that stands in a
+  constant the type `FlowPath`.
+- **`role`.** One node is `focal`, and its note says why it matters. A node that is
+  `future` is not there yet.
+- **`no`.** The number of the node in the key. A node that the key does not name has
+  none.
+- **At most 12 nodes.** The types refuse a longer list. They do not count the nodes
+  in the groups. The part shows each node that it gets and cuts none, so divide a
+  longer flow into two figures.
+
+## Key
+
+The numbers of a `Flow`, each with its part as a sentence.
+
+```tsx
+<Key
+  rows={[
+    { no: 1, part: "The coder writes the change." },
+    {
+      no: 2,
+      part: (
+        <>
+          The push guard reads <a href="/rules">the rules</a>.
+        </>
+      ),
+    },
+  ]}
+/>
+```
+
+## Table
+
+Rows of numbers or words, in a box that scrolls when the page is too narrow.
+
+```tsx
+<Table
+  label="Kinds of work"
+  columns={[
+    { head: "Work" },
+    { head: "Merged PRs", kind: "number", bar: true },
+    { head: "Median wait", kind: "number" },
+  ]}
+  rows={[
+    { cells: ["Deps", "1,204", "2 h"], focal: true },
+    {
+      cells: [
+        { text: "Fix", show: (text) => <a href="/fix">{text}</a> },
+        "38",
+        "4 h",
+      ],
+    },
+  ]}
+  sort={{ column: 1, order: "descending" }}
+/>
+```
+
+- **Cells.** One for each column, and the first one is the name of the row. A cell
+  that is missing is empty, and one too many does not show. `kind` is `"number"` or
+  `"prose"`, for a sentence.
+- **`bar`.** Each number of the column gets a bar from zero, in proportion to the
+  largest one. The bar of a `focal` row has the focal hue. With no such row, each bar
+  has it. Words in the place of a number stay, with no bar.
+- **A number is its text.** A table with a bar or a sort reads the number from the
+  text of the cell, as the script of the kit does: `"1,234"`, `"92%"`, `"−3"`. So the
+  bar cannot differ from the number that the reader sees. Use one unit in a column.
+  For a link or a `State`, give the text and `show`.
+- **A fault.** A column with a number under zero, or with no number, has no bars, and
+  the console says so.
+- **`sort`.** Each head is a button. The first press puts the largest number first, or
+  the names from A to Z, and the next one turns the order. A row with no number stays
+  last, and equal rows keep the order of `rows`. Give `sort` alone when the order of
+  `rows` is no sort. At Quiet and at Plotted the rows slide to their
+  new places in 200 ms, as in the [kit](../kit/README.md#motion). A press during the
+  move ends it and sorts again.
+- **`stack`.** Each row is a record on a narrow page. Then each column after the first
+  one needs a `label`, and the table does not sort.
+- **The draw.** In a `Page` with `motion="plotted"` the bars draw once, as a chart does
+  ([The draw](#the-draw)), when 35% of the table is in the window. A press on the
+  table ends the draw.
+- **A page of the server.** The markup has the bars and the buttons. With no script the
+  table has the order of `rows`, and the buttons do nothing.
 
 ## Add it to an app
 
@@ -619,7 +745,9 @@ A rule of the app with no cascade layer wins over the package. So the app has no
 rule of its own for the classes of the kit in the markup of a part, such as
 `state`, `foot`, `page`, `section`, `stat`, `value`, `figure`, `comment`, `source`,
 `chart`, `hair`, `ring`, `scrub`, `meter`, `grid`, `row`, `actions`, `btn`, `steps`
-and `sheet`. The same is true for `callout`, `load`, `fail`, `why` and `count`.
+and `sheet`. The same is true for `callout`, `load`, `fail`, `why` and `count`, and
+for the parts of a row: `row-tag`, `row-number`, `row-bar` and `bar`.
+A flow, a key and a table add `flow`, `node`, `edge`, `group`, `key`, `table`, `sort` and `gap`.
 
 ## Rules
 
@@ -632,6 +760,7 @@ and `sheet`. The same is true for `callout`, `load`, `fail`, `why` and `count`.
   `UnitPlot` sets `--unit-view`, and `src/move.ts` sets `--sheet-*` on the dialog.
   If a look is wrong, repair the kit and write the block again.
 - **Strokes.** `src/strokes.ts`, `src/marks.ts` and `src/count.ts` follow `plotted.js` of the kit.
+  `src/slide.ts` follows the Sort of `motion.js`.
   Change a stroke or a time there first. The kit has no script for the unit plot,
   so its arithmetic and its stroke are in `src/units.ts`.
 - **Answers.** `src/answer.ts` and `src/answers.ts` follow `scrub.js` of the kit.
@@ -664,7 +793,9 @@ and `sheet`. The same is true for `callout`, `load`, `fail`, `why` and `count`.
 | `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1360 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure, a meter or a number draws at a wrong time, draws two times, or has other strokes than the kit. A named mark of an app draws at a wrong time. A jump to a chapter does not move the focus. A block arrives after the first arrival. |
 | `:answers_test` | A chart of an app and the same chart of the kit give another answer to a mouse, a key, a click or a finger, or an answer differs in one pixel at 390 px or 1360 px, light or dark. A page has two answers, or a chart and a unit plot hold or peek at the same time. A held answer leaves its row in new data, or stays on paper. A press does not end the draw first |
 | `:sheet_test` | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property |
+| `:rows_test` | A picture of a list or of a sheet with no state and no key differs from the kit, light or dark, at 390 px or 1360 px. A list changes under the reset of Astryx. The titles of a list start on two lines. A mark does not say what a press does. A fold does not open with no script. The copy of a row in a move has other columns than its list |
 | `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
 | `:part_test` | The markup or a picture of a part differs from the kit in a state, light or dark, at 390 px or 1360 px. A word comes at a wrong time of the test clock. "Try again" loses the focus or is lower than 44 px on a phone. A part moves when its data comes. A chart in a part answers a mouse, a finger or a key in another way than in a figure. A picture of a callout differs |
+| `:table_test` | A flow, a key or a table differs from the kit after its script: in one pixel at 390 px or 1360 px, light or dark, in the rules of a sort with a mouse or a key, in the slide of its rows, or in the draw of its bars. A reset takes a bar away from its number. React changes a pixel of the page of the server |
 | `:style_block_test` | The block differs from the sources of the kit |
 | `:typecheck` | The types are wrong, or a state that does not exist compiles |

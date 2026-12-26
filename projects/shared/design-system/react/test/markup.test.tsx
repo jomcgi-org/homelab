@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
+import { bareSheet, listMarkup, ROW_LISTS } from "../../kit/test/row-forms.mjs";
 import { lineRows, linkRows, sheet } from "../../kit/test/sheet-page.mjs";
 import {
   Count,
@@ -20,6 +21,11 @@ import {
   type UnitItem,
   UnitPlot,
   WORDS,
+  Flow,
+  type FlowGroup,
+  type FlowPath,
+  Key,
+  Table,
 } from "../src/index.ts";
 import { plainUnits, unitItems } from "../../kit/test/units-page.mjs";
 import { kitStates } from "./files.ts";
@@ -27,13 +33,20 @@ import {
   countMarkup,
   FACTS,
   FOOT_MARKUP,
+  LIST_NAMES,
   meterMarkup,
+  ReactList,
   ReactRows,
   ReactSheet,
   stateMarkup,
   Story,
   storyMarkup,
   Units,
+  FLOW_MARKUP,
+  KEY_MARKUP,
+  ReactFlow,
+  ReactKey,
+  TABLE_SCENES,
 } from "./parts.tsx";
 
 /** React writes the attribute `dateTime`. HTML reads both forms as one name. */
@@ -380,6 +393,53 @@ test("Sheet gives the markup of the kit, and no style", () => {
   expect(html).not.toMatch(/\sstyle=|<dialog[^>]*\sopen/);
 });
 
+test.each(LIST_NAMES)("a list gives the markup of the kit: %s", (name) => {
+  const html = render(<ReactList name={name} />);
+  expect(canonical(html)).toBe(canonical(listMarkup(name)));
+  expect(html).not.toMatch(/\sstyle=/);
+  // The number is text, for a reader with no CSS.
+  const text = html.replace(/<[^>]*>/g, "");
+  for (const row of ROW_LISTS[name].rows)
+    if ("bar" in row) expect(text).toContain(row.bar.text);
+});
+
+test("a Sheet with no state and no key has no empty place for them", () => {
+  const html = render(<ReactSheet state={undefined} id={undefined} />);
+  const plain = html.replace(/ aria-keyshortcuts="\w+"/g, "");
+  expect(canonical(plain)).toBe(canonical(bareSheet()));
+  expect(html).not.toMatch(/row-id|class="state"/);
+});
+
+test.each([-1, 11, NaN])("a bar of %s of 10 is only its number", (value) => {
+  const row = <Row title="A" bar={{ value, max: 10, text: "a number" }} />;
+  expect(render(row)).toContain(
+    '<svg class="row-bar" aria-hidden="true"></svg>a number</span>',
+  );
+});
+
+test("a body that is not there makes no fold", () => {
+  const html = render(<Row title="A">{false}</Row>);
+  expect(html).toBe(render(<Row title="A" />));
+  expect(html).not.toMatch(/details|chev/);
+});
+
+test("the types refuse a row that is two things", () => {
+  void (<Row title="A" />);
+  void (<Row title="A" open children="Words" />);
+  // @ts-expect-error: a fold is no link
+  void (<Row title="A" href="/a" children="Words" />);
+  // @ts-expect-error: a fold opens no sheet
+  void (<Row title="A" onOpen={() => {}} children="Words" />);
+  // @ts-expect-error: only a fold is open at the start
+  void (<Row title="A" href="/a" open />);
+  // @ts-expect-error: a tag stands in the place of the state
+  void (<Row title="A" state="queued" tag="Live" />);
+  // @ts-expect-error: a bar needs the largest number of the list
+  void (<Row title="A" bar={{ value: 1, text: "1" }} />);
+  // @ts-expect-error: a bar needs its number as text
+  void (<Row title="A" bar={{ value: 1, max: 2 }} />);
+});
+
 test("a closed Sheet renders nothing, and a label names an open one", () => {
   expect(render(<ReactSheet open={false} />)).toBe("");
   expect(render(<ReactSheet label="An item" />)).toContain(
@@ -403,4 +463,134 @@ test("the root of a row and of a sheet takes className and aria-*", () => {
   void (<Sheet open state="queued" id="A-1" title="A" />);
   // @ts-expect-error: a row that opens a sheet has the address of its page
   void (<Row state="queued" id="A-1" title="A" onOpen={() => {}} />);
+});
+
+test("Flow and Key give the markup of the kit", () => {
+  expect(render(<ReactFlow />)).toBe(FLOW_MARKUP);
+  expect(render(<ReactKey />)).toBe(KEY_MARKUP);
+});
+
+test.each(["plain", "stack"] as const)(
+  "a table with no script gives the markup of the kit: %s",
+  (scene) => {
+    const { part, markup } = TABLE_SCENES[scene];
+    expect(canonical(render(part))).toBe(canonical(markup));
+  },
+);
+
+test("a table has its bars and its buttons in the markup of the server", () => {
+  const bar = (width: string, role: string) =>
+    `<svg class="cell-bar" aria-hidden="true"><rect class="bar" width="${width}" height="100%" data-role="${role}"></rect></svg>`;
+  const html = render(
+    <Table
+      label="Two"
+      columns={[{ head: "Name" }, { head: "Hours", kind: "number", bar: true }]}
+      rows={[
+        { cells: ["A", { text: "1,000", show: (text) => <b>{text}</b> }] },
+        { cells: ["B", "250 h"], focal: true },
+        { cells: ["C", "no data"] },
+      ]}
+      sort={{ column: 1, order: "descending" }}
+    />,
+  );
+  expect(canonical(html)).toBe(
+    canonical(
+      '<div class="table-wrap" aria-label="Two" role="region" tabindex="0"><table class="table" data-bars="" data-sort=""><thead><tr>' +
+        '<th scope="col"><button type="button" class="sort">Name</button></th>' +
+        '<th scope="col" class="num" data-bar="" aria-sort="descending"><button type="button" class="sort">Hours</button></th></tr></thead><tbody>' +
+        `<tr><th scope="row">A</th><td class="num"><b>1,000</b>${bar("100%", "ink")}</td></tr>` +
+        `<tr data-focal=""><th scope="row">B</th><td class="num">250 h${bar("25%", "focal")}</td></tr>` +
+        '<tr><th scope="row">C</th><td class="num gap">no data</td></tr></tbody></table></div>' +
+        '<p class="sort-status" role="status" aria-live="polite"></p>',
+    ),
+  );
+});
+
+test("no flow, key or table has a style in the markup of the server", () => {
+  for (const { part } of Object.values(TABLE_SCENES))
+    expect(render(part)).not.toMatch(/<style|\sstyle=/);
+});
+
+test("the root of a flow, a key and a table takes className, id and aria-*", () => {
+  const given = {
+    className: "mine",
+    id: "one",
+    "aria-describedby": "a",
+    style: { top: 0 },
+    title: "No",
+    onClick: () => {},
+  };
+  const root = 'mine" id="one" aria-describedby="a"';
+  expect(render(<Flow {...given} parts={[{ name: "A" }]} />)).toBe(
+    `<ol class="flow ${root}><li class="node"><span class="node-name">A</span></li></ol>`,
+  );
+  expect(render(<Key {...given} rows={[]} />)).toContain(
+    `<table class="key ${root}><thead>`,
+  );
+  const table = render(<Table {...given} label="A" columns={[]} rows={[]} />);
+  expect(table).toContain(
+    `<div class="table-wrap ${root} aria-label="A" role="region" tabindex="0"><table class="table">`,
+  );
+});
+
+test("a flow shows each node, also when a caller with no types sends more", () => {
+  const many = Array.from({ length: 27 }, (_, i) =>
+    i % 2 ? { verb: "to" } : { name: `N${i}` },
+  );
+  const html = render(<Flow parts={many as unknown as FlowPath} />);
+  expect(html.match(/class="node"/g)).toHaveLength(14);
+});
+
+test("the types refuse a broken path", () => {
+  const [a, to] = [{ name: "A" }, { verb: "opens" }];
+  void (<Flow parts={[a, to, a, to, a]} />);
+  // Twelve nodes are the most.
+  // prettier-ignore
+  void (<Flow parts={[a, to, a, to, a, to, a, to, a, to, a, to, a, to, a, to, a, to, a, to, a, to, a]} />);
+  // prettier-ignore
+  // @ts-expect-error: thirteen nodes
+  void (<Flow parts={[a, to, a, to, a, to, a, to, a, to, a, to, a, to, a, to, a, to, a, to, a, to, a, to, a]} />);
+  // @ts-expect-error: an edge with no verb
+  void (<Flow parts={[a, {}, a]} />);
+  // @ts-expect-error: no node
+  void (<Flow parts={[]} />);
+  // @ts-expect-error: it starts with an edge
+  void (<Flow parts={[to, a]} />);
+  // @ts-expect-error: it ends with an edge
+  void (<Flow parts={[a, to]} />);
+  // @ts-expect-error: two nodes in a row
+  void (<Flow parts={[a, a]} />);
+  // @ts-expect-error: two edges in a row
+  void (<Flow parts={[a, to, to, a]} />);
+  void (<Flow parts={[{ label: "Box", parts: [a, to, a] }]} />);
+  // @ts-expect-error: the parts of a group end with a node too
+  void (<Flow parts={[{ label: "Box", parts: [a, to] }]} />);
+  const box: FlowGroup = { label: "Box", parts: [a] };
+  // @ts-expect-error: a group in a group
+  void (<Flow parts={[{ label: "Box", parts: [box] }]} />);
+  // @ts-expect-error: no such role
+  void (<Flow parts={[{ name: "A", role: "comparison" }]} />);
+});
+
+test("the types refuse a table that the kit cannot show", () => {
+  const name = { head: "Name" };
+  const hours = { head: "Hours", kind: "number" } as const;
+  const rows = [{ cells: ["A", "1"] }];
+  const linked = [{ cells: [<a href="#a">A</a>, "1"] }];
+  // @ts-expect-error: a table needs its name
+  void (<Table columns={[name, hours]} rows={rows} />);
+  const labelled = [name, { ...hours, label: "Hours" }] as const;
+  void (<Table stack label="" columns={labelled} rows={linked} />);
+  // @ts-expect-error: a record with a cell that has no label
+  void (<Table stack label="" columns={[name, hours]} rows={rows} />);
+  // @ts-expect-error: a stacked table does not sort
+  void (<Table stack sort label="" columns={labelled} rows={rows} />);
+  const bars = { ...hours, bar: true } as const;
+  void (<Table label="" columns={[name, bars]} rows={rows} />);
+  // @ts-expect-error: a table with bars reads the text of a cell
+  void (<Table label="" columns={[name, bars]} rows={linked} />);
+  // @ts-expect-error: a table that sorts reads the text of a cell
+  void (<Table sort label="" columns={[name, hours]} rows={linked} />);
+  // @ts-expect-error: words have no bar
+  void (<Table label="" columns={[{ head: "A", bar: true }]} rows={rows} />);
 });

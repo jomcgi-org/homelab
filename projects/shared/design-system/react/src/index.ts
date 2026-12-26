@@ -19,7 +19,7 @@ export { Page } from "./Page.tsx";
 export { Section } from "./Section.tsx";
 export { type LeadStat, type Stat, Stats } from "./Stats.tsx";
 export type { Pace, Stroke, Strokes } from "./strokes.ts";
-export { Row, type RowProps, Rows } from "./Rows.tsx";
+export { Row, type RowBar, type RowProps, Rows } from "./Rows.tsx";
 export { Sheet, type SheetProps, type Stop } from "./Sheet.tsx";
 export {
   type UnitItem,
@@ -27,3 +27,19 @@ export {
   type UnitPlotProps,
   type UnitState,
 } from "./UnitPlot.tsx";
+export {
+  Flow,
+  type FlowEdge,
+  type FlowGroup,
+  type FlowNode,
+  type FlowPath,
+} from "./Flow.tsx";
+export { Key, type KeyRow } from "./Key.tsx";
+export {
+  Table,
+  type TableColumn,
+  type TableOrder,
+  type TableProps,
+  type TableRow,
+  type TableText,
+} from "./Table.tsx";

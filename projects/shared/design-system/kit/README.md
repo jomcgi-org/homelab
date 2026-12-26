@@ -38,8 +38,8 @@ BuildBuddy with `ci test -- //projects/shared/design-system/kit/...`.
 ## Freeze
 
 The artifact service serves a copy of the built kit under a version name. The
-version now is `house-3`: the build of the kit at the commit that added it, and
-the test of the copy proved it there. No file of `house-3` follows the kit.
+version now is `house-3`: the build of the kit at the commit that added it. No
+file of `house-3` follows the kit.
 
 | Frozen file | Copy of |
 | --- | --- |
@@ -52,10 +52,10 @@ The upload to the store is final: its Job never replaces a stored name. So never
 edit a file of `house-3`, and never format one. A change of the kit reaches an
 artifact page only as `house-4`.
 
-`//projects/factory/discord/artifacts:frozen_copy_test` compares the three byte
-copies with the build. It has this text: "house-3 is frozen. If you changed the
-kit after the freeze, remove this test: the hash pins hold the copy." So the first
-change of the built kit after the freeze removes the test.
+A test of the copy compared the three byte copies with the build, and it proved
+`house-3` at the commit of the freeze. The first later change of the kit removed
+that test. The hash pins hold the copies now: `FROZEN` in `sri_test.py`, the two
+constants of the lint and `TestTheWordsOfHouse3AreFrozen` (steps 5 and 6).
 
 To make the copies:
 
@@ -72,7 +72,11 @@ To make the copies:
    tags of each of the five pages.
 6. Write the hash of the words file into `TestTheWordsOfHouse3AreFrozen` in
    `projects/factory/discord/artifacts/artifacts_test.go`.
-7. Run `ci test -- //projects/factory/discord/... //projects/shared/design-system/kit/...`.
+7. For a new version, add a test of the copy in
+   `projects/factory/discord/artifacts/BUILD`: the three files are equal to the
+   outputs of `:kit`, byte for byte. Give that package the visibility of `:kit`.
+   The first change of the built kit after the freeze removes the test.
+8. Run `ci test -- //projects/factory/discord/... //projects/shared/design-system/kit/...`.
 
 A new version also needs its two names in `projects/factory/discord/libs/libs.bzl`
 and in `projects/factory/discord/libs/BUILD`, and its number in the lint and the
@@ -649,6 +653,27 @@ The mark at the end of a row says what a press does:
 
 The three have the same parts and the same look. `src/pieces/row-link.css` has
 the link and the line, so a block with `rows` and no `row-link` does not hold them.
+
+Only the title must be there. So a row can be a project, a post or a model:
+
+| Form | What it is | Example |
+| --- | --- | --- |
+| No state, no key | Leave the element out. A list where no row has the part has no column for it | `<a href="/notes"><span class="row-title">Notes</span>…</a>` |
+| Tag | A mark or a word of the page in the place of the state. After 9rem it goes on in a second line | `<span class="row-tag">22 December 2026</span>` |
+| Bar | The number of a row in a ranked list, and its bar from zero | `<span class="row-number"><svg class="row-bar" aria-hidden="true"><rect class="bar" width="62%" height="100%"/></svg>770</span>` |
+
+- **A list with mixed rows.** On a wide page the list has a column for each part
+  that one of its rows has. The titles start on one line, and a row without the
+  part leaves its place empty. On a narrow page such a row has no line for it.
+- **Do not put a state and a tag in one row.** They have one place.
+- **Bars.** The width is a share of the largest number of the list. `data-focal` on
+  a row says that the claim is about it: its bar has the focal hue, and the other
+  ones are context. With no such row, each bar has the focal hue. A ranking that
+  needs more than one number is a table with bars: `table[data-bars]`.
+- **The body of a fold** is a `dl.spec`, or prose: a `p`, `ul` or `ol` with no class.
+- **A sheet** can also have no state and no key. Its title keeps its place.
+- **A loading list** draws its rows with the height of a state, a title and facts.
+  A list with other rows changes its height when its data comes.
 
 A sheet shows one item over the list, and the list keeps its place. The markup
 is in `src/pieces/sheet.css`. The kit has no script for the sheet yet, and

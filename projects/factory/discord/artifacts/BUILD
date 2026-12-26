@@ -1,5 +1,4 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
-load("//bazel/tools/pytest:defs.bzl", "py_test")
 load("//projects/factory/discord/libs:libs.bzl", "LIBS")
 
 # The page of each template, frozen with house-3. The test of the render gate
@@ -8,25 +7,6 @@ filegroup(
     name = "house_3_pages",
     srcs = glob(["house-3/*.html"]),
     visibility = ["//projects/factory/discord/gate:__pkg__"],
-)
-
-FROZEN_COPIES = {
-    "//projects/factory/discord/libs:house/house-3.css": "//projects/shared/design-system/kit:kit.css",
-    "//projects/factory/discord/libs:house/house-3.js": "//projects/shared/design-system/kit:kit.js",
-    ":house-3/kit-words.json": "//projects/shared/design-system/kit:kit-words.json",
-}
-
-# house-3 is frozen. The first change of the built kit after the freeze removes
-# this test and FROZEN_COPIES. The pins of sri_test then hold the style sheet and
-# the script.
-py_test(
-    name = "frozen_copy_test",
-    srcs = ["frozen_copy_test.py"],
-    data = FROZEN_COPIES.keys() + FROZEN_COPIES.values(),
-    env = {
-        "BUILT": " ".join(["$(rootpath %s)" % label for label in FROZEN_COPIES.values()]),
-        "FROZEN": " ".join(["$(rootpath %s)" % label for label in FROZEN_COPIES.keys()]),
-    },
 )
 
 go_library(

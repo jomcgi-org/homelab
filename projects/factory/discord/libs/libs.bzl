@@ -8,10 +8,10 @@ sri_test.py holds the hash of each script, style and font, and the Job
 refuses a stored one whose content differs.
 
 house-3.css and house-3.js are byte copies of kit.css and kit.js: the build of
-projects/shared/design-system/kit at the commit that added them. The test of the
-copy proved it there. A byte copy can hold no note, so the note is here: never
-edit the two files. A change of the kit goes into house-4 (the README of the kit,
-"Freeze").
+projects/shared/design-system/kit at the commit that added them. A test of the
+copy proved it there, and the hashes in sri_test.py hold the two files now. A byte
+copy can hold no note, so the note is here: never edit the two files. A change of
+the kit goes into house-4 (the README of the kit, "Freeze").
 """
 
 LIBS = {

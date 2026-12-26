@@ -9,6 +9,7 @@ import { cssOf, NAMES } from "../blocks.mjs";
 import { build } from "../build.mjs";
 import { openPage } from "./browser.mjs";
 import { board, figure, floor, head, hostPage, SLOTS } from "./host.mjs";
+import { bareSheet, formsPage, listMarkup } from "./row-forms.mjs";
 import { KIT_CSS } from "./rules.mjs";
 import { linkRows, sheet, sheetPage } from "./sheet-page.mjs";
 import { storyPage } from "./story-page.mjs";
@@ -53,6 +54,11 @@ const PAGES = new Map([
   ["a story", storyPage()],
   ["rows with an address", sheetPage(linkRows())],
   ["a row with its sheet open", sheetPage(linkRows() + sheet())],
+  ["lists of things that are no work", formsPage()],
+  [
+    "a sheet with no state and no key",
+    sheetPage(listMarkup("no state and no key") + bareSheet()),
+  ],
   ["a unit plot without script", unitsPage(plainUnits(UNITS))],
   [
     "a unit plot, and one with a held square",
@@ -186,6 +192,13 @@ const settle = async () => {
   for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
 };
 
+/** Runs in the page: whether each part that loads has its word. The script shows
+ * it only some time after the start, so without this wait a slow machine can get
+ * it between two looks, or between the picture and the boxes of one look. */
+const saysLoading = () =>
+  document.querySelectorAll('.load[data-state="loading"]').length ===
+  document.querySelectorAll('[data-part][data-load="loading"]').length;
+
 /** Runs in the page: the box of each piece that shows. */
 function boxesOf(roots) {
   return Object.entries(roots).flatMap(([name, selector]) =>
@@ -220,6 +233,7 @@ async function look(name, css, { width, script }) {
     html.replace(link, () => `<style>${css}</style>`),
     { width, script },
   );
+  if (script) await page.waitForFunction(saysLoading);
   // The window holds the whole page, so the picture changes no size.
   const height = await page.evaluate(showAll);
   await page.setViewportSize({ width, height });
