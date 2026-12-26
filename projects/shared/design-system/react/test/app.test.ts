@@ -18,5 +18,6 @@ test("a Vite app takes the parts and their look with one import", async () => {
   expect(text(".js")).toContain("In review");
   expect(text(".css")).toContain('.state[data-state="review"]');
   expect(text(".css")).toContain(".prov dd > a");
+  expect(text(".css")).toContain(".sheet[open]");
   expect(read("react/test/app/main.tsx")).not.toContain(".css");
 });
