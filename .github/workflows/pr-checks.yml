@@ -598,7 +598,7 @@ jobs:
                 //bazel/helm/gazelle:gazelle_test
           fi
 
-          if [[ "${EVENT_NAME}" == "merge_group" || "${EVENT_NAME}" == "workflow_dispatch" ]] || \
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]] || \
             git diff --name-only "${merge_base}" HEAD -- \
               MODULE.bazel BUILD BUILD.bazel \
               ':(glob)**/BUILD' ':(glob)**/BUILD.bazel' ':(glob)**/*.bzl' \

@@ -374,13 +374,16 @@ func TestATurnThatCannotRunSaysWhichStepFailed(t *testing.T) {
 			a.resumeErrors = slices.Repeat([]error{status.Error(codes.ResourceExhausted, "no worker")}, 100)
 		}, "reserve image-0 activate delete actor revoke"},
 		// The stream of an actor that has ended stays open.
-		{"actor crashed", func(_ *DirectATERunner, f *fakeArtifacts, a *fakeATEControl) {
+		{"actor crashed", func(r *DirectATERunner, f *fakeArtifacts, a *fakeATEControl) {
+			r.ActorPoll = 50 * time.Millisecond
 			f.streams, a.actorStatus = [][]string{{}}, &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_CRASHED}
 		}, "reserve image-0 activate stream delete actor revoke"},
-		{"actor exited", func(_ *DirectATERunner, f *fakeArtifacts, a *fakeATEControl) {
+		{"actor exited", func(r *DirectATERunner, f *fakeArtifacts, a *fakeATEControl) {
+			r.ActorPoll = 50 * time.Millisecond
 			f.streams, a.actorStatus = [][]string{{}}, &ateapi.ActorStatus{Fork: &ateapi.ActorFork{ExitTime: timestamppb.Now()}}
 		}, "reserve image-0 activate stream delete actor revoke"},
-		{"actor exited", func(_ *DirectATERunner, f *fakeArtifacts, a *fakeATEControl) {
+		{"actor exited", func(r *DirectATERunner, f *fakeArtifacts, a *fakeATEControl) {
+			r.ActorPoll = 50 * time.Millisecond
 			f.streams, a.getError = [][]string{{}}, status.Error(codes.NotFound, "no actor")
 		}, "reserve image-0 activate stream delete actor revoke"},
 		{"answer not received", func(r *DirectATERunner, f *fakeArtifacts, _ *fakeATEControl) {

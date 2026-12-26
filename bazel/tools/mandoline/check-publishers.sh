@@ -10,6 +10,23 @@ cd "${BUILD_WORKSPACE_DIRECTORY:-$(git rev-parse --show-toplevel)}"
 TMPDIR_CHECK=$(mktemp -d)
 trap 'rm -rf "$TMPDIR_CHECK"' EXIT
 
+# Keep stub directories at stable paths so repeated runs on a warm Bazel JVM
+# pass identical --override_repository paths and avoid invalidating Skyframe's
+# repository mapping cache. Only rewrite a stub file when its contents change.
+STUB_ROOT="${CHECK_PUBLISHERS_STUB_DIR:-/tmp/homelab-check-publishers-stubs}"
+write_if_changed() {
+	local dest="$1"
+	local tmp
+	tmp=$(mktemp "$TMPDIR_CHECK/stub.XXXXXX")
+	cat >"$tmp"
+	if [ -f "$dest" ] && cmp -s "$tmp" "$dest"; then
+		rm -f "$tmp"
+		return 0
+	fi
+	mkdir -p "$(dirname "$dest")"
+	mv -f "$tmp" "$dest"
+}
+
 # Stub heavy/private external repos during graph queries so this check never
 # downloads private GHCR blobs (@mandoline_layer), pulls multi-GB OCI base
 # images (@claude_harness_linux_amd64, @codex_harness_linux_amd64, @python_base*,
@@ -18,24 +35,21 @@ trap 'rm -rf "$TMPDIR_CHECK"' EXIT
 # inspect workspace rdeps of //bazel/tools/mandoline:layer (external repos
 # cannot depend on //...). Use apparent names from MODULE.bazel so Bazel
 # resolves each to its exact canonical repo name and fails closed on typos.
-MANDOLINE_STUB="$TMPDIR_CHECK/mandoline_layer_stub"
-mkdir -p "$MANDOLINE_STUB"
-: >"$MANDOLINE_STUB/REPO.bazel"
-printf '%s\n' 'exports_files(["layer.tar.gz"])' >"$MANDOLINE_STUB/BUILD.bazel"
+MANDOLINE_STUB="$STUB_ROOT/mandoline_layer_stub"
+write_if_changed "$MANDOLINE_STUB/REPO.bazel" </dev/null
+printf '%s\n' 'exports_files(["layer.tar.gz"])' | write_if_changed "$MANDOLINE_STUB/BUILD.bazel"
 
-INTSEC_STUB="$TMPDIR_CHECK/intsec_toolchain_stub"
-mkdir -p "$INTSEC_STUB"
-: >"$INTSEC_STUB/REPO.bazel"
-cat >"$INTSEC_STUB/BUILD.bazel" <<'EOF'
+INTSEC_STUB="$STUB_ROOT/intsec_toolchain_stub"
+write_if_changed "$INTSEC_STUB/REPO.bazel" </dev/null
+write_if_changed "$INTSEC_STUB/BUILD.bazel" <<'EOF'
 package(default_visibility = ["//visibility:public"])
 exports_files(["go.tar", "python.tar"])
 filegroup(name = "goproxy_layers", srcs = [])
 EOF
 
-ITSAPLAN_STUB="$TMPDIR_CHECK/itsaplan_web_inputs_stub"
-mkdir -p "$ITSAPLAN_STUB"
-: >"$ITSAPLAN_STUB/REPO.bazel"
-cat >"$ITSAPLAN_STUB/BUILD.bazel" <<'EOF'
+ITSAPLAN_STUB="$STUB_ROOT/itsaplan_web_inputs_stub"
+write_if_changed "$ITSAPLAN_STUB/REPO.bazel" </dev/null
+write_if_changed "$ITSAPLAN_STUB/BUILD.bazel" <<'EOF'
 package(default_visibility = ["//visibility:public"])
 exports_files(["upstream.tar.gz", "runtime/bin/bun"])
 EOF
@@ -43,10 +57,9 @@ EOF
 OCI_STUB_FLAGS=()
 make_oci_stub() {
 	local repo_name="$1"
-	local stub_dir="$TMPDIR_CHECK/oci_stub_${repo_name}"
-	mkdir -p "$stub_dir"
-	: >"$stub_dir/REPO.bazel"
-	cat >"$stub_dir/BUILD.bazel" <<EOF
+	local stub_dir="$STUB_ROOT/oci_stub_${repo_name}"
+	write_if_changed "$stub_dir/REPO.bazel" </dev/null
+	write_if_changed "$stub_dir/BUILD.bazel" <<EOF
 package(default_visibility = ["//visibility:public"])
 exports_files(["index.json"])
 filegroup(name = "${repo_name}", srcs = [])
@@ -75,10 +88,9 @@ done
 # repos just to prove no external repo depends on //bazel/tools/mandoline:layer.
 while IFS= read -r lock_repo; do
 	[[ -n "$lock_repo" ]] || continue
-	lock_stub="$TMPDIR_CHECK/apko_stub_${lock_repo}"
-	mkdir -p "$lock_stub"
-	: >"$lock_stub/REPO.bazel"
-	cat >"$lock_stub/BUILD.bazel" <<'EOF'
+	lock_stub="$STUB_ROOT/apko_stub_${lock_repo}"
+	write_if_changed "$lock_stub/REPO.bazel" </dev/null
+	write_if_changed "$lock_stub/BUILD.bazel" <<'EOF'
 package(default_visibility = ["//visibility:public"])
 filegroup(name = "contents", srcs = [])
 EOF
