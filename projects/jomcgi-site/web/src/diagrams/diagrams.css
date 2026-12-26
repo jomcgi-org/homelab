@@ -63,7 +63,7 @@
   align-items: stretch;
 }
 
-.dgroup-body.stack {
+.dgroup-body.dgroup-stack {
   flex-direction: column;
 }
 
@@ -77,7 +77,7 @@
   border-left: 1px solid var(--color-border-emphasized);
 }
 
-.dgroup-body.stack > .dbox + .dbox {
+.dgroup-body.dgroup-stack > .dbox + .dbox {
   border-top: 1px solid var(--color-border-emphasized);
   border-left: 0;
 }
