@@ -13,12 +13,16 @@ import {
   Units,
   type UnitsProps,
 } from "./parts.tsx";
+import { Charted, Floor, type Given } from "./part-page.tsx";
 
 /** The number of animations of the page at each press on a chart. */
 const presses: number[] = [];
 const onPress = () => {
   presses.push(document.getAnimations().length);
 };
+
+/** The names of the parts that a reader loaded again. */
+const retried: string[] = [];
 
 /** What a unit plot gave to its caller: the id, and the text of the link. */
 const opened: [id: string, link: string | null][] = [];
@@ -74,6 +78,24 @@ const live = {
   /** Removes all that the page shows. */
   clear: () => show(null),
   pair: (framed?: boolean) => show(<Pair framed={framed} />),
+  retried,
+  /** Three parts. A press on "Try again" loads their data. */
+  floor: (given: Given): void =>
+    show(
+      <Floor
+        {...given}
+        onRetry={(name) => {
+          retried.push(name);
+          live.floor({ ...given, load: "loading", cause: undefined });
+        }}
+      />,
+    ),
+  /** One chart, in a figure or in a part. */
+  charted: (as: Parameters<typeof Charted>[0]["as"]) =>
+    show(<Charted as={as} />),
+  hydrateFloor: (given: Given) => {
+    root = hydrateRoot(place(), <Floor {...given} />);
+  },
   /** Takes over the markup of the server. */
   hydrate: (props: SceneProps) => {
     root = hydrateRoot(place(), <Scene {...props} onPress={onPress} />);

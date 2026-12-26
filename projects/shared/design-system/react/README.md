@@ -2,7 +2,7 @@
 
 The pieces of the [kit](../kit/README.md) that a React page needs and that
 Astryx does not have: `State`, `Foot`, `UnitPlot`, the parts of a story page,
-`Meter`, `Rows` with `Row`, and `Sheet`. One import gives the markup of the kit and its
+`Meter`, `Rows` with `Row`, `Sheet`, `Callout` and `Part`. One import gives the markup of the kit and its
 look. The [Factory pages](../../../jomcgi-site/README.md) use `State`.
 
 ```mermaid
@@ -53,7 +53,7 @@ value is text, one link or one `time` element.
 ```
 
 Each component passes `className`, `id` and `aria-*` to its root element, and
-nothing else.
+nothing else. `Callout` takes only its tone and its content.
 
 ## Page
 
@@ -315,6 +315,76 @@ sequenceDiagram
 - **The room.** With `links` the answer has room for the row, before and after the
   links come. With no `links` it has no such room.
 
+## Callout
+
+A note that stands out of the text, such as a limit or a warning. The tone is
+`note`, `good`, `warn` or `bad`. The title is the word for the tone, because a
+colour never says it alone.
+
+```tsx
+<Callout tone="warn" title="Watch">
+  The log of one week is not there.
+</Callout>
+```
+
+## Part
+
+A chapter or a figure that says the state of its data: it loads, there is none, it
+is late, or it did not come. [Data states](../kit/README.md#data-states) of the kit
+has the diagram, the words and what each piece shows.
+
+```tsx
+const [state, setState] = useState<PartState>({ load: "loading" });
+
+<Part
+  name="work"
+  title="Work"
+  fact="at this moment"
+  why="No item is in work."
+  {...state}
+  at="2026-12-22T09:08Z"
+  fresh="PT15M"
+  onRetry={() => {
+    setState({ load: "loading" });
+    void read();
+  }}
+>
+  <Rows label="Work">{rows}</Rows>
+</Part>;
+```
+
+| Prop | It says |
+| --- | --- |
+| `name` | The name of the part, for `data-part` |
+| `load` | `loading`, `empty` or `failed`. Without it the part has its data |
+| `why` | What is not there, and why. An empty part needs it, and it can be there from the start |
+| `cause` | With `failed`: `offline`, `timeout`, `access`, `missing` or `source`. Without it the part says that the cause is not known |
+| `at`, `fresh` | The time of the data with its zone, and how long it stays fresh, such as `PT15M`, `PT1H` or `P7D`. `at` needs `fresh` |
+| `onRetry` | Loads the data again. With it a part that failed has the button "Try again" |
+
+With `title` the part is a chapter, with the props of [Section](#section). With
+`source` it is a figure, with `claim`, `comment` and `chart` of
+[Figure](#figure).
+
+- **While it loads.** Give `Stats` its names with `""` for each value and each
+  change, and `Rows` as many `<li className="row" />` as the list shows first. Then
+  nothing moves when the data comes.
+- **A chart.** The part takes `chart` out of the page while it has no data. The
+  frame keeps the height of the last drawing. With its data the chart answers as in
+  a `Figure` ([The answer](#the-answer)). A held answer goes when the part loads
+  again, and new data does not bring it back.
+- **A figure in a chapter.** Give the figure a `Part` of its own. A `Figure` in a
+  chapter with no data keeps its chart, and the message stands over it.
+- **Try again.** The focus goes to the part, because the button goes. The count of
+  tries goes up at each new `failed`. So show `loading` between two failures: React
+  shows only the last of two states that an app sets at the same time.
+- **Data with no types.** A value that the part cannot read writes one error on the
+  console. It hides no data, and a code of the server never shows.
+- **A page of the server.** It has the place of each part and no word of its state.
+  The script adds the word.
+- **Not here.** The board, the age of a date in the text, the events `kit:state` and
+  `kit:retry`, and the moves Settle and Wash.
+
 ## The draw
 
 In a `Page` with `motion="plotted"`, the marks of a chart draw once.
@@ -394,8 +464,8 @@ function Merges() {
 
 ## The answer
 
-A chart in `chart` of a `Figure` answers a finger, a mouse and the arrow keys as a
-chart of the kit. [Touch](../kit/README.md#touch) has the peek, the hold and the
+A chart in `chart` of a `Figure` or a `Part` answers a finger, a mouse and the arrow
+keys as a chart of the kit. [Touch](../kit/README.md#touch) has the peek, the hold and the
 release. The app calls nothing. The part needs two things in `chart`:
 
 1. A `table`. The answer has the texts of its cells and of its column heads, and no
@@ -549,7 +619,7 @@ A rule of the app with no cascade layer wins over the package. So the app has no
 rule of its own for the classes of the kit in the markup of a part, such as
 `state`, `foot`, `page`, `section`, `stat`, `value`, `figure`, `comment`, `source`,
 `chart`, `hair`, `ring`, `scrub`, `meter`, `grid`, `row`, `actions`, `btn`, `steps`
-and `sheet`.
+and `sheet`. The same is true for `callout`, `load`, `fail`, `why` and `count`.
 
 ## Rules
 
@@ -566,6 +636,8 @@ and `sheet`.
   so its arithmetic and its stroke are in `src/units.ts`.
 - **Answers.** `src/answer.ts` and `src/answers.ts` follow `scrub.js` of the kit.
   Change a state, a key or a size there first.
+- **Data states.** `src/load.ts` follows `part.js` of the kit, and a test compares
+  the words. Change a word or a time there first.
 
 ## Add a part
 
@@ -593,5 +665,6 @@ and `sheet`.
 | `:answers_test` | A chart of an app and the same chart of the kit give another answer to a mouse, a key, a click or a finger, or an answer differs in one pixel at 390 px or 1360 px, light or dark. A page has two answers, or a chart and a unit plot hold or peek at the same time. A held answer leaves its row in new data, or stays on paper. A press does not end the draw first |
 | `:sheet_test` | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property |
 | `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
+| `:part_test` | The markup or a picture of a part differs from the kit in a state, light or dark, at 390 px or 1360 px. A word comes at a wrong time of the test clock. "Try again" loses the focus or is lower than 44 px on a phone. A part moves when its data comes. A chart in a part answers a mouse, a finger or a key in another way than in a figure. A picture of a callout differs |
 | `:style_block_test` | The block differs from the sources of the kit |
 | `:typecheck` | The types are wrong, or a state that does not exist compiles |

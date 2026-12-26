@@ -80,17 +80,29 @@ afterAll(async () => {
 export type Theme = "light" | "dark";
 
 /** Opens a page and waits for its fonts. With `motion`, the reader does not ask
- * for less motion. */
+ * for less motion. With `now`, the clock of the page has that time and stands
+ * still, and only the test moves it. */
 export async function openPage(
   html: string,
-  { width = 390, theme = "light" as Theme, motion = false, script = true } = {},
+  {
+    width = 390,
+    theme = "light" as Theme,
+    motion = false,
+    script = true,
+    now = "",
+  } = {},
 ) {
   const context = await browser.newContext({
     viewport: { width, height: width < 760 ? 844 : 900 },
     colorScheme: theme,
     reducedMotion: motion ? "no-preference" : "reduce",
     javaScriptEnabled: script,
+    timezoneId: now ? "UTC" : undefined,
   });
+  if (now) {
+    await context.clock.install({ time: now });
+    await context.clock.pauseAt(now);
+  }
   await context.route("**/*", (route) => {
     const name = new URL(route.request().url()).pathname.split("/").at(-1);
     if (!name) return route.fulfill({ contentType: "text/html", body: html });
