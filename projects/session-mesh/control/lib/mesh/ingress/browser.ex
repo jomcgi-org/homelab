@@ -40,17 +40,38 @@ defmodule Mesh.Ingress.Browser do
 
   def unsafe_method?(method), do: method not in ["GET", "HEAD", "OPTIONS", "CONNECT"]
 
+  @oauth_tx "__Host-mesh-oauth-tx"
+
+  @doc "The cookie that binds a pending sign-in on the auth host to its browser."
+  def oauth_tx_cookie(token),
+    do: "#{@oauth_tx}=#{token}; Path=/; Max-Age=120; Secure; HttpOnly; SameSite=Lax"
+
+  def clear_oauth_tx_cookie,
+    do: "#{@oauth_tx}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
+
+  @spec extract_oauth_tx(Headers.t()) ::
+          {:ok, String.t() | nil} | {:error, :duplicate_mesh_cookie}
+  def extract_oauth_tx(headers) do
+    case for({@oauth_tx, value} <- mesh_cookies(headers), do: value) do
+      [] -> {:ok, nil}
+      [value] -> {:ok, value}
+      _ -> {:error, :duplicate_mesh_cookie}
+    end
+  end
+
+  defp mesh_cookies(headers) do
+    for header <- Headers.values(headers, "cookie"),
+        pair <- String.split(header, ";"),
+        [name, value] = String.split(String.trim(pair), "=", parts: 2) |> cookie_parts(),
+        Headers.mesh_cookie?(name),
+        do: {String.trim(name), value}
+  end
+
   @spec extract_mesh_cookie(Headers.t(), keyword()) ::
           {:ok, {String.t(), String.t()} | nil} | {:error, :duplicate_mesh_cookie}
   def extract_mesh_cookie(headers, opts \\ []) do
-    cookies =
-      for header <- Headers.values(headers, "cookie"),
-          pair <- String.split(header, ";"),
-          [name, value] = String.split(String.trim(pair), "=", parts: 2) |> cookie_parts(),
-          Headers.mesh_cookie?(name),
-          do: {String.trim(name), value}
-
-    case cookies do
+    # A sign-in cookie is no session, so it cannot conflict with one.
+    case Enum.reject(mesh_cookies(headers), &match?({@oauth_tx, _}, &1)) do
       [] ->
         {:ok, nil}
 

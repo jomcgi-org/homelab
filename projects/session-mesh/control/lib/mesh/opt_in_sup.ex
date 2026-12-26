@@ -128,7 +128,7 @@ defmodule Mesh.OptInSup do
        name: opts[:provisioner] || Provisioner,
        adapter: adapter,
        adapter_opts: adapter_opts,
-       wake_timeout_ms: config.limits.wake_timeout_ms,
+       cold_wake_timeout_ms: config.limits.cold_wake_timeout_ms,
        wake_bulkhead_max: config.limits.wake_bulkhead_max}
 
     feature(:provisioner, children ++ [worker])
@@ -182,6 +182,23 @@ defmodule Mesh.OptInSup do
           lease_ttl_ms: ingress.lease_ttl_ms,
           auto_renew: true
         )
+      )
+    ] ++ launchers(ingress, opts)
+  end
+
+  defp launchers(%{launch_zones: []}, _opts), do: []
+
+  defp launchers(ingress, opts) do
+    [
+      isolated(
+        Mesh.Ingress.Launcher,
+        [
+          name: opts[:ingress_launcher] || Mesh.Ingress.Launcher,
+          config: opts[:config],
+          auth_host: ingress.auth_host,
+          mesh_issuer: ingress.mesh_issuer,
+          pg: opts[:pg] || :mesh_pg
+        ] ++ Keyword.take(opts, [:max_launches_per_principal, :max_launch_entries])
       )
     ]
   end

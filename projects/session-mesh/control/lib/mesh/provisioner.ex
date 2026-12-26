@@ -1,7 +1,8 @@
 defmodule Mesh.Provisioner do
   @moduledoc """
   Coordinates one runtime adapter. Concurrent wakes share one job and a
-  successful binding remains current until suspension.
+  successful binding of an actor UID remains current until suspension. A
+  qualified `<zone>/<name>` asks the adapter each time.
 
   Dispatch keys must include the tenant and request scope. The handoff ledger
   lasts for the life of this process. An interrupted handoff stays claimed.
@@ -64,7 +65,7 @@ defmodule Mesh.Provisioner do
        adapter: opts[:adapter] || Mesh.Adapter.ProvisionerGRPC,
        opts: opts[:adapter_opts] || [],
        max: opts[:wake_bulkhead_max] || 64,
-       timeout: opts[:wake_timeout_ms] || 15_000,
+       timeout: opts[:cold_wake_timeout_ms] || 90_000,
        jobs: %{},
        active: %{},
        ledger: %{}
@@ -86,7 +87,9 @@ defmodule Mesh.Provisioner do
             {:reply, {:error, :overloaded}, state}
 
           true ->
-            opts = if id, do: Keyword.put(state.opts, :request_id, id), else: state.opts
+            # The adapter's own default deadline can be shorter than a cold wake.
+            opts = Keyword.put_new(state.opts, :timeout, state.timeout)
+            opts = if id, do: Keyword.put(opts, :request_id, id), else: opts
             start_job(state, key, :ensure, zone, opts, from)
         end
 
@@ -159,9 +162,13 @@ defmodule Mesh.Provisioner do
         Process.cancel_timer(job.timer)
         Task.shutdown(job.task, :brutal_kill)
 
+        {_, uid} = key
+
         active =
           case {job.op, result} do
-            {:ensure, {:ok, binding}} -> Map.put(state.active, key, binding)
+            # suspend/4 names an actor by its UID, so it could never remove the
+            # binding of a qualified <zone>/<name>.
+            {:ensure, {:ok, %{actor_uid: ^uid} = binding}} -> Map.put(state.active, key, binding)
             # Even a lost Suspend response may mean the actor has stopped.
             {:suspend, _} -> Map.delete(state.active, key)
             _ -> state.active

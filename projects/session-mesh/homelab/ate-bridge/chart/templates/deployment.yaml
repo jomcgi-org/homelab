@@ -36,6 +36,9 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - {{ printf "--listen=:%d" (int .Values.service.port) | quote }}
+            {{- if .Values.metrics.enabled }}
+            - {{ printf "--metrics-listen=:%d" (int .Values.metrics.port) | quote }}
+            {{- end }}
             - --tls-cert=/etc/ate-bridge/tls/tls.crt
             - --tls-key=/etc/ate-bridge/tls/tls.key
             - --tls-ca=/etc/ate-bridge/tls/ca.crt
@@ -50,6 +53,9 @@ spec:
             - {{ printf "--jwt-audience=%s" .Values.ate.jwtAudience | quote }}
             - --jwt-ca-file=/var/run/secrets/ate-ca/trust-bundle.pem
             - {{ printf "--zone-map=%s" (.Values.zoneMap | toJson) | quote }}
+            {{- with .Values.poolMap }}
+            - {{ printf "--pool-map=%s" (toJson .) | quote }}
+            {{- end }}
             {{- if and .Values.serviceCallers.enabled .Values.serviceCallers.callers }}
             - {{ printf "--service-callers=%s" (.Values.serviceCallers.callers | toJson) | quote }}
             - {{ printf "--service-token-audience=%s" .Values.serviceCallers.tokenAudience | quote }}
@@ -66,6 +72,11 @@ spec:
             - name: grpc
               containerPort: {{ .Values.service.port }}
               protocol: TCP
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
           readinessProbe:
             tcpSocket:
               port: grpc

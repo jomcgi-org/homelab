@@ -51,6 +51,10 @@ wedges:
     mode: "ext_authz"
     localDevOnly: false
     authHost: "auth.example.net"
+    # Zones in which a signed-in browser user may start an app at
+    # https://<authHost>/.mesh/launch. The user's zone also needs discover and
+    # route to them. Needs OIDC and adapters.provisioner.endpoint. Empty answers 404.
+    launchZones: []
     proxyPort: 4001
     sandboxDomain: "apps.example.net"
     interstitialEnabled: true
@@ -163,7 +167,12 @@ limits:
   maxPayloadBytes: 65536
   mailboxMaxMsgs: 256
   mailboxMaxBytes: 1048576
+  # A blocked request waits this long for a wake. Keep it below the 20 s
+  # ext_authz timeout of Envoy.
   wakeTimeoutMs: 15000
+  # A browser wake or a launch waits this long for a new worker. It must not be
+  # below wakeTimeoutMs.
+  coldWakeTimeoutMs: 90000
   wakeBulkheadMax: 64
   maxSessions: 1000
 policy:

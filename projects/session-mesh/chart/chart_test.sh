@@ -36,6 +36,7 @@ defaults=$("$helm" template test "$chart")
 check_manifest "$defaults"
 [[ $defaults != *'kind: Secret'* && $defaults != *'cert-manager.io/'* ]]
 [[ $defaults == *'secretName: "mesh-dist-tls"'* ]]
+[[ $defaults == *'      wake_timeout_ms: 15000'* && $defaults == *'      cold_wake_timeout_ms: 90000'* ]]
 [[ $defaults == *'terminationGracePeriodSeconds: 60'* && $defaults == *'preStop:'* ]]
 [[ $defaults == *'exec /opt/session_mesh/bin/session_mesh stop'* ]]
 [[ $defaults == *'ERL_FLAGS="-proto_dist inet_tls -ssl_dist_optfile /tmp/ssl_dist.conf -epmd_port 4369"'* ]]
@@ -182,6 +183,11 @@ mint=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
 handles=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
 	--set extensions.meter.enabled=true --set 'extensions.meter.chargeHandleAdmitZones={edge_a,edge_b}')
 [[ $handles == *'        charge_handle_admit_zones: ["edge_a","edge_b"]'* && $handles != *charge_token_mint_zones* ]]
+
+[[ $defaults != *launch_zones* && $mint != *launch_zones* ]]
+launch=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
+	--set wedges.ingress.enabled=true --set 'wedges.ingress.launchZones={apps_a,apps_b}')
+[[ $(grep -Fxc '        launch_zones: ["apps_a","apps_b"]' <<<"$launch") == 1 ]]
 
 monitor=$("$helm" template test "$chart" --set metrics.serviceMonitor.enabled=true \
 	--show-only templates/servicemonitor.yaml)

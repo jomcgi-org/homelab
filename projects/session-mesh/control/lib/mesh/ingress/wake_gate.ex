@@ -71,12 +71,20 @@ defmodule Mesh.Ingress.WakeGate do
 
         GenServer.call(
           server(opts),
-          {:park, actor, target, grant, bytes, kind, wake_fn, opts[:wake_timeout_ms]},
+          {:park, actor, target, grant, bytes, kind, wake_fn, opts[timeout_key(kind)]},
           :infinity
         )
       end
     end
   end
+
+  @doc """
+  The limit that applies to a wake of this kind. A browser polls a splash page,
+  so its wake can wait for a new worker. Any other request blocks in Envoy, and
+  its wake must end before the ext_authz timeout.
+  """
+  def timeout_key(:browser_nav), do: :cold_wake_timeout_ms
+  def timeout_key(_), do: :wake_timeout_ms
 
   defp parked_bytes(headers, opts) do
     actual = opts[:body_bytes] || opts[:parked_bytes] || 0
@@ -117,6 +125,10 @@ defmodule Mesh.Ingress.WakeGate do
     GenServer.call(server(opts), {:admit, key, opts[:rate_limit], opts[:rate_window_ms]})
   end
 
+  @doc "Take one wake from the `wake_per_sec` quota. Without rate leases, every wake passes."
+  @spec admit_wake?(keyword()) :: boolean()
+  def admit_wake?(opts), do: GenServer.call(server(opts), :admit_wake)
+
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
@@ -142,7 +154,11 @@ defmodule Mesh.Ingress.WakeGate do
        usage: %{},
        nav: %{},
        caps: caps,
-       timeout: opts[:wake_timeout_ms] || limits[:wake_timeout_ms] || 15_000,
+       timeouts: %{
+         wake_timeout_ms: opts[:wake_timeout_ms] || limits[:wake_timeout_ms] || 15_000,
+         cold_wake_timeout_ms:
+           opts[:cold_wake_timeout_ms] || limits[:cold_wake_timeout_ms] || 90_000
+       },
        max_jobs: opts[:wake_bulkhead_max] || limits[:wake_bulkhead_max] || 64,
        buckets: :ets.new(:buckets, [:private]),
        rate: opts[:rate_limit] || 1000,
@@ -174,6 +190,8 @@ defmodule Mesh.Ingress.WakeGate do
     {:reply, credits >= window and consume(state, :req_per_sec), state}
   end
 
+  def handle_call(:admit_wake, _, state), do: {:reply, consume(state, :wake_per_sec), state}
+
   def handle_call({:park, actor, target, {id, _} = grant, bytes, kind, wake, timeout}, from, state) do
     keys = [actor: actor, route: id]
     nav = {actor, target, grant}
@@ -189,12 +207,29 @@ defmodule Mesh.Ingress.WakeGate do
         {result, _} = pending
         {:reply, result, %{state | nav: Map.delete(state.nav, nav)}}
 
-      not within_caps?(state, keys, bytes) or (is_nil(job) and not admit_wake?(state)) ->
+      not within_caps?(state, keys, bytes) or (is_nil(job) and not start_wake?(state)) ->
         {:reply, {:respond, 429, [@robots], "overloaded"}, state}
 
       true ->
-        state = if job, do: state, else: start_job(state, target, wake, timeout)
-        waiter = %{from: from, kind: kind, keys: keys, bytes: bytes, nav: nav}
+        timeout = timeout || state.timeouts[timeout_key(kind)]
+        cold = kind == :browser_nav
+        state = if job, do: state, else: start_job(state, target, wake, cold, timeout)
+
+        waiter = %{
+          id: make_ref(),
+          from: from,
+          kind: kind,
+          keys: keys,
+          bytes: bytes,
+          nav: nav,
+          wake: wake,
+          timeout: timeout
+        }
+
+        # A blocked request must not wait as long as the cold wake it joins.
+        if state.jobs[target].cold and not cold,
+          do: Process.send_after(self(), {:waiter_timeout, target, waiter.id}, timeout)
+
         state = update_usage(state, waiter, 1)
         state = update_in(state.jobs[target].waiters, &[waiter | &1])
 
@@ -206,7 +241,7 @@ defmodule Mesh.Ingress.WakeGate do
     end
   end
 
-  defp admit_wake?(state),
+  defp start_wake?(state),
     do: map_size(state.jobs) < state.max_jobs and consume(state, :wake_per_sec)
 
   defp consume(%{lease: nil}, _), do: true
@@ -226,13 +261,13 @@ defmodule Mesh.Ingress.WakeGate do
     :exit, _ -> false
   end
 
-  defp start_job(state, target, wake, timeout) do
+  defp start_job(state, target, wake, cold, timeout, waiters \\ []) do
     # Keep the worker linked so a gate restart cancels its outstanding RPC.
     {pid, ref} =
       :erlang.spawn_opt(fn -> exit({:wake_result, wake.()}) end, [:link, :monitor])
 
-    timer = Process.send_after(self(), {:timeout, ref}, timeout || state.timeout)
-    job = %{pid: pid, timer: timer, waiters: []}
+    timer = Process.send_after(self(), {:timeout, ref}, timeout)
+    job = %{pid: pid, timer: timer, cold: cold, waiters: waiters}
     state = put_in(state.refs[ref], target)
     put_in(state.jobs[target], job)
   end
@@ -270,6 +305,20 @@ defmodule Mesh.Ingress.WakeGate do
     end
   end
 
+  def handle_info({:waiter_timeout, target, id}, state) do
+    waiters = if job = state.jobs[target], do: job.waiters, else: []
+
+    case Enum.split_with(waiters, &(&1.id == id)) do
+      {[waiter], rest} ->
+        GenServer.reply(waiter.from, timeout(waiter.kind))
+        state = put_in(state.jobs[target].waiters, rest)
+        {:noreply, update_usage(state, waiter, -1)}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
   def handle_info({:EXIT, _, _}, state), do: {:noreply, state}
 
   def handle_info({:DOWN, ref, :process, _, reason}, state) do
@@ -284,8 +333,17 @@ defmodule Mesh.Ingress.WakeGate do
         _ -> nil
       end
 
+    # A browser can join a wake that has the short limit of a blocked request.
+    # When that limit ends the wake, continue with the limit of the browser.
+    expired = is_nil(job.timer) or match?({:wake_result, {:error, :timeout}}, reason)
+
+    {retry, done} =
+      if expired and not job.cold,
+        do: Enum.split_with(job.waiters, &(&1.kind == :browser_nav)),
+        else: {[], job.waiters}
+
     state =
-      Enum.reduce(job.waiters, %{state | refs: refs, jobs: jobs}, fn waiter, state ->
+      Enum.reduce(done, %{state | refs: refs, jobs: jobs}, fn waiter, state ->
         state = update_usage(state, waiter, -1)
         reply = (job.timer && result) || timeout(waiter.kind)
 
@@ -297,7 +355,10 @@ defmodule Mesh.Ingress.WakeGate do
         end
       end)
 
-    {:noreply, state}
+    case retry do
+      [] -> {:noreply, state}
+      [%{wake: wake, timeout: limit} | _] -> {:noreply, start_job(state, target, wake, true, limit, retry)}
+    end
   end
 
   def handle_info(:sweep, state) do

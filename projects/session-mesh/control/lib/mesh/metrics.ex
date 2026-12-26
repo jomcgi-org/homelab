@@ -47,7 +47,7 @@ defmodule Mesh.Metrics do
   @values %{
     tool: @tools ++ ~w(initialize tools/list tools/call notifications/initialized unknown),
     mode: ~w(ext_authz proxy),
-    action: @tools ++ ~w(policy_reload explain admin charge_token),
+    action: @tools ++ ~w(policy_reload explain admin charge_token launch),
     reason: ~w(tenant route principal lease_expired revoked expired),
     result: ~w(ok error success failure allow deny allowed denied dropped unavailable timeout
                overloaded circuit_open rate_limited lease_expired unknown_quota invalid_demand

@@ -10,6 +10,9 @@ defmodule Mesh.Audit do
   @ids ~w(tenant_id actor_id actor_uid activation_id session_id msg_id ask_id trace_id
           origin_id target_id from_id to_id request_id route_id)a
 
+  # The app that a user launches has no UID yet. Its zone and name identify it.
+  @launch_ids @ids ++ [:zone, :name]
+
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
@@ -18,7 +21,7 @@ defmodule Mesh.Audit do
   def record(action, event, opts \\ []) when is_atom(action) and is_map(event) do
     server = Keyword.get(opts, :server, Keyword.get(opts, :audit_server, __MODULE__))
     actions = Keyword.get(opts, :fail_closed_actions, @admin)
-    entry = sanitize(event) |> Map.merge(%{action: action, recorded_at: DateTime.utc_now()})
+    entry = sanitize(event, action) |> Map.merge(%{action: action, recorded_at: DateTime.utc_now()})
 
     if action in @admin or action in actions do
       try do
@@ -158,14 +161,19 @@ defmodule Mesh.Audit do
     %{state | events: :queue.in(entry, events), size: min(state.size + 1, state.capacity)}
   end
 
+  # Other identifiers refuse a dot, which keeps a JWT out. The zone of a launch
+  # comes from launch_zones, and Mesh.Config permits a dot there.
+  defp pattern(:zone), do: ~r/\A[A-Za-z0-9_.-]{1,64}\z/
+  defp pattern(_), do: ~r/\A[A-Za-z0-9_-]+\z/
+
   # Allow only scalar identifiers. Arbitrary nested fields can hide payloads
   # and credentials even when their parent key looks harmless.
-  defp sanitize(event) do
+  defp sanitize(event, action) do
     ids =
-      for key <- @ids,
+      for key <- if(action == :launch, do: @launch_ids, else: @ids),
           value = Map.get(event, key, Map.get(event, Atom.to_string(key))),
           is_binary(value) and byte_size(value) in 1..256,
-          Regex.match?(~r/\A[A-Za-z0-9_-]+\z/, value),
+          Regex.match?(pattern(key), value),
           into: %{},
           do: {key, value}
 

@@ -23,6 +23,7 @@ defmodule Mesh.Config do
                 sandbox_domain: "mesh.localhost",
                 interstitial_enabled: true,
                 auth_host: "auth.localhost",
+                launch_zones: [],
                 mesh_issuer: "mesh",
                 local_dev_only: false,
                 lease_ttl_ms: 20_000,
@@ -61,7 +62,10 @@ defmodule Mesh.Config do
               max_payload_bytes: 65_536,
               mailbox_max_msgs: 256,
               mailbox_max_bytes: 1_048_576,
+              # Blocked requests wait inside Envoy's 20 s ext_authz timeout.
               wake_timeout_ms: 15_000,
+              # Browser wakes and launches wait for a new worker in the background.
+              cold_wake_timeout_ms: 90_000,
               wake_bulkhead_max: 64,
               wake_failure_budget: 3,
               wake_breaker_threshold: 5,
@@ -99,6 +103,7 @@ defmodule Mesh.Config do
     lease = values.extensions.rate_lease
     cluster = values.cluster
     ingress = values.wedges.ingress
+    limits = values.limits
 
     errors =
       for {valid, message} <- [
@@ -114,6 +119,8 @@ defmodule Mesh.Config do
              "ingress.upstream_tls.key_file requires cert_file"},
             {lease.refresh_ms < lease.ttl_ms, "rate_lease.refresh_ms must be below ttl_ms"},
             {cluster.net_ticktime_ms < lease.ttl_ms, "net_ticktime_ms must be below ttl_ms"},
+            {limits.cold_wake_timeout_ms >= limits.wake_timeout_ms,
+             "limits.cold_wake_timeout_ms must not be below wake_timeout_ms"},
             {lease.ttl_ms < cluster.revocation_bound_ms,
              "ttl_ms must be below revocation_bound_ms"}
           ],
@@ -232,6 +239,15 @@ defmodule Mesh.Config do
     valid =
       is_list(zones) and Enum.uniq(zones) == zones and
         Enum.all?(zones, &(is_binary(&1) and Regex.match?(~r/\A[A-Za-z0-9_.-]{1,128}\z/, &1)))
+
+    check(zones, valid)
+  end
+
+  # Mesh.Audit keeps the same characters, so a launch event always names its zone.
+  defp field("wedges.ingress.launch_zones", zones, _) do
+    valid =
+      is_list(zones) and Enum.uniq(zones) == zones and
+        Enum.all?(zones, &(is_binary(&1) and Regex.match?(~r/\A[A-Za-z0-9_.-]{1,64}\z/, &1)))
 
     check(zones, valid)
   end

@@ -9,6 +9,11 @@ imagePullSecrets:
 service:
   name: ate-bridge
   port: 50051
+# Plain HTTP for /metrics and /healthz. The network policy of the namespace
+# admits Prometheus only.
+metrics:
+  enabled: true
+  port: 9090
 tls:
   serverSecretName: ate-bridge-tls
 tenantId: homelab
@@ -32,6 +37,12 @@ zoneMap:
   discord-explorer: discord_guild
   factory-intsec: intsec
   live-apps: coder
+# The WorkerPool of each atespace whose wakes raise the pool's demand
+# (factory_worker_pool_demand{source="pending"}), so it can scale from zero.
+poolMap:
+  live-apps:
+    namespace: live-apps
+    pool: live-apps
 serviceCallers:
   enabled: true
   tokenAudience: "session-mesh-service"

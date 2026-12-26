@@ -18,6 +18,10 @@ defmodule Mesh.Ingress.Login do
     GenServer.call(opts[:ingress_login] || opts[:login] || opts[:server] || __MODULE__, message)
   end
 
+  @doc """
+  Start a sign-in. With `:browser_binding`, only a callback that gives the same
+  value completes it, so another browser cannot use the callback URL.
+  """
   def start_oauth(route_id, return_to, opts \\ []) do
     verifier = random()
     challenge = Base.url_encode64(:crypto.hash(:sha256, verifier), padding: false)
@@ -27,6 +31,7 @@ defmodule Mesh.Ingress.Login do
       route_id: route_id,
       shard: opts[:shard],
       return_to: return_to,
+      browser_binding: opts[:browser_binding],
       nonce: nonce,
       code_verifier: verifier,
       code_challenge: challenge
@@ -78,6 +83,7 @@ defmodule Mesh.Ingress.Login do
     with true <- is_binary(code) and code != "",
          exchange = opts[:oidc_exchange] || (&provider_exchange(&1, &2, &3, opts)),
          {:ok, data} <- consume_oauth_state(state, opts),
+         true <- same_browser?(data[:browser_binding], opts[:browser_binding]),
          challenge = Base.url_encode64(:crypto.hash(:sha256, data.code_verifier), padding: false),
          true <- Plug.Crypto.secure_compare(challenge, data.code_challenge),
          redirect = "https://#{call(opts, :config).host}/.mesh/oauth/callback",
@@ -100,6 +106,11 @@ defmodule Mesh.Ingress.Login do
   catch
     _, _ -> {:error, :invalid_callback}
   end
+
+  defp same_browser?(nil, _), do: true
+
+  defp same_browser?(stored, provided),
+    do: is_binary(provided) and Plug.Crypto.secure_compare(provided, stored)
 
   defp ingress(opts), do: if(opts[:config], do: opts[:config].wedges.ingress, else: %{})
 

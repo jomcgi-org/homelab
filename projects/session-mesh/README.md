@@ -103,6 +103,12 @@ Set `envoySidecar.xffNumTrustedHops` to the number of proxies in front of Envoy 
 For browser sign-in, set the `wedges.ingress.oidc*` URLs, `oidcClientId` and `oidcClientSecretName`.
 For a provider behind a private CA, set `oidcCaTrustBundleName` to a ClusterTrustBundle.
 
+To let signed-in users start apps, list the allowed zones in `wedges.ingress.launchZones`. An empty list turns the launcher off.
+The page is `https://<authHost>/.mesh/launch`. It needs browser sign-in and `adapters.provisioner`.
+A user sees only the zones where the policy gives them `discover` and `route`.
+Each user can have four launches in progress.
+A launch or a browser wake waits up to `limits.coldWakeTimeoutMs` for a new worker. Other requests wait up to `limits.wakeTimeoutMs`.
+
 ### Route sandboxes through a shared mTLS router
 
 Use these values when the runtime returns one `https` router URL for all actors.

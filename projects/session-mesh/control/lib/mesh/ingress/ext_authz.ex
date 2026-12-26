@@ -216,12 +216,14 @@ defmodule Mesh.Ingress.ExtAuthz do
           max(bytes, request[:body_bytes] || opts[:body_bytes] || opts[:parked_bytes] || 0)
       )
 
+    timeout_key = WakeGate.timeout_key(WakeGate.classify(request.method, request.headers))
+
     callback = fn ->
       # Another request may have finished between authorization and admission.
       case RouteSync.lookup_route(route.route_id, opts) do
         {:ok, %{parked: true} = current} ->
           with true <- RouteSync.same_grant?(current, route),
-               {:ok, response} <- runtime_wake(current, opts),
+               {:ok, response} <- runtime_wake(current, timeout_key, opts),
                {:ok, fresh} <- RouteSync.refresh_wake(current, response, opts) do
             {:ok, {response, fresh}}
           end
@@ -255,11 +257,18 @@ defmodule Mesh.Ingress.ExtAuthz do
     end
   end
 
-  defp runtime_wake(route, opts) do
+  defp runtime_wake(route, timeout_key, opts) do
     if wake = opts[:wake_fn] do
       wake.()
     else
       {adapter, runtime_opts} = Runtime.adapter(opts)
+      # Without this, the adapter's default deadline ends a cold wake early.
+      limits = if opts[:config], do: opts[:config].limits, else: %{}
+      timeout = opts[timeout_key] || limits[timeout_key]
+
+      runtime_opts =
+        if timeout, do: Keyword.put_new(runtime_opts, :timeout, timeout), else: runtime_opts
+
       adapter.wake(route.tenant_id, route.owner_actor_uid, route.activation_id || "", runtime_opts)
     end
   end

@@ -37,6 +37,7 @@ defmodule Mesh.Supervisor do
           :route_sync,
           :route_table,
           :ingress_login,
+          :ingress_launcher,
           :oidc_finch,
           :wake_gate,
           :stream_proxy

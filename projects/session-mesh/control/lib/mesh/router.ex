@@ -1,7 +1,7 @@
 defmodule Mesh.Router do
   use Plug.Router
-  alias Mesh.{MCP, Metrics, Runtime, RouteSync, StreamProxy}
-  alias Mesh.Ingress.{Browser, ExtAuthz, Hostname, Login}
+  alias Mesh.{Audit, MCP, Metrics, Runtime, RouteSync, StreamProxy}
+  alias Mesh.Ingress.{Browser, ExtAuthz, Headers, Hostname, Launcher, LaunchPage, Login, WakeGate}
   alias Mesh.Meter.{Mint, Service}
 
   plug(:match)
@@ -130,6 +130,18 @@ defmodule Mesh.Router do
 
   post "/.mesh/wake/confirm" do
     ingress(conn, :wake)
+  end
+
+  get "/.mesh/launch" do
+    ingress(conn, :launch_form)
+  end
+
+  post "/.mesh/launch" do
+    ingress(conn, :launch)
+  end
+
+  get "/.mesh/launch/status" do
+    ingress(conn, :launch_status)
   end
 
   # The public listener answers 404 for these three paths. See Mesh.Ingress.EnvoyBootstrap.
@@ -318,20 +330,21 @@ defmodule Mesh.Router do
 
     with true <- conn.host == opts[:config].wedges.ingress.auth_host,
          %{"code" => code, "state" => state} <- conn.query_params,
-         {:ok, handoff} <- Login.complete_oauth(state, code, opts),
-         lookup = Keyword.merge(opts, tenant_id: handoff.tenant_id, shard: handoff.shard),
-         {:ok, route} <- RouteSync.lookup_route(handoff.route_id, lookup),
-         true <- route.tenant_id == handoff.tenant_id do
-      location = "https://#{route.hostname}/.mesh/callback?code=#{handoff.code}"
-
-      conn
-      |> put_resp_header("location", location)
-      |> put_resp_header("cache-control", "no-store")
-      |> put_resp_header("referrer-policy", "no-referrer")
-      |> send_resp(303, "")
+         {:ok, tx} <- Browser.extract_oauth_tx(conn.req_headers),
+         {:ok, handoff} <- Login.complete_oauth(state, code, [browser_binding: tx] ++ opts) do
+      if handoff.route_id == Launcher.auth_route(),
+        do: launch_session(conn, handoff, opts),
+        else: route_handoff(conn, handoff, opts)
     else
       _ -> send_resp(conn, 401, "")
     end
+  end
+
+  defp dispatch_ingress(conn, action, opts)
+       when action in [:launch_form, :launch, :launch_status] do
+    if Launcher.enabled?(opts) and conn.host == opts[:config].wedges.ingress.auth_host,
+      do: launcher(conn, action, opts),
+      else: send_resp(conn, 404, "")
   end
 
   defp dispatch_ingress(conn, action, opts) do
@@ -342,6 +355,263 @@ defmodule Mesh.Router do
     else
       _ -> send_resp(conn, 404, "")
     end
+  end
+
+  defp route_handoff(conn, handoff, opts) do
+    lookup = Keyword.merge(opts, tenant_id: handoff.tenant_id, shard: handoff.shard)
+
+    with {:ok, route} <- RouteSync.lookup_route(handoff.route_id, lookup),
+         true <- route.tenant_id == handoff.tenant_id do
+      see_other(conn, "https://#{route.hostname}/.mesh/callback?code=#{handoff.code}")
+    else
+      _ -> send_resp(conn, 401, "")
+    end
+  end
+
+  # The callback is already on the auth host, so its session needs no second
+  # redirect to set the cookie.
+  defp launch_session(conn, handoff, opts) do
+    with true <- Launcher.enabled?(opts),
+         {:ok, session} <-
+           Login.exchange_handoff_code(handoff.code, Launcher.auth_route(), opts) do
+      conn
+      |> prepend_resp_headers([
+        {"set-cookie", session.set_cookie},
+        {"set-cookie", Browser.clear_oauth_tx_cookie()}
+      ])
+      |> see_other("/.mesh/launch")
+    else
+      _ -> send_resp(conn, 401, "")
+    end
+  end
+
+  defp launcher(conn, :launch_form, opts) do
+    case launch_principal(conn, opts) do
+      {:ok, principal} ->
+        case Launcher.zones(principal, opts) do
+          [] -> launch_error(conn, 403, "Not allowed", "Your account cannot start an app.")
+          zones -> launch_page(conn, 200, LaunchPage.form(zones))
+        end
+
+      {:error, :forbidden} ->
+        launch_error(conn, 403, "Not allowed", "Your account cannot start an app.")
+
+      :error ->
+        # The callback must come from this browser. Otherwise a link to a
+        # callback could sign another user in to this account.
+        tx = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
+        bound = [browser_binding: tx] ++ opts
+        {:ok, oauth} = Login.start_oauth(Launcher.auth_route(), "/.mesh/launch", bound)
+
+        conn
+        |> put_resp_header("set-cookie", Browser.oauth_tx_cookie(tx))
+        |> redirect(302, oauth.redirect_url)
+    end
+  end
+
+  defp launcher(conn, :launch, opts) do
+    with :ok <- same_origin(conn, opts),
+         {:ok, principal} <- launch_principal(conn, opts),
+         {:admit, true} <- {:admit, WakeGate.admit?(envoy_peer(conn, opts), opts)} do
+      case launch_params(conn) do
+        {:ok, form, conn} -> launch(conn, principal, form, opts)
+        {:more, _, conn} -> launch_error(conn, 413, "Request too large", "The form has too much data.")
+        {:error, _} -> launch_error(conn, 400, "Invalid request", "The form is not valid.")
+      end
+    else
+      {:error, :invalid_origin} ->
+        launch_error(conn, 403, "Not allowed", "Start the app from the launcher page.")
+
+      {:error, :forbidden} ->
+        launch_error(conn, 403, "Not allowed", "Your account cannot start an app.")
+
+      :error ->
+        launch_signed_out(conn)
+
+      {:admit, false} ->
+        launch_busy(conn)
+    end
+  end
+
+  defp launcher(conn, :launch_status, opts) do
+    conn = fetch_query_params(conn)
+
+    with {:ok, principal} <- launch_principal(conn, opts),
+         {:ok, launch} <- Launcher.status(conn.query_params["id"], principal, opts) do
+      case launch.status do
+        :pending ->
+          conn
+          |> put_resp_header("refresh", "2")
+          |> launch_page(202, LaunchPage.starting(launch.name))
+
+        {:ok, app} ->
+          open_app(conn, principal, launch.zone, app, opts)
+
+        {:error, _} ->
+          launch_failed(conn)
+      end
+    else
+      :error ->
+        launch_signed_out(conn)
+
+      {:error, :forbidden} ->
+        launch_error(conn, 403, "Not allowed", "Your account cannot open this app.")
+
+      _ ->
+        launch_error(conn, 404, "Not found", "This launch does not exist or it expired.")
+    end
+  end
+
+  defp launch(conn, principal, form, opts) do
+    zone = form["zone"]
+    name = form["name"]
+
+    cond do
+      zone not in Launcher.zones(principal, opts) ->
+        launch_error(conn, 403, "Not allowed", "Your account cannot start an app in this zone.")
+
+      not Launcher.valid_name?(name) ->
+        message =
+          "Use 1 to 48 lowercase letters, digits and hyphens. " <>
+            "Start and end with a letter or digit."
+
+        launch_error(conn, 400, "Invalid name", message)
+
+      true ->
+        with :ok <- Launcher.check_capacity(principal, opts),
+             {:admit, true} <- {:admit, WakeGate.admit_wake?(opts)} do
+          start_app(conn, principal, zone, name, opts)
+        else
+          {:error, :unavailable} -> launch_failed(conn)
+          _ -> launch_busy(conn)
+        end
+    end
+  end
+
+  defp start_app(conn, principal, zone, name, opts) do
+    Audit.record(
+      :launch,
+      %{tenant_id: principal.tenant_id, actor_id: principal.actor_id, zone: zone, name: name},
+      server: opts[:audit_server] || Audit,
+      metrics_table: opts[:metrics_table]
+    )
+
+    case Launcher.launch(principal, zone, name, Launcher.wait_ms(opts), opts) do
+      {:ok, app} -> open_app(conn, principal, zone, app, opts)
+      {:pending, token} -> see_other(conn, "/.mesh/launch/status?id=#{token}")
+      {:error, :overloaded} -> launch_busy(conn)
+      {:error, _} -> launch_failed(conn)
+    end
+  end
+
+  defp open_app(conn, principal, zone, app, opts) do
+    case Launcher.authorize_app(principal, zone, app, opts) do
+      :ok ->
+        see_other(conn, app_url(conn, app.host, opts))
+
+      {:error, :forbidden} ->
+        launch_error(conn, 403, "Not allowed", "Your account cannot open this app.")
+
+      {:error, :unavailable} ->
+        launch_failed(conn)
+    end
+  end
+
+  # A deny of a principal or a tenant applies to each route ID, so also here.
+  defp launch_principal(conn, opts) do
+    with {:ok, {"__Host-mesh-session", token}} <- Browser.extract_mesh_cookie(conn.req_headers),
+         {:ok, principal} <- Login.verify_cookie(token, Launcher.auth_route(), opts) do
+      actor = Mesh.Principal.actor_uid(principal)
+
+      if RouteSync.revoked?(principal.tenant_id, Launcher.auth_route(), actor, opts),
+        do: {:error, :forbidden},
+        else: {:ok, principal}
+    else
+      _ -> :error
+    end
+  end
+
+  defp same_origin(conn, opts) do
+    request = request(conn, conn.request_path, opts)
+    site = Headers.values(conn.req_headers, "sec-fetch-site")
+
+    if Enum.all?(site, &(&1 == "same-origin")) do
+      Browser.check_origin(
+        conn.method,
+        conn.req_headers,
+        request.scheme,
+        conn.host,
+        request.port
+      )
+    else
+      {:error, :invalid_origin}
+    end
+  end
+
+  # Answer with the conn that read_body returns. An older one makes the server
+  # wait for the body again.
+  defp launch_params(conn) do
+    with [type] <- get_req_header(conn, "content-type"),
+         {:ok, "application", "x-www-form-urlencoded", _} <- Plug.Conn.Utils.content_type(type),
+         {:ok, body, conn} <- read_body(conn, length: 4_096) do
+      {:ok, decode_form(body), conn}
+    else
+      {:more, _, _} = more -> more
+      _ -> {:error, :invalid_request}
+    end
+  end
+
+  # Without its fields, a malformed form names no zone.
+  defp decode_form(body) do
+    Plug.Conn.Query.decode(body)
+  rescue
+    Plug.Conn.InvalidQueryError -> %{}
+  end
+
+  # Redirect through /.mesh/login so a user without a host-scoped cookie on the
+  # newly launched app signs in via OIDC instead of landing on a 401.
+  defp app_url(conn, host, opts) do
+    if opts[:config].wedges.ingress.local_dev_only,
+      do: "#{conn.scheme}://#{host}/.mesh/login",
+      else: "https://#{host}/.mesh/login"
+  end
+
+  defp launch_busy(conn),
+    do: launch_error(conn, 429, "Too many requests", "Wait a moment and try again.")
+
+  defp launch_failed(conn),
+    do: launch_error(conn, 503, "The app did not start", "Try again in a moment.")
+
+  defp launch_signed_out(conn),
+    do: launch_error(conn, 401, "Signed out", "Go back to the launcher to sign in again.")
+
+  defp launch_error(conn, status, title, message),
+    do: launch_page(conn, status, LaunchPage.error(title, message))
+
+  # The CSP has no form-action, because a browser would apply it to the redirect
+  # from the form to the app. With no-referrer the browser would send the form
+  # with "Origin: null", which same_origin/2 refuses.
+  defp launch_page(conn, status, html) do
+    conn
+    |> merge_resp_headers([
+      {"content-type", "text/html; charset=utf-8"},
+      {"content-security-policy",
+       "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"},
+      {"x-robots-tag", "noindex"},
+      {"cache-control", "no-store"},
+      {"referrer-policy", "same-origin"}
+    ])
+    |> send_resp(status, html)
+  end
+
+  defp see_other(conn, location), do: redirect(conn, 303, location)
+
+  defp redirect(conn, status, location) do
+    conn
+    |> put_resp_header("location", location)
+    |> put_resp_header("cache-control", "no-store")
+    |> put_resp_header("referrer-policy", "no-referrer")
+    |> send_resp(status, "")
   end
 
   defp browser(conn, :login, route, opts) do
@@ -357,10 +627,7 @@ defmodule Mesh.Router do
          true <- session.principal.tenant_id == route.tenant_id do
       conn
       |> put_resp_header("set-cookie", session.set_cookie)
-      |> put_resp_header("cache-control", "no-store")
-      |> put_resp_header("referrer-policy", "no-referrer")
-      |> put_resp_header("location", "/")
-      |> send_resp(303, "")
+      |> see_other("/")
     else
       _ -> send_resp(conn, 401, "")
     end
