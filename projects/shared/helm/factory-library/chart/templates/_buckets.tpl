@@ -76,9 +76,14 @@ subjects:
 {{- $names := list $secret -}}
 {{- if hasKey . "public" -}}
 {{- $names = concat $names (list (printf "%s-mirror-s3" $base) (printf "%s-mirror-r2" $base)) -}}
+{{- $copyBase := printf "%s-mirror" $base -}}
+{{- if hasKey (.public | default dict) "copyKeysSchedule" -}}
+{{- $copyBase = include "factory-library.copyKeysMirrorName" $ -}}
+{{- $names = append $names (printf "%s-r2" $copyBase) -}}
+{{- end -}}
 {{- range ((.public | default dict).copyKeys | default (list)) -}}
 {{- if and (kindIs "map" .) (kindIs "string" .bucket) -}}
-{{- $copySecret := printf "%s-mirror-%s-s3" $base .bucket -}}
+{{- $copySecret := printf "%s-%s-s3" $copyBase .bucket -}}
 {{- if not (has $copySecret $names) -}}{{- $names = append $names $copySecret -}}{{- end -}}
 {{- end -}}
 {{- end -}}

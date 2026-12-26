@@ -12,9 +12,11 @@ import pytest
 import yaml
 
 HERE = Path(__file__).resolve().parent
-# The root mirror, then one mirror for each public.sources entry (HOME-492).
+# The root mirror, the copyKeys mirror, then one mirror for each
+# public.sources entry (HOME-492).
 MIRRORS = [
     "factory-public-factory-public-mirror",
+    "factory-public-copy-keys-mirror",
     "factory-public-stars-forecast-mirror",
     "factory-public-hikes-mirror",
     "factory-public-roadworks-mirror",
@@ -85,7 +87,8 @@ def test_public_consumer():
     pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
     assert pod["serviceAccountName"] == job["metadata"]["name"]
-    assert job["spec"]["schedule"] == "* * * * *"
+    # After the storyboard publisher's daily 05:17 UTC run and 15-minute deadline (HOME-2563).
+    assert job["spec"]["schedule"] == "40 5 * * *"
     assert job["spec"]["concurrencyPolicy"] == "Forbid"
     assert job["spec"]["suspend"] is False
     item = by_name["OnePasswordItem", "factory-public-factory-public-mirror-r2"]
@@ -116,7 +119,8 @@ def test_public_consumer():
             "factory-public",
             "read",
         ),
-        # The health publisher writes only its own bucket; the mirror reads it.
+        # The health publisher writes only its own bucket; the copyKeys mirror
+        # reads it.
         (
             "factory-public",
             "factory-public-factory-health-s3",
@@ -125,12 +129,12 @@ def test_public_consumer():
         ),
         (
             "factory-public",
-            "factory-public-factory-public-mirror-factory-health-s3",
+            "factory-public-copy-keys-mirror-factory-health-s3",
             "factory-health",
             "read",
         ),
         # The scotland-connector job writes weather-warnings; this release
-        # and its mirror only read it (HOME-1089).
+        # and its copyKeys mirror only read it (HOME-1089).
         (
             "factory-public",
             "factory-public-weather-warnings-s3",
@@ -139,7 +143,7 @@ def test_public_consumer():
         ),
         (
             "factory-public",
-            "factory-public-factory-public-mirror-weather-warnings-s3",
+            "factory-public-copy-keys-mirror-weather-warnings-s3",
             "weather-warnings",
             "read",
         ),
@@ -199,18 +203,15 @@ def test_public_consumer():
     for mirror in MIRRORS:
         job = by_name["CronJob", mirror]["spec"]["jobTemplate"]["spec"]
         assert job["activeDeadlineSeconds"] > 0
-    policy = by_name["CiliumNetworkPolicy", "factory-public-factory-public-mirror"][
-        "spec"
-    ]
-    assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
-    assert [rule["toPorts"][0]["ports"][0]["port"] for rule in policy["egress"]] == [
-        "3900",
-        "443",
-        "53",
-    ]
-    assert policy["egress"][1]["toFQDNs"] == [
-        {"matchName": "7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com"}
-    ]
+    for mirror in MIRRORS:
+        policy = by_name["CiliumNetworkPolicy", mirror]["spec"]
+        assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
+        assert [
+            rule["toPorts"][0]["ports"][0]["port"] for rule in policy["egress"]
+        ] == ["3900", "443", "53"]
+        assert policy["egress"][1]["toFQDNs"] == [
+            {"matchName": "7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com"}
+        ]
     application = yaml.safe_load(
         Path(
             os.environ.get(
@@ -326,36 +327,64 @@ def test_alert_test_renders_each_setting():
         ]
 
 
-def test_mirror_publishes_only_health_json_from_the_health_bucket():
-    job = render()["CronJob", "factory-public-factory-public-mirror"]
-    script = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0][
-        "command"
-    ][2]
+def mirror_job(docs, name):
+    spec = docs["CronJob", name]["spec"]
+    return spec, spec["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
+
+
+def test_copy_keys_mirror_publishes_only_the_health_and_warnings_files():
+    docs = render()
+    name = "factory-public-copy-keys-mirror"
+    spec, container = mirror_job(docs, name)
+    # FactoryHealthStale fires when health.json is 10 minutes old.
+    assert spec["schedule"] == "* * * * *"
+    assert spec["suspend"] is False
+    assert spec["concurrencyPolicy"] == "Forbid"
+    # It holds no key of the mirrored bucket.
+    assert secret_refs(container) == {
+        f"{name}-r2",
+        f"{name}-factory-health-s3",
+        f"{name}-weather-warnings-s3",
+    }
+    assert "GARAGE" not in json.dumps(container)
+    script = container["command"][2]
+    for source, key in (
+        ("SRC0:factory-health", "health.json"),
+        ("SRC1:weather-warnings", "warnings.json"),
+    ):
+        assert (
+            f'run cat "{source}/{key}" > "$scratch/{key}"\n'
+            f'  if ! unchanged "R2:$R2_BUCKET/{key}" "$scratch/{key}"; then\n'
+            f'    run copyto "$scratch/{key}" "R2:$R2_BUCKET/{key}" \\\n'
+            '      --ignore-times --header-upload "Cache-Control: public, max-age=60"\n'
+            "  fi"
+        ) in script
+        assert f'run deletefile "R2:$R2_BUCKET/{key}"' in script
+    assert script.count("run copyto") == script.count("run deletefile") == 2
+    # No command that lists R2: rclone sends a HEAD for each named object.
+    assert 'run cat "${1%/*}" --files-from-raw "$scratch/name" --no-traverse' in script
+    for command in ("copy", "delete", "sync"):
+        assert f"run {command} " not in script
+    assert 'lsf "R2:' not in script
+
+
+def test_root_mirror_leaves_out_the_copied_keys_and_the_sources():
+    name = "factory-public-factory-public-mirror"
+    _, container = mirror_job(render(), name)
+    # Another mirror copies health.json and warnings.json.
+    assert secret_refs(container) == {f"{name}-r2", f"{name}-s3"}
+    script = container["command"][2]
+    assert "SRC" not in json.dumps(container)
     assert "--exclude /health.json" in script
+    assert "--exclude /warnings.json" in script
+    assert script.count("health.json") == script.count("warnings.json") == 1
     # The sources own these prefixes; the root sync keeps them.
     assert "  --exclude '/stars-forecast/**' \\\n" in script
     assert "  --exclude '/hikes/**' \\\n" in script
     assert "  --exclude '/roadworks/**' \\\n" in script
     assert "  --exclude '/ukv-summits/**' \\\n" in script
-    health = (
-        'run cat "SRC0:factory-health/health.json" > "$scratch/health.json"\n'
-        '  if ! unchanged "R2:$R2_BUCKET/health.json" "$scratch/health.json"; then\n'
-        '    run copyto "$scratch/health.json" "R2:$R2_BUCKET/health.json" \\\n'
-        '      --ignore-times --header-upload "Cache-Control: public, max-age=60"\n'
-        "  fi"
-    )
-    assert health in script
-    warnings = (
-        'run cat "SRC1:weather-warnings/warnings.json" > "$scratch/warnings.json"\n'
-        '  if ! unchanged "R2:$R2_BUCKET/warnings.json" "$scratch/warnings.json"; then\n'
-        '    run copyto "$scratch/warnings.json" "R2:$R2_BUCKET/warnings.json" \\\n'
-        '      --ignore-times --header-upload "Cache-Control: public, max-age=60"\n'
-        "  fi"
-    )
-    assert "--exclude /warnings.json" in script
-    assert warnings in script
     # Garage listings around the saved manifest, payloads without deletes,
-    # the saved manifest and health.json, then the deletes.
+    # the saved manifest, then the deletes.
     assert (
         script.index('cat "GARAGE:$GARAGE_BUCKET/manifest.json"')
         < script.index(
@@ -364,7 +393,6 @@ def test_mirror_publishes_only_health_json_from_the_health_bucket():
         < script.index(
             'run copyto "$scratch/manifest.json" "R2:$R2_BUCKET/manifest.json"'
         )
-        < script.index(health)
         < script.index('run delete "R2:$R2_BUCKET" --files-from-raw')
     )
 

@@ -12,10 +12,10 @@ Argo CD deploys it in namespace `factory-public` through
 flowchart LR
   publisher["Publisher (HOME-213)"] -- write --> garage[("Garage factory-public")]
   health["health CronJob (HOME-260)"] -- "write health.json" --> hgarage[("Garage factory-health")]
-  garage -- "rclone, every minute" --> r2[("R2 factory-public")]
-  hgarage -- "copy health.json only" --> r2
+  garage -- "root mirror, daily at 05:40 UTC" --> r2[("R2 factory-public")]
+  hgarage -- "copy-keys mirror, every minute, health.json only" --> r2
   warnings["scotland-connector warnings CronJob (HOME-1089)"] -- "write warnings.json" --> wgarage[("Garage weather-warnings")]
-  wgarage -- "copy warnings.json only" --> r2
+  wgarage -- "copy-keys mirror, every minute, warnings.json only" --> r2
   sources[("Garage stars-forecast, hikes, roadworks and ukv-summits")] -- "read-only, one mirror each, under its prefix" --> r2
   r2 --> cdn["factory-data.jomcgi.dev"]
 ```
@@ -30,7 +30,8 @@ also lists the Garage buckets `stars-forecast`, `hikes`, `roadworks` and
 `public.sources`. They render:
 
 - a Garage bucket claim and key Secret for each entry, which garage-init fills;
-- the root mirror CronJob and one CronJob for each source (stock
+- the root mirror CronJob, the copy-keys mirror CronJob for `health.json` and
+  `warnings.json`, and one CronJob for each source (stock
   `rclone/rclone`, pinned by digest), each under its own ServiceAccount with
   no token mounted;
 - a read-only Garage claim on each source bucket, which writes nothing;
@@ -50,6 +51,14 @@ Each root run copies every object except `manifest.json`, `health.json`,
 that Garage held at neither of its two listings
 ([library steps](../shared/helm/factory-library/README.md#buckets-and-public-mirrors)).
 Each source mirror uses the same steps under its prefix.
+
+The root mirror runs once a day at 05:40 UTC, after the storyboard publisher's
+05:17 UTC run and its 15-minute deadline. Each run lists all of R2 `factory-public`, and the cost of a
+listing grows with the number of objects (HOME-2563). The copy-keys mirror
+(`public.copyKeysSchedule`) copies `health.json` and `warnings.json` every
+minute and never lists R2. The admission guard refuses a root mirror Job that
+a person starts. To publish before the next daily run, change `public.schedule`
+in a PR.
 
 The publisher gets write access through its own `buckets:` entry without
 `public:`. Only this namespace holds the R2 token (HOME-492). Each source
@@ -95,9 +104,9 @@ A failed read or a missing input makes that component `down` and the
 `status` `unhealthy`.
 
 The publisher's Garage key has write access to `factory-health` only. It has
-no access to `factory-public`. The mirror reads `health.json` from
-`factory-health` with its own read-only key (`public.copyKeys`), leaves the
-key out of the `factory-public` sync, and copies it to
+no access to `factory-public`. The copy-keys mirror reads `health.json` from
+`factory-health` with its own read-only key (`public.copyKeys`). The root
+mirror leaves the key out. The copy-keys mirror copies it to
 `https://factory-data.jomcgi.dev/health.json` with
 `Cache-Control: public, max-age=60`. The file is at most about 4 minutes old:
 2 minutes between writes, 1 minute between mirror runs and 60 s of cache.
@@ -105,10 +114,10 @@ The mirrors stay the only writers to R2.
 
 `warnings.json` follows the same path. The scotland-connector warnings job
 writes Met Office regional warnings to Garage `weather-warnings` every minute
-with a write-only key from its own claim. The mirror copies the object to
-`https://factory-data.jomcgi.dev/warnings.json`, and the Scotland connector
-reads that R2 object. Joe approved public collection and publication of the
-warning text and links, with attribution, on 2026-12-02 (HOME-1089).
+with a write-only key from its own claim. The copy-keys mirror copies the
+object to `https://factory-data.jomcgi.dev/warnings.json`, and the Scotland
+connector reads that R2 object. Joe approved public collection and publication
+of the warning text and links, with attribution, on 2026-12-02 (HOME-1089).
 
 The Worker check reads
 `/accounts/<account>/workers/scripts/jomcgi-site/deployments` with a
@@ -216,7 +225,7 @@ After the mirror runs:
 1. Argo CD shows the Application Synced and Healthy, and the key and R2
    Secrets have data.
 2. A test object put into Garage `factory-public` appears at
-   `https://factory-data.jomcgi.dev/<key>` within 2 minutes, with the
+   `https://factory-data.jomcgi.dev/<key>` after the next root run, with the
    immutable `Cache-Control`.
 3. A `manifest.json` written after it appears with `max-age=60`.
 4. After you delete both from Garage, the next run removes them from R2.
