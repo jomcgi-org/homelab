@@ -1098,8 +1098,8 @@ rules take the place of the colour rules (`artifacts/kit_lint.go`):
     and the address each come one time;
   - the `link` has only `rel`, `href`, `integrity` and `crossorigin`. The script
     has only `src`, `integrity`, `crossorigin` and `defer`, and can omit `defer`;
-  - the tag is not in a `template`. It is also not after a `template` when a tag
-    before it is in a wrong order;
+  - the tag is not in a `template`. It is also not after a `template` when the
+    lint cannot follow the order of the tags before it;
   - the `rel` of the `link` is `stylesheet`, and the `link` is not after a
     `select`;
 - its own style: another stylesheet, one of the elements `basefont`, `big`,
@@ -1109,7 +1109,8 @@ rules take the place of the colour rules (`artifacts/kit_lint.go`):
   `valign` and `vspace`. The elements `col`, `colgroup`, `hr`, `pre`, `table`,
   `td`, `th` and `tr` have no `width` and no `height`;
 - its own script, or a tag that no kit page uses:
-  - a script, text in the house script, or a `javascript:` address;
+  - a script, a house script that has text or is not closed, or a `javascript:`
+    address;
   - an attribute that starts with `on`, `shadowroot` or `attribution`, or
     `referrerpolicy`;
   - a `meta` with `http-equiv`, or with the name `referrer` or `apple-itunes-app`;

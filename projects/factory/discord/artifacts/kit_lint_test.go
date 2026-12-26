@@ -137,6 +137,8 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"house-link", same, `<!doctype html>` + kitLink + `<div><template></div>` + kitScript + `</template></div><p>x</p>`, `<!doctype html>` + kitLink + kitScript + `<div><template></div></template></div><p>x</p>`},
 		{"house-link", same, `<!doctype html>` + kitLink + `<p><template><div></div>` + kitScript + `</template><p>x</p>`, `<!doctype html>` + kitLink + kitScript + `<p><template><div></div></template><p>x</p>`},
 		{"house-link", kit, `<template>` + kitScript + `</template>`, `<template></template>` + kitScript},
+		// The omitted end tag is valid HTML. The lint is strict there on purpose.
+		{"house-link", same, `<!doctype html>` + kitLink + `<template></template><p>a<table></table>` + kitScript, `<!doctype html>` + kitLink + `<template></template><p>a</p><table></table>` + kitScript},
 
 		// The address of a house tag is exact, in the text of the tag too.
 		{"house-link", same, linkAt(`href="https://artifact.jomcgi.dev/_lib/house-3.css?v=1"`), linkAt(`href="https://artifact.jomcgi.dev/_lib/house-3.css"`)},
@@ -155,6 +157,12 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"house-link", kit, scriptAt(`src=" https://artifact.jomcgi.dev/_lib/house-3.js "`), kitScript},
 		{"house-link", kit, scriptAt(`src="https://artifact.jomcgi.dev/_lib/house&#45;3.js"`), kitScript},
 		{"house-link", kit, scriptAt(`src="https://artifact.jomcgi.dev/_lib/house&#45;3.js" src="https://artifact.jomcgi.dev/_lib/house-3.js"`), kitScript},
+
+		// The text of a house tag has no character reference in any value.
+		{"house-link", kit, `<script defer='` + "\u017f" + `rc="https://artifact.jomcgi.dev/_lib/house-3.js' src="https://artifact.jomcgi.dev/_lib/house&#45;3.js"` + jsPin + `></script>`, kitScript},
+		{"house-link", same, linkWith(strings.Replace(cssPin, "sha384", "&#115;ha384", 1)), kitLink},
+		{"house-link", kit, scriptWith(strings.Replace(jsPin, "sha384", "&#115;ha384", 1)), kitScript},
+
 		{"own-script", kit, scriptAt(`src="&nbsp;https://artifact.jomcgi.dev/_lib/house-3.js"`), kitScript},
 		{"own-script", kit, scriptAt("src=\"https://artifact.jomcgi.dev/_lib/house-3.js\u00a0\""), kitScript},
 
@@ -320,7 +328,10 @@ func TestAnElementThatBrowsersReadInDifferentWaysIsAFault(t *testing.T) {
 // A house tag that is not exact is a fault beside a good one too, and the text
 // says what is wrong with it.
 func TestEachHouseTagIsExact(t *testing.T) {
-	const notInOrder = " is after a <template> and a tag before it is not in order: move it into the head, before each <template>"
+	const (
+		notInOrder = " is after a <template>, and the lint cannot follow the order of the tags before it: move it into the head, before each <template>"
+		reference  = " has a & in its text: write each value as plain text, with no character reference"
+	)
 	for tag, want := range map[string]string{
 		`<link rel="stylesheet" media="print" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`: "<link> has the attribute media",
 		`<link rel="preload" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`:                  `<link> does not have rel="stylesheet"`,
@@ -333,11 +344,14 @@ func TestEachHouseTagIsExact(t *testing.T) {
 		`<p><template><div></div>` + kitScript + `</template>`:         "<script>" + notInOrder,
 		strings.Replace(kitLink, ".css", ".css?v=1", 1):                "<link> does not have the exact address",
 		strings.Replace(kitLink, ".css", ".css#a", 1):                  "<link> does not have the exact address",
-		strings.Replace(kitLink, "house-3", "house&#45;3", 1):          "<link> does not have the exact address",
+		strings.Replace(kitLink, "house-3", "house&#45;3", 1):          "<link> does not have the exact address, <link>" + reference,
 		strings.Replace(kitLink, "https", " https", 1):                 "<link> does not have the exact address",
 		strings.Replace(kitLink, "https://artifact.jomcgi.dev", "", 1): "<link> has no host in its address",
 		strings.Replace(kitScript, ".js", ".js?v=1", 1):                "<script> does not have the exact address",
-		strings.Replace(kitScript, "house-3", "house&#45;3", 1):        "<script> does not have the exact address",
+		strings.Replace(kitScript, "house-3", "house&#45;3", 1):        "<script> does not have the exact address, <script>" + reference,
+		strings.Replace(kitLink, "sha384", "&#115;ha384", 1):           "<link>" + reference,
+		strings.Replace(kitScript, "sha384", "&#115;ha384", 1):         "<script>" + reference,
+		`<template></template><p>a<table></table>` + kitScript:         "<script>" + notInOrder,
 		strings.Replace(kitScript, "defer", `type="text/plain"`, 1):    "<script> has the attribute type",
 	} {
 		if text := oneFault(t, kitPageWith(tag), "house-link"); !strings.Contains(text, "("+want+")") {
@@ -513,7 +527,16 @@ func TestAFaultTextShowsAGoodPage(t *testing.T) {
 func TestAHouseScriptWithTextIsAFault(t *testing.T) {
 	const content = `<p style="margin:0">x</p><figure>` + source + `</figure>`
 	open := `<script defer src="https://artifact.jomcgi.dev/_lib/house-3.js"` + jsPin + ` />`
-	for _, page := range []string{kitLink + open + content, open + kitLink + content} {
+	start := strings.TrimSuffix(kitScript, "</script>")
+	for _, page := range []string{
+		kitLink + open + content,
+		open + kitLink + content,
+		// The page ends before the end tag of the script.
+		kitLink + "<p>x</p>" + start,
+		kitLink + "<p>x</p>" + start + " \n\t",
+		kitLink + "<p>x</p>" + start + "</script",
+		kitLink + "<p>x</p>" + start + "</script ",
+	} {
 		if text := oneFault(t, page, "own-script"); !strings.Contains(text, "Close the house script with </script>") {
 			t.Errorf("text %q", text)
 		}
