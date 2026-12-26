@@ -110,15 +110,9 @@ it("says in the lede which numbers stop, and when", () => {
 it("makes its claim about the last week that has ended", () => {
   const claim = (values: number[], age = current) =>
     text(mergesClaim(weeks(values, "2026-12-14"), age, now));
-  expect(claim([38, 45, 12])).toBe(
-    "45 issues merged in the week of 21 Dec, 7 more than the week before",
-  );
-  expect(claim([45, 38, 12])).toBe(
-    "38 issues merged in the week of 21 Dec, 7 fewer than the week before",
-  );
-  expect(claim([45, 45])).toBe(
-    "45 issues merged in the week of 21 Dec, as in the week before",
-  );
+  expect(claim([38, 45, 12])).toBe("45 issues merged in the week of 21 Dec");
+  expect(claim([45, 38, 12])).toBe("38 issues merged in the week of 21 Dec");
+  expect(claim([45, 45])).toBe("45 issues merged in the week of 21 Dec");
   expect(claim([1])).toBe("1 issue merged in the week of 14 Dec");
   // The first week leads before it ends.
   expect(text(mergesClaim(weeks([1], "2026-12-28"), current, now))).toBe(

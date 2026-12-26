@@ -57,7 +57,7 @@ it("tells the story in the order of the brief", async () => {
   ).toEqual(["/factory/work", "/factory/metrics"]);
   expect(texts(container.querySelectorAll("figure .comment"))).toEqual([
     expect.stringMatching(/^It took \d+ sessions? and \d+ review rounds?\.$/),
-    "The week before had 38.",
+    "The week before counts 38 and misses work: Factory v2 replaced the first version on 15 Dec.",
   ]);
   // The three numbers of equal weight are gone.
   expect(container.textContent).not.toMatch(/median/i);

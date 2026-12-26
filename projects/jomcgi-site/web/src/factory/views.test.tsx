@@ -126,7 +126,7 @@ it("shows each measure on the metrics page, with what it counts", async () => {
   // Shipped is a state and merged is an event: the page says how they differ.
   expect(
     screen.getByText(
-      "An issue is shipped when its work is done: 1 issue of 5. An issue is merged when a pull request for it has merged: 1 issue.",
+      "An issue is shipped when its work is done: 1 issue of 5. An issue is merged when a pull request for it has merged: 1 issue. An issue that a session delivered counts when its merged pull request says that it closes the issue.",
     ),
   ).toBeDefined();
   // The snapshot is from the middle of its last week.
@@ -182,7 +182,7 @@ it("words the difference between shipped and merged from the index", async () =>
   );
   expect(
     screen.getByText(
-      "An issue is shipped when its work is done: 3 issues of 4. An issue is merged when a pull request for it has merged: 2 issues. 2 shipped issues have no merged pull request on record. One merged issue is not shipped.",
+      "An issue is shipped when its work is done: 3 issues of 4. An issue is merged when a pull request for it has merged: 2 issues. An issue that a session delivered counts when its merged pull request says that it closes the issue. 2 shipped issues have no merged pull request on record. One merged issue is not shipped.",
     ),
   ).toBeDefined();
   // A week that has ended is final: no "so far", no note.

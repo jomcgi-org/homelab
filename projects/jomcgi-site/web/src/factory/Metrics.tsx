@@ -56,6 +56,7 @@ import {
   type SideNumber,
 } from "./measures";
 import { UnreadNotice } from "./Overview";
+import { eventNotes } from "./pace-events";
 import { Arrow } from "./parts";
 import { stateInText } from "./states";
 import { tally } from "./work";
@@ -200,6 +201,7 @@ function definition(snapshot: Snapshot): string {
   return [
     `An issue is ${word} when its work is done: ${plural(shipped.length, "issue")} of ${known.length}.`,
     `An issue is merged when a pull request for it has merged: ${plural(merged.length, "issue")}.`,
+    "An issue that a session delivered counts when its merged pull request says that it closes the issue.",
     without &&
       `${without === 1 ? `One ${word} issue has` : `${without} ${word} issues have`} no merged pull request on record.`,
     stopped &&
@@ -312,6 +314,7 @@ export function MetricsPage({
               "Merged issues by week",
               period(weeks[0]?.label, merges),
               openNote(weeks, now),
+              ...eventNotes(weeks),
             )}
             chart={
               <PlottedChart
