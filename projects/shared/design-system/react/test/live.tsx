@@ -41,26 +41,33 @@ const show = (page: React.ReactNode) => {
   flushSync(() => root?.render(page));
 };
 
+const unitsOf = ({ opens, links, ...props }: Sent) => (
+  <Units
+    {...props}
+    links={links && new Map(links)}
+    onHold={(id) => holds.push(id)}
+    onOpen={opens ? onOpen : undefined}
+  />
+);
+
 const live = {
   presses,
   scene: (props: SceneProps) => show(<Scene {...props} onPress={onPress} />),
   story: (charts: Drawing[], sheet?: string) =>
     show(<Story charts={charts} sheet={sheet} />),
-  answers: (charts: Answering[], level?: SceneProps["level"]) =>
-    show(<Answers charts={charts} level={level} />),
+  /** Charts that answer, and a unit plot after them. */
+  answers: (charts: Answering[], level?: SceneProps["level"], units?: Sent) =>
+    show(
+      <>
+        <Answers charts={charts} level={level} />
+        {units && unitsOf(units)}
+      </>,
+    ),
   opened,
   /** Makes a list before a test takes the time of its plot. */
   makeList: (count: number) => unitList(count).length,
   holds,
-  units: ({ opens, links, ...props }: Sent) =>
-    show(
-      <Units
-        {...props}
-        links={links && new Map(links)}
-        onHold={(id) => holds.push(id)}
-        onOpen={opens ? onOpen : undefined}
-      />,
-    ),
+  units: (props: Sent) => show(unitsOf(props)),
   hydrateUnits: (props: UnitsProps) => {
     root = hydrateRoot(place(), <Units {...props} />);
   },

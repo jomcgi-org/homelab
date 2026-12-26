@@ -2,6 +2,7 @@
 // pages show the same charts, and get the same mouse, finger and keys.
 import { expect, test } from "vitest";
 import { chartPage, day } from "../../kit/test/hard-charts.mjs";
+import { linksOf, unitGrid, unitItems } from "../../kit/test/units-page.mjs";
 import {
   APP,
   finger,
@@ -324,7 +325,7 @@ test("a click holds, and four things release", async () => {
 });
 
 test("the page has one answer at a time", async () => {
-  const { app, both, show, close } = await pairOf({ width: 1360 });
+  const { both, show, close } = await pairOf({ width: 1360 });
   const [, first] = await show(COLUMNS);
   await both("a click", (page) => page.mouse.click(first!.x, first!.y));
   const focus = (page: Page) => page.locator(".chart-plot").nth(LINE).focus();
@@ -332,20 +333,169 @@ test("the page has one answer at a time", async () => {
   const answer = await both("a key", (page) => page.keyboard.press("Home"));
   expect(answer).toMatchObject({ at: LINE });
   await both("Escape", (page) => page.keyboard.press("Escape"));
-
-  // A unit plot says its held square in a live region of its own.
-  await app.evaluate(() => {
-    const status = document.createElement("p");
-    status.className = "chart-status";
-    status.textContent = "JOB-12";
-    document.body.append(status);
-  });
-  await app.mouse.move(first!.x, first!.y);
-  expect(await app.locator("[data-scrub]").count()).toBe(0);
-  await app.evaluate(() => document.querySelector("body > p + p")!.remove());
-  await app.mouse.move(first!.x + 1, first!.y);
-  expect(await app.locator("[data-scrub]").count()).toBe(1);
   await close();
+});
+
+const ITEMS = unitItems(1367);
+/** The square that the tests hold, and the ids that it names, in their order. */
+const AT = 700;
+const { id: OWN } = ITEMS[AT]!;
+const NAMES = linksOf(ITEMS, AT, 3)
+  .toSorted((a, b) => a - b)
+  .map((i) => ITEMS[i]!.id);
+
+/** Runs in a page: what the chart and the unit plot after it show. A part that
+ * holds has words for a screen reader, and no other part has. */
+function turnsOf() {
+  const units = document.querySelector('.chart[data-type="units"]')!;
+  const says = (all: Iterable<Element>) =>
+    [...all].some((status) => status.textContent);
+  const stateOf = (isShown: boolean, isHeld: boolean, speaks: boolean) =>
+    isHeld !== speaks
+      ? "words of another state"
+      : isHeld
+        ? "hold"
+        : isShown
+          ? "peek"
+          : "rest";
+  const spoken = says(document.querySelectorAll("body > .chart-status"));
+  const isScrub = document.querySelector("[data-scrub]") !== null;
+  return {
+    chart: stateOf(isScrub, isScrub && spoken, spoken),
+    square: stateOf(
+      units.querySelector(".chart-front")!.childElementCount > 0,
+      units.querySelector(".unit-clear") !== null,
+      says(units.querySelectorAll(".chart-status")),
+    ),
+    id: units.querySelector(".unit-answer code")?.textContent ?? "",
+    lines: units.querySelectorAll(".chart-lines:not([data-off]) > path").length,
+  };
+}
+const REST = { chart: "rest", square: "rest", id: "", lines: 0 };
+const COLUMN = { ...REST, chart: "hold" };
+const SQUARE = { ...REST, square: "hold", id: OWN, lines: 3 };
+
+/** One chart and a unit plot, in a window that has room for the two. */
+async function sharedPage(width: number) {
+  const kit = await openPage(
+    pageOf(KIT.css + APP, answersMarkup([CHARTS[COLUMNS]!]), KIT.js),
+    { width },
+  );
+  const [named] = await kit.evaluate(nameMarks);
+  await kit.context().close();
+  const page = await openPage(pageOf(LIVE.css + APP, "", LIVE.js), { width });
+  await page.setViewportSize({ width, height: 2000 });
+  const given: Parameters<Live["answers"]> = [
+    [{ ...CHARTS[COLUMNS]!, ...named! }],
+    undefined,
+    { count: ITEMS.length, links: [[OWN, NAMES]] },
+  ];
+  await page.evaluate((all) => live.answers(...all), given);
+  const columns = await page.evaluate(placesOf, 0);
+  const box = await page.evaluate(() => {
+    const units = document.querySelector('.chart[data-type="units"]')!;
+    const { left, top } = units
+      .querySelector(".chart-svg")!
+      .getBoundingClientRect();
+    const most = getComputedStyle(units).getPropertyValue("--unit-height");
+    return { left, top, width: units.clientWidth, most: parseFloat(most) };
+  });
+  const { pitch, rows } = unitGrid(ITEMS.length, box.width, box.most);
+  const squareAt = (i: number): Point => ({
+    x: box.left + (Math.floor(i / rows) + 0.5) * pitch,
+    y: box.top + ((i % rows) + 0.5) * pitch,
+  });
+  const turns = async (what: string, expected: object) =>
+    expect(await page.evaluate(turnsOf), what).toEqual(expected);
+  const plots = page.locator(".chart-plot");
+  return {
+    page,
+    columns,
+    squareAt,
+    turns,
+    chart: plots.first(),
+    units: plots.last(),
+  };
+}
+
+test("a chart and a unit plot share one answer: a mouse", async () => {
+  const { page, columns, squareAt, turns } = await sharedPage(1360);
+  const [, column] = columns;
+  const square = squareAt(AT);
+  const move = ({ x, y }: Point) => page.mouse.move(x, y);
+  const click = ({ x, y }: Point) => page.mouse.click(x, y);
+  await move(column!);
+  await turns("a peek at a column", { ...COLUMN, chart: "peek" });
+  await move(square);
+  await turns("a peek at a square", { ...SQUARE, square: "peek" });
+  await move(column!);
+  await turns("back to the column", { ...COLUMN, chart: "peek" });
+
+  await click(column!);
+  await move(square);
+  await turns("a held column, and no peek at a square", COLUMN);
+  await click(square);
+  await turns("a click on the square", SQUARE);
+  await move(column!);
+  await turns("a held square, and no peek at a column", SQUARE);
+  await page.locator(".unit-links button").first().click();
+  await turns("a button of the row", { ...SQUARE, id: NAMES[0], lines: 1 });
+  await click(column!);
+  await turns("a click on the column", COLUMN);
+  expect(await page.evaluate(() => live.holds)).toEqual([
+    OWN,
+    NAMES[0],
+    undefined,
+  ]);
+  await page.keyboard.press("Escape");
+  await turns("Escape", REST);
+  await page.context().close();
+});
+
+test("a chart and a unit plot share one answer: the keys", async () => {
+  const { page, columns, squareAt, turns, chart, units } =
+    await sharedPage(1360);
+  const [, column] = columns;
+  const square = squareAt(AT);
+  // The hold of a pointer stays when the focus goes, so only the key ends it.
+  await page.mouse.click(column!.x, column!.y);
+  await units.focus();
+  await turns("the focus on the unit plot", COLUMN);
+  await page.keyboard.press("Home");
+  const first = { ...REST, square: "hold", id: ITEMS[0]!.id };
+  await turns("a key on the unit plot", first);
+  await page.keyboard.press("ArrowDown");
+  await turns("the next square", { ...first, id: ITEMS[1]!.id });
+
+  await page.mouse.click(square.x, square.y);
+  await turns("a click on a square", SQUARE);
+  await chart.focus();
+  await turns("the focus on the chart", SQUARE);
+  await page.keyboard.press("ArrowRight");
+  await turns("a key on the chart", COLUMN);
+  await page.mouse.move(square.x + 1, square.y);
+  await turns("no peek at a square", COLUMN);
+  await units.focus();
+  await turns("the focus leaves the chart", REST);
+  await page.context().close();
+});
+
+test("a chart and a unit plot share one answer: a finger", async () => {
+  const { page, columns, squareAt, turns } = await sharedPage(390);
+  const square = squareAt(AT);
+  const across = columns.slice(1, 4).map(({ x, y }, i) => ({ x, y: y + i }));
+  await finger(page, across[0]!, null);
+  await turns("a tap on a column", COLUMN);
+  await finger(page, square, null);
+  await turns("a tap on a square", SQUARE);
+  await finger(page, ...across, "cancel");
+  await turns("the browser takes a drag on the chart", SQUARE);
+  await finger(page, ...across, null);
+  await turns("a drag on the chart", COLUMN);
+  const drag = [40, 20, 0].map((far) => ({ x: square.x - far, y: square.y }));
+  await finger(page, ...drag, null);
+  await turns("a drag on the unit plot", SQUARE);
+  await page.context().close();
 });
 
 test("a finger taps, drags and scrolls", async () => {
