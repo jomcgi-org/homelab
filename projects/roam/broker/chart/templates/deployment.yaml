@@ -4,6 +4,10 @@
 {{- if and .Values.actorAuth.enabled (not .Values.actorAuth.atespaces) }}
 {{- fail "actorAuth.atespaces must not be empty" }}
 {{- end }}
+{{- $meter := and .Values.actorAuth.enabled .Values.actorAuth.meter.enabled }}
+{{- if and $meter (not .Values.sessionMesh.enabled) }}
+{{- fail "actorAuth.meter.enabled needs sessionMesh.enabled" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -81,6 +85,12 @@ spec:
             - name: ACTOR_JWT_ATESPACES
               value: {{ join "," .atespaces | quote }}
             {{- end }}
+            {{- end }}
+            {{- if $meter }}
+            - name: ACTOR_METER_URL
+              value: {{ printf "http://%s.%s.svc:%d/.mesh/meter" .Values.sessionMesh.serviceName .Values.sessionMesh.namespace (int .Values.sessionMesh.port) | quote }}
+            - name: ACTOR_METER_TOKEN_FILE
+              value: /var/run/secrets/session-mesh/token
             {{- end }}
           readinessProbe:
             httpGet:

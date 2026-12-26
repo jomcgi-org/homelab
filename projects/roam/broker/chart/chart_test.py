@@ -167,6 +167,40 @@ def test_actor_listener_checks_live_app_tokens():
     }
 
 
+def _env(docs) -> dict[str, str]:
+    pod = docs["Deployment", "roam-broker"]["spec"]["template"]["spec"]
+    return {e["name"]: e["value"] for e in pod["containers"][0]["env"]}
+
+
+def test_actor_meter_is_off_by_default_and_uses_the_mesh_credential():
+    default = _env(_render())
+    assert not [name for name in default if name.startswith("ACTOR_METER_")]
+
+    env = _env(_render("--set", "actorAuth.meter.enabled=true"))
+    assert {k: v for k, v in env.items() if k not in default} == {
+        "ACTOR_METER_URL": "http://session-mesh-session-mesh.session-mesh.svc:4000/.mesh/meter",
+        "ACTOR_METER_TOKEN_FILE": env["SESSION_MESH_TOKEN_FILE"],
+    }
+
+    # The meter belongs to the actor listener.
+    env = _env(
+        _render(
+            "--set", "actorAuth.meter.enabled=true", "--set", "actorAuth.enabled=false"
+        )
+    )
+    assert not [name for name in env if name.startswith("ACTOR_")]
+
+
+def test_actor_meter_needs_the_session_mesh():
+    with pytest.raises(subprocess.CalledProcessError):
+        _render(
+            "--set",
+            "actorAuth.meter.enabled=true",
+            "--set",
+            "sessionMesh.enabled=false",
+        )
+
+
 def test_disabled_actor_listener_leaves_only_the_roam_path():
     docs = _render("--set", "actorAuth.enabled=false")
     pod = docs["Deployment", "roam-broker"]["spec"]["template"]["spec"]

@@ -26,6 +26,7 @@ type debit struct {
 type memoryTx struct {
 	records                 map[string]memoryRecord
 	available               map[string]int64
+	defaultUserDailyBudget  map[string]int64
 	actor                   actorjwt.Identity
 	provider, model         string
 	total                   int64
@@ -88,6 +89,19 @@ func (t *memoryTx) adjust(path string, delta int64) error {
 	}
 	t.available[path] -= delta
 	return nil
+}
+
+func (t *memoryTx) ensureUserAccount(tenant, atespace, user string) (bool, error) {
+	parent := "tenant=" + tenant + "/atespace=" + atespace
+	budget := t.defaultUserDailyBudget[parent]
+	if budget <= 0 {
+		return false, nil
+	}
+	path := parent + "/user=" + user
+	if _, ok := t.available[path]; !ok {
+		t.available[path] = budget
+	}
+	return true, nil
 }
 
 func (t *memoryTx) reserve(_ string, id actorjwt.Identity, provider, model string, micros int64) error {

@@ -72,6 +72,10 @@ actorAuth:
   caSignerName: servicedns.podcert.ate.dev/identity
   atespaces:
     - live-apps
+  # Charge each call to the user whose request caused it, through the meter API
+  # of sessionMesh. Each call then needs the x-mesh-charge-handle header.
+  meter:
+    enabled: false
 
 substrate:
   namespace: ate-system

@@ -51,7 +51,8 @@ defmodule Mesh.Meter.Broker do
   Reserves and authorizes one attempt of another service. The spec has a
   :charge_token, :idempotency_key, :unit_kind, :estimated_units, :cost_basis and
   :ttl_seconds. A cost basis without token counts is valid for cash exposure
-  only, because the estimate is then the ceiling.
+  only, because the estimate is then the ceiling. An optional :scope separates
+  the attempts of one kind of caller, see attempt_id/3.
 
   A repeated request returns the first admission. A request with other content
   under the same key is a conflict.
@@ -79,9 +80,25 @@ defmodule Mesh.Meter.Broker do
     end
   end
 
-  @doc "The attempt ID that a tenant gets for one idempotency key, on each node."
-  def attempt_id(tenant_id, idempotency_key),
-    do: Ledger.derived_id({:attempt, tenant_id, idempotency_key})
+  @doc """
+  The attempt ID that a tenant gets for one idempotency key, on each node.
+
+  A scope has its own IDs, which start with the name of the scope. So one scope
+  can neither find nor settle the attempts of another, on any node and after a
+  restart. Attempts without a scope have IDs without a dot.
+  """
+  def attempt_id(tenant_id, idempotency_key, scope \\ nil)
+
+  def attempt_id(tenant_id, key, nil), do: Ledger.derived_id({:attempt, tenant_id, key})
+
+  def attempt_id(tenant_id, key, scope),
+    do: scope_prefix(scope) <> Ledger.derived_id({:attempt, tenant_id, scope, key})
+
+  @doc "Whether attempt_id/3 can give this ID in the scope."
+  def in_scope?(attempt_id, nil), do: not String.contains?(attempt_id, ".")
+  def in_scope?(attempt_id, scope), do: String.starts_with?(attempt_id, scope_prefix(scope))
+
+  defp scope_prefix(scope), do: Ledger.derived_id({:attempt_scope, scope}) <> "."
 
   def drain(server \\ __MODULE__), do: GenServer.call(server, :drain, :infinity)
   def flush_all(server \\ __MODULE__), do: GenServer.call(server, :flush, :infinity)
@@ -365,7 +382,7 @@ defmodule Mesh.Meter.Broker do
          {:ok, cap} <- limit(claims, unit, spec[:estimated_units]),
          {:ok, spec} <- service_basis(spec, state.ceiling),
          :ok <- service_request(spec) do
-      id = attempt_id(claims.tenant_id, spec.idempotency_key)
+      id = attempt_id(claims.tenant_id, spec.idempotency_key, spec[:scope])
       spec = Map.put(spec, :request_hash, request_hash(spec, claims))
       hash = spec.request_hash
 

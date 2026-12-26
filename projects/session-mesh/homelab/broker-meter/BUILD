@@ -41,6 +41,7 @@ go_test(
     name = "broker_meter_test",
     size = "medium",
     srcs = [
+        "account_only_test.go",
         "bridge_test.go",
         "memory_test.go",
         "metrics_test.go",

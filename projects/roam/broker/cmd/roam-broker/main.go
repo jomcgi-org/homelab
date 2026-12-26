@@ -78,6 +78,10 @@ func main() {
 			os.Exit(1)
 		}
 		cfg.ActorVerifier, cfg.ActorAtespaces = verifier, atespaces
+		// Without a meter URL the actors have no budget per user.
+		if cfg.ActorMeterURL = envOr("ACTOR_METER_URL", ""); cfg.ActorMeterURL != "" {
+			cfg.ActorMeterTokenFile = envOr("ACTOR_METER_TOKEN_FILE", cfg.MCPTokenFile)
+		}
 		go verifier.Run(ctx)
 	}
 
@@ -140,7 +144,17 @@ func main() {
 	defer cancel()
 	_ = dataServer.Shutdown(shutCtx)
 	if actorServer != nil {
-		_ = actorServer.Shutdown(shutCtx)
+		if err := actorServer.Shutdown(shutCtx); err != nil {
+			// End the open calls, so that their settlements can start.
+			_ = actorServer.Close()
+		}
 	}
 	_ = probeServer.Shutdown(shutCtx)
+
+	// Both limits together are below the default grace period of 30 seconds.
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelDrain()
+	if err := b.Drain(drainCtx); err != nil {
+		logger.Error("roam-broker stopped with open settlements", "err", err)
+	}
 }

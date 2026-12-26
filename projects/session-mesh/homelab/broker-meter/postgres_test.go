@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -280,7 +281,8 @@ func TestPostgresDailyRefill(t *testing.T) {
 
 	// The migration gave each seeded account its first funding as the budget.
 	var seeded, wrong int
-	if err := db.QueryRow(`SELECT count(*), count(*) FILTER (WHERE daily_budget <> 100000000)
+	// The live-apps account came later, with a budget of its own.
+	if err := db.QueryRow(`SELECT count(*), count(*) FILTER (WHERE daily_budget <> 100000000 AND path <> 'tenant=homelab/atespace=live-apps')
  FROM factory_v2.mesh_meter_accounts WHERE path LIKE 'tenant=homelab%'`).Scan(&seeded, &wrong); err != nil || seeded == 0 || wrong != 0 {
 		t.Fatalf("seeded=%d wrong=%d err=%v", seeded, wrong, err)
 	}
@@ -360,9 +362,170 @@ func TestPostgresRefillPrivileges(t *testing.T) {
 		if _, err := pgtest.OpenAsRole(t, db, role).Exec(`SELECT factory_v2.mesh_meter_refill_accounts()`); err != nil {
 			t.Errorf("%s cannot refill: %v", role, err)
 		}
-		for _, set := range []string{"funded=funded+1", "daily_budget=daily_budget+1", "refilled_at=now()"} {
+		for _, set := range []string{"funded=funded+1", "daily_budget=daily_budget+1", "default_user_daily_budget=default_user_daily_budget+1", "refilled_at=now()"} {
 			denied(role, `UPDATE factory_v2.mesh_meter_accounts SET `+set)
+		}
+		denied(role, `INSERT INTO factory_v2.mesh_meter_accounts(path,funded) VALUES('tenant=homelab/atespace=live-apps/user=x',1)`)
+		var opened bool
+		if err := pgtest.OpenAsRole(t, db, role).QueryRow(`SELECT factory_v2.mesh_meter_ensure_user_account('homelab','live-apps',$1)`, role).Scan(&opened); err != nil || !opened {
+			t.Errorf("%s cannot open a user account: %t, %v", role, opened, err)
 		}
 	}
 	denied("factory_v2_artifacts", `SELECT factory_v2.mesh_meter_refill_accounts()`)
+	denied("factory_v2_artifacts", `SELECT factory_v2.mesh_meter_ensure_user_account('homelab','live-apps','x')`)
+}
+
+func TestPostgresEnsureUserAccount(t *testing.T) {
+	_, db, _ := postgresFixture(t)
+	const scope = "tenant=homelab/atespace=live-apps"
+	ensure := func(tenant, atespace, user any) bool {
+		t.Helper()
+		var ok bool
+		if err := db.QueryRow(`SELECT factory_v2.mesh_meter_ensure_user_account($1,$2,$3)`, tenant, atespace, user).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	accounts := func() (n int) {
+		t.Helper()
+		if err := db.QueryRow(`SELECT count(*) FROM factory_v2.mesh_meter_accounts`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	var funded, daily, perUser int64
+	if err := db.QueryRow(`SELECT funded,daily_budget,default_user_daily_budget FROM factory_v2.mesh_meter_accounts WHERE path=$1`, scope).Scan(&funded, &daily, &perUser); err != nil ||
+		funded != 25_000_000 || daily != 25_000_000 || perUser != 10_000_000 {
+		t.Fatalf("seed = %d, %d, %d, %v", funded, daily, perUser, err)
+	}
+	before := accounts()
+	long := strings.Repeat("a", 129)
+	for _, bad := range [][3]any{
+		{"homelab", "factory-r-homelab", "ada"}, // no default budget
+		{"homelab", "unknown", "ada"},
+		{"other", "live-apps", "ada"},
+		{"homelab", "live-apps", ""},
+		{"homelab", "live-apps", "a/b"},
+		{"homelab", "live-apps", "a=b"},
+		{"homelab", "live-apps", "ada\n"},
+		{"homelab", "live-apps", long},
+		{"homelab", "live-apps", nil},
+		{"homelab", "", "ada"},
+		{"homelab/atespace=live-apps", "live-apps", "ada"},
+		{nil, "live-apps", "ada"},
+	} {
+		if ensure(bad[0], bad[1], bad[2]) {
+			t.Errorf("opened an account for %v", bad)
+		}
+	}
+	if n := accounts(); n != before {
+		t.Fatalf("refused calls added %d accounts", n-before)
+	}
+	if !ensure("homelab", "live-apps", "ada") {
+		t.Fatal("no account for a valid user")
+	}
+	// A later call keeps the account as it is.
+	if _, err := db.Exec(`UPDATE factory_v2.mesh_meter_accounts SET used=7,daily_budget=5 WHERE path=$1`, scope+"/user=ada"); err != nil {
+		t.Fatal(err)
+	}
+	if !ensure("homelab", "live-apps", "ada") {
+		t.Fatal("no account for a known user")
+	}
+	var used int64
+	if err := db.QueryRow(`SELECT funded,daily_budget,used FROM factory_v2.mesh_meter_accounts WHERE path=$1`, scope+"/user=ada").Scan(&funded, &daily, &used); err != nil ||
+		funded != 10_000_000 || daily != 5 || used != 7 {
+		t.Fatalf("user = %d, %d, %d, %v", funded, daily, used, err)
+	}
+}
+
+func TestPostgresAccountOnlyUserBudget(t *testing.T) {
+	f, db, _ := postgresFixture(t)
+	key, set := keyPair(t, "k")
+	verifier, err := newChargeVerifier(set, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO factory_v2.mesh_meter_accounts(path,funded,daily_budget,default_user_daily_budget)
+ VALUES ('tenant=t1/atespace=apps',250,250,100), ('tenant=t1/atespace=other',250,250,0)`); err != nil {
+		t.Fatal(err)
+	}
+	b := newBridge(postgresLedger{pgtest.OpenAsRole(t, db, "factory_broker_accounting")}, verifier, "", f.sink)
+	b.auth.local, b.accountOnly = true, []string{"apps"}
+	reserve := func(a appCall) (*meshv1.ReserveResponse, context.Context, *meshv1.ReserveRequest, error) {
+		t.Helper()
+		ctx, q := a.request(t, key)
+		g, err := b.Reserve(ctx, q)
+		return g, ctx, q, err
+	}
+	used := func(want ...int64) {
+		t.Helper()
+		for i, path := range []string{"tenant=t1", "tenant=t1/atespace=apps", "tenant=t1/atespace=apps/user=ada"} {
+			var got int64
+			if err := db.QueryRow(`SELECT used FROM factory_v2.mesh_meter_accounts WHERE path=$1`, path).Scan(&got); err != nil || got != want[i] {
+				t.Fatalf("%s used %d, want %d (%v)", path, got, want[i], err)
+			}
+		}
+	}
+
+	g, ctx, q, err := reserve(appCall{id: "1", atespace: "apps", user: "ada", units: 80})
+	code(t, err, codes.OK)
+	used(80, 80, 80)
+	register, final := settlement(g, q.Subjects, "1", 30)
+	for _, step := range []*meshv1.SettleRequest{register, final, final} {
+		_, err = b.Settle(ctx, step)
+		code(t, err, codes.OK)
+	}
+	used(30, 30, 30)
+	if len(f.out) != 1 || len(f.out[0].Subjects) != 5 || f.out[0].Subjects[2].Kind != "user" || f.out[0].Subjects[2].Id != "ada" {
+		t.Fatalf("usage = %+v", f.out)
+	}
+	var grants int
+	if err := db.QueryRow(`SELECT count(*) FROM factory_v2.turn_reservation`).Scan(&grants); err != nil || grants != 0 {
+		t.Fatalf("FACT-12 rows = %d, %v", grants, err)
+	}
+
+	_, _, _, err = reserve(appCall{id: "2", atespace: "apps", user: "ada", units: 71})
+	code(t, err, codes.ResourceExhausted)
+	used(30, 30, 30)
+	for _, user := range []string{"bob", "cyd"} {
+		_, _, _, err = reserve(appCall{id: user, atespace: "apps", user: user, units: 100})
+		code(t, err, codes.OK)
+	}
+	// The atespace has 20 left, and a new user has 100.
+	_, _, _, err = reserve(appCall{id: "3", atespace: "apps", user: "dee", units: 21})
+	code(t, err, codes.ResourceExhausted)
+	used(230, 230, 30)
+	var opened int
+	if err := db.QueryRow(`SELECT count(*) FROM factory_v2.mesh_meter_accounts WHERE path LIKE '%/user=dee'`).Scan(&opened); err != nil || opened != 0 {
+		t.Fatalf("a refused call opened %d accounts, %v", opened, err)
+	}
+
+	// Without a user, or in another atespace, only a turn grant can pay. No
+	// grant exists for either call.
+	_, _, _, err = reserve(appCall{id: "4", atespace: "apps", units: 1})
+	code(t, err, codes.ResourceExhausted)
+	if _, err := db.Exec(`INSERT INTO factory_v2.mesh_meter_accounts(path,funded) VALUES('tenant=t1/atespace=other/user=ada',100)`); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = reserve(appCall{id: "5", atespace: "other", user: "ada", units: 1})
+	code(t, err, codes.ResourceExhausted)
+	used(230, 230, 30)
+
+	// The next UTC day gives the user a new budget above what the user spent.
+	if _, err := db.Exec(`UPDATE factory_v2.mesh_meter_accounts SET refilled_at=now()-interval '1 day'`); err != nil {
+		t.Fatal(err)
+	}
+	code(t, b.sweep(f.ctx), codes.OK)
+	_, _, _, err = reserve(appCall{id: "6", atespace: "apps", user: "ada", units: 100})
+	code(t, err, codes.OK)
+	used(330, 330, 130)
+	snapshot, err := b.store.snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range snapshot.accounts {
+		if strings.Contains(account.path, "user=") {
+			t.Fatalf("the metrics name a user: %s", account.path)
+		}
+	}
 }

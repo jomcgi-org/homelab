@@ -128,6 +128,9 @@ extensions:
     # POST /.mesh/meter/admit, settle and charge-token. Empty refuses every
     # caller.
     chargeTokenMintZones: []
+    # Caller zones that may only admit and settle a call for the charge handle of
+    # an open ingress stream. They cannot state who pays.
+    chargeHandleAdmitZones: []
     # One claim per broker. Set persistent to false only for disposable tests.
     outbox: { persistent: true, size: 1Gi }
 adapters:

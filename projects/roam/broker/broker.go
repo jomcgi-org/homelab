@@ -17,12 +17,13 @@ import (
 )
 
 const (
-	DefaultUpstreamBaseURL   = "https://openrouter.ai/api"
-	DefaultMaxRequestBytes   = 16 << 20 // 16 MiB
-	DefaultMaxConcurrent     = 8
-	DefaultStreamIdleTimeout = 5 * time.Minute
-	DefaultReferer           = "https://roam.jomcgi.dev"
-	DefaultTitle             = "Homelab Pi Roam"
+	DefaultUpstreamBaseURL      = "https://openrouter.ai/api"
+	DefaultMaxRequestBytes      = 16 << 20 // 16 MiB
+	DefaultActorMaxRequestBytes = 2 << 20  // 2 MiB (bounds concurrent actor allocations in 128 MiB pod)
+	DefaultMaxConcurrent        = 8
+	DefaultStreamIdleTimeout    = 5 * time.Minute
+	DefaultReferer              = "https://roam.jomcgi.dev"
+	DefaultTitle                = "Homelab Pi Roam"
 )
 
 // Config configures the cluster-internal Roam model broker.
@@ -41,8 +42,13 @@ type Config struct {
 	// or neither.
 	ActorVerifier  ActorVerifier
 	ActorAtespaces []string
-	Client         *http.Client
-	Logger         *slog.Logger
+	// ActorMeterURL is the meter API of the session mesh, and ActorMeterTokenFile
+	// the credential for it. With both, each call of ActorHandler needs a charge
+	// handle and goes on the budget of a user. DataHandler has no meter.
+	ActorMeterURL       string
+	ActorMeterTokenFile string
+	Client              *http.Client
+	Logger              *slog.Logger
 }
 
 // Broker serves OpenAI-compatible and Anthropic Messages endpoints backed by
@@ -62,6 +68,7 @@ type Broker struct {
 	title             string
 	actorVerifier     ActorVerifier
 	actorAtespaces    []string
+	actorMeter        *actorMeter // nil without a meter
 	client            *http.Client
 	logger            *slog.Logger
 	slots             chan struct{}
@@ -147,6 +154,21 @@ func New(cfg Config) (*Broker, error) {
 		}
 	}
 
+	var meter *actorMeter
+	meterURL, meterTokenFile := strings.TrimSpace(cfg.ActorMeterURL), strings.TrimSpace(cfg.ActorMeterTokenFile)
+	if (meterURL == "") != (meterTokenFile == "") {
+		return nil, errors.New("roam-broker: ActorMeterURL and ActorMeterTokenFile must both be set or both be empty")
+	}
+	if meterURL != "" {
+		if cfg.ActorVerifier == nil {
+			return nil, errors.New("roam-broker: ActorMeterURL needs an ActorVerifier")
+		}
+		var err error
+		if meter, err = newActorMeter(meterURL, meterTokenFile, logger); err != nil {
+			return nil, err
+		}
+	}
+
 	return &Broker{
 		upstreamBase:      upstream,
 		keyFile:           cfg.KeyFile,
@@ -160,6 +182,7 @@ func New(cfg Config) (*Broker, error) {
 		title:             title,
 		actorVerifier:     cfg.ActorVerifier,
 		actorAtespaces:    cfg.ActorAtespaces,
+		actorMeter:        meter,
 		client:            client,
 		logger:            logger,
 		slots:             make(chan struct{}, maxConc),
@@ -189,6 +212,15 @@ func (b *Broker) ProbeHandler() http.Handler {
 	return mux
 }
 
+// Drain waits until each metered call is settled. Call it when no new call can
+// start.
+func (b *Broker) Drain(ctx context.Context) error {
+	if b.actorMeter == nil {
+		return nil
+	}
+	return b.actorMeter.drain(ctx)
+}
+
 // DataHandler serves the cluster-internal OpenRouter proxy endpoints.
 func (b *Broker) DataHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -205,10 +237,10 @@ func (b *Broker) DataHandler() http.Handler {
 			status := b.handleModelsUser(w, r)
 			b.logCall(r, "", status, start)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/chat/completions":
-			model, status := b.handleInference(w, r, "/v1/chat/completions", false, b.slots)
+			model, status := b.handleInference(w, r, "/v1/chat/completions", false, b.slots, nil)
 			b.logCall(r, model, status, start)
 		case r.Method == http.MethodPost && (r.URL.Path == "/api/v1/v1/messages" || r.URL.Path == "/api/v1/messages"):
-			model, status := b.handleInference(w, r, "/v1/messages", true, b.slots)
+			model, status := b.handleInference(w, r, "/v1/messages", true, b.slots, nil)
 			b.logCall(r, model, status, start)
 		case b.mcpUpstreamURL != "" && r.URL.Path == "/mcp" && (r.Method == http.MethodPost || r.Method == http.MethodGet || r.Method == http.MethodDelete):
 			status := b.handleMCP(w, r)
@@ -306,7 +338,7 @@ func (b *Broker) handleMCP(w http.ResponseWriter, r *http.Request) int {
 	}
 	w.WriteHeader(resp.StatusCode)
 	if resp.StatusCode != http.StatusNoContent {
-		streamBody(w, resp.Body)
+		b.streamBody(w, resp.Body, resp.Body)
 	}
 	return resp.StatusCode
 }
@@ -383,17 +415,33 @@ func (b *Broker) filterModelsPayload(raw []byte) ([]byte, bool) {
 	return out, true
 }
 
-func (b *Broker) handleInference(w http.ResponseWriter, r *http.Request, upstreamPath string, anthropic bool, slots chan struct{}) (string, int) {
+// handleInference meters the call if payer is not nil.
+func (b *Broker) handleInference(w http.ResponseWriter, r *http.Request, upstreamPath string, anthropic bool, slots chan struct{}, payer *charge) (string, int) {
 	if enc := r.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
 		writeJSONError(w, http.StatusUnsupportedMediaType, "unsupported_content_encoding")
 		return "", http.StatusUnsupportedMediaType
 	}
 
-	// Bound request-body reads before claiming an upstream concurrency slot so
-	// slow uploads cannot exhaust broker capacity.
+	// Claim a listener-scoped concurrency slot before allocating/parsing the
+	// request body so concurrent uploads cannot exhaust pod memory. Actor
+	// calls use their own isolated slot pool and a smaller body bound.
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	default:
+		w.Header().Set("Retry-After", "5")
+		writeJSONError(w, http.StatusServiceUnavailable, "broker_busy")
+		return "", http.StatusServiceUnavailable
+	}
+
+	limit := b.maxRequestBytes
+	if slots == b.actorSlots && limit > DefaultActorMaxRequestBytes {
+		limit = DefaultActorMaxRequestBytes
+	}
+
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(30 * time.Second))
-	body, err := readBoundedBody(r.Body, b.maxRequestBytes)
+	body, err := readBoundedBody(r.Body, limit)
 	_ = rc.SetReadDeadline(time.Time{})
 	if errors.Is(err, errBodyTooLarge) {
 		writeJSONError(w, http.StatusRequestEntityTooLarge, "request_too_large")
@@ -420,13 +468,14 @@ func (b *Broker) handleInference(w http.ResponseWriter, r *http.Request, upstrea
 		return model, http.StatusBadRequest
 	}
 
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	default:
-		w.Header().Set("Retry-After", "5")
-		writeJSONError(w, http.StatusServiceUnavailable, "broker_busy")
-		return model, http.StatusServiceUnavailable
+	var estimate int64
+	if payer != nil {
+		maxTokens, code := meteredMaxTokens(forwardBody)
+		if code != "" {
+			writeJSONError(w, http.StatusBadRequest, code)
+			return model, http.StatusBadRequest
+		}
+		estimate = estimateMicros(model, len(forwardBody), maxTokens)
 	}
 
 	key, err := b.readKey()
@@ -435,7 +484,13 @@ func (b *Broker) handleInference(w http.ResponseWriter, r *http.Request, upstrea
 		return model, http.StatusServiceUnavailable
 	}
 
-	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, b.upstreamBase+upstreamPath, bytes.NewReader(forwardBody))
+	upCtx := r.Context()
+	if payer != nil {
+		var cancel context.CancelFunc
+		upCtx, cancel = context.WithTimeout(upCtx, meteredCallDeadline)
+		defer cancel()
+	}
+	upReq, err := http.NewRequestWithContext(upCtx, http.MethodPost, b.upstreamBase+upstreamPath, bytes.NewReader(forwardBody))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "upstream_request_error")
 		return model, http.StatusInternalServerError
@@ -458,8 +513,22 @@ func (b *Broker) handleInference(w http.ResponseWriter, r *http.Request, upstrea
 		}
 	}
 
+	var call *meteredCall
+	if payer != nil {
+		var refused *refusal
+		if call, refused = payer.admit(upCtx, model, estimate); refused != nil {
+			writeJSONError(w, refused.status, refused.code)
+			return model, refused.status
+		}
+		defer call.finish()
+		upReq = call.watch(upReq)
+	}
+
 	resp, err := b.client.Do(upReq)
 	if err != nil {
+		if call != nil && !call.sent.Load() {
+			call.free()
+		}
 		writeJSONError(w, http.StatusBadGateway, "upstream_unreachable")
 		return model, http.StatusBadGateway
 	}
@@ -467,7 +536,20 @@ func (b *Broker) handleInference(w http.ResponseWriter, r *http.Request, upstrea
 
 	copyResponseHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
-	streamBody(w, resp.Body)
+	if call == nil {
+		b.streamBody(w, resp.Body, resp.Body)
+		return model, resp.StatusCode
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		call.free()
+		b.streamBody(w, resp.Body, resp.Body)
+		return model, resp.StatusCode
+	}
+	answer := newUsageReader(resp.Body, resp.Header.Get("Content-Type"))
+	b.streamBody(w, answer, resp.Body)
+	if usage, ok := answer.usage(); ok {
+		call.used(usage)
+	}
 	return model, resp.StatusCode
 }
 
@@ -560,12 +642,27 @@ func copyResponseHeaders(dst, src http.Header) {
 	}
 }
 
-func streamBody(w http.ResponseWriter, src io.Reader) {
+func (b *Broker) streamBody(w http.ResponseWriter, src io.Reader, closer io.Closer) {
 	rc := http.NewResponseController(w)
+	idle := b.streamIdleTimeout
+	if idle <= 0 {
+		idle = DefaultStreamIdleTimeout
+	}
+	// Close the upstream response if it stalls for longer than streamIdleTimeout,
+	// and bound each downstream write so a stalled client cannot hold a slot past
+	// the reservation lease.
+	timer := time.AfterFunc(idle, func() {
+		if closer != nil {
+			_ = closer.Close()
+		}
+	})
+	defer timer.Stop()
 	buf := make([]byte, 16*1024)
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
+			timer.Reset(idle)
+			_ = rc.SetWriteDeadline(time.Now().Add(idle))
 			if _, wErr := w.Write(buf[:n]); wErr != nil {
 				return
 			}

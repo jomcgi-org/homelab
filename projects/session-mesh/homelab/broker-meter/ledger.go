@@ -41,6 +41,9 @@ type ledgerTx interface {
 	read(kind, id string, dst any) (bool, error)
 	write(kind, id string, value any, retain time.Time, lease *time.Time) error
 	adjust(path string, delta int64) error
+	// ensureUserAccount opens the account of a user below an atespace. It
+	// reports false for an atespace without a default user budget.
+	ensureUserAccount(tenant, atespace, user string) (bool, error)
 	reserve(id string, actor actorjwt.Identity, provider, model string, micros int64) error
 	settle(id string, micros int64, uncertain bool) error
 	due(now time.Time) ([]string, error)
@@ -124,6 +127,14 @@ func (t postgresTx) adjust(path string, delta int64) error {
 		return exhausted
 	}
 	return nil
+}
+
+// The function owns the default budget, because the meter role has no INSERT on
+// the accounts.
+func (t postgresTx) ensureUserAccount(tenant, atespace, user string) (bool, error) {
+	var ok bool
+	err := t.tx.QueryRowContext(t.ctx, `SELECT factory_v2.mesh_meter_ensure_user_account($1,$2,$3)`, tenant, atespace, user).Scan(&ok)
+	return ok, err
 }
 
 // Use the same SECURITY DEFINER functions as v2grants.Store. Its standalone

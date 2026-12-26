@@ -6,13 +6,17 @@ defmodule Mesh.Meter.Service do
   POST /.mesh/meter/settle ends the attempt with its cost. The node that
   admitted an attempt keeps it in its own journal. The handle names that node,
   and each other node forwards the settlement to it.
+
+  A request with a charge_handle names the open ingress stream that caused the
+  call. The tenant, user and actor to charge then come from that stream only.
   """
   alias Mesh.Meter.{Broker, ChargeToken, Mint}
-  alias Mesh.Principal
+  alias Mesh.{Principal, StreamProxy}
 
   @identity ~w(subjects actor_uid activation_id session_id trace_id)
   @admit_fields @identity ++
-                  ~w(unit_kind estimated_units request_id idempotency_key cost_basis ttl_seconds)
+                  ~w(unit_kind estimated_units request_id idempotency_key cost_basis ttl_seconds
+                     charge_handle)
   @basis_fields %{
     "model" => :model,
     "credential_source" => :credential_source,
@@ -48,7 +52,8 @@ defmodule Mesh.Meter.Service do
            unit_kind: request["unit_kind"],
            estimated_units: units,
            cost_basis: basis,
-           ttl_seconds: ttl
+           ttl_seconds: ttl,
+           scope: scope(principal, opts)
          },
          {:ok, admission} <- local(fn -> Broker.admit_attempt(spec, broker(opts)) end) do
       handle = Base.url_encode64("#{node()}/#{admission.attempt_id}", padding: false)
@@ -66,7 +71,9 @@ defmodule Mesh.Meter.Service do
   @spec settle(Principal.t(), term(), keyword()) :: reply()
   def settle(principal, request, opts) do
     with :ok <- fields(request, @settle_fields),
-         {:ok, owner, id} <- target(principal, request),
+         scope = scope(principal, opts),
+         {:ok, owner, id} <- target(principal, scope, request),
+         true <- Broker.in_scope?(id, scope) || {:error, :not_found},
          {:ok, outcome} <- outcome(request),
          {:ok, receipt} <- route(owner, [id, outcome, [tenant_id: principal.tenant_id]], opts) do
       {if(receipt.status == :uncertain, do: :uncertain, else: :ok), {200, receipt}}
@@ -76,19 +83,86 @@ defmodule Mesh.Meter.Service do
   end
 
   defp mint(principal, request, key, units, ttl, opts) do
-    limits = [%{"unit_kind" => request["unit_kind"], "max_units" => units}]
+    claims = %{
+      "request_id" => request["request_id"] || key,
+      "ttl_seconds" => ttl,
+      "limits" => [%{"unit_kind" => request["unit_kind"], "max_units" => units}]
+    }
 
-    claims =
-      request
-      |> Map.take(@identity)
-      |> Map.merge(%{
-        "request_id" => request["request_id"] || key,
-        "ttl_seconds" => ttl,
-        "limits" => limits
-      })
-
-    Mint.mint(principal, claims, opts)
+    if Map.has_key?(request, "charge_handle") do
+      with {:ok, identity} <- stream_identity(principal, request, opts),
+           do: Mint.issue(principal, Map.merge(claims, identity), opts)
+    else
+      # A zone that may only present handles gets no further.
+      Mint.mint(principal, Map.merge(Map.take(request, @identity), claims), opts)
+    end
   end
+
+  # Every binding fails with the same answer, so a caller learns nothing about
+  # the streams of other tenants and actors.
+  defp stream_identity(caller, request, opts) do
+    handle = request["charge_handle"]
+    uid = request["actor_uid"]
+
+    cond do
+      Map.has_key?(request, "subjects") ->
+        {:error, :subjects_not_allowed}
+
+      not (is_binary(handle) and byte_size(handle) in 1..128) ->
+        {:error, :malformed_charge_handle}
+
+      true ->
+        with :ok <- Mint.authorize_metering(caller, opts),
+             {:ok, %{principal: user, route: route}} <-
+               StreamProxy.lookup_charge_handle(handle, opts),
+             true <- user.tenant_id == caller.tenant_id and route.tenant_id == caller.tenant_id,
+             true <- is_binary(uid) and route.owner_actor_uid == uid,
+             {:ok, atespace, actor} <- runtime_target(route[:runtime_ref]) do
+          activations = [route.activation_id, request["activation_id"], uid]
+
+          {:ok,
+           %{
+             "subjects" => [
+               %{"kind" => "tenant", "id" => user.tenant_id},
+               %{"kind" => "atespace", "id" => atespace},
+               %{"kind" => "user", "id" => user_id(user.actor_id)},
+               %{"kind" => "actor", "id" => actor},
+               %{"kind" => "actor_uid", "id" => uid}
+             ],
+             "actor_uid" => uid,
+             "activation_id" => Enum.find(activations, &ChargeToken.opaque_id?/1),
+             "session_id" => actor,
+             "trace_id" => request["trace_id"]
+           }}
+        else
+          {:error, :forbidden} -> {:error, :forbidden}
+          _ -> {:error, :invalid_charge_handle}
+        end
+    end
+  end
+
+  defp runtime_target(ref) when is_binary(ref) do
+    with [atespace, actor] <- String.split(ref, "/"),
+         true <- ChargeToken.opaque_id?(atespace) and ChargeToken.opaque_id?(actor) do
+      {:ok, atespace, actor}
+    else
+      _ -> :error
+    end
+  end
+
+  defp runtime_target(_), do: :error
+
+  # Hash every user identity consistently so literal IDs can never collide with
+  # generated digests and raw usernames stay out of meter account paths.
+  defp user_id(id) do
+    digest = Base.url_encode64(:crypto.hash(:sha256, id), padding: false)
+    "h_" <> binary_part(digest, 0, 32)
+  end
+
+  # A caller that may only present handles has its own attempts. It cannot settle
+  # an attempt of a trusted broker, and a trusted broker cannot settle its.
+  defp scope(principal, opts),
+    do: if(Mint.authorize(principal, opts) == :ok, do: nil, else: principal.zone)
 
   defp fields(request, known) when is_map(request),
     do: if(Map.keys(request) -- known == [], do: :ok, else: {:error, :unknown_field})
@@ -152,7 +226,7 @@ defmodule Mesh.Meter.Service do
 
   # A caller that lost the reply of an admission has only its own key. The key
   # and the tenant give the attempt ID, but not the node.
-  defp target(principal, request) do
+  defp target(principal, scope, request) do
     case Map.take(request, ~w(handle attempt_id idempotency_key)) do
       %{"handle" => handle} = ids when is_binary(handle) ->
         with {:ok, text} <- Base.url_decode64(handle, padding: false),
@@ -168,7 +242,7 @@ defmodule Mesh.Meter.Service do
 
       %{"idempotency_key" => key} ->
         if ChargeToken.opaque_id?(key),
-          do: {:ok, :unknown, Broker.attempt_id(principal.tenant_id, key)},
+          do: {:ok, :unknown, Broker.attempt_id(principal.tenant_id, key, scope)},
           else: {:error, :invalid_idempotency_key}
 
       _ ->
@@ -236,6 +310,9 @@ defmodule Mesh.Meter.Service do
 
   defp error(:conflict), do: {:conflict, {409, %{error: :conflict}}}
   defp error(:not_found), do: {:not_found, {404, %{error: :not_found}}}
-  defp error(:forbidden), do: {:denied, {403, %{error: :forbidden}}}
+
+  defp error(reason) when reason in [:forbidden, :invalid_charge_handle],
+    do: {:denied, {403, %{error: reason}}}
+
   defp error(reason) when is_atom(reason), do: {:error, {400, %{error: reason}}}
 end

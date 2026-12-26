@@ -178,6 +178,10 @@ grep -A6 'name: meter-token$' <<<"$holders" | grep -F 'audience: "session-mesh-m
 mint=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
 	--set extensions.meter.enabled=true --set 'extensions.meter.chargeTokenMintZones={broker_a,broker_b}')
 [[ $mint == *'        charge_token_mint_zones: ["broker_a","broker_b"]'* ]]
+[[ $defaults != *charge_handle_admit_zones* && $mint != *charge_handle_admit_zones* ]]
+handles=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
+	--set extensions.meter.enabled=true --set 'extensions.meter.chargeHandleAdmitZones={edge_a,edge_b}')
+[[ $handles == *'        charge_handle_admit_zones: ["edge_a","edge_b"]'* && $handles != *charge_token_mint_zones* ]]
 
 monitor=$("$helm" template test "$chart" --set metrics.serviceMonitor.enabled=true \
 	--show-only templates/servicemonitor.yaml)

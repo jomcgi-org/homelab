@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -27,7 +28,7 @@ import (
 type options struct {
 	listen, dsn, keys, jwksFile, atespace, token, holder, authFile, cert, key string
 	tokenReviewURL, kubeCA, kubeBearerFile, tokenAudience, brokerNS, brokerSA string
-	brokerCallers, metricsListen                                              string
+	brokerCallers, metricsListen, accountOnlyAtespaces                        string
 	local                                                                     bool
 }
 
@@ -39,6 +40,7 @@ func (o *options) flags(fs *flag.FlagSet) {
 	fs.StringVar(&o.keys, "jwks-url", os.Getenv("MESH_CHARGE_JWKS_URL"), "dedicated mesh charge JWKS endpoint")
 	fs.StringVar(&o.jwksFile, "jwks-file", os.Getenv("MESH_CHARGE_JWKS_FILE"), "mounted public mesh charge JWKS file")
 	fs.StringVar(&o.atespace, "default-atespace", os.Getenv("MESH_DEFAULT_ATESPACE"), "atespace for actors without a signed zone")
+	fs.StringVar(&o.accountOnlyAtespaces, "account-only-atespaces", "", "atespaces whose calls for a user need no turn grant, comma separated")
 	fs.StringVar(&o.token, "auth-token", "", "single broker bearer token (prefer MESH_ADAPTER_AUTH_TOKEN)")
 	fs.StringVar(&o.holder, "holder-id", "", "holder bound to the single broker token")
 	fs.StringVar(&o.authFile, "auth-file", "", "mounted JSON array of role, holder_id and token credentials")
@@ -73,9 +75,28 @@ func main() {
 	}
 }
 
+// atespaceList refuses an empty or malformed item, so a typing error cannot
+// change which atespaces need a turn grant.
+func atespaceList(list string) ([]string, error) {
+	if list == "" {
+		return nil, nil
+	}
+	items := strings.Split(list, ",")
+	for _, item := range items {
+		if !opaque(item) {
+			return nil, fmt.Errorf("invalid --account-only-atespaces item %q", item)
+		}
+	}
+	return items, nil
+}
+
 func serve(ctx context.Context, o options) error {
 	if o.dsn == "" {
 		return errors.New("missing --dsn or FACTORY_V2_DSN")
+	}
+	accountOnly, err := atespaceList(o.accountOnlyAtespaces)
+	if err != nil {
+		return err
 	}
 	var verifier *chargeVerifier
 	switch {
@@ -150,6 +171,7 @@ func serve(ctx context.Context, o options) error {
 	ledger := postgresLedger{db}
 	meter := newBridge(ledger, verifier, o.atespace, nil)
 	meter.auth = auth
+	meter.accountOnly = accountOnly
 	if err := meter.sweep(ctx); err != nil {
 		return err
 	}

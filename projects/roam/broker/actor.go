@@ -102,7 +102,15 @@ func (b *Broker) ActorHandler() http.Handler {
 			refuse(status, code, "reason", reason)
 			return
 		}
-		model, status := b.handleInference(w, r, "/v1/messages", true, b.actorSlots)
+		var payer *charge
+		if b.actorMeter != nil {
+			var ok bool
+			if payer, ok = b.actorMeter.chargeFor(r, id); !ok {
+				refuse(http.StatusUnauthorized, "missing_charge_handle", "actor_uid", id.ActorUID)
+				return
+			}
+		}
+		model, status := b.handleInference(w, r, "/v1/messages", true, b.actorSlots, payer)
 		b.logCall(r, model, status, start, "actor", id.Atespace+"/"+id.ActorName, "actor_uid", id.ActorUID)
 	})
 }
