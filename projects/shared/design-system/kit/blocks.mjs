@@ -34,6 +34,8 @@ const NEEDS = {
   actionbar: ["page", "toggle"],
   hero: ["page"],
   ...Object.fromEntries(FORMS.map((name) => [name, ["chart"]])),
+  "row-link": ["rows"],
+  sheet: ["rows", "steps"],
 };
 
 /** Reads a mark. `--mark-size` is a size and no image. */
