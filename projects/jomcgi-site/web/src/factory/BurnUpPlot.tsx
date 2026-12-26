@@ -37,24 +37,28 @@ const series = [
   ["total", "scope"],
 ] as const;
 /** The place of each day on the two lines, which an answer finds. The last day
- * has a dot. */
+ * has a dot. That of Merged is on top, because the two are one place when all the
+ * work is merged. */
 function Days({ points }: { points: BurnPoint[] }) {
   const { xScale, yScale } = useChart();
   return (
     <g>
       {points.flatMap((point, i) =>
-        series.map(([key, role], k) => (
-          <circle
-            key={`${i} ${key}`}
-            data-mark={point === points.at(-1) ? "point" : "place"}
-            data-index={i}
-            data-series={k}
-            data-role={role}
-            cx={xPixel({ date: axisLabel(point.date) }, "date", xScale)}
-            cy={yScale(point[key])}
-            r={point === points.at(-1) ? 4 : 0}
-          />
-        )),
+        [1, 0].map((k) => {
+          const [key, role] = series[k]!;
+          return (
+            <circle
+              key={`${i} ${key}`}
+              data-mark={point === points.at(-1) ? "point" : "place"}
+              data-index={i}
+              data-series={k}
+              data-role={role}
+              cx={xPixel({ date: axisLabel(point.date) }, "date", xScale)}
+              cy={yScale(point[key])}
+              r={point === points.at(-1) ? 4 : 0}
+            />
+          );
+        }),
       )}
     </g>
   );

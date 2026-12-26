@@ -75,6 +75,12 @@ it("gives keys and no other word of a hostile text", () => {
 
 it("reads a bounded part of a text, and a bounded count of keys", () => {
   expect(keysOf(`${"x ".repeat(40_000)}DEMO-1`)).toEqual([]);
+  // The cut goes through a key, and its start is the key of another issue.
+  const cut = (text: string) =>
+    keysOf(`DEMO-2 ${"x".repeat(50_000 - 14)} ${text}`);
+  expect(cut("DEMO-1")).toEqual(["DEMO-2", "DEMO-1"]);
+  expect(cut("DEMO-1234")).toEqual(["DEMO-2"]);
+  expect(cut("DEMO-1-fix")).toEqual(["DEMO-2"]);
   const many = Array.from({ length: 500 }, (_, i) => `DEMO-${i + 10}`);
   expect(
     namedKeys(issue(many.join(" ")), new Set(many)).length,
