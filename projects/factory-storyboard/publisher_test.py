@@ -90,7 +90,9 @@ def test_commit_and_retention():
     s3 = Mock()
     now = datetime.now(UTC)
     before_outage = now - timedelta(hours=24)
-    s3.get_object.side_effect = lambda **kwargs: {"Body": BytesIO(b"")}
+    bodies = {"manifest.json": b""}
+    s3.put_object.side_effect = lambda **kw: bodies.update({kw["Key"]: kw["Body"]})
+    s3.get_object.side_effect = lambda **kw: {"Body": BytesIO(bodies[kw["Key"]])}
     s3.get_paginator.return_value.paginate.return_value = []
     publish(
         s3,
@@ -144,6 +146,10 @@ def test_commit_and_retention():
     s3.delete_object.assert_called_once_with(Bucket="factory-public", Key=old)
 
 
+# What a cycle can find in place of the last manifest. None is no object.
+NO_MANIFEST = [None, b"", b"\xff", b"{}", b"[]", b'{"story": 1}', b'{"story": "x"}']
+
+
 class Crash(Exception):
     """The cycle ends here, as on a lost node or a store error."""
 
@@ -163,6 +169,8 @@ class Bucket:
         self.writes = []
         self.crash_after = None
         self.dropped = {}
+        self.committed = set()
+        self.started = self.now
 
     def _write(self, name, key, value):
         if self.crash_after is not None:
@@ -173,13 +181,19 @@ class Bucket:
         self.now += timedelta(seconds=1)
         self.writes.append((name, key))
         if key == "manifest.json":
-            before = self.referenced()
+            # The last manifest can be lost or damaged after its commit.
+            before = self.committed
             self.objects[key] = value
-            for gone in before - self.referenced():
+            self.committed = self.referenced()
+            for gone in before - self.committed:
                 self.dropped[gone] = self.now
+                # Each payload that a manifest drops has a mark of that cycle.
+                if gone in self.objects:
+                    _, metadata, marked = self.objects[gone]
+                    assert metadata == {"dropped": "1"} and marked >= self.started
         elif value is None:
             # A crashed cycle can leave an object that no manifest ever dropped.
-            assert key not in self.referenced()
+            assert key not in self.referenced() | self.committed
             if key in self.dropped:
                 assert self.now - self.dropped[key] >= timedelta(seconds=990)
             del self.objects[key]
@@ -191,9 +205,10 @@ class Bucket:
             assert live == f"objects/{hashlib.sha256(body).hexdigest()}.json"
 
     def referenced(self):
-        if "manifest.json" not in self.objects:
+        body, *_ = self.objects.get("manifest.json", (None,))
+        if body in NO_MANIFEST:
             return set()
-        manifest = json.loads(self.objects["manifest.json"][0])
+        manifest = json.loads(body)
         records = [manifest[name] for name in ("goals", "issues", "sessions")]
         return {manifest["story"], *(key for r in records for key in r.values())}
 
@@ -231,6 +246,24 @@ class Bucket:
         body, _, _ = self.objects[CopySource["Key"]]
         self._write("mark", Key, (body, Metadata, self.now))
 
+    def age_mark(self, key):
+        """Put a mark on a payload, with the time of its last write."""
+        body, _, written = self.objects[key]
+        self.objects[key] = (body, {"dropped": "1"}, written)
+
+    def damage_manifest(self, body):
+        """Replace the manifest with another body, or remove it."""
+        _, metadata, written = self.objects.pop("manifest.json")
+        if body is not None:
+            self.objects["manifest.json"] = (body, metadata, written)
+
+    def expire(self, key, texts):
+        """Run cycles until one deletes the key. Return the time since its drop."""
+        while key in self.objects:
+            self.now += timedelta(minutes=5)
+            self.cycle(texts)
+        return self.now - self.dropped[key]
+
     def delete_object(self, Bucket, Key):
         self._write("delete", Key, None)
 
@@ -240,6 +273,7 @@ class Bucket:
         The first letter of a name decides between goals, issues and sessions.
         """
         self.writes, self.crash_after = [], crash_after
+        self.started = self.now
         records = {"g": {}, "i": {}, "s": {}}
         for name, text in texts.items():
             records[name[0]][name] = {"text": text}
@@ -261,8 +295,8 @@ def test_a_cycle_writes_only_the_objects_that_changed():
     bucket.now += timedelta(minutes=5)
     assert bucket.cycle({**texts, "s1": "changed"}) == [
         ("put", key_of("changed")),
-        ("put", "manifest.json"),
         ("mark", key_of("first")),
+        ("put", "manifest.json"),
     ]
 
 
@@ -339,11 +373,8 @@ def test_a_failed_manifest_read_stops_the_cycle(monkeypatch):
 def test_a_damaged_manifest_is_replaced():
     bucket = Bucket()
     bucket.cycle({"s1": "text"})
-    _, metadata, written = bucket.objects["manifest.json"]
-    bucket.objects["manifest.json"] = (b"\xff", metadata, written)
-    bucket.referenced = set
+    bucket.damage_manifest(b"\xff")
     assert len(bucket.cycle({"s1": "text"})) == 3
-    del bucket.referenced
     assert key_of("text") in bucket.referenced()
 
 
@@ -365,14 +396,78 @@ def test_an_old_mark_on_a_live_payload_does_not_shorten_its_retention(hours):
 
 
 # invariant: STORYBOARD-1
-def test_a_payload_that_another_publisher_marks_meanwhile_is_kept(monkeypatch):
-    # Two cycles overlap when a person starts a Job by hand. The first one
-    # commits. The second one lists the bucket before the first one marks.
+@pytest.mark.parametrize("hours", [23, 48])
+@pytest.mark.parametrize("stop", [0, 1, 2, None])
+def test_an_old_mark_on_a_live_payload_and_a_cycle_that_stops(hours, stop):
     bucket = Bucket()
     bucket.cycle({"s1": "text"})
-    bucket.now += timedelta(days=2)
+    bucket.age_mark(key_of("text"))
+    bucket.now += timedelta(hours=hours, minutes=59)
+    try:
+        assert len(bucket.cycle({"s1": "changed"}, crash_after=stop)) == 3
+    except Crash:
+        assert len(bucket.writes) == stop
+    # The mark is some seconds older than the manifest.
+    kept = bucket.expire(key_of("text"), {"s1": "changed"})
+    assert kept >= timedelta(hours=23, minutes=59)
+
+
+# invariant: STORYBOARD-1
+@pytest.mark.parametrize("body", NO_MANIFEST)
+def test_a_cycle_without_a_last_manifest_marks_the_payloads_that_it_drops(body):
+    # A cycle that stops before its manifest leaves a mark on a live payload.
+    bucket = Bucket()
+    bucket.cycle({"s1": "text"})
     with pytest.raises(Crash):
         bucket.cycle({"s1": "changed"}, crash_after=2)
+    bucket.now += timedelta(hours=25)
+    bucket.cycle({"s1": "text"})
+    assert key_of("text") in bucket.marked() & bucket.referenced()
+    bucket.damage_manifest(body)
+    bucket.now += timedelta(minutes=5)
+    assert bucket.cycle({"s1": "changed"})[2:] == [
+        ("mark", key_of("text")),
+        ("put", "manifest.json"),
+    ]
+    kept = bucket.expire(key_of("text"), {"s1": "changed"})
+    assert kept >= timedelta(hours=23, minutes=59)
+
+
+# invariant: STORYBOARD-1
+@pytest.mark.parametrize("body", NO_MANIFEST)
+def test_a_cycle_without_a_last_manifest_starts_each_expiry_again(body):
+    bucket = Bucket()
+    bucket.cycle({"s1": "text"})
+    bucket.cycle({"s1": "changed"})
+    bucket.damage_manifest(body)
+    bucket.now += timedelta(hours=25)
+    assert bucket.cycle({"s1": "changed"})[2:] == [
+        ("mark", key_of("text")),
+        ("put", "manifest.json"),
+    ]
+    bucket.now += timedelta(hours=23)
+    assert bucket.cycle({"s1": "changed"}) == [("put", "manifest.json")]
+    bucket.now += timedelta(hours=1)
+    assert ("delete", key_of("text")) in bucket.cycle({"s1": "changed"})
+
+
+def test_the_first_cycle_marks_nothing():
+    bucket = Bucket()
+    writes = bucket.cycle({"s1": "text"})
+    assert [name for name, _ in writes] == ["put", "put", "put"]
+    assert writes[1:] == [("put", key_of("text")), ("put", "manifest.json")]
+
+
+# invariant: STORYBOARD-1
+def test_a_payload_that_another_publisher_marks_meanwhile_is_kept(monkeypatch):
+    # The bucket holds an old payload that no manifest references and that has
+    # no mark. This cycle lists it, and then another publisher marks it.
+    bucket = Bucket()
+    bucket.cycle({"s1": "text"})
+    old = bucket.objects[key_of("text")]
+    bucket.now += timedelta(days=2)
+    bucket.cycle({"s1": "changed"})
+    bucket.objects[key_of("text")] = old
     assert not bucket.marked()
     head = bucket.head_object
 
@@ -402,12 +497,19 @@ def test_random_cycles_keep_every_manifest_complete(seed):
             for name in ("g1", "i1", "s1", "s2")
             if choice.random() < 0.8
         }
+        live = sorted(bucket.referenced())
+        if live and choice.random() < 0.3:
+            bucket.age_mark(choice.choice(live))
+        if "manifest.json" in bucket.objects and choice.random() < 0.1:
+            bucket.damage_manifest(choice.choice(NO_MANIFEST))
+        marked = bucket.marked()
         crash_after = choice.choice([None, None, choice.randrange(8)])
         try:
             bucket.cycle(texts, crash_after)
+            # A complete cycle puts no mark on a payload that it publishes.
+            assert bucket.marked() & bucket.referenced() <= marked
         except Crash:
             pass
-        assert not bucket.marked() & bucket.referenced()
         bucket.now += choice.choice(
             [timedelta(minutes=5), timedelta(hours=1), timedelta(hours=13)]
         )

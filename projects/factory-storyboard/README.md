@@ -207,7 +207,26 @@ current connector views. Do not go below chart 0.19.34. An older publisher
 deletes an object in the cycle that drops it when that object was written at
 least 24 hours ago. The current publisher writes an unchanged object once,
 so most live objects are that old. After a rollback, the first cycle writes
-every object again. Start no Job by hand until that cycle ends.
+every object again.
+
+Never start a Job, and never write an object or a manifest to the bucket,
+while a cycle can run. This rule holds at all times. The operator does each
+write by hand in this order:
+
+1. Suspend the CronJob:
+   `kubectl -n factory patch cronjob factory-storyboard -p '{"spec":{"suspend":true}}'`.
+2. Wait until `kubectl -n factory get jobs` shows no active Job of the
+   publisher.
+3. Read `spec.suspend` again. The chart does not set it. If it is not `true`,
+   go back to step 1.
+4. Do the write. For a Job, use
+   `kubectl -n factory create job --from=cronjob/factory-storyboard factory-storyboard-manual`
+   and wait until it ends.
+5. Set `suspend` to `false`.
+
+Put an older manifest back only as a last resort. The first cycle after it
+takes that manifest as the last one. A payload that only the newer manifest
+held can then go early, because no cycle dropped it.
 
 After publisher rollout, run the [rollout verifier](./verify-rollout.mjs) with
 Node 22.18 or later:
@@ -254,11 +273,14 @@ The publisher withdraws whole issues, with all their sessions.
    least the mirror timestamp recorded in step 3. Run
    `node projects/factory-storyboard/verify-rollout.mjs` to check the objects.
 5. Check the old keys separately. The publisher normally expires unreachable
-   Garage objects in two passes. The cycle that drops a payload marks it after
+   Garage objects in two passes. The cycle that drops a payload marks it before
    it commits the manifest. A later cycle deletes the payload when the mark is
-   24 hours old. This covers the [library writer
+   24 hours old. If the last manifest is absent or damaged, the next cycle
+   deletes nothing. It marks every object that it does not publish, so an
+   expiry can take one more day. This covers the [library writer
    retention of 990 seconds](../shared/helm/factory-library/README.md#buckets-and-public-mirrors)
-   after the first manifest that drops it, even after an outage. The next
+   after the first manifest that drops it, also when a cycle stops at any
+   write, and after an outage. The next
    mirror sync removes them from R2. For an urgent takedown, have the bucket
    operator remove the affected, unreferenced Garage keys immediately and
    confirm the deletions reach R2. Use authenticated listings of both buckets.

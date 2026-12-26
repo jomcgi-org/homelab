@@ -66,8 +66,9 @@ review rounds before the verdict, plus 1 (HOME-1074). A rebase head or a
 human-gate hold keeps the round before it, as `review_rounds` does.
 `PUBLISH_REVIEW_DETAIL: "true"` is live and publishes PR titles and review
 findings after the same redaction and secret scan as issue text; a matched
-text keeps only the event header. Every five minutes the publisher commits
-immutable objects and then the manifest to Garage. The mirror copies them to
+text keeps only the event header. Every five minutes the publisher writes the
+new immutable objects to Garage, marks the objects that it drops, and then
+commits the manifest. The mirror copies them to
 R2 for `https://jomcgi.dev/factory`, and the site checks each hash before it
 copies an object into its deployment.
 
