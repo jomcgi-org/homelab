@@ -1237,6 +1237,12 @@ follows the place of the turn (`Places.turnScope`), for each kind of turn:
 | Private | The whole bank of the server |
 | Not known | Only memories of the channel of the turn |
 
+A place is open only when the permissions of the channel show that every member
+can read it. The bridge does not know which members have a role. So in a server
+where the role `@everyone` cannot read a channel and another role gives the
+access, each channel is private, and each turn recalls the whole bank of the
+server.
+
 The bridge sends the scope as channel tags with `tags_match: any_strict`. It then
 checks the tags of each result again, and removes a memory with no channel tag or
 with the tag of a channel outside the scope. A scope without channels sends no
