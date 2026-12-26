@@ -389,10 +389,11 @@ function burnUpOf(issues) {
 
 /** The files of a snapshot for the overview and a project page: the charts of
  * `variantParts`, issues in every state and a record for each. `count` is the
- * number of issues, and it does not change a chart. */
+ * number of issues, and it does not change a chart. `names` has the text of the
+ * brief of some issues, by their keys. */
 export function overviewFiles(
   variant,
-  { count, second = false, narrative = [] } = {},
+  { count, second = false, narrative = [], names = {} } = {},
 ) {
   const { story, goal } = variantParts(variant);
   const { files, write } = snapshotFiles();
@@ -401,7 +402,8 @@ export function overviewFiles(
     ...(second ? [["quiet-shelf", "A shelf for later"]] : []),
   ];
   const issues = storyIssues(variant, count).map((issue, i) => ({
-    ...{ version: 1, kind: "issue", description: "An invented issue." },
+    ...{ version: 1, kind: "issue" },
+    description: names[issue.key] ?? "An invented issue.",
     ...issue,
     goalId: projects[second && i % 9 === 4 ? 1 : 0][0],
   }));

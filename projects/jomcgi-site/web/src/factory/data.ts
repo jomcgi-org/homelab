@@ -87,6 +87,9 @@ export function entryOf(issue: Issue): IssueEntry {
   return entry;
 }
 
+/** The wait before the read of an issue that the reader holds in the plot. An
+ * arrow key that stays down goes over many issues, and reads none of them. */
+const settle = 100;
 /** How many object reads run at once. The host answers a burst of several
  * hundred requests with 429. Sixteen and thirty-two at a time passed with
  * none (measured 2026-12-02, about 500 objects in under 3 s). */
@@ -138,12 +141,18 @@ export function createLoader() {
   const queue = createQueue(concurrency);
   /** Reads a file to its end. A connection that hangs gets a new one after
    * 15 s. Each try has twice the time of the one before, because a phone with
-   * a weak signal can need more than 15 s for the manifest. */
-  async function read(url: string, signal: AbortSignal, immutable = false) {
+   * a weak signal can need more than 15 s for the manifest. With `once` there
+   * is one try. */
+  async function read(
+    url: string,
+    signal: AbortSignal,
+    immutable = false,
+    once = false,
+  ) {
     let mode: RequestCache = immutable ? "force-cache" : "no-store";
     let attempt = 0;
     for (;;) {
-      let wait = retry.delays[attempt];
+      let wait = once ? undefined : retry.delays[attempt];
       try {
         const response = await fetch(url, {
           signal: withLimit(15_000 * 2 ** attempt, signal),
@@ -154,7 +163,7 @@ export function createLoader() {
         // An edge server that a deploy has not reached answers 404 for a new
         // object, and force-cache would reuse that. Read past the cache once,
         // as a part of the same try.
-        if (response.status === 404 && mode === "force-cache") {
+        if (response.status === 404 && mode === "force-cache" && !once) {
           mode = "reload";
           continue;
         }
@@ -184,12 +193,13 @@ export function createLoader() {
     path: ObjectPath,
     signal: AbortSignal,
     id?: string,
+    once = false,
   ): Promise<Documents[K] | null> {
     try {
       let value = cache.get(path);
       if (value === undefined) {
         const bytes = await queue(() =>
-          read(`/data/factory/${path}`, signal, true),
+          read(`/data/factory/${path}`, signal, true, once),
         );
         if (`objects/${await sha256(bytes)}.json` !== path) return null;
         value = parse(bytes);
@@ -250,6 +260,14 @@ export function createLoader() {
       const path = shared && lookup(shared.manifest.issues, key);
       if (path && !cache.has(path)) void object("issue", path, signal, key);
     }
+  };
+  /** The record of one issue, from this page or with one request. Nothing when
+   * it does not load. */
+  const record = async (key: string, signal: AbortSignal) => {
+    const path = shared && lookup(shared.manifest.issues, key);
+    if (!path) return null;
+    if (!cache.has(path)) await pause(settle, signal);
+    return object("issue", path, signal, key, true);
   };
   async function readShared(signal: AbortSignal): Promise<Shared> {
     const manifest = parse(await read("/data/factory/manifest.json", signal));
@@ -345,7 +363,7 @@ export function createLoader() {
     signal.throwIfAborted();
     return { manifest, story, goals, index, issues, sessions };
   };
-  return Object.assign(load, { held, warm });
+  return Object.assign(load, { held, warm, record });
 }
 
 /** The time of the newest event of the story. The snapshot has a new time each

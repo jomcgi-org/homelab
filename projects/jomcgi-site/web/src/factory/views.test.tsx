@@ -45,7 +45,10 @@ it("says once that records did not load, and reads them again on request", async
     { issueKey: "DEMO-105", goalId: "reading-list" },
   ];
   const reload = vi.fn();
-  const actions: Actions = { go: vi.fn(), open: vi.fn(), reload };
+  const actions: Actions = {
+    ...{ go: vi.fn(), open: vi.fn(), record: vi.fn() },
+    reload,
+  };
   const page = (path: string, search = "") => (
     <ActionsContext.Provider value={actions}>
       <Pages
@@ -90,7 +93,9 @@ it("sends an older link to a state's list on to the work browser", async () => {
   const snapshot = await fixtureSnapshot();
   const go = vi.fn();
   const page = (hash?: string) => (
-    <ActionsContext.Provider value={{ go, open: vi.fn(), reload: vi.fn() }}>
+    <ActionsContext.Provider
+      value={{ go, open: vi.fn(), reload: vi.fn(), record: vi.fn() }}
+    >
       <Pages
         snapshot={snapshot}
         path="/factory/goals/reading-list"
@@ -1168,7 +1173,9 @@ it("keeps what the index knows of an issue whose record did not load", async () 
   const snapshot = await fixtureSnapshot();
   const reload = vi.fn();
   const { container } = render(
-    <ActionsContext.Provider value={{ go: vi.fn(), open: vi.fn(), reload }}>
+    <ActionsContext.Provider
+      value={{ go: vi.fn(), open: vi.fn(), reload, record: vi.fn() }}
+    >
       <Pages
         snapshot={{
           ...snapshot,
