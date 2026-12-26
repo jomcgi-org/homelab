@@ -1,0 +1,133 @@
+/* A full square reached its next stage, and a hollow one did not. The hue says
+   if the work is open, so nine states take two hues and a grey. The inside of a
+   hollow square is paper, also on the tint of the answer. */
+:is(.unit, .unit-mark) {
+  --unit-hue: var(--comparison);
+  --unit-fill: var(--surface);
+}
+:is(.unit, .unit-mark):is([data-state="shipped"], [data-state="merged"]) {
+  --unit-hue: var(--focal);
+  --unit-fill: var(--unit-hue);
+}
+:is(.unit, .unit-mark)[data-state="review"] {
+  --unit-fill: var(--unit-hue);
+}
+/* A console asks what is open, so the open work leads and the shipped work steps
+   back. */
+[data-units="open"] :is(.unit, .unit-mark) {
+  --unit-hue: var(--focal);
+}
+[data-units="open"]
+  :is(.unit, .unit-mark):is([data-state="shipped"], [data-state="merged"]),
+:is(.unit, .unit-mark):is([data-state="stopped"], [data-state="failed"]) {
+  --unit-hue: var(--context);
+}
+.unit {
+  fill: var(--unit-fill);
+  stroke: var(--unit-hue);
+}
+.unit[data-off] {
+  opacity: 0.15;
+}
+.unit-mark::before {
+  border-color: var(--unit-hue);
+  background: var(--unit-fill);
+}
+.unit-now,
+.unit-ring {
+  fill: var(--surface);
+  stroke: var(--ink);
+}
+.chart-svg .unit-end {
+  fill: var(--ink2);
+}
+
+/* A claim with a count in b: the count leads, and the words are quiet. */
+.claim:has(> b) {
+  font-weight: 400;
+}
+.claim > b {
+  font-weight: 700;
+}
+.unit-key button {
+  border-bottom: var(--rule-strong) solid var(--hairline);
+}
+.unit-key button[aria-pressed="true"] {
+  border-color: var(--ink);
+}
+
+/* The row under a grid that scrolls is the foot of the frame. The inner line of
+   the frame is its edge, and one line parts each button from the ids. */
+.chart-plot:has(> .unit-row) {
+  padding-bottom: 4px;
+}
+.unit-row {
+  margin: calc(var(--u) * 2.5) calc(6px - var(--out)) 0;
+  font-weight: 600;
+  color: var(--ink2);
+  border-top: var(--rule) solid var(--line);
+}
+.unit-row > span {
+  margin-inline: calc(var(--out) - 6px);
+}
+.unit-row > :nth-child(2) {
+  margin-right: auto;
+}
+.unit-row > .btn {
+  padding: 0 calc(var(--out) - 6px);
+  font-size: var(--fact-size);
+  background: none;
+  border: 0 solid var(--line);
+  border-radius: 0;
+}
+.unit-row > .btn:first-child {
+  border-right-width: var(--rule);
+}
+.unit-row > .btn:last-child {
+  border-left-width: var(--rule);
+}
+.unit-row > .btn:active:not(:disabled) {
+  background: var(--band);
+  transform: none;
+}
+.unit-row > .btn:disabled {
+  font-weight: 400;
+  color: var(--ink2);
+}
+[data-density="dense"] .chart[data-type="units"] > .chart-plot {
+  padding-top: calc(var(--u) * 2.5);
+}
+
+/* The answer is the plate of the frame, so its place shows before a touch. */
+.unit-answer {
+  margin-inline: calc(var(--out) * -1);
+  padding: calc(var(--u) * 3) var(--out);
+  background: var(--band);
+}
+.unit-answer > :only-child {
+  font: italic 400 1rem / 1.5 var(--font-note);
+  color: var(--ink2);
+}
+
+.units li {
+  border-top: var(--rule) solid var(--hairline);
+}
+.units ol {
+  border-bottom: var(--rule) solid var(--hairline);
+}
+.units small {
+  color: var(--ink2);
+}
+@media print {
+  .unit[data-off] {
+    opacity: 1;
+  }
+  /* A browser leaves out each background, and these marks are backgrounds. */
+  .unit-mark::before {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .chart-plot:has(> .unit-row) {
+    padding-bottom: calc(var(--u) * 4);
+  }
+}

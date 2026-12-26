@@ -11,6 +11,7 @@ import { openPage } from "./browser.mjs";
 import { board, figure, floor, head, hostPage, SLOTS } from "./host.mjs";
 import { KIT_CSS } from "./rules.mjs";
 import { linkRows, sheet, sheetPage } from "./sheet-page.mjs";
+import { drawnUnits, plainUnits, unitItems, unitsPage } from "./units-page.mjs";
 
 const read = (path) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -34,8 +35,10 @@ const LINKS = hostPage(`<section class="section">
   </div></section>`);
 /** The pages of the kit, a page with links, then a page whose parts have no
  * data. The foot of that page has a sentence of its own, which is content. Last,
- * a list of rows with an address, and the same list under an open sheet: no page
- * of the kit can have a piece whose script is not in the kit. */
+ * a list of rows with an address, the same list under an open sheet, and the
+ * forms of a unit plot: no page of the kit can have a piece whose script is not
+ * in the kit. */
+const UNITS = unitItems(60);
 const PAGES = new Map([
   ...files.map((file) => [file, read(`pages/${file}`)]),
   ["links in short texts", LINKS],
@@ -48,6 +51,17 @@ const PAGES = new Map([
   }),
   ["rows with an address", sheetPage(linkRows())],
   ["a row with its sheet open", sheetPage(linkRows() + sheet())],
+  ["a unit plot without script", unitsPage(plainUnits(UNITS))],
+  [
+    "a unit plot, and one with a held square",
+    unitsPage(drawnUnits(UNITS), drawnUnits(UNITS, { at: 20, held: true })),
+  ],
+  [
+    "a unit plot that scrolls, with a peek",
+    unitsPage(
+      drawnUnits(UNITS, { most: 20, at: 20, only: "shipped", dense: true }),
+    ),
+  ],
 ]);
 
 /** The roots of each piece. `base` is the page, and motion has no element. */
@@ -86,6 +100,7 @@ const ROOTS = {
   tabs: ".board",
   timeline: ".timeline",
   toggle: ".toggle",
+  units: ".units, .unit-key, .chart[data-type='units'], .unit-answer",
 };
 
 /** All that a host gives the pieces: the font, the ground and the room. */
@@ -208,8 +223,11 @@ async function look(name, css, { width, script }) {
   await page.setViewportSize({ width, height });
   // No frame comes in a page without script, and no drawing.
   if (script) await page.evaluate(settle);
-  // The first chart answers a key, so the page has a scrub.
-  const plot = page.locator(".chart-plot[tabindex]").first();
+  // The first chart answers a key, so the page has a scrub. The script of a unit
+  // plot is not in the kit.
+  const plot = page
+    .locator(".chart:not([data-type='units']) > .chart-plot[tabindex]")
+    .first();
   if (await plot.count()) {
     await plot.press("ArrowRight");
     await page.locator(".chart[data-scrub]").waitFor();
