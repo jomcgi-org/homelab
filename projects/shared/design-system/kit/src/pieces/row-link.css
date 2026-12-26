@@ -1,0 +1,47 @@
+/* A row with an address: li.row > a[href] in ul.rows, with the five parts of
+   the summary in rows.css: span.state, span.row-id, span.row-title,
+   span.row-facts, span.chev[aria-hidden="true"].
+   It looks as the closed fold. With aria-haspopup="dialog" a script opens the
+   item as a sheet (sheet.css). The rules stand in a file of their own, so a
+   block with rows and no link does not hold them. */
+/* The look that a page with base.css gives these elements too. */
+:where(.row > a) {
+  box-sizing: border-box;
+}
+/* The list takes the focus when the row of a closed sheet is gone. */
+:where(.rows:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.row > a {
+  display: grid;
+  grid-template:
+    "state id chev"
+    "title title chev"
+    "facts facts chev" / auto minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: calc(var(--u) * 0.5) calc(var(--u) * 3);
+  min-height: var(--tap);
+  padding-block: calc(var(--u) * 2.5);
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.row > a > .state {
+  grid-area: state;
+}
+
+@container page (width >= 760px) {
+  .row > a {
+    grid-template:
+      "state id title facts chev" / 6.5rem 6.5rem minmax(0, 1fr)
+      13rem 24px;
+    align-items: baseline;
+    gap: calc(var(--u) * 4);
+  }
+  .row > a > .chev {
+    align-self: center;
+  }
+}
