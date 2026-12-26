@@ -279,42 +279,42 @@ The agent nodes are the joining servers and dedicated k3s agents (`worker-1`, `w
 flowchart LR
   subgraph WS["operator workstation node (no label)"]
     ws1[k3s server + etcd]
-    ws2[Garage two-copy replica, Postgres replicas]
+    ws2[Postgres replicas]
     ws3[T3 relay, operator sessions]
     ws4[DaemonSets: Cilium, collector, ate-exporter, drive-exporter, atelet]
   end
   subgraph AG["agent nodes: factory.jomcgi.dev/agents=true"]
     ag1[k3s server + etcd]
-    ag2[WorkerPool workers: coder, reviewer, planner, Bosun, Discord, INTSEC, Fable, Arbiter, spikes]
-    ag3[Bosun browser]
-    ag4[snapshot Garage, one pod per node]
-    ag5[Garage two-copy replicas, Postgres replicas, DaemonSets]
+    ag2[WorkerPool workers: factory agents, Bosun, code runner, Bazel runners, spikes]
+    ag3[Postgres replicas, NativeLink, DaemonSets]
+  end
+  subgraph ST["storage node: factory.jomcgi.dev/storage=true"]
+    st1[Both Garage stores, DaemonSets]
   end
   CP[Substrate API, controller, PostgreSQL; factory services] -.->|any node| WS
   CP -.->|any node| AG
+  CP -.->|any node| ST
 ```
 
 | Workload | Placement | Set in |
 | --- | --- | --- |
-| Factory WorkerPools and the Bosun browser | required label | `workers.agentNodeLabel` in the [factory chart](../factory/chart/values.yaml) |
-| Reviewer WorkerPool (`homelab-reviewer`) | preferred label (weight 100): agent nodes first, the workstation node when they are full | `agents.reviewer.worker.agentNodes: preferred` in the [factory chart](../factory/chart/values.yaml) (Joe, 2026-12-04, [HOME-1659](https://factory-plan.jomcgi.dev/factory/issue/HOME-1659#comment-25241)) |
+| Worker pools of the factory, the code runner and the Bazel runners | required label. The Bazel runners also require `factory.jomcgi.dev/bazel-rbe=true` ([runner page](platform/substrate/scaleset-bridge/ARCHITECTURE.md)) | The `*-pool.yaml` files in [gvisor-fork](platform/substrate/gvisor-fork/) |
+| Worker pools of Bosun | required label | `workers.agentNodeLabel` in the [Bosun chart](../bosun/chart/values.yaml) |
+| WorkerPool `t3-operator` | required label | [operator-pool.yaml](platform/t3-ate/chart/templates/operator-pool.yaml) |
+| NativeLink server and workers | required labels `factory.jomcgi.dev/agents=true` and `factory.jomcgi.dev/bazel-rbe=true`. No file in `nodes/` sets the second label | The `*.yaml` files in [nativelink](platform/nativelink/resources/) |
 | Substrate spike pools (`microvm-spike`, `gvisor-fork`) | required label | [microvm-spike.yaml](platform/substrate/resources/microvm-spike.yaml), [kvm-pool.yaml](platform/substrate/gvisor-fork/kvm-pool.yaml) |
-| atelet DaemonSet | every node | Substrate terminates an actor through the atelet on the node it last ran on. Without one there, `DeleteActor` fails with `no atelet pod found on node` and the session stays DELETING (HOME-1516). With no worker on the node, the atelet starts no actor |
+| atelet DaemonSet | every node | Substrate terminates an actor through the atelet on the node it last ran on. Without one there, `DeleteActor` fails with `no atelet pod found on node` and the actor stays DELETING (HOME-1516). With no worker on the node, the atelet starts no actor |
 | Snapshot Garage (`garage-snapshots`) | required storage label (`storage-1`) | [garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml) |
-| ate-api-server, ate-controller, Substrate PostgreSQL, kagent, factory services | any node | no change |
+| ate-api-server, ate-controller, Substrate PostgreSQL, factory services | any node. A pod with a `local-path` volume stays on the node of that volume | no change |
 | ate-exporter | every node | It reads `/var/lib/ate`, which keeps old state on a node that left the pool |
 | drive-exporter | every node | It reads the health of the node's own drives |
 
 A label, not a taint on the workstation node: a taint keeps out every pod
-without a toleration, so the Garage and Postgres replicas and each
+without a toleration, so the Postgres replicas and each
 DaemonSet there would need one. The label limits only the agent workloads,
 which this repository owns. The affinity is
 `requiredDuringSchedulingIgnoredDuringExecution`: with no agent node, agent
-pods stay Pending; they never fall back to the workstation node. Only the
-reviewer pool falls back. A reviewer worker on the workstation node does
-the same disk work as on an agent node: the local atelet checkpoints each
-idle session to `/var/lib/ate`, uploads the snapshot, and restores it on the
-next send.
+pods stay Pending; they never fall back to the workstation node.
 
 The labels and storage taint in Git: `nodes/k3s-agent-pool.yaml` and
 `nodes/k3s-storage-pool.yaml` are k3s drop-ins. `install-node.sh` installs them
@@ -343,8 +343,8 @@ kubectl get nodes -L factory.jomcgi.dev/agents,factory.jomcgi.dev/storage \
    agent WorkerPool pod stays Pending after the sync.
 2. Sync. Each WorkerPool rolls its workers onto agent nodes. `atelet` stays on
    every node, including the workstation node, so `DeleteActor` can terminate
-   actors on any node (HOME-1516). Sessions on a worker that is replaced crash
-   and recover through the reaper (factory ARCHITECTURE.md, "Worker reaper").
+   actors on any node (HOME-1516). A turn on a worker that is replaced ends
+   without a result ([lost actors](../factory/ARCHITECTURE.md#lost-actors)).
 3. The snapshot Garage goes from three pods to two. Its PVCs use
    `local-path`, so a PV stays on the node that first ran the pod. If a pod
    stays Pending because its PV is on the workstation node, delete that
@@ -362,13 +362,11 @@ kubectl get nodes -L factory.jomcgi.dev/agents,factory.jomcgi.dev/storage \
    cutover. If `garage status` shows a layout that names a node that is
    gone, replace that node as [Object storage](#object-storage) describes.
 4. Check: `kubectl get pods -A -o wide -l ate.dev/worker-pool` shows only agent
-   nodes (except `homelab-reviewer` when agent nodes are full), and
-   `kubectl -n ate-system get pods -l app=atelet -o wide` shows one pod on
-   every node.
+   nodes, and `kubectl -n ate-system get pods -l app=atelet -o wide` shows one
+   pod on every node.
 
 The `/var/lib/ate` image on the workstation node stays mounted for the local
-`atelet`, which handles any fallback reviewer actors or `DeleteActor` cleanup
-on that node.
+`atelet`, which does the `DeleteActor` cleanup on that node.
 
 ### Join or leave the pool
 
@@ -406,38 +404,41 @@ the factory inventory. Keep this shell open for the commands below.
    power and keep it disconnected, or verify power-off through independent
    management and prevent restart. Record the host identifier, fencing method,
    verification time and operator in the incident.
-2. Before removing the Node, capture its name and UID, the affected pod names,
-   namespaces and UIDs, and the recovery hold for each affected issue. Set
-   `NODE` and `ISSUE` to the identified Node name and issue key.
+2. Before removing the Node, capture its name and UID, and the affected pod
+   names, namespaces and UIDs. Set `NODE` to the identified Node name.
 
    ```bash
    factory_kubectl get node "$NODE" -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
    factory_kubectl get pods -A --field-selector "spec.nodeName=$NODE" -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,UID:.metadata.uid
-   factory_kubectl -n factory exec deploy/factory-connector -- connector recovery inspect "$ISSUE"
    ```
 
-   Match the hold's session and historical attempts to the workers. Record how
-   every possible execution copy, including copies under historical principals,
-   was fenced and how retired or in-flight dispatchers were quiesced.
-   **Stop before Node deletion or recovery confirmation if any fence is unproven.**
-   A `NotReady` Node, missing pod or `READY` session can coexist with a running worker.
+   **Stop before Node deletion if you cannot prove that the host is off.**
+   A `NotReady` Node or a missing pod can coexist with a running container.
 3. Verify the Node still has the recorded UID, then remove the fenced Node with
-   `factory_kubectl delete node "$NODE"`. Keep the host and old dispatchers fenced.
-4. Inspect again. For each affected `pending` hold, verify its snapshot still
-   matches the evidence and wait until `NotBefore`. Set `HOLD_ID` and `HASH` from
-   its exact `ID` and `Fingerprint`, and `EVIDENCE` to the incident reference.
-   Choose `ACTION=retry` for replacement or `ACTION=cancel` to close the target
-   without replacement.
+   `factory_kubectl delete node "$NODE"`. Keep the host off.
+4. A turn that ran on the host needs no manual step. It ends without a commit
+   ([lost actors](../factory/ARCHITECTURE.md#lost-actors)). A turn reaches
+   GitHub and the tracker only through its commit, so nothing of a lost turn
+   arrives there. Kubernetes starts the factory workers of the host on another
+   node. Then `github-reconcile` starts a lost review again, and
+   `itsaplan-reconcile` starts a lost work item again. A scheduled pass runs
+   again at its next time.
+5. List the volumes of the host:
 
    ```bash
-   factory_kubectl -n factory exec deploy/factory-connector -- \
-     connector recovery confirm-fenced "$HOLD_ID" --fingerprint "$HASH" \
-     --action "$ACTION" --by "$USER" --evidence "$EVIDENCE" --confirm-all-copies-fenced
+   factory_kubectl get pv -o custom-columns='NODE:.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0],NS:.spec.claimRef.namespace,CLAIM:.spec.claimRef.name' | grep "^$NODE "
    ```
 
-   Inspect again to verify the connector revalidated the `attested` hold and
-   marked it `consumed`. If the fingerprint changes, reconcile the new snapshot
-   with the fencing evidence before confirming. Keep old copies fenced after consumption.
+   Each volume is `local-path`. So a pod that needs one stays Pending, and it
+   can start on another node only with a new, empty volume. Keep each PVC until
+   you know that another copy of its data exists.
+   - A database cluster has no primary: follow the runbook page
+     [CNPGPrimaryMissing](https://factory-runbooks.jomcgi.dev/CNPGPrimaryMissing).
+   - The push guard has a new volume: put its
+     [private index](../factory/push-guard/README.md#private-index) there.
+     Pushes stop until the file is on the volume.
+   - The Substrate database (`ate-system/data-postgres-0`) and both Garage
+     stores have one copy. No page has the steps for their loss.
 
 ## Node disk cleanup
 
@@ -961,22 +962,15 @@ flowchart LR
 - **Copies.** `replication_factor = 1`. If a node is down, the snapshots on
   that node are not available, and uploads to its partitions fail. The
   affected sessions start again.
-- **Expiry.** garage-init sets one lifecycle rule on `ate-snapshots`:
-  objects under `<ns>/atespaces/<ns>/actors/` for `factory-r-homelab` and
-  `factory-r-homelab-review` expire after 1 day. Garage runs the rule at
-  00:00 UTC, so an object goes 24 to 48 hours after its upload.
-- **Why 1 day.** A session writes a new snapshot each time it suspends
-  after a turn. The connector deletes a stopped or reviewed work
-  item's session after 1 hour, and the reviewer deletes an idle review
-  session after 1 hour. A worker session that waits more than a day (for
-  example, the factory is paused) loses its snapshot, and its next run opens
-  a new session.
-- **Not expired.** Golden tags (`.../tags/`), staged assets
-  (`microvm-assets/`, `gvisor-fork-assets/`) and the actors of other agents
-  (Discord, INTSEC, Fable, Arbiter, planner). kagent deletes their idle
-  sessions after 7 days, and Substrate then deletes the actor's prefix. A
-  new repository binding gets no rule until it is added to
-  `SNAPSHOT_BINDINGS` in `garage_init.py`.
+- **Contents.** The Bazel runner pool writes almost all snapshots. A turn of
+  factory v2 writes none. The bucket also holds the staged assets
+  `microvm-assets/` and `gvisor-fork-assets/`.
+- **Expiry.** The tag refresh Job of the Bazel runners deletes each replaced tag
+  that no actor uses ([how](platform/substrate/scaleset-bridge/ARCHITECTURE.md)).
+  garage-init still sets the lifecycle rule of factory v1 on `ate-snapshots`.
+  It expires the objects under `<ns>/atespaces/<ns>/actors/` after 1 day, for
+  the two namespaces in `SNAPSHOT_BINDINGS` (`garage_init.py`). No program
+  writes there now, and no rule covers another prefix.
 - **Credentials.** garage-init makes the RPC secret, the admin token
   (`garage-snapshots/garage-secrets`) and the bucket key
   (`ate-system/ate-snapshots-rf1-s3`). No 1Password item is necessary.
@@ -1341,13 +1335,8 @@ flowchart LR
    the room again before you merge. `kvm-pool.yaml` currently requests `100m` CPU
    and `640Mi` memory (HOME-1653).
 
-   Trade-off (2026-11-23; now `100m` CPU and `640Mi` memory): the initial 1Gi request took
-   1Gi of node-1's request room (5237Mi to 4213Mi). At the full coder peak (10 to 12 workers at 768Mi each, and a fifth
-   reviewer) one or two coder workers may stay Pending for lack of request room.
-   Nothing is evicted: requests only decide scheduling, and the running pods
-   keep their memory. If it hurts, lower the memory request to 768Mi (the seed
-   and the expected use are 586 MB). After the first busy period, check for
-   Pending workers:
+   Requests only decide scheduling, so a request that is too high keeps other
+   workers Pending. After a busy period, check for Pending workers:
    `kubectl get pods -A -l ate.dev/worker-pool --field-selector=status.phase=Pending`. In `gvisor_fork_test.py`, the tests that named the staged state
    change in the same change: `test_kvm_pool_has_one_worker_and_uses_the_fork_config`
    (was `..._has_no_workers_...`, asserted `replicas == 0`),
@@ -1404,7 +1393,7 @@ flowchart LR
    | Deployment `ate-controller` | 1 | replaced: no pool reconciles while it restarts |
    | DaemonSet `atelet` | 3 | one node at a time (the DaemonSet default) |
    | Worker of the `gvisor-fork` pool (KVM) | 1 | its `--preview` gains `ForkSeed`, so its Deployment rolls |
-   | Workers of every other pool: `bosun` 1, `homelab-reviewer` 4 (HPA 3 to 5), `homelab-codex` 0 (HPA 0 to 12), `microvm-spike` 1 | 6 | **none**: their args do not change |
+   | Workers of every other pool | 6 | **none**: their args do not change |
 
    ```mermaid
    flowchart LR
@@ -1420,23 +1409,23 @@ flowchart LR
 
    ```sh
    kubectl get workerpools -A                              # all Ready; note each READY count
-   kubectl -n factory-r-homelab get pods                   # none: the coder pool is at zero
-   kubectl -n factory-r-homelab-review get pods            # an idle reviewer pool
    kubectl get hpa -A                                      # no pool is scaling up
-   kubectl -n factory-discord-agent logs deploy/bosun --since=15m | tail   # no turn in flight
+   kubectl -n factory logs deploy/author-runner --since=60m | grep AwaitTurnCommit         # the start of each coder turn, pass and pre-push review
+   kubectl -n factory logs deploy/reviewer-runner --since=20m | grep AwaitTurnCommit       # the start of each review turn
+   kubectl -n factory logs deploy/intsec-runner --since=60m | grep AwaitIntsecTurnCommit   # the start of each INTSEC turn
    kubectl get pods -A -l ate.dev/worker-pool -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'   # the worker pods to compare after the roll
    ```
 
-   Also check that no connector run is dispatched: the open runs (state
-   `accepted` with `tool_running`) in `factory_connector`, by the query in
-   "Measure recovery after a busy coder pod disappears", and the reviewer
-   pool's capacity row shows `busy 0` (see "Worker pool autoscaling" in
-   `projects/factory/ARCHITECTURE.md`). Joe or an operator session runs these
-   two queries. The node-1 sessions account cannot read Secrets, so it holds no
-   credential for the connector database: it runs only the `kubectl` checks above.
-   Do not merge while a run is open or a reviewer is busy. A create or resume
-   that is in flight while `ate-api-server` rolls (two pods, one at a time) can
-   see one transient error. Retry it once before you count it as a failure.
+   The roll of `ate-api-server` ends no running turn. The runner calls the API
+   again after an error, and a turn runs on in its worker pod. A chat turn of
+   Bosun that starts during the roll can fail, because the Discord bridge asks
+   for its actor once. The three logs above do not show chat turns.
+
+   A change that replaces worker pods ends the turns on them
+   ([lost actors](../factory/ARCHITECTURE.md#lost-actors)). A change of the gate
+   does so for each KVM pool, and the coder, the reviewer and the code runner
+   have one now. Merge such a change when the three logs show no new turn.
+
    After the merge, verify:
 
    ```sh
@@ -1444,15 +1433,18 @@ flowchart LR
    kubectl -n ate-system get deploy,ds                    # all Ready
    kubectl get workerpools -A                             # every pool back to its READY count
    kubectl -n ate-system get deploy,ds -o yaml | grep -- '--preview='   # three lines, each with ForkSeed
-   # Worker pods' --preview: only the KVM pool's includes ForkSeed.
+   # Worker pods' --preview: ForkSeed on each pod of a KVM pool, on no other pod.
    kubectl get pods -A -l ate.dev/worker-pool -o json | jq -r '.items[] | .metadata.namespace + "/" + .metadata.name + " " + ([.spec.containers[].args[]? | select(startswith("--preview"))] | join(" "))'
-   kubectl get pods -A -l ate.dev/worker-pool    # the same pod names and AGE as before, except the substrate-gvisor-fork pod (new)
+   kubectl get pods -A -l ate.dev/worker-pool    # the same pod names and AGE as before, except the pods of the KVM pools (new)
    ```
 
-   The expected output has `ForkSeed` only on the `substrate-gvisor-fork` pod.
-   A non-KVM worker with `ForkSeed`, a restart count above 0 or a new age is a
-   failure: roll back. Then verify that an existing actor still starts and runs:
-   a reviewer session on an idle pool, and the smoke test in "Agent Substrate".
+   The expected output has `ForkSeed` on each pod of a KVM pool
+   (`platform: kvm` in its pool file) and on no other pod. A non-KVM worker with
+   `ForkSeed`, a restart count above 0 or a new age is a failure: roll back. A
+   pool with an HPA can also have a new pod because it scaled up.
+   Then verify that new actors start and run: a review turn
+   that starts after the roll commits, and the smoke test in "Agent Substrate"
+   passes.
    Run the fork conformance Job only at step 8.
 8. Done (PRs #8625, #8628 and #8630). The conformance Job
    `gvisor-fork-conformance-6` passed C1 to C8 on 2026-11-23 at 23:01Z, with the
@@ -2216,34 +2208,10 @@ minutes, until Prometheus has sent every firing alert again.
 
 #### Alert issues
 
-An alert that keeps firing gets a HOME issue, so it has an owner
-([HOME-1171](https://factory-plan.jomcgi.dev/factory/issue/HOME-1171)).
-Every 5 min the factory connector reads Prometheus's firing alerts and the
-`ALERTS` history of the last 7 days. An alert that fired for 24 h in total
-gets one issue in Todo with the `Alerts` label and no assignee or delegate.
-The history total counts gaps from restarts and flapping, so an alert that
-fires on and off for days also qualifies. Factory triage routes the issue.
-
-```mermaid
-stateDiagram-v2
-  [*] --> Watching: alert fires
-  Watching --> Filed: 24 h in total in 7 days → create issue
-  Filed --> Resolved: no firing for 1 h → comment
-  Resolved --> Filed: fires again → comment
-```
-
-- One issue per alert identity (all labels). factory-db table
-  `alert_ticket` holds the fingerprint and the issue key. A marker in the
-  description finds the issue again after a lost create.
-- The issue holds the summary, action, labels, graph query, runbook and
-  Grafana links to the graph and the `ALERTS` series.
-- A flapping alert gets at most one comment a day. After the gap, one
-  comment reports the current state if it changed.
-- The connector never closes the issue. Close it when the cause is fixed.
-- Calls use the coordinator key and its shared request limits, at most 5
-  tracker writes per pass. Each pass is a `factory.alert_tickets` trace.
-- `connector.alertTickets` in the factory chart sets the timings;
-  `enabled: false` turns it off. The itsaplan bootstrap creates the label.
+No program files an issue for an alert since factory v1 left
+([HOME-2560](https://factory-plan.jomcgi.dev/factory/issue/HOME-2560)). The
+label `Alerts` in itsaplan holds the issues that v1 filed. Close one when its
+cause is fixed.
 
 The relay reads `webhook-url` and the direct receiver reads
 `direct-webhook-url` from the same 1Password item. While
@@ -2372,8 +2340,7 @@ Read the grant's usage
 on the broker's metrics: `factory_broker_grant_quota_used_percent` and
 `factory_broker_quota_resets_at_seconds` (Prometheus, port-forward
 `svc/prometheus` 9090). A person resets the plan or logs the broker in to
-another account (`projects/factory/broker`, device login). Coder turns that
-hung on HTTP 429 may need `connector cancel` afterwards.
+another account (`projects/factory/broker`, device login).
 
 #### FactoryCodexGrantNotReady
 
@@ -2680,146 +2647,6 @@ On the node in the alert:
    mount stays in place. A later run of the script keeps the larger image.
 4. Check `df -h /var/lib/ate` again.
 
-#### KagentSuspendTimedOut
-
-When a suspend exceeds the controller's two-minute deadline, the Actor can
-stay SUSPENDING and hold its worker slot. The session then refuses turns and
-delete requests. The reaper checks every 15 seconds and deletes the assigned
-worker after five minutes in SUSPENDING. If the same claim persists after
-that deadline, inspect the reaper logs and pod assignment. When the reviewed
-action is enabled, sign in to the
-[KagentSuspendTimedOut runbook](https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut)
-and select **Review locked sessions**. For the session you intend to free,
-check its executor, worker namespace, pod name and UID, and creator account,
-then select **Confirm revert**. Recovery deletes that worker and reverts the
-session as its creator. The service log and Discord report the result.
-
-If the action is unavailable, the node-1 fallback frees every locked session:
-
-```bash
-# 1. The locked sessions: the same quiescence claim (session and executor)
-#    seen twice, 150 seconds apart. The controller allows 120 seconds for
-#    a suspend. The table records no claim time.
-claims() { KUBECONFIG=~/.kube/factory.yaml kubectl -n kagent-pg exec kagent-pg-1 -c postgres -- \
-  psql -d kagent -At -c "select distinct s.id || ' ' || e.quiescence_executor_id
-    from kagent.session s join kagent.session_task_event e using (history_id)
-    where e.quiescence_pending and e.quiescence_executor_id is not null" | sort; }
-FIRST=$(claims); sleep 150
-SESSIONS=$(comm -12 <(echo "$FIRST") <(claims) | cut -d' ' -f1 | sort -u)
-KUBECONFIG=~/.kube/factory.yaml kubectl -n kagent port-forward svc/kagent-controller 18083:8083 &
-for SESSION in $SESSIONS; do
-  # 2. Its worker pod: homelab-codex-* or factory-agents-* for a coder (HOME-1388),
-  #    homelab-reviewer-* for a reviewer.
-  POD=$(KUBECONFIG=~/.kube/factory.yaml kubectl -n ate-system exec postgres-0 -c postgres -- \
-    psql -U postgres -d atepg -At -c "select substring(encode(proto, 'escape')
-      from '(?:homelab|factory)-[a-z]+-[0-9a-f]{8,10}-[a-z0-9]{5}') from substrate.actors where name = 'session-$SESSION'")
-  # The worker namespace and the session's creator, who reverts it.
-  case "$POD" in
-    homelab-codex-*|factory-agents-*) NS=factory-r-homelab SA=factory-connector ;;
-    homelab-reviewer-*) NS=factory-r-homelab-review SA=factory-reviewer ;;
-    *) echo "$SESSION: no worker pod found"; continue ;;
-  esac
-  # 3. Delete that pod and wait; the Actor crashes within seconds.
-  KUBECONFIG=~/.kube/factory.yaml kubectl -n "$NS" delete pod "$POD" --wait=true
-  sleep 10
-  # 4. Revert the session as its creator. grpc-status 0 means done.
-  TOKEN=$(KUBECONFIG=~/.kube/factory.yaml kubectl -n factory create token "$SA" \
-    --audience kagent-invocation --duration 10m)
-  echo "$SESSION:"
-  python3 -c 'import struct,sys; s=sys.argv[1].encode(); m=b"\n"+bytes([len(s)])+s
-sys.stdout.buffer.write(b"\0"+struct.pack(">I",len(m))+m)' "$SESSION" |
-    curl -sS --http2-prior-knowledge -H 'Content-Type: application/grpc' -H 'TE: trailers' \
-      -H "Authorization: Bearer $TOKEN" --data-binary @- -o /dev/null -D - \
-      http://127.0.0.1:18083/kagent.api.v1.SessionService/RevertSession | grep -i grpc-status
-done
-kill %1
-```
-
-Run it again until step 1 finds no session. Revert before the connector
-sends to the session again. A connector recovery hold left by a send to the
-crashed session needs `connector recovery confirm-fenced`.
-
-Wedged sessions heal themselves (HOME-1536) once a claim is older than 10 min:
-
-| Actor state | Who acts | Action |
-| --- | --- | --- |
-| CRASHED | Creator's runbook owner | Revert as the session's creator, up to 3 tries 5 and 10 min apart |
-| SUSPENDED | Creator's runbook owner | Revert as the session's creator: kagent finishes the claim with the Actor's snapshot ([kagent#19](https://github.com/jomcgi-org/kagent/pull/19)). Count `cleared_stale` when the claim leaves a fresh `cnpg_quiescence_pending` sample, or try again on the CRASHED schedule |
-| RUNNING | Runbook front (`autoConfirm`, every 30 s) | Confirm the runbook action as user `healer`: the creator authorizes, the front deletes the worker, the creator reverts, Discord gets the audit |
-| SUSPENDING | Reaper | Delete the worker after 5 min; the Actor is then CRASHED |
-
-A RUNNING Actor under a claim had a suspend that failed before Substrate
-took the actor lease. kagent never retries it. On 2026-12-04 at 22:25Z,
-`postgres.ate-system.svc` did not resolve, and 7 sessions stayed wedged for
-8 h. The journal admission policy (`runbook-recovery-journal`) lets only the
-front confirm, so the front, not the creator, submits these. Each creator
-has one journal slot, so the front submits one session per creator at a
-time. `factory_runbook_heal_total{outcome}` counts the creator's reverted,
-cleared_stale, failed, skipped and gave_up.
-
-A SUSPENDED Actor under a claim had a suspend that took effect in Substrate
-after kagent stopped waiting for it. The worker keeps a claim whose outcome it
-does not know, and never retries it. On 2026-12-05 one such claim wedged a
-session for about 11 h after the 12-04 DNS outage (HOME-1842). A kagent
-controller older than kagent#19 returns READY and leaves the claim, so each
-try counts `failed` until `gave_up`.
-`KagentSessionsWedged` fires when a claim stays for more than 50 min, past
-that schedule: self-healing gave up or is down. The summary gives the count. It uses the same claims as step 1
-(`cnpg_quiescence_pending` from kagent-pg). `AteActorSuspendFailed` fires
-when the Substrate API server counts a failed suspend. Neither depends on the
-120-second deadline, so they also catch a suspend that crashed. The
-ate-api-server log then shows `workflow failed at step CallAteletSuspend:
-actor ... crashed`, often because `/var/lib/ate` is full
-(`AteFilesystemCritical`). Free space first, or new suspends fail again.
-
-A crashed suspend leaves no SUSPENDING Actor. `RevertSession` alone clears
-its claim, with no worker pod delete: run only step 4 for each session from
-step 1. Delete the worker pod (steps 2 and 3) only for an Actor that stays
-SUSPENDING or RUNNING. `RevertSession` returns a RUNNING session unchanged.
-For a SUSPENDED Actor, step 4 alone finishes the claim (kagent#19).
-
-### Measure recovery after a busy coder pod disappears
-
-For the HOME-320 live drill, use a designated coder run after the reaper and
-connector revisions under test have rolled out. In a psql session on
-`factory_connector`, set `run_id` to that run and capture its busy attempt.
-The following query also pins the pod UID and session for the measurement.
-
-```sql
-SELECT a.id AS old_attempt, a.context_id AS old_session, f.uid AS pod_uid,
-       f.pod AS pod_name
-FROM delivery_attempt a JOIN scoped_worker_fence f ON f.attempt_id = a.id
-WHERE a.run_id = :'run_id' AND a.state = 'accepted' AND a.tool_running
-  AND f.namespace = 'factory-r-homelab' AND f.gone_at IS NULL
-  AND f.session_id = a.context_id
-\gset
-\echo :pod_name :pod_uid :old_attempt :old_session
-SELECT clock_timestamp() AS drill_start \gset
-```
-
-Delete the recorded coder pod on the factory cluster with its UID as the
-delete precondition. Leave recovery to the reaper and connector. In the same
-psql session, poll the query below until the replacement appears. Starting
-the clock before deletion and stopping it on observation gives an upper bound
-on the time to an accepted retry.
-
-```sql
-SELECT f.uid, f.gone_at, a.id AS new_attempt, a.context_id AS new_session,
-       clock_timestamp() - :'drill_start'::timestamptz AS elapsed,
-       EXISTS (SELECT FROM recovery_hold WHERE target_attempt_id = f.attempt_id) AS had_hold
-FROM scoped_worker_fence f JOIN delivery_attempt old ON old.id = f.attempt_id
-JOIN delivery_attempt a ON a.run_id = old.run_id AND a.seq = old.seq + 1
-WHERE old.run_id = :'run_id' AND old.error_class = 'abandoned'
-  AND f.attempt_id = :'old_attempt' AND f.uid = :'pod_uid' AND f.gone_at IS NOT NULL
-  AND a.id > f.attempt_id AND a.context_id <> :'old_session' AND a.task_id IS NOT NULL
-ORDER BY a.id LIMIT 1;
-```
-
-Record the deployed revision, run ID, old attempt, deletion time and first
-result row in the PR. The drill passes with a fresh session, elapsed time at
-most five minutes and `had_hold = false`. If the deadline passes with no row,
-record that outcome before using the manual recovery procedure.
-
 ## itsaplan
 
 itsaplan (`projects/factory/ARCHITECTURE.md`, "itsaplan") serves
@@ -2898,61 +2725,6 @@ mint a new token if a status call returns 401. The login state is held in
 memory, so a broker restart resets it to `none`; a stored grant survives in
 its Secret. The ChatGPT account needs device-code sign-in for Codex enabled
 in its security settings.
-
-## Connector
-
-The connector ([architecture](../factory/connector/ARCHITECTURE.md)) runs as
-`factory/factory-connector` once the deploy values set `connector.enabled`.
-Until itsaplan's bootstrap has written the agents' keys, it reports ready and
-logs `waiting for itsaplan API keys`. Turning it on also sets
-`kagent.config.server.auth.serviceAccount.authority`. Never change that value
-afterwards: kagent identifies the connector by it, and a changed principal
-loses every session. Delivery (pull requests, review rounds and the merge
-queue) starts with `broker.githubApp.enabled`.
-
-Operators stop delivery for an issue, or clear a credential or quota block
-after fixing the grant, from the connector's own pod:
-
-```bash
-KUBECONFIG=~/.kube/factory.yaml kubectl -n factory exec deploy/factory-connector -- \
-  connector cancel HOME-7 --by "$USER"
-KUBECONFIG=~/.kube/factory.yaml kubectl -n factory exec deploy/factory-connector -- \
-  connector unblock kagent:factory-r-homelab/homelab-codex
-```
-
-## Reviewer
-
-Include the binding namespace in kagent RBAC and in Substrate’s credential provider policies. Render and sync a changed Substrate policy before enabling the reviewer. Install App `jomcgi-factory-review` (5758326) on the bound
-repository and populate `k8s-homelab/factory-review-gh-app` with `app-id`,
-`installation-id` and `private-key`. Its PR comment
-(`reviewer.commentAuthor`) needs the App's Issues read and write permission,
-accepted on the installation; without it, comment writes fail and the check
-is unaffected. The broker alone mounts those keys.
-Set `reviewer.bindings.homelab.requiredChecks` to the required CI identities,
-currently `[{name: pr-checks, statusCreator: "buildbuddy-io[bot]"}]`.
-The default `enqueueAuthors: [jomcgi]` lets the reviewer enqueue Joe's
-passing PRs; the connector still enqueues the factory's PRs.
-The enable PR needs Joe's approval of its exact head. The connector's
-`reviewerCheck` switch and the ruleset requiring `factory review` are
-separate changes.
-
-On a PR's current head, open Checks and select `factory review` from the
-reviewer App. It starts in progress and completes with findings or success;
-a human gate waits for Joe's approval on that head. The reviewer's comment
-on the PR's conversation shows the same verdict and findings, updated in
-place. On the session host, read reviewer logs with the sessions kubeconfig:
-
-```bash
-KUBECONFIG=~/.kube/factory-sessions.yaml kubectl -n factory logs deploy/factory-reviewer --tail=100
-```
-
-Disable through a deploy-values PR setting `reviewer.enabled: false`.
-ArgoCD removes the service and its network grants; the ServiceAccount and
-review namespaces remain kept to preserve identity and state. Existing
-checks stay on GitHub, and disabling does not cancel a running kagent task.
-If a later ruleset requires the check, new heads stay blocked until review
-is restored. Preserve that gate. Never scale the Deployment above one
-replica: two instances review every head twice.
 
 ## Removing a child Application
 

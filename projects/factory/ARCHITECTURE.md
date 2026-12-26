@@ -228,7 +228,7 @@ Bosun. The chart admits these callers by the atespace in their actor JWT:
   call while a readable table lacks its policy, or while the login can skip
   row security. [Server agents](discord/server-agents.md) has the full rule.
 - **Age of the data.** The database `factory_connector` holds the live webhook
-  facts, and v1 history that ends on 2026-12-15. The connector wrote the
+  facts, and v1 history that ends on 2026-12-13. The connector wrote the
   withheld flags that the row policies read, so give that table a writer before
   a turn gets `factory_sql` (HOME-2512).
 - **Tracker reads (`staged off`, HOME-82).** The tracker route `/mcp/reader`

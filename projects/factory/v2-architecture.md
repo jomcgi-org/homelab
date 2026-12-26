@@ -311,7 +311,7 @@ Delete a row when its work is live.
 | Work that waits for Joe | Each factory PR waits for an approval, also without a human gate, and it gets no issue. A run that hands over files its issue in Backlog without an assignee, so the view Needs Joe does not show it. A run that ends without a merge starts again after 7 days. A failed run can start again at the next pass with a free slot and quota, without a limit | HOME-1374, HOME-2522, HOME-2548 |
 | Goal check | No review compares a PR with the Done-when list of its issue | HOME-2511 |
 | Scoped review rules | A review reads only the root `AGENTS.md` and `REVIEW.md`, so the 19 scoped `REVIEW.md` files do not apply | HOME-2517 |
-| Model re-run | The prompt does not ask a reviewer to name TLA+ models, so `model-verifier` never runs. `pr-checks` still checks each accepted config | HOME-2504 |
+| Model re-run | The prompt does not ask a reviewer to name TLA+ models, so `model-verifier` never runs. Its list of models ([`factory-model`](harness/codex/factory-model)) names no model of v2. `pr-checks` still checks each accepted config | HOME-2504 |
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Agent passes | Eleven passes have no effect, so no triage, daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
