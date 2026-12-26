@@ -44,6 +44,92 @@ spec:
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: GithubAccessToken
 metadata:
+  name: home-70-denied-other-repository
+  namespace: factory-credentials
+spec:
+  appID: "1"
+  installID: "1"
+  repositories: [home-70-other]
+  permissions:
+    contents: read
+  auth:
+    privateKey:
+      secretRef:
+        name: home-70-nonexistent-key
+        key: private-key
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
+  name: home-70-denied-other-permission
+  namespace: factory-credentials
+spec:
+  appID: "1"
+  installID: "1"
+  repositories: [homelab]
+  permissions:
+    administration: write
+  auth:
+    privateKey:
+      secretRef:
+        name: home-70-nonexistent-key
+        key: private-key
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
+  name: home-70-denied-github-url
+  namespace: factory-credentials
+spec:
+  url: https://example.invalid
+  appID: "1"
+  installID: "1"
+  repositories: [homelab]
+  permissions:
+    contents: read
+  auth:
+    privateKey:
+      secretRef:
+        name: home-70-nonexistent-key
+        key: private-key
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
+  name: home-70-denied-key-as-id
+  namespace: factory-credentials
+spec:
+  appID: "1"
+  installIDRef: {name: home-70-nonexistent-key, key: private-key}
+  repositories: [homelab]
+  permissions:
+    contents: read
+  auth:
+    privateKey:
+      secretRef:
+        name: home-70-nonexistent-key
+        key: private-key
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: home-70-denied-github-store
+  namespace: factory-credentials
+spec:
+  provider:
+    github:
+      url: https://example.invalid
+      appID: 1
+      installationID: 1
+      organization: home-70-other
+      auth:
+        privateKey:
+          name: home-70-nonexistent-key
+          key: private-key
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
   name: home-70-denied-outside-namespace
   namespace: default
 spec:
