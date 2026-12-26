@@ -2,7 +2,22 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>An app</title>
+    <!-- What an app gives the parts: a font, the ground and the room. -->
+    <style>
+      body {
+        container: page / inline-size;
+        margin: 0;
+        font: 400 var(--read-size) / var(--read-leading) var(--font-text);
+        color: var(--ink);
+        background: var(--ground);
+      }
+      .days rect {
+        transform-box: fill-box;
+        transform-origin: 0 100%;
+      }
+    </style>
     <script type="module" src="./main.tsx"></script>
   </head>
   <body></body>

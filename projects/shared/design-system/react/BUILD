@@ -72,14 +72,12 @@ typescript_bin.tsc_test(
 FONTS = {name: file for name, file in LIBS.items() if name.endswith(".woff2")}
 
 # The picture of the parts beside the picture of the kit, and the draw of a
-# figure, in headless Chromium.
-vitest_bin.vitest_test(
-    name = "browser_test",
+# figure, in headless Chromium. The sheet has a target of its own, with its own
+# browser, so its tests can wait for a move.
+[vitest_bin.vitest_test(
+    name = name,
     size = "medium",
-    args = [
-        "run",
-        ".browser.",
-    ],
+    args = ["run"] + files,
     chdir = package_name(),
     data = [
         ":test_src",
@@ -95,4 +93,10 @@ vitest_bin.vitest_test(
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
     ],
-)
+) for name, files in {
+    "browser_test": [
+        "pictures.browser",
+        "story.browser",
+    ],
+    "sheet_test": ["sheet.browser"],
+}.items()]
