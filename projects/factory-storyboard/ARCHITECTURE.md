@@ -132,7 +132,7 @@ story gets sums by week and by model, and the newest day. The
 
 ## Withdrawal
 
-The first step of each cycle only withdraws (HOME-2761). It uses the function
+The first step of each cycle only withdraws ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2761#comment-39198)). It uses the function
 that gives the usual cycle its allowed issues, on a board read of its own:
 
 ```mermaid
