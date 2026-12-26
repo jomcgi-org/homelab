@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { format } from "prettier";
 import { cssOf, fill, NAMES, problemsIn } from "../blocks.mjs";
 import { build, SOURCES, TOKENS } from "../build.mjs";
@@ -12,6 +23,30 @@ const page = read(FILE);
 const FIXTURE = ["base", "state", "button", "spec", "callout"];
 const others = NAMES.filter((name) => name !== "base");
 const plain = (css) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+
+const out = mkdtempSync(join(process.env.TEST_TMPDIR ?? tmpdir(), "blocks-"));
+after(() => rmSync(out, { recursive: true, force: true }));
+/**
+ * A copy of the reader with a strict policy, which a test can change. It is
+ * a copy by content, because a file of a build can be read-only and a copy
+ * of the file keeps that mode.
+ */
+function strictCopy(name) {
+  const from = new URL("strict/", import.meta.url);
+  const folder = join(out, name);
+  mkdirSync(folder);
+  for (const entry of readdirSync(from))
+    writeFileSync(join(folder, entry), readFileSync(new URL(entry, from)));
+  return folder;
+}
+const COMMAND = "node projects/shared/design-system/kit/blocks.mjs --write";
+/** Runs `--write` as a person does. */
+const write = (file) =>
+  execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL("../blocks.mjs", import.meta.url)), "--write", file],
+    { encoding: "utf8" },
+  );
 
 const change = (from, to) => {
   assert.ok(page.includes(from), from);
@@ -136,6 +171,107 @@ test("a block has the marks of the kit only when a piece reads a mark", () => {
     assert.doesNotMatch(css, /url\(|http:/, `${names}`);
     assert.equal(css.includes("--mark-size: 14px;"), names.length > 0);
   }
+});
+
+/** The block of the names with `mark-files`, and its mark files. */
+const inFiles = (names) => {
+  const marker = `/* kit-block:begin ${[...names, "mark-files"].join(" ")} */`;
+  return fill(`${marker}\n/* kit-block:end */\n`);
+};
+
+test("with mark-files a block declares the marks that it reads, and no other", () => {
+  const drawings = new Map(
+    [
+      ...cssOf(NAMES).matchAll(/--mark-([\w-]+): url\("data:[^,]*,(.*)"\);/g),
+    ].map(([, name, drawing]) => [name, decodeURIComponent(drawing)]),
+  );
+  assert.equal(drawings.size, 14);
+  const states =
+    "queued running review merging merged shipped blocked failed stopped";
+  for (const [names, read] of [
+    ["state", states],
+    ["base rows spec", "chevron"],
+    ["state rows", `${states} chevron`],
+    // These two read a mark through another custom property.
+    ["part", "queued blocked"],
+    ["table-bars", "sort sorted"],
+    ["stats", "pillar"],
+    ["actionbar", "check"],
+    ["units", "failed chevron"],
+    ["base button callout", ""],
+  ]) {
+    const { text, marks } = inFiles(names.split(" "));
+    const files = read.split(" ").filter(Boolean);
+    assert.deepEqual(
+      [...marks],
+      files.map((name) => [`mark-${name}.svg`, `${drawings.get(name)}\n`]),
+      names,
+    );
+    assert.deepEqual(
+      [...text.matchAll(/--mark-([\w-]+): url\("(.*)"\);/g)].map((m) => m[2]),
+      files.map((name) => `mark-${name}.svg`),
+      names,
+    );
+  }
+  assert.deepEqual([...inFiles([]).marks], []);
+});
+
+test("mark-files changes the marks of a block, and nothing else", async () => {
+  const bare = (css) => css.replace(/^ *--mark-[\w-]+: url\(.*\n/gm, "");
+  for (const names of [FIXTURE, NAMES, ...NAMES.map((name) => [name])]) {
+    const [, css] = inFiles(names).text.split(/ mark-files \*\/\n/);
+    assert.doesNotMatch(css, /data:|http:/, `${names}`);
+    assert.equal(
+      bare(css),
+      `${bare(cssOf(names))}/* kit-block:end */\n`,
+      `${names}`,
+    );
+  }
+  const { text } = inFiles(NAMES);
+  assert.equal(await format(text, { parser: "css" }), text);
+  // Without the word a block has no file.
+  assert.equal(fill(page).marks, undefined);
+  assert.throws(() => cssOf(["mark-file"]), /also have the word mark-files$/);
+});
+
+test("a mark file that is absent, stale or not read is a problem", () => {
+  const folder = strictCopy("marks");
+  const file = join(folder, "page.css");
+  const css = readFileSync(file, "utf8");
+  const mark = join(folder, "mark-chevron.svg");
+  const drawing = readFileSync(mark, "utf8");
+  const files = readdirSync(folder);
+  assert.match(drawing, /^<svg [^\n]*<\/svg>\n$/);
+  assert.deepEqual(problemsIn(file, css), []);
+
+  rmSync(mark);
+  assert.deepEqual(problemsIn(file, css), [
+    `${file}: no mark-chevron.svg beside it. Run: ${COMMAND} ${file}. A kit_block_test has the file in marks`,
+  ]);
+  assert.match(write(file), /^wrote .*mark-chevron\.svg\n.* bytes\n$/);
+  assert.equal(readFileSync(mark, "utf8"), drawing);
+
+  writeFileSync(mark, drawing.trim());
+  assert.deepEqual(problemsIn(file, css), [
+    `${file}: mark-chevron.svg is stale. Run: ${COMMAND} ${file}`,
+  ]);
+  write(file);
+  assert.deepEqual(problemsIn(file, css), []);
+
+  // The command does not remove a file: it can be one of the page.
+  const other = join(folder, "mark-other.svg");
+  writeFileSync(other, drawing);
+  assert.deepEqual(problemsIn(file, css), [
+    `${file}: no block reads mark-other.svg. Run: rm ${other}`,
+  ]);
+  rmSync(other);
+
+  // The style and its marks come back together.
+  writeFileSync(file, css.replace("  .row {", "  .row  {"));
+  rmSync(mark);
+  write(file);
+  assert.equal(readFileSync(file, "utf8"), css);
+  assert.deepEqual(readdirSync(folder), files);
 });
 
 test("a block has each rule of its files, in the order of the kit", () => {

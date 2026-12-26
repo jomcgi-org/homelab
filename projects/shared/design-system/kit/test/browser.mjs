@@ -60,7 +60,13 @@ const htmlOf = (page) =>
   page.endsWith(".html") ? read(`../pages/${page}`) : page;
 
 const PAGE_URL = "http://page.test/";
-const TYPES = { ".css": "text/css", ".js": "text/javascript" };
+const TYPES = {
+  ".css": "text/css",
+  ".js": "text/javascript",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+};
+const typeOf = (name) => TYPES[name.slice(name.lastIndexOf("."))];
 
 /**
  * Opens a file of `pages/` or the text of a page, and waits for its fonts.
@@ -69,6 +75,11 @@ const TYPES = { ".css": "text/css", ".js": "text/javascript" };
  * and only the test moves them, with `clock.runFor` of the page. `zone` is the
  * time zone of the reader. With `motion`, the reader does not ask
  * for less motion.
+ *
+ * With `site`, the page is one of a server with files of its own, and not of the
+ * artifact service: `site.policy` is its policy, and `site.files` has the text of
+ * each file by its name, or a promise of it. The page and its files have one
+ * origin. `before` gets the Playwright page before it opens.
  */
 export async function openPage(
   page,
@@ -80,6 +91,8 @@ export async function openPage(
     stopped = false,
     zone = "UTC",
     motion = false,
+    site = undefined,
+    before = undefined,
   } = {},
 ) {
   const context = await (
@@ -95,24 +108,31 @@ export async function openPage(
     await context.clock.install({ time: now });
     await context.clock.pauseAt(now);
   } else await context.clock.setFixedTime(now);
-  await context.route("**/*", (route) => {
+  await context.route("**/*", async (route) => {
     const url = route.request().url();
     if (url === PAGE_URL)
       return route.fulfill({
         contentType: "text/html; charset=utf-8",
-        headers: { "content-security-policy": policy },
+        headers: { "content-security-policy": site?.policy ?? policy },
         body: htmlOf(page),
+      });
+    const own = url.startsWith(PAGE_URL) && url.slice(PAGE_URL.length);
+    if (site && Object.hasOwn(site.files, own))
+      return route.fulfill({
+        contentType: typeOf(own),
+        body: await site.files[own],
       });
     if (!url.startsWith(LIB_URL)) return route.abort("blockedbyclient");
     const name = basename(new URL(url).pathname);
     return route.fulfill({
-      contentType: TYPES[name.slice(name.lastIndexOf("."))] ?? "font/woff2",
+      contentType: typeOf(name) ?? "font/woff2",
       // The policy gives the page an opaque origin, so a font needs this.
       headers: { "access-control-allow-origin": "*" },
       path: join(libDir, name),
     });
   });
   const tab = await context.newPage();
+  await before?.(tab);
   await tab.goto(PAGE_URL);
   await tab.evaluate(() => document.fonts.ready.then(() => {}));
   return tab;
