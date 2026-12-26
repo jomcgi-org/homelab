@@ -1,22 +1,24 @@
 // The marks of the states and the ring of the search field on the built Factory
 // pages, in Chromium (HOME-2680). The size, the colour and the draw of the
-// charts of Metrics, with three invented snapshots (HOME-2710).
+// charts of Metrics (HOME-2710), and of the overview and a project page
+// (HOME-2712), with three invented snapshots.
 // CI target :factory_browser_test.
 // Usage: node factory-browser.mjs <dist> <folder of the factory fixtures>
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { launchBrowser } from "../../shared/design-system/check/browser.mjs";
-import { VARIANTS, variantFiles } from "./factory-variants.mjs";
+import {
+  overviewFiles,
+  VARIANT_NOW,
+  VARIANTS,
+  variantFiles,
+} from "./factory-variants.mjs";
 import { BEACON, siteServer } from "./preview-shots.mjs";
 
 const [dist, fixtures] = process.argv.slice(2).map((path) => resolve(path));
-const { issues } = JSON.parse(
-  readFileSync(join(fixtures, "manifest.json"), "utf8"),
-);
-const STATES = ["Working", "In review", "In merge queue", "Shipped", "Stopped"];
 
 // Chromium treats an existing output as unpacked, so this process gets a
 // folder of its own.
@@ -35,9 +37,8 @@ after(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** Opens a page of the site and gives what `read` returns there. `missing` is
- * an issue whose record does not load. */
-async function look(path, { width, shows, missing }, read) {
+/** Opens a page of the site and gives what `read` returns there. */
+async function look(path, { width, shows }, read) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
   });
@@ -51,10 +52,6 @@ async function look(path, { width, shows, missing }, read) {
     await page.route(BEACON, (route) =>
       route.fulfill({ contentType: "text/javascript", body: "" }),
     );
-    if (missing)
-      await page.route(`**/${issues[missing]}`, (route) =>
-        route.fulfill({ status: 404, body: "" }),
-      );
     await page.goto(`http://127.0.0.1:${server.address().port}${path}`);
     await page.locator(shows).first().waitFor();
     const found = await page.evaluate(read);
@@ -63,28 +60,6 @@ async function look(path, { width, shows, missing }, read) {
   } finally {
     await context.close();
   }
-}
-
-/** The look of each square of the floor and of its key. It runs in the page. */
-function squares() {
-  const look = (element, pseudo) => {
-    const { backgroundColor, boxShadow, opacity, width } = getComputedStyle(
-      element,
-      pseudo,
-    );
-    return { look: [backgroundColor, boxShadow, opacity].join(" "), width };
-  };
-  const all = (selector, pseudo) =>
-    Object.fromEntries(
-      [...document.querySelectorAll(selector)].map((element) => [
-        element.dataset.state ?? "unread",
-        look(element, pseudo),
-      ]),
-    );
-  return {
-    floor: all(".floor-grid a[data-key]"),
-    key: all(".floor-key li", "::before"),
-  };
 }
 
 test("each state has its own mark, in the look of the kit", async () => {
@@ -176,38 +151,6 @@ test("the search field has one focus ring and keeps its size", async () => {
   }
 });
 
-test("the key has the square of each state in the floor", async () => {
-  const { floor, key } = await look(
-    "/factory",
-    { width: 1360, shows: ".floor-key a" },
-    squares,
-  );
-  assert.deepEqual(Object.keys(key), STATES);
-  assert.equal(new Set(STATES.map((state) => key[state].look)).size, 5);
-  for (const state of STATES) {
-    assert.equal(key[state].look, floor[state].look, state);
-    assert.equal(key[state].width, "10px", state);
-  }
-});
-
-test("an issue that did not load is not a stopped one", async () => {
-  for (const width of [390, 1360]) {
-    const { floor, key } = await look(
-      "/factory",
-      {
-        width,
-        shows: ".floor-key [data-state='unread']",
-        missing: "DEMO-104",
-      },
-      squares,
-    );
-    assert.equal(floor.unread.look, key.unread.look);
-    assert.match(floor.unread.look, /^rgba\(0, 0, 0, 0\) .* 1px inset 1$/);
-    assert.notEqual(floor.unread.look, floor.Stopped.look);
-    assert.notEqual(key.unread.look, key.Stopped.look);
-  }
-});
-
 /** Counts each animation that a script starts on a mark or a value of a chart,
  * by the place of its figure. It runs in the page before the scripts of it. */
 function countStrokes() {
@@ -226,12 +169,22 @@ function countStrokes() {
 /** Opens a page with the files of an invented snapshot, and gives it to `run`
  * when `ready` is true in the page. */
 async function visit(path, files, { width, reduced = false }, ready, run) {
+  const phone = width === 390;
   const context = await browser.newContext({
-    viewport: { width, height: width === 390 ? 844 : 900 },
+    viewport: { width, height: phone ? 844 : 900 },
+    ...{ isMobile: phone, hasTouch: phone },
     reducedMotion: reduced ? "reduce" : "no-preference",
   });
   try {
     const page = await context.newPage();
+    const faults = [];
+    page.on("pageerror", (error) => faults.push(String(error)));
+    page.on("console", (message) => {
+      if (/Content Security Policy/.test(message.text()))
+        faults.push(message.text());
+    });
+    // The age of the data counts from the clock of the reader.
+    await page.clock.setFixedTime(new Date(VARIANT_NOW));
     await page.addInitScript(countStrokes);
     await page.route(BEACON, (route) =>
       route.fulfill({ contentType: "text/javascript", body: "" }),
@@ -246,7 +199,8 @@ async function visit(path, files, { width, reduced = false }, ready, run) {
     });
     await page.goto(`http://127.0.0.1:${server.address().port}${path}`);
     await page.waitForFunction(ready);
-    return await run(page);
+    await run(page);
+    assert.deepEqual(faults, []);
   } finally {
     await context.close();
   }
@@ -459,4 +413,133 @@ test("the plot of a project has readable numbers and dates that fit", async () =
           .waitFor();
       },
     );
+});
+
+const PLOT = ".unit-key + .chart-plot";
+/** Opens the overview, or a project page, with an invented snapshot. */
+const overview = (
+  { variant = "old", count, path = "/factory", ...options },
+  run,
+) =>
+  visit(
+    path,
+    overviewFiles(variant, { count }),
+    options,
+    () => document.querySelector(".foot") && document.fonts.status === "loaded",
+    run,
+  );
+
+test("the first screen of a phone has the claim and the start of the plot", async () => {
+  await overview({ count: 1400, width: 390 }, async (page) => {
+    const { claim, plot, high } = await page.evaluate((plot) => {
+      const box = (at) => document.querySelector(at).getBoundingClientRect();
+      const [claim, start] = [box("h1 em"), box(`${plot} svg`)];
+      return { claim: claim.bottom, plot: start.top, high: innerHeight };
+    }, PLOT);
+    assert.ok(claim < high / 2, `the claim ends at ${claim}`);
+    // Two rows of squares or more.
+    assert.ok(plot + 14 <= high, `the plot starts at ${plot} of ${high}`);
+  });
+});
+
+test("the plot is not higher than its limit, with few and with many issues", async () => {
+  for (const [width, most] of [
+    [390, 260],
+    [1360, 130],
+  ])
+    for (const count of [5, 1400])
+      await overview({ count, width }, async (page) => {
+        const found = await page.evaluate((plot) => {
+          const { height, right } = document
+            .querySelector(`${plot} svg .chart-marks`)
+            .getBoundingClientRect();
+          return {
+            ...{ height, right },
+            sideways: document.documentElement.scrollWidth - innerWidth,
+          };
+        }, PLOT);
+        const at = `${count} issues, ${width} px: ${JSON.stringify(found)}`;
+        assert.ok(found.height > 0 && found.height <= most, at);
+        assert.ok(found.right <= width && found.sideways <= 0, at);
+      });
+});
+
+test("a square answers a finger, a mouse and the keys, and opens its issue", async () => {
+  const answer = (page) => page.locator(".unit-answer code");
+  await overview({ count: 1400, width: 390 }, async (page) => {
+    await page.locator(PLOT).scrollIntoViewIfNeeded();
+    await page.locator(PLOT).tap({ position: { x: 120, y: 60 } });
+    const key = await answer(page).textContent();
+    const link = page.locator(".unit-answer a");
+    assert.equal(await link.getAttribute("href"), `/factory/issues/${key}`);
+    // The answer stays on the screen of the finger.
+    await link.tap();
+    await page.waitForURL(`**/factory/issues/${key}`);
+    // The page goes away with no error, and it comes back.
+    await page.goBack();
+    await page.locator(PLOT).waitFor();
+  });
+  // A mouse that moves waits for the end of the draw.
+  const still = { count: 1400, width: 1360, reduced: true };
+  await overview(still, async (page) => {
+    await page.locator(PLOT).scrollIntoViewIfNeeded();
+    await page.locator(PLOT).hover({ position: { x: 300, y: 60 } });
+    const under = await answer(page).textContent();
+    await page.locator(PLOT).hover({ position: { x: 500, y: 60 } });
+    assert.notEqual(await answer(page).textContent(), under);
+    await page.mouse.move(0, 0);
+    await page.locator(PLOT).focus();
+    await page.keyboard.press("Home");
+    assert.equal(await answer(page).textContent(), "DEMO-1");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await answer(page).textContent(), "DEMO-2");
+    await page.keyboard.press("End");
+    assert.equal(await answer(page).textContent(), "DEMO-1400");
+    await page.keyboard.press("Enter");
+    await page.waitForURL("**/factory/issues/DEMO-1400");
+  });
+});
+
+test("each figure of the overview draws once, and not with less motion", async () => {
+  const through = async (page) => {
+    for (const figure of await page.locator(".overview figure").all()) {
+      await figure.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(1_500);
+    }
+    return page.evaluate(() => ({ ...window.strokes }));
+  };
+  await overview({ variant: "fresh", width: 1360 }, async (page) => {
+    const first = await through(page);
+    assert.deepEqual(Object.keys(first), ["0", "1", "2"]);
+    await page.evaluate(() => scrollTo(0, 0));
+    assert.deepEqual(await through(page), first);
+  });
+  const still = { variant: "fresh", width: 1360, reduced: true };
+  await overview(still, async (page) => {
+    assert.deepEqual(await through(page), {});
+  });
+});
+
+test("the text of the overview and of a project is 14 px or more, in each age", async () => {
+  for (const variant of VARIANTS)
+    for (const path of ["/factory", "/factory/goals/reading-list"])
+      for (const width of [390, 1360])
+        await overview({ variant, path, width }, async (page) => {
+          const chart =
+            path === "/factory" ? ".dashboard-chart-plot" : ".burn-up-plot";
+          await page.locator(`${chart} svg text`).first().waitFor();
+          const small = await page.evaluate(() =>
+            [...document.querySelectorAll("#factory-content *")]
+              .filter((each) =>
+                [...each.childNodes].some(
+                  (node) => node.nodeType === 3 && node.data.trim(),
+                ),
+              )
+              .filter(
+                (each) => parseFloat(getComputedStyle(each).fontSize) < 14,
+              )
+              .map((each) => `${each.localName}: ${each.textContent}`),
+          );
+          assert.deepEqual(small, [], `${variant} ${path} ${width}`);
+        });
 });
