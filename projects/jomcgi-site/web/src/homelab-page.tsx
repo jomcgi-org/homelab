@@ -36,7 +36,6 @@ import {
   repoDir,
   repoFile,
   reviewAge,
-  thisSite,
   type PrincipleId,
   type Project,
   type Source,
@@ -174,7 +173,6 @@ export function HomelabPage({
                 <h3 className="homelab-path">{path.title}</h3>
                 <Figure
                   claim={path.summary}
-                  comment={path.id === "visit" ? thisSite.body : undefined}
                   source={<Sources of={path.source} />}
                 >
                   <Flow parts={path.flow} aria-label={path.title} />
