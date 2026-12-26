@@ -11,7 +11,10 @@ import {
 } from "@homelab/design-system-react";
 import { useEffect, useState } from "react";
 
-type Item = Pick<SheetProps, "id" | "state"> & { title: string; facts: string };
+type Item = Required<Pick<SheetProps, "id" | "state">> & {
+  title: string;
+  facts: string;
+};
 
 const TITLES = [
   "Healer: retry a dead session",

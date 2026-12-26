@@ -529,8 +529,9 @@ release. The app calls nothing. The part needs two things in `chart`:
 
 A row is a link to its item. With `onOpen` a plain click, Enter and Space open
 the item over the list instead. A click with a modifier key or with the middle
-button follows the link, so the reader gets a new tab. A row with no `href` goes
-nowhere: it is no link, and it has no mark at its end.
+button follows the link, so the reader gets a new tab. A row with children is a
+fold, and a row with no `href` and no children is a line. The mark at its end
+[says what a press does](../kit/README.md#rows-and-the-sheet), and a line has none.
 
 ```tsx
 <Rows label="Work in progress">
@@ -563,6 +564,19 @@ nowhere: it is no link, and it has no mark at its end.
 </Sheet>
 ```
 
+A row needs only its title, so it can be a project, a post or a model:
+
+| Prop | What it gives | Example |
+| --- | --- | --- |
+| No `state`, no `id` | The row has no empty place for them, and a `Sheet` too | `<Row href="/notes" title="Notes" facts="38 posts" />` |
+| `tag` | A mark or a word of the page in the place of the state. The types refuse both in one row | `<Row href="/crew" tag="Live" title="Night crew" />` |
+| Children | A fold: the body opens under the row, also with no script. `open` opens it at the start. The types refuse a fold with an `href` | `<Row title="Old hub" facts="2021 to 2024"><p>It ran in one room.</p></Row>` |
+| `bar` | The number of a ranked list as text, and its bar from zero. `max` is the largest number of the list. `focal` marks the row of the claim | `<Row title="Kestrel" bar={{ value: 1105, max: 1240, text: "1,105", focal: true }} />` |
+
+Some rows of a list can have a state or a key, and other ones not. The titles
+start on one line all the same. A `value` that is not from 0 to `max` has no bar,
+only its text, so `text` can be "no data".
+
 The [kit README](../kit/README.md#rows-and-the-sheet) has the keys, the drag and
 the moves. The package has no router, so the address belongs to the app:
 
@@ -584,6 +598,8 @@ the moves. The package has no router, so the address belongs to the app:
   grows from its box, with no copy of a row. Without `origin` it fades.
 - **`id`** is the key of the item. A new one cuts the content over and scrolls to
   the top. So `Row` and `Sheet` pass only `className` and `aria-*` to their root.
+  A `Sheet` with no `id` knows its item by a `title` that is a text, and then by its
+  `origin`.
 - **Style.** The script sets custom properties with the name `--sheet-*` on the
   dialog, through the CSSOM, and no other style. The server render has no `style`
   attribute.
@@ -619,7 +635,8 @@ A rule of the app with no cascade layer wins over the package. So the app has no
 rule of its own for the classes of the kit in the markup of a part, such as
 `state`, `foot`, `page`, `section`, `stat`, `value`, `figure`, `comment`, `source`,
 `chart`, `hair`, `ring`, `scrub`, `meter`, `grid`, `row`, `actions`, `btn`, `steps`
-and `sheet`. The same is true for `callout`, `load`, `fail`, `why` and `count`.
+and `sheet`. The same is true for `callout`, `load`, `fail`, `why` and `count`, and
+for the parts of a row: `row-tag`, `row-number`, `row-bar` and `bar`.
 
 ## Rules
 
@@ -664,6 +681,7 @@ and `sheet`. The same is true for `callout`, `load`, `fail`, `why` and `count`.
 | `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1360 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure, a meter or a number draws at a wrong time, draws two times, or has other strokes than the kit. A named mark of an app draws at a wrong time. A jump to a chapter does not move the focus. A block arrives after the first arrival. |
 | `:answers_test` | A chart of an app and the same chart of the kit give another answer to a mouse, a key, a click or a finger, or an answer differs in one pixel at 390 px or 1360 px, light or dark. A page has two answers, or a chart and a unit plot hold or peek at the same time. A held answer leaves its row in new data, or stays on paper. A press does not end the draw first |
 | `:sheet_test` | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property |
+| `:rows_test` | A picture of a list or of a sheet with no state and no key differs from the kit, light or dark, at 390 px or 1360 px. The titles of a list start on two lines. A mark does not say what a press does. A fold does not open with no script. The copy of a row in a move has other columns than its list |
 | `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
 | `:part_test` | The markup or a picture of a part differs from the kit in a state, light or dark, at 390 px or 1360 px. A word comes at a wrong time of the test clock. "Try again" loses the focus or is lower than 44 px on a phone. A part moves when its data comes. A chart in a part answers a mouse, a finger or a key in another way than in a figure. A picture of a callout differs |
 | `:style_block_test` | The block differs from the sources of the kit |

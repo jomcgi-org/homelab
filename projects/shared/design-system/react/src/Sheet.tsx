@@ -31,9 +31,11 @@ export interface SheetProps extends Omit<RootProps, "id"> {
   origin?: Element | null;
   /** The name of the dialog, when it is not the title. */
   label?: string;
-  state: StateKey;
-  /** The key of the item, such as HOME-12. */
-  id: string;
+  state?: StateKey;
+  /** The key of the item, such as HOME-12. A new item cuts the content over. The
+   * sheet knows it by its key. Without one it goes by a title that is a text, and
+   * then by its `origin`. */
+  id?: string;
   title: ReactNode;
   facts?: ReactNode;
   route?: readonly Stop[];
@@ -147,7 +149,7 @@ function Dialog({
     // The control with the focus can leave with the old content.
     if (!dialog.current!.contains(document.activeElement))
       move.current!.focus();
-  }, [id]);
+  }, [id ?? (typeof title === "string" ? title : origin)]);
 
   // A press that starts in the sheet and ends beside it selects text.
   const pressed = useRef(false);
@@ -273,7 +275,7 @@ function Dialog({
         <button type="button" className="btn sheet-back" onClick={close}>
           {back}
         </button>
-        <span className="row-id">{id}</span>
+        {id !== undefined && <span className="row-id">{id}</span>}
         {(onPrevious || onNext) && (
           <>
             {turn("Previous", "sheet-previous", "ArrowLeft", onPrevious)}
@@ -284,7 +286,7 @@ function Dialog({
       </div>
       <div className="sheet-view" ref={view}>
         <div className="sheet-head">
-          <State state={state} />
+          {state && <State state={state} />}
           <h2 className="sheet-title" id={name}>
             {title}
           </h2>
