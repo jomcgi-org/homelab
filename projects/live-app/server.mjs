@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   constants as fsConstants,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -1040,21 +1041,48 @@ function copyMissing(from, to) {
 }
 
 function foldersOf(root) {
-  if (!existsSync(root)) return [];
-  const folders = readdirSync(root, { withFileTypes: true, recursive: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => path.join(entry.parentPath, entry.name));
-  return [root, ...folders];
+  const rootStat = lstatSync(root, { throwIfNoEntry: false });
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory())
+    return [];
+  const folders = [root];
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+      const child = path.join(dir, entry.name);
+      folders.push(child);
+      stack.push(child);
+    }
+  }
+  return folders.sort();
 }
 
 function fingerprint(root) {
   const hash = createHash("sha256");
   for (const folder of foldersOf(root)) {
-    for (const name of readdirSync(folder).sort()) {
+    let names;
+    try {
+      names = readdirSync(folder).sort();
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (isTemporary(name)) continue;
       const file = path.join(folder, name);
-      const stat = statSync(file, { throwIfNoEntry: false });
-      if (stat?.isFile() && !isTemporary(name))
+      const stat = lstatSync(file, { throwIfNoEntry: false });
+      if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
+      try {
         hash.update(`${file}\0`).update(readFileSync(file));
+      } catch {
+        // File vanished or changed mid-hash; next watch event recomputes.
+      }
     }
   }
   return hash.digest("hex").slice(0, 16);
