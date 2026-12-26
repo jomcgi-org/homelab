@@ -1,7 +1,7 @@
 <script>
   import { decodeSteps, rollingRate } from "./draft-steps.js";
 
-  // Tokens per decode step, coloured by where its tokens came from, and the
+  // Tokens per decode step, marked by where its tokens came from, and the
   // output rate over them. Steps are inferred from token arrival groups: a
   // two-token group is most likely a kept model (MTP) draft, a group of three or
   // more a verified prompt-lookup draft (copied from the input) that may have
@@ -39,10 +39,6 @@
       ? Math.round(Math.min(160, Math.max(84, 84 + (innerHeight - 1080) / 4)))
       : 120,
   );
-  // Keep the axis label at 10 px when the drawing is scaled down.
-  const axisSize = $derived(
-    measured && measured < W ? (10 * W) / measured : 10,
-  );
   // Bars and the rate line share the full height; the line rides near the top
   // because the rate is steady, so it rarely crosses more than a lookup spike.
   const TOP = 16;
@@ -69,6 +65,8 @@
 <svelte:window bind:innerHeight />
 
 <figure class="trace" bind:clientWidth={measured}>
+  <!-- The rate at the top of the drawing, in HTML, so it does not scale. -->
+  <span class="axis" aria-hidden="true">{Math.round(maxRate)} tok/s</span>
   <svg
     viewBox={`0 0 ${W} ${H}`}
     role="img"
@@ -94,9 +92,6 @@
         y2={H}
       />
     {/if}
-    <text class="axis" x="6" y={axisSize + 2} font-size={axisSize}>
-      {Math.round(maxRate)} tok/s
-    </text>
   </svg>
   <figcaption>
     <span class="post-key lookup">
@@ -122,11 +117,11 @@
   }
   rect.draft {
     fill: var(--color-background-surface);
-    stroke: var(--color-blog-success);
+    stroke: var(--color-text-secondary);
     stroke-width: 1;
   }
   rect.single {
-    fill: var(--color-text-primary);
+    fill: var(--color-context);
   }
   rect.pending {
     opacity: 0.15;
@@ -141,16 +136,17 @@
     stroke-width: 1;
   }
   .axis {
-    fill: var(--color-text-secondary);
-    font-family: var(--font-family-code);
+    color: var(--color-text-secondary);
+    font: 0.875rem / 1.3 var(--font-family-body);
+    font-variant-numeric: tabular-nums;
   }
   figcaption {
     display: flex;
     flex-wrap: wrap;
     gap: 0.4rem 1rem;
     margin-top: 0.3rem;
-    color: var(--color-text-secondary);
-    font: 0.65rem var(--font-family-code);
+    color: var(--color-text-primary);
+    font: 0.875rem / 1.4 var(--font-family-body);
   }
   .post-key::before {
     content: "";
@@ -166,10 +162,10 @@
   .post-key.draft::before {
     background: var(--color-background-surface);
     border: 1px solid;
-    border-color: var(--color-blog-success);
+    border-color: var(--color-text-secondary);
   }
   .post-key.single::before {
-    background: var(--color-text-primary);
+    background: var(--color-context);
   }
   .post-key.rate-key::before {
     height: 2px;
