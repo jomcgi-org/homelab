@@ -74,9 +74,12 @@ bash "${HERE}/watchdog-load.sh"
 install -D -m 0644 "${HERE}/factory-journald.conf" /etc/systemd/journald.conf.d/factory-journald.conf
 systemctl restart systemd-journald
 
-# Host firewall: only nodes, pods and the tailnet reach host ports.
-install -D -m 0644 "${HERE}/factory-firewall.nft" /etc/factory/firewall.nft
+# Host firewall: only nodes, pods and the tailnet reach host ports. Rules that
+# do not load must not replace the file that the next boot reads. That file
+# includes the peers, so the check reads them too.
 bash "${HERE}/firewall-peers.sh"
+nft -c -f "${HERE}/factory-firewall.nft"
+install -D -m 0644 "${HERE}/factory-firewall.nft" /etc/factory/firewall.nft
 install -m 0644 "${HERE}/factory-firewall.service" /etc/systemd/system/factory-firewall.service
 systemctl daemon-reload
 systemctl enable --quiet factory-watchdog-load.service
