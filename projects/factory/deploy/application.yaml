@@ -23,7 +23,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: factory
-      targetRevision: 0.683.6
+      targetRevision: 0.685.3
       helm:
         releaseName: factory
         skipCrds: true
