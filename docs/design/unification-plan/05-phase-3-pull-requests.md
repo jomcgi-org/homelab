@@ -737,7 +737,10 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** The optional `state` and `id`, the slot, and the fold row in the package. The kit piece and its README get the same form.
 - **Done when:** the pictures of Work and its sheet do not change; a row with no state has no empty column; a fold works with no script; the React output equals the plain markup.
 - **Depends on:** S39, S47. **Size:** medium. **Gated:** none.
-- **Tracker:** HOME-2740. It also takes the bar of a row from S50, because both change the file of the rows. The builder of the sheet started it on 2026-12-26 at 09:24 UTC, on top of the branch of S06. The kit has the fold, the link and the line of a row already, so the kit change is the optional state and key, the place for a mark and a word of the page, and the bar. If entry 19 of phase 2 (the kit as `house-3`) lands first, this entry removes the test that holds the frozen copy against the kit.
+- **Tracker:** HOME-2740. It also takes the bar of a row from S50, because both change the file of the rows.
+- **Built:** three commits on the branch `t3/react-rows-any`, on top of the branch of S06. A row takes a `tag` (a mark or a word of the page in the place of the state, such as a date), a `bar` for a ranked list, and children that make it a fold. `state` and `id` are optional in a row and in a sheet. A list has only the columns that one of its rows has. The third commit is a test: each list has the same picture under the reset of Astryx that the site loads, so the rows need no repair there. Hosted tests: 92 of 92 pass with each reader of the kit, and 65 of 65 after the third commit. 44 pictures with the old and the new kit are equal.
+- **Lands with S50** as one pull request, after entry 19 of phase 2 (the kit as `house-3`) and after S06. The kit changes here, so that pull request removes the test that holds the frozen copy against the kit.
+- **Known:** a loading list has the height of a work row, so a list of another form changes its height when its data comes.
 
 #### S50. Give React the flow, the table and the bar
 - **Problem:** The kit has `flow`, `key`, `table` and the bars of a table. The package exports none.
@@ -745,7 +748,10 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** `Flow`, `Key` and `Table` in the package, and the bar as a part of `Row` and `Table`.
 - **Done when:** both bindings have equal pictures at 390 and 1360 px; `Flow` refuses an edge with no verb in its types; a table with `.stack` needs a label for each cell in its types; no inline style.
 - **Depends on:** S47. **Size:** medium. **Gated:** none.
-- **Tracker:** HOME-2741. A builder started on 2026-12-26 at 09:22 UTC, on the head of #11028. It builds `Flow`, `Key` and `Table`, with the bars and the sort of a table in the render, so that a page has them with no script. The bar of a row goes to S49. The builder reports each class name of the new pieces that a sheet of the site has too, and changes no file of the site.
+- **Tracker:** HOME-2741. The bar of a row went to S49.
+- **Built:** three commits on the branch `t3/react-flow-table`: `Flow`, `Key` and `Table`, with the bars and the sort of a table in the render, so that a page has them with no script. Hosted tests: 29 of 29 pass.
+- **Rulings of the design lead:** the rows of a sorted table slide to their new places in 200 ms at Quiet and at Plotted, as in the kit, and cut at Still and with less motion (`docs/visuals.md`: a control and a row answer with a short move). Under a reset that makes each `svg` a block, the bar of a cell stood under its number. The repair is `display: inline-block` in the kit piece, and no rule in an app.
+- **Joined with S49:** the builder replays its commits onto the rows branch as `t3/react-parts-other-pages`, writes the block of the package again with the kit command, and renames each class of the site that has a name of a new piece. The classes `key` and `edge` of the post parts get their new names with S54.
 
 #### S51. Give ready HTML the draw and the answer of the package
 - **Problem:** The body of a post is ready HTML from the build. A React `Figure` cannot hold it, so a post cannot draw a figure or answer a touch.
@@ -753,7 +759,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** A hook in the package, such as `useFigures(ref)`. It finds `figure.figure` and the marks with `data-mark` and `data-index`. It uses the same code as `Figure`.
 - **Done when:** a page of ready HTML and the same page in React have equal pictures; each figure draws once; with less motion nothing moves; one answer is open at a time; no inline style.
 - **Depends on:** S43 (#11028), S47. **Size:** medium. **Gated:** none.
-- **Tracker:** HOME-2742. The repairs of the reviews of #11028 went to the builder of the unit plot (S65), so the builder of the answers is free. This entry starts on the head of the callout branch (S06) when a running builder ends, to keep the load on CI down.
+- **Tracker:** HOME-2742. The builder of the answers started on 2026-12-26 at 10:10 UTC, on the head of the callout branch (S06). The repairs of the reviews of #11028 are with the builder of the unit plot (S65).
 
 #### S52. Tell /homelab as a story
 - **Problem:** The page is seven lists. No sentence says why a reader should care, and three paths look like three rows of buttons.
@@ -761,6 +767,8 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** `homelab-page.tsx`, `homelab.css` (most of its 260 lines go), the test, and the deploy step that writes the Factory number. Takes the work of S13.
 - **Done when:** the title and "live projects" are calculated, and a test changes the list and reads the new number; each edge has a verb; five stage words have five shapes in a grey picture; with no script the page has each word; a build with no Factory number passes the same tests; picture check at 390 and 1360 px.
 - **Depends on:** S06 (Callout), S48, S49, S50, and S46 or the `revert-layer` rule. **Size:** medium. **Gated:** none.
+- **Tracker:** HOME-2744. It starts on the joined branch of S49 and S50.
+- **Ruling on the hero:** the claim does not say "no open internet port" or "0 open ports". The repository proves that for the nodes and not for the home router (S48, "Stays"). The hero uses the words that the page proves, "Services are published to the internet only through an outbound Cloudflare tunnel", and numbers that code calculates: the machines, the live projects and the issues shipped.
 
 #### S53. Make the blog index a list
 - **Problem:** Twelve filters stand above three posts, and an unknown tag says "Nothing published yet."
@@ -768,13 +776,17 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** `blog-page.tsx`, `blog.css`, `blog.test.tsx`.
 - **Done when:** at 390 by 844 px each of the three titles is in the window; no control is lower than 44 px, and the two `/blog` lines leave `house-faults.json`; an old `?tag=` address shows its posts; a test with 12 posts and 3 useful tags shows the filter.
 - **Depends on:** S49 for the row. **Size:** small. **Gated:** none.
+- **Tracker:** HOME-2745, with S54 on one branch, `t3/site-blog-fit`, because both change the same files. The builder of the leaderboard started on 2026-12-26 at 10:17 UTC, on the head of the rows branch.
+- **Rulings:** a post is a `Row` of the package: its tag is the date, its title the title, and its facts the one sentence. The filter shows when at least three tags each have two posts or more, and fewer than all posts.
 
 #### S54. Give a post its hero, its measure and its foot
 - **Problem:** A post starts with a small date and ends with nothing. A reader from another site has no way on.
 - **Goal:** Each post has the frame of a story.
 - **Changes:** `blog-post.tsx`, `blog-shared.tsx`, `blog.css`, the post manifest with the key `mark`.
-- **Done when:** the text is at most 68 characters wide at 1360 px; each post ends with a next post or a way on; the 4090 post and the EmberVM post each say that their code is retired; the text of each post equals its markdown; Back from a section link returns to the place before it.
+- **Done when:** the text is at most 68 characters wide at 1360 px; each post ends with a next post and a way on; the EmberVM post keeps its note, as a callout; the text of each post equals its markdown; Back from a section link returns to the place before it.
 - **Depends on:** S06 (Callout), S38. **Size:** medium. **Gated:** none.
+- **Tracker:** HOME-2745, with S53.
+- **Rulings:** the key `mark` is in the front matter, and the generator refuses a part that is not in the title. The foot has the source of the post, the next older post and one way on. It has no sentence about the age of numbers: the hero has the date. The 4090 post gets no retired note now. The root README and `docs/archive.md` list `oom-inference` as retired code of the hub, removed on 2026-11-25. But one test holds the note of a post and the list of the home page to the same tags, so the note would take that post off the home page. That is a choice of Joe (HOME-2734).
 
 #### S55. Give the figures of the 4090 post a claim, a source and one draw
 - **Problem:** Nine figures have a frame of their own, text from 10.4 px, no source line and status colours as data.
