@@ -572,10 +572,19 @@ Each other address waits with the word of its kind. Pull request: #11057,
 merged at 17:54 UTC on 2026-12-26 and live on `next.jomcgi.dev` with site
 chart 0.453.3 since 18:12 UTC. A measure of each frame of a load at 390 px
 found that the head of a page keeps its place when the data arrives. One
-move is left, and it is older than this change: each address gets the first
+move was left, and it is older than this change: each address got the first
 HTML of the Overview, so the head of Work, of a project and of an issue
-moves one time when the script starts (HOME-2769). A comment of the generated
-palette file still names the two removed colours: a small debt of the kit.
+moved one time when the script started. HOME-2769 repairs it: each kind of
+address has a shell of its own, and a `200` rule gives an address the shell
+of its kind and keeps the address. With the fixture, the first heading of
+Work, of a project and of an issue has one place in the first HTML, after
+the script started and with data. Pull request: #11066, a draft since 18:59
+UTC on 2026-12-26. Two things stay for one more pull request, which a
+builder started on the same day: the title of a session moves when its data
+arrives, because the list of turns stands above it on a phone (HOME-2772),
+and each page of the site has a grey-blue background until its script
+starts (HOME-2771). A comment of the generated palette file still names the
+two removed colours: a small debt of the kit.
 
 **Three more cases that passed by their speed.** The check of #11028 failed
 at 07:58 UTC in two cases: `a line to a square out of view ends at the edge
@@ -1513,9 +1522,13 @@ changes nothing of what a member can see.
 4. **The words of a search stay out of the address.** They live in the history
    entry of the tab, so Back and a reload keep them, and a link holds none. A
    question is never in an address.
-5. **The store may filter one channel of the scope** (S75). The server takes
-   the channel only from its own list, and each item still passes the check of
-   the full scope. It gets an independent security review.
+5. **The store filters one channel of the scope** (S75). The change only
+   narrows. For a member, the server takes the channel only from its own list,
+   from the channels that the same request without it reads. Each other
+   channel gets an empty answer and no request to the store, the same for a
+   private channel and for a number that is no channel. For the admin, who
+   reads each channel, it takes a value of digits. Each item still passes the
+   check of the full scope. It gets an independent security review.
 6. **Members and the admin keep one shared limit of questions.**
 
 **The entries.** One builder did S66 to S68 in one pull request: #11061, a
@@ -1612,6 +1625,14 @@ heading. Limits that stay: long facts break over two lines in the column of
 the kit (the root page, a day from the channel history, a row of an
 answer), which is for S77; a row of the root page has no mark before S76.
 
+S75 is built: one commit on the branch `t3/viewer-channel-store`, on the head
+of the console branch, hosted tests pass. A Channel choice asks the store for
+one channel, so the line has the count of that channel and "Show 50 more"
+reads its next rows. "Look further" stays only for a name without an id. When
+the names of the channels did not load, the page sends no channel and says
+so. The delivery owner read the commit and each test. It waits for the pull
+request of the console, and then for its security review.
+
 | Entry | Work | Size |
 | --- | --- | --- |
 | S66 | Token block, 14 px floor, visible focus, a test page with invented answers | Small |
@@ -1623,7 +1644,7 @@ answer), which is for S77; a row of the root page has no mark before S76.
 | S72 | Days and Names as rows (HOME-2766) | Small |
 | S73 | "Try a question" as a tool (HOME-2767). The field of each other tab says what it finds | Small |
 | S74 | The root page as a list (HOME-2768). The row of the viewer leaves the Drift table of `docs/visuals.md`. A row has no mark before S76 | Small |
-| S75 | The store filters one channel of the scope. Security review | Small |
+| S75 | The store filters one channel of the scope (HOME-2770). Security review | Small |
 | S76 | Survey fonts, and a mark for the root page, by exact paths at the edge. Only after a look at the live page. Security review | Small |
 | S77 | The kit gets the forms that the console proved, and the viewer names them in its block (HOME-2763): the four of ruling 2, a view under a tab with no second heading, a day as the tag of a row, tabs that wrap on a narrow page, a line with its state and no heading, and room for long facts. After S73 | Small |
 
