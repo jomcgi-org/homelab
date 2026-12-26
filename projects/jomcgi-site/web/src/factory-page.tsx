@@ -609,13 +609,16 @@ export function FactoryPage() {
   const newest = snapshot ? newestEvent(snapshot) : undefined;
   const section = sectionOf(pathOf(request) || path);
   const story = snapshot?.story;
-  // The v1 publisher dates every chart from the last measured lead time.
-  // Overview and Metrics explain their own coverage during the transition.
+  // The publisher's chart notice is for older readers; Overview and Metrics
+  // explain their own coverage during the transition, with or without T3 usage.
   const chartNotice =
     story &&
-    /^The review, speed and token charts count only the factory's own coders\. Their newest data is from \d+ [A-Za-z]+ \d{4}\.$/.test(
+    (/^The review, speed and token charts count only the factory's own coders\. Their newest data is from \d+ [A-Za-z]+ \d{4}\.$/.test(
       story.notice,
-    );
+    ) ||
+      /^The review and speed charts and the tokens of each merged issue count only the factory's own coders\. Their newest data is from \d+ [A-Za-z]+ \d{4}\. The cache hit rate and the tokens by model also count T3 Code sessions on a workstation, to \d+ [A-Za-z]+ \d{4}\.$/.test(
+        story.notice,
+      ));
   const showNotice =
     story?.notice &&
     !(

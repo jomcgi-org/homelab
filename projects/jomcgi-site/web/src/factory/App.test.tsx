@@ -648,3 +648,13 @@ it("keeps the publisher's late notice during the transition", async () => {
   render(<App />);
   expect(await screen.findByText(notice)).toBeDefined();
 });
+
+it("hides the publisher's T3 chart notice on Metrics during the transition", async () => {
+  const notice =
+    "The review and speed charts and the tokens of each merged issue count only the factory's own coders. Their newest data is from 15 December 2026. The cache hit rate and the tokens by model also count T3 Code sessions on a workstation, to 24 December 2026.";
+  mockFiles(variantFiles("mixed", (story) => ({ ...story, notice })));
+  window.history.replaceState(null, "", "/factory/metrics");
+  render(<App />);
+  expect(await screen.findByText(/Merged per week/)).toBeDefined();
+  expect(screen.queryByText(notice)).toBeNull();
+});
