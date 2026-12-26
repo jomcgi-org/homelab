@@ -55,7 +55,7 @@ describe("home port", () => {
     ]);
   });
 
-  it("keeps the original readout text and gives a key only to a live section", () => {
+  it("keeps the original readout text and gives a row only to a live section", () => {
     const source = readFileSync(
       new URL("src/routes/public/+page.svelte", hub),
       "utf8",
@@ -64,7 +64,7 @@ describe("home port", () => {
       // Homelab replaced Docs here and has no readout on the hub page.
       if (key.section !== "Homelab") expect(source).toContain(key.small);
       const section = SECTIONS.find((section) => section.name === key.section)!;
-      // HOME-261: a section that is not live has no page, so no key.
+      // HOME-261: a section that is not live has no page, so no row.
       expect(HOME_KEYS.includes(key)).toBe(section.live);
       if (section.live) expect(sectionHref(key.section)).toBe(hrefFor(section));
       else expect(() => sectionHref(key.section)).toThrow(/not live/);
@@ -82,9 +82,11 @@ describe("home port", () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date(now));
       const { container } = mount();
-      expect(container.querySelector(".meta b")?.textContent).toBe(london);
+      expect(container.querySelector(".home-clock")?.textContent).toBe(london);
       act(() => vi.advanceTimersByTime(1000));
-      expect(container.querySelector(".meta b")?.textContent).toBe(nextSecond);
+      expect(container.querySelector(".home-clock")?.textContent).toBe(
+        nextSecond,
+      );
     },
   );
 
