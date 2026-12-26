@@ -6,6 +6,7 @@ import narrative
 import json
 import logging
 import os
+import public_schema
 import sys
 import t3_usage_ingest
 import t3_usage_source
@@ -582,6 +583,8 @@ def main():
         # The factory chart's PostSync bootstrap writes the key Secret. A
         # cycle that runs first fails and keeps the last manifest.
         raise RuntimeError("ITSAPLAN_KEY is empty: the bootstrap has not written it")
+    # A rule that the check cannot read stops the cycle before any read or write.
+    public_schema.definitions()
     import boto3
     import psycopg
     from psycopg.rows import dict_row

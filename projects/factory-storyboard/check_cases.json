@@ -1,0 +1,242 @@
+[
+  {
+    "name": "a plain ID",
+    "kind": "id",
+    "json": "\"reading-list\"",
+    "fits": true
+  },
+  {
+    "name": "a line break at the end of an ID",
+    "kind": "id",
+    "json": "\"reading-list\\n\"",
+    "fits": false
+  },
+  {
+    "name": "a line break at the end of a date",
+    "kind": "date",
+    "json": "\"2030-05-21\\n\"",
+    "fits": false
+  },
+  {
+    "name": "a line break at the end of a time",
+    "kind": "time",
+    "json": "\"2030-05-21T18:00:00Z\\n\"",
+    "fits": false
+  },
+  {
+    "name": "a line break at the end of a path",
+    "kind": "path",
+    "json": "\"objects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json\\n\"",
+    "fits": false
+  },
+  {
+    "name": "a line break in a narrative",
+    "kind": "narrative",
+    "json": "\"One.\\nTwo.\\n\"",
+    "fits": true
+  },
+  {
+    "name": "a digit in a narrative",
+    "kind": "narrative",
+    "json": "\"Shipped 2\"",
+    "fits": false
+  },
+  {
+    "name": "a digit of another script in a narrative",
+    "kind": "narrative",
+    "json": "\"Shipped \\u0662\"",
+    "fits": true
+  },
+  {
+    "name": "digits of another script in a date",
+    "kind": "date",
+    "json": "\"\\u0662\\u0660\\u0663\\u0660-05-21\"",
+    "fits": false
+  },
+  {
+    "name": "half of a character pair in a narrative",
+    "kind": "narrative",
+    "json": "\"\\ud800\"",
+    "fits": true
+  },
+  {
+    "name": "a key with a line break at its end",
+    "kind": "manifest",
+    "json": "{\"version\":1,\"generatedAt\":\"2030-05-21T18:00:00Z\",\"story\":\"objects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json\",\"goals\":{\"reading-list\\n\":\"objects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json\"},\"issues\":{},\"sessions\":{}}",
+    "fits": false
+  },
+  {
+    "name": "a manifest with one goal",
+    "kind": "manifest",
+    "json": "{\"version\":1,\"generatedAt\":\"2030-05-21T18:00:00Z\",\"story\":\"objects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json\",\"goals\":{\"reading-list\":\"objects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json\"},\"issues\":{},\"sessions\":{}}",
+    "fits": true
+  },
+  {
+    "name": "a constant 1 as 1.0",
+    "kind": "manifest",
+    "json": "{\"version\":1.0,\"generatedAt\":\"2030-05-21T18:00:00Z\",\"story\":\"objects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json\",\"goals\":{},\"issues\":{},\"sessions\":{}}",
+    "fits": true
+  },
+  {
+    "name": "a constant 1 as true",
+    "kind": "manifest",
+    "json": "{\"version\":true,\"generatedAt\":\"2030-05-21T18:00:00Z\",\"story\":\"objects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json\",\"goals\":{},\"issues\":{},\"sessions\":{}}",
+    "fits": false
+  },
+  {
+    "name": "a constant true as 1",
+    "kind": "turn",
+    "json": "{\"number\":1,\"at\":\"2030-05-21T18:00:00Z\",\"role\":\"user\",\"withheld\":1}",
+    "fits": false
+  },
+  {
+    "name": "a constant true",
+    "kind": "turn",
+    "json": "{\"number\":1,\"at\":\"2030-05-21T18:00:00Z\",\"role\":\"user\",\"withheld\":true}",
+    "fits": true
+  },
+  {
+    "name": "an integer as 1.0",
+    "kind": "burnPoint",
+    "json": "{\"date\":\"2030-05-21\",\"shipped\":0,\"total\":1.0}",
+    "fits": true
+  },
+  {
+    "name": "an integer as 1e2",
+    "kind": "burnPoint",
+    "json": "{\"date\":\"2030-05-21\",\"shipped\":0,\"total\":1e2}",
+    "fits": true
+  },
+  {
+    "name": "an integer as -0.0",
+    "kind": "burnPoint",
+    "json": "{\"date\":\"2030-05-21\",\"shipped\":0,\"total\":-0.0}",
+    "fits": true
+  },
+  {
+    "name": "a part of an integer",
+    "kind": "burnPoint",
+    "json": "{\"date\":\"2030-05-21\",\"shipped\":0,\"total\":1.5}",
+    "fits": false
+  },
+  {
+    "name": "true as an integer",
+    "kind": "burnPoint",
+    "json": "{\"date\":\"2030-05-21\",\"shipped\":0,\"total\":true}",
+    "fits": false
+  },
+  {
+    "name": "the largest safe integer",
+    "kind": "burnPoint",
+    "json": "{\"date\":\"2030-05-21\",\"shipped\":0,\"total\":9007199254740991}",
+    "fits": true
+  },
+  {
+    "name": "an integer over the safe range",
+    "kind": "burnPoint",
+    "json": "{\"date\":\"2030-05-21\",\"shipped\":0,\"total\":9007199254740992}",
+    "fits": false
+  },
+  {
+    "name": "an integer that rounds down to the safe range",
+    "kind": "burnPoint",
+    "json": "{\"date\":\"2030-05-21\",\"shipped\":0,\"total\":9007199254740991.4}",
+    "fits": true
+  },
+  {
+    "name": "an integer that no double can hold",
+    "kind": "burnPoint",
+    "json": "{\"date\":\"2030-05-21\",\"shipped\":0,\"total\":10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}",
+    "fits": false
+  },
+  {
+    "name": "a number over the safe integers",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":9007199254740993}",
+    "fits": true
+  },
+  {
+    "name": "a number that no double can hold",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":1e400}",
+    "fits": false
+  },
+  {
+    "name": "a long integer that no double can hold",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}",
+    "fits": false
+  },
+  {
+    "name": "true as a number",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":true}",
+    "fits": false
+  },
+  {
+    "name": "null as a number",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":null}",
+    "fits": false
+  },
+  {
+    "name": "NaN",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":NaN}",
+    "fits": false
+  },
+  {
+    "name": "Infinity",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":Infinity}",
+    "fits": false
+  },
+  {
+    "name": "a number under the minimum",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":-0.1}",
+    "fits": false
+  },
+  {
+    "name": "a number over the maximum",
+    "kind": "ratePoint",
+    "json": "{\"label\":\"a\",\"value\":100.0000001}",
+    "fits": false
+  },
+  {
+    "name": "a wrong value before the last one of a name",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":-1,\"value\":1}",
+    "fits": true
+  },
+  {
+    "name": "a wrong value as the last one of a name",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":1,\"value\":-1}",
+    "fits": false
+  },
+  {
+    "name": "a name of the JavaScript prototype",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":1,\"__proto__\":{}}",
+    "fits": false
+  },
+  {
+    "name": "a list in place of an object",
+    "kind": "point",
+    "json": "[]",
+    "fits": false
+  },
+  {
+    "name": "null in place of an object",
+    "kind": "point",
+    "json": "null",
+    "fits": false
+  },
+  {
+    "name": "text after the object",
+    "kind": "point",
+    "json": "{\"label\":\"a\",\"value\":1}x",
+    "fits": false
+  }
+]

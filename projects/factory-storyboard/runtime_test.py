@@ -19,6 +19,7 @@ from urllib.error import HTTPError
 import pytest
 from jsonschema import Draft7Validator
 
+import public_schema
 import runtime
 
 FETCH = runtime.github_source.fetch
@@ -642,6 +643,45 @@ def test_cycle_fails_without_the_itsaplan_key(monkeypatch, full_cycle, value):
     assert written() == {}
 
 
+def test_cycle_stops_before_its_reads_on_a_rule_that_the_check_cannot_read(
+    monkeypatch, full_cycle, tmp_path
+):
+    schema = json.loads(public_schema._FILE.read_text())
+    schema["definitions"]["text"]["maxLength"] = 10
+    (tmp_path / "schema.json").write_text(json.dumps(schema))
+    monkeypatch.setattr(public_schema, "_FILE", tmp_path / "schema.json")
+    store = Store(monkeypatch, [])
+    refresh = MagicMock()
+    monkeypatch.setattr(runtime.github_source, "refresh", refresh)
+    monkeypatch.setenv("GITHUB_SOURCE", "true")
+    public_schema.definitions.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="cannot read the public schema.*maxLen"):
+            full_cycle(FINISHED, board((4, 1, [])))
+    finally:
+        public_schema.definitions.cache_clear()
+    refresh.assert_not_called()
+    assert store.queried == [] and written() == {}
+
+
+def test_cycle_fails_when_a_document_has_an_unknown_field(
+    monkeypatch, full_cycle, caplog
+):
+    Store(monkeypatch, [])
+    documents = runtime.documents
+
+    def changed(*args, **kwargs):
+        docs = documents(*args, **kwargs)
+        docs[0]["newField"] = "words that stay private"
+        return docs
+
+    monkeypatch.setattr(runtime, "documents", changed)
+    with pytest.raises(ValueError, match="do not fit the public schema") as error:
+        full_cycle(FINISHED, board((4, 1, [])))
+    assert written() == {}
+    assert "private" not in str(error.value) + caplog.text
+
+
 @pytest.mark.parametrize("read", ["read_board", "check_views", "delivery", "reviews"])
 def test_cycle_fails_when_a_read_fails(monkeypatch, full_cycle, read):
     Store(monkeypatch, [])
@@ -688,8 +728,11 @@ def test_model_answer_cannot_set_the_notice():
 
 
 @pytest.fixture
-def narrative_cycle():
+def narrative_cycle(monkeypatch):
     from io import BytesIO
+
+    # The story below has only the fields that the narrative reads.
+    monkeypatch.setattr(public_schema, "refuse_misfits", lambda bodies: None)
 
     class Store:
         exceptions = types.SimpleNamespace(NoSuchKey=KeyError)

@@ -182,6 +182,26 @@ working. This chart reads that Secret as `ITSAPLAN_KEY` and owns no
 1Password item. The publisher refuses a key with any `work_items` right
 other than read.
 
+### Schema check
+
+After the last scan and before the first write, the publisher checks the bytes
+of each object and of the manifest against `schema/v1/snapshot.schema.json` of
+its own image (HOME-2714). One misfit stops the cycle: nothing is written, and
+the last story stays. The check changes no object. `public_schema.py` gives the
+verdict of the reader, `schema/validate.ts`, and `check_cases.json` holds both
+to the places where Python and JavaScript differ.
+
+The error gives the kinds, the counts and the schema path of the first broken
+rule. It has no name and no value of an object. The check does not test that a
+reference names an object of the right issue, and it does not read the objects
+that the bucket already has. A site with an older build can still refuse a new
+field.
+
+For a new field, change the schema and `schema/types.ts` in the same pull
+request as the publisher. For a new schema keyword, change `schema/validate.ts`
+and `public_schema.py` too: the cycle fails at its start on a keyword that the
+check does not know.
+
 ### Rollout order
 
 In the factory chart, an init container of `factory-github-receiver` applies
@@ -218,6 +238,8 @@ nothing to read fails. It writes nothing, and the last manifest stays:
 | `the store of the T3 usage` | The private bucket does not answer. Repair the bucket or its key. To publish without the T3 usage until then, set `t3Usage.enabled: false`. |
 | `the T3 usage t3-usage.json is not valid` | The uploaded object is damaged. Upload again, which replaces it. |
 | `the GitHub state github-pulls.json is not valid` | The state object is damaged. Delete `github-pulls.json` from the private bucket, and the fill starts again. To publish without GitHub, set `githubSource.enabled: false`. |
+| `objects do not fit the public schema` | The publisher made an object that breaks the [schema](#schema-check), at the rule that the error names. Turn off the flag of the new field in `chart/values.yaml`, or lower the chart pin. Then repair the publisher or the schema. |
+| `the check cannot read the public schema` | The schema in the image has a keyword or a pattern that `public_schema.py` does not know. Lower the chart pin. |
 
 The first cycle after the fault publishes again. The alert
 `CronJobNotSucceeding` fires when no cycle succeeds for about two hours. On a

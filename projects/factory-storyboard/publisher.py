@@ -9,6 +9,8 @@ import re
 import subprocess
 import tempfile
 
+import public_schema
+
 LOG = logging.getLogger(__name__)
 
 # The publish rule: the projects that publish, and the labels that withhold
@@ -205,24 +207,30 @@ def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
     has other content, or that changed after the last manifest.
     """
     objects = {}
+    checked = []
 
-    def put(document):
+    def put(kind, document):
         body = encode(document)
         key = f"objects/{hashlib.sha256(body).hexdigest()}.json"
         objects[key] = body
+        checked.append((kind, body))
         return key
 
     manifest = {
         "version": 1,
         "generatedAt": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "story": put(story),
+        "story": put("story", story),
     }
     for name, records in (("goals", goals), ("issues", issues), ("sessions", sessions)):
-        manifest[name] = {key: put(records[key]) for key in sorted(records)}
+        kind = name.removesuffix("s")
+        manifest[name] = {key: put(kind, records[key]) for key in sorted(records)}
     commit = encode(manifest)
     # One scan covers every body before the first write.
     if scan([*objects.values(), commit]):
         raise ValueError("secret detected in public object")
+    # The site shows no object with a field that its schema does not have. So
+    # one object that does not fit stops the cycle, and the last story stays.
+    public_schema.refuse_misfits([*checked, ("manifest", commit)])
     try:
         last = s3.get_object(Bucket=bucket, Key="manifest.json")
     except s3.exceptions.NoSuchKey:

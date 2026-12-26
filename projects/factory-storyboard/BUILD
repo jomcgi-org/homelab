@@ -70,16 +70,46 @@ js_test(
 py_test(
     name = "publisher_test",
     srcs = [
+        "public_schema.py",
         "publisher.py",
         "publisher_test.py",
     ],
     data = [
+        ":fixtures",
+        ":schema",
         "//projects/factory-storyboard/publishrule:cases.json",
         "//projects/factory-storyboard/publishrule:rule.json",
         "@gitleaks_linux_amd64//:gitleaks",
     ],
     env = {"GITLEAKS_BIN": "$(rootpath @gitleaks_linux_amd64//:gitleaks)"},
     deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "public_schema_test",
+    srcs = [
+        "public_schema.py",
+        "public_schema_test.py",
+    ],
+    data = [
+        "check_cases.json",
+        ":fixtures",
+        ":schema",
+    ],
+    deps = [
+        "@pip//jsonschema",
+        "@pip//pytest",
+    ],
+)
+
+# The reader of the pages gives the same verdicts as public_schema.py.
+js_test(
+    name = "check_cases_test",
+    data = [
+        "check_cases.json",
+        ":web_schema",
+    ],
+    entry_point = "check-cases.test.mjs",
 )
 
 py_test(
@@ -174,13 +204,17 @@ py_venv_binary(
         "delivery_stats.py",
         "github_source.py",
         "narrative.py",
+        "public_schema.py",
         "publisher.py",
         "runtime.py",
         "t3_usage_ingest.py",
         "t3_usage_source.py",
         "usage_stats.py",
     ],
-    data = ["//projects/factory-storyboard/publishrule:rule.json"],
+    data = [
+        "schema/v1/snapshot.schema.json",
+        "//projects/factory-storyboard/publishrule:rule.json",
+    ],
     imports = ["."],
     main = "runtime.py",
     deps = [
@@ -216,6 +250,7 @@ py_test(
         "delivery_stats.py",
         "github_source.py",
         "narrative.py",
+        "public_schema.py",
         "publisher.py",
         "runtime.py",
         "runtime_test.py",
