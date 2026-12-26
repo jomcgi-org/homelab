@@ -426,9 +426,9 @@ HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, and S44 as HOME-2714.
 #### S36. Make the public story current again
 - **Problem:** The story reads the delivery of factory v1, which stopped on 13 December. Since 15 December sessions deliver the work (fact 7 of section 8c), and no source of the story has it. The reader of the publisher has one connection, and factory v2 is in another database (HOME-2498).
 - **Goal:** The story shows the work of today within an hour.
-- **Changes:** [The story source](06-factory-story-source.md) has the design and its pull requests P01 to P17: repairs of the publisher first, then a small projection in the v2 database with its own read-only login, the issues that a session delivered (decision 10 of section 6b), and the join with the history of v1.
+- **Changes:** [The story source](06-factory-story-source.md) has the design and its pull requests P01 to P18: repairs of the publisher first, then the issues that a session delivered, which the publisher reads from the public API of GitHub (decision 10 of section 6b), and later a small projection in the v2 database with its own read-only login and the join with the history of v1.
 - **Done when:** the newest event of the story is less than one hour old while work lands; an issue that one source withholds is absent, whatever another source holds, with a test for each source; an issue of the Security project and a row of another project never get to the bucket, with a test for each; the public schema gets the origin of an issue and no other new kind of data; an independent security review has read each pull request.
-- **Depends on:** nothing in this phase. **Size:** large, 17 pull requests. **Gated:** a change to the statement of an invariant of the storyboard. The design has none.
+- **Depends on:** nothing in this phase. **Size:** large, 18 pull requests. The first six make the story current. **Gated:** a change to the statement of an invariant of the storyboard. The design has none.
 
 #### S37. Turn on the issue index and the token measures of the story
 - **Problem:** The first visit reads each issue file, 1,367 in the capture of 23 December. Three token charts of Metrics are empty. Both wait for a flag of the publisher (HOME-1377, HOME-1941).
@@ -484,7 +484,7 @@ HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, and S44 as HOME-2714.
 - **Goal:** A story that a reader cannot read never replaces a good one.
 - **Changes:** The publisher checks each object against the public schema before its first write. The copy job checks the story and the goals with the schema of its own build. On a failed check it keeps the Factory snapshot that it has, says so in its log and its exit state, and still refreshes the other data.
 - **Done when:** a story with an unknown field does not reach the bucket, with a test; a site build whose schema rejects the newest story keeps its last good story, with a test; the rollback rule of S37 goes.
-- **Depends on:** nothing. It lands before the publisher writes a new field (P15 of the story source). **Size:** two small. **Gated:** none. The publisher is a publication boundary, so an independent review reads that part.
+- **Depends on:** nothing. It lands before the publisher writes a new field (P18 of the story source). **Size:** two small. **Gated:** none. The publisher is a publication boundary, so an independent review reads that part.
 
 ## 4. Dependencies
 

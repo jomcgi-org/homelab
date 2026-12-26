@@ -3,14 +3,15 @@
 The public story at `jomcgi.dev/factory` reads the delivery of factory v1.
 v1 stopped on 13 December 2026, so the data of the story ends on 12
 December. This file has the design of a source that makes the story current
-again, and its pull requests P01 to P17. S36 of
+again, and its pull requests P01 to P18. S36 of
 [phase 3](05-phase-3-pull-requests.md) refers to it. The tracker issue is
 HOME-2498.
 
 A research pass wrote the design on 2026-12-25 from `origin/main` at
 `f9ea56e0bf`. It read code and git history. It read no live system and ran
-no build. The delivery owner checked the count on GitHub and added Joe's
-answer of 2026-12-26. "(inferred)" marks a conclusion. Each other statement
+no build. The delivery owner checked the count on GitHub, added Joe's
+answer of 2026-12-26, and moved the session work into the publisher (section
+7, "The order after the decision"). "(inferred)" marks a conclusion. Each other statement
 has a file and a line of that commit.
 
 Short names for paths:
@@ -27,24 +28,27 @@ Short names for paths:
 
 ```mermaid
 flowchart LR
-  GH[GitHub PR] --> R[Pass story-refresh]
-  T[(itsaplan board)] --> R
-  RA[review-apply] -->|verdict of a head| A[factory-artifacts]
-  R -->|facts and withheld flag| A
-  A --> S[(factory_v2: story tables)]
-  S --> W[Views for the story]
-  W -->|own read-only login| P[Publisher]
+  GH[GitHub: public pull requests] -->|title, times, closing line| P[Publisher]
+  T[(itsaplan board)] -->|live labels| P
   H[(factory_connector: v1 views)] --> P
-  T -->|live labels| P
+  P <-->|facts of the pull requests| ST[(private state bucket)]
   P -->|redact and scan| G[(factory-public)]
+  subgraph later [Later: the work items of v2]
+    R[Pass story-refresh] -->|facts and withheld flag| A[factory-artifacts]
+    RA[review-apply] -->|verdict of a head| A
+    A --> S[(factory_v2: story tables)]
+    S --> W[Views for the story]
+  end
+  W -->|own read-only login| P
 ```
 
+- An issue that a session delivered comes from facts that GitHub shows: its key, and the number, the title and the times of its pull request. The publisher reads them itself from the public API. This part needs no database, no worker and no change of the site, so it comes first (P15).
+- The next five points are the design for the work items of v2. That part comes later (section 7).
 - A v2 worker writes a small **projection**: one row for each issue, its PRs and its review verdicts. The publisher reads it through views.
 - The publisher gets a second, separate read-only login. It gets no key and no network path to the bucket of the v2 files.
 - An issue that one source withholds is absent, whatever another source holds.
 - v1 stays the history. No v1 row changes its place.
 - The first slice publishes the timeline: opened, PR, review and merged. The times of the turns come next, and the words of the agent need their own decision.
-- An issue that a session delivered gets a row from GitHub facts: its key, and the number, the title and the times of its pull request.
 
 **The most important limit.** v2 has delivered no commit to `main` that git shows as factory work. I counted the author names on `origin/main`:
 
@@ -192,8 +196,7 @@ CREATE TABLE factory_v2.story_issue (
     issue_id bigint PRIMARY KEY,
     issue_key text NOT NULL UNIQUE CHECK (issue_key ~ '^HOME-[1-9][0-9]*$'),
     project text NOT NULL CHECK (project = 'HOME'),
-    origin text NOT NULL CHECK (origin IN ('work_item', 'session')),
-    atespace text CHECK (atespace = 'factory-r-homelab'),
+    atespace text NOT NULL CHECK (atespace = 'factory-r-homelab'),
     withheld boolean NOT NULL DEFAULT true,
     state text NOT NULL CHECK (state IN
         ('active', 'blocked', 'review', 'merging', 'done', 'stopped')),
@@ -201,8 +204,7 @@ CREATE TABLE factory_v2.story_issue (
     merged_at timestamptz,
     refreshed_at timestamptz NOT NULL,
     CHECK ((state = 'done') = (merged_at IS NOT NULL)),
-    CHECK (merged_at IS NULL OR pr_number IS NOT NULL),
-    CHECK ((origin = 'work_item') = (atespace IS NOT NULL))
+    CHECK (merged_at IS NULL OR pr_number IS NOT NULL)
 );
 -- story_pull_request (pr_number PRIMARY KEY, issue_id REFERENCES story_issue,
 --   title, opened_at)
@@ -212,13 +214,13 @@ CREATE TABLE factory_v2.story_issue (
 -- The view of the delivery derives review_rounds from story_review.
 ```
 
-The rule names the **one allowed** atespace. "Not INTSEC" would admit each new pool. A row of the origin `session` has no atespace: it comes from a merged PR, and no agent pool made it. The column `origin` is an addition after Joe's answer, and the brief of P07 settles its SQL.
+The rule names the **one allowed** atespace. "Not INTSEC" would admit each new pool. The table holds work items only. The issues that a session delivered are not in this database: the publisher reads them from GitHub (P15).
 
 **Views.** They run with the rights of their owner and have `security_barrier = true`. So the result does not depend on the row security of the login, and the reader always gets the flag. `FORCE ROW LEVEL SECURITY` stays on, and the owner has a policy, as for the other tables.
 
 | View in `factory_v2` | One sentence that a test checks |
 | --- | --- |
-| `storyboard_delivery` | Each row has project `HOME`, a `HOME-N` key, the atespace `factory-r-homelab` or the origin `session`, and a flag that is not NULL, and a withheld row has NULL as its state, PR, merge time and rounds |
+| `storyboard_delivery` | Each row has project `HOME`, a `HOME-N` key, the atespace `factory-r-homelab`, and a flag that is not NULL, and a withheld row has NULL as its state, PR, merge time and rounds |
 | `storyboard_pull_requests` | No row belongs to an issue that has no row, or a withheld row, in `storyboard_delivery` |
 | `storyboard_reviews` | No row belongs to a PR that is absent from `storyboard_pull_requests`, and each row has the verdict `approved` or `changes_requested` |
 | `storyboard_turns` | Each row is a committed turn with role `coder` and atespace `factory-r-homelab`, whose workflow ID is that of an issue with `withheld = false` |
@@ -309,27 +311,28 @@ All entries: a change of the publisher or its sources is a publication boundary,
 | P10 | no | no | no | no | no |
 | P11, P12, P13 | no | no | no | no | yes |
 | P14 | yes | no | yes | no | yes |
-| P15 | with P07 | no | no | no | yes |
+| P15 | no | no | no | **yes**, to the public API of GitHub | yes |
+| P18 | no | no | no | no | yes |
 | P17 | yes | no | yes | no | yes |
 | P16 | yes, v1 database | no | no | no | yes |
 
 ```mermaid
 flowchart LR
   P01[P01 one source] --> P02[P02 empty read fails]
+  P02 --> P15[P15 session work from GitHub]
+  P03[P03 retention] --> P15
+  P15 --> P18[P18 origin and its series]
   P02 --> P11[P11 read v2, off]
   P06[P06 login] --> P07[P07 tables and views]
-  P07 --> P08[P08 refresh pass, session part]
+  P07 --> P08[P08 refresh pass]
   P07 --> P09[P09 verdicts]
   P07 --> P11
-  P08 --> P15[P15 session work]
-  P11 --> P15
-  P15 --> P12[P12 switch on]
-  P03[P03 retention] --> P12
-  P12 --> P08b[P08 work item part]
-  P09 --> P08b
+  P08 --> P12[P12 switch on v2]
+  P09 --> P12
+  P11 --> P12
   P10[P10 site sentence] --> P13[P13 turn times]
-  P08b --> P13
-  P08b --> P14[P14 tokens]
+  P12 --> P13
+  P12 --> P14[P14 tokens]
   P13 --> P17[P17 words]
 ```
 
@@ -412,11 +415,11 @@ flowchart LR
 - **Depends on:** P01, P02, P06, P07. **Size:** medium. **Gated:** none, the invariant is new.
 
 #### P12. Switch on the v2 source
-- **Problem:** The story ends on 12 December.
+- **Problem:** The story has no work item of v2.
 - **Goal:** The story shows the work items of v2.
 - **Changes:** One value in `SB/chart/values.yaml`. Activation: before the merge, compare a dry run with the live story. The counts of v1 stay, and the new keys are a subset of the public board.
 - **Done when:** `verify-rollout.mjs` passes; the newest event is less than one hour old while a work item moves; the list of new keys contains no withheld issue.
-- **Depends on:** P03, the session part of P08, P11, P15. **Size:** small. **Gated:** none. **Revert:** the value goes back, and the story of v1 stands again.
+- **Depends on:** P03, P08, P09, P11. **Size:** small. **Gated:** none. **Revert:** the value goes back, and the story stands without the work items of v2.
 - **Time to the page:** 5 minutes for the pass, 9 for the publisher and the mirror, 30 for the copy of the site, so 44 at most. So the goal of S36 is "within an hour".
 
 #### P10. Say "not public" for a turn without text
@@ -431,24 +434,33 @@ flowchart LR
 - **Goal:** A reader sees when the agent worked.
 - **Changes:** The publisher reads `storyboard_turns` and writes each turn with `withheld: true`.
 - **Done when:** no text of a file is in the output; a session has one issue; a turn that did not commit is absent.
-- **Depends on:** P10 on `jomcgi.dev`, the work item part of P08. **Size:** small. **Gated:** none.
+- **Depends on:** P10 on `jomcgi.dev`, P12. **Size:** small. **Gated:** none.
 
 #### P14. Count the tokens of v2 turns
 - **Problem:** The counts are in a file of the bucket.
 - **Goal:** The token charts include v2.
 - **Changes:** At the commit of a coder turn, `factory-artifacts` reads `usage.json` and stores three numbers. A one-time read fills the turns since 15 December. The view and its reader. Codex counts the cached part inside the input, and Claude does not (inferred), so the store makes both equal to the rule of `SB/usage_stats.py`.
 - **Done when:** `HOME-1941-1` holds with its statement unchanged; a bad file gives "not measured" and no error for the turn; INTSEC mode has no such code path.
-- **Depends on:** the work item part of P08, S37. It must land before HOME-2520 deletes files. **Size:** medium. **Gated:** none. **Marks:** migration, grant.
+- **Depends on:** P12, S37. It must land before HOME-2520 deletes files. **Size:** medium. **Gated:** none. **Marks:** migration, grant.
 
 ### Track 4: session work, and what waits for an answer
 
 #### P15. Show the issues that a session delivered
 - **Problem:** Since 15 December sessions deliver the work, and no source of the story has it.
-- **Goal:** The story shows each public `HOME` issue that a merged pull request closed, with the facts that GitHub shows and no other.
+- **Goal:** The story shows each public `HOME` issue that a merged pull request closed, with the facts that GitHub shows and no other. `jomcgi.dev` shows it with the site that it runs today.
 - **Decided:** Joe, 2026-12-26, question 1 of section 8. For such an issue the story holds its key, and of its pull request the number, the title, the time of the opening and the time of the merge. No title, description, comment or time of the tracker leaves it, and no word of a session.
-- **Changes:** `story-refresh` also takes merged PRs with a line `Closes HOME-N`, with the parser of `V2/worker/schedules/session_merge.go:44, 66`. The row has the origin `session`, no atespace and a NULL round. A NULL round joins no mean and no first-pass rate, because such a PR often has no model review. Without this rule the first-pass rate would go up. The publisher writes the issue with the title of its PR, and with no description and no session. The keys that such an issue names come from its PR, not from the tracker. The public schema gets one field, the origin of an issue, so that a page can count the two kinds apart. The site learns the field before the publisher writes it (S44 of phase 3).
-- **Done when:** the same embargo tests pass for this origin, and a withheld issue is absent also when a public PR names it; the means of the rounds are the same with and without these issues; a test puts a marker word into the title, the description and a comment of the board issue, and no object holds it; an issue that the factory and a session both delivered has the row of the factory.
-- **Depends on:** P07, P08, P11. P12 follows it. **Size:** medium. **Gated:** none after Joe's answer. **Marks:** the column `origin` is part of the migration of P07.
+- **Changes:** The publisher reads the pull requests of the repository from the public API of GitHub, with no credential. It keeps their facts in a private state bucket and asks only for the pull requests that changed, at most each 15 minutes. A closing line has the grammar of `V2/worker/schedules/session_merge.go:44`, in the title and the text of a pull request. The live labels of the board decide in each cycle which issue is public, as for each other issue. When GitHub does not answer, the cycle uses the facts that it has.
+- **In the fields of today:** such an issue has the title of its pull request, an empty description, the events "pull request" and "merged", and the state of its pull request: a draft is Working, an open one is In review, a merged one is Shipped. An issue whose pull requests all closed with no merge is absent. The issue joins the counts, the lists, the burn-up and the shipped issues of each week. It joins no mean of hours or of review rounds, no first-pass rate and no token measure, because a session PR often has no model review and no issue time. While those series are old, the notice says so with fixed words and one date.
+- **Two PRs:** the reader with its switch off, and then the state bucket, the network rule to `api.github.com` and the switch.
+- **Done when:** the publish rule has the same tests for this source, and a withheld issue is absent also when a public PR names it; a test puts a marker word into the title, the description and a comment of the board issue, and no object holds it; the means of the hours and the rounds are the same with and without these issues; an issue that v1 delivered keeps its v1 form; the validator and the page code of the site at the production pin accept each object; a failed read of GitHub changes no issue and fails no cycle; after the switch `verify-rollout.mjs` passes, and the newest event is less than one hour old while sessions merge.
+- **Depends on:** P01, P02. P03 lands before the switch. **Size:** medium. **Gated:** none after Joe's answer. **Revert:** the switch goes back, and the story of v1 stands again.
+
+#### P18. Mark the origin of an issue
+- **Problem:** A page cannot count the work of the factory and the work of sessions apart.
+- **Goal:** Each issue of the story says whether the factory or a session delivered it.
+- **Changes:** The public schema gets one field, the origin of an issue. GitHub shows the author of a pull request, so the field is a fact of GitHub. New series for the pages of the fit: the shipped issues of each week by origin, and the hours from the opening of a pull request to its merge.
+- **Done when:** the site learned the field first (S44 of phase 3), and `jomcgi.dev` runs that site; an older site is named in the rollback rule of the flags.
+- **Depends on:** P15, S44, the second promotion of `jomcgi.dev`. **Size:** small. **Gated:** none.
 
 #### P16. Add the merge times that v1 missed
 - **Problem:** The PRs that landed after the pause have no merge time.
@@ -464,19 +476,28 @@ flowchart LR
 - **Done when:** a security review has read real samples in private; a text with a secret, an e-mail address or a user ID never gets out; the transcript is never read.
 - **Depends on:** question 2 of section 8, P13. It must land before HOME-2520 deletes files. **Size:** medium. **Gated:** Joe's answer. **Marks:** migration, grant.
 
-**First useful result:** P01, P02, P03, P06, P07, P08, P11, P15, P12. P04, P05, P10 and P16 can go beside them.
+**First useful result:** P01, P02, P03 and P15. P04, P05, P10 and P16 can go beside them. P06 to P14 add the work items of v2.
 
 ### The order after the decision
 
-The work is where the sessions are, so the session part of the projection comes first:
+The work is where the sessions are, and GitHub shows it. So the session work comes first, in the publisher:
 
 1. Track 1, P01 to P04. They hold under each answer.
-2. P06 and P07. The table of P07 has the column `origin` from its first migration, with the values `work_item` and `session`. A `session` row has no atespace, and a `work_item` row has the one allowed atespace.
-3. The session part of P08. The pass reads the board and the merged PRs that close a `HOME` issue.
-4. P11 and P15, and then P12. The story is then current.
-5. P09, and then the work item part of P08: the pass reads the work items from the grants and the intents. P13 and P14 follow. This part can wait until factory v2 delivers work items again.
+2. P15: the reader of GitHub, and then its switch. The story is then current on `jomcgi.dev`, with the site of today.
+3. After the second promotion of `jomcgi.dev`: S44 of phase 3, and then P18.
+4. P06 to P14, the work items of v2. This part waits until factory v2 delivers work items again. Since 15 December it merged none.
 
-The first slice of S44 (the site keeps its last good story) lands before the publisher writes the field `origin`.
+**Why the publisher reads GitHub itself.** The research pass put the session work into the projection of v2. The delivery owner moved it on 2026-12-26, for these reasons:
+
+| | A pass of the v2 worker fills a table | The publisher reads GitHub |
+| --- | --- | --- |
+| Changes | A login, a migration, two routes, a worker pass and a second connection of the publisher: six pull requests in three projects | One reader in the publisher and three values of its chart |
+| A fault | A fault of the worker can stop the review of each pull request | A fault stops the story, and the last story stays |
+| Private text | The table can hold the row of a withheld issue | The facts are public before the publisher reads them |
+| Credential | The token of the worker | None. One job of the cluster already reads the same API with no credential (`projects/hindsight/resources/bindings.py`) |
+| The site | The same | The same: the fields of today are enough for the first slice |
+
+The publisher stays a reader: it gets one more source and one private bucket for the facts that it read. The library of the charts has both parts: an egress peer with one exact host name, and a bucket with its own key.
 
 ## 8. What only Joe can decide
 
@@ -520,4 +541,6 @@ Why it is Joe's: the decision for v1 was about another kind of text (section 6).
 | How Codex and Claude count cached input in `usage.json` | The code copies the numbers of the CLI (`V2/turn-agent/runner.go:593-632`). I inferred the meaning |
 | The SQL of section 4 | I did not run it. It is a sketch |
 | P01 and P02 against live PostgreSQL | Their tests use SQLite. The branch `t3/storyboard-one-source` has both, with hosted tests |
+| That 60 requests each hour are enough for a caller of GitHub with no credential | The limit counts for one address, and other callers of the cluster share it. The publisher asks at most four times each hour after its first fill |
+| That the site at the production pin shows an issue with no opening event | P15 checks the validator and reads the page code of that commit. The pages need a look after the switch |
 | The intervals under load | The 44 minutes are the sum of the schedules. The 9 minutes are from `SB/README.md:203-212` |
