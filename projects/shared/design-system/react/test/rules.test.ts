@@ -121,6 +121,7 @@ test("the style is one block of the kit, and no rule of its own", () => {
       ...["chart-hbars", "chart-multiples", "chart-paired", "scrub"],
       ...["motion", "button", "steps", "rows", "row-link", "sheet"],
       ...["table", "units"],
+      ...["flow", "key", "table-bars"],
     ],
   ]);
   expect(ownRules(css)).toBe("");

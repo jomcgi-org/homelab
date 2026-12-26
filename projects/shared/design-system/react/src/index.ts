@@ -24,3 +24,19 @@ export {
   type UnitPlotProps,
   type UnitState,
 } from "./UnitPlot.tsx";
+export {
+  Flow,
+  type FlowEdge,
+  type FlowGroup,
+  type FlowNode,
+  type FlowPath,
+} from "./Flow.tsx";
+export { Key, type KeyRow } from "./Key.tsx";
+export {
+  Table,
+  type TableColumn,
+  type TableOrder,
+  type TableProps,
+  type TableRow,
+  type TableText,
+} from "./Table.tsx";

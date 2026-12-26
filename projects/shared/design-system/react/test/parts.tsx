@@ -24,6 +24,11 @@ import {
   type UnitPlotProps,
   useDraw,
   useMarks,
+  Flow,
+  Key,
+  Table,
+  type TableOrder,
+  type TableText,
 } from "../src/index.ts";
 import type { StateKey } from "../src/states.ts";
 import { UNIT_STATES, unitItems } from "../../kit/test/units-page.mjs";
@@ -690,3 +695,330 @@ export const ReactSheet = (more: Partial<SheetProps>) => (
     </div>
   </Sheet>
 );
+
+/** A flow with a boundary and a key, in the markup of the kit and as React. */
+export const FLOW_MARKUP =
+  '<ol class="flow">' +
+  '<li class="node"><span class="node-name">Tracker</span></li>' +
+  '<li class="edge"><span>starts</span></li>' +
+  '<li class="group" aria-label="Sandbox"><ol>' +
+  '<li class="node"><span class="node-no">1</span><span class="node-name">Coder</span></li>' +
+  '<li class="edge"><span>pushes through</span></li>' +
+  '<li class="node" data-role="focal"><span class="node-no">2</span><span class="node-name">Push guard</span><span class="node-note">new: scans the diff</span></li>' +
+  "</ol></li>" +
+  '<li class="edge"><span>opens</span></li>' +
+  '<li class="node"><span class="node-no">3</span><span class="node-name">Pull request</span></li>' +
+  '<li class="edge"><span>enters</span></li>' +
+  '<li class="node"><span class="node-name">Merge queue</span></li>' +
+  '<li class="edge"><span>rolls out</span></li>' +
+  '<li class="node" data-role="future"><span class="node-no">4</span><span class="node-name">Rollback</span><span class="node-note">planned</span></li>' +
+  "</ol>";
+export const ReactFlow = () => (
+  <Flow
+    parts={[
+      { name: "Tracker" },
+      { verb: "starts" },
+      {
+        label: "Sandbox",
+        parts: [
+          { no: 1, name: "Coder" },
+          { verb: "pushes through" },
+          {
+            no: 2,
+            name: "Push guard",
+            note: "new: scans the diff",
+            role: "focal",
+          },
+        ],
+      },
+      { verb: "opens" },
+      { no: 3, name: "Pull request" },
+      { verb: "enters" },
+      { name: "Merge queue" },
+      { verb: "rolls out" },
+      { no: 4, name: "Rollback", note: "planned", role: "future" },
+    ]}
+  />
+);
+
+export const KEY_MARKUP =
+  '<table class="key"><thead><tr><th scope="col">Key</th><th scope="col">Part</th></tr></thead><tbody>' +
+  [
+    "<b>Coder.</b> Writes the change in a sandbox of its own.",
+    '<b>Push guard.</b> Blocks a diff that holds a secret, as <a href="#rules">its rules</a> say.',
+    "<b>Pull request.</b> Has the checks and the review of the change.",
+    "<b>Rollback.</b> Takes a bad change back.",
+  ]
+    .map(
+      (part, i) =>
+        `<tr><th scope="row"><span class="node-no">${i + 1}</span></th><td class="prose">${part}</td></tr>`,
+    )
+    .join("") +
+  "</tbody></table>";
+export const ReactKey = () => (
+  <Key
+    rows={[
+      {
+        no: 1,
+        part: (
+          <>
+            <b>Coder.</b> Writes the change in a sandbox of its own.
+          </>
+        ),
+      },
+      {
+        no: 2,
+        part: (
+          <>
+            <b>Push guard.</b> Blocks a diff that holds a secret, as{" "}
+            <a href="#rules">its rules</a> say.
+          </>
+        ),
+      },
+      {
+        no: 3,
+        part: (
+          <>
+            <b>Pull request.</b> Has the checks and the review of the change.
+          </>
+        ),
+      },
+      {
+        no: 4,
+        part: (
+          <>
+            <b>Rollback.</b> Takes a bad change back.
+          </>
+        ),
+      },
+    ]}
+  />
+);
+
+const boxMarkup = (name: string, attributes: string, inside: string) =>
+  `<div class="table-wrap" tabindex="0" role="region" aria-label="${name}"><table ${attributes}>${inside}</table></div>`;
+
+const PLAIN_MARKUP = boxMarkup(
+  "Three machines",
+  'class="table"',
+  "<caption>What each machine has</caption>" +
+    '<thead><tr><th scope="col">Machine</th><th scope="col" class="num">Cores</th><th scope="col" class="num">Memory</th><th scope="col">Work</th></tr></thead><tbody>' +
+    '<tr><th scope="row"><a href="#one">One</a></th><td class="num">16</td><td class="num">1,024 GB</td><td class="prose">Runs the database and each service that writes to it</td></tr>' +
+    '<tr data-focal=""><th scope="row"><a href="#two">Two</a></th><td class="num">32</td><td class="num">128 GB</td><td class="prose">Runs the sandboxes</td></tr>' +
+    '<tr><th scope="row"><a href="#three">Three</a></th><td class="num"><a href="#cores">8</a></td><td class="num">64 GB</td><td class="prose">Waits for <a href="#work">more work</a></td></tr></tbody>',
+);
+const ReactPlain = () => (
+  <Table
+    label="Three machines"
+    caption="What each machine has"
+    columns={[
+      { head: "Machine" },
+      { head: "Cores", kind: "number" },
+      { head: "Memory", kind: "number" },
+      { head: "Work", kind: "prose" },
+    ]}
+    rows={[
+      {
+        cells: [
+          <a href="#one">One</a>,
+          16,
+          "1,024 GB",
+          "Runs the database and each service that writes to it",
+        ],
+      },
+      {
+        cells: [<a href="#two">Two</a>, 32, "128 GB", "Runs the sandboxes"],
+        focal: true,
+      },
+      {
+        cells: [
+          <a href="#three">Three</a>,
+          <a href="#cores">8</a>,
+          "64 GB",
+          <>
+            Waits for <a href="#work">more work</a>
+          </>,
+        ],
+      },
+    ]}
+  />
+);
+
+const STACK_MARKUP = boxMarkup(
+  "Two rules",
+  'class="table stack"',
+  '<thead><tr><th scope="col">Rule</th><th scope="col">State</th><th scope="col" class="num">Faults</th><th scope="col">Why it is there</th></tr></thead><tbody>' +
+    '<tr><th scope="row">No secret in a diff</th><td data-label="State"><span class="state" data-state="shipped">Shipped</span></td><td class="num" data-label="Faults">0</td><td class="prose" data-label="Why">A secret in a public place is lost at once.</td></tr>' +
+    '<tr><th scope="row">A review for each head</th><td data-label="State"><span class="state" data-state="review">In review</span></td><td class="num" data-label="Faults">12</td><td class="prose" data-label="Why">A new push can hold <a href="#fault">a new fault</a>.</td></tr></tbody>',
+);
+const ReactStack = () => (
+  <Table
+    stack
+    label="Two rules"
+    columns={[
+      { head: "Rule" },
+      { head: "State", label: "State" },
+      { head: "Faults", label: "Faults", kind: "number" },
+      { head: "Why it is there", label: "Why", kind: "prose" },
+    ]}
+    rows={[
+      {
+        cells: [
+          "No secret in a diff",
+          <State state="shipped" />,
+          "0",
+          "A secret in a public place is lost at once.",
+        ],
+      },
+      {
+        cells: [
+          "A review for each head",
+          <State state="review" />,
+          "12",
+          <>
+            A new push can hold <a href="#fault">a new fault</a>.
+          </>,
+        ],
+      },
+    ]}
+  />
+);
+
+/** Rows with equal numbers, a zero, words in the place of a number, and names
+ * that hold a number. The order is the sort by the first number. */
+const WORK: [name: string, merged: string, share: string, wait: string][] = [
+  ["Job 10", "1,204", "61.5%", "no data"],
+  ["Deps", "317", "16.2%", "7"],
+  ["Job 9", "317", "16.2%", "2.5"],
+  ["Conflicts on the one lock file", "118", "none", "41"],
+  ["a/path/with/no/space.test.mjs", "0", "−3%", "7"],
+];
+const HEADS = ["Work", "Merged PRs", "Share", "Median wait"];
+const LINKED = "Deps";
+const numbersMarkup = (
+  attributes: string,
+  focal: number,
+  sort: string,
+  rows = WORK,
+) =>
+  boxMarkup(
+    "Kinds of work",
+    `class="table" ${attributes}`,
+    `<thead><tr><th scope="col">${HEADS[0]}</th><th scope="col" class="num" data-bar=""${sort}>${HEADS[1]}</th><th scope="col" class="num">${HEADS[2]}</th><th scope="col" class="num" data-bar="">${HEADS[3]}</th></tr></thead><tbody>${rows
+      .map(
+        ([name, ...cells], i) =>
+          `<tr${i === focal ? ' data-focal=""' : ""}><th scope="row">${name === LINKED ? `<a href="#deps">${name}</a>` : name}</th>${cells.map((cell) => `<td class="num">${cell}</td>`).join("")}</tr>`,
+      )
+      .join("")}</tbody>`,
+  );
+const Numbers = ({
+  focal,
+  sort,
+  rows = WORK,
+}: {
+  focal?: number;
+  sort?: true | TableOrder;
+  rows?: typeof WORK;
+}) => (
+  <Table
+    label="Kinds of work"
+    columns={[
+      { head: "Work" },
+      { head: "Merged PRs", kind: "number", bar: true },
+      { head: "Share", kind: "number" },
+      { head: "Median wait", kind: "number", bar: true },
+    ]}
+    rows={rows.map(([name, ...cells], i) => ({
+      cells: [
+        name === LINKED
+          ? {
+              text: name,
+              show: (text: string): React.ReactNode => (
+                <a href="#deps">{text}</a>
+              ),
+            }
+          : name,
+        ...cells,
+      ] satisfies TableText[],
+      focal: i === focal,
+    }))}
+    sort={sort}
+  />
+);
+/** More rows than a draw has animations. */
+const LONG = Array.from({ length: 120 }, (_, i): (typeof WORK)[number] => [
+  `Row ${i + 1}`,
+  String(20 + ((i * 7) % 23)),
+  "1%",
+  String(i),
+]);
+
+/** What a figure of the tests holds: the plain markup, before the script of the
+ * kit, and the same as React. */
+export const TABLE_SCENES = {
+  flow: {
+    markup: FLOW_MARKUP + KEY_MARKUP,
+    part: (
+      <>
+        <ReactFlow />
+        <ReactKey />
+      </>
+    ),
+  },
+  plain: { markup: PLAIN_MARKUP, part: <ReactPlain /> },
+  stack: { markup: STACK_MARKUP, part: <ReactStack /> },
+  focal: {
+    markup: numbersMarkup(
+      'data-bars="" data-sort=""',
+      3,
+      ' aria-sort="descending"',
+    ),
+    part: <Numbers focal={3} sort={{ column: 1, order: "descending" }} />,
+  },
+  bars: { markup: numbersMarkup('data-bars=""', -1, ""), part: <Numbers /> },
+  sort: {
+    markup: numbersMarkup('data-bars="" data-sort=""', -1, ""),
+    part: <Numbers sort />,
+  },
+  long: {
+    markup: numbersMarkup('data-bars=""', -1, "", LONG),
+    part: <Numbers rows={LONG} />,
+  },
+  fault: {
+    markup: numbersMarkup('data-bars=""', -1, "", [
+      ["One", "3", "1%", "no data"],
+      ["Two", "−4", "2%", "none"],
+    ]),
+    part: (
+      <Numbers
+        rows={[
+          ["One", "3", "1%", "no data"],
+          ["Two", "−4", "2%", "none"],
+        ]}
+      />
+    ),
+  },
+};
+export interface TableSceneProps {
+  scene: keyof typeof TABLE_SCENES;
+  level?: SceneProps["level"];
+  /** The figure starts under the first screen. */
+  below?: boolean;
+}
+const TABLE_CLAIM = "One lock file holds up the work";
+const TABLE_SOURCE = "Source: planted";
+export const TableScene = ({ scene, level, below }: TableSceneProps) => (
+  <Page motion={level}>
+    {below && <div className="room" />}
+    <Section title="The work" fact="one week">
+      <Figure claim={TABLE_CLAIM} source={TABLE_SOURCE}>
+        {TABLE_SCENES[scene].part}
+      </Figure>
+    </Section>
+    {below && <div className="room" />}
+  </Page>
+);
+export const tableSceneMarkup = ({ scene, below }: TableSceneProps) => {
+  const room = below ? '<div class="room"></div>' : "";
+  return `<div class="page">${room}<section class="section"><div class="section-head"><h2>The work</h2><span class="head-fact">one week</span></div><div class="section-body">${figureMarkup(TABLE_CLAIM, TABLE_SCENES[scene].markup, TABLE_SOURCE)}</div></section>${room}</div>`;
+};
