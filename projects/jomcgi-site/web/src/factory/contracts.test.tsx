@@ -17,7 +17,7 @@ const pages = [
     "/factory/sessions/demo-build",
     "Session 1: Remember the saved reading list",
   ],
-  ["/factory/work", "Work"],
+  ["/factory/work", "Work in progress 3"],
   ["/factory/metrics", "Metrics"],
 ];
 

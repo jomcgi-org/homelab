@@ -37,6 +37,12 @@ const PAGES = [
   factory("/factory/goals/reading-list", ".floor-key a"),
   factory("/factory/issues/DEMO-101", "ol.timeline"),
   factory("/factory/sessions/demo-build", "ol.turns"),
+  factory("/factory/work", ".work-row .state"),
+  {
+    ...factory("/factory/work", "dialog[open] ol.timeline"),
+    name: "/factory/work with DEMO-104 in the sheet",
+    press: '.work-row > a[href$="/DEMO-104"]',
+  },
   { path: "/homelab", now: NOW },
   { path: "/llm-leaderboard", now: NOW },
   {

@@ -89,10 +89,10 @@ test("each state has its own mark, in the look of the kit", async () => {
   for (const width of [390, 1360]) {
     const labels = await look(
       "/factory/work",
-      { width, shows: ".records .state" },
+      { width, shows: ".work-row .state" },
       () => {
         const title = getComputedStyle(document.querySelector("h1")).color;
-        return [...document.querySelectorAll(".records .state")].map(
+        return [...document.querySelectorAll(".work-row .state")].map(
           (label) => {
             const word = getComputedStyle(label);
             const mark = getComputedStyle(label, "::before");
@@ -125,16 +125,16 @@ test("each state has its own mark, in the look of the kit", async () => {
 test("the marks of a list share one left edge", async () => {
   const { rows, short } = await look(
     "/factory/work",
-    { width: 1360, shows: ".records .state" },
+    { width: 1360, shows: ".work-row .state" },
     () => {
       const edges = () =>
-        [...document.querySelectorAll(".records li")].map((row) => [
+        [...document.querySelectorAll(".work-row")].map((row) => [
           row.querySelector("time").textContent,
           row.querySelector(".state").getBoundingClientRect().left,
         ]);
       const rows = edges();
       // The fixture has one project, so one row gets a shorter name.
-      document.querySelector(".record-parent").textContent = "Project: Short";
+      document.querySelector(".work-beside").textContent = "Short";
       return { rows, short: edges() };
     },
   );

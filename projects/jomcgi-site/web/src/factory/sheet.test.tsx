@@ -39,7 +39,7 @@ beforeEach(() => window.history.replaceState(null, "", "/factory"));
 it("opens an issue over the list, and Back gives the list and the focus back", async () => {
   const { anchor, container } = await openIssue(
     list,
-    "DEMO-102: Review the empty reading list",
+    /DEMO-102 ?Review the empty reading list/,
     "Review the empty reading list",
   );
   expect(address()).toBe("/factory/issues/DEMO-102");
@@ -59,7 +59,7 @@ it("opens an issue over the list, and Back gives the list and the focus back", a
 it("goes through the list that the reader came from, in one step of the history", async () => {
   await openIssue(
     list,
-    "DEMO-102: Review the empty reading list",
+    /DEMO-102 ?Review the empty reading list/,
     "Review the empty reading list",
   );
   const entries = window.history.length;
@@ -75,8 +75,8 @@ it("goes through the list that the reader came from, in one step of the history"
   expect(button("Next").getAttribute("aria-disabled")).toBe("true");
   expect(window.history.length).toBe(entries);
   // The page marks the issue that the sheet has, and takes the focus there.
-  const row = document.querySelector("li[data-current]")!;
-  expect(row.getAttribute("data-select")).toBe("DEMO-104");
+  const row = document.querySelector(".work-row[aria-current]")!;
+  expect(row.textContent).toContain("DEMO-104");
   await back();
   expect(address()).toBe(list);
   expect(document.activeElement).toBe(row.querySelector("a"));
@@ -99,7 +99,7 @@ it("opens over the Overview, and goes through the list around the link", async (
 it("gives the page of the issue after a reload", async () => {
   const { unmount } = await openIssue(
     list,
-    "DEMO-102: Review the empty reading list",
+    /DEMO-102 ?Review the empty reading list/,
     "Review the empty reading list",
   );
   unmount();
@@ -114,7 +114,7 @@ it("gives the page of the issue after a reload", async () => {
 });
 
 it("has the words of the page in the sheet, with names of its own", async () => {
-  await openIssue(list, /^DEMO-104: /, "Open a saved reading list");
+  await openIssue(list, /DEMO-104/, "Open a saved reading list");
   await screen.findByText("28 turns");
   const inSheet = document.querySelector(".issue-sheet")!.textContent;
   for (const { id } of document.querySelectorAll(".issue-sheet [id]"))
@@ -134,7 +134,7 @@ it("has the words of the page in the sheet, with names of its own", async () => 
 });
 
 it("leaves the sheet for a session, and each way back gives the sheet", async () => {
-  await openIssue(list, /^DEMO-104: /, "Open a saved reading list");
+  await openIssue(list, /DEMO-104/, "Open a saved reading list");
   const transcript = "Open the transcript of Session 1";
   fireEvent.click(screen.getByRole("link", { name: transcript }));
   const session = {
@@ -167,7 +167,7 @@ it("leaves a click with a modifier key to the browser", async () => {
   mockFiles();
   window.history.replaceState(null, "", list);
   render(<App />);
-  const link = await screen.findByRole("link", { name: /^DEMO-102: / });
+  const link = await screen.findByRole("link", { name: /DEMO-102/ });
   const push = vi.spyOn(window.history, "pushState");
   link.addEventListener("click", (event) => event.preventDefault());
   fireEvent.click(link, { ctrlKey: true });
