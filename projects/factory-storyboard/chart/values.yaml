@@ -61,6 +61,15 @@ workloads:
             name: factory-itsaplan-agent-factory-storyboard
             key: apiKey
             optional: true
+# The pull requests that GitHub shows to everyone (HOME-2723). enabled adds the
+# settings, the private bucket storyboard-state and one egress rule to
+# api.github.com:443. The requests have no credential.
+githubSource:
+  enabled: true
+  repository: jomcgi-org/homelab
+  # Only pull requests of these logins can put a title into the story.
+  authors: [jomcgi, "jomcgi-factory[bot]"]
+  since: "2026-12-01"
 narrative:
   harnessDigest: ""
   relayURL: ""

@@ -31,9 +31,9 @@ The story carries its headline, narrative, goal chapters and progress,
 named stats, chart series, work in progress and recently shipped issues.
 The reader shows a non-empty `notice` on every factory page. When the newest
 event is more than 48 hours older than the snapshot, the publisher writes a
-fixed notice with the UTC date of that event, and an empty one otherwise. With
-the [GitHub source](#github-pull-requests) on, a second fixed notice gives the
-date of the review, speed and token charts when only they are old.
+fixed notice with the UTC date of that event, and an empty one otherwise. A
+second fixed notice gives the date of the review, speed and token charts when
+only they are old.
 The story's optional `issues` index lists every published issue with its
 goal, title, state and the times it opened, merged and last changed. A
 reader lists and counts issues from it without reading each issue object
@@ -103,13 +103,15 @@ fixtures at those paths in development and tests; production builds contain none
 
 The factory-storyboard CronJob runs in the factory namespace every five
 minutes. Its ServiceAccount uses the read-only connector database login and
-a Garage read-write claim for `factory-public`. The publisher reads the last
+Garage read-write claims for `factory-public` and for the private bucket
+`storyboard-state`. The publisher reads the last
 manifest and lists the objects, so it writes only the objects that this
 manifest or the bucket lacks, and the objects that it repairs (below). The
 same list shows it which objects can
 expire. Its root filesystem is read-only, and the secret scan writes its
 input files to a 256 MiB `/tmp` emptyDir.
-Its egress allows only factory-db, the itsaplan API and Garage. No
+Its egress allows only factory-db, the itsaplan API, Garage and
+`api.github.com` on port 443. No
 storyboard pod can reach the kagent controller, because its trusted-proxy
 listener accepts unverified bearer tokens
 (`projects/factory/ARCHITECTURE.md` finding 5).
@@ -208,9 +210,9 @@ nothing to read fails. It writes nothing, and the last manifest stays:
 | A database error that names a view or a column | The cycle started before a migration applied, or the view is gone. To publish without `storyboard_run_usage`, set `PUBLISH_USAGE_STATS` to `"false"`. The other four views have no such switch: the cycle reads `storyboard_reviews` and `storyboard_pull_requests` also with `PUBLISH_REVIEW_DETAIL` off. For them, apply the migration or lower the chart pin. |
 | `the board has no issue of project HOME` | itsaplan gives an empty board, issues of other projects only, or archived issues only. |
 | `storyboard_delivery has no row of project HOME` | The view is empty, or it holds rows of other projects only. Repair the source, or lower the chart pin. |
-| A name that starts with `GITHUB_` or `STATE_` and the words `is not set` | The [GitHub source](#github-pull-requests) is on, and one of its settings is missing. |
-| `the store of the GitHub state` | The private bucket does not answer. Repair the bucket or its key. To publish without GitHub until then, turn the [GitHub source](#github-pull-requests) off. |
-| `the GitHub state github-pulls.json is not valid` | The state object is damaged. Delete `github-pulls.json` from the private bucket, and the fill starts again. To publish without GitHub, turn the source off. |
+| A name that starts with `GITHUB_` or `STATE_` and the words `is not set` | A setting of the [GitHub source](#github-pull-requests) is missing. A `STATE_` name is also missing until `garage-init` fills the key of the private bucket, which it does each ten minutes. |
+| `the store of the GitHub state` | The private bucket does not answer. Repair the bucket or its key. To publish without GitHub until then, set `githubSource.enabled: false` in `chart/values.yaml`. |
+| `the GitHub state github-pulls.json is not valid` | The state object is damaged. Delete `github-pulls.json` from the private bucket, and the fill starts again. To publish without GitHub, set `githubSource.enabled: false`. |
 
 The first cycle after the fault publishes again. The alert
 `CronJobNotSucceeding` fires when no cycle succeeds for about two hours. On a
@@ -411,12 +413,13 @@ the verifier lists no token series for `jomcgi.dev`.
 
 ## GitHub pull requests
 
-With `GITHUB_SOURCE: "true"`, the publisher also reads the pull requests that
-GitHub shows to everyone, and the story counts each public issue that one of
-them closes, whoever built it
+The publisher also reads the pull requests that GitHub shows to everyone, and
+the story counts each public issue that one of them closes, whoever built it
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2498#comment-38445)).
-The source is off. While it is off, the publisher sends no request to GitHub,
-and the story has the work of the connector only.
+`githubSource.enabled` in `chart/values.yaml` is the switch. It adds the
+settings below, the private bucket and the egress rule to `api.github.com`. With
+the switch off, the publisher sends no request to GitHub, and the story has the
+work of the connector only.
 
 ```mermaid
 flowchart LR
@@ -430,9 +433,10 @@ flowchart LR
 
 | Setting | Value |
 | --- | --- |
+| `GITHUB_SOURCE` | `"true"`. Any other value turns the source off. |
 | `GITHUB_REPOSITORY` | The repository, as `owner/name`. |
-| `GITHUB_AUTHORS` | The logins whose pull requests count, with commas. |
-| `GITHUB_SINCE` | The start of the source. It is the date of the first merge that counts and of the oldest change that the first fill reads. |
+| `GITHUB_AUTHORS` | The logins whose pull requests count, with commas: the owner and the factory bot. |
+| `GITHUB_SINCE` | The start of the source, 1 December 2026. It is the date of the first merge that counts and of the oldest change that the first fill reads. |
 | `STATE_BUCKET` and `STATE_AWS_*` | The private bucket and its key. The generated narrative uses the same bucket. |
 
 ### Which pull request counts
@@ -534,7 +538,8 @@ quotes the facts in a new SendMessage to the storyboard Agent, which uses the
 broker model relay. Deploy the updated connector before enabling generation.
 The scheduled writer records the input digest and attempt time in
 `narrative-attempt.json` in the private Garage bucket `storyboard-state` before dispatch.
-The enabled chart declares its read-write Garage claim. The publisher needs the
+The GitHub source uses the same bucket, and the chart declares the claim while
+one of the two is on. The publisher needs the
 claim credential before its first generated story. Each attempt
 requires changed facts and at least one hour since the previous attempt.
 The writer secret-scans candidate prose before accepting it. A valid answer supplies the headline and paragraphs for the story

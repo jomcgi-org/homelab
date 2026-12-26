@@ -24,6 +24,32 @@ def render(*options):
     return [d for d in yaml.safe_load_all(manifests) if d]
 
 
+def claims(docs):
+    label = "factory.jomcgi.dev/garage-claim"
+    return [
+        d["data"]
+        for d in docs
+        if d["kind"] == "ConfigMap" and label in d["metadata"].get("labels", {})
+    ]
+
+
+def container_of(docs):
+    (job,) = [d for d in docs if d["kind"] == "CronJob"]
+    (container,) = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
+    return container
+
+
+def outside(docs):
+    """Return each egress rule of the publisher that leaves the cluster."""
+    (policy,) = [
+        d["spec"]
+        for d in docs
+        if d["kind"] == "CiliumNetworkPolicy"
+        and d["metadata"]["name"] == "factory-storyboard"
+    ]
+    return [rule for rule in policy["egress"] if "toEndpoints" not in rule]
+
+
 def test_scheduled_writer():
     docs = render()
     assert sorted(
@@ -56,19 +82,15 @@ def test_scheduled_writer():
         "factory-itsaplan-agent-factory-storyboard",
         "factory-storyboard-db",
     }
-    (claim,) = [
-        d["data"]
-        for d in docs
-        if d["kind"] == "ConfigMap"
-        and d["metadata"].get("labels", {}).get("factory.jomcgi.dev/garage-claim")
-        == "true"
+    assert claims(docs) == [
+        {
+            "access": "readwrite",
+            "bucket": bucket,
+            "namespace": "factory",
+            "secretName": f"factory-storyboard-{bucket}-s3",
+        }
+        for bucket in ("factory-public", "storyboard-state")
     ]
-    assert claim == {
-        "access": "readwrite",
-        "bucket": "factory-public",
-        "namespace": "factory",
-        "secretName": "factory-storyboard-factory-public-s3",
-    }
     # The root filesystem stays read-only; the secret scan writes to /tmp.
     (container,) = pod["containers"]
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
@@ -91,6 +113,10 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
         "AWS_SECRET_ACCESS_KEY",
         "BUCKET",
         "DATABASE_URL",
+        "GITHUB_AUTHORS",
+        "GITHUB_REPOSITORY",
+        "GITHUB_SINCE",
+        "GITHUB_SOURCE",
         "ITSAPLAN_KEY",
         "ITSAPLAN_URL",
         "PUBLIC_PROJECT",
@@ -125,7 +151,8 @@ def test_no_pod_reaches_the_kagent_controller():
     # kagent's trusted-proxy listener (:8083) trusts unverified bearer JWTs
     # (projects/factory/ARCHITECTURE.md finding 5). Task history comes from
     # the connector's journal in factory-db, so the chart runs one pod whose
-    # default-deny egress allows only factory-db, itsaplan and Garage.
+    # default-deny egress allows only factory-db, itsaplan, Garage and
+    # api.github.com, and name lookups at CoreDNS.
     docs = render()
     workloads = [(d["kind"], d["metadata"]["name"]) for d in docs]
     assert [w for w in workloads if w[0] in WORKLOADS] == [
@@ -139,7 +166,9 @@ def test_no_pod_reaches_the_kagent_controller():
     assert policy["enableDefaultDeny"] == {"egress": True, "ingress": True}
     assert "ingress" not in policy
     peers = set()
-    for rule in policy["egress"]:
+    inside = [rule for rule in policy["egress"] if "toEndpoints" in rule]
+    assert len(policy["egress"]) == len(inside) + len(outside(docs))
+    for rule in inside:
         assert set(rule) == {"toEndpoints", "toPorts"}
         ports = [p["port"] for r in rule["toPorts"] for p in r["ports"]]
         for endpoint in rule["toEndpoints"]:
@@ -147,7 +176,79 @@ def test_no_pod_reaches_the_kagent_controller():
             peers.update(
                 (labels["k8s:io.kubernetes.pod.namespace"], port) for port in ports
             )
-    assert peers == {("factory-db", "5432"), ("factory", "3000"), ("garage", "3900")}
+    assert peers == {
+        ("factory-db", "5432"),
+        ("factory", "3000"),
+        ("garage", "3900"),
+        ("kube-system", "53"),
+    }
+
+
+def test_github_source():
+    docs = render()
+    container = container_of(docs)
+    env = {v["name"]: v.get("value") for v in container["env"]}
+    assert {name: env[name] for name in env if name.startswith("GITHUB_")} == {
+        "GITHUB_SOURCE": "true",
+        "GITHUB_REPOSITORY": "jomcgi-org/homelab",
+        "GITHUB_AUTHORS": "jomcgi,jomcgi-factory[bot]",
+        "GITHUB_SINCE": "2026-12-01",
+    }
+    # The pod gets the key of the private bucket under its own names, and no
+    # credential of GitHub.
+    state = {"name": "factory-storyboard-storyboard-state-s3"}
+    assert container["envFrom"] == [{"prefix": "STATE_", "secretRef": state}]
+    assert {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"} == {
+        "factory-storyboard-factory-public-s3",
+        state["name"],
+    }
+    # One host and one port leave the cluster.
+    assert outside(docs) == [
+        {
+            "toFQDNs": [{"matchName": "api.github.com"}],
+            "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        }
+    ]
+    # The narrative stays off: no agent URL, no token volume, no policy.
+    assert "STORYBOARD_AGENT_URL" not in env
+    assert "serviceAccountToken" not in yaml.safe_dump_all(docs)
+    assert not [d for d in docs if "invoke" in d["metadata"]["name"]]
+
+
+def test_argo_cd_leaves_the_garage_keys_alone():
+    # garage-init fills each Secret that Argo CD creates empty.
+    default = Path(__file__).parent.parent / "deploy/application.yaml"
+    app = yaml.safe_load(Path(os.getenv("APPLICATION_YAML", default)).read_text())
+    assert app["spec"]["ignoreDifferences"] == [
+        {"kind": "Secret", "name": claim["secretName"], "jsonPointers": ["/data"]}
+        for claim in claims(render())
+    ]
+
+
+def test_github_source_off_leaves_no_trace():
+    docs = render("--set", "githubSource.enabled=false")
+    container = container_of(docs)
+    assert not [v for v in container["env"] if v["name"].startswith("GITHUB_")]
+    assert "envFrom" not in container
+    assert [claim["bucket"] for claim in claims(docs)] == ["factory-public"]
+    assert outside(docs) == []
+    assert "api.github.com" not in yaml.safe_dump_all(docs)
+
+
+def test_narrative_and_github_share_one_bucket():
+    for github in ("true", "false"):
+        docs = render(
+            "--set",
+            "narrative.enabled=true",
+            "--set",
+            f"githubSource.enabled={github}",
+        )
+        assert [claim["bucket"] for claim in claims(docs)] == [
+            "factory-public",
+            "storyboard-state",
+        ]
+        assert len(container_of(docs)["envFrom"]) == 1
+        assert len(outside(docs)) == (github == "true")
 
 
 def test_narrative_agent():

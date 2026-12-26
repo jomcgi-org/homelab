@@ -3,18 +3,33 @@ kind: ServiceAccount
 metadata:
   name: factory-storyboard
 automountServiceAccountToken: false
-{{- if .Values.narrative.enabled }}
+{{- $state := or .Values.narrative.enabled .Values.githubSource.enabled }}
+{{- if $state }}
 {{- $_ := set .Values "buckets" (append .Values.buckets (dict "name" "storyboard-state" "access" "readwrite")) }}
+{{- end }}
+{{- if .Values.githubSource.enabled }}
+{{- $network := (index .Values.workloads "factory-storyboard").network }}
+{{- $_ := set $network "egress" (append $network.egress (dict "peer" "github-api" "fqdn" "api.github.com" "port" 443)) }}
 {{- end }}
 {{- range $doc := splitList "\n---" (include "factory-library.all" .) }}
 {{- if trim $doc }}
 {{- $resource := fromYaml $doc }}
 {{- if eq $resource.kind "CronJob" }}
 {{- $_ := set $resource.spec.jobTemplate.spec.template.spec "serviceAccountName" "factory-storyboard" }}
-{{- if $.Values.narrative.enabled }}
 {{- $pod := $resource.spec.jobTemplate.spec.template.spec }}
 {{- $container := first $pod.containers }}
+{{- if $state }}
 {{- $_ := set $container "envFrom" (append ($container.envFrom | default (list)) (dict "prefix" "STATE_" "secretRef" (dict "name" (printf "%s-storyboard-state-s3" $.Release.Name)))) }}
+{{- end }}
+{{- if $.Values.githubSource.enabled }}
+{{- $github := list
+  (dict "name" "GITHUB_SOURCE" "value" "true")
+  (dict "name" "GITHUB_REPOSITORY" "value" $.Values.githubSource.repository)
+  (dict "name" "GITHUB_AUTHORS" "value" (join "," $.Values.githubSource.authors))
+  (dict "name" "GITHUB_SINCE" "value" $.Values.githubSource.since) }}
+{{- $_ := set $container "env" (concat $container.env $github) }}
+{{- end }}
+{{- if $.Values.narrative.enabled }}
 {{- $_ := set $container "env" (append $container.env (dict "name" "STORYBOARD_AGENT_URL" "value" "http://factory-artifacts.factory.svc:8080/v1/storyboard/narrative")) }}
 {{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "invocation" "mountPath" "/var/run/storyboard" "readOnly" true)) }}
 {{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "invocation" "projected" (dict "sources" (list (dict "serviceAccountToken" (dict "audience" "factory-storyboard-narrative" "expirationSeconds" 600 "path" "token")))))) }}

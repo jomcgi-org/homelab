@@ -32,5 +32,8 @@ filegroup(
 
 exports_files(
     ["application.yaml"],
-    visibility = ["//projects/home-cluster/platform/network-policy:__pkg__"],
+    visibility = [
+        "//projects/factory-storyboard/chart:__pkg__",
+        "//projects/home-cluster/platform/network-policy:__pkg__",
+    ],
 )
