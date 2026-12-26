@@ -868,7 +868,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** The frame `ix/Fig.svelte`, the nine figures, their data files with a `claim()` each, `blog-content.mjs`, and S17 for the Haynes figure. Ship it in two parts: first the frame, the text size and the colours, then the draw and the answer.
 - **Done when:** a test calculates each claim from its data; no `/blog/125b-on-a-4090` line is left in `house-faults.json`; at most three hues, and none is a status colour; each of the nine figures has its table from the markdown; picture check.
 - **Depends on:** S51 for the second part, S54. **Size:** large. **Takes over:** S17. **Gated:** none.
-- **First part built:** HOME-2751, five commits on the branch `t3/site-post-figures-floor`, on the head of the blog branch. It gives the page the text floor, the touch height and the house colours, and it removes capitals that CSS makes. A chart draws its marks in an SVG that stretches and its labels are HTML, so a label is 14 px at each width. The subject of a title has the focal hue; three figures compare two named series and have the comparison hue too; each other mark is ink or the context grey. The memory marks of the first figure are ink, so one memory tier has one colour in the post. A hollow bar replaces each hatched bar. The drawing of one layer and the incident graph scroll sideways on a phone, each in a frame with a label that takes the focus. The list of house faults has 94 lines, down from 294: each of the 200 lines of this page went. The first commit holds the words of each figure, the key and both recordings, and later commits change none of them. Hosted tests: 66 of 66 pass. The design lead looked at the pictures at 390 and 1360 px, light and dark, and accepts the part. Not verified: a real phone, Safari, a screen reader. Left for the second part: the recording of the EmberVM post, and the drawing guide of the posts, which still asks for 11 px labels. It lands after the blog pull request. Rulings of the design lead: no word of the post, a figure, a key or a recording changes, and a label that is too wide wraps; the focal hue is for the thing that the title names, a second hue only when the title compares two named series, and no third hue and no pattern; a test holds the words of each figure, and it is committed before the first change. The claim, the source line, the tables, the draw and the answer wait for Joe's choice 5 of HOME-2734 and for S51.
+- **First part built:** HOME-2751, five commits on the branch `t3/site-post-figures-floor`, on the head of the blog branch. It gives the page the text floor, the touch height and the house colours, and it removes capitals that CSS makes. A chart draws its marks in an SVG that stretches and its labels are HTML, so a label is 14 px at each width. The subject of a title has the focal hue; three figures compare two named series and have the comparison hue too; each other mark is ink or the context grey. The memory marks of the first figure are ink, so one memory tier has one colour in the post. A hollow bar replaces each hatched bar. The drawing of one layer and the incident graph scroll sideways on a phone, each in a frame with a label that takes the focus. The list of house faults has 94 lines, down from 294: each of the 200 lines of this page went. The first commit holds the words of each figure, the key and both recordings, and later commits change none of them. Hosted tests: 66 of 66 pass. The design lead looked at the pictures at 390 and 1360 px, light and dark, and accepts the part. Not verified: a real phone, Safari, a screen reader. Left for the second part: the recording of the EmberVM post, and the drawing guide of the posts, which still asks for 11 px labels. The blog pull request merged at 17:53 UTC on 2026-12-26. The five commits then moved onto `main` with equal patches (head `23273e22c9`), and #11065 is a draft since 17:55 UTC. Rulings of the design lead: no word of the post, a figure, a key or a recording changes, and a label that is too wide wraps; the focal hue is for the thing that the title names, a second hue only when the title compares two named series, and no third hue and no pattern; a test holds the words of each figure, and it is committed before the first change. The claim, the source line, the tables, the draw and the answer wait for Joe's choice 5 of HOME-2734 and for S51.
 
 #### S56. Tell the walkthrough as one page
 - **Problem:** The deck breaks Back and Page Down, and the post does not say that its factory is gone.
@@ -1566,7 +1566,29 @@ the tabs, the focus after more rows, each move, and that the root page asks
 for two files only. The look found four points for later entries: the words
 of the field on Days and Names (S73), the place of the day in a row with no
 day (S72), and the head of a view under its tab and the width of a day tag
-(S77). S71 started at about 16:38 UTC on the same branch.
+(S77).
+
+S71 is built: one commit, head `7277950611`, hosted tests 4 of 4. It changes
+the page script and its test only. The address has the tab, the channel, the
+kind, the day and the id of a name. The entry of the history has the words
+of a search and the text of a name. A question is in neither, and the field
+now keeps a question apart from a search. Back and Forward show the same
+rows, open rows and place with no request, and the focus goes to the row
+that the reader came from. The page sends a day only in the form of a
+document id, and the id of a name only when the loaded names have it. The
+delivery owner read the whole change and each test. Limits that stay: a
+copied link of a name works for the first 100 names, and nothing moves at
+the row after Back, because the kit has no such move.
+
+S72, S73 and S74 started at about 17:58 UTC as three commits on the same
+branch. Rulings of that brief: a memory saved on request has the words
+"Saved on request" in the tag place of its row of Days; no row shows the id
+of a document; the question tab has `view=question` in the address, and
+Back and Forward send no question; the admin line on the scope says only
+what the tool reads and what a turn in an open channel reads; the words
+"the best first" need a proof in the repository; a row of the root page has
+no mark element; the row of the viewer in the Drift table of
+`docs/visuals.md` says what still differs and stays until the fonts load.
 
 | Entry | Work | Size |
 | --- | --- | --- |
