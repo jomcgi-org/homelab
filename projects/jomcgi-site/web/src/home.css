@@ -93,7 +93,7 @@ html:has(.home) {
   gap: 0.3rem 1.4rem;
   padding: 0 0.2rem;
   font-family: var(--font-family-home-code);
-  font-size: 0.72rem;
+  font-size: 0.875rem;
   color: var(--color-text-secondary);
 }
 .home .plate .meta {
@@ -101,6 +101,7 @@ html:has(.home) {
   flex-wrap: wrap;
   gap: 0.3rem 1.4rem;
   min-width: 0;
+  line-height: 1.275;
 }
 .home .plate .brand {
   color: var(--color-text-primary);
@@ -130,6 +131,7 @@ html:has(.home) {
 }
 /* The day/night switch uses the same raised cap as the keypad. */
 .home .plate .scheme {
+  position: relative;
   width: 1.9rem;
   height: 1.9rem;
   border-radius: 50%;
@@ -138,6 +140,15 @@ html:has(.home) {
   color: var(--color-text-secondary);
   box-shadow: 0 2px 0 var(--home-edge);
   align-self: center;
+}
+/* The tap area is 44px, and the drawn disc keeps its size. */
+.home .plate .scheme::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 2.75rem;
+  height: 2.75rem;
+  transform: translate(-50%, -50%);
 }
 .home .plate .scheme:hover {
   color: var(--color-text-primary);
@@ -335,7 +346,7 @@ html:has(.home) {
 }
 .home .key .legend {
   font-family: var(--font-family-home-code);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   color: var(--color-text-secondary);
   letter-spacing: 0.01em;
   text-align: center;
@@ -405,7 +416,7 @@ html:has(.home) {
 }
 .home .writing .lab {
   font-family: var(--font-family-home-code);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   color: var(--color-text-secondary);
   letter-spacing: 0.02em;
 }
@@ -419,7 +430,8 @@ html:has(.home) {
 }
 .home .writing time {
   font-family: var(--font-family-home-code);
-  font-size: 0.7rem;
+  font-size: 0.875rem;
+  line-height: 1.25;
   color: var(--color-text-secondary);
 }
 .home .writing span {
@@ -442,7 +454,8 @@ html:has(.home) {
   gap: 0.4rem 1.4rem;
   padding: 0.2rem 0.2rem 0;
   font-family: var(--font-family-home-code);
-  font-size: 0.72rem;
+  font-size: 0.875rem;
+  line-height: 1.275;
   color: var(--color-text-secondary);
 }
 .home .foot .links,
@@ -537,7 +550,8 @@ html:has(.home) {
     min-width: 8.7rem;
     max-width: 14rem;
     grid-template-columns: repeat(3, 1fr);
-    grid-template-rows: repeat(3, minmax(0, 1fr));
+    /* A row is never lower than its key, so two lines of legend have room. */
+    grid-template-rows: repeat(3, minmax(min-content, 1fr));
     /* Match portrait height while keeping the keypad above its minimum. */
     height: 14rem;
     height: min(100cqh, max(13rem, min((100cqw - 9.6rem) * 4 / 3, 24rem)));
@@ -546,34 +560,43 @@ html:has(.home) {
     align-content: stretch;
     align-items: center;
     gap: 0.55rem 0.2rem;
-    padding: 0.1rem 0 0;
+    padding: 0.1rem 0 0 0.2rem;
   }
+  /* A legend can be wider than its column. It then hangs over by the same
+   * amount on each side, so it stays clear of the portrait and of its
+   * neighbour. */
   .home .key {
     gap: 0.3rem;
+    justify-content: center;
   }
   .home .key .cap {
     width: 2.5rem;
     height: 2.5rem;
   }
-  /* Legends are the only label on a touch screen, so they stay 12px. */
+  /* Legends are the only label on a touch screen. They have the 14px of the
+   * other text, with tighter tracking to fit the narrow keypad. */
   .home .key .legend {
-    font-size: 0.75rem;
-    letter-spacing: 0;
+    font-size: 0.875rem;
+    letter-spacing: -0.03em;
   }
   /* On phones, the footer blog link leads to the latest posts. */
   .home .writing {
     display: none;
   }
 
-  /* The footer links are small text. Each gets a touch area about 44px tall
-   * without changing how the row looks. The row gap keeps the areas of links
-   * on neighbouring rows from overlapping. */
+  /* Each footer link gets a touch area of 44px or more in both directions,
+   * without changing how the row looks. The gaps keep the areas of
+   * neighbouring links from overlapping. */
   .home .foot {
-    row-gap: 0.9rem;
+    row-gap: 1.6rem;
   }
-  .home .foot .links,
+  .home .foot .links {
+    gap: 1.6rem 0.75rem;
+  }
+  /* "cv" and "blog" are narrower than their touch areas, also in a narrow
+   * code font, so this gap is wider. */
   .home .foot nav {
-    row-gap: 0.9rem;
+    gap: 1.6rem 1.5rem;
   }
   .home .foot a {
     position: relative;
@@ -581,7 +604,11 @@ html:has(.home) {
   .home .foot a::after {
     content: "";
     position: absolute;
-    inset: -0.45rem -0.5rem;
+    /* The underline is a border, so the middle of the link is 0.5px lower. */
+    inset: calc(50% + 0.5px) auto auto 50%;
+    width: max(100%, 2.75rem);
+    height: 2.75rem;
+    transform: translate(-50%, -50%);
   }
 
   /* Use a finer grille for the smaller portrait. */
@@ -605,12 +632,13 @@ html:has(.home) {
       flex-wrap: wrap;
     }
   }
-  /* A tall deck stacks the portrait above the keypad. The 12.8rem offset
-     equals the side-by-side 9.6rem width times 4/3, preserving size at the flip. */
+  /* A tall deck stacks the portrait above the keypad. The 12.1rem offset is
+     the keypad and the gap of 0.8rem. The side-by-side 9.6rem width times 4/3
+     is 12.8rem, so the portrait changes by 0.7rem at the flip. */
   @container deck (max-aspect-ratio: 3 / 4) {
     .home .portrait {
       width: 100%;
-      height: calc(100cqh - 12.8rem);
+      height: calc(100cqh - 12.1rem);
       aspect-ratio: auto;
     }
     .home .print {
@@ -623,14 +651,16 @@ html:has(.home) {
       flex: none;
       width: 100%;
       max-width: none;
-      height: 12rem;
+      height: 11.3rem;
+      padding-left: 0;
     }
     .home .key .cap {
       width: 2.7rem;
       height: 2.7rem;
     }
     .home .key .legend {
-      font-size: 0.75rem;
+      font-size: 0.875rem;
+      letter-spacing: 0;
     }
   }
   /* Phones keep the name readout, so its height can fit wrapped text. */
