@@ -79,6 +79,15 @@ afterAll(async () => {
 
 export type Theme = "light" | "dark";
 
+type OpenedPage = Awaited<ReturnType<(typeof browser)["newPage"]>>;
+/** Loads each font that the style of the page names. `document.fonts.ready`
+ * waits only for the fonts of the text that the page has now. A page that opens
+ * empty has none, and then its first drawing is in a fallback font. */
+export const fontsOf = (page: OpenedPage) =>
+  page.evaluate(async () => {
+    await Promise.all([...document.fonts].map((face) => face.load()));
+  });
+
 /** Opens a page and waits for its fonts. With `motion`, the reader does not ask
  * for less motion. With `now`, the clock of the page has that time and stands
  * still, and only the test moves it. */
@@ -117,7 +126,7 @@ export async function openPage(
   });
   const page = await context.newPage();
   await page.goto("http://parts.test/");
-  await page.evaluate(() => document.fonts.ready.then(() => {}));
+  await fontsOf(page);
   return page;
 }
 
