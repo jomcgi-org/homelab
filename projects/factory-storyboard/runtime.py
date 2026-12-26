@@ -12,15 +12,12 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from brief import brief_text, review_findings
 from connector_source import (
+    check_views,
     delivery,
-    messages_view_ready,
     pull_requests,
     reviews,
-    reviews_view_ready,
-    revert_column_ready,
     run_usage,
     session_messages,
-    usage_view_ready,
 )
 from delivery_stats import delivery_statistics
 from publisher import gitleaks, public_issue, public_texts, public_turns, publish
@@ -110,34 +107,13 @@ def documents(
     review_detail=False,
     usage_stats=False,
 ):
-    """Return the snapshot documents, or None if the connector view is absent.
+    """Return the snapshot documents. A missing view or column fails the cycle.
 
     review_detail adds PR titles and review findings. usage_stats adds the
     token metrics of the coder runs. The site's schema must accept these
     fields before they publish (HOME-965, HOME-1941).
     """
-    if not messages_view_ready(cursor):
-        # Fail closed: before the factory_v2 (or legacy) migration applies,
-        # publish nothing and keep the last manifest.
-        LOG.error(
-            "storyboard view storyboard_prose_messages is absent: the projection "
-            "migration has not applied; this cycle published nothing"
-        )
-        return None
-    revert_ready = revert_column_ready(cursor)
-    review_ready = reviews_view_ready(cursor)
-    if not review_ready:
-        LOG.warning(
-            "storyboard views storyboard_pull_requests and storyboard_reviews are "
-            "absent or lack review_round: this cycle publishes no pull request or "
-            "review events"
-        )
-    usage_ready = usage_stats and usage_view_ready(cursor)
-    if usage_stats and not usage_ready:
-        LOG.warning(
-            "storyboard view storyboard_run_usage is absent: this cycle publishes "
-            "no token usage"
-        )
+    check_views(cursor, usage_stats)
     labels = {entry["id"]: entry["name"] for entry in project["labels"]}
     users = [entry["userId"] for entry in project["assignees"]]
     goal_id = key.lower()
@@ -153,18 +129,15 @@ def documents(
             {"project": key, "labels": [labels[i] for i in item["labelIds"]]}
         ):
             continue
-        row = delivery(cursor, key, item["id"], revert_ready)
+        row = delivery(cursor, key, item["id"])
         if not row:
             continue
         if row["issue_key"] != item["identifier"]:
             raise ValueError("connector issue key mismatch")
         # The label gate above runs before these reads too.
-        prs, verdicts = (
-            (pull_requests(cursor, key, item["id"]), reviews(cursor, key, item["id"]))
-            if review_ready
-            else ([], [])
-        )
-        if usage_ready:
+        prs = pull_requests(cursor, key, item["id"])
+        verdicts = reviews(cursor, key, item["id"])
+        if usage_stats:
             row = dict(row, runs=run_usage(cursor, key, item["id"]))
         eligible.append(
             (item, row, session_messages(cursor, key, item["id"]), prs, verdicts)
@@ -333,7 +306,7 @@ def documents(
                     session["issueKey"],
                 )
     stats, charts = delivery_statistics(rows, datetime.now(timezone.utc))
-    if usage_ready:
+    if usage_stats:
         run_counts, token_charts = usage_statistics(rows)
         stats.update(run_counts)
         charts.update(token_charts)
@@ -421,8 +394,6 @@ def main():
                 review_detail=os.environ.get("PUBLISH_REVIEW_DETAIL") == "true",
                 usage_stats=os.environ.get("PUBLISH_USAGE_STATS") == "true",
             )
-    if docs is None:
-        return
     s3 = boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"])
     now = datetime.now(timezone.utc)
     if url := os.environ.get("STORYBOARD_AGENT_URL"):
