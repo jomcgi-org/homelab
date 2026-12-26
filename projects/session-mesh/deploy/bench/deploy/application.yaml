@@ -16,7 +16,7 @@ spec:
     helm:
       releaseName: run
       valuesObject:
-        enabled: false
+        enabled: true
         run: bench
         runID: first
   destination:
