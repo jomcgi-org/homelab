@@ -126,13 +126,13 @@ export const principles: Principle[] = [
   {
     id: "agents",
     title: "Agents hold nothing worth stealing",
-    body: "Each factory agent runs in a gVisor sandbox with no cluster identity and only placeholder credentials. Outbound calls pass an egress gateway, and a broker relays model calls, so credentials never enter the sandbox. A coding agent returns a patch, and an apply worker checks and pushes it. A GitHub token names one repository and its permissions, and a coding agent never holds one.",
+    body: "Each factory agent runs in a gVisor sandbox with no cluster identity and only placeholder credentials. Outbound calls pass an egress gateway, and a broker relays model calls, so credentials never enter the sandbox. A coding agent returns a patch, and an apply worker checks and pushes it. A GitHub token from the broker names one repository and its permissions, and a factory agent never holds one.",
     source: ["docs/THREAT-MODEL.md", "README.md", "projects/factory"],
   },
   {
     id: "merge",
     title: "One merge is not enough",
-    body: "The main branch needs the checks pr-checks and factory review on the exact commit, through a merge queue. The reviewer reports findings, code computes the verdict, and the rules come from the base branch, so a change cannot loosen the rules that judge it. Only CI can raise deployment pins.",
+    body: "Every pull request needs the checks pr-checks and factory review on the exact commit, and lands through a merge queue. The reviewer reports findings, code computes the verdict, and the review rules come from the base branch.",
     source: ["docs/THREAT-MODEL.md", "README.md"],
   },
   {
@@ -144,7 +144,7 @@ export const principles: Principle[] = [
   {
     id: "text",
     title: "Untrusted text is data",
-    body: "Issue text, web pages and logs are treated as hostile input. A factory agent reaches only its artifacts service and the broker, and an apply worker checks its result before using it.",
+    body: "Issue text, web pages and logs are treated as hostile input. An apply worker checks the result files of a factory agent before it uses them.",
     source: ["docs/THREAT-MODEL.md"],
   },
   {
@@ -191,7 +191,7 @@ export const positions: Position[] = [
   {
     who: "A compromised dependency",
     reach:
-      "It can only arrive in a pull request, so it meets the same checks and review.",
+      "An image, chart, module or action that the repository uses arrives in a pull request, so it meets the same checks and review.",
     source: ["docs/THREAT-MODEL.md", "projects/factory"],
   },
   {
