@@ -352,6 +352,92 @@ test("a press on a chart of Metrics ends its draw", async () => {
 });
 
 /** A project of 90 days with more than 1,000 issues. */
+/** Runs on a figure: the rows of the table that a screen reader gets, each with
+ * its name and "head cell" for each number. Bars give the cells alone. */
+function rowsOf(figure) {
+  const table = [...figure.querySelectorAll("table")].find(
+    (each) => !each.closest('[aria-hidden="true"]'),
+  );
+  const heads = [...table.tHead.rows[0].cells].map((cell) => cell.textContent);
+  const bare = figure.querySelector('[data-mark="row"]') !== null;
+  return [...table.tBodies[0].rows].map((row) =>
+    [...row.cells].map(({ textContent: text }, i) =>
+      i && !bare && /\d/.test(text) ? `${heads[i]} ${text}` : text,
+    ),
+  );
+}
+/** Runs on a figure: the words of its answer, or null. */
+function wordsOf(figure) {
+  if (!figure.querySelector(".chart[data-scrub]")) return null;
+  const own = figure.querySelector("tr[data-own]");
+  const words = own ? own.cells : figure.querySelectorAll("[data-answer] text");
+  return [...words].map((each) => each.textContent.trim());
+}
+/** A finger or a mouse, and the keys, get the texts of each row of the table of
+ * a chart, and nothing else. */
+async function answers(page, figure, width) {
+  await figure.scrollIntoViewIfNeeded();
+  const plot = figure.locator(".chart-plot");
+  const claim = await figure.locator("figcaption").textContent();
+  assert.equal(await plot.getAttribute("aria-label"), claim);
+  const rows = (await figure.evaluate(rowsOf)).map((row) => row.join(" "));
+  assert.ok(rows.length > 1, claim);
+  // The box breaks a long name into lines, so the words count and not the lines.
+  const words = async () => (await figure.evaluate(wordsOf))?.join(" ");
+  const places = await figure.evaluate((each) => {
+    const down = each.querySelector('[data-mark="row"]') !== null;
+    const { left, right, top, bottom } = each
+      .querySelector(".chart-plot svg")
+      .getBoundingClientRect();
+    const at = {};
+    for (const mark of each.querySelectorAll("svg [data-mark][data-index]")) {
+      const box = mark.getBoundingClientRect();
+      if (mark.dataset.mark !== "value")
+        at[mark.dataset.index] = down
+          ? { x: (left + right) / 2, y: (box.top + box.bottom) / 2 }
+          : { x: (box.left + box.right) / 2, y: (top + bottom) / 2 };
+    }
+    return at;
+  });
+  // The first press ends the draw, and it has its answer.
+  const press = width === 390 ? page.touchscreen.tap : page.mouse.click;
+  const { x, y } = places[1];
+  await press.call(width === 390 ? page.touchscreen : page.mouse, x, y);
+  assert.equal(await words(), rows[1], `a press: ${claim}`);
+  await page.keyboard.press("Escape");
+  assert.equal(await words(), undefined, `Escape: ${claim}`);
+
+  if (width !== 390) {
+    for (const [i, row] of rows.entries()) {
+      await page.mouse.move(places[i].x, places[i].y);
+      assert.equal(await words(), row, `the mouse: ${claim}`);
+    }
+    await page.mouse.move(0, 0);
+    assert.equal(await words(), undefined, `the mouse leaves: ${claim}`);
+  }
+  await plot.focus();
+  const down = await figure.locator('[data-mark="row"]').count();
+  for (const row of rows) {
+    await page.keyboard.press(down ? "ArrowDown" : "ArrowRight");
+    assert.equal(await words(), row, `the keys: ${claim}`);
+  }
+  await page.keyboard.press("Home");
+  assert.equal(await words(), rows[0], `Home: ${claim}`);
+  const small = await figure.evaluate(
+    (each) =>
+      [...each.querySelectorAll("[data-answer] text")].filter(
+        (text) => parseFloat(getComputedStyle(text).fontSize) < 14,
+      ).length,
+  );
+  assert.equal(small, 0, claim);
+  assert.equal(
+    await page.locator(".chart[data-scrub]").count(),
+    1,
+    "one answer for the page",
+  );
+  await page.keyboard.press("Escape");
+}
+
 const longBurnUp = Array.from({ length: 90 }, (_, day) => ({
   date: new Date(Date.UTC(2026, 8, 1 + day)).toISOString().slice(0, 10),
   shipped: 900 + day * 10,
@@ -406,14 +492,7 @@ test("the plot of a project has readable numbers and dates that fit", async () =
         dates.slice(1).forEach(({ text, left }, index) => {
           assert.ok(left >= dates[index].right + 4, `${width}: ${text}`);
         });
-        // The card of the pointer has the same numbers.
-        const svg = await plot.locator("svg").boundingBox();
-        await page.mouse.move(svg.x + svg.width / 2, svg.y + svg.height / 2);
-        await page
-          .getByText(/^\d,\d{3}$/)
-          .locator("visible=true")
-          .nth(1)
-          .waitFor();
+        await answers(page, page.locator("figure:has(.burn-up-plot)"), width);
       },
     );
 });
@@ -518,6 +597,48 @@ test("a square answers a finger, a mouse and the keys, and opens its issue", asy
       false,
     );
   });
+});
+
+test("each chart of Metrics answers with the texts of its table", async () => {
+  for (const width of [390, 1360])
+    await metrics("fresh", { width }, async (page) => {
+      const plots = page.locator(".metrics figure:has(.dashboard-chart-plot)");
+      assert.equal(await plots.count(), 6);
+      for (const figure of await plots.all())
+        await answers(page, figure, width);
+      // Bars in a table are the table, so they have no answer.
+      const bars = page.locator("figure:has(.dashboard-chart-rows)");
+      const plot = bars.locator(".chart-plot");
+      assert.equal(await plot.getAttribute("tabindex"), null);
+    });
+});
+
+test("a week without a measurement answers with the words of its row", async () => {
+  const gaps = variantFiles("fresh", (story) => {
+    story.charts.firstPassReviewRate.splice(2, 1);
+    return story;
+  });
+  await visit(
+    "/factory/metrics",
+    gaps,
+    { width: 390 },
+    () => document.querySelector('[data-mark="place"]'),
+    async (page) => {
+      const figure = page.locator('figure:has([data-mark="place"])');
+      const rows = await figure.evaluate(rowsOf);
+      assert.equal(rows[2][1], "no data");
+      await answers(page, figure, 390);
+    },
+  );
+});
+
+test("the pace of the overview answers", async () => {
+  for (const width of [390, 1360])
+    await overview({ variant: "fresh", width }, async (page) => {
+      const pace = page.locator("figure:has(.dashboard-chart-plot)");
+      await pace.locator("svg").first().waitFor();
+      await answers(page, pace, width);
+    });
 });
 
 test("each figure of the overview draws once, and not with less motion", async () => {
