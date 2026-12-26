@@ -1,8 +1,8 @@
 # React parts
 
 The pieces of the [kit](../kit/README.md) that a React page needs and that
-Astryx does not have: `State`, `Foot` and the parts of a story page. One import
-gives the markup of the kit and its look. The
+Astryx does not have: `State`, `Foot`, the parts of a story page, `Rows` with
+`Row`, and `Sheet`. One import gives the markup of the kit and its look. The
 [Factory pages](../../../jomcgi-site/README.md) use `State`.
 
 ```mermaid
@@ -214,6 +214,68 @@ function Merges() {
   one draws.
 - **The level.** The hook reads it when the part mounts.
 
+## Rows and the sheet
+
+A row is a link to its item. With `onOpen` a plain click, Enter and Space open
+the item over the list instead. A click with a modifier key or with the middle
+button follows the link, so the reader gets a new tab.
+
+```tsx
+<Rows label="Work in progress">
+  <Row
+    href="/work/HOME-12"
+    state="review"
+    id="HOME-12"
+    title="Show why a change left the queue"
+    facts="opened 2 Dec"
+    onOpen={(row) => open("HOME-12", row)}
+  />
+</Rows>
+<Sheet
+  open={item !== undefined}
+  onClose={close}
+  origin={row}
+  state="review"
+  id="HOME-12"
+  title="Show why a change left the queue"
+  back="Back to Work"
+  route={[
+    { name: "Queue", state: "done" },
+    { name: "Review", state: "now" },
+    { name: "Shipped", state: "next" },
+  ]}
+  onPrevious={before}
+  onNext={after}
+>
+  The body
+</Sheet>
+```
+
+The [kit README](../kit/README.md#rows-and-the-sheet) has the keys, the drag and
+the moves. The package has no router, so the address belongs to the app:
+
+1. `onOpen(row)`: push the address of the item, and keep `row` for `origin`. When
+   the first address is one of an item, find its row after the first render.
+2. `open`: true while the address is one of an item. Read it again at `popstate`.
+3. `onClose`: `history.back()`. If the reader came straight to the address,
+   replace it with the address of the list.
+4. `onPrevious`, `onNext`: replace the address, and give the new row as `origin`.
+
+`test/app/work.tsx` has these four lines with a history of its own.
+
+- **Keep `Sheet` in the page** while `open` is false. It renders nothing then, but
+  it needs its last item for the way back to the row. A `Sheet` that leaves the
+  page closes with a cut.
+- **The ends of a list.** The bar shows two controls when one of `onPrevious` and
+  `onNext` is there. Leave the other one out at an end.
+- **`origin`** can be another element, such as a mark of a chart. The sheet then
+  grows from its box, with no copy of a row. Without `origin` it fades.
+- **`id`** is the key of the item. A new one cuts the content over and scrolls to
+  the top. So `Row` and `Sheet` pass only `className` and `aria-*` to their root.
+- **Style.** The script sets custom properties with the name `--sheet-*` on the
+  dialog, through the CSSOM, and no other style. The server render has no `style`
+  attribute.
+
 ## Add it to an app
 
 1. Add `"@homelab/design-system-react": "workspace:*"` to the `dependencies` of
@@ -236,12 +298,15 @@ ground and the room around them
 | `--section-gap` on an element around a Foot that is not in a `Page` | The Foot has no space above it |
 | `font-family`, `font-size` and `line-height`, and `var(--ink)` on `var(--ground)` | The words have the font and the colour of the app |
 | `img-src data:` in its content policy | A state has no mark |
+| A motion level: `motion` of a `Page` around the `Sheet`, or `data-motion` on `html` | The sheet opens and closes with a cut |
+| `Sheet` inside the element with `container: page / inline-size`, as `Rows` | The copy of the row has the narrow layout on a wide page |
+| A `Page` around the `Sheet`, or `--sheet` on another element around it, such as `"D"` | The bar of the sheet has no letter |
 | The styles of Astryx, when it has them, before the import of this package | A layer that is named later wins, so the reset of Astryx takes the line of a link away |
 
 A rule of the app with no cascade layer wins over the package. So the app has no
 rule of its own for the classes of the kit in the markup of a part, such as
-`state`, `foot`, `page`, `section`, `stat`, `value`, `figure`, `source`, `chart`
-and `grid`.
+`state`, `foot`, `page`, `section`, `stat`, `value`, `figure`, `source`, `chart`,
+`grid`, `row`, `btn`, `steps` and `sheet`.
 
 ## Rules
 
@@ -249,9 +314,10 @@ and `grid`.
   from `react/` or `astryx/`. This package reads nothing from `astryx/`, and
   `react` is its only dependency.
 - **Look.** `src/parts.css` is one [block](../kit/README.md#blocks) of the kit
-  and nothing else. The source has no colour, no font and no `style`, with one
-  exception: `Page` sets the custom properties `--sheet` and `--arrive`. If a look
-  is wrong, repair the kit and write the block again.
+  and nothing else. The source has no colour, no font and no `style`, with two
+  exceptions: `Page` sets the custom properties `--sheet` and `--arrive`, and
+  `src/move.ts` sets `--sheet-*` on the dialog. If a look is wrong, repair the kit
+  and write the block again.
 - **Strokes.** `src/strokes.ts` and `src/count.ts` follow `plotted.js` of the kit.
   Change a stroke or a time there first.
 
@@ -278,5 +344,6 @@ and `grid`.
 | --- | --- |
 | `:test` | The markup, a key or a word differs from the kit, a rule above does not hold, or a Vite app cannot build with the package |
 | `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1180 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure or a number draws at a wrong time, draws two times, or has other strokes than the kit. A block arrives after the first arrival |
+| `:sheet_test` | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property |
 | `:style_block_test` | The block differs from the sources of the kit |
 | `:typecheck` | The types are wrong, or a state that does not exist compiles |

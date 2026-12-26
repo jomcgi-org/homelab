@@ -485,9 +485,9 @@ Both have the same five parts and the same look. `src/pieces/row-link.css` has
 the link, so a block with `rows` and no `row-link` does not hold it.
 
 A sheet shows one item over the list, and the list keeps its place. The markup
-is in `src/pieces/sheet.css`. The kit has no script for the sheet yet, so no
-page of `pages/` uses it. The two tables are the contract of a script. A block
-with `sheet` also names `state` and `button`.
+is in `src/pieces/sheet.css`. The kit has no script for the sheet yet, and
+[React has it](../react/README.md#rows-and-the-sheet). So no page of `pages/` uses
+it. A block with `sheet` also names `state` and `button`.
 
 | Input | Result |
 | --- | --- |
