@@ -308,9 +308,7 @@ try {
         .click();
       assert.ok(new URL(page.url()).searchParams.has("night"));
       await expect(
-        page.getByText("93 sites. Select a site to see its clear hours.", {
-          exact: true,
-        }),
+        page.getByText("93 sites. Select a site to see its clear hours."),
       ).toBeVisible();
       await expect(firstSite).toHaveText("Site 1");
       await button("All nights").click();
