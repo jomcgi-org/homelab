@@ -624,8 +624,9 @@ snapshot. When that event is more than 48 hours old, no page says "now".
   opening to its merge, the merges of each week, and the latest shipped issues.
   Code makes each sentence from the data. The way is of the newest issue with
   three steps or more; with none, that part is absent. A held square shows a line
-  to each published issue that its brief, or the reason that it stopped, names.
-  `web/src/factory/thread.ts` reads the keys in that text and nothing else of it.
+  to the nearest 12 of the published issues that its brief, or the reason that it
+  stopped, names. `web/src/factory/thread.ts` reads the keys in that text and
+  nothing else of it.
 - **Work.** One list of issues at a time, under the count of the work in
   progress. The states, the search, the order and a line with the count and the
   filters in words stay in view while the list scrolls. `/` goes to the search,

@@ -29,10 +29,12 @@ export function namedKeys(
   published: ReadonlySet<string>,
 ): string[] {
   const keys = new Set<string>();
-  for (const [key] of wordsOf(issue)
-    .join("\n")
+  const words = wordsOf(issue).join("\n");
+  for (const { 0: key, index } of words
     .slice(0, longest)
     .matchAll(keyPattern)) {
+    // The cut can leave the start of another key.
+    if (words.length > longest && index + key.length === longest) continue;
     if (key === issue.key || !published.has(key)) continue;
     keys.add(key);
     if (keys.size === most) break;

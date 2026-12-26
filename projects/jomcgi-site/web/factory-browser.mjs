@@ -351,7 +351,6 @@ test("a press on a chart of Metrics ends its draw", async () => {
   });
 });
 
-/** A project of 90 days with more than 1,000 issues. */
 /** Runs on a figure: the rows of the table that a screen reader gets, each with
  * its name and "head cell" for each number. Bars give the cells alone. */
 function rowsOf(figure) {
@@ -436,8 +435,34 @@ async function answers(page, figure, width) {
     "one answer for the page",
   );
   await page.keyboard.press("Escape");
+
+  // The marks stand in the order of their rows. All the marks of a row are at one
+  // place, and the texts above do not show that.
+  const { order, starts } = await figure.evaluate((each) => {
+    const isDown = each.querySelector('[data-mark="row"]') !== null;
+    const order = [];
+    const starts = [];
+    for (const mark of each.querySelectorAll("svg [data-mark][data-index]")) {
+      if (mark.dataset.mark === "value") continue;
+      const { left, right, top, bottom } = mark.getBoundingClientRect();
+      const row = (order[mark.dataset.index] ??= []);
+      row.push(isDown ? (top + bottom) / 2 : (left + right) / 2);
+      if (mark.matches(".way-mark")) starts[mark.dataset.index] = left;
+    }
+    return { order, starts };
+  });
+  assert.equal(order.length, rows.length, claim);
+  for (const [i, places] of order.entries()) {
+    const least = Math.min(...places);
+    assert.ok(Math.max(...places) - least < 1, `row ${i}: ${claim}`);
+    if (i) assert.ok(least > Math.max(...order[i - 1]), `row ${i}: ${claim}`);
+  }
+  // The steps of a way go on in time.
+  for (const [i, start] of starts.entries())
+    if (i) assert.ok(start >= starts[i - 1], `step ${i}: ${claim}`);
 }
 
+/** A project of 90 days with more than 1,000 issues. */
 const longBurnUp = Array.from({ length: 90 }, (_, day) => ({
   date: new Date(Date.UTC(2026, 8, 1 + day)).toISOString().slice(0, 10),
   shipped: 900 + day * 10,
@@ -493,6 +518,21 @@ test("the plot of a project has readable numbers and dates that fit", async () =
           assert.ok(left >= dates[index].right + 4, `${width}: ${text}`);
         });
         await answers(page, page.locator("figure:has(.burn-up-plot)"), width);
+        const { last, end, top } = await plot.evaluate((element) => {
+          const merged = [...element.querySelectorAll('[data-series="0"]')];
+          const label = [
+            ...element.querySelectorAll(".burn-up-ends text"),
+          ].find((text) => text.textContent.endsWith("merged"));
+          return {
+            last: Number(merged.at(-1).getAttribute("cy")),
+            end: Number(label.getAttribute("y")),
+            top: [...element.querySelectorAll("[data-series]")].at(-1).dataset
+              .series,
+          };
+        });
+        assert.ok(Math.abs(last - end) < 0.5, `Merged: ${last}, not ${end}`);
+        // The dot of Merged is over that of Scope when the two meet.
+        assert.equal(top, "0");
       },
     );
 });

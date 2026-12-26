@@ -173,7 +173,7 @@ const IssueRows = ({
 
 const issueNoun = { one: "issue", many: "issues" };
 /** One square for each issue with a known state. A held issue shows a line to
- * each published issue that it names. */
+ * the nearest 12 of the published issues that it names. */
 function IssuePlot({
   index,
   share,
