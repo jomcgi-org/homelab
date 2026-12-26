@@ -94,9 +94,9 @@ var (
 		"keygen", "link", "meta", "param", "source", "track", "wbr")
 
 	// programTags run a program, load another page or change what the page
-	// loads. A noscript element is here because a browser and the lint read its
-	// content in different ways.
-	programTags = set("applet", "base", "embed", "frame", "iframe", "noscript", "object", "portal")
+	// loads. The elements noscript and frameset are here because a browser and the
+	// lint read what follows them in different ways.
+	programTags = set("applet", "base", "embed", "frame", "frameset", "iframe", "noscript", "object", "portal")
 
 	// lookTags and lookAttrs set a look with no stylesheet.
 	lookTags = set("basefont", "big", "blink", "center", "font", "marquee", "math", "strike", "style", "svg", "tt")
@@ -194,8 +194,9 @@ type kitPass struct {
 	// scriptText says that the house script has text, so the page after it is
 	// probably script text too.
 	scriptText bool
-	// A browser of today drops some tags in a select and reads their content.
-	hadSelect bool
+	// After a select or a template, a browser and the lint can read some elements
+	// in different ways. A page has none of them there.
+	hadSelect, hadTemplate bool
 
 	kit, linked                                                         bool
 	houseTags, styles, scripts, classes, claims, sources, states, steps named
@@ -329,12 +330,20 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 		k.styles.add(tagName(name))
 	}
 
-	// A select of an older browser drops such a tag and reads its content.
+	// Browsers do not agree on these elements after a select, so each is a fault,
+	// and the lint also reads the content.
 	switch name {
 	case "select":
 		k.hadSelect = true
+	case "template":
+		k.hadTemplate = true
+	case "col":
+		if k.hadTemplate {
+			k.scripts.add("<col> after a <template>")
+		}
 	case "noembed", "noframes", "plaintext", "title", "xmp":
 		if k.hadSelect {
+			k.scripts.add(tagName(name), " after a <select>")
 			z.NextIsNotRawText()
 		}
 	}
@@ -539,7 +548,7 @@ func (k *kitPass) faults() []fault {
 	}
 	add("house-link", k.houseTags, kitTagText)
 	add("own-style", k.styles, "The page has its own style (%s). Remove it: the kit styles each piece, and the only stylesheet is "+artifactHost+kitCSS+". A cell with a number has the class num. The kit also makes each drawing: put the data in a table with data-chart, or write a list with the class flow.")
-	add("own-script", k.scripts, "The page has its own script (%s). Remove it and use a piece of the kit: tabs, a segmented control, rows or a table that sorts. A page that needs its own program is not an artifact page.")
+	add("own-script", k.scripts, "The page has its own script, or an element that a browser can read in another way than the lint (%s). Remove it and use a piece of the kit: tabs, a segmented control, rows or a table that sorts. A page that needs its own program is not an artifact page.")
 	add("unknown-class", k.classes, "The kit does not have these classes: %s. Use the classes of its pieces, or remove the class.")
 	add("figure-claim", k.claims, `A figure has no claim (%s). Put the finding, with its numbers, in <figcaption class="claim">. If the figure has no data, set data-load="empty" or data-load="failed" on it.`)
 	add("figure-source", k.sources, `A figure has no source line (%s). Put the source, the metric, the units and the dates in <p class="source">, the last part of the figure.`)
