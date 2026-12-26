@@ -20,8 +20,9 @@
  *   small           0.875rem, for supporting text; the smallest text
  *   commentary      serif italic, at the size of its place
  * Colour: ink on a near-white page. Hairlines separate; nothing is boxed in
- * ink but the title block and the portrait of the home page. Action, selection
- * and focus are ink; hue is for data.
+ * ink but the title block and the portrait of the home page, and the hero and
+ * the charts of a story page. Action, selection and focus are ink; hue is for
+ * data.
  * Space: the page gutter is 1rem on a phone and 1.5rem above it. The title
  * is the first thing under the nav. Secondary navigation never pushes the
  * title off a phone screen: it becomes one row.

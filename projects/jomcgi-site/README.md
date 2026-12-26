@@ -292,7 +292,7 @@ with the factory fixtures and an invented forecast.
 flowchart LR
   B[Built site and fixtures] --> C[Shared page check]
   C -->|faults of today| D{Equal to house-faults.json?}
-  C -->|76 PNG files| O[Undeclared test outputs]
+  C -->|80 PNG files| O[Undeclared test outputs]
   D -->|a new fault| F[Fails: fix the page]
   D -->|a listed fault is gone| R[Fails: remove the line]
   D -->|yes| P[Passes]
@@ -583,7 +583,7 @@ font file or a font stack differs from the house kit, or a corner is not 2px:
 | Part     | Rule                                                                                                                                                                                                                                                                                                                                                 |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ground   | A near-white page (`--color-background-body`). A surface is white.                                                                                                                                                                                                                                                                                   |
-| Lines    | Hairlines (`--color-border`) separate rows and outline a panel. Nothing is boxed in ink. Each corner is 2px (`--radius-*`).                                                                                                                                                                                                                          |
+| Lines    | Hairlines (`--color-border`) separate rows and outline a panel. Nothing is boxed in ink but the exceptions in `web/DESIGN.md`. Each corner is 2px (`--radius-*`).                                                                                                                                                                                                                          |
 | Type     | The Survey fonts, self-hosted (`web/src/assets/fonts`, SIL OFL 1.1). Source Serif 4: title (`h1`, 2rem to 3.25rem, semibold), section (`h2`, 1.25rem) and commentary in italic. Source Sans 3: heading (`h3`, 1rem), body (1rem / 1.6) and small (0.875rem). JetBrains Mono: code. A page sets no heading size of its own.                           |
 | Colour   | Ink for text, links, selected controls and the focus ring. Hue is for data. The Factory floor and its key mark review and running work in blue. No label of a state has a hue.                                                                                                                                                                       |
 | Space    | The page gutter is 1rem on a phone and 1.5rem above it. The title is the first thing under the nav. On a phone, secondary navigation becomes one row so it does not push the title down.                                                                                                                                                             |
@@ -627,13 +627,17 @@ snapshot. When that event is more than 48 hours old, no page says "now".
   search words, the project and the order (`?state=shipped&q=review&sort=oldest`),
   so a link, a reload and Back return to the same list. A long list shows 50
   rows and adds 50 on request.
-- **Metrics.** Seven charts, each with one sentence. A week that has not ended
-  says "so far". One sentence states how "shipped" (an issue's state) and
-  "merged" (a pull request event) differ, with the counts. Three charts show
-  the tokens of the coding agents: per merged issue, from the cache in each
-  week, and by model. Each one says how many issues or runs have a
-  measurement, and a week without one is a gap. The publisher sends the
-  token fields (HOME-1941). Without them, the charts are empty.
+- **Metrics.** One claim, three key numbers and three chapters: Speed, Cost
+  and Quality. Each chapter has one lead chart with a line of comment, and the
+  title of each chart is its finding. `web/src/factory/measures.ts` writes each
+  sentence from the snapshot, and one rule there sets its tense. A series whose
+  newest point is over 14 days old is in the past tense and names its last day.
+  A claim about a week is about the last week that has ended; a week that has
+  not ended is hollow. A 7-day measure without data has one quiet line, never a
+  zero. The last part states how "shipped" (an issue's state) and "merged" (a
+  pull request event) differ, with the counts. The token charts say how many
+  issues or runs have a measurement. The publisher sends the token fields
+  (HOME-1941); without them, the chapter Cost has one quiet line.
 - **Project.** Its progress, its scope chart and its count for each state.
   The floor is on the Overview only and the scope chart is here only.
 - **Issue.** The state and dates, the time in each state from its events, what
@@ -691,7 +695,11 @@ A label of a state is the mark and the word of the house kit, from the
 [shared React package](../shared/design-system/react/README.md).
 `web/src/factory/states.ts` maps each state of the story to a state of the kit.
 The data and the addresses keep the names of the story (`?state=working`).
-`web:factory_browser_test` compares the marks and the squares in Chromium.
+`web:factory_browser_test` compares the marks and the squares in Chromium. It
+also opens Metrics with three invented snapshots (`web/factory-variants.mjs`):
+each series old, only the merges current, and each series current. It checks the
+first screen of a phone, the text sizes and the hues, and that each chart draws
+once and stands still with less motion asked.
 `web:factory_sheet_browser_test` opens and closes the issue sheet by each way
 and measures the tools and rows of Work, on invented snapshots of three ages ([factory-ages.mjs](web/factory-ages.mjs)).
 
