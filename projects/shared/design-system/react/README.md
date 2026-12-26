@@ -703,7 +703,9 @@ Rows of numbers or words, in a box that scrolls when the page is too narrow.
 - **`sort`.** Each head is a button. The first press puts the largest number first, or
   the names from A to Z, and the next one turns the order. A row with no number stays
   last, and equal rows keep the order of `rows`. Give `sort` alone when the order of
-  `rows` is no sort. The rows go to their new places with a cut.
+  `rows` is no sort. At Quiet and at Plotted the rows slide to their
+  new places in 200 ms, as in the [kit](../kit/README.md#motion). A press during the
+  move ends it and sorts again.
 - **`stack`.** Each row is a record on a narrow page. Then each column after the first
   one needs a `label`, and the table does not sort.
 - **The draw.** In a `Page` with `motion="plotted"` the bars draw once, as a chart does
@@ -758,6 +760,7 @@ A flow, a key and a table add `flow`, `node`, `edge`, `group`, `key`, `table`, `
   `UnitPlot` sets `--unit-view`, and `src/move.ts` sets `--sheet-*` on the dialog.
   If a look is wrong, repair the kit and write the block again.
 - **Strokes.** `src/strokes.ts`, `src/marks.ts` and `src/count.ts` follow `plotted.js` of the kit.
+  `src/slide.ts` follows the Sort of `motion.js`.
   Change a stroke or a time there first. The kit has no script for the unit plot,
   so its arithmetic and its stroke are in `src/units.ts`.
 - **Answers.** `src/answer.ts` and `src/answers.ts` follow `scrub.js` of the kit.
@@ -793,6 +796,6 @@ A flow, a key and a table add `flow`, `node`, `edge`, `group`, `key`, `table`, `
 | `:rows_test` | A picture of a list or of a sheet with no state and no key differs from the kit, light or dark, at 390 px or 1360 px. A list changes under the reset of Astryx. The titles of a list start on two lines. A mark does not say what a press does. A fold does not open with no script. The copy of a row in a move has other columns than its list |
 | `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
 | `:part_test` | The markup or a picture of a part differs from the kit in a state, light or dark, at 390 px or 1360 px. A word comes at a wrong time of the test clock. "Try again" loses the focus or is lower than 44 px on a phone. A part moves when its data comes. A chart in a part answers a mouse, a finger or a key in another way than in a figure. A picture of a callout differs |
-| `:table_test` | A flow, a key or a table differs from the kit after its script: in one pixel at 390 px or 1360 px, light or dark, in the rules of a sort with a mouse or a key, or in the draw of its bars. A reset takes a bar away from its number. React changes a pixel of the page of the server |
+| `:table_test` | A flow, a key or a table differs from the kit after its script: in one pixel at 390 px or 1360 px, light or dark, in the rules of a sort with a mouse or a key, in the slide of its rows, or in the draw of its bars. A reset takes a bar away from its number. React changes a pixel of the page of the server |
 | `:style_block_test` | The block differs from the sources of the kit |
 | `:typecheck` | The types are wrong, or a state that does not exist compiles |
