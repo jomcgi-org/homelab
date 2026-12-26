@@ -2,6 +2,7 @@
 
 # We prefer BUILD instead of BUILD.bazel
 # gazelle:build_file_name BUILD
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
@@ -166,6 +167,18 @@ exports_files(
 exports_files(
     ["docs/visuals.md"],
     visibility = ["//projects/shared/design-system:__pkg__"],
+)
+
+# The paths of the documents. The test of the /homelab page fails when a document
+# that the page names as a source is gone.
+write_file(
+    name = "document_paths",
+    out = "document-paths.txt",
+    content = glob([
+        "*.md",
+        "docs/**/*.md",
+    ]) + [""],
+    visibility = ["//projects/jomcgi-site/web:__pkg__"],
 )
 
 exports_files(

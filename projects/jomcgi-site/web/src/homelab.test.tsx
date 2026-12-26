@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HomelabPage } from "./homelab-page";
@@ -37,7 +38,7 @@ const copy = [
   ...paths.flatMap((path) => [path.title, path.summary, ...path.steps]),
   ...principles.flatMap((principle) => [principle.title, principle.body]),
   ...positions.flatMap((position) => [position.who, position.reach]),
-  ...limits,
+  ...limits.map((limit) => limit.text),
   ...allProjects.flatMap((project) => [project.name, project.what]),
 ];
 
@@ -107,7 +108,8 @@ describe("homelab page", () => {
   it("states what the design does not cover", () => {
     mount();
     expect(screen.getByRole("heading", { name: "What this does not cover" }));
-    for (const limit of limits) expect(screen.getByText(limit)).toBeTruthy();
+    for (const limit of limits)
+      expect(screen.getByText(limit.text)).toBeTruthy();
   });
 
   it("claims no freshness in the built HTML, and warns after 90 days", async () => {
@@ -130,12 +132,66 @@ describe("homelab page", () => {
   });
 });
 
+describe("homelab data against the repository", () => {
+  // Bazel writes both lists from the tree (//projects:project_directories and
+  // //:document_paths), one path on each line.
+  const lines = (path: string) =>
+    readFileSync(path, "utf8").split("\n").filter(Boolean);
+  const directories = lines("../../project-directories.txt");
+  const documents = lines("../../../document-paths.txt");
+
+  /** Directories of projects/ that the page leaves out, each with its reason. */
+  const NOT_LISTED: Record<string, string> = {
+    shared:
+      "Libraries and assets of the other projects, and no project itself.",
+  };
+
+  it("lists each directory of projects/, or gives a reason", () => {
+    expect(directories).toContain("jomcgi-site");
+    const onMain = allProjects
+      .filter((project) => !project.ref)
+      .map((project) => project.path.replace("projects/", ""));
+    expect([...onMain, ...Object.keys(NOT_LISTED)].sort()).toEqual(directories);
+  });
+
+  it("names sources that exist", () => {
+    expect(documents).toContain("docs/THREAT-MODEL.md");
+    const known = new Set([
+      ...documents,
+      ...directories.map((name) => `projects/${name}`),
+    ]);
+    const statements = [
+      ...layout,
+      ...paths,
+      ...principles,
+      ...positions,
+      ...limits,
+      method,
+      ...method.links,
+    ];
+    for (const { source } of statements) {
+      expect(source.length).toBeGreaterThan(0);
+      for (const path of source) expect(known, path).toContain(path);
+    }
+    for (const link of method.links)
+      expect(link.href).toBe(`${REPO}/blob/main/${link.source[0]}`);
+  });
+});
+
 describe("review age", () => {
   const day = 86_400_000;
   it("counts whole days and never goes negative", () => {
     const at = Date.parse("2026-11-24T00:00:00Z");
     expect(reviewAge("2026-11-24", at + 3.9 * day)).toBe(3);
     expect(reviewAge("2026-11-24", at - 5 * day)).toBe(0);
+  });
+  // No test reads the clock: it would fail on unrelated pull requests
+  // (../../README.md). The page itself shows a notice after the limit.
+  it("holds the day of the last review", () => {
+    const at = Date.parse(REVIEWED);
+    expect(new Date(at).toISOString().slice(0, 10)).toBe(REVIEWED);
+    expect(isStale(REVIEWED, at + STALE_AFTER_DAYS * day)).toBe(false);
+    expect(isStale(REVIEWED, at + (STALE_AFTER_DAYS + 1) * day)).toBe(true);
   });
   it("is stale only after the limit", () => {
     const at = Date.parse("2026-11-24T00:00:00Z");

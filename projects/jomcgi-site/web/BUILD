@@ -461,6 +461,10 @@ js_library(
         "src/setup.ts",
         "vitest.config.ts",
     ],
+    data = [
+        "//:document_paths",
+        "//projects:project_directories",
+    ],
     deps = [
         ":hub_migration_sources",
         ":node_modules/@testing-library/dom",

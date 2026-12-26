@@ -124,7 +124,7 @@ export function HomelabPage() {
           <h3>What this does not cover</h3>
           <ul className="homelab-limits">
             {limits.map((limit) => (
-              <li key={limit}>{limit}</li>
+              <li key={limit.text}>{limit.text}</li>
             ))}
           </ul>
         </section>

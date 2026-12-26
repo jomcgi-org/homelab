@@ -1,4 +1,5 @@
 load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
@@ -6,6 +7,22 @@ py_library(
     name = "projects",
     srcs = ["__init__.py"],
     visibility = ["//:__subpackages__"],
+)
+
+# The names of the directories here. The test of the /homelab page fails when one
+# is missing from the page. A glob stops at a package, so the packages come from
+# subpackages().
+write_file(
+    name = "project_directories",
+    out = "project-directories.txt",
+    content = sorted({
+        path.split("/")[0]: None
+        for path in glob(
+            ["*/**"],
+            allow_empty = True,
+        ) + subpackages(include = ["**"])
+    }) + [""],
+    visibility = ["//projects/jomcgi-site/web:__pkg__"],
 )
 
 # //bazel/helm/content_rules:coverage_test reads the factory cluster's
