@@ -1,12 +1,13 @@
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { useCount } from "./count.ts";
 import { type RootProps, rootProps } from "./root.ts";
 
 /** A key number: its name, its value and how it changed. */
 export interface Stat {
   name: ReactNode;
-  /** At most nine characters, or seven for the lead. It never breaks. */
-  value: string;
+  /** At most nine characters, or seven for the lead. It never breaks. A string
+   * rolls to its value, and in an element only a `Count` rolls. */
+  value: string | ReactElement;
   delta?: ReactNode;
 }
 
@@ -14,20 +15,18 @@ export interface Stat {
 export type LeadStat = Stat & { lead?: boolean };
 
 /** A number of the row. At Plotted its digits roll once. */
-function Value({ place, children }: { place: number; children: string }) {
-  return (
-    <dd className="value" ref={useCount<HTMLElement>(place)}>
-      {children}
-    </dd>
-  );
-}
+const Value = ({ children }: { children: Stat["value"] }) => (
+  <dd className="value" ref={useCount<HTMLElement>()}>
+    {children}
+  </dd>
+);
 
-/** Two to four key numbers. */
+/** One to four key numbers. */
 export function Stats({
   numbers,
   ...root
 }: {
-  numbers: readonly [first: LeadStat, second: Stat, third?: Stat, last?: Stat];
+  numbers: readonly [first: LeadStat, second?: Stat, third?: Stat, last?: Stat];
 } & RootProps) {
   const all: readonly (LeadStat | undefined)[] = numbers;
   return (
@@ -37,7 +36,7 @@ export function Stats({
           stat && (
             <div key={i} className={stat.lead ? "stat lead" : "stat"}>
               <dt>{stat.name}</dt>
-              <Value place={i}>{stat.value}</Value>
+              <Value>{stat.value}</Value>
               {stat.delta !== undefined && (
                 <dd className="delta">{stat.delta}</dd>
               )}

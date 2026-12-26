@@ -11,6 +11,7 @@ import { openPage } from "./browser.mjs";
 import { board, figure, floor, head, hostPage, SLOTS } from "./host.mjs";
 import { KIT_CSS } from "./rules.mjs";
 import { linkRows, sheet, sheetPage } from "./sheet-page.mjs";
+import { storyPage } from "./story-page.mjs";
 import { drawnUnits, plainUnits, unitItems, unitsPage } from "./units-page.mjs";
 
 const read = (path) =>
@@ -49,6 +50,7 @@ const PAGES = new Map([
     );
     return [`parts that are ${state}`, html];
   }),
+  ["a story", storyPage()],
   ["rows with an address", sheetPage(linkRows())],
   ["a row with its sheet open", sheetPage(linkRows() + sheet())],
   ["a unit plot without script", unitsPage(plainUnits(UNITS))],
@@ -90,7 +92,7 @@ const ROOTS = {
   meter: ".meter",
   part: ".why, .fail, .load",
   readout: ".readout",
-  "row-link": ".row > a",
+  "row-link": ".row > a, .row-line",
   rows: ".rows, .more, .empty",
   scrub: ".chart[data-scrub]",
   segmented: ".seg",
@@ -387,7 +389,7 @@ test("planted: a piece that leaves its look to base.css", async () => {
   for (const [links, piece] of [
     [".section-head :is(h2, .head-fact) a", "page"],
     [".stat :is(dt, .delta) a", "stats"],
-    [".claim a, .source a", "figure"],
+    [".claim a, .comment a, .source a", "figure"],
   ]) {
     const { faults } = await withoutLinks("links in short texts", links);
     assert.deepEqual(faults, [...new Set(["page", piece])], links);

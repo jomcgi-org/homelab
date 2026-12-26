@@ -14,20 +14,27 @@ export function Rows({
   );
 }
 
-export interface RowProps extends Omit<RootProps, "id"> {
-  /** The address of the item. A new tab opens it. */
-  href: string;
+interface Item extends Omit<RootProps, "id"> {
   state: StateKey;
   /** The key of the item, such as HOME-12. */
   id: string;
   title: ReactNode;
   facts?: ReactNode;
-  /** Opens the item over the list. It gets the element of the row, which is
-   * the `origin` of a `Sheet`. Without it the row is a plain link. */
-  onOpen?: (row: HTMLElement) => void;
 }
 
-/** One item of the list, as a link. */
+export type RowProps = Item &
+  (
+    | {
+        /** The address of the item. A new tab opens it. */
+        href: string;
+        /** Opens the item over the list. It gets the element of the row, which
+         * is the `origin` of a `Sheet`. Without it the row is a plain link. */
+        onOpen?: (row: HTMLElement) => void;
+      }
+    | { href?: undefined; onOpen?: undefined }
+  );
+
+/** One item of the list: a link, or a line when it has no address. */
 export function Row({
   href,
   state,
@@ -45,6 +52,20 @@ export function Row({
     event.preventDefault();
     onOpen(event.currentTarget.parentElement!);
   };
+  const parts = (
+    <>
+      <State state={state} />
+      <span className="row-id">{id}</span>
+      <span className="row-title">{title}</span>
+      <span className="row-facts">{facts}</span>
+    </>
+  );
+  if (href === undefined)
+    return (
+      <li {...rootProps("row", root)}>
+        <div className="row-line">{parts}</div>
+      </li>
+    );
   return (
     <li {...rootProps("row", root)}>
       <a
@@ -56,10 +77,7 @@ export function Row({
           if (event.key === " " && !event.repeat) open(event);
         }}
       >
-        <State state={state} />
-        <span className="row-id">{id}</span>
-        <span className="row-title">{title}</span>
-        <span className="row-facts">{facts}</span>
+        {parts}
         <span className="chev" aria-hidden="true" />
       </a>
     </li>

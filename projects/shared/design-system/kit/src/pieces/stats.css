@@ -1,4 +1,4 @@
-/* Stats: dl.stats > div.stat[.lead] > dt, dd.value, dd.delta. Two to four
+/* Stats: dl.stats > div.stat[.lead] > dt, dd.value, dd.delta. One to four
    numbers. The value stands before its name, and the delta under the name.
    The widest value sets the column of the values, so all names share an edge. */
 /* The look that a page with base.css gives these elements too. */
@@ -70,6 +70,23 @@
 .stat:where(:not(:has(> .delta))) dt {
   grid-row: 1 / 3;
   align-self: center;
+}
+
+/* A link in a row of text is lower than a finger, so its box reaches over the
+   line above and below it. */
+@container page (width < 760px) {
+  .stat :is(dt, .delta) a {
+    position: relative;
+  }
+  .stat :is(dt, .delta) a::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--tap));
+    height: var(--tap);
+    translate: -50% -50%;
+  }
 }
 
 /* Large text on a narrow page: the name goes under its value. The width is in

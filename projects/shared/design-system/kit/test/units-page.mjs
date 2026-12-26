@@ -69,9 +69,10 @@ export function unitGrid(count, width, most) {
   return { pitch: 7, rows: Math.floor((most + 1) / 7), scrolls: true };
 }
 
+const { format } = new Intl.NumberFormat("en-GB");
 const nameOf = (state) => UNIT_STATES.find(([key]) => key === state)[1];
 const countOf = (items, state) =>
-  items.filter((item) => item.state === state).length;
+  format(items.filter((item) => item.state === state).length);
 
 /** The figure before a script, which is also what a reader without one gets. */
 export const plainUnits = (items) =>
@@ -92,7 +93,7 @@ const listOf = (items) =>
     .join("")}</ol>`;
 
 const figureOf = (items, chart, attributes = "") =>
-  `<figure class="figure"${attributes}><figcaption class="claim" id="claim"><b>73%</b> ${countOf(items, "shipped")} shipped of ${items.length} issues</figcaption>${chart}<p class="source">One square for each issue, oldest first, newest on the right.</p><details class="units"><summary><span>${items.length} issues</span><span class="chev" aria-hidden="true"></span></summary>${listOf(items)}</details></figure>`;
+  `<figure class="figure"${attributes}><figcaption class="claim" id="claim"><b>73%</b> ${countOf(items, "shipped")} shipped of ${format(items.length)} issues</figcaption>${chart}<p class="source">One square for each issue, oldest first, newest on the right.</p><details class="units"><summary><span>${format(items.length)} issues</span><span class="chev" aria-hidden="true"></span></summary>${listOf(items)}</details></figure>`;
 
 /** The figure as a script draws it in a plot of `width` px. `at` is the square
  * of a peek, or of a hold with `held`. `only` is the state that a press on the

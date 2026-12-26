@@ -2,11 +2,13 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type Fact,
+  Count,
   Figure,
   Foot,
   Grid,
   Hero,
   Mark,
+  Meter,
   Page,
   Row,
   Rows,
@@ -21,6 +23,7 @@ import {
   UnitPlot,
   type UnitPlotProps,
   useDraw,
+  useMarks,
 } from "../src/index.ts";
 import type { StateKey } from "../src/states.ts";
 import { UNIT_STATES, unitItems } from "../../kit/test/units-page.mjs";
@@ -113,8 +116,29 @@ export const TABLES = [
   ),
 ];
 
-const figureMarkup = (claim: string, chart: string, source: string) =>
-  `<figure class="figure"><figcaption class="claim">${claim}</figcaption>${chart}<p class="source">${source}</p></figure>`;
+export const countMarkup = (text: string) =>
+  `<span data-roll=""><span>${text}</span></span>`;
+/** A meter as the script of the kit draws it, in the numbers of React. */
+export const meterMarkup = (value: number, max: number, words: string) => {
+  const cells = Array.from(
+    { length: max },
+    (_, i) =>
+      `<rect class="meter-cell" x="${i % 15}" y="${Math.floor(i / 15)}" width="1" height="1"${i < value ? ' data-on=""' : ""}></rect>`,
+  );
+  const drawing =
+    max > 40
+      ? `<svg class="meter-svg whole" aria-hidden="true"><rect x="0" y="0" height="100%" class="meter-track" width="100%"></rect><rect x="0" y="0" height="100%" class="bar" data-role="focal" width="${(value / max) * 100}%"></rect></svg>`
+      : `<svg class="meter-svg" viewBox="-0.05 -0.05 15.1 ${Math.ceil(max / 15) + 0.1}" aria-hidden="true">${cells.join("")}</svg>`;
+  return `<div class="meter" data-value="${value}" data-max="${max}" data-unit="slots">${drawing}<p class="meter-label">${words}</p></div>`;
+};
+
+const figureMarkup = (
+  claim: string,
+  chart: string,
+  source: string,
+  comment = "",
+) =>
+  `<figure class="figure"><figcaption class="claim">${claim}</figcaption>${comment && `<p class="comment">${comment}</p>`}${chart}<p class="source">${source}</p></figure>`;
 
 /** A story page of the kit. `charts` are the tables, or what the kit made of
  * them. */
@@ -122,11 +146,12 @@ export const storyMarkup = (charts: string[]) =>
   '<div class="page" data-motion="plotted">' +
   '<header class="hero"><p class="kicker"><span class="kicker-name">Weekly report</span>' +
   '<span class="kicker-rev">rev <time datetime="2026-12-22">22 Dec</time></span></p>' +
-  "<h1><em>148 runs</em> merged; review rounds fell to <em>1.4 per run</em></h1>" +
+  `<h1><em>${countMarkup("148")} runs</em> merged; review rounds fell to <em>${countMarkup("1.4")} per run</em></h1>` +
   '<p class="lede">Review met its target for the first time in five weeks.</p>' +
   '<dl class="meta"><div><dt>Period</dt><dd>14–20 Dec 2026</dd></div>' +
-  '<div><dt>State</dt><dd><span class="state" data-state="shipped">Shipped</span></dd></div></dl></header>' +
-  '<section class="section" id="numbers"><div class="section-head"><h2>By the numbers</h2><span class="head-fact">against last week</span></div>' +
+  '<div><dt>State</dt><dd><span class="state" data-state="shipped">Shipped</span></dd></div></dl>' +
+  '<div class="actions"><a class="btn primary" href="#work">See the work</a><a href="#numbers">Numbers</a></div></header>' +
+  '<section class="section"><div class="section-head"><h2 id="numbers" tabindex="-1">By the numbers</h2><span class="head-fact">against last week</span></div>' +
   '<div class="section-body"><dl class="stats">' +
   '<div class="stat lead"><dt>Runs merged</dt><dd class="value">148</dd><dd class="delta">+23 on last week</dd></div>' +
   '<div class="stat"><dt>Median review rounds</dt><dd class="value">1.4</dd><dd class="delta">−0.3, better</dd></div>' +
@@ -147,8 +172,9 @@ export const storyMarkup = (charts: string[]) =>
     "One lock file cost <em>6.2 of 9.2 hours</em>",
     charts[2] ?? "",
     "Source: the list of runs · Hours lost · 2026",
+    'It has <a href="#build">its own build</a> now.',
   ) +
-  `</div><p>The lock file has its own build now.</p></div></section>${FOOT_MARKUP}</div>`;
+  `</div>${meterMarkup(22, 30, "<b>22 of 30</b> slots in use, 8 free")}<p>The lock file has its own build now.</p></div></section>${FOOT_MARKUP}</div>`;
 
 /** A chart of the kit in a React page: the marks, and no script of the kit. */
 export const KitChart = ({ type, html }: Drawing) => (
@@ -183,10 +209,19 @@ export const Story = ({
         }}
         title={
           <>
-            <Mark>148 runs</Mark> merged; review rounds fell to{" "}
-            <Mark>1.4 per run</Mark>
+            <Mark>
+              <Count>148</Count> runs
+            </Mark>{" "}
+            merged; review rounds fell to{" "}
+            <Mark>
+              <Count>1.4</Count> per run
+            </Mark>
           </>
         }
+        actions={[
+          { name: "See the work", href: "#work" },
+          { name: "Numbers", href: "#numbers" },
+        ]}
         lede="Review met its target for the first time in five weeks."
         facts={[
           { name: "Period", value: "14–20 Dec 2026" },
@@ -245,11 +280,19 @@ export const Story = ({
                 One lock file cost <Mark>6.2 of 9.2 hours</Mark>
               </>
             }
+            comment={
+              <>
+                It has <a href="#build">its own build</a> now.
+              </>
+            }
             source="Source: the list of runs · Hours lost · 2026"
           >
             {ranked}
           </Figure>
         </Grid>
+        <Meter value={22} max={30} unit="slots">
+          <b>22 of 30</b> slots in use, 8 free
+        </Meter>
         <p>The lock file has its own build now.</p>
       </Section>
       <Foot facts={FACTS} />
@@ -266,6 +309,12 @@ export interface SceneProps {
   chart?: Drawing | false;
   /** Shows a chart of the app that has its own strokes. */
   own?: boolean;
+  /** Shows a chart of the app with these marks. */
+  marks?: Marked[];
+  /** Shows a meter with this value, of 30 or of 300. */
+  meter?: number;
+  /** The numbers of a title. */
+  title?: readonly string[];
   /** The values of the key numbers. */
   values?: readonly [string, string, string?, string?];
   /** The paragraphs of the first section. */
@@ -291,6 +340,43 @@ function OwnChart() {
   );
 }
 
+/** A mark of a chart of an app. */
+export interface Marked {
+  mark: "column" | "row" | "line" | "point" | "value";
+  x: number;
+  y: number;
+  /** The path of a line. */
+  d?: string;
+}
+/** Its marks stand in a group that moves them, as a chart library does it. */
+export function MarkedChart({ marks }: { marks: Marked[] }) {
+  return (
+    <div ref={useMarks<HTMLDivElement>()}>
+      <svg width={320} height={200}>
+        <g transform="translate(10 5)">
+          {marks.map(({ mark, x, y, d }, i) => {
+            const key = { key: i, "data-mark": mark };
+            if (mark === "line") return <path {...key} d={d} fill="none" />;
+            if (mark === "point")
+              return <circle {...key} cx={x} cy={y} r={4} />;
+            if (mark === "value")
+              return (
+                <text {...key} x={x} y={y} textAnchor="middle">
+                  1
+                </text>
+              );
+            const size =
+              mark === "row"
+                ? { x: 0, y: y - 5, width: x, height: 10 }
+                : { x: x - 5, y, width: 10, height: 180 - y };
+            return <rect {...key} {...size} />;
+          })}
+        </g>
+      </svg>
+    </div>
+  );
+}
+
 const statOf = (value: string, i: number): Stat => ({
   name: `Number ${i + 1}`,
   value,
@@ -301,6 +387,9 @@ export const Scene = ({
   below,
   chart,
   own,
+  marks,
+  meter,
+  title,
   values,
   words,
   onPress,
@@ -323,6 +412,21 @@ export const Scene = ({
         </Section>
       )}
       {below && <div className="room" />}
+      {title && (
+        <h1>
+          {title.map((number, i) => (
+            <Mark key={i}>
+              <Count>{number}</Count>
+            </Mark>
+          ))}
+        </h1>
+      )}
+      {meter !== undefined && (
+        <Meter value={meter} max={meter > 30 ? 300 : 30} unit="slots">
+          {meter} slots
+        </Meter>
+      )}
+      {marks && <Figure {...text} chart={<MarkedChart marks={marks} />} />}
       {values && (
         <Stats
           numbers={[
@@ -370,6 +474,7 @@ const KEY = UNIT_STATES.map(([state = "", name = ""]) => ({
   state: state as StateKey,
   name,
 }));
+const { format } = new Intl.NumberFormat("en-GB");
 const NOUN = { one: "issue", many: "issues" };
 export const Units = ({ count, other, level, below, ...given }: UnitsProps) => {
   const items = useMemo(
@@ -388,7 +493,8 @@ export const Units = ({ count, other, level, below, ...given }: UnitsProps) => {
           {...given}
           claim={
             <>
-              <b>73%</b> {shipped} shipped of {items.length} issues
+              <b>73%</b> {format(shipped)} shipped of {format(items.length)}{" "}
+              issues
             </>
           }
           source="One square for each issue, oldest first, newest on the right."
@@ -491,19 +597,17 @@ const ITEMS = [
 ] as const;
 
 const nothing = () => {};
-export const ReactRows = () => (
+/** With `still` a row goes nowhere. */
+export const ReactRows = ({ still = false }) => (
   <Rows label="Work">
-    {ITEMS.map(([state, id, title]) => (
-      <Row
-        key={id}
-        href={`#${id}`}
-        state={state}
-        id={id}
-        title={title}
-        facts="opened 25 Nov, night crew"
-        onOpen={nothing}
-      />
-    ))}
+    {ITEMS.map(([state, id, title]) => {
+      const item = { state, id, title, facts: "opened 25 Nov, night crew" };
+      return still ? (
+        <Row key={id} {...item} />
+      ) : (
+        <Row key={id} {...item} href={`#${id}`} onOpen={nothing} />
+      );
+    })}
   </Rows>
 );
 

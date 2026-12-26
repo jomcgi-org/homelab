@@ -1,12 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { linkRows, sheet } from "../../kit/test/sheet-page.mjs";
+import { lineRows, linkRows, sheet } from "../../kit/test/sheet-page.mjs";
 import {
+  Count,
   Figure,
   Foot,
   Grid,
   Hero,
   Mark,
+  Meter,
   Page,
   Row,
   Rows,
@@ -22,8 +24,10 @@ import {
 import { plainUnits, unitItems } from "../../kit/test/units-page.mjs";
 import { kitStates } from "./files.ts";
 import {
+  countMarkup,
   FACTS,
   FOOT_MARKUP,
+  meterMarkup,
   ReactRows,
   ReactSheet,
   stateMarkup,
@@ -114,7 +118,42 @@ test.each([
     />,
     '<header class="hero"><p class="kicker"><span class="kicker-name">Report</span><span class="kicker-rev">week 51</span></p><h1>A claim</h1><p class="lede">A comment</p><dl class="meta"><div><dt>Period</dt><dd>One week</dd></div></dl></header>',
   ],
+  [
+    "Hero with its ways on",
+    <Hero
+      kicker={{ name: "", note: "" }}
+      title=""
+      lede=""
+      facts={[]}
+      actions={[
+        { name: "See the work", href: "/work" },
+        { name: "Numbers", href: "#numbers" },
+        { name: "How it works", href: "#how" },
+      ]}
+    />,
+    '<header class="hero"><p class="kicker"><span class="kicker-name"></span><span class="kicker-rev"></span></p><h1></h1><p class="lede"></p><dl class="meta"></dl><div class="actions"><a class="btn primary" href="/work">See the work</a><a href="#numbers">Numbers</a><a href="#how">How it works</a></div></header>',
+  ],
   ["Mark", <Mark>12 of 14</Mark>, "<em>12 of 14</em>"],
+  ["Count", <Count>1,367</Count>, countMarkup("1,367")],
+  [
+    "Stats with one number",
+    <Stats numbers={[{ name: "One", value: <Count>1</Count>, lead: true }]} />,
+    `<dl class="stats"><div class="stat lead"><dt>One</dt><dd class="value">${countMarkup("1")}</dd></div></dl>`,
+  ],
+  [
+    "Meter with cells",
+    <Meter value={22} max={30} unit="slots">
+      22 of 30 slots
+    </Meter>,
+    meterMarkup(22, 30, "22 of 30 slots"),
+  ],
+  [
+    "Meter with a bar",
+    <Meter value={120} max={300} unit="slots">
+      120 of 300 slots
+    </Meter>,
+    meterMarkup(120, 300, "120 of 300 slots"),
+  ],
   [
     "Stats",
     <Stats
@@ -133,6 +172,11 @@ test.each([
     '<section class="section"><div class="section-head"><h2>Speed</h2><span class="head-fact">five weeks</span></div><div class="section-body"><p>Words</p></div></section>',
   ],
   [
+    "Section that a link goes to",
+    <Section title="Speed" id="speed" />,
+    '<section class="section"><div class="section-head"><h2 id="speed" tabindex="-1">Speed</h2></div><div class="section-body"></div></section>',
+  ],
+  [
     "Section with no fact",
     <Section title="Speed" />,
     '<section class="section"><div class="section-head"><h2>Speed</h2></div><div class="section-body"></div></section>',
@@ -145,6 +189,11 @@ test.each([
     '<figure class="figure"><figcaption class="claim">A claim</figcaption><div class="chart"></div><p class="source">A source</p></figure>',
   ],
   [
+    "Figure with a comment",
+    <Figure claim="A claim" comment="A comment" source="A source" />,
+    '<figure class="figure"><figcaption class="claim">A claim</figcaption><p class="comment">A comment</p><p class="source">A source</p></figure>',
+  ],
+  [
     "Figure with a chart of the app",
     <Figure claim="A claim" source="A source" chart={<svg />} />,
     '<figure class="figure"><figcaption class="claim">A claim</figcaption><div class="chart"><div class="chart-plot"><svg></svg></div></div><p class="source">A source</p></figure>',
@@ -153,6 +202,19 @@ test.each([
 ])("%s gives the markup of the kit", (_, part, markup) => {
   expect(render(part)).toBe(markup);
 });
+
+test.each([31, -1, NaN])(
+  "a meter with the value %s has only its words",
+  (value) => {
+    const html = render(
+      <Meter value={value} max={30} unit="slots">
+        No number yet
+      </Meter>,
+    );
+    expect(html).not.toContain("<svg");
+    expect(html).toContain('<p class="meter-label">No number yet</p>');
+  },
+);
 
 const NOUN = { one: "job", many: "jobs" };
 
@@ -188,6 +250,9 @@ test("a unit plot counts each state, also one that the key does not name", () =>
     ].map(([, name, count]) => `${name} ${count}`);
   expect(rowsOf(items)).toEqual(["Working 0", "Done 2", "Blocked 1"]);
   expect(rowsOf([])).toEqual(["Working 0", "Done 0"]);
+  // One fixed form of a number, on the server and in the page.
+  const many = Array.from({ length: 1367 }, () => items[0]!);
+  expect(rowsOf(many)).toEqual(["Working 0", "Done 1,367"]);
 });
 
 test("the root of each part of a story takes className, id and aria-*", () => {
@@ -203,6 +268,23 @@ test("the root of each part of a story takes className, id and aria-*", () => {
   const rooted = (kitClass: string) =>
     root.replace("mine", `${kitClass} mine`.trim());
   expect(render(<Mark {...given}>1</Mark>)).toBe(`<em class=${root}>1</em>`);
+  expect(render(<Count {...given}>1</Count>)).toBe(
+    `<span class=${root} data-roll=""><span>1</span></span>`,
+  );
+  expect(
+    render(
+      <Meter
+        {...{ ...given, children: "One" }}
+        value={1}
+        max={2}
+        unit="slots"
+      />,
+    ),
+  ).toContain(`<div class=${rooted("meter")} data-value="1"`);
+  // The id of a chapter is on its name, where a link goes.
+  expect(render(<Section {...given} title="" />)).toContain(
+    '<section class="section mine" aria-label="A name"><div class="section-head"><h2 id="one" tabindex="-1">',
+  );
   for (const [kitClass, part] of [
     ["page", <Page {...given} />],
     [
@@ -225,7 +307,6 @@ test("the root of each part of a story takes className, id and aria-*", () => {
         ]}
       />,
     ],
-    ["section", <Section {...given} title="" />],
     ["figure", <Figure {...given} claim="" source="" />],
     [
       "figure",
@@ -247,15 +328,20 @@ test("the root of each part of a story takes className, id and aria-*", () => {
   }
 });
 
-test("the types refuse one number, five numbers and a second lead", () => {
+test("the types refuse no number, five numbers and a second lead", () => {
   const one = { name: "One", value: "1" };
-  // @ts-expect-error: two to four numbers
+  // @ts-expect-error: one to four numbers
+  void (<Stats numbers={[]} />);
   void (<Stats numbers={[one]} />);
   void (<Stats numbers={[one, one, one, one]} />);
-  // @ts-expect-error: two to four numbers
+  // @ts-expect-error: one to four numbers
   void (<Stats numbers={[one, one, one, one, one]} />);
   // @ts-expect-error: only the first number leads
   void (<Stats numbers={[one, { ...one, lead: true }]} />);
+  // @ts-expect-error: a number that rolls is a text
+  void (<Count>{12}</Count>);
+  // @ts-expect-error: a meter needs its words
+  void (<Meter value={1} max={2} unit="slots" />);
   // @ts-expect-error: a level of the kit
   void (<Page motion="loud" />);
 });
@@ -275,6 +361,10 @@ const canonical = (html: string) =>
 test("Rows and Row give the markup of the kit", () => {
   const plain = linkRows().replace("<ul", '<ul aria-label="Work"');
   expect(canonical(render(<ReactRows />))).toBe(canonical(plain));
+  const still = lineRows().replace("<ul", '<ul aria-label="Work"');
+  expect(canonical(render(<ReactRows still />))).toBe(canonical(still));
+  // A row that goes nowhere promises nothing.
+  expect(still).not.toMatch(/<a\b|chev|summary/);
 });
 
 test("a Row with no onOpen is a plain link", () => {
@@ -311,6 +401,6 @@ test("the root of a row and of a sheet takes className and aria-*", () => {
   );
   // @ts-expect-error: a sheet needs a way to close
   void (<Sheet open state="queued" id="A-1" title="A" />);
-  // @ts-expect-error: a row is a link
-  void (<Row state="queued" id="A-1" title="A" />);
+  // @ts-expect-error: a row that opens a sheet has the address of its page
+  void (<Row state="queued" id="A-1" title="A" onOpen={() => {}} />);
 });

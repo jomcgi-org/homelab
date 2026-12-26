@@ -1,5 +1,6 @@
 /* Page shell and prose: main.page > section.section > div.section-head
-   (h2, span.head-fact) + div.section-body. */
+   (h2, span.head-fact) + div.section-body. A link goes to a chapter when its h2
+   has an id and tabindex="-1", and then the h2 has the focus. */
 /* The look that a page with base.css gives these elements too. */
 :where(.page) {
   box-sizing: border-box;
@@ -54,6 +55,12 @@
   font-size: var(--h2-size);
   font-weight: 600;
   line-height: 1.25;
+}
+/* A chapter that a link goes to. Its name is no control, so it has no ring: a
+   browser shows one after a jump by a script, also to a reader with no keys. */
+.section-head h2[tabindex="-1"] {
+  scroll-margin-top: calc(var(--u) * 6);
+  outline: none;
 }
 .head-fact {
   color: var(--ink2);

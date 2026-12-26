@@ -16,7 +16,10 @@ import {
 } from "./browser.ts";
 import type { Live } from "./live.tsx";
 import {
+  countMarkup,
   type Drawing,
+  type Marked,
+  meterMarkup,
   pairMarkup,
   Scene,
   type SceneProps,
@@ -42,7 +45,7 @@ async function storyOf(charts: Drawing[], options: object, css = "") {
   return picture;
 }
 
-for (const width of [390, 1180])
+for (const width of [390, 1360])
   for (const theme of ["light", "dark"] as Theme[])
     test(`a story has the picture of the kit, ${width} px, ${theme}`, async () => {
       const options = { width, theme };
@@ -85,9 +88,9 @@ test("a script sets the letter of the sheet, and only when it is not A", async (
 });
 
 /** Each animation of a chart in the page: its mark, its frames and its times. */
-const strokesIn = (page: Page) =>
-  page.evaluate(() => {
-    const chart = document.querySelector(".chart") as HTMLElement;
+const strokesIn = (page: Page, part = ".chart") =>
+  page.evaluate((selector) => {
+    const chart = document.querySelector(selector) as HTMLElement;
     const marks = [...chart.querySelectorAll("*")];
     return document
       .getAnimations()
@@ -104,7 +107,7 @@ const strokesIn = (page: Page) =>
         };
       })
       .filter(({ mark }) => mark >= 0);
-  });
+  }, part);
 type Strokes = Awaited<ReturnType<typeof strokesIn>>;
 
 const NUMBER = /-?\d+(?:\.\d+)?(?:e-?\d+)?/g;
@@ -439,6 +442,16 @@ test("paper ends the draw", async () => {
   await page.context().close();
 });
 
+/** Two numbers in text, a meter and a chart with marks of an app. */
+const REST: SceneProps = {
+  title: ["1,018", "1,367"],
+  meter: 22,
+  marks: [
+    { mark: "column", x: 20, y: 40 },
+    { mark: "value", x: 20, y: 30 },
+  ],
+};
+
 test.each([
   ["at Quiet", { level: "quiet" }, {}],
   ["with no level", {}, {}],
@@ -449,7 +462,7 @@ test.each([
     const chart = await line();
     const page = await openApp(options);
     await count(page);
-    await show(page, { ...props, chart });
+    await show(page, { ...props, ...REST, chart });
     await showShare(page, 1);
     expect(await started(page)).toBe(0);
     expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
@@ -473,7 +486,7 @@ test.each([
     );
     const faults: string[] = [];
     page.on("pageerror", (error) => faults.push(error.message));
-    await show(page, { ...props, chart, values: ["12", "34"] });
+    await show(page, { ...props, ...REST, chart, values: ["12", "34"] });
     await page.evaluate(() => live.clear());
     await page.evaluate(() => live.units({ count: 60, level: "quiet" }));
     await page.evaluate(() => live.clear());
@@ -509,7 +522,10 @@ const hydrate = (page: Page, props: SceneProps) =>
   }, props);
 
 test("without script the chart is whole", async () => {
-  const props: SceneProps = { level: "plotted", chart: await line() };
+  const props: SceneProps = {
+    ...{ level: "plotted", chart: await line() },
+    ...REST,
+  };
   const plain = await built(props, { script: false });
   const still = await scene(props, { motion: false });
   expect(
@@ -526,11 +542,12 @@ const painted = (page: Page) =>
   );
 
 test("a chart that the markup of the server shows stays whole", async () => {
-  const props: SceneProps = { level: "plotted", chart: await line() };
-  const seen = await built(props);
+  const chart = await line();
+  const props: SceneProps = { level: "plotted", chart };
+  const seen = await built({ ...props, ...REST });
   await painted(seen);
   await count(seen);
-  await hydrate(seen, props);
+  await hydrate(seen, { ...props, ...REST });
   expect(await started(seen)).toBe(0);
   await seen.context().close();
 
@@ -820,3 +837,257 @@ test("an app gives its own chart the draw", async () => {
   await settled(page);
   await page.context().close();
 });
+
+/** Each number in text, and whether it or its roll shows. */
+const textsIn = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("[data-roll]")].map((count) => {
+      const [value, roll] = count.children;
+      return {
+        text: value!.textContent,
+        shows: getComputedStyle(value!).opacity === "1",
+        roll: roll
+          ? `${roll.localName} ${roll.getAttribute("aria-hidden")} "${roll.textContent}"`
+          : "",
+      };
+    }),
+  );
+/** Each animation with the place of its mark in `h1` or `.meter`. */
+const inPart = async (page: Page, part: string) =>
+  (await strokesIn(page, part)).toSorted(
+    (a, b) => a.mark - b.mark || a.duration - b.duration,
+  );
+/** What the kit does with the same markup under the window. */
+async function kitStrokes(markup: string, part: string) {
+  const page = await openPage(
+    pageOf(
+      KIT.css,
+      `<div class="page"><div class="room"></div>${markup}<div class="room"></div></div>`,
+      KIT.js,
+    )
+      .replace("<html ", '<html data-motion="plotted" ')
+      .replace("</style>", ".room { height: 1500px; }</style>"),
+    { motion: true },
+  );
+  await page.waitForFunction(() => document.getAnimations().length > 0);
+  const strokes = await inPart(page, part);
+  await page.context().close();
+  return strokes;
+}
+/** Brings a part into the middle of the window and waits for its draw. */
+async function drawPart(page: Page, part: string) {
+  await page.evaluate(
+    (selector) =>
+      document.querySelector(selector)!.scrollIntoView({ block: "center" }),
+    part,
+  );
+  await page.waitForFunction(() =>
+    document.getAnimations().some((each) => each.playState === "running"),
+  );
+  await settled(page);
+}
+
+test("a number in a title rolls once, with the strokes of the kit", async () => {
+  const title = ["1,018", "1,367"];
+  const props: SceneProps = {
+    ...{ level: "plotted", below: true, chart: false },
+    title,
+  };
+  const page = await scene(props);
+  expect(await textsIn(page)).toEqual(
+    title.map((text) => ({ text, shows: false, roll: 'span true ""' })),
+  );
+  const own = await inPart(page, "h1");
+  expect(own).toEqual(
+    await kitStrokes(
+      `<h1>${title.map((text) => `<em>${countMarkup(text)}</em>`).join("")}</h1>`,
+      "h1",
+    ),
+  );
+  expect(own.length).toBeGreaterThan(8);
+  const ends = own.map(({ delay, duration }) => delay + duration);
+  expect(Math.max(...ends)).toBeLessThanOrEqual(1000);
+  // A screen reader gets the final numbers during the roll.
+  expect(await page.locator("h1").ariaSnapshot()).toContain(
+    'heading "1,018 1,367"',
+  );
+
+  await drawPart(page, "h1");
+  const whole = (texts: string[]) =>
+    texts.map((text) => ({ text, shows: true, roll: "" }));
+  expect(await textsIn(page)).toEqual(whole(title));
+  await count(page);
+  await show(page, { ...props, title: ["1,018", "1,368"] });
+  expect(await started(page)).toBe(0);
+  expect(await textsIn(page)).toEqual(whole(["1,018", "1,368"]));
+  await page.context().close();
+});
+
+test.each([
+  ["cells", 22, 30],
+  ["one bar", 120, 300],
+])(
+  "a meter of %s fills once, with the strokes of the kit",
+  async (_, value, max) => {
+    const props: SceneProps = {
+      ...{ level: "plotted", below: true, chart: false },
+      meter: value,
+    };
+    const page = await scene(props);
+    expect(await states(page)).toEqual(["paused"]);
+    const own = await inPart(page, ".meter");
+    // The script of the kit makes the drawing itself.
+    const markup = meterMarkup(value, max, `${value} slots`);
+    expect(own).toEqual(
+      await kitStrokes(markup.replace(/<svg.*<\/svg>/, ""), ".meter"),
+    );
+    expect(own.length).toBeGreaterThan(0);
+    await drawPart(page, ".meter");
+
+    await count(page);
+    await show(page, { ...props, meter: value + 1 });
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(await started(page)).toBe(0);
+    await page.context().close();
+  },
+);
+
+/** The draw of each mark of an app: its name, its times and what moves. */
+async function marksOf(marks: Marked[]) {
+  const page = await scene({
+    ...{ level: "plotted", below: true, chart: false },
+    marks,
+  });
+  expect(await states(page)).toEqual(["paused"]);
+  const strokes = await page.evaluate(() =>
+    document.getAnimations().map((animation) => {
+      const effect = animation.effect as KeyframeEffect;
+      const { delay, duration, easing } = effect.getTiming();
+      const [first = {}] = effect.getKeyframes();
+      return {
+        mark:
+          (effect.target as SVGElement).dataset.mark ??
+          effect.target!.localName,
+        delay: Math.round(Number(delay)),
+        end: Math.round(Number(delay) + Number(duration)),
+        moves: ["transform", "opacity", "strokeDashoffset", "clipPath"].find(
+          (name) => name in first,
+        ),
+        easing: String(easing),
+      };
+    }),
+  );
+  return { page, strokes };
+}
+const timesOf = (strokes: Awaited<ReturnType<typeof marksOf>>["strokes"]) =>
+  strokes.map(({ mark, delay, end, moves }) => [mark, moves, delay, end]);
+
+test("the columns of an app grow from the left, each with its value", async () => {
+  // The order of the marks in the page does not count.
+  const { page, strokes } = await marksOf([
+    { mark: "column", x: 100, y: 40 },
+    { mark: "column", x: 20, y: 90 },
+    { mark: "column", x: 60, y: 60 },
+    { mark: "value", x: 60, y: 50 },
+  ]);
+  const own = timesOf(strokes);
+  expect(own.slice(0, 3)).toEqual([
+    ["column", "transform", 60, 480],
+    ["column", "transform", 0, 420],
+    ["column", "transform", 30, 450],
+  ]);
+  const [mark, moves, , end] = own[3]!;
+  expect([mark, moves, end]).toEqual(["value", "opacity", 450]);
+  // A column grows from its foot.
+  expect(
+    await page.evaluate(() => {
+      const column = document.querySelector('[data-mark="column"]')!;
+      const { transformBox, transformOrigin } = getComputedStyle(column);
+      return [transformBox, transformOrigin];
+    }),
+  ).toEqual(["fill-box", "0px 140px"]);
+  await drawPart(page, ".chart");
+  await count(page);
+  await show(page, {
+    ...{ level: "plotted", below: true, chart: false },
+    marks: [{ mark: "column", x: 20, y: 70 }],
+  });
+  expect(await started(page)).toBe(0);
+  await page.context().close();
+});
+
+test("the rows of an app grow from the top, and end in one second", async () => {
+  const { page, strokes } = await marksOf(
+    Array.from({ length: 14 }, (_, i) => ({
+      ...{ mark: "row", x: 200 - i * 9 },
+      y: 10 + i * 13,
+    })),
+  );
+  const own = timesOf(strokes);
+  expect(own[0]).toEqual(["row", "transform", 0, 480]);
+  expect(own[13]).toEqual(["row", "transform", 520, 1000]);
+  await page.context().close();
+});
+
+test("one pen draws the line of an app, over a gap, and its points wait", async () => {
+  const { page, strokes } = await marksOf([
+    { mark: "line", x: 0, y: 0, d: "M0 100H100" },
+    { mark: "line", x: 0, y: 0, d: "M200 100H300" },
+    { mark: "point", x: 0, y: 100 },
+    { mark: "point", x: 300, y: 100 },
+    { mark: "value", x: 200, y: 90 },
+  ]);
+  const [first, second, start, last, value] = strokes;
+  expect([first!.moves, first!.delay]).toEqual(["strokeDashoffset", 0]);
+  expect(second!.end).toBe(700);
+  // The pen is over the gap for about a third of its time.
+  expect(second!.delay - first!.end).toBeGreaterThan(150);
+  expect([start!.delay, last!.delay]).toEqual([0, 700]);
+  expect(Math.abs(value!.delay - second!.delay)).toBeLessThan(4);
+  expect(last!.end).toBeLessThanOrEqual(1000);
+  await page.context().close();
+});
+
+test("many marks of an app come with one clip", async () => {
+  const { page, strokes } = await marksOf(
+    Array.from({ length: 120 }, (_, i) => ({
+      ...{ mark: "column", x: 6 + i * 2.5 },
+      y: 20 + ((i * 7) % 90),
+    })),
+  );
+  expect(timesOf(strokes)).toEqual([["g", "clipPath", 0, 700]]);
+  await page.context().close();
+});
+
+test.each([390, 1360])(
+  "a jump to a chapter gives its name the focus, and no ring, at %s px",
+  async (width) => {
+    const page = await openPage(pageOf(LIVE.css + APP, "", LIVE.js), { width });
+    await page.evaluate(() => live.story([]));
+    const at = () =>
+      page.evaluate(() => {
+        const { activeElement: own } = document;
+        const { outlineStyle, scrollMarginTop } = getComputedStyle(own!);
+        return [own!.id, outlineStyle, parseFloat(scrollMarginTop) >= 24];
+      });
+    // A script moves the focus before the reader used the page.
+    await page.evaluate(() => document.getElementById("numbers")!.focus());
+    expect(await at()).toEqual(["numbers", "none", true]);
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+
+    await page.getByRole("link", { name: "Numbers" }).click();
+    expect(await at()).toEqual(["numbers", "none", true]);
+    // The next key goes on from the chapter.
+    await page.keyboard.press("Tab");
+    expect(
+      await page.evaluate(() => {
+        const name = document.getElementById("numbers")!;
+        return Boolean(
+          name.compareDocumentPosition(document.activeElement!) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      }),
+    ).toBe(true);
+    await page.context().close();
+  },
+);

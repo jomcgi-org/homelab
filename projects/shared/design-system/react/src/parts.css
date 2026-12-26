@@ -1,5 +1,5 @@
 /* The look of the parts. It is a copy, so change it in the kit. */
-/* kit-block:begin state foot page hero stats figure chart chart-hbars chart-multiples chart-paired motion button steps rows row-link sheet table units */
+/* kit-block:begin state foot page hero stats figure meter chart chart-hbars chart-multiples chart-paired motion button steps rows row-link sheet table units */
 @layer tokens, pieces, grammar;
 /* prettier-ignore */
 @layer tokens {
@@ -148,6 +148,10 @@
     font-weight: 600;
     line-height: 1.25;
   }
+  .section-head h2[tabindex="-1"] {
+    scroll-margin-top: calc(var(--u) * 6);
+    outline: none;
+  }
   .head-fact {
     color: var(--ink2);
   }
@@ -243,6 +247,16 @@
     line-height: inherit;
     vertical-align: top;
   }
+  .hero > .actions {
+    align-items: center;
+    gap: calc(var(--u) * 1) calc(var(--u) * 6);
+  }
+  .hero > .actions > a:not(.btn) {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--tap);
+    min-height: var(--tap);
+  }
   :where(.stats) {
     overflow-wrap: break-word;
   }
@@ -310,6 +324,20 @@
   .stat:where(:not(:has(> .delta))) dt {
     grid-row: 1 / 3;
     align-self: center;
+  }
+  @container page (width < 760px) {
+    .stat :is(dt, .delta) a {
+      position: relative;
+    }
+    .stat :is(dt, .delta) a::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, var(--tap));
+      height: var(--tap);
+      translate: -50% -50%;
+    }
   }
   @container page (width < 21rem) {
     .stats {
@@ -669,16 +697,20 @@
     font-style: normal;
     font-weight: 600;
   }
-  :where(.source) {
+  :where(.comment, .source) {
     margin: 0;
     text-wrap: pretty;
   }
-  :where(.claim a, .source a) {
+  :where(.claim a, .comment a, .source a) {
     color: inherit;
     text-decoration-line: underline;
     text-underline-offset: 3px;
   }
-  :where(.claim a:focus-visible, .source a:focus-visible) {
+  :where(
+    .claim a:focus-visible,
+    .comment a:focus-visible,
+    .source a:focus-visible
+  ) {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
@@ -713,8 +745,15 @@
       background: none;
     }
   }
-  .claim + * {
+  .claim + *,
+  .comment + * {
     margin-top: calc(var(--u) * 4);
+  }
+  .comment {
+    max-width: var(--measure);
+    margin-top: calc(var(--u) * 1.5);
+    font: italic 400 1.0625rem / 1.45 var(--font-note);
+    color: var(--ink2);
   }
   .source {
     margin-top: calc(var(--u) * 3);
@@ -732,17 +771,32 @@
   }
   @container page (width >= 760px) {
     .grid.two {
+      --lines: 3;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 0 calc(var(--u) * 20);
     }
     .grid.two > .figure:has(> .chart) {
       display: grid;
-      grid-row: span 3;
+      grid-row: span var(--lines);
       grid-template: subgrid / minmax(0, 1fr);
       align-items: start;
     }
     .grid.two .claim {
       align-self: end;
+    }
+    .grid.two:has(> .figure > .comment) {
+      --lines: 4;
+    }
+    .grid.two:has(> .figure > .comment) > .figure {
+      > .claim:not(:has(+ .comment)) {
+        grid-row: 1 / 3;
+      }
+      > .chart {
+        grid-row: 3;
+      }
+      > .source {
+        grid-row: 4;
+      }
     }
     .grid.two > .figure > .chart {
       display: grid;
@@ -759,6 +813,35 @@
     .figure {
       break-inside: avoid;
     }
+  }
+  :where(.meter) {
+    box-sizing: border-box;
+    overflow-wrap: break-word;
+  }
+  :where(.meter-svg) {
+    box-sizing: border-box;
+  }
+  :where(.meter-label) {
+    margin: 0;
+    text-wrap: pretty;
+  }
+  .meter {
+    max-width: 482px;
+  }
+  .meter-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin-bottom: calc(var(--u) * 2);
+  }
+  .meter-svg.whole {
+    height: 14px;
+  }
+  .meter-label {
+    font-variant-numeric: tabular-nums;
+  }
+  .meter-label b {
+    font-weight: 600;
   }
   :is([data-motion="quiet"], [data-motion="plotted"]) {
     --m-press: 90ms;
@@ -876,7 +959,7 @@
       .hero > .lede {
         --at: 60ms;
       }
-      .hero > .meta {
+      .hero > :is(.meta, .actions) {
         --at: 90ms;
       }
       .section:nth-of-type(1) > .section-head {
@@ -899,11 +982,24 @@
           left: 0;
         }
       }
+      [data-roll] {
+        position: relative;
+      }
+      [data-roll] > .roll {
+        position: absolute;
+        top: 0;
+        left: 0;
+        line-height: normal;
+        white-space: nowrap;
+      }
       .chart-marks,
+      [data-mark="column"],
+      [data-mark="row"],
       .bar {
         transform-box: fill-box;
         transform-origin: 0 100%;
       }
+      [data-mark="point"],
       .point {
         transform-box: fill-box;
         transform-origin: center;
@@ -916,14 +1012,15 @@
       transform: translateY(6px);
     }
   }
-  :where(.row > a) {
+  :where(.row > a, .row-line) {
     box-sizing: border-box;
   }
   :where(.rows:focus-visible) {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
-  .row > a {
+  .row > a,
+  .row-line {
     display: grid;
     grid-template:
       "state id chev"
@@ -933,16 +1030,23 @@
     gap: calc(var(--u) * 0.5) calc(var(--u) * 3);
     min-height: var(--tap);
     padding-block: calc(var(--u) * 2.5);
+  }
+  .row > a {
     color: inherit;
     text-decoration: none;
     cursor: pointer;
     touch-action: manipulation;
   }
-  .row > a > .state {
+  .row > a > .state,
+  .row-line > .state {
     grid-area: state;
   }
+  .row > a > .chev {
+    rotate: -90deg;
+  }
   @container page (width >= 760px) {
-    .row > a {
+    .row > a,
+    .row-line {
       grid-template:
         "state id title facts chev" / 6.5rem 6.5rem minmax(0, 1fr)
         13rem 24px;
@@ -1896,6 +2000,10 @@
     margin-bottom: calc(var(--u) * 4);
     font: italic 400 1.125rem / 1.45 var(--font-note);
   }
+  .hero > .actions {
+    grid-area: 5 / 1;
+    margin-top: calc(var(--u) * 4);
+  }
   .lede em {
     font: 600 0.96em / 1 var(--font-text);
   }
@@ -1920,6 +2028,9 @@
       margin: 0 calc(var(--u) * 8) calc(var(--u) * 10) 0;
       font-size: 1.25rem;
       text-wrap: balance;
+    }
+    .hero > .actions {
+      grid-area: 4 / 1 / 5 / -1;
     }
     .meta {
       grid-area: 2 / 2 / 4 / 3;
@@ -2057,6 +2168,15 @@
   .chart-svg .endpoint-label {
     font-size: 0.9375rem;
     font-weight: 600;
+  }
+  .meter-cell,
+  .meter-track {
+    fill: var(--surface);
+    stroke: var(--ink);
+    vector-effect: non-scaling-stroke;
+  }
+  .meter-cell[data-on] {
+    fill: var(--focal);
   }
   :root {
     --mark-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.500 4.500 8 10l5.500-5.500 1.300 1.300L8 12.600 1.200 5.800z'/%3E%3C/svg%3E");

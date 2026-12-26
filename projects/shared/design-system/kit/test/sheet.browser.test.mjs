@@ -18,11 +18,14 @@ async function openSheet(options, body) {
   return page;
 }
 
-test("a row with an address has the picture of the closed fold", async () => {
+test("a row with an address has the picture of the closed fold, but its mark", async () => {
   for (const state of STATES) {
     const pictures = [];
     for (const rows of [foldRows(), linkRows()]) {
       const page = await openPage(sheetPage(rows), state);
+      await page.evaluate(() => {
+        for (const mark of document.querySelectorAll(".chev")) mark.remove();
+      });
       pictures.push(await page.locator(".rows").screenshot());
       await page.context().close();
     }
