@@ -14,6 +14,8 @@ import {
   unitList,
   Units,
   type UnitsProps,
+  TableScene,
+  type TableSceneProps,
 } from "./parts.tsx";
 import { Page } from "../src/index.ts";
 import { Charted, Floor, type Given } from "./part-page.tsx";
@@ -125,6 +127,10 @@ const live = {
   /** Takes over the markup of the server. */
   hydrate: (props: SceneProps) => {
     root = hydrateRoot(place(), <Scene {...props} onPress={onPress} />);
+  },
+  table: (props: TableSceneProps) => show(<TableScene {...props} />),
+  hydrateTable: (props: TableSceneProps) => {
+    root = hydrateRoot(place(), <TableScene {...props} />);
   },
 };
 export type Live = typeof live;

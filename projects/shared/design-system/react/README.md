@@ -2,7 +2,7 @@
 
 The pieces of the [kit](../kit/README.md) that a React page needs and that
 Astryx does not have: `State`, `Foot`, `UnitPlot`, the parts of a story page,
-`Meter`, `Rows` with `Row`, `Sheet`, `Callout` and `Part`. One import gives the markup of the kit and its
+`Meter`, `Rows` with `Row`, `Sheet`, `Callout`, `Part`, `Flow` with its `Key`, and `Table`. One import gives the markup of the kit and its
 look. The [Factory pages](../../../jomcgi-site/README.md) use `State`.
 
 ```mermaid
@@ -604,6 +604,114 @@ the moves. The package has no router, so the address belongs to the app:
   dialog, through the CSSOM, and no other style. The server render has no `style`
   attribute.
 
+## Flow
+
+A path through a system: its parts, and what each one does to the next. It goes in
+a `Figure` as a child, with its `Key` after it.
+
+```tsx
+<Figure claim="Each change passes the push guard" source="Source: the chart">
+  <Flow
+    parts={[
+      { name: "Tracker" },
+      { verb: "starts" },
+      {
+        label: "Sandbox",
+        parts: [
+          { no: 1, name: "Coder" },
+          { verb: "pushes through" },
+          { no: 2, name: "Push guard", note: "new", role: "focal" },
+        ],
+      },
+      { verb: "opens" },
+      { no: 3, name: "Pull request" },
+    ]}
+  />
+  <Key rows={keyRows} />
+</Figure>
+```
+
+- **The list.** It starts and ends with a node or a group, and an edge with its verb
+  stands between two of them. The types hold this. Give a list that stands in a
+  constant the type `FlowPath`.
+- **`role`.** One node is `focal`, and its note says why it matters. A node that is
+  `future` is not there yet.
+- **`no`.** The number of the node in the key. A node that the key does not name has
+  none.
+- **At most 12 nodes.** The types refuse a longer list. They do not count the nodes
+  in the groups. The part shows each node that it gets and cuts none, so divide a
+  longer flow into two figures.
+
+## Key
+
+The numbers of a `Flow`, each with its part as a sentence.
+
+```tsx
+<Key
+  rows={[
+    { no: 1, part: "The coder writes the change." },
+    {
+      no: 2,
+      part: (
+        <>
+          The push guard reads <a href="/rules">the rules</a>.
+        </>
+      ),
+    },
+  ]}
+/>
+```
+
+## Table
+
+Rows of numbers or words, in a box that scrolls when the page is too narrow.
+
+```tsx
+<Table
+  label="Kinds of work"
+  columns={[
+    { head: "Work" },
+    { head: "Merged PRs", kind: "number", bar: true },
+    { head: "Median wait", kind: "number" },
+  ]}
+  rows={[
+    { cells: ["Deps", "1,204", "2 h"], focal: true },
+    {
+      cells: [
+        { text: "Fix", show: (text) => <a href="/fix">{text}</a> },
+        "38",
+        "4 h",
+      ],
+    },
+  ]}
+  sort={{ column: 1, order: "descending" }}
+/>
+```
+
+- **Cells.** One for each column, and the first one is the name of the row. A cell
+  that is missing is empty, and one too many does not show. `kind` is `"number"` or
+  `"prose"`, for a sentence.
+- **`bar`.** Each number of the column gets a bar from zero, in proportion to the
+  largest one. The bar of a `focal` row has the focal hue. With no such row, each bar
+  has it. Words in the place of a number stay, with no bar.
+- **A number is its text.** A table with a bar or a sort reads the number from the
+  text of the cell, as the script of the kit does: `"1,234"`, `"92%"`, `"−3"`. So the
+  bar cannot differ from the number that the reader sees. Use one unit in a column.
+  For a link or a `State`, give the text and `show`.
+- **A fault.** A column with a number under zero, or with no number, has no bars, and
+  the console says so.
+- **`sort`.** Each head is a button. The first press puts the largest number first, or
+  the names from A to Z, and the next one turns the order. A row with no number stays
+  last, and equal rows keep the order of `rows`. Give `sort` alone when the order of
+  `rows` is no sort. The rows go to their new places with a cut.
+- **`stack`.** Each row is a record on a narrow page. Then each column after the first
+  one needs a `label`, and the table does not sort.
+- **The draw.** In a `Page` with `motion="plotted"` the bars draw once, as a chart does
+  ([The draw](#the-draw)), when 35% of the table is in the window. A press on the
+  table ends the draw.
+- **A page of the server.** The markup has the bars and the buttons. With no script the
+  table has the order of `rows`, and the buttons do nothing.
+
 ## Add it to an app
 
 1. Add `"@homelab/design-system-react": "workspace:*"` to the `dependencies` of
@@ -637,6 +745,7 @@ rule of its own for the classes of the kit in the markup of a part, such as
 `chart`, `hair`, `ring`, `scrub`, `meter`, `grid`, `row`, `actions`, `btn`, `steps`
 and `sheet`. The same is true for `callout`, `load`, `fail`, `why` and `count`, and
 for the parts of a row: `row-tag`, `row-number`, `row-bar` and `bar`.
+A flow, a key and a table add `flow`, `node`, `edge`, `group`, `key`, `table`, `sort` and `gap`.
 
 ## Rules
 
@@ -684,5 +793,6 @@ for the parts of a row: `row-tag`, `row-number`, `row-bar` and `bar`.
 | `:rows_test` | A picture of a list or of a sheet with no state and no key differs from the kit, light or dark, at 390 px or 1360 px. A list changes under the reset of Astryx. The titles of a list start on two lines. A mark does not say what a press does. A fold does not open with no script. The copy of a row in a move has other columns than its list |
 | `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
 | `:part_test` | The markup or a picture of a part differs from the kit in a state, light or dark, at 390 px or 1360 px. A word comes at a wrong time of the test clock. "Try again" loses the focus or is lower than 44 px on a phone. A part moves when its data comes. A chart in a part answers a mouse, a finger or a key in another way than in a figure. A picture of a callout differs |
+| `:table_test` | A flow, a key or a table differs from the kit after its script: in one pixel at 390 px or 1360 px, light or dark, in the rules of a sort with a mouse or a key, or in the draw of its bars. React changes a pixel of the page of the server |
 | `:style_block_test` | The block differs from the sources of the kit |
 | `:typecheck` | The types are wrong, or a state that does not exist compiles |
