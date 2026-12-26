@@ -98,7 +98,9 @@ The release test uses loopback, nine streams, two Envoys and the packaged BEAM r
 The Go tests simulate a roll, a restart outside the roll and a process leak.
 These tests cannot establish either RFC result.
 
-After CI publishes the chart, the first sync starts `bench-first`.
+Each new `runID` starts a new Job, such as `bench-second`.
+A code change needs two PRs. Merge the change and wait until CI advances the chart pin. Then change `runID`.
+A `runID` that lands before the pin starts the Job on the old images.
 Check that all three ordinals run on different hosts and each certificate is ready.
 Run these read-only commands from the operator host.
 
@@ -107,7 +109,7 @@ export KUBECONFIG="$HOME/.kube/factory-sessions.yaml"
 ns=session-mesh-bench
 kubectl -n "$ns" get pods -o wide
 kubectl -n "$ns" get certificates,jobs
-kubectl -n "$ns" wait --for=condition=complete job/bench-first --timeout=60m
+kubectl -n "$ns" wait --for=condition=complete job/bench-second --timeout=60m
 ```
 
 Each 60-second trial starts after the driver verifies 100, 1,000 or 3,000 live routes on every replica.
@@ -159,7 +161,7 @@ From `projects/session-mesh`, collect the Job log before switching runs. Use the
 Count interventions outside the planned version change. The observer can detect extra boots but cannot detect every manual repair.
 
 ```bash
-job=bench-first  # or soak-upgrade1
+job=bench-second  # or soak-upgrade1
 kubectl -n "$ns" logs "job/$job" >"/tmp/$job.json"
 python3 benchmarks/record.py --manual-repairs 0 <"/tmp/$job.json"
 git add benchmarks/results/
