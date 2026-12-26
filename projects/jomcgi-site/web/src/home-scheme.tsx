@@ -36,7 +36,7 @@ export function HomeScheme() {
   }
   return (
     <button
-      className="scheme"
+      className="home-scheme"
       type="button"
       onClick={flip}
       aria-label={dark ? "Switch to day scheme" : "Switch to night scheme"}

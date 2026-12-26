@@ -20,22 +20,21 @@ export function sectionHref(name: string): string {
   return hrefFor(sectionNamed(name));
 }
 
-// App legends and readout titles follow their section names.
+// A row has the name of its section.
 const key = (section: string, small: string) => ({
   section,
-  legend: section.toLowerCase(),
-  big: section,
+  name: section,
   small,
-  primary: false,
+  slop: false,
 });
 
 /** Every key the hub's keypad had, in its order, Notes excepted. */
 export const ALL_KEYS = [
   {
     section: "Factory",
-    legend: "software factory",
-    primary: true,
-    big: "Slop factory",
+    name: "Software factory",
+    // The title block strikes "Software" and puts "Slop" in its place.
+    slop: true,
     small:
       "Agents doing platform work on this cluster, live. Tag one in Discord and it answers.",
   },
@@ -47,7 +46,7 @@ export const ALL_KEYS = [
   key("Trips", "A dash-mounted GoPro turned into a browseable journey."),
 ];
 
-// Only a live section gets a key (HOME-261): the others have no page to open.
+// Only a live section gets a row (HOME-261): the others have no page to open.
 export const HOME_KEYS = ALL_KEYS.filter(
   (key) => sectionNamed(key.section).live,
 );

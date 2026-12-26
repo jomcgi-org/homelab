@@ -20,20 +20,18 @@ describe.each(Object.entries(PAGES))("%s", (entry, Page) => {
     const nav = container.querySelector('nav[aria-label="Site"]')!;
     const hrefs = (selector: string) =>
       [...nav.querySelectorAll(selector)].map((a) => a.getAttribute("href"));
-    const expected =
-      entry === "index.html"
-        ? HOME_KEYS.map((key) => sectionHref(key.section))
-        : SECTIONS.filter(
-            (section) => section.live && section.listed !== false,
-          ).map(hrefFor);
+    const expected = SECTIONS.filter(
+      (section) => section.live && section.listed !== false,
+    ).map(hrefFor);
     // The wide row and the phone's one Menu each hold every link.
-    if (entry === "index.html") {
-      // The home page draws its own nav, with no phone Menu.
-      expect(hrefs("a")).toEqual(expected);
-    } else {
-      expect(hrefs(".site-wide a")).toEqual(expected);
-      expect(hrefs(".site-menu-all a")).toEqual(expected);
-    }
+    expect(hrefs(".site-wide a")).toEqual(expected);
+    expect(hrefs(".site-menu-all a")).toEqual(expected);
+    if (entry === "index.html")
+      expect(
+        [...container.querySelectorAll(".home-key a")].map((a) =>
+          a.getAttribute("href"),
+        ),
+      ).toEqual(HOME_KEYS.map((key) => sectionHref(key.section)));
   });
 
   it("hydrates the rendered HTML without a mismatch", async () => {

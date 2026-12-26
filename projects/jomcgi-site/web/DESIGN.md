@@ -1,9 +1,9 @@
 # jomcgi.dev design language
 
-One quiet language for the inner pages, the same on a phone and a desktop.
-The home page is the exception: it draws a hardware unit with its own
-housing tokens (`--home-*`). `src/site.css`, `src/palette.generated.css` and
-`src/palette.css` hold the values; this file states the rules.
+One quiet language for every page, the same on a phone and a desktop. The home
+page is the title sheet of the site: it has the same tokens, fonts and corners.
+`src/site.css`, `src/palette.generated.css` and `src/palette.css` hold the
+values; this file states the rules.
 
 ## Type
 
@@ -39,11 +39,16 @@ A column of numbers and a count that changes have tabular figures.
   `projects/shared/design-system/tokens/survey/astryx-palette.css`. Do not
   edit it. When `palette_test` fails, run the `cp` command that it prints.
 - `src/palette.css` has only the names of this site: data palettes, the
-  recorded exceptions (`--home-*`, `--portrait-*`, `--dial-*` and
-  `--hikes-effort-*`), fonts and shapes. Each name is in one of the two files.
+  recorded exceptions (`--portrait-*`, `--dial-*` and `--hikes-effort-*`),
+  fonts, shapes, and the times and curves of the house kit (`motion_test`).
+  Each name is in one of the two files. A source file of the site never names
+  a custom property that `parts.css` of the React package declares: the site
+  has its own names, such as `--site-motion-fast` (`states.test.tsx`).
 - Ink on a near-white page (`--color-background-body`). The dark scheme is
   light ink on a dark navy page. Each token sets both through `light-dark()`.
-- Hairlines (`--color-border`) separate content. Nothing is boxed in ink.
+- Hairlines (`--color-border`) separate content. Nothing is boxed in ink,
+  except the title block and the portrait of the home page: each has the
+  neatline of a map sheet.
 - Links are ink and underlined. The current nav item is underlined, so
   colour is never the only mark.
 - The interface has no accent hue. Action, selection and focus are ink, and so
@@ -64,8 +69,7 @@ A column of numbers and a count that changes have tabular figures.
   pushes the title off a phone screen: it becomes one row.
 - Each corner is 2px (`--radius-*`). A control, a chip, a panel and a switch
   are boxes, not pills. A circle stays where the round form is the mark, such
-  as the dot of an event or a point of a chart. The home page keeps the
-  shapes of its hardware unit. Shadows are off.
+  as the dot of an event or a point of a chart. Shadows are off.
 - Astryx draws a radio and an avatar with `--radius-full`, which is 2px
   here. The site has neither today. The first radio gets a round corner of
   its own, because a square radio reads as a checkbox.
