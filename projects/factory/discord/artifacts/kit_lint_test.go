@@ -60,6 +60,9 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 	scriptWith := func(attributes string) string {
 		return `<script defer src="https://artifact.jomcgi.dev/_lib/house-3.js"` + attributes + `></script>`
 	}
+	// These two set the whole text of the attribute with the address.
+	linkAt := func(href string) string { return `<link rel="stylesheet" ` + href + cssPin + `>` }
+	scriptAt := func(src string) string { return `<script defer ` + src + jsPin + `></script>` }
 	const anonymous = ` crossorigin="anonymous"`
 	wrongHash := strings.Replace(kitCSSHash, "sha384-u", "sha384-v", 1)
 	for _, c := range []struct {
@@ -104,15 +107,15 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"house-link", kit, scriptWith(jsPin + `/CrossOrigin=anonymous`), kitScriptTag},
 
 		// E: the link of the kit is one that a browser applies.
-		{"house-link", same, `<link rel="alternate stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel=" Stylesheet " href="https://artifact.jomcgi.dev/_lib/house-3.css?v=1"` + cssPin + `>`},
-		{"house-link", same, `<link rel="stylesheet" media="print" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house&#45;3.css"` + cssPin + `>`},
+		{"house-link", same, `<link rel="alternate stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel=" Stylesheet " href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`},
+		{"house-link", same, `<link rel="stylesheet" media="print" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`},
 		{"house-link", same, `<link rel="stylesheet" disabled href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, kitLink},
 		{"house-link", same, `<link rel="stylesheet" title="x" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, kitLink},
 		{"house-link", same, `<link rel="stylesheet" type="text/plain" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, kitLink},
 		{"house-link", same, `<LINK REL="STYLESHEET" TYPE="text/css" HREF="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<LINK REL="STYLESHEET" HREF="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`},
 		{"house-link", same, `<link rel="&nbsp;stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, "<link rel=\"\tstylesheet\n\" href=\"https://artifact.jomcgi.dev/_lib/house-3.css\"" + cssPin + ">"},
 		{"house-link", same, `<link rel="stylesheet preload" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, kitLink},
-		{"house-link", same, `<link rel="stylesheet" href="&nbsp;https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel="stylesheet" href=" https://artifact.jomcgi.dev/_lib/house-3.css "` + cssPin + `>`},
+		{"house-link", same, `<link rel="stylesheet" href="&nbsp;https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`},
 		{"house-link", same, `<select>` + kitLink + `</select>`, kitLink + `<select></select>`},
 		{"house-link", kit, `<select></select>` + kitLink, `<select></select>`},
 
@@ -125,7 +128,41 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"house-link", kit, `<link>`, `<p>x</p>`},
 		{"own-style", kit, `<LINK REL="Alternate StyleSheet" HREF="https://example.com/a.css">`, `<p>x</p>`},
 		{"house-link", same, `<template>` + kitLink + `</b></template>`, `<template></template>` + kitLink},
-		{"unknown-class", same, `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house&#45;3.css"` + cssPin + `><p class="tile">x</p>`, kitLink + `<!-- <p class="tile">x</p> -->`},
+		{"unknown-class", same, kitLink + `<p class="tile">x</p>`, kitLink + `<!-- <p class="tile">x</p> -->`},
+
+		// A house tag is outside each template, also when a tag is not in order.
+		{"house-link", same, `<!doctype html><div><template></div>` + kitLink + `</template></div><p>x</p>`, `<!doctype html>` + kitLink + `<div><template></div></template></div><p>x</p>`},
+		{"house-link", same, `<!doctype html><p><template><div></div>` + kitLink + `</template><p>x</p>`, `<!doctype html>` + kitLink + `<p><template><div></div></template><p>x</p>`},
+		{"house-link", same, `<!doctype html><table><template><tr>` + kitLink + `</tr></template></table>`, `<!doctype html><b><div></b></div>` + kitLink},
+		{"house-link", same, `<!doctype html>` + kitLink + `<div><template></div>` + kitScript + `</template></div><p>x</p>`, `<!doctype html>` + kitLink + kitScript + `<div><template></div></template></div><p>x</p>`},
+		{"house-link", same, `<!doctype html>` + kitLink + `<p><template><div></div>` + kitScript + `</template><p>x</p>`, `<!doctype html>` + kitLink + kitScript + `<p><template><div></div></template><p>x</p>`},
+		{"house-link", kit, `<template>` + kitScript + `</template>`, `<template></template>` + kitScript},
+
+		// The address of a house tag is exact, in the text of the tag too.
+		{"house-link", same, linkAt(`href="https://artifact.jomcgi.dev/_lib/house-3.css?v=1"`), linkAt(`href="https://artifact.jomcgi.dev/_lib/house-3.css"`)},
+		{"house-link", same, linkAt(`href="https://artifact.jomcgi.dev/_lib/house-3.css?"`), linkAt(`href='https://artifact.jomcgi.dev/_lib/house-3.css'`)},
+		{"house-link", same, linkAt(`href="https://artifact.jomcgi.dev/_lib/house-3.css?` + strings.Repeat("a", 200_000) + `"`), linkAt(`href=https://artifact.jomcgi.dev/_lib/house-3.css`)},
+		{"house-link", same, linkAt(`href="https://artifact.jomcgi.dev/_lib/house-3.css#a"`), linkAt("HREF\t=\r\n\f 'https://artifact.jomcgi.dev/_lib/house-3.css'")},
+		{"house-link", same, linkAt(`href=" https://artifact.jomcgi.dev/_lib/house-3.css "`), linkAt(`href = "https://artifact.jomcgi.dev/_lib/house-3.css"`)},
+		{"house-link", same, linkAt(`href=" https://artifact.jomcgi.dev/_lib/house-3.css"`), kitLink},
+		{"house-link", same, linkAt("href=\"https://artifact.jomcgi.dev/_lib/house-3.css\n\""), kitLink},
+		{"house-link", same, linkAt(`href="https://artifact.jomcgi.dev/_lib/house&#45;3.css"`), kitLink},
+		{"house-link", same, linkAt(`href="&#104;ttps://artifact.jomcgi.dev/_lib/house-3.css"`), kitLink},
+		{"house-link", same, linkAt(`href="https://artifact.jomcgi.dev/_lib/house&#45;3.css" href="https://artifact.jomcgi.dev/_lib/house-3.css"`), kitLink},
+		{"house-link", kit, scriptAt(`src="https://artifact.jomcgi.dev/_lib/house-3.js?v=1"`), scriptAt(`src="https://artifact.jomcgi.dev/_lib/house-3.js"`)},
+		{"house-link", kit, scriptAt(`src="https://artifact.jomcgi.dev/_lib/house-3.js?` + strings.Repeat("a", 200_000) + `"`), scriptAt(`src=https://artifact.jomcgi.dev/_lib/house-3.js`)},
+		{"house-link", kit, scriptAt(`src="https://artifact.jomcgi.dev/_lib/house-3.js#a"`), scriptAt("SRC\n= 'https://artifact.jomcgi.dev/_lib/house-3.js'")},
+		{"house-link", kit, scriptAt(`src=" https://artifact.jomcgi.dev/_lib/house-3.js "`), kitScript},
+		{"house-link", kit, scriptAt(`src="https://artifact.jomcgi.dev/_lib/house&#45;3.js"`), kitScript},
+		{"house-link", kit, scriptAt(`src="https://artifact.jomcgi.dev/_lib/house&#45;3.js" src="https://artifact.jomcgi.dev/_lib/house-3.js"`), kitScript},
+		{"own-script", kit, scriptAt(`src="&nbsp;https://artifact.jomcgi.dev/_lib/house-3.js"`), kitScript},
+		{"own-script", kit, scriptAt("src=\"https://artifact.jomcgi.dev/_lib/house-3.js\u00a0\""), kitScript},
+
+		// The house script has the attributes of its template and no other.
+		{"house-link", kit, scriptWith(jsPin + ` type="text/plain"`), scriptWith(jsPin)},
+		{"house-link", kit, scriptWith(jsPin + ` type="module"`), scriptWith(jsPin)},
+		{"house-link", kit, scriptWith(jsPin + ` NoModule`), scriptWith(jsPin)},
+		{"house-link", kit, scriptWith(jsPin + ` async`), scriptWith(jsPin)},
 
 		// D: each way to a look.
 		{"own-style", kit, `<style>p{margin:0}</style>`, `<p>&lt;style&gt;p{color:#fff}&lt;/style&gt;</p>`},
@@ -186,6 +223,7 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"own-script", kit, `<META NAME="Apple-iTunes-App" CONTENT="app-id=1">`, `<p>x</p>`},
 		{"own-script", kit, `<img src="a.png" alt="A" attributionsrc="https://example.com/a">`, `<img src="a.png" alt="A">`},
 		{"own-script", kit, `<IMG SRC="a.png" ALT="A" AttributionSrc>`, `<img src="a.png" alt="attributionsrc">`},
+		{"own-script", kit, `<a href="https://example.com" attributiondestination="https://example.com">x</a>`, `<a href="https://example.com" data-attribution="x">x</a>`},
 		{"own-script", kit, `<video src="data:video/mp4,"></video>`, `<img src="a.png" alt="A">`},
 		{"own-script", kit, `<VIDEO></VIDEO>`, `<p>x</p>`},
 		{"own-script", kit, `<audio src="data:audio/mpeg,"></audio>`, `<p>x</p>`},
@@ -279,17 +317,37 @@ func TestAnElementThatBrowsersReadInDifferentWaysIsAFault(t *testing.T) {
 	}
 }
 
-// A link that a browser does not apply is a fault beside a good one too.
-func TestEachHouseLinkIsExact(t *testing.T) {
-	for link, want := range map[string]string{
+// A house tag that is not exact is a fault beside a good one too, and the text
+// says what is wrong with it.
+func TestEachHouseTagIsExact(t *testing.T) {
+	const notInOrder = " is after a <template> and a tag before it is not in order: move it into the head, before each <template>"
+	for tag, want := range map[string]string{
 		`<link rel="stylesheet" media="print" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`: "<link> has the attribute media",
 		`<link rel="preload" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`:                  `<link> does not have rel="stylesheet"`,
-		`<template>` + kitLink + `</template>`: "<link> is inside a <template>",
-		`<select></select>` + kitLink:          "<link> is after a <select>",
+		`<template>` + kitLink + `</template>`:                         "<link> is inside a <template>",
+		`<select></select>` + kitLink:                                  "<link> is after a <select>",
+		`<template>` + kitScript + `</template>`:                       "<script> is inside a <template>",
+		`<div><template></div>` + kitLink + `</template></div>`:        "<link>" + notInOrder,
+		`<p><template><div></div>` + kitLink + `</template>`:           "<link>" + notInOrder,
+		`<div><template></div>` + kitScript + `</template></div>`:      "<script>" + notInOrder,
+		`<p><template><div></div>` + kitScript + `</template>`:         "<script>" + notInOrder,
+		strings.Replace(kitLink, ".css", ".css?v=1", 1):                "<link> does not have the exact address",
+		strings.Replace(kitLink, ".css", ".css#a", 1):                  "<link> does not have the exact address",
+		strings.Replace(kitLink, "house-3", "house&#45;3", 1):          "<link> does not have the exact address",
+		strings.Replace(kitLink, "https", " https", 1):                 "<link> does not have the exact address",
+		strings.Replace(kitLink, "https://artifact.jomcgi.dev", "", 1): "<link> has no host in its address",
+		strings.Replace(kitScript, ".js", ".js?v=1", 1):                "<script> does not have the exact address",
+		strings.Replace(kitScript, "house-3", "house&#45;3", 1):        "<script> does not have the exact address",
+		strings.Replace(kitScript, "defer", `type="text/plain"`, 1):    "<script> has the attribute type",
 	} {
-		if text := oneFault(t, kitPageWith(link), "house-link"); !strings.Contains(text, "("+want+")") {
-			t.Errorf("text %q for %s", text, link)
+		if text := oneFault(t, kitPageWith(tag), "house-link"); !strings.Contains(text, "("+want+")") {
+			t.Errorf("text %q for %s", text, tag)
 		}
+	}
+	// A link with an address that is not exact still makes a kit page.
+	page := strings.Replace(kitLink, "house-3", "house&#45;3", 1) + `<p class="tile">x</p>`
+	if rules := rulesOf(page); !slices.Equal(rules, []string{"house-link", "unknown-class"}) {
+		t.Errorf("rules %q for %s", rules, page)
 	}
 	text := oneFault(t, kitPageWith(`<link rel="icon" href="data:,">`), "house-link")
 	if !strings.Contains(text, `(rel "icon"). Remove it.`) || !strings.Contains(text, kitLinkTag) {
@@ -426,6 +484,8 @@ func TestAFaultTextShowsAGoodPage(t *testing.T) {
 		`<link rel="stylesheet" media="all" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`,
 		`<link rel="stylesheet" disabled href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`,
 		`<template>` + kitLink + `</template>`,
+		`<div><template></div>` + kitLink + `</template></div>`,
+		`<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css?v=1"` + cssPin + `>`,
 	} {
 		text := oneFault(t, link, "house-link")
 		if tag := example(text, `<link [^>]*>`); len(rulesOf(tag)) != 0 {
