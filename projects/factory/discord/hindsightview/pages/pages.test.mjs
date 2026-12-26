@@ -11,7 +11,14 @@ import {
   checkUrl,
   faultLine,
 } from "../../../../shared/design-system/check/check.mjs";
-import { ALLOTMENTS, GARDEN, POND, ROWING, startViewer } from "./fake.mjs";
+import {
+  ALLOTMENTS,
+  GARDEN,
+  MARKET,
+  POND,
+  ROWING,
+  startViewer,
+} from "./fake.mjs";
 
 const out = resolve(process.env.TEST_UNDECLARED_OUTPUTS_DIR ?? "pictures");
 mkdirSync(out, { recursive: true });
@@ -113,6 +120,7 @@ test("a server page", async () => {
     await loaded(page);
     await page.getByRole("button", { name: "Details" }).nth(1).click();
     await shows(page, "document_id");
+    await shows(page, /^Stored$/);
   });
 });
 
@@ -129,6 +137,8 @@ test("a member reads no word and no field of the store", async (t) => {
     await page.getByRole("button", { name: "Details" }).nth(n).click();
   await reads("Bosun put this together from more than one memory.");
   await reads("Something that Bosun itself said or did.");
+  const facts = await page.locator(".details:visible dt").allInnerTexts();
+  assert.deepEqual(facts, ["Kind", "Kind", "Kind"]);
   await page.getByRole("tab", { name: "Days" }).click();
   await reads(/^24 December( 2026)?$/);
   await press(page, "Try a question");
@@ -182,8 +192,66 @@ test("the channel choice says how much it read", async (t) => {
   assert.doesNotMatch(await page.locator("body").innerText(), /No memories/);
   await press(page, "Look further");
   await shows(page, "1 memory from #pond.");
+  assert.equal(await readout(page), "1 memory from #pond.");
   assert.equal(await rows(page), 1);
   assert.equal(await page.locator("#further").isVisible(), false);
+});
+
+test("a page without every channel says so after a channel choice", async (t) => {
+  const { page } = await visit(t, `${viewer.market}/${MARKET}/`);
+  await shows(page, "The first stall sells bread.");
+  // The lists read 400 channels, and a question reads all 401.
+  await press(page, "Try a question");
+  await page.locator("#q").fill("Who sells lanterns?");
+  await press(page, "Run");
+  await shows(page, "The last stall sells lanterns.");
+  await page.locator("#channel-select").selectOption({ label: "#stall-401" });
+  assert.equal(await rows(page), 1);
+  await page.locator("#q").fill("");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await shows(page, /^No memories from #stall-401\./);
+  assert.equal(
+    await readout(page),
+    "No memories from #stall-401. The lists do not have every channel of this server.",
+  );
+});
+
+test("a name without an id shows only its memories", async (t) => {
+  const { page, asked } = await visit(t, admin());
+  const reads = () =>
+    asked
+      .filter((address) => address.pathname.endsWith("/memories"))
+      .map(({ searchParams: q }) => [
+        q.get("limit"),
+        q.get("offset"),
+        q.get("entity_id"),
+      ]);
+  const named = page
+    .locator(".mem-row")
+    .filter({ has: page.getByRole("button", { name: "greenhouse" }) });
+  await loaded(page);
+  // The list of names does not have this name.
+  await press(page, "greenhouse");
+  await shows(
+    page,
+    "1 with the name “greenhouse”, in the first 200 of 240 memories.",
+  );
+  assert.deepEqual([await rows(page), await named.count()], [1, 1]);
+  await press(page, "Look further");
+  await shows(page, "2 memories with the name “greenhouse”.");
+  assert.deepEqual([await rows(page), await named.count()], [2, 2]);
+  assert.equal(await page.locator("#further").isVisible(), false);
+  assert.deepEqual(reads(), [
+    ["50", "0", null],
+    ["200", "0", null],
+    ["200", "200", null],
+  ]);
+
+  // The store finds a name that has an id.
+  await page.getByRole("tab", { name: "Names" }).click();
+  await page.getByRole("button", { name: "Ravi" }).click();
+  await shows(page, "1 memory with the name “Ravi”.");
+  assert.deepEqual(reads().at(-1), ["50", "0", "name-1"]);
 });
 
 test("the next read starts after the rows that the store read", async (t) => {
@@ -239,6 +307,25 @@ test("the store does not answer in time", async () => {
       },
     );
   });
+});
+
+test("a question has a longer time for its answer", async (t) => {
+  const { page } = await visit(t, member());
+  await loaded(page);
+  await page.clock.install();
+  await press(page, "Try a question");
+  await page.locator("#q").fill("Which tomatoes did well?");
+  await withStore(
+    () => "hang",
+    async () => {
+      await press(page, "Run");
+      await shows(page, "Loading");
+      await page.clock.runFor(34_000);
+      assert.equal(await readout(page), "Loading");
+      await page.clock.runFor(1_000);
+      await shows(page, "The source did not answer in time.");
+    },
+  );
 });
 
 test("the device is offline", async () => {
@@ -378,6 +465,33 @@ test("a read can start again after a failure", async (t) => {
   await press(page, "Try again");
   await shows(page, "100 of 239.");
   assert.equal(await rows(page), 100);
+});
+
+test("a new try does not send a question that is not in view", async (t) => {
+  const { page, asked } = await visit(t, member());
+  const count = (list) =>
+    asked.filter((address) => address.pathname.endsWith(list)).length;
+  const notice = page.locator("#notice");
+  await loaded(page);
+  await withStore(
+    (path) => /\/(recall|documents)$/.test(path),
+    async () => {
+      await press(page, "Try a question");
+      await page.locator("#q").fill("Which tomatoes did well?");
+      await press(page, "Run");
+      await notice.getByText("The source has a fault.").waitFor();
+      // A search in the days would hide their rows.
+      await page.locator("#q").fill("");
+      await page.getByRole("tab", { name: "Days" }).click();
+      await notice.getByText("The source has a fault.").waitFor();
+    },
+  );
+  assert.deepEqual([count("/recall"), count("/documents")], [1, 1]);
+  await press(page, "Try again");
+  await shows(page, "Saved on request");
+  assert.deepEqual([count("/recall"), count("/documents")], [1, 2]);
+  await page.getByRole("tab", { name: "Memories" }).click();
+  assert.equal(await notice.innerText(), "");
 });
 
 test("an older question does not replace a newer one", async (t) => {

@@ -14,6 +14,9 @@ export const ROWING = "222222222222222222";
 /** A server with no bank, and with no list of open channels. */
 export const ALLOTMENTS = "444444444444444444";
 
+/** A server with more open channels than one read of a list can have. */
+export const MARKET = "777777777777777777";
+
 const EVENTS = "333333333333333301";
 const BEDS = "333333333333333302";
 const TABLE = "333333333333333303";
@@ -22,7 +25,16 @@ export const POND = "333333333333333304";
 const COMMITTEE = "333333333333333399";
 const BOATS = "555555555555555501";
 
+const STALLS = Array.from({ length: 401 }, (_, n) =>
+  String(888888888888888000n + BigInt(n)),
+);
+
 const PLACES = {
+  [MARKET]: {
+    name: "Long Lane Market",
+    channels: Object.fromEntries(STALLS.map((id, n) => [id, `stall-${n + 1}`])),
+    open: STALLS,
+  },
   [GARDEN]: {
     name: "Bramble Garden Club",
     channels: {
@@ -113,7 +125,15 @@ while (garden.length < 240) {
   );
 }
 
+// The list of names does not have this name.
+for (const n of [3, 220]) garden[n].entities = ["greenhouse"];
+garden[220].text = "The greenhouse needs a new door.";
+
 const BANKS = {
+  [MARKET]: [
+    memory(950, 2, STALLS[0], "The first stall sells bread."),
+    memory(951, 3, STALLS[400], "The last stall sells lanterns."),
+  ],
   [GARDEN]: garden,
   [ROWING]: [
     memory(900, 3, BOATS, "The blue boat has a new seat."),
@@ -257,7 +277,7 @@ export async function startViewer(program) {
       ADDR: `127.0.0.1:${port}`,
       HINDSIGHT_URL: `http://127.0.0.1:${store}`,
       HINDSIGHT_KEY_FILE: join(folder, "key"),
-      HINDSIGHT_SERVERS: `${GARDEN},${ROWING},${ALLOTMENTS}=Moss Street Allotments`,
+      HINDSIGHT_SERVERS: `${GARDEN},${ROWING},${MARKET},${ALLOTMENTS}=Moss Street Allotments`,
       PLACES_URL: `http://127.0.0.1:${store}/places`,
     },
     stdio: ["ignore", "ignore", "inherit"],
@@ -293,6 +313,7 @@ export async function startViewer(program) {
   return {
     faults,
     member: await edge(`discord-${GARDEN},discord-${ROWING}`),
+    market: await edge(`discord-${MARKET}`),
     admin: await edge("authentik Admins"),
     nobody: await edge("discord-999999999999999999"),
     async close() {
