@@ -291,21 +291,28 @@
 .blog code {
   font-family: var(--font-family-code);
 }
+/* A figure has the look of the Figure of the package: the title is the head, and
+ * no card stands around the chart. */
 .blog .fig {
-  margin: 1.5rem 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-container);
+  margin: 2.5rem 0;
 }
-.blog figcaption {
-  padding: 0.75rem 1rem;
+.blog .fig > figcaption {
+  max-width: 56ch;
+  margin-bottom: 1rem;
+  font-size: 1.0625rem;
   font-weight: 600;
-  border-bottom: 1px solid var(--color-border);
+  line-height: 1.35;
+  text-wrap: balance;
 }
+/* The drawing has labels of 11 units in a width of 720. At 58rem they are 14px,
+ * so a narrower page scrolls the drawing sideways. */
 .blog .fig-art {
-  padding: 1rem;
+  overflow-x: auto;
 }
 .blog .fig-art svg {
+  display: block;
   width: 100%;
+  min-width: 58rem;
   height: auto;
 }
 .blog-embed {
@@ -343,14 +350,14 @@
 .blog-embed > * {
   min-width: 0;
 }
-.blog .table-scroll:focus-visible {
+.blog :is(.table-scroll, .fig-art):focus-visible {
   outline: 2px solid var(--focus-outline-color);
 }
 
 /* The package has a margin of 20px on a phone and the site one of 16px. The wide
  * parts of a post take the difference, so they have the width of the site. */
 @media (max-width: 40rem) {
-  .blog-prose > :is(figure, table, pre, .table-scroll),
+  .blog-prose > :is(table, pre, .table-scroll),
   .blog > section > table,
   .blog-embed {
     width: calc(100% + 0.5rem);

@@ -137,6 +137,10 @@ async function posts() {
       .replace(
         /<div class="table-scroll">/g,
         '<div class="table-scroll" tabindex="0" role="group" aria-label="Data table">',
+      )
+      .replace(
+        /<figcaption>([^<]*)<\/figcaption><div class="fig-art">/g,
+        '<figcaption>$1</figcaption><div class="fig-art" tabindex="0" role="group" aria-label="$1">',
       );
     const { content, figures: _figures, ...metadata } = entry;
     return { ...metadata, html: body, toc };
