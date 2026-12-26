@@ -28,8 +28,12 @@ const R2 = `${endpoint}/factory-public`;
 const MIRROR = "https://factory-data.jomcgi.dev";
 const SITE = "https://next.jomcgi.dev";
 const SECRET = "Words of an object";
-// The clock of each run, 24 hours after the older storyboards below.
-const DAY = Date.parse("2026-12-27T10:00:00Z");
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+// The generatedAt of the older storyboards below, and the clock of each run:
+// the last moment at which a run keeps them.
+const MADE = Date.parse("2026-12-26T10:00:00Z");
+const LIMIT = MADE + 23 * HOUR;
 
 const sha256 = (body) => createHash("sha256").update(body).digest("hex");
 const story = (more = {}) => ({
@@ -148,9 +152,20 @@ const STUB = `
       return now;
     }
   };
-  globalThis.fetch = async (address) => {
+  // A read that gets no answer ends after its time limit, here 300 times sooner.
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  AbortSignal.timeout = (limit) => timeout(limit / 300);
+  globalThis.fetch = async (address, { signal } = {}) => {
     appendFileSync(ASKS, address + "\\n");
     const reply = replies[address] ?? 404;
+    if (reply === "no answer")
+      return new Promise((_, reject) => {
+        const open = setInterval(() => {}, 1000);
+        signal.addEventListener("abort", () => {
+          clearInterval(open);
+          reject(signal.reason);
+        });
+      });
     return typeof reply === "number"
       ? new Response("", { status: reply })
       : new Response(reply);
@@ -158,7 +173,7 @@ const STUB = `
 `;
 
 /** One run of the job's snapshot step into a new copy of the site. */
-function run(replies, { mode = "refresh", now = DAY } = {}) {
+function run(replies, { mode = "refresh", now = LIMIT } = {}) {
   const root = mkdtempSync(join(tmpdir(), "keep-"));
   try {
     const dist = join(root, "dist");
@@ -304,8 +319,8 @@ const MISFIT =
   "factory: 1 of 5 new objects do not fit the schema of this build " +
   "(story 1), first rule #/definitions/story/additionalProperties: ";
 const before = run({ ...sections(OLD), ...good });
-/** Rows 2 to 5: the release gets `wanted`, and the line ends with `outcome`. */
-function row(site, wanted, outcome, { next = unknown, now = DAY } = {}) {
+/** One row in both modes: the release gets `wanted`, and the line ends with `outcome`. */
+function row(site, wanted, outcome, { next = unknown, now = LIMIT } = {}) {
   for (const mode of ["sync", "refresh"]) {
     const after = run({ ...sections(NEW), ...next, ...site }, { mode, now });
     assert.equal(after.status, 20, after.stderr);
@@ -323,25 +338,27 @@ test("row 1: a good set is new in a sync and in a refresh", () => {
   }
 });
 
-test("row 2: a story of exactly 24 hours is kept", () => {
+test("row 2: a story of exactly 23 hours is kept", () => {
   const kept = "kept the snapshot that the site has";
   row(live(before.files), factory(before.files), kept);
 });
 
+/** The replies of the mirror for `unknown` after a change of its manifest. */
+function without(change) {
+  const replies = { ...unknown };
+  const manifest = JSON.parse(replies[`${MIRROR}/manifest.json`]);
+  change(manifest);
+  replies[`${MIRROR}/manifest.json`] = JSON.stringify(manifest);
+  return replies;
+}
+const rename = (index, name) => (manifest) => {
+  manifest[index]["DEMO-9"] = manifest[index][name];
+  delete manifest[index][name];
+};
+
 test("row 3: a withdrawn name takes the kept story off the site", () => {
   const outcome = (count) =>
     `the new manifest lacks names that the site has (${count}), so copied the new one`;
-  const without = (change) => {
-    const replies = { ...unknown };
-    const manifest = JSON.parse(replies[`${MIRROR}/manifest.json`]);
-    change(manifest);
-    replies[`${MIRROR}/manifest.json`] = JSON.stringify(manifest);
-    return replies;
-  };
-  const rename = (index, name) => (manifest) => {
-    manifest[index]["DEMO-9"] = manifest[index][name];
-    delete manifest[index][name];
-  };
   const renameId = (index, name) => (manifest) => {
     manifest[index].other = manifest[index][name];
     delete manifest[index][name];
@@ -363,7 +380,7 @@ test("row 3: a withdrawn name takes the kept story off the site", () => {
     // The age changes nothing here.
     row(live(before.files), copyOf(next), outcome(count), {
       next,
-      now: DAY + 1,
+      now: LIMIT + 1,
     });
   }
 });
@@ -380,13 +397,25 @@ test("a new name does not stop the keep", () => {
   assert.deepEqual(factory(after.files), factory(before.files));
 });
 
-test("row 4: a story over 24 hours old is not kept", () => {
+test("row 4: a story over 23 hours old is not kept", () => {
   const outcome =
-    "the snapshot that the site has is over 24 hours old, so copied the new one";
-  row(live(before.files), copyOf(unknown), outcome, { now: DAY + 1 });
+    "the snapshot that the site has is over 23 hours old, so copied the new one";
+  for (const now of [LIMIT + 1, MADE + 72 * HOUR])
+    row(live(before.files), copyOf(unknown), outcome, { now });
 });
 
-test("row 5: a site without a story that this build can read gets the new one", () => {
+test("row 5: a story dated after the run is not kept, except for 5 minutes", () => {
+  const site = live(before.files);
+  const outcome =
+    "the snapshot that the site has is dated after now, so copied the new one";
+  for (const now of [MADE - 365 * 24 * HOUR, MADE - 5 * MINUTE - 1])
+    row(site, copyOf(unknown), outcome, { now });
+  const kept = "kept the snapshot that the site has";
+  for (const now of [MADE - 4 * MINUTE, MADE - 5 * MINUTE])
+    row(site, factory(before.files), kept, { now });
+});
+
+test("row 6: a site without a story that this build can read gets the new one", () => {
   const outcome =
     "the site has no snapshot that this build can read, so copied the new one";
   row({}, copyOf(unknown), outcome);
@@ -398,9 +427,30 @@ test("row 5: a site without a story that this build can read gets the new one", 
     row({ ...live(before.files), [manifest]: body }, copyOf(unknown), outcome);
 });
 
-test("row 6: a failed read of the site stops a refresh and never a sync", () => {
-  const site = live(before.files);
+test("row 7: a failed read of the manifest of the site copies the new set", () => {
   const manifest = `${SITE}/data/factory/manifest.json`;
+  const next = without(rename("issues", "DEMO-2"));
+  const outcome =
+    "the read of the snapshot that the site has failed, so copied the new one";
+  for (const [reply, tries] of [
+    [403, 1],
+    [302, 1],
+    [503, 3],
+    ["no answer", 3],
+  ]) {
+    const site = { ...live(before.files), [manifest]: reply };
+    row(site, copyOf(next), outcome, { next });
+    const after = run({ ...sections(NEW), ...next, ...site });
+    const { issues } = JSON.parse(after.files["factory/manifest.json"]);
+    assert.deepEqual(Object.keys(issues).sort(), ["DEMO-1", "DEMO-9"]);
+    // No other address of the site is read.
+    const reads = after.asks.filter((address) => address.startsWith(SITE));
+    assert.deepEqual(reads, Array(tries).fill(manifest));
+  }
+});
+
+test("row 8: a failed read of an object of the site stops a refresh and never a sync", () => {
+  const site = live(before.files);
   const lost = Object.keys(site).filter(
     (address) =>
       address.includes("/objects/") &&
@@ -408,7 +458,6 @@ test("row 6: a failed read of the site stops a refresh and never a sync", () => 
   );
   assert.equal(lost.length, 2);
   for (const [broken, message] of [
-    [{ [manifest]: 503 }, /factory\/manifest\.json, attempt 3: 503/],
     [{ [lost[0]]: 404, [lost[1]]: 404 }, /attempt 1: 404/],
     [{ [lost[0]]: "{}" }, /Object digest mismatch/],
   ]) {
@@ -417,6 +466,14 @@ test("row 6: a failed read of the site stops a refresh and never a sync", () => 
     const refresh = run(replies);
     assert.equal(refresh.status, 1, refresh.stderr);
     assert.match(refresh.stderr, message);
+    const said =
+      `${MISFIT}the read of the snapshot that the site has failed, ` +
+      "so copied none";
+    assert.equal(line(refresh.stderr), said);
+    // The line of the log stands before the fault.
+    assert.ok(
+      refresh.stderr.indexOf(said) < refresh.stderr.search(/^Error: /m),
+    );
 
     const sync = run(replies, { mode: "sync" });
     assert.equal(sync.status, 20, sync.stderr);

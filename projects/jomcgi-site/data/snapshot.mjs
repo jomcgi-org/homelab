@@ -76,9 +76,13 @@ export function r2Getter(endpoint, credentials, fetchImpl = fetch) {
   };
 }
 
-// The site may show an earlier storyboard for this long. A text that changed
-// inside an object that keeps its name can stay for that time.
-const KEEP_MS = 24 * 60 * 60 * 1000;
+// A run may keep a storyboard of this age. With a refresh each 30 minutes, a
+// kept storyboard then leaves the site about 24 hours after its generatedAt.
+// Until then, a text that changed inside an object that keeps its name can stay.
+const KEEP_MS = 23 * 60 * 60 * 1000;
+// The clock of the publisher may be this far ahead of the clock of the run.
+const SKEW_MS = 5 * 60 * 1000;
+const SITE_UNREAD = "the read of the snapshot that the site has failed";
 
 /** The JSON value of `body`, or undefined. */
 function parsed(body) {
@@ -116,8 +120,10 @@ function misfitLine(section, { size, misfits }, outcome) {
  * `site` is the origin of the live site. When a new storyboard object does not
  * fit the schema of this build, the storyboard that `site` serves goes into
  * `out` instead, unless a rule of the table in README.md "Kept Factory story"
- * forbids it. `onMisfit` gets one line for the log. A failed read of `site`
- * throws, or copies the new storyboard when `siteOptional` is true.
+ * forbids it. `onMisfit` gets one line for the log. A failed read of the
+ * manifest of `site` copies the new storyboard. A failed read of an object of
+ * `site` throws after that line, or copies the new storyboard when
+ * `siteOptional` is true.
  */
 export async function snapshot(
   sources,
@@ -312,7 +318,8 @@ export async function snapshot(
       return { size: refs.size, paths, misfits };
     };
     /** The set that the site serves if the release may keep it, and what the
-     * log says about it. The cheap rules come before the reads of objects. */
+     * log says about it. The order is manifest, names, age, objects: an object
+     * is read only when the names and the age permit the keep. */
     const siteSet = async () => {
       const unread = "the site has no snapshot that this build can read";
       if (!site) return { outcome: unread };
@@ -321,8 +328,7 @@ export async function snapshot(
       try {
         live = await read(base);
       } catch (error) {
-        if (error.status === 404) return { outcome: unread };
-        throw error;
+        return { outcome: error.status === 404 ? unread : SITE_UNREAD };
       }
       const index = parsed(live);
       if (!validate("manifest", index)) return { outcome: unread };
@@ -331,9 +337,12 @@ export async function snapshot(
         return {
           outcome: `the new manifest lacks names that the site has (${gone})`,
         };
-      if (!(now - Date.parse(index.generatedAt) <= KEEP_MS))
+      const age = now - Date.parse(index.generatedAt);
+      if (age < -SKEW_MS)
+        return { outcome: "the snapshot that the site has is dated after now" };
+      if (!(age <= KEEP_MS))
         return {
-          outcome: "the snapshot that the site has is over 24 hours old",
+          outcome: "the snapshot that the site has is over 23 hours old",
         };
       const { paths, misfits } = await copySet(base, index);
       return misfits.length
@@ -344,8 +353,9 @@ export async function snapshot(
     let kept;
     if (next.misfits.length) {
       const result = await siteSet().catch((error) => {
-        if (!siteOptional) throw error;
-        return { outcome: "the read of the snapshot that the site has failed" };
+        if (siteOptional) return { outcome: SITE_UNREAD };
+        onMisfit(misfitLine(section, next, `${SITE_UNREAD}, so copied none`));
+        throw error;
       });
       kept = result.kept;
       const outcome = kept
