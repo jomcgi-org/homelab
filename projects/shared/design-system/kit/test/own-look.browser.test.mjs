@@ -10,6 +10,7 @@ import { build } from "../build.mjs";
 import { openPage } from "./browser.mjs";
 import { board, figure, floor, head, hostPage, SLOTS } from "./host.mjs";
 import { KIT_CSS } from "./rules.mjs";
+import { linkRows, sheet, sheetPage } from "./sheet-page.mjs";
 
 const read = (path) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -32,7 +33,9 @@ const LINKS = hostPage(`<section class="section">
     )}
   </div></section>`);
 /** The pages of the kit, a page with links, then a page whose parts have no
- * data. The foot of that page has a sentence of its own, which is content. */
+ * data. The foot of that page has a sentence of its own, which is content. Last,
+ * a list of rows with an address, and the same list under an open sheet: no page
+ * of the kit can have a piece whose script is not in the kit. */
 const PAGES = new Map([
   ...files.map((file) => [file, read(`pages/${file}`)]),
   ["links in short texts", LINKS],
@@ -43,6 +46,8 @@ const PAGES = new Map([
     );
     return [`parts that are ${state}`, html];
   }),
+  ["rows with an address", sheetPage(linkRows())],
+  ["a row with its sheet open", sheetPage(linkRows() + sheet())],
 ]);
 
 /** The roots of each piece. `base` is the page, and motion has no element. */
@@ -71,9 +76,11 @@ const ROOTS = {
   meter: ".meter",
   part: ".why, .fail, .load",
   readout: ".readout",
+  "row-link": ".row > a",
   rows: ".rows, .more, .empty",
   scrub: ".chart[data-scrub]",
   segmented: ".seg",
+  sheet: ".sheet",
   steps: ".steps",
   "table-bars": ".table[data-bars], .table[data-sort]",
   tabs: ".board",
@@ -140,13 +147,22 @@ function bareCss() {
 }
 const BARE = bareCss();
 
-/** Runs in the page: shows what is hidden or closed. */
+/** Runs in the page: shows what is hidden or closed, and returns the height that
+ * a window needs for all of it. */
 function showAll() {
   for (const row of document.querySelectorAll("details")) row.open = true;
   document.querySelector(".actionbar .btn")?.click();
+  const sheet = document.querySelector("dialog.sheet");
+  sheet?.showModal();
   for (const element of document.querySelectorAll(".page [hidden]"))
     element.hidden = false;
-  return Math.ceil(document.documentElement.getBoundingClientRect().height);
+  const { height } = document.documentElement.getBoundingClientRect();
+  // A sheet is as high as the window, and its content scrolls in it.
+  const view = sheet?.querySelector(".sheet-view");
+  const inSheet = view
+    ? sheet.offsetHeight - view.clientHeight + view.scrollHeight
+    : 0;
+  return Math.ceil(Math.max(height, inSheet));
 }
 /** Runs in the page: waits until a new size of the window has its drawings. */
 const settle = async () => {
@@ -342,18 +358,26 @@ test("planted: a piece that leaves its look to base.css", async () => {
   assert.equal(ring.faults.length, 1);
   assert.match(ring.faults[0], /^ring of input: /);
   // The colour of a link is that of the browser without its rule.
-  for (const [links, piece] of [
-    [".section-head :is(h2, .head-fact) a", "page"],
-    [".stat :is(dt, .delta) a", "stats"],
-    [".claim a, .source a", "figure"],
-  ]) {
-    const { faults } = await faultsOf(
-      "links in short texts",
+  const withoutLinks = (page, links) =>
+    faultsOf(
+      page,
       without(
         `  :where(${links}) {\n    color: inherit;\n    text-decoration-line: underline;\n    text-underline-offset: 3px;\n  }\n`,
       ),
       state,
     );
+  for (const [links, piece] of [
+    [".section-head :is(h2, .head-fact) a", "page"],
+    [".stat :is(dt, .delta) a", "stats"],
+    [".claim a, .source a", "figure"],
+  ]) {
+    const { faults } = await withoutLinks("links in short texts", links);
     assert.deepEqual(faults, [...new Set(["page", piece])], links);
   }
+  // An open sheet covers the page, so a piece behind it can differ too.
+  const { faults } = await withoutLinks(
+    "a row with its sheet open",
+    ".sheet-body > :is(p, ul, ol):not([class]) a",
+  );
+  assert.ok(faults.includes("sheet"), `${faults}`);
 });
