@@ -141,6 +141,8 @@ component. These stay, for these reasons (HOME-965):
   uncertainty, direct labels, and small multiples past three series).
   `src/palette.css` holds the site's tokens. A change to a data palette moves
   it to a colourway from that guide.
+- A class of the site never has a name of the house kit, and the site writes
+  no rule for a class of the kit. `kit-classes.test.tsx` checks both.
 - A component may set custom properties at runtime. The pre-rendered HTML
   has no `style` attribute, and the sources have no inline style: the
   policy `style-src 'self'` blocks both.
