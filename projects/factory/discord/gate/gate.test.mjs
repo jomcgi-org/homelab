@@ -207,6 +207,63 @@ test("a page of the kit has no fault and gives its windows", async (t) => {
   }
 });
 
+// The gate serves the frozen files of house-3, so this is the proof that a page
+// that a model copies from the tool `template` can be stored.
+test("each page of the tool template has no fault", async (t) => {
+  const folder = new URL("../artifacts/house-3/", import.meta.url);
+  const files = readdirSync(folder).filter((name) => name.endsWith(".html"));
+  assert.deepEqual(files.sort(), [
+    "charts.html",
+    "console.html",
+    "decision.html",
+    "explainer.html",
+    "report.html",
+  ]);
+  for (const file of files) {
+    const html = readFileSync(new URL(file, folder), "utf8");
+    assert.ok(html.includes(`href="${LIB}house-3.css"`), file);
+    const begin = performance.now();
+    const { status, body } = await post(html, "?screens=1");
+    t.diagnostic(`${file}: ${Math.round(performance.now() - begin)} ms`);
+    assert.equal(status, 200, file);
+    assert.deepEqual(body.lines, [], file);
+    assert.deepEqual(body.faults, [], file);
+    assert.equal(body.screens.length, STATES.length, file);
+  }
+});
+
+// The browser refuses a file whose content does not have the hash of its tag.
+// With no style sheet, the page has no font and a label of a chart has no contrast.
+for (const [file, checks] of [
+  ["house-3.css", ["fonts", "console", "contrast"]],
+  ["house-3.js", ["console"]],
+])
+  test(`a wrong hash of ${file} is a fault`, async (t) => {
+    const good = read("../artifacts/house-3/report.html");
+    const tag = `${LIB}${file}" integrity="sha384-`;
+    const at = good.indexOf(tag) + tag.length;
+    assert.ok(at > tag.length);
+    const other = good[at] === "A" ? "B" : "A";
+    const { status, body } = await post(
+      good.slice(0, at) + other + good.slice(at + 1),
+      "?screens=0",
+    );
+    t.diagnostic(body.lines.slice(0, 12).join("\n"));
+    assert.equal(status, 200);
+    assert.deepEqual(names(body), checks);
+    for (const state of STATES)
+      assert.ok(
+        body.faults.some(
+          (one) =>
+            one.check === "console" &&
+            one.state.width === state.width &&
+            one.state.theme === state.theme &&
+            /integrity/.test(one.value),
+        ),
+        JSON.stringify(body.faults),
+      );
+  });
+
 test("a planted fault comes back with its line", async () => {
   const { status, body } = await post(
     page('<p class="small" style="font-size: 13px">Small words</p>'),
@@ -618,12 +675,11 @@ test("a page that links the kit needs each font family of the kit", async () => 
       dereference: true,
     });
   // The fonts of the frozen stylesheet count too.
-  cpSync(join(folder, "lib/kit.css"), join(folder, "lib/house-3.css"));
-  const mono = readFileSync(join(folder, "lib/kit.css"), "utf8").match(
-    /url\("(jetbrains-mono[^"]+)"\)/,
-  )[1];
-  rmSync(join(folder, "lib", mono));
   for (const name of ["kit.css", "house-3.css"]) {
+    const mono = readFileSync(join(folder, "lib", name), "utf8").match(
+      /url\("(jetbrains-mono[^"]+)"\)/,
+    )[1];
+    rmSync(join(folder, "lib", mono), { force: true });
     const link = `<link rel="stylesheet" href="${LIB}${name}">`;
     const { faults } = await direct(page("", link), { folder });
     const fonts = faults.filter(({ check }) => check === "fonts");

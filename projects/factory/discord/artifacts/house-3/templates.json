@@ -1,0 +1,7 @@
+[
+  { "name": "report", "question": "What happened, and is it good?" },
+  { "name": "explainer", "question": "How does it work?" },
+  { "name": "decision", "question": "What do I pick, and why?" },
+  { "name": "console", "question": "What needs me now?" },
+  { "name": "charts", "question": "What does each chart form look like?" }
+]

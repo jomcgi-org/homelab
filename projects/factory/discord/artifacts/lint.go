@@ -99,9 +99,9 @@ var houseLink = regexp.MustCompile(`(?is)<link\b[^>]*\bhref\s*=\s*["']?/_lib/hou
 // houseRef matches a /_lib/house-N.css or house-N.js reference and captures N.
 var houseRef = regexp.MustCompile(`/_lib/house-([0-9]+)\.(?:css|js)\b`)
 
-// newestHouse is the house version the template tool's page links. A test
-// checks that it is the newest house-N in projects/factory/discord/libs.
-var newestHouse = houseVersion(pageTemplate)
+// newestHouse is the house version that the pages of the template tool link. A
+// test checks that it is the newest house-N in projects/factory/discord/libs.
+var newestHouse = houseVersion(templates[0].page)
 
 // houseVersion returns the highest house-N version a page references, or 0.
 func houseVersion(page string) int {
@@ -139,7 +139,7 @@ const (
 )
 
 const (
-	noHouseLink = `The page does not link the house stylesheet. Keep the <link rel="stylesheet" href="/_lib/house-N.css"> tag from the template tool's page.`
+	noHouseLink = `The page does not link the house stylesheet. Start from a page of the template tool and keep its tag ` + kitLinkTag + `.`
 
 	emojiText    = "The page contains emoji (%s). Use Lucide icons (<i data-lucide=\"name\"></i>) or words."
 	emojiTextKit = "The page contains emoji (%s). Use a word or a state mark."

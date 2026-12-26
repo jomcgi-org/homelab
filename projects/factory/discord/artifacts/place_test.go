@@ -404,7 +404,7 @@ func TestTheToolsAskForNoPlace(t *testing.T) {
 		schema := tool["inputSchema"].(map[string]any)
 		properties := slices.Sorted(maps.Keys(schema["properties"].(map[string]any)))
 		want := map[string][]string{
-			"put": {"content", "encoding", "path", "private"}, "template": {"example"}, "list": {"private"}, "delete": {"path", "private"},
+			"put": {"content", "encoding", "path", "private"}, "template": {"name"}, "list": {"private"}, "delete": {"path", "private"},
 		}[tool["name"].(string)]
 		if !slices.Equal(properties, want) || schema["additionalProperties"] != false {
 			t.Errorf("%s: arguments %v, want %v", tool["name"], properties, want)

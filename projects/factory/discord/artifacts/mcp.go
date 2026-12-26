@@ -224,10 +224,10 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, place turnplac
 		}
 	case "template":
 		var a struct {
-			Example string `json:"example"`
+			Name string `json:"name"`
 		}
 		if err = strictDecode(p.Arguments, &a); err == nil {
-			out, err = templateResult(a.Example)
+			out, err = templateResult(a.Name)
 		}
 	case "list":
 		var a Visibility
@@ -276,6 +276,9 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, place turnplac
 	h.Log.Info("tool ok", append([]any{"tool", p.Name, "actor", id.Subject, "key", key}, put.usage.attrs()...)...)
 	if put.report != nil {
 		return put.report.result(put)
+	}
+	if t, ok := out.(texts); ok {
+		return t.result()
 	}
 	text, _ := json.Marshal(out)
 	return map[string]any{
@@ -328,47 +331,93 @@ const findPrivateSchema = `"private":{"type":"boolean","default":false,"descript
 
 const pathSchema = `"path":{"type":"string","maxLength":200,"description":"File path under the channel, e.g. report.html or charts/q3.png. Letters, digits, '.', '_', '-'; up to 5 segments; extension .html .md .txt .csv .json .svg or .png."}`
 
-// pageTemplate is the house HTML page Bosun starts an artifact from. It
-// loads the house design system (house-2.css and house-2.js) and the pinned
-// libraries from /_lib/ (projects/factory/discord/libs).
+// houseFiles are frozen with house-3: the brief, the list of the templates and
+// the page of each one. The README of the kit has the rule of a freeze
+// (projects/shared/design-system/kit).
 //
-//go:embed template.html
-var pageTemplate string
+//go:embed house-3/brief.md house-3/templates.json house-3/*.html
+var houseFiles embed.FS
 
-// designBrief tells the model how to use the design system.
-//
-//go:embed brief.md
-var designBrief string
-
-// examplePages are whole pages the model can adapt, by name.
-//
-//go:embed examples/*.html
-var examplePages embed.FS
-
-// exampleNames lists the example pages in the order the brief names them.
-var exampleNames = []string{"explainer", "report", "comparison"}
-
-// houseNote states the current house version and that its tags are fixed.
-func houseNote() string {
-	return fmt.Sprintf("The current house version is house-%d. Use the link and script tags in html exactly, with their versions and integrity hashes; a page written from memory can link an old version.", newestHouse)
+// template is a whole page that the model adapts, and the question of a reader
+// that such a page answers.
+type template struct {
+	Name     string `json:"name"`
+	Question string `json:"question"`
+	page     string
 }
 
-// templateResult returns the brief, the base page and the example names, or
-// one example page.
-func templateResult(example string) (any, error) {
-	if example == "" {
-		return map[string]any{"house": houseNote(), "brief": designBrief, "html": pageTemplate, "examples": exampleNames}, nil
+var (
+	designBrief = houseFile("brief.md")
+	templates   = readTemplates()
+)
+
+func houseFile(name string) string {
+	file, err := houseFiles.ReadFile("house-3/" + name)
+	if err != nil {
+		panic(err)
 	}
-	for _, name := range exampleNames {
-		if name == example {
-			page, err := examplePages.ReadFile("examples/" + name + ".html")
-			if err != nil {
-				return nil, err
-			}
-			return map[string]any{"house": houseNote(), "example": name, "html": string(page)}, nil
+	return string(file)
+}
+
+func readTemplates() []template {
+	var list []template
+	if err := json.Unmarshal([]byte(houseFile("templates.json")), &list); err != nil || len(list) == 0 {
+		panic(fmt.Sprintf("templates.json has no template (%v)", err))
+	}
+	for i := range list {
+		list[i].page = houseFile(list[i].Name + ".html")
+	}
+	return list
+}
+
+func templateNames() []string {
+	var names []string
+	for _, t := range templates {
+		names = append(names, t.Name)
+	}
+	return names
+}
+
+// texts is an answer of plain texts. It has no structuredContent, which holds
+// each text a second time: a page has up to 35 kB, and the model client has a
+// limit for a result.
+type texts []string
+
+func (t texts) result() map[string]any {
+	content := []map[string]any{}
+	for _, text := range t {
+		content = append(content, map[string]any{"type": "text", "text": text})
+	}
+	return map[string]any{"content": content, "isError": false}
+}
+
+// templateResult returns the brief and the list of the templates, or the page of
+// one template. The first text of each answer names the house version.
+func templateResult(name string) (texts, error) {
+	house := fmt.Sprintf("The house version is house-%d. Keep the link tag and the script tag of the page exactly as they are, with their integrity hashes.", newestHouse)
+	if name == "" {
+		list := "The templates, each with the question that it answers. Call template again with one name to get its page:"
+		for _, t := range templates {
+			list += "\n- " + t.Name + ": " + t.Question
+		}
+		return texts{house, designBrief, list}, nil
+	}
+	for _, t := range templates {
+		if t.Name == name {
+			return texts{house, t.page}, nil
 		}
 	}
-	return nil, &ParamError{"example", "must be one of " + strings.Join(exampleNames, ", ")}
+	return nil, &ParamError{"name", "must be one of " + strings.Join(templateNames(), ", ")}
+}
+
+// templateSchema has the names of the templates as an enum.
+func templateSchema() json.RawMessage {
+	names, err := json.Marshal(templateNames())
+	if err != nil {
+		panic(err)
+	}
+	return json.RawMessage(`{"type":"object","properties":{"name":{"type":"string","enum":` + string(names) +
+		`,"description":"The template whose page to return. Leave it out to get the brief and the list of the names."}},"additionalProperties":false}`)
 }
 
 // Tools is the fixed tool list.
@@ -376,7 +425,7 @@ var Tools = []Tool{
 	{
 		Name: "put",
 		Description: fmt.Sprintf("Publish one file of this Discord channel and return its URL for Joe. Every member of the server can open it; with private true, only Joe can. Replaces a file at the same path, but in a channel that every member can read it never replaces a private file. To make a public file private, put it again with private true, then delete the public file. At most %d bytes. "+
-			pageRule+"Start each new HTML page from the template tool and follow its brief. put checks an HTML page for faults: a missing /_lib/house-N.css link, an old house version, emoji, a :root rule with its own colour variables, or colour literals (hex or rgb()) in styles or chart specs. A page with a fault can be refused: the answer is then an error that names each fault, and the page is not stored. A page that is stored with a fault has warnings in its result. Fix each fault and put the page again. "+
+			pageRule+"Start each new HTML page from the template tool and follow its brief. put checks an HTML page for faults: a missing link to the house stylesheet, an old house version, emoji, a style or a script of its own, a class that the design kit does not have, a figure with no claim or no source line, or a state with no word. A page with a fault can be refused: the answer is then an error that names each fault, and the page is not stored. A page that is stored with a fault has warnings in its result. Fix each fault and put the page again. "+
 			"With the render gate on, put also opens a page of the design kit in a browser and measures it at 390 and 1360 px, light and dark. A page with a fault is not stored: the answer starts with NOT STORED, and each line has the state, the check, the element, the measured value and the limit. The answer has pictures of the page. Look at each picture before you post the link. "+
 			"PNG content is base64 with encoding base64; other types are UTF-8 text.", MaxBytes),
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` + pathSchema + `,` + putPrivateSchema + `,` +
@@ -387,8 +436,8 @@ var Tools = []Tool{
 	},
 	{
 		Name:        "template",
-		Description: "Return the house design system for an artifact page: the current house version, a design brief (read it first), the base page, and the names of example pages. Call it before each new HTML page; the house version changes. Pass example to get one example page (an explainer, a report or a comparison) to adapt. Pages load the design system and Mermaid, Vega-Lite and Lucide icons from /_lib/. Fill a page in and publish it with put.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"example":{"type":"string","enum":["explainer","report","comparison"],"description":"An example page to return instead of the brief and the base page."}},"additionalProperties":false}`),
+		Description: "Return the start of an artifact page. Call it before each new HTML page; the house version changes. With no name it returns the design brief (read it first) and the names of the templates, each with the question that it answers. With a name it returns the whole page of that template. A page loads one stylesheet and one script, the design kit, which draws the charts and the flows from tables and lists. Replace the content of the page and publish it with put.",
+		InputSchema: templateSchema(),
 		Annotations: map[string]any{"title": "Get the page template", "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
 	},
 	{

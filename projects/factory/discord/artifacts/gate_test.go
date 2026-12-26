@@ -280,7 +280,8 @@ func TestOnlyACleanKitPageGoesToTheGate(t *testing.T) {
 		args    map[string]any
 		isError bool
 	}{
-		"a house-2 page":          {LintBlock, map[string]any{"path": "a.html", "content": housePage}, false},
+		"a house-2 page":          {LintWarn, map[string]any{"path": "a.html", "content": housePage}, false},
+		"a house-2 page, refused": {LintBlock, map[string]any{"path": "a.html", "content": housePage}, true},
 		"a PNG file":              {LintBlock, map[string]any{"path": "a.png", "content": png, "encoding": "base64"}, false},
 		"a text of a kit page":    {LintBlock, map[string]any{"path": "a.txt", "content": goodPage}, false},
 		"a lint fault, refused":   {LintBlock, map[string]any{"path": "a.html", "content": dirty}, true},

@@ -11,6 +11,9 @@ EDGE_VALUES = "//projects/home-cluster/platform/edge/chart:values.yaml"
 
 KIT_PAGE = "//projects/shared/design-system/kit:pages/report-text.html"
 
+# The five pages that the tool template gives.
+TEMPLATES = "//projects/factory/discord/artifacts:house_3_pages"
+
 LINUX_AMD64 = [
     "@platforms//cpu:x86_64",
     "@platforms//os:linux",
@@ -100,6 +103,7 @@ js_test(
         CHECK,
         EDGE_VALUES,
         KIT_PAGE,
+        TEMPLATES,
         "main.mjs",
         ":src",
     ],
@@ -107,6 +111,7 @@ js_test(
     no_copy_to_bin = [
         EDGE_VALUES,
         KIT_PAGE,
+        TEMPLATES,
     ],
     node_options = [
         "--test",

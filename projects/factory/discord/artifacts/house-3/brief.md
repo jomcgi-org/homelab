@@ -12,7 +12,7 @@ Pick the archetype:
 Seven kinds of page start from one of these templates:
 - Status update: report, with no added piece.
 - Incident review: report, with a timeline (ol.timeline).
-- Test evidence: report, with a table that has a state in each row.
+- Test evidence: report, with a table that has the result of each test as a word in its row: Passed, Failed or Skipped. A result is a word in a cell, not a state mark.
 - Before-and-after proof: report, with two figures side by side (div.grid.two).
 - Plan: explainer, with steps that name their owners (ol.steps).
 - Timeline of a delivery: explainer, with a timeline (ol.timeline).
@@ -34,18 +34,18 @@ Rules:
 - A number that matters is a stat (two to four in a page), a chart, or a cell of a table. Do not put a row of numbers in a paragraph.
 - A figure has a claim of 8 to 14 words with its numbers, one chart or one flow, and a source line with the source, the metric, the unit and the dates. A figure with a flow needs no source line.
 - A chart is a table in the page, and the kit draws it. Pick the form from the comparison. Over time: a line. Against a peer: paired columns, ranked bars or small multiples. Against a whole: a meter. Exact numbers: a table with bars. A page has at most two charts, unless the page is about the data. Two figures side by side that show one thing before and after count as one chart, and they have one scale.
-- One series or one row is focal: the one that the claim is about. At most three series have a colour, and each has its name on the drawing.
+- One series or one row is focal: the one that the claim is about. Each chart form has a limit for its series: line 2, paired 2, bars 1, hbars 1, multiples 12. Paired needs both of its series, and multiples gives each series a panel. When a chart has two or more series, each has its name on the drawing.
 - Bars and columns start at zero. A missing value is a cell with the words "no data", never a zero.
 - A flow has at most 12 nodes, a verb on each edge and one focal node. For more, use steps. A flow takes the full width, not a half of div.grid.two.
-- A state is a mark with its word: Queued, Running, In review, Merging, Merged, Shipped, Blocked, Failed or Stopped. Use these words only. A data-state stands only on .state and on a step.
+- A state is a mark with its word: Queued, Running, In review, Merging, Merged, Shipped, Blocked, Failed or Stopped. Use these words only for a state of work. A data-state stands only on .state and on a step.
 - Merging: approved, and in the merge queue. Stopped: the work ended before it shipped, and nothing failed. A blocked item still waits. A stopped item does not.
 - A change has a sign and words, such as "+23 on last week". The recommended option says "Recommended". Colour is never the only carrier.
 - Text is short. A callout has one or two sentences. An option has at most five points for it and five against it.
 - A table has a thead with th scope="col". A number is td.num, and a sentence is td.prose. For records on a phone, use table.stack with data-label on each td.
 - A list holds at most 2,000 items. If the page does not hold each item, p.more says how many are not there.
-- The foot names the source, the metric, the as-of time and the author, once for the page.
+- A page has one foot. It names the source, the metric, the as-of time and the author.
 - Write a date as a time element with datetime. Give data-fresh to each as-of time, in the hero and in the foot (P7D for a weekly report), so that an old page says its age.
-- Say in its place what you could not get. A part with no item takes data-load="empty" and a p.why that names what you looked for and the period. A part that you could not fill takes data-load="failed", p.state[data-state="failed"] with the words "No data", and the cause in p.why. Never fill a gap with a number that you did not read.
+- Say in its place what you could not get. A part with no item takes data-load="empty" and a p.why that names what you looked for and the period. A part that you could not fill takes data-load="failed", p.state[data-state="failed"] with the words "No data", and the cause in p.why. "No data" is the one other word that a state mark takes. Never fill a gap with a number that you did not read.
 - The page reads in full without script, and it prints. Nothing in it needs a hover.
 
 Not this:

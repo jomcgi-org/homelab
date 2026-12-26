@@ -1,14 +1,13 @@
-// The brief that a model gets, against the kit and against the five templates.
+// The living brief, against the kit and against the five templates. A freeze
+// copies the brief to the artifact service, and a model gets that copy.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "../build.mjs";
 import { KIT_CSS, STATES } from "./rules.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const brief = read(
-  "../../../../factory/discord/artifacts/brief-house-3.md",
-).trimEnd();
+const brief = read("../brief.md").trimEnd();
 const names = JSON.parse(read("../pages/templates.json"));
 const templates = Object.entries(names).map(([name, file]) => [
   name,
@@ -133,6 +132,35 @@ test("the states and the chart forms of the brief are those of the kit", () => {
     values("data-chart").sort(),
     unique(all(js, /charts\.set\(\s*"(\w+)"/g)),
   );
+});
+
+test("the brief has the series limit of each chart form", () => {
+  const line = /^- One series .*? limit for its series: (.*?)\./m.exec(
+    brief,
+  )[1];
+  // A form with no number of its own takes one series.
+  assert.match(js, /form\.series \?\? 1\b/);
+  const limits = [...js.matchAll(/charts\.set\(\s*"(\w+)",\s*\{([^}]*)/g)].map(
+    ([, form, rest]) => `${form} ${/\bseries: (\d+)/.exec(rest)?.[1] ?? 1}`,
+  );
+  assert.deepEqual(line.split(", ").sort(), limits.sort());
+});
+
+test("a state mark of a page has a word of the brief, and a page has one foot", () => {
+  const other = /"([^"]+)" is the one other word that a state mark takes/.exec(
+    brief,
+  )[1];
+  const words = new Set();
+  for (const file of readdirSync(new URL("../pages", import.meta.url))) {
+    if (!file.endsWith(".html")) continue;
+    const html = read(`../pages/${file}`);
+    assert.equal(all(html, /<(footer)\b/g).length, 1, file);
+    for (const [, state, word] of html.matchAll(
+      /\sclass="state" data-state="(\w+)"\s*>([^<]*)/g,
+    ))
+      if (word.trim() !== STATES[state]) words.add(word.trim());
+  }
+  assert.deepEqual([...words], [other]);
 });
 
 test("the brief and templates.json name the same templates", () => {

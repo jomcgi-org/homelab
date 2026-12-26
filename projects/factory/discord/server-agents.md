@@ -1065,35 +1065,30 @@ load scripts only from `/_lib/`; a CDN library does not load. The tools'
 descriptions tell the model this. Residual: a page can still navigate
 itself to another URL.
 
-**Libraries at `/_lib/`.** The read-only `template` tool returns a design
-brief (`artifacts/brief.md`), the base page (`artifacts/template.html`) and,
-on request, one of three example pages (`artifacts/examples/`: explainer,
-report, comparison). Every page loads the house design system
-(`libs/house/house-2.css` and `house-2.js`) and the pinned
-libraries, each with an `integrity` hash. The design system copies
-jomcgi.dev's look as values (`jomcgi-site/web/src/palette.css`, `home.css`):
-near-white or near-black page, hairlines, ink text, one blue accent, green
-for good states, Schibsted Grotesk headings, Inter text, and housing panels
-with a solid offset shadow. Restraint is the default, after Dieter Rams; one
-`.statement` per page is the bold editorial moment, after Tracy Ma (the
-design catalog in #8730). Components: hero, statement, stat tiles with a dark
-readout, cards with Lucide icons, steps, timeline, callouts, comparison,
-code, figures, and controls for a page to try (stage, buttons, segmented
-control, toggle, readout). Page CSS uses only the house tokens. Mermaid
-diagrams keep a 36rem minimum width and scroll sideways. Mermaid uses the
-ELK layout: on
-Joe's architecture diagram it kept every edge out of the group and off the
-nodes, where dagre crossed a label and a node. A library file's name carries
-its version, and old versions stay, so a page keeps the look it was
-published with: `house-1` stays served for the pages that link it. The
-`template` tool states the current house version.
+**Libraries at `/_lib/`.** The read-only `template` tool gives the start of a
+page. With no name it returns the house version, the design brief and the names of
+five templates: report, explainer, decision, console and charts. With a name it
+returns the version and that page. The answer is plain text with no
+`structuredContent`, because the largest page has 35 kB.
+
+The house version is `house-3`, a frozen copy of the built
+[kit](../../shared/design-system/kit/README.md#freeze). Its style sheet and script
+are in `libs/house/`. The brief, the pages and the class names for the lint are in
+`artifacts/house-3/`. A page links the two files with their absolute address, an
+`integrity` hash and `crossorigin`, so a browser refuses a file whose content
+changed. The kit draws each chart and flow, so a page needs no library.
+
+A library file's name carries its version, and old versions stay, so a page keeps
+the look it was published with. `house-1`, `house-2`, Mermaid, Vega and Lucide stay
+served for the pages that link them.
 
 `put` lints each HTML page (`artifacts/lint.go`). A fault is no house link, an
 old house version, emoji, or its own colours in CSS, attributes, Mermaid style
-lines or chart specs. A page of `house-3`, the built
-[kit](../../shared/design-system/kit/README.md), has no place for a colour, so
-six rules take the place of the colour rules (`artifacts/kit_lint.go`):
+lines or chart specs. A page of `house-3` has no place for a colour, so seven
+rules take the place of the colour rules (`artifacts/kit_lint.go`):
 
+- a tag of a house file that is not exact: no host in the address, or an
+  `integrity` or `crossorigin` that is not the one of the template;
 - its own style: a `style`, another stylesheet, an `svg`, or an old tag or
   attribute that sets a look;
 - its own script: a script, text in the house script, an event attribute, a
@@ -1109,7 +1104,7 @@ more than 256 attributes. After a tag in a wrong order they do not judge the
 content of a figure or a state. The lint runs before the storage call in each
 mode, for one page at a time, and an answer has at most 16 KiB of fault texts.
 The pod of the service has a memory limit of 256 MiB and a `GOMEMLIMIT` of
-200 MiB. No page links `house-3` yet.
+200 MiB.
 
 | `LINT_MODE` | A page with a fault | Answer of `put` |
 | --- | --- | --- |
@@ -1159,7 +1154,7 @@ flowchart LR
 
 | Control | Where |
 | --- | --- |
-| Mermaid 12.3.0, Vega 6.4.0, Vega-Lite 6.5.0, Vega-Embed 7.3.0, Lucide 1.72.0 (ISC) and the Inter, Schibsted Grotesk, Source Sans 3, Source Serif 4 and JetBrains Mono fonts (OFL) from the npm tarballs, each pinned by sha256; the house files from the repository; the pages' sha384 `integrity` values are tested against the shipped files | `MODULE.bazel`, `libs/libs.bzl`, `libs/sri_test.py` |
+| Mermaid 12.3.0, Vega 6.4.0, Vega-Lite 6.5.0, Vega-Embed 7.3.0, Lucide 1.72.0 (ISC) and the Inter, Schibsted Grotesk, Source Sans 3, Source Serif 4 and JetBrains Mono fonts (OFL) from the npm tarballs, each pinned by sha256; the house files from the repository; the sha384 of each script, style and font is pinned, and each template page has the `integrity` hash of its two files | `MODULE.bazel`, `libs/libs.bzl`, `libs/sri_test.py`, `artifacts/artifacts_test.go` |
 | Only the `bosun-libs` Job holds the `bosun-libs` key; the artifact tools have none and still refuse `.js` and any server outside `bridge.policy.guilds` | `garage_init.py` `GRANTS`, `artifacts/artifacts.go` |
 | `/_lib/` is public, GET only, rewritten to the `bosun-libs` bucket, with CORS and `CORP: cross-origin` so a sandboxed page can check the integrity hash, and the artifact CSP | edge `artifact-route.yaml` |
 | `script-src`, `style-src` and `font-src` name exactly `https://artifact.jomcgi.dev/_lib/`; `'unsafe-eval'` is for Vega's expression compiler, and adds no reach because inline scripts already run | edge `values.yaml` |
@@ -1398,7 +1393,7 @@ HOME-909 sets one visual style for Bosun. These parts hold it:
 | --- | --- |
 | One house theme for every Mermaid, Vega-Lite and SVG image: the Survey theme of `projects/shared/design-system/`, color emoji, white background, chart text of 14 px or larger, a PNG about 2048 px wide. The agent cannot replace it. | `render/src/theme.rs`, `render/README.md` |
 | The prompt's "Pictures" lines: inline blocks for images (one chart or one story of about 10 nodes at most, no groups, no emoji in Mermaid, Vega-Lite for data, layouts for a phone about 380 px wide, each Mermaid flowchart top to bottom, a sequence or gantt chart only on request) | `projects/bosun/chart/values.yaml` `systemPrompt` |
-| The house template's diagrams and charts render in the browser from the pinned libraries at `/_lib/` | `artifacts/template.html`, `libs/` |
+| The house templates' diagrams and charts render in the browser from the frozen kit at `/_lib/` | `artifacts/house-3/`, `libs/` |
 | The prompt's accuracy rule: no invented motives, quotes or facts about real people; a joke must be obvious | `projects/bosun/chart/values.yaml` `systemPrompt` |
 
 ### Message history (HOME-909)

@@ -6,8 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -18,8 +16,12 @@ import (
 )
 
 const (
-	kitLink   = `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css" />`
-	kitScript = `<script defer src="https://artifact.jomcgi.dev/_lib/house-3.js"></script>`
+	// cssPin and jsPin are the two attributes that each tag of a house file has.
+	cssPin = ` integrity="` + kitCSSHash + `" crossorigin="anonymous"`
+	jsPin  = ` integrity="` + kitJSHash + `" crossorigin="anonymous"`
+
+	kitLink   = `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + ` />`
+	kitScript = `<script defer src="https://artifact.jomcgi.dev/_lib/house-3.js"` + jsPin + `></script>`
 	claim     = `<figcaption class="claim">Rounds fell to 1.4 per PR</figcaption>`
 	source    = `<p class="source">Source: factory delivery database</p>`
 )
@@ -50,32 +52,67 @@ func oneFault(t *testing.T, page, rule string) string {
 }
 
 func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
-	kit, house2 := kitPageWith, func(body string) string { return housePage + body }
+	kit := kitPageWith
 	same := func(page string) string { return page }
+	linkWith := func(attributes string) string {
+		return `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + attributes + `>`
+	}
+	scriptWith := func(attributes string) string {
+		return `<script defer src="https://artifact.jomcgi.dev/_lib/house-3.js"` + attributes + `></script>`
+	}
+	const anonymous = ` crossorigin="anonymous"`
+	wrongHash := strings.Replace(kitCSSHash, "sha384-u", "sha384-v", 1)
 	for _, c := range []struct {
 		rule      string
 		page      func(string) string
 		bad, good string
 	}{
-		{"house-link", same, `<p>Plain</p>`, `<link rel="stylesheet" href="/_lib/house-2.css"><p>Plain</p>`},
-		{"house-link", same, `<link rel="preload" as="style" href="/_lib/house-3.css">`, `<link rel="stylesheet" href="/_lib/house-3.css">`},
+		{"house-link", same, `<p>Plain</p>`, kitLink + `<p>Plain</p>`},
+		{"house-link", same, `<link rel="preload" as="style" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`},
 		{"house-link", same, strings.Repeat("<div>", 600) + kitLink, kitLink + strings.Repeat("<div>", 400)},
-		{"old-house", house2, `<script src="/_lib/house-1.js"></script>`, `<script src="/_lib/house-2.js"></script>`},
-		{"emoji", house2, "<p>Done \U0001F680</p>", "<p>Done</p>"},
-		{"own-palette", house2, `<style>:root{--bg:#000}</style>`, `<style>:root{--gap:4px}</style>`},
-		{"own-colour", house2, `<p style="color:#fff">x</p>`, `<p style="color:var(--muted)">x</p>`},
+		{"old-house", same, housePage, kitLink + `<h1>Plain</h1>`},
+		{"emoji", kit, "<p>Done \U0001F680</p>", "<p>Done</p>"},
+
+		// The gate and the content policy refuse an address with no host.
+		{"house-link", same, `<link rel="stylesheet" href="/_lib/house-3.css"` + cssPin + `>`, kitLink},
+		{"house-link", same, `<link rel="stylesheet" href=" /_lib/house-3.css?v=1"` + cssPin + `>`, kitLink},
+		{"house-link", kit, `<script defer src="/_lib/house-3.js"` + jsPin + `></script>`, kitScript},
+
+		// The tag of a house file pins the hash of that file.
+		{"house-link", same, linkWith(``), kitLinkTag},
+		{"house-link", same, linkWith(anonymous), kitLinkTag},
+		{"house-link", same, linkWith(` integrity=""` + anonymous), kitLinkTag},
+		{"house-link", same, linkWith(` integrity="` + wrongHash + `"` + anonymous), kitLinkTag},
+		{"house-link", same, linkWith(` integrity="` + kitJSHash + `"` + anonymous), kitLinkTag},
+		{"house-link", same, linkWith(` integrity="` + kitCSSHash + ` ` + wrongHash + `"` + anonymous), kitLinkTag},
+		{"house-link", same, linkWith(` integrity="sha256-YWJj"` + anonymous), kitLinkTag},
+		{"house-link", same, linkWith(` integrity="` + kitCSSHash + `?x"` + anonymous), kitLinkTag},
+		{"house-link", same, linkWith(` integrity="` + kitCSSHash + `"`), kitLinkTag},
+		{"house-link", same, linkWith(` integrity="` + kitCSSHash + `" crossorigin`), kitLinkTag},
+		{"house-link", same, linkWith(` integrity="` + kitCSSHash + `" crossorigin="use-credentials"`), kitLinkTag},
+		{"house-link", same, linkWith(cssPin + ` INTEGRITY="` + wrongHash + `"`), kitLinkTag},
+		{"house-link", same, linkWith(cssPin + ` integrity="` + kitCSSHash + `"`), kitLinkTag},
+		{"house-link", same, linkWith(cssPin + ` crossorigin="use-credentials"`), kitLinkTag},
+		{"house-link", kit, scriptWith(``), kitScriptTag},
+		{"house-link", kit, scriptWith(anonymous), kitScriptTag},
+		{"house-link", kit, scriptWith(` integrity="` + wrongHash + `"` + anonymous), kitScriptTag},
+		{"house-link", kit, scriptWith(` integrity="` + kitCSSHash + `"` + anonymous), kitScriptTag},
+		{"house-link", kit, scriptWith(` integrity="` + kitJSHash + `"`), kitScriptTag},
+		{"house-link", kit, scriptWith(` integrity="` + kitJSHash + `" crossorigin="use-credentials"`), kitScriptTag},
+		{"house-link", kit, scriptWith(jsPin + ` integrity="` + wrongHash + `"`), kitScriptTag},
+		{"house-link", kit, scriptWith(jsPin + `/CrossOrigin=anonymous`), kitScriptTag},
 
 		// E: the link of the kit is one that a browser applies.
-		{"house-link", same, `<link rel="alternate stylesheet" href="/_lib/house-3.css">`, `<link rel=" Stylesheet " href="/_lib/house-3.css?v=1">`},
-		{"house-link", same, `<link rel="stylesheet" media="print" href="/_lib/house-3.css">`, `<link rel="stylesheet" href="/_lib/house&#45;3.css">`},
-		{"house-link", same, `<link rel="stylesheet" disabled href="/_lib/house-3.css">`, `<link rel="stylesheet" title="x" href="/_lib/house-3.css">`},
+		{"house-link", same, `<link rel="alternate stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel=" Stylesheet " href="https://artifact.jomcgi.dev/_lib/house-3.css?v=1"` + cssPin + `>`},
+		{"house-link", same, `<link rel="stylesheet" media="print" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house&#45;3.css"` + cssPin + `>`},
+		{"house-link", same, `<link rel="stylesheet" disabled href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel="stylesheet" title="x" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`},
 		{"house-link", same, `<template>` + kitLink + `</b></template>`, `<template></template>` + kitLink},
-		{"unknown-class", same, `<link rel="stylesheet" href="/_lib/house&#45;3.css"><p class="tile">x</p>`, `<!-- ` + kitLink + ` --><link rel="stylesheet" href="/_lib/house-2.css"><p class="tile">x</p>`},
+		{"unknown-class", same, `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house&#45;3.css"` + cssPin + `><p class="tile">x</p>`, kitLink + `<!-- <p class="tile">x</p> -->`},
 
 		// D: each way to a look.
 		{"own-style", kit, `<style>p{margin:0}</style>`, `<p>&lt;style&gt;p{color:#fff}&lt;/style&gt;</p>`},
 		{"own-style", kit, `<p style="margin:0">x</p>`, `<p data-style="margin:0">x</p>`},
-		{"own-style", kit, `<link rel="stylesheet" href="/_lib/house-2.css">`, `<link rel="stylesheet" href="/_lib/house-3.css">`},
+		{"own-style", kit, `<link rel="stylesheet" href="/_lib/other.css">`, `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`},
 		{"own-style", kit, `<svg viewBox="0 0 9 9">` + strings.Repeat(`<path d="M0 0"/>`, 600) + `</svg>`, `<table class="table" data-chart="bars"></table>`},
 		{"own-style", kit, `<math><mi>x</mi></math>`, `<p>x</p>`},
 		{"own-style", kit, `<font>x</font>`, `<span>x</span>`},
@@ -92,7 +129,7 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"own-style", kit, `<p VALIGN=top nowrap>x</p>`, `<p title="valign">x</p>`},
 
 		// C: each way to a program.
-		{"own-script", kit, `<script>go()</script>`, `<script src="/_lib/house-3.js"></script>`},
+		{"own-script", kit, `<script>go()</script>`, `<script src="https://artifact.jomcgi.dev/_lib/house-3.js"` + jsPin + `></script>`},
 		{"own-script", kit, `<script type="application/json">{}</script>`, `<!-- <script>go()</script> -->`},
 		{"own-script", kit, `<template><script>go()</script></template>`, `<template><p>x</p></template>`},
 		{"own-script", kit, `<select><title><script>go()</script></title></select>`, `<select><option>A<option>B</select>`},
@@ -141,6 +178,21 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 	}
 }
 
+func TestEachRuleOfHouse2HasABadPageAndAGoodPage(t *testing.T) {
+	for _, c := range []struct{ rule, bad, good string }{
+		{"emoji", "<p>Done \U0001F680</p>", "<p>Done</p>"},
+		{"own-palette", `<style>:root{--bg:#000}</style>`, `<style>:root{--gap:4px}</style>`},
+		{"own-colour", `<p style="color:#fff">x</p>`, `<p style="color:var(--muted)">x</p>`},
+	} {
+		if rules := lintError(besideOldHouse(t, housePage+c.bad)).rules(); !slices.Equal(rules, []string{c.rule}) {
+			t.Errorf("want only %s beside old-house, got %q for %s", c.rule, rules, c.bad)
+		}
+		if faults := besideOldHouse(t, housePage+c.good); len(faults) != 0 {
+			t.Errorf("%s: unexpected faults %q for %s", c.rule, faults, c.good)
+		}
+	}
+}
+
 func TestAKitFaultNamesWhatWasFound(t *testing.T) {
 	text := oneFault(t, kitPageWith(`<figure class="figure">`+claim+source+`</figure><figure class="figure">`+source+`</figure>`), "figure-claim")
 	if !strings.Contains(text, "(figure 2)") {
@@ -175,7 +227,7 @@ func TestAKitPageHasNoPlaceForAColour(t *testing.T) {
 		`<script type="application/json">{"mark":{"color":"#ffffff"}}</script>`: "own-script",
 		"<pre class=\"mermaid\">\nstyle A fill:#ffffff\n</pre>":                 "unknown-class",
 	} {
-		if rules := rulesOf(housePage + part); len(rules) == 0 {
+		if faults := besideOldHouse(t, housePage+part); len(faults) == 0 {
 			t.Errorf("house-2: no colour fault for %s", part)
 		}
 		oneFault(t, kitPageWith(part), rule)
@@ -252,8 +304,8 @@ func TestAFaultTextShowsAGoodPage(t *testing.T) {
 		t.Errorf("state: text %q", text)
 	}
 	for _, link := range []string{
-		`<link rel="stylesheet" media="all" href="/_lib/house-3.css">`,
-		`<link rel="stylesheet" disabled href="/_lib/house-3.css">`,
+		`<link rel="stylesheet" media="all" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`,
+		`<link rel="stylesheet" disabled href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`,
 		`<template>` + kitLink + `</template>`,
 	} {
 		text := oneFault(t, link, "house-link")
@@ -261,17 +313,33 @@ func TestAFaultTextShowsAGoodPage(t *testing.T) {
 			t.Errorf("link: text %q", text)
 		}
 	}
+
+	// A page with no link, and one with two tags that are not exact.
+	for _, page := range []string{
+		`<p>Plain</p>`,
+		`<link rel="stylesheet" href="/_lib/house-3.css"><script defer src="/_lib/house-3.js"></script>`,
+	} {
+		text := oneFault(t, page, "house-link")
+		if tag := example(text, `<link [^>]*>`); tag != kitLinkTag || len(rulesOf(tag)) != 0 {
+			t.Errorf("house link: text %q", text)
+		}
+	}
+	text = oneFault(t, kitLink+`<script defer src="/_lib/house-3.js"></script>`, "house-link")
+	if tag := example(text, `<script .*</script>`); tag != kitScriptTag || len(rulesOf(kitLink+tag)) != 0 ||
+		!strings.Contains(text, `(<script> has no host in its address, <script> does not have the integrity hash of its file, <script> does not have crossorigin="anonymous")`) {
+		t.Errorf("house script: text %q", text)
+	}
 }
 
 func TestAHouseScriptWithTextIsAFault(t *testing.T) {
 	const content = `<p style="margin:0">x</p><figure>` + source + `</figure>`
-	open := `<script defer src="/_lib/house-3.js" />`
+	open := `<script defer src="https://artifact.jomcgi.dev/_lib/house-3.js"` + jsPin + ` />`
 	for _, page := range []string{kitLink + open + content, open + kitLink + content} {
 		if text := oneFault(t, page, "own-script"); !strings.Contains(text, "Close the house script with </script>") {
 			t.Errorf("text %q", text)
 		}
 	}
-	closed := kitLink + "<script defer src=\"/_lib/house-3.js\">\n</script>" + content
+	closed := kitLink + "<script defer src=\"https://artifact.jomcgi.dev/_lib/house-3.js\"" + jsPin + ">\n</script>" + content
 	if rules := rulesOf(closed); !slices.Equal(rules, []string{"own-style", "figure-claim"}) {
 		t.Errorf("closed script: rules %q", rules)
 	}
@@ -279,13 +347,13 @@ func TestAHouseScriptWithTextIsAFault(t *testing.T) {
 
 func TestATagWithTooManyAttributesEndsTheLint(t *testing.T) {
 	tag := func(attributes int) string {
-		page := housePage + "<p"
+		page := "<p"
 		for i := range attributes {
 			page += fmt.Sprintf(" a%d", i)
 		}
 		return page + ">"
 	}
-	if rules := rulesOf(tag(maxAttrs)); len(rules) != 0 {
+	if rules := rulesOf(tag(maxAttrs) + kitLink); len(rules) != 0 {
 		t.Errorf("%d attributes: rules %q", maxAttrs, rules)
 	}
 	if text := oneFault(t, tag(maxAttrs+1)+kitLink, "house-link"); !strings.HasPrefix(text, "The lint cannot read the page") {
@@ -299,12 +367,16 @@ func TestAnAnswerHasABound(t *testing.T) {
 		fmt.Fprintf(&names, "/_lib/house-%s1.css ", strings.Repeat("0", i%1000))
 	}
 	for name, page := range map[string]string{
-		"house names":  housePage + names.String(),
+		"house names":  names.String() + kitLink,
 		"paint":        housePage + `<p fill="rgb(` + strings.Repeat("1", MaxBytes) + `)">`,
 		"palette name": housePage + `<style>:root{--` + strings.Repeat("a", MaxBytes) + `-bg:#000}</style>`,
 	} {
 		faults := lintPage(page)
-		if size := len(lintError(faults).Error()); len(faults) != 1 || size > maxAnswer {
+		want := 2 // A page of house-2 has old-house too.
+		if name == "house names" {
+			want = 1
+		}
+		if size := len(lintError(faults).Error()); len(faults) != want || size > maxAnswer {
 			t.Errorf("%s: %d faults, %d bytes", name, len(faults), size)
 		}
 	}
@@ -337,8 +409,8 @@ func TestADeepPage(t *testing.T) {
 			t.Errorf("faults %q", faults)
 		}
 	}
-	if rules := rulesOf(housePage + deep); len(rules) != 0 {
-		t.Errorf("house-2: rules %q", rules)
+	if faults := besideOldHouse(t, housePage+deep); len(faults) != 0 {
+		t.Errorf("house-2: faults %q", faults)
 	}
 	open := kitPageWith(strings.Repeat("<p>x<br><ul><li>x<li>x</ul><table><tr><td>x<tr><td>x</table>", maxDepth))
 	if rules := rulesOf(open); len(rules) != 0 {
@@ -354,32 +426,11 @@ func TestAPanicIsAFault(t *testing.T) {
 }
 
 func TestAPageOfHouse2GetsNoKitRule(t *testing.T) {
-	page := housePage + `<!-- /_lib/house-3.css --><pre>&lt;link href="/_lib/house-3.css"&gt;</pre>
+	page := housePage + `<!-- ` + kitLink + ` --><pre>&lt;link href="https://artifact.jomcgi.dev/_lib/house-3.css"&gt;</pre>
 <script>go()</script><p class="tile" style="margin:0" onclick="go()">x</p><iframe></iframe><svg></svg>
 <figure class="figure"></figure><span data-state="broken"></span>`
-	if rules := rulesOf(page); len(rules) != 0 {
-		t.Errorf("rules %q", rules)
-	}
-}
-
-// KIT_PAGES has each page of the kit of this commit.
-func TestThePagesOfTheKitHaveNoFault(t *testing.T) {
-	paths := strings.Fields(os.Getenv("KIT_PAGES"))
-	if len(paths) == 0 {
-		t.Fatal("KIT_PAGES names no page; the BUILD file sets it")
-	}
-	for _, path := range paths {
-		file, err := os.ReadFile(filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		page := strings.ReplaceAll(string(file), "/_lib/kit.", "/_lib/house-3.")
-		if _, kit := lintKit(page); !kit {
-			t.Errorf("%s does not link the kit", path)
-		}
-		for _, f := range lintPage(page) {
-			t.Errorf("%s: %s: %s", path, f.rule, f.text)
-		}
+	if faults := besideOldHouse(t, page); len(faults) != 0 {
+		t.Errorf("faults %q", faults)
 	}
 }
 
@@ -485,9 +536,12 @@ func TestALargePageIsLintedInTime(t *testing.T) {
 		if elements := strings.Count(page, "</"); len(page) < 256<<10 || elements < 5000 {
 			t.Fatalf("%s: %d bytes and %d elements", name, len(page), elements)
 		}
-		var rules []string
+		var rules, want []string
+		if name == "house-2" {
+			want = []string{"old-house"}
+		}
 		best := fastest(limit, func() { rules = rulesOf(page) })
-		if len(rules) != 0 || best > limit {
+		if !slices.Equal(rules, want) || best > limit {
 			t.Errorf("%s: %v for %d bytes, want under %v; rules %q", name, best, len(page), limit, rules)
 		}
 	}
@@ -531,7 +585,11 @@ func TestAHostilePageHasABound(t *testing.T) {
 		runtime.ReadMemStats(&before)
 		faults := lintPage(page)
 		runtime.ReadMemStats(&after)
-		if good := name == "formatting elements" || name == "end tags" || strings.HasPrefix(name, "house-2"); good != (len(faults) == 0) {
+		if strings.HasPrefix(name, "house-2") {
+			if rules := lintError(faults).rules(); !slices.Equal(rules, []string{"old-house"}) {
+				t.Errorf("%s: rules %q", name, rules)
+			}
+		} else if good := name == "formatting elements" || name == "end tags"; good != (len(faults) == 0) {
 			t.Errorf("%s: faults %q", name, faults)
 		}
 		best := fastest(limit, func() { lintPage(page) })

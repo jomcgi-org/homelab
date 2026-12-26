@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en" data-motion="plotted">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>148 PRs merged; review rounds fell to 1.4</title>
+    <link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css" integrity="sha384-umrzYOoiyKdiPgJbFHcPQkTugM9nM01I1NKK64WWzHN0BJOK1d2s7BCQMzS/1Qvr" crossorigin="anonymous" />
+    <script defer src="https://artifact.jomcgi.dev/_lib/house-3.js" integrity="sha384-ign6sJkxzQiKcr09uW8kthPmW9xdRGUw5Bu0cbzYV1mhVqfmIjbg01DXJDY/LJYx" crossorigin="anonymous"></script>
+  </head>
+  <body>
+    <main class="page">
+      <header class="hero">
+        <p class="kicker">
+          <span class="kicker-name">Weekly report</span>
+          <span class="kicker-rev"
+            >rev <time datetime="2026-12-22">22 Dec</time></span
+          >
+        </p>
+        <h1>
+          <em>148 PRs</em> merged; review rounds fell to <em>1.4 per PR</em>
+        </h1>
+        <p class="lede">
+          Review met its target for the first time in five weeks. The merge
+          queue got worse: one shared lock file caused most of its ejections.
+        </p>
+        <dl class="meta">
+          <div>
+            <dt>Period</dt>
+            <dd>14–20 Dec 2026</dd>
+          </div>
+          <div>
+            <dt>As of</dt>
+            <dd>
+              <time datetime="2026-12-22T08:00Z" data-fresh="P7D"
+                >22 Dec, 08:00 UTC</time
+              >
+            </dd>
+          </div>
+        </dl>
+      </header>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>By the numbers</h2>
+          <span class="head-fact">against last week</span>
+        </div>
+        <div class="section-body">
+          <dl class="stats">
+            <div class="stat lead">
+              <dt>PRs merged</dt>
+              <dd class="value">148</dd>
+              <dd class="delta">+23 on last week</dd>
+            </div>
+            <div class="stat">
+              <dt>Median review rounds</dt>
+              <dd class="value">1.4</dd>
+              <dd class="delta">−0.3, better</dd>
+            </div>
+            <div class="stat">
+              <dt>Queue ejections</dt>
+              <dd class="value">19</dd>
+              <dd class="delta">+7, worse</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Review rounds</h2>
+          <span class="head-fact">five weeks</span>
+        </div>
+        <div class="section-body">
+          <figure class="figure">
+            <figcaption class="claim">
+              Review rounds per PR fell <em>under the 1.5 target</em> in week 51
+            </figcaption>
+            <table
+              class="table"
+              data-chart="line"
+              data-target="1.5"
+              data-target-label="target 1.5"
+              data-note-at="W49"
+              data-note="severity rule narrowed"
+            >
+              <caption>
+                Median review rounds per merged PR, by week
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Week</th>
+                  <th scope="col" class="num">Rounds</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr data-at="2026-11-16">
+                  <th scope="row">W47</th>
+                  <td class="num">2.6</td>
+                </tr>
+                <tr data-at="2026-11-23">
+                  <th scope="row">W48</th>
+                  <td class="num">2.1</td>
+                </tr>
+                <tr data-at="2026-11-30">
+                  <th scope="row">W49</th>
+                  <td class="num">1.9</td>
+                </tr>
+                <tr data-at="2026-12-07">
+                  <th scope="row">W50</th>
+                  <td class="num">1.7</td>
+                </tr>
+                <tr data-at="2026-12-14">
+                  <th scope="row">W51</th>
+                  <td class="num">1.4</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="source">
+              Source: factory delivery database&nbsp;· Median review rounds per
+              merged PR&nbsp;· Weeks&nbsp;47&#8288;–&#8288;51,&nbsp;2026
+            </p>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>The cache key fix</h2>
+          <span class="head-fact"
+            >merged <time datetime="2026-12-17">17 Dec</time></span
+          >
+        </div>
+        <div class="section-body">
+          <div class="grid two">
+            <figure class="figure">
+              <figcaption class="claim">
+                Before: the cache held <em>46%</em> of the steps of a build
+              </figcaption>
+              <div class="meter" data-value="46" data-max="100" data-unit="%">
+                <p class="meter-label"><b>46%</b> of build steps</p>
+              </div>
+              <p class="source">
+                Source: build logs&nbsp;· Cache hit rate, % of build
+                steps&nbsp;· 14&#8288;–&#8288;16&nbsp;Dec&nbsp;2026
+              </p>
+            </figure>
+            <figure class="figure">
+              <figcaption class="claim">
+                After: the cache held <em>92%</em> of the steps,
+                <em>twice as many</em>
+              </figcaption>
+              <div class="meter" data-value="92" data-max="100" data-unit="%">
+                <p class="meter-label"><b>92%</b> of build steps</p>
+              </div>
+              <p class="source">
+                Source: build logs&nbsp;· Cache hit rate, % of build
+                steps&nbsp;· 18&#8288;–&#8288;20&nbsp;Dec&nbsp;2026
+              </p>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Test evidence</h2>
+          <span class="head-fact">four changes</span>
+        </div>
+        <div class="section-body">
+          <div
+            class="table-wrap"
+            tabindex="0"
+            role="region"
+            aria-label="Test evidence of each change"
+          >
+            <table class="table stack">
+              <thead>
+                <tr>
+                  <th scope="col">Change</th>
+                  <th scope="col">State</th>
+                  <th scope="col" class="num">Tests</th>
+                  <th scope="col">Result</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Lock file renders in the queue</th>
+                  <td data-label="State">
+                    <span class="state" data-state="shipped">Shipped</span>
+                  </td>
+                  <td class="num" data-label="Tests">41 of 41</td>
+                  <td class="prose" data-label="Result">
+                    Two PRs that add a package merge with no conflict.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Cache key</th>
+                  <td data-label="State">
+                    <span class="state" data-state="shipped">Shipped</span>
+                  </td>
+                  <td class="num" data-label="Tests">26 of 26</td>
+                  <td class="prose" data-label="Result">
+                    Two equal builds share each step.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Retry of a flaky test</th>
+                  <td data-label="State">
+                    <span class="state" data-state="review">In review</span>
+                  </td>
+                  <td class="num" data-label="Tests">18 of 18</td>
+                  <td class="prose" data-label="Result">
+                    A failed test runs once more in a clean sandbox.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Reviewer rate limit</th>
+                  <td data-label="State">
+                    <span class="state" data-state="failed">Failed</span>
+                  </td>
+                  <td class="num" data-label="Tests">31 of 33</td>
+                  <td class="prose" data-label="Result">
+                    Two tests still expect the old limit.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <aside class="callout" data-tone="warn">
+            <strong class="callout-title">Watch</strong>
+            <p>
+              The lock file caused 12 of the 19 queue ejections, and its fix
+              merged on Thursday. The count for week 52 is the test of it.
+            </p>
+          </aside>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>What comes next</h2>
+        </div>
+        <div class="section-body">
+          <p>
+            Flaky tests and the reviewer rate limit caused the other ejections.
+            Each has a change in the table, and neither change is live. The
+            retry waits for its review. The rate limit first needs its two tests
+            corrected.
+          </p>
+          <p>
+            Bosun corrects the tests this week, and compares the ejections of
+            week 52 with this report on
+            <time datetime="2026-12-28">Monday 28 December</time>.
+          </p>
+        </div>
+      </section>
+
+      <footer class="foot">
+        <dl class="prov">
+          <div>
+            <dt>Source</dt>
+            <dd>Factory delivery database and build logs</dd>
+          </div>
+          <div>
+            <dt>Metric</dt>
+            <dd>
+              Merged PRs, review rounds per PR, queue ejections, cache hit rate
+            </dd>
+          </div>
+          <div>
+            <dt>As of</dt>
+            <dd>
+              <time datetime="2026-12-22T08:00Z" data-fresh="P7D"
+                >22 Dec 2026, 08:00 UTC</time
+              >
+            </dd>
+          </div>
+          <div>
+            <dt>Made by</dt>
+            <dd>Bosun</dd>
+          </div>
+        </dl>
+      </footer>
+    </main>
+  </body>
+</html>

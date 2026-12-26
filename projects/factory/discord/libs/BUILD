@@ -8,6 +8,8 @@ exports_files(
         "house/house-1.js",
         "house/house-2.css",
         "house/house-2.js",
+        "house/house-3.css",
+        "house/house-3.js",
         "selftest/architecture.html",
     ],
     visibility = [
@@ -23,24 +25,17 @@ exports_files(
     visibility = ["//projects/jomcgi-site/web:__pkg__"],
 )
 
-PAGES = [
-    "//projects/factory/discord/libs:selftest/architecture.html",
-    "//projects/factory/discord/artifacts:template.html",
-    "//projects/factory/discord/artifacts:examples/comparison.html",
-    "//projects/factory/discord/artifacts:examples/explainer.html",
-    "//projects/factory/discord/artifacts:examples/report.html",
-]
-
-# Every /_lib/ reference in the pages carries the sha384 of the shipped file.
+# Every /_lib/ reference in the self-test page, a page of house-2, carries the
+# sha384 of the shipped file. artifacts_test holds the tags and the hashes of the
+# house-3 pages.
 py_test(
     name = "sri_test",
     srcs = ["sri_test.py"],
-    # The self-test page is in both lists.
-    data = [page for page in PAGES if page not in LIBS.values()] + LIBS.values(),
+    data = LIBS.values(),
     env = {
         "LIB_FILES": " ".join(["$(rootpath %s)" % label for label in LIBS.values()]),
         "LIB_NAMES": " ".join(LIBS.keys()),
-        "PAGES": " ".join(["$(rootpath %s)" % page for page in PAGES]),
+        "PAGES": "$(rootpath :selftest/architecture.html)",
     },
 )
 
