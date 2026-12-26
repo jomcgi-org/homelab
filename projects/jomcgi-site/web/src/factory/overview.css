@@ -82,28 +82,44 @@
   column-gap: 1rem;
   padding-block-end: 1.5rem;
 }
-#factory-content .way-steps {
+#factory-content .way-steps,
+#factory-content .way-steps tbody {
   display: grid;
-  grid-auto-rows: 1fr;
   margin: 0;
-  padding: 0;
-  list-style: none;
 }
-#factory-content .way-steps li {
+#factory-content .way-steps tbody {
+  grid-auto-rows: 1fr;
+}
+/* The figure says what its steps are. */
+#factory-content .way-steps :is(caption, thead) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#factory-content .way-steps tbody tr {
   display: grid;
   align-content: center;
-  max-width: none;
   min-height: 3rem;
   font-size: 0.875rem;
   line-height: 1.35;
 }
-#factory-content .way-steps b {
+#factory-content .way-steps tbody :is(th, td) {
+  padding: 0;
+  text-align: start;
+  border: 0;
+}
+#factory-content .way-steps tbody th {
   font-size: 1rem;
   font-weight: 600;
 }
-.way-steps span {
+#factory-content .way-steps td {
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+#factory-content .way-steps [data-own] td {
+  color: var(--color-text-primary);
 }
 .way-track {
   position: relative;
@@ -162,7 +178,7 @@
     grid-template-columns: 19rem minmax(0, 1fr);
     column-gap: 2rem;
   }
-  #factory-content .way-steps li {
+  #factory-content .way-steps tbody tr {
     grid-template-columns: 8rem minmax(0, 1fr);
     align-items: baseline;
     min-height: 2.5rem;

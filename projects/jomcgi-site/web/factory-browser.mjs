@@ -632,12 +632,13 @@ test("a week without a measurement answers with the words of its row", async () 
   );
 });
 
-test("the pace of the overview answers", async () => {
+test("the pace and the way of the overview answer, one at a time", async () => {
   for (const width of [390, 1360])
     await overview({ variant: "fresh", width }, async (page) => {
       const pace = page.locator("figure:has(.dashboard-chart-plot)");
       await pace.locator("svg").first().waitFor();
       await answers(page, pace, width);
+      await answers(page, page.locator("figure:has(.issue-way)"), width);
     });
 });
 
