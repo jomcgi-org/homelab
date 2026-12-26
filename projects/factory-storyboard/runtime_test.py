@@ -2219,6 +2219,41 @@ def public_bucket(full_cycle):
     return types.SimpleNamespace(s3=s3, data=data, live=live)
 
 
+def test_a_session_id_that_names_a_withdrawn_issue_leaves(
+    monkeypatch, views, full_cycle, public_bucket
+):
+    views.executescript("""
+        INSERT INTO public.storyboard_delivery VALUES
+            ('HOME', 5, 'HOME-5', 'review', 0, NULL, NULL, NULL);
+        UPDATE public.storyboard_prose_messages SET issue_id = 5
+            WHERE itsaplan_project = 'HOME';
+    """)
+    publish = runtime.publish
+
+    def synthetic_session(s3, bucket, now, story, goals, issues, sessions):
+        session = sessions.pop(public_id("s4"))
+        session["id"] = "home-004"
+        sessions["home-004"] = session
+        for event in issues["HOME-5"]["timeline"]:
+            if event["kind"] == "session":
+                event["sessionId"] = "home-004"
+        publish(s3, bucket, now, story, goals, issues, sessions)
+
+    monkeypatch.setattr(runtime, "publish", synthetic_session)
+    full_cycle(LATER, board((4, 1, []), (5, 1, [])))
+    manifest, documents = public_bucket.live()
+    assert documents["home-004"]["issueKey"] == "HOME-5"
+    assert runtime.withdrawal.session_ids(documents["HOME-5"]) == {"home-004"}
+
+    assert runtime.withdrawal.withdraw(
+        public_bucket.s3, "bucket", LATER, {"HOME-5"}, lambda: [], publish
+    ) == (1, 1)
+    manifest, documents = public_bucket.live()
+    assert manifest["sessions"] == {}
+    assert "home-004" not in documents
+    assert not runtime.withdrawal.session_ids(documents["HOME-5"])
+
+
 @pytest.mark.parametrize(
     "detail, second_pull", [("true", True), ("true", False), ("false", False)]
 )
