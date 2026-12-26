@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 
+import github_source
 import public_schema
 from publisher import HEADLINE, publish
 from usage_stats import ISSUE_KEY
@@ -49,6 +50,20 @@ def _pulls(issue):
         for entry in _records(issue, name)
         if type(entry.get(field)) in (int, float)
     }
+
+
+def _titles_allowed(key, issue, allowed):
+    """The published titles can predate the last read of GitHub."""
+    project = key.split("-", 1)[0]
+    for pull in _records(issue, "pullRequests"):
+        title = pull.get("title")
+        if not isinstance(title, str):
+            return False
+        names = github_source.named_keys(project, title)
+        names.update(ISSUE_KEY.findall(title))
+        if not names <= allowed:
+            return False
+    return True
 
 
 def _connector_merges(issues, charts, by_issue):
@@ -104,6 +119,8 @@ def reduce_issues(issues, charts, allowed, facts, *, complete=True):
         if key in exempt:
             merged.add(key)
         elif pulls and (facts is None or not pulls.isdisjoint(named)):
+            continue
+        elif not _titles_allowed(key, issue, allowed):
             continue
         kept[key] = issue
     return kept, merged
