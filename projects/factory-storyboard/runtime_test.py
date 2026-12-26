@@ -1771,6 +1771,29 @@ def test_the_story_takes_only_sources_and_no_text(
             assert absent not in place
 
 
+def test_a_cycle_writes_one_line_of_the_reader(
+    monkeypatch, full_cycle, github_items, caplog
+):
+    Rows(monkeypatch, {4: MERGED})
+    github_items.append(pull(20, 5))
+    items = board((4, 1, []), (5, 1, []))
+    at = NEW + timedelta(hours=10)
+    line = "GitHub pull requests: %d pages read, 1 in the state, complete true"
+    # The second cycle sends no request, and the third has the source off.
+    for minutes, value, lines in [
+        (0, "true", [line % 2]),
+        (5, "true", [line % 0]),
+        (10, "false", []),
+    ]:
+        caplog.clear()
+        sys.modules["boto3"].client().put_object.reset_mock()
+        monkeypatch.setenv("GITHUB_SOURCE", value)
+        full_cycle(at + timedelta(minutes=minutes), items)
+        # The publisher writes lines of its own.
+        reader = [r.getMessage() for r in caplog.records if r.name == "github_source"]
+        assert reader == lines
+
+
 # invariant: HOME-2722-2
 @pytest.mark.parametrize(
     "changes",

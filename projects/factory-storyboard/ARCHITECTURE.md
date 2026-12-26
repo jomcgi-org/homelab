@@ -87,7 +87,8 @@ and the last manifest stays. The usage view counts only while
 
 A second source, `github_source.py`, reads the pull requests that GitHub shows
 to everyone (HOME-2722). It is off. It uses no credential and follows no
-redirect, and it treats each field of an answer as untrusted. It admits only
+redirect. It checks the certificate of GitHub with the CA file of `botocore`,
+because the image has none. It treats each field of an answer as untrusted. It admits only
 pull requests of the listed authors from branches of the same repository, so no
 fork can put a title into the story. Its facts stay in a private bucket, and
 the text of a pull request is never kept. The publisher applies the publish rule
