@@ -272,11 +272,13 @@ and `src/blog.test.tsx` checks they agree.
 From `web/`, `node homelab-built.test.mjs dist` (`web:homelab_built_test`) checks
 the emitted page's headings and metadata, that no docs page is built, that the
 sitemap lists `/homelab`, and that the redirects and routes are in place.
+`node homelab-browser.mjs dist` (`web:homelab_browser_test`) checks the first
+screen of a phone, the marks of the stages and the page with no script.
 
 After building, `node browser.test.mjs` (`web:browser_test`) checks every HTML
 entry at mobile and desktop widths in both colour modes, under the published
 CSP. It runs axe including contrast, checks hydration and horizontal overflow,
-and checks that each in-page link on `/homelab` reaches a section. The browser
+and checks that each section address of `/homelab` is there. The browser
 uses only local assets. Linux builds use the pinned browser and native
 libraries, with fontconfig pointing at the actual `TMPDIR` extraction path;
 set `CHROMIUM_PATH` to use an installed browser on another platform.
