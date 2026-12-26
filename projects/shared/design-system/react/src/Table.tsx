@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { useDraw } from "./draw.ts";
 import { type RootProps, rootProps } from "./root.ts";
+import { useSlide } from "./slide.ts";
 import { cellStrokes } from "./strokes.ts";
 
 // The bars and the sort follow kit/src/script/table-bars.js. Change a rule or a
@@ -139,6 +140,7 @@ export function Table({
 }: TableProps) {
   const [pressed, setPressed] = useState<TableOrder>();
   const draw = useDraw<HTMLTableElement>(cellStrokes);
+  const [body, leave] = useSlide(pressed);
   const heads: readonly TableColumn[] = columns;
   const all: readonly TableRow<Cell>[] = rows;
 
@@ -159,6 +161,7 @@ export function Table({
     // The first press puts the largest number first, or the names from A to Z.
     const up =
       now?.column === column ? now.order !== "ascending" : !isNumber(column);
+    leave();
     setPressed({ column, order: up ? "ascending" : "descending" });
   };
   const places = [...all.keys()];
@@ -222,7 +225,7 @@ export function Table({
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={body}>
             {inOrder.map((i) => {
               const { cells, focal } = all[i]!;
               return (
