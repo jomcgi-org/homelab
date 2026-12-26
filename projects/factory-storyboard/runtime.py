@@ -433,6 +433,7 @@ def documents(
                     session["issueKey"],
                 )
     captured_at = datetime.now(timezone.utc)
+    # invariant: HOME-2722-6
     stats, charts = delivery_statistics(connector_rows, captured_at)
     if facts is not None:
         all_stats, all_charts = delivery_statistics(rows, captured_at)
