@@ -239,6 +239,49 @@ def test_run_identity_never_reaches_the_public_series():
         assert private not in public
 
 
+def bucket(day, model, counts):
+    return dict(zip(COUNTS, counts), day=day, model=model, sessions=2)
+
+
+def test_t3_usage_adds_to_the_weeks_and_the_models_only():
+    issues = [issue("HOME-1", run((1000, 900, 50)), run(None))]
+    base_stats, base_charts = usage_statistics(issues)
+    extra = [
+        # The Sunday of the week of the run, and the Monday after it.
+        bucket("2026-12-13", "gpt-6.2-astra", (1000, 100, 10)),
+        bucket("2026-12-14", "claude-opus-5-6", (400, 300, 5)),
+        bucket("2026-12-16", "Not recorded", (100, 100, 1)),
+    ]
+    stats, charts = usage_statistics(issues, extra)
+    assert charts == {
+        "tokensPerShippedIssue": base_charts["tokensPerShippedIssue"],
+        "weeklyCacheHitRate": [
+            {"label": "Week of 2026-12-07", "value": 50},
+            {"label": "Week of 2026-12-14", "value": 80},
+        ],
+        "tokensByModel": [
+            {"label": "gpt-6.2-astra", "value": 1050 + 1010},
+            {"label": "claude-opus-5-6", "value": 405},
+            {"label": UNKNOWN_MODEL, "value": 101},
+        ],
+    }
+    # The counts of runs and issues stay the counts of the coder runs.
+    assert stats.pop("t3Tokens") == {
+        "label": "Tokens of T3 Code sessions on a workstation",
+        "value": 1516,
+        "unit": "tokens",
+    }
+    assert stats == base_stats
+    assert values(stats) == [1, 1, 1]
+
+
+@pytest.mark.parametrize("extra", [None, []])
+def test_no_t3_usage_changes_nothing(extra):
+    issues = [issue("HOME-1", run())]
+    assert usage_statistics(issues, extra) == usage_statistics(issues)
+    assert "t3Tokens" not in usage_statistics(issues, extra)[0]
+
+
 def test_empty_public_issue_set():
     stats, charts = usage_statistics([])
     assert values(stats) == [0, 0, 0]

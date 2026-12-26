@@ -6,8 +6,11 @@ import narrative
 import json
 import logging
 import os
+import sys
+import t3_usage_ingest
+import t3_usage_source
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -53,6 +56,11 @@ CHARTS_NOTICE = (
     "The review, speed and token charts count only the factory's own coders. "
     "Their newest data is from {date}."
 )
+T3_CHARTS_NOTICE = (
+    "The review and speed charts and the tokens of each merged issue count only the "
+    "factory's own coders. Their newest data is from {date}. The cache hit rate and "
+    "the tokens by model also count T3 Code sessions on a workstation, to {usage}."
+)
 
 
 def timestamp(value):
@@ -65,6 +73,10 @@ def timestamp(value):
         .isoformat(timespec="milliseconds")
         .replace("+00:00", "Z")
     )
+
+
+def long_date(day):
+    return f"{day.day} {day:%B %Y}"
 
 
 def late_notice(issues, now):
@@ -80,14 +92,14 @@ def late_notice(issues, now):
     ]
     if not events or now - max(events) <= LATE_AFTER:
         return ""
-    newest = max(events)
-    return LATE_NOTICE.format(date=f"{newest.day} {newest:%B %Y}")
+    return LATE_NOTICE.format(date=long_date(max(events)))
 
 
-def charts_notice(story, issues, now):
+def charts_notice(story, issues, now, t3_usage=None):
     """Return the notice for charts that are older than the story, else "".
 
     issueToMergeHours has one point for each merge that the connector recorded.
+    t3_usage holds the T3 usage that two of the token charts also count.
     """
     merges = [
         datetime.fromisoformat(event["at"])
@@ -97,8 +109,11 @@ def charts_notice(story, issues, now):
     ]
     if not merges or now - max(merges) <= LATE_AFTER:
         return ""
-    newest = max(merges)
-    return CHARTS_NOTICE.format(date=f"{newest.day} {newest:%B %Y}")
+    newest = long_date(max(merges))
+    if t3_usage:
+        usage = max(date.fromisoformat(bucket["day"]) for bucket in t3_usage)
+        return T3_CHARTS_NOTICE.format(date=newest, usage=long_date(usage))
+    return CHARTS_NOTICE.format(date=newest)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -162,6 +177,7 @@ def documents(
     review_detail=False,
     usage_stats=False,
     facts=None,
+    t3_usage=None,
 ):
     """Return the snapshot documents. A source with nothing to read raises.
 
@@ -169,6 +185,7 @@ def documents(
     token metrics of the coder runs. The site's schema must accept these
     fields before they publish (HOME-965, HOME-1941). facts holds the pull
     requests of GitHub, or None while that source is off or not complete.
+    t3_usage holds the masked T3 usage, which joins the token metrics only.
     """
     check_views(cursor, usage_stats)
     labels = {entry["id"]: entry["name"] for entry in project["labels"]}
@@ -440,7 +457,7 @@ def documents(
         stats |= {k: all_stats[k] for k in COUNT_STATS if k in all_stats}
         charts |= {k: all_charts[k] for k in COUNT_CHARTS}
     if usage_stats:
-        run_counts, token_charts = usage_statistics(connector_rows)
+        run_counts, token_charts = usage_statistics(connector_rows, t3_usage)
         stats.update(run_counts)
         charts.update(token_charts)
     shipped = sorted(
@@ -504,8 +521,8 @@ def documents(
     return story, goals, issues, sessions
 
 
-def state_store(boto3):
-    """Return the client and the bucket of the private state."""
+def state_client(boto3):
+    """Return the client and the bucket that the STATE_ settings name."""
 
     def text(name):
         if not (value := os.environ.get(name)):
@@ -513,9 +530,6 @@ def state_store(boto3):
         return value
 
     bucket = text("STATE_BUCKET")
-    # invariant: HOME-2722-5
-    if bucket == os.environ["BUCKET"]:
-        raise RuntimeError("STATE_BUCKET is the public bucket")
     return boto3.client(
         "s3",
         endpoint_url=text("STATE_AWS_ENDPOINT_URL"),
@@ -523,6 +537,23 @@ def state_store(boto3):
         aws_access_key_id=text("STATE_AWS_ACCESS_KEY_ID"),
         aws_secret_access_key=text("STATE_AWS_SECRET_ACCESS_KEY"),
     ), bucket
+
+
+def state_store(boto3):
+    """Return the client and the bucket of the private state."""
+    store, bucket = state_client(boto3)
+    # invariant: HOME-2722-5
+    if bucket == os.environ["BUCKET"]:
+        raise RuntimeError("STATE_BUCKET is the public bucket")
+    return store, bucket
+
+
+def ingest():
+    """Take the T3 usage. This pod has the key of the private bucket only."""
+    logging.basicConfig(format="%(levelname)s %(message)s")
+    import boto3
+
+    t3_usage_ingest.serve(*state_client(boto3))
 
 
 def main():
@@ -542,6 +573,11 @@ def main():
         facts = github_source.refresh(
             *state_store(boto3), chosen, datetime.now(timezone.utc)
         )
+    usage_stats = os.environ.get("PUBLISH_USAGE_STATS") == "true"
+    t3_usage = None
+    if usage_stats and os.environ.get("T3_USAGE_SOURCE") == "true":
+        since = t3_usage_source.since_day(os.environ)
+        t3_usage = t3_usage_source.read_state(*state_store(boto3), since)
     key = os.environ["PUBLIC_PROJECT"]
     project, board = read_board(key)
     with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as db:
@@ -553,8 +589,9 @@ def main():
                 project,
                 board,
                 review_detail=os.environ.get("PUBLISH_REVIEW_DETAIL") == "true",
-                usage_stats=os.environ.get("PUBLISH_USAGE_STATS") == "true",
+                usage_stats=usage_stats,
                 facts=facts,
+                t3_usage=t3_usage,
             )
     s3 = boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"])
     now = datetime.now(timezone.utc)
@@ -573,7 +610,7 @@ def main():
     story, _, issues, _ = docs
     story["notice"] = late_notice(issues, now)
     if facts is not None and not story["notice"]:
-        story["notice"] = charts_notice(story, issues, now)
+        story["notice"] = charts_notice(story, issues, now, t3_usage)
     publish(
         s3,
         os.environ["BUCKET"],
@@ -583,4 +620,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--mode", "ingest"]:
+        ingest()
+    elif sys.argv[1:]:
+        sys.exit("usage: runtime [--mode ingest]")
+    else:
+        main()

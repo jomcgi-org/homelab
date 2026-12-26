@@ -48,6 +48,18 @@ for denied in "-n jomcgi-site-dev create pods/other --subresource=portforward" \
 done
 kubectl auth can-i --as=oidc-test-session --as-group=authentik:factory-kube-sessions \
 	-n jomcgi-site-dev create pods/site-preview-0 --subresource=portforward --quiet && exit 1
+# The storyboard's usage ingest takes uploads from the node session only.
+remote_session=(--as=oidc-test-session --as-group=authentik:factory-kube-sessions)
+for verb in get create; do
+	kubectl auth can-i "${node_session[@]}" -n factory "$verb" pods/storyboard-usage-ingest-0 --subresource=portforward --quiet
+	kubectl auth can-i "${remote_session[@]}" -n factory "$verb" pods/storyboard-usage-ingest-0 --subresource=portforward --quiet && exit 1
+done
+for denied in "create pods/storyboard-usage-ingest-1 --subresource=portforward" \
+	"create pods/storyboard-usage-ingest-0 --subresource=exec" \
+	"get secrets/factory-storyboard-storyboard-state-s3"; do
+	# shellcheck disable=SC2086 # Each fixture word is a separate kubectl argument.
+	kubectl auth can-i "${node_session[@]}" -n factory $denied --quiet && exit 1
+done
 kubectl auth can-i "${node_session[@]}" -n prometheus get services/prometheus:9090 --subresource=proxy --quiet
 # A proxied POST authorizes as create. Alertmanager accepts writes, so it
 # has no proxy grant.

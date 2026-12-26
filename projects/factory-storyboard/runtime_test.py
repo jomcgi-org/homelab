@@ -968,7 +968,12 @@ def test_only_true_turns_a_flag_on(monkeypatch, full_cycle, detail, usage):
         "read",
     ]
     assert flags == [
-        dict(review_detail=detail == "true", usage_stats=usage == "true", facts=None)
+        dict(
+            review_detail=detail == "true",
+            usage_stats=usage == "true",
+            facts=None,
+            t3_usage=None,
+        )
     ]
 
 
@@ -1971,3 +1976,149 @@ def test_a_story_without_a_merge_of_the_connector_has_no_notice(
     github.answers = [answer(source(20, 5, merged=2)), []]
     story = full_cycle(NEW + timedelta(hours=3), board((4, 1, []), (5, 1, [])))
     assert story["notice"] == ""
+
+
+T3_USAGE = {
+    "version": 1,
+    "updatedAt": "2026-11-05T09:00:00Z",
+    "buckets": [
+        dict(
+            day=day,
+            model=model,
+            input_tokens=read,
+            cached_input_tokens=cached,
+            output_tokens=output,
+            sessions=77,
+        )
+        for day, model, read, cached, output in [
+            # The day before the start does not count.
+            ("2026-11-02", "gpt-6.2-astra", 5000, 0, 5),
+            ("2026-11-03", "gpt-6.2-astra", 1000, 250, 10),
+            ("2026-11-04", "claude-opus-5-6", 400, 300, 20),
+        ]
+    ],
+}
+
+
+@pytest.fixture
+def t3_usage(monkeypatch, github):
+    """Turn the T3 usage on, with an upload in the private store."""
+    monkeypatch.setenv("PUBLISH_USAGE_STATS", "true")
+    monkeypatch.setenv("T3_USAGE_SOURCE", "true")
+    monkeypatch.setenv("T3_USAGE_SINCE", "2026-11-03")
+    data = github.private.data
+    data["private", "t3-usage.json"] = runtime.t3_usage_source.encode(T3_USAGE)
+    return data
+
+
+# invariant: HOME-2750-1
+def test_the_t3_usage_joins_two_token_charts(monkeypatch, full_cycle, github, t3_usage):
+    usage_store(monkeypatch, {4: [(1000, 750, 50)]})
+    items = board((4, 1, []))
+    monkeypatch.setenv("T3_USAGE_SOURCE", "false")
+    off = full_cycle(DAY_AFTER, items)
+    monkeypatch.setenv("T3_USAGE_SOURCE", "true")
+    sys.modules["boto3"].client().put_object.reset_mock()
+    # full_cycle checks each written object against the snapshot schema.
+    on = full_cycle(DAY_AFTER, items)
+    assert on["charts"].pop("weeklyCacheHitRate") == [
+        {"label": "Week of 2026-11-02", "value": 100 * 1300 / 2400}
+    ]
+    assert on["charts"].pop("tokensByModel") == [
+        {"label": "gpt-6.2-astra", "value": 2060},
+        {"label": "claude-opus-5-6", "value": 420},
+    ]
+    assert on["stats"].pop("t3Tokens")["value"] == 1430
+    del off["charts"]["weeklyCacheHitRate"], off["charts"]["tokensByModel"]
+    assert on == off
+    # The document stays private, with its days and its count of sessions.
+    public = json.dumps(written())
+    for private in ("t3-usage", 'sessions": 77', "2026-11-04", "input_tokens"):
+        assert private not in public
+
+
+def test_the_t3_usage_waits_for_the_first_upload(monkeypatch, full_cycle, t3_usage):
+    usage_store(monkeypatch, {4: [(1000, 750, 50)]})
+    del t3_usage["private", "t3-usage.json"]
+    story = full_cycle(DAY_AFTER, board((4, 1, [])))
+    assert "t3Tokens" not in story["stats"]
+    assert story["charts"]["tokensByModel"] == [
+        {"label": "gpt-6.2-astra", "value": 1050}
+    ]
+
+
+def test_cycle_fails_on_a_damaged_t3_usage(monkeypatch, full_cycle, t3_usage):
+    usage_store(monkeypatch, {4: []})
+    t3_usage["private", "t3-usage.json"] = b'{"version": 1, "title": "x"}'
+    with pytest.raises(runtime.t3_usage_source.StateError, match="is not valid"):
+        full_cycle(DAY_AFTER, board((4, 1, [])))
+    assert written() == {}
+    # Without the token metrics no part of the cycle needs the document.
+    monkeypatch.setenv("PUBLISH_USAGE_STATS", "false")
+    assert "t3Tokens" not in full_cycle(DAY_AFTER, board((4, 1, [])))["stats"]
+
+
+def test_the_notice_gives_the_date_of_each_token_source(
+    monkeypatch, full_cycle, github, t3_usage
+):
+    usage_store(monkeypatch, {4: [(1000, 750, 50)]})
+    delivery = runtime.delivery
+    monkeypatch.setattr(
+        runtime,
+        "delivery",
+        lambda cursor, project, issue: (
+            delivery(cursor, project, issue) if issue == 4 else None
+        ),
+    )
+    github.answers = [
+        answer(
+            source(
+                20,
+                5,
+                openedAt="2026-11-05T10:00:00Z",
+                mergedAt="2026-11-05T12:00:00Z",
+                updatedAt="2026-11-05T12:00:00Z",
+            )
+        ),
+        [],
+    ]
+    at = datetime(2026, 11, 5, 13, tzinfo=timezone.utc)
+    story = full_cycle(at, board((4, 1, []), (5, 1, [])))
+    assert story["notice"] == (
+        "The review and speed charts and the tokens of each merged issue count only "
+        "the factory's own coders. Their newest data is from 2 November 2026. The "
+        "cache hit rate and the tokens by model also count T3 Code sessions on a "
+        "workstation, to 4 November 2026."
+    )
+
+
+def test_ingest_uses_only_the_settings_of_the_private_bucket(monkeypatch, full_cycle):
+    for name in list(runtime.os.environ):
+        if name.startswith("AWS_") or name in ("BUCKET", "DATABASE_URL"):
+            monkeypatch.delenv(name)
+    settings = {
+        "STATE_BUCKET": "private",
+        "STATE_AWS_ENDPOINT_URL": "private-store",
+        "STATE_AWS_REGION": "region",
+        "STATE_AWS_ACCESS_KEY_ID": "id",
+        "STATE_AWS_SECRET_ACCESS_KEY": "key",
+    }
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    sys.modules["boto3"].client = lambda service, **options: options
+    served = []
+    monkeypatch.setattr(
+        runtime.t3_usage_ingest, "serve", lambda *chosen: served.append(chosen)
+    )
+    runtime.ingest()
+    ((client, bucket),) = served
+    assert bucket == "private"
+    assert client == dict(
+        endpoint_url="private-store",
+        region_name="region",
+        aws_access_key_id="id",
+        aws_secret_access_key="key",
+    )
+    monkeypatch.delenv("STATE_BUCKET")
+    with pytest.raises(RuntimeError, match="STATE_BUCKET is not set"):
+        runtime.ingest()
