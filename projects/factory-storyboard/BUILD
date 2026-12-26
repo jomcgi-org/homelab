@@ -156,9 +156,16 @@ py_test(
 py_test(
     name = "usage_stats_test",
     srcs = [
+        "github_source.py",
+        "public_schema.py",
+        "publisher.py",
         "t3_usage_source.py",
         "usage_stats.py",
         "usage_stats_test.py",
+    ],
+    data = [
+        ":schema",
+        "//projects/factory-storyboard/publishrule:rule.json",
     ],
     deps = ["@pip//pytest"],
 )

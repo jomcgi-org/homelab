@@ -9,6 +9,8 @@ from collections import defaultdict
 from datetime import date, timedelta, timezone
 import re
 
+import github_source
+from publisher import PUBLIC_PROJECTS
 from t3_usage_source import UNKNOWN_MODEL, public_t3_model
 
 # The store holds a run's model as free text. Only an ID in the style of
@@ -43,7 +45,11 @@ def measured(run):
 def public_model(model):
     """The model ID of a run, or UNKNOWN_MODEL for any other text."""
     known = model and len(model) <= 64 and MODEL_ID.fullmatch(model)
-    if not known or ISSUE_KEY.search(model):
+    if (
+        not known
+        or ISSUE_KEY.search(model)
+        or any(github_source.named_keys(project, model) for project in PUBLIC_PROJECTS)
+    ):
         return UNKNOWN_MODEL
     return model
 

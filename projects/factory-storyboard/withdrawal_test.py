@@ -247,6 +247,8 @@ def test_totals_drop_issue_session_and_pull_request_labels(name):
         "HOME-2",
         "vendor/DEMO-104",
         "vendor/HOME-4-preview",
+        "vendor/home-004-preview",
+        "Home-04",
         "(HOME-4)",
         "(demo-build)",
         "model:HOME-2",
@@ -261,7 +263,26 @@ def test_totals_drop_issue_session_and_pull_request_labels(name):
     assert store.commits[0][0]["charts"][name] == before
 
 
-@pytest.mark.parametrize("label", [MERGED, "Count for HOME-2", "Runs of demo-build"])
+def test_an_ordinary_model_label_stays():
+    store = Store()
+    point = {"label": "gpt-6.2-astra", "value": 1}
+    with store.change("story") as story:
+        story["charts"]["tokensByModel"].append(point)
+    store.withdraw(MERGED)
+    assert point in store.commits[0][0]["charts"]["tokensByModel"]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        MERGED,
+        "Count for HOME-2",
+        "Runs of demo-build",
+        "vendor/home-004-preview",
+        "Home-04",
+        "demo-0104",
+    ],
+)
 def test_a_stat_that_names_an_issue_or_a_withdrawn_session_stops_the_step(label):
     store = Store()
     with store.change("story") as story:
