@@ -1,0 +1,389 @@
+"""Read the merged and open pull requests that GitHub shows to everyone.
+
+The facts stay in one JSON object in a private bucket. The title and the text
+of a pull request name its issues; the text itself is never kept. Each field of
+an answer is untrusted input.
+"""
+
+from collections import defaultdict
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, timedelta, timezone
+from http.client import HTTPException
+import json
+import logging
+import re
+import time
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+LOG = logging.getLogger(__name__)
+
+API = "https://api.github.com"
+STATE_KEY = "github-pulls.json"
+STATE_VERSION = 1
+READ_EVERY = timedelta(minutes=15)
+MAX_WAIT = timedelta(days=1)
+MAX_REQUESTS = 10
+PAGE_SIZE = 100
+# A hundred of the longest texts that GitHub accepts are smaller than this.
+MAX_BYTES = 32 * 1024 * 1024
+MAX_TITLE = 256
+MAX_NUMBER = 2**53 - 1
+REQUEST_SECONDS = 15
+READ_SECONDS = 60
+# Each pass reads a little past its cursor. Two changes can have the same
+# second, and GitHub can show a change some time after its update time.
+OVERLAP = timedelta(minutes=10)
+
+# The grammar of ClosingKeys in projects/factory/v2/worker/schedules/
+# session_merge.go. The classes are those of Go: its \s has no \v, and its
+# TrimSpace has no \x1c to \x1f.
+_S = r"[\t\n\f\r ]"
+_KEY = r"[A-Z][A-Z0-9]*-[1-9][0-9]*"
+_CLOSES = re.compile(
+    rf"Closes:?{_S}+({_KEY}(?:{_S}*,{_S}*{_KEY})*)\.?(?:{_S}+(Refs\b.*))?", re.ASCII
+)
+_REFS = re.compile(rf"Refs:?{_S}")
+_KEYS = re.compile(rf"\b{_KEY}\b", re.ASCII)
+_GO_SPACE = (
+    "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004"
+    "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+class StateError(RuntimeError):
+    """The private state cannot be read or written, so the cycle fails."""
+
+
+class Unavailable(Exception):
+    """GitHub gave no usable answer. It never carries text of the answer."""
+
+    def __init__(self, reason, until=None):
+        super().__init__(reason)
+        self.until = until
+
+
+@dataclass(frozen=True)
+class Settings:
+    repository: str
+    project: str
+    authors: tuple
+    since: str
+
+
+def settings(environ):
+    """Read the settings. A missing or a wrong one fails the cycle by name."""
+
+    def text(name):
+        value = environ.get(name, "").strip()
+        if not value:
+            raise RuntimeError(f"{name} is not set")
+        return value
+
+    repository = text("GITHUB_REPOSITORY")
+    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repository):
+        raise RuntimeError("GITHUB_REPOSITORY is not owner/name")
+    authors = {login.strip().lower() for login in text("GITHUB_AUTHORS").split(",")}
+    if not authors - {""}:
+        raise RuntimeError("GITHUB_AUTHORS has no login")
+    try:
+        since = date.fromisoformat(text("GITHUB_SINCE"))
+    except ValueError:
+        raise RuntimeError("GITHUB_SINCE is not a date") from None
+    return Settings(
+        repository=repository,
+        project=text("PUBLIC_PROJECT"),
+        authors=tuple(sorted(authors - {""})),
+        since=f"{since.isoformat()}T00:00:00Z",
+    )
+
+
+def closing_keys(*texts):
+    """Return the keys that `Closes` lines name, and the other `Refs` keys."""
+    closes, refs = [], []
+    for text in texts:
+        fenced = False
+        for line in text.replace("\r\n", "\n").split("\n"):
+            line = line.strip(_GO_SPACE)
+            if line.startswith(("```", "~~~")):
+                fenced = not fenced
+            elif fenced:
+                continue
+            elif match := _CLOSES.fullmatch(line):
+                closes += _KEYS.findall(match[1])
+                refs += _KEYS.findall(match[2] or "")
+            elif _REFS.match(line):
+                refs += _KEYS.findall(line)
+    closes = list(dict.fromkeys(closes))
+    return closes, [key for key in dict.fromkeys(refs) if key not in closes]
+
+
+def named_keys(project, *texts):
+    """Return each key of the project that a text names in any place or case."""
+    pattern = re.compile(
+        rf"(?<![A-Za-z0-9]){re.escape(project)}-0*([1-9][0-9]*)", re.ASCII | re.I
+    )
+    return {f"{project}-{n}" for text in texts for n in pattern.findall(text)}
+
+
+def _typed(value, *kinds):
+    if type(value) not in kinds:
+        raise TypeError("unexpected type")
+    return value
+
+
+def _utc(value):
+    """Check a time of GitHub. All have one form, so they compare as text."""
+    if not _TIME.fullmatch(_typed(value, str)):
+        raise ValueError("unexpected time")
+    datetime.fromisoformat(value)
+    return value
+
+
+def _pull(item, chosen):
+    """Return the number, the update time and the fact, or None for no source."""
+    number = _typed(item["number"], int)
+    if not 1 <= number <= MAX_NUMBER or item["state"] not in ("open", "closed"):
+        raise ValueError("unexpected pull request")
+    title = _typed(item["title"], str)
+    text = _typed(item["body"], str, type(None)) or ""
+    draft = _typed(item.get("draft", False), bool)
+    opened, updated = _utc(item["created_at"]), _utc(item["updated_at"])
+    merged = None if item["merged_at"] is None else _utc(item["merged_at"])
+    # GitHub gives null for a deleted account and for a deleted fork.
+    author = "" if item["user"] is None else _typed(item["user"]["login"], str)
+    base, head = item["base"], item["head"]["repo"]
+    home = _typed(base["repo"]["id"], int)
+    own = head is not None and _typed(head["id"], int) == home
+    closes = [
+        key
+        for key in closing_keys(title, text)[0]
+        if key.startswith(chosen.project + "-")
+    ]
+    if not (
+        _typed(base["ref"], str) == "main"
+        and own
+        and author.lower() in chosen.authors
+        and (merged or item["state"] == "open")
+        and closes
+    ):
+        return number, updated, None
+    # A lone surrogate is valid JSON, but no public object can hold it.
+    title = title.encode("utf-8", "replace").decode()
+    return (
+        number,
+        updated,
+        dict(
+            title=" ".join(title.split())[:MAX_TITLE],
+            draft=draft,
+            openedAt=opened,
+            mergedAt=merged,
+            updatedAt=updated,
+            author=author,
+            closes=closes,
+            names=sorted(named_keys(chosen.project, title, text) | set(closes)),
+        ),
+    )
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _until(headers, now):
+    """Return the time before which GitHub wants no request, if it gave one."""
+
+    def number(name):
+        value = headers.get(name) or ""
+        return int(value) if re.fullmatch(r"[0-9]{1,11}", value) else None
+
+    if (seconds := number("retry-after")) is not None:
+        until = now + timedelta(seconds=min(seconds, MAX_WAIT.total_seconds()))
+    elif number("x-ratelimit-remaining") == 0 and (
+        reset := number("x-ratelimit-reset")
+    ):
+        until = datetime.fromtimestamp(reset, timezone.utc)
+    else:
+        return None
+    return min(until, now + MAX_WAIT)
+
+
+def fetch(chosen, page, now, deadline):
+    """Return one page of pull requests, the last changed first."""
+    request = Request(
+        f"{API}/repos/{chosen.repository}/pulls?state=all&sort=updated"
+        f"&direction=desc&per_page={PAGE_SIZE}&page={page}",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "factory-storyboard",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    body = bytearray()
+    try:
+        opener = build_opener(_NoRedirect())
+        with opener.open(request, timeout=REQUEST_SECONDS) as response:
+            if response.status != 200:
+                raise Unavailable(f"status {response.status}")
+            while chunk := response.read1(65536):
+                body += chunk
+                if len(body) > MAX_BYTES:
+                    raise Unavailable("status 200 with a body that is too large")
+                if time.monotonic() > deadline:
+                    raise Unavailable("status 200 with a body that is too slow")
+    except HTTPError as error:
+        with error:
+            raise Unavailable(
+                f"status {error.code}", _until(error.headers, now)
+            ) from None
+    except (OSError, HTTPException):
+        raise Unavailable("no answer") from None
+    try:
+        return [_pull(item, chosen) for item in _typed(json.loads(body), list)]
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        raise Unavailable("status 200 with an unexpected body") from None
+
+
+def _read(state, chosen, now):
+    """Read at most ten pages, and go on where the last read stopped.
+
+    A pass goes from the newest change down to the cursor. A pull request that
+    changes meanwhile moves to the top, so the others only move down and the
+    pass meets each of them. The next pass gets the one that changed.
+    """
+    deadline = time.monotonic() + READ_SECONDS
+    cursor = datetime.fromisoformat(state["cursor"])
+    floor = max(chosen.since, _stamp(cursor - OVERLAP))
+    for _ in range(MAX_REQUESTS):
+        if time.monotonic() > deadline:
+            return
+        current = state["pass"] or dict(page=1, newest=None)
+        pulls = fetch(chosen, current["page"], now, deadline)
+        if current["newest"] is None:
+            # A time after now would hide each later change.
+            newest = min(pulls[0][1], _stamp(now)) if pulls else state["cursor"]
+            current["newest"] = max(newest, state["cursor"])
+        for number, updated, fact in pulls:
+            known = state["pulls"].get(str(number))
+            if updated < floor or (known and updated < known["updatedAt"]):
+                continue
+            if fact:
+                state["pulls"][str(number)] = fact
+            else:
+                state["pulls"].pop(str(number), None)
+        if not pulls or pulls[-1][1] < floor:
+            state.update({"cursor": current["newest"], "pass": None, "complete": True})
+            return
+        state["pass"] = dict(current, page=current["page"] + 1)
+
+
+def _stamp(at):
+    return at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _check(state):
+    """Raise for a state that this code did not write."""
+    if state["version"] != STATE_VERSION:
+        raise ValueError("unknown version")
+    _typed(state["settings"], dict)
+    _typed(state["complete"], bool)
+    _utc(state["cursor"])
+    if datetime.fromisoformat(state["nextRead"]).tzinfo is None:
+        raise ValueError("time without a zone")
+    if state["pass"] is not None:
+        _utc(state["pass"]["newest"])
+        if _typed(state["pass"]["page"], int) < 1:
+            raise ValueError("unknown page")
+    for number, fact in _typed(state["pulls"], dict).items():
+        if not re.fullmatch(r"[1-9][0-9]{0,15}", number):
+            raise ValueError("unknown number")
+        _typed(fact["title"], str)
+        _typed(fact["author"], str)
+        _typed(fact["draft"], bool)
+        for name in ("openedAt", "updatedAt"):
+            _utc(fact[name])
+        if fact["mergedAt"] is not None:
+            _utc(fact["mergedAt"])
+        keys = [_typed(key, str) for key in _typed(fact["names"], list)]
+        if not fact["closes"] or not set(keys).issuperset(_typed(fact["closes"], list)):
+            raise ValueError("unknown keys")
+
+
+def _load(store, bucket, chosen):
+    try:
+        body = store.get_object(Bucket=bucket, Key=STATE_KEY)["Body"].read()
+    except store.exceptions.NoSuchKey:
+        body = None
+    except Exception as error:
+        raise StateError("the store of the GitHub state did not answer") from error
+    wanted = json.loads(json.dumps(asdict(chosen)))
+    if body is not None:
+        try:
+            state = json.loads(body)
+            _check(state)
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            raise StateError(f"the GitHub state {STATE_KEY} is not valid") from None
+        if state["settings"] == wanted:
+            return state
+        # Other settings choose other pull requests, so the fill starts again.
+        LOG.warning("the GitHub settings changed: the fill of the state starts again")
+    return {
+        "version": STATE_VERSION,
+        "settings": wanted,
+        "cursor": chosen.since,
+        "complete": False,
+        "pass": None,
+        "nextRead": state["nextRead"] if body else chosen.since,
+        "pulls": {},
+    }
+
+
+def _save(store, bucket, state):
+    try:
+        store.put_object(
+            Bucket=bucket,
+            Key=STATE_KEY,
+            Body=json.dumps(state, sort_keys=True).encode(),
+            ContentType="application/json",
+        )
+    except Exception as error:
+        raise StateError("the store of the GitHub state took no write") from error
+
+
+def refresh(store, bucket, chosen, now):
+    """Return the facts, or None until the first fill reached the start date."""
+    state = _load(store, bucket, chosen)
+    if now >= datetime.fromisoformat(state["nextRead"]):
+        # Before the first request, so a cycle that dies cannot read each time.
+        state["nextRead"] = (now + READ_EVERY).isoformat()
+        _save(store, bucket, state)
+        try:
+            _read(state, chosen, now)
+        except Unavailable as error:
+            LOG.warning("GitHub pull requests: %s; the last facts stay", error)
+            if error.until:
+                state["nextRead"] = max(now + READ_EVERY, error.until).isoformat()
+        _save(store, bucket, state)
+    if not state["complete"]:
+        return None
+    return [
+        dict(fact, number=number)
+        for number, fact in sorted((int(n), f) for n, f in state["pulls"].items())
+    ]
+
+
+def public_work(facts, allowed):
+    """Return the pull requests that close each issue, by issue key.
+
+    A pull request that names one issue which is not in allowed gives nothing
+    to any issue. allowed holds the keys that pass the publish rule on the live
+    labels of this cycle.
+    """
+    work = defaultdict(list)
+    for pull in facts:
+        if allowed.issuperset(pull["names"]):
+            for key in pull["closes"]:
+                work[key].append(pull)
+    return work
