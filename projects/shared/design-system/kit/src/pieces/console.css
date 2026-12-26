@@ -1,0 +1,97 @@
+/* Console: a small head and a foot for a page that reads a store.
+   div.page.console >
+
+     header.console-head
+       nav.console-links[aria-label]    optional: one to three links, a
+       h1                               the name of what the page reads
+       p.console-scope                  what the page reads, in one or two
+                                        sentences. Use div.console-scope > p
+                                        for a part that loads.
+     main                               tabs.css, tools.css, rows.css
+     footer.console-foot > p            one or two facts about the data
+
+   Each link in the nav has at least 44 by 44 px. A page
+   that makes a claim has a hero (hero.css), and a source with its metric and
+   its date has a foot (foot.css). */
+/* The look that a page with base.css gives these elements too. */
+:where(.console-head, .console-foot) {
+  overflow-wrap: break-word;
+}
+:where(
+  .console-head,
+  .console-links,
+  .console-links > a,
+  .console-scope,
+  .console-foot,
+  .console-foot > p
+) {
+  box-sizing: border-box;
+}
+:where(.console-head > h1, .console-head p, .console-foot p) {
+  margin: 0;
+}
+:where(.console-head > h1) {
+  text-wrap: balance;
+}
+:where(.console-head p, .console-foot p) {
+  text-wrap: pretty;
+}
+:where(:is(.console-head, .console-foot) a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(:is(.console-head, .console-foot) a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.console {
+  padding-top: calc(var(--u) * 2);
+}
+.console-head {
+  padding-bottom: calc(var(--u) * 4);
+}
+.console-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 calc(var(--u) * 4);
+}
+.console-links > a {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+}
+.console-head > h1 {
+  font: 600 1.75rem / 1.25 var(--font-display);
+}
+/* A first page has no links over its title. */
+.console-head > h1:first-child {
+  padding-top: calc(var(--u) * 4);
+}
+.console-scope {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--u) * 2);
+  max-width: var(--measure);
+  margin-top: calc(var(--u) * 1);
+}
+.console-scope[hidden] {
+  display: none;
+}
+.console-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: calc(var(--u) * 1) calc(var(--u) * 6);
+  margin-top: calc(var(--u) * 6);
+  padding-top: calc(var(--u) * 2);
+  font-size: var(--fact-size);
+  color: var(--ink2);
+}
+.console-foot > p {
+  max-width: var(--measure);
+}

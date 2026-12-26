@@ -204,7 +204,8 @@ file. The file holds `kit.js` first, and then each named script as in the built
 | `actionbar` | `actionbar`, `button` | The choice, the line and its copy | The sentence that says how to answer |
 
 Each other piece needs no script. A fold row opens without one, and `motion` gives
-it the move.
+it the move. A tab row that the server writes outside a board uses the script
+of the page. The kit leaves that row alone.
 
 The file also holds a script that a named one cannot work without:
 
@@ -260,6 +261,8 @@ for running text gives that text more:
 | --- | --- | --- |
 | `page` | The `h2` and `span.head-fact` of `div.section-head` | A link |
 | `page` | A `p`, `ul` or `ol` with no class, and an `h3`, in `div.section-body` | The space between them, the markers of the list, a link |
+| `console` | The scope and the paragraphs of the foot | A link |
+| `tools` | The hint and the line of results | Nothing more |
 | `hero` | The `h1` and `p.lede` | An `em`, a link |
 | `stats` | The `dt` and `dd.delta` | A link |
 | `callout` | Its `p` | No margin, a link |
@@ -589,6 +592,20 @@ A story can have three more places. Their markup is in the comment of the piece:
 The tests take each file of `pages/`. A page passes the page checks in four
 states, shows its text without script ("Rules"), and prints as dark text on white
 in the width of A4.
+
+## A console that reads a store
+
+Use `page` and `console` for a short head and a foot about the data.
+The [seed library](test/reads-page.mjs) shows the markup.
+
+When each view reads its own data, write the `tabs` and panels outside a
+board. The page switches views and handles the arrow keys, Home and End.
+Use `data-wrap` to keep each tab in view on a phone.
+
+Use `tools` with `field`, `button` and `readout` to search the store.
+The search and the count stay in view as the reader scrolls through `rows`.
+Use `data-bounded` on a readout that repeats a long search.
+When the page holds all the rows, use a board with `filterbar` instead.
 
 ## Templates
 

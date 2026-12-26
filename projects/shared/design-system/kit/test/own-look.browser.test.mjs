@@ -9,6 +9,7 @@ import { cssOf, NAMES } from "../blocks.mjs";
 import { build } from "../build.mjs";
 import { openPage } from "./browser.mjs";
 import { board, figure, floor, head, hostPage, SLOTS } from "./host.mjs";
+import { readsPage } from "./reads-page.mjs";
 import { bareSheet, formsPage, listMarkup } from "./row-forms.mjs";
 import { KIT_CSS } from "./rules.mjs";
 import { linkRows, sheet, sheetPage } from "./sheet-page.mjs";
@@ -52,6 +53,7 @@ const PAGES = new Map([
     return [`parts that are ${state}`, html];
   }),
   ["a story", storyPage()],
+  ["a seed library", readsPage()],
   ["rows with an address", sheetPage(linkRows())],
   ["a row with its sheet open", sheetPage(linkRows() + sheet())],
   ["lists of things that are no work", formsPage()],
@@ -90,7 +92,8 @@ const ROOTS = {
   "chart-paired": '.chart[data-type="paired"]',
   code: ".code-box",
   compare: ".compare",
-  field: ".field",
+  console: ".console-head, .console-foot",
+  field: ".field, .field-row",
   figure: ".figure, .grid",
   filterbar: ".filterbar",
   flow: ".flow",
@@ -105,9 +108,11 @@ const ROOTS = {
   sheet: ".sheet",
   steps: ".steps",
   "table-bars": ".table[data-bars], .table[data-sort]",
-  tabs: ".board",
+  tabs: ".board, .tabs",
   timeline: ".timeline",
   toggle: ".toggle",
+  tools:
+    ".tools-hint, .tools-choices, .tools-find, .tools-search, .tools-line > *",
   units: ".units, .unit-key, .chart[data-type='units'], .unit-answer",
 };
 

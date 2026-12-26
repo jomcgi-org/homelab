@@ -1,0 +1,123 @@
+/* Tools: a search and the count of its results. They stay in view while the
+   list scrolls. In div.page, before the lists:
+
+     p.tools-hint[id]                   optional: what the search finds
+     div.tools
+       div.tools-choices                optional: two fields, the short one last
+         label.field > span, select     field.css
+       div.tools-find
+         form.tools-search > .field     one field of type search
+         div.tools-line
+           p.readout[data-bounded]      readout.css, the count of the list
+           button.btn[hidden]           at most two
+
+   On a phone the search and the line stay, and the choices scroll away. From
+   760 px all of them stay. The page writes `hidden` on the tools, on the choices
+   or on a button that has no use now. A search input in a div.field with no
+   span has its name in aria-label, and aria-describedby names the hint.
+
+   The page asks the store for results. Use a filter bar (filterbar.css) when
+   the page holds all the rows. Scroll padding on the root keeps the focus
+   below the tools. */
+/* The look that a page with base.css gives these elements too. */
+:where(.tools, .tools-hint) {
+  overflow-wrap: break-word;
+}
+:where(
+  .tools,
+  .tools-choices,
+  .tools-find,
+  .tools-search,
+  .tools-line,
+  .tools-hint
+) {
+  box-sizing: border-box;
+}
+:where(.tools-hint) {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+:root:has(.tools) {
+  scroll-padding-top: 9rem;
+}
+.tools-hint {
+  padding-block: calc(var(--u) * 3) calc(var(--u) * 1);
+  font-size: var(--fact-size);
+  color: var(--ink2);
+}
+.tools,
+.tools-line {
+  display: contents;
+}
+.tools-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(var(--u) * 3);
+}
+.tools-find {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: calc(var(--u) * 1) calc(var(--u) * 2);
+  margin-inline: calc(var(--out) * -1);
+  padding: calc(var(--u) * 2) var(--out) calc(var(--u) * 1.5);
+}
+.tools-search {
+  grid-row: 1;
+  grid-column: 1 / -1;
+}
+.tools-line > .readout {
+  grid-row: 2;
+}
+:is(.tools, .tools-choices, .tools-line > .btn)[hidden] {
+  display: none;
+}
+@container page (width < 760px) {
+  /* Two buttons beside the line would leave it no room, so the second one
+     stands beside the search. */
+  .tools-find:has(.btn:not([hidden]) ~ .btn:not([hidden])) .tools-search {
+    grid-column: 1;
+  }
+  .tools-line > .btn:not([hidden]) ~ .btn {
+    grid-row: 1;
+  }
+}
+@container page (width >= 760px) {
+  .tools {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: minmax(20rem, 1fr) minmax(0, 36rem);
+    align-items: end;
+    gap: calc(var(--u) * 2) calc(var(--u) * 4);
+    margin-inline: calc(var(--out) * -1);
+    padding: calc(var(--u) * 2) var(--out);
+  }
+  .tools-find {
+    display: contents;
+  }
+  /* The search stands first here, as in the reading order of the line. */
+  .tools-choices {
+    grid-row: 1;
+    grid-column: 2;
+    grid-template-columns: minmax(0, 1fr) 11rem;
+    gap: calc(var(--u) * 4);
+  }
+  .tools:has(.tools-choices:not([hidden])) .tools-search {
+    grid-column: 1;
+  }
+  .tools-line {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--u) * 1) calc(var(--u) * 4);
+    min-height: var(--tap);
+  }
+}
