@@ -619,6 +619,79 @@
   gap: 0.5rem 1rem;
 }
 
+/* On a narrow page the turns are one row that the reader moves sideways, so the
+ * head has one height for each session. The row runs over the page gutter of
+ * 1.5rem to the edge of the screen. The room of 5px is for a focus ring. */
+@media (max-width: 63.99rem) {
+  .factory .turn-index {
+    flex: 0 0 100%;
+    flex-flow: column;
+    align-items: flex-start;
+    min-width: 0;
+  }
+  .factory .turns {
+    align-self: stretch;
+    flex-wrap: nowrap;
+    margin: -5px -1.5rem -5px -5px;
+    padding: 5px 1.5rem 5px 5px;
+    scroll-padding-inline: 5px 1.5rem;
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  /* The edge of the screen cuts a number in half, so the row shows that it goes
+   * on. For that, the room from the first number to the edge holds some whole
+   * numbers and one half. The number of them grows with the screen, and each
+   * one stays wide enough for a finger. */
+  .factory .turns li {
+    flex: none;
+    width: calc((100vw - 1.5rem) / 12.5 - 0.25rem);
+    min-width: max(2.75rem, 44px);
+  }
+  .factory .turns a {
+    width: 100%;
+    height: max(2.75rem, 44px);
+  }
+}
+@media (min-width: 50rem) and (max-width: 63.99rem) {
+  .factory .turns li {
+    width: calc((100vw - 1.5rem) / 15.5 - 0.25rem);
+  }
+}
+/* The page gutter of a phone is 1rem. */
+@media (max-width: 40rem) {
+  .factory .turns {
+    margin-right: -1rem;
+    padding-right: 1rem;
+    scroll-padding-right: 1rem;
+  }
+  .factory .turns li {
+    width: calc((100vw - 1rem) / 8.5 - 0.25rem);
+  }
+}
+@media (max-width: 26.49rem) {
+  .factory .turns li {
+    width: calc((100vw - 1rem) / 7.5 - 0.25rem);
+  }
+}
+@media (max-width: 23.49rem) {
+  .factory .turns li {
+    width: calc((100vw - 1rem) / 6.5 - 0.25rem);
+  }
+}
+@media (max-width: 20.49rem) {
+  .factory .turns li {
+    width: calc((100vw - 1rem) / 5.5 - 0.25rem);
+  }
+}
+/* A mouse has no stroke to move the row with. */
+@media (max-width: 63.99rem) and (pointer: fine) {
+  .factory .turns {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-text-secondary) transparent;
+  }
+}
+
 /* Where the reader is: the way back to the list, the place in it, and the
  * record before and after. On a narrow screen it is one row, above the title
  * of an issue and below the head of a session: the turns of a session differ

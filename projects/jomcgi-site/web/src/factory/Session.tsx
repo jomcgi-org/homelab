@@ -1,5 +1,6 @@
 import { Heading } from "@astryxdesign/core/Heading";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
+import { useLayoutEffect, useRef } from "react";
 import type {
   Session,
   Turn,
@@ -116,6 +117,19 @@ export function SessionPage({
   current?: string;
 }) {
   const turns = session.turns;
+  const row = useRef<HTMLOListElement>(null);
+  // On a narrow page the turns are one row that moves sideways. The number of
+  // the current turn comes to the middle when it is not in view. Only the row
+  // moves: the way to the turn itself belongs to the page.
+  useLayoutEffect(() => {
+    const list = row.current;
+    const number = list?.querySelector("[aria-current]");
+    if (!list || !number) return;
+    const view = list.getBoundingClientRect();
+    const { left, right, width } = number.getBoundingClientRect();
+    if (left < view.left || right > view.right)
+      list.scrollLeft += left + width / 2 - view.left - view.width / 2;
+  }, [current]);
   const tools = turns.some((turn) => !turn.withheld && turn.toolCalls.length);
   // The session's place among its issue's sessions names it. Its generated
   // id is a detail.
@@ -186,7 +200,7 @@ export function SessionPage({
         )}
         {turns.length > 1 && (
           <div className="turn-index">
-            <ol className="turns" aria-label="Turns">
+            <ol className="turns" aria-label="Turns" ref={row}>
               {turns.map(({ number }) => (
                 <li key={number}>
                   <a

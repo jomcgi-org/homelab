@@ -3,14 +3,17 @@
 // charts of Metrics (HOME-2710), and of the overview and a project page
 // (HOME-2712), with three invented snapshots. The first HTML of each kind of
 // address, whose head stands still until the data is there (HOME-2769). The
-// places of the head and of the panel of a session (HOME-2772).
+// places of the head and of the panel of a session (HOME-2772), and the row of
+// its turns on a narrow page (HOME-2775).
 // CI target :factory_browser_test.
 // Usage: node factory-browser.mjs <dist> <folder of the factory fixtures>
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
+import axe from "axe-core";
 import { launchBrowser } from "../../shared/design-system/check/browser.mjs";
 import {
   overviewFiles,
@@ -1074,4 +1077,180 @@ test("a session has its head first, and its panel below on a phone or beside", a
       near(later.top, 4.5 * 16 - 5, `${at} after a scroll`);
     }
   }
+});
+
+/** The files of the fixture, with `count` turns in the session `demo-build`. */
+function filesWithTurns(count) {
+  const read = (name) => JSON.parse(readFileSync(join(fixtures, name), "utf8"));
+  const files = new Map();
+  const write = (value) => {
+    const text = JSON.stringify(value);
+    const path = `objects/${createHash("sha256").update(text).digest("hex")}.json`;
+    files.set(`/data/factory/${path}`, text);
+    return path;
+  };
+  const manifest = read("manifest.json");
+  manifest.story = write(read(manifest.story));
+  for (const kind of ["goals", "issues", "sessions"])
+    for (const [id, path] of Object.entries(manifest[kind])) {
+      const record = read(path);
+      if (id === "demo-build")
+        record.turns = Array.from({ length: count }, (_, i) => ({
+          ...record.turns[i % record.turns.length],
+          number: i + 1,
+        }));
+      manifest[kind][id] = write(record);
+    }
+  files.set("/data/factory/manifest.json", JSON.stringify(manifest));
+  return files;
+}
+/** Opens the session of 100 turns, and gives the page to `run`. */
+const visitTurns = (options, run, part = "") =>
+  visit(
+    `/factory/sessions/demo-build${part}`,
+    filesWithTurns(100),
+    options,
+    () => document.querySelectorAll("#transcript .turn").length === 100,
+    run,
+  );
+/** The row of the turns and its numbers, as the reader sees them. */
+const rowOf = (page) =>
+  page.evaluate(async () => {
+    await document.fonts.ready;
+    const row = document.querySelector("ol.turns");
+    const box = (element) => {
+      const { left, right, top, width, height } =
+        element.getBoundingClientRect();
+      return { left, right, top, width, height };
+    };
+    return {
+      ...box(row),
+      numbers: [...row.querySelectorAll("a")].map(box),
+      moved: row.scrollLeft,
+      over: row.scrollWidth - row.clientWidth,
+      bar: getComputedStyle(row).scrollbarWidth,
+      column: box(document.querySelector("#transcript")).left,
+      turn: box(document.querySelector("#transcript .turn")).top,
+      down: scrollY,
+      pageOver: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+const isInView = (row, number, at) => {
+  const { left, right } = row.numbers[number - 1];
+  assert.ok(
+    left >= row.left && right <= row.right,
+    `${at}: ${number} is from ${left} to ${right}, the row from ${row.left} to ${row.right}`,
+  );
+};
+
+test("on a narrow page the turns are one row, and the edge of the screen cuts a number", async () => {
+  for (const colorScheme of ["light", "dark"])
+    await visitTurns({ width: 390, colorScheme }, async (page) => {
+      const row = await rowOf(page);
+      assert.ok(row.turn < 844, `the first turn is at ${row.turn}`);
+      assert.equal(new Set(row.numbers.map(({ top }) => top)).size, 1);
+      // The room of a focus ring is 5 px on each side.
+      assert.ok(row.height <= row.numbers[0].height + 10, `${row.height} px`);
+      assert.ok(Math.abs(row.numbers[0].left - row.column) <= 1);
+      assert.equal(row.pageOver, 0);
+      assert.equal(row.bar, "none");
+      await page.evaluate(axe.source);
+      const faults = await page.evaluate(async () =>
+        (await window.axe.run()).violations.map(({ id, nodes }) => [
+          id,
+          ...nodes.map(({ target }) => target.join(" ")),
+        ]),
+      );
+      assert.deepEqual(faults, []);
+    });
+  // The two ends of each range of page.css.
+  const ends = [320, 327, 328, 375, 376, 423, 424, 640, 641, 799, 800, 1023];
+  for (const width of ends)
+    await visitTurns({ width }, async (page) => {
+      const row = await rowOf(page);
+      assert.equal(row.right, width);
+      for (const number of row.numbers)
+        assert.ok(number.width >= 44 && number.height >= 44, `${width} px`);
+      const cut = row.numbers.find(({ right }) => right > width);
+      const seen = (width - cut.left) / cut.width;
+      assert.ok(seen > 0.4 && seen < 0.7, `${width} px: ${seen} of a number`);
+      assert.equal(row.pageOver, 0, `${width} px`);
+    });
+});
+
+test("the number of the current turn is in view in the row, and the page stands at the turn", async () => {
+  const topOf = (page, number) =>
+    page
+      .locator(`#turn-${number}`)
+      .evaluate((turn) => turn.getBoundingClientRect().top);
+  await visitTurns(
+    { width: 390 },
+    async (page) => {
+      isInView(await rowOf(page), 90, "at the address of turn 90");
+      // A jump lands 4.5rem below the top of the screen, under the bar.
+      const top = await topOf(page, 90);
+      assert.ok(Math.abs(top - 72) <= 1, `turn 90 is at ${top}`);
+
+      await page.evaluate(() => (location.hash = "turn-3"));
+      await page.locator('.turns a[aria-current][href="#turn-3"]').waitFor();
+      isInView(await rowOf(page), 3, "after a move to turn 3");
+      assert.ok(Math.abs((await topOf(page, 3)) - 72) <= 1);
+    },
+    "#turn-90",
+  );
+});
+
+test("a key, a finger and a wheel move the row, and none changes the page", async () => {
+  await visitTurns({ width: 390 }, async (page) => {
+    const address = page.url();
+    await page.locator(".turns a").first().focus();
+    for (let i = 0; i < 40; i += 1) await page.keyboard.press("Tab");
+    assert.equal(
+      await page.evaluate(() => document.activeElement.getAttribute("href")),
+      "#turn-41",
+    );
+    const focused = await rowOf(page);
+    isInView(focused, 41, "after 40 presses of Tab");
+
+    const session = await page.context().newCDPSession(page);
+    /** A quick stroke of 200 px to the left. */
+    const stroke = async (y) => {
+      const touch = (type, touchPoints) =>
+        session.send("Input.dispatchTouchEvent", { type, touchPoints });
+      await touch("touchStart", [{ x: 300, y }]);
+      for (let x = 280; x >= 100; x -= 20) await touch("touchMove", [{ x, y }]);
+      await touch("touchEnd", []);
+    };
+    await stroke(focused.top + 20);
+    await page.waitForFunction(
+      (from) => document.querySelector(".turns").scrollLeft > from,
+      focused.moved + 100,
+    );
+    assert.equal((await rowOf(page)).down, focused.down);
+    assert.equal(page.url(), address);
+    // On the transcript the same stroke goes to the next session.
+    await stroke(focused.turn + 20);
+    await page.waitForURL("**/factory/sessions/demo-correction");
+  });
+  await visitTurns({ width: 768 }, async (page) => {
+    const row = await rowOf(page);
+    assert.equal(row.bar, "thin");
+    await page.mouse.move(400, row.top + 20);
+    await page.mouse.wheel(300, 0);
+    await page.waitForFunction(
+      () => document.querySelector(".turns").scrollLeft > 100,
+    );
+    assert.equal((await rowOf(page)).down, row.down);
+  });
+});
+
+test("on a wide page the numbers of the turns wrap beside the transcript", async () => {
+  for (const width of [1024, 1360])
+    await visitTurns({ width }, async (page) => {
+      const row = await rowOf(page);
+      assert.ok(new Set(row.numbers.map(({ top }) => top)).size > 5);
+      assert.equal(row.over, 0);
+      assert.equal(row.numbers[0].height, 32);
+      assert.equal(row.pageOver, 0);
+    });
 });
