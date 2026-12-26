@@ -6,6 +6,9 @@
 
 /** A draw starts when this share of its part is in the window. */
 const SHARE = 0.35;
+/** In a frame that is higher than the screen, this height of the part is enough,
+    in px. */
+const IN_FRAME = 160;
 /** The draw of one chart ends in this time. This and each other time is in ms. */
 const LONGEST = 1000;
 /** The time of the pen, from the first point of a line to its last. */
@@ -20,6 +23,13 @@ const BARS = {
   hbars: { step: 55, time: 480 },
   table: { step: 45, time: 420 },
 };
+/** A number rolls in this time, and the next one starts a little later. */
+const ROLL = { time: 700, step: 60, most: 5 };
+/** A route ends in this time, and so does a meter. */
+const ROUTE = 700;
+const FILL = { time: 300, cell: 120, step: 12 };
+/** The data of a part fades in, and then its charts draw. */
+const SETTLE = 200;
 
 /** The way of the pen at a share of its time: near constant speed, with a soft
     start and end. */
@@ -36,7 +46,8 @@ function penAt(way) {
   return high * LINE;
 }
 
-// A stroke is one animation: [element, keyframes, time, delay, easing].
+// A stroke is one animation: [element, keyframes, time, delay, easing]. A sixth
+// item names a pseudo-element of the element.
 
 const fade = (element, time, delay = 0) => [
   element,
@@ -232,6 +243,113 @@ function cells(table, { tokens, most }) {
   return own.map(([bar, row]) => grow(bar, "X", time, row * pace, tokens.out));
 }
 
+/** A number of Stats: each digit rolls to its value. The number stays in the
+    page, for a screen reader and a copy, and does not show for this time. A
+    helper in its place shows the roll. The helper has no text: motion.css writes
+    its digits. */
+function count(value, { tokens }, state) {
+  const text = value.textContent.trim();
+  if (value.childElementCount || !/\d/.test(text)) return [];
+  const all = value.closest(".stats").querySelectorAll(".value:not(.roll)");
+  const start = Math.min([...all].indexOf(value), ROLL.most) * ROLL.step;
+  const roll = document.createElement("dd");
+  // The class of the number gives the helper its place and its type.
+  roll.className = "value roll";
+  roll.setAttribute("aria-hidden", "true");
+  let turns = 0;
+  const digits = text.match(/\d|\D+/g).flatMap((part) => {
+    const strip = document.createElement("span");
+    strip.dataset.text = part;
+    roll.append(strip);
+    if (!/\d/.test(part)) return [];
+    // A later digit turns more often, as on a counter.
+    const steps = +part + 10 * Math.min(2, turns);
+    turns += 1;
+    if (!steps) return [];
+    strip.dataset.way = Array.from(Array(steps), (_, i) => i % 10).join("\n");
+    const frames = { transform: [`translateY(${steps * 100}%)`, "none"] };
+    return [[strip, frames, ROLL.time, start, tokens.out]];
+  });
+  value.after(roll);
+  // A host can write another number before the end.
+  const watch = new MutationObserver(() => state.own.end());
+  watch.observe(value, { childList: true, characterData: true, subtree: true });
+  state.clean = () => {
+    watch.disconnect();
+    roll.remove();
+  };
+  return [
+    [value, { opacity: [0, 0] }, start + ROLL.time],
+    fade(roll, tokens.fast, start),
+    ...digits,
+  ];
+}
+
+/** Steps and a timeline: the line runs from stop to stop, and the mark of a stop
+    comes as the line gets to it. */
+function route(list, { tokens, most }) {
+  const stops = [...list.children].slice(0, most / 2);
+  const [first, second] = stops.map((stop) => stop.getBoundingClientRect());
+  const from = second?.left > first?.left ? "0 100% 0 0" : "0 0 100% 0";
+  const leg = Math.min(POINT, (ROUTE - POINT) / Math.max(1, stops.length - 1));
+  const mark = { opacity: [0, 1], transform: ["scale(0.4)", "none"] };
+  const line = { clipPath: [`inset(${from})`, "inset(0)"] };
+  return stops.flatMap((stop, i) => [
+    [stop, mark, POINT, i * leg, tokens.out, "::before"],
+    ...(stop.nextElementSibling
+      ? [[stop, line, leg, i * leg, "linear", "::after"]]
+      : []),
+  ]);
+}
+
+/** A meter: its cells take their colour in order, or its one bar grows. */
+function fill(meter, { tokens }) {
+  const cells = [...meter.querySelectorAll(".meter-cell[data-on]")];
+  const pace = Math.min(
+    FILL.step,
+    (FILL.time - FILL.cell) / Math.max(1, cells.length - 1),
+  );
+  // With no last keyframe the cell gets the colour that it has.
+  const empty = [{ offset: 0, fill: "var(--surface)" }];
+  return [
+    ...cells.map((cell, i) => [cell, empty, FILL.cell, i * pace]),
+    ...[...meter.querySelectorAll(".bar")].map((bar) =>
+      grow(bar, "X", FILL.time, 0, tokens.out),
+    ),
+  ];
+}
+
+/** What a part with no data does not show (pieces/part.css), the rows that a
+    host fills, and the names in a chart. */
+const DATA = `.claim, .value, .count, .delta, .readout, .more, .table tbody, .key,
+  .spec dd, .callout, .compare, .timeline, .steps, .code > *, .flow > *, .row > *,
+  .section-body > :is(p, ul, ol):not(.why, .rows), .chart-text`;
+/** Settle: the data of a part fades in. */
+const settle = (part, { NO_DATA }) =>
+  [...part.querySelectorAll(DATA)]
+    .filter(
+      (element) =>
+        !element.closest(NO_DATA) &&
+        !element.parentElement.closest(DATA) &&
+        inWindow(element),
+    )
+    .map((element) => fade(element, SETTLE));
+
+/** Whether the element has a place in the window. */
+function inWindow(element) {
+  const { top, bottom } = element.getBoundingClientRect();
+  return element.checkVisibility() && bottom > 0 && top < innerHeight;
+}
+
+/** The height of a part that must be in the window before its draw starts. The
+    page can stand in a frame that is as high as its content. Then nothing says
+    how high the window of the reader is, but it is not higher than the screen. */
+function enoughOf({ height }) {
+  const most = screen.availHeight;
+  const enough = SHARE * Math.min(height, innerHeight, most);
+  return innerHeight > most ? Math.min(enough, IN_FRAME) : enough;
+}
+
 /** The draw of each chart form, by its name in data-chart. */
 const FORMS = {
   line: lines,
@@ -246,8 +364,32 @@ Kit.piece(':root[data-motion="plotted"]', (root) => {
       while the page is Still. */
   let motion;
   /** The draw of each element: `stage` is "waits", "runs" or "done". `strokes`
-      gives its strokes, if it has data, and `own` is its move. */
+      gives its strokes, if it has data, and `own` is its move. `clean` takes a
+      helper away, and `late` is the time before the first stroke. */
   const draws = new Map();
+
+  /** The animations of the strokes. The most important ones come first, and each
+      mark after the last one is there. */
+  const run = (strokes, late = 0) =>
+    strokes
+      .slice(0, motion.most)
+      .map(
+        ([
+          mark,
+          frames,
+          duration,
+          delay = 0,
+          easing = "ease-out",
+          pseudoElement = null,
+        ]) =>
+          mark.animate(frames, {
+            duration,
+            delay: delay + late,
+            easing,
+            pseudoElement,
+            fill: "backwards",
+          }),
+      );
 
   /** Puts the draw on the marks that are there now. */
   function arm(element, state) {
@@ -264,15 +406,10 @@ Kit.piece(':root[data-motion="plotted"]', (root) => {
       state.stage = stage === "waits" ? "waits" : "done";
       return;
     }
-    const play = () =>
-      strokes(motion)
-        // The most important strokes come first. Each other mark is there.
-        .slice(0, motion.most)
-        .map(([mark, frames, duration, delay = 0, easing = "ease-out"]) =>
-          mark.animate(frames, { duration, delay, easing, fill: "backwards" }),
-        );
+    const play = () => run(strokes(motion, state), state.late);
     const after = () => {
       state.stage = "done";
+      state.clean?.();
       eye.unobserve(element);
     };
     // This ends the draw on the marks before.
@@ -300,9 +437,8 @@ Kit.piece(':root[data-motion="plotted"]', (root) => {
     for (const entry of entries) {
       const { target, intersectionRect, boundingClientRect } = entry;
       const state = draws.get(target);
-      const enough = SHARE * Math.min(boundingClientRect.height, innerHeight);
       if (state.stage !== "waits" || !entry.isIntersecting) continue;
-      if (intersectionRect.height < enough) continue;
+      if (intersectionRect.height < enoughOf(boundingClientRect)) continue;
       state.stage = "runs";
       eye.unobserve(target);
       state.own.go();
@@ -324,21 +460,60 @@ Kit.piece(':root[data-motion="plotted"]', (root) => {
   document.addEventListener("kit:draw", ({ target: chart, detail }) => {
     const { type } = chart.dataset;
     const form = FORMS[type];
-    const { places, paper } = detail;
+    const { places } = detail;
     if (!form) return;
+    // A drawing for paper goes on too, and then motion.js ends each move.
     put(chart, places && ((layer) => form({ ...detail, type }, layer)));
-    // Paper shows the end.
-    if (places && paper) {
-      draws.get(chart).own?.end();
-      draws.get(chart).stage = "done";
+  });
+  // The script makes the bars of a table and the drawing of a meter too, so the
+  // reader did not see them. The number and the route are in the page before it.
+  const painted =
+    performance.getEntriesByName("first-contentful-paint").length > 0;
+  for (const [selector, draw, there] of [
+    ["table[data-bars]", cells],
+    [".meter", fill],
+    [".stat .value", count, true],
+    [".steps, .timeline", route, true],
+  ])
+    for (const element of document.querySelectorAll(selector)) {
+      if (there && painted && inWindow(element)) continue;
+      put(element, (layer, state) =>
+        // With no data now, Settle shows it later.
+        there && element.closest(layer.NO_DATA)
+          ? []
+          : draw(element, layer, state),
+      );
+    }
+
+  // The one draw that comes again: a part that loaded has its data.
+  document.addEventListener("kit:state", ({ target: part, detail }) => {
+    if (!motion || detail.from !== "loading") return;
+    if (!["fresh", "late"].includes(detail.to)) return;
+    const seen = inWindow(part);
+    if (seen) motion.move(part, () => run(settle(part, motion)));
+    for (const chart of part.querySelectorAll(".chart")) {
+      const state = draws.get(chart);
+      if (!state) continue;
+      state.own?.end();
+      Object.assign(state, { stage: "waits", late: seen ? SETTLE : 0 });
+      arm(chart, state);
     }
   });
-  for (const table of document.querySelectorAll("table[data-bars]"))
-    put(table, (layer) => cells(table, layer));
 
   root.addEventListener("kit:motion", ({ detail }) => {
     motion = detail;
     for (const [element, state] of draws) arm(element, state);
+  });
+
+  // Arrive is the first paint only. When the blocks of the load are there, or if
+  // none of them moves now, its rule goes off for each later block.
+  const arrivals = document
+    .getAnimations()
+    .filter(({ animationName }) => animationName === "arrive");
+  Promise.allSettled(arrivals.map(({ finished }) => finished)).then(() => {
+    const off = new CSSStyleSheet();
+    off.replaceSync(':root[data-motion="plotted"] { --arrive: none; }');
+    document.adoptedStyleSheets.push(off);
   });
 
   /** The draw of the plot under an event, if it is not done. */
