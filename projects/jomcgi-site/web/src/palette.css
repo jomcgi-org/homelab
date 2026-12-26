@@ -48,9 +48,6 @@
   --lb-provider-6: light-dark(#008300, #21a521);
   --lb-provider-7: light-dark(#4a3aa7, #9085e9);
   --lb-provider-8: light-dark(#c43939, #e66767);
-  --color-stars-low: light-dark(#155e75, #67e8f9);
-  --color-stars-mid: light-dark(#854d0e, #fde047);
-  --color-stars-high: light-dark(#9f1239, #fda4af);
   /* The lifecycle dial (docs/visuals.md). Cool hues name the owner of an
    * arc. The one hot hue, the Jasper focal, is a counterexample after it
    * leaves the protocol. Four hues are one over the house cap: Joe allowed

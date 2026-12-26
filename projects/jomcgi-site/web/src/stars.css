@@ -90,14 +90,15 @@
   vertical-align: middle;
   border: 1px solid var(--color-border-emphasized);
 }
+/* The map takes the fill of its cells from these three marks (stars-map.tsx). */
 .stars-low {
-  background: var(--color-stars-low);
+  background: var(--data-focal-step-1);
 }
 .stars-mid {
-  background: var(--color-stars-mid);
+  background: var(--data-focal-step-2);
 }
 .stars-high {
-  background: var(--color-stars-high);
+  background: var(--data-focal-step-3);
 }
 .stars-card header {
   display: flex;

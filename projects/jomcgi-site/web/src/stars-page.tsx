@@ -36,6 +36,7 @@ import {
   type Snapshot,
 } from "./stars-model";
 import { StarsCard } from "./stars-card";
+import "./focal-ramp.generated.css";
 import "./stars.css";
 
 const StarsMap = lazy(() => import("./stars-map"));

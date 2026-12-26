@@ -121,12 +121,14 @@ export function contrast(a: string, b: string): number {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
-// The two files are one palette: the checked copy of the design tokens, and the
-// names of the site. The comment of the copy also has names with a colon, so
-// the comments go before a declaration is read.
-const PALETTE = ["palette.generated.css", "palette.css"].map((name) =>
-  join("src", name),
-);
+// The three files are one palette: the checked copies of the design tokens and of
+// the ramp of the focal hue, and the names of the site. The comment of a copy
+// also has names with a colon, so the comments go before a declaration is read.
+const PALETTE = [
+  "palette.generated.css",
+  "focal-ramp.generated.css",
+  "palette.css",
+].map((name) => join("src", name));
 const paletteCss = PALETTE.map((path) => readFileSync(path, "utf8"))
   .join("\n")
   .replace(/\/\*[\s\S]*?\*\//g, "");
@@ -168,9 +170,9 @@ const ROLES: Record<string, Role> = {
   "--lb-provider-6": "non-text",
   "--lb-provider-7": "non-text",
   "--lb-provider-8": "non-text",
-  "--color-stars-low": "non-text",
-  "--color-stars-mid": "non-text",
-  "--color-stars-high": "non-text",
+  "--data-focal-step-1": "non-text",
+  "--data-focal-step-2": "non-text",
+  "--data-focal-step-3": "non-text",
   "--dial-connector": "data",
   "--dial-reviewer": "data",
   "--dial-substrate": "data",

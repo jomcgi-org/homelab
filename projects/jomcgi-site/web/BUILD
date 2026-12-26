@@ -501,6 +501,7 @@ js_test(
     args = ["$(rootpath :build)"],
     data = [
         "budget.mjs",
+        "src/focal-ramp.generated.css",
         "stars-built.mjs",
         "writable-copy.mjs",
         ":build",
@@ -570,6 +571,16 @@ js_test(
         "//projects/shared/design-system:site_palette",
     ],
     entry_point = "palette_test.mjs",
+)
+
+# Fails when the copy of the ramp of the focal hue differs from the token source.
+js_test(
+    name = "focal_ramp_test",
+    data = [
+        "src/focal-ramp.generated.css",
+        "//projects/shared/design-system:site_ramp",
+    ],
+    entry_point = "focal_ramp_test.mjs",
 )
 
 # The font files and the font stacks of the site are those of the house kit, and

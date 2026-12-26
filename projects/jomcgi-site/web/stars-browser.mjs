@@ -87,6 +87,35 @@ const policies = headers.split(/\n(?=\S)/).flatMap((block) => {
     .replaceAll("*", ".*");
   return [{ path: new RegExp(`^${pattern}$`), policy }];
 });
+// The steps of the focal hue as the token source has them, [r, g, b] by scheme.
+const generated = { light: [], dark: [] };
+for (const [, light, dark] of (
+  await readFile(
+    new URL("src/focal-ramp.generated.css", import.meta.url),
+    "utf8",
+  )
+).matchAll(/--data-focal-step-\d: light-dark\((#\w{6}), (#\w{6})\);/g))
+  for (const [scheme, hex] of Object.entries({ light, dark }))
+    generated[scheme].push(
+      [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)),
+    );
+const mix = (from, to, share) =>
+  from.map((value, i) => value + (to[i] - value) * share);
+/** How many pixels of a picture are near each colour. Runs in the page. */
+const countNear = async ({ picture, colours }) => {
+  const bytes = Uint8Array.from(atob(picture), (c) => c.charCodeAt(0));
+  const bitmap = await createImageBitmap(new Blob([bytes]));
+  const pen = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+  pen.drawImage(bitmap, 0, 0);
+  const { data } = pen.getImageData(0, 0, bitmap.width, bitmap.height);
+  return colours.map((colour) => {
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4)
+      if (colour.every((value, k) => Math.abs(value - data[i + k]) <= 3))
+        count += 1;
+    return count;
+  });
+};
 const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 const origin = "https://stars.test";
 const mime = {
@@ -289,6 +318,45 @@ try {
           `${colorScheme}/${width}/${state}: full axe and authored styles passed`,
         );
       };
+      // The marks have the generated steps, and the cells of the map have the
+      // colours of the marks.
+      const background = async (selector) =>
+        (
+          await page
+            .locator(selector)
+            .evaluate((node) => getComputedStyle(node).backgroundColor)
+        )
+          .match(/^rgb\((\d+), (\d+), (\d+)\)$/)
+          .slice(1)
+          .map(Number);
+      const marks = [];
+      for (const level of ["low", "mid", "high"])
+        marks.push(await background(`.stars-legend .stars-${level}`));
+      assert.deepEqual(marks, generated[colorScheme]);
+      const [low, mid, high] = marks;
+      const ground = await background(".stars-map");
+      // A cell shows the best night of its site: 1 hour of most sites, 4 of Site
+      // 1 and 7 of Site 2, the most. The scale of the map has the Medium mark at
+      // half of the most hours, and it draws a cell at 72%.
+      const cells = [1, 4, 7].map((hours) => {
+        const share = hours / 7;
+        const fill =
+          share < 0.5
+            ? mix(low, mid, share * 2)
+            : mix(mid, high, share * 2 - 1);
+        return mix(ground, fill, 0.72);
+      });
+      await expect(async () => {
+        const picture = await page.locator(".stars-map").screenshot();
+        const counts = await page.evaluate(countNear, {
+          picture: picture.toString("base64"),
+          colours: cells,
+        });
+        assert.ok(
+          counts.every((count) => count > 50),
+          `${colorScheme}/${width}: pixels of a low, a medium and a high cell: ${counts}`,
+        );
+      }).toPass({ timeout: 15_000 });
       const button = (name) => page.getByRole("button", { name, exact: true });
       await check("hydrated summary");
       const firstSite = page.locator(".stars-site-list button").first();

@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { contrast, hexToLch } from "./colour.mjs";
+import { contrast, hexToLch, ramp } from "./colour.mjs";
 import { FILLS, THEMES } from "./checks.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -226,6 +226,31 @@ ${rows.join("\n")}
 ${lost.join("\n")} */
 ${selector} {
 ${extra}${body}
+}
+`;
+}
+
+// --- An amount in steps of the focal hue, for a site that shows one ----------
+// Its own file, so a site with no such chart has no copy of it. The strongest
+// step is dark by day and light by night. By night it stays under the lightness
+// where the hue has too little chroma to read as a colour (0.08).
+const RAMP = { light: 0.38, dark: 0.85 };
+function rampCss(d, id) {
+  const [light, dark] = THEMES.map((t) =>
+    ramp(d[t].focal, [d[t].ground, d[t].surface, d[t].band], {
+      end: RAMP[t],
+      floor: 3.1,
+      steps: 3,
+    }),
+  );
+  return `/* An amount in three steps of the focal hue, direction "${id}".
+   ${stamp}
+
+   Step 1 is the least and step 3 the most. The order is by lightness, so it
+   shows on a grey screen: light to dark by day, dark to light by night. Each
+   step has 3:1 on the ground, the surface and the band. */
+[data-astryx-theme="neutral"] {
+${light.map((hex, i) => `  --data-focal-step-${i + 1}: light-dark(${hex}, ${dark[i]});`).join("\n")}
 }
 `;
 }
@@ -562,6 +587,7 @@ for (const [id, d] of Object.entries(tokens.directions)) {
         "Names that this file leaves to a site, and what to do with them:",
     }),
   );
+  write(`${id}/focal-ramp.css`, rampCss(d, id));
   write(`${id}/astryx-theme.json`, themePairs(d));
   json(`${id}/vega-lite.json`, vegaLite(d.light));
   json(`${id}/mermaid.json`, mermaid(d.light));

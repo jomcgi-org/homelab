@@ -1,5 +1,6 @@
 // Unit checks for colour.mjs, checks.mjs and search.mjs, for the names in the
-// generated site palette, and for the contrast of the generated theme pairs.
+// generated site palette, for the ramp of the focal hue, and for the contrast of
+// the generated theme pairs.
 //   node tools/selftest.mjs
 import fs from "node:fs";
 import * as c from "./colour.mjs";
@@ -394,6 +395,65 @@ for (const name of [
     sitePalette.replace(/\}\s*$/, `  ${name}: #14233a;\n}\n`),
   );
   ok(`the site palette check finds ${name}`, found.includes(name), found);
+}
+
+// The ramp of the focal hue, as docs/visuals.md asks for an amount: one hue, an
+// order by lightness that a grey screen shows, and more contrast for more.
+const pairsIn = (css) =>
+  [
+    ...css.matchAll(/(--[\w-]+): (?:light-dark\((#\w+), (#\w+)\)|(#\w+));/g),
+  ].map(([, name, light, dark, both]) => [name, light ?? both, dark ?? both]);
+const ramps = pairsIn(
+  fs.readFileSync(
+    new URL("../tokens/survey/focal-ramp.css", import.meta.url),
+    "utf8",
+  ),
+);
+ok(
+  "the ramp has three steps",
+  ramps.map(([name]) => name).join() ===
+    [1, 2, 3].map((i) => `--data-focal-step-${i}`).join(),
+  ramps,
+);
+const site = new Map(
+  pairsIn(sitePalette).map(([name, ...pair]) => [name, pair]),
+);
+const rampFaults = (steps, focal, grounds, ink) => {
+  const lightness = steps.map(c.greyLightness);
+  const away = Math.sign(c.greyLightness(focal) - c.greyLightness(grounds[0]));
+  return [
+    ...steps.flatMap((step) => [
+      c.hueGap(c.hexToLch(step)[2], c.hexToLch(focal)[2]) > 1 && "hue",
+      (c.hexToLch(step)[1] < 0.08 || c.distance(step, ink) < 0.1) && "clarity",
+      grounds.some((ground) => c.contrast(step, ground) < 3) && "contrast",
+    ]),
+    ...lightness
+      .slice(1)
+      .map((x, i) => (x - lightness[i]) * away < 12 && "order"),
+  ].filter(Boolean);
+};
+for (const [i, theme] of ["light", "dark"].entries()) {
+  const steps = ramps.map((row) => row[i + 1]);
+  const focal = site.get("--data-focal")[i];
+  const ink = site.get("--color-text-primary")[i];
+  const grounds = ["body", "surface", "card", "muted"].map(
+    (name) => site.get(`--color-background-${name}`)[i],
+  );
+  const faults = (change) => rampFaults(change(steps), focal, grounds, ink);
+  const good = faults((s) => s);
+  ok(`the ramp is one hue in order (${theme})`, good.length === 0, good);
+  const bad = {
+    order: ([low, mid, high]) => [mid, low, high],
+    hue: ([low, , high]) => [low, site.get("--data-comparison")[i], high],
+    contrast: ([, mid, high]) => [grounds[3], mid, high],
+    clarity: ([low, mid]) => [low, mid, ink],
+  };
+  for (const [fault, change] of Object.entries(bad))
+    ok(
+      `the ramp check finds a bad ${fault} (${theme})`,
+      faults(change).includes(fault),
+      faults(change),
+    );
 }
 
 // The theme pairs keep the WCAG floor of each use: text 4.5:1 on its ground or
