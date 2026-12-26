@@ -600,8 +600,9 @@ export function FactoryPage() {
         pollDue.current = true;
         poll.current();
       },
+      record: load.record,
     }),
-    [visit],
+    [load, visit],
   );
 
   const newest = snapshot ? newestEvent(snapshot) : undefined;

@@ -14,5 +14,10 @@ export declare function variantFiles(
 ): Map<string, string>;
 export declare function overviewFiles(
   variant: Variant,
-  options?: { count?: number; second?: boolean; narrative?: string[] },
+  options?: {
+    count?: number;
+    second?: boolean;
+    narrative?: string[];
+    names?: Record<string, string>;
+  },
 ): Map<string, string>;
