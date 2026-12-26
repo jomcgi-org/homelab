@@ -15,6 +15,10 @@ defmodule Mesh.RouteSync do
   alias Mesh.Ingress.Hostname
   alias Mesh.Store.Route
   @group {__MODULE__, :owners}
+  # A key in the vector of a pull. It tells that the sender keeps :gaps and can
+  # take an incremental answer. Owners are strings, and the previous release
+  # reads only its own owner from the vector, so it ignores this key.
+  @incremental {__MODULE__, :incremental}
   @defaults %{
     owner_actor_id: nil,
     owner_actor_uid: nil,
@@ -46,6 +50,7 @@ defmodule Mesh.RouteSync do
 
   defp table(opts), do: opts[:route_table] || opts[:table] || :mesh_route_sync
   defp now, do: System.system_time(:millisecond)
+  defp monotonic, do: System.monotonic_time(:millisecond)
   defp get(table, key), do: :ets.lookup_element(table, key, 2, nil)
 
   @spec put_route(map(), keyword()) :: {:ok, map()} | {:error, atom()}
@@ -392,6 +397,10 @@ defmodule Mesh.RouteSync do
       vector: vector,
       subscribers: %{},
       peers: %{},
+      # Peer PID => stamp of the last answer that it got while it was a member.
+      answered: %{},
+      # Owner => time when its vector may have passed grants that never arrived.
+      gaps: %{},
       down: %{},
       incomplete: MapSet.new(),
       failed_owners: MapSet.new(),
@@ -448,7 +457,7 @@ defmodule Mesh.RouteSync do
           deleted: true
         }
 
-        :ets.insert_new(state.retired, {id, retired})
+        :ets.insert_new(state.retired, {id, retired, stamp()})
       end
 
       {seq, version} =
@@ -619,9 +628,11 @@ defmodule Mesh.RouteSync do
         state
       end
 
+    # This call can overtake the owner's own deltas. Ask that owner for all of
+    # its grants once more, because a filtered answer would skip those.
     state =
       if owner != state.owner and not MapSet.member?(state.retired_writers, owner),
-        do: %{state | clustered: true},
+        do: %{state | clustered: true, gaps: Map.put(state.gaps, owner, monotonic())},
         else: state
 
     {:reply, :ok, merge(state, owner, seq, routes, tombstones)}
@@ -680,8 +691,14 @@ defmodule Mesh.RouteSync do
 
   defp store_route(state, route) do
     with :ok <- persist_grant(state.store, route) do
+      previous = get(state.table, route.route_id)
       :ets.insert(state.table, {route.route_id, route})
       :ets.delete(state.table, {:expired, route.route_id})
+
+      # Only a live grant can carry a stream that this change must cut.
+      if previous && not same_grant?(previous, route),
+        do: notify(state, {:mesh_route_changed, route.route_id})
+
       :ok
     end
   end
@@ -723,6 +740,7 @@ defmodule Mesh.RouteSync do
 
     :ets.insert(state.table, {{:expired, route.route_id}, fence})
     :ets.delete(state.table, route.route_id)
+    notify(state, {:mesh_route_changed, route.route_id})
   end
 
   defp local_deny(state, kind, tenant, subject, expiry, deleted) do
@@ -807,7 +825,8 @@ defmodule Mesh.RouteSync do
 
         with :ok <- persist_deny(state.store, key, deny) do
           if deny.kind == :route do
-            :ets.insert(state.retired, {deny.route_id, deny})
+            # The stamp orders the retirements for incremental pulls.
+            :ets.insert(state.retired, {deny.route_id, deny, stamp()})
             :ets.delete(state.table, deny.route_id)
             :ets.delete(state.table, {:expired, deny.route_id})
           end
@@ -1017,12 +1036,15 @@ defmodule Mesh.RouteSync do
   defp peer_key(peer) when is_atom(peer), do: Atom.to_string(peer)
   defp peer_key(peer), do: peer
 
-  defp denies(state) do
-    # Retirement survives the shorter stream-cut notification window.
+  # Retirement survives the shorter stream-cut notification window. A stamp
+  # limits the answer to the retirements that this node learned after it.
+  defp denies(state, since \\ nil) do
     denies = for {_, deny} <- :ets.tab2list(state.denies), deny.kind != :route, do: deny
-    retired = for {_, deny} <- :ets.tab2list(state.retired), do: deny
-    denies ++ retired
+    newer = if since, do: [{:>, :"$2", since}], else: []
+    denies ++ :ets.select(state.retired, [{{:_, :"$1", :"$2"}, newer, [:"$1"]}])
   end
+
+  defp stamp, do: System.unique_integer([:monotonic])
 
   defp join(state, peers) do
     peers
@@ -1046,10 +1068,13 @@ defmodule Mesh.RouteSync do
 
       _ ->
         known =
-          Map.drop(state.vector.owners, Map.keys(state.down) ++ MapSet.to_list(state.incomplete))
+          Map.drop(
+            state.vector.owners,
+            Map.keys(state.down) ++ MapSet.to_list(state.incomplete) ++ Map.keys(state.gaps)
+          )
 
         ref = make_ref()
-        send(peer, {:pull, self(), known, ref})
+        send(peer, {:pull, self(), Map.put(known, @incremental, true), ref})
         put_in(state.pulls[peer], {ref, started})
     end
   end
@@ -1156,7 +1181,12 @@ defmodule Mesh.RouteSync do
     state =
       Enum.reduce(members, state, fn peer, state ->
         {owner, state} = pop_in(state.peers[peer])
-        state = %{state | pulls: Map.delete(state.pulls, peer)}
+        state = %{
+          state
+          | pulls: Map.delete(state.pulls, peer),
+            answered: Map.delete(state.answered, peer)
+        }
+
         if owner, do: hold(state, owner), else: state
       end)
 
@@ -1178,6 +1208,8 @@ defmodule Mesh.RouteSync do
       state
       | peers: peers,
         pulls: Map.delete(state.pulls, peer),
+        answered: Map.delete(state.answered, peer),
+        gaps: Map.delete(state.gaps, owner),
         peer_contacts: contacts,
         clustered: contacts != %{},
         retired_writers: state.retired_writers |> MapSet.put(owner) |> MapSet.put(peer)
@@ -1186,19 +1218,37 @@ defmodule Mesh.RouteSync do
     {:noreply, expire_owner(state, owner, now())}
   end
 
+  # Send only what the peer can lack. A member gets each delta in order, so
+  # after one full answer it lacks nothing up to the sequence that it names. A
+  # peer that lost a delta or could not store one does not name this owner, and
+  # then gets everything again. A change can miss a peer that asks before this
+  # node sees it join, so the first answer to a member is always a full one.
+  #
+  # A peer of the previous release does not track its gaps: it can name a
+  # sequence and still lack an earlier grant. It gets everything each time.
   def handle_info({:pull, peer, known, ref}, state) do
     seq = state.vector.owners[state.owner]
-    send(peer, {:owner, self(), state.owner, seq, denies(state)})
+    stamp = stamp()
+    from = known[state.owner]
+    incremental = is_map_key(known, @incremental)
+    since = if incremental and from, do: state.answered[peer]
+    send(peer, {:owner, self(), state.owner, seq, denies(state, since)})
 
-    if Map.get(known, state.owner, -1) < seq do
+    unless since && from >= seq do
       list_routes(table: state.table)
-      |> Enum.filter(&(&1.owner_incarnation == state.owner))
+      |> Enum.filter(&(&1.owner_incarnation == state.owner and (is_nil(since) or &1.seq > from)))
       |> Enum.chunk_every(256)
       |> Enum.each(&send(peer, {:delta, state.owner, seq, &1, []}))
     end
 
     send(peer, {:complete, self(), state.owner, ref})
-    {:noreply, state}
+
+    answered =
+      if incremental and is_map_key(state.peers, peer),
+        do: Map.put(state.answered, peer, stamp),
+        else: state.answered
+
+    {:noreply, %{state | answered: answered}}
   end
 
   def handle_info({:owner, peer, owner, seq, denies}, state)
@@ -1286,6 +1336,7 @@ defmodule Mesh.RouteSync do
              state
              | incomplete: MapSet.delete(state.incomplete, owner),
                changed_owners: MapSet.delete(state.changed_owners, owner),
+               gaps: if(state.gaps[owner] < started, do: Map.delete(state.gaps, owner), else: state.gaps),
                pulls: Map.delete(state.pulls, peer),
                peer_contacts: contacts,
                fresh_at: fresh_at

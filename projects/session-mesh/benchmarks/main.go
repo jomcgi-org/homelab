@@ -132,7 +132,7 @@ func call(addr, path, authority string, input any) ([]byte, error) {
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("%s%s: %s", addr, path, resp.Status)
+		return nil, fmt.Errorf("%s%s: %s: %.200q", addr, path, resp.Status, b)
 	}
 	return b, err
 }

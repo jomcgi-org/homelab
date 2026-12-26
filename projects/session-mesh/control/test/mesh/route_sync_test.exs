@@ -978,4 +978,157 @@ defmodule Mesh.RouteSyncTest do
       assert_eventually(fun, n - 1)
     end
   end
+
+  @incremental {RouteSync, :incremental}
+
+  # Plays the part of a peer of this release, which tells that it tracks gaps.
+  defp ask(sync, known), do: ask_legacy(sync, Map.put(known, @incremental, true))
+
+  # The previous release sends the bare vector.
+  defp ask_legacy(sync, known) do
+    skip_deltas()
+    ref = make_ref()
+    send(sync, {:pull, self(), known, ref})
+    assert_receive {:owner, ^sync, "one", seq, denies}, 1_000
+    {seq, denies, answer(ref, [])}
+  end
+
+  # A member also gets each change at once, apart from its pulls.
+  defp skip_deltas do
+    receive do
+      {:delta, "one", _, _, _} -> skip_deltas()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp answer(ref, routes) do
+    receive do
+      {:delta, "one", _, more, []} -> answer(ref, routes ++ more)
+      {:complete, _, "one", ^ref} -> Enum.map(routes, & &1.route_id)
+    after
+      1_000 -> flunk("no complete answer")
+    end
+  end
+
+  @tag :cluster
+  test "a pull sends only the grants and retirements that a member can lack", ctx do
+    sync = Process.whereis(@opts[:route_sync])
+    {:ok, first} = RouteSync.put_route(ctx.route, @opts)
+    gone = route()
+    {:ok, _} = RouteSync.put_route(gone, @opts)
+    :ok = RouteSync.delete_route(gone.route_id, @opts)
+
+    # The node does not know this peer yet. A delta could have missed it.
+    assert {seq, [%{route_id: retired}], [id]} = ask(sync, %{"one" => 99})
+    assert {retired, id} == {gone.route_id, first.route_id}
+    assert {^seq, [_], [^id]} = ask(sync, %{"one" => seq})
+
+    :ok = :pg.join(@opts[:pg], {RouteSync, :owners}, self())
+    assert_eventually(fn -> is_map_key(:sys.get_state(sync).peers, self()) end)
+
+    # The first answer to a member is a full one. The next one repeats nothing.
+    assert {^seq, [_], [^id]} = ask(sync, %{"one" => seq})
+    assert {^seq, [], []} = ask(sync, %{"one" => seq})
+
+    {:ok, second} = RouteSync.put_route(route(), @opts)
+    assert {next, [], [added]} = ask(sync, %{"one" => seq})
+    assert added == second.route_id
+    :ok = RouteSync.delete_route(added, @opts)
+    assert {_, [%{route_id: ^added}], []} = ask(sync, %{"one" => next})
+
+    # A peer that lost its state names no sequence for this owner.
+    assert {_, denies, [^id]} = ask(sync, %{})
+    assert length(denies) == 2
+
+    # A principal denial is short, so each answer repeats it.
+    {:ok, _} = RouteSync.revoke_principal("t", "uid", @opts)
+    for _ <- 1..2, do: assert({_, [%{kind: :principal}], []} = ask(sync, %{"one" => 99}))
+
+    :ok = :pg.leave(@opts[:pg], {RouteSync, :owners}, self())
+    assert_eventually(fn -> not is_map_key(:sys.get_state(sync).peers, self()) end)
+    assert {_, [_, _, _], [^id]} = ask(sync, %{"one" => next})
+  end
+
+  @tag :cluster
+  test "a peer of the previous release gets every grant and retirement each time", ctx do
+    sync = Process.whereis(@opts[:route_sync])
+    {:ok, first} = RouteSync.put_route(ctx.route, @opts)
+    {:ok, second} = RouteSync.put_route(route(), @opts)
+    gone = route()
+    {:ok, _} = RouteSync.put_route(gone, @opts)
+    :ok = RouteSync.delete_route(gone.route_id, @opts)
+    :ok = :pg.join(@opts[:pg], {RouteSync, :owners}, self())
+    assert_eventually(fn -> is_map_key(:sys.get_state(sync).peers, self()) end)
+    all = Enum.sort([first.route_id, second.route_id])
+
+    # It can name the newest sequence and still lack an older grant.
+    for _ <- 1..3 do
+      seq = RouteSync.version_vector(@opts).owners["one"]
+      assert {^seq, [%{route_id: retired}], ids} = ask_legacy(sync, %{"one" => seq})
+      assert {retired, Enum.sort(ids)} == {gone.route_id, all}
+    end
+
+    # A legacy answer does not count as the full answer of a later release.
+    seq = RouteSync.version_vector(@opts).owners["one"]
+    assert {^seq, [_], ids} = ask(sync, %{"one" => seq})
+    assert Enum.sort(ids) == all
+    assert {^seq, [], []} = ask(sync, %{"one" => seq})
+  end
+
+  @tag :cluster
+  test "a pull carries the capability in a form that the previous release accepts", ctx do
+    sync = Process.whereis(@opts[:route_sync])
+    {:ok, _} = RouteSync.put_route(ctx.route, @opts)
+    :ok = :pg.join(@opts[:pg], {RouteSync, :owners}, self())
+    # The previous release matches only this tuple and has no catch-all clause.
+    assert_receive {:pull, ^sync, known, ref} when is_reference(ref), 1_000
+    assert known[@incremental] == true
+    # It reads its own owner, always a string, with a default of -1.
+    assert Map.get(known, "two", -1) == -1
+    assert [{"one", seq}] = Enum.filter(known, fn {owner, _} -> is_binary(owner) end)
+    assert is_integer(seq)
+  end
+
+  @tag :cluster
+  test "a snapshot from a handoff makes the next pull ask for all grants", ctx do
+    sync = Process.whereis(@opts[:route_sync])
+    remote = Map.merge(ctx.route, %{seq: 12, owner_node: node()})
+    :ok = RouteSync.merge_remote_snapshot("two", 12, [remote], [], @opts)
+    :ok = :pg.join(@opts[:pg], {RouteSync, :owners}, self())
+
+
+    # The delta with sequence 11 arrives after the snapshot, so it has no effect.
+    late = Map.merge(route(), %{seq: 11, owner_node: node()})
+    send(sync, {:delta, "two", 11, [late], []})
+    assert_eventually(fn -> is_map_key(:sys.get_state(sync).peers, self()) end)
+    assert {:error, :not_found} = RouteSync.lookup_route(late.route_id, @opts)
+
+    assert [known | _] = pulls_until_named(sync, "two", 12, [late, remote])
+    refute is_map_key(known, "two")
+    assert {:ok, _} = RouteSync.lookup_route(late.route_id, @opts)
+  end
+
+  # Answers each pull in full until the node names the sequence of this owner.
+  defp pulls_until_named(sync, owner, seq, routes) do
+    assert_receive {:pull, ^sync, known, ref}, 1_000
+
+    if known[owner] == seq do
+      []
+    else
+      send(sync, {:owner, self(), owner, seq, []})
+      send(sync, {:delta, owner, seq, routes, []})
+      send(sync, {:complete, self(), owner, ref})
+      [known | pulls_until_named(sync, owner, seq, routes)]
+    end
+  end
+
+  test "subscribers learn of a replaced grant, not of a new or repeated one", ctx do
+    :ok = RouteSync.subscribe(self(), @opts)
+    id = ctx.route.route_id
+    {:ok, _} = RouteSync.put_route(ctx.route, @opts)
+    refute_receive {:mesh_route_changed, _}, 20
+    {:ok, _} = RouteSync.put_route(%{ctx.route | route_epoch: 2}, @opts)
+    assert_receive {:mesh_route_changed, ^id}
+  end
 end

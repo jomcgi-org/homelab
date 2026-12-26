@@ -32,6 +32,22 @@ func TestRealStreams(t *testing.T) {
 	}
 }
 
+func TestFirstResetNamesItsCause(t *testing.T) {
+	var tr traffic
+	tr.stop = func() {}
+	tr.byProtocol[2].reset("GOAWAY")
+	tr.byProtocol[2].reset("later")
+	if got := *tr.byProtocol[2].first.Load(); got != "GOAWAY" {
+		t.Fatal(got)
+	}
+	r := result{Routes: 100}
+	tr.finish(&r)
+	b, err := json.Marshal(r)
+	if err != nil || strings.Contains(string(b), "GOAWAY") {
+		t.Fatal("the report schema changed", string(b), err)
+	}
+}
+
 func TestReport(t *testing.T) {
 	t.Setenv("COMMIT_SHA", strings.Repeat("a", 40))
 	t.Setenv("NETWORK", "loopback")

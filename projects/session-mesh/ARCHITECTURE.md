@@ -38,7 +38,10 @@ Regional peers use mutual TLS and verify the SPIFFE URI SAN against `data_region
 `Mesh.Ingress.EnvoyBootstrap` renders static routes. Envoy fails closed if `ext_authz` cannot authorize a request.
 `Mesh.OptInSup` starts `Mesh.RouteSync` before the ingress workers.
 `Mesh.Adapter.GRPC.Pool` holds eight HTTP/2 channels to the runtime adapter and ends each after 15 minutes at most, so a new TLS file takes effect. A call without a live channel opens its own connection.
-`Mesh.StreamProxy` cuts active streams on deny tombstones or lease expiry (`MESH-4..8`).
+`Mesh.StreamProxy` cuts active streams on deny tombstones or lease expiry (`MESH-4..8`). One process owns each stream and its upstream socket, so a kill closes both.
+Single-use grants are in ETS with the lease epoch, a unique reference. An expiry or a restart makes a new epoch, so no older grant is valid after it. A request writes to the table of the proxy whose lease it read, never to the table of a successor.
+`Mesh.UpstreamPool` keeps idle cleartext HTTP/1.1 connections for GET and HEAD, keyed by verified caller, target activation and address. A route without an activation gets no idle connection. The pool records each change of owner before it occurs and closes the socket if the request process does not finish it. The proxy sends a request again only if a reused connection closed before any response.
+A `Mesh.RouteSync` pull sends only later grants and retirements to a member that already got a full answer. A peer that does not name the owner's sequence gets everything. So does a peer whose pull lacks the incremental marker, because an earlier release does not track the grants that it missed.
 Spend uses replay-safe `Reserve` and `Settle` with disk-backed pre-dispatch attempts (`MESH-10`).
 A service that calls the provider itself, such as `factory-broker`, admits and settles over HTTP. The replica that admits an attempt owns it in its journal, and the other replicas forward the settlement to it.
 

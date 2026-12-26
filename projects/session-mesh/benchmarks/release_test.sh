@@ -35,7 +35,7 @@ export ERL_FLAGS
 mesh=$!
 "$3" -c "$work/envoy.yaml" --concurrency 2 --disable-hot-restart -l error &
 envoy=$!
-sed -e 's/fixture.session-mesh-bench.svc/127.0.0.1/g' -e 's/STRICT_DNS/STATIC/' "$7" >"$work/baseline.yaml"
+sed -e 's/fixture.session-mesh-bench.svc/127.0.0.1/g' -e 's/LOGICAL_DNS/STATIC/' "$7" >"$work/baseline.yaml"
 "$3" -c "$work/baseline.yaml" --concurrency 2 --disable-hot-restart --base-id 1 -l error &
 baseline=$!
 trap 'kill "$mesh" "$envoy" "$baseline" 2>/dev/null || true' EXIT

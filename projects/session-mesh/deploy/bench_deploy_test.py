@@ -107,6 +107,23 @@ def test_upstream_needs_no_dns():
     ]
 
 
+def test_static_envoy_is_a_fair_baseline():
+    docs = render()
+    pod = docs["StatefulSet", "run-session-mesh-bench"]["spec"]["template"]["spec"]
+    by_name = {c["name"]: c for c in pod["containers"]}
+    assert by_name["baseline"]["resources"] == by_name["envoy"]["resources"]
+    assert by_name["envoy"]["resources"]["requests"]["cpu"] == "500m"
+    config = yaml.safe_load(docs["ConfigMap", "observer"]["data"]["baseline.yaml"])
+    (cluster,) = config["static_resources"]["clusters"]
+    # An empty DNS answer removes the host of a STRICT_DNS cluster.
+    assert cluster["type"] == "LOGICAL_DNS"
+    assert cluster["dns_lookup_family"] == "V4_ONLY"
+    ((_, options),) = cluster["typed_extension_protocol_options"].items()
+    assert options["common_http_protocol_options"] == {"idle_timeout": "30s"}
+    # A retry would hide a failed request of the baseline.
+    assert "retry_policy" not in str(config)
+
+
 def test_opt_in_and_teardown():
     for mode, duration in [("bench", "60"), ("soak", "86400")]:
         docs = render(run=mode)

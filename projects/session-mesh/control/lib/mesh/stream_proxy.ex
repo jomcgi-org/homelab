@@ -3,10 +3,16 @@ defmodule Mesh.StreamProxy do
   Owns the lease and admission registry. Each Bandit request process owns
   exactly one Mint socket. Killing that process interrupts both directions,
   even while blocked reading an upload or writing to a slow client.
+
+  Single-use grants live in a public ETS table with the name of the server, so
+  no request waits for this process to store or take one. Each grant carries
+  the lease epoch, a unique reference. An expiry or a restart makes a new epoch
+  and thus ends all older grants. A request finds the table by name once and
+  then uses its identifier, so it cannot write to the table of a later proxy.
   """
   use GenServer
   import Plug.Conn
-  alias Mesh.{Policy, Principal, RouteSync, UpstreamTls}
+  alias Mesh.{Policy, Principal, RouteSync, UpstreamPool, UpstreamTls}
   alias Mesh.Ingress.{Browser, ExtAuthz, Headers}
   alias ThousandIsland.Socket
   alias Mint.HTTP
@@ -15,6 +21,9 @@ defmodule Mesh.StreamProxy do
   @hop ~w(connection keep-alive proxy-authenticate proxy-authorization te trailer transfer-encoding upgrade content-length)
   @handoff_ms 5_000
   @lookup_ms 5_000
+  @recheck_ms 1_000
+  # Errors that a connection gives when the server closed it while it was idle.
+  @stale [:closed, :econnreset, :epipe, :enotconn, :etimedout]
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -37,24 +46,86 @@ defmodule Mesh.StreamProxy do
   def grant(request, decision, opts) do
     [handle] = Headers.values(decision.set_headers, "x-mesh-charge-handle")
     grant = {request.host, request.method, request.path, decision.route, decision.principal}
-    GenServer.call(server(opts), {:grant, handle, grant})
+    put_grant(server(opts), handle, grant)
   end
 
   def challenge(request, response, opts) do
     handle = Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
     grant = {request.host, request.method, request.path, :deny, response}
-    with :ok <- GenServer.call(server(opts), {:grant, handle, grant}), do: {:ok, handle}
+    with :ok <- put_grant(server(opts), handle, grant), do: {:ok, handle}
   end
 
   def take_grant(conn, opts) do
     with [handle] <- get_req_header(conn, "x-mesh-charge-handle"),
-         {host, method, path, route, result} <- GenServer.call(server(opts), {:take, handle}),
+         {host, method, path, route, result} <- pop_grant(server(opts), handle),
          true <- {host, method, path} == {conn.host, conn.method, conn.request_path} do
       authorized(conn, route, result, opts)
     else
       _ -> :error
     end
   end
+
+  defp put_grant(server, handle, grant) do
+    with {_, _} = lease <- open_lease(server) do
+      store_grant(lease, handle, grant)
+    else
+      nil -> :expired
+    end
+  end
+
+  # The table and the epoch of one proxy incarnation, for one write.
+  @doc false
+  def open_lease(server) do
+    table = grants(server)
+    if epoch = epoch(table), do: {table, epoch}
+  rescue
+    ArgumentError -> unavailable(server)
+  end
+
+  @doc false
+  def store_grant({table, epoch}, handle, grant) do
+    :ets.insert(table, {handle, grant, epoch, now() + @handoff_ms})
+    :ok
+  rescue
+    # The proxy of this lease has ended, and its table with it.
+    ArgumentError -> :expired
+  end
+
+  # The take is atomic, so only one request can use a grant. Read the lease
+  # after it: an expiry in between has made a new epoch.
+  defp pop_grant(server, handle) do
+    table = grants(server)
+
+    with [{_, grant, epoch, deadline}] <- :ets.take(table, handle),
+         ^epoch <- epoch(table),
+         true <- now() < deadline do
+      grant
+    else
+      _ -> nil
+    end
+  rescue
+    ArgumentError -> unavailable(server)
+  end
+
+  defp grants(server) do
+    case :ets.whereis(server) do
+      :undefined -> unavailable(server)
+      table -> table
+    end
+  end
+
+  # The epoch and the deadline share one row, so a reader sees both or neither.
+  defp epoch(table) do
+    case :ets.lookup(table, :lease) do
+      [{:lease, epoch, deadline}] when is_integer(deadline) ->
+        if now() < deadline, do: epoch
+
+      _ ->
+        nil
+    end
+  end
+
+  defp unavailable(server), do: exit({:noproc, {__MODULE__, :lease, [server]}})
 
   @doc """
   Finds the open stream whose upstream request carried this charge handle, on
@@ -156,6 +227,16 @@ defmodule Mesh.StreamProxy do
     :telemetry.detach(handler)
     :ok = :telemetry.attach(handler, [:mesh, :policy, :reload], &__MODULE__.on_policy/4, self())
 
+    grants =
+      :ets.new(opts[:name] || __MODULE__, [
+        :named_table,
+        :public,
+        read_concurrency: true,
+        write_concurrency: true
+      ])
+
+    Process.send_after(self(), :discard, @handoff_ms)
+
     state = %{
       handler: handler,
       authority: sync,
@@ -164,7 +245,11 @@ defmodule Mesh.StreamProxy do
       streams: :ets.new(:active_streams, [:private]),
       # Charge handle that the upstream received => stream ID.
       handles: :ets.new(:stream_charge_handles, [:private]),
-      grants: %{},
+      # {route ID, stream ID}, so a route change reads only its own streams.
+      routes: :ets.new(:stream_routes, [:private, :ordered_set]),
+      grants: grants,
+      epoch: make_ref(),
+      recheck: nil,
       sync: ref,
       ttl: ttl,
       deadline: nil,
@@ -233,26 +318,6 @@ defmodule Mesh.StreamProxy do
   def handle_call(:valid, _, state), do: {:reply, valid?(state), state}
   def handle_call(:count, _, state), do: {:reply, :ets.info(state.streams, :size), state}
 
-  def handle_call({:grant, handle, grant}, _, state) do
-    if valid?(state) do
-      timer = Process.send_after(self(), {:discard, handle}, @handoff_ms)
-      {:reply, :ok, put_in(state.grants[handle], {grant, timer, now() + @handoff_ms})}
-    else
-      {:reply, :expired, state}
-    end
-  end
-
-  def handle_call({:take, handle}, _, state) do
-    case Map.pop(state.grants, handle) do
-      {nil, _} ->
-        {:reply, nil, state}
-
-      {{grant, timer, deadline}, grants} ->
-        Process.cancel_timer(timer)
-        {:reply, if(valid?(state) and now() < deadline, do: grant), %{state | grants: grants}}
-    end
-  end
-
   def handle_call({:open, route, principal}, from, state),
     do: handle_call({:open, route, principal, nil, nil}, from, state)
 
@@ -306,6 +371,7 @@ defmodule Mesh.StreamProxy do
         }
 
         :ets.insert(state.streams, {id, stream})
+        :ets.insert(state.routes, {{route.route_id, id}})
         if charge_handle, do: :ets.insert(state.handles, {charge_handle, id})
         {:reply, {:ok, id}, state}
     end
@@ -340,9 +406,12 @@ defmodule Mesh.StreamProxy do
   end
 
   def handle_info({:mesh_tombstone, deny}, state) do
-    for {id, stream} <- :ets.tab2list(state.streams),
-        stream.principal.tenant_id == deny.tenant_id,
-        matches?(deny, stream) do
+    streams =
+      if deny.kind == :route,
+        do: route_streams(state, deny.route_id),
+        else: :ets.tab2list(state.streams)
+
+    for {id, stream} <- streams, matches?(deny, stream) do
       kill(state, id, stream, deny[:reason] || deny.kind, deny[:emitted_at_ms] || wall_time())
     end
 
@@ -350,13 +419,24 @@ defmodule Mesh.StreamProxy do
   end
 
   def handle_info({:policy_reload, started}, state) do
-    recheck(state, started)
+    recheck(state, :ets.tab2list(state.streams), started)
     {:noreply, state}
   end
 
-  def handle_info({:mesh_route_update, _}, state) do
-    recheck(state, wall_time())
+  # RouteSync names each live grant that it replaced or removed.
+  def handle_info({:mesh_route_changed, route_id}, state) do
+    recheck(state, route_streams(state, route_id), wall_time())
     {:noreply, state}
+  end
+
+  # The vector also moves for changes that touch no open stream. One full
+  # recheck then covers all the updates of the next second.
+  def handle_info({:mesh_route_update, _}, %{recheck: nil} = state),
+    do: {:noreply, %{state | recheck: Process.send_after(self(), :recheck, @recheck_ms)}}
+
+  def handle_info(:recheck, state) do
+    recheck(state, :ets.tab2list(state.streams), wall_time())
+    {:noreply, %{state | recheck: nil}}
   end
 
   def handle_info({:credential, id}, state) do
@@ -375,8 +455,13 @@ defmodule Mesh.StreamProxy do
   def handle_info({:timeout, timer, :lease}, %{timer: timer} = state),
     do: {:noreply, expire(state)}
 
-  def handle_info({:discard, handle}, state),
-    do: {:noreply, %{state | grants: Map.delete(state.grants, handle)}}
+  # A take checks the deadline itself. This only frees the memory of grants
+  # that no request came back for.
+  def handle_info(:discard, state) do
+    Process.send_after(self(), :discard, @handoff_ms)
+    :ets.select_delete(state.grants, [{{:_, :_, :_, :"$1"}, [{:"=<", :"$1", now()}], [true]}])
+    {:noreply, state}
+  end
 
   def handle_info(_, state), do: {:noreply, state}
 
@@ -392,11 +477,17 @@ defmodule Mesh.StreamProxy do
       true ->
         if state.timer, do: Process.cancel_timer(state.timer)
         timer = :erlang.start_timer(max(0, deadline - now()), self(), :lease)
+        :ets.insert(state.grants, {:lease, state.epoch, deadline})
         %{state | deadline: deadline, timer: timer}
     end
   end
 
   defp expire(state) do
+    # Close the lease for concurrent readers before the first cut.
+    epoch = make_ref()
+    :ets.insert(state.grants, {:lease, epoch, nil})
+    :ets.select_delete(state.grants, [{{:_, :_, :_, :_}, [], [true]}])
+
     if state.timer, do: Process.cancel_timer(state.timer)
     overdue = if state.deadline, do: max(now() - state.deadline, 0), else: 0
     started = wall_time() - overdue
@@ -405,8 +496,15 @@ defmodule Mesh.StreamProxy do
       kill(state, id, stream, :lease_expired, started)
     end
 
-    %{state | deadline: nil, timer: nil, grants: %{}}
+    %{state | deadline: nil, timer: nil, epoch: epoch}
   end
+
+  # A writer that did not know the route retires its ID without a tenant. A
+  # route ID is never used again, so the ID alone is enough.
+  defp matches?(%{kind: :route, tenant_id: nil, route_id: id}, stream), do: stream.route_id == id
+
+  defp matches?(%{tenant_id: tenant}, %{principal: %{tenant_id: other}}) when tenant != other,
+    do: false
 
   defp matches?(%{kind: :tenant}, _), do: true
   defp matches?(%{kind: :route, route_id: id}, stream), do: stream.route_id == id
@@ -436,10 +534,16 @@ defmodule Mesh.StreamProxy do
     end
   end
 
-  defp recheck(state, started) do
+  defp route_streams(state, route_id) do
+    for id <- :ets.select(state.routes, [{{{route_id, :"$1"}}, [], [:"$1"]}]),
+        entry <- :ets.lookup(state.streams, id),
+        do: entry
+  end
+
+  defp recheck(state, streams, started) do
     version = Policy.version(state.opts)
 
-    for {id, stream} <- :ets.tab2list(state.streams) do
+    for {id, stream} <- streams do
       case RouteSync.lookup_route(stream.route_id, state.opts) do
         {:ok, route} ->
           cond do
@@ -472,6 +576,7 @@ defmodule Mesh.StreamProxy do
     :ets.insert(state.cuts, {id, reason, started})
     Process.cancel_timer(stream.timer)
     :ets.delete(state.streams, id)
+    :ets.delete(state.routes, {stream.route_id, id})
     :ets.delete(state.handles, stream.charge_handle)
     Process.exit(stream.pid, :kill)
     reset_stream(stream.downstream)
@@ -480,6 +585,7 @@ defmodule Mesh.StreamProxy do
   defp remove(state, id) do
     case :ets.take(state.streams, id) do
       [{_, stream}] ->
+        :ets.delete(state.routes, {stream.route_id, id})
         :ets.delete(state.handles, stream.charge_handle)
         Process.cancel_timer(stream.timer)
         Process.demonitor(id, [:flush])
@@ -523,7 +629,7 @@ defmodule Mesh.StreamProxy do
     end
   end
 
-  defp forward(conn, %{route: route, forwarded_headers: headers}, monitor, opts) do
+  defp forward(conn, %{route: route, forwarded_headers: headers} = decision, monitor, opts) do
     uri = URI.parse(route.upstream_url)
     grpc = Mesh.Ingress.WakeGate.classify(conn.method, headers) == :grpc
 
@@ -538,14 +644,16 @@ defmodule Mesh.StreamProxy do
     with scheme when scheme in [:http, :https] <-
            %{"http" => :http, "https" => :https}[uri.scheme],
          {:ok, target} <- target_header(route, opts),
-         {:ok, tls} <- UpstreamTls.transport_opts(uri, ingress_option(opts, :upstream_tls)),
-         connect_opts =
-           [
-             protocols: protocols,
-             transport_opts: [timeout: 5_000] ++ tls
-           ] ++ connect_hostname(route),
-         {:ok, http} <- HTTP.connect(scheme, uri.host, uri.port, connect_opts) do
-      try do
+         {:ok, tls} <- UpstreamTls.transport_opts(uri, ingress_option(opts, :upstream_tls)) do
+      connect_opts =
+        [
+          protocols: protocols,
+          transport_opts: [timeout: 5_000, nodelay: true] ++ tls
+        ] ++ if(:http2 in protocols, do: connect_hostname(route), else: [])
+
+      connect = fn -> HTTP.connect(scheme, uri.host, uri.port, connect_opts) end
+
+      exchange = fn http, reused ->
         path = String.trim_trailing(uri.path || "", "/") <> conn.request_path
         path = if conn.query_string == "", do: path, else: path <> "?" <> conn.query_string
 
@@ -565,13 +673,8 @@ defmodule Mesh.StreamProxy do
             true -> request_headers
           end
 
-        body =
-          if conn.method in ~w(POST PUT PATCH DELETE) or
-               get_req_header(conn, "content-length") != [] or
-               get_req_header(conn, "transfer-encoding") != [],
-             do: :stream
+        body = if body?(conn), do: :stream
 
-        # This is the only upstream handoff. No retry after any send/read error.
         case HTTP.request(http, conn.method, path, request_headers, body) do
           {:ok, http, ref} ->
             transfer = %{
@@ -581,16 +684,35 @@ defmodule Mesh.StreamProxy do
               status: nil,
               route: route,
               monitor: monitor,
-              opts: opts
+              opts: opts,
+              reused: reused
             }
 
             relay(http, conn, transfer)
 
+          {:error, _, %Mint.TransportError{reason: reason}} when reused and reason in @stale ->
+            :stale
+
+          # Mint refused the request itself. A new connection changes nothing.
           _ ->
             {:respond, conn, 502, "upstream failed"}
         end
-      after
-        HTTP.close(http)
+      end
+
+      # Hand a request to the upstream once. The one exception is a GET or HEAD
+      # that found its idle connection already closed.
+      pool = pool_key(conn, uri, protocols, decision, tls)
+      idle = pool && UpstreamPool.checkout(pool_server(opts), pool)
+
+      case idle && run(idle, pool, opts, &exchange.(&1, true)) do
+        result when result in [nil, :stale] ->
+          case connect.() do
+            {:ok, http} -> run(http, pool, opts, &exchange.(&1, false))
+            _ -> {:respond, conn, 502, "upstream unavailable"}
+          end
+
+        result ->
+          result
       end
     else
       _ -> {:respond, conn, 502, "upstream unavailable"}
@@ -637,6 +759,57 @@ defmodule Mesh.StreamProxy do
 
   defp host_header(_, _, _), do: []
 
+  defp run(http, pool, opts, exchange) do
+    case exchange.(http) do
+      {:done, http, result} when pool != nil ->
+        UpstreamPool.checkin(pool_server(opts), pool, http)
+        result
+
+      {:done, _, result} ->
+        HTTP.close(http)
+        result
+
+      result ->
+        HTTP.close(http)
+        result
+    end
+  catch
+    kind, reason ->
+      HTTP.close(http)
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
+
+  defp pool_server(opts), do: opts[:upstream_pool] || UpstreamPool
+
+  # Only a safe request without a body may use an idle connection: it can go
+  # out again if the server closed that connection first. TLS connects anew,
+  # because each handshake reads the rotated files.
+  #
+  # A server can tie state to a connection, so two callers never share one. A
+  # route without an activation cannot tell the old sandbox from its successor.
+  defp pool_key(conn, %{scheme: "http"} = uri, [:http1], %{route: route} = decision, tls)
+       when conn.method in ~w(GET HEAD) and is_binary(route.activation_id) do
+    unless String.trim(route.activation_id) == "" or body?(conn) or websocket?(conn) do
+      caller = decision.principal
+
+      %{
+        caller:
+          {caller.tenant_id, caller.zone, caller.actor_id, Principal.actor_uid(caller),
+           caller.runtime_binding},
+        target:
+          {route.tenant_id, route.owner_actor_uid, route.activation_id, route[:runtime_ref]},
+        address: {uri.scheme, uri.host, uri.port, tls}
+      }
+    end
+  end
+
+  defp pool_key(_, _, _, _, _), do: nil
+
+  defp body?(conn) do
+    conn.method in ~w(POST PUT PATCH DELETE) or
+      get_req_header(conn, "content-length") != [] or
+      get_req_header(conn, "transfer-encoding") != []
+  end
   # A shared upstream router selects the actor by this header. Only the
   # runtime's own binding may supply it, so a route without one is refused.
   defp target_header(route, opts) do
@@ -679,8 +852,16 @@ defmodule Mesh.StreamProxy do
 
       message when Mint.HTTP.is_connection_message(http, message) ->
         case HTTP.stream(http, message) do
-          {:ok, http, events} -> respond(events, http, conn, transfer)
-          _ -> failed(conn)
+          {:ok, http, events} ->
+            respond(events, http, conn, transfer)
+
+          # The server closed the idle connection and sent no answer.
+          {:error, %{buffer: ""}, %Mint.TransportError{reason: reason}, []}
+          when transfer.reused and transfer.status == nil and reason in @stale ->
+            :stale
+
+          _ ->
+            failed(conn)
         end
     after
       wait -> upload(http, conn, transfer, window)
@@ -744,12 +925,21 @@ defmodule Mesh.StreamProxy do
           conn
           |> prepend_resp_headers(headers)
           |> put_resp_header("content-security-policy", Browser.iframe_csp(transfer.route))
-          |> disable_h2_compression()
+          |> disable_compression()
 
-        if conn.method == "HEAD" or status in [204, 304] do
-          {:respond, conn, status, ""}
-        else
-          respond(rest, http, send_chunked(conn, status), transfer)
+        body = if HTTP.protocol(http) == :http1, do: complete(rest, ref, [])
+
+        cond do
+          conn.method == "HEAD" or status in [204, 304] ->
+            result = {:respond, conn, status, ""}
+            if body, do: {:done, http, result}, else: result
+
+          # Send a response that arrived whole in one write, not in three.
+          body ->
+            {:done, http, {:respond, conn, status, body}}
+
+          true ->
+            respond(rest, http, send_chunked(conn, status), transfer)
         end
 
       {:headers, ^ref, trailers} when conn.state == :chunked ->
@@ -766,7 +956,7 @@ defmodule Mesh.StreamProxy do
         end
 
       {:done, ^ref} ->
-        conn
+        {:done, http, conn}
 
       {:error, ^ref, _} ->
         failed(conn)
@@ -775,6 +965,10 @@ defmodule Mesh.StreamProxy do
         respond(rest, http, conn, transfer)
     end
   end
+
+  defp complete([{:data, ref, data} | rest], ref, body), do: complete(rest, ref, [body | data])
+  defp complete([{:done, ref}], ref, body), do: IO.iodata_to_binary(body)
+  defp complete(_, _, _), do: nil
 
   defp failed(%{state: :unset} = conn), do: {:respond, conn, 502, "upstream failed"}
   defp failed(conn), do: abort(conn)
@@ -795,13 +989,11 @@ defmodule Mesh.StreamProxy do
   defp reset_stream(nil), do: :ok
   defp reset_stream({pid, id}), do: send(pid, {{:send_rst_stream, 8}, id})
 
-  defp disable_h2_compression(%{adapter: {Bandit.Adapter, adapter}} = conn) do
-    if downstream(conn),
-      do: %{conn | adapter: {Bandit.Adapter, %{adapter | content_encoding: nil}}},
-      else: conn
-  end
+  # The body stays as the sandbox sent it.
+  defp disable_compression(%{adapter: {Bandit.Adapter, adapter}} = conn),
+    do: %{conn | adapter: {Bandit.Adapter, %{adapter | content_encoding: nil}}}
 
-  defp disable_h2_compression(conn), do: conn
+  defp disable_compression(conn), do: conn
 
   defp finish_trailers(conn, []), do: conn
 

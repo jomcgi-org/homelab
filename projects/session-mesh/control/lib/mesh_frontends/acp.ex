@@ -283,6 +283,7 @@ defmodule Mesh.Frontend.ACP do
   end
 
   def handle_info({:mesh_route_update, _}, state), do: {:noreply, state}
+  def handle_info({:mesh_route_changed, _}, state), do: {:noreply, state}
   def handle_info({:EXIT, _, _}, state), do: {:noreply, state}
 
   def handle_info({:DOWN, ref, :process, _, _}, state),

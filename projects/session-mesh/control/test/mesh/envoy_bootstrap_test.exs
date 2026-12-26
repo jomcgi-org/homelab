@@ -42,10 +42,22 @@ defmodule Mesh.Ingress.EnvoyBootstrapTest do
 
     assert [control, proxy] = static["clusters"]
     assert control["name"] == "mesh_control" and proxy["name"] == "mesh_stream_proxy"
-    refute control["typed_extension_protocol_options"]
-    protocols = proxy["typed_extension_protocol_options"]["envoy.extensions.upstreams.http.v3.HttpProtocolOptions"]
-    assert %{"http_protocol_options" => %{}, "http2_protocol_options" => %{}} =
-             protocols["use_downstream_protocol_config"]
+
+    options = fn cluster ->
+      cluster["typed_extension_protocol_options"]["envoy.extensions.upstreams.http.v3.HttpProtocolOptions"]
+    end
+
+    assert options.(control)["explicit_http_config"] == %{"http_protocol_options" => %{}}
+
+    assert options.(proxy)["use_downstream_protocol_config"] ==
+             %{"http_protocol_options" => %{}, "http2_protocol_options" => %{}}
+
+    # Bandit closes an idle control connection after 60 seconds. Envoy goes first.
+    for cluster <- [control, proxy] do
+      assert options.(cluster)["common_http_protocol_options"] == %{"idle_timeout" => "30s"}
+      assert [%{"max_connections" => 16_384, "max_requests" => 16_384}] =
+               cluster["circuit_breakers"]["thresholds"]
+    end
 
     for {cluster, port} <- [{control, 9001}, {proxy, 9002}] do
       assert cluster["type"] == "STATIC"

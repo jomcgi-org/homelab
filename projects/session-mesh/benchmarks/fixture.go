@@ -152,7 +152,11 @@ func (f *fixture) server() *http.Server {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
-	return &http.Server{Addr: ":8081", Handler: mux, Protocols: protocols, ReadHeaderTimeout: 5 * time.Second}
+	return &http.Server{
+		Addr: ":8081", Handler: mux, Protocols: protocols, ReadHeaderTimeout: 5 * time.Second,
+		// Longer than the idle limit of each client, so the client closes first.
+		IdleTimeout: 2 * time.Minute,
+	}
 }
 
 func (f *fixture) failOnce(key string) bool {

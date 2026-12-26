@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -109,12 +110,16 @@ func stream(parent context.Context, kind, addr, host string, ready func()) error
 
 type counts struct {
 	opened, live, resets, failed atomic.Int64
+	// The first reset after a stream opened. The later ones mostly repeat it.
+	first atomic.Pointer[string]
 }
 type traffic struct {
 	byProtocol [3]counts
 	wg         sync.WaitGroup
 	stop       context.CancelFunc
 }
+
+func (n *counts) reset(cause string) { n.first.CompareAndSwap(nil, &cause) }
 
 func (t *traffic) live() int {
 	return int(t.byProtocol[0].live.Load() + t.byProtocol[1].live.Load() + t.byProtocol[2].live.Load())
@@ -136,8 +141,9 @@ func (t *traffic) start(c config, routes int) error {
 			first := true
 			for ctx.Err() == nil {
 				up := false
+				var began time.Time
 				err := stream(ctx, protocols[p], addr, host(seed(i%routes)), func() {
-					up = true
+					up, began = true, time.Now()
 					count.live.Add(1)
 					if first {
 						count.opened.Add(1)
@@ -153,6 +159,7 @@ func (t *traffic) start(c config, routes int) error {
 				}
 				if up {
 					count.resets.Add(1)
+					count.reset(fmt.Sprintf("%s after %s: %v", addr, time.Since(began).Round(time.Millisecond), err))
 				} else {
 					count.failed.Add(1)
 				}
@@ -187,5 +194,9 @@ func (t *traffic) finish(r *result) {
 		n := &t.byProtocol[i]
 		r.Protocols[name] = map[string]int64{"opened": n.opened.Load(), "resets": n.resets.Load(), "failed": n.failed.Load()}
 		r.Resets += n.resets.Load()
+		// The report schema stays the same. The cause goes to the Job log.
+		if cause := n.first.Load(); cause != nil {
+			fmt.Fprintf(os.Stderr, "%d routes: first %s reset: %s\n", r.Routes, name, *cause)
+		}
 	}
 }
