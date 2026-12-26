@@ -8,10 +8,10 @@
   </head>
   <body>
     <div class="page console">
-      <header class="head">
+      <header class="console-head">
         <h1>What Bosun remembers</h1>
         {{- if .Servers}}
-        <p class="scope">
+        <p class="console-scope">
           {{- if .IsAdmin}}
           All servers, with all channels. You can read here and change nothing.
           {{- else}}
@@ -51,7 +51,7 @@
         {{- end}}
       </main>
 
-      <footer class="footer">
+      <footer class="console-foot">
         <p>Read from the store on {{.ReadAt}}. Days and times are in UTC.</p>
       </footer>
     </div>

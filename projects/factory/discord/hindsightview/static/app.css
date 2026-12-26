@@ -1,6 +1,6 @@
 /* The style of the memory viewer. The policy of its pages permits no data: image,
    so the marks are files beside this one. */
-/* kit-block:begin base button callout field mark-files motion page part readout row-link rows spec state tabs */
+/* kit-block:begin base button callout console field mark-files motion page part readout row-link rows spec state tabs tools */
 @layer tokens, pieces, grammar;
 /* prettier-ignore */
 @layer tokens {
@@ -430,6 +430,85 @@
     display: flex;
     flex-wrap: wrap;
     gap: calc(var(--u) * 2);
+  }
+  :where(.console-head, .console-foot) {
+    overflow-wrap: break-word;
+  }
+  :where(
+    .console-head,
+    .console-links,
+    .console-links > a,
+    .console-scope,
+    .console-foot,
+    .console-foot > p
+  ) {
+    box-sizing: border-box;
+  }
+  :where(.console-head > h1, .console-head p, .console-foot p) {
+    margin: 0;
+  }
+  :where(.console-head > h1) {
+    text-wrap: balance;
+  }
+  :where(.console-head p, .console-foot p) {
+    text-wrap: pretty;
+  }
+  :where(:is(.console-head, .console-foot) a) {
+    color: inherit;
+    text-decoration-line: underline;
+    text-underline-offset: 3px;
+  }
+  :where(:is(.console-head, .console-foot) a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .console {
+    padding-top: calc(var(--u) * 2);
+  }
+  .console-head {
+    padding-bottom: calc(var(--u) * 4);
+  }
+  .console-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 calc(var(--u) * 4);
+  }
+  .console-links > a {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--tap);
+    min-height: var(--tap);
+  }
+  .console-head > h1 {
+    font: 600 1.75rem / 1.25 var(--font-display);
+  }
+  .console-head > h1:first-child {
+    padding-top: calc(var(--u) * 4);
+  }
+  .console-scope {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: calc(var(--u) * 2);
+    max-width: var(--measure);
+    margin-top: calc(var(--u) * 1);
+  }
+  .console-scope[hidden] {
+    display: none;
+  }
+  .console-foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: calc(var(--u) * 1) calc(var(--u) * 6);
+    margin-top: calc(var(--u) * 6);
+    padding-top: calc(var(--u) * 2);
+    font-size: var(--fact-size);
+    color: var(--ink2);
+  }
+  .console-foot > p {
+    max-width: var(--measure);
   }
   :where(.field) {
     overflow-wrap: break-word;
@@ -1396,6 +1475,103 @@
       display: block;
     }
   }
+  :where(.tools, .tools-hint) {
+    overflow-wrap: break-word;
+  }
+  :where(
+    .tools,
+    .tools-choices,
+    .tools-find,
+    .tools-search,
+    .tools-line,
+    .tools-hint
+  ) {
+    box-sizing: border-box;
+  }
+  :where(.tools-hint) {
+    margin: 0;
+    text-wrap: pretty;
+  }
+  :root:has(.tools) {
+    scroll-padding-top: 9rem;
+  }
+  .tools-hint {
+    padding-block: calc(var(--u) * 3) calc(var(--u) * 1);
+    font-size: var(--fact-size);
+    color: var(--ink2);
+  }
+  .tools,
+  .tools-line {
+    display: contents;
+  }
+  .tools-choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: calc(var(--u) * 3);
+  }
+  .tools-find {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: calc(var(--u) * 1) calc(var(--u) * 2);
+    margin-inline: calc(var(--out) * -1);
+    padding: calc(var(--u) * 2) var(--out) calc(var(--u) * 1.5);
+  }
+  .tools-search {
+    grid-row: 1;
+    grid-column: 1 / -1;
+  }
+  .tools-line > .readout {
+    grid-row: 2;
+  }
+  :is(.tools, .tools-choices, .tools-line > .btn)[hidden] {
+    display: none;
+  }
+  @container page (width < 760px) {
+    .tools-find:has(.btn:not([hidden]) ~ .btn:not([hidden])) .tools-search {
+      grid-column: 1;
+    }
+    .tools-line > .btn:not([hidden]) ~ .btn {
+      grid-row: 1;
+    }
+  }
+  @container page (width >= 760px) {
+    .tools {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: minmax(20rem, 1fr) minmax(0, 36rem);
+      align-items: end;
+      gap: calc(var(--u) * 2) calc(var(--u) * 4);
+      margin-inline: calc(var(--out) * -1);
+      padding: calc(var(--u) * 2) var(--out);
+    }
+    .tools-find {
+      display: contents;
+    }
+    .tools-choices {
+      grid-row: 1;
+      grid-column: 2;
+      grid-template-columns: minmax(0, 1fr) 11rem;
+      gap: calc(var(--u) * 4);
+    }
+    .tools:has(.tools-choices:not([hidden])) .tools-search {
+      grid-column: 1;
+    }
+    .tools-line {
+      grid-row: 2;
+      grid-column: 1 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: calc(var(--u) * 1) calc(var(--u) * 4);
+      min-height: var(--tap);
+    }
+  }
 }
 @layer grammar {
   :root {
@@ -1562,9 +1738,18 @@
   .count {
     font: 400 0.875rem / 1 var(--font-mono);
   }
+  .tools-find {
+    background: var(--ground);
+    border-bottom: var(--rule) solid var(--hairline);
+  }
+  @container page (width >= 760px) {
+    .tools {
+      background: var(--ground);
+      border-bottom: var(--rule) solid var(--hairline);
+    }
+  }
 }
 /* kit-block:end */
-
 /* The rules below have no layer, so they win over the block. */
 
 /* Each display of a class would win over `hidden`. */
@@ -1581,13 +1766,6 @@
   font-size: var(--fact-size);
   color: var(--ink2);
 }
-/* A link alone in its place is a control. */
-.alone {
-  display: inline-flex;
-  align-items: center;
-  min-width: var(--tap);
-  min-height: var(--tap);
-}
 .callout > .btn {
   justify-self: start;
   margin-top: 8px;
@@ -1598,78 +1776,15 @@
     margin-top: 0;
   }
 }
-.footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 24px;
-  padding-top: 8px;
-  font-size: var(--fact-size);
-  color: var(--ink2);
-}
-.footer > p {
-  max-width: var(--measure);
-}
-
-/* Console: the frame of each page. */
-.console {
-  padding-top: 8px;
-}
-.console > .footer {
-  margin-top: 24px;
-}
-/* The tools stay in view, so what gets the focus stops under them. */
-[data-motion] {
-  scroll-padding-top: 9rem;
-}
-
-.head {
-  padding-bottom: 16px;
-}
-.head-links {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 16px;
-}
-.head > h1 {
-  font: 600 1.75rem / 1.25 var(--font-display);
-}
-/* The first page has no links over its title. */
-.head > h1:first-child {
-  padding-top: 16px;
-}
-.scope {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  max-width: var(--measure);
-  margin-top: 4px;
-}
 /* The kit puts the state of a part over a line that the part has. This part has
    only its sentence, so the state stands below it. */
-.scope > :is(.fail, .load) {
+.console-scope > :is(.fail, .load) {
   position: static;
   order: 1;
 }
 /* The sentence itself says that the count did not load. */
-.scope > .load:is(:empty, [data-state="failed"]) {
+.console-scope > .load:is(:empty, [data-state="failed"]) {
   display: none;
-}
-
-/* Each tab is in view on a narrow page, so the row has a second line there. */
-@container page (width < 760px) {
-  .tabs {
-    flex-wrap: wrap;
-  }
-  .tabs > [role="tab"] {
-    padding-inline: 8px;
-  }
-}
-
-.hint {
-  padding-block: 12px 4px;
 }
 
 /* The question tool */
@@ -1681,14 +1796,8 @@
   padding-top: 16px;
 }
 .ask {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
   max-width: var(--measure);
   padding-block: 12px;
-}
-.ask > .field {
-  flex: 1;
 }
 /* "Loading" and "Did not load" stand in the place of the line, which is not in
    view then. An age stands under the line. */
@@ -1698,124 +1807,6 @@
   &:is([data-state="loading"], [data-state="failed"]) {
     margin-top: calc(-1lh - 8px);
   }
-}
-.section > .readout {
-  margin-bottom: 8px;
-}
-
-/* Tools. On a phone the field and the line of the list stay in view, and the
-   choices scroll away. On a wide page all of them stay. */
-.tools {
-  display: contents;
-}
-.choices {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.choices select {
-  text-overflow: ellipsis;
-}
-.find {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 8px;
-  margin-inline: calc(var(--out) * -1);
-  padding: 8px var(--out) 6px;
-  background: var(--ground);
-  border-bottom: var(--rule) solid var(--hairline);
-}
-#search-form {
-  grid-row: 1;
-  grid-column: 1 / -1;
-  display: flex;
-  gap: 8px;
-}
-#search-form > .field {
-  flex: 1;
-}
-.line {
-  display: contents;
-}
-.readout {
-  grid-row: 2;
-  min-height: 1lh;
-  font-variant-numeric: tabular-nums;
-}
-/* The room of the line has an end, because a search can have 200 letters. */
-@container page (width < 760px) {
-  .readout {
-    max-height: 3lh;
-    overflow-y: auto;
-    font-size: var(--fact-size);
-    line-height: 1.35;
-  }
-  /* Two buttons beside the line would leave it no room. */
-  .find:has(#further:not([hidden])):has(#all-memories:not([hidden])) {
-    #search-form {
-      grid-column: 1;
-    }
-    #all-memories {
-      grid-row: 1;
-    }
-  }
-}
-@container page (width >= 760px) {
-  .tools {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    display: grid;
-    grid-template-columns: minmax(20rem, 1fr) minmax(0, 36rem);
-    align-items: end;
-    gap: 8px 16px;
-    margin-inline: calc(var(--out) * -1);
-    padding: 8px var(--out);
-    background: var(--ground);
-    border-bottom: var(--rule) solid var(--hairline);
-  }
-  .find {
-    display: contents;
-  }
-  /* The field comes first here, as in the reading order of the line. */
-  .choices {
-    grid-row: 1;
-    grid-column: 2;
-    grid-template-columns: minmax(0, 1fr) 11rem;
-    gap: 16px;
-  }
-  .tools:has(.choices:not([hidden])) #search-form {
-    grid-column: 1;
-  }
-  .line {
-    grid-row: 2;
-    grid-column: 1 / -1;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 16px;
-    min-height: var(--tap);
-  }
-}
-.field > input::placeholder {
-  color: var(--ink2);
-  opacity: 1;
-}
-/* The browser draws this mark with its own hue. */
-.field > input::-webkit-search-cancel-button {
-  filter: grayscale(1);
-}
-
-/* Lists */
-#lists .section {
-  margin-top: 16px;
-}
-#lists .section-head {
-  margin-bottom: 8px;
 }
 /* The title and the room for a state fill a page of 320 px, so the number of
    the sheet would give it a sideways scroll. */

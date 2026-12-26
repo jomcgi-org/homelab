@@ -732,7 +732,7 @@ test("a phone shows the field and a row, and keeps the field in view", async (t)
       });
   const stays = async (page) => {
     await page.evaluate(() => scrollTo(0, 1500));
-    const { top, height } = await box(page, ".find");
+    const { top, height } = await box(page, ".tools-find");
     assert.equal(top, 0);
     assert.ok(height <= 120, `${height} px`);
   };
@@ -752,7 +752,7 @@ test("a phone shows the field and a row, and keeps the field in view", async (t)
   for (const name of ["Look further", "All memories"])
     assert.ok(await more.getByRole("button", { name }).isVisible());
   // One row gives nothing to scroll.
-  assert.ok((await box(more, ".find")).height <= 120);
+  assert.ok((await box(more, ".tools-find")).height <= 120);
 });
 
 test("the browser refuses nothing of a page", async (t) => {
