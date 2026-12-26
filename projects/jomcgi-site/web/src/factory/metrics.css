@@ -1,0 +1,85 @@
+/* Metrics is a story page. The parts of the React package have the look of the
+ * kit, so this file places them in the site and styles only what is not a
+ * part. */
+.metrics {
+  container: page / inline-size;
+  /* The page has a gutter of its own, so it takes the one of the site. */
+  margin-inline: -1rem;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+@media (min-width: 40.01rem) {
+  .metrics {
+    margin-inline: -1.5rem;
+  }
+}
+/* With room at the sides, its text starts on the edge of the navigation. */
+@media (min-width: 75rem) {
+  .metrics {
+    margin-inline: -2rem;
+  }
+}
+/* The rules of the site and of page.css have no cascade layer, so they win
+ * over the kit. On the elements of the parts they step back here. */
+.factory
+  .metrics
+  :is(header, section, footer, h1, h2, p, a, dl, dt, dd, em, time),
+.factory .metrics :is(figure, figcaption, :is(section, figure, dl) > div) {
+  all: revert-layer;
+}
+
+/* Astryx sets a paragraph at 14 px. The words of a section are for reading. */
+.factory .metrics section p:not([class]) {
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+/* The name of a chapter takes the focus after a jump to it. */
+.factory .metrics .metrics-chapter {
+  display: inline-block;
+  outline: none;
+  scroll-margin-top: 5rem;
+}
+/* The key numbers follow the claim of the page. */
+.factory .metrics .metrics-keys {
+  margin-top: 1.25rem;
+}
+/* The way to a chapter: 44 px for a finger, in the place of its word. */
+.factory .metrics .metrics-jump {
+  display: inline-block;
+  margin: -12px -7px;
+  padding: 12px 7px;
+}
+/* The line of comment of a chapter, under the claim that it is about. */
+.factory .metrics .metrics-comment {
+  display: block;
+  margin-top: 0.5rem;
+  font: italic 400 1rem/1.45 var(--font-family-heading);
+  color: var(--color-text-secondary);
+  text-wrap: pretty;
+}
+/* A measure without data says so, and takes no room from the others. */
+.factory .metrics .metrics-none {
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+}
+/* The numbers stand beside the chart of their row. The column is a container of
+ * its own, so they take their narrow layout, a list, also on a wide page. */
+.factory .metrics .metrics-side {
+  container: page / inline-size;
+  display: grid;
+  gap: 1rem;
+  grid-row: span 3;
+  align-content: center;
+}
+.factory .metrics .metrics-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
+}
+.factory .metrics .metrics-more a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+}

@@ -438,7 +438,7 @@ export function formatDate(value: string): string {
 }
 const week = 7 * 86_400_000;
 /** The time at which the date at the end of a label starts, or NaN. */
-function labelTime(label = ""): number {
+export function labelTime(label = ""): number {
   const date = /(\d{4}-\d{2}-\d{2})$/.exec(label)?.[1];
   return date ? Date.parse(`${date}T00:00:00Z`) : NaN;
 }
@@ -498,12 +498,12 @@ export type Measure = { label: string; value: number | null };
 /** A bin's label and the value that is too large for it. */
 type Bins = readonly (readonly [string, number])[];
 const hourBins: Bins = [
-  ["Under 6 h", 6],
+  ["<6 h", 6],
   ["6–12 h", 12],
   ["12–24 h", 24],
   ["1–2 d", 48],
   ["2–4 d", 96],
-  ["Over 4 d", Infinity],
+  ["4 d+", Infinity],
 ];
 /** Short labels: each one has its place under a column on a phone. */
 const tokenBins: Bins = [
@@ -611,7 +611,7 @@ export function cacheSentence(points: readonly Tally[], now = "") {
     : undefined;
 }
 /** The publisher's label for the runs whose model it does not know. */
-const unknownModel = "Not recorded";
+export const unknownModel = "Not recorded";
 export function modelSentence(points: readonly Tally[]) {
   const total = points.reduce((sum, { value }) => sum + value, 0);
   const lead = points.find(({ label }) => label !== unknownModel);
