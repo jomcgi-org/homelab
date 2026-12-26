@@ -271,7 +271,8 @@ Add the form to the table in `src/pieces/chart.css`, and a hard table to
 A reader puts a finger, a mouse or the arrow keys on a chart and gets the numbers
 of that row. They are the texts of the cells of its table, and a series has the
 text of its column head. An author writes nothing for it. A table with bars and
-a meter have no touch.
+a meter have no touch. A chart that a React app draws gives the same answer
+([The answer](../react/README.md#the-answer)).
 
 | Form | Finger, pen or mouse | Keys | The answer |
 | --- | --- | --- | --- |

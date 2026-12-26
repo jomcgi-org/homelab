@@ -18,7 +18,8 @@
   margin: 0;
 }
 
-.chart-plot {
+/* The script gives a plot its tabindex when the plot can answer. */
+.chart-plot[tabindex] {
   /* A finger that goes up or down scrolls the page, and two fingers zoom it. */
   touch-action: pan-y pinch-zoom;
   -webkit-tap-highlight-color: transparent;
@@ -37,11 +38,18 @@
 .hair {
   pointer-events: none;
 }
-.chart[data-scrub] :is(.bar, .point):not([data-own]) {
+/* An app names the marks of its own drawing with data-mark. */
+.chart[data-scrub]
+  :is(
+    .bar,
+    .point,
+    [data-mark="column"],
+    [data-mark="row"],
+    [data-mark="point"]
+  ):not([data-own]) {
   opacity: 0.35;
 }
-.chart-text > [data-under],
-.chart-front > .leader[data-under] {
+.chart[data-scrub] [data-under] {
   visibility: hidden;
 }
 .chart-status {
