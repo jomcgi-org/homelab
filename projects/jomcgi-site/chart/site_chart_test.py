@@ -124,6 +124,9 @@ def test_refresh_cronjob_runs_the_deploy_command_on_a_schedule():
     cron = rendered["CronJob/jomcgi-site-refresh"]
     assert cron["spec"]["schedule"] == "*/30 * * * *"
     assert cron["spec"]["concurrencyPolicy"] == "Forbid"
+    # A failed refresh waits for the next run of the schedule.
+    assert cron["spec"]["jobTemplate"]["spec"]["backoffLimit"] == 0
+    assert rendered["Job/jomcgi-site-deploy"]["spec"]["backoffLimit"] == 1
     # Not a hook: it runs on its schedule, not on syncs.
     assert "argocd.argoproj.io/hook" not in cron["metadata"].get("annotations", {})
     container = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
@@ -180,9 +183,16 @@ def test_release_marker_changes_with_the_chart_and_the_image():
     }
 
 
+@pytest.mark.parametrize(
+    "extra, host",
+    [
+        ((), "next.jomcgi.dev"),
+        (("--set", "stage=prod,edge.enabled=true"), "jomcgi.dev"),
+    ],
+)
 @pytest.mark.parametrize("workload", ["jomcgi-site-deploy", "jomcgi-site-refresh"])
-def test_deploy_egress(workload):
-    policy = docs(render())[f"CiliumNetworkPolicy/{workload}"]["spec"]
+def test_deploy_egress(workload, extra, host):
+    policy = docs(render(*extra))[f"CiliumNetworkPolicy/{workload}"]["spec"]
     assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
     assert policy.get("ingress", []) == []
     https = {"toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}]}
@@ -197,6 +207,8 @@ def test_deploy_egress(workload):
             **https,
         },
         {"toFQDNs": [{"matchName": "factory-data.jomcgi.dev"}], **https},
+        # The live site of the stage, for the last good Factory snapshot.
+        {"toFQDNs": [{"matchName": host}], **https},
     ]
 
 

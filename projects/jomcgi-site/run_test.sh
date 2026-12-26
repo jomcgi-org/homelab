@@ -25,6 +25,8 @@ if [[ -n "${SNAPSHOT_IGNORE_TERM:-}" ]]; then trap '' TERM; fi
 sleep "${SNAPSHOT_SLEEP:-0}"
 mkdir -p "$1/stars" && echo '{"asOf":"x"}' >"$1/stars/latest.json"
 echo "snapshot $1" >>"$CALLS"
+echo "$SITE_ORIGIN" >"$CALLS.origin"
+exit "${SNAPSHOT_EXIT:-0}"
 STUB
 cat >"$work/bin/wrangler" <<'STUB'
 #!/usr/bin/env bash
@@ -223,6 +225,42 @@ grep -q "^$F_PROD$" < <(tail -n1 "$work/calls") || {
 	cat "$work/calls"
 	exit 1
 }
+
+# 6e. New Factory data does not fit the build (20): both modes deploy the copy
+#     once. Then a refresh fails with that code, and a sync ends as usual.
+for mode in refresh sync; do
+	reset
+	status=0
+	run env STAGE=prod MODE="$mode" SNAPSHOT_EXIT=20 2>/dev/null >"$work/out" || status=$?
+	want=0
+	[[ "$mode" == sync ]] || want=20
+	((status == want)) || {
+		echo "$mode: expected exit $want after a misfit, got $status"
+		exit 1
+	}
+	[[ "$(grep -c "^$D --env prod $M$" "$work/calls")" == 1 ]] || {
+		echo "$mode: a misfit should deploy the copy once"
+		cat "$work/calls"
+		exit 1
+	}
+	[[ "$(cat "$work/calls.origin")" == https://jomcgi.dev ]]
+done
+grep -q "^confirmed: " "$work/out" || {
+	echo "sync: a misfit should still confirm its release"
+	exit 1
+}
+# Another code of the snapshot, such as a failed read of the site in a refresh,
+# stops the run before the deploy.
+reset
+if run env STAGE=dev MODE=refresh SNAPSHOT_EXIT=1 2>/dev/null; then
+	echo "a failed snapshot should fail the refresh"
+	exit 1
+fi
+! grep -q wrangler "$work/calls" || {
+	echo "deployed after a failed snapshot"
+	exit 1
+}
+[[ "$(cat "$work/calls.origin")" == https://next.jomcgi.dev ]]
 
 # 7. A bad stage, mode or window stops before any step.
 for args in "STAGE= MODE=sync" "STAGE=staging MODE=sync" "STAGE=dev MODE=" "STAGE=dev MODE=other" "STAGE=dev MODE=sync SYNC_WINDOW=3"; do

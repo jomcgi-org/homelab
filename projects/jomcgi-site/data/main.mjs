@@ -2,7 +2,12 @@
 // run.sh. It always runs; snapshot.mjs and fence.mjs hold the logic the tests
 // import.
 //   snapshot <output directory>
-//     Env: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (read-only R2 token).
+//     Env: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (read-only R2 token),
+//     SITE_ORIGIN (the live site of this stage), MODE (sync or refresh).
+//     Exits 20 when the output is complete, but a new Factory object did not
+//     fit the schema of this build. run.sh deploys the output, and then a
+//     refresh fails. A sync can always deploy, so it needs no answer of the
+//     live site.
 //   snapshot fence-check
 //     Env: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, WORKER, RELEASE.
 //     Exits 0 when the live deployment is this release, 10 when it is
@@ -44,5 +49,15 @@ const get = r2Getter(sources.endpoint, {
   accessKeyId: need("R2_ACCESS_KEY_ID"),
   secretAccessKey: need("R2_SECRET_ACCESS_KEY"),
 });
-for (const line of await snapshot(sources, get, out)) console.log(line);
+let misfit = false;
+const log = await snapshot(sources, get, out, undefined, undefined, {
+  site: need("SITE_ORIGIN"),
+  siteOptional: process.env.MODE === "sync",
+  onMisfit: (line) => {
+    misfit = true;
+    console.error(line);
+  },
+});
+for (const line of log) console.log(line);
 await publishHikesSummary(out);
+if (misfit) process.exitCode = 20;

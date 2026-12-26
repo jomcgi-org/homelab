@@ -6,10 +6,11 @@
 // origin, so pages need no CORS and requests cost nothing.
 // main.mjs runs it; this module only exports, so tests import it safely.
 import { createHash, createHmac } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { validate } from "../../factory-storyboard/schema/validate.ts";
 import { join, posix } from "node:path";
 
+import { brokenRule } from "./broken-rule.mjs";
 import {
   dropTripPages,
   parallel,
@@ -75,13 +76,56 @@ export function r2Getter(endpoint, credentials, fetchImpl = fetch) {
   };
 }
 
-/** Writes every section's files and latest.json under `out`. Returns the log. */
+// The site may show an earlier storyboard for this long. A text that changed
+// inside an object that keeps its name can stay for that time.
+const KEEP_MS = 24 * 60 * 60 * 1000;
+
+/** The JSON value of `body`, or undefined. */
+function parsed(body) {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The count of the names of the manifest `old` that `fresh` lacks. */
+function namesGone(old, fresh) {
+  let gone = 0;
+  for (const index of ["goals", "issues", "sessions"])
+    for (const name of Object.keys(old[index]))
+      if (!Object.hasOwn(fresh[index], name)) gone++;
+  return gone;
+}
+
+/** One line about the objects that this build cannot read. It names kinds,
+ * counts and a rule of the schema, and no value of an object. */
+function misfitLine(section, { size, misfits }, outcome) {
+  const counts = {};
+  for (const { kind } of misfits) counts[kind] = (counts[kind] ?? 0) + 1;
+  const kinds = Object.entries(counts).map(([kind, n]) => `${kind} ${n}`);
+  return (
+    `${section}: ${misfits.length} of ${size} new objects do not fit the ` +
+    `schema of this build (${kinds.join(", ")}), first rule ` +
+    `${misfits[0].rule}: ${outcome}`
+  );
+}
+
+/**
+ * Writes every section's files and latest.json under `out`. Returns the log.
+ * `site` is the origin of the live site. When a new storyboard object does not
+ * fit the schema of this build, the storyboard that `site` serves goes into
+ * `out` instead, unless a rule of the table in README.md "Kept Factory story"
+ * forbids it. `onMisfit` gets one line for the log. A failed read of `site`
+ * throws, or copies the new storyboard when `siteOptional` is true.
+ */
 export async function snapshot(
   sources,
   get,
   out,
   now = new Date(),
   fetchImpl = fetch,
+  { site, siteOptional = false, onMisfit = () => {} } = {},
 ) {
   const log = [];
   for (const [section, config] of Object.entries(sources.sections)) {
@@ -213,7 +257,8 @@ export async function snapshot(
           failure = error.cause ?? error;
         }
         const message = `GET ${location}, attempt ${attempt}: ${failure}`;
-        if (!transient || attempt === 3) throw new Error(message);
+        if (!transient || attempt === 3)
+          throw Object.assign(new Error(message), { status: failure });
         console.error(message);
         await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
       }
@@ -222,27 +267,96 @@ export async function snapshot(
     const manifest = JSON.parse(body);
     if (!validate("manifest", manifest))
       throw new Error("Invalid storyboard manifest");
-    const paths = new Set([manifest.story]);
-    for (const refs of [manifest.goals, manifest.issues, manifest.sessions]) {
-      if (!refs || typeof refs !== "object" || Array.isArray(refs))
-        throw new Error("Invalid manifest index");
-      for (const path of Object.values(refs)) paths.add(path);
-    }
+    const rules = new Map();
+    const written = new Set();
     await mkdir(join(out, section, "objects"), { recursive: true });
-    // One read at a time overran the refresh budget (run.sh REFRESH_BUDGET).
-    await parallel(paths, async (path) => {
-      if (
-        typeof path !== "string" ||
-        !/^objects\/[a-f0-9]{64}\.json$/.test(path)
-      )
-        throw new Error("Invalid object path");
-      const object = await read(new URL(path, url).href);
-      if (path !== `objects/${sha256(object)}.json`)
-        throw new Error("Object digest mismatch");
-      await writeFile(join(out, section, path), object);
-    });
-    await writeFile(join(out, section, "manifest.json"), body);
-    log.push(`${section}: copied ${paths.size} objects`);
+    /** Copies the objects of one manifest, and checks each against the schema. */
+    const copySet = async (base, { story, goals, issues, sessions }) => {
+      const refs = new Map([[`story ${story}`, ["story", story]]]);
+      for (const [kind, index] of Object.entries({
+        goal: goals,
+        issue: issues,
+        session: sessions,
+      })) {
+        if (!index || typeof index !== "object" || Array.isArray(index))
+          throw new Error("Invalid manifest index");
+        for (const path of Object.values(index))
+          refs.set(`${kind} ${path}`, [kind, path]);
+      }
+      const copy = async (ref, kind, path) => {
+        if (
+          typeof path !== "string" ||
+          !/^objects\/[a-f0-9]{64}\.json$/.test(path)
+        )
+          throw new Error("Invalid object path");
+        const object = await read(new URL(path, base).href);
+        if (path !== `objects/${sha256(object)}.json`)
+          throw new Error("Object digest mismatch");
+        written.add(path);
+        await writeFile(join(out, section, path), object);
+        rules.set(ref, brokenRule(kind, object));
+      };
+      // One read at a time overran the refresh budget (run.sh REFRESH_BUDGET).
+      // A run can go on after a fault, so no copy may write after this returns.
+      const faults = [];
+      await parallel(refs, async ([ref, [kind, path]]) => {
+        // Two sets share most of their objects, so read those only once.
+        if (faults.length || rules.has(ref)) return;
+        await copy(ref, kind, path).catch((fault) => faults.push(fault));
+      });
+      if (faults.length) throw faults[0];
+      const misfits = [];
+      for (const [ref, [kind]] of refs)
+        if (rules.get(ref)) misfits.push({ kind, rule: rules.get(ref) });
+      const paths = new Set([...refs.values()].map(([, path]) => path));
+      return { size: refs.size, paths, misfits };
+    };
+    /** The set that the site serves if the release may keep it, and what the
+     * log says about it. The cheap rules come before the reads of objects. */
+    const siteSet = async () => {
+      const unread = "the site has no snapshot that this build can read";
+      if (!site) return { outcome: unread };
+      const base = `${site}/data/${section}/manifest.json`;
+      let live;
+      try {
+        live = await read(base);
+      } catch (error) {
+        if (error.status === 404) return { outcome: unread };
+        throw error;
+      }
+      const index = parsed(live);
+      if (!validate("manifest", index)) return { outcome: unread };
+      const gone = namesGone(index, manifest);
+      if (gone)
+        return {
+          outcome: `the new manifest lacks names that the site has (${gone})`,
+        };
+      if (!(now - Date.parse(index.generatedAt) <= KEEP_MS))
+        return {
+          outcome: "the snapshot that the site has is over 24 hours old",
+        };
+      const { paths, misfits } = await copySet(base, index);
+      return misfits.length
+        ? { outcome: unread }
+        : { kept: { body: live, paths } };
+    };
+    const next = await copySet(url, manifest);
+    let kept;
+    if (next.misfits.length) {
+      const result = await siteSet().catch((error) => {
+        if (!siteOptional) throw error;
+        return { outcome: "the read of the snapshot that the site has failed" };
+      });
+      kept = result.kept;
+      const outcome = kept
+        ? "kept the snapshot that the site has"
+        : `${result.outcome}, so copied the new one`;
+      onMisfit(misfitLine(section, next, outcome));
+    } else log.push(`${section}: copied ${next.size} objects`);
+    const { paths } = kept ?? next;
+    for (const path of written)
+      if (!paths.has(path)) await rm(join(out, section, path), { force: true });
+    await writeFile(join(out, section, "manifest.json"), kept?.body ?? body);
   }
   return log;
 }
