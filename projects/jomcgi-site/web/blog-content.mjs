@@ -30,25 +30,16 @@ const figureFiles = {
   published: "Published",
 };
 
-// Map the original sheet palette to the site palette. Local colour aliases are
-// expanded here; every output colour is a checked palette.css token.
+// Map the names of the original sheet to the site palette. A figure names the
+// data tokens itself, so every output colour is a checked palette.css token.
 export const tokens = {
   ink: "color-text-primary",
   "ink-2": "color-text-secondary",
-  "ink-3": "color-text-secondary",
   sheet: "color-background-surface",
   band: "color-background-muted",
   line: "color-border",
-  stroke: "color-border-emphasized",
-  "accent-ink": "color-text-accent",
   "font-ui": "font-family-body",
   "font-code": "font-family-code",
-  "tone-gpu": "color-text-accent",
-  "tone-ram": "color-blog-success",
-  "tone-disk": "color-blog-warning",
-  "tone-cache": "color-text-secondary",
-  "tone-hot": "color-text-accent",
-  "replay-warm": "color-blog-warning",
 };
 export function palette(css) {
   return css.replace(/var\(--([\w-]+)\)/g, (whole, name) =>
@@ -66,14 +57,7 @@ function figureModule(file) {
     generate: "server",
     css: "external",
   });
-  let css = result.css?.code ?? "";
-  // The figures use --t only as an alias selected by their tier class.
-  css = css
-    .replace(/--t:\s*var\(--([\w-]+)\);?/g, "color:var(--$1);")
-    .replace(/var\(--t\)/g, "currentColor");
-  css = css.replace(/var\(--axis-size\)/g, "12px");
-  css = css.replace(/color-mix\([^;]+\)/g, "var(--color-background-muted)");
-  styles.add(palette(css));
+  styles.add(palette(result.css?.code ?? ""));
   const code = result.js.code.replace(
     /from\s+(["\x27])([^"\x27]+)\1/g,
     (_whole, _quote, specifier) => {
@@ -95,8 +79,7 @@ function externalizeStyles(html) {
   return html.replace(
     /<([a-z][^>]*?)\sstyle="([^"]*)"([^>]*)>/g,
     (_whole, before, style, after) => {
-      style = style.replace(/--axis-size:\s*([^;]+)/g, "font-size:$1");
-      if (!/^(?:(?:width|left|font-size):[\d.e%px\s+-]+;?)+$/.test(style))
+      if (!/^(?:(?:width|left|top|bottom):[\d.e%px\s+-]+;?)+$/.test(style))
         throw new Error(`Unexpected figure style: ${style}`);
       const name = `figure-${hash(style)}`;
       styles.add(`.${name}{${style}}`);

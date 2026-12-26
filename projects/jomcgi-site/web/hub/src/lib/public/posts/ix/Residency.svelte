@@ -8,43 +8,42 @@
 
 <Fig title="Bandwidth constraints for expert tiers">
   <svg
-    viewBox="0 0 480 300"
     role="img"
     aria-label={expertPaths.map((p) => `${p.label}: ${p.cost}`).join("; ")}
   >
-    <g class="tier gpu">
-      <rect x="20" y="16" width="440" height="70" />
-      <text x="34" y="40" class="title">VRAM · 24 GB</text>
-      <text x="34" y="64">dense weights · state · hot experts</text>
+    <g class="tier">
+      <rect x="0" y="1" width="100%" height="64" />
+      <text x="0" dx="12" y="27" class="title">VRAM · 24 GB</text>
+      <text x="0" dx="12" y="50">dense weights · state · hot experts</text>
     </g>
-    <g class="tier ram">
-      <rect x="20" y="128" width="200" height="60" />
-      <text x="34" y="152" class="title">PINNED RAM</text>
-      <text x="34" y="174">warm experts</text>
+    <g class="tier">
+      <rect x="0" y="119" width="45%" height="64" />
+      <text x="0" dx="12" y="145" class="title">PINNED RAM</text>
+      <text x="0" dx="12" y="168">warm experts</text>
     </g>
-    <g class="tier cache">
-      <rect x="280" y="128" width="180" height="60" />
-      <text x="294" y="152" class="title">CPU · 8 cores</text>
-      <text x="294" y="174">computes host hits</text>
+    <g class="tier">
+      <rect x="55%" y="119" width="45%" height="64" />
+      <text x="55%" dx="12" y="145" class="title">CPU · 8 cores</text>
+      <text x="55%" dx="12" y="168">computes host hits</text>
     </g>
-    <g class="tier disk">
-      <rect x="20" y="230" width="200" height="60" />
-      <text x="34" y="254" class="title">NVMe</text>
-      <text x="34" y="276">every expert</text>
+    <g class="tier">
+      <rect x="0" y="237" width="45%" height="64" />
+      <text x="0" dx="12" y="263" class="title">NVMe</text>
+      <text x="0" dx="12" y="286">every expert</text>
     </g>
 
     <g class="wires">
-      <path d="M105,230 V188" />
-      <path d="M105,128 V86" />
-      <path d="M220,158 H280" />
-      <path d="M370,128 V86" />
+      <line x1="6%" x2="6%" y1="237" y2="183" />
+      <line x1="6%" x2="6%" y1="119" y2="65" />
+      <line x1="45%" x2="55%" y1="151" y2="151" />
+      <line x1="61%" x2="61%" y1="119" y2="65" />
     </g>
-    <text x="115" y="104" class="wire-label">copy 2.7 MB</text>
-    <text x="115" y="119" class="wire-cost">{at.copy.cost}</text>
-    <text x="115" y="206" class="wire-label">direct read</text>
-    <text x="115" y="221" class="wire-cost">~0.45 ms, illustrative</text>
-    <text x="380" y="104" class="wire-label">10 KB row</text>
-    <text x="380" y="119" class="wire-cost">{at.cpu.cost}</text>
+    <text x="6%" dx="10" y="88" class="wire-label">copy 2.7 MB</text>
+    <text x="6%" dx="10" y="106" class="wire-cost">{at.copy.cost}</text>
+    <text x="6%" dx="10" y="206" class="wire-label">direct read</text>
+    <text x="6%" dx="10" y="224" class="wire-cost">~0.45 ms, illustrative</text>
+    <text x="61%" dx="10" y="88" class="wire-label">10 KB row</text>
+    <text x="61%" dx="10" y="106" class="wire-cost">{at.cpu.cost}</text>
   </svg>
 
   <div class="ladder">
@@ -71,80 +70,57 @@
 </Fig>
 
 <style>
+  /* No viewBox: a box takes a share of the width, and a label its own size. */
   svg {
     display: block;
     width: 100%;
-    max-width: 30rem;
-    height: auto;
-    font-family: var(--font-code);
+    max-width: 36rem;
+    height: 302px;
+    overflow: visible;
+    font: 0.875rem var(--font-ui);
   }
   .tier rect {
     fill: none;
-    stroke: var(--t);
+    stroke: var(--ink);
     stroke-width: 1.5;
   }
-  .tier text {
+  text {
     fill: var(--ink);
-    font-size: 15px;
   }
-  .tier .title {
-    fill: var(--t);
+  .title,
+  .wire-cost {
     font-weight: 600;
   }
-  .gpu {
-    --t: var(--tone-gpu);
-  }
-  .ram {
-    --t: var(--tone-ram);
-  }
-  .cache {
-    --t: var(--tone-cache);
-  }
-  .disk {
-    --t: var(--tone-disk);
-  }
-  .wires path {
-    fill: none;
+  .wires line {
     stroke: var(--ink);
     stroke-width: 2;
   }
   .wire-label {
     fill: var(--ink-2);
-    font-size: 13px;
-  }
-  .wire-cost {
-    fill: var(--ink);
-    font-size: 13px;
-    font-weight: 600;
   }
   .ladder {
     display: grid;
     gap: 0.5rem;
-    margin-top: 1rem;
+    margin-top: 1.5rem;
   }
   .rung {
     display: grid;
-    grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr) 4.5rem;
+    grid-template-columns: 11rem minmax(0, 1fr) 4rem;
     gap: 0.75rem;
     align-items: center;
     color: var(--ink);
-    font: 0.7rem var(--font-code);
-  }
-  .post-bar {
-    height: 0.6rem;
-    background: var(--band);
+    font: 0.875rem / 1.35 var(--font-ui);
   }
   .post-bar i {
     display: block;
-    height: 100%;
-    background: var(--ink-3);
+    box-sizing: border-box;
+    height: 0.75rem;
+    background: var(--color-context);
   }
+  /* A hollow bar is arithmetic, not a measurement. */
   .post-bar i.illustrative {
-    background: repeating-linear-gradient(
-      135deg,
-      var(--ink-3) 0 3px,
-      transparent 3px 6px
-    );
+    border: 1.5px solid var(--color-context);
+    background: none;
   }
   .post-value {
     text-align: right;
@@ -152,7 +128,7 @@
   }
   @media (max-width: 600px) {
     .rung {
-      grid-template-columns: 7.5rem minmax(0, 1fr) 3.75rem;
+      grid-template-columns: 8.5rem minmax(0, 1fr) 3.25rem;
       gap: 0.5rem;
     }
   }

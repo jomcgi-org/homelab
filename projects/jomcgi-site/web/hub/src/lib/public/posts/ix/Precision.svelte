@@ -59,12 +59,13 @@
   .post-grid {
     display: grid;
     grid-template-columns: minmax(9rem, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
-    column-gap: 0.75rem;
-    font: 0.7rem var(--font-code);
+    column-gap: 1.25rem;
+    font: 0.875rem / 1.4 var(--font-ui);
   }
   .head {
     padding-bottom: 0.35rem;
-    color: var(--ink-2);
+    color: var(--ink);
+    font-weight: 600;
   }
   .post-row {
     display: grid;
@@ -78,7 +79,7 @@
   .name {
     display: flex;
     flex-direction: column;
-    gap: 0.15rem;
+    gap: 0.1rem;
     min-width: 0;
   }
   .name b {
@@ -88,16 +89,14 @@
     padding: 0;
     background: none;
     color: var(--ink-2);
-    font: inherit;
+    font: 0.875rem / 1.4 var(--font-code);
     overflow-wrap: anywhere;
   }
   .status {
-    color: var(--ink-3);
+    color: var(--ink-2);
   }
   .changes {
-    margin-top: 0.2rem;
     color: var(--ink-2);
-    font: 0.78rem / 1.4 var(--font-ui);
   }
   .default .status {
     color: var(--ink);
@@ -110,39 +109,36 @@
   }
   .post-bar {
     display: block;
-    height: 0.55rem;
-    margin-top: 0.2rem;
-    background: var(--band);
+    height: 0.75rem;
+    margin-top: 0.25rem;
   }
   .post-bar i {
     display: block;
+    box-sizing: border-box;
     height: 100%;
   }
   .speed {
-    background: var(--tone-gpu);
+    background: var(--data-focal);
   }
   .drift {
-    background: var(--tone-disk);
+    background: var(--data-comparison);
   }
+  /* A hollow bar has no measured length. */
   .drift.noise {
     width: 4%;
-    background: repeating-linear-gradient(
-      135deg,
-      var(--tone-disk) 0 2px,
-      transparent 2px 4px
-    );
+    border: 1.5px solid var(--data-comparison);
+    background: none;
   }
   .val {
-    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
   }
   .detail {
     color: var(--ink-2);
-    font: 0.78rem / 1.4 var(--font-ui);
   }
   @media (max-width: 600px) {
     .post-grid {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      column-gap: 0.5rem;
+      column-gap: 0.75rem;
     }
     .head:first-child {
       display: none;

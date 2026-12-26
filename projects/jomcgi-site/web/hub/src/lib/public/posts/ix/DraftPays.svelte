@@ -12,24 +12,17 @@
     lookupOutcome,
   } from "./data-draft-pays.js";
 
-  // Drawn at 1:1 pixels once the page measures it; 640 until then.
-  let width = $state(640);
-  const VBW = $derived(Math.max(300, Math.round(width)));
-  const H = 246;
-  const L = 40,
-    R = 12,
-    T = 44,
-    B = 34;
+  // One unit of the drawing is one kept token across and one tok/s down.
   const YMAX = 80;
-  const x = (k) => L + (k / DRAFT_TOKENS) * (VBW - L - R);
-  const y = (r) => T + (1 - r / YMAX) * (H - T - B);
+  const y = (r) => YMAX - r;
+  const left = (k) => `left:${(k / DRAFT_TOKENS) * 100}%`;
+  const top = (r) => `top:${(y(r) / YMAX) * 100}%`;
+  const bottom = (r) => `bottom:${(r / YMAX) * 100}%`;
   const ks = Array.from({ length: DRAFT_TOKENS + 1 }, (_, i) => i);
-  const band = $derived(
-    [
-      ...ks.map((k) => `${x(k)},${y(draftRate(k).high)}`),
-      ...ks.toReversed().map((k) => `${x(k)},${y(draftRate(k).low)}`),
-    ].join(" "),
-  );
+  const band = [
+    ...ks.map((k) => `${k},${y(draftRate(k).high)}`),
+    ...ks.toReversed().map((k) => `${k},${y(draftRate(k).low)}`),
+  ].join(" ");
   // Prompt lookup on file edits keeps 92–95% of its 7-token drafts.
   const lookup = {
     low: lookupKept.low * DRAFT_TOKENS,
@@ -41,72 +34,59 @@
 </script>
 
 <Fig title="When does checking a 7-token draft pay?">
-  <div class="plot" bind:clientWidth={width}>
-    <svg
-      viewBox={`0 0 ${VBW} ${H}`}
-      role="img"
-      aria-label={`Tokens per second against draft tokens kept. A draft step beats ${r0(ONE_TOKEN_RATE)} tok/s once it keeps ${breakEven.low.toFixed(1)} to ${breakEven.high} tokens. Prompt lookup on file edits keeps ${lookup.low.toFixed(1)} to ${lookup.high.toFixed(1)}.`}
-    >
+  <div
+    class="plot"
+    role="img"
+    aria-label={`Tokens per second against draft tokens kept. A draft step beats ${r0(ONE_TOKEN_RATE)} tok/s once it keeps ${breakEven.low.toFixed(1)} to ${breakEven.high} tokens. Prompt lookup on file edits keeps ${lookup.low.toFixed(1)} to ${lookup.high.toFixed(1)}.`}
+  >
+    <svg viewBox={`0 0 ${DRAFT_TOKENS} ${YMAX}`} preserveAspectRatio="none">
+      <rect
+        x={breakEven.low}
+        width={breakEven.high - breakEven.low}
+        height={YMAX}
+        class="zone"
+      />
+      <rect
+        x={lookup.low}
+        width={lookup.high - lookup.low}
+        height={YMAX}
+        class="zone"
+      />
       {#each [0, 20, 40, 60, 80] as v}
-        <line x1={L} x2={VBW - R} y1={y(v)} y2={y(v)} class="post-grid" />
-        <text x={L - 6} y={y(v) + 3.5} class="post-tick" text-anchor="end"
-          >{v}</text
-        >
+        <line x2={DRAFT_TOKENS} y1={y(v)} y2={y(v)} class="post-grid" />
       {/each}
-      <rect
-        x={x(breakEven.low)}
-        y={T}
-        width={x(breakEven.high) - x(breakEven.low)}
-        height={H - T - B}
-        class="even"
-      />
-      <text x={x(breakEven.low)} y={T - 22} class="post-tick ink"
-        >break-even</text
-      >
-      <rect
-        x={x(lookup.low)}
-        y={T}
-        width={x(lookup.high) - x(lookup.low)}
-        height={H - T - B}
-        class="lookup"
-      />
-      <text
-        x={x(lookup.high)}
-        y={T - 6}
-        class="post-tick ink"
-        text-anchor="end"
-      >
-        lookup, file edits · {pct(lookupKept.low)}–{pct(lookupKept.high)}% kept
-      </text>
       <polygon points={band} class="band" />
       <line
-        x1={L}
-        x2={VBW - R}
+        x2={DRAFT_TOKENS}
         y1={y(ONE_TOKEN_RATE)}
         y2={y(ONE_TOKEN_RATE)}
         class="one"
       />
-      <text x={L + 4} y={y(ONE_TOKEN_RATE) - 5} class="post-tick ink">
-        1 token per step · {r0(ONE_TOKEN_RATE)} tok/s
-      </text>
-      <text
-        x={x(5.5)}
-        y={y(draftRate(5.5).high) - 8}
-        class="post-tick hot"
-        text-anchor="end"
-      >
-        8-token draft step
-      </text>
-      {#each ks as k}
-        <text x={x(k)} y={H - B + 15} class="post-tick" text-anchor="middle">
-          {k}
-        </text>
-      {/each}
-      <text x={VBW - R} y={H - 3} class="post-tick" text-anchor="end">
-        draft tokens kept of {DRAFT_TOKENS}
-      </text>
-      <text x={L} y={H - 3} class="post-tick">tok/s</text>
     </svg>
+    {#each [0, 20, 40, 60, 80] as v}
+      <span class="post-tick y" style={top(v)}>{v}</span>
+    {/each}
+    <span class="mark even" style={left(breakEven.low)}>break-even</span>
+    <span
+      class="mark kept"
+      style={`width:${(lookup.high / DRAFT_TOKENS) * 100}%`}
+    >
+      lookup, file edits · {pct(lookupKept.low)}–{pct(lookupKept.high)}% kept
+    </span>
+    <span class="mark single" style={bottom(ONE_TOKEN_RATE)}>
+      1 token per step · {r0(ONE_TOKEN_RATE)} tok/s
+    </span>
+    <span
+      class="mark step"
+      style={`width:${(5.5 / DRAFT_TOKENS) * 100}%;${bottom(draftRate(5.5).high)}`}
+    >
+      8-token draft step
+    </span>
+    {#each ks as k}
+      <span class="post-tick x" style={left(k)}>{k}</span>
+    {/each}
+    <span class="post-tick axis">draft tokens kept of {DRAFT_TOKENS}</span>
+    <span class="post-tick post-unit">tok/s</span>
   </div>
 
   <div class="values">
@@ -131,69 +111,110 @@
 
 <style>
   .plot {
-    min-width: 0;
+    position: relative;
+    height: 14rem;
+    margin: 1.75rem 0.25rem 3rem 1.75rem;
+    font: 0.875rem / 20px var(--font-ui);
+    font-variant-numeric: tabular-nums;
   }
   svg {
     display: block;
     width: 100%;
-    height: auto;
-    font-family: var(--font-code);
+    height: 100%;
+    overflow: visible;
+  }
+  svg * {
+    vector-effect: non-scaling-stroke;
   }
   .post-grid {
     stroke: var(--line);
     stroke-width: 1;
   }
-  .post-tick {
-    fill: var(--ink-2);
-    font-size: 11px;
-  }
-  .post-tick.ink {
-    fill: var(--ink);
-  }
-  .post-tick.hot {
-    fill: var(--tone-hot);
-  }
-  .even {
+  .zone {
     fill: var(--band);
   }
-  .lookup {
-    fill: color-mix(in srgb, var(--tone-gpu) 14%, transparent);
-  }
   .band {
-    fill: color-mix(in srgb, var(--tone-hot) 30%, transparent);
-    stroke: var(--tone-hot);
-    stroke-width: 1;
-  }
-  .values {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.5rem 1rem;
-    margin-top: 0.6rem;
-    padding-top: 0.6rem;
-    border-top: 1px solid var(--line);
-  }
-  .values > span {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-  }
-  .label {
-    color: var(--ink-2);
-    font: 0.65rem var(--font-code);
-  }
-  .values b {
-    color: var(--ink);
-    font: 600 0.85rem var(--font-code);
-    font-variant-numeric: tabular-nums;
-  }
-  @media (max-width: 600px) {
-    .values {
-      grid-template-columns: 1fr 1fr;
-    }
+    fill: var(--data-focal);
+    fill-opacity: 0.08;
+    stroke: var(--data-focal);
+    stroke-width: 2;
   }
   .one {
     stroke: var(--ink);
     stroke-width: 1.5;
     stroke-dasharray: 5 3;
+  }
+  .plot span {
+    position: absolute;
+  }
+  .mark {
+    color: var(--ink);
+  }
+  .even {
+    bottom: 0.15rem;
+    padding-left: 0.3rem;
+  }
+  .kept {
+    bottom: 100%;
+    left: 0;
+    text-align: right;
+  }
+  .single {
+    left: 0.3rem;
+    padding-bottom: 0.1rem;
+  }
+  .step {
+    left: 0;
+    padding-bottom: 0.4rem;
+    text-align: right;
+  }
+  .post-tick {
+    color: var(--ink-2);
+  }
+  .y {
+    right: 100%;
+    padding-right: 0.4rem;
+    transform: translateY(-50%);
+  }
+  .x {
+    top: 100%;
+    padding-top: 0.2rem;
+    transform: translateX(-50%);
+  }
+  .axis {
+    top: calc(100% + 1.45rem);
+    right: 0;
+  }
+  .post-unit {
+    bottom: calc(100% + 0.6rem);
+    left: -1.75rem;
+  }
+  .values {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 11rem));
+    gap: 0.5rem 1rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--line);
+    font: 0.875rem / 1.4 var(--font-ui);
+  }
+  .values > span {
+    display: flex;
+    flex-direction: column;
+  }
+  .label {
+    color: var(--ink-2);
+  }
+  .values b {
+    color: var(--ink);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 600px) {
+    .single {
+      max-width: 7.25rem;
+    }
+    .values {
+      grid-template-columns: 1fr 1fr;
+    }
   }
 </style>
