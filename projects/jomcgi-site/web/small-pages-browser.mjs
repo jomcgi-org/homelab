@@ -202,13 +202,16 @@ test("the CV on paper divides no block, and a head stays with its text", async (
   await allAvoid("article:not(:has(.cv-highlight))", "breakInside", 5);
   await allAvoid(".cv-highlight", "breakInside", 2);
   await allAvoid("main li:visible, main dl > div", "breakInside", 20);
-  // Each part with a head, except the one with the jobs: it is longer than a
-  // sheet.
+  const lists = "main section:has(li, dl)";
   await allAvoid(
-    "main header, main section:not(#experience)",
+    "main header, main section:not(:has(li, dl))",
     "breakInside",
-    4,
+    2,
   );
+  // A part with a list breaks between its items. What is before the list stays
+  // with the first one.
+  assert.deepEqual(await valuesOf(lists, "breakInside"), Array(3).fill("auto"));
+  await allAvoid(`${lists} :has(+ :is(ul, dl))`, "breakAfter", 5);
   // A job with named parts breaks between them, and only there.
   const long = "article:has(.cv-highlight)";
   assert.deepEqual(
@@ -268,7 +271,11 @@ test("no sheet of the CV but the last has a large blank foot", async (t) => {
   );
   assert.ok(feet.length > 1);
   for (const foot of feet) assert.ok(foot > 0 && foot < 1);
-  for (const foot of feet.slice(0, -1)) assert.ok(foot <= 1 / 3, `${foot}`);
+  for (const [i, foot] of feet.slice(0, -1).entries())
+    assert.ok(
+      foot <= 1 / 3,
+      `Sheet ${i + 1} is ${Math.round(foot * 100)}% blank at its foot. A block that must stay whole is longer than a third of a sheet: let it break between its items in the print rules of src/site.css.`,
+    );
 });
 
 test("the rules for paper change no pixel of the CV on a screen", async (t) => {
