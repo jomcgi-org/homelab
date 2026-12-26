@@ -432,7 +432,7 @@ flowchart LR
 | --- | --- |
 | `GITHUB_REPOSITORY` | The repository, as `owner/name`. |
 | `GITHUB_AUTHORS` | The logins whose pull requests count, with commas. |
-| `GITHUB_SINCE` | The date at which the first fill starts. |
+| `GITHUB_SINCE` | The start of the source. It is the date of the first merge that counts and of the oldest change that the first fill reads. |
 | `STATE_BUCKET` and `STATE_AWS_*` | The private bucket and its key. The generated narrative uses the same bucket. |
 
 ### Which pull request counts
@@ -442,10 +442,14 @@ A pull request counts only when all of these are true:
 - its base branch is `main`, and its branch is in the same repository, not in a
   fork;
 - its author is in `GITHUB_AUTHORS`;
-- it is open or merged;
+- it is open, or it merged on `GITHUB_SINCE` or later;
 - its title or its text has a line such as `Closes HOME-1` outside a code block.
   The grammar is the one of `ClosingKeys` in
   `projects/factory/v2/worker/schedules/session_merge.go`.
+
+A pull request that merged before the start of the source gives no fact, also
+when it changes later. An open pull request can be older, if it changed after
+the start.
 
 The reader sees the title and the text only. A closing line that is only in a
 commit message does not count, and a `Refs` line closes nothing.
@@ -466,9 +470,10 @@ labels of each cycle.
 
 The merged and the open issues of GitHub count in the totals, the lists, the
 burn-up and the issues shipped per week. An issue counts in the week of its
-first merge. The issue-to-merge time, the review rounds, the first-pass rate,
-the change failure rate, the time to restore and the token metrics count only
-the connector's issues, because GitHub alone does not have their facts.
+first merge, and `mergedAt` of the index is the same merge. The issue-to-merge
+time, the review rounds, the first-pass rate, the change failure rate, the time
+to restore and the token metrics count only the connector's issues, because
+GitHub alone does not have their facts.
 
 ### State and faults
 

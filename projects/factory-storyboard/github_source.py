@@ -180,7 +180,8 @@ def _pull(item, chosen):
         _typed(base["ref"], str) == "main"
         and own
         and author.lower() in chosen.authors
-        and (merged or item["state"] == "open")
+        # A week that ended before the start keeps its count.
+        and (merged >= chosen.since if merged else item["state"] == "open")
         and closes
     ):
         return number, updated, None

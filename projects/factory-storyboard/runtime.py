@@ -495,7 +495,8 @@ def documents(
             entry["issueKey"] = issue["key"]
             for event in issue["timeline"]:
                 if event["kind"] in ("opened", "merged"):
-                    entry[event["kind"] + "At"] = event["at"]
+                    # The first merge, as in the count of each week.
+                    entry.setdefault(event["kind"] + "At", event["at"])
                 entry["updatedAt"] = event["at"]
             entries.append(entry)
         story["issues"] = entries
