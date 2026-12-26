@@ -34,6 +34,7 @@ import {
   type Memory,
 } from "./factory/memory";
 import { moveOf, useMoves, type Move } from "./factory/moves";
+import { OverviewPending } from "./factory/Overview";
 import { ActionsContext, type Actions } from "./factory/parts";
 import { queryOfAddress, results } from "./factory/work";
 import "./factory/page.css";
@@ -646,6 +647,8 @@ export function FactoryPage() {
                 hash={hash}
               />
             </ActionsContext.Provider>
+          ) : factoryRoute(pathOf(request)).kind === undefined ? (
+            <OverviewPending>{!error && <Pending />}</OverviewPending>
           ) : (
             <>
               <header className="factory-lead page-lead">

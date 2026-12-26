@@ -83,11 +83,15 @@ it("goes through the list that the reader came from, in one step of the history"
 });
 
 it("opens over the Overview, and goes through the list around the link", async () => {
-  await openIssue("/factory", /^DEMO-104: /, "Open a saved reading list");
+  await openIssue(
+    "/factory",
+    /DEMO-104 ?Open a saved reading list/,
+    "Open a saved reading list",
+  );
   expect(
     screen.getByRole("heading", {
       level: 1,
-      name: "1 of 5 issues shipped.",
+      name: "1 of 5 issues shipped",
       hidden: true,
     }),
   ).toBeDefined();

@@ -12,10 +12,10 @@ registered shell at all four fixture routes, with no recoverable hydration error
 
 | Route                          | Content                                                                                                              | Tests                                                                      |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `/factory`                     | `StoryPage` in [Overview.tsx](../web/src/factory/Overview.tsx): count, action, figures, floor and two short lists   | [views.test.tsx](../web/src/factory/views.test.tsx)                        |
+| `/factory`                     | `StoryPage` in [Overview.tsx](../web/src/factory/Overview.tsx): claim, unit plot, way of an issue, pace, two lists  | [overview.test.tsx](../web/src/factory/overview.test.tsx)                  |
 | `/factory/work`                | `WorkPage` in [Work.tsx](../web/src/factory/Work.tsx): search, state, project and order in the address              | `views.test.tsx`, [work.test.tsx](../web/src/factory/work.test.tsx)        |
 | `/factory/metrics`             | `MetricsPage`: three chapters with seven charts, and the shipped and merged definition                              | `measures.test.tsx`, `views.test.tsx`                                      |
-| `/factory/goals/reading-list`  | `GoalPage`: progress, scope chart and a count for each state                                                        | `views.test.tsx`                                                           |
+| `/factory/goals/reading-list`  | `GoalPage`: claim, meter, scope chart and a count for each state                                                    | `overview.test.tsx`                                                        |
 | `/factory/issues/DEMO-104`     | `IssuePage` in [Issue.tsx](../web/src/factory/Issue.tsx): standing, brief, history, context panel                   | `views.test.tsx`, [App.test.tsx](../web/src/factory/App.test.tsx)          |
 | `/factory/sessions/demo-build` | `SessionPage` in [Session.tsx](../web/src/factory/Session.tsx): transcript, folded tools, inline diffs, turn index  | `views.test.tsx`, `App.test.tsx`                                           |
 

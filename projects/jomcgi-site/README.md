@@ -586,7 +586,7 @@ font file or a font stack differs from the house kit, or a corner is not 2px:
 | Ground   | A near-white page (`--color-background-body`). A surface is white.                                                                                                                                                                                                                                                                                   |
 | Lines    | Hairlines (`--color-border`) separate rows and outline a panel. Nothing is boxed in ink but the exceptions in `web/DESIGN.md`. Each corner is 2px (`--radius-*`).                                                                                                                                                                                                                          |
 | Type     | The Survey fonts, self-hosted (`web/src/assets/fonts`, SIL OFL 1.1). Source Serif 4: title (`h1`, 2rem to 3.25rem, semibold), section (`h2`, 1.25rem) and commentary in italic. Source Sans 3: heading (`h3`, 1rem), body (1rem / 1.6) and small (0.875rem). JetBrains Mono: code. A page sets no heading size of its own.                           |
-| Colour   | Ink for text, links, selected controls and the focus ring. Hue is for data. The Factory floor and its key mark review and running work in blue. No label of a state has a hue.                                                                                                                                                                       |
+| Colour   | Ink for text, links, selected controls and the focus ring. Hue is for data. The unit plot of Factory has the data colours of the kit. No label of a state has a hue.                                                                                                                                                                                 |
 | Space    | The page gutter is 1rem on a phone and 1.5rem above it. The title is the first thing under the nav. On a phone, secondary navigation becomes one row so it does not push the title down.                                                                                                                                                             |
 | Nav      | One row of quiet links. A group with more than three links folds into one menu.                                                                                                                                                                                                                                                                      |
 | Loading  | A page shows its value on arrival. Maps, the hike planner and the full star forecast load without a click. A map holds its space while it loads. On Hikes the published walks fold away when the planner arrives. A button shows only to retry a failure. Star history waits for the Historical view. A blog recording loads as it nears the screen. |
@@ -619,8 +619,11 @@ tools of Work take its place while the list scrolls. The bar says to which day
 the data goes ("Data to 6 Jun"): the day of the newest event, and not of the
 snapshot. When that event is more than 48 hours old, no page says "now".
 
-- **Overview.** The count of shipped issues, one action into the work, three
-  figures, the floor and two short lists. It fits one desktop screen.
+- **Overview.** A story: the claim with its two counts, the unit plot (one
+  square for each issue), what is in work, the way of one issue from its
+  opening to its merge, the merges of each week, and the latest shipped issues.
+  Code makes each sentence from the data. The way is of the newest issue with
+  three steps or more; with none, that part is absent.
 - **Work.** One list of issues at a time, under the count of the work in
   progress. The states, the search, the order and a line with the count and the
   filters in words stay in view while the list scrolls. `/` goes to the search,
@@ -639,8 +642,8 @@ snapshot. When that event is more than 48 hours old, no page says "now".
   pull request event) differ, with the counts. The token charts say how many
   issues or runs have a measurement. The publisher sends the token fields
   (HOME-1941); without them, the chapter Cost has one quiet line.
-- **Project.** Its progress, its scope chart and its count for each state.
-  The floor is on the Overview only and the scope chart is here only.
+- **Project.** Its claim and its meter, its scope chart and its count for each
+  state. The unit plot is on the Overview only and the scope chart is here only.
 - **Issue.** The state and dates, the time in each state from its events, what
   the last review said, the pull requests, the brief and the history. A part
   with nothing in it has no heading. A panel beside the page gives the way
@@ -663,8 +666,9 @@ flowchart LR
 
 The reader uses `projects/factory-storyboard/schema` and polls each minute.
 The story's `issues` index lists every published issue with its state and
-dates, so the Overview and Work pages read three objects, and an issue page
-reads its own record and transcripts. A snapshot without the index makes the
+dates, so the Work page reads three objects. The Overview also reads up to
+eight shipped issues, to find one with a whole history. An issue page reads its
+own record and transcripts. A snapshot without the index makes the
 reader read every issue object. The publisher writes the index (HOME-1377).
 A site build from before the index rejects that story (see "Rollback"
 above). The reader runs at most 16 object
@@ -685,19 +689,19 @@ median in the sentence. Issue briefs, transcript turns and review findings
 render through one Markdown component as elements, never as HTML, and link
 only this repository and published issues. Tool input, tool output and diffs
 stay preformatted text.
-The Factory pages use the site look (see "Site look" below). On the floor
-and in its key a shipped issue is solid ink and work in review is solid blue.
-Running work is a blue outline and stopped work is a grey outline
-(`--factory-*` in `palette.css`), so shape tells the states apart as well as
-colour. Each of these marks meets 3:1 on every background and has its name in
-the key. An issue that did not load is an empty place with a hairline.
+The Factory pages use the site look (see "Site look" below). The Overview and
+the project page are made of the parts of the house kit package: the unit plot
+and its key have the marks of the kit, so shape tells the states apart as well
+as colour. An issue that did not load is not in the plot, and a link under the
+plot opens the list of these issues.
 
 A label of a state is the mark and the word of the house kit, from the
 [shared React package](../shared/design-system/react/README.md).
 `web/src/factory/states.ts` maps each state of the story to a state of the kit.
 The data and the addresses keep the names of the story (`?state=working`).
-`web:factory_browser_test` compares the marks and the squares in Chromium. It
-also opens Metrics with three invented snapshots (`web/factory-variants.mjs`):
+`web:factory_browser_test` compares the marks in Chromium. It also opens the
+Overview, a project page and Metrics with three invented snapshots
+(`web/factory-variants.mjs`):
 each series old, only the merges current, and each series current. It checks the
 first screen of a phone, the text sizes and the hues, and that each chart draws
 once and stands still with less motion asked.

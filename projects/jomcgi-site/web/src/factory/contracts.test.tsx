@@ -10,8 +10,8 @@ import { Pages } from "./Pages";
 import { fixtureSnapshot, mockFiles } from "./test-fixtures";
 
 const pages = [
-  ["/factory", "1 of 5 issues shipped."],
-  ["/factory/goals/reading-list", "Return to the reading list"],
+  ["/factory", "1 of 5 issues shipped"],
+  ["/factory/goals/reading-list", "1 of 5 issues shipped"],
   ["/factory/issues/DEMO-104", "Open a saved reading list"],
   [
     "/factory/sessions/demo-build",

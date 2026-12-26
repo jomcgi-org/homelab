@@ -111,8 +111,10 @@ it("lists the issues from the story's index and reads an issue only for its page
   const load = createLoader();
   const signal = new AbortController().signal;
   const overview = await load(signal, "/factory");
-  // The manifest, the story and the two goals.
-  expect(fetch).toHaveBeenCalledTimes(4);
+  // The manifest, the story, the two goals and the shipped issue that the page
+  // follows.
+  expect(fetch).toHaveBeenCalledTimes(5);
+  const shipped = manifest.issues["DEMO-104"]!;
   expect(overview.index.map(({ issueKey }) => issueKey)).toEqual([
     "DEMO-101",
     "DEMO-102",
@@ -125,10 +127,10 @@ it("lists the issues from the story's index and reads an issue only for its page
     state: "Shipped",
   });
   expect(overview.index[3]!.mergedAt).toBeDefined();
-  expect(overview.issues).toEqual({});
+  expect(Object.keys(overview.issues)).toEqual(["DEMO-104"]);
   const work = await load(signal, "/factory/work", overview);
   expect(work.issues).toEqual({});
-  expect(issueReads()).toEqual([]);
+  expect(issueReads()).toEqual([shipped]);
   // An issue's page reads that issue and the sessions in its history.
   const page = await load(signal, "/factory/issues/DEMO-104", overview);
   expect(Object.keys(page.issues)).toEqual(["DEMO-104"]);
@@ -136,7 +138,7 @@ it("lists the issues from the story's index and reads an issue only for its page
     "demo-build",
     "demo-correction",
   ]);
-  expect(issueReads()).toEqual([manifest.issues["DEMO-104"]]);
+  expect(issueReads()).toEqual([shipped]);
   // A transcript's page reads its session, then that session's issue.
   const transcript = await createLoader()(
     signal,

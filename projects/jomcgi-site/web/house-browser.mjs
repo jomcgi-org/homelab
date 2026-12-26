@@ -33,8 +33,8 @@ const chapter = (id) => ({
 const PAGES = [
   { path: "/", now: NOW },
   { path: "/blog", now: NOW },
-  factory("/factory", ".floor-key a"),
-  factory("/factory/goals/reading-list", ".floor-key a"),
+  factory("/factory", ".overview-lists a"),
+  factory("/factory/goals/reading-list", ".stats a"),
   factory("/factory/issues/DEMO-101", "ol.timeline"),
   factory("/factory/sessions/demo-build", "ol.turns"),
   factory("/factory/work", ".work-row .state"),

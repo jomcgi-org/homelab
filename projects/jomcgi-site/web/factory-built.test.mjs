@@ -25,8 +25,8 @@ test("the Factory shell is pre-rendered with unavailable states and local assets
     assert.equal(doc.querySelector("h1")?.textContent, "Factory");
     // The shell says what the factory is and stays quiet while data loads.
     assert.match(
-      doc.querySelector("main .facts")?.textContent ?? "",
-      /^A software factory: coding agents take each issue/,
+      doc.querySelector("main .lede")?.textContent ?? "",
+      /^A software factory: coding agents take an issue/,
     );
     // The factory's own bar is in the shell, so its three views are links
     // before any script runs.
