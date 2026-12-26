@@ -375,20 +375,31 @@ def _check(state):
             raise ValueError("unknown keys")
 
 
-def _load(store, bucket, chosen):
+def _stored(store, bucket):
+    """Return the state of the bucket, or None when it has none."""
     try:
         body = store.get_object(Bucket=bucket, Key=STATE_KEY)["Body"].read()
     except store.exceptions.NoSuchKey:
-        body = None
+        return None
     except Exception as error:
         raise StateError("the store of the GitHub state did not answer") from error
-    wanted = json.loads(json.dumps(asdict(chosen)))
-    if body is not None:
-        try:
-            state = json.loads(body)
-            _check(state)
-        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
-            raise StateError(f"the GitHub state {STATE_KEY} is not valid") from None
+    try:
+        state = json.loads(body)
+        _check(state)
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        raise StateError(f"the GitHub state {STATE_KEY} is not valid") from None
+    return state
+
+
+def _wanted(chosen):
+    """Return the settings in the form that the state holds."""
+    return json.loads(json.dumps(asdict(chosen)))
+
+
+def _load(store, bucket, chosen):
+    state = _stored(store, bucket)
+    wanted = _wanted(chosen)
+    if state is not None:
         if state["settings"] == wanted:
             return state
         # Other settings choose other pull requests, so the fill starts again.
@@ -399,7 +410,7 @@ def _load(store, bucket, chosen):
         "cursor": chosen.since,
         "complete": False,
         "pass": None,
-        "nextRead": state["nextRead"] if body else chosen.since,
+        "nextRead": state["nextRead"] if state else chosen.since,
         "pulls": {},
     }
 
@@ -414,6 +425,31 @@ def _save(store, bucket, state):
         )
     except Exception as error:
         raise StateError("the store of the GitHub state took no write") from error
+
+
+def _facts(state):
+    # invariant: HOME-2722-4
+    if not state["complete"]:
+        return None
+    return [
+        dict(fact, number=number)
+        for number, fact in sorted((int(n), f) for n, f in state["pulls"].items())
+    ]
+
+
+def last_facts(store, bucket, chosen):
+    """Return the facts of the last read, or None when they are not known.
+
+    It sends no request to GitHub, writes no state and logs nothing. A state
+    that is absent, damaged, not complete or of other settings gives None.
+    """
+    try:
+        state = _stored(store, bucket)
+    except StateError:
+        return None
+    if state is None or state["settings"] != _wanted(chosen):
+        return None
+    return _facts(state)
 
 
 def refresh(store, bucket, chosen, now):
@@ -437,13 +473,7 @@ def refresh(store, bucket, chosen, now):
         len(state["pulls"]),
         str(state["complete"]).lower(),
     )
-    # invariant: HOME-2722-4
-    if not state["complete"]:
-        return None
-    return [
-        dict(fact, number=number)
-        for number, fact in sorted((int(n), f) for n, f in state["pulls"].items())
-    ]
+    return _facts(state)
 
 
 # invariant: HOME-2722-2

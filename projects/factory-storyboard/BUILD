@@ -86,6 +86,22 @@ py_test(
 )
 
 py_test(
+    name = "withdrawal_test",
+    srcs = [
+        "public_schema.py",
+        "publisher.py",
+        "withdrawal.py",
+        "withdrawal_test.py",
+    ],
+    data = [
+        ":fixtures",
+        ":schema",
+        "//projects/factory-storyboard/publishrule:rule.json",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
     name = "public_schema_test",
     srcs = [
         "public_schema.py",
