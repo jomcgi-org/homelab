@@ -86,6 +86,11 @@ export default defineConfig({
       input: pages({
         index: "index.html",
         factory: "factory/index.html",
+        "factory-work": "factory/work.html",
+        "factory-metrics": "factory/metrics.html",
+        "factory-project": "factory/goals/project.html",
+        "factory-issue": "factory/issues/issue.html",
+        "factory-session": "factory/sessions/session.html",
         "factory-models": "factory/models/index.html",
         "404": "404.html",
         cv: "cv.html",

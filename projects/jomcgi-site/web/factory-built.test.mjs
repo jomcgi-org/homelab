@@ -9,7 +9,8 @@ import { Window } from "happy-dom";
 const dist = process.argv[2];
 assert.ok(dist, "usage: node factory-built.test.mjs <dist directory>");
 
-test("the Factory shell is pre-rendered with unavailable states and local assets", () => {
+/** Gives `run` the document of a built entry, whose scripts do not run. */
+function read(entry, run) {
   const window = new Window({
     settings: {
       disableJavaScriptEvaluation: true,
@@ -18,10 +19,18 @@ test("the Factory shell is pre-rendered with unavailable states and local assets
     },
   });
   try {
-    const html = readFileSync(join(dist, "factory/index.html"), "utf8");
-    assert.ok(!html.includes("<!--ssr-->"));
+    const html = readFileSync(join(dist, entry), "utf8");
+    assert.ok(!html.includes("<!--ssr-->"), entry);
     window.document.write(html);
-    const doc = window.document;
+    run(window.document);
+  } finally {
+    window.happyDOM.abort();
+  }
+}
+
+test("the Factory shell is pre-rendered with unavailable states and local assets", () => {
+  read("factory/index.html", (doc) => {
+    assert.equal(doc.documentElement.getAttribute("data-factory"), null);
     assert.equal(doc.querySelector("h1")?.textContent, "Factory");
     // The shell says what the factory is and stays quiet while data loads.
     assert.match(
@@ -62,18 +71,76 @@ test("the Factory shell is pre-rendered with unavailable states and local assets
       assert.match(asset, /^\/assets\//);
       assert.ok(existsSync(join(dist, asset.slice(1))), asset);
     }
-  } finally {
-    window.happyDOM.abort();
-  }
+  });
 });
 
-test("the built rewrite serves descendants through the same shell", () => {
+const ORIGIN = "https://jomcgi.dev";
+for (const [entry, kind, heading, name, tab, canonical, url] of [
+  ["work", "work", "Work in progress", "Work", "work", "/work", "/work"],
+  [
+    "metrics",
+    "metrics",
+    "Metrics",
+    "Metrics",
+    "metrics",
+    "/metrics",
+    "/metrics",
+  ],
+  // The address of a record is not in its shell. Its canonical link is that of
+  // the section, and it has no og:url.
+  ["goals/project", "goals", "Project", "Project", "overview", "", null],
+  ["issues/issue", "issues", "Issue", "Issue", "work", "", null],
+  ["sessions/session", "sessions", "Session", "Session", "work", "", null],
+])
+  test(`the shell of ${kind} has the waiting form of its own page`, () => {
+    read(`factory/${entry}.html`, (doc) => {
+      const text = (selector) =>
+        [...doc.querySelectorAll(selector)].map((each) => each.textContent);
+      const content = (selector) =>
+        doc.querySelector(selector)?.getAttribute("content") ?? null;
+      // The script reads the kind here, so the first render is this HTML.
+      assert.equal(doc.documentElement.getAttribute("data-factory"), kind);
+      assert.deepEqual(text("h1"), [heading]);
+      assert.equal(doc.querySelectorAll("main .pending div").length, 3);
+      assert.equal(doc.querySelectorAll("[style], style").length, 0);
+      assert.equal(
+        doc
+          .querySelector("main .factory-bar [aria-current]")
+          ?.getAttribute("data-tab-value"),
+        tab,
+      );
+      const title = `${name} · Factory · jomcgi.dev`;
+      assert.deepEqual(text("title"), [title]);
+      assert.equal(content("meta[property='og:title']"), title);
+      assert.equal(content("meta[name='twitter:title']"), title);
+      assert.equal(
+        doc.querySelector("link[rel='canonical']")?.getAttribute("href"),
+        `${ORIGIN}/factory${canonical}`,
+      );
+      assert.equal(
+        content("meta[property='og:url']"),
+        url && `${ORIGIN}/factory${url}`,
+      );
+    });
+  });
+
+test("the built rewrites give each address the shell of its kind", () => {
   assert.deepEqual(
     readFileSync(join(dist, "_redirects"), "utf8").match(/^\/factory.*$/gm),
     [
       "/factory/models /factory/models/ 200",
       "/factory/models/ /factory/models/ 200",
       "/factory /factory/ 200",
+      "/factory/work /factory/work 200",
+      "/factory/work/ /factory/work 200",
+      "/factory/metrics /factory/metrics 200",
+      "/factory/metrics/ /factory/metrics 200",
+      "/factory/goals/:id /factory/goals/project 200",
+      "/factory/goals/:id/ /factory/goals/project 200",
+      "/factory/issues/:id /factory/issues/issue 200",
+      "/factory/issues/:id/ /factory/issues/issue 200",
+      "/factory/sessions/:id /factory/sessions/session 200",
+      "/factory/sessions/:id/ /factory/sessions/session 200",
       "/factory/* /factory/ 200",
     ],
   );

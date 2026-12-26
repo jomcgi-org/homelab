@@ -9,6 +9,7 @@ import {
 import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { variantFiles } from "../../factory-variants.mjs";
 import { FactoryPage as App } from "../factory-page";
+import { PAGES } from "../pages";
 import { render as prerender } from "../prerender";
 import { Root } from "../root";
 import {
@@ -41,34 +42,44 @@ const move = (path: string, state: unknown = null) =>
 
 it.each([
   // The story's title is its count, and its tab reads "Factory".
-  ["/factory", "1 of 5 issues shipped", null],
+  ["/factory", "1 of 5 issues shipped", null, "index.html"],
   // So is the title of a project, and its tab has the name.
   [
     "/factory/goals/reading-list",
     "1 of 5 issues shipped",
     "Return to the reading list",
+    "goals/project.html",
   ],
-  ["/factory/issues/DEMO-104", "Open a saved reading list", ""],
+  [
+    "/factory/issues/DEMO-104",
+    "Open a saved reading list",
+    "",
+    "issues/issue.html",
+  ],
   // A transcript names its place in its issue. Its tab names both.
   [
     "/factory/sessions/demo-build",
     "Session 1: Remember the saved reading list",
     "Session 1 · DEMO-104",
+    "sessions/session.html",
   ],
-  ["/factory/work", "Work in progress 3", "Work"],
-  ["/factory/metrics", "1 issue merged since 6 May", "Metrics"],
+  ["/factory/work", "Work in progress 3", "Work", "work.html"],
+  ["/factory/metrics", "1 issue merged since 6 May", "Metrics", "metrics.html"],
+  // An address of no kind has the shell of the overview.
+  ["/factory/goals/reading-list/more", "No published page", "", "index.html"],
 ])(
   "hydrates the site's pre-rendered Factory shell from fixtures at %s",
-  async (path, title, prefix) => {
+  async (path, title, prefix, entry) => {
     window.history.replaceState(null, "", path);
     mockFiles();
+    const Page = PAGES[`factory/${entry}`]!;
     const container = document.createElement("div");
-    container.innerHTML = prerender("factory/index.html");
+    container.innerHTML = prerender(`factory/${entry}`);
     document.body.appendChild(container);
     const onRecoverableError = vi.fn();
     render(
       <Root>
-        <App />
+        <Page />
       </Root>,
       { container, hydrate: true, onRecoverableError },
     );

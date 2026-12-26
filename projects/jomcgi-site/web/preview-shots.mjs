@@ -127,9 +127,11 @@ export function siteServer(dist, fixtures) {
   };
   const isFile = (file) => file && existsSync(file) && statSync(file).isFile();
   return createServer((request, response) => {
-    let path;
+    // A rule of _redirects reads the path with its escapes.
+    let pathname, path;
     try {
-      path = decodeURIComponent(new URL(request.url, "http://x").pathname);
+      ({ pathname } = new URL(request.url, "http://x"));
+      path = decodeURIComponent(pathname);
     } catch {
       return response.writeHead(400).end();
     }
@@ -145,8 +147,8 @@ export function siteServer(dist, fixtures) {
       return response.end(readFileSync(file));
     }
     for (const [from, to, status = "302"] of redirects) {
-      if (!matches(from, path)) continue;
-      const splat = from.endsWith("*") ? path.slice(from.length - 1) : "";
+      if (!matches(from, pathname)) continue;
+      const splat = from.endsWith("*") ? pathname.slice(from.length - 1) : "";
       const target = to.replace(":splat", splat);
       if (status === "200") path = target;
       else

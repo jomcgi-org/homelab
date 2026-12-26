@@ -6,9 +6,9 @@ pnpm 10.34.5 and locked dependencies. Remote Bazel checks run in PR CI.
 ## The storyboard is part of the site
 
 The [registry](../web/src/pages.tsx) and [Vite entries](../web/vite.config.ts) build
-`factory/index.html`; [_redirects](../web/public/_redirects) serves that shell on
-descendants. [App.test.tsx](../web/src/factory/App.test.tsx) hydrates the site's
-registered shell at all four fixture routes, with no recoverable hydration errors.
+a shell for each kind of address; [_redirects](../web/public/_redirects) gives an
+address the shell of its kind. [App.test.tsx](../web/src/factory/App.test.tsx)
+hydrates each shell at an address of its kind, with no recoverable hydration errors.
 
 | Route                          | Content                                                                                                              | Tests                                                                      |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |

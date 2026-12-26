@@ -19,7 +19,14 @@ import { CvPage } from "./cv-page";
 import { HomePage } from "./home-page";
 import { HikesPage } from "./hikes-page";
 import { NotFoundPage } from "./not-found-page";
-import { FactoryPage } from "./factory-page";
+import {
+  FactoryIssuePage,
+  FactoryMetricsPage,
+  FactoryPage,
+  FactoryProjectPage,
+  FactorySessionPage,
+  FactoryWorkPage,
+} from "./factory-page";
 import { FactoryModelsPage } from "./factory-models-page";
 import { GrimoirePage } from "./grimoire-page";
 import { GrimoireChatPage } from "./grimoire-chat-page";
@@ -32,6 +39,11 @@ import { GrimoireChatPage } from "./grimoire-chat-page";
  */
 export const PAGES: Record<string, () => React.JSX.Element> = {
   "factory/index.html": FactoryPage,
+  "factory/work.html": FactoryWorkPage,
+  "factory/metrics.html": FactoryMetricsPage,
+  "factory/goals/project.html": FactoryProjectPage,
+  "factory/issues/issue.html": FactoryIssuePage,
+  "factory/sessions/session.html": FactorySessionPage,
   "factory/models/index.html": FactoryModelsPage,
   "index.html": HomePage,
   "404.html": NotFoundPage,

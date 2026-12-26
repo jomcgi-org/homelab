@@ -467,7 +467,7 @@ describe("stars static and interactive page", () => {
     expect(html).toContain('href="https://jomcgi.dev/stars"');
     // The whole file, in order, so that an extra rule fails.
     expect(readFileSync("public/_redirects", "utf8")).toBe(
-      "/factory/models /factory/models/ 200\n/factory/models/ /factory/models/ 200\n/factory /factory/ 200\n/factory/* /factory/ 200\n/app/llm-leaderboard /llm-leaderboard 301\n/app/llm-leaderboard/* /llm-leaderboard 301\n/app/hikes /hikes 301\n/app/hikes/* /hikes 301\n/app/stars /stars 301\n/app/stars/* /stars 301\n/scotland/mcp https://scotland-mcp.jomcgi.dev/mcp 308\n/scotland/v1/* https://scotland-mcp.jomcgi.dev/v1/:splat 308\n/docs /homelab 301\n/docs/* /homelab 301\n",
+      "/factory/models /factory/models/ 200\n/factory/models/ /factory/models/ 200\n/factory /factory/ 200\n/factory/work /factory/work 200\n/factory/work/ /factory/work 200\n/factory/metrics /factory/metrics 200\n/factory/metrics/ /factory/metrics 200\n/factory/goals/:id /factory/goals/project 200\n/factory/goals/:id/ /factory/goals/project 200\n/factory/issues/:id /factory/issues/issue 200\n/factory/issues/:id/ /factory/issues/issue 200\n/factory/sessions/:id /factory/sessions/session 200\n/factory/sessions/:id/ /factory/sessions/session 200\n/factory/* /factory/ 200\n/app/llm-leaderboard /llm-leaderboard 301\n/app/llm-leaderboard/* /llm-leaderboard 301\n/app/hikes /hikes 301\n/app/hikes/* /hikes 301\n/app/stars /stars 301\n/app/stars/* /stars 301\n/scotland/mcp https://scotland-mcp.jomcgi.dev/mcp 308\n/scotland/v1/* https://scotland-mcp.jomcgi.dev/v1/:splat 308\n/docs /homelab 301\n/docs/* /homelab 301\n",
     );
   });
 });

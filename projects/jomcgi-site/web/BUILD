@@ -544,6 +544,7 @@ js_library(
         ":node_modules/vitest",
         ":src",
         "//projects/factory-storyboard:web_fixtures",
+        "//projects/jomcgi-site/check:redirects",
     ],
 )
 
