@@ -574,10 +574,10 @@ the notice stands at the end of a page, so nothing above the content
 arrives late; the waiting form of an address has the frame of its own
 page; the arrow of a closing row; two colour names with no user; the
 project page says what its two counts mean; the up arrow at the first row
-of Work does not scroll the page. One point is back with the builder
-before the pull request opens: a waiting page shows a key only in the form
-of an issue key, and the name of a project only when the code has it. Each
-other address waits with the word of its kind. A comment of the generated
+of Work does not scroll the page. A waiting page shows a key only in the
+form of an issue key, and the name of a project only when the code has it.
+Each other address waits with the word of its kind. Pull request: #11057,
+a draft since 14:34 UTC on 2026-12-26. A comment of the generated
 palette file still names the two removed colours: a small debt of the kit.
 
 **Three more cases that passed by their speed.** The check of #11028 failed
@@ -732,7 +732,9 @@ alone at 09:53 UTC and merged at 10:22 UTC. `next.jomcgi.dev` had it at
 - **Done when:** a story with an unknown field does not reach the bucket, with a test; a site build whose schema rejects the newest story keeps its last good story, with a test; the rollback rule of S37 goes.
 - **Depends on:** nothing. It lands before the publisher writes a new field (P18 of the story source). **Size:** two small. **Gated:** none. The publisher is a publication boundary, so an independent review reads that part.
 - **Tracker:** HOME-2714. A builder started on 2026-12-26 at 13:55 UTC, on two branches from `main`: `t3/site-keep-last-story` and `t3/story-schema-check`.
-- **Rulings:** the Factory snapshot is one set: if one object fails the check of the copy job, the release keeps the snapshot that the site has, and Stars and Hikes still refresh. The run then ends with a failed exit state, so that a person sees it, and no alert rule changes. The publisher checks only an object that the cycle would write, with a library that its image has already. A failed check writes no object and no manifest, and its log line has no value of an object. The site chart of the second promotion should have the copy job part, so that P18 can follow that promotion.
+- **Built, with rulings open:** the copy job part is on `t3/site-keep-last-story` (hosted tests 48 of 48). The job reads the Factory data that the site of its own stage serves, because the mirror keeps old objects for about a day only. That adds one egress rule: the two jobs reach the site of their own stage on port 443. The builder changes four things before the pull request opens (the second list of rulings). The publisher part stopped: the image of the publisher has no JSON Schema library.
+- **Rulings:** the Factory snapshot is one set: if one object fails the check of the copy job, the release keeps the snapshot that the site has, and Stars and Hikes still refresh. The run then ends with a failed exit state, so that a person sees it, and no alert rule changes. The publisher checks only an object that the cycle would write. A failed check writes no object and no manifest, and its log line has no value of an object. The site chart of the second promotion should have the copy job part, so that P18 can follow that promotion.
+- **Rulings after the first build (2026-12-26):** a sync never fails for data that does not fit, because a failed sync stops the edge Job and the site check, and Argo CD starts it again with a new deploy. Only a refresh ends with the failed state, and it has no second try in its slot. A kept story never outlives a withdrawal: the job keeps a story only when each name of its manifest is in the new manifest too, so the withdrawal steps of the publisher stay true. A kept story is at most 24 hours old, because a text can change inside an object that keeps its name. The image of the publisher gets no new package, because the publisher holds credentials: it gets a small checker of its own, which tests hold to the reader of the site and compare with the library of the tests.
 
 #### S45. Keep the class names of the site apart from the kit
 - **Problem:** The Factory pages load all of `parts.css` of the React package. It has 4 class names on `main` and 83 at the head of the kit line. Three names of the site are also names of the kit: `lead`, `section-head` and `chart`. With the 83 names, each section head of the Overview gets a grey line, and no site test fails.
@@ -1453,3 +1455,6 @@ HOME-2734.
 - The landing page has no data source (HOME-2510), so it shows tool links
   only.
 - The server pages and Grimoire have their look. Their fit is not written.
+- The Hindsight viewer has neither. Its fit comes first (HOME-2756, a design
+  task since 14:40 UTC on 2026-12-26), and its build entries then replace S24
+  and S25. The fit changes nothing of what a member can see.
