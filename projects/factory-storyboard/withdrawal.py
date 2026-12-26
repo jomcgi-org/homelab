@@ -51,6 +51,34 @@ def _pulls(issue):
     }
 
 
+def _connector_merges(issues, charts, by_issue):
+    """The publisher appends one point to each chart for the same merge."""
+    durations = [point["label"] for point in charts["issueToMergeHours"]]
+    reviews = [point["label"] for point in charts["reviewRounds"]]
+    charted = set(durations)
+    if not (
+        len(durations) == len(reviews) == len(charted) == len(set(reviews))
+        and charted <= issues.keys()
+    ):
+        return set()
+    counts = Counter(pr for pulls in by_issue.values() for pr in pulls)
+    for key, label in zip(durations, reviews, strict=True):
+        pulls = by_issue[key]
+        if len(pulls) != 1:
+            return set()
+        (pr,) = pulls
+        if counts[pr] != 1 or label != f"PR #{pr}":
+            return set()
+        events = {
+            event.get("kind")
+            for event in _records(issues[key], "timeline")
+            if event.get("prNumber") == pr
+        }
+        if not {"review", "merged"} <= events:
+            return set()
+    return charted
+
+
 # invariant: HOME-2761-1
 def reduce_issues(issues, charts, allowed, facts, *, complete=True):
     """Require a review on this issue and both chart points for each merge.
@@ -59,14 +87,11 @@ def reduce_issues(issues, charts, allowed, facts, *, complete=True):
     point. If either source is ambiguous, check all the pull requests against
     GitHub facts. Without facts, drop such an issue.
     """
-    charted = {point["label"] for point in charts["issueToMergeHours"]}
-    reviewed = {point["label"] for point in charts["reviewRounds"]}
     named = {
         fact["number"] for fact in facts or [] if not allowed.issuperset(fact["names"])
     }
     by_issue = {key: _pulls(issue) for key, issue in issues.items()}
-    counts = Counter(pr for pulls in by_issue.values() for pr in pulls)
-    shared_pulls = {pr for pr, count in counts.items() if count > 1}
+    exempt = _connector_merges(issues, charts, by_issue) if complete else set()
     kept, merged = {}, set()
     for key, issue in issues.items():
         if (
@@ -76,25 +101,7 @@ def reduce_issues(issues, charts, allowed, facts, *, complete=True):
         ):
             continue
         pulls = by_issue[key]
-        reviews = {
-            event["prNumber"]
-            for event in issue["timeline"]
-            if event["kind"] == "review"
-        }
-        confirmed = {
-            event["prNumber"]
-            for event in issue["timeline"]
-            if event["kind"] == "merged"
-            and event["prNumber"] in reviews
-            and f"PR #{event['prNumber']}" in reviewed
-        }
-        if (
-            complete
-            and key in charted
-            and confirmed
-            and confirmed == pulls
-            and pulls.isdisjoint(shared_pulls)
-        ):
+        if key in exempt:
             merged.add(key)
         elif pulls and (facts is None or not pulls.isdisjoint(named)):
             continue
@@ -281,7 +288,12 @@ def withdraw(s3, bucket, now, allowed, last_facts, commit=publish):
             for key, doc in last_issues.items()
         )
         and session_docs.keys() == manifest["sessions"].keys()
-        and all(doc.get("kind") == "session" for doc in session_docs.values())
+        and all(
+            doc.get("kind") == "session"
+            and doc.get("id") == key
+            and doc.get("issueKey") in last_issues
+            for key, doc in session_docs.items()
+        )
     )
     issues, merged = reduce_issues(
         last_issues, story["charts"], allowed, last_facts(), complete=complete
@@ -297,6 +309,19 @@ def withdraw(s3, bucket, now, allowed, last_facts, commit=publish):
     withdrawn_sessions = manifest["sessions"].keys() - sessions.keys()
     withdrawn = all_ids - issues.keys() - sessions.keys()
     reduced = (*reduce_story(story, goals, issues, merged, withdrawn), issues, sessions)
+    for records in (
+        issues.values(),
+        sessions.values(),
+        *(reduced[0].get(name, []) for name in ISSUE_LISTS),
+    ):
+        for record in records:
+            goal_id = record.get("goalId")
+            if goal_id is not None and (
+                not isinstance(goal_id, str)
+                or goal_id not in goals
+                or _names_identifier(goal_id, withdrawn)
+            ):
+                raise ValueError("invalid goalId in the reduced snapshot")
     refuse_additions((story, goals, last_issues, last_sessions), reduced)
     commit(s3, bucket, now, *reduced, withdraw_from=manifest)
     return len(withdrawn_issues), len(withdrawn_sessions)
