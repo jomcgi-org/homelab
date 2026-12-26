@@ -769,10 +769,10 @@ include("//:bazel/generated.MODULE.bazel")
 
 multiarch_http_file(
     name = "goose",
-    amd64_sha256 = "0d05907fc27413e74c9b1cde6d53a3756aeffac6f2ceca17eb161e7030a4ea6e",
-    amd64_url = "https://github.com/block/goose/releases/download/v1.63.0/goose-x86_64-unknown-linux-gnu.tar.bz2",
-    arm64_sha256 = "d60d2370e79d35cc60232c83f35f30a6e80798a9ba19a9f9f64f4c231225464c",
-    arm64_url = "https://github.com/block/goose/releases/download/v1.63.0/goose-aarch64-unknown-linux-gnu.tar.bz2",
+    amd64_sha256 = "60d18abe7a93a38b4986192e317e11346761c4d25a5bd6faf831a1fc3246f4ad",
+    amd64_url = "https://github.com/block/goose/releases/download/v1.64.0/goose-x86_64-unknown-linux-gnu.tar.bz2",
+    arm64_sha256 = "0249f932e4018d6989e6ab5333c4fbfc6c886e1e2fffe9f250610008737da0f2",
+    arm64_url = "https://github.com/block/goose/releases/download/v1.64.0/goose-aarch64-unknown-linux-gnu.tar.bz2",
     binary_name = "goose",
     extract_path = "goose",
     package_dir = "/usr/local/bin",
