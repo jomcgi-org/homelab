@@ -534,7 +534,31 @@ That thread marks the Factory eras on the Overview and on Metrics
 the public story (HOME-2750, #11042). So promotion 2 waits for Joe's OK
 and for these two pull requests. A trial merge of #11044 with #11040 and
 with #11043 is clean. This thread sent that thread one note with these
-facts, and it changes nothing of its pull requests.
+facts, and it changes nothing of its pull requests. #11044 merged at
+12:00 UTC, and `next.jomcgi.dev` has it since 12:14 UTC (site chart
+0.437.1). #11042 was a draft in its check at 12:19 UTC.
+
+**Two tests that fail when the executors are busy (HOME-2752).** Between
+11:31 and 12:04 UTC many runs used the executors, and three checks failed
+in one browser test each. Two are tests of this work, and neither pull
+request touches its failed test. In the check of #11043, the case `the page
+keeps its height with each answer, 390 px` of the package found the figure
+20.3 px lower after the first peek than at its first measure: the helper
+waits for the fonts when the page is still empty, so the first measure can
+use a fallback font. In the check of #11046, the home page test found four
+of the five parts that arrive: it reads the running animations in the
+callback of a paint observer, and the animation of the title has no delay
+and does not fill forwards. Both causes are readings of the delivery owner
+until a hosted run with a planted delay shows them. A builder repairs both
+on the branch `t3/browser-test-load-races`, with no change of an assertion,
+no retry and no longer time limit. Both checks run again. The third test is
+one of Grimoire, and the thread that works on the speed of the checks
+repairs it (#11045); it got one note with these two cases.
+
+**Seen on next and not examined.** The project page says "1,142 of 1,512
+issues shipped" in its hero and "964 of 1,512 issues have merged since
+14 Nov 2026" over its burn-up. The two counts follow different rules, and
+the page does not say why they differ. It is on the list of HOME-2729.
 
 **Three more cases that passed by their speed.** The check of #11028 failed
 at 07:58 UTC in two cases: `a line to a square out of view ends at the edge
@@ -733,6 +757,7 @@ alone at 09:53 UTC and merged at 10:22 UTC. `next.jomcgi.dev` had it at
 - **Built:** two commits on the branch `t3/answers-review-repairs`, by the builder of the unit plot. A drag that the browser takes gives back the answer before it, in each part, also when the cancel comes in the frame of its start. Escape ends a slide, and the lift after it holds nothing. A mouse no longer stops the move of the page to a held answer. That ends the fault at 1360 px (HOME-2729): the answer stayed 2 to 47 px under the window, and now 0 px. The builder ran the new tests against the old sources in one hosted run, and they fail there. Hosted tests: 63 of 63 pass. The delivery owner read the change: no assertion is gone or weaker. The pull request opens after S06 lands, because both change the package.
 - **Accepted as limits:** the live region is in `body`, so a chart in a modal dialog would not be spoken, and no page has such a chart; the mark "12 of 40 linked" can break its line on a phone of 320 px, and its repair is in a kit source, so it waits for a later change of the kit.
 - **Landed:** #11040 merged at 11:39 UTC on 2026-12-26, as two commits on `main`. Its check and its merge run passed at the first attempt. The replay onto `main` after #11036 changed one line of context in the README of the package and nothing else.
+- **Live:** `next.jomcgi.dev` since 11:56 UTC, with the site chart 0.436.3. A rollout check with a mouse at 1360 px and with a finger at 390 px passed. A held square of the Overview answers inside the window. Six charts of Metrics answer inside the window, and the table of tokens by model prints its values. The burn-up of a project page shows both end labels. Not checked: Safari, Firefox, a real phone, a screen reader.
 
 ### Track H: the fit of the other pages of jomcgi.dev
 
@@ -775,6 +800,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Joined with S49:** the branch `t3/react-parts-other-pages` has the three commits of the rows, then the parts of this entry, the repair of the bar in the kit and the slide of a sorted table. The block of the package is written again with the kit command. No class of the site needed a new name, because the leaderboard does not load the package. The classes `key` and `edge` of the post parts get their new names with S54. Hosted tests: 88 of 88 pass, with each reader of the kit.
 - **Landing branch:** `t3/react-parts-landing`, by the builder of this entry. Its first commit removes the test of the frozen `house-3` copy, by the rule of that test: the hash pins hold the three copies. Then come the six commits of the join. The last commit repairs the kit test of HOME-2746: with script, a look waits until each part that loads has its words, before it reads a size. A planted delay of 600 ms after the picture fails in exactly the two pieces of the failed run when the repair is absent. Hosted tests: 89 of 89 pass. The delivery owner replays the eight commits onto `main` after entry 19 of phase 2 lands.
 - **Pull request:** #11043, a draft of the eight commits on `main` after entry 19 of phase 2 landed, since 11:31 UTC on 2026-12-26. Each commit has the same patch as on the landing branch. Outside the package it changes four pieces of the kit, one kit test, the files of the freeze test, and the kit block of the runbook style sheet and no other line of that file. It closes HOME-2740, HOME-2741 and HOME-2746.
+- **First check:** it failed in one case of `units_test` that this change does not touch (HOME-2752). The check runs again since 12:14 UTC. A trial merge of the head with `main` at 12:10 UTC is clean.
 
 #### S51. Give ready HTML the draw and the answer of the package
 - **Problem:** The body of a post is ready HTML from the build. A React `Figure` cannot hold it, so a post cannot draw a figure or answer a touch.
@@ -823,7 +849,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** The frame `ix/Fig.svelte`, the nine figures, their data files with a `claim()` each, `blog-content.mjs`, and S17 for the Haynes figure. Ship it in two parts: first the frame, the text size and the colours, then the draw and the answer.
 - **Done when:** a test calculates each claim from its data; no `/blog/125b-on-a-4090` line is left in `house-faults.json`; at most three hues, and none is a status colour; each of the nine figures has its table from the markdown; picture check.
 - **Depends on:** S51 for the second part, S54. **Size:** large. **Takes over:** S17. **Gated:** none.
-- **First part in work:** HOME-2751, with the builder of the blog, on the head of the blog branch. It gives the page the text floor, the touch height and the house colours, and it removes capitals that CSS makes. Rulings of the design lead: no word of the post, a figure, a key or a recording changes, and a label that is too wide wraps; the focal hue is for the thing that the title names, a second hue only when the title compares two named series, and no third hue and no pattern; a test holds the words of each figure, and it is committed before the first change. The claim, the source line, the tables, the draw and the answer wait for Joe's choice 5 of HOME-2734 and for S51.
+- **First part built:** HOME-2751, five commits on the branch `t3/site-post-figures-floor`, on the head of the blog branch. It gives the page the text floor, the touch height and the house colours, and it removes capitals that CSS makes. A chart draws its marks in an SVG that stretches and its labels are HTML, so a label is 14 px at each width. The subject of a title has the focal hue; three figures compare two named series and have the comparison hue too; each other mark is ink or the context grey. The memory marks of the first figure are ink, so one memory tier has one colour in the post. A hollow bar replaces each hatched bar. The drawing of one layer and the incident graph scroll sideways on a phone, each in a frame with a label that takes the focus. The list of house faults has 94 lines, down from 294: each of the 200 lines of this page went. The first commit holds the words of each figure, the key and both recordings, and later commits change none of them. Hosted tests: 66 of 66 pass. The design lead looked at the pictures at 390 and 1360 px, light and dark, and accepts the part. Not verified: a real phone, Safari, a screen reader. Left for the second part: the recording of the EmberVM post, and the drawing guide of the posts, which still asks for 11 px labels. It lands after the blog pull request. Rulings of the design lead: no word of the post, a figure, a key or a recording changes, and a label that is too wide wraps; the focal hue is for the thing that the title names, a second hue only when the title compares two named series, and no third hue and no pattern; a test holds the words of each figure, and it is committed before the first change. The claim, the source line, the tables, the draw and the answer wait for Joe's choice 5 of HOME-2734 and for S51.
 
 #### S56. Tell the walkthrough as one page
 - **Problem:** The deck breaks Back and Page Down, and the post does not say that its factory is gone.
