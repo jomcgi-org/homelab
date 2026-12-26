@@ -233,7 +233,8 @@ js_test(
     ],
 )
 
-# The not-found page as a list of links, in Chromium (HOME-2735).
+# The not-found page as a list of links, and the CV on paper, in Chromium
+# (HOME-2735).
 js_test(
     name = "small_pages_browser_test",
     size = "medium",

@@ -47,7 +47,7 @@ function Bullets({ items }: { items: string[] }) {
 export function CvPage() {
   return (
     <Shell current="/cv">
-      <VStack gap={8}>
+      <VStack gap={8} className="cv">
         <header className="site-hero cv-head">
           <Text type="body">Curriculum Vitae · {contact.location}</Text>
           <Heading level={1}>{name}</Heading>
@@ -112,7 +112,11 @@ export function CvPage() {
                   )}
                   {job.bullets && <Bullets items={job.bullets} />}
                   {job.highlights?.map((highlight) => (
-                    <VStack key={highlight.title} gap={3}>
+                    <VStack
+                      key={highlight.title}
+                      gap={3}
+                      className="cv-highlight"
+                    >
                       <Heading level={4}>{highlight.title}</Heading>
                       {highlight.intro && (
                         <Text type="body">

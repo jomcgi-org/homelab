@@ -243,6 +243,13 @@
   gap: var(--spacing-4);
 }
 
+/* Paper has no link to press. */
+@media print {
+  .site-header {
+    display: none;
+  }
+}
+
 /* A wide screen shows each link; a phone shows one Menu (Shell.tsx). */
 .site-nav > .site-narrow {
   display: none;
@@ -387,5 +394,98 @@
     display: inline-flex;
     align-items: center;
     min-height: 2.75rem;
+  }
+}
+
+/* The CV on paper: black on white in the whole width of the sheet, with no
+ * menu. A link is its text. The initial colours of a light scheme are black ink
+ * and no ground, so the ground is the paper. */
+@page cv {
+  margin: 14mm 16mm;
+}
+
+@media print {
+  :root:has(.cv) {
+    font-size: 10pt;
+  }
+
+  /* The theme sets the scheme on an element between the root and the CV. */
+  :has(.cv),
+  .cv,
+  .cv * {
+    color-scheme: light;
+  }
+
+  body:has(.cv) {
+    background: initial;
+  }
+
+  .site:has(.cv) {
+    page: cv;
+    max-width: none;
+    min-height: 0;
+    padding: 0;
+  }
+
+  .site .cv,
+  .site .cv * {
+    color: initial;
+  }
+
+  .site .cv :is(p, li, dd, #profile .astryx-text, .astryx-text) {
+    max-width: none;
+    line-height: 1.45;
+  }
+
+  .site .cv,
+  .site .cv section > * {
+    gap: 1rem;
+  }
+
+  .site .cv :is(.cv-head, .cv-job > *, .cv-highlight, .cv-bullets, .cv-skills) {
+    gap: 0.5rem;
+  }
+
+  .site .cv .cv-job {
+    padding-top: 0.75rem;
+  }
+
+  .site .cv .cv-tags {
+    gap: 0.25rem;
+  }
+
+  .site .cv .cv-tags li {
+    padding-inline: 0.375rem;
+  }
+
+  .site .cv a {
+    text-decoration: none;
+  }
+
+  /* The jumps to the parts of the page. */
+  .cv nav {
+    display: none;
+  }
+
+  /* A job or a part with a head stays on one sheet when it fits there. The part
+   * with the jobs does not, so its jobs do. */
+  .cv-head,
+  .cv > section:not(:has(.cv-job)),
+  .cv-job,
+  .cv-highlight,
+  .cv-skills > div,
+  .cv li {
+    break-inside: avoid;
+  }
+
+  .cv :is(h1, h2, h3, h4),
+  .cv-job-head,
+  .cv-role {
+    break-after: avoid;
+  }
+
+  .cv :is(p, li) {
+    orphans: 3;
+    widows: 3;
   }
 }
