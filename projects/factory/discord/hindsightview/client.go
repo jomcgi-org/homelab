@@ -115,8 +115,10 @@ type MemoryQuery struct {
 	Query      string
 	DocumentID string
 	EntityID   string
-	Limit      int
-	Offset     int
+	// Channel is the one channel to show. Empty shows each channel of the scope.
+	Channel string
+	Limit   int
+	Offset  int
 }
 
 // Scope is the part of a server's bank that a page shows. The zero Scope shows
@@ -140,6 +142,22 @@ func (s Scope) tags(limit int) []string {
 		out = append(out, "channel:"+id)
 	}
 	return out
+}
+
+// channel is the scope that a list reads for one channel of s. It takes the ID of
+// a member's channel from s, and only from the channels that a list of s reads.
+// Each other channel gives the zero Scope, which sends no request. So one that is
+// private and one that does not exist have the same answer.
+// invariant: HOME-2580-1
+func (s Scope) channel(id string) Scope {
+	if s.All {
+		return Scope{Channels: []string{id}}
+	}
+	listed := s.Channels[:min(len(s.Channels), maxScopeTags)]
+	if i := slices.Index(listed, id); i >= 0 {
+		return Scope{Channels: listed[i : i+1]}
+	}
+	return Scope{}
 }
 
 // shows reports whether an item with these tags is in the scope: it has a
@@ -441,7 +459,11 @@ func (c *Client) ListMemories(ctx context.Context, server string, scope Scope, q
 	if q.EntityID != "" && scope.All {
 		params.Set("entity_id", q.EntityID)
 	}
-	data, err := c.list(ctx, server, "memories/list", scope, params)
+	read := scope
+	if q.Channel != "" {
+		read = scope.channel(q.Channel)
+	}
+	data, err := c.list(ctx, server, "memories/list", read, params)
 	if err != nil {
 		if isNotFound(err) {
 			return MemoriesPage{Items: []Memory{}, Total: 0, Limit: limit, Offset: offset}, nil
@@ -464,9 +486,18 @@ func (c *Client) ListMemories(ctx context.Context, server string, scope Scope, q
 	}
 	items := make([]Memory, 0, len(raw.Items))
 	for _, r := range raw.Items {
-		if scope.shows(r.Tags) {
-			items = append(items, scope.memory(r))
+		// The whole scope decides, because a memory can have two channels.
+		if !scope.shows(r.Tags) {
+			continue
 		}
+		m := scope.memory(r)
+		if q.Channel != "" {
+			if !slices.Contains(r.Tags, "channel:"+q.Channel) {
+				continue
+			}
+			m.ChannelID = q.Channel
+		}
+		items = append(items, m)
 	}
 	total := raw.Total
 	if total == 0 && len(items) > 0 {

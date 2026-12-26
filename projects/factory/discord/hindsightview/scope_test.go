@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -232,6 +233,135 @@ func TestALongChannelListFitsInTheURL(t *testing.T) {
 	}
 	if page := doReq(t, h, http.MethodGet, "/"+homelab+"/").Body.String(); !strings.Contains(page, "Memories from 400 of 1,000 channels and threads that every member can read.") {
 		t.Errorf("the page does not say that its lists have 400 channels: %s", page)
+	}
+}
+
+// A channel in a request makes the answer smaller, and never larger.
+// invariant: HOME-2580-1
+func TestAMemberReadsOneOpenChannel(t *testing.T) {
+	const second = "1501965852042330306"
+	var long []string
+	for i := range maxScopeTags + 1 {
+		long = append(long, strconv.Itoa(1501965852042330000+i))
+	}
+	srv, fake := newFakeServer(t, (&bank{}).ServeHTTP)
+	for name, tc := range map[string]struct {
+		open    []string
+		channel string
+		reads   bool
+	}{
+		"open":                   {[]string{openChannel, second}, openChannel, true},
+		"open, with no memory":   {[]string{openChannel, second}, second, true},
+		"the last one of a list": {long, long[maxScopeTags-1], true},
+		"private":                {[]string{openChannel, second}, closedChannel, false},
+		"of another server":      {[]string{openChannel, second}, "2001", false},
+		"after the first 400":    {long, long[maxScopeTags], false},
+		"no channel":             {[]string{openChannel, second}, "7", false},
+		"no channel is open":     {[]string{}, openChannel, false},
+	} {
+		fake.requests = nil
+		opts := Options{Places: openChannels{homelab: tc.open, other: {"2001"}}}
+		h := NewHandler(newTestClient(srv.URL), quiet(), opts)
+		w := doReq(t, h, http.MethodGet, "/"+homelab+"/api/memories?limit=20&offset=40&type=world&q=x&channel="+tc.channel)
+		if w.Code != http.StatusOK {
+			t.Errorf("%s: HTTP %d, %s", name, w.Code, w.Body.String())
+		}
+		if !tc.reads {
+			// One answer for each of them, so it does not say that a channel exists.
+			if got, want := w.Body.String(), `{"items":[],"total":0,"limit":20,"offset":40}`+"\n"; got != want {
+				t.Errorf("%s: %s, want %s", name, got, want)
+			}
+			if len(fake.requests) != 0 {
+				t.Errorf("%s: requests = %q", name, fake.requests)
+			}
+			continue
+		}
+		if len(fake.requests) != 1 {
+			t.Fatalf("%s: requests = %q", name, fake.requests)
+		}
+		_, query, _ := strings.Cut(fake.requests[0], "?")
+		got, err := url.ParseQuery(query)
+		if err != nil || !slices.Equal(got["tags"], []string{"channel:" + tc.channel}) || !slices.Equal(got["tags_match"], []string{"any_strict"}) {
+			t.Errorf("%s: the store reads %q, %v", name, fake.requests[0], err)
+		}
+	}
+}
+
+// The store can answer with more than the channel, or with an item of two.
+func TestAnAnswerHasOnlyTheChosenChannel(t *testing.T) {
+	const chosen = "1501965852042330306"
+	items := map[string][]string{
+		"one":      {"channel:" + chosen},
+		"two":      {"channel:" + openChannel, "channel:" + chosen},
+		"sibling":  {"channel:" + openChannel},
+		"outside":  {"channel:" + chosen, "channel:" + closedChannel},
+		"untagged": {},
+	}
+	srv, fake := newFakeServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		var all []map[string]any
+		for id, tags := range items {
+			all = append(all, map[string]any{"id": id, "tags": tags, "document_id": "discord:" + openChannel + ":2026-12-22"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": all, "total": len(all)})
+	})
+	h := NewHandler(newTestClient(srv.URL), quiet(), Options{Places: openChannels{homelab: {openChannel, chosen}}})
+	for base, want := range map[string][]string{
+		"/" + homelab:       {"one", "two"},
+		"/admin/" + homelab: {"one", "outside", "two"},
+	} {
+		fake.requests = nil
+		w := doReq(t, h, http.MethodGet, base+"/api/memories?channel="+chosen)
+		var page MemoriesPage
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, m := range page.Items {
+			got = append(got, m.ID)
+			if m.ChannelID != chosen {
+				t.Errorf("%s: %s has the channel %s", base, m.ID, m.ChannelID)
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: items = %q, want %q", base, got, want)
+		}
+		if len(fake.requests) != 1 || strings.Count(fake.requests[0], "tags=") != 1 || !strings.Contains(fake.requests[0], "tags=channel%3A"+chosen+"&tags_match=any_strict") {
+			t.Errorf("%s: requests = %q", base, fake.requests)
+		}
+	}
+	// With no channel in the request, the first one of the tags stays.
+	w := doReq(t, h, http.MethodGet, "/"+homelab+"/api/memories")
+	if n := strings.Count(w.Body.String(), `"channel_id":"`+openChannel+`"`); n != 2 {
+		t.Errorf("%d items have the first channel: %s", n, w.Body.String())
+	}
+}
+
+func TestAWrongChannelIsRefused(t *testing.T) {
+	srv, fake := newFakeServer(t, (&bank{}).ServeHTTP)
+	h := NewHandler(newTestClient(srv.URL), quiet(), members)
+	for _, base := range []string{"/" + homelab, "/admin/" + homelab} {
+		for _, wrong := range []string{"general", "%20", openChannel + "%20", "%20" + openChannel, "-1", "1%002", "%D9%A1", strings.Repeat("1", 21)} {
+			w := doReq(t, h, http.MethodGet, base+"/api/memories?channel="+wrong)
+			if w.Code != http.StatusBadRequest || w.Body.String() != `{"error":"invalid channel filter"}`+"\n" {
+				t.Errorf("%s, %q: HTTP %d, %s", base, wrong, w.Code, w.Body.String())
+			}
+		}
+	}
+	if len(fake.requests) != 0 {
+		t.Errorf("requests = %q", fake.requests)
+	}
+	// An empty value is no filter.
+	if w := doReq(t, h, http.MethodGet, "/"+homelab+"/api/memories?channel="); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "open-id") {
+		t.Errorf("HTTP %d, %s", w.Code, w.Body.String())
+	}
+
+	// Without the list of open channels, no value opens a page.
+	h = NewHandler(newTestClient(srv.URL), quiet(), Options{Places: openChannels{}})
+	for _, query := range []string{"", "?channel=" + openChannel, "?channel=7", "?channel=general"} {
+		if w := doReq(t, h, http.MethodGet, "/"+homelab+"/api/memories"+query); w.Code != http.StatusServiceUnavailable {
+			t.Errorf("%q: HTTP %d, %s", query, w.Code, w.Body.String())
+		}
 	}
 }
 

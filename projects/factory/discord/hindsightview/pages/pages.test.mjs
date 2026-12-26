@@ -260,29 +260,118 @@ test("the question tool", async () => {
   await look("question-empty", `${admin()}?view=question`);
 });
 
+/** The queries of the requests for memories. */
+const memoryReads = (asked) =>
+  asked
+    .filter(({ pathname }) => pathname.endsWith("/memories"))
+    .map(({ searchParams }) => Object.fromEntries(searchParams));
+
 test("the channel choice says how much it read", async (t) => {
-  await look(
-    "channel-further",
-    `${member()}?channel=${EVENTS}`,
-    async (page) => {
-      await shows(
-        page,
-        /^\d+ from #events, in the first 200 of 239 memories\.$/,
-      );
-    },
-  );
+  await look("channel", `${member()}?channel=${EVENTS}`, async (page) => {
+    await shows(page, "78 memories from #events.");
+  });
 
   // The only memory of this channel is row 201.
-  const { page } = await visit(t, member());
+  const { page, asked } = await visit(t, member());
   await loaded(page);
   await page.locator("#channel-select").selectOption(POND);
-  await shows(page, "None from #pond in the first 200 of 239 memories.");
-  assert.doesNotMatch(await page.locator("body").innerText(), /No memories/);
-  await press(page, "Look further");
   await shows(page, "1 memory from #pond.");
+  assert.doesNotMatch(await page.locator("body").innerText(), /No memories/);
   assert.equal(await readout(page), "1 memory from #pond.");
   assert.equal(await rows(page), 1);
   assert.equal(await page.locator("#further").isVisible(), false);
+  assert.deepEqual(memoryReads(asked), [
+    { limit: "50", offset: "0" },
+    { channel: POND, limit: "50", offset: "0" },
+  ]);
+});
+
+test("a channel has its next rows, and filters of its own", async (t) => {
+  const { page, asked } = await visit(t, member());
+  await loaded(page);
+  await page.locator("#channel-select").selectOption(EVENTS);
+  await shows(page, "78 memories from #events.");
+  await shows(page, "50 of 78.");
+  assert.equal(await page.locator("#further").isVisible(), false);
+  await press(page, "Show 28 more");
+  await memoryRows(page).nth(77).waitFor();
+  assert.equal(await rows(page), 78);
+  assert.equal(await page.locator(".more:visible").count(), 0);
+  const facts = page.locator(".row-facts:visible");
+  for (const words of await facts.allTextContents())
+    assert.match(words, /^#events( ·|$)/);
+  assert.deepEqual(memoryReads(asked).slice(1), [
+    { channel: EVENTS, limit: "50", offset: "0" },
+    { channel: EVENTS, limit: "50", offset: "50" },
+  ]);
+  // The numbers of the kinds are of each channel.
+  await shows(page, /^239 memories from/);
+  const all = page.locator("#kind-select option").first();
+  assert.equal(await all.textContent(), "All (239)");
+
+  await page.locator("#q").fill("seed swap");
+  await shows(page, "1 memory from #events with “seed swap”.");
+  await page.locator("#q").fill("lanterns");
+  await shows(page, "No memories from #events with “lanterns”.");
+  for (const name of ["Clear the search", "Try it as a question"])
+    assert.ok(await page.getByRole("button", { name }).isVisible());
+  await press(page, "Clear the search");
+  await shows(page, "78 memories from #events.");
+});
+
+test("the page itself finds a name without an id in a channel", async (t) => {
+  const { page, asked } = await visit(t, admin());
+  await loaded(page);
+  await openRow(page, 3);
+  await press(page, "greenhouse");
+  await shows(page, /^1 with the name “greenhouse”, in the first 200 of 240/);
+  assert.ok(await page.locator("#further").isVisible());
+  await page.locator("#channel-select").selectOption(BEDS);
+  await shows(page, "2 memories with the name “greenhouse” from #garden.");
+  assert.deepEqual(memoryReads(asked).at(-1), {
+    channel: BEDS,
+    limit: "200",
+    offset: "0",
+  });
+});
+
+test("Back and a reload keep the channel", async (t) => {
+  const { page, asked } = await visit(t, `${member()}?channel=${POND}`);
+  await shows(page, "1 memory from #pond.");
+  await openTab(page, "Days");
+  await shows(page, "Saved on request");
+  const count = asked.length;
+  await page.goBack();
+  await shows(page, "1 memory from #pond.");
+  assert.equal(asked.length, count);
+  await page.reload();
+  await shows(page, "1 memory from #pond.");
+  assert.equal(await query(page), `?channel=${POND}`);
+  assert.equal(await page.locator("#channel-select").inputValue(), POND);
+  // The page checks the channel before each read with it.
+  const read = { channel: POND, limit: "50", offset: "0" };
+  assert.deepEqual(memoryReads(asked), [read, read]);
+});
+
+test("the page sends no channel that it could not check", async (t) => {
+  let fails = true;
+  const { page, asked } = await visit(t, `${member()}?channel=${POND}`, {
+    async change(address, route) {
+      if (!fails || !address.pathname.endsWith("/stats")) return false;
+      await route.fulfill({ status: 502, json: {} });
+      return true;
+    },
+  });
+  await failure(page, "memories").waitFor();
+  assert.deepEqual(memoryReads(asked), []);
+  assert.equal(await query(page), `?channel=${POND}`);
+  fails = false;
+  await page.getByRole("button", { name: "Try again: Memories" }).click();
+  await shows(page, "1 memory from #pond.");
+  assert.deepEqual(
+    asked.map(({ pathname }) => pathname.split("/").at(-1)),
+    ["stats", "stats", "memories"],
+  );
 });
 
 test("a page without every channel says so after a channel choice", async (t) => {
