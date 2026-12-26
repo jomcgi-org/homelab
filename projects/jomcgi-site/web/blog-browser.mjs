@@ -100,3 +100,147 @@ test("a row is one link, and Back returns to the tag", async (t) => {
   await page.waitForURL(`${origin}/blog/${tagged[0].slug}`);
   assert.deepEqual(errors, []);
 });
+
+/** The posts of blog-post.tsx. The walkthrough has a page of its own. */
+const POSTS = ["/blog/125b-on-a-4090", "/blog/ember-conformance"];
+
+test("a line of text is short, and a figure is wider", async (t) => {
+  for (const path of POSTS) {
+    const { page, errors } = await open(t, path, WIDE);
+    const lines = await page.evaluate(() => {
+      const wide = "figure, table, pre, .blog-embed";
+      const found = [];
+      for (const block of document.querySelectorAll(
+        "article :is(h1, h2, h3, p, li, blockquote)",
+      )) {
+        if (block.closest(wide)) continue;
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let line = "";
+        let left = -Infinity;
+        // A character that stands left of the one before it starts a line.
+        for (let node; (node = walker.nextNode());)
+          for (let i = 0; i < node.length; i++) {
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            const box = range.getBoundingClientRect();
+            if (!box.width) continue;
+            if (box.left < left) {
+              found.push(line);
+              line = "";
+            }
+            line += node.data[i];
+            left = box.left;
+          }
+        found.push(line);
+      }
+      return found.map((line) => line.trim()).filter(Boolean);
+    });
+    assert.ok(lines.length > 5, `${path}: ${lines.length} lines`);
+    assert.deepEqual(
+      lines.filter((line) => line.length > 68),
+      [],
+      path,
+    );
+    const widths = await page.evaluate(() => {
+      const width = (selector) =>
+        [...document.querySelectorAll(selector)].map(
+          (element) => element.getBoundingClientRect().width,
+        );
+      return {
+        text: Math.max(...width("#post-body > p")),
+        wide: Math.min(...width("#post-body > figure, .blog-embed")),
+      };
+    });
+    assert.ok(widths.text > 300, `${path}: ${widths.text} px`);
+    assert.ok(widths.wide > 1000, `${path}: ${widths.wide} px`);
+    assert.deepEqual(errors, []);
+  }
+});
+
+/** The heading that a link of the sections names, and its place. */
+const FIFTH = "#post-body h2:nth-of-type(5)";
+const idOf = (page) => page.locator(FIFTH).getAttribute("id");
+const topOf = (page) =>
+  page.locator(FIFTH).evaluate((h2) => h2.getBoundingClientRect().top);
+
+/** Waits until the page stands still, and returns the place of the heading. */
+async function settled(page) {
+  let last;
+  for (let i = 0; i < 100; i++) {
+    const top = await topOf(page);
+    if (top === last) return top;
+    last = top;
+    await page.waitForTimeout(100);
+  }
+  throw new Error("The page does not stand still");
+}
+
+test("a section link has an address, and Back and a reload keep the place", async (t) => {
+  for (const size of [PHONE, WIDE]) {
+    const { page, errors } = await open(t, POSTS[0], size);
+    const fold = page.locator('nav[aria-label="Sections"] details');
+    assert.equal(await fold.evaluate((it) => it.open), size === WIDE);
+    await page.locator(".post-sections").scrollIntoViewIfNeeded();
+    // The recordings above the list load as they come near.
+    await page.waitForFunction(
+      () => document.querySelectorAll(".blog-embed input").length >= 2,
+    );
+    if (size === PHONE) await page.locator(".post-sections summary").tap();
+    const id = await idOf(page);
+    const link = page.locator(`.post-sections a[href="#${id}"]`);
+    await link.scrollIntoViewIfNeeded();
+    const before = await settled(page);
+    await link.click();
+    assert.equal(new URL(page.url()).hash, `#${id}`);
+    assert.ok(Math.abs(await settled(page)) < 8, `${await topOf(page)}`);
+    await page.goBack();
+    assert.equal(new URL(page.url()).hash, "");
+    assert.ok(Math.abs((await settled(page)) - before) < 8);
+    await page.goForward();
+    await page.reload({ waitUntil: "networkidle" });
+    assert.equal(new URL(page.url()).hash, `#${id}`);
+    assert.ok(Math.abs(await settled(page)) < 8, `${await topOf(page)}`);
+    assert.deepEqual(errors, []);
+  }
+});
+
+test("with no script the sections open and their links work", async (t) => {
+  for (const size of [PHONE, WIDE]) {
+    const { page } = await open(t, POSTS[0], {
+      ...size,
+      javaScriptEnabled: false,
+    });
+    const link = page.locator(`.post-sections a[href="#${await idOf(page)}"]`);
+    if (size === PHONE) {
+      assert.equal(await link.isVisible(), false);
+      await page.locator(".post-sections summary").tap();
+    }
+    await link.click();
+    assert.ok(Math.abs(await settled(page)) < 8, `${await topOf(page)}`);
+  }
+});
+
+test("each control that the page of a post adds takes a finger", async (t) => {
+  for (const path of POSTS) {
+    const { page, errors } = await open(t, path, PHONE);
+    const summary = page.locator(".post-sections summary");
+    if (await summary.count()) await summary.tap();
+    const boxes = await page
+      .locator(
+        ".post-hero a, .post-sections :is(summary, a), .post-foot a, .blog > section > a",
+      )
+      .evaluateAll((controls) =>
+        controls.map((control) => {
+          const { width, height } = control.getBoundingClientRect();
+          return { text: control.textContent, width, height };
+        }),
+      );
+    assert.ok(boxes.length >= 9, `${path}: ${boxes.length} controls`);
+    assert.deepEqual(
+      boxes.filter(({ width, height }) => width < 44 || height < 44),
+      [],
+    );
+    assert.deepEqual(errors, []);
+  }
+});
