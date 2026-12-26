@@ -168,6 +168,7 @@ An entry that changes a page follows the fit of that page (section 8).
 - **Built, not landed:** one commit on the branch `t3/react-callout-part`. `Callout` takes a tone, a title and one paragraph. `Part` gives a chapter or a figure the states of the kit: it takes the name of the part, the load state, a cause, a reason, a time and a retry. A test compares the kit and React in 12 states: the markup is the same except for the hidden table of a kit chart and the name of the button, and the pictures are equal in each pixel at 390 and 1360 px, light and dark. Hosted tests of the design system: 16 of 16 pass. The style of the package grows from 59,608 to 69,228 bytes.
 - **Decision of the delivery owner:** the `part` piece brings the kit names `key` and `timeline`, and four Factory files of the site use these names for their own elements. The builder proposed to narrow `kit-classes.test.tsx`. The test stays as it is, and the two site classes get names of their own (ruling 14). The reason: the kit rules for these names apply inside a part, and a Factory page will use `Part`. The builder renames them on top of #11028 and gives the chart of a `Part` the answers of a `Figure`. S06 lands after #11028.
 - **Ready to land after #11028:** two commits on the head of #11028. Commit 1 is the rename: `key` is `issue-key` and `timeline` is `issue-timeline`, with 12 rules before and after for the history and 1 for the key, and tests that changed only in the name that they select. Commit 2 has the two parts, and a test gives one chart in a `Part` and in a `Figure` the same 14 steps of a mouse, a finger and the keys. The style of the package grows from 62,914 to 72,809 bytes. Hosted tests of the site and of the design system: 64 of 64 pass.
+- **In the merge queue:** #11036, two commits on `main`, since 10:43 UTC on 2026-12-26. Its check passed. It changes no file of the kit, so its order with entry 19 of phase 2 is free.
 
 #### S07. Add Compare in React and finish the catalog
 - **Problem:** The plan names Compare as a shared component. No page shows all pieces in both bindings.
@@ -294,6 +295,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Done when:** the grid is 260 px high at most at 390 px, and 130 px at 1360 px; a square is 6 px or more; a list that does not fit scrolls from its newest end; a press holds an answer, and four things release it; the keyboard reaches each square; picture check of `/factory` with 1,367 and with 20,000 issues.
 - **Depends on:** S08, S10. The thread also needs answer b3. **Parallel with:** S11 to S19. **Size:** large. Ship the bound and the hold first, and the thread second. **Gated:** none. **Collides with:** unpushed work on the public storyboard.
 - **Built:** the branch `t3/design-system-react-units`, with the kit piece `units` and the React part `UnitPlot`. The delivery owner accepted it from its pictures at 390 and 1360 px. It lands with the sheet, as group D of the kit line (track G). S42 puts it into the Overview and deletes the square code of the grid. The thread from a held issue to the issues that its text names is built too: commits 5 to 7 of #11028. The page reads the keys from the public record of the held issue, with one strict pattern, a limit of length and a limit of count, so no public field is new. The plot draws the 12 nearest links and then says how many exist. Limits: the page shows the issues that a held issue names, and not the issues that name it; the thread is on the Overview only; with a mouse, a long row of link buttons scrolls sideways.
+- **Live:** `next.jomcgi.dev` since 10:32 UTC on 2026-12-26, with #11028. One rollout check, at 390 px with a finger and at 1360 px with a mouse: a tap and a click hold a square, the answer has the state, the key, the title and the link, the held issue has a line and a button for its one linked issue, and the cross lets it go.
 
 ### Track C: the factory landing page
 
@@ -590,7 +592,8 @@ counts as held. A cancelled slide of a finger on the unit plot holds a
 square that the reader did not choose. A press of a mouse stops the move to
 the answer, and nothing starts it again: this is the probable cause of the
 fault at 1360 px. The repairs are S65. #11028 went into the merge queue
-alone at 09:53 UTC.
+alone at 09:53 UTC and merged at 10:22 UTC. `next.jomcgi.dev` had it at
+10:32 UTC (S43 and S32 have the check).
 
 #### S35. Say the age of the Factory data
 - **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
@@ -662,6 +665,8 @@ alone at 09:53 UTC.
 - **Done when:** touch, mouse and keys give the numbers of the table of each chart; a press ends a draw and then gets its answer; the plot has a name for assistive technology.
 - **Depends on:** S40. **Size:** medium. **Gated:** none.
 - **Built:** commits 1 to 4 of #11028. The package has the answer of a chart (`react/src/answers.ts` and `answer.ts`): a chart in a `Figure` answers when its marks name their row of its table, and the app calls nothing. The columns, the bins, the lines, the plot of a project and the way of an issue answer with the texts of their table. A week without a measurement answers "no data". The card of Astryx on the plot of a project is gone. Limits that the builder named: the comment line of Metrics has the size of the kit now, 17 px, and the heights of that page differ by 2 to 26 px from before.
+- **Landed:** #11028 merged at 10:22 UTC on 2026-12-26, as nine commits.
+- **Live:** `next.jomcgi.dev` had it at 10:32 UTC, with chart 0.433.2. `jomcgi.dev` stays at 0.275.13. One rollout check, at 390 px with a finger and at 1360 px with a mouse: the way of one issue marks its step and its row of the table; the columns of the pace and a histogram of Metrics show a box with their number; the plot of a project shows the hair, a ring on each line and a box with the date and the two numbers, in the window at 390 px. Each answer goes when the pointer leaves or a tap lands outside. No page had a script error. Not checked: Safari, Firefox, a real phone and a screen reader.
 
 #### S44. Keep the last good story when a reader rejects new data
 - **Problem:** The site rejects a story with a field that its build does not know, and `/factory` and `/factory/metrics` then say "Story not available.". The copy job of the site checks only the manifest against the schema of its build, and the publisher does not check its objects against the public schema. So a new field can blank a site that runs an older chart.
@@ -710,7 +715,8 @@ alone at 09:53 UTC.
 - **Changes:** In the package: the answer before a drag comes back after a cancel in the same frame; a cancelled slide on the unit plot gives back the answer before it; only a finger or a pen stops the move to the answer, and a press in the part starts it again; a late peek does not take a hold; the row of links keeps its place at new data. In the site: a text that is cut at its limit gives no shorter key; the merged dot of the burn-up is over the scope dot; a test holds the series of a burn-up mark to its value; three sentences and two comments are exact. No kit source changes.
 - **Done when:** each of the three faults has a test that fails before its repair; no assertion of a strict test is removed or loosened.
 - **Depends on:** #11028. **Size:** small. **Live change:** the Factory pages in rare cases. **Gated:** none.
-- **Tracker:** HOME-2743. The builder of the unit plot started on 2026-12-26 at about 09:52 UTC, on the head of #11028.
+- **Tracker:** HOME-2743.
+- **Built:** two commits on the branch `t3/answers-review-repairs`, by the builder of the unit plot. A drag that the browser takes gives back the answer before it, in each part, also when the cancel comes in the frame of its start. Escape ends a slide, and the lift after it holds nothing. A mouse no longer stops the move of the page to a held answer. That ends the fault at 1360 px (HOME-2729): the answer stayed 2 to 47 px under the window, and now 0 px. The builder ran the new tests against the old sources in one hosted run, and they fail there. Hosted tests: 63 of 63 pass. The delivery owner read the change: no assertion is gone or weaker. The pull request opens after S06 lands, because both change the package.
 - **Accepted as limits:** the live region is in `body`, so a chart in a modal dialog would not be spoken, and no page has such a chart; the mark "12 of 40 linked" can break its line on a phone of 320 px, and its repair is in a kit source, so it waits for a later change of the kit.
 
 ### Track H: the fit of the other pages of jomcgi.dev
@@ -751,7 +757,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Tracker:** HOME-2741. The bar of a row went to S49.
 - **Built:** three commits on the branch `t3/react-flow-table`: `Flow`, `Key` and `Table`, with the bars and the sort of a table in the render, so that a page has them with no script. Hosted tests: 29 of 29 pass.
 - **Rulings of the design lead:** the rows of a sorted table slide to their new places in 200 ms at Quiet and at Plotted, as in the kit, and cut at Still and with less motion (`docs/visuals.md`: a control and a row answer with a short move). Under a reset that makes each `svg` a block, the bar of a cell stood under its number. The repair is `display: inline-block` in the kit piece, and no rule in an app.
-- **Joined with S49:** the builder replays its commits onto the rows branch as `t3/react-parts-other-pages`, writes the block of the package again with the kit command, and renames each class of the site that has a name of a new piece. The classes `key` and `edge` of the post parts get their new names with S54.
+- **Joined with S49:** the branch `t3/react-parts-other-pages` has the three commits of the rows, then the parts of this entry, the repair of the bar in the kit and the slide of a sorted table. The block of the package is written again with the kit command. No class of the site needed a new name, because the leaderboard does not load the package. The classes `key` and `edge` of the post parts get their new names with S54. Hosted tests: 88 of 88 pass, with each reader of the kit.
 
 #### S51. Give ready HTML the draw and the answer of the package
 - **Problem:** The body of a post is ready HTML from the build. A React `Figure` cannot hold it, so a post cannot draw a figure or answer a touch.
@@ -759,16 +765,18 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** A hook in the package, such as `useFigures(ref)`. It finds `figure.figure` and the marks with `data-mark` and `data-index`. It uses the same code as `Figure`.
 - **Done when:** a page of ready HTML and the same page in React have equal pictures; each figure draws once; with less motion nothing moves; one answer is open at a time; no inline style.
 - **Depends on:** S43 (#11028), S47. **Size:** medium. **Gated:** none.
-- **Tracker:** HOME-2742. The builder of the answers started on 2026-12-26 at 10:10 UTC, on the head of the callout branch (S06). The repairs of the reviews of #11028 are with the builder of the unit plot (S65).
+- **Tracker:** HOME-2742.
+- **Built:** one commit on the branch `t3/react-figures-ready`, on the head of the callout branch (S06). `useFigures` gives a container a ref. Each kit figure in it draws once and answers, with the code of `Figure`. Two choices of the builder that the design lead accepts: a kit chart with no named marks draws and does not answer, as in a `Figure`, and new HTML in the container draws again. Hosted tests: 65 of 65 pass. The pull request opens after S06 lands.
 
 #### S52. Tell /homelab as a story
 - **Problem:** The page is seven lists. No sentence says why a reader should care, and three paths look like three rows of buttons.
 - **Goal:** One claim, three figures, one table and one list.
-- **Changes:** `homelab-page.tsx`, `homelab.css` (most of its 260 lines go), the test, and the deploy step that writes the Factory number. Takes the work of S13.
-- **Done when:** the title and "live projects" are calculated, and a test changes the list and reads the new number; each edge has a verb; five stage words have five shapes in a grey picture; with no script the page has each word; a build with no Factory number passes the same tests; picture check at 390 and 1360 px.
+- **Changes:** `homelab-page.tsx`, `homelab-data.ts`, `homelab.css` (most of its 260 lines go), a part for the marks of the stages, and the tests. Takes the work of S13. A number of the Factory story on this page is a later entry.
+- **Done when:** the title and "live projects" are calculated, and a test changes the list and reads the new number; each edge has a verb; five stage words have five shapes in a grey picture; with no script the page has each word; no number of the Factory story is on the page; picture check at 390 and 1360 px.
 - **Depends on:** S06 (Callout), S48, S49, S50, and S46 or the `revert-layer` rule. **Size:** medium. **Gated:** none.
 - **Tracker:** HOME-2744. It starts on the joined branch of S49 and S50.
-- **Ruling on the hero:** the claim does not say "no open internet port" or "0 open ports". The repository proves that for the nodes and not for the home router (S48, "Stays"). The hero uses the words that the page proves, "Services are published to the internet only through an outbound Cloudflare tunnel", and numbers that code calculates: the machines, the live projects and the issues shipped.
+- **Rulings:** the title is calculated: "6 nodes at home run a software factory", with the marker under the count. It says nodes and not machines, because the cluster documents count three servers and three agents. The claim does not say "no open internet port" or "0 open ports": the repository proves that for the nodes and not for the home router (S48, "Stays"). No number of the Factory story is on the page in this entry, so the deploy job gets no new reader. The reach of each position is a table of two columns with whole texts. An edge has a verb only when a source of its path proves it, and "goes to" if not. The five stages have five squares with no hue: full, half, hollow, hollow with a dot and hollow with a line.
+- **Built:** one commit on the branch `t3/site-homelab-story`, on the joined branch of S49 and S50. Each of the twelve edges has a verb with a place in the repository that proves it, and none needed "goes to". Each principle stands one time, beside the node where it works, and the eighth stands under the table. Gone: two sentences of the intro, the index of four anchors, the four group heads and three labels. The four old addresses still open their sections. The page has no new sentence: the title, the two numbers and the head of the projects are calculated. Hosted tests of the site: 48 of 48 pass. One more cut follows: the first figure said its fact two times, so the sentence of the site leaves it. An independent reader checks the verbs and the places of the principles against the code after the check is green (ruling 26).
 
 #### S53. Make the blog index a list
 - **Problem:** Twelve filters stand above three posts, and an unknown tag says "Nothing published yet."
@@ -787,6 +795,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Depends on:** S06 (Callout), S38. **Size:** medium. **Gated:** none.
 - **Tracker:** HOME-2745, with S53.
 - **Rulings:** the key `mark` is in the front matter, and the generator refuses a part that is not in the title. The foot has the source of the post, the next older post and one way on. It has no sentence about the age of numbers: the hero has the date. The 4090 post gets no retired note now. The root README and `docs/archive.md` list `oom-inference` as retired code of the hub, removed on 2026-11-25. But one test holds the note of a post and the list of the home page to the same tags, so the note would take that post off the home page. That is a choice of Joe (HOME-2734).
+- **Ruling on the known faults:** the entry renames classes of the post pages, and a line of `house-faults.json` names an element by its classes. A rename changes the class part of a line and nothing else: the page, the width, the theme, the rule and the size stay, no line is new, and the pull request gives the count of lines before and after.
 
 #### S55. Give the figures of the 4090 post a claim, a source and one draw
 - **Problem:** Nine figures have a frame of their own, text from 10.4 px, no source line and status colours as data.
@@ -833,9 +842,11 @@ and the page needs a title with its date and a state for each article.
 - **Problem:** The not-found page says that a move is in progress. No test looks at the CV on paper.
 - **Goal:** Both pages are true and plain.
 - **Changes:** `not-found-page.tsx`, `SectionGrid.tsx`, a print block in the CV style, and the page check gets `/404`.
-- **Done when:** no sentence speaks of a move; each listed section is a row of 44 px or more; a PDF picture of the CV has no menu and no divided job.
+- **Done when:** no sentence speaks of a move; each listed section is a row of 44 px or more; a PDF picture of the CV has no menu; a job with no named part, and each named part of a job, is on one sheet.
 - **Depends on:** S49 for the row. **Size:** small. **Gated:** none.
-- **Tracker:** HOME-2735. The sentence about a move is gone: it landed with #11030, and a not-found address of `next.jomcgi.dev` shows only "Every section is listed below." The rows of 44 px and the print of the CV are open.
+- **Tracker:** HOME-2735. The sentence about a move is gone: it landed with #11030, and a not-found address of `next.jomcgi.dev` shows only "Every section is listed below."
+- **Built:** two commits on the branch `t3/site-notfound-cv`, on the joined branch of S49 and S50. Each group of the not-found page is one list of rows with the name over the summary, and the full row is the link, with no script. The page check opens `/404` and has no new known fault. On paper the CV is black on white with no menu and no jump links, and a link is its text. The screen pictures are equal before and after, and no word changed. Hosted tests of the site: 48 of 48 pass.
+- **Ruling changed:** the first rule kept each job whole. That left the lower half of the first sheet blank, because the longest job moved whole to the second sheet. Now a job with named parts can break between its parts, each part stays whole, and the head of a job stays with what follows it.
 
 ## 4. Dependencies
 
