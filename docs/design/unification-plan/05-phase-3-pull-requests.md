@@ -567,13 +567,18 @@ burn-up. The two counts follow different rules. The Overview says so under
 its grid, and the project page does not. The repair is that sentence under
 the burn-up, from the same text in code. The Work page starts with the
 notice about the charts, and it has no chart. Both are on the list of
-HOME-2729. A builder repairs that list since 13:49 UTC on 2026-12-26, as
+HOME-2729. A builder repaired that list on 2026-12-26, on the branch
+`t3/site-factory-faults` (three commits, hosted tests 47 of 47), as
 seven points: a chart notice shows on no Work page and on no project page;
 the notice stands at the end of a page, so nothing above the content
 arrives late; the waiting form of an address has the frame of its own
 page; the arrow of a closing row; two colour names with no user; the
 project page says what its two counts mean; the up arrow at the first row
-of Work does not scroll the page.
+of Work does not scroll the page. One point is back with the builder
+before the pull request opens: a waiting page shows a key only in the form
+of an issue key, and the name of a project only when the code has it. Each
+other address waits with the word of its kind. A comment of the generated
+palette file still names the two removed colours: a small debt of the kit.
 
 **Three more cases that passed by their speed.** The check of #11028 failed
 at 07:58 UTC in two cases: `a line to a square out of view ends at the edge
