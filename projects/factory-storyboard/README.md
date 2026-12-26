@@ -209,7 +209,8 @@ nothing to read fails. It writes nothing, and the last manifest stays:
 | `the board has no issue of project HOME` | itsaplan gives an empty board, issues of other projects only, or archived issues only. |
 | `storyboard_delivery has no row of project HOME` | The view is empty, or it holds rows of other projects only. Repair the source, or lower the chart pin. |
 | A name that starts with `GITHUB_` or `STATE_` and the words `is not set` | The [GitHub source](#github-pull-requests) is on, and one of its settings is missing. |
-| `the store of the GitHub state` or `the GitHub state github-pulls.json is not valid` | The private bucket does not answer, or its state object is damaged. |
+| `the store of the GitHub state` | The private bucket does not answer. Repair the bucket or its key. To publish without GitHub until then, turn the [GitHub source](#github-pull-requests) off. |
+| `the GitHub state github-pulls.json is not valid` | The state object is damaged. Delete `github-pulls.json` from the private bucket, and the fill starts again. To publish without GitHub, turn the source off. |
 
 The first cycle after the fault publishes again. The alert
 `CronJobNotSucceeding` fires when no cycle succeeds for about two hours. On a
@@ -474,16 +475,38 @@ the connector's issues, because GitHub alone does not have their facts.
 The facts are in the object `github-pulls.json` of the private bucket. It holds
 the number, the title, the times, the author and the issue keys of each pull
 request, and never its text. A read sends at most ten requests and goes on
-where the last one stopped, so the first fill takes some reads. Until the fill
-reaches `GITHUB_SINCE`, the story has no fact of GitHub.
+where the last one stopped. Until the fill reaches `GITHUB_SINCE`, the story has
+no fact of GitHub.
 
-The requests have no credential. GitHub limits such requests for each address,
-and other callers of the cluster can share that address. When GitHub refuses or
-does not answer, the cycle logs one warning, keeps the facts that it has and
-waits as long as GitHub asks. A fault of the private bucket or a damaged state
-fails the cycle, and the last manifest stays. An operator can delete the state
-object: the story then has no fact of GitHub until the next fill ends. A change
-of the settings also starts the fill again.
+A page of 50 pull requests with the longest texts fits in the size limit of one
+answer. A read of the fill starts one page early, so an item that moves up
+between two reads is read. The first read thus gets ten pages, and each later
+one gets nine new pages. On 26 December 2026, 2,133 pull requests had a change
+since 1 December. They have 43 pages, so that fill takes 47 requests in five
+reads. It ends 60 to 80 minutes after its first read, with at most 40 requests
+each hour. After the fill, a read mostly needs one request, so about four each
+hour.
+
+The requests have no credential. GitHub allows 60 such requests each hour for
+one address, and other callers of the cluster can share that address. When
+GitHub refuses or does not answer, the cycle logs one warning, keeps the facts
+that it has and waits as long as GitHub asks. The warning names the kind of the
+fault, a number and the class of the error, and no part of the answer:
+
+| Warning | Fault |
+| --- | --- |
+| `HTTP status 403 (HTTPError)` | GitHub refused the request. |
+| `size limit of 33554432 bytes` | The answer is too large. |
+| `time limit of 15 seconds (TimeoutError)` | The connection gave no data in this time. |
+| `time limit of 60 seconds` | The read took too long. |
+| `TLS error 20 (SSLCertVerificationError)` | The connection has no trusted certificate. |
+| `connection error 111 (ConnectionRefusedError)` | There is no connection, or it stopped. The number 0 means that the error has none. |
+| `wrong form in 512 bytes (KeyError)` | The answer is not a list of pull requests. |
+
+A fault of the private bucket or a damaged state fails the cycle, and the last
+manifest stays ([errors](#rollout-order)). When an operator deletes the state
+object, the story has no fact of GitHub until the next fill ends. A change of
+the settings also starts the fill again.
 
 ## Generated narrative
 

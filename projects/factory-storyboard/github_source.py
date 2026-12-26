@@ -12,6 +12,7 @@ from http.client import HTTPException
 import json
 import logging
 import re
+import ssl
 import time
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -24,8 +25,10 @@ STATE_VERSION = 1
 READ_EVERY = timedelta(minutes=15)
 MAX_WAIT = timedelta(days=1)
 MAX_REQUESTS = 10
-PAGE_SIZE = 100
-# A hundred of the longest texts that GitHub accepts are smaller than this.
+PAGE_SIZE = 50
+# The longest text has 65,536 characters. A character can take six bytes in
+# JSON, so such a text has 393 KB. A page of 50 has 19.7 MB of them, and this
+# limit of 33.5 MB leaves 277 KB for the other fields of each pull request.
 MAX_BYTES = 32 * 1024 * 1024
 MAX_TITLE = 256
 MAX_NUMBER = 2**53 - 1
@@ -57,7 +60,10 @@ class StateError(RuntimeError):
 
 
 class Unavailable(Exception):
-    """GitHub gave no usable answer. It never carries text of the answer."""
+    """GitHub gave no usable answer. It never carries text of the answer.
+
+    The reason is a kind of failure, a number and the class of the error.
+    """
 
     def __init__(self, reason, until=None):
         super().__init__(reason)
@@ -213,6 +219,21 @@ def _until(headers, now):
     return min(until, now + MAX_WAIT)
 
 
+def _lost(error):
+    """Name the kind of a failed connection. The text of the error stays out."""
+    # urllib wraps the error of a connection.
+    cause = getattr(error, "reason", None)
+    if isinstance(cause, Exception):
+        error = cause
+    if isinstance(error, TimeoutError):
+        kind = f"time limit of {REQUEST_SECONDS} seconds"
+    else:
+        number = getattr(error, "verify_code", None) or getattr(error, "errno", None)
+        tls = isinstance(error, ssl.SSLError)
+        kind = f"{'TLS' if tls else 'connection'} error {number or 0}"
+    return Unavailable(f"{kind} ({type(error).__name__})")
+
+
 def fetch(chosen, page, now, deadline):
     """Return one page of pull requests, the last changed first."""
     request = Request(
@@ -229,24 +250,25 @@ def fetch(chosen, page, now, deadline):
         opener = build_opener(_NoRedirect())
         with opener.open(request, timeout=REQUEST_SECONDS) as response:
             if response.status != 200:
-                raise Unavailable(f"status {response.status}")
+                raise Unavailable(f"HTTP status {response.status}")
             while chunk := response.read1(65536):
                 body += chunk
                 if len(body) > MAX_BYTES:
-                    raise Unavailable("status 200 with a body that is too large")
+                    raise Unavailable(f"size limit of {MAX_BYTES} bytes")
                 if time.monotonic() > deadline:
-                    raise Unavailable("status 200 with a body that is too slow")
+                    raise Unavailable(f"time limit of {READ_SECONDS} seconds")
     except HTTPError as error:
         with error:
             raise Unavailable(
-                f"status {error.code}", _until(error.headers, now)
+                f"HTTP status {error.code} (HTTPError)", _until(error.headers, now)
             ) from None
-    except (OSError, HTTPException):
-        raise Unavailable("no answer") from None
+    except (OSError, HTTPException) as error:
+        raise _lost(error) from None
     try:
         return [_pull(item, chosen) for item in _typed(json.loads(body), list)]
-    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
-        raise Unavailable("status 200 with an unexpected body") from None
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as error:
+        name = type(error).__name__
+        raise Unavailable(f"wrong form in {len(body)} bytes ({name})") from None
 
 
 def _read(state, chosen, now):
@@ -255,19 +277,27 @@ def _read(state, chosen, now):
     A pass goes from the newest change down to the cursor. A pull request that
     changes meanwhile moves to the top, so the others only move down and the
     pass meets each of them. The next pass gets the one that changed.
+
+    Pull requests can also leave the list, and then the later ones move up. So
+    a read starts one page early, with the last page of the read before. This
+    covers one page of pull requests that leave between two reads. It does not
+    cover more of them, or one that leaves between two requests of a read. A
+    read that got one page only goes on with the next page, so that each read
+    gets further.
     """
     deadline = time.monotonic() + READ_SECONDS
     cursor = datetime.fromisoformat(state["cursor"])
     floor = max(chosen.since, _stamp(cursor - OVERLAP))
-    for _ in range(MAX_REQUESTS):
+    current = state["pass"] or dict(page=1, newest=None)
+    first, newest = current["page"], current["newest"]
+    for page in range(first, first + MAX_REQUESTS):
         if time.monotonic() > deadline:
             return
-        current = state["pass"] or dict(page=1, newest=None)
-        pulls = fetch(chosen, current["page"], now, deadline)
-        if current["newest"] is None:
+        pulls = fetch(chosen, page, now, deadline)
+        if newest is None:
             # A time after now would hide each later change.
             newest = min(pulls[0][1], _stamp(now)) if pulls else state["cursor"]
-            current["newest"] = max(newest, state["cursor"])
+            newest = max(newest, state["cursor"])
         for number, updated, fact in pulls:
             known = state["pulls"].get(str(number))
             if updated < floor or (known and updated < known["updatedAt"]):
@@ -277,9 +307,9 @@ def _read(state, chosen, now):
             else:
                 state["pulls"].pop(str(number), None)
         if not pulls or pulls[-1][1] < floor:
-            state.update({"cursor": current["newest"], "pass": None, "complete": True})
+            state.update({"cursor": newest, "pass": None, "complete": True})
             return
-        state["pass"] = dict(current, page=current["page"] + 1)
+        state["pass"] = dict(page=max(page, first + 1), newest=newest)
 
 
 def _stamp(at):
