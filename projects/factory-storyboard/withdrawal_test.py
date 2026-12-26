@@ -402,6 +402,26 @@ def test_a_published_title_can_name_an_issue_missing_from_the_facts(name):
     assert "DEMO-102" not in store.commits[0][2]
 
 
+def test_a_padded_key_in_a_title_names_the_allowed_issue():
+    issue = {"kind": "issue", "key": "HOME-5", "title": "Fix HOME-005"}
+    issue["timeline"] = [{"prNumber": 20}]
+    issues = {"HOME-5": issue}
+    kept, _ = withdrawal.reduce_issues(
+        issues, {}, {"HOME-5"}, [fact(20, "HOME-5")], complete=False
+    )
+    assert kept == issues
+
+
+@pytest.mark.parametrize("name", withdrawal.ISSUE_LISTS)
+@pytest.mark.parametrize("title", ["Fix DEMO-101", None])
+def test_each_story_title_must_be_allowed(name, title):
+    store = Store()
+    with store.change("story") as story:
+        story[name].append({"issueKey": "DEMO-102", "title": title})
+    store.withdraw("DEMO-101", facts=[fact(900002, "DEMO-102")])
+    assert "DEMO-102" not in store.commits[0][2]
+
+
 def test_a_duration_for_an_unlisted_issue_invalidates_the_chart_pair():
     store = Store()
     with store.change("story") as story:
