@@ -70,6 +70,7 @@ js_test(
 py_test(
     name = "publisher_test",
     srcs = [
+        "github_source.py",
         "public_schema.py",
         "publisher.py",
         "publisher_test.py",
@@ -91,6 +92,7 @@ py_test(
 py_test(
     name = "withdrawal_test",
     srcs = [
+        "github_source.py",
         "public_schema.py",
         "publisher.py",
         "t3_usage_source.py",

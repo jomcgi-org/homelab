@@ -393,6 +393,46 @@ def test_a_connector_merge_does_not_cover_another_pull_request(facts):
     assert MERGED not in store.commits[0][2]
 
 
+@pytest.mark.parametrize("name", ["demo-00101", "OTHER-7"])
+def test_a_published_title_can_name_an_issue_missing_from_the_facts(name):
+    store = Store()
+    with store.change("issues", "DEMO-102") as issue:
+        issue["pullRequests"] = [{"number": 900002, "title": f"Fix for {name}"}]
+    store.withdraw("DEMO-101", facts=[fact(900002, "DEMO-102")])
+    assert "DEMO-102" not in store.commits[0][2]
+
+
+def test_a_duration_for_an_unlisted_issue_invalidates_the_chart_pair():
+    store = Store()
+    with store.change("story") as story:
+        charts = story["charts"]
+        charts["issueToMergeHours"].append({"label": "DEMO-999", "value": 6})
+        charts["reviewRounds"].append({"label": "PR #900009", "value": 1})
+    store.withdraw("DEMO-101", facts=None)
+    assert MERGED not in store.commits[0][2]
+
+
+@pytest.mark.parametrize("swapped", [False, True])
+def test_review_points_must_follow_the_order_of_the_merges(swapped):
+    store = Store()
+    with store.change("issues", "DEMO-102") as issue:
+        issue["timeline"].append(
+            dict(
+                kind="merged", at="2030-05-21T11:00:00Z", text="Merged", prNumber=900002
+            )
+        )
+    with store.change("story") as story:
+        charts = story["charts"]
+        charts["issueToMergeHours"].append({"label": "DEMO-102", "value": 6})
+        charts["reviewRounds"].append({"label": "PR #900002", "value": 1})
+        if swapped:
+            charts["reviewRounds"].reverse()
+    store.withdraw("DEMO-101", facts=None)
+    issues = store.commits[0][2]
+    for key in (MERGED, "DEMO-102"):
+        assert (key in issues) == (not swapped)
+
+
 def test_both_charts_cannot_replace_a_review_on_the_timeline():
     store = Store()
     with store.change("issues", MERGED) as issue:

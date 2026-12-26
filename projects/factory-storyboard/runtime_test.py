@@ -2198,24 +2198,14 @@ LATER = NEW + timedelta(hours=10)
 
 
 @pytest.fixture
-def last_story(monkeypatch, views, full_cycle, github, t3_usage, request):
-    """Publish a story of three issues to a bucket that keeps its objects.
-
-    The connector merged HOME-4. HOME-5 and HOME-6 come from GitHub, and the
-    pull request of HOME-5 names HOME-4. next(items) runs a cycle five minutes
-    later, on another board.
-    """
-    monkeypatch.setenv("PUBLISH_ISSUE_INDEX", "true")
+def public_bucket(full_cycle):
+    """Keep the published objects across cycles."""
     s3 = sys.modules["boto3"].client()
     data = {}
     s3.get_object.side_effect = lambda Bucket, Key: {"Body": BytesIO(data[Key])}
     s3.put_object.side_effect = lambda Bucket, Key, Body, ContentType: data.update(
         {Key: Body}
     )
-    number = getattr(request, "param", 20)
-    facts = [source(number, 5, names=[4], merged=2), source(21, 6, merged=3)]
-    github.answers = [answer(*facts), []]
-    full_cycle(LATER, board((4, 1, []), (5, 1, []), (6, 1, [])))
 
     def live():
         """Return the manifest and each document that it names, by its key."""
@@ -2225,6 +2215,57 @@ def last_story(monkeypatch, views, full_cycle, github, t3_usage, request):
             for key, path in manifest[name].items():
                 documents[key] = json.loads(data[path])
         return manifest, documents
+
+    return types.SimpleNamespace(s3=s3, data=data, live=live)
+
+
+def test_a_published_title_outlives_an_edit_on_github(
+    monkeypatch, full_cycle, public_bucket, github_items
+):
+    Rows(monkeypatch, {4: MERGED})
+    title = "Follow-up for HOME-4"
+    github_items.extend([pull(20, 5, title=title), pull(19, 5)])
+    items = board((4, 1, []), (5, 1, []))
+    full_cycle(LATER, items)
+    before, documents = public_bucket.live()
+    assert list(before["issues"]) == ["HOME-4", "HOME-5"]
+    assert documents["HOME-5"]["pullRequests"] == [
+        {"number": 19, "title": "Pull request 19"},
+        {"number": 20, "title": title},
+    ]
+
+    github_items[0].update(title="Follow-up", updated_at=hour(10))
+    monkeypatch.setattr(sys.modules["psycopg"], "connect", raises)
+    with pytest.raises(ConnectionError):
+        full_cycle(LATER + timedelta(minutes=15), items)
+    facts = runtime.last_facts(sys.modules["boto3"])
+    assert next(f for f in facts if f["number"] == 20)["names"] == ["HOME-5"]
+    assert public_bucket.live() == (before, documents)
+
+    items[0]["labelIds"] = [7]
+    with pytest.raises(ConnectionError):
+        full_cycle(LATER + timedelta(minutes=20), items)
+    manifest, remaining = public_bucket.live()
+    assert manifest["issues"] == {}
+    assert title not in json.dumps(remaining)
+
+
+@pytest.fixture
+def last_story(
+    monkeypatch, views, full_cycle, github, t3_usage, request, public_bucket
+):
+    """Publish a story of three issues to a bucket that keeps its objects.
+
+    The connector merged HOME-4. HOME-5 and HOME-6 come from GitHub, and the
+    pull request of HOME-5 names HOME-4. next(items) runs a cycle five minutes
+    later, on another board.
+    """
+    monkeypatch.setenv("PUBLISH_ISSUE_INDEX", "true")
+    s3, data, live = public_bucket.s3, public_bucket.data, public_bucket.live
+    number = getattr(request, "param", 20)
+    facts = [source(number, 5, names=[4], merged=2), source(21, 6, merged=3)]
+    github.answers = [answer(*facts), []]
+    full_cycle(LATER, board((4, 1, []), (5, 1, []), (6, 1, [])))
 
     def run(items):
         s3.reset_mock()
