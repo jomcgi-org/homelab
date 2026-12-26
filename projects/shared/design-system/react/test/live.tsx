@@ -1,4 +1,5 @@
 // The parts in a page with React, for the browser tests.
+import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import {
@@ -14,6 +15,7 @@ import {
   type UnitsProps,
 } from "./parts.tsx";
 import { Charted, Floor, type Given } from "./part-page.tsx";
+import { ReadyPage, type ReadyProps } from "./ready-page.tsx";
 
 /** The number of animations of the page at each press on a chart. */
 const presses: number[] = [];
@@ -67,6 +69,24 @@ const live = {
         {units && unitsOf(units)}
       </>,
     ),
+  /** Figures in ready HTML, and a unit plot after them. */
+  ready: (props: ReadyProps, units?: Sent) =>
+    show(
+      <>
+        <ReadyPage {...props} />
+        {units && unitsOf(units)}
+      </>,
+    ),
+  /** The same in the strict mode of React. */
+  strictReady: (props: ReadyProps) =>
+    show(
+      <StrictMode>
+        <ReadyPage {...props} />
+      </StrictMode>,
+    ),
+  hydrateReady: (props: ReadyProps) => {
+    root = hydrateRoot(place(), <ReadyPage {...props} />);
+  },
   opened,
   /** Makes a list before a test takes the time of its plot. */
   makeList: (count: number) => unitList(count).length,

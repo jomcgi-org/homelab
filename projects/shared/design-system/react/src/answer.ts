@@ -106,10 +106,16 @@ const tableOf = (chart: HTMLElement) =>
   [...chart.querySelectorAll("table")].find(
     (table) => !table.closest('[aria-hidden="true"]'),
   );
+/** What an answer needs and a chart does not have, or nothing. */
+export function lackOf(chart: HTMLElement) {
+  if (!marksIn(chart).length)
+    return "no svg element with data-mark and data-index";
+  if (!tableOf(chart)?.querySelector("tbody > tr"))
+    return "no table with a row in its tbody";
+  return undefined;
+}
 /** Whether a chart has what an answer needs: a table, and marks with a row. */
-export const canAnswer = (chart: HTMLElement) =>
-  marksIn(chart).length > 0 &&
-  Boolean(tableOf(chart)?.querySelector("tbody > tr"));
+export const canAnswer = (chart: HTMLElement) => !lackOf(chart);
 
 /** Reads the table and the marks that a chart has now. */
 export function readDrawing(chart: HTMLElement): Drawing | undefined {
