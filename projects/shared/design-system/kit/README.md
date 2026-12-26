@@ -608,6 +608,27 @@ The mark at the end of a row says what a press does:
 The three have the same parts and the same look. `src/pieces/row-link.css` has
 the link and the line, so a block with `rows` and no `row-link` does not hold them.
 
+Only the title must be there. So a row can be a project, a post or a model:
+
+| Form | What it is | Example |
+| --- | --- | --- |
+| No state, no key | Leave the element out. A list where no row has the part has no column for it | `<a href="/notes"><span class="row-title">Notes</span>…</a>` |
+| Tag | A mark or a word of the page in the place of the state. After 9rem it goes on in a second line | `<span class="row-tag">22 December 2026</span>` |
+| Bar | The number of a row in a ranked list, and its bar from zero | `<span class="row-number"><svg class="row-bar" aria-hidden="true"><rect class="bar" width="62%" height="100%"/></svg>770</span>` |
+
+- **A list with mixed rows.** On a wide page the list has a column for each part
+  that one of its rows has. The titles start on one line, and a row without the
+  part leaves its place empty. On a narrow page such a row has no line for it.
+- **Do not put a state and a tag in one row.** They have one place.
+- **Bars.** The width is a share of the largest number of the list. `data-focal` on
+  a row says that the claim is about it: its bar has the focal hue, and the other
+  ones are context. With no such row, each bar has the focal hue. A ranking that
+  needs more than one number is a table with bars: `table[data-bars]`.
+- **The body of a fold** is a `dl.spec`, or prose: a `p`, `ul` or `ol` with no class.
+- **A sheet** can also have no state and no key. Its title keeps its place.
+- **A loading list** draws its rows with the height of a state, a title and facts.
+  A list with other rows changes its height when its data comes.
+
 A sheet shows one item over the list, and the list keeps its place. The markup
 is in `src/pieces/sheet.css`. The kit has no script for the sheet yet, and
 [React has it](../react/README.md#rows-and-the-sheet). So no page of `pages/` uses

@@ -1378,9 +1378,10 @@
   .row-line {
     display: grid;
     grid-template:
-      "state id chev"
+      var(--row-top)
       "title title chev"
-      "facts facts chev" / auto minmax(0, 1fr) 24px;
+      "facts facts chev"
+      var(--row-end) / auto minmax(0, 1fr) 24px;
     align-items: center;
     gap: calc(var(--u) * 0.5) calc(var(--u) * 3);
     min-height: var(--tap);
@@ -1403,8 +1404,9 @@
     .row > a,
     .row-line {
       grid-template:
-        "state id title facts chev" / 6.5rem 6.5rem minmax(0, 1fr)
-        13rem 24px;
+        [state id title facts number chev] auto / var(--row-state)
+        var(--row-id) [title] minmax(0, 1fr) [facts] 13rem
+        var(--row-number) [chev] 24px;
       align-items: baseline;
       gap: calc(var(--u) * 4);
     }
@@ -1423,12 +1425,36 @@
   :where(.row) {
     text-wrap: pretty;
   }
-  :where(.row, .row summary, .chev, .row-body, .more, .empty) {
+  :where(
+    .row,
+    .row summary,
+    .row-tag,
+    .row-number,
+    .chev,
+    .row-body,
+    .more,
+    .empty
+  ) {
     box-sizing: border-box;
   }
   :where(.more, .empty) {
     margin: 0;
     text-wrap: pretty;
+  }
+  :where(.row-body > :is(p, ul, ol):not([class])) {
+    margin: 0;
+  }
+  :where(.row-body > p:not([class]), .row-body > :not([class]) > li) {
+    text-wrap: pretty;
+  }
+  :where(.row-body > :is(p, ul, ol):not([class]) a) {
+    color: inherit;
+    text-decoration-line: underline;
+    text-underline-offset: 3px;
+  }
+  :where(.row-body > :is(p, ul, ol):not([class]) a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
   :where(.row summary:focus-visible) {
     outline: 2px solid var(--focus);
@@ -1446,12 +1472,60 @@
   .section-body > .rows {
     max-width: none;
   }
+  .row {
+    --row-top:;
+    --row-end:;
+  }
+  .row:has(> * > .row-id, > details > summary > .row-id) {
+    --row-top: "id id chev";
+  }
+  .row:has(
+    > * > .state,
+    > * > .row-tag,
+    > details > summary > .state,
+    > details > summary > .row-tag
+  ) {
+    --row-top: "state id chev";
+  }
+  .row:has(> * > .row-number, > details > summary > .row-number) {
+    --row-end: "number number chev";
+  }
+  :is(.rows, .sheet-ghost) {
+    --row-state:;
+    --row-id:;
+    --row-number:;
+  }
+  :is(.rows, .sheet-ghost):has(
+    > .row > * > .state,
+    > .row > details > summary > .state
+  ) {
+    --row-state: [state] 6.5rem;
+  }
+  :is(.rows, .sheet-ghost):has(
+    > .row > * > .row-tag,
+    > .row > details > summary > .row-tag
+  ) {
+    --row-state: [state] 9rem;
+  }
+  :is(.rows, .sheet-ghost):has(
+    > .row > * > .row-id,
+    > .row > details > summary > .row-id
+  ) {
+    --row-id: [id] 6.5rem;
+  }
+  :is(.rows, .sheet-ghost):has(
+    > .row > * > .row-number,
+    > .row > details > summary > .row-number
+  ) {
+    --row-number: [number] minmax(0, 0.7fr);
+  }
   .row > details > summary {
     display: grid;
     grid-template:
-      "state id chev"
+      var(--row-top)
       "title title chev"
-      "facts facts chev" / auto minmax(0, 1fr) 24px;
+      "facts facts chev"
+      var(--row-end) / auto minmax(0, 1fr) 24px;
     align-items: center;
     gap: calc(var(--u) * 0.5) calc(var(--u) * 3);
     min-height: var(--tap);
@@ -1465,6 +1539,21 @@
   }
   .row summary > .state {
     grid-area: state;
+  }
+  .row-tag {
+    grid-area: state;
+    display: inline-flex;
+    align-items: baseline;
+    gap: calc(var(--u) * 1.75);
+    max-width: 9rem;
+    font-size: var(--fact-size);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .row-tag > svg {
+    flex: none;
+    align-self: flex-start;
+    margin-top: calc((1lh - var(--mark-size)) / 2);
   }
   .row-id {
     grid-area: id;
@@ -1482,6 +1571,35 @@
     line-height: 1.4;
     color: var(--ink2);
   }
+  .row-number {
+    grid-area: number;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 5.5rem;
+    align-items: baseline;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+    text-align: right;
+  }
+  .row-bar {
+    position: relative;
+    top: 1px;
+    width: 100%;
+    height: 12px;
+  }
+  .row-bar > .bar {
+    fill: var(--focal);
+  }
+  :is(.rows, .sheet-ghost):has(> .row[data-focal]) > .row:not([data-focal]) {
+    .row-title {
+      font-weight: 400;
+    }
+    .row-bar > .bar {
+      fill: var(--context);
+    }
+  }
+  .row[data-focal] .row-number {
+    font-weight: 600;
+  }
   .chev {
     grid-area: chev;
     justify-self: end;
@@ -1493,6 +1611,25 @@
   }
   details[open] > summary > .chev {
     rotate: 180deg;
+  }
+  .row-body > :is(p, ul, ol):not([class]) {
+    max-width: var(--measure);
+    padding-block: calc(var(--u) * 2.5);
+  }
+  .row-body > :is(p, ul, ol):not([class]):last-child {
+    padding-bottom: 0;
+  }
+  .row-body > :is(ul, ol):not([class]) {
+    padding-left: 1.3em;
+  }
+  .row-body > ul:not([class]) {
+    list-style: disc;
+  }
+  .row-body > ol:not([class]) {
+    list-style: decimal;
+  }
+  .row-body > :is(ul, ol):not([class]) > li + li {
+    margin-top: calc(var(--u) * 1.5);
   }
   .more {
     padding-block: calc(var(--u) * 3);
@@ -1510,8 +1647,9 @@
   @container page (width >= 760px) {
     .row > details > summary {
       grid-template:
-        "state id title facts chev" / 6.5rem 6.5rem minmax(0, 1fr)
-        13rem 24px;
+        [state id title facts number chev] auto / var(--row-state)
+        var(--row-id) [title] minmax(0, 1fr) [facts] 13rem
+        var(--row-number) [chev] 24px;
       align-items: baseline;
       gap: calc(var(--u) * 4);
     }
@@ -1693,7 +1831,7 @@
   }
   .sheet-bar > .sheet-back {
     gap: calc(var(--u) * 2);
-    margin-left: calc(var(--u) * -2);
+    margin-inline: calc(var(--u) * -2) auto;
     padding-inline: calc(var(--u) * 2);
     text-align: start;
   }
@@ -1701,7 +1839,6 @@
     transform: rotate(90deg);
   }
   .sheet-bar > .row-id {
-    margin-left: auto;
     white-space: nowrap;
   }
   .sheet-bar > :is(.sheet-previous, .sheet-next) {
@@ -1740,6 +1877,9 @@
   }
   .sheet-head {
     padding-block: calc(var(--u) * 5);
+  }
+  .sheet-head:not(:has(> .state)) {
+    padding-top: calc(var(--u) * 5 + 1lh);
   }
   .sheet .sheet-title {
     margin-block: calc(var(--u) * 1.5);
