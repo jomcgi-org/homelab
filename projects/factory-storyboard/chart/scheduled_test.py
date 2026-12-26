@@ -78,6 +78,8 @@ def test_scheduled_writer():
     job = jobs[0]["spec"]
     assert job["schedule"] == "17 5 * * *"
     assert job["concurrencyPolicy"] == "Forbid"
+    # A run that hangs must not hold back the next ones for an hour.
+    assert job["jobTemplate"]["spec"]["activeDeadlineSeconds"] == 900
     pod = job["jobTemplate"]["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "factory-storyboard"
     assert pod["automountServiceAccountToken"] is False

@@ -13,6 +13,9 @@ workloads:
     schedule: "17 5 * * *"
     concurrencyPolicy: Forbid
     backoffLimit: 0
+    # A run takes up to three minutes. One that hangs ends here, and the next
+    # run starts on schedule.
+    activeDeadlineSeconds: 900
     resources:
       requests: {cpu: 100m, memory: 128Mi}
       limits: {memory: 512Mi}
