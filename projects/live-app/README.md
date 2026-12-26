@@ -1,6 +1,6 @@
 # Live app
 
-A Node 26 server for one page that admins change while it runs. It is made for an `ate` sandbox behind `session-mesh`. The worker pool and the actor template exist, but no actor runs yet.
+A Node 26 server for one page that admins change while it runs. It is made for an `ate` sandbox behind `session-mesh`. Start or open an app from `https://mesh-auth.jomcgi.dev/.mesh/launch`.
 Design and reasons: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Quickstart
@@ -77,7 +77,11 @@ An actor keeps the template that it started with.
 
 ### Start an app
 
-Do this after Argo CD has applied the pool, `ate-bridge` and Job `factory-v2-fork-provision-22`. The browser route wakes an actor but does not create one, so an operator calls `EnsureActor`. No one has run these steps on the cluster yet. You need `grpcurl` and read access to the client certificate of `session-mesh`. Run this from the repository root:
+1. Open `https://mesh-auth.jomcgi.dev/.mesh/launch` and sign in as a member of `human_operator`.
+2. Choose zone `coder` and enter a name (1 to 48 lowercase letters, digits and hyphens), such as `pulse`.
+3. Press **Start app**. If `WorkerPool/live-apps` is scaled to 0, the status page refreshes every 2 seconds while the HPA boots a worker (typically 30 to 60 seconds), then redirects to `https://a-<32 hex digits>.jomcgi.dev/.mesh/login`.
+
+Repeating the same name opens the same durable actor and reconciles its egress policy. An operator can also call `ProvisionerService/EnsureActor` directly via `grpcurl` if the browser launcher is unavailable:
 
 ```bash
 umask 077; certs=$(mktemp -d)
@@ -95,11 +99,7 @@ grpcurl -import-path projects/session-mesh/proto -proto mesh/v1/provisioner.prot
 kill "$forward"; rm -r "$certs"
 ```
 
-1. Use a new name after `coder/` for a new app. The same name wakes the same actor and updates its egress policy.
-2. Copy `runtimeBinding.actorUid` from the answer and remove its hyphens. This gives 32 hex digits.
-3. Open `https://a-<32 hex digits>.jomcgi.dev` and sign in as a member of `human_operator`. `a` is the default shard of `session-mesh`.
-
-An actor that `kubectl ate create actor` makes has no egress policy, so its model and mesh calls fail until `EnsureActor` runs for it.
+An actor that `kubectl ate create actor` makes has no egress policy, so its model and mesh calls fail until the launcher or `EnsureActor` runs for it.
 
 ### Restore a page
 
@@ -121,5 +121,5 @@ An actor that `kubectl ate create actor` makes has no egress policy, so its mode
 | 503 `llm_token_unavailable` or `mesh_token_unavailable` | The token file is absent or empty | Check the mount of the file |
 | A mutation answers 502 `llm_error` with `upstream_unreachable` after 60 s | `roam-broker` waits 60 s for the first header of an answer | Ask for a smaller change |
 | A model call answers 401 `unauthorized` from `roam-broker` | The actor has no egress policy, so the gateway wrote no token | Call `EnsureActor` for the actor |
-| An actor does not wake | The one warm worker has another live actor | Suspend the other actor, or raise `pool.minReplicas` |
+| An actor does not wake | The pool reached `maxReplicas` or no agent node has room for a worker | Check `kubectl -n live-apps describe hpa live-apps` and worker pod events, or suspend an unused actor |
 | Votes stay under an old user ID | `session-mesh` got a new pseudonym key, so each user has a new ID | Set one shared key in `session-mesh` |

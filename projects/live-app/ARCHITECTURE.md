@@ -1,6 +1,6 @@
 # Live app architecture
 
-A live app is one page that its readers change while it runs. One Node 26 process serves the page, its shared state and its versions. It has no packages, and it is made for one `ate` sandbox behind `session-mesh`. An admin or an agent changes the page, and each open browser loads it again after about 100 ms. The first app is Homelab / Factory Pulse. The worker pool, the actor template and the mesh zone exist, but no actor runs yet ([Direction](#direction)).
+A live app is one page that its readers change while it runs. One Node 26 process serves the page, its shared state and its versions. It has no packages, and it is made for one `ate` sandbox behind `session-mesh`. An admin or an agent changes the page, and each open browser loads it again after about 100 ms. The first app is Homelab / Factory Pulse. A signed-in `human_operator` starts or opens any app from `https://mesh-auth.jomcgi.dev/.mesh/launch`.
 
 ```mermaid
 flowchart LR
@@ -21,7 +21,7 @@ flowchart LR
 | Server | Serves the page, the API, the events and the versions | `projects/live-app/server.mjs` | Requests from the ingress, files in `public/`, model answers, mesh answers | None in the sandbox. A server outside it can hold an LLM token and a mesh token |
 | Browser runtime | Gives a page `window.LiveApp` and the reload | `browserRuntime` in `projects/live-app/server.mjs` | State, presence and answers from the server | None |
 | Starter | Homelab / Factory Pulse, the first page of a new app | `projects/live-app/starter` | Board items, peers and model text | None |
-| Worker pool | `WorkerPool` `live-apps/live-apps` on Systrap, 1 or 2 workers | `projects/live-app/chart`, `projects/live-app/deploy` | None | None |
+| Worker pool | Scale-to-zero `WorkerPool` `live-apps/live-apps` on Systrap, 0 to 2 workers | `projects/live-app/chart`, `projects/live-app/deploy` | None | None |
 
 The look comes from the [Survey kit](../shared/design-system/kit/README.md). The server sends the built kit at `/_kit/` and redirects its fonts to the artifact host.
 
@@ -49,13 +49,14 @@ flowchart LR
   BR -- "create, egress policy, wake, suspend" --> API["ate API"]
   T["template live-app-r2"] --> API
   API -- "assign" --> W["WorkerPool live-apps"]
-  AR[author-runner] -- "live actors" --> H[HPA] -- "1 or 2 workers" --> W
+  AR[author-runner] -- "live actors" --> H[HPA] -- "0 to 2 workers" --> W
+  BR -- "pending wakes" --> H
 ```
 
 - **Template.** [`live-app-r2`](../home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/live-app.yaml) in atespace `live-apps` runs the published image with 1 CPU and 512 MiB. A new image needs a new template name, because `provision.py` refuses a change in place.
 - **Egress.** `EnsureActor` and `Wake` reconcile each `live-apps` actor's `EgressPolicy` before resuming it, leaving other atespaces in zone `coder` untouched. The policy names two services: `session-mesh` on port 4000 and `roam-broker` on port 8081. The [ate-bridge chart](../session-mesh/homelab/ate-bridge/chart/values.yaml) has the rules.
 - **Host name.** `<shard>-<32 hex digits>.jomcgi.dev` carries the actor UID without its hyphens. `ate-bridge` puts them back when it looks up the route.
-- **Workers.** The pool keeps one warm worker ([Application](deploy/application.yaml)). A wake raises no demand, so an empty pool would never start a worker for it.
+- **Workers.** The pool scales from 0 to 2 workers ([Application](deploy/application.yaml)). `ate-bridge` exports `factory_worker_pool_demand{pool_namespace="live-apps",pool="live-apps",source="pending"}` on `:9090` when a wake or launch runs, retries `ResumeActor` for up to 90 seconds while the HPA boots a worker, and holds a 45-second handoff grace until `author-runner`'s census reports the live actor. `factory-artifacts` does not own `live-apps`, so a missing `ate-bridge` series stops the HPA from scaling down.
 - **Access.** `ate-bridge` is the editor of the atespace. `author-runner` only reads it, for the census of the HPA.
 - **Zone.** `live-apps` is in the mesh zone `coder`. Only `human_operator` has the `route` right to that zone ([review rule](../session-mesh/REVIEW.md)).
 - **State.** The app and `state.db` are in `/data` of the actor. A new actor starts from the starter.
@@ -107,12 +108,10 @@ The server sends each change to all open pages with a revision number. A page th
 
 ## Direction
 
-Planned follow-ups (not yet deployed):
-
-| Direction | Next work | State |
+| Direction | Implementation | State |
 | --- | --- | --- |
-| Wake an actor when the pool has no free worker | `ate-bridge` must raise the demand of the pool on a wake. The HPA counts turn grants and live actors, and a suspended actor is neither. Until then the pool keeps one worker | `designed` |
-| Create an actor for a user | No caller creates one for a browser route, so an operator does it ([README](README.md#start-an-app)). `EnsureActor` through the mesh must also accept an actor whose UID differs from the requested name | `designed` |
+| Wake an actor when the pool has no free worker | `ate-bridge` exports `pending` demand on `:9090` and retries `ResumeActor` up to 90 s; `live-apps` scales from `minReplicas: 0` | `live` |
+| Create an actor for a user | `https://mesh-auth.jomcgi.dev/.mesh/launch` calls `ProvisionerService/EnsureActor` for authorized `launch_zones` (`coder`) and redirects to `https://a-<32hex>.jomcgi.dev/.mesh/login` | `live` |
 | Bill each model call to the user who made it | `x-mesh-charge-handle` exchange in `session-mesh`, `broker-meter` and `roam-broker` | `live` |
 
 ### Step 2: bill the user

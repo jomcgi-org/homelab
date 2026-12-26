@@ -88,6 +88,12 @@ def test_stage_3_live_applications_and_values():
             "tlsSecretName": "session-mesh-runtime-client-tls",
             "tlsMtls": True,
         },
+        "provisioner": {
+            "transport": "grpc",
+            "endpoint": "ate-bridge.session-mesh.svc:50051",
+            "tlsSecretName": "session-mesh-runtime-client-tls",
+            "tlsMtls": True,
+        },
         "meter": {
             "transport": "grpc",
             "endpoint": "broker-meter.session-mesh.svc:50052",
@@ -101,6 +107,7 @@ def test_stage_3_live_applications_and_values():
         "mode": "ext_authz",
         "authHost": "mesh-auth.jomcgi.dev",
         "sandboxDomain": "jomcgi.dev",
+        "launchZones": ["coder"],
         "proxyPort": 4001,
         "interstitialEnabled": True,
         "meshIssuer": "homelab-session-mesh",

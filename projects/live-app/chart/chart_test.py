@@ -196,12 +196,11 @@ def test_application_leaves_the_replica_count_to_the_hpa(docs) -> None:
     assert "managedNamespaceMetadata" not in spec["syncPolicy"]
 
 
-def test_application_keeps_one_warm_worker(docs) -> None:
-    # No wake raises the demand of the pool, so an empty pool would stay empty.
+def test_application_scales_to_zero(docs) -> None:
+    # ate-bridge exports pending wake demand, so the pool scales down to zero.
     app = yaml.safe_load(_APPLICATION_YAML.read_text())
-    values = app["spec"]["source"]["helm"]["valuesObject"]
-    assert values == {"pool": {"minReplicas": 1}}
+    values = app["spec"]["source"]["helm"].get("valuesObject", {})
+    assert values == {"pool": {"minReplicas": 0}}
     rendered = {doc["kind"]: doc for doc in _render(values=values)}
-    assert rendered["HorizontalPodAutoscaler"]["spec"]["minReplicas"] == 1
-    changed = {kind for kind in docs if rendered[kind] != docs[kind]}
-    assert changed == {"HorizontalPodAutoscaler"}
+    assert rendered["HorizontalPodAutoscaler"]["spec"]["minReplicas"] == 0
+    assert rendered == docs
