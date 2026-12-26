@@ -248,6 +248,7 @@ marks and the states are in
 - **`leads`.** With `"shipped"` the shipped work has the leading colour, for a
   story. With `"open"` the open work has it, for a console.
 - **`dense`.** The grid is 130 px high at most, also on a phone.
+- **`links` and `onHold`.** The items that an item names: the next section.
 - **`onOpen`.** It gets the id and the link that the reader pressed. A press with a
   modifier key or the middle button goes to the address, as on each link. With no
   `onOpen` the link is a plain link, and so is each link of the list.
@@ -262,6 +263,55 @@ marks and the states are in
   live region says the held item. It is silent for a peek.
 - **The draw.** One clip draws the grid from the oldest square in 700 ms. In a grid
   that scrolls it draws the part in view.
+
+### The thread
+
+A held item shows its linked items: the look, the bound and the row are in
+[The thread](../kit/README.md#the-thread) of the kit. `links` has the ids that an
+item names, by its id.
+
+An app that knows each link gives them all. An app that must read an item first
+gives them after the hold:
+
+```tsx
+const [links, setLinks] = useState<ReadonlyMap<string, readonly string[]>>(
+  new Map(),
+);
+const held = useRef<string>(undefined);
+
+<UnitPlot
+  {...plot}
+  links={links}
+  onHold={async (id) => {
+    held.current = id;
+    setLinks(new Map());
+    if (id === undefined) return;
+    const names = await readLinks(id);
+    if (held.current === id) setLinks(new Map([[id, names]]));
+  }}
+/>;
+```
+
+```mermaid
+sequenceDiagram
+  participant Reader
+  participant UnitPlot
+  participant App
+  Reader->>UnitPlot: holds JOB-12
+  UnitPlot->>Reader: the ring and the answer, at once
+  UnitPlot->>App: onHold("JOB-12")
+  App->>UnitPlot: links with an entry for JOB-12
+  UnitPlot->>Reader: the lines, the row and the count
+```
+
+- **No entry.** The links are not known yet. The page says nothing about that. An
+  empty list says that the item has no links, so give one also after a failure.
+- **A late answer.** The app drops an answer for an item that the reader holds no
+  more.
+- **`onHold`.** It gets the id at the start of each hold, and `undefined` at a
+  release. A peek does not call it.
+- **The room.** With `links` the answer has room for the row, before and after the
+  links come. With no `links` it has no such room.
 
 ## The draw
 

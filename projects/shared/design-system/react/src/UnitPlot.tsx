@@ -1,4 +1,5 @@
 import {
+  type FocusEvent,
   type KeyboardEvent,
   memo,
   type MouseEvent,
@@ -20,6 +21,9 @@ import {
   type Grid,
   gridOf,
   itemAt,
+  lineOf,
+  linkedTo,
+  type Links,
   pathsOf,
   RING,
   squareOf,
@@ -66,6 +70,12 @@ export interface UnitPlotProps extends RootProps {
   leads?: "shipped" | "open";
   /** A plot that is 130 px high at most, also on a phone. */
   dense?: boolean;
+  /** The ids of the linked items of an item, by its id. An item with no entry is
+   * not known yet, and one with an empty list has no links. A link counts for
+   * both items. The app can add the entry of an item after `onHold`. */
+  links?: Links;
+  /** The reader holds another item, or none. A peek does not call it. */
+  onHold?: (id: string | undefined) => void;
   /** Opens an item in the page, such as in a `Sheet`. It gets the id, and the
    * link that the reader pressed. Without it the link is a plain link. */
   onOpen?: (id: string, link: HTMLElement) => void;
@@ -106,6 +116,8 @@ export function UnitPlot({
   noun,
   leads = "shipped",
   dense = false,
+  links,
+  onHold,
   onOpen,
   ...root
 }: UnitPlotProps) {
@@ -156,7 +168,10 @@ export function UnitPlot({
         {claim}
       </figcaption>
       {isDrawn ? (
-        <Chart {...{ items, groups, hint, name, dense, onOpen, table }} />
+        <Chart
+          {...{ items, groups, hint, name, noun, dense, table }}
+          {...{ links, onHold, onOpen }}
+        />
       ) : (
         table
       )}
@@ -234,10 +249,16 @@ function Chart({
   groups,
   hint,
   name,
+  noun,
   dense,
+  links,
+  onHold,
   onOpen,
   table,
-}: Pick<UnitPlotProps, "items" | "hint" | "dense" | "onOpen"> & {
+}: Pick<
+  UnitPlotProps,
+  "items" | "hint" | "noun" | "dense" | "links" | "onHold" | "onOpen"
+> & {
   groups: Group[];
   /** The id of the claim. */
   name: string;
@@ -287,6 +308,34 @@ function Chart({
     if (now?.id !== id || now.held !== held) setNow({ i, id, held });
   };
 
+  const places = useMemo(
+    () => new Map(items.map(({ id }, i) => [id, i])),
+    [items],
+  );
+  const id = now?.id;
+  const { count, near } = useMemo(
+    () =>
+      id === undefined ? { count: 0, near: [] } : linkedTo(places, links, id),
+    [places, links, id],
+  );
+  const heldId = now?.held ? id : undefined;
+  // The answer to a hold can come in the same frame.
+  const told = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (told.current === heldId) return;
+    told.current = heldId;
+    onHold?.(heldId);
+  }, [heldId, onHold]);
+  // From one held item to the next, the squares do not flash while the links of
+  // the next one are on their way.
+  const wasFaint = useRef(false);
+  const isKnown = !links || id === undefined || links.has(id);
+  const isFaint =
+    heldId !== undefined && (near.length > 0 || (!isKnown && wasFaint.current));
+  useLayoutEffect(() => {
+    wasFaint.current = isFaint;
+  }, [isFaint]);
+
   const press = useRef<Press>(undefined);
   const later = useRef<ReturnType<typeof setTimeout>>(undefined);
   /** A scroll of the page that this plot started. */
@@ -325,6 +374,13 @@ function Chart({
     setNow(undefined);
   };
   const focusPlot = () => plot.current!.focus({ preventScroll: true });
+  /** Holds an item from the row of the links. Its button leaves the page. */
+  const goTo = (i: number) => {
+    answerWith(i, true);
+    scroller.current?.keep(i);
+    focusPlot();
+    see();
+  };
 
   // The page hears what is not in the plot.
   const isNow = Boolean(now);
@@ -411,7 +467,8 @@ function Chart({
   const onKeyDown = (event: KeyboardEvent) => {
     if ((event.target as Element).closest("button")) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.key === "Enter" && link.current) {
+    // A key that stays down after a press in the row opens nothing.
+    if (event.key === "Enter" && !event.repeat && link.current) {
       // The press ends here. A keypress after it would press the control that
       // has the focus then, such as the back control of a sheet that the link
       // opened.
@@ -432,6 +489,11 @@ function Chart({
     ? [wide + 4, high - 1]
     : [room.width, high + 20];
   const item = now && items[now.i];
+  const thread = now && near.length > 0 ? { ...now, near } : undefined;
+  const own = now ? pathsOf(grid, items, [now.i, ...near]) : undefined;
+  const linked = count
+    ? `${format(count)} linked ${count === 1 ? noun.one : noun.many}`
+    : "";
   // The first pass measures the room, and the browser does not paint it.
   const picture = room.width > 0 && (
     <svg
@@ -442,7 +504,8 @@ function Chart({
       aria-hidden="true"
       ref={drawing}
     >
-      <Marks {...{ grid, items, groups, only }} />
+      <Marks {...{ grid, items, groups, only, isFaint }} />
+      <Threads grid={grid} thread={thread} />
       <g className="chart-front">
         {now && item && (
           <>
@@ -450,17 +513,17 @@ function Chart({
               className="unit-now"
               d={squareOf(grid, now.i, -4, grid.pitch + 7)}
             />
-            {now.held && (
+            {(now.held || near.length > 0) && (
               <path
                 className="unit-ring"
-                d={squareOf(grid, now.i, -1.5, grid.pitch + 2)}
+                d={[...(now.held ? [now.i] : []), ...near]
+                  .map((i) => squareOf(grid, i, -1.5, grid.pitch + 2))
+                  .join("")}
               />
             )}
-            <path
-              className="unit"
-              data-state={item.state}
-              d={squareOf(grid, now.i)}
-            />
+            {[...own!].map(([state, path]) => (
+              <path key={state} className="unit" data-state={state} d={path} />
+            ))}
           </>
         )}
       </g>
@@ -504,14 +567,33 @@ function Chart({
           picture
         )}
       </div>
-      <div className="unit-answer" ref={answer}>
+      <div
+        className="unit-answer"
+        data-linked={links ? true : undefined}
+        ref={answer}
+      >
         {item ? (
-          <Answer
-            item={item}
-            word={nameIn(groups, item)}
-            link={link}
-            onOpen={onOpen}
-          />
+          <>
+            <Answer
+              item={item}
+              word={nameIn(groups, item)}
+              more={
+                count > near.length
+                  ? `${near.length} of ${format(count)} linked`
+                  : undefined
+              }
+              link={link}
+              onOpen={onOpen}
+            />
+            {near.length > 0 && (
+              <Row
+                {...{ items, groups, near }}
+                at={now.i}
+                name={`Linked ${noun.many}`}
+                onPick={goTo}
+              />
+            )}
+          </>
         ) : (
           <p>{hint}</p>
         )}
@@ -538,6 +620,12 @@ function Chart({
             ].join(" · ")
           : ""}
       </p>
+      {links && (
+        // The links can come later, and then the item is not said again.
+        <p className="chart-status" role="status">
+          {now?.held ? linked : ""}
+        </p>
+      )}
     </div>
   );
 }
@@ -548,15 +636,18 @@ const Marks = memo(function Marks({
   items,
   groups,
   only,
+  isFaint,
 }: {
   grid: Grid;
   items: readonly UnitItem[];
   groups: Group[];
   only: StateKey | undefined;
+  /** The thread of a held item stands over them. */
+  isFaint: boolean;
 }) {
   const paths = useMemo(() => pathsOf(grid, items), [grid, items]);
   return (
-    <g className="chart-marks">
+    <g className="chart-marks" data-thread={isFaint || undefined}>
       {groups.map(({ state }) => (
         <path
           key={state}
@@ -569,6 +660,40 @@ const Marks = memo(function Marks({
     </g>
   );
 });
+
+/** The lines from an item to its linked items. */
+interface Thread extends Now {
+  near: readonly number[];
+}
+
+/** The lines of a thread. Those of a hold stay in the page after it, so that its
+ * end can fade. */
+function Threads({ grid, thread }: { grid: Grid; thread: Thread | undefined }) {
+  const last = useRef<Thread>(undefined);
+  useLayoutEffect(() => {
+    if (thread) last.current = thread.held ? thread : undefined;
+  });
+  const shown = thread ?? last.current;
+  if (!shown) return null;
+  return (
+    <g
+      // A new thread draws, and does not fade in from the last one.
+      key={`${shown.id} ${shown.held}`}
+      className="chart-lines"
+      data-held={shown.held || undefined}
+      data-off={!thread || undefined}
+    >
+      {shown.near.map((i) => (
+        <path
+          key={i}
+          className="unit-line"
+          pathLength={1}
+          d={lineOf(grid, shown.i, i)}
+        />
+      ))}
+    </g>
+  );
+}
 
 /** The room of one character of an id, in px. */
 const CHARACTER = 9;
@@ -704,16 +829,94 @@ function View({
   );
 }
 
-/** What the plot says about one item. The row of its links has its place after
- * the link. */
+/** The linked items as buttons, in the order of the list, with the item itself in
+ * its place between them. */
+function Row({
+  items,
+  groups,
+  near,
+  at,
+  name,
+  onPick,
+}: {
+  items: readonly UnitItem[];
+  groups: Group[];
+  near: readonly number[];
+  /** The place of the item itself. */
+  at: number;
+  name: string;
+  onPick: (i: number) => void;
+}) {
+  const row = useRef<HTMLDivElement>(null);
+  const self = useRef<HTMLSpanElement>(null);
+  // A long row opens with the item itself in its middle.
+  useLayoutEffect(() => {
+    const { offsetLeft, offsetWidth } = self.current!;
+    row.current!.scrollLeft =
+      offsetLeft + (offsetWidth - row.current!.clientWidth) / 2;
+  }, [at, near]);
+  // A browser leaves a button that is half in view where it is. A press also gives
+  // the focus, and a button must not move under a pointer.
+  const show = ({ target }: FocusEvent<HTMLDivElement>) => {
+    if (!target.matches(":focus-visible")) return;
+    const { offsetLeft, offsetWidth } = target;
+    const { scrollLeft, clientWidth } = row.current!;
+    row.current!.scrollLeft = Math.min(
+      offsetLeft,
+      Math.max(scrollLeft, offsetLeft + offsetWidth - clientWidth),
+    );
+  };
+  return (
+    <div
+      className="unit-links"
+      role="group"
+      aria-label={name}
+      ref={row}
+      onFocus={show}
+    >
+      {[at, ...near]
+        .sort((a, b) => a - b)
+        .map((i) => {
+          const item = items[i]!;
+          if (i === at)
+            return (
+              <span
+                key={item.id}
+                className="unit-mark"
+                data-state={item.state}
+                aria-hidden="true"
+                ref={self}
+              />
+            );
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className="unit-mark"
+              data-state={item.state}
+              aria-label={`${item.id}, ${nameIn(groups, item)}`}
+              onClick={() => onPick(i)}
+            >
+              {item.id}
+            </button>
+          );
+        })}
+    </div>
+  );
+}
+
+/** What the plot says about one item. */
 function Answer({
   item,
   word,
+  more,
   link,
   onOpen,
 }: {
   item: UnitItem;
   word: string;
+  /** How many of its links the plot draws, when it does not draw each one. */
+  more: string | undefined;
   link: RefObject<HTMLAnchorElement | null>;
   onOpen: UnitPlotProps["onOpen"];
 }) {
@@ -730,6 +933,12 @@ function Answer({
     <>
       <p className="unit-mark" data-state={item.state}>
         <b>{word}</b> <code>{item.id}</code>
+        {more && (
+          <>
+            {" "}
+            <span>{more}</span>
+          </>
+        )}
       </p>
       <p className="unit-title">{item.title}</p>
       {facts.length > 0 && <p className="unit-facts">{facts.join("\n")}</p>}
