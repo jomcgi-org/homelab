@@ -412,7 +412,8 @@ def test_a_departing_issue_can_share_a_reviewed_pull_request(place, reason):
     assert {"DEMO-102", MERGED}.isdisjoint(store.commits[0][2])
 
 
-def test_two_allowed_issues_cannot_use_the_same_review_point():
+@pytest.mark.parametrize("other", ["present", "swapped", "missing"])
+def test_two_allowed_issues_cannot_use_the_same_review_point(other):
     store = Store()
     merged = store.documents("issues")[MERGED]
     with store.change("issues", "DEMO-102") as issue:
@@ -422,6 +423,11 @@ def test_two_allowed_issues_cannot_use_the_same_review_point():
         ]
     with store.change("story") as story:
         story["charts"]["issueToMergeHours"].append({"label": "DEMO-102", "value": 6})
+    issues, sessions = store.manifest["issues"], store.manifest["sessions"]
+    if other == "swapped":
+        issues[MERGED], sessions["demo-build"] = sessions["demo-build"], issues[MERGED]
+    elif other == "missing":
+        del store.data[issues[MERGED]]
     store.withdraw("DEMO-101", facts=[fact(900004, "DEMO-102", "DEMO-101")])
     assert {"DEMO-102", MERGED}.isdisjoint(store.commits[0][2])
 

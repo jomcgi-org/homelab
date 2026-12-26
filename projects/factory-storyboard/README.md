@@ -364,15 +364,16 @@ headline. Check the text of retained issues separately for references.
    from the mirror, preview and production manifests. Include previous
    versions that carry the withdrawn text. Keep this inventory private.
 2. Add the label `private` to the issue in itsaplan. For a security issue,
-   add `security` instead. Wait for the next publisher Job. Its log has a line
-   such as `withdrew 1 issues and 2 sessions`. If the issue stays, use the
-   [table of errors](#rollout-order).
+   add `security` instead. Wait for the next publisher Job. On success, the withdrawal
+   step logs a count such as `withdrew 1 issues and 2 sessions`. Check the
+   manifest after either the count or a failure warning.
 3. Fetch `https://factory-data.jomcgi.dev/manifest.json`. Record its
    `generatedAt`. Check that the issue key and its session IDs have
    disappeared from the indexes and from the story. Check all current
    references against the inventory. If full publication fails before the
    manifest write, the old `generatedAt` stays. If it fails after the write,
    the new `generatedAt` stays. Verify removal by the missing references.
+   If the issue stays, use the [table of errors](#rollout-order).
    The [rollout verifier](./verify-rollout.mjs) can fail when the mirror is
    over 25 hours old or a token series is empty. Neither failure tells
    you whether the issue left. Continue the content checks on both sites.

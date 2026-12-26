@@ -160,6 +160,8 @@ The step has no credential or network path of its own. It reads the private
 GitHub state without writing it. An issue leaves if a pull request it shows
 names a withheld issue. Without GitHub facts, each issue with a pull request
 leaves. An exemption requires an `issueToMergeHours` point for the issue.
+The exemption also requires the step to read every issue and session in
+the manifest, verify each object's kind and match each issue to its key.
 Each pull request it shows must have a `reviewRounds` point and both review
 and merge events on that issue. No other issue can share the pull request.
 
