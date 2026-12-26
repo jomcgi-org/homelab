@@ -89,6 +89,7 @@ mkdir -p "$CALLS"
 failures=0
 expect_absent() {
 	local description="$1" text="$2" file="$3"
+	shift 3
 	if [[ ! -r "$file" ]]; then
 		echo "FAIL: $description, cannot read $file" >&2
 		failures=$((failures + 1))
@@ -96,7 +97,7 @@ expect_absent() {
 	fi
 	local grep_rc
 	set +e
-	grep -Fq -- "$text" "$file"
+	grep -Fq "$@" -- "$text" "$file"
 	grep_rc=$?
 	set -e
 	if [[ $grep_rc -eq 0 ]]; then
@@ -160,7 +161,8 @@ make_chart() {
 	printf 'extra: 2\n' >"$dir/extra-b.yaml"
 }
 
-LIB="$TMP/fixture-lib"
+# Keep "-f" in the path to catch substring matches in the flag check.
+LIB="$TMP/library-fixture"
 APP="$TMP/fixture-app"
 make_chart "$LIB" library no
 make_chart "$APP" application yes
@@ -174,7 +176,7 @@ expect_status "library chart without values.yaml passes lint" 0 "$lib_status"
 expect_contains "library lint invocation runs helm lint" "lint" "$CALLS/lib.args"
 expect_contains "library lint keeps --strict" "--strict" "$CALLS/lib.args"
 expect_contains "library lint targets the chart directory" "$LIB" "$CALLS/lib.args"
-expect_absent "library lint passes no -f flags" "-f" "$CALLS/lib.args"
+expect_absent "library lint passes no -f flags" "-f" "$CALLS/lib.args" -x
 expect_contains "library lint reports PASSED" "PASSED" "$CALLS/lib.out"
 
 # 2. Application chart keeps values.yaml; explicit extras become ordered -f flags.
