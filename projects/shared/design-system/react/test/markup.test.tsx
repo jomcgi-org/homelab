@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
+import { bareSheet, listMarkup, ROW_LISTS } from "../../kit/test/row-forms.mjs";
 import { lineRows, linkRows, sheet } from "../../kit/test/sheet-page.mjs";
 import {
   Count,
@@ -27,7 +28,9 @@ import {
   countMarkup,
   FACTS,
   FOOT_MARKUP,
+  LIST_NAMES,
   meterMarkup,
+  ReactList,
   ReactRows,
   ReactSheet,
   stateMarkup,
@@ -378,6 +381,53 @@ test("Sheet gives the markup of the kit, and no style", () => {
   const plain = html.replace(/ aria-keyshortcuts="\w+"/g, "");
   expect(canonical(plain)).toBe(canonical(sheet()));
   expect(html).not.toMatch(/\sstyle=|<dialog[^>]*\sopen/);
+});
+
+test.each(LIST_NAMES)("a list gives the markup of the kit: %s", (name) => {
+  const html = render(<ReactList name={name} />);
+  expect(canonical(html)).toBe(canonical(listMarkup(name)));
+  expect(html).not.toMatch(/\sstyle=/);
+  // The number is text, for a reader with no CSS.
+  const text = html.replace(/<[^>]*>/g, "");
+  for (const row of ROW_LISTS[name].rows)
+    if ("bar" in row) expect(text).toContain(row.bar.text);
+});
+
+test("a Sheet with no state and no key has no empty place for them", () => {
+  const html = render(<ReactSheet state={undefined} id={undefined} />);
+  const plain = html.replace(/ aria-keyshortcuts="\w+"/g, "");
+  expect(canonical(plain)).toBe(canonical(bareSheet()));
+  expect(html).not.toMatch(/row-id|class="state"/);
+});
+
+test.each([-1, 11, NaN])("a bar of %s of 10 is only its number", (value) => {
+  const row = <Row title="A" bar={{ value, max: 10, text: "a number" }} />;
+  expect(render(row)).toContain(
+    '<svg class="row-bar" aria-hidden="true"></svg>a number</span>',
+  );
+});
+
+test("a body that is not there makes no fold", () => {
+  const html = render(<Row title="A">{false}</Row>);
+  expect(html).toBe(render(<Row title="A" />));
+  expect(html).not.toMatch(/details|chev/);
+});
+
+test("the types refuse a row that is two things", () => {
+  void (<Row title="A" />);
+  void (<Row title="A" open children="Words" />);
+  // @ts-expect-error: a fold is no link
+  void (<Row title="A" href="/a" children="Words" />);
+  // @ts-expect-error: a fold opens no sheet
+  void (<Row title="A" onOpen={() => {}} children="Words" />);
+  // @ts-expect-error: only a fold is open at the start
+  void (<Row title="A" href="/a" open />);
+  // @ts-expect-error: a tag stands in the place of the state
+  void (<Row title="A" state="queued" tag="Live" />);
+  // @ts-expect-error: a bar needs the largest number of the list
+  void (<Row title="A" bar={{ value: 1, text: "1" }} />);
+  // @ts-expect-error: a bar needs its number as text
+  void (<Row title="A" bar={{ value: 1, max: 2 }} />);
 });
 
 test("a closed Sheet renders nothing, and a label names an open one", () => {
