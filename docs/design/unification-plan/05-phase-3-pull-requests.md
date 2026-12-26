@@ -246,9 +246,9 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 #### S15. Show clear hours on /stars with one ramp
 - **Problem:** Low, middle and high use teal, amber and red (`palette.css:40-42`). The guide says that order comes from lightness.
 - **Goal:** One hue from light to dark shows the order.
-- **Changes:** Add a three-step ramp from the focal hue to `tools/emit.mjs`. Use it in `stars.css:88-94`. Do not touch the map style.
+- **Changes:** `tools/emit.mjs` writes a three-step ramp of the focal hue into a second small generated file, and only the site takes a copy. `stars.css` reads it for the three marks. The map fills its cells from those marks, so the cells follow the ramp. The base map, its layers and the map code do not change.
 - **Done when:** the three steps differ in lightness in both themes; each step has its word or number; `stars_browser_test` passes; picture check of `/stars`.
-- **Depends on:** S01, S02 and the merge or close of #10824. **Parallel with:** all of track B. **Size:** small. **Gated:** none. The tracker has it as HOME-2774.
+- **Depends on:** S01, S02 and the merge or close of #10824. **Parallel with:** all of track B. **Size:** small. **Gated:** none. The tracker has it as HOME-2774. A builder works on it since 2026-12-26.
 
 #### S16. Redraw the engineering diagrams to the diagram rules
 - **Problem:** Boxes have ink outlines (`diagrams/diagrams.css:45` and `108`). Labels use 12 px capitals (lines 58 and 149).
@@ -750,7 +750,7 @@ alone at 09:53 UTC and merged at 10:22 UTC. `next.jomcgi.dev` had it at
 - **The data of today fits:** on 2026-12-26 the reader and the new checker both accept the manifest and each of the 2,632 objects that `next.jomcgi.dev` serves (one story, one goal, 1,518 issues, 1,112 sessions). So neither check stops a run at its rollout.
 - **Rulings:** the Factory snapshot is one set: if one object fails the check of the copy job, the release keeps the snapshot that the site has, and Stars and Hikes still refresh. The run then ends with a failed exit state, so that a person sees it, and no alert rule changes. The publisher checks only an object that the cycle would write. A failed check writes no object and no manifest, and its log line has no value of an object. The site chart of the second promotion should have the copy job part, so that P18 can follow that promotion.
 - **Rulings after the first build (2026-12-26):** a sync never fails for data that does not fit, because a failed sync stops the edge Job and the site check, and Argo CD starts it again with a new deploy. Only a refresh ends with the failed state, and it has no second try in its slot. A kept story never outlives a withdrawal: the job keeps a story only when each name of its manifest is in the new manifest too, so the withdrawal steps of the publisher stay true. A run keeps a story only while it is 23 hours old or less, because a text can change inside an object that keeps its name. With a refresh each 30 minutes, a kept story then leaves the site about 24 hours after its `generatedAt`. The image of the publisher gets no new package, because the publisher holds credentials: it gets a small checker of its own, which tests hold to the reader of the site and compare with the library of the tests.
-- **Rulings after the review (2026-12-26):** when the job cannot read the manifest of the site, it copies the new set in a sync and in a refresh, so a withdrawal never waits for that read. A story that is dated more than 5 minutes after the run is not kept. A refresh that cannot read an object of a story that it can keep still fails before its deploy, and its log line about the misfit comes first. The publisher check keeps the form that refuses: one misfit stops the cycle, as a finding of the secret scan does. A withdrawal by label then waits as with each failed cycle, so the README tells an operator to lower the chart pin first. A private ticket holds the follow-up (HOME-2761): a design exists since 2026-12-26, a builder works on a branch, and its pull request stays a draft until Joe answers one question about the rule.
+- **Rulings after the review (2026-12-26):** when the job cannot read the manifest of the site, it copies the new set in a sync and in a refresh, so a withdrawal never waits for that read. A story that is dated more than 5 minutes after the run is not kept. A refresh that cannot read an object of a story that it can keep still fails before its deploy, and its log line about the misfit comes first. The publisher check keeps the form that refuses: one misfit stops the cycle, as a finding of the secret scan does. A withdrawal by label then waits as with each failed cycle, so the README tells an operator to lower the chart pin first. A private ticket holds the follow-up (HOME-2761): the change is built and is #11070, a draft since 20:39 UTC on 2026-12-26. It gets an independent security review after its green check, and it stays a draft until Joe answers one question about the rule.
 
 #### S45. Keep the class names of the site apart from the kit
 - **Problem:** The Factory pages load all of `parts.css` of the React package. It has 4 class names on `main` and 83 at the head of the kit line. Three names of the site are also names of the kit: `lead`, `section-head` and `chart`. With the 83 names, each section head of the Overview gets a grey line, and no site test fails.
@@ -1007,7 +1007,7 @@ changes a look.
 | Blog figures, Haynes register | `docs/posts/README.md`, `docs/posts/figures/figlib.py` | S17 changes text size and tier colours. Outlines, callouts and key tables stay |
 | Home page hardware unit, until S34 lands | `web/src/palette.css:66-75`, `home.css` | S01 removes `--home-*` from the generator. S09, S10 and S19 show no diff on those lines. S34 ends the exception |
 | Portrait ramps of the home page | `web/src/palette.css:76-95` | Image colours. No pull request touches them |
-| Maps and the effort ramp of hikes | `web/src/palette.css:104-108`, `stars-map.tsx`, `hikes/` | S15 changes the list only, not the map |
+| Maps and the effort ramp of hikes | `web/src/palette.css:104-108`, `stars-map.tsx`, `hikes/` | S15 changes the three marks of the stars list. The cells of the stars map take their fill from those marks, so they follow. The base map and the ramp of hikes do not change |
 | Lifecycle dial, four hues | `web/src/palette.css:53-57`, `components/LifecycleDial.tsx` | S01 removes `--dial-*` from the generator |
 | Host-themed surfaces | GitHub Mermaid, Grafana, Home Assistant, Discord embeds, `projects/factory/chart/files/itsaplan/` | No pull request here touches them |
 | Chat frames and Roam controls | `tokens/survey/t3-bridge.css`, `projects/roam/` | S01 does not change these outputs. `drift_test` shows it |
@@ -1643,6 +1643,17 @@ pull request of the console as its sixth commit, so that one security review
 and one pass of the merge queue cover the viewer. If the review finds a fault
 in it, the first five commits land without it.
 
+#11062 and #11061 merged at 20:04 UTC on 2026-12-26. The chart commit of
+`main` came at 20:42 UTC, and the viewer runs on Bosun chart 0.228.0 since
+20:48 UTC: its pod started and listens, and the host sends a reader with no
+sign-in to the sign-in. A person must look at the live pages. The console is
+#11068: the six commits on `main`, opened at 20:05 UTC. Its check passed, and
+an independent security review said that all six commits can land. Its three
+notes about the page script are for a later change (HOME-2776), and one
+finding is the subject of a private ticket. Two sentences of the commit
+messages say too much, and HOME-2776 names them. #11068 stands in the merge
+queue since 20:45 UTC.
+
 | Entry | Work | Size |
 | --- | --- | --- |
 | S66 | Token block, 14 px floor, visible focus, a test page with invented answers | Small |
@@ -1656,7 +1667,8 @@ in it, the first five commits land without it.
 | S74 | The root page as a list (HOME-2768). The row of the viewer leaves the Drift table of `docs/visuals.md`. A row has no mark before S76 | Small |
 | S75 | The store filters one channel of the scope (HOME-2770). Security review | Small |
 | S76 | Survey fonts, and a mark for the root page, by exact paths at the edge. Only after a look at the live page. Security review | Small |
-| S77 | The kit gets the forms that the console proved, and the viewer names them in its block (HOME-2763): the four of ruling 2, a view under a tab with no second heading, a day as the tag of a row, tabs that wrap on a narrow page, a line with its state and no heading, room for long facts, and the letter of a sheet as a value of the markup (the React part sets it by script today, so a first HTML says "Sheet A"). After S73 | Small |
+| S77 | The kit gets the forms that the console proved, and the viewer names them in its block (HOME-2763): the four of ruling 2, a view under a tab with no second heading, a day as the tag of a row, tabs that wrap on a narrow page, a line with its state and no heading, and room for long facts. Each form is a new piece file, or it joins a piece that only the viewer reads, so the block of each other reader stays byte-equal. After #11068 | Small |
+| S78 | The letter of a sheet as a value of the markup (the React part sets it by script today, so a first HTML says "Sheet A"). The `page` grammar changes, so each block with `page` is written again: the broker login page, the join page, the runbooks, the React package and the viewer. No ticket yet | Small |
 
 **What no entry changes:** which servers exist, who reads which server, the
 admin paths, what a member sees, the rule "no list of open channels, no page",
