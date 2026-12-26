@@ -204,6 +204,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** Add a checked copy `src/palette.generated.css` with a drift test, and import it in `mount.tsx:4`. Remove those names from `palette.css`. Teach `contrast.test.tsx:124`, `356` and `471` to read both files. Correct "Colour" in `DESIGN.md:23-36`. The two colours of the grid stay in `palette.css` until S32: if one fails a contrast pair on a Survey ground, it takes the context grey. `--color-context` has the role of a data colour in the contrast test, because the token source puts context marks on `ground` or `surface` only. A control has one focus ring, in ink: the search field of Factory draws it around its box.
 - **Done when:** each colour name is declared once; all contrast pairs pass; `--home-*`, `--portrait-*`, `--dial-*` and `--hikes-effort-*` have no diff; picture check of all main pages.
 - **Depends on:** S01, S02, S08. **Parallel with:** S20 to S30. **Size:** medium. **Gated:** none. The tracker has it as HOME-2685.
+- **Live:** on `next.jomcgi.dev` since 2026-12-26 (#10994, site chart 0.400.0). The built style holds the focus colour of the tokens. No person has walked the pages with the Tab key yet.
 
 #### S10. Load the Survey type and corners on jomcgi.dev
 - **Problem:** The site uses Inter and corners of 3, 6 and 10 px. Its guide states two text floors (`DESIGN.md:21` and `85`).
@@ -211,6 +212,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** Put the four font files in `src/assets/fonts/` and test their hashes against `projects/factory/discord/libs/sri_test.py`. Change `palette.css:1-9`, `58-62` and `96-99`, and `DESIGN.md`. Keep `--font-family-diagram` and `--font-family-home`. The title and the section head are Source Serif 4, and each other text is Source Sans 3. The bytes of a font file come only from the address that its repository rule pins. The hardware unit of the home page is a drawing: it keeps its shapes, with radius names of its own if it reads a `--radius-*` name today.
 - **Done when:** no page loads Inter; each page stays under its budget; no title breaks inside a word at 390 px; the `text floor` list of S02 is shorter; picture check of all main pages.
 - **Depends on:** S09. **Parallel with:** S20 to S30. **Size:** medium. **Gated:** none. The tracker has it as HOME-2694.
+- **Built:** commit 1 of #10999.
 
 #### S11. Show the data states of /factory with the shared part
 - **Problem:** `NotAvailable` and `LoadNotice` (`parts.tsx:49-71`) are local forms. Neither gives the age of the data.
@@ -263,6 +265,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** That CSS file, and `blog-homelab-walkthrough-page.tsx` where a label no longer fits.
 - **Done when:** no text under 14 px, and no chart tick under 12 px; no capitals; the step control works by touch and mouse; picture check of the post at three steps.
 - **Depends on:** S10. **Parallel with:** S11 to S17, S19. **Size:** medium. **Gated:** none.
+- **Built:** commit 4 of #10999. The service map keeps its full size and scrolls in its frame, and a new browser test opens each state of the post at three widths.
 
 #### S19. Raise the small text of the home page
 - **Problem:** `home.css` has seven rules under 14 px. The exception for the hardware unit covers its colours, not its text size.
@@ -270,6 +273,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** `home.css` only.
 - **Done when:** no text under 14 px; the `--home-*` lines have no diff; `home_browser_test` passes; picture check of `/`.
 - **Depends on:** S10. **Parallel with:** S11 to S18. **Size:** small. **Gated:** none. **Collides with:** unpushed work on "the landing page", if that means this page. The tracker has it as HOME-2695.
+- **Built:** commit 2 of #10999. S34 draws the page again and keeps the floor.
 
 #### S34. Redraw the home page as a Survey sheet
 - **Problem:** The hardware unit of the home page has its own colours, fonts and shapes, and it no longer fits the other pages. Joe chose a redraw that keeps the interactions (decision 4 of section 6b).
@@ -277,6 +281,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** `home-page.tsx`, `home.css`, `home-data.ts` and their tests. `palette.css` loses the `--home-*` names and gets the times and curves of the kit, with a test that compares them. `docs/visuals.md` loses the exception, and the shared token tools lose its line.
 - **Done when:** no `--home-*` name is left; no text under 14 px, and each control takes a tap in 44 px on a phone; the title block answers a row in the frame of the input, with a mouse and with keys; a finger that scrolls shows no ink; picture check of `/` at 320, 390 and 1360 px in both schemes; Joe has judged the page on `next.jomcgi.dev`.
 - **Depends on:** S19. **Parallel with:** S11 to S18. **Size:** medium. **Gated:** `jomcgi.dev` gets it only after Joe's look on `next.jomcgi.dev`. It can land before the second promotion, because that promotion also waits for Joe (decision 8 of section 6b). The tracker has it as HOME-2699.
+- **Built:** commit 3 of #10999, with names of the site for its six motion tokens (ruling 17 of section 6a).
 
 #### S32. Make the issue grid of /factory the unit plot
 - **Problem:** The story opens with one square for each of 1,367 issues. On a phone the grid is about 1,000 px high, and it grows with its list. Joe chose a bounded grid that answers a touch (D20).
@@ -418,15 +423,18 @@ as HOME-1710 and HOME-1941, S38 as HOME-2707, S39 as HOME-2708, S32 as
 HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, S44 as HOME-2714, S45 as
 HOME-2726, S46 as HOME-2727 and S47 as HOME-2728.
 
-**The kit line.** The open changes of the kit are one line of 16 commits
-in four groups, and a group stands on the group before it:
+**The kit line.** The open changes of the kit are one line in four
+groups, and a group stands on the group before it:
 
 | Group | Holds | Pull request |
 | --- | --- | --- |
-| A | Each piece gives its own look (HOME-2677) | #10965 |
-| B | The draws of a Plotted page (HOME-2657) and the marker (P2-13b) | #10965 |
-| C | The gaps of the kit and the React parts of a story page (S38) | after S45 |
-| D | The sheet (S39) with the unit plot (S32) | after C |
+| A | Each piece gives its own look (HOME-2677) | #10965, commit 1 |
+| B | The draws of a Plotted page (HOME-2657) and the marker (P2-13b) | #10965, commits 2 and 3 |
+| C | The gaps of the kit and the React parts of a story page (S38) | one with D, after S45 |
+| D | The sheet (S39), the unit plot (S32) and the gaps of S47 | the branch `t3/design-system-kit-story-sheet` |
+
+#10965 is in the merge queue since 04:34 UTC on 2026-12-26. Groups C and D
+are one branch, and they become one pull request of seven commits at most.
 
 Groups A, B and C change the marked style block of the login page of the
 broker, of the join page of Grimoire and of the runbook pages, so each
@@ -436,8 +444,10 @@ phrase only, and none of the three pages has one.
 
 **The fit base.** S40, S41 and S42 are in work since 2026-12-26, each on
 its own branch from `t3/site-fit-base`. That branch joins the kit line and
-the open site changes (S09, S10, S19, S34 and S18), and it never merges.
-Each builder moves its branch to `main` when its parents are there.
+the site changes (S09, S10, S19, S34 and S18), and it never merges. S09 is
+on `main`. The other four and S45 are six commits in #10999. The builders
+move their branches to `main` in one order when the parents are there:
+Work, then Metrics, then the Overview.
 
 #### S35. Say the age of the Factory data
 - **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
@@ -460,7 +470,7 @@ Each builder moves its branch to `main` when its parents are there.
 - **Changes:** Both values of the publisher in one pull request. The site chart of `jomcgi.dev` knows both fields since the first promotion (0.275.13). The README of the site gets a rollback rule: a chart below 0.275.13 cannot read a story with these fields, so the flags go off before such a rollback. S44 ends that rule. The pull request lands after S35a, and never together with a promotion.
 - **Done when:** `verify-rollout.mjs` passes after the next copy; the first load of `/factory` asks for no issue file; the three token charts show data on `jomcgi.dev` and on `next.jomcgi.dev`.
 - **Depends on:** the first promotion, which is done, and S35a. **Size:** small. **Gated:** none.
-- **Built:** #11020. Its independent security review gave "land". After the merge, the rollout check reads the three token counts by hand: each is above zero, or the flags go back. A note of the review: a model with one measured run shows which model built that one issue. The routing of the models is in the public repository already.
+- **Live:** since 2026-12-26 04:21 UTC (#11020, publisher chart 0.263.0). Its independent security review gave "land". The story of the mirror, of `next.jomcgi.dev` and of `jomcgi.dev` holds an index of 1,367 issues with the keys of the manifest, and the three token series have 587, 4 and 2 points. A cycle of the publisher takes 57 to 96 s, up from 37 s. Not done: the run of `verify-rollout.mjs`, and the look in a browser. A note of the review: a model with one measured run shows which model built that one issue. The routing of the models is in the public repository already.
 
 #### S38. Give React the parts of a story page
 - **Problem:** The React package has State and Foot only. A story page needs the hero, the figure with its claim and source line, the key numbers and the section head of the kit, and the Plotted level.
@@ -492,6 +502,7 @@ Each builder moves its branch to `main` when its parents are there.
 - **Changes:** `Work.tsx`, `Issue.tsx`, the rows of `parts.tsx` and the router of `factory-page.tsx`. The page takes the form of `showcase-src/content/real-work.html` (ruling 13 of section 6a): the head with the count of the work in progress, the state tabs with their counts, the filter bar, the readout line and the rows of the kit. A link to an issue inside Factory opens the sheet of S39 with the content of the issue page, and the arrows go to the next issue of the list. The sheet has the route of the states of the issue, with the time in each state from its timeline.
 - **Done when:** a row has the three lines of the kit row at 390 px, with a tap box of 44 px; Back closes the sheet at the same row; a reload of the address gives the page of the issue; the route agrees with the timeline; the Quiet level, with no draw; picture check of Work with a sheet open, which also joins the page check.
 - **Depends on:** S10, S39. **Parallel with:** S40. **Size:** medium. **Gated:** none.
+- **Built:** the branch `t3/site-fit-work`. The delivery owner accepted the page and its sheet from 50 pictures as a base. The tabs of the shell are 44 px high on a phone now, so their 16 entries left the list of known faults. Repairs before it lands: a row that opens a sheet gets the right chevron; the steps of a route with a time, a row without a state and the space above the content of a sheet move to the package (S47); on late data the first screen gives the date of the data once, not three times.
 
 #### S42. Tell the Overview as a story
 - **Problem:** The Overview has a plain title, three numbers of equal weight and no word on how an issue gets from a brief to a merge.
@@ -499,6 +510,7 @@ Each builder moves its branch to `main` when its parents are there.
 - **Changes:** The hero with the marker and the two counts, the unit plot of S32 as the proof, a figure "The way of one issue" from the timeline of the newest shipped issue, one roomy chart of merges for each week, the rows and the foot. The project page gets the same hero and its burn-up as a roomy figure.
 - **Done when:** the first screen at 390 px has the claim and the start of the plot; the way of the issue agrees with its timeline; each row and each square opens the sheet of S39; picture check of the Overview and of a project.
 - **Depends on:** S32, S38, S39. **Size:** medium. **Gated:** none.
+- **Built:** the branch `t3/site-fit-overview`. The delivery owner accepted both pages from 60 pictures as a base. Choices of the builder that hold: the way of an issue shows its real steps on a scale of time; the loader reads up to 8 shipped issues to find one with enough steps; a row of links to Work stands under the plot, because a key entry has no address. Repairs before it lands: the numbers of the hero roll; a week that is not complete is a hollow column, as on Metrics; the burn-up plot gets the Roomy height, tick labels that fit at 390 px and a thousands separator; the way of one issue shows an issue with three steps or more, or the section is absent; the trail link gets a tap box of 44 px.
 
 #### S43. Let a Factory chart answer
 - **Problem:** No Metrics chart answers a touch, a pointer or a key.
@@ -517,10 +529,10 @@ Each builder moves its branch to `main` when its parents are there.
 #### S45. Keep the class names of the site apart from the kit
 - **Problem:** The Factory pages load all of `parts.css` of the React package. It has 4 class names on `main` and 83 at the head of the kit line. Three names of the site are also names of the kit: `lead`, `section-head` and `chart`. With the 83 names, each section head of the Overview gets a grey line, and no site test fails.
 - **Goal:** The kit grows with no change of a site page.
-- **Changes:** The three names get a prefix of the site (ruling 14 of section 6a). A new site test follows the imports of each page: a page that loads the package fails when its sheets or its markup have a class of the kit. The sheets of the home page and of the leaderboard are exceptions until their page loads the package.
+- **Changes:** The three names get a prefix of the site (ruling 14 of section 6a). A new site test follows the imports of each page: a page that loads the package fails when its sheets or its markup have a class of the kit. The sheet of the leaderboard is the one exception, until that page loads the package.
 - **Done when:** the pictures of ten Factory pages are equal before and after; with the 83 names no picture changes; the test fails on a new clash.
 - **Depends on:** nothing. Group C of the kit line lands after it. **Size:** small. **Live change:** none. **Gated:** none.
-- **Built:** the branch `t3/jomcgi-site-kit-class-names`. It lands in #10999, with S10 and S19. On the fixtures, 30 of 30 pictures of ten Factory pages are equal before and after. With the 83 names, 6 of 21 pictures change without the change, and none with it. The test reads the source with patterns, so it does not see a class name that a script puts together.
+- **Built:** the branch `t3/jomcgi-site-kit-class-names`. It lands in #10999, as commit 5. On the fixtures, 30 of 30 pictures of ten Factory pages are equal before and after. With the 83 names, 6 of 21 pictures change without the change, and none with it. The test reads the source with patterns, so it does not see a class name that a script puts together.
 
 #### S46. Put the own rules of the site in a cascade layer under the kit
 - **Problem:** The rules of `site.css` and of the page sheets have no cascade layer, so each of them wins over a rule of the kit. A page on the React parts must undo the site rules on the elements of those parts. Metrics does this with one `all: revert-layer` rule.
@@ -535,6 +547,7 @@ Each builder moves its branch to `main` when its parents are there.
 - **Changes:** Each repair in the package with a test, and in the kit piece where the markup changes. Metrics drops its helper and its own rules for them.
 - **Done when:** each of the five has a test in the package; Metrics has no helper and no own rule for them; the React output equals the plain markup of the kit.
 - **Depends on:** S38. The repair of the draw hook lands with S38 or before a fitted page. **Size:** medium. **Gated:** none.
+- **In work:** on the branch of groups C and D. The repair of the draw hook exists, and its five test cases fail without it. The Overview found four more gaps, and they join this entry: the roll of a number is not exported; the unit plot prints a count with no separator; there is no `Meter` part and no place for actions in `Hero`; a row that is a plain link shows the mark of a row that opens in place. A row has one of three marks: down for a row that opens in place, right for a row that opens a sheet or a page, and none for a row with no action.
 
 ## 4. Dependencies
 
@@ -704,10 +717,13 @@ changes a look.
     review of their own land together: S10 with S19, S34 with S18,
     HOME-2657 with P2-13b, and the sheet with the unit plot. The pull
     request names each entry and closes each ticket that it ends. Since
-    04:00 UTC the batches are larger: S10, S19 and S45 in #10999, and
-    HOME-2677, HOME-2657 and P2-13b in #10965. A group of the merge queue
-    that is more than 10 commits ahead of `main` can fail a gate
-    (HOME-2654), so a batch has 8 commits at most.
+    04:00 UTC the batches are larger: S10, S19, S34, S18 and S45 in
+    #10999, and HOME-2677, HOME-2657 and P2-13b in #10965. A group of the
+    merge queue that is more than 10 commits ahead of `main` can fail a
+    gate (HOME-2654), so the entries of one round have 9 commits at most
+    together. For that limit the delivery owner joins the commits of one
+    entry into one commit, with each reason in its message. The joined
+    tree must equal the tree that passed the tests.
 16. **Who reads a change (2026-12-26).** For a change of look, the
     delivery owner reads the diff and the pictures of the builder, and
     the required review check records the pass of the author. A change on
@@ -720,7 +736,8 @@ changes a look.
     (`--m-*`, `--e-*`), and at the head of the kit line the package
     declares them too. The home page takes the same times and curves under
     names of the site, and `motion_test` holds each value equal to the kit.
-    The commit joins #11009, so `main` never has the clash.
+    The change is in the commit of the home page in #10999, so `main`
+    never has the clash.
 
 ### b. Decided by Joe
 
