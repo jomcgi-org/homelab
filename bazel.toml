@@ -630,7 +630,20 @@ exports_files_visibility = ["//projects/home-cluster/platform/garage/resources:_
 test_data = ["@postgres_test//:postgres"]
 
 [go.packages."projects/factory/discord/hindsightview"]
-exports_files = ["static/app.css"]
+exports_files = [
+    "static/app.css",
+    "static/kit.js",
+    "static/mark-blocked.svg",
+    "static/mark-chevron.svg",
+    "static/mark-failed.svg",
+    "static/mark-merged.svg",
+    "static/mark-merging.svg",
+    "static/mark-queued.svg",
+    "static/mark-review.svg",
+    "static/mark-running.svg",
+    "static/mark-shipped.svg",
+    "static/mark-stopped.svg",
+]
 exports_files_visibility = ["//projects/factory:__pkg__", "//projects/factory/discord/hindsightview/pages:__pkg__"]
 
 [go.packages."projects/factory/discord/requests"]

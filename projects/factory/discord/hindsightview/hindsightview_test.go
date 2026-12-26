@@ -183,10 +183,18 @@ func TestIndexAndStaticAssets(t *testing.T) {
 		t.Errorf("index contains inline script violating strict CSP")
 	}
 
-	for _, asset := range []string{"app.css", "app.js"} {
+	for asset, kind := range map[string]string{
+		"app.css":          "text/css",
+		"app.js":           "text/javascript",
+		"kit.js":           "text/javascript",
+		"mark-chevron.svg": "image/svg+xml",
+	} {
 		aw := doReq(t, h, http.MethodGet, "/"+homelab+"/_static/"+asset)
 		if aw.Code != http.StatusOK || aw.Body.Len() == 0 {
 			t.Errorf("asset %s: status=%d len=%d", asset, aw.Code, aw.Body.Len())
+		}
+		if got, _, _ := strings.Cut(aw.Header().Get("Content-Type"), ";"); got != kind {
+			t.Errorf("asset %s Content-Type = %q, want %q", asset, got, kind)
 		}
 		assertSecurityHeaders(t, aw)
 		if cc := aw.Header().Get("Cache-Control"); cc != "public, max-age=300" {
