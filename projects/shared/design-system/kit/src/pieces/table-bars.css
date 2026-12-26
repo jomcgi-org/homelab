@@ -45,8 +45,10 @@
   color: var(--ink2);
 }
 /* Each bar of a column has the same length to fill, and the numbers before it
-   end on one line. So each bar starts at one zero line. */
+   end on one line. So each bar starts at one zero line. It stays beside its
+   number in a host whose reset makes each svg a block. */
 .cell-bar {
+  display: inline-block;
   width: clamp(48px, 14cqi, 120px);
   height: 12px;
   margin-left: calc(var(--u) * 2);

@@ -282,6 +282,29 @@ for (const width of [390, 1360])
     },
   );
 
+test("a bar stays beside its number under a reset", async () => {
+  const markup = renderToString(<TableScene scene="focal" />);
+  const pictureOf = async (reset: string, css = LIVE.css) => {
+    const page = await openPage(pageOf(reset + css + APP, markup));
+    const image = await picture(page);
+    await close(page);
+    return image;
+  };
+  // A reset, such as the one of Astryx, stands in a layer before the parts.
+  const reset = "@layer reset { svg { display: block; } }";
+  const plain = await pictureOf("");
+  keep("reset-390", await pictureOf(reset));
+  expect((await pictureOf(reset)).equals(plain)).toBe(true);
+
+  // Without its display the bar goes under the number.
+  const bare = LIVE.css.replace(
+    /(\.cell-bar\s*\{[^}]*?)display:\s*inline-block;?/,
+    "$1",
+  );
+  expect(bare).not.toBe(LIVE.css);
+  expect((await pictureOf(reset, bare)).equals(plain)).toBe(false);
+});
+
 /** Each animation of a bar: its row, its frames and its times. The blocks of the
  * first screen arrive with animations of their own. */
 const strokesIn = (page: Page) =>
