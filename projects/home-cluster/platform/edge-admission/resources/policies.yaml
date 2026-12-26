@@ -169,10 +169,9 @@ spec:
   validationActions: [Deny]
 ---
 # invariant: PLAT-2
-# A SecurityPolicy on a route replaces the gateway-wide sign-in. One that holds
-# only CORS or an address rule makes the route public, so each policy must ask
-# Authentik for a sign-in. The routes named here are the only public ones, and
-# each is Joe's decision (projects/home-cluster/platform/REVIEW.md).
+# A route SecurityPolicy can replace the gateway-wide sign-in. Only the routes
+# in projects/home-cluster/platform/REVIEW.md may skip it. The session-mesh
+# sidecar enforces Authentik OIDC and fail-closed ext_authz (373e007d50).
 #
 # `passThroughAuthHeader`, `optional` and `failOpen` let a request through
 # without a sign-in. Keys or tokens from another place would accept the users of
@@ -209,6 +208,15 @@ spec:
   variables:
     - name: issuers
       expression: "'https://factory-auth.jomcgi.dev/application/o/'"
+    - name: httpRoutesOnly
+      expression: >-
+        !has(object.spec.targetRef) && !has(object.spec.targetSelectors) &&
+        size(object.spec.?targetRefs.orValue([])) > 0 &&
+        object.spec.targetRefs.all(t, t.group == 'gateway.networking.k8s.io' && t.kind == 'HTTPRoute')
+    - name: singleRoute
+      expression: >-
+        variables.httpRoutesOnly && size(object.spec.targetRefs) == 1 &&
+        !has(object.spec.targetRefs[0].sectionName) ? object.spec.targetRefs[0].name : ''
   validations:
     - expression: >-
         (has(object.spec.oidc) &&
@@ -223,9 +231,9 @@ spec:
            p.?issuer.orValue('').startsWith(variables.issuers) &&
            p.?remoteJWKS.uri.orValue('').startsWith(variables.issuers) &&
            p.?remoteJWKS.backendRefs.orValue([]).all(b, b.name == 'edge-proxy' && !has(b.namespace)))) ||
-        (!has(object.spec.targetRef) && !has(object.spec.targetSelectors) &&
-         object.spec.?targetRefs.orValue([]).all(t,
-           t.kind == 'HTTPRoute' &&
+        (object.metadata.name == 'session-mesh-own-oidc' && variables.singleRoute == 'session-mesh') ||
+        (variables.httpRoutesOnly &&
+         object.spec.targetRefs.all(t,
            t.name in ['artifact-lib', 'artifact-share', 'authentik', 'github-hooks',
              'grimoire-campaign-invitation', 'scotland-connector']))
       message: >-
@@ -234,7 +242,7 @@ spec:
     - expression: >-
         (!has(object.spec.oidc) && !has(object.spec.jwt)) ||
         object.spec.?authorization.defaultAction.orValue('') == 'Deny' ||
-        object.metadata.name == 'grimoire-campaign'
+        (object.metadata.name == 'grimoire-campaign' && variables.singleRoute == 'grimoire-campaign')
       message: >-
         A sign-in admits every user of its Authentik application. Add an
         authorization that denies by default and names who may enter.
