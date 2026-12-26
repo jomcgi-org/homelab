@@ -10,6 +10,7 @@ import public_schema
 import sys
 import t3_usage_ingest
 import t3_usage_source
+import withdrawal
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
@@ -583,6 +584,43 @@ def private_store(boto3, prefix):
     return store, bucket
 
 
+def last_facts(boto3):
+    """Return the last facts of GitHub, or None when they are not known."""
+    if os.environ.get("GITHUB_SOURCE") != "true":
+        return None
+    try:
+        chosen = github_source.settings(os.environ)
+        return github_source.last_facts(*private_store(boto3, STATE), chosen)
+    except Exception:
+        # The usual cycle reads the same settings and names the fault.
+        return None
+
+
+def withdraw(boto3, s3):
+    """Take out of the last story what the publish rule does not allow now.
+
+    A fault of this step does not stop the cycle. The log gets counts or the
+    class of the error, and no text of an issue or of the error.
+    """
+    try:
+        key = os.environ["PUBLIC_PROJECT"]
+        # invariant: HOME-2761-1
+        allowed = {item["identifier"] for item in allowed_issues(key, *read_board(key))}
+        issues, sessions = withdrawal.withdraw(
+            s3,
+            os.environ["BUCKET"],
+            datetime.now(timezone.utc),
+            allowed,
+            lambda: last_facts(boto3),
+            publish,
+        )
+    except Exception as error:
+        LOG.warning("the withdrawal step failed: %s", type(error).__name__)
+        return
+    if issues:
+        LOG.warning("withdrew %d issues and %d sessions", issues, sessions)
+
+
 def ingest():
     """Take the T3 usage. This pod has only a key that writes its bucket."""
     logging.basicConfig(format="%(levelname)s %(message)s")
@@ -603,6 +641,10 @@ def main():
     import psycopg
     from psycopg.rows import dict_row
 
+    s3 = boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"])
+    # Before each other source, so that a fault of one leaves no withdrawn issue
+    # in the story.
+    withdraw(boto3, s3)
     facts = None
     if os.environ.get("GITHUB_SOURCE") == "true":
         # Before the board, so that the labels are the newest read.
@@ -630,7 +672,6 @@ def main():
                 facts=facts,
                 t3_usage=t3_usage,
             )
-    s3 = boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"])
     now = datetime.now(timezone.utc)
     if url := os.environ.get("STORYBOARD_AGENT_URL"):
         narrative.refresh(

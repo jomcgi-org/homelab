@@ -71,9 +71,9 @@ review rounds before the verdict, plus 1 (HOME-1074). A rebase head or a
 human-gate hold keeps the round before it, as `review_rounds` does.
 `PUBLISH_REVIEW_DETAIL: "true"` is live and publishes PR titles and review
 findings after the same redaction and secret scan as issue text; a matched
-text keeps only the event header. Before its first write to the public bucket,
-a cycle also checks each object against the public schema, and one misfit stops
-the cycle (HOME-2714). Each run, the publisher writes the
+text keeps only the event header. Before the first write of a commit, the
+publisher also checks each object against the public schema, and one misfit
+stops that commit (HOME-2714). Each run, the publisher writes the
 new immutable objects to Garage, marks the objects that it drops, and then
 commits the manifest. The mirror copies them to
 R2 for `https://jomcgi.dev/factory`, and the site checks each hash before it
@@ -89,7 +89,7 @@ session secrets stay off the view.
 The publisher reads the `public` views of `factory_connector` on one connection
 and in one transaction. `connector_source.check_views` checks each
 view and each column before the first read. When one is missing, the cycle fails
-and the last manifest stays. The usage view counts only while
+and publishes no new data. The usage view counts only while
 `PUBLISH_USAGE_STATS` is on. A second database needs its own connection.
 
 A second source, `github_source.py`, reads the pull requests that GitHub shows
@@ -129,3 +129,32 @@ publisher has a key of its own that only reads it. Kubernetes RBAC lets only the
 (`projects/home-cluster/platform/kube-access/resources/sessions.yaml`). The
 story gets sums by week and by model, and the newest day. The
 [README](README.md#t3-usage) has the steps and the mapping of the counts.
+
+## Withdrawal
+
+The first step of each cycle only withdraws (HOME-2761). It uses the function
+that gives the usual cycle its allowed issues, on a board read of its own:
+
+```mermaid
+flowchart TD
+  S[Cycle starts] --> B{"Does the publish rule allow each issue of the last story?"}
+  B -->|yes: no write| C[Read the sources and build the new story]
+  B -->|no| W["Commit the last story without these issues"]
+  B -->|"a fault: one log line, no change"| C
+  W --> C
+  C -->|good| P["Commit the new story with new numbers"]
+  C -->|fault| F["The Job fails, and the last commit stays"]
+```
+
+`withdrawal.py` reads the last manifest and its objects. It keeps an issue only
+when the rule allows it, and a session only when such an issue names it. Each
+list and each chart point of the other issues goes. The public objects do not
+hold the data behind the numbers, so the numbers and `generatedAt` stay those of
+the last good cycle. The fixed headline replaces the generated prose. A guard
+refuses a result that holds more than the last story. The commit uses the code
+of the usual cycle: the scan, the schema check, the marks and the deletion by the
+real time.
+
+The step has no credential and no network path of its own. It reads the private
+state of the GitHub source and never writes it. An issue that the connector did
+not merge also leaves when it shows a pull request that names a withheld issue.

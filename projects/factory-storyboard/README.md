@@ -161,16 +161,16 @@ attempt and its journal, so the text stays published.
 
 The connector store holds no issue labels. On each cycle the publisher reads
 the labels from itsaplan and skips a private or security issue before any
-connector read. An issue that gets one of these labels stops publishing on
-the next cycle.
+connector read. An issue that gets one of these labels leaves the public story
+in the first step of the next cycle ([steps](#withdraw-a-published-issue)).
 
 The publisher redacts e-mail addresses and the project's assignee IDs. One
 gitleaks run then scans every turn, title and description on its own. A
 matching turn keeps only its number, time and role. A matching title
 becomes the issue key, and a matching description becomes empty. Each
 withheld record gets one log line with its issue key and no text. A last
-gitleaks run scans every object and the manifest before the first write. A
-match stops the cycle.
+gitleaks run scans every object and the manifest before the first write of a
+commit. A match stops that commit.
 
 Each text and object has two scan files: its serialized form and its decoded
 strings. Both start with a line that gitleaks must report. gitleaks can skip a
@@ -189,10 +189,10 @@ other than read.
 
 ### Schema check
 
-After the last scan and before the first write to the public bucket, the
+After the last scan and before the first write of each commit, the
 publisher checks the bytes of each object and of the manifest against
 `schema/v1/snapshot.schema.json` of its own image (HOME-2714). One misfit stops
-the cycle before the first write to the public bucket, and the last story stays.
+that commit before its first write, and the story of the last commit stays.
 The cycle can write its private state before the check. The check changes no
 object. `public_schema.py` gives the verdict of the reader,
 `schema/validate.ts`, and `check_cases.json` holds both to the places where
@@ -223,7 +223,7 @@ flowchart LR
   M --> B["PostSync bootstrap writes the key Secret"]
   M --> S["Storyboard CronJob uses the new image"]
   C --> R[storyboard_prose_messages ready]
-  S -->|key or view absent| N["Cycle fails and publishes nothing"]
+  S -->|key or view absent| N["Cycle fails and publishes no new data"]
   S -->|key and view present| P[Cycle publishes]
   R --> P
   B --> P
@@ -231,7 +231,9 @@ flowchart LR
 
 The publisher reads the views in schema `public` of `factory_connector`. A
 second database needs its own connection. A cycle that finds
-nothing to read fails. It writes nothing, and the last manifest stays:
+nothing to read fails and publishes no new data. The last story stays, without
+the issues that the [first step](#withdraw-a-published-issue) of a cycle takes
+out:
 
 | Error | Cause |
 | --- | --- |
@@ -245,16 +247,18 @@ nothing to read fails. It writes nothing, and the last manifest stays:
 | `the store of the T3 usage` | The private bucket does not answer. Repair the bucket or its key. To publish without the T3 usage until then, set `t3Usage.enabled: false`. |
 | `the T3 usage t3-usage.json is not valid` | The uploaded object is damaged. Upload again, which replaces it. |
 | `the GitHub state github-pulls.json is not valid` | The state object is damaged. Delete `github-pulls.json` from the private bucket, and the fill starts again. To publish without GitHub, set `githubSource.enabled: false`. |
-| `objects do not fit the public schema` | The publisher made an object that breaks the [schema](#schema-check), at the rule that the error names. After a new release, turn off the flag of the new field in `chart/values.yaml`, or lower the chart pin to a version without the fault. A lower chart with the same check refuses the same object. When new source data causes the misfit, a lower pin does not help: repair the publisher or the schema. A withdrawal by label waits while the cycle stops, so with one waiting after a new release, lower the chart pin first. |
+| `objects do not fit the public schema` | The publisher made an object that breaks the [schema](#schema-check), at the rule that the error names. After a new release, turn off the flag of the new field in `chart/values.yaml`, or lower the chart pin to a version without the fault. A lower chart with the same check refuses the same object. When new source data causes the misfit, a lower pin does not help: repair the publisher or the schema. |
 | `the check cannot read the public schema` | The schema file in the image is absent or damaged, it lacks a kind of document, or it has a keyword or a pattern that `public_schema.py` does not permit. The error names the fault. Lower the chart pin. |
+| `the withdrawal step failed` and the class of an error | The first step of the cycle changed nothing. The rest of the cycle still runs, and a good cycle withdraws the same issues. If the cycle fails too, its error names the cause in most cases: repair that one first. |
 
 The first cycle after the fault publishes again. The alert
 `CronJobNotSucceeding` fires if no cycle succeeds within two hours of the
 scheduled run.
 
-Two things take an issue out of the story: a label that the publish rule
-withholds, and the archive of the issue while another issue of the board is not
-archived. Each works also for the last issue that has a delivery row, and the
+An issue leaves the story when it gets a label that the publish rule
+withholds. It also leaves when it is archived, deleted or in another project,
+while another issue of the board is not archived. Each works also for the last
+issue that has a delivery row, and the
 cycle then publishes a story without an issue of the connector. The archive of
 every issue of the board takes nothing out: the cycle fails, and the last story
 stays. To withdraw an issue, use a label
@@ -336,34 +340,49 @@ page.
 
 ### Withdraw a published issue
 
-The publisher withdraws whole issues, with all their sessions.
+The publisher withdraws whole issues, with all their sessions. Each cycle does
+this first, before it reads another source
+([flow](ARCHITECTURE.md#withdrawal)). The step commits the last story again
+without the issues that the publish rule does not allow on the live board. So an
+issue leaves also while the rest of the cycle fails.
+
+Until the next good cycle, that story keeps the numbers and the `generatedAt` of
+the last good cycle. It has the fixed headline and no generated prose. An issue
+that the connector did not merge also leaves when it shows a pull request of
+[GitHub](#github-pull-requests) that names a withheld issue. While the facts of
+GitHub are not known, one pull request of any kind is enough for that.
 
 1. Record the affected issue key, its session IDs in the public manifest,
    and the old object paths from both the mirror and preview manifests.
    Include previous versions that carry the withdrawn text. Keep this
    inventory private.
 2. Add the label `private` to the issue in itsaplan. For a security issue,
-   add `security` instead. Wait for the next successful publisher Job. While
-   the Job fails, the issue stays public. Read the error in its log and repair
-   the cause that the [table of errors](#rollout-order) names.
+   add `security` instead. Wait for the next publisher Job. Its log has a line
+   such as `withdrew 1 issues and 2 sessions`. If the issue stays, use the
+   [table of errors](#rollout-order).
 3. Fetch `https://factory-data.jomcgi.dev/manifest.json`. Record its
    `generatedAt`. Check that the issue key and its session IDs have
    disappeared from the indexes and from the story. Check all current
-   references against the inventory and run
-   `node projects/factory-storyboard/verify-rollout.mjs --mirror-only`.
+   references against the inventory. The absent key is the proof. While the
+   Job fails, `generatedAt` keeps the time of the last good cycle. When that
+   time is more than 10 minutes old,
+   `node projects/factory-storyboard/verify-rollout.mjs --mirror-only` fails
+   on the age of the manifest. That failure says nothing about the
+   withdrawal. Run the command after the next good cycle.
 4. If preview has served the affected snapshot, sync the Argo CD Application
    `jomcgi-site-dev` after the mirror check. Its Sync-hook Job builds a fresh
    Worker deployment from the mirrored manifest. Wait for the deploy and site
    checks to succeed. Fetch `https://next.jomcgi.dev/data/factory/manifest.json`
    and repeat the content and reference checks. Its `generatedAt` must be at
-   least the mirror timestamp recorded in step 3. Run
+   least the mirror timestamp recorded in step 3. An equal time can also be the
+   story before the withdrawal, so check for the absent key here too. Run
    `node projects/factory-storyboard/verify-rollout.mjs` to check the objects.
 5. Check the old keys separately. The publisher normally expires unreachable
-   Garage objects in two passes. The cycle that drops a payload marks it before
-   it commits the manifest. A later cycle deletes the payload when the mark is
-   24 hours old. If the last manifest is absent or damaged, the next cycle
-   deletes nothing. It marks every object that it does not publish, so an
-   expiry can take one more day. This covers the [library writer
+   Garage objects in two passes. The commit that drops a payload marks it before
+   it writes the manifest. A later commit deletes the payload when the mark is
+   24 hours old, so nothing expires while no cycle commits. If the last
+   manifest is absent or damaged, the next cycle deletes nothing. It marks every
+   object that it does not publish, so an expiry can take one more day. This covers the [library writer
    retention of 990 seconds](../shared/helm/factory-library/README.md#buckets-and-public-mirrors)
    after the first manifest that drops it, also when a cycle stops at any
    write, and after an outage. The next
@@ -632,8 +651,8 @@ fault, a number and the class of the error, and no part of the answer:
 | `connection error 111 (ConnectionRefusedError)` | There is no connection, or it stopped. The number 0 means that the error has none. |
 | `wrong form in 512 bytes (KeyError)` | The answer is not a list of pull requests. |
 
-A fault of the private bucket or a damaged state fails the cycle, and the last
-manifest stays ([errors](#rollout-order)). When an operator deletes the state
+A fault of the private bucket or a damaged state fails the cycle
+([errors](#rollout-order)). When an operator deletes the state
 object, the story has no fact of GitHub until the next fill ends. A change of
 the settings also starts the fill again.
 
@@ -656,7 +675,9 @@ and each project. The headline limit is 120 characters. Each section allows
 one to four paragraphs of up to 400 characters. Numbers require known
 `{{stat:key}}` references. Issue identifiers, links and markup are excluded.
 If generation fails, the publisher reuses the last accepted prose from the committed
-manifest, or the static headline and empty paragraphs on first install.
+manifest. On first install and after a commit that only
+[withdraws](#withdraw-a-published-issue), that is the fixed headline without
+paragraphs.
 
 Set `narrative.harnessDigest` to the published storyboard harness digest.
 Its Claude Code launcher supplies an empty tool set.

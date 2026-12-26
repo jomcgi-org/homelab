@@ -37,6 +37,7 @@ def _pulls(issue):
     return shown | {pull["number"] for pull in issue.get("pullRequests", [])}
 
 
+# invariant: HOME-2761-1
 def reduce_issues(issues, merged, allowed, facts):
     """Return the issues that stay.
 
@@ -70,6 +71,7 @@ def session_ids(issues):
     }
 
 
+# invariant: HOME-2761-1
 def reduce_story(story, goals, issues, merged):
     """Return the story and the goals with the entries of the issues only.
 
@@ -120,6 +122,7 @@ def _part(new, old):
     return new == old
 
 
+# invariant: HOME-2761-2
 def refuse_additions(last, reduced):
     """Raise when the reduced snapshot holds more than the last one.
 

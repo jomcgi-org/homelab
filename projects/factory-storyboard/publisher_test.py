@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from functools import partial
 import hashlib
 from io import BytesIO
 import json
@@ -11,6 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 import public_schema
+import withdrawal
 from publisher import (
     _scan_inputs,
     encode,
@@ -251,6 +253,11 @@ class Bucket:
         records = [manifest[name] for name in ("goals", "issues", "sessions")]
         return {manifest["story"], *(key for r in records for key in r.values())}
 
+    def last_manifest(self):
+        """Return the last manifest, or None without a complete one."""
+        body, *_ = self.objects.get("manifest.json", (None,))
+        return None if body in NO_MANIFEST.values() else json.loads(body)
+
     def marked(self):
         return {key for key, (_, meta, _) in self.objects.items() if meta}
 
@@ -327,15 +334,37 @@ class Bucket:
         """Publish a story and these texts, and return the writes of the cycle.
 
         The first letter of a name decides between goals, issues and sessions.
+        Issue i1 names session s1, and so on.
         """
         self.writes, self.crash_after = [], crash_after
         self.started = self.now
         records = {"g": {}, "i": {}, "s": {}}
         for name, text in texts.items():
             records[name[0]][name] = {"text": text}
-        story = {"records": sorted(texts)}
-        publish(self, "b", self.now, story, *records.values(), lambda _: set())
+        for goal in records["g"].values():
+            goal.update(chapter=[], issueKeys=sorted(records["i"]))
+        for name, issue in records["i"].items():
+            issue["timeline"] = [{"kind": "session", "sessionId": f"s{name[1:]}"}]
+        story = {
+            "records": sorted(texts),
+            "narrative": [],
+            "goals": [],
+            "charts": {"issueToMergeHours": []},
+        }
+        publish(self, "b", self.now, story, *records.values(), no_scan)
         return self.writes
+
+    def publish(self, *documents):
+        """Publish complete documents at the time of the bucket."""
+        self.writes, self.started = [], self.now
+        publish(self, "b", self.now, *documents, no_scan)
+
+    def withdraw(self, allowed, crash_after=None):
+        """Run the withdraw-only step, and return its two counts."""
+        self.writes, self.crash_after = [], crash_after
+        self.started = self.now
+        commit = partial(publish, scan=no_scan)
+        return withdrawal.withdraw(self, "b", self.now, allowed, lambda: [], commit)
 
 
 def key_of(text):
@@ -610,26 +639,52 @@ def test_random_cycles_keep_every_manifest_complete(seed):
     # The publisher expires only the objects that it can have written.
     other = {"objects/notes.json": (b"{}", {}, bucket.now)}
     bucket.objects.update(other)
-    for _ in range(60):
+    names = ("g1", "i1", "i2", "s1", "s2")
+
+    def withdraw(crash_after):
+        allowed = {name for name in ("i1", "i2") if choice.random() < 0.6}
+        manifest = bucket.last_manifest()
+        if manifest is None and "manifest.json" in bucket.objects:
+            with pytest.raises((KeyError, TypeError, ValueError, RecursionError)):
+                bucket.withdraw(allowed)
+        else:
+            bucket.withdraw(allowed, crash_after)
+        if manifest is None or manifest["issues"].keys() <= allowed:
+            assert bucket.writes == []
+            return
+        reduced = bucket.last_manifest()
+        assert reduced["generatedAt"] == manifest["generatedAt"]
+        assert reduced["issues"].keys() == manifest["issues"].keys() & allowed
+        sessions = {f"s{name[1:]}" for name in reduced["issues"]}
+        assert reduced["sessions"].keys() == manifest["sessions"].keys() & sessions
+
+    def cycle(crash_after):
         texts = {
             name: f"{name} {choice.randrange(3)}"
-            for name in ("g1", "i1", "s1", "s2")
+            for name in names
             if choice.random() < 0.8
         }
+        bucket.cycle(texts, crash_after)
+
+    # Two of three runs hold a usual cycle: 90 runs hold about 60 of them.
+    for _ in range(90):
         live = sorted(bucket.referenced())
         if live and choice.random() < 0.3:
             bucket.age_mark(choice.choice(live))
         if "manifest.json" in bucket.objects and choice.random() < 0.1:
             bucket.damage_manifest(choice.choice([*NO_MANIFEST.values()]))
-        aged = bucket.aged_marks()
-        crash_after = choice.choice([None, None, choice.randrange(8)])
-        try:
-            bucket.cycle(texts, crash_after)
-            # A complete cycle leaves no mark on a payload that it publishes,
-            # but it cannot see a mark that is no later than the last manifest.
-            assert bucket.marked() & bucket.referenced() <= aged
-        except Crash:
-            pass
+        # Most runs start with the withdraw-only step, and a run can stop in it.
+        for action in choice.choice([[cycle], [withdraw], [withdraw, cycle]]):
+            aged = bucket.aged_marks()
+            try:
+                action(choice.choice([None, None, choice.randrange(8)]))
+                # A complete commit leaves no mark on a payload that it publishes,
+                # but it cannot see a mark that is no later than the last manifest.
+                # A step that finds nothing to withdraw writes nothing.
+                if action is cycle or bucket.writes:
+                    assert bucket.marked() & bucket.referenced() <= aged
+            except Crash:
+                break
         bucket.now += choice.choice(
             [timedelta(minutes=5), timedelta(hours=1), timedelta(hours=13)]
         )
@@ -868,6 +923,44 @@ def test_a_cycle_that_fits_the_schema_writes_each_object(real_schema):
     keys = [f"objects/{hashlib.sha256(body).hexdigest()}.json" for body in bodies]
     assert bucket.writes == [("put", key) for key in [*keys, "manifest.json"]]
     assert [bucket.objects[key][0] for key in keys] == bodies
+
+
+def test_a_withdraw_only_commit_writes_only_what_changed(real_schema):
+    bucket = Bucket()
+    story, goals, issues, sessions = fixture_documents()
+    bucket.publish(story, goals, issues, sessions)
+    first = bucket.last_manifest()
+    bucket.now += timedelta(minutes=5)
+    assert bucket.withdraw(issues.keys() - {"DEMO-104"}) == (1, 2)
+    last = bucket.last_manifest()
+    # The data is that of the last complete cycle, so its time stays.
+    assert last["generatedAt"] == first["generatedAt"]
+    del first["issues"]["DEMO-104"]
+    assert last["issues"] == first["issues"] and last["sessions"] == {}
+    puts = [key for kind, key in bucket.writes if kind == "put"]
+    changed = [last["story"], *last["goals"].values(), "manifest.json"]
+    assert sorted(puts) == sorted(changed)
+    assert len([key for kind, key in bucket.writes if kind == "mark"]) == 6
+    # The next step finds nothing that leaves.
+    bucket.now += timedelta(minutes=5)
+    assert bucket.withdraw(issues.keys() - {"DEMO-104"}) == (0, 0)
+    assert bucket.writes == []
+
+
+def test_a_withdraw_only_commit_deletes_by_the_real_time(real_schema):
+    bucket = Bucket()
+    story, goals, issues, sessions = fixture_documents()
+    bucket.publish(dict(story, notice="Older story."), goals, issues, sessions)
+    old = bucket.last_manifest()["story"]
+    bucket.now += timedelta(minutes=5)
+    bucket.publish(story, goals, issues, sessions)
+    complete = bucket.last_manifest()["generatedAt"]
+    assert bucket.marked() == {old}
+    marked = bucket.objects[old][2]
+    bucket.now = marked + timedelta(hours=24)
+    bucket.withdraw(issues.keys() - {"DEMO-101"})
+    assert bucket.last_manifest()["generatedAt"] == complete
+    assert ("delete", old) in bucket.writes and old not in bucket.objects
 
 
 @pytest.mark.parametrize(

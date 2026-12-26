@@ -61,3 +61,16 @@ invariants:
       - projects/factory-storyboard/chart/templates/ingest.yaml
     test: //projects/factory-storyboard/chart:scheduled_test
     state: live
+  - id: HOME-2761-1
+    statement: A manifest that the withdraw-only step commits, and its story and goals, name no issue that the publish rule did not allow on the board of that step, and no session of such an issue.
+    mechanism:
+      - projects/factory-storyboard/withdrawal.py
+      - projects/factory-storyboard/runtime.py
+    test: //projects/factory-storyboard:withdrawal_test
+    state: live
+  - id: HOME-2761-2
+    statement: A withdraw-only commit holds only content of the last committed snapshot and the fixed headline.
+    mechanism:
+      - projects/factory-storyboard/withdrawal.py
+    test: //projects/factory-storyboard:withdrawal_test
+    state: live

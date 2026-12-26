@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+import gc
 import hashlib
 import json
 import logging
@@ -512,6 +513,18 @@ def test_itsaplan_key_does_not_follow_a_redirect(plan):
     assert len(plan.requests) == 1
 
 
+def set_cycle(monkeypatch, at, items):
+    """Give the next cycle its time and its board."""
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return at.astimezone(tz)
+
+    monkeypatch.setattr(runtime, "datetime", Clock)
+    monkeypatch.setattr(runtime, "read_board", lambda key: (PROJECT, items))
+
+
 @pytest.fixture
 def full_cycle(monkeypatch):
     """Run main with the deployed flags at a given time. Return what it wrote."""
@@ -552,13 +565,7 @@ def full_cycle(monkeypatch):
     monkeypatch.setattr(runtime, "publish", partial(runtime.publish, scan=scan))
 
     def run(at, items):
-        class Clock(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                return at.astimezone(tz)
-
-        monkeypatch.setattr(runtime, "datetime", Clock)
-        monkeypatch.setattr(runtime, "read_board", lambda key: (PROJECT, items))
+        set_cycle(monkeypatch, at, items)
         runtime.main()
         written = {
             call.kwargs["Key"]: call.kwargs["Body"]
@@ -2184,6 +2191,282 @@ def test_the_t3_usage_needs_its_own_private_bucket(
     with pytest.raises(RuntimeError, match=f"T3_USAGE_BUCKET {reason}"):
         full_cycle(DAY_AFTER, board((4, 1, [])))
     assert written() == {}
+
+
+LATER = NEW + timedelta(hours=10)
+
+
+@pytest.fixture
+def last_story(monkeypatch, views, full_cycle, github, t3_usage):
+    """Publish a story of three issues to a bucket that keeps its objects.
+
+    The connector merged HOME-4. HOME-5 and HOME-6 come from GitHub, and the
+    pull request of HOME-5 names HOME-4. next(items) runs a cycle five minutes
+    later, on another board.
+    """
+    monkeypatch.setenv("PUBLISH_ISSUE_INDEX", "true")
+    s3 = sys.modules["boto3"].client()
+    data = {}
+    s3.get_object.side_effect = lambda Bucket, Key: {"Body": BytesIO(data[Key])}
+    s3.put_object.side_effect = lambda Bucket, Key, Body, ContentType: data.update(
+        {Key: Body}
+    )
+    facts = [source(20, 5, names=[4], merged=2), source(21, 6, merged=3)]
+    github.answers = [answer(*facts), []]
+    full_cycle(LATER, board((4, 1, []), (5, 1, []), (6, 1, [])))
+
+    def live():
+        """Return the manifest and each document that it names, by its key."""
+        manifest = json.loads(data["manifest.json"])
+        documents = {"story": json.loads(data[manifest["story"]])}
+        for name in ("goals", "issues", "sessions"):
+            for key, path in manifest[name].items():
+                documents[key] = json.loads(data[path])
+        return manifest, documents
+
+    def run(items):
+        s3.reset_mock()
+        set_cycle(monkeypatch, LATER + timedelta(minutes=5), items)
+        runtime.main()
+
+    manifest, documents = live()
+    assert list(manifest["issues"]) == ["HOME-4", "HOME-5", "HOME-6"]
+    assert len(manifest["sessions"]) == 1
+    assert "Coded it" in json.dumps(documents)
+    return types.SimpleNamespace(s3=s3, data=data, live=live, next=run, views=views)
+
+
+WITHDRAWN = board((4, 1, [7]), (5, 1, []), (6, 1, []))
+
+
+def raises(*args, **kwargs):
+    raise ConnectionError("HOME-4 Ship it")
+
+
+def stop_at(monkeypatch, last_story, github, t3_usage, place):
+    """Give the usual cycle a fault. The withdraw-only step comes before it."""
+    documents, publish = runtime.documents, runtime.publish
+    if place == "GitHub setting":
+        monkeypatch.delenv("STATE_BUCKET")
+    elif place == "GitHub store":
+        monkeypatch.setattr(github.private, "get_object", raises)
+    elif place == "GitHub state":
+        github.private.data["private", "github-pulls.json"] = b"{}"
+    elif place == "T3 state":
+        t3_usage["t3-private", "t3-usage.json"] = b"{}"
+    elif place == "database":
+        monkeypatch.setattr(sys.modules["psycopg"], "connect", raises)
+    elif place == "view":
+        last_story.views.execute("DROP TABLE public.storyboard_reviews")
+    elif place == "text scan":
+        monkeypatch.setattr(runtime, "documents", partial(documents, scan=raises))
+    elif place == "schema":
+        monkeypatch.setattr(
+            runtime,
+            "documents",
+            lambda *args, **options: (
+                {"newField": "HOME-4"},
+                *documents(*args, **options)[1:],
+            ),
+        )
+        monkeypatch.setattr(runtime, "notice", lambda *args: "")
+    else:
+        assert place == "last scan"
+
+        def scan_fails(*args, generated_at=None):
+            if generated_at:
+                return publish(*args, generated_at=generated_at)
+            return publish(*args, scan=raises)
+
+        monkeypatch.setattr(runtime, "publish", scan_fails)
+
+
+STEP = "withdrew 2 issues and 1 sessions"
+PRIVATE_TEXTS = ("HOME-", "Ship it", "Coded it", "Pull request 2", "session-")
+
+
+# invariant: HOME-2761-1
+# invariant: HOME-2722-2
+@pytest.mark.parametrize(
+    "place, facts",
+    [
+        ("GitHub setting", False),
+        ("GitHub store", False),
+        ("GitHub state", False),
+        ("T3 state", True),
+        ("database", True),
+        ("view", True),
+        ("text scan", True),
+        ("schema", True),
+        ("last scan", True),
+    ],
+)
+def test_an_issue_leaves_the_story_when_the_cycle_fails(
+    monkeypatch, last_story, github, t3_usage, caplog, place, facts
+):
+    before, _ = last_story.live()
+    stop_at(monkeypatch, last_story, github, t3_usage, place)
+    caplog.clear()
+    # The error leaves main, so the Job fails.
+    with pytest.raises(Exception):
+        last_story.next(WITHDRAWN)
+    manifest, documents = last_story.live()
+    # Without the facts, no issue with a pull request of GitHub can stay.
+    assert list(manifest["issues"]) == (["HOME-6"] if facts else [])
+    assert manifest["sessions"] == {}
+    for private in ("HOME-4", "HOME-5", "Ship it", "Coded it", "PR #42", "request 20"):
+        assert private not in json.dumps([manifest, documents])
+    assert manifest["generatedAt"] == before["generatedAt"]
+    lines = [r.getMessage() for r in caplog.records if r.name == "runtime"]
+    assert lines == [STEP if facts else "withdrew 3 issues and 1 sessions"]
+    assert not any(text in caplog.text for text in PRIVATE_TEXTS)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(labelIds=[8]),
+        dict(labelIds=[10, 9]),
+        dict(archivedAt="2026-11-20T00:00:00Z"),
+        dict(projectId=2),
+        None,
+    ],
+    ids=["security", "intsec", "archived", "other project", "not on the board"],
+)
+def test_each_way_out_of_the_allowed_issues_withdraws(monkeypatch, last_story, change):
+    items = board((4, 1, []), (5, 1, []), (6, 1, []))
+    if change:
+        items[0].update(change)
+    else:
+        del items[0]
+    monkeypatch.setattr(sys.modules["psycopg"], "connect", raises)
+    with pytest.raises(ConnectionError):
+        last_story.next(items)
+    assert list(last_story.live()[0]["issues"]) == ["HOME-6"]
+
+
+@pytest.mark.parametrize(
+    "items, error",
+    [
+        (None, ConnectionError),
+        ([], RuntimeError),
+        (board((4, 1, [77]), (5, 1, []), (6, 1, [])), KeyError),
+    ],
+    ids=["no answer", "empty board", "unknown label"],
+)
+def test_without_a_complete_board_the_last_story_stays(
+    monkeypatch, last_story, caplog, items, error
+):
+    before = dict(last_story.data)
+    caplog.clear()
+    if items is None:
+        last_story.s3.reset_mock()
+        monkeypatch.setattr(runtime, "read_board", raises)
+    with pytest.raises(error):
+        runtime.main() if items is None else last_story.next(items)
+    # The step ends before its first request to the bucket.
+    assert last_story.s3.mock_calls == [] and last_story.data == before
+    lines = [r.getMessage() for r in caplog.records if r.name == "runtime"]
+    assert lines == [f"the withdrawal step failed: {error.__name__}"]
+
+
+def test_the_step_reads_only_the_manifest_when_no_issue_leaves(
+    monkeypatch, last_story, github, caplog
+):
+    items = board((4, 1, []), (5, 1, []), (6, 1, []), (7, 1, [7]))
+    monkeypatch.setattr(runtime.github_source, "refresh", raises)
+    monkeypatch.setattr(github.private, "get_object", raises)
+    before = dict(last_story.data)
+    caplog.clear()
+    # The cycle stops at its first source, so each request is of the step.
+    with pytest.raises(ConnectionError):
+        last_story.next(items)
+    ((name, _, options),) = last_story.s3.mock_calls
+    assert name == "get_object"
+    assert options == {"Bucket": "bucket", "Key": "manifest.json"}
+    assert last_story.data == before and caplog.messages == []
+
+
+@pytest.mark.parametrize("fault", ["error", "damaged story", "commit"])
+def test_a_fault_of_the_step_does_not_stop_the_cycle(
+    monkeypatch, last_story, caplog, fault
+):
+    publish = runtime.publish
+    if fault == "error":
+        monkeypatch.setattr(runtime.withdrawal, "withdraw", raises)
+    elif fault == "damaged story":
+        last_story.data[last_story.live()[0]["story"]] += b" "
+    else:
+
+        def commit_fails(*args, generated_at=None):
+            return raises() if generated_at else publish(*args)
+
+        monkeypatch.setattr(runtime, "publish", commit_fails)
+    caplog.clear()
+    last_story.next(WITHDRAWN)
+    manifest, documents = last_story.live()
+    assert list(manifest["issues"]) == ["HOME-6"] and manifest["sessions"] == {}
+    assert "HOME-4" not in json.dumps([manifest, documents])
+    assert manifest["generatedAt"] == "2026-11-20T10:05:00Z"
+    lines = [r.getMessage() for r in caplog.records if r.name == "runtime"]
+    error = "ValueError" if fault == "damaged story" else "ConnectionError"
+    assert lines == [f"the withdrawal step failed: {error}"]
+    assert not any(text in caplog.text for text in PRIVATE_TEXTS)
+
+
+def test_a_good_cycle_follows_the_step_with_new_numbers(last_story, caplog):
+    shipped = last_story.live()[1]["story"]["stats"]["shipped"]["value"]
+    caplog.clear()
+    last_story.next(WITHDRAWN)
+    manifest, documents = last_story.live()
+    commits = [
+        json.loads(call.kwargs["Body"])
+        for call in last_story.s3.put_object.call_args_list
+        if call.kwargs["Key"] == "manifest.json"
+    ]
+    assert [c["generatedAt"] for c in commits] == [
+        "2026-11-20T10:00:00Z",
+        "2026-11-20T10:05:00Z",
+    ]
+    assert [list(c["issues"]) for c in commits] == [["HOME-6"], ["HOME-6"]]
+    first = json.loads(last_story.data[commits[0]["story"]])
+    # The step keeps the numbers, and the cycle computes them again.
+    assert first["stats"]["shipped"]["value"] == shipped == 3
+    assert documents["story"]["stats"]["shipped"]["value"] == 1
+    lines = [r.getMessage() for r in caplog.records if r.name == "runtime"]
+    assert lines == [STEP]
+
+
+@pytest.mark.parametrize("fault", [False, True])
+def test_the_cycle_holds_no_object_of_the_step(monkeypatch, last_story, fault):
+    documents, publish = runtime.documents, runtime.publish
+    held, committed = [], []
+
+    def snapshots():
+        gc.collect()
+        kinds = ("story", "goal", "issue", "session")
+        return [
+            item["kind"]
+            for item in gc.get_objects()
+            if type(item) is dict and "version" in item and item.get("kind") in kinds
+        ]
+
+    def step_publish(*args, generated_at=None):
+        if not generated_at:
+            return publish(*args)
+        committed.extend(snapshots())
+        return raises() if fault else publish(*args, generated_at=generated_at)
+
+    def usual_documents(*args, **options):
+        held.append(snapshots())
+        return documents(*args, **options)
+
+    monkeypatch.setattr(runtime, "publish", step_publish)
+    monkeypatch.setattr(runtime, "documents", usual_documents)
+    last_story.next(WITHDRAWN)
+    # The search finds the objects while the step has them, and none after it.
+    assert "story" in committed and "issue" in committed
+    assert held == [[]]
 
 
 def test_ingest_uses_only_the_settings_of_its_bucket(monkeypatch, full_cycle):

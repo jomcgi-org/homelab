@@ -73,6 +73,7 @@ py_test(
         "public_schema.py",
         "publisher.py",
         "publisher_test.py",
+        "withdrawal.py",
     ],
     data = [
         ":fixtures",
@@ -226,6 +227,7 @@ py_venv_binary(
         "t3_usage_ingest.py",
         "t3_usage_source.py",
         "usage_stats.py",
+        "withdrawal.py",
     ],
     data = [
         "schema/v1/snapshot.schema.json",
@@ -273,6 +275,7 @@ py_test(
         "t3_usage_ingest.py",
         "t3_usage_source.py",
         "usage_stats.py",
+        "withdrawal.py",
     ],
     data = [
         ":schema",
