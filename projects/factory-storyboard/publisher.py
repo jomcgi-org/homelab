@@ -3,10 +3,13 @@
 from datetime import timedelta
 import hashlib
 import json
+import logging
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+
+LOG = logging.getLogger(__name__)
 
 # The publish rule: the projects that publish, and the labels that withhold
 # an issue (security-finding is the GitHub-era name). The connector reads the
@@ -211,26 +214,28 @@ def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
         Bucket=bucket, Prefix="objects/"
     )
     stored = {
-        entry["Key"]: entry["LastModified"]
-        for page in pages
-        for entry in page.get("Contents", [])
+        entry["Key"]: entry for page in pages for entry in page.get("Contents", [])
     }
     for key, body in writes:
         # The name of an object is its content, so an object that the last
-        # manifest references and the bucket lists needs no write.
+        # manifest references needs no write while the bucket has that content.
         if key in committed and key in stored:
-            continue
+            # The ETag of an object is the MD5 of its body.
+            etag = stored[key].get("ETag")
+            if etag == f'"{hashlib.md5(body, usedforsecurity=False).hexdigest()}"':
+                continue
+            LOG.warning("%s has the wrong ETag %s: writing it again", key, etag)
         s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json")
     # invariant: STORYBOARD-1
     # The cycle that drops an object marks it after the commit. The copy starts
     # a new LastModified interval, and a later cycle deletes the object at its
     # end. The put of an object that returns clears the mark.
     day = timedelta(hours=24)
-    for key, written in stored.items():
+    for key, entry in stored.items():
         if key in objects or not _OBJECT_KEY.fullmatch(key):
             continue
         if key not in committed:
-            if now - written < day:
+            if now - entry["LastModified"] < day:
                 continue
             # Another publisher can mark the object after this cycle listed it.
             head = s3.head_object(Bucket=bucket, Key=key)
