@@ -314,10 +314,10 @@ describe("replay visual keys", () => {
       const lookup = ink(trace, "rect.lookup", "fill");
       const draft = ink(trace, "rect.draft", "stroke");
       expect(draft).not.toBe(lookup);
-      expect(lookup).toBe(ink(trace, ".key.lookup::before", "background"));
-      expect(draft).toBe(ink(trace, ".key.draft::before", "border-color"));
+      expect(lookup).toBe(ink(trace, ".post-key.lookup::before", "background"));
+      expect(draft).toBe(ink(trace, ".post-key.draft::before", "border-color"));
       expect(ink(trace, "rect.draft", "fill")).toBe(
-        ink(trace, ".key.draft::before", "background"),
+        ink(trace, ".post-key.draft::before", "background"),
       );
       expect(value(trace, "rect.draft", "stroke-width")).not.toBe("0");
       for (const background of backgrounds)

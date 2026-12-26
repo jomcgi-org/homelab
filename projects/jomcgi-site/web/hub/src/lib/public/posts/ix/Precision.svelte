@@ -10,19 +10,19 @@
 </script>
 
 <Fig title="What each precision setting buys, and what it costs in accuracy">
-  <div class="grid">
+  <div class="post-grid">
     <span class="head"></span>
     <span class="head">Faster</span>
     <span class="head">Drift from exact</span>
     {#each settings as x}
-      <div class="row" class:default={x.status === "Default"}>
+      <div class="post-row" class:default={x.status === "Default"}>
         <span class="name">
           <b>{x.label}</b><code>{x.flag}</code><span class="status">
             {x.status}
           </span><span class="changes">{x.changes}</span>
         </span>
         <span class="cell">
-          <span class="bar">
+          <span class="post-bar">
             <i
               class="speed"
               style={`width:${(x.gainPercent / SPEED_SCALE) * 100}%`}
@@ -33,7 +33,7 @@
           {#if x.slots}<span class="detail">{x.slots}</span>{/if}
         </span>
         <span class="cell">
-          <span class="bar">
+          <span class="post-bar">
             {#if x.kl}<i
                 class="drift"
                 style={`width:${(x.kl[1] / KL_SCALE) * 100}%`}
@@ -56,7 +56,7 @@
 </Fig>
 
 <style>
-  .grid {
+  .post-grid {
     display: grid;
     grid-template-columns: minmax(9rem, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
     column-gap: 0.75rem;
@@ -66,7 +66,7 @@
     padding-bottom: 0.35rem;
     color: var(--ink-2);
   }
-  .row {
+  .post-row {
     display: grid;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
@@ -108,13 +108,13 @@
     gap: 0.2rem;
     min-width: 0;
   }
-  .bar {
+  .post-bar {
     display: block;
     height: 0.55rem;
     margin-top: 0.2rem;
     background: var(--band);
   }
-  .bar i {
+  .post-bar i {
     display: block;
     height: 100%;
   }
@@ -140,7 +140,7 @@
     font: 0.78rem / 1.4 var(--font-ui);
   }
   @media (max-width: 600px) {
-    .grid {
+    .post-grid {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       column-gap: 0.5rem;
     }

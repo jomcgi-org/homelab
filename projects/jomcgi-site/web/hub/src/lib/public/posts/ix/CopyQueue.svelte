@@ -91,13 +91,15 @@
         />
       {/each}
       {#each [0, 10, 20, 30, 40, 50] as ms}
-        <text x={x(ms)} y="212" class="tick" text-anchor="middle">{ms}</text>
+        <text x={x(ms)} y="212" class="post-tick" text-anchor="middle"
+          >{ms}</text
+        >
       {/each}
-      <text x={X0 + W} y="228" class="tick" text-anchor="end">ms</text>
+      <text x={X0 + W} y="228" class="post-tick" text-anchor="end">ms</text>
     </svg>
   </div>
 
-  <div class="key">
+  <div class="post-key">
     <span class="k stage">next layer's stage-ahead</span>
     <span class="k fetch">copies this layer needs now</span>
     <span class="k busy">GPU computing</span>
@@ -109,12 +111,14 @@
     {#each results as r}
       <div>
         <span class="label">{r.tokens} prefill</span>
-        <span class="num">{r.before.toFixed(2)} → {r.after.toFixed(2)} s</span>
+        <span class="post-num"
+          >{r.before.toFixed(2)} → {r.after.toFixed(2)} s</span
+        >
       </div>
     {/each}
     <div>
       <span class="label">GPU idle before</span>
-      <span class="num">{idleBefore.idle} of {idleBefore.total} s</span>
+      <span class="post-num">{idleBefore.idle} of {idleBefore.total} s</span>
     </div>
   </div>
 
@@ -147,7 +151,7 @@
     fill: var(--ink-2);
     font-size: 12px;
   }
-  .tick {
+  .post-tick {
     fill: var(--ink-2);
     font-size: 11px;
   }
@@ -171,7 +175,7 @@
     stroke-width: 1;
     stroke-dasharray: 3 2;
   }
-  .key {
+  .post-key {
     display: flex;
     flex-wrap: wrap;
     gap: 0.3rem 1rem;
@@ -222,7 +226,7 @@
     color: var(--ink-2);
     font: 0.65rem var(--font-code);
   }
-  .num {
+  .post-num {
     color: var(--ink);
     font: 600 0.85rem var(--font-code);
     font-variant-numeric: tabular-nums;

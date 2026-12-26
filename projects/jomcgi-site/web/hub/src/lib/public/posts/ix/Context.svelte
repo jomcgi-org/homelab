@@ -13,12 +13,12 @@
 </script>
 
 <Fig title="KV cache and experts share the same VRAM">
-  <div class="rows">
+  <div class="post-rows">
     {#each rows as r}
-      <div class="row">
+      <div class="post-row">
         <span class="tokens">{r.tokens.toLocaleString("en-US")} tokens</span>
         <span
-          class="bar"
+          class="post-bar"
           role="img"
           aria-label={`${gb(r.kv.bytes)} GB of KV cache, ${gb(r.experts)} GB left for experts`}
         >
@@ -26,27 +26,27 @@
           <i class="b-kv" style:width={pct(r.kv.bytes)}></i>
           <i class="b-experts" style:width={pct(r.experts)}></i>
         </span>
-        <span class="value">
+        <span class="post-value">
           <b>{gb(r.kv.bytes)} GB</b> KV · {r.kv.records.toLocaleString("en-US")} records
           out
         </span>
       </div>
     {/each}
   </div>
-  <div class="key" aria-hidden="true">
+  <div class="post-key" aria-hidden="true">
     <span class="k dense">dense weights</span>
     <span class="k kv">KV cache</span>
     <span class="k experts">expert records</span>
-    <span class="scale">bar = 24 GB VRAM</span>
+    <span class="post-scale">bar = 24 GB VRAM</span>
   </div>
 </Fig>
 
 <style>
-  .rows {
+  .post-rows {
     display: grid;
     gap: 0.6rem;
   }
-  .row {
+  .post-row {
     display: grid;
     grid-template-columns: 7.5rem minmax(0, 1fr) 14.5rem;
     gap: 0.75rem;
@@ -57,12 +57,12 @@
     color: var(--ink);
     font-variant-numeric: tabular-nums;
   }
-  .bar {
+  .post-bar {
     display: flex;
     height: 1.1rem;
     border: 1px solid var(--ink);
   }
-  .bar i {
+  .post-bar i {
     display: block;
     height: 100%;
   }
@@ -75,15 +75,15 @@
   .b-experts {
     background: var(--tone-gpu);
   }
-  .value {
+  .post-value {
     color: var(--ink-2);
     font-variant-numeric: tabular-nums;
   }
-  .value b {
+  .post-value b {
     color: var(--ink);
     font-weight: 600;
   }
-  .key {
+  .post-key {
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem 1rem;
@@ -108,15 +108,15 @@
   .experts::before {
     background: var(--tone-gpu);
   }
-  .scale {
+  .post-scale {
     margin-left: auto;
   }
   @media (max-width: 600px) {
-    .row {
+    .post-row {
       grid-template-columns: minmax(0, 1fr) auto;
       gap: 0.3rem 0.5rem;
     }
-    .bar {
+    .post-bar {
       grid-column: 1 / -1;
       grid-row: 2;
     }

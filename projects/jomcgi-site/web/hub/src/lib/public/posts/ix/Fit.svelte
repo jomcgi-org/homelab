@@ -8,9 +8,9 @@
 </script>
 
 <Fig title="134 GB of weights against 88 GB of memory">
-  <div class="chart">
+  <div class="post-chart">
     <div
-      class="bar"
+      class="post-bar"
       role="img"
       aria-label={`${total} GB of weights: ${weights.map((w) => `${w.label} ${w.gb} GB`).join(", ")}. VRAM holds 24 GB; VRAM and host RAM together hold 88 GB.`}
     >
@@ -27,12 +27,12 @@
         </span>
       {/each}
     </div>
-    <div class="scale" aria-hidden="true">
+    <div class="post-scale" aria-hidden="true">
       <span>0</span><span>{total} GB</span>
     </div>
   </div>
 
-  <div class="key">
+  <div class="post-key">
     {#each weights as w}
       <div class={`key-row ${w.tone}`}>
         <i></i>
@@ -44,10 +44,10 @@
 </Fig>
 
 <style>
-  .chart {
+  .post-chart {
     padding-top: 1.4rem;
   }
-  .bar {
+  .post-bar {
     position: relative;
     display: flex;
     height: 1.8rem;
@@ -71,7 +71,7 @@
     color: var(--ink);
     font: 0.68rem var(--font-code);
   }
-  .scale {
+  .post-scale {
     display: flex;
     justify-content: space-between;
     margin-top: 0.4rem;
@@ -90,7 +90,7 @@
   .cache {
     --t: var(--tone-cache);
   }
-  .key {
+  .post-key {
     display: grid;
     gap: 0.55rem;
     margin-top: 1rem;

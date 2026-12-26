@@ -4,10 +4,10 @@
 </script>
 
 <Fig title="Published decode rates on a 96 GB RTX PRO 6000, and the 4090">
-  <div class="chart" role="list" aria-label="Decode rate by configuration">
+  <div class="post-chart" role="list" aria-label="Decode rate by configuration">
     {#each published as r}
       <div
-        class="row"
+        class="post-row"
         class:ours={r.ours}
         role="listitem"
         aria-label={`${r.label}: ${rate(r)}, speculation ${r.speculation ? "on" : "off"}`}
@@ -15,16 +15,16 @@
         <span class="label">{r.label}</span>
         <span class="track">
           <span
-            class="bar"
-            class:spec={r.speculation}
+            class="post-bar"
+            class:post-spec={r.speculation}
             style={`width:${pct(r.from)}%`}
           ></span>
           {#if r.to > r.from}<span
-              class="range"
+              class="post-range"
               style={`left:${pct(r.from)}%;width:${pct(r.to - r.from)}%`}
             ></span>{/if}
         </span>
-        <span class="value">{rate(r)}</span>
+        <span class="post-value">{rate(r)}</span>
         <span class="caveat">{r.caveat}</span>
       </div>
     {/each}
@@ -37,8 +37,8 @@
     </div>
   </div>
 
-  <div class="key" aria-hidden="true">
-    <span><i class="spec"></i>Speculation on</span>
+  <div class="post-key" aria-hidden="true">
+    <span><i class="post-spec"></i>Speculation on</span>
     <span><i></i>Speculation off</span>
   </div>
 
@@ -49,18 +49,18 @@
 </Fig>
 
 <style>
-  .chart {
+  .post-chart {
     display: grid;
     gap: 0.15rem;
   }
-  .row,
+  .post-row,
   .axis {
     display: grid;
     grid-template-columns: 11rem minmax(0, 1fr) 7.5rem;
     gap: 0.75rem;
     align-items: center;
   }
-  .row {
+  .post-row {
     row-gap: 0.2rem;
     padding-block: 0.35rem;
     color: var(--ink);
@@ -71,29 +71,29 @@
     height: 0.9rem;
     min-width: 0;
   }
-  .bar,
-  .range {
+  .post-bar,
+  .post-range {
     position: absolute;
     top: 0;
     height: 100%;
     box-sizing: border-box;
   }
-  .bar {
+  .post-bar {
     left: 0;
     border: 1.5px solid var(--ink-3);
   }
-  .bar.spec {
+  .post-bar.post-spec {
     border: 0;
     background: var(--ink-3);
   }
-  .range {
+  .post-range {
     background: repeating-linear-gradient(
       135deg,
       var(--ink-3) 0 3px,
       transparent 3px 6px
     );
   }
-  .row.ours .bar.spec {
+  .post-row.ours .post-bar.post-spec {
     background: var(--tone-hot);
   }
   .caveat {
@@ -101,7 +101,7 @@
     color: var(--ink-2);
     font: 0.78rem / 1.4 var(--font-ui);
   }
-  .value {
+  .post-value {
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
@@ -126,7 +126,7 @@
   .ticks span:last-child {
     transform: translateX(-100%);
   }
-  .key {
+  .post-key {
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem 1rem;
@@ -134,29 +134,29 @@
     color: var(--ink-2);
     font: 0.7rem var(--font-code);
   }
-  .key span {
+  .post-key span {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
   }
-  .key i {
+  .post-key i {
     width: 0.9rem;
     height: 0.6rem;
     border: 1.5px solid var(--ink-3);
     box-sizing: border-box;
   }
-  .key i.spec {
+  .post-key i.post-spec {
     border: 0;
     background: var(--ink-3);
   }
   @media (max-width: 600px) {
-    .row,
+    .post-row,
     .axis {
       grid-template-columns: minmax(0, 1fr) 6.5rem;
       grid-template-areas: "label value" "track track" "caveat caveat";
       gap: 0.2rem 0.5rem;
     }
-    .row {
+    .post-row {
       padding-block: 0.3rem;
     }
     .label {
@@ -166,7 +166,7 @@
     .ticks {
       grid-area: track;
     }
-    .value {
+    .post-value {
       grid-area: value;
     }
     .caveat {
