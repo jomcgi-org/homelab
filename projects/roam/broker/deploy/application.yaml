@@ -19,7 +19,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: roam-broker
-    targetRevision: 0.125.1
+    targetRevision: 0.134.3
     helm:
       releaseName: roam-broker
       valuesObject:

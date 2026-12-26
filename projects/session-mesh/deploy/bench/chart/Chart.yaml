@@ -1,5 +1,5 @@
 apiVersion: v2
 name: session-mesh-bench
 description: Disposable three-node session mesh ingress and upgrade test
-version: 0.10.2
+version: 0.12.3
 appVersion: "0.1.0"
