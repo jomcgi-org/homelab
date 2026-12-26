@@ -222,3 +222,21 @@ def test_a_pattern_that_only_python_reads_this_way_stops_the_check(
 def test_each_fault_of_the_schema_file_gives_one_message(monkeypatch, tmp_path, text):
     with pytest.raises(ValueError, match="^the check cannot read the public schema: "):
         load(monkeypatch, tmp_path, text)
+
+
+KINDS = ["goal", "issue", "manifest", "session", "story"]
+
+
+@pytest.mark.parametrize("missing", [KINDS, *([kind] for kind in KINDS)], ids=str)
+def test_a_schema_file_without_a_kind_stops_the_check(monkeypatch, tmp_path, missing):
+    names = {
+        name: rule
+        for name, rule in SCHEMA["definitions"].items()
+        if name not in missing and missing != KINDS
+    }
+    with pytest.raises(ValueError) as error:
+        load(monkeypatch, tmp_path, json.dumps({**SCHEMA, "definitions": names}))
+    assert str(error.value) == (
+        "the check cannot read the public schema: ValueError: "
+        f"no definition of the kinds {missing}"
+    )

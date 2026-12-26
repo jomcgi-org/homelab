@@ -245,8 +245,8 @@ nothing to read fails. It writes nothing, and the last manifest stays:
 | `the store of the T3 usage` | The private bucket does not answer. Repair the bucket or its key. To publish without the T3 usage until then, set `t3Usage.enabled: false`. |
 | `the T3 usage t3-usage.json is not valid` | The uploaded object is damaged. Upload again, which replaces it. |
 | `the GitHub state github-pulls.json is not valid` | The state object is damaged. Delete `github-pulls.json` from the private bucket, and the fill starts again. To publish without GitHub, set `githubSource.enabled: false`. |
-| `objects do not fit the public schema` | The publisher made an object that breaks the [schema](#schema-check), at the rule that the error names. Turn off the flag of the new field in `chart/values.yaml`, or lower the chart pin. A withdrawal by label waits while the cycle stops, so with one waiting, lower the chart pin first. Then repair the publisher or the schema. |
-| `the check cannot read the public schema` | The schema file in the image is absent or damaged, or it has a keyword or a pattern that `public_schema.py` does not permit. The error names the fault. Lower the chart pin. |
+| `objects do not fit the public schema` | The publisher made an object that breaks the [schema](#schema-check), at the rule that the error names. After a new release, turn off the flag of the new field in `chart/values.yaml`, or lower the chart pin to a version without the fault. A lower chart with the same check refuses the same object. When new source data causes the misfit, a lower pin does not help: repair the publisher or the schema. A withdrawal by label waits while the cycle stops, so with one waiting after a new release, lower the chart pin first. |
+| `the check cannot read the public schema` | The schema file in the image is absent or damaged, it lacks a kind of document, or it has a keyword or a pattern that `public_schema.py` does not permit. The error names the fault. Lower the chart pin. |
 
 The first cycle after the fault publishes again. The alert
 `CronJobNotSucceeding` fires when no cycle succeeds for about two hours. On a
