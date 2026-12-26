@@ -9,7 +9,6 @@ import {
   formatDay,
   formatInstant,
   median,
-  shippedSentence,
   weekOpen,
   sessionLabel,
   tallyCounts,
@@ -82,11 +81,7 @@ it("shortens dates, instants and generated session ids", () => {
   expect(sessionLabel("demo-build")).toBe("demo-build");
 });
 
-it("counts what shipped, and knows a week that has not ended", () => {
-  expect(shippedSentence(150, 266)).toBe("150 of 266 issues shipped.");
-  expect(shippedSentence(1150, 2266)).toBe("1,150 of 2,266 issues shipped.");
-  expect(shippedSentence(0, 0)).toBeUndefined();
-  // A week that has not ended at the time of the snapshot is not final.
+it("knows a week that has not ended at the time of the snapshot", () => {
   expect(weekOpen("Week of 2026-11-16", "2026-11-18T10:00:00Z")).toBe(true);
   expect(weekOpen("Week of 2026-11-16", "2026-11-23T00:00:00Z")).toBe(false);
   expect(weekOpen("PR 1", "2026-11-18T10:00:00Z")).toBe(false);
@@ -127,18 +122,4 @@ it("states days, clock times, elapsed time and the weeks after a series", () => 
   ]);
   expect(weeksAfter([{ label: "PR 1", value: 1 }], 2)).toEqual([]);
   expect(weeksAfter([], 2)).toEqual([]);
-});
-
-it("states how much of the scope has merged, and since when", async () => {
-  const { scopeSentence } = await import("./Charts");
-  expect(scopeSentence([])).toBeUndefined();
-  expect(
-    scopeSentence([
-      { date: "2026-11-14", shipped: 5, total: 9 },
-      { date: "2026-11-30", shipped: 197, total: 285 },
-    ]),
-  ).toBe("197 of 285 issues have merged since 14 Nov 2026.");
-  expect(
-    scopeSentence([{ date: "2026-11-14", shipped: 1197, total: 2285 }]),
-  ).toBe("1,197 of 2,285 issues have merged since 14 Nov 2026.");
 });

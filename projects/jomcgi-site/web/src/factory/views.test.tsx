@@ -37,97 +37,6 @@ const withIssue = (snapshot: Snapshot, issue: Issue): Snapshot => ({
 const at = (hour: number) =>
   `2030-05-01T${String(hour).padStart(2, "0")}:00:00Z`;
 
-it("counts the overview's headline, floor key and lists from the one index", async () => {
-  const snapshot = await fixtureSnapshot();
-  const { container } = render(<Pages snapshot={snapshot} path="/factory" />);
-  expect(
-    screen.getByRole("heading", { level: 1, name: "1 of 5 issues shipped." }),
-  ).toBeDefined();
-  expect(
-    screen.getByText(/A future measurement reads – until it is available/),
-  ).toBeDefined();
-  // One square for each issue, and the count of each state under them.
-  expect(container.querySelectorAll(".floor-grid a[data-key]")).toHaveLength(5);
-  const key = [...container.querySelectorAll(".floor-key li")].map((item) => [
-    item.textContent,
-    item.querySelector("a")?.getAttribute("href"),
-  ]);
-  expect(key).toEqual([
-    ["1 Running", "/factory/work?state=working"],
-    ["1 In review", "/factory/work?state=in-review"],
-    ["1 Merging", "/factory/work?state=in-merge-queue"],
-    ["1 Shipped", "/factory/work?state=shipped"],
-    ["1 Stopped", "/factory/work?state=stopped"],
-  ]);
-  // The two lists show the same counts as the key.
-  const working = screen.getByRole("region", { name: "Running now" });
-  expect(working.querySelector(".count")?.textContent).toBe("1");
-  expect(hrefs(working.querySelectorAll("a.record"))).toEqual([
-    "/factory/issues/DEMO-101",
-  ]);
-  const shipped = screen.getByRole("region", { name: "Latest shipped" });
-  expect(shipped.querySelector(".count")?.textContent).toBe("1");
-  expect(
-    within(shipped).getByRole("link", {
-      name: "DEMO-104: Open a saved reading list",
-    }),
-  ).toBeDefined();
-  expect(shipped.querySelector("time")?.textContent).toBe("20 May");
-  // The ways in: the work browser first, then the metrics.
-  expect(
-    screen.getByRole("link", { name: "Explore work" }).getAttribute("href"),
-  ).toBe("/factory/work");
-  expect(
-    screen.getByRole("link", { name: "See the metrics" }).getAttribute("href"),
-  ).toBe("/factory/metrics");
-  // Three figures, each with its own measure.
-  expect(
-    [...container.querySelectorAll(".figures div")].map(
-      (figure) =>
-        `${figure.querySelector("dd")?.textContent} ${figure.querySelector("dt")?.textContent}`,
-    ),
-  ).toEqual(
-    expect.arrayContaining([
-      "3 issues in progress now",
-      "1 merged so far this week",
-    ]),
-  );
-  // The charts have their own page.
-  expect(container.querySelector("figure, .dashboard-chart, table")).toBeNull();
-  // With several projects, each has a row that counts from the same index.
-  expect(
-    screen.getByRole("progressbar", {
-      name: "Return to the reading list: 1 shipped of 5 issues",
-    }),
-  ).toBeDefined();
-});
-
-it("links a long overview list to the work browser's list of that state", async () => {
-  const snapshot = await fixtureSnapshot();
-  const index: Entry[] = Array.from({ length: 7 }, (_, number) => ({
-    issueKey: `DEMO-${300 + number}`,
-    goalId: "reading-list",
-    title: `Issue ${number}`,
-    state: "Working",
-    updatedAt: at(number),
-  }));
-  render(<Pages snapshot={{ ...snapshot, index }} path="/factory" />);
-  const working = screen.getByRole("region", { name: "Running now" });
-  // The sample is the latest four.
-  expect(hrefs(working.querySelectorAll("a.record"))).toEqual([
-    "/factory/issues/DEMO-306",
-    "/factory/issues/DEMO-305",
-    "/factory/issues/DEMO-304",
-    "/factory/issues/DEMO-303",
-  ]);
-  expect(
-    within(working)
-      .getByRole("link", { name: /All 7 running issues/ })
-      .getAttribute("href"),
-  ).toBe("/factory/work?state=working");
-  expect(screen.getByText("No issue has shipped yet.")).toBeDefined();
-});
-
 it("says once that records did not load, and reads them again on request", async () => {
   const snapshot = await fixtureSnapshot();
   const index: Entry[] = [
@@ -150,15 +59,15 @@ it("says once that records did not load, and reads them again on request", async
   const { container, rerender } = render(page("/factory"));
   // The counts leave the unread issues out, and say so.
   expect(
-    screen.getByRole("heading", { level: 1, name: "0 of 5 issues shipped." }),
+    screen.getByRole("heading", { level: 1, name: "0 of 3 issues shipped" }),
   ).toBeDefined();
   expect(container.querySelectorAll(".load-notice")).toHaveLength(1);
   expect(container.querySelector(".load-notice")?.textContent).toContain(
     "The details of 2 issues did not load, so the counts leave them out.",
   );
   expect(
-    container.querySelector(".floor-key [data-state='unread'] a")?.textContent,
-  ).toBe("2 Did not load");
+    screen.getByRole("link", { name: "2 did not load" }).getAttribute("href"),
+  ).toBe("/factory/work?state=unread");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(reload).toHaveBeenCalledTimes(1);
   // The work browser keeps their rows, by key, and lists them on their own.
@@ -177,71 +86,25 @@ it("says once that records did not load, and reads them again on request", async
   expect(container.querySelectorAll(".work-row")).toHaveLength(2);
 });
 
-it("keeps the mosaic on the overview and the scope chart on the project page", async () => {
+it("sends an older link to a state's list on to the work browser", async () => {
   const snapshot = await fixtureSnapshot();
   const go = vi.fn();
-  const page = (path: string, hash?: string) => (
+  const page = (hash?: string) => (
     <ActionsContext.Provider value={{ go, open: vi.fn(), reload: vi.fn() }}>
-      <Pages snapshot={snapshot} path={path} hash={hash} key={path} />
+      <Pages
+        snapshot={snapshot}
+        path="/factory/goals/reading-list"
+        hash={hash}
+      />
     </ActionsContext.Provider>
   );
-  const { container, rerender } = render(page("/factory/goals/reading-list"));
-  expect(
-    screen.getByRole("heading", {
-      level: 1,
-      name: "Return to the reading list",
-    }),
-  ).toBeDefined();
-  expect(container.querySelector(".floor-grid")).toBeNull();
-  expect(
-    screen.getByRole("figure", { name: "Scope and delivery" }),
-  ).toBeDefined();
-  expect(
-    screen.getByRole("progressbar", {
-      name: "Return to the reading list: 1 shipped of 5 issues",
-    }),
-  ).toBeDefined();
-  // Each state's count opens that state's list of this project.
-  expect(hrefs(container.querySelectorAll(".floor-key a"))).toEqual([
-    "/factory/work?project=reading-list&state=working",
-    "/factory/work?project=reading-list&state=in-review",
-    "/factory/work?project=reading-list&state=in-merge-queue",
-    "/factory/work?project=reading-list&state=shipped",
-    "/factory/work?project=reading-list&state=stopped",
-  ]);
-  expect(
-    screen.getByRole("link", { name: "Browse 5 issues" }).getAttribute("href"),
-  ).toBe("/factory/work?project=reading-list");
+  const { rerender } = render(page());
   expect(go).not.toHaveBeenCalled();
-  // An empty project has no misleading chart.
-  rerender(page("/factory/goals/quiet-shelf"));
-  expect(screen.getByText("No issues yet.")).toBeDefined();
-  expect(screen.getByText("No measurements yet.")).toBeDefined();
-  expect(screen.queryByRole("img")).toBeNull();
-  // An older link named a state's list on this page: it is now a filter.
-  rerender(page("/factory/goals/reading-list", "state-in-review"));
+  rerender(page("state-in-review"));
   expect(go).toHaveBeenCalledWith(
     "/factory/work?project=reading-list&state=in-review",
     { replace: true },
   );
-});
-
-it("keeps project content available when the story object is missing", async () => {
-  const snapshot = await fixtureSnapshot();
-  const { container } = render(
-    <Pages
-      snapshot={{ ...snapshot, story: null }}
-      path="/factory/goals/reading-list"
-    />,
-  );
-  expect(
-    screen.getByRole("heading", {
-      level: 1,
-      name: "Return to the reading list",
-    }),
-  ).toBeDefined();
-  expect(screen.getByText("Story statistics not available.")).toBeDefined();
-  expect(container.querySelectorAll(".floor-key a")).toHaveLength(5);
 });
 
 it("shows each measure on the metrics page, with what it counts", async () => {
@@ -886,11 +749,23 @@ it("does not deny the session behind an issue that has a pull request", async ()
 
 it.each([
   // The story lists both: it has the state of DEMO-104, and not its merge.
-  ["DEMO-101", "2 issues", "1 issue of 4", "1 issue", "5 0 1 1 1 1 1"],
-  ["DEMO-104", "3 issues", "0 issues of 4", "0 issues", "5 1 1 1 0 1 1"],
+  [
+    "DEMO-101",
+    "1 of 4 issues shipped",
+    "1 issue of 4",
+    "1 issue",
+    "5 0 1 1 1 1 1",
+  ],
+  [
+    "DEMO-104",
+    "0 of 4 issues shipped",
+    "0 issues of 4",
+    "0 issues",
+    "5 1 1 1 0 1 1",
+  ],
 ])(
   "leaves %s out of the counts of each page when its record did not load",
-  async (key, active, shipped, merged, tabs) => {
+  async (key, claim, shipped, merged, tabs) => {
     const files = fixtureFiles();
     files.delete(`/data/factory/${fixtureManifest().issues[key]!}`);
     mockFiles(files);
@@ -901,8 +776,7 @@ it.each([
     const notice =
       "The details of one issue did not load, so the counts leave it out.";
     expect(container.textContent).toContain(notice);
-    // In progress now: neither shipped nor stopped.
-    expect(container.querySelector(".figures dd")?.textContent).toBe(active);
+    expect(container.querySelector("h1")?.textContent).toBe(claim);
     rerender(page("/factory/metrics"));
     expect(container.textContent).toContain(notice);
     expect(container.textContent).toContain(
@@ -1513,31 +1387,6 @@ it("lists the pages above in the breadcrumb, then this page as current", async (
       (item) => item.textContent,
     ),
   ).toEqual(["Session 1"]);
-});
-
-it("names a square in a card beside it, outside the tab order", async () => {
-  const snapshot = await fixtureSnapshot();
-  const { container } = render(<Pages snapshot={snapshot} path="/factory" />);
-  expect(container.querySelector(".floor-readout")?.textContent).toBe(
-    "One square for each issue, oldest first. A count opens its list.",
-  );
-  // The floor is a picture: hidden from assistive technology, and no
-  // square is a tab stop.
-  const grid = container.querySelector(".floor-grid")!;
-  expect(grid.getAttribute("aria-hidden")).toBe("true");
-  expect(grid.querySelectorAll("a:not([tabindex='-1'])")).toHaveLength(0);
-  // No card is in the page until the pointer is on a square.
-  expect(container.querySelector(".floor-card")).toBeNull();
-  const square = container.querySelector(".floor-grid [data-key='DEMO-104']")!;
-  fireEvent.pointerEnter(square, { pointerType: "mouse" });
-  fireEvent.mouseEnter(square);
-  await waitFor(() =>
-    expect(document.querySelector(".floor-card")?.textContent).toBe(
-      "DEMO-104Open a saved reading listShipped",
-    ),
-  );
-  // The card holds no control: the square is the link.
-  expect(document.querySelector(".floor-card a")).toBeNull();
 });
 
 /** The metrics page with changed token fields. A null field is absent, as it

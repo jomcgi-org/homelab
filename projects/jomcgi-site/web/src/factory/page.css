@@ -1,8 +1,6 @@
 /* Factory pages, in the site's design language (site.css): ink on a
- * near-white page, hairlines, 2px corners. Blue marks review and running work
- * in the floor and its key, and nothing else. Keyboard focus, the pointer and
- * the part of a page an address names are marked in ink. Fills carry no
- * text. */
+ * near-white page, hairlines, 2px corners. Keyboard focus, the pointer and the
+ * part of a page an address names are marked in ink. Fills carry no text. */
 .factory {
   overflow-wrap: anywhere;
 }
@@ -77,11 +75,8 @@
 /* Supporting text: small and quiet. */
 .factory time,
 .factory summary,
-.factory .progress-label,
-.factory .record-parent,
 .factory .records-more p,
 .factory .event-heading > span,
-.factory .floor-readout,
 .factory .pager-label,
 .factory .context,
 .factory .factory-bar-time,
@@ -89,18 +84,14 @@
 .factory .tab-count,
 .factory .timeline-note,
 .factory .finding-ref,
-.factory .figures dt,
 .factory caption,
 .factory thead th:not(:where([class*="astryx-"] *)) {
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 .factory time,
-.factory .progress-label,
-.factory .record-parent,
 .factory .records-more p,
 .factory .event-heading > span,
-.factory .floor-readout,
 .factory .pager-label,
 .factory .factory-bar-time,
 .factory .work-count,
@@ -108,7 +99,6 @@
 .factory .timeline-note,
 .factory .finding-ref,
 .factory .context-place,
-.factory .figures dt,
 .factory caption {
   color: var(--color-text-secondary);
 }
@@ -121,8 +111,6 @@
 }
 
 /* Panels: a hairline and the site corner. */
-.factory .chapters,
-.factory .measures,
 .factory .timeline,
 .factory #transcript {
   border: 1px solid var(--color-border);
@@ -203,64 +191,6 @@
   font-size: clamp(1.625rem, 3vw, 2rem);
   max-width: 32ch;
 }
-/* The story: its words beside the floor on a wide screen, so the count,
- * the way into the work and the picture of it share one screen. */
-.factory .story-lead {
-  display: grid;
-  /* The same two columns as the lists under it. */
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2rem 3.5rem;
-  margin-bottom: 2.5rem;
-}
-/* The figures rest on the line the floor's key ends on. */
-.factory .story-words {
-  display: flex;
-  flex-direction: column;
-}
-.factory .story-words .figures {
-  margin-top: auto;
-}
-/* The story's title is its count. */
-.factory .story-lead h1 {
-  margin: 0 0 1rem;
-  max-width: 11ch;
-  font-size: clamp(2.25rem, 4.4vw, 3rem);
-}
-.factory .story-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem 1.5rem;
-  margin: 1.25rem 0 1.75rem;
-}
-/* Three figures: the value, and under it what it measures. */
-.factory .figures {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem 2.5rem;
-  margin: 1.75rem 0 0;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--color-border);
-}
-.factory .figures div {
-  display: flex;
-  flex-direction: column;
-  max-width: 11rem;
-}
-.factory .figures dd {
-  order: -1;
-}
-.factory .figures dt {
-  text-wrap: balance;
-}
-.factory .figures dd {
-  margin: 0;
-  max-width: none;
-  font-size: 1.25rem;
-  font-weight: 600;
-  line-height: 1.25;
-  font-variant-numeric: tabular-nums;
-}
 /* The facts under a title: the state, then one sentence at reading size, on
  * one line with the state. */
 .factory .facts {
@@ -282,41 +212,12 @@
 .factory .standing {
   margin: 0.5rem 0 0;
 }
-.factory .factory-lead .progress {
-  max-width: 32rem;
-  margin-top: 1.25rem;
-}
-.factory .narrative {
-  max-width: 42rem;
-  white-space: pre-wrap;
-}
 /* A time inside a sentence takes the sentence's size. */
-.factory :is(.narrative, .facts) time {
+.factory .facts time {
   font-size: inherit;
   color: inherit;
 }
-.factory .story-lead .narrative p {
-  margin: 0;
-  color: var(--color-text-secondary);
-}
-/* Two short lists side by side: what is moving, and what just shipped. */
-.factory .story-lists {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2.5rem 3.5rem;
-}
-.factory .list-more {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1.5rem;
-  margin: 0.5rem 0 0;
-}
-.factory .list-more a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-}
-.factory :is(.list-more, .fold-link, .context-back, .turn-latest) a > span,
+.factory :is(.fold-link, .context-back, .turn-latest) a > span,
 .factory a.turn-latest {
   display: inline-flex;
   align-items: center;
@@ -334,212 +235,8 @@
 .factory #factory-content > section {
   margin-block: 3rem;
 }
-.factory .factory-section-head,
-.factory .section-band {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 0.6rem;
-}
-.factory .factory-section-head {
-  margin-bottom: 1rem;
-}
-.factory .count {
-  margin: 0;
-  font-size: 1.25rem;
-  font-weight: 600;
-  line-height: 1.25;
-  /* Secondary text, not the border grey: that grey is 3.5:1 on the page,
-   * under the 4.5:1 that axe checks for text. */
-  color: var(--color-text-secondary);
-  font-variant-numeric: tabular-nums;
-}
 
-/* The key of the floor: a small square and a word. Its squares equal the
- * squares of the floor. Shipped is solid ink and in review is solid blue.
- * Running is a blue outline and stopped is a grey outline, so shape tells the
- * states apart as well as colour. A label of a state has the mark of the
- * house kit, and no rule here. */
-.factory .floor-key li::before {
-  content: "";
-  flex: none;
-  width: 0.625rem;
-  height: 0.625rem;
-  border-radius: var(--radius-inner);
-  background: var(--factory-review);
-}
-.factory .floor-key [data-state="Working"]::before {
-  background: none;
-  box-shadow: inset 0 0 0 2px var(--factory-review);
-}
-.factory .floor-key [data-state="Shipped"]::before,
-.factory .floor-key [data-state="In merge queue"]::before {
-  background: var(--color-text-primary);
-}
-.factory .floor-key [data-state="In merge queue"]::before {
-  opacity: 0.55;
-}
-.factory .floor-key [data-state="Stopped"]::before {
-  background: none;
-  box-shadow: inset 0 0 0 2px var(--factory-stopped);
-}
-/* An issue that did not load is an empty place, here and in the floor. */
-.factory .floor-key [data-state="unread"]::before {
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--color-border);
-}
-
-/* The floor: a square for each issue, marked as in the key above. */
-/* Columns fill top to bottom (Pages.tsx sets the row count), so the newest
- * squares are on the right. */
-.factory .floor-grid {
-  display: grid;
-  grid-auto-flow: column;
-  /* The size a square aims for (parts.tsx reads it). The grid has no text. */
-  font-size: 14px;
-  grid-template-rows: repeat(var(--floor-rows, 16), auto);
-  /* Each square takes an equal share of the width. */
-  grid-auto-columns: calc(
-    (100% - (var(--floor-columns, 30) - 1) * 2px) / var(--floor-columns, 30)
-  );
-  gap: 2px;
-}
-.factory .floor-grid a[data-key] {
-  aspect-ratio: 1;
-  border-radius: var(--radius-inner);
-  background: var(--factory-review);
-  transition: opacity 120ms ease-out;
-}
-/* The pointer's mark is ink. Blue stays the mark of review. */
-.factory .floor-grid a[data-key]:hover {
-  outline: 2px solid var(--color-text-primary);
-  outline-offset: 1px;
-}
-/* The ring takes the gap of the grid, and a line of the page around it keeps
- * the ring clear of the ink squares beside it. */
-.factory .floor-grid a[data-key]:focus-visible {
-  position: relative;
-  z-index: 1;
-  outline-offset: 2px;
-}
-.factory .floor-grid a[data-key]:focus-visible::after {
-  content: "";
-  position: absolute;
-  inset: -6px;
-  border: 2px solid var(--color-background-body);
-  border-radius: var(--radius-element);
-}
-.factory .floor-grid a[data-state="Working"] {
-  background: none;
-  box-shadow: inset 0 0 0 2px var(--factory-review);
-}
-.factory .floor-grid a[data-state="Shipped"],
-.factory .floor-grid a[data-state="In merge queue"] {
-  background: var(--color-text-primary);
-}
-.factory .floor-grid a[data-state="In merge queue"] {
-  opacity: 0.55;
-}
-.factory .floor-grid a[data-state="Stopped"] {
-  background: none;
-  box-shadow: inset 0 0 0 2px var(--factory-stopped);
-}
-.factory .floor-grid a[data-key]:not([data-state]) {
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--color-border);
-}
-/* Pointing at a count in the key picks its squares out of the grid. */
-.factory
-  .floor:has(.floor-key [data-state="Working"]:is(:hover, :focus-within))
-  .floor-grid
-  a[data-key]:not([data-state="Working"]),
-.factory
-  .floor:has(.floor-key [data-state="In review"]:is(:hover, :focus-within))
-  .floor-grid
-  a[data-key]:not([data-state="In review"]),
-.factory
-  .floor:has(.floor-key [data-state="In merge queue"]:is(:hover, :focus-within))
-  .floor-grid
-  a[data-key]:not([data-state="In merge queue"]),
-.factory
-  .floor:has(.floor-key [data-state="Shipped"]:is(:hover, :focus-within))
-  .floor-grid
-  a[data-key]:not([data-state="Shipped"]),
-.factory
-  .floor:has(.floor-key [data-state="Stopped"]:is(:hover, :focus-within))
-  .floor-grid
-  a[data-key]:not([data-state="Stopped"]) {
-  opacity: 0.15;
-}
-.factory .floor-readout {
-  margin: 0.75rem 0 0;
-  font-size: 0.875rem;
-}
-/* The card beside a square: the key, the title, the state. */
-.floor-card {
-  display: grid;
-  gap: 0.15rem;
-  width: max-content;
-  max-width: min(22rem, 80vw);
-  color: var(--color-text-primary);
-  font-size: 0.875rem;
-  line-height: 1.45;
-}
-.floor-card-title {
-  color: var(--color-text-primary);
-  font-weight: 500;
-}
-.floor-card .key {
-  font-size: 0.875rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-secondary);
-}
-.factory .floor-key {
-  list-style: none;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
-  gap: 0 1.5rem;
-  margin: 0.5rem 0 0;
-  padding: 0;
-}
-.factory .floor-key li {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 44px;
-  color: var(--color-text-secondary);
-}
-.factory .floor-key strong {
-  font-weight: 600;
-  color: var(--color-text-primary);
-  font-variant-numeric: tabular-nums;
-}
-.factory .floor-key :is(a, span) {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.35rem;
-}
-.factory .floor-key a {
-  color: inherit;
-  text-decoration: none;
-}
-.factory .floor-key a:hover {
-  color: var(--color-text-primary);
-  text-decoration: underline;
-  text-decoration-color: var(--color-border-emphasized);
-}
-/* A touch has no pointer to name a square before it opens one: there the
- * floor is a picture, and the counts under it are the way in. */
-@media (hover: none) {
-  .factory .floor-grid a[data-key] {
-    pointer-events: none;
-  }
-}
-
-/* Goals: a row for each. The whole row opens the goal. */
-.factory .chapters {
-  overflow: hidden;
-}
+/* The projects of a snapshot without its story. The whole row opens one. */
 .factory .chapter {
   position: relative;
   display: grid;
@@ -557,9 +254,6 @@
 .factory .chapter:hover {
   background: var(--color-background-muted);
 }
-.factory .chapter .section-band {
-  justify-content: space-between;
-}
 .factory .chapter h3 {
   font-size: 1.125rem;
 }
@@ -571,64 +265,15 @@
   position: absolute;
   inset: 0;
 }
-.factory .chapter .narrative,
 .factory .chapter .unavailable {
   grid-column: 1;
 }
-.factory .chapter .progress {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-}
-.factory .chapter .arrow {
-  grid-column: 3;
-  grid-row: 1 / span 2;
-  width: 1rem;
-  height: 1rem;
-  color: var(--color-text-secondary);
-}
-.factory .chapter:hover .arrow {
-  color: var(--color-text-primary);
-}
-.factory .progress p {
-  margin: 0.5rem 0 0;
-}
-.factory .progress-label strong {
-  color: var(--color-text-primary);
-  margin-right: 0.35rem;
-}
-/* The scope chart: its sentence on the left, the plot on the right. */
 .factory .dashboard-chart {
   margin: 0;
-}
-.factory .measures .dashboard-chart {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  grid-template-rows: auto auto 1fr;
-  column-gap: 2rem;
-  padding: 1.5rem 1.25rem 0.75rem;
-}
-.factory .measures .dashboard-chart > * {
-  grid-column: 1;
-}
-.factory .measures .burn-up-plot {
-  grid-column: 2;
-  grid-row: 1 / span 3;
-}
-.factory .measures .chart-headline {
-  margin: 0.25rem 0 0.5rem;
-  max-width: 22ch;
-  font-size: clamp(1.25rem, 2.2vw, 1.625rem);
-  font-weight: 600;
-  line-height: 1.2;
-  text-wrap: balance;
 }
 .factory figcaption {
   font-size: 0.875rem;
   font-weight: 500;
-}
-.factory .measures figcaption {
-  font-weight: 400;
-  color: var(--color-text-secondary);
 }
 /* Burn-up: a quiet grid, a name at the end of each line. */
 /* The plot keeps its height while it loads, so the page does not jump. */
@@ -691,75 +336,6 @@
   color: var(--color-text-secondary);
 }
 
-/* Record lists: key, title, then the state or the date. The whole row
- * opens the issue. */
-/* Rows start on the heading's edge. The pointer's band reaches a little
- * past it on each side, so the text does not move. */
-.factory .records {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border-top: 1px solid var(--color-border);
-}
-.factory .records li {
-  /* Rows fill the column; the 68ch running-text measure is for prose. */
-  max-width: none;
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 1.5rem;
-  border-bottom: 1px solid var(--color-border);
-}
-.factory .records li::before {
-  content: "";
-  position: absolute;
-  inset: 0 -0.75rem;
-  z-index: -1;
-  border-radius: var(--radius-element);
-  transition: background-color 120ms ease-out;
-}
-.factory .records li:hover::before {
-  background: var(--color-background-muted);
-}
-/* The row the reader last opened: a band and an ink rule. */
-.factory .records li[data-current]::before {
-  background: var(--color-background-muted);
-  box-shadow: inset 3px 0 0 var(--color-text-primary);
-}
-.factory .record-title[data-unread] {
-  color: var(--color-text-secondary);
-}
-.factory .record {
-  flex: 1 1 22rem;
-  display: grid;
-  grid-template-columns: 6rem 1fr;
-  align-items: baseline;
-  padding-block: 0.6rem;
-  min-height: 44px;
-  text-decoration: none;
-}
-.factory .record::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-.factory .record:focus-visible {
-  outline: none;
-}
-.factory .record:focus-visible::after {
-  outline: 2px solid var(--focus-outline-color);
-  outline-offset: -2px;
-  border-radius: var(--radius-inner);
-}
-.factory .record-meta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 1rem;
-  white-space: nowrap;
-}
 /* One ring for the search field, around its box. This is a rule of the site on
  * top of the component, which marks focus with its border and a pale glow. */
 .factory .work-fields input:focus-visible {
@@ -786,18 +362,6 @@
 }
 .factory .load-notice p {
   margin: 0;
-}
-/* A second link in a row stays above the row's own link. */
-.factory .record-parent {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-}
-.factory .records .unavailable {
-  flex-basis: 100%;
-  margin: 0 0 0.6rem;
 }
 /* A long list opens and closes from one control under it. */
 .factory .records-more {
@@ -1254,8 +818,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .factory .floor-grid a[data-key],
-  .factory .records li::before,
   .factory .chapter,
   .factory .context-moves a {
     transition: none;
@@ -1264,48 +826,13 @@
 
 /* Phones: one column. */
 @media (max-width: 40rem) {
-  /* Smaller squares keep the floor to about a quarter of a phone screen. */
-  .factory .floor-grid {
-    font-size: 10px;
-  }
-  .factory .floor-grid a[data-state="Working"] {
-    box-shadow: inset 0 0 0 1.5px var(--factory-review);
-  }
-  .factory .floor-grid a[data-state="Stopped"] {
-    box-shadow: inset 0 0 0 1.5px var(--factory-stopped);
-  }
-  .factory .story-lead,
-  .factory .story-lists {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .factory .floor-key {
-    gap: 0 1.5rem;
-  }
   .factory .chapter,
-  .factory .measures .dashboard-chart,
   .factory .turn {
     grid-template-columns: minmax(0, 1fr);
     padding-inline: 1rem;
   }
   .factory .chapter {
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .factory .chapter .progress {
-    grid-column: 1;
-    grid-row: auto;
-    margin-top: 0.5rem;
-  }
-  .factory .chapter .arrow {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  .factory .measures .dashboard-chart > * {
-    grid-row: auto;
-  }
-  .factory .measures .burn-up-plot {
-    grid-column: 1;
-    grid-row: auto;
-    margin-top: 1rem;
   }
   .factory .turn-head {
     display: flex;
@@ -1317,22 +844,6 @@
   .factory .turn-head h2 span {
     display: inline;
     margin-left: 0.35rem;
-  }
-  /* The key sits above the title, and the state or date beside the key. */
-  .factory .records li {
-    gap: 0 1rem;
-    padding-block: 0.6rem;
-  }
-  .factory .record {
-    flex-basis: 100%;
-    grid-template-columns: 1fr;
-    padding-block: 0;
-    min-height: 0;
-  }
-  .factory .record-meta {
-    position: absolute;
-    top: 0.6rem;
-    right: 0;
   }
   .factory .timeline {
     padding-inline: 1rem;
@@ -1407,31 +918,6 @@
   }
 }
 
-/* The overview on a wide screen: the count, the floor and both lists share
- * one screen, so each sample row keeps to one line. Its whole title is on
- * the issue's page and in the row's name. */
-.factory .figures {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1rem 1.5rem;
-}
-@media (min-width: 40.01rem) {
-  .factory .story-lists .record-title {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .factory .story-lists .record {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-}
-/* A pointer needs less room than a finger. */
-@media (hover: hover) and (pointer: fine) {
-  .factory .floor-key li {
-    min-height: 2rem;
-  }
-}
 .factory .standing a {
   text-decoration: underline;
 }
