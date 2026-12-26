@@ -168,6 +168,7 @@ is the ground of a Discord image.
 | `roles.css` | Any page, and the token layer of the [kit](kit/README.md): every role and colourway as custom properties |
 | `house.css` | Bosun artifacts, in the names of `house-2.css` |
 | `astryx-palette.css` | The sites (`jomcgi.dev`, the factory landing page), in the names of the `palette.css` of `jomcgi.dev`. Each site has a checked copy: `projects/jomcgi-site/web/src/palette.generated.css`, with the test `//projects/jomcgi-site/web:palette_test`, and `projects/factory-landing/web/src/palette.generated.css`, with the test `//projects/factory-landing/web:palette_test` |
+| `focal-ramp.css` | A site that shows an amount: three steps of the focal hue, `--data-focal-step-1` (the least) to `-3` (the most). `jomcgi.dev` has a checked copy, `projects/jomcgi-site/web/src/focal-ramp.generated.css`, with the test `//projects/jomcgi-site/web:focal_ramp_test` |
 | `astryx-theme.json` | An app with its own Astryx theme: a `[light, dark]` pair for each colour name of `defineTheme`. The Grimoire friends app has a copy |
 | `vega-lite.json` | Inline Discord charts, embedded by the [renderer](../../factory/discord/render/README.md) |
 | `mermaid.json` | Inline Discord diagrams, embedded by the renderer |
@@ -190,6 +191,10 @@ fonts, corners and shadows. The comment in the file says what to do with each
 one. A site takes a checked copy from `:site_palette`, with a test that fails
 when the copy differs, as `projects/roam/tokens.mjs` does.
 
+`focal-ramp.css` is a file of its own, so a site with no such chart has no copy
+of it. `emit.mjs` makes the steps from `focal`, with `ramp` in `colour.mjs`: the
+hue stays, and the lightness gives the order. It is not a role in `tokens.json`.
+
 `astryx-theme.json` is in the layout of Prettier, so an app can hold an exact
 copy. The copy of the friends app is
 `projects/grimoire/web/friends/src/theme/colours.generated.json`. After a
@@ -208,7 +213,7 @@ of `imageFallback`: a static image has only the fonts that the renderer ships.
 
 | Target | Fails when |
 | --- | --- |
-| `:selftest` | The colour maths is wrong, a gate misses a bad value, the solver moves the wrong role, the site palette defines a name that it leaves to a site, or a theme pair is under its contrast floor |
+| `:selftest` | The colour maths is wrong, a gate misses a bad value, the solver moves the wrong role, the site palette defines a name that it leaves to a site, the ramp of the focal hue has no order on a grey screen, or a theme pair is under its contrast floor |
 | `:gates_test` | A value in `tokens/tokens.json` misses a hard floor, or a floor in `checks.mjs` differs from `RULE` |
 | `:guide_test` | A value or a contrast figure in a colour table of `docs/visuals.md` differs from `tokens/tokens.json`, the table has no row for a role or a colourway that it must show, or the check misses a planted fault |
 | `:drift_test` | A file in `tokens/` differs from a fresh run by one byte, is missing, or has no generator |

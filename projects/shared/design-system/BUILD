@@ -56,6 +56,13 @@ js_library(
     ],
 )
 
+# The steps of the focal hue that a site with an amount copies into its package.
+js_library(
+    name = "site_ramp",
+    srcs = ["tokens/survey/focal-ramp.css"],
+    visibility = ["//projects/jomcgi-site/web:__pkg__"],
+)
+
 # The font stacks that a site copies into its own package.
 js_library(
     name = "site_fonts",
@@ -70,12 +77,13 @@ js_library(
     visibility = ["//projects/grimoire/web/friends:__pkg__"],
 )
 
-# The colour maths, one bad value for each gate, the names of the site palette
-# and the contrast of the theme pairs.
+# The colour maths, one bad value for each gate, the names of the site palette,
+# the ramp of the focal hue and the contrast of the theme pairs.
 js_test(
     name = "selftest",
     data = [
         ":site_palette",
+        ":site_ramp",
         ":theme_pairs",
         ":tools",
     ],

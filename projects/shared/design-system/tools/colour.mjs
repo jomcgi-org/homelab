@@ -96,6 +96,28 @@ export const contrast = (x, y) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
+// CIE L* from the luminance: how light a colour is on a grey screen.
+export const greyLightness = (hex) => {
+  const y = luminance(hex);
+  return y > 216 / 24389 ? 116 * Math.cbrt(y) - 16 : (24389 / 27) * y;
+};
+
+// Steps of one hue for an amount, the weakest first. The weakest is the step
+// nearest to the grounds that keeps `floor`:1 on each of them. The strongest
+// has the OKLCH lightness `end`, and the others stand between at equal
+// distances. Each step has the chroma of the hue, or the most that fits.
+export const ramp = (hue, grounds, { end, floor, steps }) => {
+  const [, C, h] = hexToLch(hue);
+  const at = (L) => lchToHex([L, C, h]);
+  const lowest = (L) => Math.min(...grounds.map((g) => contrast(at(L), g)));
+  const away = Math.sign(end - hexToLch(grounds[0])[0]);
+  let start = end;
+  while (lowest(start - away * 0.001) >= floor) start -= away * 0.001;
+  return Array.from({ length: steps }, (_, i) =>
+    at(start + ((end - start) * i) / (steps - 1)),
+  );
+};
+
 // Colour-vision deficiency at severity 1.0. Matrices: G. M. Machado, M. M.
 // Oliveira and L. A. F. Fernandes, "A Physiologically-based Model for
 // Simulation of Color Vision Deficiency", IEEE TVCG 15(6), 2009, table of

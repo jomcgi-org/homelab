@@ -38,6 +38,10 @@ A column of numbers and a count that changes have tabular figures.
   `src/palette.generated.css` is a checked copy of
   `projects/shared/design-system/tokens/survey/astryx-palette.css`. Do not
   edit it. When `palette_test` fails, run the `cp` command that it prints.
+- An amount in steps, such as the clear hours of Stars, takes
+  `--data-focal-step-1` (the least) to `-3` (the most): one hue, in an order by
+  lightness. `src/focal-ramp.generated.css` is a checked copy in the same way
+  (`focal_ramp_test`), and a page that shows an amount imports it.
 - `src/palette.css` has only the names of this site: data palettes, the
   recorded exceptions (`--portrait-*`, `--dial-*` and `--hikes-effort-*`),
   fonts, shapes, and the times and curves of the house kit (`motion_test`).
@@ -54,7 +58,7 @@ A column of numbers and a count that changes have tabular figures.
 - The interface has no accent hue. Action, selection and focus are ink, and so
   are the pointer's mark and the mark of the part that a page address names.
   A control has one focus ring. It keeps a gap of at least 2 px to an ink fill.
-- Hue is for data. Data palettes (`--lb-provider-*`, `--color-stars-*`,
+- Hue is for data. Data palettes (`--lb-provider-*`, `--data-focal-step-*`,
   `--hikes-effort-*`) are for charts and maps only. No label of a state has a
   hue.
 - A map or chart follows the page scheme. Stars uses the OpenFreeMap
