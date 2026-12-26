@@ -103,7 +103,8 @@ The factory-storyboard CronJob runs in the factory namespace every five
 minutes. Its ServiceAccount uses the read-only connector database login and
 a Garage read-write claim for `factory-public`. The publisher reads the last
 manifest and lists the objects, so it writes only the objects that this
-manifest or the bucket lacks. The same list shows it which objects can
+manifest or the bucket lacks, and the objects that it repairs (below). The
+same list shows it which objects can
 expire. Its root filesystem is read-only, and the secret scan writes its
 input files to a 256 MiB `/tmp` emptyDir.
 Its egress allows only factory-db, the itsaplan API and Garage. No
@@ -207,10 +208,10 @@ flowchart LR
 
 To roll back the publisher, lower `targetRevision` in
 `deploy/application.yaml` to an earlier pin whose publisher works with the
-current connector views. Do not go below chart 0.19.34. An older publisher
-deletes an object in the cycle that drops it when that object was written at
-least 24 hours ago. The current publisher writes an unchanged object once,
-so most live objects are that old.
+current connector views. Do not go below chart 0.19.34. A publisher below
+that chart deletes an object in the cycle that drops it when that object was
+written at least 24 hours ago. The current publisher writes an unchanged
+object once, so most live objects are that old.
 
 Before the pin goes down to a chart whose publisher is older than HOME-2717,
 one cycle of the current publisher must complete, and no other cycle may start
@@ -219,8 +220,12 @@ and only the current publisher clears it. The operator does these steps:
 
 1. Do steps 1 to 3 of the write by hand below.
 2. Go to step 5 if the newest Job of the CronJob shows Complete, that Job wrote
-   the `generatedAt` of the manifest, and no person put a manifest back.
-3. Read the metadata of each object that the manifest names.
+   the `generatedAt` of the manifest, no person put a manifest back, and no
+   publisher older than HOME-2717 ran since that change went live.
+3. Read the manifest. If it is absent, or is not a JSON object whose `story`
+   is an object key, do not lower the pin: set `suspend` to `false`, wait
+   until one cycle completes, and start again at step 1. Otherwise read the
+   metadata of each object that the manifest names.
 4. Put each object that has `dropped` again, with the same body, the content
    type `application/json` and no metadata.
 5. Lower the pin, and wait until Argo CD shows the new revision as Synced.
