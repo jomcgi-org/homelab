@@ -303,8 +303,10 @@ defmodule Mesh.Meter.Outbox do
 
   defp apply_record({:charge, id, charge}, state), do: put_in(state.charges[id], charge)
 
+  # The charge leaves the journal first, but a repeated outcome needs its units.
   defp apply_record({:complete, id, units, event, charge}, state) do
     state = apply_record({:complete, id, units, event}, state)
+    state = put_in(state.attempts[id][:overage_units], charge.units)
     apply_record({:charge, charge.charge_id, charge}, state)
   end
 

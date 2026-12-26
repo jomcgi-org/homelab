@@ -12,16 +12,7 @@ defmodule Mesh.Meter.ClusterTest do
   @account "tenant:t|#{@cash}"
 
   test "each replica settles the attempts of the others", %{tmp_dir: dir} do
-    {_, 0} = System.cmd("epmd", ["-daemon"], env: [{"ERL_EPMD_ADDRESS", "127.0.0.1"}])
-    {endpoint, admin} = ledger(dir)
-    config = config(endpoint)
-
-    key = {"test", :crypto.strong_rand_bytes(32)}
-    options = [config: config, initial_policy: policy(), allow_insecure_dist: true, reply_key: key]
-    cookie = :crypto.strong_rand_bytes(24) |> Base.url_encode64() |> String.to_charlist()
-    [a, b, c] = for i <- 1..3, do: peer(i, cookie, dir, options)
-    for {x, y} <- [{a, b}, {b, c}, {a, c}], do: assert(remote(x, Node, :connect, [y.name]))
-    opts = [config: config]
+    {[a, b, c], opts, admin} = replicas(dir)
 
     assert {200, %{"handle" => handle, "attempt_id" => id}} = post(a, :admit, call("one"), opts)
     settle = %{handle: handle, actual_units: 1_250}
@@ -54,6 +45,137 @@ defmodule Mesh.Meter.ClusterTest do
     assert ledger["total_debited"] == %{@account => 1_550}
     assert ledger["balances"] == %{@account => 100_000 - 1_550}
     assert ledger["active_reservations"] == 0
+  end
+
+  # The callers behave like factory-broker: they repeat each request without an
+  # answer at any replica, and release an admission by its key.
+  @tag timeout: 120_000
+  test "random traffic balances the books after restarts and outages", %{tmp_dir: dir} do
+    {peers, opts, admin} = replicas(dir)
+    seed = 2702
+    :rand.seed(:exsss, {seed, 0, 0})
+
+    faults =
+      Enum.shuffle([:none, :outage, :outage, :outage, :restart, :restart, :kill, :kill, :kill])
+
+    {open, ended} =
+      for {fault, round} <- Enum.with_index(faults), reduce: {[], []} do
+        {open, ended} ->
+          # A kill can lose an admission that the journal does not have yet, so it
+          # comes while calls are open but no request runs.
+          if fault == :kill, do: kill_broker(Enum.random(peers))
+          late = for call <- open, do: fn -> finish(peers, opts, call) end
+          new = for i <- 1..14, do: fn -> traffic(peers, opts, "s#{seed}-#{round}-#{i}") end
+
+          tasks =
+            for {run, i} <- Enum.with_index(late ++ new) do
+              Task.async(fn ->
+                :rand.seed(:exsss, {seed, round, i})
+                Process.sleep(:rand.uniform(40))
+                run.()
+              end)
+            end
+
+          disturb(fault, Enum.random(peers), admin)
+          {next, done} = tasks |> Task.await_many(60_000) |> Enum.split_with(&(elem(&1, 0) == :open))
+          for peer <- peers, do: settled(peer)
+          {next, done ++ ended}
+      end
+
+    ended = for(call <- open, do: finish(peers, opts, call)) ++ ended
+    for _ <- 1..2, peer <- peers, do: settled(peer)
+
+    spent = Enum.sum(for {:settled, units} <- ended, do: units)
+    held = Enum.sum(for {:uncertain, units} <- ended, do: units)
+    assert spent > 0 and held > 0
+    ledger = reconcile(admin)
+    assert ledger["total_debited"] == %{@account => spent}
+    assert ledger["balances"] == %{@account => 100_000 - spent - held}
+    assert ledger["active_reservations"] == 0
+    for peer <- peers, do: assert(remote(peer, Outbox, :charges, []) == [])
+  end
+
+  defp traffic(peers, opts, key) do
+    estimate = :rand.uniform(200)
+    request = %{call(key) | estimated_units: estimate}
+
+    case send_to(Enum.random(peers), :admit, request, opts) do
+      {200, %{"handle" => handle, "attempt_id" => id}} ->
+        ids = Enum.random([%{handle: handle}, %{attempt_id: id}, %{idempotency_key: key}])
+        call = {:open, ids, estimate}
+        if :rand.uniform(3) == 1, do: call, else: finish(peers, opts, call)
+
+      {503, _} ->
+        # The mesh may hold the estimate, or it never got the request.
+        assert {status, _} = persist(peers, :settle, %{idempotency_key: key}, opts)
+        assert status in [200, 404]
+        {:released, 0}
+    end
+  end
+
+  defp finish(peers, opts, {:open, ids, estimate}) do
+    {outcome, {_, cost} = result} =
+      if :rand.uniform(6) == 1 do
+        {%{uncertain: true}, {:uncertain, estimate}}
+      else
+        units = Enum.random([0, estimate, :rand.uniform(estimate), estimate + :rand.uniform(200)])
+        {%{actual_units: units}, {:settled, units}}
+      end
+
+    # Two copies of one settlement get one receipt.
+    copies =
+      for _ <- 1..2 do
+        Task.async(fn -> persist(peers, :settle, Map.merge(ids, outcome), opts) end)
+      end
+
+    assert [{200, receipt}, {200, receipt}] = Task.await_many(copies, 60_000)
+    assert receipt["charged_units"] + receipt["overage_units"] == cost
+    result
+  end
+
+  defp persist(peers, action, body, opts, left \\ 1_000) do
+    case send_to(Enum.random(peers), action, body, opts) do
+      {503, _} when left > 0 ->
+        Process.sleep(20)
+        persist(peers, action, body, opts, left - 1)
+
+      reply ->
+        reply
+    end
+  end
+
+  # A replica that stops gives no answer at all. After its start, the identity
+  # stub refuses each token until the test adds it.
+  defp send_to(peer, action, body, opts) do
+    with {401, _} <- post(peer, action, body, opts), do: {503, nil}
+  catch
+    _, _ -> {503, nil}
+  end
+
+  defp disturb(:outage, _, admin) do
+    outage(admin, true)
+    Process.sleep(60)
+    outage(admin, false)
+  end
+
+  defp disturb(:restart, peer, _) do
+    Process.sleep(10)
+    :ok = remote(peer, Application, :stop, [:session_mesh])
+    {:ok, _} = remote(peer, Application, :ensure_all_started, [:session_mesh])
+    :ok = remote(peer, Stub, :put_token, [Stub, "broker.jwt.sig", principal("broker", "broker")])
+  end
+
+  defp disturb(_, _, _), do: :ok
+
+  defp kill_broker(peer) do
+    pid = remote(peer, Process, :whereis, [Broker])
+    true = remote(peer, Process, :exit, [pid, :kill])
+    eventually(fn -> remote(peer, Process, :whereis, [Broker]) not in [pid, nil] end)
+  end
+
+  defp settled(peer) do
+    assert {:ok, _} = remote(peer, Broker, :recover_outbox, [])
+    assert :ok = remote(peer, Broker, :flush_all, [])
   end
 
   test "the shared channel connects again after the ledger restarts", %{tmp_dir: dir} do
@@ -123,6 +245,19 @@ defmodule Mesh.Meter.ClusterTest do
     {conn.status, Jason.decode!(conn.resp_body)}
   end
 
+  defp replicas(dir) do
+    {_, 0} = System.cmd("epmd", ["-daemon"], env: [{"ERL_EPMD_ADDRESS", "127.0.0.1"}])
+    {endpoint, admin} = ledger(dir)
+    config = config(endpoint)
+
+    key = {"test", :crypto.strong_rand_bytes(32)}
+    options = [config: config, initial_policy: policy(), allow_insecure_dist: true, reply_key: key]
+    cookie = :crypto.strong_rand_bytes(24) |> Base.url_encode64() |> String.to_charlist()
+    [a, b, c] = peers = for i <- 1..3, do: peer(i, cookie, dir, options)
+    for {x, y} <- [{a, b}, {b, c}, {a, c}], do: assert(remote(x, Node, :connect, [y.name]))
+    {peers, [config: config], admin}
+  end
+
   defp config(endpoint) do
     {:ok, config} =
       Config.validate(%{
@@ -190,10 +325,18 @@ defmodule Mesh.Meter.ClusterTest do
     assert_receive {^port, {:exit_status, _}}, 5_000
   end
 
-  defp reconcile(url) do
+  defp reconcile(url), do: admin(Finch.build(:get, url))
+
+  defp outage(url, down?) do
+    url = String.replace_suffix(url, "reconcile", "outage")
+    json = [{"content-type", "application/json"}]
+    admin(Finch.build(:post, url, json, Jason.encode!(%{down: down?})))
+  end
+
+  defp admin(request) do
     client = __MODULE__.Client
     if !Process.whereis(client), do: start_supervised!({Finch, name: client})
-    assert {:ok, %{status: 200, body: body}} = Finch.request(Finch.build(:get, url), client)
+    assert {:ok, %{status: 200, body: body}} = Finch.request(request, client)
     Jason.decode!(body)
   end
 
