@@ -10,6 +10,7 @@
   /** The most rows of one read, and the last place where a read can start. */
   const MAX_ROWS = 200;
   const MAX_OFFSET = 10000;
+  const TIME_LIMIT = 15000; // Milliseconds.
 
   // "Hindsight is 20/20" (arXiv 2512.12818) has the meanings of the kinds.
   const KINDS = {
@@ -32,6 +33,15 @@
       one: "summary",
       many: "summaries",
     },
+  };
+
+  const REASONS = {
+    source: "The source has a fault.",
+    timeout: "The source did not answer in time.",
+    offline: "This device is offline.",
+    signin: "Your sign-in ended.",
+    channels:
+      "The page does not know which channels are open to every member. It shows no memories without that list.",
   };
 
   /** A list of the store: what the page has of it, and its last read. */
@@ -79,6 +89,8 @@
   const $ = (id) => document.getElementById(id);
   const elCount = $("count");
   const elChange = $("change");
+  const elCountAgain = $("count-again");
+  const elTools = $("tools");
   const elQ = $("q");
   const elRun = $("run");
   const elModeSearch = $("mode-search");
@@ -153,17 +165,40 @@
 
   // Reads
 
-  /** One answer of the API. */
+  /** One answer of the API. An error has its reason, a key of REASONS or
+   * "busy", which also has the seconds to wait. */
   async function fetchJSON(path) {
-    const resp = await fetch(apiBase + path, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    const body = await resp.json().catch(() => null);
-    if (resp.ok && body) return body;
-    throw new Error(
-      (body && body.error) || "Request failed (" + resp.status + ")",
-    );
+    const stop = new AbortController();
+    const timer = window.setTimeout(() => stop.abort(), TIME_LIMIT);
+    let reason = "source";
+    let seconds = 0;
+    try {
+      const resp = await fetch(apiBase + path, {
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+        // The edge sends a request without a sign-in to another host.
+        redirect: "manual",
+        signal: stop.signal,
+      });
+      if (resp.type === "opaqueredirect") {
+        reason = "signin";
+      } else {
+        if (resp.status === 429) {
+          reason = "busy";
+          seconds = Number(resp.headers.get("Retry-After")) || 1;
+        }
+        const body = await resp.json();
+        if (resp.ok && body) return body;
+        // The edge can also send this status, with no JSON.
+        if (resp.status === 503) reason = "channels";
+      }
+    } catch (_err) {
+      if (stop.signal.aborted) reason = "timeout";
+      else if (!navigator.onLine) reason = "offline";
+    } finally {
+      window.clearTimeout(timer);
+    }
+    throw Object.assign(new Error(reason), { reason, seconds });
   }
 
   /** Runs one read of a part. The answer of an older read has no effect. */
@@ -179,10 +214,21 @@
       part.loaded = true;
     } catch (err) {
       if (asked !== part.asked) return;
-      part.failure = { text: err.message, more: Boolean(more) };
+      part.failure = { reason: err.reason || "source", more: Boolean(more) };
+      if (err.reason === "busy") waitFor(part, err.seconds);
     }
     part.loading = false;
     render();
+  }
+
+  /** Keeps a part from a new read for these seconds. */
+  function waitFor(part, seconds) {
+    const failure = part.failure;
+    failure.seconds = seconds;
+    window.setTimeout(() => {
+      failure.seconds = 0;
+      render();
+    }, seconds * 1000);
   }
 
   /** Reads a list from its start, with these filters. */
@@ -289,8 +335,11 @@
 
   function renderCount() {
     const { stats, failure } = count;
-    if (failure) {
-      elCount.textContent = "The count did not load.";
+    // The notice has these two reasons for the whole page.
+    const own = failure && !["signin", "channels"].includes(failure.reason);
+    elCountAgain.hidden = !own;
+    if (own) {
+      elCount.textContent = "The count did not load. " + reasonWords(failure);
       elChange.textContent = "";
       return;
     }
@@ -517,32 +566,75 @@
     return { part: memories, rows, build: buildMemory, line };
   }
 
-  /** One callout above the list, with the reason of a failure. */
+  /** The words of a failure, for the notice and for the next rows. */
+  function reasonWords({ reason, seconds }) {
+    if (reason !== "busy") return REASONS[reason];
+    return (
+      "Too many questions on this server. " +
+      (seconds
+        ? "Try again in " + plural(seconds, "second", "seconds") + "."
+        : "You can ask again now.")
+    );
+  }
+
+  /** Reads each part that failed again. */
+  function tryAgain() {
+    if (count.failure) loadCount();
+    for (const list of Object.values(lists)) if (list.failure) readMore(list);
+    if (question.failure && !question.failure.seconds)
+      runQuestion(question.text);
+  }
+
+  let shownNotice = "";
+
+  /** One callout above the list. It changes only with its words, so the focus
+   * stays on its button. */
   function renderNotice(failure) {
+    const words = failure ? reasonWords(failure) : "";
+    if (words === shownNotice) return;
+    shownNotice = words;
     if (!failure) return elNotice.replaceChildren();
     const box = el("aside", "callout");
     box.dataset.tone = "warn";
-    box.append(
-      el("strong", "callout-title", "Did not load"),
-      el("p", "", failure.text),
-    );
+    if (failure.reason === "signin") {
+      box.append(
+        el("strong", "callout-title", words),
+        button("btn", "Load the page again", () => window.location.reload()),
+      );
+    } else {
+      const again = button("btn", "Try again", tryAgain);
+      again.disabled = Boolean(failure.seconds);
+      box.append(
+        el("strong", "callout-title", "Did not load"),
+        el("p", "", words),
+        again,
+      );
+    }
     elNotice.replaceChildren(box);
   }
 
   /** The button for the next rows, and what the page says beside it. */
   function renderMore(btn, list, words) {
+    const failed = list.failure && list.failure.more;
     btn.hidden = !canRead(list);
     // A disabled button loses the focus, and the reader can press it again.
     btn.setAttribute("aria-disabled", String(list.loading));
-    btn.textContent = list.loading ? "Loading" : words;
+    btn.textContent = list.loading ? "Loading" : failed ? "Try again" : words;
   }
 
   function render() {
+    const parts = [count, memories, names, days, question];
+    const failed = (reason) =>
+      parts.map((p) => p.failure).find((f) => f && f.reason === reason);
+    // Without the list of open channels the page shows no memory at all.
+    const closed = failed("channels");
     const { part, rows, build, line } = view();
     const own = part.failure && !part.failure.more ? part.failure : null;
 
     renderCount();
-    renderNotice(own);
+    renderNotice(closed || failed("signin") || own);
+    elTools.hidden = Boolean(closed);
+    elContent.hidden = Boolean(closed);
 
     const asking = isAsking();
     elModeSearch.setAttribute("aria-pressed", String(!asking));
@@ -554,7 +646,8 @@
       ? "Bosun looks up memories before it answers. See what it finds."
       : "Finds each memory that has these letters.";
     elRun.hidden = !asking;
-    elRun.disabled = question.loading;
+    elRun.disabled =
+      question.loading || Boolean(question.failure && question.failure.seconds);
 
     document.querySelectorAll(".tab").forEach((btn) => {
       btn.setAttribute("aria-selected", String(btn.dataset.tab === state.tab));
@@ -581,12 +674,12 @@
     const list = part === question ? null : part;
     const further = list === memories && state.channel !== "all";
     elFurther.hidden = true;
-    elPager.hidden = !list || !hasMore(list);
+    elPager.hidden = Boolean(closed) || !list || !hasMore(list);
     if (!list) return;
     const left = Math.min(list.limit, list.total - list.next);
     const reason =
       list.failure && list.failure.more
-        ? "The next " + left + " did not load. " + list.failure.text
+        ? "The next " + left + " did not load. " + reasonWords(list.failure)
         : hasMore(list) && !canRead(list)
           ? "The page stops here. Search to find older words."
           : "";
@@ -704,6 +797,8 @@
       const list = lists[state.tab];
       if (!list.loading) readMore(list);
     });
+
+  elCountAgain.addEventListener("click", loadCount);
 
   loadCount();
   loadMemories();

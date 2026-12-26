@@ -490,6 +490,16 @@
 .app .callout {
   margin-inline: 0;
 }
+.callout > .btn {
+  justify-self: start;
+  margin-top: 8px;
+}
+@container page (width >= 760px) {
+  .callout > .btn {
+    grid-column: 2;
+    margin-top: 0;
+  }
+}
 
 /* Each display of a class would win over `hidden`. */
 [hidden] {
