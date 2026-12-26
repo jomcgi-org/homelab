@@ -15,7 +15,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: t3-ate
-      targetRevision: 0.150.1
+      targetRevision: 0.214.2
       helm:
         releaseName: t3-ate
         valueFiles:
