@@ -3,9 +3,12 @@
 An HTTP service that opens one page in a browser and returns its faults, with
 pictures that a model can read. It is HTTP in front of the
 [page check library](../../../shared/design-system/check/README.md). The
-[Bosun chart](../../../bosun/chart/values.yaml) can run it next to the artifact
+[Bosun chart](../../../bosun/chart/values.yaml) runs it next to the artifact
 service, with `pages.enabled: true`, `pages.lintMode: block` and
-`pages.gateMode: "block"`. It is off, and nothing calls it.
+`pages.gateMode: "block"`. The
+[deploy values](../../../bosun/deploy/values.yaml) set all three. Only the
+artifact service can call it, and no turn has a tool that reaches that service
+yet.
 
 **An empty list of faults is no security result.** The measurements run in the
 world of the page, so a page with script of its own can write its own report. The
@@ -238,7 +241,10 @@ running service needs no folder that allows execution. It is not done here.
 ## What the pod of the gate must have
 
 The service runs the script of a page that a model wrote, and Chromium runs
-without its own sandbox. The pull request that deploys the gate takes this list:
+without its own sandbox. The [chart](../../../bosun/chart/templates/gate.yaml)
+gives the pod this list. Two parts are not in the chart: the process limit is that
+of the node, 4,096 for each pod, and the alerts `PodCrashLooping` and
+`ContainerOOMKilled` watch each pod of the cluster.
 
 - gVisor, user 65532, no privilege escalation, all capabilities dropped and the
   default seccomp profile.

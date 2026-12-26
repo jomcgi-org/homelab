@@ -6,9 +6,9 @@ has MCP tools yet, because no pool names the artifact server (see "Wiring").
 The kagent Agents, the Hermes image
 and the `discord-*.yaml` chart templates below are not on `main`
 ([archive](../../../docs/archive.md)). The bridge stays live, so its rules
-for messages, actions and memory still apply. The bosun chart can deploy the
-artifact server, but it is off (see "Artifacts"). No chart turns on the notes,
-request and history servers.
+for messages, actions and memory still apply. The bosun chart runs the
+artifact server and the render gate, but no turn has a tool that reaches them
+(see "Artifacts"). No chart turns on the notes, request and history servers.
 
 Design for [HOME-905](https://factory-plan.jomcgi.dev/factory/issue/HOME-905).
 Each allowlisted Discord server gets its own persistent Hermes agent on ATE.
@@ -983,8 +983,8 @@ With this service, an agent can publish a page or file and give Joe a link. The
 `bosun-artifacts` MCP server (`artifacts/`) writes to Garage bucket
 `bosun-artifacts`. Garage's website endpoint serves it at
 `https://artifact.jomcgi.dev`. The bosun chart holds the server's Deployment
-(`projects/bosun/chart/templates/pages.yaml`). It is off, so no agent can
-publish today ("Wiring" below).
+(`projects/bosun/chart/templates/pages.yaml`). It runs, but no turn has its
+tools, so no agent can publish today ("Wiring" below).
 
 **Who can open a file (HOME-917).** A Discord sign-in at
 `factory-auth.jomcgi.dev` puts a person in Authentik group
@@ -1108,8 +1108,8 @@ refuse a page with more than 512 elements inside each other, or with a tag of
 more than 256 attributes. After a tag in a wrong order they do not judge the
 content of a figure or a state. The lint runs before the storage call in each
 mode, for one page at a time, and an answer has at most 16 KiB of fault texts.
-Before the service is turned on, its pod needs a memory limit above 128 MiB and
-a `GOMEMLIMIT` under that limit. No page links `house-3` yet.
+The pod of the service has a memory limit of 256 MiB and a `GOMEMLIMIT` of
+200 MiB. No page links `house-3` yet.
 
 | `LINT_MODE` | A page with a fault | Answer of `put` |
 | --- | --- | --- |
@@ -1147,7 +1147,8 @@ flowchart LR
 - When the check did not run, the log line `page not checked` has the status and
   the reason. No log line has a word of the page.
 
-No chart sets the two values, because nothing deploys the gate yet.
+The service and the gate both run. The deploy values of Bosun set `LINT_MODE` and
+`GATE_MODE` to `block`, and the chart sets `GATE_URL` to the Service of the gate.
 
 ```mermaid
 flowchart LR
@@ -1365,9 +1366,10 @@ when the kubelet updates the mount, with no restart.
 
 **Wiring.** Two values in `projects/bosun/deploy/values.yaml` turn the service
 on: `pages.enabled: true`, and `pages.pools` with the key of each pool whose
-turns may call it. The service then admits the atespaces of those pools. The
-render fails if the list is empty, or if it names an unknown pool or a pool that
-is off. The egress gateway already reaches the service on 8080
+turns may call it. Both are set, for the pool `agent`. The service then admits
+the atespaces of those pools. The render fails if the list is empty, or if it
+names an unknown pool or a pool that is off. The egress gateway already reaches
+the service on 8080
 (`../../home-cluster/platform/substrate/resources/network-policy.yaml`).
 
 These values give a turn no tool. The `agent` pool also needs
