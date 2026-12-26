@@ -113,6 +113,8 @@ test("a block has the marks of the kit only when a piece reads a mark", () => {
     ["table-bars"],
     ["toggle"],
     ["actionbar"],
+    // The cross of a held answer.
+    ["units"],
   ];
   // All of them, in the order of the kit.
   for (const names of [FIXTURE, ...readers])

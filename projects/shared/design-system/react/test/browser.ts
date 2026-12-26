@@ -1,5 +1,11 @@
 // A page in headless Chromium, with the parts, the kit and the fonts.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -120,4 +126,29 @@ export async function drawingsOf(html: string, options = {}) {
   );
   await page.context().close();
   return drawings;
+}
+
+/** Keeps a picture with the outputs of the test. */
+export function keep(name: string, picture: Buffer) {
+  const out = process.env.TEST_UNDECLARED_OUTPUTS_DIR;
+  if (!out) return;
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, `${name}.png`), picture);
+}
+
+type OpenPage = Awaited<ReturnType<typeof openPage>>;
+export type Point = { x: number; y: number };
+/** Moves a finger from place to place, and `null` lifts it. */
+export async function finger(page: OpenPage, ...places: (Point | null)[]) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  for (const [i, place] of places.entries()) {
+    const down = i ? "touchMove" : "touchStart";
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: place ? down : "touchEnd",
+      touchPoints: place ? [place] : [],
+    });
+    // The browser gives the moves of a finger to the page once a frame.
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  }
 }
