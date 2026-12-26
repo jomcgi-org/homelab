@@ -1,11 +1,12 @@
 """Run secret_init.py against Secrets in memory, and check its manifest."""
 
 import base64
-import importlib.util
+import copy
 import io
+import itertools
 import json
 from pathlib import Path
-from types import SimpleNamespace
+import runpy
 from unittest import mock
 import urllib.error
 
@@ -41,6 +42,7 @@ class Api:
         self.errors = {}
         self.fixed_at = float("inf")
         self.other_writer = None
+        self.read_only = None
         self.now = 0
 
     def write(self, name, data):
@@ -59,8 +61,12 @@ class Api:
             assert body["metadata"]["labels"] == {"kept": "yes"}
             if body["metadata"]["resourceVersion"] != self.versions[name]:
                 error = 409
+            if name == self.read_only:
+                error = 403
             if not error:
                 self.write(name, body["data"])
+        if isinstance(error, OSError):
+            raise error
         if error:
             raise urllib.error.HTTPError(path, error, "", {}, io.BytesIO(b"refused"))
         self.values.update(self.data[name].values())
@@ -87,30 +93,28 @@ def run(api, monkeypatch, capsys):
     """Run the script and return the text of its exit. No output has a secret."""
     monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "api")
     monkeypatch.setenv("KUBERNETES_SERVICE_PORT", "443")
-    spec = importlib.util.spec_from_file_location(
-        "secret_init", RESOURCES / "secret_init.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    with (
-        mock.patch("builtins.open", mock.mock_open(read_data="account-token")),
-        mock.patch("ssl.create_default_context", return_value=api.context) as tls,
-    ):
-        spec.loader.exec_module(module)
     account = "/var/run/secrets/kubernetes.io/serviceaccount"
-    tls.assert_called_once_with(cafile=f"{account}/ca.crt")
-    monkeypatch.setattr(module.urllib.request, "urlopen", api.urlopen)
-    clock = SimpleNamespace(monotonic=lambda: api.now, sleep=api.sleep)
-    monkeypatch.setattr(module, "time", clock)
 
-    def main():
+    def main(*arguments):
         text = ""
-        try:
-            module.main()
-        except SystemExit as stop:
-            text = str(stop)
+        script = str(RESOURCES / "secret_init.py")
+        with (
+            mock.patch("sys.argv", [script, *arguments]),
+            mock.patch("builtins.open", mock.mock_open(read_data="account-token")),
+            mock.patch("ssl.create_default_context", return_value=api.context) as tls,
+            mock.patch("urllib.request.urlopen", api.urlopen),
+            mock.patch("time.monotonic", lambda: api.now),
+            mock.patch("time.sleep", api.sleep),
+        ):
+            try:
+                runpy.run_path(script, run_name="__main__")
+            except SystemExit as stop:
+                text = str(stop)
+        tls.assert_called_once_with(cafile=f"{account}/ca.crt")
         output = "".join(capsys.readouterr()) + text
         plain = {base64.b64decode(value).decode() for value in api.values}
-        assert not any(v in output for v in api.values | plain | {"account-token"})
+        hidden = (api.values | plain | {"account-token"}) - {""}
+        assert not any(value in output for value in hidden)
         return text
 
     return main
@@ -185,10 +189,116 @@ def test_unreadable_secret_stops_the_sync(run, api, name, error, why):
     assert api.now == (900 if name in LATE else 0)
 
 
+WRONG = {"client-secret": "cGxhY2Vob2xkZXI=", "other": "c3RhbGUtdmFsdWU="}
+
+
+def break_copies(api):
+    """What a sync of `edge` without its sync options does, for each copy."""
+    for name in COPIES:
+        api.data[name] = dict(WRONG)
+
+
+def test_schedule_corrects_the_copies_and_keeps_the_source(run, api):
+    run()
+    source, version = dict(api.data[SOURCE]), api.versions[SOURCE]
+    break_copies(api)
+    assert run("copy") == ""
+    assert_copies(api)
+    assert (api.data[SOURCE], api.versions[SOURCE]) == (source, version)
+
+
+def test_schedule_writes_nothing_when_each_copy_is_right(run, api):
+    run()
+    versions = dict(api.versions)
+    assert run("copy") == ""
+    assert api.versions == versions
+
+
+@pytest.mark.parametrize(
+    "error", [403, 404, 500, TimeoutError("late"), urllib.error.URLError("down")]
+)
+@pytest.mark.parametrize("name", COPIES)
+def test_one_bad_copy_does_not_stop_the_others(run, api, name, error):
+    run()
+    break_copies(api)
+    api.errors[name] = error
+    text = str(error) if isinstance(error, OSError) else "/".join(name)
+    assert text in run("copy")
+    assert api.now == 0
+    api.data[name] = {"client-secret": api.data[SOURCE][COPIES[name]]}
+    assert_copies(api)
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_schedule_reports_a_refused_write(run, api, name):
+    run()
+    break_copies(api)
+    api.read_only = name
+    assert f"{name[1]}: 403 refused" in run("copy")
+    assert api.data[name] == WRONG
+
+
+@pytest.mark.parametrize("error", [403, 404, 500])
+def test_schedule_reports_an_unreadable_source(run, api, error):
+    run()
+    break_copies(api)
+    api.errors[SOURCE] = error
+    assert "/".join(SOURCE) in run("copy")
+    assert all(api.data[name] == WRONG for name in COPIES)
+
+
+@pytest.mark.parametrize("number", range(1, 3 * len(COPIES) + 1))
+def test_schedule_never_writes_an_old_key_back(run, api, number):
+    run()
+    break_copies(api)
+    answer, requests = api.urlopen, itertools.count(1)
+    new = dict.fromkeys(COPIES.values(), "bmV3")
+
+    def urlopen(request, **options):
+        if next(requests) == number:
+            # The Job changes the source first, then each copy.
+            api.write(SOURCE, {**api.data[SOURCE], **new})
+            for name in COPIES:
+                api.write(name, {"client-secret": "bmV3"})
+        return answer(request, **options)
+
+    api.urlopen = urlopen
+    run("copy")
+    assert new.items() <= api.data[SOURCE].items()
+    assert_copies(api)
+
+
+@pytest.mark.parametrize("arguments", [["Copy"], ["copy", "--verbose"]])
+def test_unknown_arguments_change_nothing(run, api, arguments):
+    assert run(*arguments).startswith("unknown arguments")
+    assert set(api.versions.values()) == {1}
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_schedule_never_makes_a_key(run, api, value):
+    # The runbook removes a key to change it. The sync after that makes the new
+    # key, before Authentik starts with it. An empty key is damage.
+    run()
+    break_copies(api)
+    key = COPIES["edge", "edge-oidc-client"]
+    api.data[SOURCE] = {**api.data[SOURCE], key: value}
+    if value is None:
+        del api.data[SOURCE][key]
+    version = api.versions[SOURCE]
+    assert run("copy").startswith(f"authentik/authentik-secrets has no {key}. ")
+    assert api.versions[SOURCE] == version
+    assert api.data.pop(("edge", "edge-oidc-client")) == WRONG
+    assert all(
+        api.data[name] == {"client-secret": api.data[SOURCE][source_key]}
+        for name, source_key in COPIES.items()
+        if name in api.data
+    )
+
+
 def manifest(kind):
     docs = list(yaml.safe_load_all((RESOURCES / "secret-init.yaml").read_text()))
     # A new kind, such as a ClusterRole, needs a new test.
-    kinds = {"Secret", "ServiceAccount", "Role", "RoleBinding", "Job"}
+    kinds = {"Secret", "ServiceAccount", "Role", "RoleBinding", "Job", "CronJob"}
     assert {doc["kind"] for doc in docs} == kinds
     return [doc for doc in docs if doc["kind"] == kind]
 
@@ -235,8 +345,44 @@ def test_the_secrets_start_empty_and_keep_their_metadata():
     # would stay as the signing key.
     assert not any({"data", "stringData"} & set(doc) for doc in secrets.values())
     annotations = secrets["authentik-secrets"]["metadata"]["annotations"]
-    options = annotations["argocd.argoproj.io/sync-options"].split(",")
-    assert "Delete=false" in options
+    # `Delete=false` covers only the deletion of the Application.
+    options = annotations["argocd.argoproj.io/sync-options"]
+    assert options == "Prune=false,Delete=false"
     # Argo CD reads a Secret for its own settings only with this label.
     labels = secrets["argocd-authentik-oidc"]["metadata"]["labels"]
     assert labels == {"app.kubernetes.io/part-of": "argocd"}
+
+
+def test_schedule_runs_the_same_pod_in_copy_mode():
+    (job,), (cron,) = manifest("Job"), manifest("CronJob")
+    pod = copy.deepcopy(job["spec"]["template"])
+    pod["spec"]["containers"][0]["command"].append("copy")
+    pod["spec"]["restartPolicy"] = "Never"
+    assert cron["spec"] == {
+        "schedule": "*/10 * * * *",
+        "concurrencyPolicy": "Forbid",
+        "successfulJobsHistoryLimit": 1,
+        "failedJobsHistoryLimit": 1,
+        "jobTemplate": {
+            # A run that cannot end would stop each later run.
+            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 300, "template": pod}
+        },
+    }
+    # A hook would exist only during a sync, and a failed run is Degraded, so
+    # an earlier wave would hold the later ones.
+    assert cron["metadata"]["annotations"] == {"argocd.argoproj.io/sync-wave": "1"}
+
+
+def test_the_script_keeps_one_name():
+    # A sync prunes the ConfigMap under an old hash before it changes the
+    # CronJob. A run between the two could not start.
+    text = (RESOURCES / "kustomization.yaml").read_text()
+    (scripts,) = yaml.safe_load(text)["configMapGenerator"]
+    assert (scripts["name"], scripts["files"]) == (
+        "authentik-secret-init",
+        ["secret_init.py"],
+    )
+    assert scripts["options"] == {
+        "disableNameSuffixHash": True,
+        "annotations": {"argocd.argoproj.io/sync-wave": "-2"},
+    }

@@ -17,5 +17,8 @@ configMapGenerator:
     files:
       - secret_init.py
     options:
+      # Each run starts a new pod, so the name needs no hash. A prune takes the
+      # ConfigMap under the old hash before the CronJob changes.
+      disableNameSuffixHash: true
       annotations:
         argocd.argoproj.io/sync-wave: "-2"

@@ -1079,6 +1079,12 @@ and a failover then loses the writes since the stream stopped.
 `CNPGReplicaMissing` reports such a replica after 30 minutes. `authentik-pg`
 keeps no such record.
 
+After you restore `authentik-secrets`, restart `authentik-server` and
+`authentik-worker`. The CronJob `authentik-secret-copy` corrects the client
+secrets in the other namespaces within ten minutes. Then restart Grafana and
+sync `software-factory`: Grafana reads its copy only at start, and itsaplan gets
+its copy only from that sync.
+
 ### factory-db
 
 Install the barman-cloud plugin and its ObjectStore CRD first. Garage provisions

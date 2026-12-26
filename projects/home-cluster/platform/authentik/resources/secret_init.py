@@ -6,6 +6,9 @@ client secrets are then copied to the namespaces that present them: the edge
 Gateway's SecurityPolicy, ArgoCD, itsaplan (factory chart), Grafana, session-mesh and the
 Grimoire route's SecurityPolicy (also in the edge namespace).
 
+With the argument `copy` it only corrects copies that differ. The CronJob runs
+that, and it never adds a key or waits.
+
 Uses only the standard library and the pod's service account token.
 """
 
@@ -14,6 +17,7 @@ import json
 import os
 import secrets
 import ssl
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -125,39 +129,75 @@ def b64(value):
     return base64.b64encode(value.encode()).decode()
 
 
-def main():
+def read_source():
     namespace, name = SOURCE
     source, why = get(namespace, name)
     if source is None:
         raise SystemExit(f"{namespace}/{name} is {why}")
+    return source
+
+
+def update_copy(namespace, name, key, source_key, wait):
+    """Give one copy the value of the source, or exit with the reason."""
+    deadline = time.monotonic() + wait
+    current, why = get(namespace, name)
+    while current is None and time.monotonic() < deadline:
+        print(f"waiting for {namespace}/{name}: {why}")
+        time.sleep(10)
+        current, why = get(namespace, name)
+    if current is None:
+        raise SystemExit(f"{namespace}/{name} is {why}")
+    # Read the source last. The Job writes the source first, so a change after
+    # this read also changes the copy, and the PUT fails with a conflict.
+    data = read_source().get("data") or {}
+    if not data.get(source_key):
+        raise SystemExit(
+            f"{'/'.join(SOURCE)} has no {source_key}. If the Secret is damaged, "
+            "restore it. To change the key, remove it from the Secret, then sync "
+            "the authentik Application."
+        )
+    want = {key: data[source_key]}
+    if current.get("data") != want:
+        current["data"] = want
+        call("PUT", secret_path(namespace, name), current)
+        print(f"updated {namespace}/{name}")
+    else:
+        print(f"{namespace}/{name} current")
+
+
+def main():
+    """Add the missing keys to the source, then fill each copy."""
+    source = read_source()
     data = dict(source.get("data") or {})
     missing = [key for key in GENERATED if key not in data]
     for key in missing:
         data[key] = b64(secrets.token_urlsafe(GENERATED[key]))
     if missing:
         source["data"] = data
-        call("PUT", secret_path(namespace, name), source)
-        print(f"added {', '.join(missing)} to {namespace}/{name}")
+        call("PUT", secret_path(*SOURCE), source)
+        print(f"added {', '.join(missing)} to {'/'.join(SOURCE)}")
     else:
-        print(f"{namespace}/{name} complete")
+        print(f"{'/'.join(SOURCE)} complete")
+    for target in COPIES:
+        update_copy(*target)
 
-    for copy_ns, copy_name, copy_key, source_key, wait in COPIES:
-        want = {copy_key: data[source_key]}
-        deadline = time.monotonic() + wait
-        current, why = get(copy_ns, copy_name)
-        while current is None and time.monotonic() < deadline:
-            print(f"waiting for {copy_ns}/{copy_name}: {why}")
-            time.sleep(10)
-            current, why = get(copy_ns, copy_name)
-        if current is None:
-            raise SystemExit(f"{copy_ns}/{copy_name} is {why}")
-        if current.get("data") != want:
-            current["data"] = want
-            call("PUT", secret_path(copy_ns, copy_name), current)
-            print(f"updated {copy_ns}/{copy_name}")
-        else:
-            print(f"{copy_ns}/{copy_name} current")
+
+def correct_copies():
+    """Correct each copy. A problem with one does not stop the others."""
+    problems = []
+    for *target, _ in COPIES:
+        try:
+            update_copy(*target, wait=0)
+        except (SystemExit, OSError) as problem:
+            problems.append(str(problem))
+    if problems:
+        raise SystemExit("\n".join(problems))
 
 
 if __name__ == "__main__":
-    main()
+    if not sys.argv[1:]:
+        main()
+    elif sys.argv[1:] == ["copy"]:
+        correct_copies()
+    else:
+        raise SystemExit(f"unknown arguments: {sys.argv[1:]}")
