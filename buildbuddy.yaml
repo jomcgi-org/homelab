@@ -7,7 +7,7 @@ actions:
       # Keep static values in parity with bazel/tools/ci/runner-resources.env.
       cpu: "8"
       memory: "10GB"
-      disk: "120GB"
+      disk: "100GB"
     # Full history for chart-version and commit guards; see CI runner history.
     git_fetch_depth: 0
     # Shared two-hour ceiling; historical timeout evidence is in CI runner history.
@@ -36,6 +36,8 @@ actions:
           finish_checks() {
             rc=$?
             rm -rf /home/buildbuddy/workspace/output-base/sandbox/sandbox_stash 2>/dev/null || true
+            # Some stages leave a Docker image, and each new digest adds one.
+            timeout 2m docker system prune --all --force --volumes >/dev/null 2>&1 || true
             if [[ $rc != 0 && ${GIT_BRANCH:-} != factory-merge-preview/* ]]; then
               ./bazel/tools/ci/merge-preview.sh || true
             fi
@@ -47,7 +49,10 @@ actions:
             echo "WORKSPACE $1:"
             du -hx -d 3 /home/buildbuddy/workspace 2>/dev/null |
               sort -h | tail -25 || true
-            du -shx /var/lib/docker /usr /opt 2>/dev/null || true
+            du -hx -d 4 /home/buildbuddy/.cache 2>/dev/null | sort -h | tail -6 || true
+            # /var/lib/docker needs root, so Docker reports its own size.
+            du -shx /usr /opt 2>/dev/null || true
+            docker system df 2>/dev/null || true
           }
 
           echo "DISK pr-checks start:"; df -h /

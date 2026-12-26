@@ -254,9 +254,11 @@ They explain earlier decisions; they are not measurements of today's runner.
   snapshot transfer cost follows stored contents, not reserved capacity.
   Through 2026-08-28, cold restores accounted for 2.7 TB of 4.5 TB over six
   days (61%), with 161 restores of 15 to 20 GB. A cold VM reported 38 GB used
-  before steps. Candidate `76ac21dd` refuted #5397's download-cache hypothesis:
-  runner HOME was `/home/buildbuddy/workspace/.home`, its Bazel cache was
-  187 MB and `/var/lib/docker` was 4 KB; 19 GB was in the workspace.
+  before steps. Candidate `76ac21dd` found 19 GB in the workspace. It looked for
+  #5397's download cache in the runner's HOME, `/home/buildbuddy/workspace/.home`,
+  and found 187 MB. That was the wrong directory: Bazel expands `~` to
+  `/home/buildbuddy`. Its 4 KB for `/var/lib/docker` is what `du` reports
+  without root.
 - Candidate `9e29fc49` (#5401) measured 15 GB in `output-base/external`, 7.8 GB
   in `execroot/_main`, 6.8 GB in `sandbox/sandbox_stash`, and 30 GB in the
   workspace, unchanged between start and finish. The then-estimated benefit
@@ -285,6 +287,15 @@ They explain earlier decisions; they are not measurements of today's runner.
   base", and `affected-targets.sh` read that as no change. The fetch down to the
   merge base takes 0.5 s. It also replaces the fetch of `origin/main`, which
   added 233 MB to a new runner (HOME-2503).
+- On 2026-12-23 a runner started with 50 GB in use (#10515), and a cold restore
+  downloaded 30 to 34 GB. Bazel's repository cache in `/home/buildbuddy/.cache`
+  held 27 GB: 12 GB of downloads that were already unpacked, and 16 GB of
+  repositories, of which the workspace used about half. Docker held 5.6 GB of
+  images that no container used. CI now has no repository cache, and each run
+  ends with `docker system prune`. A deleted file stays in the snapshot, because
+  the runner does not trim its disk. Only a new snapshot key makes the snapshot
+  small again, so the reservation changed from 120 GB to 100 GB. The first full
+  run on a new disk took 7 min 45 s and ended with 25 GB in use (HOME-1780).
 
 The current shared interfaces preserve caller base resolution. Workflow stage 1
 fetches once and freezes a merge-base SHA, then passes it to `ratchets.sh base

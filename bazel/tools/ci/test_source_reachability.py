@@ -84,6 +84,7 @@ def bazel_test_roots(repo: Path) -> tuple[str, ...]:
         [
             "bazel",
             "query",
+            "--config=ci",
             "--noshow_progress",
             "--ui_event_filters=-info",
             "--noimplicit_deps",
@@ -103,6 +104,7 @@ def bazel_source_graph(repo: Path) -> str:
         [
             "bazel",
             "query",
+            "--config=ci",
             "--noshow_progress",
             "--ui_event_filters=-info",
             "--noimplicit_deps",
