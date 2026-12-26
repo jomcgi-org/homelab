@@ -413,7 +413,7 @@ func TestTheToolsAskForNoPlace(t *testing.T) {
 	for _, words := range []string{"so give no ID", "With private true, only Joe can open it", "keeps each new file private by itself",
 		"stays open to them, and cannot be listed or deleted from the channel now",
 		"private true makes a new private file", "To make a public file private", "A thread is its own place",
-		"To share a private file, give the URL that put returned"} {
+		"Share links for people outside the server are off: do not write a share block, and say that they are off when someone asks."} {
 		if !strings.Contains(instructions, words) {
 			t.Errorf("the instructions do not say %q", words)
 		}
