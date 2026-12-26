@@ -59,6 +59,9 @@ spec:
             {{- end }}
             - {{ printf "--human-admin-zones=%s" .Values.humanAdminZones | quote }}
             - {{ printf "--template-map=%s" (.Values.templateMap | toJson) | quote }}
+            {{- with .Values.egressPolicyMap }}
+            - {{ printf "--egress-policy-map=%s" (toJson .) | quote }}
+            {{- end }}
           ports:
             - name: grpc
               containerPort: {{ .Values.service.port }}

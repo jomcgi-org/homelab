@@ -57,6 +57,7 @@ resources:
   - ../../personal-mcp/deploy # Cluster-internal read-only Home Assistant MCP; staged with zero replicas and zero external ingress
   - ../../roam/broker/deploy # Isolated cluster-internal OpenRouter model broker for Pi Roam
   - ../../roam/deploy # Isolated Stage R1 Pi Roam host at roam.jomcgi.dev behind Authentik admins-only sign-in
+  - ../../live-app/deploy # Worker pool of the live-app actors behind session-mesh
   - ../../session-mesh/deploy # Live session mesh control plane, ate-bridge, broker-meter, and Envoy ingress wedge (Stages 1-3 live)
   - ../../grimoire/data
   - ../../grimoire/corpus/deploy # Corpus read API chart; renders nothing until its values turn it on

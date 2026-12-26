@@ -19,6 +19,18 @@ spec:
         - ports:
             - port: {{ .Values.service.targetPort | quote }}
               protocol: TCP
+    {{- if .Values.actorAuth.enabled }}
+    # Actor traffic arrives from the Substrate egress gateway, which writes the
+    # actor JWT. It cannot reach Roam's listener.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: {{ .Values.substrate.egressAppLabel }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.actorAuth.port | quote }}
+              protocol: TCP
+    {{- end }}
   egress:
     - toFQDNs:
         - matchName: openrouter.ai
@@ -34,6 +46,17 @@ spec:
       toPorts:
         - ports:
             - port: {{ .Values.sessionMesh.port | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- if .Values.actorAuth.enabled }}
+    # The signing keys of the actor JWT issuer.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: {{ .Values.substrate.idpAppLabel }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.substrate.idpPort | quote }}
               protocol: TCP
     {{- end }}
 {{- end }}

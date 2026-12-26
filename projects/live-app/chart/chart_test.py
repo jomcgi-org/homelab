@@ -21,7 +21,7 @@ _POOL = "live-apps"
 _NAMESPACE = "live-apps"
 
 
-def _render(*sets: str) -> list[dict[str, Any]]:
+def _render(*sets: str, values: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     argv = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
@@ -32,7 +32,15 @@ def _render(*sets: str) -> list[dict[str, Any]]:
     ]
     for item in sets:
         argv += ["--set", item]
-    out = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+    if values is not None:
+        argv += ["--values", "-"]
+    out = subprocess.run(
+        argv,
+        capture_output=True,
+        text=True,
+        check=True,
+        input=yaml.safe_dump(values or {}),
+    ).stdout
     return [doc for doc in yaml.safe_load_all(out) if doc]
 
 
@@ -75,7 +83,7 @@ def test_worker_pool_is_systrap_on_agent_nodes_without_an_api_token(docs) -> Non
 
     pool = docs["WorkerPool"]
     assert pool["apiVersion"] == "ate.dev/v1"
-    # The workerSelector of live-app-r1 matches these two labels.
+    # The workerSelector of live-app-r2 matches these two labels.
     labels = pool["metadata"]["labels"]
     assert labels["ate.dev/worker-pool-name"] == _POOL
     assert labels["ate.dev/worker-pool-namespace"] == _NAMESPACE
@@ -186,3 +194,14 @@ def test_application_leaves_the_replica_count_to_the_hpa(docs) -> None:
     # The chart owns the Namespace and its labels.
     assert "CreateNamespace=true" not in options
     assert "managedNamespaceMetadata" not in spec["syncPolicy"]
+
+
+def test_application_keeps_one_warm_worker(docs) -> None:
+    # No wake raises the demand of the pool, so an empty pool would stay empty.
+    app = yaml.safe_load(_APPLICATION_YAML.read_text())
+    values = app["spec"]["source"]["helm"]["valuesObject"]
+    assert values == {"pool": {"minReplicas": 1}}
+    rendered = {doc["kind"]: doc for doc in _render(values=values)}
+    assert rendered["HorizontalPodAutoscaler"]["spec"]["minReplicas"] == 1
+    changed = {kind for kind in docs if rendered[kind] != docs[kind]}
+    assert changed == {"HorizontalPodAutoscaler"}

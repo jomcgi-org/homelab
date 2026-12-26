@@ -31,6 +31,7 @@ zoneMap:
   factory-discord-agent: discord_guild
   discord-explorer: discord_guild
   factory-intsec: intsec
+  live-apps: coder
 serviceCallers:
   enabled: true
   tokenAudience: "session-mesh-service"
@@ -39,7 +40,45 @@ serviceCallers:
   callers:
     factory/factory-broker: llm_broker
     roam-broker/roam-broker: roam_ui
-templateMap: {}
+# The template that EnsureActor uses for a new `<zone>/<name>` actor. A live app
+# is the only kind of actor that the mesh creates (projects/live-app).
+templateMap:
+  coder:
+    atespace: live-apps
+    name: live-app-r2
+# The egress policy (protojson ateapi.EgressPolicy) that EnsureActor gives an
+# actor before it runs. The gateway writes each actor JWT, so the actor holds
+# no credential. Substrate compares the full hostname, so each service has both
+# of its names.
+egressPolicyMap:
+  coder:
+    rules:
+      - http:
+          hostnames:
+            - session-mesh-session-mesh.session-mesh.svc.cluster.local
+            - session-mesh-session-mesh.session-mesh.svc
+          ports:
+            numbers: [4000]
+          effects:
+            replaceHeaders:
+              - header: x-mesh-authorization
+                prefix: "Bearer "
+                actorJwt:
+                  audiences: [session-mesh]
+                  expirationSeconds: 900
+      - http:
+          hostnames:
+            - roam-broker.roam-broker.svc.cluster.local
+            - roam-broker.roam-broker.svc
+          ports:
+            numbers: [8081]
+          effects:
+            replaceHeaders:
+              - header: authorization
+                prefix: "Bearer "
+                actorJwt:
+                  audiences: [roam-broker]
+                  expirationSeconds: 900
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 65532

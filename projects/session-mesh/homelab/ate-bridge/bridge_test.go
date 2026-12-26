@@ -16,6 +16,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -62,6 +64,68 @@ type fakeControl struct {
 	resumeResult *ateapi.Actor
 	creates      int
 	resumeGate   <-chan struct{}
+	createState  ateapi.ActorState // state of a created actor; default SUSPENDED
+	listErrs     map[string]error  // by atespace
+	policies     map[string]*ateapi.EgressPolicy
+	policyErr    error
+	calls        []string // policy writes and resumes, in order
+}
+
+// The policy methods follow ATE: create refuses a second policy, and update
+// needs the stored UID and version.
+func (f *fakeControl) CreateActorEgressPolicy(_ context.Context, req *ateapi.CreateActorEgressPolicyRequest) (*ateapi.EgressPolicy, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.policyErr != nil {
+		return nil, f.policyErr
+	}
+	if _, err := f.find(req.Actor); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, "parent Actor does not exist")
+	}
+	m := req.GetEgressPolicy().GetMetadata()
+	if m.GetAtespace() != req.Actor.Atespace || m.GetName() != "default" {
+		return nil, status.Error(codes.InvalidArgument, "bad policy metadata")
+	}
+	if f.policies[req.Actor.Name] != nil {
+		return nil, status.Error(codes.AlreadyExists, "EgressPolicy already exists")
+	}
+	p := proto.CloneOf(req.EgressPolicy)
+	p.Metadata.Uid, p.Metadata.Version = "policy-uid", 1
+	if f.policies == nil {
+		f.policies = map[string]*ateapi.EgressPolicy{}
+	}
+	f.policies[req.Actor.Name] = p
+	f.calls = append(f.calls, "create-policy")
+	return proto.CloneOf(p), nil
+}
+
+func (f *fakeControl) GetActorEgressPolicy(_ context.Context, req *ateapi.GetActorEgressPolicyRequest) (*ateapi.EgressPolicy, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.policies[req.Actor.GetName()]
+	if p == nil || req.Name != "default" {
+		return nil, status.Error(codes.NotFound, "no policy")
+	}
+	return proto.CloneOf(p), nil
+}
+
+func (f *fakeControl) UpdateActorEgressPolicy(_ context.Context, req *ateapi.UpdateActorEgressPolicyRequest) (*ateapi.EgressPolicy, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, m := f.policies[req.Actor.GetName()], req.GetEgressPolicy().GetMetadata()
+	if p == nil {
+		return nil, status.Error(codes.NotFound, "no policy")
+	}
+	if m.GetUid() == "" || m.GetVersion() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "EgressPolicy UID and version are required")
+	}
+	if m.Uid != p.Metadata.Uid || m.Version != p.Metadata.Version {
+		return nil, status.Error(codes.Aborted, "EgressPolicy version conflict")
+	}
+	p.Rules = proto.CloneOf(req.EgressPolicy).Rules
+	p.Metadata.Version++
+	f.calls = append(f.calls, "update-policy")
+	return proto.CloneOf(p), nil
 }
 
 func (f *fakeControl) find(ref *ateapi.ObjectRef) (*ateapi.Actor, error) {
@@ -85,6 +149,9 @@ func (f *fakeControl) GetActor(_ context.Context, req *ateapi.GetActorRequest) (
 func (f *fakeControl) ListActors(_ context.Context, req *ateapi.ListActorsRequest) (*ateapi.ListActorsResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.listErrs[req.Atespace]; err != nil {
+		return nil, err
+	}
 	// Exercise pagination even with just one actor.
 	if req.GetOptions().GetPageToken() == "" {
 		return &ateapi.ListActorsResponse{NextPageToken: "last"}, nil
@@ -123,6 +190,7 @@ func (f *fakeControl) SuspendActor(_ context.Context, req *ateapi.SuspendActorRe
 func (f *fakeControl) ResumeActor(ctx context.Context, req *ateapi.ResumeActorRequest) (*ateapi.ResumeActorResponse, error) {
 	f.mu.Lock()
 	f.resumes++
+	f.calls = append(f.calls, "resume")
 	gate := f.resumeGate
 	f.mu.Unlock()
 	if gate != nil {
@@ -164,6 +232,9 @@ func (f *fakeControl) CreateActor(_ context.Context, req *ateapi.CreateActorRequ
 	}
 	m.Uid, m.Version = "assigned-by-ate", 1
 	a.Status = &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_SUSPENDED}
+	if f.createState != ateapi.ActorState_ACTOR_STATE_UNSPECIFIED {
+		a.Status.State = f.createState
+	}
 	f.actors[m.Name] = a
 	return proto.Clone(a).(*ateapi.Actor), nil
 }
@@ -514,6 +585,262 @@ func TestEnsureActorCreatesFromTemplate(t *testing.T) {
 	defer f.mu.Unlock()
 	if f.creates != 1 || f.resumes != 1 {
 		t.Fatalf("got %d creates and %d resumes", f.creates, f.resumes)
+	}
+}
+
+const testPolicyMap = `{"coder":{"rules":[{"http":{
+	"hostnames":["roam-broker.roam-broker.svc"],"ports":{"numbers":[8081]},
+	"effects":{"replaceHeaders":[{"header":"authorization","prefix":"Bearer ",
+		"actorJwt":{"audiences":["roam-broker"],"expirationSeconds":900}}]}}}]}}`
+
+func TestParseEgressPolicyMap(t *testing.T) {
+	got, err := parseEgressPolicyMap(testPolicyMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &ateapi.EgressPolicy{Rules: []*ateapi.EgressRule{{Http: &ateapi.HttpRule{
+		Hostnames: []string{"roam-broker.roam-broker.svc"},
+		Ports:     &ateapi.Ports{Numbers: []int32{8081}},
+		Effects: &ateapi.HttpRuleEffects{ReplaceHeaders: []*ateapi.CredentialHeader{{
+			Header: "authorization", Prefix: "Bearer ",
+			ActorJwt: &ateapi.ActorJwtSource{Audiences: []string{"roam-broker"}, ExpirationSeconds: 900},
+		}}},
+	}}}}
+	if len(got) != 1 || !proto.Equal(got["coder"], want) {
+		t.Fatalf("parsed %v", got)
+	}
+	if got, err := parseEgressPolicyMap("{}"); err != nil || len(got) != 0 {
+		t.Fatalf("empty map: %v, %v", got, err)
+	}
+	for _, raw := range []string{"", "[]", `{"coder":null}`, `{"coder":[]}`, `{"coder":{"rulez":[]}}`} {
+		if _, err := parseEgressPolicyMap(raw); err == nil {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+}
+
+func TestEgressPolicyMapNeedsATemplateAndRules(t *testing.T) {
+	base, _ := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	policies, err := parseEgressPolicyMap(testPolicyMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := policies["coder"]
+	for name, tc := range map[string]struct {
+		zones map[string]*ateapi.EgressPolicy
+		ok    bool
+	}{
+		"template zone": {map[string]*ateapi.EgressPolicy{"coder": valid}, true},
+		"unknown zone":  {map[string]*ateapi.EgressPolicy{"other": valid}, false},
+		"no template":   {map[string]*ateapi.EgressPolicy{"reviewer": valid}, false},
+		"empty zone":    {map[string]*ateapi.EgressPolicy{"": valid}, false},
+		"no rules":      {map[string]*ateapi.EgressPolicy{"coder": {}}, false},
+		"no policy":     {map[string]*ateapi.EgressPolicy{"coder": nil}, false},
+	} {
+		cfg := base.cfg
+		cfg.ZoneMap = map[string]string{"dev": "coder", "review": "reviewer"}
+		cfg.EgressPolicyMap = tc.zones
+		if _, err := newBridge(cfg, base.control, base.verifier); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestEnsureActorSetsTheEgressPolicyBeforeResume(t *testing.T) {
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	policies, err := parseEgressPolicyMap(testPolicyMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.cfg.EgressPolicyMap = policies
+	ensure := func(id string, want ...string) {
+		t.Helper()
+		f.mu.Lock()
+		f.calls = nil
+		f.mu.Unlock()
+		_, err := b.EnsureActor(t.Context(), &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: id})
+		requireCode(t, err, codes.OK)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if !slices.Equal(f.calls, want) {
+			t.Fatalf("ensure %s: calls %v, want %v", id, f.calls, want)
+		}
+	}
+	ensure("coder/new", "create-policy", "resume")
+	// The same rules need no write.
+	ensure("coder/new")
+
+	changed, err := parseEgressPolicyMap(strings.ReplaceAll(testPolicyMap, "8081", "8082"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.cfg.EgressPolicyMap = changed
+	f.mu.Lock()
+	f.actors["new"].Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDED
+	f.mu.Unlock()
+	ensure("coder/new", "update-policy", "resume")
+	f.mu.Lock()
+	if got := f.policies["new"].Rules; !proto.Equal(got[0], changed["coder"].Rules[0]) {
+		t.Errorf("stored rules: %v", got)
+	}
+	f.mu.Unlock()
+
+	// An actor in the template atespace gets its policy on both qualified and
+	// bare-UID EnsureActor. Another atespace in the same zone is left alone.
+	ensure("coder/worker", "create-policy")
+	f.mu.Lock()
+	delete(f.policies, "worker")
+	f.mu.Unlock()
+	ensure("u1", "create-policy")
+
+	b.cfg.ZoneMap["factory-r-homelab"] = "coder"
+	f.mu.Lock()
+	f.actors["factory-actor"] = &ateapi.Actor{
+		Metadata: &ateapi.ResourceMetadata{Atespace: "factory-r-homelab", Name: "factory-actor", Uid: "u-factory", Version: 1},
+		Status:   &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_SUSPENDED},
+	}
+	f.mu.Unlock()
+	ensure("u-factory", "resume")
+}
+
+func TestWakeReconcilesEgressPolicyBeforeResume(t *testing.T) {
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	policies, err := parseEgressPolicyMap(testPolicyMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.cfg.EgressPolicyMap = policies
+
+	// A failed initial creation leaves a suspended actor without a policy.
+	f.mu.Lock()
+	f.policyErr = status.Error(codes.PermissionDenied, "denied")
+	f.mu.Unlock()
+	_, err = b.EnsureActor(t.Context(), &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: "coder/new"})
+	requireCode(t, err, codes.PermissionDenied)
+
+	// Wake must not resume while policy creation still fails.
+	f.mu.Lock()
+	uid := f.actors["new"].Metadata.Uid
+	f.calls = nil
+	f.mu.Unlock()
+	wakeReq := &meshv1.WakeRequest{TenantId: "homelab", ActorUid: uid, ActivationId: "v1"}
+	_, err = b.Wake(t.Context(), wakeReq)
+	requireCode(t, err, codes.PermissionDenied)
+	f.mu.Lock()
+	if f.resumes != 0 {
+		f.mu.Unlock()
+		t.Fatal("Wake resumed an actor whose egress policy failed")
+	}
+	// Once policy creation succeeds, concurrent Wake calls deduplicate and
+	// reconcile the policy before resuming once.
+	f.policyErr = nil
+	f.calls = nil
+	f.mu.Unlock()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := b.Wake(t.Context(), wakeReq)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		requireCode(t, err, codes.OK)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Equal(f.calls, []string{"create-policy", "resume"}) || f.resumes != 1 {
+		t.Fatalf("calls %v resumes %d", f.calls, f.resumes)
+	}
+}
+
+func TestEnsureActorSetsTheEgressPolicyOfAnActorCreatedActive(t *testing.T) {
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	policies, err := parseEgressPolicyMap(testPolicyMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.cfg.EgressPolicyMap = policies
+	f.mu.Lock()
+	f.createState = ateapi.ActorState_ACTOR_STATE_RUNNING
+	f.mu.Unlock()
+	_, err = b.EnsureActor(t.Context(), &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: "coder/new"})
+	requireCode(t, err, codes.OK)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Equal(f.calls, []string{"create-policy"}) {
+		t.Fatalf("calls %v", f.calls)
+	}
+}
+
+func TestEnsureActorDoesNotResumeWithoutItsEgressPolicy(t *testing.T) {
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	policies, err := parseEgressPolicyMap(testPolicyMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.cfg.EgressPolicyMap = policies
+	f.mu.Lock()
+	f.policyErr = status.Error(codes.PermissionDenied, "not an editor")
+	f.mu.Unlock()
+	_, err = b.EnsureActor(t.Context(), &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: "coder/new"})
+	requireCode(t, err, codes.PermissionDenied)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.resumes != 0 {
+		t.Fatal("resumed an actor without its egress policy")
+	}
+}
+
+func TestLookupRouteMapsHexToTheActorUUID(t *testing.T) {
+	const uid = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	const hex = "0f8fad5bd9cb469fa16570867728950e"
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	f.mu.Lock()
+	f.actors["worker"].Metadata.Uid = uid
+	f.mu.Unlock()
+	for _, id := range []string{hex, uid} {
+		route, err := b.LookupRoute(t.Context(), &meshv1.LookupRouteRequest{TenantId: "homelab", RouteId: id})
+		if err != nil || route.GetActorUid() != uid {
+			t.Fatalf("route %q: %v, %v", id, route, err)
+		}
+	}
+	for _, id := range []string{"", "u1", uid, strings.ToUpper(hex), hex[1:], hex + "0", "g" + hex[1:], hex + "\n"} {
+		if got := actorUIDFromRoute(id); got != id {
+			t.Errorf("changed %q to %q", id, got)
+		}
+	}
+}
+
+func TestLookupContinuesPastAFailedAtespace(t *testing.T) {
+	denied := status.Error(codes.PermissionDenied, "no access")
+	missing := status.Error(codes.NotFound, "no atespace")
+	down := status.Error(codes.Unavailable, "down")
+	for name, tc := range map[string]struct {
+		id   string
+		errs map[string]error
+		want codes.Code
+	}{
+		"denied and missing before a match": {"u1", map[string]error{"a": denied, "b": missing}, codes.OK},
+		"unavailable before a match":        {"u1", map[string]error{"a": down}, codes.OK},
+		"unavailable and no match":          {"u2", map[string]error{"b": down, "z": denied}, codes.Unavailable},
+		"denied, missing and no match":      {"u2", map[string]error{"a": denied, "b": missing}, codes.NotFound},
+		"all empty":                         {"u2", nil, codes.NotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+			b.cfg.ZoneMap = map[string]string{"a": "coder", "b": "coder", "dev": "coder", "z": "coder"}
+			f.mu.Lock()
+			f.listErrs = tc.errs
+			f.mu.Unlock()
+			_, err := b.LookupRoute(t.Context(), &meshv1.LookupRouteRequest{TenantId: "homelab", RouteId: tc.id})
+			requireCode(t, err, tc.want)
+		})
 	}
 }
 

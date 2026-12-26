@@ -17,3 +17,9 @@ spec:
       port: {{ .Values.service.port }}
       targetPort: http
       protocol: TCP
+    {{- if .Values.actorAuth.enabled }}
+    - name: actor-http
+      port: {{ .Values.actorAuth.port }}
+      targetPort: actor-http
+      protocol: TCP
+    {{- end }}

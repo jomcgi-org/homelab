@@ -193,6 +193,7 @@ func main() {
 	kubeBearerFile := flag.String("kube-bearer-file", "", "mounted bearer token file used to call Kubernetes TokenReview")
 	admins := flag.String("human-admin-zones", "human_operator", "comma-separated human-only policy zones")
 	templates := flag.String("template-map", "{}", "JSON object mapping zones to ATE template references")
+	egressPolicies := flag.String("egress-policy-map", "{}", "JSON object mapping zones to the protojson ATE EgressPolicy of their new actors")
 	flag.Parse()
 	if *authToken == "" {
 		*authToken = os.Getenv("MESH_ADAPTER_AUTH_TOKEN")
@@ -212,6 +213,11 @@ func main() {
 	if err := json.Unmarshal([]byte(*templates), &cfg.TemplateMap); err != nil {
 		log.Fatalf("invalid --template-map: %v", err)
 	}
+	policies, err := parseEgressPolicyMap(*egressPolicies)
+	if err != nil {
+		log.Fatalf("invalid --egress-policy-map: %v", err)
+	}
+	cfg.EgressPolicyMap = policies
 	server, err := newRPCServer(*tlsCert, *tlsKey, *tlsCA, *authToken)
 	if err != nil {
 		log.Fatal(err)
