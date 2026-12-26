@@ -60,7 +60,8 @@ def test_admission_policies_fail_closed_and_are_kept(docs):
         binding = docs["ValidatingAdmissionPolicyBinding", name]
         for doc in (policy, binding):
             annotations = doc["metadata"]["annotations"]
-            assert "Delete=false" in annotations["argocd.argoproj.io/sync-options"]
+            options = annotations["argocd.argoproj.io/sync-options"]
+            assert options == "Prune=false,Delete=false"
             assert int(annotations["argocd.argoproj.io/sync-wave"]) < 0
         spec = policy["spec"]
         assert spec["failurePolicy"] == "Fail"

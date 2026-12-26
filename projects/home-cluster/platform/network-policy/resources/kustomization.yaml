@@ -11,3 +11,16 @@ resources:
   - kube-system.yaml
   - onepassword.yaml
   - argocd.yaml
+
+# Argo CD keeps default-deny when Git drops it (baseline.yaml). A sync from Git
+# then also needs the grants below, or nothing can repair the cluster. To retire
+# one of these policies, see "Kept object that left the chart" in
+# docs/runbooks/argocd-outofsync.md.
+patches:
+  - target:
+      kind: CiliumNetworkPolicy
+      name: argocd|redis-clients|repo-server-clients|repo-server-sources|coredns
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
