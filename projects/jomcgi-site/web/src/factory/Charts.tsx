@@ -31,7 +31,7 @@ export function BurnUp({
   const id = useId();
   const headline = scopeSentence(points);
   return (
-    <figure className="chart burn-up" aria-labelledby={id}>
+    <figure className="dashboard-chart burn-up" aria-labelledby={id}>
       <figcaption id={id}>
         <VisuallyHidden>{title}</VisuallyHidden>
       </figcaption>

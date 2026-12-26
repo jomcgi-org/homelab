@@ -178,14 +178,14 @@
 }
 
 /* Page lead */
-.factory .lead {
+.factory .factory-lead {
   margin-block: 0 2.5rem;
 }
-.factory .trail + .lead,
-.factory .context + .lead {
+.factory .trail + .factory-lead,
+.factory .context + .factory-lead {
   margin-top: 0.5rem;
 }
-.factory .lead h1 {
+.factory .factory-lead h1 {
   margin-block: 0.25rem 0.75rem;
 }
 /* A page that names a view: its title is the smallest title size. */
@@ -272,7 +272,7 @@
   margin: 0;
   color: var(--color-text-secondary);
 }
-.factory .lead .link-rows {
+.factory .factory-lead .link-rows {
   margin-top: 1rem;
 }
 /* The word of a state is ink, and the sentence beside it stays quiet. */
@@ -290,7 +290,7 @@
 .factory .definition {
   max-width: 42rem;
 }
-.factory .lead .progress {
+.factory .factory-lead .progress {
   max-width: 32rem;
   margin-top: 1.25rem;
 }
@@ -331,7 +331,7 @@
   gap: 0.4rem;
 }
 
-.factory .lead code {
+.factory .factory-lead code {
   font: 0.875em var(--font-family-code);
   background: var(--color-background-muted);
   padding: 0.1em 0.35em;
@@ -342,14 +342,14 @@
 .factory #factory-content > section {
   margin-block: 3rem;
 }
-.factory .section-head,
+.factory .factory-section-head,
 .factory .section-band {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.25rem 0.6rem;
 }
-.factory .section-head {
+.factory .factory-section-head {
   margin-bottom: 1rem;
 }
 .factory .count {
@@ -593,20 +593,20 @@
 }
 /* Measures: the name, the sentence and its basis on the left, the evidence
  * on the right. */
-.factory .chart {
+.factory .dashboard-chart {
   margin: 0;
 }
-.factory .measures .chart {
+.factory .measures .dashboard-chart {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   grid-template-rows: auto auto 1fr;
   column-gap: 2rem;
   padding: 1.5rem 1.25rem 0.75rem;
 }
-.factory .measures .chart + .chart {
+.factory .measures .dashboard-chart + .dashboard-chart {
   border-top: 1px solid var(--color-border);
 }
-.factory .measures .chart > * {
+.factory .measures .dashboard-chart > * {
   grid-column: 1;
 }
 .factory .measures .dashboard-chart-plot,
@@ -1333,7 +1333,7 @@
     gap: 0 1.5rem;
   }
   .factory .chapter,
-  .factory .measures .chart,
+  .factory .measures .dashboard-chart,
   .factory .turn {
     grid-template-columns: minmax(0, 1fr);
     padding-inline: 1rem;
@@ -1350,7 +1350,7 @@
     grid-column: 2;
     grid-row: 1;
   }
-  .factory .measures .chart > * {
+  .factory .measures .dashboard-chart > * {
     grid-row: auto;
   }
   .factory .measures .dashboard-chart-plot,

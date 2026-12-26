@@ -403,7 +403,7 @@ export function FactoryPage() {
             </ActionsContext.Provider>
           ) : (
             <>
-              <header className="lead page-lead">
+              <header className="factory-lead page-lead">
                 <Heading level={1}>Factory</Heading>
                 <p className="facts">
                   A software factory: coding agents take each issue from its

@@ -50,7 +50,7 @@ export function DashboardChart({
   const top = maximum ?? Math.max(1, ...points.map(({ value }) => value ?? 0));
 
   return (
-    <figure className="chart" aria-labelledby={id}>
+    <figure className="dashboard-chart" aria-labelledby={id}>
       {/* The sentence names what the chart measures. The title stays as
        * the figure's name for assistive technology. */}
       <figcaption id={id}>
