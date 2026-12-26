@@ -190,24 +190,31 @@ flowchart LR
   M --> B["PostSync bootstrap writes the key Secret"]
   M --> S["Storyboard CronJob uses the new image"]
   C --> R[storyboard_prose_messages ready]
-  S -->|key absent| K["Cycle logs a warning and publishes nothing"]
-  S -->|view absent| N["Cycle fails and publishes nothing"]
+  S -->|key or view absent| N["Cycle fails and publishes nothing"]
   S -->|key and view present| P[Cycle publishes]
   R --> P
   B --> P
 ```
 
-1. The publisher reads the views in schema `public` of `factory_connector` and
-   has no other source. A second source needs its own connection. A new
-   publisher cycle that starts before a migration applies fails with the
-   database error, which names the missing view or column. It writes nothing,
-   and the last manifest stays. The next cycle after the migration publishes.
-   `storyboard_run_usage` is necessary only while `PUBLISH_USAGE_STATS` is on.
-2. A cycle that starts before the bootstrap writes the key logs
-   `itsaplan key not bootstrapped yet; skipping this cycle` and exits 0.
-   The chart marks the key reference `optional`, so the pod starts without
-   it. The last manifest stays. The next cycle after the bootstrap
-   publishes.
+The publisher reads the views in schema `public` of `factory_connector` and has
+no other source. A second source needs its own connection. A cycle that finds
+nothing to read fails. It writes nothing, and the last manifest stays:
+
+| Error | Cause |
+| --- | --- |
+| `ITSAPLAN_KEY is empty` | The cycle started before the bootstrap wrote the key. The chart marks the key reference `optional`, so the pod starts without it. |
+| A database error that names a view or a column | The cycle started before a migration applied. `storyboard_run_usage` is necessary only while `PUBLISH_USAGE_STATS` is on. |
+| `the board has no issue of project HOME` | itsaplan gives an empty board, issues of other projects only, or archived issues only. |
+| `storyboard_delivery has no row of a public issue of project HOME` | The view is empty, or its rows belong to no issue that the publish rule allows. |
+
+The first cycle after the fault publishes again. The alert
+`CronJobNotSucceeding` fires when no cycle succeeds for about two hours. On a
+first install, that time starts when the CronJob is created.
+
+An archive of every issue does not empty the story. The labels can: when they
+hold back each issue that is not archived, the cycle publishes a story without
+an issue. To withdraw an issue, use a label
+([steps](#withdraw-a-published-issue)).
 
 To roll back the publisher, lower `targetRevision` in
 `deploy/application.yaml` to an earlier pin whose publisher works with the

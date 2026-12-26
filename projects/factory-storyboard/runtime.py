@@ -107,7 +107,7 @@ def documents(
     review_detail=False,
     usage_stats=False,
 ):
-    """Return the snapshot documents. A missing view or column fails the cycle.
+    """Return the snapshot documents. A source with nothing to read raises.
 
     review_detail adds PR titles and review findings. usage_stats adds the
     token metrics of the coder runs. The site's schema must accept these
@@ -117,18 +117,29 @@ def documents(
     labels = {entry["id"]: entry["name"] for entry in project["labels"]}
     users = [entry["userId"] for entry in project["assignees"]]
     goal_id = key.lower()
-    eligible = []
-    for item in sorted(board, key=lambda row: row["identifier"]):
-        if item["projectId"] != project["project"]["id"] or item.get("archivedAt"):
-            continue
-        # The publish rule (publishrule/rule.json) runs here on the board's
-        # live labels, before any connector read, so a newly labelled issue
-        # stops publishing on the next cycle. A board outside the rule's
-        # projects publishes nothing.
-        if not public_issue(
+    # A read that finds no issue would withdraw every issue from the site. It
+    # fails the cycle, and the last manifest stays. Only the labels can empty
+    # the story: an archive of every issue also ends here.
+    ours = [
+        item
+        for item in sorted(board, key=lambda row: row["identifier"])
+        if item["projectId"] == project["project"]["id"] and not item.get("archivedAt")
+    ]
+    if not ours:
+        raise RuntimeError(f"the board has no issue of project {key}")
+    # The publish rule (publishrule/rule.json) runs here on the board's live
+    # labels, before the reads of an issue, so a newly labelled issue stops
+    # publishing on the next cycle. A board outside the rule's projects
+    # publishes nothing.
+    allowed = [
+        item
+        for item in ours
+        if public_issue(
             {"project": key, "labels": [labels[i] for i in item["labelIds"]]}
-        ):
-            continue
+        )
+    ]
+    eligible = []
+    for item in allowed:
         row = delivery(cursor, key, item["id"])
         if not row:
             continue
@@ -141,6 +152,10 @@ def documents(
             row = dict(row, runs=run_usage(cursor, key, item["id"]))
         eligible.append(
             (item, row, session_messages(cursor, key, item["id"]), prs, verdicts)
+        )
+    if allowed and not eligible:
+        raise RuntimeError(
+            f"storyboard_delivery has no row of a public issue of project {key}"
         )
     # One scan covers every title, description, PR title and review text.
     # Each issue's texts start at its offset: title, description, then the
@@ -374,9 +389,8 @@ def main():
     logging.basicConfig(format="%(levelname)s %(message)s")
     if not os.environ.get("ITSAPLAN_KEY"):
         # The factory chart's PostSync bootstrap writes the key Secret. A
-        # cycle that runs first publishes nothing and keeps the last manifest.
-        LOG.warning("itsaplan key not bootstrapped yet; skipping this cycle")
-        return
+        # cycle that runs first fails and keeps the last manifest.
+        raise RuntimeError("ITSAPLAN_KEY is empty: the bootstrap has not written it")
     import boto3
     import psycopg
     from psycopg.rows import dict_row
