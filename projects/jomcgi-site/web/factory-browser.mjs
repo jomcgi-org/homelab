@@ -1,7 +1,8 @@
 // The marks of the states and the ring of the search field on the built Factory
 // pages, in Chromium (HOME-2680). The size, the colour and the draw of the
 // charts of Metrics (HOME-2710), and of the overview and a project page
-// (HOME-2712), with three invented snapshots.
+// (HOME-2712), with three invented snapshots. The first HTML of each kind of
+// address, whose head stands still until the data is there (HOME-2769).
 // CI target :factory_browser_test.
 // Usage: node factory-browser.mjs <dist> <folder of the factory fixtures>
 import assert from "node:assert/strict";
@@ -939,4 +940,93 @@ test("the text of the overview and of a project is 14 px or more, in each age", 
           );
           assert.deepEqual(small, [], `${variant} ${path} ${width}`);
         });
+});
+
+/** An address of each kind, and the title of the waiting form before and after
+ * the script reads the address. The panel of a transcript is above its title on
+ * a phone and has a row for its turns, so that title has its place only with the
+ * data. */
+const KINDS = [
+  ["/factory", "Factory", "Factory"],
+  ["/factory/work", "Work in progress", "Work in progress"],
+  ["/factory/metrics", "Metrics", "Metrics"],
+  // A long name of a project that the page does not know adds a line on a phone.
+  ["/factory/goals/quiet-shelf", "Project", "Project"],
+  ["/factory/issues/DEMO-104", "Issue", "DEMO-104"],
+  ["/factory/sessions/demo-build", "Session", "Session"],
+];
+/** The words and the top of the first heading, when the fonts are there. */
+const headOf = (page) =>
+  page.evaluate(async () => {
+    await document.fonts.ready;
+    const heading = document.querySelector("#factory-content h1");
+    return {
+      title: heading.textContent,
+      top: heading.getBoundingClientRect().top,
+    };
+  });
+
+test("each address has the first HTML of its own page, and its head stands still", async () => {
+  const { port } = server.address();
+  for (const width of [390, 1360])
+    for (const [path, first, waiting] of KINDS) {
+      const at = `${path} at ${width}`;
+      const url = `http://127.0.0.1:${port}${path}`;
+      const look = async (javaScriptEnabled, run) => {
+        const context = await browser.newContext({
+          viewport: { width, height: 900 },
+          reducedMotion: "reduce",
+          javaScriptEnabled,
+        });
+        try {
+          const page = await context.newPage();
+          await page.route(BEACON, (route) =>
+            route.fulfill({ contentType: "text/javascript", body: "" }),
+          );
+          return await run(page);
+        } finally {
+          await context.close();
+        }
+      };
+      const html = await look(false, async (page) => {
+        await page.goto(url);
+        return headOf(page);
+      });
+      assert.equal(html.title, first, at);
+
+      await look(true, async (page) => {
+        // React reports HTML that is not the first render as an error.
+        const faults = [];
+        page.on("pageerror", (error) => faults.push(String(error)));
+        page.on("console", (message) => {
+          if (message.type() === "error") faults.push(message.text());
+        });
+        const { promise: held, resolve: release } = Promise.withResolvers();
+        await page.route("**/data/factory/**", async (route) => {
+          await held;
+          await route.continue();
+        });
+        const asked = page.waitForRequest("**/data/factory/manifest.json");
+        await page.goto(url);
+        await asked;
+        const form = page.locator("#factory-content h1");
+        await form.getByText(waiting, { exact: true }).waitFor();
+        const started = await headOf(page);
+        assert.equal(await page.locator(".pending").count(), 1, at);
+        release();
+        await page.locator(".pending").waitFor({ state: "detached" });
+        const loaded = await headOf(page);
+        assert.notEqual(loaded.title, waiting, at);
+        const still = path.includes("/sessions/")
+          ? [started]
+          : [started, loaded];
+        for (const { title, top } of still)
+          assert.ok(
+            Math.abs(top - html.top) <= 1,
+            `${at}: "${title}" is at ${top}, and the first HTML at ${html.top}`,
+          );
+        assert.equal(page.url(), url);
+        assert.deepEqual(faults, [], at);
+      });
+    }
 });

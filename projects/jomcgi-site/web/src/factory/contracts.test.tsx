@@ -129,6 +129,16 @@ it("keeps CSP, the client-route rewrite and the live Factory link", () => {
     "/factory/models /factory/models/ 200",
     "/factory/models/ /factory/models/ 200",
     "/factory /factory/ 200",
+    "/factory/work /factory/work 200",
+    "/factory/work/ /factory/work 200",
+    "/factory/metrics /factory/metrics 200",
+    "/factory/metrics/ /factory/metrics 200",
+    "/factory/goals/:id /factory/goals/project 200",
+    "/factory/goals/:id/ /factory/goals/project 200",
+    "/factory/issues/:id /factory/issues/issue 200",
+    "/factory/issues/:id/ /factory/issues/issue 200",
+    "/factory/sessions/:id /factory/sessions/session 200",
+    "/factory/sessions/:id/ /factory/sessions/session 200",
     "/factory/* /factory/ 200",
   ]);
   expect(SECTIONS.find(({ path }) => path === "/factory")).toMatchObject({

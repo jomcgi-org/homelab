@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
 import { get } from "node:http";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createServer, type ViteDevServer } from "vite";
+import { matchRedirect, redirectRules } from "../../../check/redirects.mjs";
 import { factoryFixtures } from "../../factory-fixtures";
+import { factoryRoute } from "./data";
 import { fixtureFiles, fixtureManifest } from "./test-fixtures";
 
 let server: ViteDevServer;
@@ -57,6 +60,61 @@ it.each([
   expect(response.status).toBe(200);
   expect(response.body).toContain("/src/factory.tsx");
   expect(response.body).toContain('href="https://jomcgi.dev/factory"');
+});
+
+/** The HTML entry of each address, and the kind that its root element names. */
+const shells: [address: string, entry: string, kind?: string][] = [
+  ["/factory", "index.html"],
+  ["/factory/", "index.html"],
+  ["/factory/work", "work.html", "work"],
+  ["/factory/work/", "work.html", "work"],
+  ["/factory/metrics", "metrics.html", "metrics"],
+  ["/factory/metrics/", "metrics.html", "metrics"],
+  ...(
+    [
+      ["goals", "goals/project.html"],
+      ["issues", "issues/issue.html"],
+      ["sessions", "sessions/session.html"],
+    ] as const
+  ).flatMap(([kind, entry]): [string, string, string?][] => [
+    [`/factory/${kind}/DEMO-104`, entry, kind],
+    [`/factory/${kind}/DEMO-104/`, entry, kind],
+    [`/factory/${kind}/DEMO%2F104`, entry, kind],
+    [`/factory/${kind}/DEMO 104`, entry, kind],
+    [`/factory/${kind}/%ZZ`, entry, kind],
+    // The address of the entry itself has the shell of its kind too.
+    [`/factory/${entry.replace(".html", "")}`, entry, kind],
+    [`/factory/${kind}`, "index.html"],
+    [`/factory/${kind}/`, "index.html"],
+    [`/factory/${kind}/DEMO-104/more`, "index.html"],
+  ]),
+  ["/factory/work/more", "index.html"],
+  ["/factory/other", "index.html"],
+  ["/factory/other/DEMO-104", "index.html"],
+  ["/factory/models", "models/index.html"],
+  ["/factory/models/", "models/index.html"],
+];
+const kindOf = (html: string) =>
+  /<html [^>]*data-factory="(\w+)"/.exec(html)?.[1];
+
+it.each(shells)("gives %s the shell %s", async (address, entry, kind) => {
+  const path = new URL(address, "https://jomcgi.dev").pathname;
+  expect(factoryRoute(path).kind).toBe(kind);
+  // The rule of the asset server, as the release check reads it.
+  const rule = matchRedirect(redirectRules("public"), path);
+  expect(rule?.status).toBe(200);
+  const file = rule!.to.endsWith("/")
+    ? `${rule!.to}index.html`
+    : `${rule!.to}.html`;
+  expect(file).toBe(`/factory/${entry}`);
+  const source = readFileSync(`.${file}`, "utf8");
+  expect(kindOf(source)).toBe(kind);
+  // The development server gives the same file.
+  const { status, body } = await request(path);
+  expect(status).toBe(200);
+  expect(kindOf(body)).toBe(kind);
+  const title = /<title>.*<\/title>/.exec(source)![0];
+  expect(body).toContain(title);
 });
 
 it("Vite serves exact fixture bytes on the site's data path", async () => {

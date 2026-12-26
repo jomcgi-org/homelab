@@ -30,6 +30,7 @@ const files = {
   "404.html": "<!doctype html><title>Not found</title>",
   "blog.html": "<!doctype html><title>Blog</title>",
   "factory/index.html": "<!doctype html><title>Factory</title>",
+  "factory/goals/project.html": "<!doctype html><title>Project</title>",
   ".vite/manifest.json": "{}",
   "throws.html":
     "<!doctype html><title>Throws</title><script>console.error('broken')</script>",
@@ -40,7 +41,7 @@ const files = {
   "fixture.html":
     "<!doctype html><title>Fixture</title><script>fetch('/data/factory/objects/missing.json')</script>",
   _redirects:
-    "/factory /factory/ 200\n/factory/* /factory/ 200\n/old /blog 301\n",
+    "/factory /factory/ 200\n/factory/goals/:id /factory/goals/project 200\n/factory/* /factory/ 200\n/old /blog 301\n",
   _headers: "/*\n  X-Policy: site\n\n/stars\n  ! X-Policy\n  X-Policy: map\n",
 };
 for (const [name, body] of Object.entries(files)) {
@@ -81,7 +82,11 @@ test("server", async () => {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("x-policy"), "site");
     assert.match(await (await get("/blog")).text(), /Blog/);
-    assert.match(await (await get("/factory/goals/x")).text(), /Factory/);
+    assert.match(await (await get("/factory/goals")).text(), /Factory/);
+    assert.match(await (await get("/factory/goals/x")).text(), /Project/);
+    // A rule reads the path before its escapes are decoded.
+    assert.match(await (await get("/factory/goals/x%2Fy")).text(), /Project/);
+    assert.match(await (await get("/factory/goals/x/y")).text(), /Factory/);
     response = await get("/stars");
     assert.equal(response.headers.get("x-policy"), "map");
     response = await get("/old");

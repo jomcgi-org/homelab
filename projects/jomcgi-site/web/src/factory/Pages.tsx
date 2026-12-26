@@ -68,13 +68,16 @@ export function Pages({
  * the key of an issue and the name of a known project show. */
 export function PagePending({
   path,
+  shell,
   children,
 }: {
   path: string;
+  /** The kind of the page while its address is not known yet. */
+  shell?: string;
   /** The part that waits. A load that failed has none. */
   children?: ReactNode;
 }) {
-  const { kind, id } = factoryRoute(path);
+  const { kind = path ? undefined : shell, id } = factoryRoute(path);
   if (kind === "work")
     return (
       <>
@@ -86,7 +89,7 @@ export function PagePending({
   if (kind === "goals") return <GoalPending id={id}>{children}</GoalPending>;
   if (kind === "issues")
     return <IssuePending title={keyIn(id) ?? "Issue"}>{children}</IssuePending>;
-  if (kind === "sessions" && id)
+  if (kind === "sessions")
     return (
       <>
         <SessionHead />

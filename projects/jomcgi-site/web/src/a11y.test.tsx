@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { render } from "@testing-library/react";
 import axe from "axe-core";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { mount } from "./mount";
@@ -45,7 +45,18 @@ describe("page registry", () => {
       );
       expect(scripts, `${entry} must have one entry script`).toHaveLength(1);
       vi.mocked(mount).mockClear();
-      await import(/* @vite-ignore */ `../${scriptPath(entry, scripts[0]!)}`);
+      // The entries of the Factory share a script, which reads the kind of the
+      // page from the root element. The query makes the script run for each one.
+      const root = new DOMParser().parseFromString(html, "text/html")
+        .documentElement.dataset;
+      Object.assign(document.documentElement.dataset, root);
+      onTestFinished(() => {
+        for (const name of Object.keys(root))
+          delete document.documentElement.dataset[name];
+      });
+      await import(
+        /* @vite-ignore */ `../${scriptPath(entry, scripts[0]!)}?entry=${entry.replace(/\W/g, "-")}`
+      );
       expect(vi.mocked(mount)).toHaveBeenCalledTimes(1);
       const element = vi.mocked(mount).mock.calls[0]![0] as { type: unknown };
       expect(element.type).toBe(PAGES[entry]);

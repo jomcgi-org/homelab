@@ -126,11 +126,10 @@ function nameOf(path: string, snapshot: Snapshot) {
 /** An issue and a session keep the list the reader opened them from. */
 const inList = (path: string) =>
   ["issues", "sessions"].includes(factoryRoute(path).kind ?? "");
-/** The tab of the factory's bar a path belongs to. */
-function sectionOf(path: string) {
-  const { kind } = factoryRoute(path);
+/** The tab of the factory's bar that a kind of page belongs to. */
+function sectionOf(kind = "") {
   if (kind === "metrics") return "metrics";
-  return kind === "work" || inList(path) ? "work" : "overview";
+  return ["work", "issues", "sessions"].includes(kind) ? "work" : "overview";
 }
 
 /** Quiet blocks hold the page's shape while the first snapshot loads. That
@@ -152,8 +151,10 @@ function Pending() {
   );
 }
 
-/** All deep links hydrate the same pre-rendered shell before reading the URL. */
-export function FactoryPage() {
+/** Each kind of address has its own pre-rendered shell, and `shell` is that
+ * kind. The first render equals the shell, so it knows the kind and no
+ * address. The page reads the URL after that. */
+function Factory({ shell }: { shell?: string }) {
   const [place, setPlace] = useState<Place>({
     url: "",
     arrival: "load",
@@ -605,7 +606,8 @@ export function FactoryPage() {
   );
 
   const newest = snapshot ? newestEvent(snapshot) : undefined;
-  const section = sectionOf(pathOf(request) || path);
+  const waited = pathOf(request);
+  const section = sectionOf(waited ? factoryRoute(waited).kind : shell);
   const story = snapshot?.story;
   // The publisher's chart notice is for older readers. Overview and Metrics
   // explain their own coverage during the transition, with or without T3 usage.
@@ -667,7 +669,7 @@ export function FactoryPage() {
               />
             </ActionsContext.Provider>
           ) : (
-            <PagePending path={pathOf(request)}>
+            <PagePending path={waited} shell={shell}>
               {!error && <Pending />}
             </PagePending>
           )}
@@ -705,3 +707,33 @@ export function FactoryPage() {
     </>
   );
 }
+
+/** The page as the shell of each kind of address holds it. An address of no
+ * kind has the shell of the overview. */
+export function FactoryPage() {
+  return <Factory />;
+}
+export function FactoryWorkPage() {
+  return <Factory shell="work" />;
+}
+export function FactoryMetricsPage() {
+  return <Factory shell="metrics" />;
+}
+export function FactoryProjectPage() {
+  return <Factory shell="goals" />;
+}
+export function FactoryIssuePage() {
+  return <Factory shell="issues" />;
+}
+export function FactorySessionPage() {
+  return <Factory shell="sessions" />;
+}
+
+/** Those pages by the kind that `factoryRoute` gives. */
+export const KIND_PAGES: Record<string, () => React.JSX.Element> = {
+  work: FactoryWorkPage,
+  metrics: FactoryMetricsPage,
+  goals: FactoryProjectPage,
+  issues: FactoryIssuePage,
+  sessions: FactorySessionPage,
+};

@@ -613,10 +613,13 @@ font file or a font stack differs from the house kit, or a corner is not 2px:
 
 ## Factory preview (HOME-224)
 
-`web/factory/index.html` is the pre-rendered shell for `/factory`.
-`web/public/_redirects` rewrites `/factory` and `/factory/*` to `/factory/`;
-every factory route shares that entry. Client navigation preserves ordinary
-links and each history entry keeps the reader's place.
+Each kind of Factory address has its own pre-rendered shell in `web/factory/`:
+the overview, Work, Metrics, a project, an issue and a session. A `200` rule of
+`web/public/_redirects` gives an address the shell of its kind and keeps the
+address. Each other address under `/factory/` gets the shell of the overview.
+The entries share one script, which reads the kind from `data-factory` on the
+root element. Client navigation preserves ordinary links and each history entry
+keeps the reader's place.
 
 ```mermaid
 flowchart TD
