@@ -1,8 +1,12 @@
 <script>
-  // Frame shared by the post's figures: the same caption row, rules and figure
-  // counter as the static ones, then the body and an optional note. Figures
-  // use div and span only: the post's p, ul, li and table rules outrank
-  // component-scoped styles.
+  // Frame shared by the post's figures. It has the look of the Figure of the
+  // package: the title as the head, the chart, and the note under it, with no
+  // card. Figures use div and span only: the post's p, ul, li and table rules
+  // outrank component-scoped styles.
+  //
+  // The page renders each figure once, on the server, so no figure can measure
+  // its width. A chart draws its marks in an SVG that stretches, and its labels
+  // are HTML, so a label is 14px on each screen.
   let { title, children, note } = $props();
 </script>
 
@@ -14,14 +18,14 @@
 
 <style>
   .ix-body {
-    padding: 0.75rem 1rem 1rem;
+    display: flow-root;
     min-width: 0;
   }
   .ix-note {
-    margin: 0;
-    padding: 0.55em 1rem;
-    border-top: 1px solid var(--line);
+    max-width: 34rem;
+    margin-top: 0.75rem;
     color: var(--ink-2);
-    font: 0.68rem / 1.5 var(--font-code);
+    font: 0.875rem / 1.45 var(--font-ui);
+    text-wrap: pretty;
   }
 </style>
