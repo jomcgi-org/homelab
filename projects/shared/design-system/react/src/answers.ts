@@ -1,7 +1,7 @@
 // When a chart of an app answers a finger, a pointer and the keys: README.md,
 // "The answer". The rules are those of kit/src/script/scrub.js. Change one there
 // first. answer.ts draws an answer.
-import { type RefCallback, useCallback } from "react";
+import { type RefCallback, useCallback, useLayoutEffect } from "react";
 import {
   canAnswer,
   drawAnswer,
@@ -36,6 +36,14 @@ interface Answer {
   held: false | "pointer" | "keys";
   clear: () => void;
 }
+/** The answer of a part that draws its own, such as a unit plot. */
+interface Guest {
+  chart?: undefined;
+  held: boolean;
+  clear: () => void;
+  /** Shows it again. */
+  again: () => void;
+}
 interface Press {
   chart: Chart;
   id: number;
@@ -43,7 +51,7 @@ interface Press {
   x: number;
   y: number;
   /** The answer at its start. */
-  before: Answer | undefined;
+  before: Answer | Guest | undefined;
   /** It changes the answer. */
   drag: boolean;
   /** It changes nothing more. */
@@ -56,8 +64,10 @@ const twinsOf = (rows: Row[], { name, at }: Pick<Key, "name" | "at">) =>
   );
 
 /** The page has one answer at a time, so one module has the charts of the page.
- * `press` is the pointer that is down on a chart, to its lift. */
+ * It is `answer` or `guest`, and never the two. `press` is the pointer that is
+ * down on a chart, to its lift. */
 let answer: Answer | undefined;
+let guest: Guest | undefined;
 let press: Press | undefined;
 /** What says a held answer to a screen reader. */
 let voice: HTMLElement | undefined;
@@ -67,21 +77,24 @@ let count = 0;
 function say(words: string) {
   if (voice && voice.textContent !== words) voice.textContent = words;
 }
-/** Whether a unit plot of the page has a held answer. It has a live region of
- * its own. */
-const isHeldElsewhere = () =>
-  [...document.querySelectorAll(".chart-status")].some(
-    (status) => status !== voice && status.textContent,
-  );
+/** Whether the page has a held answer. Then no part of it peeks. */
+export const isHeld = () => Boolean((answer ?? guest)?.held);
 function release() {
   answer?.clear();
   answer = undefined;
   say("");
 }
+/** Takes the answer of a guest away, before another one shows. */
+function dismiss() {
+  const last = guest;
+  guest = undefined;
+  last?.clear();
+}
 function show(chart: Chart, i: number, held: Answer["held"]) {
   if (answer?.chart === chart && answer.held === held && answer.i === i) return;
   answer?.clear();
   answer = undefined;
+  dismiss();
   let words = "";
   try {
     const drawing = chart.drawing();
@@ -98,7 +111,12 @@ function show(chart: Chart, i: number, held: Answer["held"]) {
 }
 /** Shows an earlier answer in the last drawing of its chart, or none when that
  * drawing does not have the row. */
-function showAgain(earlier: Answer | undefined) {
+function showAgain(earlier: Press["before"]) {
+  if (earlier && !earlier.chart) {
+    release();
+    earlier.again();
+    return;
+  }
   const rows = earlier?.chart.drawing()?.rows ?? [];
   const i = earlier && twinsOf(rows, earlier.key)[earlier.key.nth];
   if (i === undefined) release();
@@ -217,7 +235,7 @@ function bind(chart: Chart, signal: AbortSignal) {
         type,
         x,
         y,
-        before: answer,
+        before: answer ?? guest,
         drag: false,
         ended: false,
       };
@@ -230,9 +248,8 @@ function bind(chart: Chart, signal: AbortSignal) {
     if (press?.id === event.pointerId && mouse && !event.buttons)
       press = undefined;
     if (!press) {
-      // A held answer stays, in this chart and in each other one.
-      const peeks = event.pointerType !== "touch" && !answer?.held;
-      if (peeks && !isHeldElsewhere())
+      // A held answer stays, in this chart and in each other part.
+      if (event.pointerType !== "touch" && !isHeld())
         show(chart, rowAt(drawing, event), false);
       return;
     }
@@ -392,3 +409,28 @@ function isChange(record: MutationRecord) {
  */
 export const useAnswers = <E extends HTMLElement>(): RefCallback<E> =>
   useCallback((frame: E | null) => (frame ? answerWith(frame) : undefined), []);
+
+/**
+ * Gives a part that draws its own answers its turn on the page. `now` is its
+ * answer, and one that shows takes each other answer away. `show` shows an
+ * answer of the part, or none.
+ */
+export function useTurn<Now extends { held: boolean }>(
+  now: Now | undefined,
+  show: (now: Now | undefined) => void,
+) {
+  useLayoutEffect(() => {
+    if (!now) return;
+    const own: Guest = {
+      held: now.held,
+      clear: () => show(undefined),
+      again: () => show(now),
+    };
+    release();
+    dismiss();
+    guest = own;
+    return () => {
+      if (guest === own) guest = undefined;
+    };
+  }, [now, show]);
+}

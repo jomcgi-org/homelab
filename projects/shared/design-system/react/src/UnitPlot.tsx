@@ -6,6 +6,7 @@ import {
   type PointerEvent,
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
@@ -14,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isHeld, useTurn } from "./answers.ts";
 import { useBuilt, useDraw } from "./draw.ts";
 import { type RootProps, rootProps } from "./root.ts";
 import { type StateKey, WORDS } from "./states.ts";
@@ -297,12 +299,19 @@ function Chart({
   /** The state that a press on the key picked. */
   const [only, setOnly] = useState<StateKey>();
   const [last, setNow] = useState<Now>();
+  const later = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const show = useCallback((next: Now | undefined) => {
+    clearTimeout(later.current);
+    setNow(next);
+  }, []);
+  const release = () => show(undefined);
   // An item that left the list answers no more.
   const now = useMemo(() => {
     if (!last || items[last.i]?.id === last.id) return last;
     const i = items.findIndex(({ id }) => id === last.id);
     return i < 0 ? undefined : { ...last, i };
   }, [last, items]);
+  useTurn(now, show);
   const answerWith = (i: number, held: boolean) => {
     const { id } = items[i]!;
     if (now?.id !== id || now.held !== held) setNow({ i, id, held });
@@ -337,7 +346,6 @@ function Chart({
   }, [isFaint]);
 
   const press = useRef<Press>(undefined);
-  const later = useRef<ReturnType<typeof setTimeout>>(undefined);
   /** A scroll of the page that this plot started. */
   const isMoving = useRef(false);
 
@@ -368,10 +376,6 @@ function Chart({
       matchMedia("(prefers-reduced-motion: reduce)").matches;
     isMoving.current = !isCut;
     scrollBy({ top: by, behavior: isCut ? "instant" : "smooth" });
-  };
-  const release = () => {
-    clearTimeout(later.current);
-    setNow(undefined);
   };
   const focusPlot = () => plot.current!.focus({ preventScroll: true });
   /** Holds an item from the row of the links. Its button leaves the page. */
@@ -430,7 +434,7 @@ function Chart({
     },
     onPointerMove: (event: PointerEvent) => {
       if (event.pointerType === "mouse") {
-        if (now?.held) return;
+        if (isHeld()) return;
         if (isGrid(event)) answerWith(itemOf(event), false);
         else release();
         return;

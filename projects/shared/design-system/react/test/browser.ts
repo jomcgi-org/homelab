@@ -138,15 +138,20 @@ export function keep(name: string, picture: Buffer) {
 
 type OpenPage = Awaited<ReturnType<typeof openPage>>;
 export type Point = { x: number; y: number };
-/** Moves a finger from place to place, and `null` lifts it. */
-export async function finger(page: OpenPage, ...places: (Point | null)[]) {
+/** Moves a finger from place to place. `null` lifts it, and with `"cancel"` the
+ * browser takes it. */
+export async function finger(
+  page: OpenPage,
+  ...places: (Point | "cancel" | null)[]
+) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
   for (const [i, place] of places.entries()) {
     const down = i ? "touchMove" : "touchStart";
     await cdp.send("Input.dispatchTouchEvent", {
-      type: place ? down : "touchEnd",
-      touchPoints: place ? [place] : [],
+      type:
+        place === "cancel" ? "touchCancel" : place === null ? "touchEnd" : down,
+      touchPoints: place === "cancel" || place === null ? [] : [place],
     });
     // The browser gives the moves of a finger to the page once a frame.
     await page.evaluate(() => new Promise(requestAnimationFrame));
