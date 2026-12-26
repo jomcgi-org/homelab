@@ -1444,7 +1444,7 @@ def test_an_issue_that_only_github_has(monkeypatch, facts, state, title, times):
         issueKey="HOME-5", goalId="home", title=title, state=state, updatedAt=at[-1][2]
     )
     if state == "Shipped":
-        entry["mergedAt"] = at[-1][2]
+        entry["mergedAt"] = next(when for kind, _, when in at if kind == "merged")
     assert story["issues"][1] == entry
     assert ("HOME-5" in [s["issueKey"] for s in story["workInProgress"]]) == (
         state != "Shipped"
@@ -1769,6 +1769,47 @@ def test_the_story_takes_only_sources_and_no_text(
         assert "Pull request 20" in place
         for absent in ("Marker", "Pull request 21", "Pull request 22", "request 23"):
             assert absent not in place
+
+
+def test_a_merge_before_the_start_gives_no_fact(monkeypatch, full_cycle, github_items):
+    """The two old pull requests have a change after the start."""
+    Rows(monkeypatch, {4: MERGED})
+    old = {"created_at": "2026-10-01T10:00:00Z", "merged_at": "2026-10-02T10:00:00Z"}
+    github_items.append(pull(20, 5))
+    items = board((4, 1, []), (5, 1, []), (6, 1, []))
+    at = NEW + timedelta(hours=10)
+    before = full_cycle(at, items)
+    assert [s["issueKey"] for s in before["recentlyShipped"]] == ["HOME-5", "HOME-4"]
+    github_items += [
+        pull(10, 5, updated_at=hour(3), **old),
+        pull(11, 6, updated_at=hour(3), **old),
+    ]
+    sys.modules["boto3"].client().put_object.reset_mock()
+    assert full_cycle(at + timedelta(minutes=15), items) == before
+    assert list(written()["manifest.json"]["issues"]) == ["HOME-4", "HOME-5"]
+    assert "Pull request 1" not in json.dumps(written())
+
+
+def test_the_index_and_the_weeks_use_the_first_merge(monkeypatch):
+    monkeypatch.setenv("PUBLISH_ISSUE_INDEX", "true")
+    Rows(monkeypatch, {4: MERGED})
+    first = datetime.now(timezone.utc) - timedelta(days=15)
+    merges = [
+        (first + timedelta(days=d)).strftime("%Y-%m-%dT%H:%M:%SZ") for d in (0, 8)
+    ]
+    facts = [
+        source(20 + n, 5, openedAt=merges[0], mergedAt=merge, updatedAt=merge)
+        for n, merge in enumerate(merges)
+    ]
+    items = board((4, 1, []), (5, 1, []))
+    story, goals, issues, _ = told(items, facts)
+    alone, alone_goals, _, _ = told(items, facts[:1])
+    entry = story["issues"][1]
+    assert entry["mergedAt"] == merges[0].replace("Z", ".000Z")
+    assert entry["updatedAt"] == merges[1].replace("Z", ".000Z")
+    assert story["charts"]["shippedPerWeek"] == alone["charts"]["shippedPerWeek"]
+    assert goals["home"]["burnUp"] == alone_goals["home"]["burnUp"]
+    assert [e["kind"] for e in issues["HOME-5"]["timeline"]].count("merged") == 2
 
 
 def test_a_cycle_writes_one_line_of_the_reader(

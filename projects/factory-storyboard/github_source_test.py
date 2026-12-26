@@ -205,6 +205,7 @@ def test_a_source_keeps_its_facts_and_no_text():
         {"user": None},
         {"base": {"ref": "release", "repo": {"id": 5}}},
         {"state": "closed"},
+        {"state": "closed", "merged_at": "2026-11-30T23:59:59Z"},
         {"body": "Refs HOME-1"},
         {"body": "```\nCloses HOME-1\n```"},
         {"body": "Closes OTHER-1"},
@@ -215,6 +216,14 @@ def test_a_source_keeps_its_facts_and_no_text():
 def test_no_other_pull_request_is_a_source(changes):
     assert fact(pull()) is not None
     assert fact(pull(**changes)) is None
+
+
+def test_the_start_date_is_for_merges():
+    """An open pull request can be older. A merge at the start counts."""
+    old = "2026-10-01T10:00:00Z"
+    assert fact(pull(created_at=old))["openedAt"] == old
+    merge = {"state": "closed", "merged_at": CHOSEN.since}
+    assert fact(pull(created_at=old, **merge))["mergedAt"] == CHOSEN.since
 
 
 @pytest.mark.parametrize(
