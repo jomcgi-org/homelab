@@ -328,7 +328,10 @@ export async function snapshot(
       try {
         live = await read(base);
       } catch (error) {
-        return { outcome: error.status === 404 ? unread : SITE_UNREAD };
+        if (error.status === 404) return { outcome: unread };
+        // The address, the try, and the status or the fault of the connection.
+        console.error(error.message);
+        return { outcome: SITE_UNREAD };
       }
       const index = parsed(live);
       if (!validate("manifest", index)) return { outcome: unread };

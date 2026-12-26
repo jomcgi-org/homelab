@@ -155,9 +155,10 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
 The snapshot checks each new Factory object against the schema of its own build
 (HOME-2714). When one does not fit, the release can keep all the Factory data
 that the site has. The job reads that data from the site (`/data/factory/`):
-first the manifest, then its objects. Stars and Hikes refresh in the same run.
-"Names" are the goals, issues and sessions of the manifest that the site has,
-and its age is the time of the run minus its `generatedAt`:
+first the manifest, then its objects. Stars and Hikes refresh in the same run,
+but a run that deploys nothing leaves them old too. "Names" are the goals,
+issues and sessions of the manifest that the site has, and its age is the time
+of the run minus its `generatedAt`:
 
 | New data | Data of the site                   | Names in the new manifest | Age                                 | Factory data of the release | Sync     | Refresh                 |
 | -------- | ---------------------------------- | ------------------------- | ----------------------------------- | --------------------------- | -------- | ----------------------- |
