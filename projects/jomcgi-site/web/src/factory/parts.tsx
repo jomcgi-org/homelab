@@ -137,7 +137,7 @@ export function SectionHead({
   count?: number;
 }) {
   return (
-    <div className="section-head">
+    <div className="factory-section-head">
       <Heading level={2} id={id}>
         {title}
       </Heading>

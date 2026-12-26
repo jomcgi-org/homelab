@@ -36,7 +36,7 @@
 /* Rows: the table is the chart. The bars share one scale, from zero. The two
  * columns are the same width, so a bar twice as wide as its cell runs under
  * the whole row. */
-.chart .dashboard-chart-rows table {
+.dashboard-chart .dashboard-chart-rows table {
   inline-size: 100%;
   max-inline-size: none;
   table-layout: fixed;
@@ -51,18 +51,18 @@
 .dashboard-chart-rows thead {
   text-transform: capitalize;
 }
-.chart .dashboard-chart-rows :is(th, td) {
+.dashboard-chart .dashboard-chart-rows :is(th, td) {
   padding-inline: 0;
   overflow-wrap: anywhere;
 }
-.chart .dashboard-chart-rows tbody :is(th, td) {
+.dashboard-chart .dashboard-chart-rows tbody :is(th, td) {
   padding-block: 0.5rem 1.25rem;
   border: 0;
 }
-.chart .dashboard-chart-rows tr > :last-child {
+.dashboard-chart .dashboard-chart-rows tr > :last-child {
   text-align: end;
 }
-.chart .dashboard-chart-rows td {
+.dashboard-chart .dashboard-chart-rows td {
   position: relative;
   font-weight: 600;
 }

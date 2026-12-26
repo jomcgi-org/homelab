@@ -195,7 +195,7 @@ export function SessionPage({
         )}
       </nav>
       <header
-        className="lead record-lead"
+        className="factory-lead record-lead"
         data-title={`${name} · ${session.issueKey}`}
       >
         <Heading level={1}>
