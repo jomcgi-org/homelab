@@ -99,6 +99,7 @@ FONTS = {name: file for name, file in LIBS.items() if name.endswith(".woff2")}
         "story.browser",
     ],
     "answers_test": ["answers.browser"],
+    "figures_test": ["figures.browser"],
     "sheet_test": ["sheet.browser"],
     "units_test": ["units.browser"],
     "part_test": ["part.browser"],

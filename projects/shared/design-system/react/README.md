@@ -525,6 +525,69 @@ release. The app calls nothing. The part needs two things in `chart`:
   `src/answers.ts` is the turn of a part that draws its own answers.
 - **Not here.** A line with a range, and small multiples.
 
+## Figures in ready HTML
+
+`useFigures` gives each figure in ready HTML the draw and the answer of a `Figure`,
+for a page such as a post that the build makes from markdown. Put its ref on the
+element that holds the HTML, and no `Figure` of React in that element:
+
+```tsx
+function Post({ html }: { html: string }) {
+  return (
+    <div
+      ref={useFigures<HTMLDivElement>()}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+```
+
+The hook makes no chart from a table, so the build writes the SVG. This is the
+contract for one figure:
+
+```html
+<figure class="figure">
+  <figcaption class="claim">Merges rose for four weeks</figcaption>
+  <div class="chart">
+    <div class="chart-plot">
+      <svg aria-hidden="true" width="320" height="170">
+        <rect data-mark="column" data-index="0" data-role="focal" />
+        <line data-mark="floor" x2="320" y1="150" y2="150" />
+      </svg>
+      <table class="table">
+        <thead><tr><th>Week</th><th>Merges</th></tr></thead>
+        <tbody><tr><th>Week 49</th><td>31</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+  <p class="source">Source: the list of merges</p>
+</figure>
+```
+
+| The figure needs | For |
+| --- | --- |
+| `figure.figure` with one `div.chart` | The hook to find it. The draw starts at 35% of this frame |
+| An `svg` in the frame, with a `data-mark` and a `data-index` on each mark of a row | The draw and the answer. The names are those of [The answer](#the-answer) and [The draw](#the-draw) |
+| `data-mark` only on elements of an SVG, and `"line"` only on a `path`, a `line` or another shape | The draw |
+| A `table` with a row in its `tbody`, and not in `aria-hidden="true"` | The texts of the answer |
+
+The build also writes `div.chart-plot` in the frame: the finger, the pointer and
+the focus work on it, and without it on the whole frame. `.claim` is the name of the
+plot for a screen reader. The site lets no `style` attribute in, so the HTML has
+none.
+
+- **A chart of the kit.** `div.chart` has its `data-type` and the drawing of the
+  kit. It draws with the strokes of the kit, also with no named mark. It answers
+  when its marks have the names too.
+- **A figure that misses a thing** stays as it is: a whole figure that does not draw
+  or answer. In a development build the console has one line for it: its claim and
+  what it misses. A production build says nothing.
+- **New HTML.** The hook lets go of each figure that is gone, and a held answer in
+  it ends. Each new figure draws once and answers. New HTML has new figures, so the
+  same post with other data draws again.
+- **A page of the server.** The HTML is whole with no script. A figure that was in
+  the window when the browser painted does not draw.
+
 ## Rows and the sheet
 
 A row is a link to its item. With `onOpen` a plain click, Enter and Space open
@@ -663,6 +726,7 @@ and `sheet`. The same is true for `callout`, `load`, `fail`, `why` and `count`.
 | `:test` | The markup, a key or a word differs from the kit, a rule above does not hold, or a Vite app cannot build with the package |
 | `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1360 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure, a meter or a number draws at a wrong time, draws two times, or has other strokes than the kit. A named mark of an app draws at a wrong time. A jump to a chapter does not move the focus. A block arrives after the first arrival. |
 | `:answers_test` | A chart of an app and the same chart of the kit give another answer to a mouse, a key, a click or a finger, or an answer differs in one pixel at 390 px or 1360 px, light or dark. A page has two answers, or a chart and a unit plot hold or peek at the same time. A held answer leaves its row in new data, or stays on paper. A press does not end the draw first |
+| `:figures_test` | A figure in ready HTML and the same `Figure` have another picture, another answer or other strokes at 390 px or 1360 px. It draws two times, or below Plotted. Ready HTML, a figure and a unit plot hold or peek at the same time. A listener or an old figure stays after new HTML or after the end, also in the strict mode of React. A figure that misses a thing changes or makes an error. The hook writes a style |
 | `:sheet_test` | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property |
 | `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
 | `:part_test` | The markup or a picture of a part differs from the kit in a state, light or dark, at 390 px or 1360 px. A word comes at a wrong time of the test clock. "Try again" loses the focus or is lower than 44 px on a phone. A part moves when its data comes. A chart in a part answers a mouse, a finger or a key in another way than in a figure. A picture of a callout differs |

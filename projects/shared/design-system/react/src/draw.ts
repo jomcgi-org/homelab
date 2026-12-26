@@ -231,27 +231,56 @@ type Begin = (
   finish: () => void,
 ) => (() => void) | undefined;
 
-/** The ref of an element that draws once. Below Plotted it does nothing. */
+/** Whether a part drew. It draws once, also when it leaves the page and comes
+ * back. */
+export interface Drawn {
+  done: boolean;
+}
+
+/** Starts the draw of an element that is in the page. Below Plotted, or after its
+ * draw, it does nothing. Returns the function that takes the draw away. */
+export function drawOnce(
+  part: HTMLElement,
+  begin: Begin,
+  built: boolean,
+  drawn: Drawn,
+) {
+  const pace = drawn.done ? undefined : paceOf(part);
+  return (
+    pace &&
+    begin(part, pace, built, () => {
+      drawn.done = true;
+    })
+  );
+}
+
+/** The ref of an element that draws once. */
 export function useOnce<E extends HTMLElement>(begin: Begin): RefCallback<E> {
   const built = useBuilt();
-  const done = useRef(false);
+  const drawn = useRef<Drawn>({ done: false });
   const latest = useRef(begin);
   useLayoutEffect(() => {
     latest.current = begin;
   });
+  // A ref that gave no function back gets null when React removes the part.
   return useCallback(
-    (part: E | null) => {
-      // React can put the ref in place again, and a part draws once. A ref that
-      // gave no function back gets null when React removes the part.
-      const pace = !part || done.current ? undefined : paceOf(part);
-      if (!part || !pace) return;
-      return latest.current(part, pace, built, () => {
-        done.current = true;
-      });
-    },
+    (part: E | null) =>
+      part ? drawOnce(part, latest.current, built, drawn.current) : undefined,
     [built],
   );
 }
+
+/** Draws the marks of a chart. */
+export const beginWith =
+  (strokesOf: Strokes): Begin =>
+  (part, pace, built, finish) => {
+    // What the reader has seen stays. A chart that comes later has no marks yet.
+    if (built && wasSeen(part) && strokesOf(part, pace).length) {
+      finish();
+      return undefined;
+    }
+    return draw(part, strokesOf, pace, finish);
+  };
 
 /**
  * Draws the marks of an element once, when 35% of its chart is in the window.
@@ -265,13 +294,5 @@ export function useDraw<E extends HTMLElement>(
   useLayoutEffect(() => {
     latest.current = strokes;
   });
-  return useOnce((part, pace, built, finish) => {
-    const strokesOf: Strokes = (...given) => latest.current(...given);
-    // What the reader has seen stays. A chart that comes later has no marks yet.
-    if (built && wasSeen(part) && strokesOf(part, pace).length) {
-      finish();
-      return undefined;
-    }
-    return draw(part, strokesOf, pace, finish);
-  });
+  return useOnce(beginWith((...given) => latest.current(...given)));
 }
