@@ -149,6 +149,12 @@
 .factory .trail li {
   font-size: 0.875rem;
 }
+/* The room of a finger, in the place of the word. */
+.factory .trail a {
+  display: inline-block;
+  margin-block: -11px;
+  padding-block: 11px;
+}
 
 /* The factory's own bar: its three views and the time of the data. It
  * stays at the top of the screen, so every view is one press away. */
