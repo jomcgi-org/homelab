@@ -422,7 +422,7 @@ func TestRootServerIndexRespectsGroupsHeader(t *testing.T) {
 	}
 	assertSecurityHeaders(t, mw)
 	mbody := mw.Body.String()
-	if !strings.Contains(mbody, `href="/`+homelab+`/"`) || !strings.Contains(mbody, "6 memories · 2 documents\n") {
+	if !strings.Contains(mbody, `href="/`+homelab+`/"`) || !strings.Contains(mbody, "<div>6 memories</div>") {
 		t.Errorf("member root missing homelab link/stats: %s", mbody)
 	}
 	if strings.Contains(mbody, other) || strings.Contains(mbody, "999999999999999999") {
@@ -444,7 +444,7 @@ func TestRootServerIndexRespectsGroupsHeader(t *testing.T) {
 	if !strings.Contains(abody, `href="/admin/`+homelab+`/"`) || !strings.Contains(abody, `href="/admin/`+other+`/"`) {
 		t.Errorf("admin root missing allowlisted servers: %s", abody)
 	}
-	if !strings.Contains(abody, "12 memories · 3 documents · 4 entities") {
+	if !strings.Contains(abody, "<div>12 memories</div>") {
 		t.Errorf("admin root does not count the whole bank: %s", abody)
 	}
 

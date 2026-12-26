@@ -170,9 +170,9 @@ func TestAMemberWithoutOpenChannelsSeesNothing(t *testing.T) {
 		r.Header.Set(GroupsHeader, "discord-"+homelab)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		card := "No stored memories yet in the channels that every member can read"
+		card := "No memories yet"
 		if tc.code != http.StatusOK {
-			card = "Bank summary temporarily unavailable"
+			card = "The numbers did not load."
 		}
 		if !strings.Contains(w.Body.String(), card) {
 			t.Errorf("%s: no %q in %s", name, card, w.Body.String())
@@ -187,8 +187,8 @@ func TestAMemberWithoutOpenChannelsSeesNothing(t *testing.T) {
 func TestThePageNamesItsChannels(t *testing.T) {
 	h := NewHandler(newTestClient("http://127.0.0.1:1"), quiet(), members)
 	for base, want := range map[string][]string{
-		"/" + homelab:       {`data-channels="Channels that every member can read"`, `<option value="all">Channels that every member can read<`, "Authentik group discord-" + homelab},
-		"/admin/" + homelab: {`data-channels="All channels"`, `<option value="all">All channels<`, "Authentik admins", `href="/` + homelab + `/"`, "Entities<"},
+		"/" + homelab:       {`data-channels="Channels that every member can read"`, `<option value="all">Channels that every member can read<`, "Memories from 1 channel that every member can read.", "Private channels, private threads and age-restricted channels are not on this page."},
+		"/admin/" + homelab: {`data-channels="All channels"`, `<option value="all">All channels<`, "Memories from all channels.", BankID(homelab), `href="/` + homelab + `/"`, "Names<"},
 	} {
 		w := doReq(t, h, http.MethodGet, base+"/")
 		want = append(want, `data-base="`+base+`"`, `href="`+base+`/_static/app.css"`, `src="`+base+`/_static/app.js"`)
@@ -197,7 +197,7 @@ func TestThePageNamesItsChannels(t *testing.T) {
 				t.Errorf("%s: no %s in %s", base, s, w.Body.String())
 			}
 		}
-		for _, s := range []string{"/admin/", "Entities"} {
+		for _, s := range []string{"/admin/", "Names<", BankID(homelab)} {
 			if strings.Contains(w.Body.String(), s) != strings.HasPrefix(base, "/admin/") {
 				t.Errorf("%s: %q is in the wrong view", base, s)
 			}

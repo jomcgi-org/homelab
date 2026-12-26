@@ -3,30 +3,22 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Hindsight memory viewer — Your servers</title>
+    <title>What Bosun remembers</title>
     <link rel="stylesheet" href="/_static/app.css" />
   </head>
   <body>
     <div class="app">
       <header class="topbar">
-        <div class="brand-row">
-          <h1 class="server-name">Hindsight memory viewer</h1>
-          <span class="host">hindsight.jomcgi.dev/</span>
-        </div>
-        <div class="scope-note">
-          <span>Read-only</span>
-          <span aria-hidden="true">·</span>
-          <span>{{if .IsAdmin}}All allowlisted servers (admin){{else}}Your Discord servers{{end}}</span>
-        </div>
+        <h1 class="server-name">What Bosun remembers</h1>
       </header>
 
       <main>
         {{if .Servers}}
         <p class="root-intro">
           {{- if .IsAdmin}}
-          Select a server to inspect stored memories, extracted entities, ingested documents, and test what Bosun recalls.
+          All servers, with all channels. You can read here and change nothing.
           {{- else}}
-          Select a server to read what Bosun remembers from the channels that every member can read.
+          Your Discord servers. You see memories from channels that every member can read. You can read here and change nothing.
           {{- end}}
         </p>
         <div class="server-grid">
@@ -34,47 +26,34 @@
           <a class="server-card" href="{{.Path}}">
             <div class="server-card-head">
               <span class="server-card-name">{{.ServerName}}</span>
-              <span class="server-card-open" aria-hidden="true">Open →</span>
+              <span class="quiet" aria-hidden="true">Open →</span>
             </div>
-            <div class="server-card-bank mono">{{.Path}} · {{.BankID}}</div>
             {{if .StatsErr}}
-            <div class="server-card-meta">Bank summary temporarily unavailable</div>
+            <div>The numbers did not load.</div>
             {{else if .Empty}}
-            <div class="server-card-meta">No stored memories yet{{if not $.IsAdmin}} in the channels that every member can read{{end}}</div>
+            <div>No memories yet</div>
             {{else}}
-            <div class="server-card-meta">
-              {{.TotalMemories}} memories{{if gt .TotalDocuments 0}} · {{.TotalDocuments}} documents{{end}}{{if gt .TotalEntities 0}} · {{.TotalEntities}} entities{{end}}
-            </div>
-            <div class="bar-track" role="img" aria-label="{{.BarLabel}}">
-              <svg class="bar-svg" viewBox="0 0 1000 8" preserveAspectRatio="none" aria-hidden="true">
-                {{range .Bar}}
-                <rect x="{{.X}}" y="0" width="{{.Width}}" height="8" class="{{.Class}}" />
-                {{end}}
-              </svg>
-            </div>
-            <div class="series-labels">
-              <span class="series-item"><span class="swatch swatch-world"></span>World <span class="n">{{.World}}</span></span>
-              <span class="series-item"><span class="swatch swatch-exp"></span>Exp <span class="n">{{.Experience}}</span></span>
-              <span class="series-item"><span class="swatch swatch-obs"></span>Obs <span class="n">{{.Observation}}</span></span>
-            </div>
+            <div>{{number .TotalMemories}} {{if eq .TotalMemories 1}}memory{{else}}memories{{end}}</div>
             {{end}}
+            {{- if .LastChange}}
+            <div class="quiet">Last change {{.LastChange}}</div>
+            {{- end}}
           </a>
           {{end}}
         </div>
         {{else}}
         <aside class="callout">
-          <strong class="callout-title">No servers matched your current session</strong>
+          <strong class="callout-title">No server for this sign-in</strong>
           <p>
-            Your sign-in token did not list any allowlisted Discord server groups. If you were just added to a server or
-            signed in before this index rolled out, sign out at <a href="/oauth2/logout">/oauth2/logout</a> and sign in again.
+            If you joined a server a short time ago, sign out and sign in again. You can
+            <a href="/oauth2/logout">sign out here</a>.
           </p>
         </aside>
         {{end}}
       </main>
 
       <footer class="footer">
-        <span>Source: hindsight-discord · Read-only</span>
-        <span>Access: Authentik per-server Discord groups</span>
+        <p>Read from the store on {{.ReadAt}}. Days and times are in UTC.</p>
       </footer>
     </div>
   </body>
