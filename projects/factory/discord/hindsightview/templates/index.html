@@ -8,7 +8,7 @@
     <script src="{{.Base}}/_static/kit.js" defer></script>
     <script src="{{.Base}}/_static/app.js" defer></script>
   </head>
-  <body data-server="{{.Server}}" data-base="{{.Base}}" data-channels="{{.Channels}}" data-from="{{.From}}"{{if .Partial}} data-partial{{end}}{{if .Admin}} data-admin{{end}}>
+  <body data-server="{{.Server}}" data-base="{{.Base}}" data-from="{{.From}}"{{if .Partial}} data-partial{{end}}{{if .Admin}} data-admin{{end}}>
     <div class="page console">
       <header class="head">
         <nav class="head-links" aria-label="Pages">
@@ -34,26 +34,21 @@
 
         <div class="tabs" role="tablist" aria-label="Lists">
           <button id="tab-memories" role="tab" type="button" aria-controls="view-memories" aria-selected="true">Memories <span class="count" id="cnt-memories"></span></button>
+          <button id="tab-days" role="tab" type="button" aria-controls="view-days" aria-selected="false" tabindex="-1">Days <span class="count" id="cnt-days"></span></button>
           {{- if .Admin}}
           <button id="tab-names" role="tab" type="button" aria-controls="view-names" aria-selected="false" tabindex="-1">Names <span class="count" id="cnt-names"></span></button>
           {{- end}}
-          <button id="tab-days" role="tab" type="button" aria-controls="view-days" aria-selected="false" tabindex="-1">Days <span class="count" id="cnt-days"></span></button>
+          <button id="tab-question" role="tab" type="button" aria-controls="view-question" aria-selected="false" tabindex="-1">Try a question</button>
         </div>
 
-        <div class="mode">
-          <div class="seg" role="group" aria-label="What the field does">
-            <button id="mode-search" type="button" aria-pressed="true">Search</button>
-            <button id="mode-question" type="button" aria-pressed="false">Try a question</button>
-          </div>
-          <p id="mode-hint" class="quiet"></p>
-        </div>
+        <p id="hint" class="hint quiet">Finds each memory that has these letters.</p>
 
-        <div class="tools">
+        <div id="tools" class="tools">
           <div id="choices" class="choices">
             <label class="field">
               <span>Channel</span>
               <select id="channel-select">
-                <option value="all">{{.Channels}}</option>
+                <option value="all">All</option>
               </select>
             </label>
             <label class="field">
@@ -69,9 +64,8 @@
           <div class="find">
             <form id="search-form">
               <div class="field">
-                <input id="q" type="search" maxlength="200" placeholder="Search these memories" aria-label="Search these memories" />
+                <input id="q" type="search" maxlength="200" placeholder="Search these memories" aria-label="Search these memories" aria-describedby="hint" />
               </div>
-              <button id="run" class="btn primary" type="submit" hidden>Run</button>
             </form>
             <div class="line">
               <p id="readout" class="readout" role="status" tabindex="-1"></p>
@@ -84,10 +78,12 @@
         <div id="view-memories" role="tabpanel" aria-labelledby="tab-memories">
           <section class="section" data-part="memories" data-fresh="PT1H" data-retry>
             <div class="section-head"><h2>Memories</h2></div>
-            <div class="section-body">{{template "list"}}</div>
+            <div class="section-body">{{template "list" "Try it as a question"}}</div>
           </section>
-          <section class="section" data-part="answers" data-fresh="PT1H" data-retry hidden>
-            <div class="section-head"><h2>Results</h2></div>
+        </div>
+        <div id="view-days" role="tabpanel" aria-labelledby="tab-days" hidden>
+          <section class="section" data-part="days" data-fresh="PT1H" data-retry>
+            <div class="section-head"><h2>Days</h2></div>
             <div class="section-body">{{template "list"}}</div>
           </section>
         </div>
@@ -99,10 +95,26 @@
           </section>
         </div>
         {{- end}}
-        <div id="view-days" role="tabpanel" aria-labelledby="tab-days" hidden>
-          <section class="section" data-part="days" data-fresh="PT1H" data-retry>
-            <div class="section-head"><h2>Days</h2></div>
-            <div class="section-body">{{template "list"}}</div>
+        <div id="view-question" role="tabpanel" aria-labelledby="tab-question" hidden>
+          <p class="intro">Bosun looks up memories before it answers. See what it finds.</p>
+          <form id="question-form" class="ask">
+            <label class="field">
+              <span>Your question</span>
+              <input id="question" type="text" maxlength="200" autocomplete="off" />
+            </label>
+            <button id="run" class="btn primary" type="submit">Run</button>
+          </form>
+          <p class="quiet reach">
+            {{- if .Admin}}
+            This looks in all memories of the server. A turn of Bosun in an open channel looks only in open channels:
+            <a href="/{{.Server}}/?view=question">see that view</a>.
+            {{- else}}
+            This looks in the channels that every member can read. Bosun does the same in those channels. Its real turn reads fewer memories.
+            {{- end}}
+          </p>
+          <section class="section" data-part="answers" data-fresh="PT1H" data-retry>
+            <p id="answer" class="readout" role="status" tabindex="-1"></p>
+            <div class="section-body"><ul class="rows" hidden></ul></div>
           </section>
         </div>
       </main>
@@ -122,6 +134,6 @@
 </html>
 {{define "list"}}
               <ul class="rows" hidden></ul>
-              <p class="empty" hidden><button class="btn" type="button"></button></p>
+              <p class="empty" hidden><button class="btn" type="button"></button>{{with .}}<button id="ask-search" class="btn" type="button">{{.}}</button>{{end}}</p>
               <p class="more" hidden><span role="status"></span><button class="btn" type="button"></button></p>
             {{end}}
