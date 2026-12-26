@@ -306,6 +306,27 @@ export const meterStrokes: Strokes = (part, { out }) => {
   ];
 };
 
+/** The time between two rows of a table, and the time of one bar. */
+const CELLS = { step: 45, time: 420 };
+/** The bars in the cells of a table, from the top row down. The cells have no
+ * group, so each bar after the most animations is there. */
+export const cellStrokes: Strokes = (part, { out }) => {
+  const own = all(part, "tbody .cell-bar > .bar")
+    .slice(0, MOST)
+    .map((mark) => ({ mark, row: mark.closest("tr")?.sectionRowIndex ?? 0 }));
+  const pace = Math.min(
+    CELLS.step,
+    (LONGEST - CELLS.time) / Math.max(1, own.at(-1)?.row ?? 0),
+  );
+  return own.map(({ mark, row }) => ({
+    mark,
+    frames: { transform: ["scaleX(0)", "scaleX(1)"] },
+    time: CELLS.time,
+    delay: row * pace,
+    easing: out,
+  }));
+};
+
 /** The strokes of each kit chart in a part. */
 export const chartStrokes: Strokes = (part, pace) =>
   all(part, ".chart[data-type]").flatMap((chart) => {
