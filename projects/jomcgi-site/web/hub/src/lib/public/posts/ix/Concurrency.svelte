@@ -44,7 +44,7 @@
       .join(". ")}
   >
     {#each [0, 20, 40, 60] as v}
-      <line class="grid" x1={left} x2={W - right} y1={y(v)} y2={y(v)} />
+      <line class="post-grid" x1={left} x2={W - right} y1={y(v)} y2={y(v)} />
       <text class="axis" x={left - 8} y={y(v) + 5} text-anchor="end">{v}</text>
     {/each}
     {#each rows as r, i}
@@ -60,7 +60,7 @@
   </svg>
 
   <div class="legend">
-    {#each series as s}<span class={`key ${s.key}`}>{s.label}</span>{/each}
+    {#each series as s}<span class={`post-key ${s.key}`}>{s.label}</span>{/each}
   </div>
 
   {#snippet note()}
@@ -78,7 +78,7 @@
     height: auto;
     font-family: var(--font-code);
   }
-  .grid {
+  .post-grid {
     stroke: var(--line);
   }
   .axis {
@@ -120,7 +120,7 @@
     color: var(--ink-2);
     font: 0.68rem var(--font-code);
   }
-  .key::before {
+  .post-key::before {
     content: "";
     display: inline-block;
     width: 1rem;
@@ -128,17 +128,17 @@
     margin-right: 0.35rem;
     vertical-align: 0.2rem;
   }
-  .key.agg::before {
+  .post-key.agg::before {
     background: var(--tone-gpu);
   }
-  .key.serial::before {
+  .post-key.serial::before {
     background: repeating-linear-gradient(
       90deg,
       var(--ink-3) 0 4px,
       transparent 4px 7px
     );
   }
-  .key.each::before {
+  .post-key.each::before {
     background: var(--tone-ram);
   }
 </style>

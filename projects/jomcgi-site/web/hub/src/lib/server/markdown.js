@@ -167,7 +167,7 @@ export function renderDoc(entry, slugByPath, imageUrl) {
           if (!c.header && first && /^[A-Z0-9]{1,2}$/.test(c.text)) {
             const tone = tones.get(c.text);
             const attr = tone ? ` data-tone="${tone}"` : "";
-            return `<td class="key"${attr}><span class="co">${inner}</span></td>`;
+            return `<td class="post-key"${attr}><span class="co">${inner}</span></td>`;
           }
           return `<${tag}>${inner}</${tag}>`;
         };

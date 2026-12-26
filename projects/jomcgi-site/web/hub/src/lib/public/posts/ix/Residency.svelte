@@ -53,13 +53,13 @@
         <span class="name">
           {p.label}{p.illustrative ? " (illustrative)" : ""}
         </span>
-        <span class="bar">
+        <span class="post-bar">
           <i
             class:illustrative={p.illustrative}
             style={`width:${Math.max(0.5, (p.micros / max) * 100)}%`}
           ></i>
         </span>
-        <span class="value">{p.micros ? `${p.micros} µs` : "0"}</span>
+        <span class="post-value">{p.micros ? `${p.micros} µs` : "0"}</span>
       </div>
     {/each}
   </div>
@@ -130,23 +130,23 @@
     color: var(--ink);
     font: 0.7rem var(--font-code);
   }
-  .bar {
+  .post-bar {
     height: 0.6rem;
     background: var(--band);
   }
-  .bar i {
+  .post-bar i {
     display: block;
     height: 100%;
     background: var(--ink-3);
   }
-  .bar i.illustrative {
+  .post-bar i.illustrative {
     background: repeating-linear-gradient(
       135deg,
       var(--ink-3) 0 3px,
       transparent 3px 6px
     );
   }
-  .value {
+  .post-value {
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
