@@ -1,6 +1,9 @@
 .dashboard-chart-plot {
   min-block-size: 176px;
 }
+.dashboard-chart-plot[data-tall] {
+  min-block-size: 230px;
+}
 /* The label of a narrow column at the edge runs into the card's padding. */
 .dashboard-chart-plot svg {
   overflow: visible;
@@ -10,7 +13,7 @@
   font: 0.875rem var(--font-family-body);
   fill: var(--color-text-secondary);
 }
-.dashboard-chart-plot [aria-label="bottom axis"] line {
+.dashboard-chart-plot svg line {
   stroke: var(--color-border);
 }
 /* A value can be wider than its column. The outline keeps it clear of a
@@ -18,10 +21,52 @@
 .dashboard-chart-plot .dashboard-chart-values text {
   fill: var(--color-text-primary);
   font-weight: 600;
-  stroke: var(--color-background-body);
+  stroke: var(--color-background-surface);
   stroke-width: 4px;
   stroke-linejoin: round;
   paint-order: stroke;
+}
+.dashboard-chart-plot .dashboard-chart-values [data-role="focal"] {
+  font-weight: 700;
+}
+/* The marks. The one of the claim has the focal hue, and each other one is
+ * grey. A hollow mark is a week that has not ended: it can still change. */
+:is(.dashboard-chart-plot, .dashboard-chart-rows) {
+  [data-mark="column"],
+  [data-mark="row"] {
+    fill: var(--color-context);
+    transform-box: fill-box;
+    transform-origin: 0 100%;
+  }
+  :is([data-mark="column"], [data-mark="row"])[data-role="focal"] {
+    fill: var(--data-focal);
+  }
+  [data-mark="column"][data-role="open"] {
+    fill: var(--color-background-surface);
+    stroke: var(--color-context);
+    stroke-width: 2px;
+  }
+  [data-mark="line"] {
+    fill: none;
+    stroke: var(--data-focal);
+    stroke-width: 2.5px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  [data-mark="line"][data-role="open"] {
+    stroke: var(--color-context);
+  }
+  [data-mark="point"] {
+    fill: var(--data-focal);
+    stroke: var(--color-background-surface);
+    stroke-width: 2px;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  [data-mark="point"][data-role="open"] {
+    fill: var(--color-background-surface);
+    stroke: var(--color-context);
+  }
 }
 /* The table is for assistive technology. Sighted readers have the values
  * on the columns. */
