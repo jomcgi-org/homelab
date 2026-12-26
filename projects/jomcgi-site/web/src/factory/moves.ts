@@ -116,6 +116,16 @@ export function onSwipe(
 /** The first row that shows under an edge of the window. */
 const firstUnder = (rows: readonly HTMLElement[], edge: number) =>
   rows.find((row) => row.getBoundingClientRect().top >= edge - 1);
+/** Puts the focus on a row. The row comes into view at once, and never under the
+ * tools that stay over the rows. */
+export function bringRow(row: HTMLElement, tools?: HTMLElement | null) {
+  row.focus({ preventScroll: true });
+  const { top, bottom } = row.getBoundingClientRect();
+  const over = top - (tools?.getBoundingClientRect().bottom ?? 0) - 2;
+  const under = bottom - window.innerHeight + 8;
+  if (over < 0) window.scrollBy(0, over);
+  else if (under > 0) window.scrollBy(0, under);
+}
 /** True for a key press that a list can take: no field, no menu, no dialog and
  * no other control has it. */
 const forList = (event: KeyboardEvent) =>
@@ -169,18 +179,10 @@ export function useListKeys({
       if (at < 0 && !target.matches("body, #factory-content")) return;
       const edge = tools()?.getBoundingClientRect().bottom ?? 0;
       const row = at < 0 ? firstUnder(rows, edge) : rows[at + step];
-      if (!row) {
-        if (at >= 0 && step > 0) more();
-        return;
-      }
-      event.preventDefault();
-      row.focus({ preventScroll: true });
-      const { top, bottom } = row.getBoundingClientRect();
-      // The row comes into view at once, and never under the tools.
-      const over = top - edge - 2;
-      const under = bottom - window.innerHeight + 8;
-      if (over < 0) window.scrollBy(0, over);
-      else if (under > 0) window.scrollBy(0, under);
+      // The list has the key also at its two ends, so the page never scrolls.
+      if (row || at >= 0) event.preventDefault();
+      if (row) bringRow(row, tools());
+      else if (at >= 0 && step > 0) more();
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);

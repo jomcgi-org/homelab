@@ -18,7 +18,7 @@ import {
   type Snapshot,
 } from "./data";
 import { recall, useShown } from "./memory";
-import { useListKeys } from "./moves";
+import { bringRow, useListKeys } from "./moves";
 import { LoadNotice, useActions } from "./parts";
 import { kitStates, stateInText, stateWord } from "./states";
 import {
@@ -193,7 +193,8 @@ export function WorkPage({
   useEffect(() => {
     if (!added) return;
     // The first new row takes focus, so a keyboard reader goes on from it.
-    links()[added.from]?.focus({ preventScroll: true });
+    const row = links()[added.from];
+    if (row) bringRow(row, tools.current);
   }, [added]);
   const visible = found.slice(0, shown);
   const showMore = () => {

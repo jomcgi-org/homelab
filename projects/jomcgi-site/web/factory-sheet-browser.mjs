@@ -232,10 +232,14 @@ test("the arrows never put a row under the tools", async () => {
           await page.keyboard.press(key);
           await clear();
         }
-      // The first row has no row over it, so the last arrow was a key of the
-      // browser, and the page scrolls a line.
+      // The first row has no row over it, and the page still does not scroll.
       await rest(page);
-      const { y } = await read(page);
+      const { y, focus } = await read(page);
+      assert.ok(y > 0, `${y}`);
+      await page.keyboard.press("ArrowUp");
+      await rest(page);
+      const after = await read(page);
+      assert.deepEqual([after.y, after.focus], [y, focus]);
       await page.keyboard.press("/");
       assert.equal(
         await page.evaluate(() => document.activeElement.type),
@@ -350,6 +354,54 @@ test("a press beside the sheet and a drag close it, and a swipe turns it", async
     await closed(page);
     assert.equal((await read(page)).focus, list[1]);
   });
+});
+
+test("the copy of a row in a move has each part where the row has it", async () => {
+  for (const width of [390, 1360])
+    // A title of two lines, and one of one line.
+    for (const nth of [0, 3])
+      await visit("/factory/work", { width, still: false }, async (page) => {
+        const row = page.locator(ROWS).nth(nth);
+        await row.click();
+        await opened(page);
+        await page.waitForFunction(
+          () => !document.querySelector("dialog").getAnimations().length,
+        );
+        const [there, copy] = await page.evaluate(
+          ([rows, nth]) => {
+            // The move stops at its last frame, where the copy is on its row.
+            const { animate } = Element.prototype;
+            Element.prototype.animate = function (...given) {
+              const move = animate.apply(this, given);
+              move.pause();
+              move.currentTime = move.effect.getComputedTiming().endTime - 0.01;
+              return move;
+            };
+            document.querySelector(".sheet-back").click();
+            return new Promise((done) => {
+              const find = () => {
+                const copy = document.querySelector(".sheet-ghost .work-row a");
+                if (!copy) return requestAnimationFrame(find);
+                done(
+                  [document.querySelectorAll(rows)[nth], copy].map((link) =>
+                    [link, ...link.children].map((part) => {
+                      const { x, y, width, height } =
+                        part.getBoundingClientRect();
+                      return [x, y, width, height].map((side) =>
+                        Math.round(side),
+                      );
+                    }),
+                  ),
+                );
+              };
+              find();
+            });
+          },
+          [ROWS, nth],
+        );
+        assert.equal(there.length, 6);
+        assert.deepEqual(copy, there, `${width} px, row ${nth}`);
+      });
 });
 
 test("the sheet moves at the quiet level, and is a cut with less motion", async () => {

@@ -136,13 +136,24 @@ it("goes from row to row with the arrows, and to the search with a slash", async
 it("goes down past the rows that show, and stops at the ends", async () => {
   await open("/factory/work", "old");
   (rows()[0] as HTMLElement).focus();
-  press("ArrowUp");
+  // The list has the key at its ends too, so the browser does not scroll.
+  expect(press("ArrowUp")).toBe(false);
   expect(document.activeElement).toBe(rows()[0]);
   expect(rows()).toHaveLength(50);
   (rows()[49] as HTMLElement).focus();
-  press("ArrowDown");
+  expect(press("ArrowDown")).toBe(false);
   expect(rows()).toHaveLength(100);
   expect(document.activeElement).toBe(rows()[50]);
+  // The list has 127 rows. After the last one the focus stays.
+  for (const last of [99, 126]) {
+    (rows()[last] as HTMLElement).focus();
+    expect(press("ArrowDown")).toBe(false);
+    expect(rows()).toHaveLength(127);
+    expect(document.activeElement).toBe(rows()[Math.min(last + 1, 126)]);
+  }
+  // Each other key that scrolls or leaves the row stays with the browser.
+  for (const key of ["Home", "End", "PageDown", "PageUp", "Tab", "Enter"])
+    expect(press(key), key).toBe(true);
 });
 
 it("leaves the keys to the sheet while it is open", async () => {
