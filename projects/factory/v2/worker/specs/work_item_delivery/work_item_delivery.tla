@@ -156,8 +156,8 @@ OthersPush ==
     /\ known' = FALSE /\ landed' = FALSE
     /\ UNCHANGED <<open, main, patchVars, pc, numbered, base, rounds, requeues, outcome, faults>>
 
-\* A writer asks for changes, or a person holds the PR: a draft, the human gate
-\* of the reviewer, or a PR that nobody approved.
+\* A writer asks for changes, or a person holds the PR: a draft, or the human
+\* gate of the reviewer.
 PersonHolds ==
     /\ open /\ queue = "out" /\ hold = "none"
     /\ acts < MaxActs /\ acts' = acts + 1

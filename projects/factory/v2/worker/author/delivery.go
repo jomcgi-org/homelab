@@ -31,7 +31,6 @@ const deliveryQuery = `query($owner: String!, $repo: String!, $number: Int!) {
     pullRequest(number: $number) {
       headRefOid
       isDraft
-      reviewDecision
       mergeStateStatus
       mergeQueueEntry { state }
       commits(last: 100) { nodes { commit { author { name } committer { name } } } }
@@ -66,7 +65,6 @@ type graphNodes[T any] struct {
 type deliveryWire struct {
 	HeadRefOID       string `json:"headRefOid"`
 	IsDraft          bool   `json:"isDraft"`
-	ReviewDecision   string `json:"reviewDecision"`
 	MergeStateStatus string `json:"mergeStateStatus"`
 	MergeQueueEntry  *struct {
 		State string `json:"state"`
@@ -198,7 +196,7 @@ func (c *HTTPGitHubClient) readDelivery(ctx context.Context, owner, repo string,
 
 func (w *deliveryWire) apply(rec *PullRequestRecord) {
 	rec.InMergeQueue = w.MergeQueueEntry != nil
-	rec.Held = w.IsDraft || w.ReviewDecision != "APPROVED"
+	rec.Held = w.IsDraft
 	switch w.MergeStateStatus {
 	case "CLEAN", "HAS_HOOKS", "UNSTABLE": // UNSTABLE: a check that is not required failed
 		rec.RequiredChecksGreen = true
