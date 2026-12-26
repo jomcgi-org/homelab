@@ -71,13 +71,14 @@ typescript_bin.tsc_test(
 
 FONTS = {name: file for name, file in LIBS.items() if name.endswith(".woff2")}
 
-# The picture of the parts beside the picture of the kit, in headless Chromium.
+# The picture of the parts beside the picture of the kit, and the draw of a
+# figure, in headless Chromium.
 vitest_bin.vitest_test(
     name = "browser_test",
     size = "medium",
     args = [
         "run",
-        "pictures.browser",
+        ".browser.",
     ],
     chdir = package_name(),
     data = [
