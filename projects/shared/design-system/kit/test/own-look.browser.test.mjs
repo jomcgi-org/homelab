@@ -8,7 +8,7 @@ import { LIB_URL } from "../../check/check.mjs";
 import { cssOf, NAMES } from "../blocks.mjs";
 import { build, SOURCES } from "../build.mjs";
 import { openPage } from "./browser.mjs";
-import { board, floor } from "./host.mjs";
+import { board, figure, floor, head, hostPage, SLOTS } from "./host.mjs";
 import { KIT_CSS } from "./rules.mjs";
 
 const read = (path) =>
@@ -16,10 +16,26 @@ const read = (path) =>
 const files = readdirSync(new URL("../pages/", import.meta.url))
   .filter((file) => file.endsWith(".html"))
   .sort();
-/** The pages of the kit, then a page whose parts have no data. The foot of that
- * page has a sentence of its own, which is content. */
+/** A link in each short text that holds one: a section head, a stat and a claim. */
+const LINKS = hostPage(`<section class="section">
+  ${head('Merged in <a href="#a">one week</a>', 'against <a href="#b">last week</a>')}
+  <div class="section-body">
+    <dl class="stats">${["31", "4 min"]
+      .map(
+        (value) => `<div class="stat"><dt>The <a href="#c">wait</a> of a PR</dt>
+      <dd class="value">${value}</dd><dd class="delta">+7 on <a href="#d">yesterday</a></dd></div>`,
+      )
+      .join("")}</dl>
+    ${figure("", SLOTS).replace(
+      "></figcaption>",
+      '>Slots in use rose <em>from 14 to 22</em> after <a href="#e">the fix of the queue</a></figcaption>',
+    )}
+  </div></section>`);
+/** The pages of the kit, a page with links, then a page whose parts have no
+ * data. The foot of that page has a sentence of its own, which is content. */
 const PAGES = new Map([
   ...files.map((file) => [file, read(`pages/${file}`)]),
+  ["links in short texts", LINKS],
   ...["loading", "empty", "failed"].map((state) => {
     const load = `data-load="${state}" data-cause="source" data-retry`;
     const html = floor(load).replace(/<footer[\s\S]*?<\/footer>/, () =>
@@ -324,4 +340,19 @@ test("planted: a piece that leaves its look to base.css", async () => {
   );
   assert.equal(ring.faults.length, 1);
   assert.match(ring.faults[0], /^ring of input: /);
+  // The colour of a link is that of the browser without its rule.
+  for (const [links, piece] of [
+    [".section-head :is(h2, .head-fact) a", "page"],
+    [".stat :is(dt, .delta) a", "stats"],
+    [".claim a, .source a", "figure"],
+  ]) {
+    const { faults } = await faultsOf(
+      "links in short texts",
+      without(
+        `  :where(${links}) {\n    color: inherit;\n    text-decoration-line: underline;\n    text-underline-offset: 3px;\n  }\n`,
+      ),
+      state,
+    );
+    assert.deepEqual(faults, [...new Set(["page", piece])], links);
+  }
 });

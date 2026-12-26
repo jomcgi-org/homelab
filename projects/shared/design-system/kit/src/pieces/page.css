@@ -9,6 +9,15 @@
   margin: 0;
   text-wrap: balance;
 }
+:where(.section-head :is(h2, .head-fact) a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.section-head :is(h2, .head-fact) a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 :where(.section-body > :is(p, ul, ol):not([class])) {
   box-sizing: border-box;
   margin: 0;
