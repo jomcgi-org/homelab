@@ -1,16 +1,17 @@
 // A story page: its picture beside the one of the kit, and the draw of a figure.
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { renderToString } from "react-dom/server";
 import { expect, test } from "vitest";
 import { HARD } from "../../kit/test/hard-charts.mjs";
 import {
   APP,
   drawingsOf,
+  finger,
+  keep,
   KIT,
   LIVE,
   openPage,
   pageOf,
+  type Point,
   type Theme,
 } from "./browser.ts";
 import type { Live } from "./live.tsx";
@@ -28,14 +29,6 @@ type Page = Awaited<ReturnType<typeof openPage>>;
 
 const chartMarkup = ({ type, html }: Drawing) =>
   `<div class="chart" data-type="${type}">${html}</div>`;
-
-/** Keeps a picture with the outputs of the test. */
-function keep(name: string, picture: Buffer) {
-  const out = process.env.TEST_UNDECLARED_OUTPUTS_DIR;
-  if (!out) return;
-  mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, `${name}.png`), picture);
-}
 
 /** The picture of a page of the app that shows the story. */
 async function storyOf(charts: Drawing[], options: object, css = "") {
@@ -344,21 +337,6 @@ test.each([0.2, 1])(
   },
 );
 
-type Point = { x: number; y: number };
-/** Moves a finger from place to place, and `null` lifts it. */
-async function finger(page: Page, ...places: (Point | null)[]) {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
-  for (const [i, place] of places.entries()) {
-    const down = i ? "touchMove" : "touchStart";
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: place ? down : "touchEnd",
-      touchPoints: place ? [place] : [],
-    });
-    // The browser gives the moves of a finger to the page once a frame.
-    await page.evaluate(() => new Promise(requestAnimationFrame));
-  }
-}
 /** A place on the chart, near its top. */
 const onChart = async (page: Page): Promise<Point> => {
   const { x = 0, y = 0 } = (await page.locator(".chart").boundingBox()) ?? {};
