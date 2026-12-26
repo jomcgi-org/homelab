@@ -1,9 +1,9 @@
 # React parts
 
 The pieces of the [kit](../kit/README.md) that a React page needs and that
-Astryx does not have: `State`, `Foot`, the parts of a story page, `Rows` with
-`Row`, and `Sheet`. One import gives the markup of the kit and its look. The
-[Factory pages](../../../jomcgi-site/README.md) use `State`.
+Astryx does not have: `State`, `Foot`, `UnitPlot`, the parts of a story page,
+`Rows` with `Row`, and `Sheet`. One import gives the markup of the kit and its
+look. The [Factory pages](../../../jomcgi-site/README.md) use `State`.
 
 ```mermaid
 flowchart LR
@@ -164,6 +164,60 @@ its parent, because its place never gets wider for it.
 A chart that is a child and no `div.chart` has no frame, and its lines do not
 meet those of the other figure.
 
+## UnitPlot
+
+One square for each item of a list, oldest first. A reader peeks at a square,
+holds it, and goes from there to the page of its item. The bound of the grid, the
+marks and the states are in
+[Unit plot](../kit/README.md#unit-plot) of the kit.
+
+```tsx
+<UnitPlot
+  claim={
+    <>
+      <b>73%</b> 998 shipped of 1,367 issues
+    </>
+  }
+  source="One square for each issue, oldest first, newest on the right."
+  hint="Touch a square to read its issue."
+  items={[
+    {
+      id: "JOB-12",
+      state: "shipped",
+      title: "Queue: count the long list",
+      href: "/issues/JOB-12",
+      facts: ["opened 14 Nov", "merged 15 Nov"],
+    },
+  ]}
+  states={[
+    { state: "running", name: "Working" },
+    { state: "shipped", name: "Shipped" },
+  ]}
+  noun={{ one: "issue", many: "issues" }}
+  onOpen={(id, link) => openSheet(id, link)}
+/>
+```
+
+- **Order.** The app gives the oldest item first. The part reads no date.
+- **Facts.** The answer has room for the first two. The list has each one.
+- **`leads`.** With `"shipped"` the shipped work has the leading colour, for a
+  story. With `"open"` the open work has it, for a console.
+- **`dense`.** The grid is 130 px high at most, also on a phone.
+- **`onOpen`.** It gets the id and the link that the reader pressed. A press with a
+  modifier key or the middle button goes to the address, as on each link. With no
+  `onOpen` the link is a plain link, and so is each link of the list.
+- **Keys.** The plot is one stop of the Tab key. Up and Down go to the item
+  before and after, Left and Right to the next column, Home and End to the two
+  ends. Enter opens the held item, and Escape releases it.
+- **Elements.** Each state is one path, so 20,000 items have as many elements as
+  5,000. The lines of the list come when the reader opens it.
+- **A page of the server.** The markup has the table and the list. The script puts
+  the grid in the place of the table, so the page under it moves.
+- **A screen reader.** The claim names the plot, the table has the counts, and a
+  live region says the held item. It is silent for a peek.
+- **The draw.** One clip draws the grid from the oldest square in 700 ms. In a grid
+  that scrolls it draws the part in view.
+
 ## The draw
 
 In a `Page` with `motion="plotted"`, the marks of a chart draw once.
@@ -314,12 +368,13 @@ rule of its own for the classes of the kit in the markup of a part, such as
   from `react/` or `astryx/`. This package reads nothing from `astryx/`, and
   `react` is its only dependency.
 - **Look.** `src/parts.css` is one [block](../kit/README.md#blocks) of the kit
-  and nothing else. The source has no colour, no font and no `style`, with two
-  exceptions: `Page` sets the custom properties `--sheet` and `--arrive`, and
-  `src/move.ts` sets `--sheet-*` on the dialog. If a look is wrong, repair the kit
-  and write the block again.
+  and nothing else. The source has no colour, no font and no `style`, with three
+  exceptions: `Page` sets the custom properties `--sheet` and `--arrive`,
+  `UnitPlot` sets `--unit-view`, and `src/move.ts` sets `--sheet-*` on the dialog.
+  If a look is wrong, repair the kit and write the block again.
 - **Strokes.** `src/strokes.ts` and `src/count.ts` follow `plotted.js` of the kit.
-  Change a stroke or a time there first.
+  Change a stroke or a time there first. The kit has no script for the unit plot,
+  so its arithmetic and its stroke are in `src/units.ts`.
 
 ## Add a part
 
@@ -343,7 +398,8 @@ rule of its own for the classes of the kit in the markup of a part, such as
 | Target | Fails when |
 | --- | --- |
 | `:test` | The markup, a key or a word differs from the kit, a rule above does not hold, or a Vite app cannot build with the package |
-| `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1180 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure or a number draws at a wrong time, draws two times, or has other strokes than the kit. A block arrives after the first arrival |
+| `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1180 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure or a number draws at a wrong time, draws two times, or has other strokes than the kit. A block arrives after the first arrival. |
 | `:sheet_test` | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property |
+| `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
 | `:style_block_test` | The block differs from the sources of the kit |
 | `:typecheck` | The types are wrong, or a state that does not exist compiles |
