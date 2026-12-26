@@ -11,7 +11,7 @@ export function NotFoundPage() {
         <header className="site-hero">
           <Heading level={1}>This page isn't here.</Heading>
           <Text type="body" className="commentary">
-            The site is moving to new addresses. Every section is listed below.
+            Every section is listed below.
           </Text>
         </header>
         <SectionGrid />
