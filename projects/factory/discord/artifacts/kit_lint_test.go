@@ -73,7 +73,8 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"old-house", same, housePage, kitLink + `<h1>Plain</h1>`},
 		{"emoji", kit, "<p>Done \U0001F680</p>", "<p>Done</p>"},
 
-		// The gate and the content policy refuse an address with no host.
+		// The gate refuses an address with no host. On the live host it gives the
+		// same file.
 		{"house-link", same, `<link rel="stylesheet" href="/_lib/house-3.css"` + cssPin + `>`, kitLink},
 		{"house-link", same, `<link rel="stylesheet" href=" /_lib/house-3.css?v=1"` + cssPin + `>`, kitLink},
 		{"house-link", kit, `<script defer src="/_lib/house-3.js"` + jsPin + `></script>`, kitScript},

@@ -49,7 +49,10 @@ the test of the copy proved it there. No file of `house-3` follows the kit.
 | The five pages in the same folder | The pages of `pages/templates.json`, with the two tags of the version in the head. Each tag has the `integrity` hash of its file |
 
 The upload to the store is final: its Job never replaces a stored name. So never
-edit a file of `house-3`, and never format one. A change of the kit reaches an
+edit or format one of the three byte copies: a hash pins each. The other files of
+`house-3` have no pin: a change of one is a reviewed commit, and
+`TestLintPassesTheTemplates` and `gate_test` hold what a page must do.
+A change of the kit reaches an
 artifact page only as `house-4`.
 
 `//projects/factory/discord/artifacts:frozen_copy_test` compares the three byte
