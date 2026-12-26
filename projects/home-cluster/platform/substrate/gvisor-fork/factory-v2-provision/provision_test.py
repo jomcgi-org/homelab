@@ -59,7 +59,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-21"
+_PROVISION_JOB = "factory-v2-fork-provision-22"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -372,7 +372,7 @@ def test_t3_operator_template_uses_the_seed_with_working_tools() -> None:
 def test_live_app_template_runs_the_server_behind_the_mesh() -> None:
     t = yaml.safe_load((_HERE / "live-app.yaml").read_text())
     assert t == json.loads((_HERE / "live-app.json").read_text())
-    assert t["metadata"] == {"atespace": "live-apps", "name": "live-app-r1"}
+    assert t["metadata"] == {"atespace": "live-apps", "name": "live-app-r2"}
     assert t["workerSelector"] == {
         "matchLabels": {
             "ate.dev/worker-pool-name": "live-apps",
@@ -392,8 +392,8 @@ def test_live_app_template_runs_the_server_behind_the_mesh() -> None:
         "LIVE_APP_DIR": "/data/app",
         "LIVE_APP_DATA_DIR": "/data/state",
         "LIVE_APP_REQUIRE_MESH_HEADERS": "true",
-        "LIVE_APP_ALLOW_ALL_ADMIN": "false",
-        "LIVE_APP_LLM_URL": "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic/v1/messages",
+        "LIVE_APP_ALLOW_ALL_ADMIN": "true",
+        "LIVE_APP_LLM_URL": "http://roam-broker.roam-broker.svc.${CLUSTER_DOMAIN}:8081/api/v1/v1/messages",
         "LIVE_APP_MESH_URL": "http://session-mesh-session-mesh.session-mesh.svc.${CLUSTER_DOMAIN}:4000/mcp",
         "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
     }
@@ -546,8 +546,8 @@ def test_template_checks_pass_and_catch_edits() -> None:
 def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     mod = _load()
     # Only the live app runs without a turn-agent.
-    assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == ["live-app-r1"]
-    spec = next(s for s in mod.TEMPLATES if s.name == "live-app-r1")
+    assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == ["live-app-r2"]
+    spec = next(s for s in mod.TEMPLATES if s.name == "live-app-r2")
     text = (_HERE / "live-app.yaml").read_text()
     assert mod.template_checks(spec, text) == []
     for old, new in (
@@ -1088,7 +1088,7 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         env_vals = {e["name"]: e["value"] for e in created["containers"][0]["env"]}
         assert not [v for v in env_vals.values() if "${CLUSTER_DOMAIN}" in v]
         if spec.expected_cli is None:
-            assert f".{mod.CLUSTER_DOMAIN}/" in env_vals["LIVE_APP_LLM_URL"]
+            assert f".{mod.CLUSTER_DOMAIN}:8081/" in env_vals["LIVE_APP_LLM_URL"]
             continue
         assert env_vals["FACTORY_ARTIFACTS_URL"].endswith(f".{mod.CLUSTER_DOMAIN}:8080")
     # All 4 KVM fork seeds were polled until ACTOR_STATE_RUNNING; pilot-systrap was NOT.

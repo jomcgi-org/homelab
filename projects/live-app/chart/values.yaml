@@ -1,5 +1,5 @@
 # The workers of the live-app actors (projects/live-app/ARCHITECTURE.md). The
-# actors come from the ActorTemplate live-apps/live-app-r1, which
+# actors come from the ActorTemplate live-apps/live-app-r2, which
 # projects/home-cluster/platform/substrate/gvisor-fork/factory-v2-provision
 # creates.
 

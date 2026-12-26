@@ -5,22 +5,23 @@ A live app is one page that its readers change while it runs. One Node 26 proces
 ```mermaid
 flowchart LR
   B["browser (untrusted)"] -- "HTTPS, SSE" --> M["session-mesh ingress"]
-  subgraph S ["sandbox: holds the LLM and mesh tokens"]
+  subgraph S ["sandbox: holds no token"]
     A[server.mjs] -- "read, watch" --> P["public/"]
     A -- "commit, checkout" --> G[("git")]
     A -- "SQL" --> D[("state.db")]
   end
   M -- "HTTP, x-mesh-* headers" --> A
-  A -- "Messages API, x-mesh-charge-handle" --> L["LLM broker"]
-  A -- "tools/call, X-Mesh-Authorization" --> E["ate-mesh MCP"]
+  A -- "Messages API, tools/call" --> G2["egress gateway: writes the actor JWT"]
+  G2 -- "aud roam-broker" --> L["roam-broker :8081"]
+  G2 -- "aud session-mesh" --> E["ate-mesh MCP"]
 ```
 
 | Component | Role | Code | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- |
-| Server | Serves the page, the API, the events and the versions | `projects/live-app/server.mjs` | Requests from the ingress, files in `public/`, model answers, mesh answers | The LLM token and the mesh token, when configured |
+| Server | Serves the page, the API, the events and the versions | `projects/live-app/server.mjs` | Requests from the ingress, files in `public/`, model answers, mesh answers | None in the sandbox. A server outside it can hold an LLM token and a mesh token |
 | Browser runtime | Gives a page `window.LiveApp` and the reload | `browserRuntime` in `projects/live-app/server.mjs` | State, presence and answers from the server | None |
 | Starter | Homelab / Factory Pulse, the first page of a new app | `projects/live-app/starter` | Board items, peers and model text | None |
-| Worker pool | `WorkerPool` `live-apps/live-apps` on Systrap, 0 to 2 workers | `projects/live-app/chart`, `projects/live-app/deploy` | None | None |
+| Worker pool | `WorkerPool` `live-apps/live-apps` on Systrap, 1 or 2 workers | `projects/live-app/chart`, `projects/live-app/deploy` | None | None |
 
 The look comes from the [Survey kit](../shared/design-system/kit/README.md). The server sends the built kit at `/_kit/` and redirects its fonts to the artifact host.
 
@@ -29,30 +30,34 @@ The look comes from the [Survey kit](../shared/design-system/kit/README.md). The
 | Boundary | Control |
 | --- | --- |
 | Caller | The ingress removes each `x-mesh-*` header of the browser and sets its own ([headers.ex](../session-mesh/control/lib/mesh/ingress/headers.ex)). The server answers 401 without `x-mesh-user`. |
-| Network | The server cannot check that a header came from the ingress. Only the ingress may reach its port. |
-| Admin | A caller is an admin when one of their groups is in the admin list. `LIVE_APP_ALLOW_ALL_ADMIN` makes each caller an admin, for a route with one operator. |
+| Network | The server cannot check that a header came from the ingress. `atenet-router` answers 403 when a client other than `session-mesh` names an actor in `live-apps/*` ([rule](../home-cluster/platform/substrate/resources/atenet-router.yaml)). Its pod template carries the SHA-256 of `config.yaml`, so ArgoCD rolls it out at wave 0 before wave 5 creates `live-app-r2`. On rollback, disable `LIVE_APP_ALLOW_ALL_ADMIN` and retire `live-app-r2` before relaxing the router rule. |
+| Admin | A caller is an admin when one of their groups is in the admin list. The actor template sets `LIVE_APP_ALLOW_ALL_ADMIN=true`, which makes each caller an admin. This is safe only behind the network control and the zone rule: `session-mesh` lets only `human_operator` route to `coder`. |
+| Model | `roam-broker` accepts an actor JWT with audience `roam-broker` and atespace `live-apps`, on `:8081` only. That listener has the Messages API and nothing else. It gives the OpenRouter key to no actor. |
 | Path | A path with more than one spelling gets 400, as in [Roam](../roam/ARCHITECTURE.md). A file must have its real path in `public/`. |
 | Other sites | A write with an `Origin` that differs from the `Host` gets 403. |
 | Page | The content security policy stops a connection to another host. It allows inline scripts, so a page acts with the rights of its reader. Only an admin changes a page. |
 | Service worker | The server refuses a service worker script. A worker could answer for `/_versions` in the browser. |
 | Mesh | Only an admin calls the mesh, with six tools: `peers`, `ask`, `notify`, `mesh_inbox`, `ack` and `attach`. |
 
-A process in the sandbox can read the tokens and write `public/`. Treat it as an admin.
+A process in the sandbox can call the model and the mesh as the actor, and write `public/`. Treat it as an admin.
 
 ## Sandbox
 
 ```mermaid
 flowchart LR
   M[session-mesh] -- "zone coder" --> BR[ate-bridge]
-  BR -- "create, wake, suspend" --> API["ate API"]
-  T["template live-app-r1"] --> API
+  BR -- "create, egress policy, wake, suspend" --> API["ate API"]
+  T["template live-app-r2"] --> API
   API -- "assign" --> W["WorkerPool live-apps"]
-  AR[author-runner] -- "live actors" --> H[HPA] -- "0 to 2 workers" --> W
+  AR[author-runner] -- "live actors" --> H[HPA] -- "1 or 2 workers" --> W
 ```
 
-- **Template.** [`live-app-r1`](../home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/live-app.yaml) in atespace `live-apps` runs the published image with 1 CPU and 512 MiB. A new image needs a new template name, because `provision.py` refuses a change in place.
+- **Template.** [`live-app-r2`](../home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/live-app.yaml) in atespace `live-apps` runs the published image with 1 CPU and 512 MiB. A new image needs a new template name, because `provision.py` refuses a change in place.
+- **Egress.** `EnsureActor` and `Wake` reconcile each `live-apps` actor's `EgressPolicy` before resuming it, leaving other atespaces in zone `coder` untouched. The policy names two services: `session-mesh` on port 4000 and `roam-broker` on port 8081. The [ate-bridge chart](../session-mesh/homelab/ate-bridge/chart/values.yaml) has the rules.
+- **Host name.** `<shard>-<32 hex digits>.jomcgi.dev` carries the actor UID without its hyphens. `ate-bridge` puts them back when it looks up the route.
+- **Workers.** The pool keeps one warm worker ([Application](deploy/application.yaml)). A wake raises no demand, so an empty pool would never start a worker for it.
 - **Access.** `ate-bridge` is the editor of the atespace. `author-runner` only reads it, for the census of the HPA.
-- **Zone.** `live-apps` is in the mesh zone `coder`. Only `human_operator` has the `route` right to that zone ([review rule](../session-mesh/REVIEW.md)). For that reason the template sets `LIVE_APP_ALLOW_ALL_ADMIN`.
+- **Zone.** `live-apps` is in the mesh zone `coder`. Only `human_operator` has the `route` right to that zone ([review rule](../session-mesh/REVIEW.md)).
 - **State.** The app and `state.db` are in `/data` of the actor. A new actor starts from the starter.
 
 ## Change a page
@@ -61,7 +66,7 @@ flowchart LR
 sequenceDiagram
   participant A as admin page
   participant S as server.mjs
-  participant L as LLM broker
+  participant L as roam-broker
   participant R as each open page
   A->>S: POST /_api/mutate {prompt}
   S->>L: page, prompt, charge handle
@@ -106,21 +111,17 @@ Planned follow-ups (not yet deployed):
 
 | Direction | Next work | State |
 | --- | --- | --- |
-| Enroll pool chart and `ate-bridge` zone after Job `-21` + chart `0.1.0` publish | Add `../../live-app/deploy` to `platform/kustomization.yaml` and `live-apps` to `ate-bridge` `zoneMap`/`templateMap` | `designed` |
-| Restrict `live-apps/*` ingress to `session-mesh` before enabling admin mutations | Narrow `atenet-router` route policy or verify signed ingress identity (`LIVE_APP_ALLOW_ALL_ADMIN` stays `false`) | `designed` |
-| Open an actor at `*.jomcgi.dev` | `ate-bridge` must map the 32 hex digits of the host name to the actor UID, which has hyphens | `designed` |
-| Wake an actor when the pool has no worker | A wake must raise the demand of the pool. The HPA counts turn grants and live actors, and a suspended actor is neither | `designed` |
-| Create an actor for a user | No caller creates one for a browser route. The mesh ACP frontend is the only caller of `EnsureActor`, and an operator must create the first actor | `designed` |
-| Let the LLM broker accept the server | The Claude relay needs a `claude-cli/` user agent and a v2 turn grant. The server sends neither, so the broker refuses `{prompt}` | `designed` |
-| Bill each model call to the user who made it | `x-mesh-charge-handle` exchange in `session-mesh` + broker | `designed` |
+| Wake an actor when the pool has no free worker | `ate-bridge` must raise the demand of the pool on a wake. The HPA counts turn grants and live actors, and a suspended actor is neither. Until then the pool keeps one worker | `designed` |
+| Create an actor for a user | No caller creates one for a browser route, so an operator does it ([README](README.md#start-an-app)). `EnsureActor` through the mesh must also accept an actor whose UID differs from the requested name | `designed` |
+| Bill each model call to the user who made it | `x-mesh-charge-handle` exchange in `session-mesh` and `roam-broker` | `designed` |
 
 ### Step 2: bill the user
 
-The ingress makes one opaque `x-mesh-charge-handle` for each request. The server sends it to the LLM broker now, with `x-mesh-user`, `x-mesh-route-id` and `traceparent`. No broker reads it yet.
+The ingress makes one opaque `x-mesh-charge-handle` for each request. The server sends it to `roam-broker` now, with `x-mesh-user`, `x-mesh-route-id` and `traceparent`. `roam-broker` does not read it yet.
 
 ```mermaid
 flowchart LR
-  A[server.mjs] -- "charge handle (now)" --> L["LLM broker"]
+  A[server.mjs] -- "charge handle (now)" --> L["roam-broker"]
   L -. "mint for the handle (step 2)" .-> C["session-mesh meter"]
   C -. "mesh-charge+jwt (step 2)" .-> L
   L -. "Reserve, Settle (step 2)" .-> BM["broker-meter"]

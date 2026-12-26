@@ -37,8 +37,12 @@ type Config struct {
 	StreamIdleTimeout time.Duration
 	Referer           string
 	Title             string
-	Client            *http.Client
-	Logger            *slog.Logger
+	// ActorVerifier and ActorAtespaces admit callers of ActorHandler. Set both
+	// or neither.
+	ActorVerifier  ActorVerifier
+	ActorAtespaces []string
+	Client         *http.Client
+	Logger         *slog.Logger
 }
 
 // Broker serves OpenAI-compatible and Anthropic Messages endpoints backed by
@@ -56,9 +60,12 @@ type Broker struct {
 	streamIdleTimeout time.Duration
 	referer           string
 	title             string
+	actorVerifier     ActorVerifier
+	actorAtespaces    []string
 	client            *http.Client
 	logger            *slog.Logger
 	slots             chan struct{}
+	actorSlots        chan struct{}
 	once              sync.Once
 }
 
@@ -131,6 +138,15 @@ func New(cfg Config) (*Broker, error) {
 		return nil, errors.New("roam-broker: MCPUpstreamURL and MCPTokenFile must both be set or both be empty")
 	}
 
+	if (cfg.ActorVerifier == nil) != (len(cfg.ActorAtespaces) == 0) {
+		return nil, errors.New("roam-broker: ActorVerifier and ActorAtespaces must both be set or both be empty")
+	}
+	if cfg.ActorVerifier != nil {
+		if err := checkAtespaces(cfg.ActorAtespaces); err != nil {
+			return nil, err
+		}
+	}
+
 	return &Broker{
 		upstreamBase:      upstream,
 		keyFile:           cfg.KeyFile,
@@ -142,9 +158,12 @@ func New(cfg Config) (*Broker, error) {
 		streamIdleTimeout: idle,
 		referer:           referer,
 		title:             title,
+		actorVerifier:     cfg.ActorVerifier,
+		actorAtespaces:    cfg.ActorAtespaces,
 		client:            client,
 		logger:            logger,
 		slots:             make(chan struct{}, maxConc),
+		actorSlots:        make(chan struct{}, maxConc),
 	}, nil
 }
 
@@ -186,10 +205,10 @@ func (b *Broker) DataHandler() http.Handler {
 			status := b.handleModelsUser(w, r)
 			b.logCall(r, "", status, start)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/chat/completions":
-			model, status := b.handleInference(w, r, "/v1/chat/completions", false)
+			model, status := b.handleInference(w, r, "/v1/chat/completions", false, b.slots)
 			b.logCall(r, model, status, start)
 		case r.Method == http.MethodPost && (r.URL.Path == "/api/v1/v1/messages" || r.URL.Path == "/api/v1/messages"):
-			model, status := b.handleInference(w, r, "/v1/messages", true)
+			model, status := b.handleInference(w, r, "/v1/messages", true, b.slots)
 			b.logCall(r, model, status, start)
 		case b.mcpUpstreamURL != "" && r.URL.Path == "/mcp" && (r.Method == http.MethodPost || r.Method == http.MethodGet || r.Method == http.MethodDelete):
 			status := b.handleMCP(w, r)
@@ -201,14 +220,14 @@ func (b *Broker) DataHandler() http.Handler {
 	})
 }
 
-func (b *Broker) logCall(r *http.Request, model string, status int, start time.Time) {
-	b.logger.Info("roam-broker request",
+func (b *Broker) logCall(r *http.Request, model string, status int, start time.Time, attrs ...any) {
+	b.logger.Info("roam-broker request", append([]any{
 		"method", r.Method,
 		"path", r.URL.Path,
 		"model", model,
 		"status", status,
 		"duration_ms", time.Since(start).Milliseconds(),
-	)
+	}, attrs...)...)
 }
 
 func (b *Broker) readKey() (string, error) {
@@ -364,22 +383,18 @@ func (b *Broker) filterModelsPayload(raw []byte) ([]byte, bool) {
 	return out, true
 }
 
-func (b *Broker) handleInference(w http.ResponseWriter, r *http.Request, upstreamPath string, anthropic bool) (string, int) {
+func (b *Broker) handleInference(w http.ResponseWriter, r *http.Request, upstreamPath string, anthropic bool, slots chan struct{}) (string, int) {
 	if enc := r.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
 		writeJSONError(w, http.StatusUnsupportedMediaType, "unsupported_content_encoding")
 		return "", http.StatusUnsupportedMediaType
 	}
 
-	select {
-	case b.slots <- struct{}{}:
-		defer func() { <-b.slots }()
-	default:
-		w.Header().Set("Retry-After", "5")
-		writeJSONError(w, http.StatusServiceUnavailable, "broker_busy")
-		return "", http.StatusServiceUnavailable
-	}
-
+	// Bound request-body reads before claiming an upstream concurrency slot so
+	// slow uploads cannot exhaust broker capacity.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(30 * time.Second))
 	body, err := readBoundedBody(r.Body, b.maxRequestBytes)
+	_ = rc.SetReadDeadline(time.Time{})
 	if errors.Is(err, errBodyTooLarge) {
 		writeJSONError(w, http.StatusRequestEntityTooLarge, "request_too_large")
 		return "", http.StatusRequestEntityTooLarge
@@ -399,13 +414,19 @@ func (b *Broker) handleInference(w http.ResponseWriter, r *http.Request, upstrea
 		return model, http.StatusForbidden
 	}
 
-	forwardBody := body
-	if !anthropic {
-		forwardBody, err = enforceNoDataCollection(body)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, "invalid_json")
-			return model, http.StatusBadRequest
-		}
+	forwardBody, err := enforceNoDataCollection(body)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_json")
+		return model, http.StatusBadRequest
+	}
+
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	default:
+		w.Header().Set("Retry-After", "5")
+		writeJSONError(w, http.StatusServiceUnavailable, "broker_busy")
+		return model, http.StatusServiceUnavailable
 	}
 
 	key, err := b.readKey()

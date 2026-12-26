@@ -53,6 +53,7 @@ KUSTOMIZE_APPLICATIONS = [
 # Charts that this repository publishes, by the entry that deploys them.
 PUBLISHED_CHARTS = {
     "../../bosun/deploy": "../../bosun/chart",
+    "../../live-app/deploy": "../../live-app/chart",
     "prometheus": "prometheus/resources/alert-relay/chart",
     "substrate": "substrate/egress-scan/chart",
     "t3-ate/deploy": "t3-ate/chart",

@@ -1,7 +1,7 @@
 {
   "metadata": {
     "atespace": "live-apps",
-    "name": "live-app-r1"
+    "name": "live-app-r2"
   },
   "workerSelector": {
     "matchLabels": {
@@ -36,11 +36,11 @@
         },
         {
           "name": "LIVE_APP_ALLOW_ALL_ADMIN",
-          "value": "false"
+          "value": "true"
         },
         {
           "name": "LIVE_APP_LLM_URL",
-          "value": "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic/v1/messages"
+          "value": "http://roam-broker.roam-broker.svc.${CLUSTER_DOMAIN}:8081/api/v1/v1/messages"
         },
         {
           "name": "LIVE_APP_MESH_URL",

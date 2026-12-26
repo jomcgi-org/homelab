@@ -14,6 +14,8 @@ for required in \
 	'kind: Deployment' \
 	'--service-callers={\"factory/factory-broker\":\"llm_broker\",\"roam-broker/roam-broker\":\"roam_ui\"}' \
 	'--service-token-audience=session-mesh-service' \
+	'\"live-apps\":\"coder\"' \
+	'--template-map={\"coder\":{\"atespace\":\"live-apps\",\"name\":\"live-app-r2\"}}' \
 	'--kube-tokenreview-url=https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews' \
 	'runAsNonRoot: true' \
 	'runAsUser: 65532' \
@@ -42,7 +44,31 @@ if ! grep -Fq -- '--router-mode=path' <<<"$path_rendered"; then
 	exit 1
 fi
 
-if grep -Fq '.svc.''cluster.local' <<<"$rendered"; then
+# The bridge gives each new live app exactly these two destinations.
+policy=$("$YQ_BIN" -r '
+	select(.kind == "Deployment") | .spec.template.spec.containers[0].args[] |
+	select(test("^--egress-policy-map=")) | sub("^--egress-policy-map=", "")
+' <<<"$rendered")
+want='{"coder":{"rules":[
+	{"http":{"hostnames":["session-mesh-session-mesh.session-mesh.svc.''cluster.local","session-mesh-session-mesh.session-mesh.svc"],"ports":{"numbers":[4000]},
+		"effects":{"replaceHeaders":[{"header":"x-mesh-authorization","prefix":"Bearer ","actorJwt":{"audiences":["session-mesh"],"expirationSeconds":900}}]}}},
+	{"http":{"hostnames":["roam-broker.roam-broker.svc.''cluster.local","roam-broker.roam-broker.svc"],"ports":{"numbers":[8081]},
+		"effects":{"replaceHeaders":[{"header":"authorization","prefix":"Bearer ","actorJwt":{"audiences":["roam-broker"],"expirationSeconds":900}}]}}}
+]}}'
+canonical() { "$YQ_BIN" -p=json -o=json -I=0 'sort_keys(..)' <<<"$1"; }
+if [[ "$(canonical "$policy")" != "$(canonical "$want")" ]]; then
+	echo "Unexpected egress policy map: $policy" >&2
+	exit 1
+fi
+
+no_policy=$("$helm" template ate-bridge "$chart" --set-string "image.digest=$digest" --set egressPolicyMap=null)
+if grep -Fq -- '--egress-policy-map' <<<"$no_policy"; then
+	echo 'An empty egressPolicyMap must set no flag' >&2
+	exit 1
+fi
+
+# Substrate compares full hostnames, so only the egress policy names the domain.
+if grep -Fv -- '--egress-policy-map=' <<<"$rendered" | grep -Fq '.svc.''cluster.local'; then
 	echo 'Use cluster-relative service names.' >&2
 	exit 1
 fi

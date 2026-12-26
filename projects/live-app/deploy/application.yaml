@@ -17,6 +17,12 @@ spec:
     targetRevision: 0.1.4
     helm:
       releaseName: live-app
+      valuesObject:
+        pool:
+          # A wake raises no demand, so an empty pool would never get its first
+          # worker and ResumeActor would wait for one. Go back to 0 when
+          # ate-bridge signals the demand of a wake to the HPA.
+          minReplicas: 1
   destination:
     server: https://kubernetes.default.svc
     namespace: live-apps

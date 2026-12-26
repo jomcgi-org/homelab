@@ -61,6 +61,24 @@ sessionMesh:
   tokenAudience: session-mesh-service
   tokenExpirationSeconds: 3600
 
+# A second listener for Substrate actors. It serves only the Messages endpoint
+# and admits an actor JWT for this audience from one of these atespaces.
+actorAuth:
+  enabled: true
+  port: 8081
+  issuer: https://idp.ate-system.svc
+  audience: roam-broker
+  caFile: /run/substrate-servicedns/trust-bundle.pem
+  caSignerName: servicedns.podcert.ate.dev/identity
+  atespaces:
+    - live-apps
+
+substrate:
+  namespace: ate-system
+  egressAppLabel: atenet-egress
+  idpAppLabel: ate-idp-server
+  idpPort: 8443
+
 networkPolicy:
   cilium: true
 

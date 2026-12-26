@@ -6,7 +6,9 @@
 # agentgateway-router at the new release.
 #
 # The router checks only the mTLS client's SPIFFE ID. An allowed ID can reach
-# any actor in any atespace.
+# any actor in any atespace, except live-apps/*: only session-mesh reaches it.
+# A live app makes each caller an admin, so the check of session-mesh is its
+# only access control (projects/live-app/ARCHITECTURE.md).
 # The engine-gate ID (egress-scan/gate) was here from 2026-11-23 to 2026-11-24
 # and left when Joe deferred the Semgrep tier (egress-scan/ARCHITECTURE.md
 # "Decided" 9). egress-scan, which parses untrusted bytes, never held one.
@@ -17,7 +19,10 @@
 # bazel-scaleset-bridge (substrate/scaleset-bridge, HOME-2497) dispatches
 # ephemeral GitHub Actions JIT configs to forked bazel-rbe children.
 # session-mesh proxies authorized route requests over mTLS with ate-target-actor.
-# Its zone policy denies routes by default. Only human_operator can route to coder.
+# Rollout & rollback ordering: Deployment/atenet-router carries the SHA-256 of
+# config.yaml so ArgoCD rolls it out at wave 0 before wave 5 creates live-app-r2
+# (LIVE_APP_ALLOW_ALL_ADMIN=true). On rollback, disable LIVE_APP_ALLOW_ALL_ADMIN
+# and retire live-app-r2 before relaxing the live-apps/* guard below.
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -94,6 +99,17 @@ data:
                size(request.headers.raw()['ate-target-actor']) != 1)
             status: 404
             body: Invalid ate-target-actor header
+          # The rule above leaves one value, so it and startsWith see the same
+          # target. A failed expression does not match, so a client without an
+          # ID needs the default to be refused.
+          - condition: >-
+              default(source.spiffeId, '') != 'spiffe://cluster.local/ns/session-mesh/sa/session-mesh-session-mesh' &&
+              (('ate-target-actor' in source.connectHeaders &&
+                source.connectHeaders['ate-target-actor'].startsWith('live-apps/')) ||
+               ('ate-target-actor' in request.headers &&
+                request.headers['ate-target-actor'].startsWith('live-apps/')))
+            status: 403
+            body: Forbidden actor namespace
         substrateIngress:
           host: api.ate-system.svc:443
           requestParking:
@@ -203,6 +219,7 @@ spec:
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "15020"
+        homelab.jomcgi.dev/config-sha256: "365d8ee83a3d5e5167e113ae81baa520d1c8fe2d891f947aece99faeabeb852c"
     spec:
       serviceAccountName: atenet-router
       containers:

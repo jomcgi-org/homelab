@@ -30,5 +30,8 @@ py_test(
         "APPLICATION_YAML": "$(rootpath //projects/roam/broker/deploy:application.yaml)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
-    deps = ["@pip//pyyaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )

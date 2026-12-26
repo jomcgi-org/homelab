@@ -34,11 +34,22 @@ func envIntOr(name string, fallback int) int {
 	return n
 }
 
+// envList reads a comma-separated list and drops its empty items.
+func envList(name string) []string {
+	var items []string
+	for item := range strings.SplitSeq(os.Getenv(name), ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
 	models := strings.Split(os.Getenv("ALLOWED_MODELS"), ",")
-	b, err := broker.New(broker.Config{
+	cfg := broker.Config{
 		UpstreamBaseURL: envOr("OPENROUTER_UPSTREAM", broker.DefaultUpstreamBaseURL),
 		KeyFile:         envOr("OPENROUTER_KEY_FILE", "/var/run/secrets/openrouter/api-key"),
 		AllowedModels:   models,
@@ -46,7 +57,31 @@ func main() {
 		MCPTokenFile:    envOr("SESSION_MESH_TOKEN_FILE", ""),
 		MaxConcurrent:   envIntOr("MAX_CONCURRENT", broker.DefaultMaxConcurrent),
 		Logger:          logger,
-	})
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	// The actor listener is off unless it has an address.
+	actorAddr := envOr("ACTOR_LISTEN_ADDR", "")
+	if actorAddr != "" {
+		atespaces := envList("ACTOR_JWT_ATESPACES")
+		verifier, err := broker.NewActorVerifier(broker.ActorAuth{
+			Issuer:    envOr("ACTOR_JWT_ISSUER", ""),
+			Audience:  envOr("ACTOR_JWT_AUDIENCE", ""),
+			CAFile:    envOr("ACTOR_JWT_CA_FILE", ""),
+			Atespaces: atespaces,
+			Logger:    logger,
+		})
+		if err != nil {
+			logger.Error("invalid actor listener configuration", "err", err)
+			os.Exit(1)
+		}
+		cfg.ActorVerifier, cfg.ActorAtespaces = verifier, atespaces
+		go verifier.Run(ctx)
+	}
+
+	b, err := broker.New(cfg)
 	if err != nil {
 		logger.Error("failed to initialize roam-broker", "err", err)
 		os.Exit(1)
@@ -56,6 +91,7 @@ func main() {
 		Addr:              envOr("LISTEN_ADDR", ":8080"),
 		Handler:           b.DataHandler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
 	}
 	probeServer := &http.Server{
 		Addr:              envOr("PROBE_ADDR", ":9090"),
@@ -63,10 +99,7 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
-
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 3)
 	go func() {
 		logger.Info("roam-broker data listener starting", "addr", dataServer.Addr)
 		if err := dataServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -79,6 +112,21 @@ func main() {
 			errCh <- err
 		}
 	}()
+	var actorServer *http.Server
+	if actorAddr != "" {
+		actorServer = &http.Server{
+			Addr:              actorAddr,
+			Handler:           b.ActorHandler(),
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+		}
+		go func() {
+			logger.Info("roam-broker actor listener starting", "addr", actorServer.Addr)
+			if err := actorServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	}
 
 	select {
 	case <-ctx.Done():
@@ -91,5 +139,8 @@ func main() {
 	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_ = dataServer.Shutdown(shutCtx)
+	if actorServer != nil {
+		_ = actorServer.Shutdown(shutCtx)
+	}
 	_ = probeServer.Shutdown(shutCtx)
 }

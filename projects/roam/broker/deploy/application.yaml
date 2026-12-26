@@ -1,6 +1,7 @@
 # Isolated cluster-internal model broker for Pi Roam (projects/roam/ARCHITECTURE.md).
-# Live at 1 replica in namespace roam-broker; admits Cilium ingress only from
-# roam/roam:8080 and egresses only to openrouter.ai:443.
+# Runs at 1 replica in namespace roam-broker. Cilium admits roam/roam to :8080 and
+# the Substrate egress gateway to :8081. Egress goes to openrouter.ai:443,
+# session-mesh and the Substrate issuer of the actor JWTs.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -8,6 +9,9 @@ metadata:
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "4"
+    # The schema that Argo CD holds is older than clusterTrustBundle volumes, so
+    # the API server computes the diff.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:

@@ -5,8 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
+	"maps"
 	"math"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +21,8 @@ import (
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -33,6 +38,9 @@ type Config struct {
 	ServiceCallers  map[string]string
 	TemplateMap     map[string]*ateapi.ObjectRef
 	HumanAdminZones []string
+	// EgressPolicyMap holds the egress rules of each actor that EnsureActor
+	// starts from the template of a zone. ATE sets the policy metadata.
+	EgressPolicyMap map[string]*ateapi.EgressPolicy
 }
 
 type bridge struct {
@@ -60,6 +68,38 @@ type actor struct {
 }
 
 var notFound = status.Error(codes.NotFound, "actor not found")
+
+// ATE permits one egress policy for each actor, with this name.
+const egressPolicyName = "default"
+
+var hexRouteID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// actorUIDFromRoute maps the 32 hex digits of a mesh hostname to the
+// hyphenated UUID that ATE gives an actor. Other route IDs stay as they are.
+func actorUIDFromRoute(id string) string {
+	if !hexRouteID.MatchString(id) {
+		return id
+	}
+	return id[:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:]
+}
+
+// parseEgressPolicyMap reads a JSON object of zone to protojson EgressPolicy.
+// protojson refuses unknown fields, so a misspelled rule stops the bridge.
+func parseEgressPolicyMap(raw string) (map[string]*ateapi.EgressPolicy, error) {
+	var zones map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &zones); err != nil {
+		return nil, err
+	}
+	policies := make(map[string]*ateapi.EgressPolicy, len(zones))
+	for zone, body := range zones {
+		policy := &ateapi.EgressPolicy{}
+		if err := protojson.Unmarshal(body, policy); err != nil {
+			return nil, fmt.Errorf("zone %q: %w", zone, err)
+		}
+		policies[zone] = policy
+	}
+	return policies, nil
+}
 
 func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier) (*bridge, error) {
 	if cfg.TenantID == "" {
@@ -91,6 +131,16 @@ func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier)
 	for zone, ref := range cfg.TemplateMap {
 		if zone == "" || cfg.ZoneMap[ref.GetAtespace()] != zone || ref.GetName() == "" {
 			return nil, fmt.Errorf("each template needs a zone, atespace and name")
+		}
+	}
+	for zone, policy := range cfg.EgressPolicyMap {
+		// Only a zone with a template starts actors, so a policy for another
+		// zone would never apply.
+		if cfg.TemplateMap[zone] == nil {
+			return nil, fmt.Errorf("egress policy for zone %q needs a template for that zone", zone)
+		}
+		if len(policy.GetRules()) == 0 {
+			return nil, fmt.Errorf("egress policy for zone %q needs at least one rule", zone)
 		}
 	}
 	return &bridge{now: time.Now, cfg: cfg, control: control, verifier: verifier, byUID: make(map[string]actor)}, nil
@@ -277,36 +327,55 @@ func (b *bridge) lookup(ctx context.Context, id string) (actor, error) {
 	if ok {
 		return b.get(ctx, cached.ref(), id)
 	}
-	for space := range b.cfg.ZoneMap {
-		opts := &ateapi.ListOptions{PageSize: 100}
-		for pageNumber := 0; ; pageNumber++ {
-			if pageNumber == 1000 {
-				return actor{}, status.Error(codes.Unavailable, "ATE actor list exceeded page limit")
+	// One atespace that is absent or closed to the bridge must not hide the
+	// actors of the others.
+	var failed error
+	for _, space := range slices.Sorted(maps.Keys(b.cfg.ZoneMap)) {
+		ref, err := b.findInSpace(ctx, space, id)
+		switch status.Code(err) {
+		case codes.OK:
+			if ref != nil {
+				return b.get(ctx, ref, id)
 			}
-			page, err := b.control.ListActors(ctx, &ateapi.ListActorsRequest{Atespace: space, Options: opts})
-			if err != nil {
-				return actor{}, err
+		case codes.NotFound:
+		case codes.PermissionDenied:
+			log.Printf("actor lookup skipped atespace %s: %v", space, err)
+		default:
+			if failed == nil {
+				failed = err
 			}
-			for _, item := range page.GetActors() {
-				m := item.GetMetadata()
-				if m.GetUid() == "" || m.Atespace == "" || m.Name == "" || (space != "" && m.Atespace != space) {
-					continue
-				}
-				if m.Uid == id {
-					return b.get(ctx, &ateapi.ObjectRef{Atespace: m.Atespace, Name: m.Name}, id)
-				}
-			}
-			next := page.GetNextPageToken()
-			if next == "" {
-				break
-			}
-			if next == opts.PageToken {
-				return actor{}, status.Error(codes.Unavailable, "ATE list did not advance")
-			}
-			opts.PageToken = next
 		}
 	}
+	if failed != nil {
+		return actor{}, failed
+	}
 	return actor{}, notFound
+}
+
+// findInSpace returns nil when the atespace has no actor with this UID.
+func (b *bridge) findInSpace(ctx context.Context, space, id string) (*ateapi.ObjectRef, error) {
+	opts := &ateapi.ListOptions{PageSize: 100}
+	for range 1000 {
+		page, err := b.control.ListActors(ctx, &ateapi.ListActorsRequest{Atespace: space, Options: opts})
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range page.GetActors() {
+			m := item.GetMetadata()
+			if m.GetUid() == id && m.GetAtespace() == space && m.GetName() != "" {
+				return &ateapi.ObjectRef{Atespace: m.Atespace, Name: m.Name}, nil
+			}
+		}
+		next := page.GetNextPageToken()
+		if next == "" {
+			return nil, nil
+		}
+		if next == opts.PageToken {
+			return nil, status.Error(codes.Unavailable, "ATE list did not advance")
+		}
+		opts.PageToken = next
+	}
+	return nil, status.Error(codes.Unavailable, "ATE actor list exceeded page limit")
 }
 
 func (b *bridge) ResolveEndpoint(ctx context.Context, req *meshv1.ResolveEndpointRequest) (*meshv1.ResolveEndpointResponse, error) {
@@ -335,7 +404,7 @@ func (b *bridge) LookupRoute(ctx context.Context, req *meshv1.LookupRouteRequest
 	if req.TenantId != b.cfg.TenantID {
 		return nil, notFound
 	}
-	a, err := b.lookup(ctx, req.RouteId)
+	a, err := b.lookup(ctx, actorUIDFromRoute(req.RouteId))
 	if err != nil {
 		return nil, err
 	}
@@ -363,9 +432,24 @@ func (b *bridge) activate(ctx context.Context, key string, fn func(context.Conte
 	}
 }
 
+func (b *bridge) egressPolicyFor(a actor) *ateapi.EgressPolicy {
+	zone := b.cfg.ZoneMap[a.space]
+	template := b.cfg.TemplateMap[zone]
+	if template == nil || template.GetAtespace() != a.space {
+		return nil
+	}
+	return b.cfg.EgressPolicyMap[zone]
+}
+
 func (b *bridge) resume(ctx context.Context, a actor) (actor, error) {
 	if a.uid == "" || a.version <= 0 {
 		return actor{}, status.Error(codes.FailedPrecondition, "ATE resume requires UID and version preconditions")
+	}
+	// Reconcile the template atespace's egress policy on every Wake and
+	// EnsureActor before resuming, while leaving other atespaces in the same
+	// zone untouched.
+	if err := b.ensureEgressPolicy(ctx, a.ref(), b.egressPolicyFor(a)); err != nil {
+		return actor{}, err
 	}
 	if a.active() {
 		return a, nil
@@ -441,9 +525,6 @@ func (b *bridge) ensure(ctx context.Context, id string) (actor, error) {
 		switch status.Code(createErr) {
 		case codes.OK:
 			a, err = b.remember(created, ref, "")
-			if err == nil && a.active() {
-				return a, nil
-			}
 		case codes.AlreadyExists:
 			a, err = b.get(ctx, ref, "")
 		default:
@@ -454,6 +535,34 @@ func (b *bridge) ensure(ctx context.Context, id string) (actor, error) {
 		return actor{}, err
 	}
 	return b.resume(ctx, a)
+}
+
+// ensureEgressPolicy gives the actor the configured rules. An actor that has a
+// policy gets the current rules, so a change of the map reaches it on the next
+// EnsureActor. ATE refuses an update without the stored UID and version.
+func (b *bridge) ensureEgressPolicy(ctx context.Context, ref *ateapi.ObjectRef, want *ateapi.EgressPolicy) error {
+	if want == nil {
+		return nil
+	}
+	policy := &ateapi.EgressPolicy{
+		Metadata: &ateapi.ResourceMetadata{Atespace: ref.Atespace, Name: egressPolicyName},
+		Rules:    want.Rules,
+	}
+	_, err := b.control.CreateActorEgressPolicy(ctx, &ateapi.CreateActorEgressPolicyRequest{Actor: ref, EgressPolicy: policy})
+	if status.Code(err) != codes.AlreadyExists {
+		return err
+	}
+	stored, err := b.control.GetActorEgressPolicy(ctx, &ateapi.GetActorEgressPolicyRequest{Actor: ref, Name: egressPolicyName})
+	if err != nil {
+		return err
+	}
+	if proto.Equal(&ateapi.EgressPolicy{Rules: stored.GetRules()}, &ateapi.EgressPolicy{Rules: want.Rules}) {
+		return nil
+	}
+	policy.Metadata.Uid = stored.GetMetadata().GetUid()
+	policy.Metadata.Version = stored.GetMetadata().GetVersion()
+	_, err = b.control.UpdateActorEgressPolicy(ctx, &ateapi.UpdateActorEgressPolicyRequest{Actor: ref, EgressPolicy: policy})
+	return err
 }
 
 func (b *bridge) Suspend(ctx context.Context, req *meshv1.SuspendRequest) (*meshv1.SuspendResponse, error) {

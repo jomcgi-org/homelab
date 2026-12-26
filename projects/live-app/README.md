@@ -69,11 +69,37 @@ A page calls these routes with `window.LiveApp`. It exists from the `DOMContentL
 
 ### Deploy a new image
 
-1. Put the new tag and digest in `live-app.yaml` and `live-app.json` of `factory-v2-provision`, and give the template the next name, such as `live-app-r2`.
-2. Use the new name in `provision.py` and in `templateMap` of the [ate-bridge chart](../session-mesh/homelab/ate-bridge/chart/values.yaml).
+1. Put the new tag and digest in `live-app.yaml` and `live-app.json` of `factory-v2-provision`, and give the template the next name, such as `live-app-r3`.
+2. Use the new name in `provision.py`, add the old name to `RETIRED_TEMPLATES`, and use the new name in `templateMap` of the [ate-bridge chart](../session-mesh/homelab/ate-bridge/chart/values.yaml).
 3. Give the Job in `job.yaml` the next number.
 
 An actor keeps the template that it started with.
+
+### Start an app
+
+Do this after Argo CD has applied the pool, `ate-bridge` and Job `factory-v2-fork-provision-22`. The browser route wakes an actor but does not create one, so an operator calls `EnsureActor`. No one has run these steps on the cluster yet. You need `grpcurl` and read access to the client certificate of `session-mesh`. Run this from the repository root:
+
+```bash
+umask 077; certs=$(mktemp -d)
+for f in ca.crt tls.crt tls.key; do
+  kubectl -n session-mesh get secret session-mesh-runtime-client-tls \
+    -o go-template="{{index .data \"$f\" | base64decode}}" > "$certs/$f"
+done
+kubectl -n session-mesh port-forward svc/ate-bridge 50051 & forward=$!
+sleep 2
+grpcurl -import-path projects/session-mesh/proto -proto mesh/v1/provisioner.proto \
+  -cacert "$certs/ca.crt" -cert "$certs/tls.crt" -key "$certs/tls.key" \
+  -authority ate-bridge.session-mesh.svc \
+  -d '{"tenantId":"homelab","actorId":"coder/pulse","requestId":"start-pulse"}' \
+  localhost:50051 mesh.v1.ProvisionerService/EnsureActor
+kill "$forward"; rm -r "$certs"
+```
+
+1. Use a new name after `coder/` for a new app. The same name wakes the same actor and updates its egress policy.
+2. Copy `runtimeBinding.actorUid` from the answer and remove its hyphens. This gives 32 hex digits.
+3. Open `https://a-<32 hex digits>.jomcgi.dev` and sign in as a member of `human_operator`. `a` is the default shard of `session-mesh`.
+
+An actor that `kubectl ate create actor` makes has no egress policy, so its model and mesh calls fail until `EnsureActor` runs for it.
 
 ### Restore a page
 
@@ -94,4 +120,6 @@ An actor keeps the template that it started with.
 | A write answers 403 `origin_not_allowed` | A proxy changed the `Host` | Make the proxy keep the `Host` |
 | 503 `llm_token_unavailable` or `mesh_token_unavailable` | The token file is absent or empty | Check the mount of the file |
 | A mutation answers 502 `llm_error` with `upstream_unreachable` after 60 s | `roam-broker` waits 60 s for the first header of an answer | Ask for a smaller change |
+| A model call answers 401 `unauthorized` from `roam-broker` | The actor has no egress policy, so the gateway wrote no token | Call `EnsureActor` for the actor |
+| An actor does not wake | The one warm worker has another live actor | Suspend the other actor, or raise `pool.minReplicas` |
 | Votes stay under an old user ID | `session-mesh` got a new pseudonym key, so each user has a new ID | Set one shared key in `session-mesh` |

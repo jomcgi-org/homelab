@@ -57,6 +57,7 @@ py_test(
         "//projects/home-cluster/platform/substrate/resources:audit_manifests",
         "//projects/home-cluster/platform/t3-ate/chart",
         "//projects/home-cluster/platform/t3/resources:audit_manifests",
+        "//projects/live-app/chart",
         "@multitool//tools/helm",
         "@multitool//tools/kustomize",
     ],

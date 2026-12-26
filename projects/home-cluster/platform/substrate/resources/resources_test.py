@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import functools
+import hashlib
 import json
 import os
 import re
@@ -786,7 +787,7 @@ _ROUTER_CLIENTS = [
 
 def test_router_allows_only_the_expected_client_identities() -> None:
     # The router checks a client by its SPIFFE ID alone, and an allowed ID can
-    # reach any actor in any atespace. engine-gate left the list when Joe
+    # reach any actor outside live-apps. engine-gate left the list when Joe
     # deferred the Semgrep tier (2026-11-24). egress-scan, which parses
     # untrusted bytes, must never be in this list, nor a wildcard, and neither
     # may the deferred engine-gate ID. The list is in atenet-router.yaml.
@@ -800,6 +801,106 @@ def test_router_allows_only_the_expected_client_identities() -> None:
     assert re.findall(r'"([^"]+)"', ids) == _ROUTER_CLIENTS
     assert "egress-scan" not in rule["allow"] and "*" not in rule["allow"]
     assert "engine-gate" not in rule["allow"]
+
+
+_SESSION_MESH_ID = "spiffe://cluster.local/ns/session-mesh/sa/session-mesh-session-mesh"
+
+
+def _router_refusal(
+    policy: dict,
+    spiffe_id: str | None,
+    connect: list[str] | None = None,
+    inner: list[str] | None = None,
+) -> int | None:
+    """Evaluate the router's refusals as agentgateway does for one request.
+
+    `connect` and `inner` are the ate-target-actor values of the CONNECT and of
+    the inner request. The first matching rule answers. None: no rule matches.
+    """
+    duplicate, namespace = policy["directResponse"]["conditional"]
+    headers = {"source.connectHeaders": connect, "request.headers": inner}
+    assert " ".join(duplicate["condition"].split()) == " || ".join(
+        f"('ate-target-actor' in {name} && size({name}.raw()['ate-target-actor']) != 1)"
+        for name in headers
+    )
+    if any(values is not None and len(values) != 1 for values in headers.values()):
+        return duplicate["status"]
+
+    condition = " ".join(namespace["condition"].split())
+    expression = re.fullmatch(
+        r"default\(source\.spiffeId, ''\) != '([^']+)' && \((.+)\)", condition
+    )
+    assert expression, condition
+    allowed, targets = expression.groups()
+    clause = re.compile(
+        r"\('ate-target-actor' in ([\w.]+) && "
+        r"\1\['ate-target-actor'\]\.startsWith\('([^']+)'\)\)"
+    )
+    checks = [clause.fullmatch(part) for part in targets.split(" || ")]
+    assert all(checks), targets
+    if (spiffe_id or "") != allowed and any(
+        headers[check[1]] is not None and headers[check[1]][0].startswith(check[2])
+        for check in checks
+    ):
+        return namespace["status"]
+    return None
+
+
+def test_only_session_mesh_reaches_the_live_apps() -> None:
+    # A live app makes each caller an admin (LIVE_APP_ALLOW_ALL_ADMIN), so only
+    # session-mesh, which checks the person, may reach one.
+    config = yaml.safe_load(
+        _one(_docs(), "ConfigMap", "atenet-router-agentgateway-config")["data"][
+            "config.yaml"
+        ]
+    )
+    listeners = [li for bind in config["binds"] for li in bind["listeners"]]
+    routes = config["routes"] + [r for li in listeners for r in li["routes"]]
+    assert len(routes) == 4
+    assert _SESSION_MESH_ID in _ROUTER_CLIENTS
+    live, other = ["live-apps/demo"], ["factory-r-homelab/session-1"]
+    for route in routes:
+        policy = route["policies"]
+        assert "substrateIngress" in policy, route["name"]
+        for client in [*_ROUTER_CLIENTS, None]:
+            want = None if client == _SESSION_MESH_ID else 403
+            for connect, inner in (
+                (live, None),
+                (None, live),
+                (live, live),
+                (live, other),
+                (other, live),
+            ):
+                case = (route["name"], client, connect, inner)
+                assert _router_refusal(policy, client, connect, inner) == want, case
+            for name in (other, ["live-apps-other/demo"], ["other/live-apps"]):
+                assert _router_refusal(policy, client, name, None) is None
+                assert _router_refusal(policy, client, None, name) is None
+            # A second value cannot hide the target.
+            for values in (live + other, other + live):
+                assert _router_refusal(policy, client, None, values) == 404
+                assert _router_refusal(policy, client, values, None) == 404
+
+
+def test_router_rolls_out_on_config_change_before_provisioning() -> None:
+    # Deployment/atenet-router mounts a static ConfigMap, so its pod template
+    # carries the SHA-256 of config.yaml. ArgoCD then rolls out the new router
+    # in wave 0 before the wave 5 provisioning Job creates live-app-r2.
+    docs = _docs()
+    cm = _one(docs, "ConfigMap", "atenet-router-agentgateway-config")
+    router = _one(docs, "Deployment", "atenet-router")
+    want = hashlib.sha256(cm["data"]["config.yaml"].encode()).hexdigest()
+    got = router["spec"]["template"]["metadata"]["annotations"][
+        "homelab.jomcgi.dev/config-sha256"
+    ]
+    assert got == want
+    (provision_job,) = [
+        d
+        for d in docs
+        if d["kind"] == "Job"
+        and d["metadata"]["name"].startswith("factory-v2-fork-provision-")
+    ]
+    assert _wave(router) < _wave(provision_job)
 
 
 def test_each_atespace_injects_only_its_own_labelled_secrets() -> None:
@@ -936,7 +1037,7 @@ _FORK_OBJECTS = {
     ("Job", "ate-system", "code-runner-provision-11"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
-    ("Job", "ate-system", "factory-v2-fork-provision-21"),
+    ("Job", "ate-system", "factory-v2-fork-provision-22"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1405,7 +1506,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-10", _FORK_TAG),
         ("code-runner-provision-11", _FORK_TAG),
-        ("factory-v2-fork-provision-21", _FORK_TAG),
+        ("factory-v2-fork-provision-22", _FORK_TAG),
     ):
         job = _one(docs, "Job", job_name)
         (cli,) = [
@@ -1614,6 +1715,31 @@ def test_atenet_egress_reaches_only_the_http_port_of_session_mesh() -> None:
                 }
             ],
             "toPorts": [{"ports": [{"port": "4000", "protocol": "TCP"}]}],
+        }
+    ]
+
+
+def test_atenet_egress_reaches_only_the_actor_port_of_roam_broker() -> None:
+    # Only the listener that checks the actor JWT is open. Roam's own listener
+    # (8080) trusts its network policy, and 9090 has the probes.
+    egress = _one(_docs(), "CiliumNetworkPolicy", "atenet-egress")["spec"]["egress"]
+    namespace = "k8s:io.kubernetes.pod.namespace"
+    assert [
+        rule
+        for rule in egress
+        for peer in rule.get("toEndpoints", [])
+        if peer.get("matchLabels", {}).get(namespace) == "roam-broker"
+    ] == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        namespace: "roam-broker",
+                        "app.kubernetes.io/name": "roam-broker",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8081", "protocol": "TCP"}]}],
         }
     ]
 

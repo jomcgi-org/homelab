@@ -415,6 +415,17 @@ spec:
         - ports:
             - port: "4000"
               protocol: TCP
+    # roam-broker's OpenRouter Messages listener for live-apps actors. It checks
+    # the actor JWT that the gateway injects (audience roam-broker). Roam's
+    # listener :8080 and the probes :9090 stay closed (projects/roam/broker).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: roam-broker
+            app.kubernetes.io/name: roam-broker
+      toPorts:
+        - ports:
+            - port: "8081"
+              protocol: TCP
     # hindsight-discord's MCP recall for the homelab Discord Hermes agent,
     # with the recall token the gateway injects (HOME-909;
     # projects/hindsight-discord).

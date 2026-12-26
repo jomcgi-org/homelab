@@ -1,6 +1,9 @@
 {{- if not .Values.broker.allowedModels }}
 {{- fail "broker.allowedModels must not be empty" }}
 {{- end }}
+{{- if and .Values.actorAuth.enabled (not .Values.actorAuth.atespaces) }}
+{{- fail "actorAuth.atespaces must not be empty" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -38,6 +41,11 @@ spec:
             - name: http
               containerPort: {{ .Values.service.targetPort }}
               protocol: TCP
+            {{- if .Values.actorAuth.enabled }}
+            - name: actor-http
+              containerPort: {{ .Values.actorAuth.port }}
+              protocol: TCP
+            {{- end }}
             - name: probe
               containerPort: {{ .Values.probePort }}
               protocol: TCP
@@ -59,6 +67,20 @@ spec:
               value: {{ printf "http://%s.%s.svc:%d/mcp" .Values.sessionMesh.serviceName .Values.sessionMesh.namespace (int .Values.sessionMesh.port) | quote }}
             - name: SESSION_MESH_TOKEN_FILE
               value: /var/run/secrets/session-mesh/token
+            {{- end }}
+            {{- with .Values.actorAuth }}
+            {{- if .enabled }}
+            - name: ACTOR_LISTEN_ADDR
+              value: {{ printf ":%d" (int .port) | quote }}
+            - name: ACTOR_JWT_ISSUER
+              value: {{ .issuer | quote }}
+            - name: ACTOR_JWT_AUDIENCE
+              value: {{ .audience | quote }}
+            - name: ACTOR_JWT_CA_FILE
+              value: {{ .caFile | quote }}
+            - name: ACTOR_JWT_ATESPACES
+              value: {{ join "," .atespaces | quote }}
+            {{- end }}
             {{- end }}
           readinessProbe:
             httpGet:
@@ -85,6 +107,11 @@ spec:
               mountPath: /var/run/secrets/session-mesh
               readOnly: true
             {{- end }}
+            {{- if .Values.actorAuth.enabled }}
+            - name: substrate-servicedns
+              mountPath: {{ dir .Values.actorAuth.caFile }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: openrouter-key
           secret:
@@ -102,4 +129,16 @@ spec:
                   audience: {{ .Values.sessionMesh.tokenAudience | quote }}
                   expirationSeconds: {{ .Values.sessionMesh.tokenExpirationSeconds | int }}
                   path: token
+        {{- end }}
+        {{- if .Values.actorAuth.enabled }}
+        # The CA certificates of the actor JWT issuer. The kubelet follows a rotation.
+        - name: substrate-servicedns
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: {{ .Values.actorAuth.caSignerName }}
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: {{ base .Values.actorAuth.caFile }}
         {{- end }}

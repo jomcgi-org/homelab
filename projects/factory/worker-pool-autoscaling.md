@@ -73,7 +73,7 @@ exporters.
 | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap` | [`gvisor-fork/`](../home-cluster/platform/substrate/gvisor-fork/) | `substrate` |
 | `bosun`, `bosun-operator`, `homelab`, `explorer`, `unsafe` | [Bosun chart](../bosun/chart/templates/pools.yaml) | `bosun` |
 | `t3-operator` | [t3-ate chart](../home-cluster/platform/t3-ate/chart/templates/operator-pool.yaml) | `t3-ate` |
-| `live-apps` | [live-app chart](../live-app/chart/templates/pool.yaml) | `live-app`. `session-mesh` starts its actors without a grant, so `pending` is always 0 and a wake does not start the first worker ([open work](../live-app/ARCHITECTURE.md#direction)) |
+| `live-apps` | [live-app chart](../live-app/chart/templates/pool.yaml) | `live-app`. `session-mesh` starts its actors without a grant, so `pending` is always 0 and a wake does not start a worker. The pool keeps 1 warm worker until it does ([open work](../live-app/ARCHITECTURE.md#direction)) |
 | `bazel-rbe` | [`gvisor-fork/`](../home-cluster/platform/substrate/gvisor-fork/bazel-rbe-pool.yaml) | `substrate`. It runs CI jobs and keeps 2 to 5 workers. `bazel-scaleset` exports its demand and marks its busy workers |
 
 To add an agent pool in `gvisor-fork/`, change these files in one PR, as commit

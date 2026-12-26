@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 
+import pytest
 import yaml
 
 
@@ -35,7 +36,8 @@ def test_default_chart_is_staged_off_and_isolated():
 
     svc = docs["Service", "roam-broker"]["spec"]
     assert svc["type"] == "ClusterIP"
-    assert [p["port"] for p in svc["ports"]] == [8080]
+    assert [p["port"] for p in svc["ports"]] == [8080, 8081]
+    assert [p["targetPort"] for p in svc["ports"]] == ["http", "actor-http"]
 
     deploy = docs["Deployment", "roam-broker"]
     assert deploy["spec"]["replicas"] == 0
@@ -79,7 +81,18 @@ def test_default_chart_is_staged_off_and_isolated():
                 }
             ],
             "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
-        }
+        },
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app": "atenet-egress",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8081", "protocol": "TCP"}]}],
+        },
     ]
     assert netpol["egress"] == [
         {
@@ -96,6 +109,17 @@ def test_default_chart_is_staged_off_and_isolated():
                 }
             ],
             "toPorts": [{"ports": [{"port": "4000", "protocol": "TCP"}]}],
+        },
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app": "ate-idp-server",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
         },
     ]
 
@@ -114,6 +138,54 @@ def test_default_chart_is_staged_off_and_isolated():
         "items",
         "factory-discord-llm",
     ]
+
+
+def test_actor_listener_checks_live_app_tokens():
+    pod = _render()["Deployment", "roam-broker"]["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    env = {e["name"]: e["value"] for e in container["env"]}
+    assert {k: v for k, v in env.items() if k.startswith("ACTOR_")} == {
+        "ACTOR_LISTEN_ADDR": ":8081",
+        "ACTOR_JWT_ISSUER": "https://idp.ate-system.svc",
+        "ACTOR_JWT_AUDIENCE": "roam-broker",
+        "ACTOR_JWT_CA_FILE": "/run/substrate-servicedns/trust-bundle.pem",
+        "ACTOR_JWT_ATESPACES": "live-apps",
+    }
+    ports = {p["name"]: p["containerPort"] for p in container["ports"]}
+    assert ports == {"http": 8080, "actor-http": 8081, "probe": 9090}
+    assert {
+        "name": "substrate-servicedns",
+        "mountPath": "/run/substrate-servicedns",
+        "readOnly": True,
+    } in container["volumeMounts"]
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "substrate-servicedns"]
+    (source,) = volume["projected"]["sources"]
+    assert source["clusterTrustBundle"] == {
+        "signerName": "servicedns.podcert.ate.dev/identity",
+        "labelSelector": {"matchLabels": {"podcert.ate.dev/canarying": "live"}},
+        "path": "trust-bundle.pem",
+    }
+
+
+def test_disabled_actor_listener_leaves_only_the_roam_path():
+    docs = _render("--set", "actorAuth.enabled=false")
+    pod = docs["Deployment", "roam-broker"]["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    assert not [e for e in container["env"] if e["name"].startswith("ACTOR_")]
+    assert [v["name"] for v in pod["volumes"]] == [
+        "openrouter-key",
+        "session-mesh-token",
+    ]
+    ports = docs["Service", "roam-broker"]["spec"]["ports"]
+    assert [p["port"] for p in ports] == [8080]
+    spec = docs["CiliumNetworkPolicy", "roam-broker"]["spec"]
+    assert "ate-system" not in str(spec)
+    assert len(spec["ingress"]) == 1
+
+
+def test_actor_listener_needs_an_atespace():
+    with pytest.raises(subprocess.CalledProcessError):
+        _render("--set", "actorAuth.atespaces=null")
 
 
 def test_application_yaml_enforces_restricted_pod_security():
