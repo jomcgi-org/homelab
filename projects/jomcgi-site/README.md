@@ -293,7 +293,7 @@ with the factory fixtures and an invented forecast.
 flowchart LR
   B[Built site and fixtures] --> C[Shared page check]
   C -->|faults of today| D{Equal to house-faults.json?}
-  C -->|80 PNG files| O[Undeclared test outputs]
+  C -->|84 PNG files| O[Undeclared test outputs]
   D -->|a new fault| F[Fails: fix the page]
   D -->|a listed fault is gone| R[Fails: remove the line]
   D -->|yes| P[Passes]
@@ -321,7 +321,9 @@ press a control first: Work with an issue in the sheet has one.
 `web:walkthrough_browser_test` opens each state of each chapter at 320, 390 and
 1360 px, and it allows no fault except the size of the brand link. It also
 fails when a label of the service map lies over another mark, or when the active
-box is out of view. These pages are not in the list:
+box is out of view. The page of a dead link has a line at its own address,
+`/404`. `web:small_pages_browser_test` opens it at an unknown address, also with
+no script. These pages are not in the list:
 
 | Page | Reason |
 | --- | --- |

@@ -232,15 +232,6 @@
   border-radius: var(--radius-inner);
 }
 
-.site-card-link {
-  color: var(--color-text-accent);
-  text-underline-offset: 0.2em;
-}
-
-.site-card-link {
-  font-weight: 600;
-}
-
 .site-main {
   flex: 1;
   min-width: 0;
@@ -285,6 +276,11 @@
     right: auto;
     left: 0;
   }
+}
+
+/* Not found (404.html). The rows are of the house package. */
+.not-found-rows > li {
+  max-width: none;
 }
 
 /* CV (cv.html) */
