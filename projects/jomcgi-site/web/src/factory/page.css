@@ -77,7 +77,6 @@
 /* Supporting text: small and quiet. */
 .factory time,
 .factory summary,
-.factory .chart-note,
 .factory .progress-label,
 .factory .record-parent,
 .factory .records-more p,
@@ -97,7 +96,6 @@
   font-variant-numeric: tabular-nums;
 }
 .factory time,
-.factory .chart-note,
 .factory .progress-label,
 .factory .record-parent,
 .factory .records-more p,
@@ -277,9 +275,6 @@
 /* Where the issue stands, when its dates do not say. */
 .factory .standing {
   margin: 0.5rem 0 0;
-}
-.factory .definition {
-  max-width: 42rem;
 }
 .factory .factory-lead .progress {
   max-width: 32rem;
@@ -595,8 +590,7 @@
   color: var(--color-text-primary);
   margin-right: 0.35rem;
 }
-/* Measures: the name, the sentence and its basis on the left, the evidence
- * on the right. */
+/* The scope chart: its sentence on the left, the plot on the right. */
 .factory .dashboard-chart {
   margin: 0;
 }
@@ -607,14 +601,9 @@
   column-gap: 2rem;
   padding: 1.5rem 1.25rem 0.75rem;
 }
-.factory .measures .dashboard-chart + .dashboard-chart {
-  border-top: 1px solid var(--color-border);
-}
 .factory .measures .dashboard-chart > * {
   grid-column: 1;
 }
-.factory .measures .dashboard-chart-plot,
-.factory .measures .dashboard-chart-rows,
 .factory .measures .burn-up-plot {
   grid-column: 2;
   grid-row: 1 / span 3;
@@ -634,9 +623,6 @@
 .factory .measures figcaption {
   font-weight: 400;
   color: var(--color-text-secondary);
-}
-.factory .chart-note {
-  margin: 0;
 }
 /* Burn-up: a quiet grid, a name at the end of each line. */
 /* The plot keeps its height while it loads, so the page does not jump. */
@@ -1310,8 +1296,6 @@
   .factory .measures .dashboard-chart > * {
     grid-row: auto;
   }
-  .factory .measures .dashboard-chart-plot,
-  .factory .measures .dashboard-chart-rows,
   .factory .measures .burn-up-plot {
     grid-column: 1;
     grid-row: auto;
