@@ -73,7 +73,7 @@ FONTS = {name: file for name, file in LIBS.items() if name.endswith(".woff2")}
 
 # The picture of the parts beside the picture of the kit, and the draw of a
 # figure, in headless Chromium. The sheet has a target of its own, with its own
-# browser, so its tests can wait for a move.
+# browser, so its tests can wait for a move. So do the answers and the unit plot.
 [vitest_bin.vitest_test(
     name = name,
     size = "medium",
@@ -98,6 +98,7 @@ FONTS = {name: file for name, file in LIBS.items() if name.endswith(".woff2")}
         "pictures.browser",
         "story.browser",
     ],
+    "answers_test": ["answers.browser"],
     "sheet_test": ["sheet.browser"],
     "units_test": ["units.browser"],
 }.items()]

@@ -2,6 +2,8 @@
 import { flushSync } from "react-dom";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import {
+  type Answering,
+  Answers,
   type Drawing,
   Pair,
   Scene,
@@ -36,6 +38,8 @@ const live = {
   scene: (props: SceneProps) => show(<Scene {...props} onPress={onPress} />),
   story: (charts: Drawing[], sheet?: string) =>
     show(<Story charts={charts} sheet={sheet} />),
+  answers: (charts: Answering[], level?: SceneProps["level"]) =>
+    show(<Answers charts={charts} level={level} />),
   opened,
   /** Makes a list before a test takes the time of its plot. */
   makeList: (count: number) => unitList(count).length,
