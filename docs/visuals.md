@@ -176,7 +176,7 @@ A colour that carries data must pass all of these. Structural and context marks 
 7. **Cap.** Three hues. Beyond that, use small multiples, or ink with one focal hue.
 8. **Source.** Load the house layer and one listed colourway from the token source. A surface under Drift loads its own token file. Never type a colour from memory.
 
-**Order comes from lightness, not hue.** Hues have no natural order while shades of grey do. For sequential quantities, derive an OKLCH lightness ramp from the Focal hue in one direction: light to dark on the light ground, and dark to light on the dark ground, so larger values keep higher contrast. For values around a midpoint, use the Focal and Comparison hues with a neutral ink centre, mapped symmetrically so equal magnitudes share lightness.
+**Order comes from lightness, not hue.** Hues have no natural order while shades of grey do. For sequential quantities, derive an OKLCH lightness ramp from the Focal hue in one direction: light to dark on the light ground, and dark to light on the dark ground, so larger values keep higher contrast. For a site, the token source has this ramp in three steps (`focal-ramp.css`). For values around a midpoint, use the Focal and Comparison hues with a neutral ink centre, mapped symmetrically so equal magnitudes share lightness.
 
 ### Carry forward
 
