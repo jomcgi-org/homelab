@@ -98,6 +98,13 @@
     return node;
   }
 
+  function errorBox(text) {
+    const box = el("aside", "callout");
+    box.dataset.tone = "warn";
+    box.appendChild(el("p", "", text));
+    return box;
+  }
+
   function clear(node) {
     while (node.firstChild) {
       node.removeChild(node.firstChild);
@@ -523,7 +530,7 @@
         return;
       }
       if (state.recallError) {
-        elContent.appendChild(el("div", "error-msg", state.recallError));
+        elContent.appendChild(errorBox(state.recallError));
         return;
       }
       if (!state.recallRan) {
@@ -554,7 +561,7 @@
     }
 
     if (state.memoriesError) {
-      elContent.appendChild(el("div", "error-msg", state.memoriesError));
+      elContent.appendChild(errorBox(state.memoriesError));
       return;
     }
     if (state.memoriesLoading && state.memories.length === 0) {
@@ -575,7 +582,7 @@
 
   function renderEntitiesTab() {
     if (state.entitiesError) {
-      elContent.appendChild(el("div", "error-msg", state.entitiesError));
+      elContent.appendChild(errorBox(state.entitiesError));
       return;
     }
     if (state.entitiesLoading && state.entities.length === 0) {
@@ -630,7 +637,6 @@
           y: 0,
           width: w,
           height: 6,
-          rx: 3,
           class: "entity-bar-rect",
         }),
       );
@@ -651,7 +657,7 @@
 
   function renderDocumentsTab() {
     if (state.documentsError) {
-      elContent.appendChild(el("div", "error-msg", state.documentsError));
+      elContent.appendChild(errorBox(state.documentsError));
       return;
     }
     if (state.documentsLoading && state.documents.length === 0) {

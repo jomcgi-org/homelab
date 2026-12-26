@@ -75,6 +75,7 @@ allow_manual_build_files = [
     "projects/factory/deploy/BUILD",
     "projects/factory/discord/artifacts/BUILD",
     "projects/factory/discord/gate/BUILD",
+    "projects/factory/discord/hindsightview/pages/BUILD",
     "projects/factory/discord/libs/BUILD",
     "projects/factory/discord/render/BUILD",
     "projects/factory/harness/claude/BUILD",
@@ -627,6 +628,10 @@ exports_files_visibility = ["//projects/home-cluster/platform/garage/resources:_
 
 [go.packages."projects/factory/discord/archive"]
 test_data = ["@postgres_test//:postgres"]
+
+[go.packages."projects/factory/discord/hindsightview"]
+exports_files = ["static/app.css"]
+exports_files_visibility = ["//projects/factory:__pkg__", "//projects/factory/discord/hindsightview/pages:__pkg__"]
 
 [go.packages."projects/factory/discord/requests"]
 test_data = ["@postgres_test//:postgres"]
