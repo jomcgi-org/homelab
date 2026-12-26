@@ -105,7 +105,7 @@ invariants:
   test: //projects/factory/discord/artifacts:artifacts_test
   state: live
 - id: HOME-2681-1
-  statement: A turn in a channel that every member of the server can read, or in a channel whose readers the bridge does not know, recalls no memory of a channel that not every member can read. The turn's own channel is the one exception, because who reads the answer can read that channel.
+  statement: A turn in an open channel, or in a channel whose readers the bridge does not know, recalls no memory of a channel that is not open. A channel is open when its permissions show that every member of the server can read it. The turn's own channel is the one exception, because who reads the answer can read that channel.
   mechanism:
   - projects/factory/discord/bridge.go
   - projects/factory/discord/hindsight.go

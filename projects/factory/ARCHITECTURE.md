@@ -333,9 +333,12 @@ Bosun turn runs in its own atespace, without a repository or a credential
 ([isolation
 decision](https://github.com/jomcgi-org/homelab/pull/8188#issuecomment-6960669519)).
 
-- **Memory.** Each server has its own Hindsight bank. A recall reads the whole
-  bank of the server, with no channel filter
-  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-162#comment-12817)).
+- **Memory.** Each server has its own Hindsight bank. The place of a turn sets
+  what a recall reads (`HOME-2681-1`): a turn in an open channel reads only the
+  memories of open channels, a turn in a private place reads the whole bank of
+  the server, and a turn with no place reads only its own channel
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2681#comment-38344),
+  which changes [the earlier one](https://factory-plan.jomcgi.dev/factory/issue/HOME-162#comment-12817)).
   A retain keeps the tag and the observation scope of the channel.
 - **Backfill.** With `bridge.backfill.enabled` in the Bosun chart, the bridge
   imports the history of each server with `history: true`
