@@ -259,7 +259,6 @@ def test_v2_artifacts_and_intsec_isolation() -> None:
         "discord-explorer/explorer",
         "discord-unsafe/unsafe",
         "t3-operator/t3-operator",
-        "live-apps/live-apps",
     }
     internal_subjects_arg = next(
         a for a in std_c["args"] if a.startswith("--allowed-internal-subjects=")

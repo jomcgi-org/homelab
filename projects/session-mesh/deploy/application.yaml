@@ -47,6 +47,11 @@ spec:
               endpoint: "ate-bridge.session-mesh.svc:50051"
               tlsSecretName: "session-mesh-runtime-client-tls"
               tlsMtls: true
+            provisioner:
+              transport: "grpc"
+              endpoint: "ate-bridge.session-mesh.svc:50051"
+              tlsSecretName: "session-mesh-runtime-client-tls"
+              tlsMtls: true
             meter:
               transport: "grpc"
               endpoint: "broker-meter.session-mesh.svc:50052"
@@ -59,6 +64,7 @@ spec:
               mode: "ext_authz"
               authHost: "mesh-auth.jomcgi.dev"
               sandboxDomain: "jomcgi.dev"
+              launchZones: ["coder"]
               proxyPort: 4001
               interstitialEnabled: true
               meshIssuer: "homelab-session-mesh"
