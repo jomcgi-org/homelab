@@ -93,9 +93,6 @@ func matches(re *regexp.Regexp, text string) iter.Seq[[]string] {
 	}
 }
 
-// houseLink matches a <link> to any house-N stylesheet under /_lib/.
-var houseLink = regexp.MustCompile(`(?is)<link\b[^>]*\bhref\s*=\s*["']?/_lib/house-[0-9]+\.css(?:["'\s>?#]|/>)`)
-
 // houseRef matches a /_lib/house-N.css or house-N.js reference and captures N.
 var houseRef = regexp.MustCompile(`/_lib/house-([0-9]+)\.(?:css|js)\b`)
 
@@ -183,16 +180,19 @@ func guard(find func() []fault) (faults []fault) {
 	return find()
 }
 
+// findFaults returns the faults of a page, and whether it is a kit page. A page
+// that is no kit page always has a fault: old-house, or house-link.
 func findFaults(page string) ([]fault, bool) {
 	faults, kit := lintKit(page)
+	old := staleHouse(page)
 	emojiFix := emojiTextKit
 	if !kit {
 		emojiFix = emojiText
-		if !houseLink.MatchString(page) {
+		if len(old) == 0 {
 			faults = append(faults, fault{"house-link", noHouseLink})
 		}
 	}
-	if old := staleHouse(page); len(old) > 0 {
+	if len(old) > 0 {
 		faults = append(faults, fault{"old-house", fmt.Sprintf("The page links an old house version (%s); the newest is house-%d. Call the template tool and copy its link and script tags exactly.", strings.Join(old, ", "), newestHouse)})
 	}
 	if found := emoji(page); len(found) > 0 {
