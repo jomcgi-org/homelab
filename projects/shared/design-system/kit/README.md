@@ -110,13 +110,15 @@ node projects/shared/design-system/kit/blocks.mjs --write <file>...
 
 With no file it takes each tracked `.css` file that has the marker, so
 `git grep -l kit-block:begin -- '*.css'` lists the readers. `--check` prints the
-problems and changes nothing. Both print the bytes of each block.
+problems, each with the command that repairs it, and changes nothing. Both print
+the bytes of each block.
 
 | Marker | The block holds |
 | --- | --- |
 | No name | The generated tokens, byte for byte |
 | Names | The tokens, the sizes and fonts of the kit, its marks when a piece reads one, and the files of each name |
 | Names with `base` | Also the ground, the text, the links and the focus of the page, from `src/pieces/base.css` |
+| Names with `mark-files` | Only the marks that its pieces read, each one as the address of a file beside the style ([A page with a strict policy](#a-page-with-a-strict-policy)) |
 
 - **`base`.** Ask for it when the page is yours. Without it the block has each
   rule of its pieces, and no rule matches an element outside the markup of the
@@ -132,11 +134,11 @@ problems and changes nothing. Both print the bytes of each block.
   wins over the block.
 - **Fonts.** The block names the Survey fonts and loads no file. Text shows in a
   system font on a device that does not have them.
-- **Marks.** A mark, such as the one of State, is a `data:` image. A block holds
-  the ten marks of the kit when one of its pieces reads a mark, and no mark in
-  each other case. Only a page with marks needs `img-src data:` in its policy.
-  `grep -c 'url(' <file>` prints 0 for a file with none, for example with
-  `base button callout`.
+- **Marks.** A mark, such as the one of State, is a `data:` image, or a file when
+  the marker has `mark-files`. Without that word a block holds the ten marks of the
+  kit when one of its pieces reads a mark, and no mark in each other case. Only a
+  page with `data:` marks needs `img-src data:` in its policy. `grep -c 'url(' <file>`
+  prints 0 for a file with no mark, for example with `base button callout`.
 - **Chart forms.** `chart` has the look of a line and of columns. `chart-hbars`,
   `chart-paired` and `chart-multiples` add the look of ranked bars, pairs and
   small multiples, and each one brings `chart` with it. `units` brings `chart` and
@@ -151,7 +153,28 @@ When a piece reads a custom property of another piece, add the other one to
 `src/grammar/chart-<name>.css` becomes a name. Add its root to `ROOTS` in
 `test/own-look.browser.test.mjs`.
 
-`test/block/` has a reader: its page, and its style with a block.
+`test/block/` has a reader: its page, and its style with a block. `test/strict/`
+has one with a strict policy.
+
+### A page with a strict policy
+
+A page can have a policy that takes files of its own host only, such as
+`default-src 'none'; style-src 'self'; img-src 'self'`. Its files stand in one
+folder, and the page loads each one by its name.
+
+| The page needs | The marker | The command writes |
+| --- | --- | --- |
+| The look of the pieces | `/* kit-block:begin base rows state */` | The block, in the style file |
+| Their marks, such as the chevron of a fold | The word `mark-files` in the same marker | Also `mark-<name>.svg` beside the style file, one for each mark that the block reads |
+
+- **The word.** `mark-files` is no piece, and its place in the marker has no
+  meaning.
+- **One style.** A folder has one style file with `mark-files`. `--check` reports a
+  file `mark-*.svg` that this style does not read, and `--write` does not remove it.
+- **One origin.** A browser reads a mask with CORS. So the marks come from the
+  origin of the page, and a page from a `file:` address shows none.
+- **A mark that is late.** The browser loads a mark when an element first shows it.
+  The word of the state is there without it.
 
 ### What the host gives
 
@@ -203,6 +226,9 @@ kit_block_test(
 )
 ```
 
+With `mark-files`, name the mark files too:
+`marks = glob(["mark-*.svg"])`.
+
 **A Python reader.** Read the file beside the module, with
 `Path(__file__).with_name("style.css").read_text()`. Add it to the `data` of the
 `py_library`. A server that ships in a ConfigMap needs the file in the `files` of
@@ -220,6 +246,8 @@ stand there:
    exports_files = ["style.css"]
    exports_files_visibility = ["//projects/<service>:__pkg__"]
    ```
+
+   With `mark-files`, export and embed each mark file too.
 
 3. Add the test to the nearest `BUILD` that is in `allow_manual_build_files` of
    `bazel.toml`, with the label of the file:
