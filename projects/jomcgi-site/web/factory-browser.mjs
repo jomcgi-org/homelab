@@ -4,7 +4,8 @@
 // (HOME-2712), with three invented snapshots. The first HTML of each kind of
 // address, whose head stands still until the data is there (HOME-2769). The
 // places of the head and of the panel of a session (HOME-2772), and the row of
-// its turns on a narrow page (HOME-2775).
+// its turns on a narrow page (HOME-2775). The heights of its last controls
+// (HOME-2777).
 // CI target :factory_browser_test.
 // Usage: node factory-browser.mjs <dist> <folder of the factory fixtures>
 import assert from "node:assert/strict";
@@ -1252,5 +1253,31 @@ test("on a wide page the numbers of the turns wrap beside the transcript", async
       assert.equal(row.over, 0);
       assert.equal(row.numbers[0].height, 32);
       assert.equal(row.pageOver, 0);
+    });
+});
+
+test("on a narrow page the last turn and a tool call have the height of a finger", async () => {
+  for (const colorScheme of ["light", "dark"])
+    await visitTurns({ width: 390, colorScheme }, async (page) => {
+      const [row, last, transcript, ...calls] = await page.evaluate(
+        async () => {
+          await document.fonts.ready;
+          return [
+            ...document.querySelectorAll(
+              "ol.turns, a.turn-latest, #transcript, #transcript summary",
+            ),
+          ].map((element) => {
+            const { top, bottom, height } = element.getBoundingClientRect();
+            return { top, bottom, height };
+          });
+        },
+      );
+      assert.ok(last.height >= 44, `the last turn: ${last.height} px`);
+      // Its box takes no press from the row or from the transcript.
+      assert.ok(last.top >= row.bottom - 0.5, `${last.top}, ${row.bottom}`);
+      assert.ok(last.bottom <= transcript.top);
+      assert.ok(calls.length > 1);
+      for (const { height } of calls)
+        assert.ok(height >= 44, `a tool call: ${height} px`);
     });
 });
