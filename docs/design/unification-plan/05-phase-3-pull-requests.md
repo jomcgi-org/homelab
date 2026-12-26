@@ -536,7 +536,7 @@ and for these two pull requests. A trial merge of #11044 with #11040 and
 with #11043 is clean. This thread sent that thread one note with these
 facts, and it changes nothing of its pull requests. #11044 merged at
 12:00 UTC, and `next.jomcgi.dev` has it since 12:14 UTC (site chart
-0.437.1). #11042 was a draft in its check at 12:19 UTC.
+0.437.1). #11042 is in the merge queue since about 12:30 UTC.
 
 **Two tests that fail when the executors are busy (HOME-2752).** Between
 11:31 and 12:04 UTC many runs used the executors, and three checks failed
@@ -548,17 +548,22 @@ waits for the fonts when the page is still empty, so the first measure can
 use a fallback font. In the check of #11046, the home page test found four
 of the five parts that arrive: it reads the running animations in the
 callback of a paint observer, and the animation of the title has no delay
-and does not fill forwards. Both causes are readings of the delivery owner
-until a hosted run with a planted delay shows them. A builder repairs both
-on the branch `t3/browser-test-load-races`, with no change of an assertion,
-no retry and no longer time limit. Both checks run again. The third test is
+and does not fill forwards. A builder showed both causes in hosted runs
+with a planted delay, and the same runs pass with the repair (#11049, a
+draft of two commits, tests only, since 12:42 UTC). The helper now loads
+each font that the style of the page names, and the home page test records
+the animations of each frame until the page is at rest. The check of the
+first row of the home page had a third race of this kind, and the repair
+covers it. No expected value, retry or time limit changes. The second
+attempt of each failed check passed. The third test is
 one of Grimoire, and the thread that works on the speed of the checks
 repairs it (#11045); it got one note with these two cases.
 
-**Seen on next and not examined.** The project page says "1,142 of 1,512
-issues shipped" in its hero and "964 of 1,512 issues have merged since
-14 Nov 2026" over its burn-up. The two counts follow different rules, and
-the page does not say why they differ. It is on the list of HOME-2729.
+**Seen on next.** The project page says "1,142 of 1,512 issues shipped" in
+its hero and "964 of 1,512 issues have merged since 14 Nov 2026" over its
+burn-up. The two counts follow different rules. The Overview says so under
+its grid, and the project page does not. The repair is that sentence under
+the burn-up, from the same text in code. It is on the list of HOME-2729.
 
 **Three more cases that passed by their speed.** The check of #11028 failed
 at 07:58 UTC in two cases: `a line to a square out of view ends at the edge
@@ -810,7 +815,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Depends on:** S43 (#11028), S47. **Size:** medium. **Gated:** none.
 - **Tracker:** HOME-2742.
 - **Built:** one commit on the branch `t3/react-figures-ready`, on the head of the callout branch (S06). `useFigures` gives a container a ref. Each kit figure in it draws once and answers, with the code of `Figure`. Two choices of the builder that the design lead accepts: a kit chart with no named marks draws and does not answer, as in a `Figure`, and new HTML in the container draws again. Hosted tests: 65 of 65 pass. The pull request opens after S06 lands.
-- **Pull request:** #11048, a draft of one commit, since 12:22 UTC on 2026-12-26. The commit stands on `main` after #11036, with an equal patch. A trial merge of its head with `main`, and with `main` plus #11043, is clean.
+- **Pull request:** #11048, one commit, opened at 12:22 UTC on 2026-12-26. The commit stands on `main` after #11036, with an equal patch. A trial merge of its head with `main`, and with `main` plus #11043, is clean. Its first check passed at 12:32 UTC, and it is in the merge queue since 12:32 UTC.
 
 #### S52. Tell /homelab as a story
 - **Problem:** The page is seven lists. No sentence says why a reader should care, and three paths look like three rows of buttons.
