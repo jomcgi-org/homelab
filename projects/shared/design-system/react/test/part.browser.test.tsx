@@ -6,6 +6,7 @@ import type { PartTime } from "../src/index.ts";
 import {
   APP,
   finger,
+  fontsOf,
   keep,
   KIT,
   LIVE,
@@ -42,7 +43,7 @@ async function open(html: string, options: object = {}) {
   });
   page.on("pageerror", (error) => errors.push(String(error)));
   await page.setContent(html);
-  await page.evaluate(() => document.fonts.ready.then(() => {}));
+  await fontsOf(page);
   return { page, errors };
 }
 const openKit = (options?: object) =>
