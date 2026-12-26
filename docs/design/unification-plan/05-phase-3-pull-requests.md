@@ -523,6 +523,19 @@ for Joe's look. Seen during the deploy: the page read at 08:28:51 UTC named
 a script that gave status 404 at 08:29:15 UTC, and the page read at
 08:29:24 UTC named new scripts that loaded.
 
+**Joe's first look, and another thread on the same pages.** Joe wrote in
+another thread at 11:08 UTC on 2026-12-26: "Liking the update on
+next.jomcgi.dev/factory!". That is a first reaction. It is not the OK for
+promotion 2: Joe gave it in another thread, and asked there for more
+changes of these pages
+([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-2748#comment-38856)).
+That thread marks the Factory eras on the Overview and on Metrics
+(HOME-2749, #11044), and it adds the masked token use of T3 sessions to
+the public story (HOME-2750, #11042). So promotion 2 waits for Joe's OK
+and for these two pull requests. A trial merge of #11044 with #11040 and
+with #11043 is clean. This thread sent that thread one note with these
+facts, and it changes nothing of its pull requests.
+
 **Three more cases that passed by their speed.** The check of #11028 failed
 at 07:58 UTC in two cases: `a line to a square out of view ends at the edge
 of the view` of the package, and `a held issue reads its record once, and
@@ -708,6 +721,7 @@ alone at 09:53 UTC and merged at 10:22 UTC. `next.jomcgi.dev` had it at
 - **Built:** #11032, one commit on the branch `t3/site-pace-events`. The event list is `pace-events.ts`. On the data of today the Overview says "2 issues merged in the week of 14 Dec" and "That week misses work: Factory v2 replaced the first version on 15 Dec." From the week of 28 December it says "The week before counts 2 and misses work", with the same cause. Metrics says the same and makes no comparison. Both captions end with "The week of 14 Dec misses work: most of its pull requests did not name the issue that they close". Hosted tests of the site: 47 of 47 pass. The comparison forms that a test held for a week after 14 December are held for weeks with no event in the new test file.
 - **Landed:** #11032 on 2026-12-26 at 09:26 UTC. Its first check lost its runner, because the CI runner pods were replaced at about 09:03 UTC. No test failed, and the second run passed.
 - **Live:** `next.jomcgi.dev` since 09:37 UTC. The scripts of `/factory` and of `/factory/metrics` hold both sentences, and a picture of the Overview at 390 px shows them under The pace.
+- **Corrected by another thread:** the cause sentence came from the root README ("Factory v2 replaced the first version on 2026-12-15"). Joe said on 2026-12-26 that Factory v1 is retired, that the work since then is in T3 sessions, and that Factory v2 has no launch date (HOME-2748). #11044 of that thread replaces the event list with one transition date and the words "I retired Factory v1 on 15 Dec 2026". The old sentence was live only on `next.jomcgi.dev`. The root README still has it.
 
 #### S65. Repair the findings of the review of the answers
 - **Problem:** Two reviews of #11028 found three faults to repair soon and some smaller ones. The text of #11028 has the list.
@@ -718,7 +732,7 @@ alone at 09:53 UTC and merged at 10:22 UTC. `next.jomcgi.dev` had it at
 - **Tracker:** HOME-2743.
 - **Built:** two commits on the branch `t3/answers-review-repairs`, by the builder of the unit plot. A drag that the browser takes gives back the answer before it, in each part, also when the cancel comes in the frame of its start. Escape ends a slide, and the lift after it holds nothing. A mouse no longer stops the move of the page to a held answer. That ends the fault at 1360 px (HOME-2729): the answer stayed 2 to 47 px under the window, and now 0 px. The builder ran the new tests against the old sources in one hosted run, and they fail there. Hosted tests: 63 of 63 pass. The delivery owner read the change: no assertion is gone or weaker. The pull request opens after S06 lands, because both change the package.
 - **Accepted as limits:** the live region is in `body`, so a chart in a modal dialog would not be spoken, and no page has such a chart; the mark "12 of 40 linked" can break its line on a phone of 320 px, and its repair is in a kit source, so it waits for a later change of the kit.
-- **Pull request:** #11040, a draft of two commits on `main` after #11036, since 11:09 UTC on 2026-12-26. The replay changed one line of context in the README of the package and nothing else.
+- **Landed:** #11040 merged at 11:39 UTC on 2026-12-26, as two commits on `main`. Its check and its merge run passed at the first attempt. The replay onto `main` after #11036 changed one line of context in the README of the package and nothing else.
 
 ### Track H: the fit of the other pages of jomcgi.dev
 
@@ -760,6 +774,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Rulings of the design lead:** the rows of a sorted table slide to their new places in 200 ms at Quiet and at Plotted, as in the kit, and cut at Still and with less motion (`docs/visuals.md`: a control and a row answer with a short move). Under a reset that makes each `svg` a block, the bar of a cell stood under its number. The repair is `display: inline-block` in the kit piece, and no rule in an app.
 - **Joined with S49:** the branch `t3/react-parts-other-pages` has the three commits of the rows, then the parts of this entry, the repair of the bar in the kit and the slide of a sorted table. The block of the package is written again with the kit command. No class of the site needed a new name, because the leaderboard does not load the package. The classes `key` and `edge` of the post parts get their new names with S54. Hosted tests: 88 of 88 pass, with each reader of the kit.
 - **Landing branch:** `t3/react-parts-landing`, by the builder of this entry. Its first commit removes the test of the frozen `house-3` copy, by the rule of that test: the hash pins hold the three copies. Then come the six commits of the join. The last commit repairs the kit test of HOME-2746: with script, a look waits until each part that loads has its words, before it reads a size. A planted delay of 600 ms after the picture fails in exactly the two pieces of the failed run when the repair is absent. Hosted tests: 89 of 89 pass. The delivery owner replays the eight commits onto `main` after entry 19 of phase 2 lands.
+- **Pull request:** #11043, a draft of the eight commits on `main` after entry 19 of phase 2 landed, since 11:31 UTC on 2026-12-26. Each commit has the same patch as on the landing branch. Outside the package it changes four pieces of the kit, one kit test, the files of the freeze test, and the kit block of the runbook style sheet and no other line of that file. It closes HOME-2740, HOME-2741 and HOME-2746.
 
 #### S51. Give ready HTML the draw and the answer of the package
 - **Problem:** The body of a post is ready HTML from the build. A React `Figure` cannot hold it, so a post cannot draw a figure or answer a touch.
@@ -808,6 +823,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** The frame `ix/Fig.svelte`, the nine figures, their data files with a `claim()` each, `blog-content.mjs`, and S17 for the Haynes figure. Ship it in two parts: first the frame, the text size and the colours, then the draw and the answer.
 - **Done when:** a test calculates each claim from its data; no `/blog/125b-on-a-4090` line is left in `house-faults.json`; at most three hues, and none is a status colour; each of the nine figures has its table from the markdown; picture check.
 - **Depends on:** S51 for the second part, S54. **Size:** large. **Takes over:** S17. **Gated:** none.
+- **First part in work:** HOME-2751, with the builder of the blog, on the head of the blog branch. It gives the page the text floor, the touch height and the house colours, and it removes capitals that CSS makes. Rulings of the design lead: no word of the post, a figure, a key or a recording changes, and a label that is too wide wraps; the focal hue is for the thing that the title names, a second hue only when the title compares two named series, and no third hue and no pattern; a test holds the words of each figure, and it is committed before the first change. The claim, the source line, the tables, the draw and the answer wait for Joe's choice 5 of HOME-2734 and for S51.
 
 #### S56. Tell the walkthrough as one page
 - **Problem:** The deck breaks Back and Page Down, and the post does not say that its factory is gone.
