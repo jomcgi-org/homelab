@@ -159,6 +159,13 @@
 }
 
 @media (max-width: 40rem) {
+  /* A link that stands alone takes a tap in a box of 44px. */
+  .engineering-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    margin-block: -0.5rem;
+  }
   .engineering-facts > div {
     grid-template-columns: 1fr;
     gap: var(--spacing-3);

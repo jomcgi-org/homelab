@@ -75,7 +75,7 @@ export function HikesPage({
           <Heading level={1}>
             Hike planner, Scotland walks by weather window
           </Heading>
-          <p>
+          <p className="commentary">
             Scottish hill walks filtered by duration, distance, and ascent, with
             the days the weather allows.
           </p>

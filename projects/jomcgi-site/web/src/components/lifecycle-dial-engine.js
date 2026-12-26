@@ -1503,9 +1503,16 @@ export function createLifecycleDial(opt) {
       })
     : null;
   if (io) io.observe(box);
-  if (dial.ownerDocument.fonts && dial.ownerDocument.fonts.ready)
-    dial.ownerDocument.fonts.ready.then(function () {
-      dirty = true;
+  /* A canvas does not draw again when a font arrives. Ask for both fonts, then draw. */
+  var fonts = dial.ownerDocument.fonts;
+  if (fonts && fonts.load)
+    [MONO, SANS].forEach(function (family) {
+      fonts.load("400 12px " + family).then(
+        function () {
+          dirty = true;
+        },
+        function () {},
+      );
     });
   raf = win.requestAnimationFrame(frame);
   return {

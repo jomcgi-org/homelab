@@ -340,7 +340,7 @@ export function FactoryModelsPage() {
       <div className="models">
         <header className="models-lead">
           <Heading level={1}>Models</Heading>
-          <p>
+          <p className="commentary">
             One work item, from triage round to the next triage. {modelled} of{" "}
             {STATIONS.length} stations have a TLA+ model: a solid arc in the
             colour of its owner. A dashed arc has none. TLC checked{" "}
@@ -575,7 +575,7 @@ export function FactoryModelsPage() {
                     <ListItem key={question} label={question} />
                   ))}
                 </List>
-                <p className="models-note">
+                <p className="models-note commentary">
                   These questions are placeholders. A spec here adds an arc, a
                   witness and its first bug configs to the ring.
                 </p>
@@ -610,7 +610,7 @@ export function FactoryModelsPage() {
                   ))}
                 </List>
                 {model.nb > model.T.length && (
-                  <p className="models-note">
+                  <p className="models-note commentary">
                     {count(model.nb - model.T.length, "more bug config")} with
                     no exported trace.
                   </p>

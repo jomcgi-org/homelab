@@ -480,6 +480,19 @@ js_test(
     entry_point = "palette_test.mjs",
 )
 
+# The font files and the font stacks of the site are those of the house kit, and
+# each corner is 2px.
+js_test(
+    name = "fonts_test",
+    data = glob(["src/assets/fonts/**"]) + [
+        "src/palette.css",
+        "//projects/factory/discord/libs:sri_test.py",
+        "//projects/shared/design-system:site_fonts",
+    ],
+    entry_point = "fonts_test.mjs",
+    no_copy_to_bin = ["//projects/factory/discord/libs:sri_test.py"],
+)
+
 js_test(
     name = "trips_built_test",
     args = ["$(rootpath :build)"],

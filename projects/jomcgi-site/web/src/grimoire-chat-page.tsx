@@ -20,7 +20,7 @@ export function GrimoireChatPage({
       <VStack gap={8}>
         <header className="site-hero">
           <Heading level={1}>Ask the Grimoire</Heading>
-          <Text type="body">
+          <Text type="body" className="commentary">
             A recorded session, played back as it happened. Nothing on this page
             calls a model: the live chat is for players at the table.
           </Text>

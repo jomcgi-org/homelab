@@ -17,6 +17,12 @@ exports_files(
     ],
 )
 
+# The hashes of the house fonts, for a site that keeps its own copy of a file.
+exports_files(
+    ["sri_test.py"],
+    visibility = ["//projects/jomcgi-site/web:__pkg__"],
+)
+
 PAGES = [
     "//projects/factory/discord/libs:selftest/architecture.html",
     "//projects/factory/discord/artifacts:template.html",

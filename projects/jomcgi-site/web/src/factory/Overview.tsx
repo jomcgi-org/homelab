@@ -183,9 +183,13 @@ export function StoryPage({
           </Heading>
           <div className="narrative">
             {story.narrative.map((text, index) => (
-              <p key={index}>{fillStats(text, story.stats)}</p>
+              <p key={index} className={index ? undefined : "commentary"}>
+                {fillStats(text, story.stats)}
+              </p>
             ))}
-            {!story.narrative.length && <p>{standfirst}</p>}
+            {!story.narrative.length && (
+              <p className="commentary">{standfirst}</p>
+            )}
           </div>
           <p className="story-actions">
             <Button

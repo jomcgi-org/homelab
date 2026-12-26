@@ -1,9 +1,35 @@
-/* Inter, variable weight, Latin. SIL Open Font License 1.1: see
- * assets/fonts/Inter-LICENSE.txt. */
+/* The Survey fonts, Latin. Each file has the name and the bytes of the file
+ * that the house kit serves (fonts_test.mjs). SIL Open Font License 1.1: the
+ * licence texts are beside the files in assets/fonts. */
 @font-face {
-  font-family: "Inter";
-  src: url("./assets/fonts/Inter.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "Source Sans 3";
+  src: url("./assets/fonts/source-sans-3-5.3.2-latin-wght-normal.woff2")
+    format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("./assets/fonts/source-serif-4-5.3.2-latin-opsz-normal.woff2")
+    format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("./assets/fonts/source-serif-4-5.3.2-latin-400-italic.woff2")
+    format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./assets/fonts/jetbrains-mono-5.3.1-latin-wght-normal.woff2")
+    format("woff2");
+  font-weight: 100 800;
   font-style: normal;
   font-display: swap;
 }
@@ -14,7 +40,6 @@
  * neutral theme supplies the built component CSS and spacing.
  */
 [data-astryx-theme="neutral"] {
-  --font-family-code: ui-monospace, SFMono-Regular, Menlo, monospace;
   --lb-provider-1: light-dark(#2a78d6, #3987e5);
   --lb-provider-2: light-dark(#c74d20, #df693c);
   --lb-provider-3: light-dark(#11845b, #199e70);
@@ -41,11 +66,13 @@
   --dial-substrate: light-dark(#0097c6, #22d3ee);
   --dial-bug: light-dark(#f85d2e, #f99073);
   --dial-edge: light-dark(#c2c1bf, #525359);
-  --font-family-body: "Inter", system-ui, "Segoe UI", sans-serif;
+  /* The stacks of projects/shared/design-system/seed.json (fonts_test.mjs). */
+  --font-family-body: "Source Sans 3", system-ui, sans-serif;
+  --font-family-heading: "Source Serif 4", Georgia, serif;
+  --font-family-code: "JetBrains Mono", ui-monospace, monospace;
   /* Diagram layouts are measured with this stack. Keep it apart from the
    * page typeface so a label still fits its node. */
   --font-family-diagram: "Avenir Next", "Segoe UI", system-ui, sans-serif;
-  --font-family-heading: "Inter", system-ui, "Segoe UI", sans-serif;
   --font-family-home:
     "Schibsted Grotesk", "Avenir Next", "Segoe UI", system-ui, sans-serif;
   --font-family-home-code: ui-monospace, "SF Mono", "Cascadia Mono", monospace;
@@ -79,9 +106,12 @@
   --portrait-green-1: #3d8f5f;
   --portrait-warm-0: #4d3a00;
   --portrait-warm-1: #e0a800;
-  --radius-inner: 3px;
-  --radius-element: 6px;
-  --radius-container: 10px;
+  /* One corner for every box. Astryx draws its pills with --radius-full, so
+   * a switch, a progress bar and a tab mark are boxes too. */
+  --radius-inner: 2px;
+  --radius-element: 2px;
+  --radius-container: 2px;
+  --radius-full: 2px;
   --radius-page: 0;
   --shadow-low: none;
   --shadow-med: none;

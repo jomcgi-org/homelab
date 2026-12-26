@@ -132,7 +132,7 @@ export function WorkPage({
     <>
       <header className="lead page-lead">
         <Heading level={1}>Work</Heading>
-        <p className="facts">
+        <p className="facts commentary">
           Every issue the factory has taken on
           {projectLabel ? ` in ${projectLabel}` : ""}, from its brief to the
           change that shipped.

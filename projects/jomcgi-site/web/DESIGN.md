@@ -7,18 +7,30 @@ housing tokens (`--home-*`). `src/site.css`, `src/palette.generated.css` and
 
 ## Type
 
-Inter is the one family. Size and tight tracking carry the hierarchy.
+Three families, each with one job. The font files and the stacks are those of
+the house kit; `fonts_test` fails when one differs.
+
+- **Source Serif 4** names a page and its sections (h1 and h2), at normal
+  tracking. Its italic is for commentary: the sentence under a title, a note
+  and an annotation of a chart (`.commentary` in `src/site.css`).
+- **Source Sans 3** is for all other text, labels, controls, tables and
+  numbers. It has no italic here: emphasis in running text is weight 600.
+- **JetBrains Mono** is for code.
 
 | Role                         | Size                                | Weight     |
 | ---------------------------- | ----------------------------------- | ---------- |
-| Title (h1)                   | 2rem to 3.25rem                     | 600, tight |
-| Section (h2)                 | 1.25rem                             | 600        |
+| Title (h1)                   | 2rem to 3.25rem, line height 1.1    | 600        |
+| Section (h2)                 | 1.25rem, line height 1.25           | 600        |
 | Post section (blog prose h2) | 1.5rem, more space above than below | 600        |
 | Heading (h3, h4)             | 1rem                                | 600        |
 | Body                         | 1rem, line height 1.6, measure 68ch | 400        |
 | Small                        | 0.875rem, for supporting text       | 400        |
 
-No text is smaller than 12px, including chart labels and home key legends.
+Text is 14px or more. A tick label of a chart can be 12px. `house-faults.json`
+lists the places on the main pages that are still smaller, and that list only
+gets shorter.
+
+A column of numbers and a count that changes have tabular figures.
 
 ## Colour
 
@@ -50,8 +62,13 @@ No text is smaller than 12px, including chart labels and home key legends.
 - The page gutter is 1rem on a phone and 1.5rem above it.
 - The title is the first thing under the nav. Secondary navigation never
   pushes the title off a phone screen: it becomes one row.
-- Controls and chips share the soft corner (`--radius-element`, 6px).
-  Shadows are off.
+- Each corner is 2px (`--radius-*`). A control, a chip, a panel and a switch
+  are boxes, not pills. A circle stays where the round form is the mark, such
+  as the dot of an event or a point of a chart. The home page keeps the
+  shapes of its hardware unit. Shadows are off.
+- Astryx draws a radio and an avatar with `--radius-full`, which is 2px
+  here. The site has neither today. The first radio gets a round corner of
+  its own, because a square radio reads as a checkbox.
 
 ## Requirements for visual work
 
@@ -92,7 +109,7 @@ State in the PR how the change meets each one that applies.
 7. **Say what would please a reader.** Correct is the floor. In the PR, name
    the interaction or the visual that a reader would enjoy, and name the
    weakest part of the page.
-8. **Three type sizes, none under 14 px.** A page uses its title size,
+8. **Three type sizes.** A page uses its title size,
    16 px for reading and 14 px for the facts beside a row. A fact that a
    reader came for, such as the dates of an issue, is set at reading size in
    one sentence, not as a row of small labels. A label of a state has the
