@@ -11,6 +11,7 @@ import {
   Meter,
   Page,
   Row,
+  type RowProps,
   Rows,
   Section,
   Sheet,
@@ -26,6 +27,7 @@ import {
   useMarks,
 } from "../src/index.ts";
 import type { StateKey } from "../src/states.ts";
+import { ROW_LISTS } from "../../kit/test/row-forms.mjs";
 import { UNIT_STATES, unitItems } from "../../kit/test/units-page.mjs";
 
 export const stateMarkup = (key: string, word: string) =>
@@ -663,6 +665,7 @@ export const ReactSheet = (more: Partial<SheetProps>) => (
     onPrevious={nothing}
     {...more}
   >
+    {more.children}
     <dl className="spec">
       <div>
         <dt>Checks</dt>
@@ -690,3 +693,57 @@ export const ReactSheet = (more: Partial<SheetProps>) => (
     </div>
   </Sheet>
 );
+
+/** A row of `kit/test/row-forms.mjs`. */
+interface Listed {
+  state?: StateKey;
+  tag?: { shape?: string; word: string };
+  id?: string;
+  title: string;
+  facts?: string;
+  bar?: RowProps["bar"];
+  body?: string;
+  links?: string[];
+  open?: boolean;
+}
+const Tag = ({ shape, word }: NonNullable<Listed["tag"]>) => (
+  <>
+    {shape && (
+      <svg width={14} height={14} aria-hidden="true">
+        <path fill="currentColor" d={shape} />
+      </svg>
+    )}
+    {word}
+  </>
+);
+export const LIST_NAMES = Object.keys(ROW_LISTS) as (keyof typeof ROW_LISTS)[];
+/** The same list as React. */
+export function ReactList({ name }: { name: keyof typeof ROW_LISTS }) {
+  const { form, rows } = ROW_LISTS[name] as { form: string; rows: Listed[] };
+  return (
+    <Rows label={name}>
+      {rows.map(({ state, tag, body, links, open, ...rest }) => {
+        const item = tag
+          ? { ...rest, tag: <Tag {...tag} /> }
+          : { ...rest, state };
+        if (form === "link")
+          return <Row key={rest.title} {...item} href="#item" />;
+        if (form === "line") return <Row key={rest.title} {...item} />;
+        return (
+          <Row key={rest.title} {...item} open={open}>
+            <p>{body}</p>
+            {links && (
+              <ul>
+                {links.map((words) => (
+                  <li key={words}>
+                    <a href="#item">{words}</a>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Row>
+        );
+      })}
+    </Rows>
+  );
+}

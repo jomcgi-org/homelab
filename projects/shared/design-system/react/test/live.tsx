@@ -7,6 +7,8 @@ import {
   Answers,
   type Drawing,
   Pair,
+  ReactList,
+  ReactSheet,
   Scene,
   type SceneProps,
   Story,
@@ -14,6 +16,7 @@ import {
   Units,
   type UnitsProps,
 } from "./parts.tsx";
+import { Page } from "../src/index.ts";
 import { Charted, Floor, type Given } from "./part-page.tsx";
 import { ReadyPage, type ReadyProps } from "./ready-page.tsx";
 
@@ -39,6 +42,8 @@ type Sent = Omit<UnitsProps, "links"> & {
   opens?: boolean;
   links?: [id: string, names: string[]][];
 };
+
+type ListName = Parameters<typeof ReactList>[0]["name"];
 
 let root: Root | undefined;
 const place = () => document.querySelector("main") as HTMLElement;
@@ -115,6 +120,27 @@ const live = {
     show(<Charted as={as} />),
   hydrateFloor: (given: Given) => {
     root = hydrateRoot(place(), <Floor {...given} />);
+  },
+  /** A list of `kit/test/row-forms.mjs`. With `item` its sheet opens from the row
+   * of that place, and the call returns while the sheet moves. */
+  list: (name: ListName, item?: number, title = "An item") => {
+    const page = (row?: Element | null) => (
+      <Page motion="quiet">
+        <ReactList name={name} />
+        <ReactSheet
+          {...{ state: undefined, id: undefined, title }}
+          open={row !== undefined}
+          origin={row}
+        >
+          <div className="room" />
+        </ReactSheet>
+      </Page>
+    );
+    if (!document.querySelector(".sheet[open]")) show(page());
+    if (item !== undefined) show(page(document.querySelectorAll(".row")[item]));
+  },
+  hydrateList: (name: ListName) => {
+    root = hydrateRoot(place(), <ReactList name={name} />);
   },
   /** Takes over the markup of the server. */
   hydrate: (props: SceneProps) => {

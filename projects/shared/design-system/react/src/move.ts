@@ -76,13 +76,47 @@ function layer(name: string, ...children: Node[]) {
   return element;
 }
 
+/** The parts of a row that give a wide list its columns: rows.css. */
+const COLUMNS = ["state", "row-tag", "row-id", "row-number"];
+
+/** The copy of a row stands outside its list, and the list says its columns and
+ * the ink of its bars. So a hidden row says each thing that only another row of
+ * the list has. */
+function formOf(row: Element) {
+  const add = (has: string, fill: (hidden: HTMLElement) => void) => {
+    if (
+      row.matches(has) ||
+      !row.parentElement?.querySelector(`:scope > ${has}`)
+    )
+      return [];
+    const hidden = document.createElement("li");
+    hidden.className = "row";
+    hidden.hidden = true;
+    fill(hidden);
+    return [hidden];
+  };
+  return [
+    ...COLUMNS.flatMap((name) =>
+      add(`.row:has(> * > .${name}, > * > summary > .${name})`, (hidden) => {
+        const part = document.createElement("span");
+        part.className = name;
+        hidden.append(document.createElement("div"));
+        hidden.firstElementChild!.append(part);
+      }),
+    ),
+    ...add(".row[data-focal]", (hidden) =>
+      hidden.toggleAttribute("data-focal", true),
+    ),
+  ];
+}
+
 /** A copy of the row that nothing can press, read or find by its id. */
 function copyOf(row: Element) {
   const copy = row.cloneNode() as Element;
   copy.append(headOf(row).cloneNode(true));
   for (const element of [copy, ...copy.querySelectorAll("[id]")])
     element.removeAttribute("id");
-  const ghost = layer("sheet-ghost", copy);
+  const ghost = layer("sheet-ghost", copy, ...formOf(row));
   ghost.inert = true;
   return ghost;
 }
