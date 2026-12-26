@@ -70,6 +70,8 @@ tests:
         values: "1x40"
       - series: 'up{job="ate-api-server"}'
         values: "1x40"
+      - series: 'up{job="ate-bridge"}'
+        values: "1x40"
       - series: 'up{job="ate-ci-runner"}'
         values: "1x40"
       - series: 'up{job="ate-filesystem"}'

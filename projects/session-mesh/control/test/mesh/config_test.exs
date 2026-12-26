@@ -89,6 +89,16 @@ defmodule Mesh.ConfigTest do
     end
   end
 
+  test "a cold wake can wait longer than a blocked request, never shorter" do
+    limits = Config.default().limits
+    assert {limits.wake_timeout_ms, limits.cold_wake_timeout_ms} == {15_000, 90_000}
+
+    for {wake, cold, valid} <- [{100, 100, true}, {100, 101, true}, {101, 100, false}] do
+      result = Config.validate(%{limits: %{wake_timeout_ms: wake, cold_wake_timeout_ms: cold}})
+      assert match?({:ok, _}, result) == valid
+    end
+  end
+
   test "rejects unknown or ambiguous fields and invalid enum, type and range values" do
     for invalid <- [
           [],
@@ -126,6 +136,38 @@ defmodule Mesh.ConfigTest do
         ] do
       assert {:error, [_ | _]} = Config.validate(invalid)
     end
+  end
+
+  test "launch zones are off by default and hold plain zone names" do
+    validate = fn zones -> Config.validate(%{wedges: %{ingress: %{launch_zones: zones}}}) end
+    assert Config.default().wedges.ingress.launch_zones == []
+
+    for zones <- [[], ["apps"], ["apps", "team.apps_2"]] do
+      assert {:ok, config} = validate.(zones)
+      assert config.wedges.ingress.launch_zones == zones
+    end
+
+    for zones <- [nil, "apps", %{}, [""], [" "], ["a b"], ["a\n"], ["a/b"], [1], [nil],
+                  ["apps", "apps"], [<<255>>], ["é"], ["a:b"], ["x\"><script>&"],
+                  [String.duplicate("a", 65)]] do
+      assert {:error, [_ | _]} = validate.(zones)
+    end
+  end
+
+  test "the launcher starts only with launch zones" do
+    children = fn zones ->
+      {:ok, config} =
+        Config.validate(%{
+          wedges: %{ingress: %{enabled: true, auth_host: "auth.example.net", launch_zones: zones}}
+        })
+
+      {:ok, {_, children}} = OptInSup.init(config: config)
+      Enum.map(children, & &1.id)
+    end
+
+    assert Mesh.Ingress.Login in children.([])
+    refute Mesh.Ingress.Launcher in children.([])
+    assert Mesh.Ingress.Launcher in children.(["apps"])
   end
 
   test "the upstream target header is off by default and normalized" do

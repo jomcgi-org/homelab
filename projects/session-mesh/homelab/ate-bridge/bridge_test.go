@@ -64,11 +64,14 @@ type fakeControl struct {
 	resumeResult *ateapi.Actor
 	creates      int
 	resumeGate   <-chan struct{}
-	createState  ateapi.ActorState // state of a created actor; default SUSPENDED
-	listErrs     map[string]error  // by atespace
-	policies     map[string]*ateapi.EgressPolicy
-	policyErr    error
-	calls        []string // policy writes and resumes, in order
+	// resumeErr can refuse the nth resume, from 1. It runs with mu held.
+	resumeErr   func(n int, a *ateapi.Actor) error
+	onGet       func(a *ateapi.Actor) // runs before each read, with mu held
+	createState ateapi.ActorState     // state of a created actor; default SUSPENDED
+	listErrs    map[string]error      // by atespace
+	policies    map[string]*ateapi.EgressPolicy
+	policyErr   error
+	calls       []string // policy writes and resumes, in order
 }
 
 // The policy methods follow ATE: create refuses a second policy, and update
@@ -143,6 +146,9 @@ func (f *fakeControl) GetActor(_ context.Context, req *ateapi.GetActorRequest) (
 	if err != nil {
 		return nil, err
 	}
+	if f.onGet != nil {
+		f.onGet(a)
+	}
 	return proto.Clone(a).(*ateapi.Actor), nil
 }
 
@@ -208,6 +214,11 @@ func (f *fakeControl) ResumeActor(ctx context.Context, req *ateapi.ResumeActorRe
 	}
 	if a.Metadata.Uid != req.Options.GetUid() || a.Metadata.Version != req.Options.GetVersion() {
 		return nil, status.Error(codes.Aborted, "stale actor")
+	}
+	if f.resumeErr != nil {
+		if err := f.resumeErr(f.resumes, a); err != nil {
+			return nil, err
+		}
 	}
 	if f.resumeResult != nil {
 		return &ateapi.ResumeActorResponse{Actor: proto.CloneOf(f.resumeResult)}, nil
@@ -360,7 +371,7 @@ func TestRequireFencedResume(t *testing.T) {
 		requireCode(t, err, codes.NotFound)
 	}
 	for _, a := range []actor{{uid: "u1"}, {version: 7}} {
-		_, err := b.resume(t.Context(), a)
+		_, err := b.resume(t.Context(), a, b.suspendCount())
 		requireCode(t, err, codes.FailedPrecondition)
 	}
 	f.mu.Lock()
@@ -381,7 +392,7 @@ func TestResumeRejectsReplacementOrNewVersion(t *testing.T) {
 		f.mu.Lock()
 		f.actors["worker"].Metadata = m
 		f.mu.Unlock()
-		_, err := b.resume(t.Context(), a)
+		_, err := b.resume(t.Context(), a, b.suspendCount())
 		requireCode(t, err, codes.Aborted)
 	}
 }

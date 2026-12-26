@@ -38,6 +38,31 @@ defmodule Mesh.AuditTest do
            }
   end
 
+  test "only a launch keeps the zone and the app name" do
+    server = start_supervised!({Audit, name: nil})
+    event = %{tenant_id: "t", actor_id: "a", zone: "apps", name: "notes", email: "x"}
+    for action <- [:launch, :notify], do: :ok = Audit.record(action, event, server: server)
+    assert [launch, notify] = Audit.recent_events(server)
+
+    assert Map.delete(launch, :recorded_at) ==
+             %{tenant_id: "t", actor_id: "a", zone: "apps", name: "notes", action: :launch}
+
+    assert Map.delete(notify, :recorded_at) == %{tenant_id: "t", actor_id: "a", action: :notify}
+  end
+
+  test "a launch keeps each zone name that the configuration permits" do
+    server = start_supervised!({Audit, name: nil})
+
+    for zone <- ["team.apps_2", String.duplicate("a", 64)] do
+      assert {:ok, _} = Mesh.Config.validate(%{wedges: %{ingress: %{launch_zones: [zone]}}})
+      :ok = Audit.clear(server)
+      # Only the zone may have a dot.
+      :ok = Audit.record(:launch, %{actor_id: "a.b.c", zone: zone, name: "x"}, server: server)
+      assert [%{zone: ^zone, name: "x"} = event] = Audit.recent_events(server)
+      refute Map.has_key?(event, :actor_id)
+    end
+  end
+
   test "MESH-12 fails closed for admin and keeps a bounded spool of live events during outage" do
     audit = start_supervised!({Audit, name: nil, capacity: 2})
     assert :ok = Audit.set_sink_status(:down, audit)

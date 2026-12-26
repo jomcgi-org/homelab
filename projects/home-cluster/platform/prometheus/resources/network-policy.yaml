@@ -266,6 +266,14 @@ spec:
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: ate-bridge
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: session-mesh
             app.kubernetes.io/name: broker-meter
       toPorts:
         - ports:

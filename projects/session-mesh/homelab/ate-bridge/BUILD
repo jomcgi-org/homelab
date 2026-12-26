@@ -7,6 +7,7 @@ go_library(
     srcs = [
         "bridge.go",
         "main.go",
+        "metrics.go",
         "service_auth.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/session-mesh/homelab/ate-bridge",
@@ -15,6 +16,8 @@ go_library(
         "//projects/factory/broker/actorjwt",
         "//projects/factory/run/ateapi",
         "//projects/session-mesh/proto/mesh/v1:meshv1",
+        "@com_github_prometheus_client_golang//prometheus",
+        "@com_github_prometheus_client_golang//prometheus/promhttp",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//credentials",
@@ -37,6 +40,7 @@ go_test(
     name = "ate_bridge_test",
     srcs = [
         "bridge_test.go",
+        "metrics_test.go",
         "service_auth_test.go",
     ],
     embed = [":ate_bridge_lib"],

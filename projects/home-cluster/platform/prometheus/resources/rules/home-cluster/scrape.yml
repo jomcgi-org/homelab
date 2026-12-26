@@ -34,6 +34,7 @@ groups:
           or absent(up{job="cilium-operator"})
           or absent(up{job="hubble"})
           or absent(up{job="ate-api-server"})
+          or absent(up{job="ate-bridge"})
           or absent(up{job="ate-ci-runner"})
           or absent(up{job="ate-filesystem"})
           or absent(up{job="atelet"})

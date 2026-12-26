@@ -16,6 +16,10 @@ for required in \
 	'--service-token-audience=session-mesh-service' \
 	'\"live-apps\":\"coder\"' \
 	'--template-map={\"coder\":{\"atespace\":\"live-apps\",\"name\":\"live-app-r2\"}}' \
+	'"--metrics-listen=:9090"' \
+	'containerPort: 9090' \
+	'targetPort: metrics' \
+	'--pool-map={\"live-apps\":{\"namespace\":\"live-apps\",\"pool\":\"live-apps\"}}' \
 	'--kube-tokenreview-url=https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews' \
 	'runAsNonRoot: true' \
 	'runAsUser: 65532' \
@@ -41,6 +45,18 @@ done
 path_rendered=$("$helm" template ate-bridge "$chart" --set-string "image.digest=$digest" --set-string ate.routerMode=path)
 if ! grep -Fq -- '--router-mode=path' <<<"$path_rendered"; then
 	echo 'Expected ate.routerMode to override the routing mode' >&2
+	exit 1
+fi
+
+without_metrics=$("$helm" template ate-bridge "$chart" --set-string "image.digest=$digest" --set metrics.enabled=false)
+if grep -Eq -- '--metrics-listen|9090|name: metrics' <<<"$without_metrics"; then
+	echo 'metrics.enabled=false must remove the listener and its ports' >&2
+	exit 1
+fi
+
+no_pools=$("$helm" template ate-bridge "$chart" --set-string "image.digest=$digest" --set poolMap=null)
+if grep -Fq -- '--pool-map' <<<"$no_pools"; then
+	echo 'An empty poolMap must set no flag' >&2
 	exit 1
 fi
 

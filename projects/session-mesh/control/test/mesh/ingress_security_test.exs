@@ -633,7 +633,7 @@ defmodule Mesh.IngressSecurityTest do
   end
 
   test "MESH-7 bounds API, gRPC and upgrade waits with protocol-specific failures", ctx do
-    opts = [wake_timeout_ms: 10] ++ ctx.opts
+    opts = [wake_timeout_ms: 10, cold_wake_timeout_ms: 10] ++ ctx.opts
     stalled = fn -> Process.sleep(:infinity) end
 
     park = fn method, headers ->
@@ -662,6 +662,94 @@ defmodule Mesh.IngressSecurityTest do
     assert_eventually(fn ->
       match?({:respond, 503, _, "<p>Wake timeout</p>"}, park.("GET", @nav))
     end)
+  end
+
+  test "a browser wake outlives the limit of a blocked request that joins it", ctx do
+    opts = [wake_timeout_ms: 50, cold_wake_timeout_ms: 10_000] ++ ctx.opts
+    owner = self()
+
+    wake = fn ->
+      send(owner, {:waking, self()})
+      receive do: (:finish -> :ok)
+    end
+
+    park = fn method, headers ->
+      WakeGate.handle_parked(method, headers, ctx.route, ctx.principal, wake, opts)
+    end
+
+    assert {:respond, 202, headers, _} = park.("GET", @nav)
+    assert {"refresh", "2"} in headers
+    assert_receive {:waking, worker}
+
+    # The request ends at its own limit and does not stop the wake.
+    assert {:respond, 503, _, "wake timeout"} = park.("POST", [])
+    assert Process.alive?(worker)
+    assert {:respond, 202, _, _} = park.("GET", @nav)
+    assert map_size(:sys.get_state(ctx.opts[:wake_gate]).usage) == 2
+
+    send(worker, :finish)
+    assert_eventually(fn -> park.("GET", @nav) == {:ok, :awake} end)
+    refute_received {:waking, _}
+    assert :sys.get_state(ctx.opts[:wake_gate]).usage == %{}
+  end
+
+  test "a browser that joins the wake of a blocked request keeps its longer limit", ctx do
+    opts = [wake_timeout_ms: 200, cold_wake_timeout_ms: 10_000] ++ ctx.opts
+    owner = self()
+
+    park = fn method, headers, wake ->
+      WakeGate.handle_parked(method, headers, ctx.route, ctx.principal, wake, opts)
+    end
+
+    stalled = fn ->
+      send(owner, :stalled)
+      Process.sleep(:infinity)
+    end
+
+    blocked = Task.async(fn -> park.("POST", [], stalled) end)
+    assert_receive :stalled
+
+    wake = fn ->
+      send(owner, {:waking, self()})
+      receive do: (:finish -> :ok)
+    end
+
+    assert {:respond, 202, _, _} = park.("GET", @nav, wake)
+    refute_received {:waking, _}
+    assert {:respond, 503, _, "wake timeout"} = Task.await(blocked)
+    assert_receive {:waking, worker}, 1_000
+    send(worker, :finish)
+    assert_eventually(fn -> park.("GET", @nav, wake) == {:ok, :awake} end)
+  end
+
+  defmodule WakeRuntime do
+    def verify_caller("viewer", _),
+      do: {:ok, %{TestSupport.principal("viewer", "client") | groups: ["ops"]}}
+
+    def wake(_, _, _, opts) do
+      send(opts[:owner], {:wake_timeout, opts[:timeout]})
+      {:error, :unavailable}
+    end
+  end
+
+  test "a parked route gives the runtime the wake timeout as its deadline", ctx do
+    {:ok, _} = RouteSync.put_route(%{ctx.route | parked: true, route_epoch: 2}, ctx.opts)
+
+    for {extra, runtime, want} <- [
+          {[], [], 15_000},
+          {[wake_timeout_ms: 1_234], [], 1_234},
+          {[], [timeout: 777], 777}
+        ] do
+      opts = [runtime: {WakeRuntime, [owner: self()] ++ runtime}] ++ extra ++ ctx.opts
+      assert {:deny, _} = ExtAuthz.check(request([@bearer], %{method: "POST"}), opts)
+      assert_received {:wake_timeout, ^want}
+    end
+
+    open = %{ctx.route | parked: true, interstitial_enabled: false, route_epoch: 3}
+    {:ok, _} = RouteSync.put_route(open, ctx.opts)
+    opts = [runtime: {WakeRuntime, [owner: self()]}] ++ ctx.opts
+    assert {:deny, %{status: 202}} = ExtAuthz.check(request([@bearer | @nav]), opts)
+    assert_receive {:wake_timeout, 90_000}
   end
 
   defp assert_eventually(check, attempts \\ 100)

@@ -7,13 +7,18 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
@@ -167,6 +172,47 @@ func newRPCServer(certFile, keyFile, caFile, token string) (*grpc.Server, error)
 	return grpc.NewServer(opts...), nil
 }
 
+// drainTimeout is below the 30 s that Kubernetes gives a pod to stop. A shared
+// resume can outlive it, and the caller then tries again on the new pod.
+const drainTimeout = 10 * time.Second
+
+// serve runs the gRPC server, and the metrics server when metricsListen is
+// set, until ctx ends or one of them fails.
+func serve(ctx context.Context, rpc *grpc.Server, listener net.Listener, metricsListen string, metrics http.Handler) error {
+	defer listener.Close()
+	done := make(chan error, 2)
+	if metricsListen != "" {
+		web, err := net.Listen("tcp", metricsListen)
+		if err != nil {
+			return err
+		}
+		srv := &http.Server{Handler: metrics, ReadHeaderTimeout: 5 * time.Second}
+		go func() {
+			if err := srv.Serve(web); !errors.Is(err, http.ErrServerClosed) {
+				done <- err
+			}
+		}()
+		defer func() {
+			// ctx is already done here, so the drain needs its own deadline.
+			drain, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(drain)
+		}()
+	}
+	go func() { done <- rpc.Serve(listener) }()
+	fmt.Printf("READY %s\n", listener.Addr())
+	select {
+	case err := <-done:
+		rpc.Stop()
+		return err
+	case <-ctx.Done():
+		force := time.AfterFunc(drainTimeout, rpc.Stop)
+		defer force.Stop()
+		rpc.GracefulStop()
+		return nil
+	}
+}
+
 func main() {
 	var cfg Config
 	var jwt actorjwt.Options
@@ -195,6 +241,11 @@ func main() {
 	templates := flag.String("template-map", "{}", "JSON object mapping zones to ATE template references")
 	egressPolicies := flag.String("egress-policy-map", "{}", "JSON object mapping zones to the protojson ATE EgressPolicy of their new actors")
 	flag.StringVar(&cfg.ClusterDomain, "cluster-domain", "cluster.local", "Kubernetes cluster DNS domain appended to .svc hostnames in egress policies")
+	metricsListen := flag.String("metrics-listen", "", "HTTP listener for /metrics and /healthz (empty to disable)")
+	pools := flag.String("pool-map", "{}", "JSON object mapping atespaces to the namespace and pool of their WorkerPool")
+	flag.DurationVar(&cfg.WakeDemandTTL, "wake-demand-ttl", defaultWakeDemandTTL, "how long a wake without a worker keeps the demand of its pool")
+	flag.DurationVar(&cfg.WakeHandoffGrace, "wake-handoff-grace", defaultWakeHandoffGrace, "how long a resumed actor keeps the demand of its pool")
+	flag.DurationVar(&cfg.ResumeRetryTimeout, "resume-retry-timeout", defaultResumeRetryTimeout, "how long one resume waits for a worker")
 	flag.Parse()
 	if *authToken == "" {
 		*authToken = os.Getenv("MESH_ADAPTER_AUTH_TOKEN")
@@ -214,6 +265,11 @@ func main() {
 	if err := json.Unmarshal([]byte(*templates), &cfg.TemplateMap); err != nil {
 		log.Fatalf("invalid --template-map: %v", err)
 	}
+	poolMap, err := parsePoolMap(*pools)
+	if err != nil {
+		log.Fatalf("invalid --pool-map: %v", err)
+	}
+	cfg.PoolMap = poolMap
 	policies, err := parseEgressPolicyMap(*egressPolicies)
 	if err != nil {
 		log.Fatalf("invalid --egress-policy-map: %v", err)
@@ -264,9 +320,10 @@ func main() {
 	}
 	meshv1.RegisterRuntimeServiceServer(server, b)
 	meshv1.RegisterProvisionerServiceServer(server, b)
-	go verifier.Run(context.Background())
-	fmt.Printf("READY %s\n", listener.Addr())
-	if err := server.Serve(listener); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go verifier.Run(ctx)
+	if err := serve(ctx, server, listener, *metricsListen, b.demand.handler()); err != nil {
 		log.Fatal(err)
 	}
 }

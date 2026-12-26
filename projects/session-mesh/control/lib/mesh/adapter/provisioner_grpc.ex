@@ -13,17 +13,26 @@ defmodule Mesh.Adapter.ProvisionerGRPC do
         opts[:request_id] || Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
     }
 
-    case rpc(&Stub.ensure_actor/3, request, opts) do
-      {:ok, %{runtime_binding: %{actor_uid: ^uid, activation_id: id, runtime_ref: ref}}}
-      when is_binary(id) and id != "" and is_binary(ref) and ref != "" ->
-        {:ok, %{actor_uid: uid, activation_id: id, runtime_ref: ref}}
+    with {:ok, response} <- rpc(&Stub.ensure_actor/3, request, opts) do
+      case response do
+        %{runtime_binding: %{actor_uid: actual, activation_id: id, runtime_ref: ref}}
+        when is_binary(id) and id != "" and is_binary(ref) and ref != "" ->
+          if same_actor?(uid, actual),
+            do: {:ok, %{actor_uid: actual, activation_id: id, runtime_ref: ref}},
+            else: {:error, :not_found}
 
-      {:ok, _} ->
-        {:error, :not_found}
-
-      error ->
-        error
+        _ ->
+          {:error, :not_found}
+      end
     end
+  end
+
+  # The runtime chooses the UID of a qualified <zone>/<name>. A bare ID is
+  # already a UID, so the runtime must return the same one.
+  defp same_actor?(uid, actual) do
+    if String.contains?(uid, "/"),
+      do: is_binary(actual) and Regex.match?(~r/\A[^\s\/]+\z/, actual),
+      else: actual == uid
   end
 
   @impl true

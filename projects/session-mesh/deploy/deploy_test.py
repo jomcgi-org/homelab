@@ -539,7 +539,10 @@ def test_cilium_allows_only_internal_peers():
             factory: {("4000", "TCP")},
             edge: {("8080", "TCP")},
         },
-        "ate-bridge": {mesh: {("50051", "TCP")}},
+        "ate-bridge": {
+            mesh: {("50051", "TCP")},
+            ("prometheus", name, "prometheus"): {("9090", "TCP")},
+        },
         "broker-meter": {
             mesh: {("50052", "TCP")},
             factory: {("50052", "TCP")},

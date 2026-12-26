@@ -14,7 +14,7 @@ defmodule Mesh.ProvisionerWakeStormTest do
          adapter: ProvisionerStub,
          adapter_opts: [server: stub],
          wake_bulkhead_max: 1,
-         wake_timeout_ms: tags[:timeout_ms] || 2_000}
+         cold_wake_timeout_ms: tags[:timeout_ms] || 2_000}
       )
 
     gate = start_supervised!({WakeGate, name: nil, max_parked_per_principal: 64})

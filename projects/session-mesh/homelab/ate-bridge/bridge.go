@@ -44,7 +44,22 @@ type Config struct {
 	// ClusterDomain is appended to cluster-relative .svc hostnames in
 	// EgressPolicyMap so Substrate matches both short and FQDN service names.
 	ClusterDomain string
+	// PoolMap names the WorkerPool of each atespace whose wakes raise demand.
+	PoolMap map[string]poolRef
+	// WakeDemandTTL keeps the demand of a wake that waits for a worker.
+	WakeDemandTTL time.Duration
+	// WakeHandoffGrace keeps the demand after a resume, until the census of
+	// live actors counts the actor.
+	WakeHandoffGrace time.Duration
+	// ResumeRetryTimeout bounds the wait of one resume for a worker.
+	ResumeRetryTimeout time.Duration
 }
+
+const (
+	defaultWakeDemandTTL      = 120 * time.Second
+	defaultWakeHandoffGrace   = 45 * time.Second
+	defaultResumeRetryTimeout = 90 * time.Second
+)
 
 type bridge struct {
 	meshv1.UnimplementedRuntimeServiceServer
@@ -55,9 +70,27 @@ type bridge struct {
 	serviceVerifier ServiceCallerVerifier
 	flights         singleflight.Group
 	now             func() time.Time
+	demand          *wakeDemand
+
+	// flightTimeout bounds one shared wake or ensure.
+	flightTimeout                     time.Duration
+	resumeBackoff, resumeBackoffLimit time.Duration
 
 	mu    sync.Mutex
 	byUID map[string]actor
+	// suspends counts the Suspend calls, and suspendGen holds the count at the
+	// last Suspend of each UID. A wake that read an older count is stale.
+	suspends    uint64
+	suspendGen  map[string]uint64
+	activeWakes map[string]map[*activeWake]struct{}
+}
+
+// activeWake is one resume in progress. done closes when it ends.
+type activeWake struct {
+	cancel            context.CancelFunc
+	done              chan struct{}
+	sourceActivation  string
+	resumedActivation string
 }
 
 // Index entries are snapshots. Only the name and atespace are lookup hints.
@@ -169,6 +202,24 @@ func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier)
 			return nil, fmt.Errorf("each template needs a zone, atespace and name")
 		}
 	}
+	if err := validatePoolMap(cfg.PoolMap, cfg.ZoneMap); err != nil {
+		return nil, err
+	}
+	for _, d := range []struct {
+		value    *time.Duration
+		fallback time.Duration
+	}{
+		{&cfg.WakeDemandTTL, defaultWakeDemandTTL},
+		{&cfg.WakeHandoffGrace, defaultWakeHandoffGrace},
+		{&cfg.ResumeRetryTimeout, defaultResumeRetryTimeout},
+	} {
+		if *d.value < 0 {
+			return nil, fmt.Errorf("wake and resume durations must not be negative")
+		}
+		if *d.value == 0 {
+			*d.value = d.fallback
+		}
+	}
 	expandedPolicies := make(map[string]*ateapi.EgressPolicy, len(cfg.EgressPolicyMap))
 	for zone, policy := range cfg.EgressPolicyMap {
 		// Only a zone with a template starts actors, so a policy for another
@@ -182,7 +233,16 @@ func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier)
 		expandedPolicies[zone] = expandClusterHostnames(policy, cfg.ClusterDomain)
 	}
 	cfg.EgressPolicyMap = expandedPolicies
-	return &bridge{now: time.Now, cfg: cfg, control: control, verifier: verifier, byUID: make(map[string]actor)}, nil
+	b := &bridge{
+		now: time.Now, cfg: cfg, control: control, verifier: verifier, byUID: make(map[string]actor),
+		suspendGen: make(map[string]uint64), activeWakes: make(map[string]map[*activeWake]struct{}),
+		flightTimeout: max(cfg.ResumeRetryTimeout+10*time.Second, 30*time.Second),
+		resumeBackoff: 500 * time.Millisecond, resumeBackoffLimit: 5 * time.Second,
+	}
+	b.demand = &wakeDemand{
+		pools: cfg.PoolMap, now: func() time.Time { return b.now() }, deadlines: make(map[demandKey]time.Time),
+	}
+	return b, nil
 }
 
 // actorjwt.Verify verifies exp but its Identity omits it. Decode the same
@@ -456,7 +516,7 @@ func (b *bridge) LookupRoute(ctx context.Context, req *meshv1.LookupRouteRequest
 // resume. Bound the operation even if all callers leave.
 func (b *bridge) activate(ctx context.Context, key string, fn func(context.Context) (actor, error)) (*meshv1.RuntimeBinding, error) {
 	result := b.flights.DoChan(key, func() (any, error) {
-		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), b.flightTimeout)
 		defer cancel()
 		return fn(work)
 	})
@@ -480,9 +540,97 @@ func (b *bridge) egressPolicyFor(a actor) *ateapi.EgressPolicy {
 	return b.cfg.EgressPolicyMap[zone]
 }
 
-func (b *bridge) resume(ctx context.Context, a actor) (actor, error) {
+var errSuspended = status.Error(codes.Aborted, "a suspend replaced this wake")
+
+// suspendCount fences a wake. Read it before the lookup of the actor, so a
+// Suspend between the lookup and the resume also makes the wake stale.
+func (b *bridge) suspendCount() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.suspends
+}
+
+// beginWake registers a resume of an inactive actor, so that Suspend can stop
+// it. The caller must call end.
+func (b *bridge) beginWake(ctx context.Context, uid, sourceActivation string, gen uint64) (_ context.Context, _ *activeWake, end func(), err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.suspendGen[uid] > gen {
+		return nil, nil, nil, errSuspended
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	w := &activeWake{cancel: cancel, done: make(chan struct{}), sourceActivation: sourceActivation}
+	if b.activeWakes[uid] == nil {
+		b.activeWakes[uid] = make(map[*activeWake]struct{})
+	}
+	b.activeWakes[uid][w] = struct{}{}
+	return ctx, w, func() {
+		cancel()
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		delete(b.activeWakes[uid], w)
+		if len(b.activeWakes[uid]) == 0 {
+			delete(b.activeWakes, uid)
+		}
+		close(w.done)
+	}, nil
+}
+
+// holdDemand holds mu, so a stale wake cannot restore demand that a Suspend
+// removed.
+func (b *bridge) holdDemand(a actor, gen uint64, ttl time.Duration) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.suspendGen[a.uid] > gen {
+		return errSuspended
+	}
+	b.demand.hold(a, ttl)
+	return nil
+}
+
+// stopWakes makes each earlier wake of the actor stale, cancels those in
+// progress and waits for their end. It returns any replacement activation IDs
+// produced by stopped wakes that started from reqActivation.
+func (b *bridge) stopWakes(ctx context.Context, a actor, reqActivation string) ([]string, error) {
+	b.mu.Lock()
+	b.suspends++
+	b.suspendGen[a.uid] = b.suspends
+	stopped := slices.Collect(maps.Keys(b.activeWakes[a.uid]))
+	for _, w := range stopped {
+		w.cancel()
+	}
+	b.demand.clear(a)
+	b.mu.Unlock()
+	var replaced []string
+	for _, w := range stopped {
+		select {
+		case <-w.done:
+			if w.sourceActivation == reqActivation && w.resumedActivation != "" {
+				replaced = append(replaced, w.resumedActivation)
+			}
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+	}
+	return replaced, nil
+}
+
+// clearIdleDemand keeps the demand of a wake that began after the Suspend.
+func (b *bridge) clearIdleDemand(a actor) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.activeWakes[a.uid]) == 0 {
+		b.demand.clear(a)
+	}
+}
+
+// resume needs the suspendCount from before the lookup of the actor.
+func (b *bridge) resume(ctx context.Context, a actor, gen uint64) (actor, error) {
 	if a.uid == "" || a.version <= 0 {
 		return actor{}, status.Error(codes.FailedPrecondition, "ATE resume requires UID and version preconditions")
+	}
+	if b.stale(a.uid, gen) {
+		return actor{}, errSuspended
 	}
 	// Reconcile the template atespace's egress policy on every Wake and
 	// EnsureActor before resuming, while leaving other atespaces in the same
@@ -491,20 +639,127 @@ func (b *bridge) resume(ctx context.Context, a actor) (actor, error) {
 		return actor{}, err
 	}
 	if a.active() {
+		// The census of live actors counts it already, so it needs no demand
+		// and does not register as an active wake.
+		if b.stale(a.uid, gen) {
+			return actor{}, errSuspended
+		}
 		return a, nil
 	}
-	resp, err := b.control.ResumeActor(ctx, &ateapi.ResumeActorRequest{
-		Actor:   a.ref(),
-		Options: &ateapi.ResumeActorRequest_Options{Version: a.version, Uid: a.uid},
-	})
+	ctx, w, end, err := b.beginWake(ctx, a.uid, a.activation(), gen)
 	if err != nil {
 		return actor{}, err
 	}
-	current, err := b.remember(resp.GetActor(), a.ref(), a.uid)
-	if err == nil && !current.active() {
-		return actor{}, status.Error(codes.Unavailable, "ATE actor is not active")
+	defer end()
+	current, err := b.resumeActor(ctx, a, gen, w)
+	if err != nil && b.stale(a.uid, gen) {
+		return actor{}, errSuspended
 	}
 	return current, err
+}
+
+func (b *bridge) resumeActor(ctx context.Context, a actor, gen uint64, w *activeWake) (actor, error) {
+	current, err := b.resumeWithRetry(ctx, a, gen)
+	switch status.Code(err) {
+	case codes.OK:
+		w.resumedActivation = current.activation()
+		err = b.holdDemand(a, gen, b.cfg.WakeHandoffGrace)
+	case codes.ResourceExhausted, codes.Unavailable, codes.DeadlineExceeded, codes.Canceled:
+		// The caller tries again. The demand stays, so the pool can get its
+		// first worker between the tries.
+	default:
+		// After a Suspend, the demand can belong to a later wake.
+		if !b.stale(a.uid, gen) {
+			b.demand.clear(a)
+		}
+	}
+	return current, err
+}
+
+func (b *bridge) stale(uid string, gen uint64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.suspendGen[uid] > gen
+}
+
+// resumeWithRetry waits for a worker. A pool that scales to zero has none when
+// the wake arrives, and the demand of this actor is what starts one.
+func (b *bridge) resumeWithRetry(ctx context.Context, a actor, gen uint64) (actor, error) {
+	ctx, cancel := context.WithTimeout(ctx, b.cfg.ResumeRetryTimeout)
+	defer cancel()
+	backoff := b.resumeBackoff
+	var last error
+	for {
+		if last != nil {
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return actor{}, last
+			case <-timer.C:
+			}
+			backoff = min(2*backoff, b.resumeBackoffLimit)
+			// Another wake can have resumed the actor or moved its version.
+			fresh, err := b.get(ctx, a.ref(), a.uid)
+			if err != nil {
+				if timedOut(ctx, err) {
+					return actor{}, last
+				}
+				if !waitsForWorker(err) {
+					return actor{}, err
+				}
+				last = err
+				continue
+			}
+			if a = fresh; a.active() {
+				return a, nil
+			}
+		}
+		// Each attempt renews the demand before ATE looks for a worker.
+		if err := b.holdDemand(a, gen, b.cfg.WakeDemandTTL); err != nil {
+			return actor{}, err
+		}
+		resp, err := b.control.ResumeActor(ctx, &ateapi.ResumeActorRequest{
+			Actor:   a.ref(),
+			Options: &ateapi.ResumeActorRequest_Options{Version: a.version, Uid: a.uid},
+		})
+		if err == nil {
+			current, err := b.remember(resp.GetActor(), a.ref(), a.uid)
+			if err != nil {
+				return actor{}, err
+			}
+			if !current.active() {
+				return actor{}, status.Error(codes.Unavailable, "ATE actor is not active")
+			}
+			return current, nil
+		}
+		switch code := status.Code(err); {
+		case waitsForWorker(err):
+			last = err
+		case code == codes.FailedPrecondition || code == codes.Aborted:
+			// A concurrent wake of the same actor can have won.
+			if fresh, getErr := b.get(ctx, a.ref(), a.uid); getErr == nil && fresh.active() {
+				return fresh, nil
+			}
+			return actor{}, err
+		case timedOut(ctx, err) && last != nil:
+			// The last refusal says more than the deadline that ended the wait.
+			return actor{}, last
+		default:
+			return actor{}, err
+		}
+	}
+}
+
+// timedOut also reads the code, because gRPC can report the deadline a moment
+// before ctx does.
+func timedOut(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || status.Code(err) == codes.DeadlineExceeded
+}
+
+func waitsForWorker(err error) bool {
+	code := status.Code(err)
+	return code == codes.ResourceExhausted || code == codes.Unavailable
 }
 
 func (b *bridge) Wake(ctx context.Context, req *meshv1.WakeRequest) (*meshv1.WakeResponse, error) {
@@ -513,6 +768,7 @@ func (b *bridge) Wake(ctx context.Context, req *meshv1.WakeRequest) (*meshv1.Wak
 	}
 	key := "wake/" + req.ActorUid + "/" + req.ActivationId
 	binding, err := b.activate(ctx, key, func(work context.Context) (actor, error) {
+		gen := b.suspendCount()
 		a, err := b.lookup(work, req.ActorUid)
 		if err != nil {
 			return actor{}, err
@@ -520,7 +776,7 @@ func (b *bridge) Wake(ctx context.Context, req *meshv1.WakeRequest) (*meshv1.Wak
 		if req.ActivationId != a.activation() {
 			return actor{}, notFound
 		}
-		return b.resume(work, a)
+		return b.resume(work, a, gen)
 	})
 	if err != nil {
 		return nil, err
@@ -543,13 +799,14 @@ func (b *bridge) EnsureActor(ctx context.Context, req *meshv1.EnsureActorRequest
 
 // Only a qualified zone/name can provision. Bare IDs are durable UIDs.
 func (b *bridge) ensure(ctx context.Context, id string) (actor, error) {
+	gen := b.suspendCount()
 	zone, name, qualified := strings.Cut(id, "/")
 	if !qualified {
 		a, err := b.lookup(ctx, id)
 		if err != nil {
 			return actor{}, err
 		}
-		return b.resume(ctx, a)
+		return b.resume(ctx, a, gen)
 	}
 	template := b.cfg.TemplateMap[zone]
 	if template == nil || !validID(name) {
@@ -573,7 +830,7 @@ func (b *bridge) ensure(ctx context.Context, id string) (actor, error) {
 	if err != nil {
 		return actor{}, err
 	}
-	return b.resume(ctx, a)
+	return b.resume(ctx, a, gen)
 }
 
 // ensureEgressPolicy gives the actor the configured rules. An actor that has a
@@ -615,6 +872,19 @@ func (b *bridge) Suspend(ctx context.Context, req *meshv1.SuspendRequest) (*mesh
 	if a.activation() != req.ActivationId {
 		return nil, notFound
 	}
+	replaced, err := b.stopWakes(ctx, a, req.ActivationId)
+	if err != nil {
+		return nil, err
+	}
+	// A wake can have resumed the actor before stopping. Suspend its new
+	// activation only when the stopped wake itself produced it from the
+	// activation named in this request.
+	if a, err = b.get(ctx, a.ref(), a.uid); err != nil {
+		return nil, err
+	}
+	if a.activation() != req.ActivationId && !slices.Contains(replaced, a.activation()) {
+		return nil, notFound
+	}
 	if a.state == ateapi.ActorState_ACTOR_STATE_SUSPENDED {
 		return &meshv1.SuspendResponse{}, nil
 	}
@@ -629,6 +899,7 @@ func (b *bridge) Suspend(ctx context.Context, req *meshv1.SuspendRequest) (*mesh
 			Uid:     a.uid,
 		},
 	})
+	b.clearIdleDemand(a)
 	if err != nil {
 		return nil, err
 	}
