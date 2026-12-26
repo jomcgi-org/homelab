@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import importlib.util
 import json
 import os
@@ -49,11 +50,16 @@ _CLAUDE_SEED_IMAGE = (
     "2026.12.14.23.28.32-4b94ae5b8"
     "@sha256:b5bd9e368d3debff3b4159d954d340a3258bb3fb7f6dd177144ec8d984b8ad09"
 )
+_LIVE_APP_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/live-app:"
+    "2026.12.26.03.11.24-f4e21c29d"
+    "@sha256:75e1fd0d3117040c98aaaab419622db4a8a5c40c4fa1177cbe3fbb6c2dbd26fb"
+)
 _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-20"
+_PROVISION_JOB = "factory-v2-fork-provision-21"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -67,6 +73,7 @@ _TEMPLATE_NAMES = (
     "storyboard-agent-v2",
     "intsec-v2",
     "t3-operator",
+    "live-app",
     "bosun",
     "bosun-operator",
     "homelab",
@@ -362,6 +369,53 @@ def test_t3_operator_template_uses_the_seed_with_working_tools() -> None:
     assert c["command"] == ["/usr/local/bin/turn-agent", "--mode=direct"]
 
 
+def test_live_app_template_runs_the_server_behind_the_mesh() -> None:
+    t = yaml.safe_load((_HERE / "live-app.yaml").read_text())
+    assert t == json.loads((_HERE / "live-app.json").read_text())
+    assert t["metadata"] == {"atespace": "live-apps", "name": "live-app-r1"}
+    assert t["workerSelector"] == {
+        "matchLabels": {
+            "ate.dev/worker-pool-name": "live-apps",
+            "ate.dev/worker-pool-namespace": "live-apps",
+        }
+    }
+    assert "forkConfig" not in t
+    (c,) = t["containers"]
+    assert c["image"] == _LIVE_APP_IMAGE
+    assert c["command"] == [
+        "/usr/bin/node",
+        "/app/projects/live-app/server.runfiles/_main/projects/live-app/server.mjs",
+    ]
+    env = {e["name"]: e["value"] for e in c["env"]}
+    assert env == {
+        "LIVE_APP_PORT": "80",
+        "LIVE_APP_DIR": "/data/app",
+        "LIVE_APP_DATA_DIR": "/data/state",
+        "LIVE_APP_REQUIRE_MESH_HEADERS": "true",
+        "LIVE_APP_ALLOW_ALL_ADMIN": "false",
+        "LIVE_APP_LLM_URL": "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic/v1/messages",
+        "LIVE_APP_MESH_URL": "http://session-mesh-session-mesh.session-mesh.svc.${CLUSTER_DOMAIN}:4000/mcp",
+        "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
+    }
+    # The ATE API refuses these names.
+    assert not [n for n in env if any(m in n for m in _SECRET_MARKERS)]
+    assert c["volumeMounts"] == [
+        {"name": "egress-mitm-ca", "mountPath": "/etc/substrate/ca"}
+    ]
+    assert t["volumes"] == [_TRUST_BUNDLE_VOLUME]
+    assert c["wakeupProbe"] == {
+        "httpGet": {"path": "/healthz", "port": 80},
+        "timeoutSeconds": 30,
+    }
+    assert t["resources"]["limits"] == {
+        "cpuMillicores": 1000,
+        "memoryBytes": 512 * (1 << 20),
+    }
+    assert t["snapshotConfig"] == {
+        "goldenSnapshotConfig": {"mode": "GOLDEN_SNAPSHOT_MODE_DISABLED"}
+    }
+
+
 # --- fork validation rules --------------------------------------------------
 
 _SECRET_MARKERS = ("TOKEN", "KEY", "SECRET", "PASSWORD")
@@ -469,7 +523,7 @@ def test_rule_check_rejects_disallowed_volumes_and_secret_env() -> None:
 def test_template_checks_pass_and_catch_edits() -> None:
     mod = _load()
     loaded = mod.load_and_validate_templates(_HERE)
-    assert len(loaded) == len(mod.TEMPLATES) == 17
+    assert len(loaded) == len(mod.TEMPLATES) == 18
 
     coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r11")
     coder_text = (_HERE / "coder-v2.yaml").read_text()
@@ -487,6 +541,39 @@ def test_template_checks_pass_and_catch_edits() -> None:
     assert mod.template_checks(
         systrap_spec, systrap_text + "\nforkConfig:\n  mode: FORK_MODE_SEED_AND_FORK\n"
     )
+
+
+def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
+    mod = _load()
+    # Only the live app runs without a turn-agent.
+    assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == ["live-app-r1"]
+    spec = next(s for s in mod.TEMPLATES if s.name == "live-app-r1")
+    text = (_HERE / "live-app.yaml").read_text()
+    assert mod.template_checks(spec, text) == []
+    for old, new in (
+        ("- /usr/bin/node", "- /bin/sh"),
+        ("live-app/server.mjs\n", "live-app/server.mjs\n      - --inspect\n"),
+        (
+            'LIVE_APP_REQUIRE_MESH_HEADERS\n        value: "true"',
+            'LIVE_APP_REQUIRE_MESH_HEADERS\n        value: "false"',
+        ),
+        ("value: /data/state", "value: /tmp/state"),
+        ("- name: LIVE_APP_PORT", "- name: TURN_AGENT_CLI"),
+        ("- egress-mitm.ate.dev", "- other.ate.dev"),
+        ("path: /healthz", "path: /"),
+        ("worker-pool-name: live-apps", "worker-pool-name: other"),
+    ):
+        assert old in text
+        assert mod.template_checks(spec, text.replace(old, new, 1)), new
+    # A template without a CLI must name what it runs.
+    bare = dataclasses.replace(spec, expected_command=())
+    assert mod.template_checks(bare, text)
+    # A turn-agent template keeps its checks.
+    cli_spec = next(s for s in mod.TEMPLATES if s.name == "t3-operator-r2")
+    cli_text = (_HERE / "t3-operator.yaml").read_text()
+    assert mod.template_checks(cli_spec, cli_text) == []
+    for old in ("/usr/local/bin/turn-agent", "--mode=direct", "TURN_AGENT_CLI"):
+        assert mod.template_checks(cli_spec, cli_text.replace(old, "other"))
 
 
 # --- pool capacity & selector parity ----------------------------------------
@@ -677,6 +764,7 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
         ("factory-intsec", "user:system:serviceaccount:factory:intsec-runner"),
         ("pilot-systrap", "user:system:serviceaccount:factory:author-runner"),
         ("t3-operator", "user:system:serviceaccount:factory:author-runner"),
+        ("live-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
         (
             "factory-discord-agent",
             "user:system:serviceaccount:factory-discord:factory-discord-bridge",
@@ -700,6 +788,7 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
     )
     assert mod.EXTRA_ROLE_BINDINGS == (
         ("t3-operator", "editor", "user:system:serviceaccount:t3-ate:t3-ate-bridge"),
+        ("live-apps", "viewer", "user:system:serviceaccount:factory:author-runner"),
         (
             "factory-discord-agent",
             "viewer",
@@ -957,6 +1046,7 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         "factory-intsec",
         "pilot-systrap",
         "t3-operator",
+        "live-apps",
         "factory-discord-agent",
         "factory-discord-operator",
         "discord-1501965852042330302",
@@ -981,11 +1071,25 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         },
     ]
     assert state["templates"][("factory-r-homelab", "coder-v1")] == v1_template
+    # session-mesh starts the live apps; the census only reads them.
+    assert state["policies"]["live-apps"]["bindings"] == [
+        {
+            "role": "editor",
+            "members": ["user:system:serviceaccount:session-mesh:ate-bridge"],
+        },
+        {
+            "role": "viewer",
+            "members": ["user:system:serviceaccount:factory:author-runner"],
+        },
+    ]
     # All 5 v2 templates were created with CLUSTER_DOMAIN expanded.
     for spec in mod.TEMPLATES:
         created = state["templates"][(spec.atespace, spec.name)]
         env_vals = {e["name"]: e["value"] for e in created["containers"][0]["env"]}
-        assert "${CLUSTER_DOMAIN}" not in env_vals["FACTORY_ARTIFACTS_URL"]
+        assert not [v for v in env_vals.values() if "${CLUSTER_DOMAIN}" in v]
+        if spec.expected_cli is None:
+            assert f".{mod.CLUSTER_DOMAIN}/" in env_vals["LIVE_APP_LLM_URL"]
+            continue
         assert env_vals["FACTORY_ARTIFACTS_URL"].endswith(f".{mod.CLUSTER_DOMAIN}:8080")
     # All 4 KVM fork seeds were polled until ACTOR_STATE_RUNNING; pilot-systrap was NOT.
     assert set(state["seed_polls"]) == {

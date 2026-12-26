@@ -1,6 +1,6 @@
 # Live app
 
-A Node 26 server for one page that admins change while it runs. It is made for an `ate` sandbox behind `session-mesh`, and no sandbox runs it yet.
+A Node 26 server for one page that admins change while it runs. It is made for an `ate` sandbox behind `session-mesh`. The worker pool and the actor template exist, but no actor runs yet.
 Design and reasons: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Quickstart
@@ -46,6 +46,7 @@ Each input is a variable. An empty variable means the default.
 | `LIVE_APP_MESH_TOKEN_FILE`, `LIVE_APP_MESH_TOKEN` | None | The mesh credential of the sandbox |
 
 Do not set `LIVE_APP_DEV_USER` or `LIVE_APP_REQUIRE_MESH_HEADERS=false` in a sandbox.
+The actor template [`live-app.yaml`](../home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/live-app.yaml) sets the values for the sandbox.
 
 ## Routes
 
@@ -65,6 +66,14 @@ Do not set `LIVE_APP_DEV_USER` or `LIVE_APP_REQUIRE_MESH_HEADERS=false` in a san
 A page calls these routes with `window.LiveApp`. It exists from the `DOMContentLoaded` event.
 
 ## Operate
+
+### Deploy a new image
+
+1. Put the new tag and digest in `live-app.yaml` and `live-app.json` of `factory-v2-provision`, and give the template the next name, such as `live-app-r2`.
+2. Use the new name in `provision.py` and in `templateMap` of the [ate-bridge chart](../session-mesh/homelab/ate-bridge/chart/values.yaml).
+3. Give the Job in `job.yaml` the next number.
+
+An actor keeps the template that it started with.
 
 ### Restore a page
 

@@ -74,11 +74,15 @@ class TemplateSpec:
     filename: str
     fork: bool
     wait_seed: bool
-    expected_cli: str
+    # None: the container is not a turn-agent. expected_command and expected_env
+    # then name what it runs.
+    expected_cli: str | None
     expected_overlay_bytes: str | None
     expected_max_lifetime: int | None
     expected_probe_timeout: int
     pool_namespace: str | None = None
+    expected_command: tuple[str, ...] = ()
+    expected_env: tuple[tuple[str, str], ...] = ()
 
 
 # Fixed in code, never read from the environment: the Job names the objects it
@@ -95,6 +99,8 @@ ATESPACES: tuple[tuple[str, str], ...] = (
     ("factory-intsec", "user:system:serviceaccount:factory:intsec-runner"),
     ("pilot-systrap", "user:system:serviceaccount:factory:author-runner"),
     ("t3-operator", "user:system:serviceaccount:factory:author-runner"),
+    # session-mesh creates, wakes and suspends the live-app actors.
+    ("live-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
     (
         "factory-discord-agent",
         "user:system:serviceaccount:factory-discord:factory-discord-bridge",
@@ -118,11 +124,14 @@ ATESPACES: tuple[tuple[str, str], ...] = (
 )
 
 # Additional role bindings for scale-to-zero HPA actor census (read-only viewer
-# for author-runner on Bosun atespaces), interactive direct-ATE bridges, and
-# session-mesh's ate-bridge runtime adapter (read-only viewer across the 7
-# atespaces mapped in projects/session-mesh/homelab/ate-bridge/chart/values.yaml).
+# for author-runner on Bosun atespaces and live-apps), interactive direct-ATE
+# bridges, and session-mesh's ate-bridge runtime adapter (read-only viewer across
+# the 7 agent atespaces mapped in
+# projects/session-mesh/homelab/ate-bridge/chart/values.yaml; it is the editor of
+# live-apps, above).
 EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("t3-operator", "editor", "user:system:serviceaccount:t3-ate:t3-ate-bridge"),
+    ("live-apps", "viewer", "user:system:serviceaccount:factory:author-runner"),
     (
         "factory-discord-agent",
         "viewer",
@@ -330,6 +339,29 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
         expected_max_lifetime=None,
         expected_probe_timeout=30,
         pool_namespace="t3-operator",
+    ),
+    TemplateSpec(
+        atespace="live-apps",
+        name="live-app-r1",
+        workload="live-apps",
+        filename="live-app",
+        fork=False,
+        wait_seed=False,
+        expected_cli=None,
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+        pool_namespace="live-apps",
+        expected_command=(
+            "/usr/bin/node",
+            "/app/projects/live-app/server.runfiles/_main/projects/live-app/server.mjs",
+        ),
+        expected_env=(
+            ("LIVE_APP_PORT", "80"),
+            ("LIVE_APP_DIR", "/data/app"),
+            ("LIVE_APP_DATA_DIR", "/data/state"),
+            ("LIVE_APP_REQUIRE_MESH_HEADERS", "true"),
+        ),
     ),
     TemplateSpec(
         atespace="factory-discord-agent",
@@ -631,6 +663,27 @@ def template_is_pinned(text: str) -> bool:
     return bool(found) and all(set(d) != {"0"} for d in found)
 
 
+def server_checks(spec: TemplateSpec, text: str) -> list[str]:
+    """Validate the command and the fixed env of a template without a turn-agent."""
+    if not spec.expected_command or not spec.expected_env:
+        return [f"{spec.name}: a template without a CLI needs a command and env"]
+    problems: list[str] = []
+    if "turn-agent" in text or "TURN_AGENT_" in text:
+        problems.append(f"{spec.name}: a server template must not run turn-agent")
+    command = "".join(rf"\s+- {re.escape(arg)}\n" for arg in spec.expected_command)
+    if not re.search(rf"(?m)^    command:\n{command}    env:$", text):
+        problems.append(
+            f"{spec.name}: command is not {' '.join(spec.expected_command)}"
+        )
+    for name, value in spec.expected_env:
+        if not re.search(
+            rf'(?m)^\s+- name: {re.escape(name)}\n\s+value: "?{re.escape(value)}"?$',
+            text,
+        ):
+            problems.append(f"{spec.name}: env {name} is not {value}")
+    return problems
+
+
 def template_checks(spec: TemplateSpec, text: str) -> list[str]:
     """Validate required fields on a template YAML before calling the API."""
     problems: list[str] = []
@@ -641,7 +694,6 @@ def template_checks(spec: TemplateSpec, text: str) -> list[str]:
     if not re.search(rf"(?m)^  name: {re.escape(spec.name)}$", text):
         problems.append(f"{spec.name}: metadata.name is not {spec.name}")
 
-    mode_arg = "--mode=seed" if spec.fork else "--mode=direct"
     required: list[tuple[str, str]] = []
     if spec.pool_namespace is not None:
         required.extend(
@@ -663,27 +715,38 @@ def template_checks(spec: TemplateSpec, text: str) -> list[str]:
                 f"workerSelector workload is not {spec.workload}",
             )
         )
+    if spec.expected_cli is not None:
+        mode_arg = "--mode=seed" if spec.fork else "--mode=direct"
+        required.extend(
+            [
+                (
+                    r"(?m)^\s+- /usr/local/bin/turn-agent$",
+                    "command is not /usr/local/bin/turn-agent",
+                ),
+                (
+                    rf"(?m)^\s+- {re.escape(mode_arg)}$",
+                    f"command does not pass {mode_arg}",
+                ),
+                (
+                    r"(?m)^\s+- name: TURN_AGENT_WORKSPACE$",
+                    "TURN_AGENT_WORKSPACE env is missing",
+                ),
+                (r"(?m)^\s+- name: TURN_AGENT_WORK$", "TURN_AGENT_WORK env is missing"),
+                (r"(?m)^\s+- name: TURN_AGENT_CLI$", "TURN_AGENT_CLI env is missing"),
+                (
+                    rf"(?m)^\s+value: {re.escape(spec.expected_cli)}$",
+                    f"TURN_AGENT_CLI value is not {spec.expected_cli}",
+                ),
+                (
+                    r"(?m)^\s+- name: FACTORY_ARTIFACTS_URL$",
+                    "FACTORY_ARTIFACTS_URL env is missing",
+                ),
+            ]
+        )
+    else:
+        problems.extend(server_checks(spec, text))
     required.extend(
         [
-            (
-                r"(?m)^\s+- /usr/local/bin/turn-agent$",
-                "command is not /usr/local/bin/turn-agent",
-            ),
-            (rf"(?m)^\s+- {re.escape(mode_arg)}$", f"command does not pass {mode_arg}"),
-            (
-                r"(?m)^\s+- name: TURN_AGENT_WORKSPACE$",
-                "TURN_AGENT_WORKSPACE env is missing",
-            ),
-            (r"(?m)^\s+- name: TURN_AGENT_WORK$", "TURN_AGENT_WORK env is missing"),
-            (r"(?m)^\s+- name: TURN_AGENT_CLI$", "TURN_AGENT_CLI env is missing"),
-            (
-                rf"(?m)^\s+value: {re.escape(spec.expected_cli)}$",
-                f"TURN_AGENT_CLI value is not {spec.expected_cli}",
-            ),
-            (
-                r"(?m)^\s+- name: FACTORY_ARTIFACTS_URL$",
-                "FACTORY_ARTIFACTS_URL env is missing",
-            ),
             (
                 r"(?m)^\s+- name: NODE_EXTRA_CA_CERTS$",
                 "NODE_EXTRA_CA_CERTS env is missing",

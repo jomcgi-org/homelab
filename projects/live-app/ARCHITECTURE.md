@@ -1,6 +1,6 @@
 # Live app architecture
 
-A live app is one page that its readers change while it runs. One Node 26 process serves the page, its shared state and its versions. It has no packages, and it is made for one `ate` sandbox behind `session-mesh`. An admin or an agent changes the page, and each open browser loads it again after about 100 ms. The first app is Homelab / Factory Pulse. No sandbox runs it yet.
+A live app is one page that its readers change while it runs. One Node 26 process serves the page, its shared state and its versions. It has no packages, and it is made for one `ate` sandbox behind `session-mesh`. An admin or an agent changes the page, and each open browser loads it again after about 100 ms. The first app is Homelab / Factory Pulse. The worker pool, the actor template and the mesh zone exist, but no actor runs yet ([Direction](#direction)).
 
 ```mermaid
 flowchart LR
@@ -20,6 +20,7 @@ flowchart LR
 | Server | Serves the page, the API, the events and the versions | `projects/live-app/server.mjs` | Requests from the ingress, files in `public/`, model answers, mesh answers | The LLM token and the mesh token, when configured |
 | Browser runtime | Gives a page `window.LiveApp` and the reload | `browserRuntime` in `projects/live-app/server.mjs` | State, presence and answers from the server | None |
 | Starter | Homelab / Factory Pulse, the first page of a new app | `projects/live-app/starter` | Board items, peers and model text | None |
+| Worker pool | `WorkerPool` `live-apps/live-apps` on Systrap, 0 to 2 workers | `projects/live-app/chart`, `projects/live-app/deploy` | None | None |
 
 The look comes from the [Survey kit](../shared/design-system/kit/README.md). The server sends the built kit at `/_kit/` and redirects its fonts to the artifact host.
 
@@ -37,6 +38,22 @@ The look comes from the [Survey kit](../shared/design-system/kit/README.md). The
 | Mesh | Only an admin calls the mesh, with six tools: `peers`, `ask`, `notify`, `mesh_inbox`, `ack` and `attach`. |
 
 A process in the sandbox can read the tokens and write `public/`. Treat it as an admin.
+
+## Sandbox
+
+```mermaid
+flowchart LR
+  M[session-mesh] -- "zone coder" --> BR[ate-bridge]
+  BR -- "create, wake, suspend" --> API["ate API"]
+  T["template live-app-r1"] --> API
+  API -- "assign" --> W["WorkerPool live-apps"]
+  AR[author-runner] -- "live actors" --> H[HPA] -- "0 to 2 workers" --> W
+```
+
+- **Template.** [`live-app-r1`](../home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/live-app.yaml) in atespace `live-apps` runs the published image with 1 CPU and 512 MiB. A new image needs a new template name, because `provision.py` refuses a change in place.
+- **Access.** `ate-bridge` is the editor of the atespace. `author-runner` only reads it, for the census of the HPA.
+- **Zone.** `live-apps` is in the mesh zone `coder`. Only `human_operator` has the `route` right to that zone ([review rule](../session-mesh/REVIEW.md)). For that reason the template sets `LIVE_APP_ALLOW_ALL_ADMIN`.
+- **State.** The app and `state.db` are in `/data` of the actor. A new actor starts from the starter.
 
 ## Change a page
 
@@ -89,7 +106,12 @@ Planned follow-ups (not yet deployed):
 
 | Direction | Next work | State |
 | --- | --- | --- |
-| Run the app in an `ate` sandbox behind a `session-mesh` route | Deploy manifest and `ate` actor template | `designed` |
+| Enroll pool chart and `ate-bridge` zone after Job `-21` + chart `0.1.0` publish | Add `../../live-app/deploy` to `platform/kustomization.yaml` and `live-apps` to `ate-bridge` `zoneMap`/`templateMap` | `designed` |
+| Restrict `live-apps/*` ingress to `session-mesh` before enabling admin mutations | Narrow `atenet-router` route policy or verify signed ingress identity (`LIVE_APP_ALLOW_ALL_ADMIN` stays `false`) | `designed` |
+| Open an actor at `*.jomcgi.dev` | `ate-bridge` must map the 32 hex digits of the host name to the actor UID, which has hyphens | `designed` |
+| Wake an actor when the pool has no worker | A wake must raise the demand of the pool. The HPA counts turn grants and live actors, and a suspended actor is neither | `designed` |
+| Create an actor for a user | No caller creates one for a browser route. The mesh ACP frontend is the only caller of `EnsureActor`, and an operator must create the first actor | `designed` |
+| Let the LLM broker accept the server | The Claude relay needs a `claude-cli/` user agent and a v2 turn grant. The server sends neither, so the broker refuses `{prompt}` | `designed` |
 | Bill each model call to the user who made it | `x-mesh-charge-handle` exchange in `session-mesh` + broker | `designed` |
 
 ### Step 2: bill the user

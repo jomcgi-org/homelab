@@ -37,6 +37,8 @@ configMapGenerator:
       - intsec-v2.json=intsec-v2.json
       - t3-operator.yaml=t3-operator.yaml
       - t3-operator.json=t3-operator.json
+      - live-app.yaml=live-app.yaml
+      - live-app.json=live-app.json
       - bosun.yaml=bosun.yaml
       - bosun.json=bosun.json
       - bosun-operator.yaml=bosun-operator.yaml

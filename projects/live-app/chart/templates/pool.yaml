@@ -1,0 +1,144 @@
+{{- /*
+Scale-to-zero Systrap WorkerPool and HPA for durable live-app actors.
+*/}}
+{{- $p := .Values.pool }}
+{{- if and $p $p.enabled }}
+{{- $ns := $p.namespace }}
+{{- $pool := $p.name }}
+{{- $worker := printf "%s-worker" $pool }}
+{{- $down := $p.scaleDown | default dict }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "live-app.labels" . | nindent 4 }}
+    factory.jomcgi.dev/substrate-workers: "true"
+    pod-security.kubernetes.io/enforce: privileged
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    helm.sh/resource-policy: keep
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $worker }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "live-app.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+# An HPA treats a pool that starts at 0 as paused, so the pool starts at 1.
+# Argo CD ignores /spec/replicas (deploy/application.yaml).
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: {{ $pool }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "live-app.labels" . | nindent 4 }}
+    ate.dev/worker-pool-name: {{ $pool }}
+    ate.dev/worker-pool-namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: 1
+  workerImage: {{ $p.workerImage | quote }}
+  sandboxClasses:
+    - name: gvisor
+      configRef:
+        name: {{ $p.sandboxConfig }}
+  template:
+    serviceAccountName: {{ $worker }}
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: factory.jomcgi.dev/agents
+                operator: In
+                values:
+                  - "true"
+    resources:
+      {{- toYaml $p.resources | nindent 6 }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $pool }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "live-app.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  scaleTargetRef:
+    apiVersion: ate.dev/v1
+    kind: WorkerPool
+    name: {{ $pool }}
+  minReplicas: {{ int ($p.minReplicas | default 0) }}
+  maxReplicas: {{ int ($p.maxReplicas | default 2) }}
+  metrics:
+    - type: External
+      external:
+        metric:
+          name: factory_worker_pool_workers_wanted
+          selector:
+            matchLabels:
+              pool_namespace: {{ $ns | quote }}
+              pool: {{ $pool | quote }}
+        target:
+          type: AverageValue
+          averageValue: "1"
+  behavior:
+    scaleUp:
+      tolerance: "0"
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: {{ int ($p.maxReplicas | default 2) }}
+          periodSeconds: 15
+    scaleDown:
+      tolerance: "0"
+      stabilizationWindowSeconds: {{ int ($down.stabilizationWindowSeconds | default 600) }}
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: {{ int ($down.periodSeconds | default 300) }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: substrate-workers
+  namespace: {{ $ns }}
+  labels:
+    {{- include "live-app.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: ate.dev/worker-pool
+        operator: Exists
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.ate.namespace }}
+            app: atenet-router
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.ate.namespace }}
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+{{- end }}

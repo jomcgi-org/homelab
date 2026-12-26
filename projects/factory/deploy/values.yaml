@@ -186,6 +186,8 @@ v2:
         pool: unsafe
       - poolNamespace: t3-operator
         pool: t3-operator
+      - poolNamespace: live-apps
+        pool: live-apps
   artifactsIntsec:
     ownedPools:
       - poolNamespace: substrate-intsec-v2
@@ -267,6 +269,10 @@ v2:
         - atespace: t3-operator
           poolNamespace: t3-operator
           pool: t3-operator
+          spare: 0
+        - atespace: live-apps
+          poolNamespace: live-apps
+          pool: live-apps
           spare: 0
     intsecRunner:
       censusPools:

@@ -1,0 +1,43 @@
+# The worker pool of the live-app actors (projects/live-app/ARCHITECTURE.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: live-app
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: ghcr.io/jomcgi/homelab/charts
+    chart: live-app
+    targetRevision: 0.1.0
+    helm:
+      releaseName: live-app
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: live-apps
+  # The HorizontalPodAutoscaler owns the number of workers.
+  ignoreDifferences:
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: live-apps
+      name: live-apps
+      jsonPointers: [/spec/replicas]
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
