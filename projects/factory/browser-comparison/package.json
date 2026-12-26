@@ -2,8 +2,8 @@
   "name": "factory-browser-comparison",
   "private": true,
   "dependencies": {
-    "@playwright/cli": "0.1.26",
-    "@playwright/mcp": "0.0.87",
+    "@playwright/cli": "0.1.27",
+    "@playwright/mcp": "0.0.88",
     "pngjs": "7.0.0"
   }
 }
