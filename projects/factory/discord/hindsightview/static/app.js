@@ -265,6 +265,7 @@
 
   /** After the limit of questions: the seconds to the next one. */
   let limit = null;
+  const isLimited = () => Boolean(limit && limit.seconds);
   function waitFor(seconds) {
     const own = (limit = { seconds });
     window.setTimeout(() => {
@@ -363,8 +364,9 @@
     });
   }
 
-  /** Sends the question that the field shows. */
+  /** Sends the question that the field shows, but not during the wait. */
   function runQuestion() {
+    if (isLimited()) return;
     const text = state.draft.trim();
     limit = null;
     clearAnswer();
@@ -458,7 +460,8 @@
     add("day", DAY.test(day) && day);
     add("name", name && name.id);
     const words = query.toString();
-    return window.location.pathname + (words && "?" + words);
+    // Not from the path in the browser: two slashes at its start are a host.
+    return (page.base || "") + "/" + (words && "?" + words);
   }
 
   /** Makes the address and the entry true for what the page shows. */
@@ -478,7 +481,8 @@
     const text = (key) => (typeof entry[key] === "string" ? entry[key] : "");
     const [tab, id] = [get("view"), get("name")];
     state.tab = Object.hasOwn(views, tab) && views[tab].box ? tab : "memories";
-    state.channel = /^\d+$/.test(get("channel")) ? get("channel") : "all";
+    // The server takes no other form.
+    state.channel = /^\d{1,20}$/.test(get("channel")) ? get("channel") : "all";
     state.type =
       Object.keys(KINDS).find((kind) => KINDS[kind].word === get("kind")) ||
       "all";
@@ -1006,6 +1010,12 @@
     if (gap < 0) window.scrollBy(0, gap - 16);
   }
 
+  /** "Try again" of a question is off during the wait, as "Run" is. */
+  function renderRetry() {
+    const btn = question.box.querySelector(".fail > .btn");
+    if (btn) btn.disabled = isLimited();
+  }
+
   function render() {
     const failed = (reason) =>
       parts.map((p) => p.failure).find((f) => f && f.reason === reason);
@@ -1019,7 +1029,8 @@
 
     if (elQ.value !== state.q) elQ.value = state.q;
     if (elQuestion.value !== state.draft) elQuestion.value = state.draft;
-    elRun.disabled = question.loading || Boolean(limit && limit.seconds);
+    elRun.disabled = question.loading || isLimited();
+    renderRetry();
     elKind.value = state.type;
     if (elChannel.value !== state.channel) rebuildChannels();
 
@@ -1225,6 +1236,9 @@
   for (const list of Object.values(lists))
     if (list.box)
       list.more.lastElementChild.addEventListener("click", pressMore);
+
+  // The kit puts its button in the part after a render.
+  question.box.addEventListener("kit:state", renderRetry);
 
   // "Try again" of a part.
   document.addEventListener("kit:retry", ({ target }) =>
