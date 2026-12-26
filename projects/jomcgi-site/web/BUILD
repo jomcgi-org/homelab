@@ -476,6 +476,8 @@ js_library(
     srcs = glob(["src/**/*.test.tsx"]) + [
         "budget.d.mts",
         "budget.mjs",
+        "factory-ages.d.mts",
+        "factory-ages.mjs",
         "home-built.mjs",
         "prerendered.d.mts",
         "prerendered.mjs",

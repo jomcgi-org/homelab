@@ -5,7 +5,7 @@ import {
   type MouseEventHandler,
 } from "react";
 import { Sheet } from "@homelab/design-system-react";
-import { lookup, paths, type Entry, type Snapshot } from "./data";
+import { lookup, paths, projectName, type Entry, type Snapshot } from "./data";
 import {
   entrySentence,
   IssueContent,
@@ -71,6 +71,12 @@ export function IssueSheet({
 
   const key = entry?.issueKey;
   const issue = key === undefined ? undefined : lookup(snapshot.issues, key);
+  const words = entry && (issue ? issueSentence(issue) : entrySentence(entry));
+  const { goals } = snapshot;
+  const project =
+    entry?.goalId &&
+    Object.keys(goals).length > 1 &&
+    `Project: ${projectName(entry.goalId, lookup(goals, entry.goalId)?.title)}.`;
   const placed = useRef<object>(null);
   useLayoutEffect(() => {
     if (!issue || placed.current === arrival) return;
@@ -104,7 +110,7 @@ export function IssueSheet({
         state={entry?.state ? kitStates[entry.state] : "queued"}
         id={key ?? ""}
         title={entry?.title}
-        facts={entry && (issue ? issueSentence(issue) : entrySentence(entry))}
+        facts={entry && [words, project].filter(Boolean).join(" ")}
         back={back}
         onPrevious={previous ? () => onMove(previous) : undefined}
         onNext={next ? () => onMove(next) : undefined}
