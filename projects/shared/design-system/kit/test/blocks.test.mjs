@@ -140,18 +140,29 @@ test("a block has each rule of its files, in the order of the kit", () => {
   const [, , kitPieces, kitGrammar] = layers(build()["kit.css"]);
   const fonts = squeeze(read("src/pieces/fonts.css"));
   assert.equal(pieces, kitPieces.replace(fonts, ""));
-  // The chart forms and print.css have no piece of their name.
-  const alone = SOURCES.grammar.filter(
-    (file) => file !== "tokens.css" && !SOURCES.pieces.includes(file),
+  // print.css is the one file with no name.
+  assert.deepEqual(
+    SOURCES.grammar.filter((file) => !NAMES.includes(file.slice(0, -4))),
+    ["tokens.css", "print.css"],
   );
-  assert.ok(alone.includes("print.css"));
   assert.equal(
     grammar,
-    alone.reduce(
-      (css, file) => css.replace(squeeze(read(`src/grammar/${file}`)), ""),
-      kitGrammar,
-    ),
+    kitGrammar.replace(squeeze(read("src/grammar/print.css")), ""),
   );
+});
+
+test("a chart form is a name that brings the chart and its own rules", () => {
+  const forms = NAMES.filter((name) => name.startsWith("chart-"));
+  assert.ok(forms.length >= 3);
+  const squeeze = (css) => plain(css).replace(/\s+/g, "");
+  const chart = squeeze(cssOf(["chart"]));
+  for (const name of forms) {
+    const own = squeeze(read(`src/grammar/${name}.css`));
+    const form = squeeze(cssOf([name]));
+    assert.ok(own);
+    assert.equal(form.replace(own, ""), chart, name);
+    assert.equal(cssOf([name]), cssOf(["chart", name]));
+  }
 });
 
 test("without base, a block loses the rules of base.css and no other rule", () => {
