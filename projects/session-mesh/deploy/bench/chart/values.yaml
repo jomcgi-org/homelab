@@ -1,0 +1,55 @@
+enabled: false
+run: bench
+runID: first
+soakSeconds: 86400
+idleSeconds: 120
+changesPerSecond: 50
+# Pin the previous control image here before starting the soak.
+controlDigest: ""
+image:
+  repository: ghcr.io/jomcgi/homelab/projects/session-mesh/image
+  digest: ""
+runner:
+  repository: ghcr.io/jomcgi/homelab/projects/session-mesh/benchmarks
+  digest: ""
+clusterDomain: cluster.local
+replicaCount: 3
+chargeKeys: { secretName: mesh-charge-keys }
+imagePullSecrets:
+  - name: ghcr-imagepull-secret
+cluster:
+  dataRegion: lab
+  distributionTls:
+    autoProvision: { enabled: true }
+wedges:
+  ingress:
+    enabled: true
+    authHost: auth.bench.invalid
+    sandboxDomain: apps.localhost
+    interstitialEnabled: false
+    envoySidecar:
+      enabled: true
+      xffNumTrustedHops: 0
+      resources:
+        limits: { cpu: "1", memory: 512Mi }
+extensions:
+  meter:
+    enabled: true
+    chargeTokenMintZones: [client]
+    outbox: { persistent: true, size: 1Gi }
+adapters:
+  runtime:
+    endpoint: fixture.session-mesh-bench.svc:50051
+    tlsSecretName: fixture-tls
+  meter:
+    endpoint: fixture.session-mesh-bench.svc:50051
+    tlsSecretName: fixture-tls
+policy:
+  tenants:
+    bench:
+      rules:
+        - { from_zone: client, to_zone: sandbox, capabilities: [discover, route] }
+        - { from_zone: client, to_zone: client, capabilities: [discover, route] }
+resources:
+  requests: { cpu: 250m, memory: 512Mi }
+  limits: { cpu: "2", memory: 1536Mi }

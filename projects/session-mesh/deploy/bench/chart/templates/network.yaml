@@ -1,0 +1,52 @@
+{{- if .Values.enabled }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: bench
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+specs:
+  - endpointSelector: {}
+    enableDefaultDeny: {ingress: true, egress: true}
+    ingressDeny:
+      - fromEntities: [none]
+    egress:
+      - toEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: kube-system
+              k8s:k8s-app: kube-dns
+        toPorts:
+          - ports: [{port: "53", protocol: ANY}]
+            rules:
+              dns:
+                - matchPattern: "*.*.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}"
+                - matchPattern: "*.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}"
+  - endpointSelector: &mesh
+      matchLabels:
+        {{- include "session-mesh.selector" . | nindent 8 }}
+    ingress:
+      - fromEndpoints: [*mesh]
+        toPorts: &dist
+          - ports: [{port: "4369", protocol: TCP}, {port: "9100", protocol: TCP}]
+      - fromEndpoints: [&runner {matchLabels: {app: runner}}]
+        toPorts: &probes
+          - ports:
+              - {port: "4000", protocol: TCP}
+              - {port: "4002", protocol: TCP}
+              - {port: "8080", protocol: TCP}
+              - {port: "8082", protocol: TCP}
+    egress:
+      - toEndpoints: [*mesh]
+        toPorts: *dist
+      - toEndpoints: [&fixture {matchLabels: {app: fixture}}]
+        toPorts: &upstream
+          - ports: [{port: "8081", protocol: TCP}, {port: "50051", protocol: TCP}]
+  - endpointSelector: *fixture
+    ingress:
+      - fromEndpoints: [*mesh]
+        toPorts: *upstream
+  - endpointSelector: *runner
+    egress:
+      - toEndpoints: [*mesh]
+        toPorts: *probes
+{{- end }}

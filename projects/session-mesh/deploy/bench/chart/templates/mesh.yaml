@@ -1,0 +1,29 @@
+{{- if .Values.enabled }}
+{{- if ne .Release.Namespace "session-mesh-bench" }}{{ fail "benchmark namespace required" }}{{ end }}
+{{- $ctx := mustMergeOverwrite (dict "Values" (.Files.Get "mesh/defaults.tpl" | fromYaml)) . }}
+{{- $values := $ctx.Values }}
+{{- if .Values.controlDigest }}{{- $_ := set $values.image "digest" .Values.controlDigest }}{{ end }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $values.image.digest) }}{{ fail "control digest required" }}{{ end }}
+{{- range $file := list "serviceaccount" "service" "pdb" "distribution" }}
+---
+{{ tpl ($.Files.Get (printf "mesh/%s.tpl" $file)) $ctx }}
+{{- end }}
+---
+{{- $sts := tpl (.Files.Get "mesh/statefulset.tpl") $ctx | fromYaml }}
+{{- $pod := $sts.spec.template.spec }}
+{{- $control := first $pod.containers }}
+{{- $overlay := tpl (.Files.Get "overlay.tpl") $ctx | fromYaml }}
+{{- $_ := set $pod "affinity" $overlay.affinity }}
+{{- $_ := set $sts.spec "minReadySeconds" 30 }}
+{{- $_ := set $pod "containers" (append $pod.containers $overlay.baseline) }}
+{{- $_ := set $pod "volumes" (append $pod.volumes $overlay.volume) }}
+{{- $_ := set $control "volumeMounts" (append $control.volumeMounts $overlay.mount) }}
+{{- $_ := set $control "env" (concat $control.env $overlay.env) }}
+{{- range $var := $control.env }}
+{{- if eq $var.name "ERL_FLAGS" }}
+{{- $_ := set $var "value" (printf "%s %s" $var.value $overlay.flags) }}
+{{- end }}
+{{- end }}
+{{- $_ := set $sts.spec.template.metadata.annotations "checksum/bench" (print (.Files.Get "metrics.exs") (.Files.Get "baseline.yaml") | sha256sum) }}
+{{ toYaml $sts }}
+{{- end }}

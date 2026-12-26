@@ -1,0 +1,43 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: session-mesh-bench
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: ghcr.io/jomcgi/homelab/charts
+    chart: session-mesh-bench
+    targetRevision: 0.1.0
+    helm:
+      releaseName: run
+      valuesObject:
+        enabled: false
+        run: bench
+        runID: first
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: session-mesh-bench
+  ignoreDifferences:
+    - kind: Secret
+      name: run-session-mesh-bench-dist-cookie
+      jsonPointers: [/data]
+    - kind: Secret
+      name: mesh-reply-keys
+      jsonPointers: [/data]
+    - kind: Secret
+      name: mesh-charge-keys
+      jsonPointers: [/data]
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: true
+    syncOptions:
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+      - PruneLast=true

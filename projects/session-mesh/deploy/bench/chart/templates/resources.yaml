@@ -1,0 +1,58 @@
+{{- if .Values.enabled }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+{{ tpl (.Files.Get "mesh/pull.tpl") (dict "Values" (.Files.Get "mesh/pull-values.tpl" | fromYaml) "Release" .Release "Template" .Template) }}
+---
+{{ range $ring := list "mesh-reply-keys" "mesh-charge-keys" }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $ring }}
+type: Opaque
+data:
+  keys.json: {{ printf "k1:%s" (randAlphaNum 32 | b64enc) | b64enc | quote }}
+---
+{{ end }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: fixture
+spec:
+  secretName: fixture-tls
+  issuerRef:
+    kind: Issuer
+    name: {{ include "session-mesh.fullname" . }}-dist-ca
+  dnsNames: [fixture.session-mesh-bench.svc]
+  usages: ["server auth"]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: observer
+data:
+  source-commit: {{ index (.Chart.Annotations | default dict) "homelab.jomcgi.dev/source-commit" | default "unpublished" | quote }}
+  metrics.exs: |
+    {{- .Files.Get "metrics.exs" | nindent 4 }}
+  baseline.yaml: |
+    {{- .Files.Get "baseline.yaml" | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fixture
+spec:
+  selector: {app: fixture}
+  ports:
+    - {name: upstream, port: 8081}
+    - {name: adapters, port: 50051}
+{{- end }}

@@ -75,7 +75,10 @@ genrule(
         "//bazel/erlang:mix_release.sh",
         "//bazel/erlang:mix_setup.sh",
     ],
-    visibility = ["//projects/session-mesh/image:__pkg__"],
+    visibility = [
+        "//projects/session-mesh/benchmarks:__pkg__",
+        "//projects/session-mesh/image:__pkg__",
+    ],
 )
 
 genrule(

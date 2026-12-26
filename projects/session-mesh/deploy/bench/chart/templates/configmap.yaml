@@ -1,0 +1,4 @@
+{{- if .Values.enabled }}
+{{- $ctx := mustMergeOverwrite (dict "Values" (.Files.Get "mesh/defaults.tpl" | fromYaml)) . }}
+{{ tpl (.Files.Get "mesh/configmap.tpl") $ctx }}
+{{- end }}
