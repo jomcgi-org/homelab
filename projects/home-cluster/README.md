@@ -2155,6 +2155,7 @@ minutes, until Prometheus has sent every firing alert again.
 | [BosunArchiveWritesLost](https://factory-runbooks.jomcgi.dev/BosunArchiveWritesLost) | [discord-bridge](platform/prometheus/resources/rules/discord-bridge.md) |
 | [BosunDiscordBridgeMissing](https://factory-runbooks.jomcgi.dev/BosunDiscordBridgeMissing) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
 | [BosunDiscordGatewayDisconnected](https://factory-runbooks.jomcgi.dev/BosunDiscordGatewayDisconnected) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
+| [BosunHistoryPassMissing](https://factory-runbooks.jomcgi.dev/BosunHistoryPassMissing) | [discord-backfill](platform/prometheus/resources/rules/discord-backfill.md) |
 | [BosunTurnsFailing](https://factory-runbooks.jomcgi.dev/BosunTurnsFailing) | [discord-bridge](platform/prometheus/resources/rules/discord-bridge.md) |
 | [CNPGBackupFailed](https://factory-runbooks.jomcgi.dev/CNPGBackupFailed) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
 | [CNPGBackupStale](https://factory-runbooks.jomcgi.dev/CNPGBackupStale) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
