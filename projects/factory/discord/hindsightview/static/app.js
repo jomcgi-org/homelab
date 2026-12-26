@@ -11,6 +11,8 @@
   const MAX_ROWS = 200;
   const MAX_OFFSET = 10000;
   const TIME_LIMIT = 15000; // Milliseconds.
+  // The server itself waits 30 seconds for the answer to a question.
+  const QUESTION_LIMIT = 35000;
 
   // "Hindsight is 20/20" (arXiv 2512.12818) has the meanings of the kinds.
   const KINDS = {
@@ -169,7 +171,8 @@
    * "busy", which also has the seconds to wait. */
   async function fetchJSON(path) {
     const stop = new AbortController();
-    const timer = window.setTimeout(() => stop.abort(), TIME_LIMIT);
+    const limit = path.startsWith("/recall?") ? QUESTION_LIMIT : TIME_LIMIT;
+    const timer = window.setTimeout(() => stop.abort(), limit);
     let reason = "source";
     let seconds = 0;
     try {
@@ -268,8 +271,7 @@
     if (state.q.trim()) params.q = state.q.trim();
     if (state.name && state.name.id) params.entity_id = state.name.id;
     if (state.day) params.document_id = state.day;
-    // The page itself finds the memories of a channel, so it reads more rows.
-    return readList(memories, state.channel === "all" ? 50 : MAX_ROWS, params);
+    return readList(memories, pageFinds() ? MAX_ROWS : 50, params);
   }
 
   const loadNames = () => readList(names, 100);
@@ -331,6 +333,15 @@
   const inChannel = (row) =>
     state.channel === "all" || row.channel_id === state.channel;
 
+  /** The store cannot find a name without its id. */
+  const nameOnly = () => state.name && !state.name.id;
+  const hasName = (row) =>
+    !nameOnly() || (row.entities || []).includes(state.name.name);
+
+  /** The page itself finds the rows of a channel, and of a name without an
+   * id. So it reads more rows, and says how many. */
+  const pageFinds = () => state.channel !== "all" || nameOnly();
+
   // The page
 
   function renderCount() {
@@ -372,12 +383,13 @@
   const noneYet = (what) =>
     "No " + what + (admin ? " yet." : " from these channels yet.");
 
-  /** Says how many rows match, and never "none" before the page read all. */
-  function lineOf(list, found, what, channel, filters) {
+  /** Says how many rows match, and never "none" before the page read all.
+   * The page itself found the rows for the words in `own`. */
+  function lineOf(list, found, what, own, filters) {
     const read = number(Math.min(list.next, list.total));
     if (hasMore(list))
       return (
-        (found ? number(found) + channel + "," : "None" + channel) +
+        (found ? number(found) + own + "," : "None" + own) +
         " in the first " +
         read +
         " of " +
@@ -387,7 +399,7 @@
       );
     return (
       (found ? plural(found, what.one, what.many) : "No " + what.many) +
-      channel +
+      own +
       filters +
       "."
     );
@@ -398,18 +410,25 @@
   function memoriesLine(rows) {
     const { params, total } = memories;
     const what = KINDS[params.type || "all"];
+    const withName = state.name
+      ? " with the name “" + state.name.name + "”"
+      : "";
     const filters =
       withLetters(params.q) +
-      (state.name ? " with the name “" + state.name.name + "”" : "") +
+      (nameOnly() ? "" : withName) +
       (state.day ? " " + dayWords(state.day) : "");
-    if (state.channel !== "all")
-      return lineOf(
-        memories,
-        rows.length,
-        what,
-        " from " + channelLabel(state.channel),
-        filters,
+    if (pageFinds()) {
+      const inOne = state.channel !== "all";
+      const found =
+        (inOne ? " from " + channelLabel(state.channel) : "") +
+        (nameOnly() ? withName : "");
+      return (
+        lineOf(memories, rows.length, what, found, filters) +
+        (partial && inOne
+          ? " The lists do not have every channel of this server."
+          : "")
       );
+    }
     if (!total && !filters) return noneYet(what.many);
     if (!rows.length) return lineOf(memories, 0, what, "", filters);
     return plural(total, what.one, what.many) + filters + ".";
@@ -459,12 +478,10 @@
       );
     }
 
-    const pairs = [
-      ["Kind", kind.name + ". " + kind.means],
-      ["Stored", formatDay(m.created_at, true)],
-    ];
+    const pairs = [["Kind", kind.name + ". " + kind.means]];
     if (admin)
       pairs.push(
+        ["Stored", formatDay(m.created_at, true)],
         ["id", m.id],
         ["document_id", m.document_id],
         ["tags", (m.tags || []).join(", ")],
@@ -561,7 +578,7 @@
       const line = question.loaded ? questionLine(rows) : "";
       return { part: question, rows, build: buildMemory, line };
     }
-    const rows = memories.rows.filter(inChannel);
+    const rows = memories.rows.filter((m) => inChannel(m) && hasName(m));
     const line = memoriesLine(rows);
     return { part: memories, rows, build: buildMemory, line };
   }
@@ -577,12 +594,15 @@
     );
   }
 
-  /** Reads each part that failed again. */
+  /** Reads each part that failed again. It sends a question only from the
+   * question tool, and drops the failure of a hidden one. */
   function tryAgain() {
+    if (!isAsking()) question.failure = null;
     if (count.failure) loadCount();
     for (const list of Object.values(lists)) if (list.failure) readMore(list);
     if (question.failure && !question.failure.seconds)
       runQuestion(question.text);
+    render();
   }
 
   let shownNotice = "";
@@ -670,9 +690,9 @@
     elReadout.textContent = part.loaded ? line : part.loading ? "Loading" : "";
     elContent.replaceChildren(...rows.map(build));
 
-    // After a channel choice the button stands beside the line that needs it.
+    // When the page finds the rows, the button stands beside their line.
     const list = part === question ? null : part;
-    const further = list === memories && state.channel !== "all";
+    const further = list === memories && pageFinds();
     elFurther.hidden = true;
     elPager.hidden = Boolean(closed) || !list || !hasMore(list);
     if (!list) return;
