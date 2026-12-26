@@ -223,13 +223,13 @@ function countStrokes() {
   };
 }
 
-/** Opens Metrics with an invented snapshot and gives the page to `run`. */
-async function metrics(variant, { width, reduced = false }, run) {
+/** Opens a page with the files of an invented snapshot, and gives it to `run`
+ * when `ready` is true in the page. */
+async function visit(path, files, { width, reduced = false }, ready, run) {
   const context = await browser.newContext({
     viewport: { width, height: width === 390 ? 844 : 900 },
     reducedMotion: reduced ? "reduce" : "no-preference",
   });
-  const files = variantFiles(variant);
   try {
     const page = await context.newPage();
     await page.addInitScript(countStrokes);
@@ -244,21 +244,27 @@ async function metrics(variant, { width, reduced = false }, run) {
           : { status: 404, body: "" },
       );
     });
-    await page.goto(
-      `http://127.0.0.1:${server.address().port}/factory/metrics`,
-    );
-    // Seven charts: six plots and the table of the models.
-    await page.waitForFunction(
-      () =>
-        [...document.querySelectorAll(".metrics figure")].filter((figure) =>
-          figure.querySelector("[data-mark]"),
-        ).length === 7,
-    );
+    await page.goto(`http://127.0.0.1:${server.address().port}${path}`);
+    await page.waitForFunction(ready);
     return await run(page);
   } finally {
     await context.close();
   }
 }
+
+/** Opens Metrics with an invented snapshot and gives the page to `run`. */
+const metrics = (variant, options, run) =>
+  visit(
+    "/factory/metrics",
+    variantFiles(variant),
+    options,
+    // Seven charts: six plots and the table of the models.
+    () =>
+      [...document.querySelectorAll(".metrics figure")].filter((figure) =>
+        figure.querySelector("[data-mark]"),
+      ).length === 7,
+    run,
+  );
 
 /** Puts each figure in the window, and waits until its draw has ended. */
 async function readAll(page) {
@@ -386,4 +392,71 @@ test("a press on a chart of Metrics ends its draw", async () => {
     await chart.click();
     assert.equal(await moving(), 0);
   });
+});
+
+/** A project of 90 days with more than 1,000 issues. */
+const longBurnUp = Array.from({ length: 90 }, (_, day) => ({
+  date: new Date(Date.UTC(2026, 8, 1 + day)).toISOString().slice(0, 10),
+  shipped: 900 + day * 10,
+  total: 1400 + day * 12,
+}));
+
+test("the plot of a project has readable numbers and dates that fit", async () => {
+  const files = variantFiles("fresh", undefined, (goal) => ({
+    ...goal,
+    burnUp: longBurnUp,
+  }));
+  for (const width of [390, 1360])
+    await visit(
+      "/factory/goals/reading-list",
+      files,
+      { width },
+      () => document.querySelector(".burn-up-ends"),
+      async (page) => {
+        const plot = page.locator(".burn-up-plot");
+        const found = await plot.evaluate((element) => {
+          const texts = (selector) =>
+            [...element.querySelectorAll(selector)].map((text) => {
+              const { left, right } = text.getBoundingClientRect();
+              return { text: text.textContent, left, right };
+            });
+          const { left, right, height } = element
+            .querySelector("svg")
+            .getBoundingClientRect();
+          return {
+            box: { left, right, height },
+            values: texts('[aria-label="left axis"] text'),
+            dates: texts('[aria-label="bottom axis"] text'),
+            ends: texts(".burn-up-ends text"),
+            wide: document.documentElement.scrollWidth,
+          };
+        });
+        const { box, values, dates, ends } = found;
+        assert.equal(Math.round(box.height), 230);
+        assert.equal(found.wide, width);
+        assert.deepEqual(
+          ends.map(({ text }) => text),
+          ["2,468 scope", "1,790 merged"],
+        );
+        assert.ok(values.some(({ text }) => /^\d,\d{3}$/.test(text)));
+        for (const { text } of values) assert.doesNotMatch(text, /\d{4}/);
+        for (const { text, left, right } of [...values, ...dates, ...ends])
+          assert.ok(
+            left >= box.left && right <= box.right,
+            `${width}: ${text}`,
+          );
+        assert.ok(dates.length >= 2, `${width}: ${dates.length} dates`);
+        dates.slice(1).forEach(({ text, left }, index) => {
+          assert.ok(left >= dates[index].right + 4, `${width}: ${text}`);
+        });
+        // The card of the pointer has the same numbers.
+        const svg = await plot.locator("svg").boundingBox();
+        await page.mouse.move(svg.x + svg.width / 2, svg.y + svg.height / 2);
+        await page
+          .getByText(/^\d,\d{3}$/)
+          .locator("visible=true")
+          .nth(1)
+          .waitFor();
+      },
+    );
 });
