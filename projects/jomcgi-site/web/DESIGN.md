@@ -57,8 +57,6 @@ A column of numbers and a count that changes have tabular figures.
 - Hue is for data. Data palettes (`--lb-provider-*`, `--color-stars-*`,
   `--hikes-effort-*`) are for charts and maps only. No label of a state has a
   hue.
-- The Factory floor and its key keep blue for review and running work, and
-  grey for stopped work, until a unit plot replaces the floor.
 - A map or chart follows the page scheme. Stars uses the OpenFreeMap
   `liberty` style on a light page and `dark` on a dark page.
 
@@ -132,11 +130,11 @@ State in the PR how the change meets each one that applies.
     jumps while data loads. A reader who asks for less motion gets each
     change at once.
 12. **One grid, and no column without a job.** The parts of a page share
-    column edges: halves on the Factory overview, and two thirds beside one
-    third on a page a reader reads through. A column that stays in view
-    holds what the reader needs there, such as the way back and a jump to
-    each part. One thing has one home: a chart or a picture is not repeated
-    on a second page.
+    column edges: the one column of the kit on the Factory overview, and two
+    thirds beside one third on a page a reader reads through. A column that
+    stays in view holds what the reader needs there, such as the way back and
+    a jump to each part. One thing has one home: a chart or a picture is not
+    repeated on a second page.
 
 ## Hand-built pieces
 
@@ -147,18 +145,17 @@ component. These stay, for these reasons (HOME-965):
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Pull-request glyph in `LinkRow`                  | Astryx has no pull-request icon. The glyph is an SVG component passed to Astryx `Icon`, as the Astryx icon docs say.                                                 |
 | Issue history rail (`ol.timeline`)               | Astryx has no timeline. The rail is CSS on a list; each row's content uses Astryx `Collapsible`, `Heading` and `Link`.                                               |
-| Factory floor squares                            | Astryx has no calendar or heat-map grid. Each square opens an Astryx `HoverCard`.                                                                                    |
+| The way of one issue (`WayPlot`)                 | The steps of an issue on a scale of time, with the marks of the unit plot. Neither Astryx nor the house kit has a form for it.                                       |
 | Tool-call folds in a turn (`details.tool`)       | Each fold holds raw tool input and output as preformatted text; a native `details` keeps it out of the page until opened, with no script.                            |
 | State mark (`Status` in `factory/parts.tsx`)     | The mark and word of the house kit (`@homelab/design-system-react`), one shape per state. Astryx `StatusDot` has no shapes; `Badge` is for exceptions, not each row. |
 | Arrow glyph (`Arrow`)                            | Astryx icons have no plain left or right arrow. The glyph follows the text colour.                                                                                   |
 | Issue rows (`Rows`, `a.record`)                  | A row can hold a second link, to its project. Astryx `ListItem` forbids interactive content inside an interactive row.                                               |
-| Project rows (`.chapter`)                        | Each row lays out a title, state, progress bar and arrow in one grid. Astryx `ClickableCard` is the next candidate.                                                  |
+| Project rows (`.chapter`)                        | The names of the projects when the story did not load. With the story, the overview has the rows of the house kit.                                                   |
 | Where the reader is (`Context`, `div.context`)   | The way back to the list, the place in it and the neighbours by name. Astryx `Pagination` numbers pages; it cannot name the neighbouring issues.                     |
-| Floor key links (`.floor-key`)                   | Each link holds a square of the floor and a count with one target; a press filters the floor to that state.                                                          |
+| Lists in Work (`.overview-lists`)                | The way from the count of a state to its list. The key of the unit plot of the kit picks squares out, and has no links.                                              |
 | Session turn index (`ol.turns`)                  | Jump links to turns on the same page. Astryx `Pagination` pages through results and cannot target an anchor.                                                         |
 | Transcript turns (`TranscriptTurn`)              | A turn shows an agent's report, its tool calls and its diff in a reading column. Astryx `ChatMessage` is a two-sided chat bubble layout.                             |
 | Notices (`.notice`, `.withheld`, `NotAvailable`) | One status line inside a list, a turn or a section. Astryx `Banner` is a page-level message.                                                                         |
-| Overview figures (`dl.figures`)                  | A value above the words for its measure, three across. Astryx `MetadataList` sets a label beside a value at text size.                                               |
 | Bar rows (`.dashboard-chart-rows`)               | Each row holds a name, a value and a bar. Astryx charts have no sideways bar, and Astryx `ProgressBar` draws a small share too wide on a touch screen.               |
 | Marks of a plot (`DashboardPlot.tsx`)            | Astryx draws the scales, the axes and the grid. Its marks have one colour for a series and no address, so the claim could not have its own mark.                     |
 | Draw of a plot (`chart-draw.ts`)                 | The React package draws a chart of the kit, and it takes the strokes of another chart from the page that has it.                                                     |
