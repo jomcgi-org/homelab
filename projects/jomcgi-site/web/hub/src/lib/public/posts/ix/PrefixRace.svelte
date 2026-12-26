@@ -29,34 +29,28 @@
   .race {
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    gap: 0.75rem;
   }
   .lane {
     display: grid;
-    grid-template-columns: 8rem minmax(0, 1fr) 3.5rem;
+    grid-template-columns: 7rem minmax(0, 1fr) 3.5rem;
     column-gap: 0.75rem;
     row-gap: 0.15rem;
     align-items: center;
-    font: 0.72rem var(--font-code);
+    font: 0.875rem / 1.4 var(--font-ui);
     color: var(--ink);
-  }
-  .track {
-    display: block;
-    height: 0.75rem;
-    background: var(--band);
   }
   .track i {
     display: block;
-    height: 100%;
+    height: 0.9rem;
   }
   .prefill {
-    background: var(--tone-disk);
+    background: var(--color-context);
   }
-  .stored {
-    background: var(--tone-ram);
-  }
+  /* The two ways that reuse the document. */
+  .stored,
   .live {
-    background: var(--tone-gpu);
+    background: var(--data-focal);
   }
   .time {
     text-align: right;
@@ -65,9 +59,6 @@
   .detail {
     grid-column: 2 / -1;
     color: var(--ink-2);
-    font-family: inherit;
-    font-size: 0.8rem;
-    line-height: 1.4;
   }
   @media (max-width: 600px) {
     .lane {
