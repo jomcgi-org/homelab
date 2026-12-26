@@ -213,9 +213,20 @@ func publicRoutes() (rows []row) {
 	} {
 		rows = append(rows, row{publicRule, security("edge", targets, allowAll)})
 	}
-	for _, name := range []string{"any", "artifact", "codex-admin", "grimoire-campaign", "hindsight", "home-assistant", "kube-api", "oidc-sentinel", "t3"} {
+	for _, name := range []string{"any", "artifact", "codex-admin", "grimoire-campaign", "grimoire-corpus", "hindsight", "home-assistant", "kube-api", "oidc-sentinel", "roam", "session-mesh", "t3"} {
 		rows = append(rows, row{publicRule, security("edge", httpRoutes(name), allowAll)})
 	}
+	// PLAT-2 delegates authentication only on the whole session-mesh route (373e007d50).
+	for _, targets := range []string{
+		httpRoutes("any"),
+		httpRoutes("session-mesh", "authentik"),
+		strings.Replace(httpRoutes("session-mesh"), "HTTPRoute", "GRPCRoute", 1),
+		strings.Replace(httpRoutes("session-mesh"), "name:", "sectionName: any, name:", 1),
+		httpRoutes("session-mesh") + ", targetSelectors: [{kind: HTTPRoute, matchLabels: {any: any}}]",
+	} {
+		rows = append(rows, row{publicRule, security("edge, name: session-mesh-own-oidc", targets, allowAll)})
+	}
+	rows = append(rows, row{groupRule, security("edge, name: grimoire-campaign", httpRoutes("any"), signIn)})
 	for _, metadata := range []string{byArgoCD, "labels: {any: any}"} {
 		rows = append(rows, row{publicRule, security("edge, "+metadata, httpRoutes("any"), allowAll)})
 	}
@@ -596,6 +607,22 @@ func TestEdgeAdmission(t *testing.T) {
 	for _, object := range deployed {
 		if group := object.GroupVersionKind().Group; strings.HasPrefix(group, "gateway.") || group == "cfgate.io" {
 			allowed = append(allowed, object)
+		}
+	}
+	// The factory chart and the Scotland connector also install policies in edge.
+	for _, key := range []string{"FACTORY_RENDER", "SCOTLAND_ROUTE"} {
+		data, err := os.ReadFile(input(t, key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := len(allowed)
+		for _, object := range parse(t, data) {
+			if object.GetKind() == "SecurityPolicy" {
+				allowed = append(allowed, object)
+			}
+		}
+		if len(allowed) == before {
+			t.Fatalf("%s contains no SecurityPolicy", key)
 		}
 	}
 	for number, r := range refused {

@@ -15,8 +15,9 @@ invariants:
     endpoints, the GitHub webhook route (POST from GitHub's hook ranges, HMAC checked by the
     receiver), the Grimoire invitation page, signed artifact links that expire, and the script
     library of artifact pages.
-    The edge delegates authentication on HTTPRoute/session-mesh to the session-mesh Envoy
-    sidecar. It uses fail-closed ext_authz and Authentik OIDC. Mesh.StreamProxy checks the lease.
+    The session-mesh-own-oidc policy delegates authentication only on HTTPRoute/session-mesh
+    to the session-mesh Envoy sidecar (373e007d50). It uses fail-closed ext_authz and Authentik
+    OIDC. Mesh.StreamProxy checks the lease.
   mechanism:
   - projects/home-cluster/platform/edge/chart
   - projects/home-cluster/platform/edge-admission/resources/policies.yaml

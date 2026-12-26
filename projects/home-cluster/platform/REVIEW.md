@@ -17,6 +17,14 @@ boundary: a rule below broken on them is critical.
     gateway-wide policy and admits `authentik Admins`. The rule of a server
     also admits the Discord group of that server, and the index of the viewer
     admits each of those groups.
+  - `roam-admins` merges into the Gateway policy. It checks the Authentik
+    JWT, admits only `authentik Admins` and sets the verified identity
+    headers that Roam trusts ([e583f1adc0](https://github.com/jomcgi-org/homelab/commit/e583f1adc0)).
+  - `session-mesh-own-oidc` delegates sign-in only on `session-mesh`.
+    Its Envoy sidecar enforces Authentik OIDC and fail-closed `ext_authz`.
+    `Mesh.StreamProxy` checks the lease
+    ([PLAT-2 delegation](https://github.com/jomcgi-org/homelab/commit/373e007d50),
+    [activation](https://github.com/jomcgi-org/homelab/commit/71cd286a83)).
   - `t3-authentik-oidc` targets only the `t3` route on `t3.jomcgi.dev`.
     It uses the shared Authentik OIDC settings with the exact T3 callback,
     requires MFA and membership in the Authentik admin group, and denies
@@ -74,7 +82,6 @@ boundary: a rule below broken on them is critical.
   and `test_kube_api_requires_an_authentik_token_from_a_kube_group` pins the
   bearer policy, route, grant and TLS check.
 
-
   The redirect URL of the Codex policy must be
   `https://factory.jomcgi.dev/admin/codex/oauth2/callback`, so that the same
   policy handles sign-in and callback. One value turns on the route and the
@@ -90,10 +97,10 @@ boundary: a rule below broken on them is critical.
 - **OIDC redirect URIs are exact**: no wildcards, and none left on a hostname
   that moved.
 - **Public routes are Joe's decision** (#7923). The admission policy
-  `factory-edge-public-routes` refuses any SecurityPolicy without an
-  Authentik sign-in, unless it targets one of these routes. A new public
-  route needs his decision and a place in that list. The policy also refuses
-  a sign-in that does not deny by default, except `grimoire-campaign`.
+  `factory-edge-public-routes` requires an Authentik sign-in at the edge
+  except for the delegation to `session-mesh` above and the routes below.
+  A new public route needs Joe's decision and a place in that list.
+  Each sign-in must deny by default except on `grimoire-campaign`.
   - `authentik`: the sign-in flow itself.
   - `scotland-connector` at scotland-mcp.jomcgi.dev: public forecast and
     astronomy data, with no secrets in its responses
