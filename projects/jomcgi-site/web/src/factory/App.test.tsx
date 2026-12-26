@@ -30,6 +30,8 @@ const sessionTitle = {
   level: 1,
   name: "Session 1: Remember the saved reading list",
 };
+/** The row of a project on the overview. */
+const project = { name: /Return to the reading list/ };
 const move = (path: string, state: unknown = null) =>
   act(() => {
     window.history.replaceState(state, "", path);
@@ -38,8 +40,13 @@ const move = (path: string, state: unknown = null) =>
 
 it.each([
   // The story's title is its count, and its tab reads "Factory".
-  ["/factory", "1 of 5 issues shipped.", null],
-  ["/factory/goals/reading-list", "Return to the reading list", ""],
+  ["/factory", "1 of 5 issues shipped", null],
+  // So is the title of a project, and its tab has the name.
+  [
+    "/factory/goals/reading-list",
+    "1 of 5 issues shipped",
+    "Return to the reading list",
+  ],
   ["/factory/issues/DEMO-104", "Open a saved reading list", ""],
   // A transcript names its place in its issue. Its tab names both.
   [
@@ -129,7 +136,7 @@ it("says after five seconds that the first snapshot still loads", () => {
   onTestFinished(() => void vi.useRealTimers());
   render(<App />);
   // A screen reader speaks the change of a region that was there before.
-  const region = screen.getByRole("status");
+  const region = document.querySelector(".pending [role='status']")!;
   act(() => void vi.advanceTimersByTime(4_999));
   expect(region.textContent).toBe("");
   act(() => void vi.advanceTimersByTime(1));
@@ -232,7 +239,7 @@ it("renders a deep link without reading unrelated transcripts and reuses it on B
   expect(reads(pendingPath)).toBe(0);
 });
 
-it("reads no issue record for the overview and the work browser when the story has an index", async () => {
+it("reads one shipped issue for the overview and none for the work browser when the story has an index", async () => {
   const fetch = mockFiles(await indexedFiles());
   const manifest = fixtureManifest();
   const issuePaths = new Set(
@@ -243,21 +250,22 @@ it("reads no issue record for the overview and the work browser when the story h
   render(<App />);
   await screen.findByRole("heading", {
     level: 1,
-    name: "1 of 5 issues shipped.",
+    name: "1 of 5 issues shipped",
   });
-  fireEvent.click(screen.getByRole("link", { name: "Explore work" }));
+  // The way of one issue needs its history.
+  const shipped = `/data/factory/${manifest.issues["DEMO-104"]!}`;
+  expect(issueReads()).toEqual([shipped]);
+  fireEvent.click(screen.getByRole("link", { name: "Explore the work" }));
   await screen.findByRole("heading", { level: 1, name: /^Work in progress/ });
   expect(document.querySelectorAll(".work-row")).toHaveLength(5);
-  expect(issueReads()).toEqual([]);
+  expect(issueReads()).toEqual([shipped]);
   // An issue's page reads that issue only.
   move("/factory/issues/DEMO-104");
   await screen.findByRole("heading", {
     level: 1,
     name: "Open a saved reading list",
   });
-  expect(issueReads()).toEqual([
-    `/data/factory/${manifest.issues["DEMO-104"]!}`,
-  ]);
+  expect(issueReads()).toEqual([shipped]);
   // Its neighbours come from the index.
   expect(
     [...document.querySelectorAll(".context-moves a")].map((link) =>
@@ -283,7 +291,7 @@ it("preserves the destination scroll position while its transcript loads", async
     return respond(url);
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "1 of 5 issues shipped." });
+  await screen.findByRole("heading", { name: "1 of 5 issues shipped" });
   act(() => {
     window.history.replaceState(
       { factory: { y: 712 } },
@@ -304,14 +312,12 @@ it("captures the destination project with the last validated manifest", async ()
   const fetch = mockFiles(files);
   const interval = vi.spyOn(window, "setInterval");
   render(<App />);
-  const goal = await screen.findByRole("link", {
-    name: "Return to the reading list",
-  });
+  const goal = await screen.findByRole("link", project);
   files.delete("/data/factory/manifest.json");
   let captured: string | undefined;
   const transition = vi.fn((update: () => void) => {
     update();
-    captured = document.querySelector("h1")?.textContent ?? undefined;
+    captured = document.querySelector(".trail")?.textContent ?? undefined;
     return { finished: Promise.resolve() };
   });
   Object.defineProperty(document, "startViewTransition", {
@@ -320,7 +326,9 @@ it("captures the destination project with the last validated manifest", async ()
   });
   try {
     fireEvent.click(goal);
-    await waitFor(() => expect(captured).toBe("Return to the reading list"));
+    await waitFor(() =>
+      expect(captured).toContain("Return to the reading list"),
+    );
     expect(
       fetch.mock.calls.filter(([url]) => url.endsWith("/manifest.json")),
     ).toHaveLength(1);
@@ -336,14 +344,9 @@ it("captures the destination project with the last validated manifest", async ()
 it("navigates from the overview to a turn and back, with focus on the new content", async () => {
   mockFiles();
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("link", { name: "Return to the reading list" }),
-  );
+  fireEvent.click(await screen.findByRole("link", project));
   expect(window.location.pathname).toBe("/factory/goals/reading-list");
-  await screen.findByRole("heading", {
-    level: 1,
-    name: "Return to the reading list",
-  });
+  await screen.findByRole("link", { name: "Browse 5 issues" });
   fireEvent.click(screen.getByRole("link", { name: "Browse 5 issues" }));
   expect(window.location.pathname + window.location.search).toBe(
     "/factory/work?project=reading-list",
@@ -393,10 +396,7 @@ it("navigates from the overview to a turn and back, with focus on the new conten
   await waitFor(() => expect(document.activeElement).toBe(row));
   move("/factory/goals/reading-list");
   expect(
-    await screen.findByRole("heading", {
-      level: 1,
-      name: "Return to the reading list",
-    }),
+    await screen.findByRole("link", { name: "Browse 5 issues" }),
   ).toBeDefined();
   await waitFor(() =>
     expect(document.activeElement?.id).toBe("factory-content"),
@@ -526,9 +526,7 @@ it("retries an interrupted manifest poll on the destination page", async () => {
   const interval = vi.spyOn(window, "setInterval");
   const fetch = mockFiles();
   render(<App />);
-  const goal = await screen.findByRole("link", {
-    name: "Return to the reading list",
-  });
+  const goal = await screen.findByRole("link", project);
   const respond = fetch.getMockImplementation()!;
   let release!: () => void;
   const pending = new Promise<void>((resolve) => {
@@ -544,7 +542,7 @@ it("retries an interrupted manifest poll on the destination page", async () => {
     )![0] as () => void;
     act(tick);
     fireEvent.click(goal);
-    await screen.findByRole("heading", { name: "Return to the reading list" });
+    await screen.findByRole("link", { name: "Browse 5 issues" });
     await waitFor(() =>
       expect(
         fetch.mock.calls.filter(([url]) => url.endsWith("/manifest.json")),
@@ -564,7 +562,7 @@ it("polls every minute, keeps the last snapshot on failure, recovers and cleans 
   const { unmount } = render(<App />);
   await screen.findByRole("heading", {
     level: 1,
-    name: "1 of 5 issues shipped.",
+    name: "1 of 5 issues shipped",
   });
   const call = interval.mock.calls.find((args) => args[1] === 60_000)!;
   expect(call).toBeDefined();
@@ -575,7 +573,7 @@ it("polls every minute, keeps the last snapshot on failure, recovers and cleans 
   expect(
     screen.getByRole("heading", {
       level: 1,
-      name: "1 of 5 issues shipped.",
+      name: "1 of 5 issues shipped",
     }),
   ).toBeDefined();
   files.set(
@@ -604,9 +602,7 @@ it("leaves a first visit alone, starts a new page at its top and returns Back to
   mockFiles();
   const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   render(<App />);
-  const goal = await screen.findByRole("link", {
-    name: "Return to the reading list",
-  });
+  const goal = await screen.findByRole("link", project);
   expect(document.activeElement?.id).not.toBe("factory-content");
   expect(scrollTo).not.toHaveBeenCalled();
   vi.spyOn(window, "scrollY", "get").mockReturnValue(640);

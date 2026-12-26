@@ -1,75 +1,86 @@
-import { useEffect, type ReactNode } from "react";
-import { Button } from "@astryxdesign/core/Button";
-import { Heading } from "@astryxdesign/core/Heading";
-import { Link } from "@astryxdesign/core/Link";
+import { Fragment, useEffect, type ReactNode } from "react";
+import {
+  type Action,
+  Count,
+  Foot,
+  Hero,
+  type LeadStat,
+  Mark,
+  Meter,
+  Page,
+  Row,
+  Rows,
+  Section,
+  type Stat,
+  Stats,
+  UnitPlot,
+} from "@homelab/design-system-react";
 import type {
   Goal,
-  Stat,
   State,
   Story,
 } from "../../../../factory-storyboard/schema/types";
 import { states } from "../../../../factory-storyboard/schema/types";
-import { BurnUp } from "./Charts";
 import {
-  axisLabel,
-  duration,
   fillStats,
-  formatDate,
+  formatDay,
+  formatInstant,
   formatShort,
-  median,
+  lookup,
   paths,
   projectName,
-  shippedSentence,
-  weekOpen,
   type Entry,
   type Snapshot,
 } from "./data";
 import {
   Arrow,
-  Floor,
   LoadNotice,
   NotAvailable,
-  Progress,
-  Rows,
-  SectionHead,
-  StateKey,
   Status,
   Trail,
   useActions,
 } from "./parts";
-import { stateInText, stateWord } from "./states";
+import { PaceFigure, ScopeFigure, WayFigure } from "./OverviewFigures";
+import {
+  ageOf,
+  countsOf,
+  inWork,
+  isOpen,
+  lastFact,
+  outcome,
+  paceOf,
+  period,
+  plural,
+  remainder,
+  scopeOf,
+  shares,
+  squareFacts,
+  meaning,
+  type Age,
+  type Counts,
+} from "./overview-text";
+import { kitStates, stateInText, stateWord } from "./states";
+import { wayCandidates, wayOf } from "./way";
 import { results, tally, workHref } from "./work";
+import "./overview.css";
 
 /** The overview shows this many rows of each list; the work browser has
  * the rest. */
-const sample = 4;
-/** The story's opening line when the snapshot carries no narrative. */
+const sample = 5;
+/** The comment under the title when the snapshot carries no narrative. */
 const standfirst =
-  "A software factory: coding agents take each issue from its brief, through review, to a merged pull request.";
+  "A software factory: coding agents take an issue from its brief, through review, to a merged pull request.";
+const plotHint =
+  "One square is one issue, the oldest first. Touch one to read it.";
+/** The states in the order of a key: the end of the work, then the way to it. */
+const keyStates: State[] = [
+  "Shipped",
+  "Stopped",
+  "In review",
+  "In merge queue",
+  "Working",
+];
 
-function Narrative({
-  paragraphs,
-  stats,
-}: {
-  paragraphs: string[];
-  stats: Record<string, Stat>;
-}) {
-  if (!paragraphs.length) return null;
-  return (
-    <div className="narrative">
-      {paragraphs.map((text, index) => (
-        <p key={index}>{fillStats(text, stats)}</p>
-      ))}
-    </div>
-  );
-}
-const plural = (count: number, noun: string) =>
-  `${count} ${noun}${count === 1 ? "" : "s"}`;
-/** The day an issue last moved, beside its row. */
-const moved = (entry: Entry) => {
-  const at = entry.mergedAt ?? entry.updatedAt;
-  return at && <time dateTime={at}>{formatDate(at)}</time>;
-};
 /** One line when some issue records did not load. The counts beside it are
  * then of the records that did. */
 export function UnreadNotice({ unread }: { unread: number }) {
@@ -83,35 +94,105 @@ export function UnreadNotice({ unread }: { unread: number }) {
   );
 }
 
-/** Three figures a reader can take in at once. Each names its own measure
- * and its own period. */
-function Figures({ story, snapshot }: { story: Story; snapshot: Snapshot }) {
-  const now = snapshot.manifest.generatedAt;
-  const week = story.charts.shippedPerWeek.at(-1);
-  const middle = median(story.charts.issueToMergeHours.map((p) => p.value));
-  const active = snapshot.index.filter(
-    ({ state }) => state && state !== "Shipped" && state !== "Stopped",
-  ).length;
-  const figures: [string, ReactNode][] = [];
-  figures.push([plural(active, "issue"), "in progress now"]);
-  if (week)
-    figures.push([
-      formatShort(week.value),
-      weekOpen(week.label, now)
-        ? "merged so far this week"
-        : `merged in the week of ${axisLabel(week.label)}`,
-    ]);
-  if (middle !== undefined)
-    figures.push([duration(middle), "median time from issue to merge"]);
+const Day = ({ at }: { at: string }) => (
+  <time dateTime={at}>{formatDay(at)}</time>
+);
+/** The paragraphs of the publisher, with their numbers, as one comment. */
+const told = (paragraphs: readonly string[], story: Story | null) =>
+  paragraphs.map((text) => fillStats(text, story?.stats ?? {})).join(" ");
+/** The claim of a hero: both counts stand on the marker, and roll once. */
+const Shipped = ({ counts }: { counts: Counts }) => (
+  <>
+    <Mark>
+      <Count>{formatShort(counts.shipped)}</Count> of{" "}
+      <Count>{formatShort(counts.total)}</Count>
+    </Mark>{" "}
+    issues shipped
+  </>
+);
+/** The count of each state, as the way to its list in Work. */
+function StateLists({ entries }: { entries: readonly Entry[] }) {
+  const { counts, unread } = tally(entries);
   return (
-    <dl className="figures">
-      {figures.map(([value, label]) => (
-        <div key={value}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <nav className="overview-lists" aria-label="Lists in Work">
+      <span>Lists in Work</span>
+      <ul>
+        {keyStates
+          .filter((state) => counts.get(state))
+          .map((state) => (
+            <li key={state}>
+              <a href={workHref({ state })}>
+                {formatShort(counts.get(state)!)} {stateInText(state)}
+              </a>
+            </li>
+          ))}
+        {unread > 0 && (
+          <li>
+            <a href={workHref({ unread: true })}>
+              {formatShort(unread)} did not load
+            </a>
+          </li>
+        )}
+      </ul>
+    </nav>
+  );
+}
+const WayOn = ({ href, children }: { href: string; children: ReactNode }) => (
+  <p className="overview-more">
+    <a href={href}>
+      <span>
+        {children}
+        <Arrow to="right" />
+      </span>
+    </a>
+  </p>
+);
+/** The first rows of a list of issues. */
+const IssueRows = ({
+  label,
+  entries,
+}: {
+  label: string;
+  entries: readonly Entry[];
+}) => (
+  <Rows label={label}>
+    {entries.slice(0, sample).map((entry) => (
+      <Row
+        key={entry.issueKey}
+        href={paths.issue(entry.issueKey)}
+        state={kitStates[entry.state!]}
+        id={entry.issueKey}
+        title={entry.title}
+        facts={lastFact(entry)}
+      />
+    ))}
+  </Rows>
+);
+
+/** The two ways on from the first screen. */
+const waysOn: readonly [Action, Action] = [
+  { name: "Explore the work", href: paths.work },
+  { name: "See the metrics", href: paths.metrics },
+];
+/** The page of the overview before its data. It has the frame, the words and
+ * the room of the page with data, so the reader does not see a jump. */
+export function OverviewPending({ children }: { children?: ReactNode }) {
+  return (
+    <div className="overview-room">
+      <Page className="overview overview-pending" sheet="F">
+        <Hero
+          kicker={{ name: "Factory", note: "Overview" }}
+          title="Factory"
+          lede={standfirst}
+          facts={[
+            { name: "Project", value: "Loading" },
+            { name: "Data", value: "Loading" },
+          ]}
+          actions={waysOn}
+        />
+        {children}
+      </Page>
+    </div>
   );
 }
 
@@ -122,167 +203,259 @@ export function StoryPage({
   story: Story;
   snapshot: Snapshot;
 }) {
-  const manyGoals = story.goals.length > 1;
+  const { index } = snapshot;
+  const age = ageOf(snapshot);
   // Every count on this page comes from the one index, so they agree.
-  const { counts, unread, total } = tally(snapshot.index);
-  const shipped = counts.get("Shipped") ?? 0;
-  const statement = shippedSentence(shipped, total);
-  const working = results(snapshot, {
-    state: "Working",
-    words: "",
-    sort: "active",
-  });
-  const latest = results(snapshot, {
-    state: "Shipped",
-    words: "",
-    sort: "active",
-  });
+  const counts = countsOf(index);
+  const known = index.filter((entry) => entry.state);
+  const newest = results(snapshot, { words: "", sort: "active" });
+  const open = newest.filter(isOpen);
+  const latest = newest.filter((entry) => entry.state === "Shipped");
+  const days = period(age);
+  const only = story.goals.length === 1 ? story.goals[0] : undefined;
+  const share = outcome(counts, age);
+  const way = newestWay(snapshot);
+  const pace = paceOf(story.charts.shippedPerWeek, age);
   return (
-    <>
-      {/* The count is the page's title. The publisher's headline names the
-       * page only when there are no issues to count. */}
-      <header className="factory-lead story-lead" data-title="">
-        <div className="story-words">
-          <Heading level={1}>
-            {statement ?? fillStats(story.headline, story.stats)}
-          </Heading>
-          <div className="narrative">
-            {story.narrative.map((text, index) => (
-              <p key={index} className={index ? undefined : "commentary"}>
-                {fillStats(text, story.stats)}
-              </p>
-            ))}
-            {!story.narrative.length && (
-              <p className="commentary">{standfirst}</p>
-            )}
-          </div>
-          <p className="story-actions">
-            <Button
-              label="Explore work"
-              variant="primary"
-              size="lg"
-              href={paths.work}
-              endContent={<Arrow to="right" />}
-            />
-            <Link href={paths.metrics} type="inherit" color="inherit">
-              See the metrics
-            </Link>
-          </p>
-          <Figures story={story} snapshot={snapshot} />
-        </div>
-        <Floor
-          entries={snapshot.index}
-          stateHref={(state) => workHref({ state })}
-          unreadHref={workHref({ unread: true })}
+    // The count is the title of the page, and the tab reads "Factory".
+    <div className="overview-room" data-title="">
+      <Page className="overview" sheet="F" motion="plotted">
+        <Hero
+          kicker={{ name: "Factory", note: "Overview" }}
+          title={
+            counts.total ? (
+              <Shipped counts={counts} />
+            ) : (
+              fillStats(story.headline, story.stats) || "Factory"
+            )
+          }
+          lede={told(story.narrative, story) || standfirst}
+          facts={[
+            ...(only
+              ? [
+                  {
+                    name: "Project",
+                    value: (
+                      <a href={paths.goal(only.goalId)}>
+                        {projectName(only.goalId, only.title)}
+                      </a>
+                    ),
+                  },
+                ]
+              : []),
+            { name: "Data", value: days ?? "No issues yet" },
+          ]}
+          actions={waysOn}
         />
-      </header>
-      <UnreadNotice unread={unread} />
-      <div className="story-lists">
-        <section aria-labelledby="working-heading">
-          <SectionHead
-            id="working-heading"
-            title={`${stateWord("Working")} now`}
-            count={working.length}
-          />
-          {working.length ? (
-            <Rows
-              id="working-now"
-              entries={working.slice(0, sample)}
-              snapshot={snapshot}
-              showGoal={manyGoals}
-              showState={false}
-              fact={moved}
+        <UnreadNotice unread={counts.unread} />
+        {known.length > 0 && (
+          <div className="overview-proof">
+            <UnitPlot
+              claim={
+                <>
+                  <b>{share.lead}</b>
+                  {share.rest}
+                </>
+              }
+              source={meaning(index)}
+              hint={plotHint}
+              items={known.map((entry) => ({
+                id: entry.issueKey,
+                state: kitStates[entry.state!],
+                title: entry.title ?? "",
+                href: paths.issue(entry.issueKey),
+                facts: squareFacts(entry),
+              }))}
+              states={keyStates
+                .filter((state) => known.some((entry) => entry.state === state))
+                .map((state) => ({
+                  state: kitStates[state],
+                  name: stateWord(state),
+                }))}
+              noun={{ one: "issue", many: "issues" }}
             />
-          ) : (
-            <p>No issue has a coding agent on it now.</p>
-          )}
-          {working.length > sample && (
-            <p className="list-more">
-              <Link
-                href={workHref({ state: "Working" })}
-                type="inherit"
-                color="inherit"
-              >
-                All {working.length} {stateInText("Working")} issues
-                <Arrow to="right" />
-              </Link>
-            </p>
-          )}
-        </section>
-        <section aria-labelledby="shipped-heading">
-          <SectionHead
-            id="shipped-heading"
-            title={`Latest ${stateInText("Shipped")}`}
-            count={latest.length}
-          />
-          {latest.length ? (
-            <Rows
-              id="latest-shipped"
-              entries={latest.slice(0, sample)}
-              snapshot={snapshot}
-              showGoal={manyGoals}
-              showState={false}
-              fact={moved}
-            />
-          ) : (
-            <p>No issue has shipped yet.</p>
-          )}
-          {latest.length > sample && (
-            <p className="list-more">
-              <Link
-                href={workHref({ state: "Shipped" })}
-                type="inherit"
-                color="inherit"
-              >
-                All {latest.length} {stateInText("Shipped")} issues
-                <Arrow to="right" />
-              </Link>
-            </p>
-          )}
-        </section>
-      </div>
-      {manyGoals && (
-        <section aria-labelledby="goals-heading">
-          <SectionHead
-            id="goals-heading"
-            title="Projects"
-            count={story.goals.length}
-          />
-          <div className="chapters">
-            {story.goals.map((goal) => {
-              const own = tally(
-                snapshot.index.filter((entry) => entry.goalId === goal.goalId),
-              );
-              return (
-                <article className="chapter" key={goal.goalId}>
-                  <div className="section-band">
-                    <h3>
-                      <Link
-                        href={paths.goal(goal.goalId)}
-                        type="inherit"
-                        weight="semibold"
-                        color="inherit"
-                      >
-                        {projectName(goal.goalId, goal.title)}
-                      </Link>
-                    </h3>
-                    <Status state={goal.state} />
-                  </div>
-                  <Narrative paragraphs={goal.chapter} stats={story.stats} />
-                  <Progress
-                    title={projectName(goal.goalId, goal.title)}
-                    shipped={own.counts.get("Shipped") ?? 0}
-                    total={own.total}
-                  />
-                  <Arrow to="right" />
-                </article>
-              );
-            })}
+            <StateLists entries={index} />
           </div>
-        </section>
-      )}
-    </>
+        )}
+        {open.length > 0 && (
+          <Section
+            id="in-work"
+            title={inWork(age)}
+            fact={plural(open.length, "issue")}
+          >
+            <IssueRows label={inWork(age)} entries={open} />
+            {open.length > sample && (
+              <WayOn href={paths.work}>All work, newest activity first</WayOn>
+            )}
+          </Section>
+        )}
+        {way && (
+          <Section
+            id="way"
+            title="The way of one issue"
+            fact={
+              <>
+                {way.key}, merged <Day at={way.to} />
+              </>
+            }
+          >
+            <p className="overview-issue">
+              <a href={paths.issue(way.key)}>{way.title}</a>
+            </p>
+            <WayFigure way={way} />
+          </Section>
+        )}
+        {pace && (
+          <Section id="pace" title="The pace" fact={pace.fact}>
+            <PaceFigure pace={pace} />
+          </Section>
+        )}
+        {latest.length > 0 && (
+          <Section
+            id="latest"
+            title={`Latest ${stateInText("Shipped")}`}
+            fact={plural(latest.length, "issue")}
+          >
+            <IssueRows
+              label={`Latest ${stateInText("Shipped")}`}
+              entries={latest}
+            />
+            {latest.length > sample && (
+              <WayOn href={workHref({ state: "Shipped" })}>
+                All {formatShort(latest.length)} {stateInText("Shipped")} issues
+              </WayOn>
+            )}
+          </Section>
+        )}
+        {story.goals.length > 1 && (
+          <Section
+            id="projects"
+            title="Projects"
+            fact={plural(story.goals.length, "project")}
+          >
+            <Rows label="Projects">
+              {story.goals.map((goal) => {
+                const own = countsOf(
+                  index.filter((entry) => entry.goalId === goal.goalId),
+                );
+                return (
+                  <Row
+                    key={goal.goalId}
+                    href={paths.goal(goal.goalId)}
+                    state={kitStates[goal.state]}
+                    id=""
+                    title={projectName(goal.goalId, goal.title)}
+                    facts={
+                      own.total
+                        ? `${formatShort(own.shipped)} of ${formatShort(own.total)} shipped`
+                        : "no issues yet"
+                    }
+                  />
+                );
+              })}
+            </Rows>
+          </Section>
+        )}
+        <SnapshotFoot snapshot={snapshot} age={age} />
+      </Page>
+    </div>
   );
+}
+
+/** Where the numbers come from, and to which day they go. */
+const SnapshotFoot = ({ snapshot, age }: { snapshot: Snapshot; age: Age }) => (
+  <Foot
+    facts={[
+      {
+        name: "Source",
+        value: <a href="/data/factory/manifest.json">Public snapshot</a>,
+      },
+      { name: "Data to", value: age.end ? <Day at={age.end} /> : "no data" },
+      {
+        name: "Published",
+        value: (
+          <time dateTime={snapshot.manifest.generatedAt}>
+            {formatInstant(snapshot.manifest.generatedAt)}
+          </time>
+        ),
+      },
+    ]}
+  />
+);
+
+/** The newest shipped issue whose history is long enough to follow. */
+function newestWay({ index, issues }: Snapshot) {
+  for (const { issueKey } of wayCandidates(index)) {
+    const issue = lookup(issues, issueKey);
+    const way = issue && wayOf(issue);
+    if (way) return way;
+  }
+  return undefined;
+}
+
+/** What became of the issues of a project, with the way to each list in Work. The
+ * links are in one line of each number, so a finger has room between them. */
+function States({
+  entries,
+  project,
+}: {
+  entries: readonly Entry[];
+  project: string;
+}) {
+  const { counts, unread } = tally(entries);
+  const { shipped, stopped, open } = countsOf(entries);
+  const [done, halted] = shares([shipped, stopped, open]);
+  const list = (query: Parameters<typeof workHref>[0], name: string) => (
+    <a href={workHref({ project, ...query })}>{name}</a>
+  );
+  const moving = keyStates.filter(
+    (state) =>
+      state !== "Shipped" && state !== "Stopped" && counts.get(state)! > 0,
+  );
+  const first: LeadStat = {
+    lead: true,
+    name: stateWord("Shipped"),
+    value: formatShort(shipped),
+    delta: (
+      <>
+        {done}, {list({ state: "Shipped" }, `all ${stateInText("Shipped")}`)}
+      </>
+    ),
+  };
+  const others: Stat[] = [];
+  if (open)
+    others.push({
+      name: "In work",
+      value: formatShort(open),
+      delta: moving.map((state, i) => (
+        <Fragment key={state}>
+          {i > 0 && ", "}
+          {list(
+            { state },
+            `${formatShort(counts.get(state)!)} ${stateInText(state)}`,
+          )}
+        </Fragment>
+      )),
+    });
+  if (stopped)
+    others.push({
+      name: stateWord("Stopped"),
+      value: formatShort(stopped),
+      delta: (
+        <>
+          {halted},{" "}
+          {list({ state: "Stopped" }, `all ${stateInText("Stopped")}`)}
+        </>
+      ),
+    });
+  if (unread)
+    others.push({
+      name: "Did not load",
+      value: formatShort(unread),
+      delta: list({ unread: true }, "see which"),
+    });
+  const [second, third, last] = others;
+  return <Stats numbers={[first, second, third, last]} />;
 }
 
 const stateSlugs = new Map<string, State>(
@@ -305,61 +478,76 @@ export function GoalPage({
   const { go } = useActions();
   const name = projectName(goal.id, goal.title);
   const entries = snapshot.index.filter((entry) => entry.goalId === goal.id);
-  const { counts, unread, total } = tally(entries);
+  const counts = countsOf(entries);
+  const age = ageOf({ ...snapshot, index: entries });
+  const scope = scopeOf(goal.burnUp, age);
   // A link from before the work browser named a state's list on this page.
   // That list is now a filter of the browser.
   const state = current ? stateSlugs.get(current) : undefined;
   useEffect(() => {
     if (state) go(workHref({ project: goal.id, state }), { replace: true });
   }, [state, goal.id, go]);
+  // The same words as the lede and the numbers below, so no two shares differ.
+  const { lead: share } = outcome(counts, age);
   return (
-    <>
+    <div data-title={name}>
       <Trail current={name} />
-      <header className="factory-lead page-lead">
-        <Heading level={1}>{name}</Heading>
-        <p className="facts">
-          <Status state={goal.state} />
-        </p>
-        {total > 0 && (
-          <Progress
-            title={name}
-            shipped={counts.get("Shipped") ?? 0}
-            total={total}
+      <div className="overview-room">
+        <Page className="overview" sheet="P" motion="plotted">
+          <Hero
+            kicker={{ name, note: "Project" }}
+            title={counts.total ? <Shipped counts={counts} /> : name}
+            lede={
+              told(goal.chapter, snapshot.story) ||
+              (counts.total ? remainder(counts, age) : "No issues yet.")
+            }
+            facts={[
+              {
+                name: age.isLate ? "Last state" : "State",
+                value: <Status state={goal.state} />,
+              },
+              { name: "Data", value: period(age) ?? "No issues yet" },
+            ]}
+            actions={
+              counts.total
+                ? [
+                    {
+                      name: `Browse ${plural(entries.length, "issue")}`,
+                      href: workHref({ project: goal.id }),
+                    },
+                  ]
+                : undefined
+            }
           />
-        )}
-        <Narrative
-          paragraphs={goal.chapter}
-          stats={snapshot.story?.stats ?? {}}
-        />
-        {!snapshot.story && <NotAvailable label="Story statistics" />}
-        {total > 0 && (
-          <p className="story-actions">
-            <Button
-              label={`Browse ${plural(total, "issue")}`}
-              variant="primary"
-              href={workHref({ project: goal.id })}
-              endContent={<Arrow to="right" />}
-            />
-          </p>
-        )}
-      </header>
-      <UnreadNotice unread={unread} />
-      <div className="measures">
-        <BurnUp points={goal.burnUp} />
+          {counts.total > 0 && (
+            <Meter
+              className="overview-meter"
+              value={counts.shipped}
+              max={counts.total}
+              unit="issues"
+            >
+              <b>{share}</b> of {plural(counts.total, "issue")} shipped
+            </Meter>
+          )}
+          {!snapshot.story && <NotAvailable label="Story statistics" />}
+          <UnreadNotice unread={counts.unread} />
+          {scope && (
+            <Section id="scope" title="Scope and delivery">
+              <ScopeFigure points={goal.burnUp} scope={scope} />
+            </Section>
+          )}
+          {counts.total > 0 && (
+            <Section
+              id="states"
+              title="Issues by state"
+              fact={plural(entries.length, "issue")}
+            >
+              <States entries={entries} project={goal.id} />
+            </Section>
+          )}
+          <SnapshotFoot snapshot={snapshot} age={age} />
+        </Page>
       </div>
-      <section aria-labelledby="issues-heading">
-        <SectionHead
-          id="issues-heading"
-          title="Issues by state"
-          count={total}
-        />
-        {!total && <p>No issues yet.</p>}
-        <StateKey
-          entries={entries}
-          stateHref={(next) => workHref({ project: goal.id, state: next })}
-          unreadHref={workHref({ project: goal.id, unread: true })}
-        />
-      </section>
-    </>
+    </div>
   );
 }

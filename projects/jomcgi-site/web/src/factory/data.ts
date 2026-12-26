@@ -12,6 +12,7 @@ import type {
 } from "../../../../factory-storyboard/schema/types";
 import { validate } from "../../../../factory-storyboard/schema/validate";
 import { withLimit } from "../data-file";
+import { wayCandidates } from "./way";
 
 /** What a page knows of an issue without its record. An issue whose record
  * could not be read keeps its key and project, without a title or a state. */
@@ -322,6 +323,14 @@ export function createLoader() {
           for (const event of (await issue(id))?.timeline ?? [])
             if (event.kind === "session" && !quick) ids.add(event.sessionId);
       }
+      // The overview follows one shipped issue. The newest ones can have a
+      // history that is too short, so it reads some.
+      if ([route].flat().some((at) => /^\/factory\/?$/.test(at)))
+        await Promise.all(
+          wayCandidates(index)
+            .slice(0, 8)
+            .map(({ issueKey }) => issue(issueKey)),
+        );
       entries = Object.fromEntries(
         [...ids]
           .filter((key) => Object.hasOwn(manifest.sessions, key))
@@ -548,11 +557,6 @@ export const duration = (hours: number) =>
   hours < 48
     ? `${formatShort(hours)} ${hours === 1 ? "hour" : "hours"}`
     : `${formatShort(hours / 24)} days`;
-export function shippedSentence(shipped: number, total: number) {
-  return total > 0
-    ? `${formatShort(shipped)} of ${formatShort(total)} issues shipped.`
-    : undefined;
-}
 /** True when the week that starts on the label's date has not ended at
  * the time of the snapshot. Its count is not final. */
 export function weekOpen(label: string | undefined, now: string): boolean {
