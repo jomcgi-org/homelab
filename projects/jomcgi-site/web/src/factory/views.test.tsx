@@ -1082,7 +1082,9 @@ it("folds a review's findings and renders them without making HTML", async () =>
   expect(finding.textContent).toContain("Raised before.");
   // Markdown renders as in the brief: emphasis and code, never HTML, and
   // no link out of the repository.
-  expect(finding.querySelector(".prose code")?.textContent).toBe("check()");
+  expect(finding.querySelector(".prose-text code")?.textContent).toBe(
+    "check()",
+  );
   const activation =
     body.querySelectorAll<HTMLElement>(".findings-section")[1]!;
   expect(activation.querySelector("strong")?.textContent).toBe("three");
