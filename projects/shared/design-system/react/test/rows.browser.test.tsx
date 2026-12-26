@@ -76,6 +76,48 @@ for (const width of [390, 1360])
     });
   }
 
+/** The rules of the Astryx reset that can reach an element of a row. A site loads
+ * them before the package, in a layer of their own. */
+const RESET = `@layer reset, astryx-base, astryx-theme;
+  @layer reset {
+    :where(*), :where(*)::before, :where(*)::after {
+      box-sizing: border-box;
+      border-width: 0;
+      border-style: solid;
+      border-color: currentColor;
+    }
+    :where(html) { line-height: 1.5; tab-size: 4; }
+    :where(p, dl, dd) { margin: 0; }
+    :where(a) { color: inherit; text-decoration: inherit; }
+    :where(ol, ul, menu) { list-style: none; margin: 0; padding: 0; }
+    :where(img, svg) { display: block; vertical-align: middle; }
+    :where(summary) { display: list-item; }
+    :where([hidden]:not([hidden="until-found" i])) { display: none; }
+  }`;
+
+test("each list has the same picture under the reset of a site", async () => {
+  const isSame = async (body: React.ReactNode, width: number) => {
+    const html = served(body);
+    const shots = [];
+    for (const each of [html, html.replace("<style>", `$&${RESET}`)]) {
+      const page = await openPage(each, { width });
+      shots.push(await page.screenshot({ fullPage: true }));
+      await page.context().close();
+    }
+    return shots[0]!.equals(shots[1]!);
+  };
+  for (const width of [390, 1360]) {
+    for (const name of LIST_NAMES)
+      expect(
+        await isSame(<ReactList name={name} />, width),
+        `${name}, ${width} px`,
+      ).toBe(true);
+    // The reset is there: a drawing in plain text gets a line of its own.
+    const drawing = <svg width={14} height={14} />;
+    expect(await isSame(<p>One {drawing} two</p>, width)).toBe(false);
+  }
+});
+
 test("the title of a sheet stands at one place, with a state and without", async () => {
   for (const width of [390, 1360]) {
     const places = [];
