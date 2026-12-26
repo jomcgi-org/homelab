@@ -663,7 +663,8 @@ the unit plot reports. A replay of its nine commits onto `main` at
 - **Changes:** A list of dated events of the pace in the site, with one entry. The claim makes no comparison with an event week, the line under it names the cause ("Factory v2 replaced the first version on 15 Dec", a fact of the root README), and the caption under the chart says that the week misses work. "How we count" on Metrics says when an issue of a session counts. Words only: no new mark in a chart and no new field of the public data.
 - **Done when:** a test holds the words of both pages on a day in the week of 21 December and on a day in the week of 28 December; data with no event week gives the words of today.
 - **Depends on:** S40 to S42. It keeps away from the lines of #11028. **Size:** small. **Live change:** words of two Factory pages. **Gated:** none.
-- **Tracker:** HOME-2739. A builder started on 2026-12-26.
+- **Tracker:** HOME-2739.
+- **Built:** #11032, one commit on the branch `t3/site-pace-events`. The event list is `pace-events.ts`. On the data of today the Overview says "2 issues merged in the week of 14 Dec" and "That week misses work: Factory v2 replaced the first version on 15 Dec." From the week of 28 December it says "The week before counts 2 and misses work", with the same cause. Metrics says the same and makes no comparison. Both captions end with "The week of 14 Dec misses work: most of its pull requests did not name the issue that they close". Hosted tests of the site: 47 of 47 pass. The comparison forms that a test held for a week after 14 December are held for weeks with no event in the new test file.
 
 ### Track H: the fit of the other pages of jomcgi.dev
 
@@ -680,6 +681,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Depends on:** nothing. **Size:** small. **Live change:** the words of `/homelab`. **Gated:** none.
 - **Tracker:** HOME-2732.
 - **Built:** #11029, two commits on the branch `t3/site-homelab-true`. The first is of the builder: seven corrected statements, eleven new project rows with words of the root README, a hidden `source` for each static statement, and the two tests. An independent reader then read each sentence against the code of `main`, not only against the documents, and gave `block`. Two sentences were false: a factory agent reaches the session mesh too, and the production pin of the site moves by pull request. Four more said more than the documents. The second commit cuts or narrows each, and the directory test now says what to do when it fails. The reader found the project rows and the tests right, and no detail that the page did not state before. Its notes about other documents have tickets of their own.
+- **Live:** #11029 merged at 08:46 UTC on 2026-12-26. `next.jomcgi.dev` had it at 08:56 UTC, with chart 0.424.4: the page that the server sends has each of the five repaired sentences and none of the four that went, and it says "Reviewed 26 Dec 2026". A picture at 390 px shows no broken row. `jomcgi.dev` gets it with promotion 3.
 - **Stays:** three sentences as Joe wrote them, which the repository does not prove: "It is planned", "The factory's is next" and "There are no open inbound ports". A pull request that adds a directory under `projects/` fails the test of the page until the page has a row, or the test names a reason.
 
 #### S49. Let a row and a sheet hold any thing
@@ -996,6 +998,18 @@ changes a look.
     that takes a key press to open or to pick something cancels that
     press. Then the rest of the press cannot reach a control that gets the
     focus. The unit plot did not do this for Enter (track G).
+26. **A page of claims is read against the code (2026-12-26).** The
+    independent reader of a page that states facts about the system reads
+    each sentence against the code and the configuration of `main`, not
+    only against the documents. A document can be behind the code: two
+    sentences of `/homelab` agreed with the threat model and were false. A
+    sentence that the code does not support goes, also when a document
+    states it.
+27. **A count that misses work says so (2026-12-26).** When a count of a
+    page is right by its rule and misses known work of a period, the claim
+    makes no comparison with that period, and the page says what the count
+    misses. The words are fixed in the code of the site and checked by
+    hand, because the public data has no field for them (S64).
 
 ### b. Decided by Joe
 
