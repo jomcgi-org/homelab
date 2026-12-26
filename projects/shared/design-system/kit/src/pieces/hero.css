@@ -1,11 +1,35 @@
 /* Hero: header.hero > p.kicker (.kicker-name, .kicker-rev), h1, p.lede,
    dl.meta > div > dt, dd. The h1 is a claim with its numbers. */
-h1 {
+/* The look that a page with base.css gives these elements too. */
+:where(.hero) {
+  overflow-wrap: break-word;
+}
+:where(.hero, .kicker, .lede, .meta) {
+  box-sizing: border-box;
+}
+:where(.kicker, .lede, .meta, .meta dd) {
+  margin: 0;
+}
+:where(.kicker, .lede, .meta dd) {
+  text-wrap: pretty;
+}
+:where(.hero a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.hero a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.hero h1 {
   font-family: var(--font-display);
   font-size: var(--title-size);
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.1;
+  text-wrap: balance;
 }
 .kicker {
   display: flex;

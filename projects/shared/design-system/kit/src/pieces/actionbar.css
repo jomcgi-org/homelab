@@ -21,6 +21,18 @@
    On a phone the bar sticks to the bottom of the screen, and it comes to rest
    after the last line of the page. So it covers no text at the end, at each
    height of the bar. */
+/* The look that a page with base.css gives these elements too. */
+:where(.actionbar, .answer) {
+  overflow-wrap: break-word;
+}
+:where(.actionbar) {
+  box-sizing: border-box;
+}
+:where(.actionbar-how, .copy-note) {
+  margin: 0;
+  text-wrap: pretty;
+}
+
 .actionbar {
   margin-top: calc(var(--u) * 6);
 }

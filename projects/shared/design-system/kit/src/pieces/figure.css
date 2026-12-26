@@ -2,6 +2,27 @@
    finding in 8 to 14 words, with its numbers. The source line holds the
    source, the metric, the units and the dates. Two figures side by side on a
    wide page: div.grid.two > figure.figure. */
+/* The look that a page with base.css gives these elements too. */
+:where(.figure) {
+  overflow-wrap: break-word;
+}
+:where(.claim) {
+  box-sizing: border-box;
+}
+:where(.source) {
+  margin: 0;
+  text-wrap: pretty;
+}
+:where(.source a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.source a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 :where(.figure) {
   margin: 0;
 }

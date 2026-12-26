@@ -21,6 +21,18 @@
    for table.stack, which hides its head on a phone.
 
    Each of the two works alone. Without script the table is plain. */
+/* The look that a page with base.css gives these elements too. */
+:where(.sort, .cell-bar, .sort-status) {
+  box-sizing: border-box;
+}
+:where(.sort-status) {
+  margin: 0;
+}
+:where(.sort:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .table[data-bars] tbody tr:not([data-focal]) th {
   font-weight: 400;
 }

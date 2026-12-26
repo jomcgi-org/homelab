@@ -1,5 +1,37 @@
 /* Timeline: ol.timeline > li > time[datetime], h3, p. A date, a title and one
    sentence for each event. The dots stand on one spine. */
+/* The look that a page with base.css gives these elements too. */
+:where(.timeline) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: break-word;
+}
+:where(.timeline > li) {
+  box-sizing: border-box;
+  text-wrap: pretty;
+}
+:where(.timeline > li > h3) {
+  margin: 0;
+  font-size: var(--read-size);
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+:where(.timeline > li > p) {
+  margin: 0;
+  text-wrap: pretty;
+}
+:where(.timeline a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.timeline a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .timeline {
   --date-line: 1.25rem;
 }

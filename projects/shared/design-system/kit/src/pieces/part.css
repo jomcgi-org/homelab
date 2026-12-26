@@ -18,6 +18,28 @@
 
    The age of a page: time[datetime][data-fresh="P7D"]. The script adds
    span.state[role="status"] after it. */
+/* The look that a page with base.css gives these elements too. */
+:where(.why, .fail) {
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+}
+:where(.why, .fail p) {
+  margin: 0;
+  text-wrap: pretty;
+}
+:where(.load, .load > span, .count) {
+  box-sizing: border-box;
+}
+:where(.why a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.why a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 [data-state="loading"] {
   --mark: var(--mark-queued);
 }

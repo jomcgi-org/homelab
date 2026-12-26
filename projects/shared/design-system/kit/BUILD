@@ -84,8 +84,17 @@ js_library(
 )
 
 # A new source, page or test file needs no edit here. All the test files of a
-# target run in one process, so they share one browser.
-BROWSER_TESTS = glob(["test/*.browser.test.mjs"])
+# target run in one process, so they share one browser. One file opens each page
+# many times, so it has a target of its own.
+OWN_LOOK_TEST = "test/own-look.browser.test.mjs"
+
+BROWSER_TESTS = {
+    "kit_browser_test": glob(
+        ["test/*.browser.test.mjs"],
+        exclude = [OWN_LOOK_TEST],
+    ),
+    "own_look_browser_test": [OWN_LOOK_TEST],
+}
 
 TESTS = glob(
     ["test/*.test.mjs"],
@@ -132,17 +141,17 @@ EDGE_VALUES = "//projects/home-cluster/platform/edge/chart:values.yaml"
 FONTS = {name: file for name, file in LIBS.items() if name.endswith(".woff2")}
 
 # The pages and the pieces in headless Chromium. One process runs each file in
-# turn, so the target has the long time limit.
-js_test(
-    name = "kit_browser_test",
+# turn, so a target has the long time limit.
+[js_test(
+    name = name,
     size = "medium",
     timeout = "long",
-    args = ["$(rootpath %s)" % file for file in BROWSER_TESTS[1:]],
+    args = ["$(rootpath %s)" % file for file in files[1:]],
     data = TEST_FILES + [
         EDGE_VALUES,
         "//projects/shared/design-system/check",
     ] + FONTS.values(),
-    entry_point = BROWSER_TESTS[0],
+    entry_point = files[0],
     env = {
         "BUILT_CSS": "$(rootpath kit.css)",
         "FONT_FILES": " ".join(["%s=$(rootpath %s)" % font for font in FONTS.items()]),
@@ -153,4 +162,4 @@ js_test(
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
     ],
-)
+) for name, files in BROWSER_TESTS.items()]
