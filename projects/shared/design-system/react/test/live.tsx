@@ -1,7 +1,7 @@
 // The parts in a page with React, for the browser tests.
 import { flushSync } from "react-dom";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
-import { type Drawing, Scene, type SceneProps, Story } from "./parts.tsx";
+import { type Drawing, Pair, Scene, type SceneProps, Story } from "./parts.tsx";
 
 /** The number of animations of the page at each press on a chart. */
 const presses: number[] = [];
@@ -21,6 +21,7 @@ const live = {
   scene: (props: SceneProps) => show(<Scene {...props} onPress={onPress} />),
   story: (charts: Drawing[], sheet?: string) =>
     show(<Story charts={charts} sheet={sheet} />),
+  pair: (framed?: boolean) => show(<Pair framed={framed} />),
   /** Takes over the markup of the server. */
   hydrate: (props: SceneProps) => {
     root = hydrateRoot(place(), <Scene {...props} onPress={onPress} />);

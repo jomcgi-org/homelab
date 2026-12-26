@@ -115,7 +115,10 @@ test("the style is one block of the kit, and no rule of its own", () => {
   ]);
   expect(problemsIn(STYLE, css)).toEqual([]);
   expect(fill(css).blocks.map(({ names }) => names)).toEqual([
-    ["state", "foot", "page", "hero", "stats", "figure", "motion"],
+    [
+      ...["state", "foot", "page", "hero", "stats", "figure", "chart"],
+      ...["chart-hbars", "chart-multiples", "chart-paired", "motion"],
+    ],
   ]);
   expect(ownRules(css)).toBe("");
 
@@ -131,24 +134,29 @@ const looks = (text: string) => [
   ...(text.match(/\bfont\w*/gi) ?? []),
 ];
 
-/** The one style that a script sets: the letter of the sheet. */
-const SHEET = "const look = page.current?.style;";
+/** The one place where a script sets a style. */
+const LOOK = "const look = page?.style;";
 
 test("no script of the package has a colour, a font or a style", () => {
   for (const file of SOURCES) {
     // The name of a file, such as Mark.tsx, is no colour.
     const text = read(file)
-      .replace(SHEET, "")
+      .replace(LOOK, "")
       .replace(/ from "[^"]+"/g, "");
     expect(looks(text), file).toEqual([]);
   }
-  expect(SOURCES.filter((file) => read(file).includes(SHEET))).toEqual([
+  expect(SOURCES.filter((file) => read(file).includes(LOOK))).toEqual([
     "react/src/Page.tsx",
   ]);
-  expect(read("react/src/Page.tsx").match(/\blook\.\w+\([^,)]*/g)).toEqual([
-    'look.setProperty("--sheet"',
-    'look.removeProperty("--sheet"',
+  // It sets the letter of the sheet, and it turns Arrive off.
+  const page = read("react/src/Page.tsx");
+  expect(page.match(/\blook\b.*/g)).toEqual([
+    LOOK.slice("const ".length),
+    "look?.setProperty(name, value);",
   ]);
+  expect(new Set(page.match(/"--[^"]*"/g))).toEqual(
+    new Set(['"--sheet"', '"--arrive"']),
+  );
   for (const text of [
     'const ink = "#14181f";',
     'const tone = "crimson";',

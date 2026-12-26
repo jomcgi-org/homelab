@@ -16,6 +16,7 @@ import {
 import type { Live } from "./live.tsx";
 import {
   type Drawing,
+  pairMarkup,
   Scene,
   type SceneProps,
   storyMarkup,
@@ -81,11 +82,11 @@ test("a script sets the letter of the sheet, and only when it is not A", async (
       const root = document.querySelector(".page") as HTMLElement;
       return [
         getComputedStyle(root).getPropertyValue("--sheet"),
-        root.style.cssText,
+        root.style.getPropertyValue("--sheet"),
       ];
     }, sheet);
   expect(await letterOf()).toEqual(['"A"', ""]);
-  expect(await letterOf("C")).toEqual(['"C"', '--sheet: "C";']);
+  expect(await letterOf("C")).toEqual(['"C"', '"C"']);
   expect(await letterOf("A")).toEqual(['"A"', ""]);
   await page.context().close();
 });
@@ -209,12 +210,13 @@ const states = (page: Page) =>
   page.evaluate(() => [
     ...new Set(document.getAnimations().map(({ playState }) => playState)),
   ]);
-/** Scrolls until this share of the figure is in the window, waits until the
+/** Scrolls until this share of the chart is in the window, waits until the
  * browser told it, and returns the states of the animations. */
 const showShare = (page: Page, share: number) =>
   page.evaluate(async (part) => {
-    const figure = document.querySelector(".figure") as HTMLElement;
-    const { top, height } = figure.getBoundingClientRect();
+    const chart = (document.querySelector(".chart") ??
+      document.querySelector(".figure")) as HTMLElement;
+    const { top, height } = chart.getBoundingClientRect();
     scrollBy(0, top + height * part - innerHeight);
     for (let i = 0; i < 4; i += 1)
       await new Promise((done) => requestAnimationFrame(done));
@@ -248,12 +250,13 @@ async function line(): Promise<Drawing> {
   return LINE[0]!;
 }
 
-test("a figure draws once, when 35% of it is in the window", async () => {
+test("a figure draws once, when 35% of its chart is in the window", async () => {
   const chart = await line();
   const page = await scene({ level: "plotted", below: true, chart });
   expect(await states(page)).toEqual(["paused"]);
-  expect(await showShare(page, 0.3)).toEqual(["paused"]);
-  expect(await showShare(page, 0.4)).toContain("running");
+  // The claim and the source line do not count, as in the kit.
+  expect(await showShare(page, 0.34)).toEqual(["paused"]);
+  expect(await showShare(page, 0.36)).toContain("running");
   await settled(page);
 
   await count(page);
@@ -331,7 +334,7 @@ test.each([0.2, 1])(
       chart: await line(),
     });
     expect(await showShare(page, share)).not.toEqual([]);
-    await page.dispatchEvent(".chart", "pointerdown");
+    await page.dispatchEvent(".chart", "pointerdown", { pointerType: "mouse" });
     expect(await page.evaluate(() => live.presses)).toEqual([0]);
     expect(await states(page)).toEqual([]);
     await count(page);
@@ -341,29 +344,80 @@ test.each([0.2, 1])(
   },
 );
 
-test("a finger that scrolls takes no draw away, and a tap ends it", async () => {
-  const page = await scene({
-    level: "plotted",
-    below: true,
-    chart: await line(),
+type Point = { x: number; y: number };
+/** Moves a finger from place to place, and `null` lifts it. */
+async function finger(page: Page, ...places: (Point | null)[]) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  for (const [i, place] of places.entries()) {
+    const down = i ? "touchMove" : "touchStart";
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: place ? down : "touchEnd",
+      touchPoints: place ? [place] : [],
+    });
+    // The browser gives the moves of a finger to the page once a frame.
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  }
+}
+/** A place on the chart, near its top. */
+const onChart = async (page: Page): Promise<Point> => {
+  const { x = 0, y = 0 } = (await page.locator(".chart").boundingBox()) ?? {};
+  return { x: x + 100, y: y + 20 };
+};
+/** Puts the draw of a scene at 100 ms, where it stays. */
+const hold = (page: Page) =>
+  page.evaluate(() => {
+    for (const animation of document.getAnimations()) {
+      animation.currentTime = 100;
+      animation.playbackRate = 0;
+    }
   });
-  const touch = () =>
-    page.dispatchEvent(".chart", "pointerdown", { pointerType: "touch" });
-  await showShare(page, 0.2);
-  await touch();
-  expect(await states(page)).toEqual(["paused"]);
-  await page.dispatchEvent(".chart", "click");
-  expect(await states(page)).toEqual([]);
-  await page.context().close();
 
-  const running = await scene({ level: "plotted", chart: await line() });
-  expect(await showShare(running, 1)).toContain("running");
-  await running.dispatchEvent(".chart", "pointerdown", {
-    pointerType: "touch",
-  });
-  expect(await states(running)).toEqual([]);
-  await running.context().close();
-});
+test.each([
+  ["waits", 0.2],
+  ["runs", 1],
+])(
+  "a finger that scrolls keeps a draw that %s, and a press ends it",
+  async (stage, share) => {
+    const props = { level: "plotted", below: true, chart: await line() };
+    const open = async () => {
+      const page = await scene(props as SceneProps);
+      await showShare(page, share);
+      if (stage === "runs") await hold(page);
+      const own = await page.evaluate(() => document.getAnimations().length);
+      expect(own).toBeGreaterThan(0);
+      return { page, own, ...(await onChart(page)) };
+    };
+    const left = (page: Page) =>
+      page.evaluate(() => document.getAnimations().length);
+
+    const scrolls = await open();
+    const { x, y } = scrolls;
+    const from = await scrolls.page.evaluate(() => scrollY);
+    const ways = [0, 10, 20, 30, 40].map((way) => ({ x, y: y + way }));
+    await finger(scrolls.page, ...ways, null);
+    expect(await scrolls.page.evaluate(() => scrollY)).toBeLessThan(from);
+    expect(await left(scrolls.page)).toBe(scrolls.own);
+    await scrolls.page.context().close();
+
+    for (const places of [
+      // The lift of a tap, and a sideways drag.
+      [{ x, y }, null],
+      [0, 10, 20].map((way) => ({ x: x + way, y })),
+    ]) {
+      const { page } = await open();
+      await finger(page, ...places);
+      expect(await left(page)).toBe(0);
+      await page.context().close();
+    }
+
+    // A screen reader sends a click with no pointer.
+    const { page } = await open();
+    await page.dispatchEvent(".chart", "click");
+    expect(await left(page)).toBe(0);
+    await page.context().close();
+  },
+);
 
 test("a mouse that only moves gets its answer after the draw", async () => {
   const page = await scene({
@@ -379,7 +433,12 @@ test("a mouse that only moves gets its answer after the draw", async () => {
         seen += 1;
       };
       chart.addEventListener("pointermove", see);
-      chart.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+      chart.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          pointerType: "mouse",
+        }),
+      );
       chart.removeEventListener("pointermove", see);
       return seen;
     });
@@ -457,31 +516,297 @@ test("without script the chart is whole", async () => {
   await still.context().close();
 });
 
-test("what the reader saw before the script stays, and the rest draws", async () => {
-  const chart = await line();
-  const seen = await built({ level: "plotted", chart });
-  await seen.waitForFunction(
+const painted = (page: Page) =>
+  page.waitForFunction(
     () => performance.getEntriesByName("first-contentful-paint").length > 0,
   );
+
+test("a chart that the markup of the server shows stays whole", async () => {
+  const props: SceneProps = { level: "plotted", chart: await line() };
+  const seen = await built(props);
+  await painted(seen);
   await count(seen);
-  await hydrate(seen, { level: "plotted", chart });
+  await hydrate(seen, props);
   expect(await started(seen)).toBe(0);
   await seen.context().close();
 
-  const props: SceneProps = { level: "plotted", below: true, chart };
-  const below = await built(props);
-  await hydrate(below, props);
+  // The reader did not see the one under the window.
+  const below = await built({ ...props, below: true });
+  await painted(below);
+  await hydrate(below, { ...props, below: true });
   expect(await states(below)).toEqual(["paused"]);
   expect(await showShare(below, 1)).toContain("running");
   await settled(below);
   await below.context().close();
+});
 
-  // The server had the figure, and its data comes later.
-  const late = await built({ level: "plotted" });
-  await hydrate(late, { level: "plotted" });
-  await show(late, { level: "plotted", chart });
-  expect(await showShare(late, 1)).toContain("running");
-  await late.context().close();
+test.each([
+  ["an app with no markup of a server", false, false],
+  ["an app with no markup, in a figure that is there", false, undefined],
+  ["a page of the server", true, false],
+  ["a page of the server, in a figure that is there", true, undefined],
+] as [string, boolean, SceneProps["chart"]][])(
+  "a chart that mounts after the first paint draws once: %s",
+  async (_, server, chart) => {
+    // The data comes later. The words are the first paint.
+    const before: SceneProps = { level: "plotted", chart, words: ["Words"] };
+    const page = await (server ? built(before) : openApp());
+    if (server) await hydrate(page, before);
+    else await show(page, before);
+    await painted(page);
+    await settled(page);
+
+    await count(page);
+    const after = { ...before, chart: await line() };
+    // Its marks wait before the next paint, so it never shows whole.
+    expect(await show(page, after)).toEqual(["paused"]);
+    const { top, bottom } = await page.evaluate(() => {
+      const box = document.querySelector(".chart")!.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom - innerHeight };
+    });
+    expect(top).toBeGreaterThan(0);
+    expect(bottom).toBeLessThan(0);
+    await page.waitForFunction(() =>
+      document.getAnimations().some((each) => each.playState === "running"),
+    );
+    await settled(page);
+    const once = await started(page);
+    expect(once).toBeGreaterThan(0);
+    await show(page, { ...after, words: ["Words", "More"] });
+    await showShare(page, 1);
+    expect(await started(page)).toBe(once);
+    await page.context().close();
+  },
+);
+
+test("after the first arrival no block arrives", async () => {
+  const names = (page: Page) =>
+    page.evaluate(() =>
+      document
+        .getAnimations()
+        .map((each) => (each as CSSAnimation).animationName),
+    );
+  const props: SceneProps = { level: "plotted", words: ["One"] };
+  for (const server of [false, true]) {
+    const page = await (server ? built(props) : openApp());
+    if (server) await hydrate(page, props);
+    else await show(page, props);
+    if (!server) expect(await names(page)).toEqual(["arrive", "arrive"]);
+    await page.waitForFunction(
+      () =>
+        getComputedStyle(document.querySelector(".page")!).getPropertyValue(
+          "--arrive",
+        ) === "none",
+    );
+    expect(await names(page)).toEqual([]);
+    await show(page, { ...props, words: ["One", "Two"] });
+    expect(await page.locator(".section-body > p").count()).toBe(2);
+    expect(await names(page)).toEqual([]);
+    await page.context().close();
+  }
+  // Below Plotted there is no arrival, and the page gets no property.
+  const quiet = await scene({ level: "quiet", words: ["One"] });
+  await showShare(quiet, 1);
+  expect(
+    await quiet.evaluate(
+      () => document.querySelector<HTMLElement>(".page")!.style.length,
+    ),
+  ).toBe(0);
+  await quiet.context().close();
+});
+
+/** Each number: its text, the text that a screen reader gets for its row, and
+ * whether it shows. */
+const numbersIn = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".stat")].map((stat) => {
+      const [value, roll] = stat.querySelectorAll(".value");
+      return {
+        text: value!.textContent,
+        shows: getComputedStyle(value!).opacity === "1",
+        roll: roll
+          ? `${roll.localName} ${roll.getAttribute("aria-hidden")} "${roll.textContent}"`
+          : "",
+      };
+    }),
+  );
+const VALUES = ["148", "1.4", "19 min", "None"] as const;
+const WHOLE = VALUES.map((text) => ({ text, shows: true, roll: "" }));
+
+test("a number rolls once, and its text is its value at each moment", async () => {
+  const props: SceneProps = { level: "plotted", below: true, values: VALUES };
+  const page = await scene(props);
+  const rolls = VALUES.map((text, i) =>
+    i < 3 ? { text, shows: false, roll: 'dd true ""' } : WHOLE[i],
+  );
+  expect(await numbersIn(page)).toEqual(rolls);
+  expect(await states(page)).toEqual(["paused"]);
+  // The kit has the same strokes for the same numbers.
+  const strokes = () =>
+    document.getAnimations().map((animation) => {
+      const effect = animation.effect as KeyframeEffect;
+      const target = effect.target as HTMLElement;
+      const { delay, duration, easing } = effect.getTiming();
+      return {
+        mark: `${target.localName}.${target.className}`,
+        data: JSON.stringify({ ...target.dataset }),
+        frames: JSON.stringify(effect.getKeyframes()),
+        ...{ delay, duration, easing },
+      };
+    });
+  const own = await page.evaluate(strokes);
+  const kitPage = await openPage(
+    pageOf(
+      KIT.css,
+      `<div class="page"><div class="room"></div><dl class="stats">${VALUES.map((value, i) => `<div class="stat"><dt>Number ${i + 1}</dt><dd class="value">${value}</dd></div>`).join("")}</dl></div>`,
+      KIT.js,
+    )
+      .replace("<html ", '<html data-motion="plotted" ')
+      .replace("</style>", ".room { height: 1500px; }</style>"),
+    { motion: true },
+  );
+  await kitPage.waitForFunction(() => document.getAnimations().length > 0);
+  expect(own).toEqual(await kitPage.evaluate(strokes));
+  await kitPage.context().close();
+  const ends = own.map(
+    ({ delay, duration }) => Number(delay) + Number(duration),
+  );
+  expect(Math.max(...ends)).toBeLessThanOrEqual(1000);
+
+  await page.evaluate(() =>
+    document.querySelector(".stats")!.scrollIntoView({ block: "center" }),
+  );
+  await page.waitForFunction(() =>
+    document.getAnimations().some((each) => each.playState === "running"),
+  );
+  await settled(page);
+  expect(await numbersIn(page)).toEqual(WHOLE);
+  await count(page);
+  await show(page, { ...props, values: ["149", "1.3", "18 min", "None"] });
+  expect(await started(page)).toBe(0);
+  expect((await numbersIn(page))[0]).toEqual({ ...WHOLE[0], text: "149" });
+  await page.context().close();
+});
+
+test("a new value ends the roll of its number", async () => {
+  const props: SceneProps = { level: "plotted", values: VALUES };
+  const page = await scene(props);
+  await show(page, { ...props, values: ["149", ...VALUES.slice(1)] as never });
+  const [first, second] = await numbersIn(page);
+  expect(first).toEqual({ text: "149", shows: true, roll: "" });
+  expect(second?.roll).not.toBe("");
+  // A number that leaves the page takes its roll away.
+  await show(page, { level: "plotted" });
+  expect(await page.locator(".roll").count()).toBe(0);
+  await page.context().close();
+});
+
+test.each([
+  ["at Quiet", { level: "quiet" }, {}],
+  ["with no level", {}, {}],
+  ["with less motion", { level: "plotted" }, { motion: false }],
+] as [string, SceneProps, object][])(
+  "no number rolls %s",
+  async (_, props, options) => {
+    const page = await openApp(options);
+    await count(page);
+    await show(page, { ...props, values: VALUES });
+    expect(await numbersIn(page)).toEqual(WHOLE);
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+    await page.context().close();
+  },
+);
+
+test("a number that the reader saw before the script does not roll", async () => {
+  const props: SceneProps = { level: "plotted", values: VALUES };
+  const plain = await built(props, { script: false });
+  expect(await plain.locator(".value").allTextContents()).toEqual([...VALUES]);
+  await plain.context().close();
+  const seen = await built(props);
+  await painted(seen);
+  await count(seen);
+  await hydrate(seen, props);
+  expect(await started(seen)).toBe(0);
+  expect(await numbersIn(seen)).toEqual(WHOLE);
+  await seen.context().close();
+  const below = await built({ ...props, below: true });
+  await painted(below);
+  await hydrate(below, { ...props, below: true });
+  expect((await numbersIn(below))[0]?.roll).not.toBe("");
+  await below.context().close();
+});
+
+/** Where the frame and the source line of each figure stand. */
+const linesOf = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(".figure")].map((figure) => {
+      const box = (selector: string) =>
+        figure.querySelector(selector)?.getBoundingClientRect();
+      const frame = box(".chart-plot");
+      return [frame?.top, frame?.bottom, box(".source")?.top];
+    }),
+  );
+for (const width of [390, 1180])
+  for (const theme of ["light", "dark"] as Theme[])
+    test(`two charts of an app have the frames of the kit, ${width} px, ${theme}`, async () => {
+      const options = { width, theme };
+      const page = await openPage(pageOf(LIVE.css + APP, "", LIVE.js), options);
+      await page.evaluate(() => live.pair());
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      const picture = await page.screenshot({ fullPage: true });
+      const drawings = await page.evaluate(() =>
+        [...document.querySelectorAll(".chart svg")].map(
+          (svg) => svg.outerHTML,
+        ),
+      );
+      expect(drawings).toHaveLength(2);
+      const [one, two] = await linesOf(page);
+      if (width > 760) expect(one).toEqual(two);
+      else expect(two![0]).toBeGreaterThan(one![2]!);
+
+      const plain = await openPage(
+        pageOf(KIT.css, pairMarkup(drawings)),
+        options,
+      );
+      const wanted = await plain.screenshot({ fullPage: true });
+      keep(`pair-kit-${width}-${theme}`, wanted);
+      keep(`pair-react-${width}-${theme}`, picture);
+      expect(picture.equals(wanted), "the two pictures differ").toBe(true);
+      await plain.context().close();
+
+      // Without the frame the picture is another one.
+      await page.evaluate(() => live.pair(false));
+      expect((await page.screenshot({ fullPage: true })).equals(wanted)).toBe(
+        false,
+      );
+      await page.context().close();
+    });
+
+test("a chart of an app that measures its place follows the window", async () => {
+  const page = await openPage(pageOf(LIVE.css + APP, "", LIVE.js), {
+    width: 1360,
+  });
+  await page.evaluate(() => live.pair());
+  for (const width of [1360, 900, 390, 1180]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [over, ...gaps] = await page.evaluate(async () => {
+      for (let i = 0; i < 4; i += 1) await new Promise(requestAnimationFrame);
+      const frames = [...document.querySelectorAll(".chart-plot")];
+      return [
+        document.documentElement.scrollWidth - innerWidth,
+        // The room on the left and on the right of each drawing.
+        ...frames.map((frame) => {
+          const [out, own] = [frame, frame.querySelector("svg")!].map((each) =>
+            each.getBoundingClientRect(),
+          );
+          return Math.abs(own!.left - out!.left - (out!.right - own!.right));
+        }),
+      ];
+    });
+    expect(over).toBeLessThanOrEqual(0);
+    expect(Math.max(...gaps)).toBeLessThan(1.5);
+  }
+  await page.context().close();
 });
 
 test("an app gives its own chart the draw", async () => {
