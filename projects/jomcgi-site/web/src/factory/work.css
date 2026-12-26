@@ -15,10 +15,6 @@
 .factory .record-facts .pull-facts {
   font-size: 0.875rem;
 }
-/* The words that a folded part starts with are short, and all of them show. */
-.factory .fold-excerpt {
-  display: block;
-}
 
 /* The way of an issue: one row of steps on one line, with the time under each
  * name. */
@@ -230,9 +226,6 @@
   .factory .work-lead h1 {
     font-size: 1.5rem;
   }
-  .factory .factory-bar-time {
-    display: block;
-  }
   /* The tools of Work need the room that the bar has on a wide screen. */
   .factory .factory-bar:has(~ * .work-tools) {
     position: relative;
@@ -243,6 +236,10 @@
   }
   .factory .work-fields > * {
     flex-grow: 1;
+  }
+  /* With two lists to choose from, the search has a line of its own. */
+  .factory .work-fields:has(> :nth-child(3)) > .work-search {
+    flex-basis: 100%;
   }
 }
 /* The box of a control for a finger. */

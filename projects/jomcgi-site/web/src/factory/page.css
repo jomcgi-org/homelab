@@ -768,33 +768,6 @@
   gap: 1rem;
   white-space: nowrap;
 }
-/* The state has one width, and its fact has the width of "Merged 30 Sept",
- * the longest that a row shows. So the marks of a list share an edge. */
-.factory .record-meta:has(> [data-state]) {
-  display: inline-grid;
-  grid-auto-flow: column;
-  grid-template-columns: minmax(6.5rem, auto) minmax(7rem, auto);
-  text-align: right;
-}
-/* The work browser: the search, the order and the states stay under the
- * factory's bar while the list scrolls. */
-.factory .work-tools {
-  position: sticky;
-  top: 2.75rem;
-  z-index: 2;
-  display: grid;
-  gap: 0.5rem;
-  padding-top: 0.75rem;
-  background: var(--color-background-body);
-}
-.factory .work-fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-.factory .work-fields > :first-child {
-  flex: 1 1 16rem;
-}
 /* One ring for the search field, around its box. This is a rule of the site on
  * top of the component, which marks focus with its border and a pale glow. */
 .factory .work-fields input:focus-visible {
@@ -809,12 +782,6 @@
 .factory .tab-count {
   margin-left: 0.4rem;
   font-variant-numeric: tabular-nums;
-}
-.factory .work-count {
-  margin: 1rem 0 0.5rem;
-}
-.factory .work-results .records {
-  border-top: 0;
 }
 .factory .load-notice {
   display: flex;
@@ -835,22 +802,6 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-}
-@media (min-width: 64rem) {
-  /* The names of projects differ in length. The rows of a list with states
-   * share their columns, so a name does not move the mark of its row. */
-  .factory .records:has(.record-meta > [data-state]):has(.record-parent) {
-    display: grid;
-    grid-template-columns: 1fr auto fit-content(20rem);
-  }
-  .factory .records:has(.record-meta > [data-state]):has(.record-parent) > li {
-    display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: subgrid;
-  }
-  .factory .records:has(.record-meta > [data-state]) .record-parent {
-    grid-column: 3;
-  }
 }
 .factory .records .unavailable {
   flex-basis: 100%;
@@ -964,11 +915,6 @@
 }
 .factory .fold-excerpt {
   margin: 0.15rem 0 0 1.75rem;
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
   color: var(--color-text-secondary);
 }
 .factory .fold-body .turn {
@@ -1340,9 +1286,6 @@
   .factory .story-lists {
     grid-template-columns: minmax(0, 1fr);
   }
-  .factory .factory-bar-time {
-    display: none;
-  }
   .factory .floor-key {
     gap: 0 1.5rem;
   }
@@ -1400,9 +1343,6 @@
     position: absolute;
     top: 0.6rem;
     right: 0;
-  }
-  .factory .record-meta:has(> [data-state]) {
-    grid-template-columns: auto;
   }
   .factory .timeline {
     padding-inline: 1rem;
