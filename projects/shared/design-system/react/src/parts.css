@@ -636,6 +636,7 @@
         .seg > button,
         .tabs > [role="tab"],
         .sort,
+        .row > a,
         .row > details > summary
       ) {
         transition: transform var(--m-base) var(--e-spring);
@@ -651,6 +652,7 @@
           .seg > button,
           .tabs > [role="tab"],
           .sort,
+          .row > a,
           .row > details > summary
         ):active:not(:disabled, :has(:is(a, button, input, label):active)) {
         transform: scale(var(--m-press-scale));
