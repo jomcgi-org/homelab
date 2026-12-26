@@ -1,7 +1,8 @@
 # Homelab Threat Model
 
 _Reviewed against commit ba14c060c. The diagram, the GitHub row and the three
-factory rows were reviewed again against commit a2594a2f1f on 2026-12-23._
+factory rows were reviewed again against commit a2594a2f1f on 2026-12-23. The
+render gate row was reviewed against commit 02e694ee9e on 2026-12-25._
 
 This page holds the structure of the threat model for the factory home
 cluster: what is worth protecting, who attacks it, and where untrusted input
@@ -60,9 +61,10 @@ flowchart LR
 
 Numbers in the diagram are attacker positions. The Controls column names
 the file that enforces each control. Paths are under `projects/home-cluster/platform/`
-(PF), `projects/factory/` (F), `projects/home-cluster/` (FC) and
-`projects/shared/helm/factory-library/` (LIB). The `INVARIANTS.yaml` in each of
-these directories gives each control a permanent ID.
+(PF), `projects/factory/` (F), `projects/bosun/` (B),
+`projects/home-cluster/` (FC) and `projects/shared/helm/factory-library/` (LIB).
+The `INVARIANTS.yaml` in each of these directories gives each control a
+permanent ID.
 
 | Boundary | Untrusted input | Controls | Deep model |
 | --- | --- | --- | --- |
@@ -71,6 +73,7 @@ these directories gives each control a permanent ID.
 | Tracker to factory workers to agent sandbox | Issue text, repository content, pages an agent reads, the result files of a turn | A sandbox holds placeholders (F `v2/turn-agent/runner.go`) and no ServiceAccount token (the pool files in PF `substrate/gvisor-fork`); its pod reaches only the egress gateway and DNS (PF `substrate/resources/network-policy.yaml`); a factory turn reaches only its artifacts service and the broker, so it cannot change shared lessons (`FACT-21`, F `v2/worker/activities/activities.go`); an apply worker checks the result files before it uses them (F `v2/worker/review/verify.go`, `v2/worker/author/bundle.go`, `v2/worker/intsec/verify.go`). INTSEC, Fable, the Arbiter and Bosun's Discord agents run in sandboxes of their own. Fail-closed Betterleaks `egress-scan` inspects traffic to the factory's Hindsight and to `api.abliteration.ai` (PF `substrate/resources/egress-scan`) | None yet |
 | Sandbox to egress gateway to broker | A prompt-injected agent | The relay verifies the actor JWT (F `broker/actorjwt/verifier.go`) and holds each turn to the models and limits of its grant (F `broker/v2grants/store.go`); a GitHub token names one repository and its permissions (F `broker/github/app.go`), and of the workers only `author-apply` and `review-apply` get one (F `chart/templates/broker-network-policy.yaml`, `review-broker.yaml`); the only Secrets that the broker writes are its grant and `github-git` (F `chart/templates/broker-admission.yaml`); the push guard accepts only `author-apply` (F `chart/templates/push-guard.yaml`) and scans each new blob (F `push-guard/pre-receive`); a second broker holds the reviewer App key (F `chart/templates/review-broker.yaml`); ESO mints Dependabot tokens in `factory-credentials`; the gateway limits the Workers AI token to named run paths (PF `substrate/resources/atenet-egress-config.yaml`) | None yet |
 | Review of a PR | The PR under review | Rules come from the base branch (F `v2/worker/review/activities.go`); the turn reports findings, and the code computes the verdict (F `v2/worker/review/policy.go`, `verify.go`); a Claude model reviews the changes of the Codex coder (F `deploy/values.yaml`, `v2/worker/live_wiring.go`); the reviewer App differs from the author App (F `broker/config/config.go`), and its write token for PR comments never leaves its broker (F `broker/github/comments.go`) | STPA stale (`projects/home-cluster/platform/STPA.md`) |
+| Bosun page to the render gate | A page: HTML and script that a model wrote | The browser runs with no sandbox of its own, so gVisor is the sandbox between the page and the node; the pod has no egress, no ServiceAccount token and no Secret, and only the artifact service reaches it (`HOME-2682-1`, B `chart/templates/gate.yaml`); each page gets its own process and browser, with limits of time and memory (F `discord/gate/child.mjs`). The gate checks how a page looks. An empty list of faults is no security result, because a page with script of its own can write its own report ([gate README](../projects/factory/discord/gate/README.md)) | None yet |
 | Shared data plane: Postgres, Garage, Hindsight | A compromised application pod; recalled memory text | Default-deny network policy (PF `network-policy/resources/baseline.yaml`); bucket claims by authorized namespace (PF `garage/resources/claim-admission.yaml`); library workload defaults (LIB `chart/templates/_workloads.tpl`) | None yet |
 | Workstation node | A home LAN device; an operator session | Secrets encrypted at rest (FC `nodes/k3s-config.yaml`); nodes hold no `ghcr.io` credential (FC `nodes/registries.yaml`); pods meet the baseline Pod Security level outside the exempt namespaces (FC `nodes/pod-security.yaml`); agent workers and `garage-snapshots` isolate to `factory.jomcgi.dev/agents=true` nodes (`atelet` runs on all nodes); `t3.jomcgi.dev` relays to the operator workstation over a VAP-guarded `/run/t3-cluster` Unix socket | None yet |
 | jomcgi-site Worker as the public output path | Data that the factory publishes | The `data/sources.json` list of published objects ([jomcgi-site README](../projects/jomcgi-site/README.md)); `public_content.py` in the CI Format stage | None yet |
