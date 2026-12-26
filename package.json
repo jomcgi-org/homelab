@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@10.34.10",
   "devDependencies": {
-    "@types/node": "22.20.8",
+    "@types/node": "26.6.12",
     "happy-dom": "21.0.4",
     "markdown-it": "14.3.4",
     "mermaid": "11.17.2",
