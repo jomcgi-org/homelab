@@ -15,6 +15,8 @@ import re
 _FILE = Path(__file__).parent / "schema" / "v1" / "snapshot.schema.json"
 _HEADER = {"$schema", "$id", "title", "description", "oneOf", "definitions"}
 _REF = "#/definitions/"
+# The kinds of the documents that a cycle publishes.
+_KINDS = {"manifest", "story", "goal", "issue", "session"}
 # The keywords that the check reads, for each type.
 _KEYWORDS = {
     "object": {"properties", "propertyNames", "required", "additionalProperties"},
@@ -90,6 +92,8 @@ def _load(document):
 
     for schema in names.values():
         walk(schema)
+    if missing := _KINDS - names.keys():
+        refuse(f"no definition of the kinds {sorted(missing)}")
     return names
 
 
