@@ -17,6 +17,9 @@ export const ALLOTMENTS = "444444444444444444";
 /** A server with more open channels than one read of a list can have. */
 export const MARKET = "777777777777777777";
 
+/** A server with each kind of a row of Days. */
+export const KITCHEN = "666666666666666666";
+
 export const EVENTS = "333333333333333301";
 export const BEDS = "333333333333333302";
 const TABLE = "333333333333333303";
@@ -24,6 +27,7 @@ const TABLE = "333333333333333303";
 export const POND = "333333333333333304";
 const COMMITTEE = "333333333333333399";
 const BOATS = "555555555555555501";
+const RECIPES = "555555555555555502";
 
 const STALLS = Array.from({ length: 401 }, (_, n) =>
   String(888888888888888000n + BigInt(n)),
@@ -50,6 +54,11 @@ const PLACES = {
     name: "Quiet Harbour Rowing",
     channels: { [BOATS]: "boats" },
     open: [BOATS],
+  },
+  [KITCHEN]: {
+    name: "Hill Road Kitchen",
+    channels: { [RECIPES]: "recipes" },
+    open: [RECIPES],
   },
 };
 
@@ -143,15 +152,34 @@ const BANKS = {
     memory(900, 3, BOATS, LONG),
     memory(901, 4, BOATS, "Training starts at seven on Tuesday."),
   ],
+  [KITCHEN]: [
+    memory(800, 1, RECIPES, "The soup needs more lemon."),
+    memory(801, 1, RECIPES, "Omar brings the big pot."),
+    // The same day from the channel history.
+    memory(802, 1, RECIPES, "The oven is slow at the back.", {
+      document_id: `discord:${RECIPES}:${day(1)}:history`,
+    }),
+    memory(803, 2, RECIPES, "The key is under the blue pot.", saved(RECIPES)),
+    // The address refuses the id of this document.
+    memory(804, 3, RECIPES, "The old menu had six soups.", {
+      document_id: `discord:${RECIPES}:menu`,
+    }),
+  ],
 };
 const NAMES = [
-  { canonical_name: "Ann", type: "Person", mention_count: 41 },
+  {
+    canonical_name: "Ann",
+    type: "Person",
+    mention_count: 41,
+    last_seen: "2026-12-23T18:20:00Z",
+  },
   { canonical_name: "Ravi", type: "Person", mention_count: 17 },
   {
     canonical_name: "south wall",
     type: "Place",
     mention_count: 9,
     description: "The warm wall behind the shed",
+    last_seen: "2026-12-23T18:20:00Z",
   },
 ].map((name, n) => ({ id: `name-${n}`, ...name }));
 
@@ -281,7 +309,7 @@ export async function startViewer(program) {
       ADDR: `127.0.0.1:${port}`,
       HINDSIGHT_URL: `http://127.0.0.1:${store}`,
       HINDSIGHT_KEY_FILE: join(folder, "key"),
-      HINDSIGHT_SERVERS: `${GARDEN},${ROWING},${MARKET},${ALLOTMENTS}=Moss Street Allotments`,
+      HINDSIGHT_SERVERS: `${GARDEN},${ROWING},${MARKET},${KITCHEN},${ALLOTMENTS}=Moss Street Allotments`,
       PLACES_URL: `http://127.0.0.1:${store}/places`,
     },
     stdio: ["ignore", "ignore", "inherit"],
@@ -318,6 +346,7 @@ export async function startViewer(program) {
     faults,
     member: await edge(`discord-${GARDEN},discord-${ROWING}`),
     market: await edge(`discord-${MARKET}`),
+    kitchen: await edge(`discord-${KITCHEN}`),
     admin: await edge("authentik Admins"),
     nobody: await edge("discord-999999999999999999"),
     async close() {

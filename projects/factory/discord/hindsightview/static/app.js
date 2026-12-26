@@ -405,14 +405,25 @@
   let here = 0;
   const entries = new Map();
 
-  function address() {
+  /** The place of all memories. A row of Days or Names changes one value. */
+  const START = {
+    tab: "memories",
+    q: "",
+    type: "all",
+    channel: "all",
+    name: null,
+    day: "",
+  };
+
+  /** The address of a place: of the open one, or of the one behind a row. */
+  function address({ tab, type, channel, name, day } = state) {
     const query = new URLSearchParams();
     const add = (key, value) => value && query.set(key, value);
-    add("view", state.tab !== "memories" && state.tab);
-    add("channel", state.channel !== "all" && state.channel);
-    add("kind", KINDS[state.type].word);
-    add("day", DAY.test(state.day) && state.day);
-    add("name", state.name && state.name.id);
+    add("view", tab !== "memories" && tab);
+    add("channel", channel !== "all" && channel);
+    add("kind", KINDS[type].word);
+    add("day", DAY.test(day) && day);
+    add("name", name && name.id);
     const words = query.toString();
     return window.location.pathname + (words && "?" + words);
   }
@@ -496,7 +507,7 @@
     return entry;
   }
 
-  /** Opens another place in an entry of its own. `from` is the button in a row
+  /** Opens another place in an entry of its own. `from` is the control in a row
    * that opens it: after Back, that row gets the focus. */
   function go(change, from) {
     window.clearTimeout(typing);
@@ -564,7 +575,7 @@
   /** After Back, the focus goes to the row that the reader came from. */
   function focusEntry(entry) {
     const row = entry && lists[state.tab].list.children[entry.row];
-    const button = row && row.querySelector("summary, .link");
+    const button = row && row.querySelector("summary, a");
     const active = document.activeElement;
     if (button) button.focus({ preventScroll: true });
     else if (elTabs.includes(active))
@@ -747,48 +758,62 @@
     return details;
   }
 
-  /** A row whose title is a button. */
-  function buildLine(tag, title, facts, about) {
-    const line = el("div", "row-line");
-    line.append(...rowParts(tag, title, facts));
-    if (about) line.querySelector(".row-title").append(about);
-    return line;
+  /** A row that opens a place of its own. The browser opens the address for a
+   * press with a modifier key, and the page itself for a plain one. */
+  function buildLink(place, parts) {
+    const link = el("a");
+    link.href = address(place);
+    link.addEventListener("click", (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      showMemories(() => Object.assign(state, place), link);
+    });
+    const chevron = el("span", "chev");
+    chevron.setAttribute("aria-hidden", "true");
+    link.append(...parts, chevron);
+    return link;
   }
 
-  function buildName(name) {
-    return buildLine(
-      name.kind,
-      button("link", name.name, (e) =>
-        selectName({ id: name.id, name: name.name }, e.currentTarget),
-      ),
-      [plural(name.mention_count || 0, "mention", "mentions")],
-      name.description && el("span", "quiet", name.description),
-    );
+  function buildName({
+    id,
+    name,
+    kind,
+    description,
+    mention_count,
+    last_seen,
+  }) {
+    const last = formatDay(last_seen);
+    const parts = rowParts(kind, name, [
+      plural(mention_count || 0, "mention", "mentions"),
+      last && "last " + last,
+    ]);
+    if (description)
+      parts
+        .find((part) => part.matches(".row-title"))
+        .append(el("span", "quiet", description));
+    return buildLink({ ...START, name: { id, name } }, parts);
   }
 
-  /** The day of a row of Days, or "" for a memory saved on request. */
-  const dayOfRow = (d) =>
-    partsOf(d.id).saved ? "" : partsOf(d.id).day || d.updated_at;
-
-  /** The title of a row of Days: its channel, because the tag has the day. */
-  function dayTitle(d) {
-    const channel = d.channel_id && channelLabel(d.channel_id);
-    if (partsOf(d.id).saved)
-      return "Saved on request" + (channel ? " in " + channel : "");
-    return channel || "A day without a channel";
-  }
+  /** The words of a row of Days: when, and where. A memory saved on request has
+   * no day. */
+  const dayTag = (d, form) =>
+    partsOf(d.id).saved
+      ? "Saved on request"
+      : formatDay(partsOf(d.id).day || d.updated_at, form);
+  const dayTitle = (d) =>
+    d.channel_id ? channelLabel(d.channel_id) : "A day without a channel";
 
   function buildDay(d) {
-    return buildLine(
-      formatDay(dayOfRow(d), "short"),
-      button("link", dayTitle(d), (e) => selectDay(d.id, e.currentTarget)),
-      [
-        d.memory_unit_count > 0 &&
-          plural(d.memory_unit_count, "memory", "memories"),
-        partsOf(d.id).history && "from the channel history",
-      ],
-      admin && el("span", "quiet mono", d.id),
-    );
+    const parts = rowParts(dayTag(d, "short"), dayTitle(d), [
+      d.memory_unit_count > 0 &&
+        plural(d.memory_unit_count, "memory", "memories"),
+      partsOf(d.id).history && "from the channel history",
+    ]);
+    if (DAY.test(d.id)) return buildLink({ ...START, day: d.id }, parts);
+    // The address cannot have this id, so the row opens nothing.
+    const line = el("div", "row-line");
+    line.append(...parts);
+    return line;
   }
 
   /** The rows of the open tab, how to build one, and the line above them. */
@@ -807,9 +832,7 @@
       return { part: names, rows, build: buildName, line };
     }
     if (state.tab === "days") {
-      const rows = days.rows.filter((d) =>
-        has(dayTitle(d), formatDay(dayOfRow(d))),
-      );
+      const rows = days.rows.filter((d) => has(dayTitle(d), dayTag(d)));
       const what = { one: "row", many: "rows" };
       const line = q
         ? lineOf(days, rows.length, what, withLetters(state.q.trim()), "")
@@ -1178,7 +1201,8 @@
     // The reader can be at another place now.
     if (![btn, document.body].includes(document.activeElement)) return;
     const first = list.list.children[before];
-    if (first) first.querySelector("summary, button").focus();
+    const control = first && first.querySelector("summary, a");
+    if (control) control.focus();
     else focusLine();
   }
 

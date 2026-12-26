@@ -1822,10 +1822,6 @@ summary > .row-title {
   border: 0;
   cursor: pointer;
 }
-/* The button reaches over the lines around it, so the row is no higher. */
-.row-title > .link {
-  margin-block: calc((1.35em - var(--tap)) / 2);
-}
 /* A line of facts with a button in it keeps the height of a control. */
 .spec dd:has(> .link) {
   display: flex;
