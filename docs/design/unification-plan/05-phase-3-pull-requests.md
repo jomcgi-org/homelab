@@ -415,15 +415,15 @@ with S18, S20, S21, S23, S25, S26, and the last of S22, S27 and S30. #10937 edit
 Section 8 has the fit. Live change for each site entry: as in track B.
 The tracker has S35a as HOME-2705, S35b as HOME-2706, S36 as HOME-2498, S37
 as HOME-1710 and HOME-1941, S38 as HOME-2707, S39 as HOME-2708, S32 as
-HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, S44 as HOME-2714, and S45
-as HOME-2726.
+HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, S44 as HOME-2714, S45 as
+HOME-2726, S46 as HOME-2727 and S47 as HOME-2728.
 
 **The kit line.** The open changes of the kit are one line of 16 commits
 in four groups, and a group stands on the group before it:
 
 | Group | Holds | Pull request |
 | --- | --- | --- |
-| A | Each piece gives its own look (HOME-2677) | #10995 |
+| A | Each piece gives its own look (HOME-2677) | #10965 |
 | B | The draws of a Plotted page (HOME-2657) and the marker (P2-13b) | #10965 |
 | C | The gaps of the kit and the React parts of a story page (S38) | after S45 |
 | D | The sheet (S39) with the unit plot (S32) | after C |
@@ -484,6 +484,7 @@ Each builder moves its branch to `main` when its parents are there.
 - **Changes:** The Metrics page in `web/src/factory/` on the parts of S38: the hero with the marker and three key numbers, the three chapters, "How we count" and the foot. In `DashboardChart.tsx`, `DashboardPlot.tsx` and `BurnUpPlot.tsx`: the mark of the claim takes `--data-focal` and each other mark the context grey, a lead figure is 230 px high, and a rate over the weeks is a line.
 - **Done when:** each chapter has one lead figure and one calculated line of comment; the three measures of the last 7 days stand in their chapters; a chart draws once; no chart has more than three hues; picture check of Metrics, which also joins the page check.
 - **Depends on:** S10, S38. **Parallel with:** S41. **Size:** medium. **Gated:** none.
+- **Built:** the branch `t3/site-fit-metrics`. The delivery owner accepted the page from its pictures with old and with fresh data. Choices of the builder that hold: the claim of the page is each merge since the first week; a claim about a week takes the last week that has ended, and the open week is hollow; a line that stays in the upper half has a scale from 50%, and its axis says so. The page has one `all: revert-layer` rule, because a rule of the site with no layer wins over the kit (S46). Its work found five gaps of the React parts (S47).
 
 #### S41. Make Work a console with the issue sheet
 - **Problem:** A row is 112 px high on a phone, and it opens a new page.
@@ -519,7 +520,21 @@ Each builder moves its branch to `main` when its parents are there.
 - **Changes:** The three names get a prefix of the site (ruling 14 of section 6a). A new site test follows the imports of each page: a page that loads the package fails when its sheets or its markup have a class of the kit. The sheets of the home page and of the leaderboard are exceptions until their page loads the package.
 - **Done when:** the pictures of ten Factory pages are equal before and after; with the 83 names no picture changes; the test fails on a new clash.
 - **Depends on:** nothing. Group C of the kit line lands after it. **Size:** small. **Live change:** none. **Gated:** none.
-- **Built:** the branch `t3/jomcgi-site-kit-class-names`. On the fixtures, 30 of 30 pictures of ten Factory pages are equal before and after. With the 83 names, 6 of 21 pictures change without the change, and none with it. The test reads the source with patterns, so it does not see a class name that a script puts together.
+- **Built:** the branch `t3/jomcgi-site-kit-class-names`. It lands in #10999, with S10 and S19. On the fixtures, 30 of 30 pictures of ten Factory pages are equal before and after. With the 83 names, 6 of 21 pictures change without the change, and none with it. The test reads the source with patterns, so it does not see a class name that a script puts together.
+
+#### S46. Put the own rules of the site in a cascade layer under the kit
+- **Problem:** The rules of `site.css` and of the page sheets have no cascade layer, so each of them wins over a rule of the kit. A page on the React parts must undo the site rules on the elements of those parts. Metrics does this with one `all: revert-layer` rule.
+- **Goal:** A part of the kit looks right in a site page, with no rule that undoes the site.
+- **Changes:** The own rules of the site get a layer. The entry sheet names the order one time: the layers of Astryx, the site, the kit. Each `all: revert-layer` rule of a fitted page goes.
+- **Done when:** a part of the kit has its look in a site page with no `revert-layer` rule; the pictures of each page of the page check are equal before and after; `DESIGN.md` states the order.
+- **Depends on:** S40 to S42. **Size:** medium. **Gated:** none.
+
+#### S47. Close the gaps of the React parts that Metrics found
+- **Problem:** Metrics is the first page on the React parts of S38. Its builder found five gaps: the ref callback of the draw hook reads `closest` of `null` when React removes a part below Plotted or with no CSS; `Figure` has no place for a line of comment; `Section` has no focus target for a jump; the package has no strokes for a chart that the app draws; `Stats` needs two numbers or more, and its link has a tap box under 44 px.
+- **Goal:** A page takes each of these from the package, and builds none by hand.
+- **Changes:** Each repair in the package with a test, and in the kit piece where the markup changes. Metrics drops its helper and its own rules for them.
+- **Done when:** each of the five has a test in the package; Metrics has no helper and no own rule for them; the React output equals the plain markup of the kit.
+- **Depends on:** S38. The repair of the draw hook lands with S38 or before a fitted page. **Size:** medium. **Gated:** none.
 
 ## 4. Dependencies
 
@@ -688,12 +703,24 @@ changes a look.
     waits for a full run of the merge queue. Entries of one area with no
     review of their own land together: S10 with S19, S34 with S18,
     HOME-2657 with P2-13b, and the sheet with the unit plot. The pull
-    request names each entry and closes each ticket that it ends.
+    request names each entry and closes each ticket that it ends. Since
+    04:00 UTC the batches are larger: S10, S19 and S45 in #10999, and
+    HOME-2677, HOME-2657 and P2-13b in #10965. A group of the merge queue
+    that is more than 10 commits ahead of `main` can fail a gate
+    (HOME-2654), so a batch has 8 commits at most.
 16. **Who reads a change (2026-12-26).** For a change of look, the
     delivery owner reads the diff and the pictures of the builder, and
     the required review check records the pass of the author. A change on
     a boundary (the publisher, the recall, the tools) and a change of
     logic with risk get an independent review after green checks.
+17. **The site has its own names for custom properties (2026-12-26).** A
+    source file of the site never names a custom property that the style
+    of the React package declares. The site test that holds this stays as
+    it is. The redrawn home page named six motion tokens of the kit
+    (`--m-*`, `--e-*`), and at the head of the kit line the package
+    declares them too. The home page takes the same times and curves under
+    names of the site, and `motion_test` holds each value equal to the kit.
+    The commit joins #11009, so `main` never has the clash.
 
 ### b. Decided by Joe
 
