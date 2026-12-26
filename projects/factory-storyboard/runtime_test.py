@@ -2219,20 +2219,31 @@ def public_bucket(full_cycle):
     return types.SimpleNamespace(s3=s3, data=data, live=live)
 
 
+@pytest.mark.parametrize(
+    "detail, second_pull", [("true", True), ("true", False), ("false", False)]
+)
 def test_a_published_title_outlives_an_edit_on_github(
-    monkeypatch, full_cycle, public_bucket, github_items
+    monkeypatch, full_cycle, public_bucket, github_items, detail, second_pull
 ):
+    monkeypatch.setenv("PUBLISH_REVIEW_DETAIL", detail)
     Rows(monkeypatch, {4: MERGED})
     title = "Follow-up for HOME-4"
-    github_items.extend([pull(20, 5, title=title), pull(19, 5)])
+    github_items.append(pull(20, 5, title=title))
+    if second_pull:
+        github_items.append(pull(19, 5))
     items = board((4, 1, []), (5, 1, []))
     full_cycle(LATER, items)
     before, documents = public_bucket.live()
     assert list(before["issues"]) == ["HOME-4", "HOME-5"]
-    assert documents["HOME-5"]["pullRequests"] == [
-        {"number": 19, "title": "Pull request 19"},
-        {"number": 20, "title": title},
-    ]
+    issue = documents["HOME-5"]
+    if second_pull:
+        assert issue["pullRequests"] == [
+            {"number": 19, "title": "Pull request 19"},
+            {"number": 20, "title": title},
+        ]
+    else:
+        assert issue["title"] == title
+        assert ("pullRequests" in issue) == (detail == "true")
 
     github_items[0].update(title="Follow-up", updated_at=hour(10))
     monkeypatch.setattr(sys.modules["psycopg"], "connect", raises)

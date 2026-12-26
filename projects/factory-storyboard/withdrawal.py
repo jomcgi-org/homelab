@@ -52,15 +52,18 @@ def _pulls(issue):
     }
 
 
-def _titles_allowed(key, issue, allowed):
+def _titles_allowed(key, issue, allowed, story_titles):
     """The published titles can predate the last read of GitHub."""
     project = key.split("-", 1)[0]
-    for pull in _records(issue, "pullRequests"):
-        title = pull.get("title")
+    pull_titles = [pull.get("title") for pull in _records(issue, "pullRequests")]
+    for title in (issue.get("title"), *pull_titles, *story_titles):
         if not isinstance(title, str):
             return False
         names = github_source.named_keys(project, title)
-        names.update(ISSUE_KEY.findall(title))
+        for name in ISSUE_KEY.findall(title):
+            if name.startswith(f"{project}-"):
+                name = f"{project}-{int(name.split('-')[1])}"
+            names.add(name)
         if not names <= allowed:
             return False
     return True
@@ -95,7 +98,7 @@ def _connector_merges(issues, charts, by_issue):
 
 
 # invariant: HOME-2761-1
-def reduce_issues(issues, charts, allowed, facts, *, complete=True):
+def reduce_issues(issues, charts, allowed, facts, *, complete=True, story=None):
     """Require a review on this issue and both chart points for each merge.
 
     GitHub can supply a merge event. Another issue can supply the review
@@ -107,6 +110,10 @@ def reduce_issues(issues, charts, allowed, facts, *, complete=True):
     }
     by_issue = {key: _pulls(issue) for key, issue in issues.items()}
     exempt = _connector_merges(issues, charts, by_issue) if complete else set()
+    titles = {}
+    for name in ISSUE_LISTS:
+        for entry in _records(story or {}, name):
+            titles.setdefault(entry["issueKey"], []).append(entry.get("title"))
     kept, merged = {}, set()
     for key, issue in issues.items():
         if (
@@ -120,7 +127,7 @@ def reduce_issues(issues, charts, allowed, facts, *, complete=True):
             merged.add(key)
         elif pulls and (facts is None or not pulls.isdisjoint(named)):
             continue
-        elif not _titles_allowed(key, issue, allowed):
+        elif pulls and not _titles_allowed(key, issue, allowed, titles.get(key, ())):
             continue
         kept[key] = issue
     return kept, merged
@@ -313,7 +320,12 @@ def withdraw(s3, bucket, now, allowed, last_facts, commit=publish):
         )
     )
     issues, merged = reduce_issues(
-        last_issues, story["charts"], allowed, last_facts(), complete=complete
+        last_issues,
+        story["charts"],
+        allowed,
+        last_facts(),
+        complete=complete,
+        story=story,
     )
     wanted = {sid for issue in issues.values() for sid in session_ids(issue)}
     last_sessions = {
