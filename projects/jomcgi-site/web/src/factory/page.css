@@ -627,7 +627,7 @@
 /* Burn-up: a quiet grid, a name at the end of each line. */
 /* The plot keeps its height while it loads, so the page does not jump. */
 .factory .burn-up-plot {
-  min-block-size: 300px;
+  min-block-size: 230px;
 }
 .factory .burn-up-plot svg text {
   font: 0.875rem var(--font-family-body);

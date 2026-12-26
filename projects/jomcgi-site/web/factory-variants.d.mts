@@ -10,4 +10,5 @@ export declare function variantParts(variant: Variant): {
 export declare function variantFiles(
   variant: Variant,
   change?: (story: Story) => Story,
+  changeGoal?: (goal: Goal) => Goal,
 ): Map<string, string>;
