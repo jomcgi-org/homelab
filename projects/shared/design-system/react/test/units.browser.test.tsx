@@ -359,6 +359,10 @@ test("a line to a square out of view ends at the edge of the view", async () => 
   const { left } = await viewOf(page);
   await page.mouse.down();
   await page.mouse.up();
+  expect(await readerOf(page)).toMatchObject({
+    state: "hold",
+    id: items[at]!.id,
+  });
   expect((await viewOf(page)).left, "a hold does not scroll").toBe(left);
   expect(
     await page.evaluate(() => ({
@@ -752,6 +756,36 @@ test("a grid that scrolls opens at its newest end, and two buttons move it", asy
       off: [false, true],
       names: [items[(columns - least) * rows]!.id, start.names[1]],
     });
+  await close(page);
+});
+
+test("a click just after a scroll of the grid holds", async () => {
+  const count = 2500;
+  const page = await pageWith({ count });
+  const { x, y } = await placeOf(page, count - 40, count);
+  // The grid scrolls to its newest end when it opens, and a slow page gives the
+  // event of that scroll late.
+  await page.evaluate(
+    (at) =>
+      new Promise<void>((done) => {
+        const view = document.querySelector(".unit-view")!;
+        const mouse = { bubbles: true, isPrimary: true, pointerType: "mouse" };
+        const press = () => {
+          for (const type of ["pointerdown", "pointerup"])
+            view.dispatchEvent(
+              new PointerEvent(type, { ...mouse, pointerId: 1, ...at }),
+            );
+          done();
+        };
+        view.addEventListener("scroll", press, { once: true });
+        view.scrollBy({ left: -1, behavior: "instant" });
+      }),
+    { clientX: x, clientY: y },
+  );
+  expect(await readerOf(page)).toMatchObject({
+    state: "hold",
+    id: unitItems(count)[count - 40]!.id,
+  });
   await close(page);
 });
 
