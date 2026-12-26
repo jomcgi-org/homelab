@@ -434,7 +434,7 @@
   :where(.field) {
     overflow-wrap: break-word;
   }
-  :where(.field, .field > :is(input, select)) {
+  :where(.field, .field > :is(input, select), .field-row) {
     box-sizing: border-box;
   }
   :where(.field > :is(input, select):focus-visible) {
@@ -463,6 +463,24 @@
   }
   .field > input {
     appearance: none;
+  }
+  .field > select {
+    text-overflow: ellipsis;
+  }
+  .field > input::placeholder {
+    color: var(--ink2);
+    opacity: 1;
+  }
+  .field > input::-webkit-search-cancel-button {
+    filter: grayscale(1);
+  }
+  .field-row {
+    display: flex;
+    align-items: flex-end;
+    gap: calc(var(--u) * 2);
+  }
+  .field-row > .field {
+    flex: 1;
   }
   :is([data-motion="quiet"], [data-motion="plotted"]) {
     --m-press: 90ms;
@@ -947,6 +965,18 @@
   .readout {
     max-width: var(--measure);
     line-height: 1.45;
+  }
+  .readout[data-bounded] {
+    min-height: 1lh;
+    font-variant-numeric: tabular-nums;
+  }
+  @container page (width < 760px) {
+    .readout[data-bounded] {
+      max-height: 3lh;
+      overflow-y: auto;
+      font-size: var(--fact-size);
+      line-height: 1.35;
+    }
   }
   :where(.row > a, .row-line) {
     box-sizing: border-box;

@@ -1,6 +1,10 @@
 /* Readout: p.readout[role="status"][aria-live="polite"]. The result of the
    last action of the reader, in one sentence. It is on the page from the
-   start, empty, so a screen reader hears each change. */
+   start, empty, so a screen reader hears each change.
+
+   Option data-bounded, for a line that repeats words of the reader: it keeps its
+   place while it is empty, and on a narrow page it has at most three lines and
+   scrolls. Give it tabindex="-1" when the page moves the focus to it. */
 /* The look that a page with base.css gives these elements too. */
 :where(.readout) {
   box-sizing: border-box;
@@ -12,4 +16,16 @@
 .readout {
   max-width: var(--measure);
   line-height: 1.45;
+}
+.readout[data-bounded] {
+  min-height: 1lh;
+  font-variant-numeric: tabular-nums;
+}
+@container page (width < 760px) {
+  .readout[data-bounded] {
+    max-height: 3lh;
+    overflow-y: auto;
+    font-size: var(--fact-size);
+    line-height: 1.35;
+  }
 }
