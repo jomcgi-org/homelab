@@ -329,7 +329,7 @@ const putPrivateSchema = `"private":{"type":"boolean","default":false,"descripti
 
 const findPrivateSchema = `"private":{"type":"boolean","default":false,"description":"Leave it out. When not every member can read this channel, each new file is private, and a call finds the private files with or without private. A file from the time when every member could read the channel stays where it is and cannot be listed or deleted from here. In a channel that every member can read, true is refused: a private file cannot be listed or deleted from there."}`
 
-const pathSchema = `"path":{"type":"string","maxLength":200,"description":"File path under the channel, e.g. report.html or charts/q3.png. Letters, digits, '.', '_', '-'; up to 5 segments; extension .html .md .txt .csv .json .svg or .png."}`
+const pathSchema = `"path":{"type":"string","maxLength":200,"description":"File path under the channel, e.g. report.html or charts/q3.png. Letters, digits, '.', '_', '-'; up to 5 segments; extension .html .md .txt .csv .json or .png."}`
 
 // houseFiles are frozen with house-3: the brief, the list of the templates and
 // the page of each one. The README of the kit has the rule of a freeze
