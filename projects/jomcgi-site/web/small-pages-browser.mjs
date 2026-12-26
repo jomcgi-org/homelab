@@ -1,5 +1,6 @@
 // The not-found page as a list of links, and the CV on paper, on the built site
-// in Chromium (HOME-2735). CI target :small_pages_browser_test.
+// in Chromium (HOME-2735). The colours of the first paint (HOME-2771).
+// CI target :small_pages_browser_test.
 // Usage: node small-pages-browser.mjs <dist>
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -307,4 +308,36 @@ test("the rules for paper change no pixel of the CV on a screen", async (t) => {
     );
     writeFileSync(join(out, `cv-${width}-${colorScheme}.png`), first);
   }
+});
+
+test("each page has the ground and the ink of its scheme before the script", async (t) => {
+  const seen = { light: new Set(), dark: new Set() };
+  for (const path of [
+    "/",
+    "/factory/work",
+    "/blog",
+    "/blog/ember-conformance",
+    "/no/such/page",
+  ])
+    for (const colorScheme of ["light", "dark"]) {
+      const looks = [];
+      for (const javaScriptEnabled of [false, true]) {
+        const { page } = await open(t, path, {
+          colorScheme,
+          javaScriptEnabled,
+        });
+        looks.push(
+          await page.locator("body").evaluate((body) => {
+            const { backgroundColor, color } = getComputedStyle(body);
+            return `${color} on ${backgroundColor}`;
+          }),
+        );
+      }
+      assert.equal(looks[0], looks[1], `${path}, ${colorScheme}`);
+      seen[colorScheme].add(looks[0]);
+    }
+  // One pair of colours for each scheme, so the sheets of the site did load.
+  assert.equal(seen.light.size, 1);
+  assert.equal(seen.dark.size, 1);
+  assert.notDeepEqual(seen.light, seen.dark);
 });

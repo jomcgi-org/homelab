@@ -234,7 +234,7 @@ js_test(
 )
 
 # The not-found page as a list of links, and the CV on paper, in Chromium
-# (HOME-2735).
+# (HOME-2735). The colours of the first paint (HOME-2771).
 js_test(
     name = "small_pages_browser_test",
     size = "medium",
