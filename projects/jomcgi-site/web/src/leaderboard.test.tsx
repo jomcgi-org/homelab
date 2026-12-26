@@ -1,5 +1,3 @@
-import snapshot from "./factory-outcomes.json";
-import { FactoryOutcomes } from "./factory-outcomes";
 import axe from "axe-core";
 import { readFileSync } from "node:fs";
 import { act } from "react";
@@ -18,12 +16,14 @@ import { leaderboard } from "./leaderboard-data";
 import { Scatter } from "./leaderboard-charts";
 import {
   cellState,
+  fmtDate,
   orderedTasks,
   presetIds,
   rank,
   serializeSelection,
   shortName,
 } from "./leaderboard-model";
+import { summaryLine } from "./leaderboard-summary";
 import { render as prerender } from "./prerender";
 import { Root } from "./root";
 
@@ -83,6 +83,33 @@ it("pre-renders the shared snapshot, charts, task descriptions and exact ranked 
     expect(host.querySelector(`#task-${task.no}`)?.textContent).toContain(
       task.blurb,
     );
+});
+
+it("says in the static page what the results are and from when, and names no winner", () => {
+  const host = document.createElement("div");
+  host.innerHTML = prerender("llm-leaderboard.html");
+  const lead = host.querySelector(".lead")!.textContent!.replace(/\s+/g, " ");
+  expect(lead).toContain(
+    `These are the benchmark results as of ${fmtDate(leaderboard.generated_at)}. They do not change any more.`,
+  );
+  expect(lead).toContain(summaryLine(leaderboard)!);
+  const report = host.querySelector("#leaderboard-report")!;
+  // "Leaderboard" is the name of the page, in its title and in its address.
+  const text = `${report.textContent} ${[...report.querySelectorAll("[title], [aria-label]")].map((e) => `${e.getAttribute("title")} ${e.getAttribute("aria-label")}`).join(" ")}`;
+  expect(text.replaceAll("LLM leaderboard", "")).not.toMatch(
+    /leader|winner|updated|cheapest|agent index/i,
+  );
+});
+
+it("counts the hard tasks graded, and a task that ended in an error is none", () => {
+  renderPage();
+  clickButton("All");
+  for (const m of leaderboard.models) {
+    const row = [...rankedTable().querySelectorAll("tbody tr")].find(
+      (row) => row.getAttribute("data-model") === m.id,
+    )!;
+    expect(row.children[3]!.textContent).toBe(String(m.hard_n));
+  }
 });
 
 it("keeps the hub title, description and preview metadata", () => {
@@ -355,13 +382,14 @@ it("searches, selects, clears and changes chart axes and table order", () => {
 // best first, and a missing value is last in both orders.
 it.each([
   ["hard", 2, "descending"],
-  ["floor", 3, "descending"],
-  ["$ / task", 4, "ascending"],
-  ["$ / solve", 5, "ascending"],
-  ["wall / task", 6, "ascending"],
-  ["tokens / task", 7, "ascending"],
-  ["steps", 8, "ascending"],
-  ["tool calls ok", 9, "descending"],
+  ["hard tasks graded", 3, "descending"],
+  ["floor", 4, "descending"],
+  ["$ / task", 5, "ascending"],
+  ["$ / solve", 6, "ascending"],
+  ["wall / task", 7, "ascending"],
+  ["tokens / task", 8, "ascending"],
+  ["steps", 9, "ascending"],
+  ["tool calls ok", 10, "descending"],
 ] as const)("names the order the %s column shows", (name, column, first) => {
   renderPage();
   clickButton("All");
@@ -395,39 +423,6 @@ it.each([
   }
 });
 
-it("keeps future per-role agent index data interactive", () => {
-  const m = leaderboard.models[0]!;
-  window.history.replaceState(null, "", `/?m=${encodeURIComponent(m.id)}`);
-  render(
-    <Root>
-      <LeaderboardContent
-        data={{
-          ...leaderboard,
-          index: {
-            roles: { coder: {}, reviewer: {} },
-            min_n: 5,
-            models: {
-              [m.id]: {
-                low_n: ["tools"],
-                roles: {
-                  coder: { index: 0.8, ci: [0.7, 0.9], coverage: 1 },
-                  reviewer: { index: 0.6 },
-                },
-              },
-            },
-            picks: { coder: { best: m.id } },
-          },
-        }}
-      />
-    </Root>,
-  );
-  const index = () =>
-    within(screen.getByRole("table", { name: "Agent index" }));
-  expect(index().getByText("0.800")).toBeTruthy();
-  clickButton("reviewer");
-  expect(index().getByText("0.600")).toBeTruthy();
-});
-
 // A log plot with only zero or missing values used to loop forever generating
 // ticks from -Infinity. This also exercises the zero lane without paid models.
 describe.each([
@@ -440,53 +435,4 @@ describe.each([
     );
     expect(container.innerHTML).not.toMatch(/NaN|Infinity/);
   });
-});
-
-it("keeps only public aggregate fields in the committed factory snapshot", () => {
-  type Row = NonNullable<Parameters<typeof FactoryOutcomes>[0]["arms"]>[number];
-  for (const row of snapshot as Row[]) {
-    expect(Object.keys(row).sort()).toEqual([
-      "arm",
-      "median_minutes",
-      "median_rounds",
-      "merge_rate",
-      "n",
-      "revert_rate",
-    ]);
-    expect(typeof row.arm).toBe("string");
-    expect(Number.isSafeInteger(row.n) && row.n > 0).toBe(true);
-    for (const median of [row.median_minutes, row.median_rounds]) {
-      expect(median === null || Number.isFinite(median)).toBe(true);
-    }
-    for (const rate of [
-      row.merge_rate,
-      ...(row.revert_rate === null ? [] : [row.revert_rate]),
-    ]) {
-      expect(Object.keys(rate).sort()).toEqual(["high", "low", "value"]);
-      expect(Object.values(rate).every(Number.isFinite)).toBe(true);
-    }
-  }
-});
-
-it("marks small factory samples and shows merge uncertainty", () => {
-  const arm = {
-    arm: "control",
-    merge_rate: { value: 0.5, low: 0.2, high: 0.8 },
-    revert_rate: null,
-    median_minutes: null,
-    median_rounds: 1,
-  };
-  render(
-    <FactoryOutcomes
-      arms={[
-        { ...arm, n: 9 },
-        { ...arm, arm: "trial", n: 10 },
-      ]}
-    />,
-  );
-  expect(screen.getAllByText(/insufficient data/)).toHaveLength(1);
-  expect(screen.getByText("9 · insufficient data")).toBeTruthy();
-  expect(screen.getAllByText("50.0% (20.0%–80.0%)")).toHaveLength(2);
-  const region = screen.getByRole("region", { name: "Factory outcomes" });
-  expect(region.tabIndex).toBe(0);
 });

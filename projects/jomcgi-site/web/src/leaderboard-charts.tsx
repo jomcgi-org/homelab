@@ -2,6 +2,7 @@ import { Fragment, useState } from "react";
 import {
   METRICS,
   cellState,
+  hardRate,
   orderedTasks,
   paretoFrontier,
   plottable,
@@ -12,8 +13,8 @@ import {
 } from "./leaderboard-model";
 import type { MetricKey, Model, Task } from "./leaderboard-model";
 
-export interface ChartProps<T extends Model = Model> {
-  models: T[];
+export interface ChartProps {
+  models: Model[];
   hot: string | null;
   onHover: (id: string | null) => void;
 }
@@ -78,20 +79,6 @@ export function BarChart({
   );
 }
 
-export interface YAxis<T extends Model> {
-  get: (m: T) => number | null | undefined;
-  title: string;
-  axis: string;
-  point: string;
-  corner: string;
-}
-const HARD_Y: YAxis<Model> = {
-  get: METRICS.hard.get,
-  title: "Hard-task pass",
-  axis: "hard-task pass",
-  point: "of hard tasks",
-  corner: "Claude's pass rate, for less",
-};
 const TABS: MetricKey[] = ["cost", "wall", "tokens", "turns"];
 const W = 1040,
   H = 440;
@@ -105,24 +92,17 @@ function niceStep(raw: number) {
 
 // The hub plot geometry, including its log-axis zero lane, Pareto frontier and
 // greedy label placement. Only the rendering syntax and palette have changed.
-export function Scatter<T extends Model>({
-  models,
-  hot,
-  onHover,
-  y = HARD_Y,
-}: ChartProps<T> & { y?: YAxis<T> }) {
+export function Scatter({ models, hot, onHover }: ChartProps) {
   const [metric, setMetric] = useState<MetricKey>("cost");
   const cfg = METRICS[metric];
-  const pts = plottable(models, metric)
-    .filter((m) => y.get(m) != null)
-    .map((m) => ({
-      id: m.id,
-      name: shortName(m),
-      slot: providerSlot(m.id),
-      anchor: m.role === "anchor",
-      x: cfg.get(m) ?? 0,
-      y: y.get(m)!,
-    }));
+  const pts = plottable(models, metric).map((m) => ({
+    id: m.id,
+    name: shortName(m),
+    slot: providerSlot(m.id),
+    anchor: m.role === "anchor",
+    x: cfg.get(m) ?? 0,
+    y: hardRate(m),
+  }));
   const hasZero = cfg.log && pts.some((p) => !(p.x > 0));
   const x0 = M.l + (hasZero ? ZERO_LANE : 0);
   const iw = W - M.r - x0;
@@ -261,9 +241,7 @@ export function Scatter<T extends Model>({
   return (
     <section className="panel scatter">
       <header className="panel-head">
-        <span className="t">
-          {y.title} vs {cfg.label.toLowerCase()}
-        </span>
+        <span className="t">Hard-task pass vs {cfg.label.toLowerCase()}</span>
         <span className="b">top left is best</span>
       </header>
       <div className="panel-body">
@@ -292,19 +270,19 @@ export function Scatter<T extends Model>({
           </span>
           <span>
             <i className="corner" />
-            {y.corner}
+            Claude's pass rate, for less
           </span>
         </p>
         <div
           className="plot"
           role="region"
-          aria-label={`${y.title} chart`}
+          aria-label="Hard-task pass chart"
           tabIndex={0}
         >
           <svg
             viewBox={`0 0 ${W} ${H}`}
             role="img"
-            aria-label={`${y.title} against ${cfg.unit}`}
+            aria-label={`Hard-task pass against ${cfg.unit}`}
             className={hot ? "hovering" : ""}
           >
             {bound && (
@@ -374,7 +352,7 @@ export function Scatter<T extends Model>({
               transform={`translate(14 ${M.t + ih / 2}) rotate(-90)`}
               textAnchor="middle"
             >
-              {y.axis}
+              hard-task pass
             </text>
             {frontier.length > 1 && (
               <polyline
@@ -402,7 +380,7 @@ export function Scatter<T extends Model>({
                   onMouseEnter={() => onHover(p.id)}
                   onMouseLeave={() => onHover(null)}
                 >
-                  <title>{`${p.name}: ${cfg.fmt(p.x)}, ${Math.round(p.y * 100)}% ${y.point}`}</title>
+                  <title>{`${p.name}: ${cfg.fmt(p.x)}, ${Math.round(p.y * 100)}% of hard tasks`}</title>
                   <circle className="hit" cx={xs(p.x)} cy={ys(p.y)} r="12" />
                   {p.anchor ? (
                     <rect
