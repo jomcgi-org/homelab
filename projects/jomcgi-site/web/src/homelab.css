@@ -74,3 +74,22 @@
   container: page / inline-size;
   max-width: 44rem;
 }
+/* The head of a stage: its mark, its word and the count of its projects. */
+.site-main .homelab .homelab-stage {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-block: 0 0.5rem;
+}
+.site-main .homelab ul + .homelab-stage {
+  margin-top: 2.5rem;
+}
+.homelab-stage > span {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+/* The fold of the retired projects stands apart from the last group. */
+.site-main .homelab .homelab-projects > ul + ul {
+  margin-top: 2.5rem;
+}
