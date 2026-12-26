@@ -480,6 +480,9 @@ export function axisLabel(label: string): string {
   const time = labelTime(label);
   return Number.isNaN(time) ? label : day.format(time);
 }
+/** "Week of 2026-11-09" reads "Week of 9 Nov 2026" in a table. */
+export const nameLabel = (label: string) =>
+  label.replace(/\d{4}-\d{2}-\d{2}$/, formatDay);
 /** A generated session id shows its first eight digits; a named one stays. */
 export const sessionLabel = (id: string) =>
   /^session-[a-f0-9]{16,}$/.test(id) ? id.slice(8, 16) : id;

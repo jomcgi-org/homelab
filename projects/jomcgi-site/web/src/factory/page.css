@@ -280,23 +280,35 @@
 .factory .burn-up-plot {
   min-block-size: 230px;
 }
-.factory .burn-up-plot svg text {
+.factory .burn-up-plot svg > :not([data-answer]) text {
   font: 0.875rem var(--font-family-body);
   fill: var(--color-text-secondary);
 }
 .factory .burn-up-plot svg line {
   stroke: var(--color-border);
 }
-.factory .burn-up-plot svg line[pointer-events] {
-  stroke: var(--color-border-emphasized);
-}
-.factory .burn-up-ends circle {
-  fill: var(--color-text-primary);
-  stroke: var(--color-background-body);
-  stroke-width: 2;
-}
-.factory .burn-up-ends [data-series="scope"] {
-  fill: var(--color-border-emphasized);
+.factory .burn-up-plot {
+  [data-mark="point"] {
+    fill: var(--color-text-primary);
+    stroke: var(--color-background-body);
+    stroke-width: 2;
+  }
+  [data-mark="point"][data-role="scope"] {
+    fill: var(--color-border-emphasized);
+  }
+  /* In an answer, a ring and the mark of a line have the colour of that line. */
+  circle[data-role="merged"]:not([data-mark]) {
+    stroke: var(--color-text-primary);
+  }
+  circle[data-role="scope"]:not([data-mark]) {
+    stroke: var(--color-border-emphasized);
+  }
+  [data-answer] [data-role="merged"] {
+    fill: var(--color-text-primary);
+  }
+  [data-answer] [data-role="scope"] {
+    fill: var(--color-border-emphasized);
+  }
 }
 .factory .burn-up-plot .burn-up-ends tspan {
   fill: var(--color-text-primary);
