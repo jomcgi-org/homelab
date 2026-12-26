@@ -118,6 +118,15 @@ py_test(
     deps = ["@pip//pytest"],
 )
 
+py_test(
+    name = "github_source_test",
+    srcs = [
+        "github_source.py",
+        "github_source_test.py",
+    ],
+    deps = ["@pip//pytest"],
+)
+
 py_venv_binary(
     name = "runtime",
     srcs = [
