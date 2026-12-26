@@ -169,6 +169,9 @@
         },
         "updatedAt": {
           "$ref": "#/definitions/time"
+        },
+        "origin": {
+          "enum": ["factory", "session"]
         }
       },
       "required": ["issueKey", "goalId", "title", "state"],

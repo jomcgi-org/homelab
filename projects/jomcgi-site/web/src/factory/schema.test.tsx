@@ -216,3 +216,29 @@ it("accepts a story with or without its index of issues", async () => {
     validate("story", { ...story, issues: [{ ...entry, description: "x" }] }),
   ).toBe(false);
 });
+
+describe("the origin of an entry of the index", () => {
+  const entry = story.recentlyShipped[0]!;
+  const accepts = (...issues: object[]) =>
+    validate("story", { ...story, issues });
+
+  it.each(["factory", "session"])("accepts %s", (origin) => {
+    expect(accepts(entry, { ...entry, origin })).toBe(true);
+    expect(accepts({ ...entry, origin, author: "someone" })).toBe(false);
+    // Only an entry of the index has the field.
+    expect(
+      validate("story", { ...story, recentlyShipped: [{ ...entry, origin }] }),
+    ).toBe(false);
+  });
+  it.each([
+    ["another word", "human"],
+    ["an empty text", ""],
+    ["another case", "Factory"],
+    ["a number", 1],
+    ["null", null],
+    ["a list", ["factory"]],
+    ["a long text", "factory ".repeat(1000)],
+  ])("rejects %s", (_, origin) => {
+    expect(accepts({ ...entry, origin })).toBe(false);
+  });
+});

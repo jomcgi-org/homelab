@@ -278,6 +278,37 @@ it("reads one shipped issue for the overview and none for the work browser when 
   ]);
 });
 
+it.each([
+  ["/factory", "1 of 5 issues shipped"],
+  ["/factory/work", "Work in progress 3"],
+])(
+  "shows the same page at %s when the index names the origin of each issue",
+  async (path, name) => {
+    const text = async (files: Map<string, string>) => {
+      window.history.replaceState(null, "", path);
+      const fetch = mockFiles(files);
+      const { container, unmount } = render(<App />);
+      await screen.findByRole("heading", { level: 1, name });
+      const shown = container.textContent;
+      const reads = fetch.mock.calls.length;
+      unmount();
+      return { shown, reads };
+    };
+    const plain = await text(await indexedFiles());
+    expect(plain.shown).toContain("Open a saved reading list");
+    const named = await text(
+      await indexedFiles((entries) =>
+        entries.map((entry, i) => ({
+          ...(entry as object),
+          origin: i % 2 ? "session" : "factory",
+        })),
+      ),
+    );
+    // A story that the reader rejects has no index, and costs more reads.
+    expect(named).toEqual(plain);
+  },
+);
+
 it("preserves the destination scroll position while its transcript loads", async () => {
   const files = fixtureFiles();
   const fetch = mockFiles(files);

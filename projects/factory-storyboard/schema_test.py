@@ -185,6 +185,29 @@ def test_story_index_of_issues_is_optional_and_closed():
     )
 
 
+@pytest.mark.parametrize("origin", ["factory", "session"])
+def test_an_index_entry_can_name_its_origin(origin):
+    story = read(MANIFEST["story"])
+    summary = story["recentlyShipped"][0]
+    entry = {**summary, "origin": origin}
+    validator("story").validate({**story, "issues": [summary, entry]})
+    assert not validator("story").is_valid(
+        {**story, "issues": [{**entry, "author": "someone"}]}
+    )
+    # Only an entry of the index has the field.
+    assert not validator("story").is_valid({**story, "recentlyShipped": [entry]})
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["human", "", "Factory", 1, None, ["factory"], "factory " * 1000],
+)
+def test_an_index_entry_has_no_other_origin(origin):
+    story = read(MANIFEST["story"])
+    entry = {**story["recentlyShipped"][0], "origin": origin}
+    assert not validator("story").is_valid({**story, "issues": [entry]})
+
+
 def test_story_accepts_delivery_metrics():
     story = read(MANIFEST["story"])
     story["stats"].update(
