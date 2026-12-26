@@ -161,8 +161,8 @@ attempt and its journal, so the text stays published.
 
 The connector store holds no issue labels. On each cycle the publisher reads
 the labels from itsaplan and skips a private or security issue before any
-connector read. An issue that gets one of these labels leaves the public story
-in the first step of the next cycle ([steps](#withdraw-a-published-issue)).
+connector read. If the [first step](#withdraw-a-published-issue) of the next
+cycle succeeds, it removes newly labelled issues from the public story.
 
 The publisher redacts e-mail addresses and the project's assignee IDs. One
 gitleaks run then scans every turn, title and description on its own. A
@@ -345,15 +345,20 @@ the other sources ([flow](ARCHITECTURE.md#withdrawal)). If the rule now
 withholds a listed issue, the step removes it and its sessions. The withdrawal
 can take effect even if the rest of the cycle fails.
 
-During withdrawal, an issue without a connector merge also leaves if it shows
-a [pull request](#github-pull-requests) that names a withheld issue. If GitHub
-facts are unavailable, the step drops any such issue that shows a pull request.
-If all listed issues still qualify, the step reads only the manifest from the
-bucket. The next good cycle checks pull requests for withheld keys outside
-the manifest.
+During withdrawal, the step also removes an issue if a
+[pull request](#github-pull-requests) it shows names a withheld issue.
+Without GitHub facts, it removes every issue that shows a pull request.
+Both rules exempt an issue only if the merge time chart lists it and the
+timeline and review chart confirm every pull request as merged.
 
-Until then, the reduced story keeps the numbers and `generatedAt` of the last
-good cycle. It has the fixed headline and no generated prose.
+If all listed issues still qualify, the step reads only the manifest from the
+bucket. The next full publication checks pull requests for withheld keys
+outside the manifest.
+
+The reduced story keeps the previous `generatedAt` and the remaining numbers.
+The step drops points from totals if their labels name an issue, a pull
+request or a withdrawn session. It replaces generated prose with the fixed
+headline. Check the text of retained issues separately for references.
 
 1. Record the affected issue key, its session IDs and the old object paths
    from the mirror, preview and production manifests. Include previous
@@ -365,12 +370,12 @@ good cycle. It has the fixed headline and no generated prose.
 3. Fetch `https://factory-data.jomcgi.dev/manifest.json`. Record its
    `generatedAt`. Check that the issue key and its session IDs have
    disappeared from the indexes and from the story. Check all current
-   references against the inventory. The absent key is the proof. While the
-   Job fails, `generatedAt` keeps the time of the last good cycle. When that
-   time is more than 10 minutes old,
-   `node projects/factory-storyboard/verify-rollout.mjs --mirror-only` fails
-   on the age of the manifest. That failure says nothing about the
-   withdrawal. Run the command after the next good cycle.
+   references against the inventory. If full publication fails before the
+   manifest write, the old `generatedAt` stays. If it fails after the write,
+   the new `generatedAt` stays. Verify removal by the missing references.
+   The [rollout verifier](./verify-rollout.mjs) can fail when the mirror is
+   over 25 hours old or a token series is empty. Neither failure tells
+   you whether the issue left. Continue the content checks on both sites.
 4. After the mirror check, sync each site that served the affected snapshot.
    The Argo CD Applications are `jomcgi-site-dev` for preview and
    `jomcgi-site-prod` for production. Wait for each deployment and its site
@@ -380,6 +385,8 @@ good cycle. It has the fixed headline and no generated prose.
    at least the mirror timestamp from step 3. Both stories can have the same
    time, so check for the absent key on each site. Run
    `node projects/factory-storyboard/verify-rollout.mjs` to check the objects.
+   If age or an empty token series stops the check, repeat it after the next
+   full publication.
 5. Check the old keys separately. The publisher normally expires unreachable
    Garage objects in two passes. The commit that drops a payload marks it before
    it writes the manifest. A later commit deletes the payload when the mark is

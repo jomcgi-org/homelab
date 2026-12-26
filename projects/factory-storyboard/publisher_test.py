@@ -350,11 +350,11 @@ class Bucket:
             issue["key"] = name
             issue["timeline"] = [{"kind": "session", "sessionId": f"s{name[1:]}"}]
         story = {
-            "records": sorted(texts),
+            "issues": [{"issueKey": key} for key in sorted(records["i"])],
             "narrative": [],
             "goals": [],
-            "stats": {},
-            "charts": {"issueToMergeHours": []},
+            "stats": {"records": {"value": len(texts)}},
+            "charts": {"issueToMergeHours": [], "reviewRounds": []},
         }
         publish(self, "b", self.now, story, *records.values(), no_scan)
         return self.writes
