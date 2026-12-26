@@ -226,6 +226,9 @@ buckets:
       itemPath: vaults/k8s-homelab/items/factory-r2-public-mirror
       # schedule: "* * * * *"
       # suspend: true  # Stage the mirror while verifying its destination.
+      # copyKeys:  # Root keys that another bucket of this chart holds.
+      #   - {bucket: factory-health, key: health.json}
+      # copyKeysSchedule: "* * * * *"  # Copy them in a CronJob of their own.
       # sources:  # Garage buckets of other charts, each under its own prefix.
       #   - {bucket: stars-forecast, r2Prefix: stars-forecast, manifestName: latest.json, suspend: true}
 ```
@@ -395,6 +398,30 @@ other than the manifest. The mirror gets a separate read-only Garage key for
 each named bucket. The listings, the copy and the delete leave these keys
 out. After the manifest step, each key is copied from its bucket with the
 manifest's 60-second cache, or removed from R2 when its bucket lacks it.
+
+`public.copyKeysSchedule` moves this step to a CronJob of its own, so the
+root mirror can run less often than the copied keys change. It takes a cron
+schedule and requires `copyKeys`.
+
+```mermaid
+flowchart LR
+  root["root mirror, on schedule"] -->|"everything but the copyKeys"| r2[("R2 bucket")]
+  bucket[("mirrored Garage bucket")] -->|read| root
+  keys[("copyKeys Garage buckets")] -->|read| copy["copy-keys mirror, on copyKeysSchedule"]
+  copy -->|"the copyKeys only"| r2
+```
+
+- The CronJob is `RELEASE-copy-keys-mirror`. The name leaves out the bucket,
+  because admission policy names must fit in 63 characters. Thus one bucket of
+  a release can set `copyKeysSchedule`, and no source can use the prefix
+  `copy-keys`.
+- It gets its own ServiceAccount, OnePasswordItem, admission guard and network
+  policy. `public.suspend` stops it together with the root mirror.
+- It holds the read-only Garage keys of the `copyKeys` buckets, and no key of
+  the mirrored bucket. The root mirror then holds only the key of the mirrored
+  bucket, and still leaves the `copyKeys` out.
+- It never lists R2, because a listing is a Class A operation. A run without a
+  change sends one HEAD and one GET for each key, which are Class B.
 
 The publisher must write each immutable payload before the manifest that
 names it. The payload key holds a digest of the bytes, or the publisher uploads

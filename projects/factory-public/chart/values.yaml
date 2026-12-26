@@ -7,8 +7,16 @@ buckets:
       suspend: false
       r2Bucket: factory-public
       itemPath: vaults/k8s-homelab/items/factory-r2-public-mirror
-      # The mirror copies only this key from factory-health, with a 60-second
-      # cache (HOME-260). The sync leaves it out.
+      # Daily, after the storyboard publisher's 05:17 UTC run and its 15-minute
+      # deadline (05:32 UTC): each run lists all of R2 factory-public, and a
+      # listing is a Class A operation (HOME-2563).
+      schedule: "40 5 * * *"
+      # The copyKeys have their own CronJob, which runs every minute:
+      # FactoryHealthStale fires when health.json is 10 minutes old, and the
+      # Scotland connector needs fresh warnings. It lists nothing in R2.
+      copyKeysSchedule: "* * * * *"
+      # Only these keys leave their buckets, with a 60-second cache
+      # (HOME-260). The root mirror leaves them out.
       copyKeys:
         - {bucket: factory-health, key: health.json}
         # Met Office warnings that the scotland-connector warnings job writes

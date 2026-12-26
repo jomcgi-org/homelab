@@ -11,7 +11,10 @@ the same value; library_test checks that the two agree. */}}
 900
 {{- end -}}
 
-{{- define "factory-library.mirrorScript" -}}
+{{/* The start of each mirror script: the endpoint guard and two helpers.
+.exact and the two templates below are for the script that lists nothing in R2.
+A listing is a Class A operation, and that script runs every minute. */}}
+{{- define "factory-library.mirrorScriptHead" -}}
 set -eu
 # Never log credentials or load a config file from the image.
 case "$RCLONE_CONFIG_R2_ENDPOINT" in
@@ -25,8 +28,48 @@ trap 'rm -rf "$scratch"' EXIT
 # Class B operation and a write a Class A one, which costs ten times more, and
 # most runs find the same bytes. A missing object or a failed read means "no".
 unchanged() {
+{{- if .exact }}
+  # rclone cat lists the bucket, also for one object. With these two flags it
+  # sends one HEAD and one GET, and both are Class B operations.
+  printf '%s\n' "${1##*/}" > "$scratch/name"
+  run cat "${1%/*}" --files-from-raw "$scratch/name" --no-traverse > "$scratch/live" 2>/dev/null && cmp -s "$scratch/live" "$2"
+{{- else }}
   run cat "$1" > "$scratch/live" 2>/dev/null && cmp -s "$scratch/live" "$2"
+{{- end }}
 }
+{{- end -}}
+
+{{/* Copy each key of .copyKeys to .dest, or remove it there when its bucket
+lacks it. With .exact, the removal lists nothing in R2. */}}
+{{- define "factory-library.mirrorCopyKeys" -}}
+{{- range .copyKeys }}
+# Writers replace these keys in place, so they get the manifest's short cache.
+key=$(run lsf "{{ .remote }}:{{ .bucket }}" --files-only --max-depth 1 --include /{{ .key }})
+if [ "$key" = {{ .key }} ]; then
+  run cat "{{ .remote }}:{{ .bucket }}/{{ .key }}" > "$scratch/{{ .key }}"
+  if ! unchanged "{{ $.dest }}/{{ .key }}" "$scratch/{{ .key }}"; then
+    run copyto "$scratch/{{ .key }}" "{{ $.dest }}/{{ .key }}" \
+      --ignore-times --header-upload "Cache-Control: public, max-age=60"
+  fi
+else
+{{- if $.exact }}
+  # Exit code 4 means that R2 does not hold the key.
+  run deletefile "{{ $.dest }}/{{ .key }}" || [ $? -eq 4 ]
+{{- else }}
+  run delete "{{ $.dest }}" --include /{{ .key }}
+{{- end }}
+fi
+{{- end }}
+{{- end -}}
+
+{{/* The script of the CronJob that public.copyKeysSchedule adds. */}}
+{{- define "factory-library.copyKeysScript" -}}
+{{ include "factory-library.mirrorScriptHead" (dict "exact" true) }}
+{{- include "factory-library.mirrorCopyKeys" (dict "copyKeys" .copyKeys "dest" .dest "exact" true) }}
+{{- end -}}
+
+{{- define "factory-library.mirrorScript" -}}
+{{ include "factory-library.mirrorScriptHead" . }}
 {{- if .prefix }}
 # Every write and delete below stays under prefix {{ .prefix }}/ of the R2 bucket.
 {{- end }}
@@ -139,18 +182,8 @@ else
   # No listing includes this key, so remove it separately when Garage lacks it.
   run delete "{{ .dest }}" --include /{{ .manifestName }}
 fi
-{{- range .copyKeys }}
-# Writers replace these keys in place, so they get the manifest's short cache.
-key=$(run lsf "{{ .remote }}:{{ .bucket }}" --files-only --max-depth 1 --include /{{ .key }})
-if [ "$key" = {{ .key }} ]; then
-  run cat "{{ .remote }}:{{ .bucket }}/{{ .key }}" > "$scratch/{{ .key }}"
-  if ! unchanged "{{ $.dest }}/{{ .key }}" "$scratch/{{ .key }}"; then
-    run copyto "$scratch/{{ .key }}" "{{ $.dest }}/{{ .key }}" \
-      --ignore-times --header-upload "Cache-Control: public, max-age=60"
-  fi
-else
-  run delete "{{ $.dest }}" --include /{{ .key }}
-fi
+{{- if not .copyKeysSplit }}
+{{- include "factory-library.mirrorCopyKeys" (dict "copyKeys" .copyKeys "dest" .dest) }}
 {{- end }}
 # 3. Only now delete the R2 payloads that neither Garage listing holds. Both
 # listings hold every object that the published manifest names, also when the
@@ -170,7 +203,7 @@ fi
 
 {{- define "factory-library.mirror" -}}
 {{- $public := .public | default dict -}}
-{{- include "factory-library.keys" (dict "path" "public bucket" "value" $public "allowed" (list "r2Bucket" "schedule" "itemPath" "image" "suspend" "manifestName" "copyKeys" "sources")) -}}
+{{- include "factory-library.keys" (dict "path" "public bucket" "value" $public "allowed" (list "r2Bucket" "schedule" "itemPath" "image" "suspend" "manifestName" "copyKeys" "copyKeysSchedule" "sources")) -}}
 {{- if and (hasKey $public "suspend") (not (kindIs "bool" $public.suspend)) -}}{{- fail "factory-library: public.suspend must be a boolean" -}}{{- end -}}
 {{- $manifest := get $public "manifestName" | default "manifest.json" -}}
 {{- if not (has $manifest (list "manifest.json" "latest.json")) -}}{{- fail "factory-library: public.manifestName must be manifest.json or latest.json" -}}{{- end -}}
@@ -178,6 +211,11 @@ fi
 {{- $copySecrets := dict -}}
 {{- $copyKeys := $public.copyKeys | default (list) -}}
 {{- if not (kindIs "slice" $copyKeys) -}}{{- fail "factory-library: public.copyKeys must be a list" -}}{{- end -}}
+{{- $split := hasKey $public "copyKeysSchedule" -}}
+{{- if $split -}}
+{{- if or (not (kindIs "string" $public.copyKeysSchedule)) (not (trim (toString $public.copyKeysSchedule))) -}}{{- fail "factory-library: public.copyKeysSchedule must be a non-empty string" -}}{{- end -}}
+{{- if not $copyKeys -}}{{- fail "factory-library: public.copyKeysSchedule requires public.copyKeys" -}}{{- end -}}
+{{- end -}}
 {{- $buckets := list -}}
 {{- range .root.Values.buckets -}}{{- $buckets = append $buckets .name -}}{{- end -}}
 {{- $seenKeys := dict -}}
@@ -232,7 +270,11 @@ is one path segment, so a source cannot reach above or beside it. */}}
 {{- include "factory-library.keys" (dict "path" "mirror image" "value" $image "allowed" (list "repository" "digest")) -}}
 {{- if ne $image.repository "docker.io/rclone/rclone" -}}{{- fail "factory-library: mirror image.repository must be docker.io/rclone/rclone" -}}{{- end -}}
 {{/* The root sync excludes every source prefix, so it never deletes their objects. */}}
-{{ include "factory-library.mirrorJob" (dict "root" .root "name" (printf "%s-mirror" .base) "bucket" .bucket "r2Bucket" $r2Bucket "prefix" "" "excludePrefixes" $prefixes "itemPath" $path "image" $image "manifestName" $manifest "copy" $copy "copySecrets" $copySecrets "schedule" $public.schedule "suspend" $public.suspend) }}
+{{ include "factory-library.mirrorJob" (dict "root" .root "name" (printf "%s-mirror" .base) "bucket" .bucket "r2Bucket" $r2Bucket "prefix" "" "excludePrefixes" $prefixes "itemPath" $path "image" $image "manifestName" $manifest "copy" $copy "copySecrets" (ternary (dict) $copySecrets $split) "copyKeysSplit" $split "schedule" $public.schedule "suspend" $public.suspend) }}
+{{- if $split }}
+{{/* This job reads only the copyKeys buckets, never the mirrored bucket. */}}
+{{ include "factory-library.mirrorJob" (dict "root" .root "name" (include "factory-library.copyKeysMirrorName" .root) "copyOnly" true "r2Bucket" $r2Bucket "itemPath" $path "image" $image "copy" $copy "copySecrets" $copySecrets "schedule" $public.copyKeysSchedule "suspend" $public.suspend) }}
+{{- end }}
 {{- range $source := $sources }}
 {{- $copy := list -}}
 {{- with $source.shortCacheKey -}}
@@ -245,8 +287,15 @@ is one path segment, so a source cannot reach above or beside it. */}}
 {{- end }}
 {{- end -}}
 
+{{/* The release name keeps the admission policy names within 63 characters,
+which a name with the bucket would exceed in release factory-public. */}}
+{{- define "factory-library.copyKeysMirrorName" -}}
+{{ .Release.Name }}-copy-keys-mirror
+{{- end -}}
+
 {{/* One CronJob with its own read-only Garage key, R2 Secret and admission
-guard. Its R2 writes go to the bucket root, or only under .prefix. */}}
+guard. Its R2 writes go to the bucket root, or only under .prefix. With
+.copyOnly it has no .bucket: it copies the .copy keys and nothing else. */}}
 {{- define "factory-library.mirrorJob" -}}
 {{- if and (not .itemPath) (not .suspend) -}}{{- fail "factory-library: public.itemPath is required for an active mirror" -}}{{- end -}}
 {{- $name := .name -}}
@@ -255,17 +304,29 @@ guard. Its R2 writes go to the bucket root, or only under .prefix. */}}
 {{- include "factory-library.name" $name -}}
 {{- include "factory-library.name" $r2Secret -}}
 {{- if hasKey (.root.Values.workloads | default dict) $name -}}{{- fail (printf "factory-library: reserved mirror workload name %s" $name) -}}{{- end -}}
-{{- range $secret := list $r2Secret $garageSecret -}}
+{{- $secrets := list $r2Secret -}}
+{{- if .copyOnly -}}
+{{- range $from, $_ := .copySecrets -}}{{- $secrets = append $secrets (printf "%s-%s-s3" $name $from) -}}{{- end -}}
+{{- else -}}
+{{- $secrets = append $secrets $garageSecret -}}
+{{- end -}}
+{{- range $secret := $secrets -}}
 {{- if hasKey ($.root.Values.secrets | default dict) $secret -}}{{- fail (printf "factory-library: reserved mirror secret name %s" $secret) -}}{{- end -}}
 {{- end -}}
 {{- $dest := "R2:$R2_BUCKET" -}}
 {{- if .prefix -}}{{- $dest = printf "R2:$R2_BUCKET/%s" .prefix -}}{{- end -}}
 {{- $env := list -}}
-{{- range $key, $value := dict "GARAGE_BUCKET" .bucket "R2_BUCKET" .r2Bucket "R2_HOST" (include "factory-library.r2Host" .) "RCLONE_CONFIG_GARAGE_TYPE" "s3" "RCLONE_CONFIG_GARAGE_PROVIDER" "Other" "RCLONE_CONFIG_GARAGE_FORCE_PATH_STYLE" "true" "RCLONE_CONFIG_R2_TYPE" "s3" "RCLONE_CONFIG_R2_PROVIDER" "Cloudflare" "RCLONE_CONFIG_R2_REGION" "auto" "RCLONE_CONFIG_R2_FORCE_PATH_STYLE" "true" -}}
+{{- $plain := dict "R2_BUCKET" .r2Bucket "R2_HOST" (include "factory-library.r2Host" .) "RCLONE_CONFIG_R2_TYPE" "s3" "RCLONE_CONFIG_R2_PROVIDER" "Cloudflare" "RCLONE_CONFIG_R2_REGION" "auto" "RCLONE_CONFIG_R2_FORCE_PATH_STYLE" "true" -}}
+{{- if not .copyOnly -}}
+{{- $plain = merge $plain (dict "GARAGE_BUCKET" .bucket "RCLONE_CONFIG_GARAGE_TYPE" "s3" "RCLONE_CONFIG_GARAGE_PROVIDER" "Other" "RCLONE_CONFIG_GARAGE_FORCE_PATH_STYLE" "true") -}}
+{{- end -}}
+{{- range $key, $value := $plain -}}
 {{- $env = append $env (dict "name" $key "value" $value) -}}
 {{- end -}}
+{{- if not .copyOnly -}}
 {{- range $key, $field := dict "ACCESS_KEY_ID" "AWS_ACCESS_KEY_ID" "SECRET_ACCESS_KEY" "AWS_SECRET_ACCESS_KEY" "ENDPOINT" "AWS_ENDPOINT_URL" "REGION" "AWS_REGION" -}}
 {{- $env = append $env (dict "name" (printf "RCLONE_CONFIG_GARAGE_%s" $key) "valueFrom" (dict "secretKeyRef" (dict "name" $garageSecret "key" $field))) -}}
+{{- end -}}
 {{- end -}}
 {{- range $from, $remote := .copySecrets -}}
 {{- $copySecret := printf "%s-%s-s3" $name $from -}}
@@ -279,8 +340,16 @@ guard. Its R2 writes go to the bucket root, or only under .prefix. */}}
 {{- range $key, $field := dict "ACCESS_KEY_ID" "access-key-id" "SECRET_ACCESS_KEY" "secret-access-key" "ENDPOINT" "s3-api-endpoint" -}}
 {{- $env = append $env (dict "name" (printf "RCLONE_CONFIG_R2_%s" $key) "valueFrom" (dict "secretKeyRef" (dict "name" $r2Secret "key" $field))) -}}
 {{- end -}}
-{{- $workload := dict "kind" "CronJob" "schedule" (.schedule | default "* * * * *") "concurrencyPolicy" "Forbid" "backoffLimit" 1 "image" .image "containerName" "mirror" "resources" (dict "requests" (dict "cpu" "10m" "memory" "64Mi") "limits" (dict "memory" "256Mi")) "command" (list "/bin/sh" "-c" (include "factory-library.mirrorScript" (dict "manifestName" .manifestName "copyKeys" .copy "dest" $dest "prefix" .prefix "excludePrefixes" .excludePrefixes "retainPrevious" .retainPrevious "repairCacheKey" .repairCacheKey))) "env" $env "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "64Mi")) "network" (dict "egress" (list (dict "peer" "garage" "port" 3900) (dict "peer" "r2-s3" "fqdn" (include "factory-library.r2Host" .) "port" 443))) -}}
+{{- $script := "" -}}
+{{- if .copyOnly -}}
+{{- $script = include "factory-library.copyKeysScript" (dict "copyKeys" .copy "dest" $dest) -}}
+{{- else -}}
+{{- $script = include "factory-library.mirrorScript" (dict "manifestName" .manifestName "copyKeys" .copy "copyKeysSplit" .copyKeysSplit "dest" $dest "prefix" .prefix "excludePrefixes" .excludePrefixes "retainPrevious" .retainPrevious "repairCacheKey" .repairCacheKey) -}}
+{{- end -}}
+{{- $workload := dict "kind" "CronJob" "schedule" (.schedule | default "* * * * *") "concurrencyPolicy" "Forbid" "backoffLimit" 1 "image" .image "containerName" "mirror" "resources" (dict "requests" (dict "cpu" "10m" "memory" "64Mi") "limits" (dict "memory" "256Mi")) "command" (list "/bin/sh" "-c" $script) "env" $env "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "64Mi")) "network" (dict "egress" (list (dict "peer" "garage" "port" 3900) (dict "peer" "r2-s3" "fqdn" (include "factory-library.r2Host" .) "port" 443))) -}}
+{{- if not .copyOnly }}
 {{ include "factory-library.bucketSecret" (dict "root" .root "name" $garageSecret "bucket" .bucket "access" "read") }}
+{{- end }}
 {{- range $from, $remote := .copySecrets }}
 {{ include "factory-library.bucketSecret" (dict "root" $.root "name" (printf "%s-%s-s3" $name $from) "bucket" $from "access" "read") }}
 {{- end }}

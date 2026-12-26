@@ -1207,6 +1207,350 @@ def test_copy_keys_are_unique(chart):
     assert "copyKeys" in result.stderr
 
 
+COPY_JOB = "consumer-copy-keys-mirror"
+
+
+def split_config():
+    """Two copied keys from two buckets, on their own schedule."""
+    config = copy_config()
+    public = config["buckets"][0]["public"]
+    public["schedule"] = "30 5 * * *"
+    public["copyKeysSchedule"] = "* * * * *"
+    public["copyKeys"].append({"bucket": "weather-warnings", "key": "warnings.json"})
+    config["buckets"].append({"name": "weather-warnings", "access": "read"})
+    return config
+
+
+def secret_names(container):
+    return {
+        var["valueFrom"]["secretKeyRef"]["name"]
+        for var in container["env"]
+        if "valueFrom" in var
+    }
+
+
+def test_copy_keys_schedule_moves_the_copy_to_its_own_job(chart):
+    config = split_config()
+    split = objects(render(chart, config))
+    public = config["buckets"][0]["public"]
+    del public["copyKeysSchedule"]
+    inline = objects(render(chart, config))
+    root = "consumer-factory-public-mirror"
+
+    # Besides the moved claims and the new job, only the root job changes.
+    claims = {
+        d["data"]["secretName"]: (d["data"]["bucket"], d["data"]["access"])
+        for d in split.values()
+        if d["kind"] == "ConfigMap"
+    }
+    assert claims == {
+        "consumer-factory-public-s3": ("factory-public", "write"),
+        f"{root}-s3": ("factory-public", "read"),
+        "consumer-factory-health-s3": ("factory-health", "write"),
+        "consumer-weather-warnings-s3": ("weather-warnings", "read"),
+        f"{COPY_JOB}-factory-health-s3": ("factory-health", "read"),
+        f"{COPY_JOB}-weather-warnings-s3": ("weather-warnings", "read"),
+    }
+    changed = {
+        name
+        for name in split.keys() | inline.keys()
+        if split.get(name) != inline.get(name)
+    }
+    claim_kinds = ("Secret", "Role", "RoleBinding")
+    buckets = ("factory-health", "weather-warnings")
+    policies = [
+        f"{kind}/test-{COPY_JOB}-r2{suffix}"
+        for kind in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding")
+        for suffix in ("", "-jobs", "-cronjobs")
+    ]
+    assert {name for name in changed if not name.startswith("ConfigMap/")} == {
+        f"CronJob/{root}",
+        *(
+            f"{k}/{j}-{b}-s3"
+            for k in claim_kinds
+            for j in (root, COPY_JOB)
+            for b in buckets
+        ),
+        f"CronJob/{COPY_JOB}",
+        f"ServiceAccount/{COPY_JOB}",
+        f"CiliumNetworkPolicy/{COPY_JOB}",
+        f"OnePasswordItem/{COPY_JOB}-r2",
+        *policies,
+    }
+
+    # The root job holds no claim on a copyKeys bucket.
+    job = split[f"CronJob/{root}"]["spec"]
+    assert (job["schedule"], job["suspend"]) == ("30 5 * * *", False)
+    container = mirror_container(split)
+    assert secret_names(container) == {f"{root}-s3", f"{root}-r2"}
+    assert "SRC" not in json.dumps(container)
+
+    # The copy job holds no claim on the mirrored bucket.
+    job = split[f"CronJob/{COPY_JOB}"]["spec"]
+    assert (job["schedule"], job["suspend"]) == ("* * * * *", False)
+    assert job["concurrencyPolicy"] == "Forbid"
+    assert job["jobTemplate"]["spec"]["activeDeadlineSeconds"] == readme_deadline()
+    pod = job["jobTemplate"]["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == COPY_JOB
+    assert pod["automountServiceAccountToken"] is False
+    account = split[f"ServiceAccount/{COPY_JOB}"]
+    assert account["automountServiceAccountToken"] is False
+    container = mirror_container(split, COPY_JOB)
+    assert secret_names(container) == {
+        f"{COPY_JOB}-r2",
+        f"{COPY_JOB}-factory-health-s3",
+        f"{COPY_JOB}-weather-warnings-s3",
+    }
+    assert "GARAGE" not in json.dumps(container)
+    assert container["image"] == mirror_container(split)["image"]
+    item = split[f"OnePasswordItem/{COPY_JOB}-r2"]["spec"]
+    assert item == split[f"OnePasswordItem/{root}-r2"]["spec"]
+    # Garage, R2 and DNS: the same egress as the root mirror.
+    policy = split[f"CiliumNetworkPolicy/{COPY_JOB}"]["spec"]
+    assert policy.pop("endpointSelector") == {
+        "matchLabels": {"app.kubernetes.io/name": COPY_JOB}
+    }
+    other = split[f"CiliumNetworkPolicy/{root}"]["spec"]
+    del other["endpointSelector"]
+    assert policy == other
+    assert [rule["toPorts"][0]["ports"][0]["port"] for rule in policy["egress"]] == [
+        "3900",
+        "443",
+        "53",
+    ]
+    for name in policies[:3]:
+        spec = split[name]["spec"]
+        assert f'"{COPY_JOB}"' in spec["validations"][0]["expression"]
+        [uses] = [v for v in spec["variables"] if v["name"] == "usesSecret"]
+        assert f'"{COPY_JOB}-r2"' in uses["expression"]
+
+
+def test_copy_keys_job_stops_with_the_root_mirror(chart):
+    config = split_config()
+    public = config["buckets"][0]["public"]
+    public["suspend"] = True
+    del public["itemPath"]
+    docs = objects(render(chart, config))
+    assert docs[f"CronJob/{COPY_JOB}"]["spec"]["suspend"] is True
+    assert f"OnePasswordItem/{COPY_JOB}-r2" not in docs
+
+
+@pytest.mark.parametrize("schedule", ["", "  ", None, 5, True, ["* * * * *"]])
+def test_copy_keys_schedule_is_a_non_empty_string(chart, schedule):
+    config = split_config()
+    config["buckets"][0]["public"]["copyKeysSchedule"] = schedule
+    result = render(chart, config)
+    assert result.returncode != 0
+    assert "public.copyKeysSchedule must be a non-empty string" in result.stderr
+
+
+@pytest.mark.parametrize("keys", [None, []])
+def test_copy_keys_schedule_requires_copy_keys(chart, keys):
+    config = split_config()
+    config["buckets"][0]["public"]["copyKeys"] = keys
+    result = render(chart, config)
+    assert result.returncode != 0
+    assert "public.copyKeysSchedule requires public.copyKeys" in result.stderr
+
+
+@pytest.mark.parametrize("secret", [f"{COPY_JOB}-r2", f"{COPY_JOB}-factory-health-s3"])
+def test_copy_keys_job_secret_names_are_reserved(chart, secret):
+    config = split_config()
+    config["secrets"] = {
+        secret: {
+            "workload": "app",
+            "onePassword": {"itemPath": config["buckets"][0]["public"]["itemPath"]},
+        }
+    }
+    result = render(chart, config)
+    assert result.returncode != 0
+    assert f"reserved mirror secret name {secret}" in result.stderr
+
+
+def test_copy_keys_job_name_is_reserved(chart):
+    config = split_config()
+    config["workloads"][COPY_JOB] = {"resources": copy.deepcopy(RESOURCES)}
+    result = render(chart, config)
+    assert result.returncode != 0
+    assert f"reserved mirror workload name {COPY_JOB}" in result.stderr
+
+
+def test_copy_keys_job_name_occurs_once_in_a_release(chart):
+    # A source with this prefix would get the same CronJob name.
+    config = split_config()
+    config["buckets"][0]["public"]["sources"] = [
+        {"bucket": "data", "r2Prefix": "copy-keys"}
+    ]
+    result = render(chart, config)
+    assert result.returncode != 0
+    assert f"bucket Secret name collision {COPY_JOB}-r2" in result.stderr
+    # So would a second mirrored bucket with its own copyKeysSchedule.
+    config = split_config()
+    second = copy.deepcopy(config["buckets"][0])
+    second["name"] = second["public"]["r2Bucket"] = "second"
+    config["buckets"].append(second)
+    result = render(chart, config)
+    assert result.returncode != 0
+    assert f"bucket Secret name collision {COPY_JOB}-r2" in result.stderr
+
+
+class SplitMirror:
+    """The two jobs of split_config over directory-backed remotes."""
+
+    def __init__(self, chart, tmp_path):
+        self.docs = objects(render(chart, split_config()))
+        self.tmp = tmp_path
+        self.garage, self.r2 = tmp_path / "garage", tmp_path / "r2/factory-public"
+        for bucket in ("factory-public", "factory-health", "weather-warnings"):
+            (self.garage / bucket).mkdir(parents=True)
+        self.r2.mkdir(parents=True)
+        self.path = fake_rclone(tmp_path)
+
+    def run(self, name):
+        container = mirror_container(self.docs, name)
+        state = Path(tempfile.mkdtemp(dir=self.tmp))
+        env = {
+            **os.environ,
+            **{var["name"]: var["value"] for var in container["env"] if "value" in var},
+            "FAKE_STATE": str(state),
+            "PATH": self.path + os.pathsep + os.environ["PATH"],
+        }
+        remotes = {"R2": str(self.r2.parent)}
+        # Only the remotes that the container configures exist.
+        for remote in ("GARAGE", "SRC0", "SRC1"):
+            if f"RCLONE_CONFIG_{remote}_TYPE" in env:
+                remotes[remote] = str(self.garage)
+        env["FAKE_REMOTES"] = json.dumps(remotes)
+        env["RCLONE_CONFIG_R2_ENDPOINT"] = "https://" + env["R2_HOST"]
+        result = subprocess.run(container["command"], env=env, capture_output=True)
+        assert result.returncode == 0, result.stderr
+        log = state / "calls.jsonl"
+        calls = [json.loads(line)[3:] for line in log.read_text().splitlines()]
+        headers = state / "headers.json"
+        return calls, json.loads(headers.read_text()) if headers.exists() else {}
+
+    def stored(self):
+        return {p.name: p.read_text() for p in self.r2.iterdir()}
+
+
+def test_copy_keys_job_copies_only_its_keys_and_lists_nothing_in_r2(chart, tmp_path):
+    mirror = SplitMirror(chart, tmp_path)
+    health = mirror.garage / "factory-health/health.json"
+    warnings = mirror.garage / "weather-warnings/warnings.json"
+    health.write_text("1")
+    warnings.write_text("w")
+    (mirror.garage / "factory-health/private.json").write_text("{}")
+    (mirror.garage / "factory-public/new.json").write_text("{}")
+    (mirror.r2 / "keep.json").write_text("{}")
+    short = ["Cache-Control: public, max-age=60"]
+
+    def copy_run():
+        calls, headers = mirror.run(COPY_JOB)
+        for call in calls:
+            paths = [arg for arg in call if arg.startswith("R2:")]
+            if not paths:
+                continue
+            # rclone lists the bucket for each other command, and for a cat
+            # without these flags (checked with rclone 1.76.0).
+            assert call[0] in ("cat", "copyto", "deletefile"), call
+            if call[0] == "cat":
+                assert paths == ["R2:factory-public"]
+                assert "--files-from-raw" in call and "--no-traverse" in call
+            else:
+                assert paths[0] in (
+                    "R2:factory-public/health.json",
+                    "R2:factory-public/warnings.json",
+                )
+        return {Path(target).name: value for target, value in headers.items()}
+
+    assert copy_run() == {"health.json": short, "warnings.json": short}
+    assert mirror.stored() == {
+        "health.json": "1",
+        "warnings.json": "w",
+        "keep.json": "{}",
+    }
+    # R2 already holds the same bytes: no write.
+    assert copy_run() == {}
+    health.write_text("2")
+    assert copy_run() == {"health.json": short}
+    # The writer removes its key: R2 loses it, and the next run is a success.
+    warnings.unlink()
+    for _ in range(2):
+        assert copy_run() == {}
+        assert mirror.stored() == {"health.json": "2", "keep.json": "{}"}
+
+
+def test_root_mirror_keeps_the_keys_of_the_copy_keys_job(chart, tmp_path):
+    mirror = SplitMirror(chart, tmp_path)
+    (mirror.garage / "factory-health/health.json").write_text("new")
+    keys = write_generation(mirror.garage / "factory-public", 1, "manifest.json")
+    # A copied key in the mirrored bucket never reaches R2 with the long cache.
+    (mirror.garage / "factory-public/health.json").write_text("wrong bucket")
+    for name in ("health.json", "warnings.json", "old.json"):
+        (mirror.r2 / name).write_text("old")
+    calls, headers = mirror.run("consumer-factory-public-mirror")
+    stored = mirror.stored()
+    # It deletes the payload that Garage lacks, and neither copied key.
+    assert set(stored) == keys | {"manifest.json", "health.json", "warnings.json"}
+    assert stored["health.json"] == stored["warnings.json"] == "old"
+    assert {Path(target).name for target in headers} == keys | {"manifest.json"}
+    for call in calls:
+        if call[0] == "copy" or "-R" in call:
+            assert call[1:7] == [
+                "--exclude",
+                "/manifest.json",
+                "--exclude",
+                "/health.json",
+                "--exclude",
+                "/warnings.json",
+            ]
+
+
+def test_copy_keys_job_reports_a_failed_removal(chart, tmp_path):
+    """Only exit code 4, object not found, means that R2 lacks the key."""
+    mirror = SplitMirror(chart, tmp_path)
+    binary = Path(mirror.path) / "rclone"
+    real = binary.read_text()
+    for code, expected in ((4, 0), (1, 1), (5, 1)):
+        binary.write_text(
+            real.replace(
+                "spend()\nif command ==",
+                f"if command == 'deletefile': sys.exit({code})\nspend()\nif command ==",
+                1,
+            )
+        )
+        assert binary.read_text() != real
+        container = mirror_container(mirror.docs, COPY_JOB)
+        env = {
+            **os.environ,
+            **{var["name"]: var["value"] for var in container["env"] if "value" in var},
+            "FAKE_STATE": tempfile.mkdtemp(dir=tmp_path),
+            "FAKE_REMOTES": json.dumps(
+                {
+                    "R2": str(mirror.r2.parent),
+                    "SRC0": str(mirror.garage),
+                    "SRC1": str(mirror.garage),
+                }
+            ),
+            "PATH": mirror.path + os.pathsep + os.environ["PATH"],
+        }
+        env["RCLONE_CONFIG_R2_ENDPOINT"] = "https://" + env["R2_HOST"]
+        result = subprocess.run(container["command"], env=env, capture_output=True)
+        assert result.returncode == expected, (code, result.stderr)
+
+
+def test_copy_keys_job_refuses_endpoint_outside_policy(chart):
+    docs = objects(render(chart, split_config()))
+    container = mirror_container(docs, COPY_JOB)
+    env = {var["name"]: var["value"] for var in container["env"] if "value" in var}
+    env["RCLONE_CONFIG_R2_ENDPOINT"] = "https://other.r2.cloudflarestorage.com"
+    result = subprocess.run(
+        container["command"], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 1
+    assert result.stderr.strip() == "R2 endpoint does not match the declared egress"
+
+
 def sources_config():
     config = copy_config()
     config["buckets"][0]["public"]["sources"] = [

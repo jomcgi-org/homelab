@@ -38,13 +38,13 @@ spec:
       name: factory-public-factory-health-s3
       jsonPointers: [/data]
     - kind: Secret
-      name: factory-public-factory-public-mirror-factory-health-s3
+      name: factory-public-copy-keys-mirror-factory-health-s3
       jsonPointers: [/data]
     - kind: Secret
       name: factory-public-weather-warnings-s3
       jsonPointers: [/data]
     - kind: Secret
-      name: factory-public-factory-public-mirror-weather-warnings-s3
+      name: factory-public-copy-keys-mirror-weather-warnings-s3
       jsonPointers: [/data]
     - kind: Secret
       name: factory-public-stars-forecast-mirror-s3

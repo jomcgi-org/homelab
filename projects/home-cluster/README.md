@@ -2460,7 +2460,7 @@ them; also check the `health-exporter` pod in `prometheus`.
 
 For `FactoryHealthStale`, compare the public `generatedAt` with the exporter's
 reads (`kubectl -n prometheus logs deploy/health-exporter`). If the public
-file is old, check the `health` and `factory-public-factory-public-mirror`
+file is old, check the `health` and `factory-public-copy-keys-mirror`
 CronJobs in `factory-public`. If the mirror Job's log shows the R2 error
 `403 AccessDenied`, Cloudflare refuses the R2 mirror key: fix its IP filter
 as for `FactoryEgressIPChanged`, or replace the key.

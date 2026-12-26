@@ -38,12 +38,13 @@ roots = json.loads(os.environ["FAKE_REMOTES"])
 # takes a value.
 FLAGS = {
     "lsf": {"--exclude": True, "--include": True, "--max-depth": True},
-    "cat": {},
+    "cat": {"--files-from-raw": True, "--no-traverse": False},
     "touch": {"--no-create": False},
     "lsjson": {"--stat": False, "--metadata": False},
     "copy": {"--checksum": False, "--exclude": True, "--header-upload": True},
     "copyto": {"--ignore-times": False, "--header-upload": True},
     "delete": {"--include": True, "--files-from-raw": True},
+    "deletefile": {},
 }
 FLAGS["lsf"].update(
     {
@@ -179,8 +180,20 @@ if command == "lsf":
             print(name)
 elif command == "touch":
     os.utime(local(paths[0])[1], None)
+elif command == "cat" and flag("--files-from-raw"):
+    _, root = local(paths[0])
+    for name in open(flag("--files-from-raw")[0]).read().splitlines():
+        # rclone skips a listed name that the remote does not hold.
+        if os.path.exists(os.path.join(root, name)):
+            sys.stdout.buffer.write(open(os.path.join(root, name), "rb").read())
 elif command == "cat":
     sys.stdout.buffer.write(open(local(paths[0])[1], "rb").read())
+elif command == "deletefile":
+    remote, target = local(paths[0])
+    if not os.path.isfile(target):
+        print("is a directory or doesn't exist", file=sys.stderr)
+        sys.exit(4)
+    remove(remote, target)
 elif command == "lsjson":
     assert flag("--stat") and flag("--metadata"), rest
     _, target = local(paths[0])
