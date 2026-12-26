@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
+import { linkRows, sheet } from "../../kit/test/sheet-page.mjs";
 import {
   Figure,
   Foot,
@@ -7,7 +8,10 @@ import {
   Hero,
   Mark,
   Page,
+  Row,
+  Rows,
   Section,
+  Sheet,
   State,
   Stats,
 } from "../src/index.ts";
@@ -16,6 +20,8 @@ import { kitStates } from "./files.ts";
 import {
   FACTS,
   FOOT_MARKUP,
+  ReactRows,
+  ReactSheet,
   stateMarkup,
   Story,
   storyMarkup,
@@ -199,4 +205,59 @@ test("the types refuse one number, five numbers and a second lead", () => {
   void (<Stats numbers={[one, { ...one, lead: true }]} />);
   // @ts-expect-error: a level of the kit
   void (<Page motion="loud" />);
+});
+
+/** The markup with no space between two tags, and each tag with its attributes
+ * in name order. The id of a title is a name of React. */
+const canonical = (html: string) =>
+  html
+    .replace(/_R_\w*_/g, "sheet-title")
+    .replace(/>\s+</g, "><")
+    .replace(/<([a-z]\w*)((?:\s+[\w-]+(?:="[^"]*")?)+)\s*>/g, (_, tag, rest) =>
+      [`<${tag}`, ...rest.match(/[\w-]+(?:="[^"]*")?/g).sort()]
+        .join(" ")
+        .concat(">"),
+    );
+
+test("Rows and Row give the markup of the kit", () => {
+  const plain = linkRows().replace("<ul", '<ul aria-label="Work"');
+  expect(canonical(render(<ReactRows />))).toBe(canonical(plain));
+});
+
+test("a Row with no onOpen is a plain link", () => {
+  const html = render(<Row href="/a" state="queued" id="A-1" title="A" />);
+  expect(html).toContain('<li class="row"><a href="/a"><span class="state"');
+});
+
+test("Sheet gives the markup of the kit, and no style", () => {
+  const html = render(<ReactSheet />);
+  // The kit has no script, so its markup promises no keys.
+  const plain = html.replace(/ aria-keyshortcuts="\w+"/g, "");
+  expect(canonical(plain)).toBe(canonical(sheet()));
+  expect(html).not.toMatch(/\sstyle=|<dialog[^>]*\sopen/);
+});
+
+test("a closed Sheet renders nothing, and a label names an open one", () => {
+  expect(render(<ReactSheet open={false} />)).toBe("");
+  expect(render(<ReactSheet label="An item" />)).toContain(
+    '<dialog class="sheet" aria-label="An item">',
+  );
+});
+
+test("the root of a row and of a sheet takes className and aria-*", () => {
+  const given = { className: "mine", "aria-describedby": "a", hidden: true };
+  expect(
+    render(
+      <Rows {...given} label="Work">
+        {null}
+      </Rows>,
+    ),
+  ).toBe('<ul class="rows mine" aria-describedby="a" aria-label="Work"></ul>');
+  expect(render(<ReactSheet {...given} />)).toMatch(
+    /^<dialog class="sheet mine" aria-describedby="a" aria-labelledby="/,
+  );
+  // @ts-expect-error: a sheet needs a way to close
+  void (<Sheet open state="queued" id="A-1" title="A" />);
+  // @ts-expect-error: a row is a link
+  void (<Row state="queued" id="A-1" title="A" />);
 });
