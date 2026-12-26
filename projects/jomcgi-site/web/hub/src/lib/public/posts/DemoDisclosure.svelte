@@ -47,7 +47,7 @@
     border: 0;
     background: transparent;
     color: var(--color-text-secondary);
-    font: 0.7rem var(--font-family-code);
+    font: 0.875rem var(--font-family-body);
     cursor: pointer;
   }
   .disclosure-toggle:hover {
