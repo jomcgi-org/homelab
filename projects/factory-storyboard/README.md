@@ -212,6 +212,9 @@ nothing to read fails. It writes nothing, and the last manifest stays:
 | `storyboard_delivery has no row of project HOME` | The view is empty, or it holds rows of other projects only. Repair the source, or lower the chart pin. |
 | A name that starts with `GITHUB_` or `STATE_` and the words `is not set` | A setting of the [GitHub source](#github-pull-requests) is missing. A `STATE_` name is also missing until `garage-init` fills the key of the private bucket, which it does each ten minutes. |
 | `the store of the GitHub state` | The private bucket does not answer. Repair the bucket or its key. To publish without GitHub until then, set `githubSource.enabled: false` in `chart/values.yaml`. |
+| `T3_USAGE_SINCE is not a date` | The setting of the [T3 usage](#t3-usage) is missing or wrong. |
+| `the store of the T3 usage` | The private bucket does not answer. Repair the bucket or its key. To publish without the T3 usage until then, set `t3Usage.enabled: false`. |
+| `the T3 usage t3-usage.json is not valid` | The uploaded object is damaged. Upload again, which replaces it. |
 | `the GitHub state github-pulls.json is not valid` | The state object is damaged. Delete `github-pulls.json` from the private bucket, and the fill starts again. To publish without GitHub, set `githubSource.enabled: false`. |
 
 The first cycle after the fault publishes again. The alert
@@ -387,9 +390,10 @@ across public shipped issues.
 `PUBLISH_USAGE_STATS` adds token metrics to the story (HOME-1941). The chart
 turns it on. The metrics cover the coder runs in the view
 `storyboard_run_usage`. That view has no reviewer runs. It also has no
-Factory v2 runs (HOME-2498), so the metrics end with the v1 connector, which
-was removed on 2026-12-15. A run uses its input tokens plus its output tokens,
-and the input already includes the cached tokens
+Factory v2 runs (HOME-2498), so the runs end with the v1 connector, which
+was removed on 2026-12-15. From that day on, the [T3 usage](#t3-usage) of a
+workstation adds to two of the charts. A run uses its input tokens plus its
+output tokens, and the input already includes the cached tokens
 ([token accounting](../factory/token-usage.md)).
 
 A run is measured when it is closed and has all three counts. An unmeasured
@@ -400,10 +404,11 @@ ended without a report is not in them, and the view does not show such a call.
 | Story field | Value |
 | --- | --- |
 | `charts.tokensPerShippedIssue` | Tokens over all runs of a merged issue. The issue has no point while one of its runs is open or unmeasured, or when it has no run. |
-| `charts.weeklyCacheHitRate` | Cached input as a percentage of the input of the measured runs that closed in that UTC week. A week without input has no point. |
-| `charts.tokensByModel` | Tokens of the measured runs by model ID. A run without a plain model ID counts under "Not recorded". |
+| `charts.weeklyCacheHitRate` | Cached input as a percentage of the input of the measured runs that closed in that UTC week, together with the T3 usage of that week. A week without input has no point. |
+| `charts.tokensByModel` | Tokens of the measured runs and of the T3 usage by model ID. Usage without a plain model ID counts under "Not recorded". |
 | `stats.usageMeasuredRuns` and `stats.usageUnmeasuredRuns` | Closed runs with and without all three counts. |
 | `stats.usageUnmeasuredIssues` | Merged issues without a point in `tokensPerShippedIssue`. |
+| `stats.t3Tokens` | Tokens of the T3 usage. The stat is absent while no upload has a day that counts. |
 
 The story has no run ID, cohort arm, prompt, response or call record.
 
@@ -415,6 +420,65 @@ list the three token series for each host.
 Before you roll `jomcgi.dev` back below that chart, set `PUBLISH_USAGE_STATS`
 and `PUBLISH_ISSUE_INDEX` to `"false"` in `chart/values.yaml`. Then wait until
 the verifier lists no token series for `jomcgi.dev`.
+
+## T3 usage
+
+The story also counts the tokens of all T3 Code sessions on the operator's
+workstation, for any project
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2748#comment-38856)).
+An operator uploads them by hand:
+
+```mermaid
+flowchart LR
+  subgraph W[Workstation]
+    C["T3 usage cache: paths, hosts, costs"] --> U["upload_t3_usage.py keeps days, models, counts"]
+  end
+  U -->|kubectl port-forward| I["storyboard-usage-ingest-0 checks each field"]
+  I -->|t3-usage.json| S[(Private bucket storyboard-state)]
+  S -->|"checked again, days since 2026-12-15"| P[Publisher]
+  P -->|"sums by week and by model, newest day"| T[Public story]
+```
+
+1. In T3, open Usage without a model filter, for a period that starts on or
+   before 2026-12-15. T3 then saves its summary.
+2. Examine the document:
+   `python3 projects/factory-storyboard/upload_t3_usage.py --dry-run`. It has
+   only a day, a model ID, three token counts and a number of sessions for each
+   bucket. The model IDs become public.
+3. Run the command again without `--dry-run`. It uses the
+   [node session](../home-cluster/README.md) and closes the port-forward at
+   the end.
+4. The next cycle publishes the new sums. They are in the notice, in the two
+   charts and in `stats.t3Tokens`.
+
+`--input` names another copy of the cache. The cache has three parts of the
+input that do not overlap:
+
+| Count in the upload | Counts in T3 |
+| --- | --- |
+| `input_tokens` | `uncachedInputTokens` + `cachedInputTokens` + `cacheCreationTokens` |
+| `cached_input_tokens` | `cachedInputTokens` |
+| `output_tokens` | `outputTokens`, which already includes `reasoningTokens` |
+| `sessions` | `sessions`. A session with two days or two models counts in each bucket, so a sum of them is too high. It stays private. |
+
+- An upload replaces the last one. So the command refuses a summary that
+  starts after `--since`, which has the same default as `t3Usage.since` in
+  `chart/values.yaml`. The longest period of T3 is 90 days. Thus from the
+  middle of March 2027 both days must move, and the days before them leave the
+  story.
+- A day is a day in the time zone of the workstation. A run of the connector
+  counts in its UTC week.
+- The T3 usage has no issue and no run. It changes no count of runs and no
+  point of `tokensPerShippedIssue`.
+- Before the first upload the story is the same as without this source. A
+  damaged object fails the cycle ([errors](#rollout-order)).
+- The key of the pod can read and write the full private bucket. The code of
+  the server writes only `t3-usage.json`, and it never sends an object back.
+
+To take the T3 usage out of the story, set `t3Usage.enabled: false` in
+`chart/values.yaml`. The change also removes the pod. The object stays in the
+private bucket until an operator deletes it. An older object of the public
+bucket expires as in [withdraw a published issue](#withdraw-a-published-issue).
 
 ## GitHub pull requests
 
@@ -442,7 +506,7 @@ flowchart LR
 | `GITHUB_REPOSITORY` | The repository, as `owner/name`. |
 | `GITHUB_AUTHORS` | The logins whose pull requests count, with commas: the owner and the factory bot. |
 | `GITHUB_SINCE` | The start of the source, 1 December 2026. It is the date of the first merge that counts and of the oldest change that the first fill reads. |
-| `STATE_BUCKET` and `STATE_AWS_*` | The private bucket and its key. The generated narrative uses the same bucket. |
+| `STATE_BUCKET` and `STATE_AWS_*` | The private bucket and its key. The generated narrative and the T3 usage use the same bucket. |
 
 ### Which pull request counts
 
@@ -547,8 +611,8 @@ quotes the facts in a new SendMessage to the storyboard Agent, which uses the
 broker model relay. Deploy the updated connector before enabling generation.
 The scheduled writer records the input digest and attempt time in
 `narrative-attempt.json` in the private Garage bucket `storyboard-state` before dispatch.
-The GitHub source uses the same bucket, and the chart declares the claim while
-one of the two is on. The publisher needs the
+The GitHub source and the T3 usage use the same bucket, and the chart declares
+the claim while one of the three is on. The publisher needs the
 claim credential before its first generated story. Each attempt
 requires changed facts and at least one hour since the previous attempt.
 The writer secret-scans candidate prose before accepting it. A valid answer supplies the headline and paragraphs for the story

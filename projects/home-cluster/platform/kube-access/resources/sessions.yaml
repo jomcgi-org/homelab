@@ -143,6 +143,39 @@ subjects:
     name: factory-node1-sessions
     namespace: kube-system
 ---
+# The storyboard's T3 usage ingest (HOME-2750, projects/factory-storyboard/
+# README.md "T3 usage") listens on the loopback of pod
+# storyboard-usage-ingest-0, and upload_t3_usage.py on the session host
+# reaches it with kubectl port-forward. The Role has a name of its own because
+# factory-sessions in this namespace also binds the remote sessions, and no
+# remote session uploads usage
+# ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2748#comment-38856)).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: factory-node1-storyboard-ingest
+  namespace: factory
+rules:
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    resourceNames: [storyboard-usage-ingest-0]
+    # kubectl port-forward over WebSocket authorizes as get; SPDY as create.
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: factory-node1-storyboard-ingest
+  namespace: factory
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: factory-node1-storyboard-ingest
+subjects:
+  - kind: ServiceAccount
+    name: factory-node1-sessions
+    namespace: kube-system
+---
 # The jomcgi-site PR fixture uploader (HOME-877, projects/jomcgi-site/README.md
 # "PR fixture uploads") listens on the loopback of pod site-preview-0. The
 # installed upload.sh on the session host reaches it with kubectl

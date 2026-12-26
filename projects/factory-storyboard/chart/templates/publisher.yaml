@@ -3,7 +3,7 @@ kind: ServiceAccount
 metadata:
   name: factory-storyboard
 automountServiceAccountToken: false
-{{- $state := or .Values.narrative.enabled .Values.githubSource.enabled }}
+{{- $state := or .Values.narrative.enabled .Values.githubSource.enabled .Values.t3Usage.enabled }}
 {{- if $state }}
 {{- $_ := set .Values "buckets" (append .Values.buckets (dict "name" "storyboard-state" "access" "readwrite")) }}
 {{- end }}
@@ -28,6 +28,12 @@ automountServiceAccountToken: false
   (dict "name" "GITHUB_AUTHORS" "value" (join "," $.Values.githubSource.authors))
   (dict "name" "GITHUB_SINCE" "value" $.Values.githubSource.since) }}
 {{- $_ := set $container "env" (concat $container.env $github) }}
+{{- end }}
+{{- if $.Values.t3Usage.enabled }}
+{{- $usage := list
+  (dict "name" "T3_USAGE_SOURCE" "value" "true")
+  (dict "name" "T3_USAGE_SINCE" "value" $.Values.t3Usage.since) }}
+{{- $_ := set $container "env" (concat $container.env $usage) }}
 {{- end }}
 {{- if $.Values.narrative.enabled }}
 {{- $_ := set $container "env" (append $container.env (dict "name" "STORYBOARD_AGENT_URL" "value" "http://factory-artifacts.factory.svc:8080/v1/storyboard/narrative")) }}

@@ -1,0 +1,30 @@
+{{- if .Values.t3Usage.enabled }}
+{{- /* The server listens on the loopback of the pod, and kubectl port-forward
+reaches it there. So the pod has no Service, no ingress rule and no probe. The
+pod and the policy come from the library, which also gives the pull secret, the
+security settings and the egress to Garage. */}}
+{{- $workload := dict
+  "args" (list "--mode" "ingest")
+  "resources" (dict "requests" (dict "cpu" "10m" "memory" "96Mi") "limits" (dict "memory" "256Mi"))
+  "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "16Mi")) }}
+{{- $ingest := dict "root" . "name" "storyboard-usage-ingest" "workload" $workload }}
+{{- $pod := include "factory-library.pod" $ingest | fromYaml }}
+{{- /* This key is the only credential of the pod. */}}
+{{- $state := dict "name" (printf "%s-storyboard-state-s3" .Release.Name) }}
+{{- $_ := set (first $pod.spec.containers) "envFrom" (list (dict "prefix" "STATE_" "secretRef" $state)) }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  # The node session may forward a port to the pod of this name only
+  # (projects/home-cluster/platform/kube-access/resources/sessions.yaml).
+  name: storyboard-usage-ingest
+spec:
+  serviceName: storyboard-usage-ingest
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "factory-library.selector" $ingest | nindent 6 }}
+  template:
+    {{- toYaml $pod | nindent 4 }}
+{{- include "factory-library.networkPolicy" $ingest }}
+{{- end }}

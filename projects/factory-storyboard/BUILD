@@ -130,6 +130,44 @@ py_test(
     ],
 )
 
+py_test(
+    name = "t3_usage_source_test",
+    srcs = [
+        "t3_usage_source.py",
+        "t3_usage_source_test.py",
+        "usage_stats.py",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "t3_usage_ingest_test",
+    srcs = [
+        "t3_usage_ingest.py",
+        "t3_usage_ingest_test.py",
+        "t3_usage_source.py",
+        "usage_stats.py",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+# A person runs upload_t3_usage.py from a checkout with the system Python.
+py_test(
+    name = "upload_t3_usage_test",
+    srcs = [
+        "t3_usage_ingest.py",
+        "t3_usage_source.py",
+        "upload_t3_usage.py",
+        "upload_t3_usage_test.py",
+        "usage_stats.py",
+    ],
+    data = ["//projects/factory-storyboard/chart:values.yaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
 py_venv_binary(
     name = "runtime",
     srcs = [
@@ -140,6 +178,8 @@ py_venv_binary(
         "narrative.py",
         "publisher.py",
         "runtime.py",
+        "t3_usage_ingest.py",
+        "t3_usage_source.py",
         "usage_stats.py",
     ],
     data = ["//projects/factory-storyboard/publishrule:rule.json"],
@@ -181,6 +221,8 @@ py_test(
         "publisher.py",
         "runtime.py",
         "runtime_test.py",
+        "t3_usage_ingest.py",
+        "t3_usage_source.py",
         "usage_stats.py",
     ],
     data = [

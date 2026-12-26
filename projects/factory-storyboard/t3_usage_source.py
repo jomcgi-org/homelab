@@ -1,0 +1,142 @@
+"""The contract and the reader of the masked T3 usage in the private bucket.
+
+One document holds the tokens of the workstation's T3 sessions by day and
+model. The ingest server and the publisher use the same check, so no other
+text and no unknown field can enter the bucket or the story. The upload
+command imports this module, so it needs the standard library only.
+"""
+
+from datetime import date, datetime, timedelta
+import json
+import re
+
+from usage_stats import UNKNOWN_MODEL, public_model
+
+STATE_KEY = "t3-usage.json"
+VERSION = 1
+MAX_BYTES = 2 * 1024 * 1024
+MAX_BUCKETS = 10_000
+MAX_COUNT = 2**63 - 1
+FIRST_DAY = date(2026, 1, 1)
+COUNTS = ("input_tokens", "cached_input_tokens", "output_tokens", "sessions")
+
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+class InvalidUsage(ValueError):
+    """The document breaks the contract. The text holds fixed words only."""
+
+
+class StateError(RuntimeError):
+    """The private state cannot be read, so the cycle fails."""
+
+
+def _require(condition, reason):
+    if not condition:
+        raise InvalidUsage(reason)
+
+
+def _fields(value, names, place):
+    _require(type(value) is dict, f"{place} is not an object")
+    _require(value.keys() == names, f"{place} does not have exactly its fields")
+
+
+def _day(value):
+    _require(type(value) is str and _DAY.fullmatch(value), "a day is not YYYY-MM-DD")
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise InvalidUsage("a day is not in the calendar") from None
+
+
+# invariant: HOME-2750-1
+def validate_payload(document):
+    """Return the document in its one form, or raise InvalidUsage."""
+    _fields(document, {"version", "updatedAt", "buckets"}, "the document")
+    version = document["version"]
+    _require(type(version) is int and version == VERSION, "unknown version")
+    updated = document["updatedAt"]
+    _require(
+        type(updated) is str and _TIME.fullmatch(updated),
+        "updatedAt is not a UTC time in seconds",
+    )
+    try:
+        # A day of the workstation's zone can start before the day in UTC.
+        last = datetime.fromisoformat(updated).date() + timedelta(days=1)
+    except (ValueError, OverflowError):
+        raise InvalidUsage("updatedAt is not in the calendar") from None
+    buckets = document["buckets"]
+    _require(type(buckets) is list, "buckets is not a list")
+    _require(len(buckets) <= MAX_BUCKETS, f"more than {MAX_BUCKETS} buckets")
+    known = {}
+    for bucket in buckets:
+        _fields(bucket, {"day", "model", *COUNTS}, "a bucket")
+        day, model = bucket["day"], bucket["model"]
+        _require(
+            FIRST_DAY <= _day(day) <= last,
+            f"a day is before {FIRST_DAY} or after updatedAt",
+        )
+        _require(
+            type(model) is str
+            and (model == UNKNOWN_MODEL or public_model(model) == model),
+            "a model is not a model ID",
+        )
+        for name in COUNTS:
+            _require(
+                type(bucket[name]) is int and 0 <= bucket[name] <= MAX_COUNT,
+                f"{name} is not a count",
+            )
+        _require(
+            bucket["cached_input_tokens"] <= bucket["input_tokens"],
+            "cached_input_tokens is above input_tokens",
+        )
+        _require((day, model) not in known, "a day has a model twice")
+        known[day, model] = {
+            "day": day,
+            "model": model,
+            **{name: bucket[name] for name in COUNTS},
+        }
+    return {
+        "version": VERSION,
+        "updatedAt": updated,
+        "buckets": [known[key] for key in sorted(known)],
+    }
+
+
+def parse(body):
+    """Check the bytes of a document, from an upload or from the bucket."""
+    _require(len(body) <= MAX_BYTES, f"more than {MAX_BYTES} bytes")
+    try:
+        document = json.loads(body)
+    except (ValueError, RecursionError):
+        raise InvalidUsage("the body is not JSON") from None
+    return validate_payload(document)
+
+
+def encode(document):
+    """Return the bytes of a document that validate_payload returned."""
+    return json.dumps(document).encode()
+
+
+def since_day(environ):
+    """Read the first day that counts. A wrong setting fails by name."""
+    try:
+        return _day(environ.get("T3_USAGE_SINCE")).isoformat()
+    except InvalidUsage:
+        raise RuntimeError("T3_USAGE_SINCE is not a date") from None
+
+
+def read_state(store, bucket, since):
+    """Return the buckets from the day since on. No upload yet gives none."""
+    try:
+        body = store.get_object(Bucket=bucket, Key=STATE_KEY)["Body"].read()
+    except store.exceptions.NoSuchKey:
+        return []
+    except Exception as error:
+        raise StateError("the store of the T3 usage did not answer") from error
+    try:
+        document = parse(body)
+    except InvalidUsage as error:
+        raise StateError(f"the T3 usage {STATE_KEY} is not valid: {error}") from None
+    return [entry for entry in document["buckets"] if entry["day"] >= since]

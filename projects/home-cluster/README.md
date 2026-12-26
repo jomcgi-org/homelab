@@ -798,6 +798,12 @@ previous `~/.kube/factory-sessions.yaml` outside the repo and link that path
 to `/etc/factory/kube-session.yaml`. Refresh the CA copy
 after a k3s server CA rotation.
 
+The node session can also forward a port to pod `storyboard-usage-ingest-0` in
+namespace `factory`, to upload the token usage of T3
+([steps](../factory-storyboard/README.md#t3-usage)). Role
+`factory-node1-storyboard-ingest` names that pod only, and no remote session has
+it ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2748#comment-38856)).
+
 The node session reads live alert state from Prometheus through the API
 server's service proxy. Its Role in namespace `prometheus` grants only `get`
 on `services/proxy` for the `prometheus` Service. The API server authorizes a
