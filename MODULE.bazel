@@ -496,7 +496,7 @@ use_repo(npm, "roam_npm")
 # Node.js toolchain - required for production builds (vite site builds)
 # Expose the Linux and macOS arm64 repos packaged by node_tar.bzl.
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
-node.toolchain(node_version = "24.24.0")
+node.toolchain(node_version = "26.15.1")
 
 # Only for //projects/roam:backup_test, which starts the pinned pi-roam host.
 # pi-roam needs Node 26.15.1 or newer, and rules_nodejs does not list it. The
