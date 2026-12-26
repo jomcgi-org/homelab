@@ -8,6 +8,7 @@ import sqlite3
 from contextlib import closing, nullcontext
 from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import BytesIO
 from pathlib import Path
 import sys
 import threading
@@ -20,6 +21,7 @@ from jsonschema import Draft7Validator
 
 import runtime
 
+FETCH = runtime.github_source.fetch
 FINISHED = datetime(2026, 11, 2, 12, tzinfo=timezone.utc)
 LABELS = [
     {"id": 7, "name": "Private"},
@@ -1469,6 +1471,7 @@ def test_the_scan_withholds_the_title_of_a_pull_request(monkeypatch):
     assert "SECRET" not in json.dumps(docs)
 
 
+# invariant: HOME-2722-2
 @pytest.mark.parametrize(
     "third",
     [
@@ -1610,8 +1613,6 @@ class PrivateBucket:
         self.data = {}
 
     def get_object(self, Bucket, Key):
-        from io import BytesIO
-
         return {"Body": BytesIO(self.data[Bucket, Key])}
 
     def put_object(self, Bucket, Key, Body, ContentType):
@@ -1662,6 +1663,7 @@ def answer(*facts):
     ]
 
 
+# invariant: HOME-2722-4
 def test_the_state_stays_private_and_waits_for_the_first_fill(
     monkeypatch, full_cycle, github
 ):
@@ -1702,6 +1704,91 @@ def test_the_state_stays_private_and_waits_for_the_first_fill(
         assert call.kwargs["Bucket"] == "bucket"
         assert "github" not in call.kwargs["Key"]
         assert b"github-writer" not in call.kwargs["Body"]
+
+
+def pull(number, key, **changes):
+    """One merged pull request in the form of the GitHub API."""
+    return {
+        "number": number,
+        "state": "closed",
+        "title": f"Pull request {number}",
+        "body": f"Marker words.\n\nCloses HOME-{key}\n",
+        "draft": False,
+        "user": {"login": "github-writer"},
+        "created_at": hour(1),
+        "updated_at": hour(2),
+        "merged_at": hour(2),
+        "base": {"ref": "main", "repo": {"id": 5}},
+        "head": {"ref": "topic", "repo": {"id": 5}},
+        **changes,
+    }
+
+
+@pytest.fixture
+def github_items(monkeypatch, github):
+    """The pull requests that the simulated API sends to the real reader."""
+    items = []
+
+    def answer(request, timeout):
+        page = items if request.full_url.endswith("&page=1") else []
+        response = BytesIO(json.dumps(page).encode())
+        response.status = 200
+        return response
+
+    opener = types.SimpleNamespace(open=answer)
+    monkeypatch.setattr(runtime.github_source, "fetch", FETCH)
+    monkeypatch.setattr(runtime.github_source, "build_opener", lambda *_: opener)
+    return items
+
+
+# invariant: HOME-2722-1
+# invariant: HOME-2722-3
+def test_the_story_takes_only_sources_and_no_text(
+    monkeypatch, full_cycle, github, github_items
+):
+    Rows(monkeypatch, {4: MERGED})
+    github_items += [
+        pull(20, 5),
+        pull(21, 6, head={"ref": "topic", "repo": {"id": 6}}),
+        pull(22, 7, user={"login": "stranger"}),
+        pull(23, 8, base={"ref": "release", "repo": {"id": 5}}),
+    ]
+    items = board(*((n, 1, []) for n in range(4, 9)))
+    full_cycle(NEW + timedelta(hours=10), items)
+    assert list(written()["manifest.json"]["issues"]) == ["HOME-4", "HOME-5"]
+    (state,) = github.private.data.values()
+    assert list(json.loads(state)["pulls"]) == ["20"]
+    for place in (json.dumps(written()), state.decode()):
+        assert "Pull request 20" in place
+        for absent in ("Marker", "Pull request 21", "Pull request 22", "request 23"):
+            assert absent not in place
+
+
+# invariant: HOME-2722-2
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"title": "Pull request 20 for HOME-7"},
+        {"body": "Closes HOME-5\nRefs HOME-7"},
+        {"body": "Closes HOME-5\n```\nHOME-7\n```"},
+        {"body": "Closes HOME-5\n\nAs in home-7."},
+    ],
+    ids=["title", "refs", "code", "lower case"],
+)
+def test_a_later_label_withdraws_the_facts_of_a_pull_request(
+    monkeypatch, full_cycle, github_items, changes
+):
+    Rows(monkeypatch, {4: MERGED})
+    github_items.append(pull(20, 5, **changes))
+    items = board((4, 1, []), (5, 1, []), (7, 1, []))
+    at = NEW + timedelta(hours=10)
+    full_cycle(at, items)
+    assert list(written()["manifest.json"]["issues"]) == ["HOME-4", "HOME-5"]
+    sys.modules["boto3"].client().put_object.reset_mock()
+    items[2]["labelIds"] = [7]
+    full_cycle(at + timedelta(minutes=5), items)
+    assert list(written()["manifest.json"]["issues"]) == ["HOME-4"]
+    assert "Pull request 20" not in json.dumps(written())
 
 
 @pytest.mark.parametrize(

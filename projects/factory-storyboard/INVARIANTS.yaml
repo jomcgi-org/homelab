@@ -11,3 +11,28 @@ invariants:
       - projects/factory-storyboard/usage_stats.py
     test: //projects/factory-storyboard:usage_stats_test
     state: live
+  - id: HOME-2722-1
+    statement: The GitHub source gives a fact of a pull request to the public story only when its last read of that pull request showed the base branch `main`, a head branch in the repository itself and an author in the configured list.
+    mechanism:
+      - projects/factory-storyboard/github_source.py
+    test: //projects/factory-storyboard:runtime_test
+    state: live
+  - id: HOME-2722-2
+    statement: In each cycle, the GitHub source gives a fact of a pull request to the public story only when each issue key of the public project that the title or the text named at the last read is an issue of the board that the publish rule allows in that cycle.
+    mechanism:
+      - projects/factory-storyboard/github_source.py
+      - projects/factory-storyboard/runtime.py
+    test: //projects/factory-storyboard:runtime_test
+    state: live
+  - id: HOME-2722-3
+    statement: From the text of a pull request, the GitHub source takes only issue keys, and it puts no other part of the text in its state or in a public object.
+    mechanism:
+      - projects/factory-storyboard/github_source.py
+    test: //projects/factory-storyboard:runtime_test
+    state: live
+  - id: HOME-2722-4
+    statement: While the state of the GitHub source is absent or its first fill is not complete, the public story holds no fact of that source.
+    mechanism:
+      - projects/factory-storyboard/github_source.py
+    test: //projects/factory-storyboard:runtime_test
+    state: live
