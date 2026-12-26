@@ -83,7 +83,7 @@ actions:
                   write_back_allowed=true
                   while IFS= read -r -d '' write_back_path; do
                     write_back_seen=true
-                    if [[ ! "$write_back_path" =~ ^projects/[A-Za-z0-9_-]+/(chart/Chart\.yaml|deploy/application\.yaml)$ ]]; then
+                    if [[ ! "$write_back_path" =~ ^projects/([A-Za-z0-9_-]+/)+(chart/Chart\.yaml|deploy/application\.yaml)$ ]]; then
                       write_back_allowed=false
                     fi
                   done < "$write_back_paths"

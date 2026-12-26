@@ -1081,7 +1081,7 @@ awk '
     capture { exit }
 ' "$BUILD_BUDDY" >"$workflow_body"
 real_git=$(command -v git)
-for scenario in qualifying chart-only app-only multi-project mixed ordinary handmade formatter pr-main social-pr queue feature missing-branch missing-default missing-parent diff-failure partial-diff empty rename-in rename-out nested newline space; do
+for scenario in qualifying chart-only app-only multi-project mixed ordinary handmade formatter pr-main social-pr queue feature missing-branch missing-default missing-parent diff-failure partial-diff empty rename-in rename-out nested nested-values newline space; do
 	workflow_root="$TMP/workflow-$scenario"
 	mkdir -p "$workflow_root"
 	"$real_git" -C "$workflow_root" init -q -b fixture
@@ -1118,12 +1118,18 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 		printf 'targetRevision: 1.0.1\n' >"$workflow_root/projects/other/deploy/application.yaml"
 		;;
 	mixed | handmade) printf 'changed\n' >"$workflow_root/source.py" ;;
-	nested | newline | space)
-		project='nested/service'
+	nested | nested-values | newline | space)
+		project='nested/group/service'
 		[[ "$scenario" != newline ]] || project=$'service\nother'
 		[[ "$scenario" != space ]] || project='service other'
 		mkdir -p "$workflow_root/projects/$project/chart"
 		printf 'version: 1.0.1\n' >"$workflow_root/projects/$project/chart/Chart.yaml"
+		if [[ "$scenario" == nested ]]; then
+			mkdir -p "$workflow_root/projects/$project/deploy"
+			printf 'targetRevision: 1.0.1\n' >"$workflow_root/projects/$project/deploy/application.yaml"
+		elif [[ "$scenario" == nested-values ]]; then
+			printf 'replicas: 2\n' >"$workflow_root/projects/$project/chart/values.yaml"
+		fi
 		;;
 	esac
 	subject='chore(charts): publish 1 chart version(s)'
@@ -1293,7 +1299,7 @@ EOF
 			grep -q 'tool .*mirror-cilium-images.sh' "$TRACE" || fail "workflow_${scenario}_mirror" 'Cilium mirror validation was skipped'
 		fi
 		case "$scenario" in
-		qualifying | chart-only | app-only | multi-project)
+		qualifying | chart-only | app-only | multi-project | nested)
 			if ! grep -q '^bazel test\|push_all\|push-changed.sh\|write-back-versions.sh' "$TRACE"; then
 				pass "workflow_${scenario}_no_tests_images_publish"
 			else
