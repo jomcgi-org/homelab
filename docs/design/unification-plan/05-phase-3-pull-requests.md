@@ -289,7 +289,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** A React form of the unit plot in the shared package, after the contract "Unit plot" of the prototype (`showcase-src/HOOKS.md`), and its use in `web/src/factory/`. P2-24 ports the plain form later, to the same contract. The four counts become the key of the plot. Delete the square code of the grid in `factory/page.css` and the names `--factory-review` and `--factory-stopped`.
 - **Done when:** the grid is 260 px high at most at 390 px, and 130 px at 1360 px; a square is 6 px or more; a list that does not fit scrolls from its newest end; a press holds an answer, and four things release it; the keyboard reaches each square; picture check of `/factory` with 1,367 and with 20,000 issues.
 - **Depends on:** S08, S10. The thread also needs answer b3. **Parallel with:** S11 to S19. **Size:** large. Ship the bound and the hold first, and the thread second. **Gated:** none. **Collides with:** unpushed work on the public storyboard.
-- **Built:** the branch `t3/design-system-react-units`, with the kit piece `units` and the React part `UnitPlot`. The delivery owner accepted it from its pictures at 390 and 1360 px. It lands with the sheet, as group D of the kit line (track G). S42 puts it into the Overview and deletes the square code of the grid. Open after #11026: the thread from a held issue to the issues that its text names. It is in work since 2026-12-26 on the branch `t3/site-unit-thread`. The page reads the keys from the public object of the held issue, so no public field is new.
+- **Built:** the branch `t3/design-system-react-units`, with the kit piece `units` and the React part `UnitPlot`. The delivery owner accepted it from its pictures at 390 and 1360 px. It lands with the sheet, as group D of the kit line (track G). S42 puts it into the Overview and deletes the square code of the grid. The thread from a held issue to the issues that its text names is built too: commits 5 to 7 of #11028. The page reads the keys from the public record of the held issue, with one strict pattern, a limit of length and a limit of count, so no public field is new. The plot draws the 12 nearest links and then says how many exist. Limits: the page shows the issues that a held issue names, and not the issues that name it; the thread is on the Overview only; with a mouse, a long row of link buttons scrolls sideways.
 
 ### Track C: the factory landing page
 
@@ -380,7 +380,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** Component rules in `sheetTheme.ts`: a frame of 1 px inside a secondary and a destructive button (2 px on hover), a line under the words of a ghost button, and a skeleton at full strength with no animation. A check on the compiled theme for these forms.
 - **Done when:** no box of the app changes its size or place; each button kind differs between rest, hover, press and focus; the check fails when a form is lost; the Drift row loses the words about plain buttons.
 - **Depends on:** S27b. **Size:** small. **Gated:** none. **Live change:** all of `grimoire.jomcgi.dev`. Revert. The tracker has it as HOME-2664.
-- **Built:** #10964, with the three commits of S27b and the two of this entry, on `main` of 2026-12-26. #10960 had the commits of S27b and is closed for it. Two files needed a merge by hand: one row of the Drift table, and the BUILD file of the kit, where `main` got a target at the same place. The token emitter writes the committed token files again on the new head.
+- **Built:** #10964, with the work of S27b and of this entry as two joined commits, one for each entry, on `main` of 2026-12-26. The tree of its head equals the tree of the five commits of the builders, whose checks passed. It is in the merge queue since 06:45 UTC on 2026-12-26. #10960 had the commits of S27b and is closed for it. Two files needed a merge by hand: one row of the Drift table, and the BUILD file of the kit, where `main` got a target at the same place. The token emitter writes the committed token files again on the new head.
 
 #### S28. Use the shared state marks in a Grimoire session
 - **Problem:** `Session.tsx:256-260` uses an Astryx `StatusDot`. The dot has one shape, and only its colour and the word beside it change.
@@ -444,13 +444,18 @@ names `prose` and `stack` (S45), and a limit of 15 seconds for a unit test
 plot. The first run of the checks failed in that test, which waited for a
 scroll event until its limit of 120 seconds: at the oldest end of the grid
 the step of the test changes nothing, and no event comes. Why the grid
-stood there in that run is not proven.
+stood there in that run is not proven. #11026 merged at 06:44 UTC on
+2026-12-26. CI published its charts at 06:52 UTC, and Argo CD had the
+applications synced and healthy at 06:57 UTC. `next.jomcgi.dev` serves the
+new build of the site since 07:01 UTC.
 
 Each group changes the marked style block of the login page of the broker,
 of the join page of Grimoire and of the runbook pages. A landing publishes
 a new chart for each service whose image holds the kit. #10965 published
-five: Bosun, the factory, the two Grimoire web apps and the site. So those
-services start again, and not only the three server pages. Group A changed
+five: Bosun, the factory, the two Grimoire web apps and the site. So the
+pods of Bosun, of the factory broker and of the Grimoire campaign app start
+again, and the site deploys again. The application of the Grimoire corpus
+has no workload, so nothing starts there. #11026 did the same. Group A changed
 no picture of the three pages in 456 pairs. The marker of group B adds
 rules for a marked phrase only, and none of the three pages has one.
 
@@ -466,10 +471,25 @@ old home page: it gets the new one with a promotion, after Joe judged it.
 the kit line: Work, then Metrics, then the Overview, with the head
 `a84b3989f1` of the branch `t3/site-fit-overview`. Hosted tests of the site
 and of the design system on that head: 62 of 62 pass. The 18 commits of
-the three builders become nine, three for each page. They are #11027, a
-draft that stands on #11026 until that lands. It then moves onto `main`
-and takes a round of the merge queue alone. S09, S10, S19, S34, S18 and
-S45 are on `main`. The branch `t3/site-fit-base` is not used any more.
+the three builders become nine, three for each page. They are #11027.
+It stands on `main` since the kit line landed, with the same diff as
+before, and it takes a round of the merge queue alone. S09, S10, S19, S34,
+S18 and S45 are on `main`. The branch `t3/site-fit-base` is not used any
+more.
+
+**The answers and the thread.** S43 and the thread of S32 are built, as
+#11028: nine commits. Commits 1 to 4 give each chart of a Factory page an
+answer and move Metrics to the parts of the package. Commits 5 to 7 are
+the thread. Commits 8 and 9 give a page one answer for its charts and its
+unit plot: the unit plot takes its turn in the module that has the answer
+of the charts, by the rules of `scrub.js`. Hosted tests of the site and of
+the design system on the joined head: 63 of 63 pass. #11028 is a draft that
+stands on #11027. Two independent reviews read it after its checks pass,
+one for the package and the kit and one for the site. It lands alone in a
+round of the merge queue, after #11027. Its landing changes three pieces
+of the kit, so CI publishes the charts of the kit readers one more time.
+Entry 19 of phase 2 (the kit as `house-3`) starts after it, because both
+change the kit.
 
 #### S35. Say the age of the Factory data
 - **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
@@ -540,7 +560,7 @@ S45 are on `main`. The branch `t3/site-fit-base` is not used any more.
 - **Changes:** The contract Scrub of the kit README for the Astryx charts of the site: a peek with a mouse, a hold with a tap or a key, a release with Escape or a press outside, and one answer for each page.
 - **Done when:** touch, mouse and keys give the numbers of the table of each chart; a press ends a draw and then gets its answer; the plot has a name for assistive technology.
 - **Depends on:** S40. **Size:** medium. **Gated:** none.
-- **In work:** since 2026-12-26 on the branch `t3/site-chart-answers`. The package gets the answers first, and the charts of the site use them. The same builder moves Metrics to the parts of S47.
+- **Built:** commits 1 to 4 of #11028. The package has the answer of a chart (`react/src/answers.ts` and `answer.ts`): a chart in a `Figure` answers when its marks name their row of its table, and the app calls nothing. The columns, the bins, the lines, the plot of a project and the way of an issue answer with the texts of their table. A week without a measurement answers "no data". The card of Astryx on the plot of a project is gone. Limits that the builder named: the comment line of Metrics has the size of the kit now, 17 px, and the heights of that page differ by 2 to 26 px from before.
 
 #### S44. Keep the last good story when a reader rejects new data
 - **Problem:** The site rejects a story with a field that its build does not know, and `/factory` and `/factory/metrics` then say "Story not available.". The copy job of the site checks only the manifest against the schema of its build, and the publisher does not check its objects against the public schema. So a new field can blank a site that runs an older chart.
@@ -570,7 +590,7 @@ S45 are on `main`. The branch `t3/site-fit-base` is not used any more.
 - **Changes:** Each repair in the package with a test, and in the kit piece where the markup changes. Metrics drops its helper and its own rules for them.
 - **Done when:** each of the five has a test in the package; Metrics has no helper and no own rule for them; the React output equals the plain markup of the kit.
 - **Depends on:** S38. The repair of the draw hook lands with S38 or before a fitted page. **Size:** medium. **Gated:** none.
-- **Built, with a part open:** the package has each part, in #11026. Open: Metrics and Work still hold their own code for these gaps. The builder of S43 moves Metrics, and the four gaps of Work stay for a later change. The repair of the draw hook exists, and its five test cases fail without it. The Overview found four more gaps, and they join this entry: the roll of a number is not exported; the unit plot prints a count with no separator; there is no `Meter` part and no place for actions in `Hero`; a row that is a plain link shows the mark of a row that opens in place. A row has one of three marks: down for a row that opens in place, right for a row that opens a sheet or a page, and none for a row with no action.
+- **Built, with a part open:** the package has each part, in #11026. Metrics uses the parts of the package with commit 1 of #11028. Open: the four gaps of Work stay for a later change. The repair of the draw hook exists, and its five test cases fail without it. The Overview found four more gaps, and they join this entry: the roll of a number is not exported; the unit plot prints a count with no separator; there is no `Meter` part and no place for actions in `Hero`; a row that is a plain link shows the mark of a row that opens in place. A row has one of three marks: down for a row that opens in place, right for a row that opens a sheet or a page, and none for a row with no action.
 
 ## 4. Dependencies
 
