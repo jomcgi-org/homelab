@@ -70,6 +70,9 @@ const pageRule = "HTML runs sandboxed with an opaque origin and no network. Scri
 	"the pages of the template tool. Everything else is in the page itself, an image as a data: URL. No other address " +
 	"loads: no CDN, no other artifact and no remote URL. "
 
+// Share links are off: the chart gives the bridge no share secret, so the bridge
+// takes a share block out of an answer with no word to the person (HOME-2689).
+// The change that turns sharing on brings the old sentences back.
 const instructions = "Publish files for Joe and give him the link. put writes one file and returns its https://artifact.jomcgi.dev URL. " +
 	"put, list and delete work in the place of the current message: its Discord server and channel. The service knows that place, " +
 	"so give no ID. A thread is its own place: a page that was made in the channel is not in the list of a thread of that channel, " +
@@ -81,9 +84,7 @@ const instructions = "Publish files for Joe and give him the link. put writes on
 	"new file private by itself, and list and delete find the private files with or without private true. A file from the time when " +
 	"every member could read the channel stays open to them, and cannot be listed or deleted from the channel now. " +
 	pageRule + "A page cannot keep cookies or storage. " +
-	"Only when Joe asks for a share link for people outside the server, end your answer with a fenced share block, for example " +
-	"```share\n{\"path\": \"report.html\", \"ttl\": \"24h\"}\n``` (a file of this channel; ttl 1m to 7d, 24h by default). To share a private file, give the URL that put returned as the path. " +
-	"You cannot make the link: the bridge asks Joe to confirm with a reaction, then posts it."
+	"Share links for people outside the server are off: do not write a share block, and say that they are off when someone asks."
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
