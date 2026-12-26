@@ -156,9 +156,9 @@ cnpg:
       memory: 640Mi
     limits:
       memory: 1Gi
-  # Continuous WAL and daily base backups to replicated Garage, retained for
-  # 3 days. Garage shares the cluster's failure domain: HOME-129 tracks off-site
-  # copies, and HOME-87 a restore drill.
+  # Continuous WAL and daily base backups to Garage, retained for 3 days. The
+  # backup mirror (projects/home-cluster/platform/backup-mirror) sends an
+  # encrypted copy out of the cluster each day. HOME-87 tracks a restore drill.
   backup:
     enabled: true
     destinationPath: s3://authentik-pg-backups/

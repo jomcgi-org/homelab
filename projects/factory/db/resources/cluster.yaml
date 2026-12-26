@@ -2,7 +2,9 @@
 # reviewer and Hindsight. Two instances, with WAL archiving and daily base
 # backups to Garage (projects/home-cluster/README.md, "Postgres"). A lost
 # node fails over to the replica; losing both instances means a restore
-# from Garage. Garage runs on the same three nodes, so the backups survive losing a node, not losing the cluster.
+# from Garage, which keeps one copy on the storage node. The backup mirror
+# (projects/home-cluster/platform/backup-mirror) sends an encrypted copy out of
+# the cluster each day.
 #
 # It runs in its own namespace, factory-db, so the backup key stays out of
 # the factory namespace; only the connection strings are written there. The

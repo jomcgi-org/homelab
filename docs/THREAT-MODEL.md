@@ -24,7 +24,7 @@ project's `STPA.md`.
 | Deploy authority | ArgoCD on the factory home cluster. What merges is what runs |
 | Provider and GitHub credentials | The two credential brokers; 1Password through the 1Password Operator |
 | Agent memory and tracker text | Hindsight and itsaplan. Private: they must not reach the public repository or site |
-| Cluster state and backups | etcd, five Postgres clusters (four CNPG: `authentik-pg`, `factory-db`, `grimoire`, `temporal-db`, plus Substrate Postgres in `ate-system`), two single-node RF=1 Garage clusters on `storage-1` (`garage` and `garage-snapshots`) |
+| Cluster state and backups | etcd, five Postgres clusters (four CNPG: `authentik-pg`, `factory-db`, `grimoire`, `temporal-db`, plus Substrate Postgres in `ate-system`), two single-node RF=1 Garage clusters on `storage-1` (`garage` and `garage-snapshots`), and the encrypted copy of the backups in Cloudflare R2 |
 | Public-site integrity: jomcgi.dev says what Joe published | The jomcgi-site Worker |
 
 ## Attacker positions
