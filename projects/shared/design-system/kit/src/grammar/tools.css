@@ -1,0 +1,11 @@
+/* The list goes away under the ground of the tools. */
+.tools-find {
+  background: var(--ground);
+  border-bottom: var(--rule) solid var(--hairline);
+}
+@container page (width >= 760px) {
+  .tools {
+    background: var(--ground);
+    border-bottom: var(--rule) solid var(--hairline);
+  }
+}
