@@ -359,7 +359,7 @@ function ReviewFold({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [named]);
   const parts = reviewParts(findings);
-  const preview = parts.summary ?? excerpt(findings);
+  const preview = excerpt(parts.summary ?? findings);
   return (
     <div className="event review-fold">
       <Collapsible
@@ -810,7 +810,7 @@ export function IssueContent({
                 label={
                   title ? `#${number} ${title}` : `Pull request #${number}`
                 }
-                description={facts}
+                description={<span className="pull-facts">{facts}</span>}
               />
             ))}
           </LinkRows>

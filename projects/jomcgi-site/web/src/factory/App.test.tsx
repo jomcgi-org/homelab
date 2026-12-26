@@ -47,7 +47,7 @@ it.each([
     "Session 1: Remember the saved reading list",
     "Session 1 · DEMO-104",
   ],
-  ["/factory/work", "Work", ""],
+  ["/factory/work", "Work in progress 3", "Work"],
   ["/factory/metrics", "Metrics", ""],
 ])(
   "hydrates the site's pre-rendered Factory shell from fixtures at %s",
@@ -98,7 +98,7 @@ it.each([
           : "work",
     );
     expect(container.querySelector(".factory-bar-time")?.textContent).toBe(
-      "Snapshot of 21 May, 18:00 UTC",
+      "Data to 21 May 2030",
     );
   },
 );
@@ -149,7 +149,7 @@ it("shows a malformed issue as one notice, keeps its siblings and reads it again
     await screen.findByRole("link", { name: "DEMO-105: details did not load" }),
   ).toBeDefined();
   expect(
-    screen.getByRole("link", { name: "DEMO-104: Open a saved reading list" }),
+    screen.getByRole("link", { name: /DEMO-104 ?Open a saved reading list/ }),
   ).toBeDefined();
   expect(container.querySelectorAll(".load-notice")).toHaveLength(1);
   expect(container.querySelector(".load-notice p")?.textContent).toBe(
@@ -246,8 +246,8 @@ it("reads no issue record for the overview and the work browser when the story h
     name: "1 of 5 issues shipped.",
   });
   fireEvent.click(screen.getByRole("link", { name: "Explore work" }));
-  await screen.findByRole("heading", { level: 1, name: "Work" });
-  expect(document.querySelectorAll(".records > li")).toHaveLength(5);
+  await screen.findByRole("heading", { level: 1, name: /^Work in progress/ });
+  expect(document.querySelectorAll(".work-row")).toHaveLength(5);
   expect(issueReads()).toEqual([]);
   // An issue's page reads that issue only.
   move("/factory/issues/DEMO-104");
@@ -348,7 +348,7 @@ it("navigates from the overview to a turn and back, with focus on the new conten
   expect(window.location.pathname + window.location.search).toBe(
     "/factory/work?project=reading-list",
   );
-  await screen.findByRole("heading", { level: 1, name: "Work" });
+  await screen.findByRole("heading", { level: 1, name: /^Work in progress/ });
   move("/factory/issues/DEMO-104", {
     factory: { from: "/factory/work?project=reading-list" },
   });
@@ -438,12 +438,12 @@ it("keeps the list of an issue's page, through its neighbours and back to its ro
   const back = context.querySelector<HTMLElement>(".context-back a")!;
   expect(back.textContent).toBe("Search results");
   fireEvent.click(back);
-  await screen.findByRole("heading", { level: 1, name: "Work" });
+  await screen.findByRole("heading", { level: 1, name: /^Work in progress/ });
   expect(window.location.pathname + window.location.search).toBe(list);
   expect(window.history.state).toEqual({ factory: { select: "DEMO-103" } });
-  const marked = document.querySelectorAll(".records > li[data-current]");
+  const marked = document.querySelectorAll(".work-row[aria-current] > a");
   expect(marked).toHaveLength(1);
-  expect(marked[0]!.getAttribute("data-select")).toBe("DEMO-103");
+  expect(marked[0]!.getAttribute("href")).toBe("/factory/issues/DEMO-103");
   await waitFor(() =>
     expect(document.activeElement?.getAttribute("href")).toBe(
       "/factory/issues/DEMO-103",
@@ -470,7 +470,7 @@ it("holds the work browser's choice in the address, and keeps the reader's place
     name: "Search issues",
   })) as HTMLInputElement;
   const rows = () =>
-    [...document.querySelectorAll(".records a.record")].map((row) =>
+    [...document.querySelectorAll(".work-row > a")].map((row) =>
       row.getAttribute("href")!.split("/").at(-1),
     );
   expect(rows()).toHaveLength(5);
@@ -631,14 +631,14 @@ it("sends an older link to a project's state list on to the work browser", async
   );
   const entries = window.history.length;
   render(<App />);
-  await screen.findByRole("heading", { level: 1, name: "Work" });
+  await screen.findByRole("heading", { level: 1, name: /^Work in progress/ });
   expect(window.location.pathname + window.location.search).toBe(
     "/factory/work?project=reading-list&state=stopped",
   );
   // The old address does not stay in the history.
   expect(window.history.length).toBe(entries);
   expect(
-    [...document.querySelectorAll(".records a.record")].map((row) =>
+    [...document.querySelectorAll(".work-row > a")].map((row) =>
       row.getAttribute("href"),
     ),
   ).toEqual(["/factory/issues/DEMO-105"]);

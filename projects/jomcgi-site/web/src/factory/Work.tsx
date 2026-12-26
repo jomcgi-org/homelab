@@ -1,23 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
+import { Kbd } from "@astryxdesign/core/Kbd";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
+import { Row, Rows } from "@homelab/design-system-react";
 import { states } from "../../../../factory-storyboard/schema/types";
 import {
   formatDate,
+  formatDay,
+  isLate,
   lookup,
+  newestEvent,
+  paths,
   projectName,
   type Entry,
   type Snapshot,
 } from "./data";
 import { recall, useShown } from "./memory";
-import { LoadNotice, Rows, useActions } from "./parts";
-import { stateInText, stateWord } from "./states";
+import { useListKeys } from "./moves";
+import { LoadNotice, useActions } from "./parts";
+import { kitStates, stateInText, stateWord } from "./states";
 import {
+  inProgress,
   readQuery,
   results,
   sortNames,
@@ -38,22 +46,77 @@ const plural = (count: number, noun: string) =>
 function summary(query: Query, count: number, project?: string): string {
   const kind = query.unread
     ? `${plural(count, "issue")} did not load`
-    : `${plural(count, query.state ? `${stateInText(query.state)} issue` : "issue")}`;
+    : query.state === "In review"
+      ? `${plural(count, "issue")} in review`
+      : `${plural(count, query.state ? `${stateInText(query.state)} issue` : "issue")}`;
   const where = project ? ` in ${project}` : "";
   const match = query.words.trim()
     ? ` ${count === 1 ? "matches" : "match"} “${query.words.trim()}”`
     : "";
   return `${kind}${where}${match}`;
 }
-/** The fact beside a row: when the issue merged, or when it last moved. */
-function fact(entry: Entry) {
+/** An issue as a row of the house kit. Its fact is the day of its merge or of
+ * its last event. A list of two projects names the project too: after the title
+ * where there is room, and under it on a phone. */
+function WorkRow({
+  entry,
+  project,
+  current,
+}: {
+  entry: Entry;
+  project?: string;
+  /** The issue that the reader opened last. */
+  current: boolean;
+}) {
+  const { open } = useActions();
+  const { issueKey, title, state } = entry;
+  const href = paths.issue(issueKey);
   const at = entry.mergedAt ?? entry.updatedAt;
-  if (!at) return null;
+  // The kit has no mark for an issue without a state.
+  if (!state)
+    return (
+      <li className="work-row work-unread" aria-current={current || undefined}>
+        <a href={href} aria-label={`${issueKey}: details did not load`}>
+          <span className="key">{issueKey}</span> Details did not load
+        </a>
+      </li>
+    );
   return (
-    <time dateTime={at}>
-      {entry.mergedAt ? "Merged " : ""}
-      {formatDate(at)}
-    </time>
+    <Row
+      className="work-row"
+      aria-current={current || undefined}
+      href={href}
+      state={kitStates[state]}
+      id={issueKey}
+      title={
+        <>
+          {title}
+          {project && (
+            <>
+              {" "}
+              <span className="work-beside">{project}</span>
+            </>
+          )}
+        </>
+      }
+      facts={
+        <>
+          {at && (
+            <time dateTime={at}>
+              {entry.mergedAt ? "Merged " : ""}
+              {formatDate(at)}
+            </time>
+          )}
+          {project && (
+            <>
+              {" "}
+              <span className="work-under">{project}</span>
+            </>
+          )}
+        </>
+      }
+      onOpen={(row) => open(row.querySelector("a")!)}
+    />
   );
 }
 
@@ -82,6 +145,9 @@ export function WorkPage({
   const { counts, unread, total } = tally(
     results(snapshot, { words: query.words, project, sort: "oldest" }),
   );
+  const active = snapshot.index.filter(
+    (entry) => inProgress(entry) && (!project || entry.goalId === project),
+  ).length;
   const found = results(snapshot, { ...query, project });
 
   // The words the reader types show at once. The address, and with it the
@@ -110,9 +176,8 @@ export function WorkPage({
   // One count of rows for each question, kept with the history entry.
   const listId = `work:${workHref({ ...query, project })}`;
   // A return from an issue shows the rows down to that issue's row.
-  const selected = found.findIndex(
-    (entry) => entry.issueKey === recall().select,
-  );
+  const selectedKey = recall().select;
+  const selected = found.findIndex((entry) => entry.issueKey === selectedKey);
   const [shown, setShown] = useShown(
     listId,
     Math.max(1, Math.ceil((selected + 1) / pageSize)) * pageSize,
@@ -123,25 +188,52 @@ export function WorkPage({
     if (shown > (recall().more?.[listId] ?? pageSize)) setShown(shown);
   });
   const list = useRef<HTMLDivElement>(null);
+  const tools = useRef<HTMLDivElement>(null);
+  const links = () => [
+    ...(list.current?.querySelectorAll<HTMLElement>(".work-row > a") ?? []),
+  ];
   const [added, setAdded] = useState<{ from: number; count: number }>();
   useEffect(() => {
     if (!added) return;
     // The first new row takes focus, so a keyboard reader goes on from it.
-    list.current
-      ?.querySelectorAll<HTMLElement>("a.record")
-      [added.from]?.focus({ preventScroll: true });
+    links()[added.from]?.focus({ preventScroll: true });
   }, [added]);
   const visible = found.slice(0, shown);
+  const showMore = () => {
+    const next = Math.min(found.length, shown + pageSize);
+    if (next === visible.length) return;
+    setAdded({ from: visible.length, count: next - visible.length });
+    setShown(next);
+  };
+  useListKeys({
+    search: () => tools.current?.querySelector("input"),
+    list: links,
+    tools: () => tools.current,
+    more: showMore,
+  });
+  // Another list starts at its first row, under the tools. Back comes after
+  // this and gives the scroll place of that list (factory-page.tsx).
+  const last = useRef(listId);
+  useLayoutEffect(() => {
+    if (last.current === listId) return;
+    last.current = listId;
+    list.current!.dataset.kept = "";
+    const { top } = list.current!.getBoundingClientRect();
+    const gap = top - tools.current!.getBoundingClientRect().bottom;
+    if (gap < 0) window.scrollBy(0, gap);
+  }, [listId]);
   const value = query.unread ? "unread" : (query.state ?? "all");
   return (
     <>
-      <header className="factory-lead page-lead">
-        <Heading level={1}>Work</Heading>
-        <p className="facts commentary">
-          Every issue the factory has taken on
-          {projectLabel ? ` in ${projectLabel}` : ""}, from its brief to the
-          change that shipped.
-        </p>
+      <header className="factory-lead page-lead work-lead" data-title="Work">
+        <Heading level={1}>
+          Work in progress <span className="work-active">{active}</span>
+        </Heading>
+        {isLate(snapshot) && (
+          <p className="facts">
+            On {formatDay(newestEvent(snapshot)!)}, the last day of the data.
+          </p>
+        )}
       </header>
       {unread > 0 && !query.unread && (
         <LoadNotice>
@@ -150,54 +242,7 @@ export function WorkPage({
             : `The details of ${unread} issues did not load. Their rows show the key only.`}
         </LoadNotice>
       )}
-      <div className="work-tools">
-        <div className="work-fields">
-          <TextInput
-            type="search"
-            label="Search issues"
-            isLabelHidden
-            placeholder="Search by key or title"
-            size="lg"
-            hasClear
-            value={words}
-            onChange={setWords}
-          />
-          {goals.length > 1 && (
-            <Selector
-              label="Project"
-              isLabelHidden
-              size="lg"
-              variant="secondary"
-              value={project ?? ""}
-              options={[
-                { value: "", label: "All projects" },
-                ...goals.map((id) => ({
-                  value: id,
-                  label: projectName(id, lookup(snapshot.goals, id)?.title),
-                })),
-              ]}
-              onChange={(next) =>
-                go(workHref({ ...query, project: next || undefined }))
-              }
-            />
-          )}
-          <Selector
-            label="Order"
-            isLabelHidden
-            size="lg"
-            variant="secondary"
-            value={query.sort}
-            options={sorts.map((sort) => ({
-              value: sort,
-              label: sortNames[sort],
-            }))}
-            onChange={(next) =>
-              go(workHref({ ...query, project, sort: next as Sort }), {
-                stay: true,
-              })
-            }
-          />
-        </div>
+      <div className="work-tools" ref={tools}>
         {/* Each state is a link, so its list has an address. */}
         <TabList
           value={value}
@@ -244,13 +289,68 @@ export function WorkPage({
             />
           )}
         </TabList>
-      </div>
-      <div className="work-results" ref={list} id="work-results">
+        <div className="work-fields">
+          <div className="work-search">
+            <TextInput
+              type="search"
+              label="Search issues"
+              isLabelHidden
+              placeholder="Search by key or title"
+              size="lg"
+              hasClear
+              value={words}
+              onChange={setWords}
+            />
+            {!words && <Kbd className="work-key" keys="/" aria-hidden="true" />}
+          </div>
+          {goals.length > 1 && (
+            <Selector
+              label="Project"
+              isLabelHidden
+              size="lg"
+              variant="secondary"
+              value={project ?? ""}
+              options={[
+                { value: "", label: "All projects" },
+                ...goals.map((id) => ({
+                  value: id,
+                  label: projectName(id, lookup(snapshot.goals, id)?.title),
+                })),
+              ]}
+              onChange={(next) =>
+                go(workHref({ ...query, project: next || undefined }))
+              }
+            />
+          )}
+          <Selector
+            label="Order"
+            isLabelHidden
+            size="lg"
+            variant="secondary"
+            value={query.sort}
+            options={sorts.map((sort) => ({
+              value: sort,
+              label: sortNames[sort],
+            }))}
+            onChange={(next) =>
+              go(workHref({ ...query, project, sort: next as Sort }), {
+                stay: true,
+              })
+            }
+          />
+        </div>
         <p className="work-count" role="status">
           {summary(query, found.length, projectLabel)}
           {found.length > 1 && `, ${sortNames[query.sort].toLowerCase()} first`}
           .
         </p>
+      </div>
+      <div
+        className="work-results"
+        data-motion="quiet"
+        ref={list}
+        id="work-results"
+      >
         {query.unread && unread > 0 && (
           <LoadNotice>
             The host did not answer for these records. Their rows show the key
@@ -258,13 +358,23 @@ export function WorkPage({
           </LoadNotice>
         )}
         {found.length ? (
-          <Rows
-            entries={visible}
-            snapshot={snapshot}
-            showGoal={goals.length > 1 && !project}
-            showState={!query.state}
-            fact={fact}
-          />
+          <Rows label="Issues">
+            {visible.map((entry) => (
+              <WorkRow
+                key={entry.issueKey}
+                entry={entry}
+                current={entry.issueKey === selectedKey}
+                project={
+                  goals.length > 1 && !project && entry.goalId
+                    ? projectName(
+                        entry.goalId,
+                        lookup(snapshot.goals, entry.goalId)?.title,
+                      )
+                    : undefined
+                }
+              />
+            ))}
+          </Rows>
         ) : (
           <EmptyState
             headingLevel={2}
@@ -287,14 +397,7 @@ export function WorkPage({
             <Button
               label={`Show ${Math.min(pageSize, found.length - visible.length)} more`}
               variant="secondary"
-              onClick={() => {
-                const next = Math.min(found.length, shown + pageSize);
-                setAdded({
-                  from: visible.length,
-                  count: next - visible.length,
-                });
-                setShown(next);
-              }}
+              onClick={showMore}
             />
             <p>
               {visible.length} of {found.length} shown

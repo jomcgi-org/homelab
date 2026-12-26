@@ -162,7 +162,9 @@ component. These stay, for these reasons (HOME-965):
 | Review findings (`ul.finding-list`)              | Each finding holds a severity, a title, prose and the reviewer's reference. Astryx `List` rows hold one line of content.                                             |
 | Site header menus (`details` in `Shell.tsx`)     | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.                                                           |
 | Issue sheet (`factory/IssueSheet.tsx`)           | The `Sheet` of the house kit. Its moves, its keys and its focus come from the package; the site has the history (`factory-page.tsx`).                                |
-| Page moves (`factory/moves.ts`)                  | ← and → follow the pager, Esc follows the trail up, and a sideways swipe follows the pager. Astryx has no page-level shortcuts; key caps use Astryx `Kbd`.           |
+| Rows of Work (`.work-row`)                       | The `Rows` and `Row` of the house kit. The site draws the band under the pointer and the row of an issue that did not load, which the kit does not have.             |
+| Time in each state (`ol.way`)                    | A record of past times, with no control. Astryx `Stepper` shows a flow with an active step, and the steps of the house kit have no place for a time.                 |
+| Page moves (`factory/moves.ts`)                  | ← and → follow the pager, Esc follows the trail up, and a sideways swipe follows the pager. In Work, / goes to the search, and ↑ and ↓ go through the rows. Astryx has no page-level shortcuts; key caps use Astryx `Kbd`. |
 
 ## Rules
 

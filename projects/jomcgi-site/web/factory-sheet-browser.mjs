@@ -123,6 +123,106 @@ test("Back gives the same list: its filter, its scroll place and its row", async
     });
 });
 
+test("the tools of Work stay in view, and a row is one box for a finger", async () => {
+  const box = (page, selector) =>
+    page.$$eval(selector, (found) =>
+      found
+        .filter((element) => element.checkVisibility())
+        .map((element) => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return { x, y, width, height, words: element.textContent };
+        }),
+    );
+  for (const age of Object.keys(ages))
+    for (const width of [390, 1360])
+      await visit("/factory/work", { width, age }, async (page) => {
+        const [day] = await box(page, ".factory-bar-time");
+        assert.equal(day.words, `Data to ${age === "old" ? 6 : 20} Jun`);
+        // Three lines on a phone and one on a wide window, one under the other.
+        const lines = await page
+          .locator(ROWS)
+          .first()
+          .evaluate((row) =>
+            [".state", "[class$=id]", "[class$=title]", "[class$=facts]"].map(
+              (part) => row.querySelector(part).getBoundingClientRect().y,
+            ),
+          );
+        const apart = lines.map((y, index) => y - (lines[index - 1] ?? y) > 12);
+        assert.deepEqual(
+          apart,
+          width === 390
+            ? [false, false, true, true]
+            : [false, false, false, false],
+          `${lines}`,
+        );
+        if (width === 390)
+          for (const { height, words } of [
+            ...(await box(page, ROWS)),
+            ...(await box(page, ".factory-bar a, .work-tools a")),
+            ...(await box(
+              page,
+              ".work-tools :is(.astryx-text-input, .astryx-selector)",
+            )),
+          ])
+            assert.ok(height >= 44, `${words}: ${height}`);
+        await page.evaluate(() => scrollTo(0, 1500));
+        const [tools] = await box(page, ".work-tools");
+        assert.ok(tools.y >= 0 && tools.y < 60, `${tools.y}`);
+        assert.ok(tools.height < 200, `${tools.height}`);
+        const parts = await box(
+          page,
+          ".work-tools nav, .work-fields, .work-count",
+        );
+        assert.equal(parts.length, 3);
+        // Another list starts under the tools, and the tools do not move.
+        await page.locator(".work-tools [data-tab-value=Stopped]").click();
+        await page.waitForFunction(() =>
+          document.querySelector(".work-count").textContent.startsWith("6 "),
+        );
+        const [still] = await box(page, ".work-tools");
+        assert.ok(Math.abs(still.y - tools.y) < 1, `${still.y} ${tools.y}`);
+        const [first] = await box(page, ROWS);
+        assert.ok(
+          Math.abs(first.y - still.y - still.height) <= 2,
+          `${first.y}`,
+        );
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+          width,
+        );
+      });
+});
+
+test("the arrows never put a row under the tools", async () => {
+  for (const width of [390, 1360])
+    await visit("/factory/work", { width }, async (page) => {
+      const clear = async () => {
+        const [row, tools] = await page.evaluate(() =>
+          [document.activeElement, document.querySelector(".work-tools")].map(
+            (element) => {
+              const { top, bottom } = element.getBoundingClientRect();
+              return { top, bottom };
+            },
+          ),
+        );
+        assert.ok(row.top >= tools.bottom - 1, `${row.top} ${tools.bottom}`);
+        assert.ok(row.bottom <= page.viewportSize().height);
+      };
+      for (const key of ["ArrowDown", "ArrowUp"])
+        for (let step = 0; step < 20; step++) {
+          await page.keyboard.press(key);
+          await clear();
+        }
+      const { y } = await read(page);
+      await page.keyboard.press("/");
+      assert.equal(
+        await page.evaluate(() => document.activeElement.type),
+        "search",
+      );
+      assert.equal((await read(page)).y, y);
+    });
+});
+
 test("a list that ends before the next issue gets longer under the sheet", async () => {
   await visit("/factory/work?sort=oldest", {}, async (page) => {
     const row = page.locator(ROWS).nth(49);

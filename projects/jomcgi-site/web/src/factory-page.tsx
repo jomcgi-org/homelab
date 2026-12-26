@@ -10,15 +10,15 @@ import {
 import { flushSync } from "react-dom";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { Shell } from "./Shell";
 import { Pages } from "./factory/Pages";
 import {
   createLoader,
   factoryRoute,
-  formatClock,
+  dataDay,
   formatInstant,
   lookup,
+  newestEvent,
   paths,
   projectName,
   type Snapshot,
@@ -104,17 +104,16 @@ function listAround(anchor: Element) {
 }
 /** The row of an issue on the page, or a link to it. */
 function rowOf(key: string, link?: Element | null) {
+  const inRow = (link: Element) =>
+    link.closest("li.work-row, li[data-select]") ?? link;
   if (link?.isConnected && link.getAttribute("href") === paths.issue(key))
-    return link.closest("li[data-select]") ?? link;
+    return inRow(link);
   const content = document.getElementById("factory-content");
-  return (
-    [...(content?.querySelectorAll<HTMLElement>("li[data-select]") ?? [])].find(
-      (row) => row.dataset.select === key,
-    ) ??
-    [...(content?.querySelectorAll("a[href]") ?? [])].find(
-      (other) => other.getAttribute("href") === paths.issue(key),
-    )
+  const links = [...(content?.querySelectorAll("a[href]") ?? [])].filter(
+    (other) => other.getAttribute("href") === paths.issue(key),
   );
+  const rows = links.map(inRow);
+  return rows.find((row) => row.matches("li")) ?? rows[0];
 }
 /** The page under the sheet, in the words of the way back. */
 function nameOf(path: string, snapshot: Snapshot) {
@@ -403,9 +402,9 @@ export function FactoryPage() {
     // The row a link back names: the issue in its list, the session in its
     // issue's history.
     const row = memory.select
-      ? [...document.querySelectorAll<HTMLElement>("[data-select]")].find(
+      ? ([...document.querySelectorAll<HTMLElement>("[data-select]")].find(
           (element) => element.dataset.select === memory.select,
-        )
+        ) ?? (rowOf(memory.select) as HTMLElement | undefined))
       : undefined;
     if (remembered !== undefined) {
       // Back, Forward and reload return to where the reader was.
@@ -418,7 +417,7 @@ export function FactoryPage() {
     } else if (place.arrival === "link" && row) {
       // A link back to a list lands on the row the reader came from.
       row.scrollIntoView?.({ block: "center" });
-      (row.querySelector<HTMLElement>("a.record") ?? row).focus({
+      (row.querySelector<HTMLElement>(":scope > a") ?? row).focus({
         preventScroll: true,
       });
     } else if (place.arrival !== "load") {
@@ -477,6 +476,11 @@ export function FactoryPage() {
     )
       return;
     event.preventDefault();
+    follow(anchor, event.currentTarget.matches(".issue-over"));
+  };
+  /** Goes where a link of the page or of the sheet leads. */
+  const follow = (anchor: HTMLAnchorElement, inSheet = false) => {
+    const url = new URL(anchor.href);
     window.clearTimeout(saving.current);
     const target = url.pathname + url.search + url.hash;
     const push = (memory: Memory) =>
@@ -485,7 +489,6 @@ export function FactoryPage() {
         "",
         target,
       );
-    const inSheet = event.currentTarget.matches(".issue-over");
     const within = url.pathname === window.location.pathname;
     const { over, depth = 0, opener } = sheetMemory.recall();
     if (!over && opener?.path === url.pathname) {
@@ -550,6 +553,10 @@ export function FactoryPage() {
       move: moveOf(anchor),
     });
   };
+  const following = useRef(follow);
+  useLayoutEffect(() => {
+    following.current = follow;
+  });
   /** Shows another issue of the list in the sheet. Back still closes it. */
   const turn = (key: string) => {
     const { over, depth, list, from } = sheetMemory.recall();
@@ -587,6 +594,7 @@ export function FactoryPage() {
         }
         visit({ url: target, arrival: stay ? "stay" : "link" });
       },
+      open: (link) => following.current(link),
       reload() {
         pollDue.current = true;
         poll.current();
@@ -595,6 +603,7 @@ export function FactoryPage() {
     [visit],
   );
 
+  const newest = snapshot ? newestEvent(snapshot) : undefined;
   const section = sectionOf(pathOf(request) || path);
   const page = (
     <Shell current="/factory">
@@ -609,12 +618,9 @@ export function FactoryPage() {
             <Tab value="work" label="Work" href={paths.work} />
             <Tab value="metrics" label="Metrics" href={paths.metrics} />
           </TabList>
-          {snapshot && (
+          {newest && (
             <p className="factory-bar-time">
-              <VisuallyHidden>Snapshot of </VisuallyHidden>
-              <time dateTime={snapshot.manifest.generatedAt}>
-                {formatClock(snapshot.manifest.generatedAt)}
-              </time>
+              Data to <time dateTime={newest}>{dataDay(newest)}</time>
             </p>
           )}
         </div>

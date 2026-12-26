@@ -27,8 +27,9 @@ const beacon = (url) =>
  * @param {import("playwright-core").Browser} options.browser
  * @param {object[]} options.pages For each page: `path`, which can end with
  *   the `#` address of a part that the page opens; `now`, the time that
- *   the page reads; `shows`, a selector that is there only when the page has
- *   its data; `answer`, for a request to another origin; and `timeout`, for
+ *   the page reads; `press`, a control that opens something over the page,
+ *   and `name`, the name of the page with that open; `shows`, a selector that
+ *   is there only when the page has its data; `answer`, for a request to another origin; and `timeout`, for
  *   each state in milliseconds.
  * @returns {Promise<{ page: string, faults: object[] }[]>}
  */
@@ -39,7 +40,8 @@ export async function measurePages({ dist, fixtures, out, browser, pages }) {
   if (out) mkdirSync(out, { recursive: true });
   const measured = [];
   try {
-    for (const { path, now, shows, answer, timeout } of pages) {
+    for (const page of pages) {
+      const { path, name = path, now, press, shows, answer, timeout } = page;
       const [address, part] = path.split("#");
       const { faults, screenshots } = await checkUrl(origin + address, {
         browser,
@@ -52,18 +54,36 @@ export async function measurePages({ dist, fixtures, out, browser, pages }) {
         async ready(page) {
           // The check opens an address without a part.
           if (part) await page.evaluate((id) => (location.hash = id), part);
+          if (press) {
+            // A sheet has an address of its own, and the check stops when the
+            // address changes. So the page keeps the one that it has.
+            await page.evaluate(() => {
+              for (const name of ["pushState", "replaceState"]) {
+                const move = history[name].bind(history);
+                history[name] = (state) => move(state, "", location.href);
+              }
+            });
+            await page.locator(press).first().click();
+          }
           if (shows) await page.locator(shows).first().waitFor();
           await page.waitForLoadState("networkidle");
+          if (press)
+            await page.waitForFunction(
+              () =>
+                !document
+                  .getAnimations()
+                  .some((move) => move.playState === "running"),
+            );
         },
       }).catch((error) => {
         throw new Error(
-          `${path} was not measured at ${JSON.stringify(error.state)}`,
+          `${name} was not measured at ${JSON.stringify(error.state)}`,
           { cause: error },
         );
       });
-      measured.push({ page: path, faults });
+      measured.push({ page: name, faults });
       for (const { width, theme, png } of screenshots)
-        writeFileSync(join(out, `${slug(path)}-${width}-${theme}.png`), png);
+        writeFileSync(join(out, `${slug(name)}-${width}-${theme}.png`), png);
     }
   } finally {
     server.closeAllConnections();

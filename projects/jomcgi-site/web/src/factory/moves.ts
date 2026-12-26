@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 /* Keys and swipes that move between factory pages. Each move follows a link
  * that is already on the page, so it goes where a click would go, and a page
@@ -35,13 +35,15 @@ const keys: Record<string, Move> = {
   Escape: "up",
 };
 
+const fields =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"], [role="listbox"]';
 /** True when a key press belongs to the thing that has focus. */
 export function ownsKeys(target: EventTarget | null) {
   if (!(target instanceof Element)) return false;
   return Boolean(
     target.closest(
       // A strip of tabs moves between its own tabs with the arrow keys.
-      'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"], [role="listbox"], .site-menu[open], .factory-bar, .work-tools',
+      `${fields}, .site-menu[open], .factory-bar, .work-tools`,
     ),
   );
 }
@@ -109,6 +111,80 @@ export function onSwipe(
     element.removeEventListener("touchend", touchend);
     element.removeEventListener("touchcancel", cancel);
   };
+}
+
+/** The first row that shows under an edge of the window. */
+const firstUnder = (rows: readonly HTMLElement[], edge: number) =>
+  rows.find((row) => row.getBoundingClientRect().top >= edge - 1);
+/** True for a key press that a list can take: no field, no menu, no dialog and
+ * no other control has it. */
+const forList = (event: KeyboardEvent) =>
+  !(
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    isCovered()
+  );
+
+/** The keys of a console: "/" goes to the search, and the up and down arrows go
+ * from row to row. Enter is the click of the link itself. */
+export function useListKeys({
+  search,
+  list,
+  tools,
+  more,
+}: {
+  search: () => HTMLElement | null | undefined;
+  /** The links of the rows, in order. */
+  list: () => HTMLElement[];
+  /** The part that stays over the rows. */
+  tools: () => HTMLElement | null | undefined;
+  /** The reader goes down from the last row. */
+  more: () => void;
+}) {
+  const now = useRef({ search, list, tools, more });
+  useEffect(() => {
+    now.current = { search, list, tools, more };
+  });
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (!forList(event)) return;
+      const target = event.target as Element;
+      const { search, list, tools, more } = now.current;
+      if (event.key === "/" && !event.repeat) {
+        if (target.closest(fields)) return;
+        event.preventDefault();
+        const field = search();
+        const top = field?.getBoundingClientRect().top ?? 0;
+        field?.focus({ preventScroll: top >= 0 && top < window.innerHeight });
+        return;
+      }
+      const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+      if (!step || event.shiftKey) return;
+      const rows = list();
+      const at = rows.indexOf(target as HTMLElement);
+      // Another control that has the focus keeps its keys.
+      if (at < 0 && !target.matches("body, #factory-content")) return;
+      const edge = tools()?.getBoundingClientRect().bottom ?? 0;
+      const row = at < 0 ? firstUnder(rows, edge) : rows[at + step];
+      if (!row) {
+        if (at >= 0 && step > 0) more();
+        return;
+      }
+      event.preventDefault();
+      row.focus({ preventScroll: true });
+      const { top, bottom } = row.getBoundingClientRect();
+      // The row comes into view at once, and never under the tools.
+      const over = top - edge - 2;
+      const under = bottom - window.innerHeight + 8;
+      if (over < 0) window.scrollBy(0, over);
+      else if (under > 0) window.scrollBy(0, under);
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, []);
 }
 
 /** True while a sheet or another modal dialog is over the page. */

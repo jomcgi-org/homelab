@@ -136,7 +136,7 @@ it("says once that records did not load, and reads them again on request", async
     { issueKey: "DEMO-105", goalId: "reading-list" },
   ];
   const reload = vi.fn();
-  const actions: Actions = { go: vi.fn(), reload };
+  const actions: Actions = { go: vi.fn(), open: vi.fn(), reload };
   const page = (path: string, search = "") => (
     <ActionsContext.Provider value={actions}>
       <Pages
@@ -174,14 +174,14 @@ it("says once that records did not load, and reads them again on request", async
   expect(container.querySelector(".work-count")?.textContent).toBe(
     "2 issues did not load, latest activity first.",
   );
-  expect(container.querySelectorAll(".records > li")).toHaveLength(2);
+  expect(container.querySelectorAll(".work-row")).toHaveLength(2);
 });
 
 it("keeps the mosaic on the overview and the scope chart on the project page", async () => {
   const snapshot = await fixtureSnapshot();
   const go = vi.fn();
   const page = (path: string, hash?: string) => (
-    <ActionsContext.Provider value={{ go, reload: vi.fn() }}>
+    <ActionsContext.Provider value={{ go, open: vi.fn(), reload: vi.fn() }}>
       <Pages snapshot={snapshot} path={path} hash={hash} key={path} />
     </ActionsContext.Provider>
   );
@@ -350,7 +350,10 @@ it("lists one state at a time in the work browser, with links that keep the word
       search="?q=reading&sort=oldest"
     />,
   );
-  expect(screen.getByRole("heading", { level: 1, name: "Work" })).toBeDefined();
+  // The title counts the work of all states, and not the results.
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Work in progress 3" }),
+  ).toBeDefined();
   const states = screen.getByRole("navigation", { name: "Issue state" });
   // Each count answers the same words: four titles have "reading" in them.
   expect(
@@ -376,13 +379,13 @@ it("lists one state at a time in the work browser, with links that keep the word
   expect(container.querySelector(".work-count")?.textContent).toBe(
     "3 issues match “reading”, oldest issue first.",
   );
-  expect(hrefs(container.querySelectorAll(".records a.record"))).toEqual([
+  expect(hrefs(container.querySelectorAll(".work-row > a"))).toEqual([
     "/factory/issues/DEMO-102",
     "/factory/issues/DEMO-103",
     "/factory/issues/DEMO-104",
   ]);
   // With several projects, a row names its project.
-  expect(container.querySelectorAll(".record-parent")).toHaveLength(3);
+  expect(container.querySelectorAll(".work-beside")).toHaveLength(3);
   expect(
     (
       screen.getByRole("searchbox", {
@@ -390,15 +393,17 @@ it("lists one state at a time in the work browser, with links that keep the word
       }) as HTMLInputElement
     ).value,
   ).toBe("reading");
-  // One state: its rows do not repeat the state, and say when they merged.
+  // A row says its state in each list, and when it merged.
   rerender(
     <Pages snapshot={snapshot} path="/factory/work" search="?state=shipped" />,
   );
   expect(container.querySelector(".work-count")?.textContent).toBe(
     "1 shipped issue.",
   );
-  expect(container.querySelector(".records .state")).toBeNull();
-  expect(container.querySelector(".records time")?.textContent).toBe(
+  expect(container.querySelector(".work-row .state")?.textContent).toBe(
+    "Shipped",
+  );
+  expect(container.querySelector(".work-row time")?.textContent).toBe(
     "Merged 20 May",
   );
   // A project's list names the project once, not in each row.
@@ -412,7 +417,7 @@ it("lists one state at a time in the work browser, with links that keep the word
   expect(container.querySelector(".work-count")?.textContent).toBe(
     "5 issues in Return to the reading list, latest activity first.",
   );
-  expect(container.querySelector(".record-parent")).toBeNull();
+  expect(container.querySelector(".work-beside")).toBeNull();
   // Nothing matches: the page says so and offers every issue.
   rerender(
     <Pages
@@ -432,7 +437,7 @@ it("lists one state at a time in the work browser, with links that keep the word
   expect(
     screen.getByRole("link", { name: "Show all issues" }).getAttribute("href"),
   ).toBe("/factory/work");
-  expect(container.querySelector(".records")).toBeNull();
+  expect(container.querySelector(".work-row")).toBeNull();
 });
 
 it("adds rows on request, moves focus to the first new row and keeps the count for the history entry", async () => {
@@ -450,7 +455,7 @@ it("adds rows on request, moves focus to the first new row and keeps the count f
       search="?sort=oldest"
     />
   );
-  const rows = () => document.querySelectorAll(".records > li");
+  const rows = () => document.querySelectorAll(".work-row");
   const first = render(page);
   expect(rows()).toHaveLength(pageSize);
   expect(screen.getByText("50 of 120 shown")).toBeDefined();
@@ -498,12 +503,10 @@ it("shows the rows down to the issue a reader returns from, and marks its row", 
       search="?sort=oldest"
     />,
   );
-  expect(container.querySelectorAll(".records > li")).toHaveLength(100);
+  expect(container.querySelectorAll(".work-row")).toHaveLength(100);
   expect(
-    [...container.querySelectorAll(".records > li[data-current]")].map((row) =>
-      row.getAttribute("data-select"),
-    ),
-  ).toEqual(["DEMO-1070"]);
+    hrefs(container.querySelectorAll(".work-row[aria-current] > a")),
+  ).toEqual(["/factory/issues/DEMO-1070"]);
 });
 
 it("keeps issue history in one timeline, with typed PR and session links", async () => {
@@ -1287,7 +1290,7 @@ it("keeps what the index knows of an issue whose record did not load", async () 
   const snapshot = await fixtureSnapshot();
   const reload = vi.fn();
   const { container } = render(
-    <ActionsContext.Provider value={{ go: vi.fn(), reload }}>
+    <ActionsContext.Provider value={{ go: vi.fn(), open: vi.fn(), reload }}>
       <Pages
         snapshot={{
           ...snapshot,
