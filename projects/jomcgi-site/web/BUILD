@@ -254,6 +254,28 @@ js_test(
     ],
 )
 
+# The issue sheet over the built Factory pages, in Chromium (HOME-2711).
+js_test(
+    name = "factory_sheet_browser_test",
+    size = "medium",
+    args = [
+        "$(rootpath :build)",
+        "projects/factory-storyboard/fixtures",
+    ],
+    data = [
+        "factory-ages.mjs",
+        "preview-shots.mjs",
+        ":build",
+        "//projects/factory-storyboard:web_fixtures",
+        "//projects/shared/design-system/check",
+    ],
+    entry_point = "factory-sheet-browser.mjs",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+)
+
 # Each chapter of the homelab walkthrough and each state that a control of it
 # opens, at three widths, in Chromium (HOME-2698).
 js_test(

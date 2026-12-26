@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,13 +18,26 @@ import {
   factoryRoute,
   formatClock,
   formatInstant,
+  lookup,
   paths,
+  projectName,
   type Snapshot,
 } from "./factory/data";
-import { recall, remember, type Memory } from "./factory/memory";
+import { listOf } from "./factory/Issue";
+import { IssueSheet } from "./factory/IssueSheet";
+import {
+  forgetSheet,
+  pageAddress,
+  recall,
+  remember,
+  sheetMemory,
+  type Memory,
+} from "./factory/memory";
 import { moveOf, useMoves, type Move } from "./factory/moves";
 import { ActionsContext, type Actions } from "./factory/parts";
+import { queryOfAddress, results } from "./factory/work";
 import "./factory/page.css";
+import "./factory/work.css";
 
 /** A change of page fades the old one out, then the new one in, so two
  * pages of text never show at once. The new page, with its scroll position,
@@ -56,6 +70,11 @@ type Place = {
   url: string;
   arrival: "load" | "link" | "history" | "stay";
   move?: Move | undefined;
+  /** The address of the page, when the address of the window is that of an
+   * issue in a sheet over it. */
+  over?: string | undefined;
+  /** The sheet returns to the place in it that the reader left. */
+  restore?: boolean;
 };
 /** The parts of an address: the path, the query and the fragment. */
 function parts(url: string) {
@@ -63,7 +82,48 @@ function parts(url: string) {
   const [path = "", search = ""] = rest.split("?") as [string, string?];
   return { path, search, hash };
 }
-const pathOf = (url: string) => parts(url).path;
+/** The address of the page of a place. The sheet has the other one. */
+const pageOf = ({ url, over }: Place) => over ?? url;
+const pathOf = (place: Place) => parts(pageOf(place)).path;
+/** The paths of the records that a place needs: the page, then the sheet. */
+const routeOf = (place: Place) =>
+  place.over === undefined
+    ? pathOf(place)
+    : `${pathOf(place)} ${parts(place.url).path}`;
+/** The keys of the issues in the list around a link, in its order. */
+function listAround(anchor: Element) {
+  const keys = new Set<string>();
+  for (const link of anchor
+    .closest("ul, ol, table")
+    ?.querySelectorAll("a[href]") ?? []) {
+    const { kind, id } = factoryRoute(link.getAttribute("href")!);
+    if (kind === "issues") keys.add(id);
+  }
+  // A history entry has a limit of size.
+  return keys.size > 1 ? [...keys].slice(0, 200) : undefined;
+}
+/** The row of an issue on the page, or a link to it. */
+function rowOf(key: string, link?: Element | null) {
+  if (link?.isConnected && link.getAttribute("href") === paths.issue(key))
+    return link.closest("li[data-select]") ?? link;
+  const content = document.getElementById("factory-content");
+  return (
+    [...(content?.querySelectorAll<HTMLElement>("li[data-select]") ?? [])].find(
+      (row) => row.dataset.select === key,
+    ) ??
+    [...(content?.querySelectorAll("a[href]") ?? [])].find(
+      (other) => other.getAttribute("href") === paths.issue(key),
+    )
+  );
+}
+/** The page under the sheet, in the words of the way back. */
+function nameOf(path: string, snapshot: Snapshot) {
+  const { kind, id } = factoryRoute(path);
+  if (kind === "goals")
+    return projectName(id, lookup(snapshot.goals, id)?.title);
+  if (kind === "issues") return id;
+  return { work: "Work", metrics: "Metrics" }[kind ?? ""] ?? "Overview";
+}
 /** An issue and a session keep the list the reader opened them from. */
 const inList = (path: string) =>
   ["issues", "sessions"].includes(factoryRoute(path).kind ?? "");
@@ -99,20 +159,39 @@ export function FactoryPage() {
     url: "",
     arrival: "load",
   });
-  const { path, search, hash } = parts(place.url);
+  const { path, search, hash } = parts(pageOf(place));
+  const open = place.over === undefined ? undefined : parts(place.url);
+  const openKey = open && factoryRoute(open.path).id;
   const [load] = useState(createLoader);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const latest = useRef<Snapshot | null>(null);
   const [error, setError] = useState(false);
   const requested = useRef(place);
   const [request, setRequest] = useState(place);
-  const requestPath = pathOf(request.url);
+  const requestRoute = routeOf(request);
   const visit = useCallback((next: Place) => {
     requested.current = next;
     setRequest(next);
-    if (pathOf(next.url) === shown.current) setPlace(next);
+    if (pathOf(next) === shown.current) setPlace(next);
   }, []);
   const saving = useRef(0);
+  const marked = useRef<string>(undefined);
+  /** Marks an issue on the page under the sheet, when the page has it. */
+  const mark = useCallback((key: string) => {
+    const query = queryOfAddress(pageAddress());
+    const { current } = latest;
+    if (
+      !rowOf(key) &&
+      !(
+        query &&
+        current &&
+        results(current, query).some(({ issueKey }) => issueKey === key)
+      )
+    )
+      return;
+    marked.current = key;
+    remember({ select: key });
+  }, []);
   const factory = useRef<HTMLDivElement>(null);
   useMoves(factory);
   const poll = useRef<() => void>(() => {});
@@ -128,7 +207,8 @@ export function FactoryPage() {
   const shown = useRef("");
   shown.current = path;
   useEffect(() => {
-    if (!requestPath) return;
+    if (!requestRoute) return;
+    const routes = requestRoute.split(" ");
     const controller = new AbortController();
     let pending = false;
     let uncommittedPoll = false;
@@ -137,26 +217,34 @@ export function FactoryPage() {
       pending = true;
       const previous = readManifest ? null : latest.current;
       try {
-        const next = await load(controller.signal, requestPath, previous);
-        const commit = () => {
+        const commit = (next: Snapshot) => {
           if (
             controller.signal.aborted ||
-            pathOf(requested.current.url) !== requestPath
+            routeOf(requested.current) !== requestRoute
           )
             return;
-          if (readManifest) uncommittedPoll = false;
           latest.current = next;
           setSnapshot(next);
           setPlace(requested.current);
+        };
+        // The sheet is open already. Its words do not wait for the transcripts
+        // that they hold.
+        if (previous && routes.length > 1 && shown.current === routes[0])
+          commit(await load(controller.signal, routes, previous, true));
+        const next = await load(controller.signal, routes, previous);
+        const finish = () => {
+          commit(next);
+          if (controller.signal.aborted) return;
+          if (readManifest) uncommittedPoll = false;
           if (!previous) setError(false);
         };
         if (
           !controller.signal.aborted &&
           shown.current &&
-          shown.current !== requestPath
+          shown.current !== routes[0]
         )
-          fade(commit, requested.current.move);
-        else commit();
+          fade(finish, requested.current.move);
+        else finish();
       } catch {
         if (!controller.signal.aborted) {
           if (readManifest) uncommittedPoll = false;
@@ -183,10 +271,12 @@ export function FactoryPage() {
       controller.abort();
       poll.current = () => {};
     };
-  }, [load, requestPath]);
+  }, [load, requestRoute]);
   useEffect(() => {
     const here = () =>
       window.location.pathname + window.location.search + window.location.hash;
+    // A reload, a new tab and a link from another site give the page.
+    forgetSheet();
     visit({ url: here(), arrival: "load" });
     const moved = (event: Event) => {
       // A link's own entry can raise a late hashchange for the address the
@@ -194,7 +284,25 @@ export function FactoryPage() {
       if (event.type === "hashchange" && here() === requested.current.url)
         return;
       window.clearTimeout(saving.current);
-      visit({ url: here(), arrival: "history" });
+      const before = requested.current;
+      const next: Place = {
+        url: here(),
+        over: sheetMemory.recall().over?.url,
+        arrival: "history",
+        restore: true,
+      };
+      // A sheet that opens or closes leaves its page as it is.
+      if (
+        (before.over ?? next.over) !== undefined &&
+        pageOf(before) === pageOf(next)
+      ) {
+        next.arrival = "stay";
+        // The page marks the issue that was in the sheet last.
+        if (next.over === undefined)
+          remember({ select: marked.current, y: Math.round(window.scrollY) });
+      }
+      if (next.over !== undefined) mark(factoryRoute(parts(next.url).path).id);
+      visit(next);
     };
     // The page restores its own scroll position: the browser would do it
     // before the page for that address is drawn.
@@ -202,10 +310,10 @@ export function FactoryPage() {
     window.history.scrollRestoration = "manual";
     const scrolled = () => {
       window.clearTimeout(saving.current);
-      if (window.location.pathname !== shown.current) return;
+      const here = () => parts(pageAddress()).path === shown.current;
+      if (!here()) return;
       saving.current = window.setTimeout(() => {
-        if (window.location.pathname === shown.current)
-          remember({ y: Math.round(window.scrollY) });
+        if (here()) remember({ y: Math.round(window.scrollY) });
       }, 150);
     };
     window.addEventListener("popstate", moved);
@@ -218,17 +326,74 @@ export function FactoryPage() {
       window.removeEventListener("hashchange", moved);
       window.removeEventListener("scroll", scrolled);
     };
-  }, [visit]);
+  }, [visit, mark]);
   const ready = snapshot !== null || error;
+
+  /** The issue in the sheet, and the list that the reader reads it in. */
+  const entry = snapshot?.index.find(({ issueKey }) => issueKey === openKey);
+  const sheet = useMemo(() => {
+    if (!snapshot || openKey === undefined || place.over === undefined)
+      return undefined;
+    const goalId =
+      snapshot.index.find(({ issueKey }) => issueKey === openKey)?.goalId ?? "";
+    const { list } = sheetMemory.recall();
+    const around = listOf(snapshot, openKey, goalId, place.over);
+    const stated = new Set(
+      snapshot.index
+        .filter(({ state }) => state)
+        .map(({ issueKey }) => issueKey),
+    );
+    const keys = (
+      around.href !== place.over && list?.includes(openKey)
+        ? list
+        : around.entries.map(({ issueKey }) => issueKey)
+    ).filter((key) => key === openKey || stated.has(key));
+    const at = keys.indexOf(openKey);
+    return {
+      snapshot: load.held(snapshot, openKey),
+      previous: keys[at - 1],
+      next: at < 0 ? undefined : keys[at + 1],
+    };
+  }, [load, snapshot, openKey, place.over]);
+  const { previous, next } = sheet ?? {};
+  useEffect(() => {
+    // The issue before and the issue after are here before the reader asks.
+    const keys = [next, previous].filter((key) => key !== undefined);
+    load.warm(keys, new AbortController().signal);
+  }, [load, previous, next]);
+  const [opened, setOpened] = useState<{
+    path: string;
+    origin: Element | null;
+    cut: boolean;
+  }>();
+  const link = useRef<Element | null>(null);
+  const before = useRef("");
+  useLayoutEffect(() => {
+    // The page is there now, so the sheet can grow from its row.
+    const cut = before.current !== path;
+    before.current = path;
+    if (openKey === undefined) return setOpened(undefined);
+    const origin = rowOf(openKey, link.current);
+    setOpened((last) => ({
+      path,
+      origin: origin ?? last?.origin ?? null,
+      cut,
+    }));
+  }, [openKey, path, snapshot]);
+  useEffect(() => {
+    if (opened?.cut) setOpened({ ...opened, cut: false });
+  }, [opened]);
+
   useEffect(() => {
     const named = document.querySelector<HTMLElement>("[data-title]");
     // The story is the section's first page: its tab reads "Factory".
     const name =
+      entry?.title ??
       named?.dataset.title ??
       document.querySelector("h1")?.textContent ??
       "Factory";
     document.title = `${name && name !== "Factory" ? `${name} · ` : ""}Factory · jomcgi.dev`;
-  }, [snapshot, path]);
+  }, [snapshot, path, entry]);
   useEffect(() => {
     if (!ready || place.arrival === "stay") return;
     const memory = recall();
@@ -267,28 +432,32 @@ export function FactoryPage() {
   /** Makes the history entry for an address the reader goes to from here.
    * A jump within the page keeps its open folds and list lengths. An issue
    * or a session keeps the list of results the reader opened it from. */
-  const entry = (target: URL, back?: string): { factory: Memory } | null => {
-    const here = window.location.pathname;
+  const entryFor = (target: URL, back?: string): Memory => {
+    const here = pageAddress();
+    const { path, search } = parts(here);
     const memory = recall();
     const next: Memory = {};
-    if (target.pathname === here) {
+    if (target.pathname === path) {
       if (memory.open) next.open = memory.open;
       if (memory.more) next.more = memory.more;
       if (memory.from) next.from = memory.from;
     }
     if (inList(target.pathname)) {
       const from =
-        factoryRoute(here).kind === "work"
-          ? here + window.location.search
-          : inList(here)
+        factoryRoute(path).kind === "work"
+          ? path + (search && `?${search}`)
+          : inList(path)
             ? memory.from
             : undefined;
       if (from) next.from = from;
     }
+    // Each step on the pages of a session is one more step back to the sheet.
+    const { opener } = memory;
+    if (opener && factoryRoute(target.pathname).kind === "sessions")
+      next.opener = { ...opener, steps: opener.steps + 1 };
     if (back) next.select = back;
-    return Object.keys(next).length ? { factory: next } : null;
+    return next;
   };
-
   const navigate = (event: MouseEvent<HTMLDivElement>) => {
     if (
       event.defaultPrevented ||
@@ -309,8 +478,37 @@ export function FactoryPage() {
       return;
     event.preventDefault();
     window.clearTimeout(saving.current);
+    const target = url.pathname + url.search + url.hash;
+    const push = (memory: Memory) =>
+      window.history.pushState(
+        Object.keys(memory).length ? { factory: memory } : null,
+        "",
+        target,
+      );
+    const inSheet = event.currentTarget.matches(".issue-over");
     const within = url.pathname === window.location.pathname;
-    if (window.location.pathname === shown.current) {
+    const { over, depth = 0, opener } = sheetMemory.recall();
+    if (!over && opener?.path === url.pathname) {
+      // The reader came from the sheet, which is still in the history.
+      window.history.go(-opener.steps);
+      return;
+    }
+    if (inSheet && within) {
+      // A jump in the sheet makes no step for Back.
+      window.history.replaceState(window.history.state, "", target);
+      visit({ url: target, over: over?.url, arrival: "stay" });
+      return;
+    }
+    if (inSheet) {
+      if (over && target === over.url) {
+        window.history.go(-depth);
+        return;
+      }
+      sheetMemory.remember({
+        y: Math.round(anchor.closest(".sheet-view")?.scrollTop ?? 0),
+        left: anchor.getAttribute("href")!,
+      });
+    } else if (parts(pageAddress()).path === shown.current) {
       const row = anchor.closest<HTMLElement>("[data-select]");
       remember({
         y: Math.round(window.scrollY),
@@ -318,14 +516,55 @@ export function FactoryPage() {
         ...(row && !within ? { select: row.dataset.select } : {}),
       });
     }
-    const target = url.pathname + url.search + url.hash;
-    window.history.pushState(entry(url, anchor.dataset.return), "", target);
+    const { kind, id } = factoryRoute(url.pathname);
+    if (
+      kind === "issues" &&
+      !within &&
+      // The ways round a page go to pages.
+      !anchor.closest(".pager, .trail, [data-return]") &&
+      snapshot?.index.some(({ issueKey, state }) => issueKey === id && state)
+    ) {
+      const list = inSheet ? sheetMemory.recall().list : listAround(anchor);
+      if (!inSheet) link.current = anchor;
+      const under = pageAddress();
+      mark(id);
+      push({
+        ...entryFor(url),
+        over: { url: under, memory: recall() },
+        depth: depth + 1,
+        ...(list ? { list } : {}),
+      });
+      visit({ url: target, over: under, arrival: "stay" });
+      return;
+    }
+    push({
+      ...entryFor(url, anchor.dataset.return),
+      ...(inSheet
+        ? { opener: { path: window.location.pathname, steps: 1 } }
+        : {}),
+    });
     visit({
       url: target,
       // A change of filter keeps the reader's place and focus.
       arrival: within && anchor.closest("[data-stay]") ? "stay" : "link",
       move: moveOf(anchor),
     });
+  };
+  /** Shows another issue of the list in the sheet. Back still closes it. */
+  const turn = (key: string) => {
+    const { over, depth, list, from } = sheetMemory.recall();
+    if (!over) return;
+    try {
+      window.history.replaceState(
+        { factory: { over, depth, list, from } },
+        "",
+        paths.issue(key),
+      );
+    } catch {
+      return;
+    }
+    mark(key);
+    visit({ url: paths.issue(key), over: over.url, arrival: "stay" });
   };
 
   const actions = useMemo<Actions>(
@@ -336,7 +575,7 @@ export function FactoryPage() {
         if (replace)
           window.history.replaceState(window.history.state, "", target);
         else {
-          if (window.location.pathname === shown.current)
+          if (parts(pageAddress()).path === shown.current)
             remember({ y: Math.round(window.scrollY) });
           const memory = recall();
           const within = url.pathname === window.location.pathname;
@@ -356,8 +595,8 @@ export function FactoryPage() {
     [visit],
   );
 
-  const section = sectionOf(requestPath || path);
-  return (
+  const section = sectionOf(pathOf(request) || path);
+  const page = (
     <Shell current="/factory">
       <div className="factory" onClick={navigate} ref={factory}>
         <a className="skip-link" href="#factory-content">
@@ -416,5 +655,32 @@ export function FactoryPage() {
         </div>
       </div>
     </Shell>
+  );
+  return (
+    <>
+      {page}
+      {/* Beside the page, which stays as it is under the sheet. */}
+      {snapshot && (
+        <ActionsContext.Provider value={actions}>
+          <IssueSheet
+            key={path}
+            entry={sheet && opened?.path === path ? entry : undefined}
+            hash={open?.hash}
+            snapshot={sheet?.snapshot ?? snapshot}
+            origin={opened?.origin ?? null}
+            cut={opened?.cut ?? false}
+            arrival={place}
+            back={`Back to ${nameOf(path, snapshot)}`}
+            previous={previous}
+            next={next}
+            onMove={turn}
+            onClose={() =>
+              window.history.go(-(sheetMemory.recall().depth ?? 1))
+            }
+            onClick={navigate}
+          />
+        </ActionsContext.Provider>
+      )}
+    </>
   );
 }

@@ -22,7 +22,7 @@ import {
   type Snapshot,
 } from "./data";
 import { excerpt } from "./links";
-import { recall, remember, useExpanded } from "./memory";
+import { recall, remember, useExpanded, useFrame } from "./memory";
 import {
   Arrow,
   LoadNotice,
@@ -187,6 +187,7 @@ function SessionFold({
   // A review can fall between turns of one session, which splits it into
   // two rows. Each row holds only its own turns and opens on its own.
   const numbers = new Set(events.map(({ turn }) => turn));
+  const { recall, sheet } = useFrame();
   const [open, setOpen] = useExpanded(
     `session-${sessionId}-${events[0]?.turn ?? 0}`,
     // A return from the session's own page finds its turns open.
@@ -222,7 +223,7 @@ function SessionFold({
               <TranscriptTurn
                 key={turn.number}
                 turn={turn}
-                level={3}
+                level={sheet ? 4 : 3}
                 anchored={false}
                 showTime={turn.at !== turns[index - 1]?.at}
               />
@@ -484,17 +485,29 @@ function pullRequests(issue: Issue) {
 /** The facts a reader wants before the detail, as one sentence: when,
  * how long, how much work. */
 export function issueSentence(issue: Issue): string {
+  const turns = issue.timeline.filter(
+    (event): event is SessionEvent => event.kind === "session",
+  );
+  return sentenceOf(
+    lastOf(issue, "opened")?.at,
+    lastOf(issue, "merged")?.at,
+    turns,
+  );
+}
+/** The part of that sentence that the index gives, until the record is here. */
+export const entrySentence = (entry: Entry) =>
+  sentenceOf(entry.openedAt, entry.mergedAt);
+function sentenceOf(
+  opened?: string,
+  merged?: string,
+  turns: SessionEvent[] = [],
+): string {
   const parts: string[] = [];
-  const opened = lastOf(issue, "opened")?.at;
-  const merged = lastOf(issue, "merged")?.at;
   if (opened) parts.push(`Opened ${formatDay(opened)}`);
   if (merged) {
     const took = opened && elapsed(opened, merged);
     parts.push(took ? `merged ${took} later` : `merged ${formatDay(merged)}`);
   }
-  const turns = issue.timeline.filter(
-    (event): event is SessionEvent => event.kind === "session",
-  );
   const sessions = new Set(turns.map(({ sessionId }) => sessionId)).size;
   if (sessions)
     parts.push(
@@ -578,10 +591,15 @@ export function missingRounds(issue: Issue): string[] {
   return notes;
 }
 
-/** The list an issue is read in: the results the reader came from, when
- * the issue is one of them, and its project in key order otherwise. */
-function listOf(snapshot: Snapshot, key: string, goalId: string) {
-  const from = recall().from;
+/** The list an issue is read in: the results at an address of the work
+ * browser, when the issue is one of them, and its project in key order
+ * otherwise. */
+export function listOf(
+  snapshot: Snapshot,
+  key: string,
+  goalId: string,
+  from?: string,
+) {
   const query = queryOfAddress(from);
   if (from && query) {
     const entries = results(snapshot, query);
@@ -610,7 +628,12 @@ function Context({
   /** The page's own parts, under the way back and the neighbours. */
   children?: ReactNode;
 }) {
-  const { name, href, entries } = listOf(snapshot, issueKey, goalId);
+  const { name, href, entries } = listOf(
+    snapshot,
+    issueKey,
+    goalId,
+    recall().from,
+  );
   const at = entries.findIndex((entry) => entry.issueKey === issueKey);
   const link = (entry: Entry | undefined, rel: "prev" | "next") => (
     <PagerLink
@@ -657,19 +680,22 @@ function Context({
  * under it is one screen away. */
 const briefLines = 28;
 function Brief({ issue }: { issue: Issue }) {
+  const { sheet, idOf } = useFrame();
   const long = issue.description.split("\n").length > briefLines;
   const [open, setOpen] = useExpanded(`brief-${issue.key}`);
+  const heading = idOf("brief-heading");
+  const text = idOf("brief-text");
   return (
-    <section className="record-text" aria-labelledby="brief-heading">
-      <Heading level={2} id="brief-heading">
+    <section className="record-text" aria-labelledby={heading}>
+      <Heading level={sheet ? 3 : 2} id={heading}>
         Brief
       </Heading>
       <div
         className="brief"
-        id="brief-text"
+        id={text}
         data-folded={(long && !open) || undefined}
       >
-        <Prose text={issue.description} />
+        <Prose text={issue.description} headingLevel={sheet ? 4 : 3} />
       </div>
       {long && (
         <div className="records-more">
@@ -678,19 +704,153 @@ function Brief({ issue }: { issue: Issue }) {
             size="sm"
             variant="secondary"
             aria-expanded={open}
-            aria-controls="brief-text"
+            aria-controls={text}
             onClick={() => {
               // Closing a long brief from its end would leave the reader in
               // the history. Go to the start of the brief.
-              const heading = document.getElementById("brief-heading");
-              if (open && heading && heading.getBoundingClientRect().top < 0)
-                heading.scrollIntoView();
+              const start = document.getElementById(heading);
+              if (open && start && start.getBoundingClientRect().top < 0)
+                start.scrollIntoView();
               setOpen(!open);
             }}
           />
         </div>
       )}
     </section>
+  );
+}
+
+/** What there is to read of an issue under its title, on its page and in the
+ * sheet: where it stands, its pull requests, its brief and its history. */
+export function IssueContent({
+  issue,
+  snapshot,
+  current,
+  jumped,
+}: {
+  issue: Issue;
+  snapshot: Snapshot;
+  /** The fragment of the address, which can name a review round. */
+  current?: string;
+  /** The part that the panel beside the page went to last. */
+  jumped?: string;
+}) {
+  const { recall, sheet, idOf } = useFrame();
+  const now = standing(issue);
+  const prs = pullRequests(issue);
+  const order = sessionOrder(issue);
+  const gaps = missingRounds(issue);
+  const selected = recall().select;
+  const heading = idOf("timeline-heading");
+  return (
+    <>
+      <div className="record-facts">
+        {/* What the dates do not say: the last review, or why work stopped. */}
+        {now && (
+          <p className="standing">
+            {now.text}
+            {now.count && ` ${now.count.replace(/[.!?]+$/, "")}.`}
+            {now.review?.findings && (
+              <>
+                {" "}
+                <a href={`#${reviewId(now.review)}`}>Read the findings</a>
+              </>
+            )}
+          </p>
+        )}
+        {/* The code that shipped lives on GitHub. Each pull request is one
+         * row that opens it. */}
+        {prs.length > 0 && (
+          <LinkRows label="Pull requests">
+            {prs.map(({ number, title, facts }) => (
+              <LinkRow
+                key={number}
+                href={paths.pr(number)}
+                icon={PullRequestGlyph}
+                // The title is agent-written text: React sets it as text.
+                label={
+                  title ? `#${number} ${title}` : `Pull request #${number}`
+                }
+                description={facts}
+              />
+            ))}
+          </LinkRows>
+        )}
+      </div>
+      <div className="record-body">
+        <Brief issue={issue} />
+        <section aria-labelledby={heading}>
+          <Heading level={sheet ? 3 : 2} id={heading}>
+            History
+          </Heading>
+          {!issue.timeline.length && <p>No events published yet.</p>}
+          {gaps.map((note) => (
+            <p className="timeline-note commentary" key={note}>
+              {note}
+            </p>
+          ))}
+          <ol className="timeline">
+            {/* Rows keep their identity when a refresh adds an earlier
+             * event: a session row by its session and first turn, an event
+             * by its kind, time, PR and text. */}
+            {timelineRows(issue.timeline).map((row, index) =>
+              row.kind === "event" ? (
+                <li
+                  key={`${row.event.kind}-${row.event.at}-${"prNumber" in row.event ? row.event.prNumber : ""}-${"round" in row.event ? row.event.round : ""}-${row.event.text}`}
+                  data-kind={row.event.kind}
+                  id={idOf(rowId(row, index))}
+                  tabIndex={-1}
+                >
+                  <time dateTime={row.event.at}>
+                    {formatInstant(row.event.at)}
+                  </time>
+                  {row.event.kind === "review" && row.event.findings ? (
+                    <ReviewFold
+                      event={row.event}
+                      findings={row.event.findings}
+                      named={
+                        current === reviewId(row.event) ||
+                        jumped === reviewId(row.event)
+                      }
+                    />
+                  ) : (
+                    <div className="event">
+                      <div className="event-heading">
+                        <EventDetail event={row.event} />
+                      </div>
+                      {!defaultTexts.has(row.event.text) && (
+                        <p>{row.event.text}</p>
+                      )}
+                    </div>
+                  )}
+                </li>
+              ) : (
+                <li
+                  key={`session-${row.sessionId}-${row.events[0]!.turn}`}
+                  data-kind="session"
+                  id={idOf(rowId(row, index))}
+                  data-select={`session-${row.sessionId}`}
+                  data-current={
+                    selected === `session-${row.sessionId}` || undefined
+                  }
+                  tabIndex={-1}
+                >
+                  <time dateTime={row.events[0]!.at}>
+                    {formatInstant(row.events[0]!.at)}
+                  </time>
+                  <SessionFold
+                    sessionId={row.sessionId}
+                    name={`Session ${order.indexOf(row.sessionId) + 1}`}
+                    events={row.events}
+                    snapshot={snapshot}
+                  />
+                </li>
+              ),
+            )}
+          </ol>
+        </section>
+      </div>
+    </>
   );
 }
 
@@ -705,25 +865,20 @@ export function IssuePage({
   current?: string;
 }) {
   const sentence = issueSentence(issue);
-  const now = standing(issue);
-  const prs = pullRequests(issue);
   const order = sessionOrder(issue);
-  const gaps = missingRounds(issue);
-  const selected = recall().select;
-  const rows = timelineRows(issue.timeline);
   // The panel beside the page lists each part and each event, so a reader
   // sees the whole course of the issue and jumps to any point of it.
-  const marks = rows.map((row, index) => ({
-    id: rowId(row, index),
-    label:
-      row.kind === "session"
-        ? `Session ${order.indexOf(row.sessionId) + 1}`
-        : eventName(row.event),
-  }));
   const outline: OutlineItem[] = [
     { id: "brief-heading", label: "Brief", level: 1 },
     { id: "timeline-heading", label: "History", level: 1 },
-    ...marks.map((mark) => ({ ...mark, level: 2 })),
+    ...timelineRows(issue.timeline).map((row, index) => ({
+      id: rowId(row, index),
+      label:
+        row.kind === "session"
+          ? `Session ${order.indexOf(row.sessionId) + 1}`
+          : eventName(row.event),
+      level: 2,
+    })),
   ];
   // A jump from the panel to a review round opens that round.
   const [jumped, setJumped] = useState<string>();
@@ -758,111 +913,13 @@ export function IssuePage({
             </>
           )}
         </p>
-        {/* What the dates do not say: the last review, or why work stopped. */}
-        {now && (
-          <p className="standing">
-            {now.text}
-            {now.count && ` ${now.count.replace(/[.!?]+$/, "")}.`}
-            {now.review?.findings && (
-              <>
-                {" "}
-                <a href={`#${reviewId(now.review)}`}>Read the findings</a>
-              </>
-            )}
-          </p>
-        )}
-        {/* The code that shipped lives on GitHub. Each pull request is one
-         * row that opens it. */}
-        {prs.length > 0 && (
-          <LinkRows label="Pull requests">
-            {prs.map(({ number, title, facts }) => (
-              <LinkRow
-                key={number}
-                href={paths.pr(number)}
-                icon={PullRequestGlyph}
-                // The title is agent-written text: React sets it as text.
-                label={
-                  title ? `#${number} ${title}` : `Pull request #${number}`
-                }
-                description={facts}
-              />
-            ))}
-          </LinkRows>
-        )}
       </header>
-      <div className="record-body">
-        <Brief issue={issue} />
-        <section aria-labelledby="timeline-heading">
-          <Heading level={2} id="timeline-heading">
-            History
-          </Heading>
-          {!issue.timeline.length && <p>No events published yet.</p>}
-          {gaps.map((note) => (
-            <p className="timeline-note commentary" key={note}>
-              {note}
-            </p>
-          ))}
-          <ol className="timeline">
-            {/* Rows keep their identity when a refresh adds an earlier
-             * event: a session row by its session and first turn, an event
-             * by its kind, time, PR and text. */}
-            {rows.map((row, index) =>
-              row.kind === "event" ? (
-                <li
-                  key={`${row.event.kind}-${row.event.at}-${"prNumber" in row.event ? row.event.prNumber : ""}-${"round" in row.event ? row.event.round : ""}-${row.event.text}`}
-                  data-kind={row.event.kind}
-                  id={marks[index]!.id}
-                  tabIndex={-1}
-                >
-                  <time dateTime={row.event.at}>
-                    {formatInstant(row.event.at)}
-                  </time>
-                  {row.event.kind === "review" && row.event.findings ? (
-                    <ReviewFold
-                      event={row.event}
-                      findings={row.event.findings}
-                      named={
-                        current === reviewId(row.event) ||
-                        jumped === reviewId(row.event)
-                      }
-                    />
-                  ) : (
-                    <div className="event">
-                      <div className="event-heading">
-                        <EventDetail event={row.event} />
-                      </div>
-                      {!defaultTexts.has(row.event.text) && (
-                        <p>{row.event.text}</p>
-                      )}
-                    </div>
-                  )}
-                </li>
-              ) : (
-                <li
-                  key={`session-${row.sessionId}-${row.events[0]!.turn}`}
-                  data-kind="session"
-                  id={marks[index]!.id}
-                  data-select={`session-${row.sessionId}`}
-                  data-current={
-                    selected === `session-${row.sessionId}` || undefined
-                  }
-                  tabIndex={-1}
-                >
-                  <time dateTime={row.events[0]!.at}>
-                    {formatInstant(row.events[0]!.at)}
-                  </time>
-                  <SessionFold
-                    sessionId={row.sessionId}
-                    name={`Session ${order.indexOf(row.sessionId) + 1}`}
-                    events={row.events}
-                    snapshot={snapshot}
-                  />
-                </li>
-              ),
-            )}
-          </ol>
-        </section>
-      </div>
+      <IssueContent
+        issue={issue}
+        snapshot={snapshot}
+        current={current}
+        jumped={jumped}
+      />
     </div>
   );
 }
@@ -897,11 +954,16 @@ export function IssueUnread({
           </p>
         )}
       </header>
-      <LoadNotice>
-        The details of {entry.issueKey} did not load. The snapshot publishes
-        this issue; the host did not answer for its record.
-      </LoadNotice>
+      <IssueNotice issueKey={entry.issueKey} />
     </div>
+  );
+}
+export function IssueNotice({ issueKey }: { issueKey: string }) {
+  return (
+    <LoadNotice>
+      The details of {issueKey} did not load. The snapshot publishes this issue;
+      the host did not answer for its record.
+    </LoadNotice>
   );
 }
 
