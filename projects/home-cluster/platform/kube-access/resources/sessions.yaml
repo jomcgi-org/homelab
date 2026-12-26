@@ -9,7 +9,8 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: factory-sessions
-# New API groups need an explicit entry. A wildcard group would include core Secrets.
+# Name every group and every kind. A wildcard would include core Secrets, or
+# grant a kind that a later install or upgrade adds.
 # Core rules list every readable subresource except the stream and proxy ones:
 # a GET on pods/exec, pods/attach, pods/portforward, pods/proxy, nodes/proxy
 # or services/proxy opens a channel that runs commands in a pod or sends
@@ -47,51 +48,170 @@ rules:
       - services
       - services/status
     verbs: [get, list, watch]
-  - apiGroups:
-      - acme.cert-manager.io
-      - admissionregistration.k8s.io
-      - apiextensions.k8s.io
-      - apiregistration.k8s.io
-      - apps
-      - argoproj.io
-      - ate.dev
-      - authentication.k8s.io
-      - authorization.k8s.io
-      - autoscaling
-      - barmancloud.cnpg.io
-      - batch
-      - cert-manager.io
-      - certificates.k8s.io
-      - cfgate.io
-      - cilium.io
-      - coordination.k8s.io
-      - deuxfleurs.fr
-      - discovery.k8s.io
-      - events.k8s.io
-      - external-secrets.io
-      - flowcontrol.apiserver.k8s.io
-      - gateway.envoyproxy.io
-      - gateway.networking.k8s.io
-      - gateway.networking.x-k8s.io
-      - generators.external-secrets.io
-      - helm.cattle.io
-      - internal.apiserver.k8s.io
-      - k3s.cattle.io
-      - kargo.akuity.io
-      - metrics.k8s.io
-      - monitoring.coreos.com
-      - networking.k8s.io
-      - node.k8s.io
-      - oci-model-cache.jomcgi.dev
-      - onepassword.com
-      - policy
-      - postgresql.cnpg.io
-      - rbac.authorization.k8s.io
-      - resource.k8s.io
-      - scheduling.k8s.io
-      - storage.k8s.io
-      - storagemigration.k8s.io
-    resources: ["*"]
+  # One rule for each group: a rule grants every kind in every group it names.
+  # A kind that is not named stays denied. Some of those can hold a literal
+  # credential: generator output and state, Helm values and ACME proofs.
+  - apiGroups: [admissionregistration.k8s.io]
+    resources:
+      - mutatingadmissionpolicies
+      - mutatingadmissionpolicybindings
+      - mutatingwebhookconfigurations
+      - validatingadmissionpolicies
+      - validatingadmissionpolicybindings
+      - validatingwebhookconfigurations
+    verbs: [get, list, watch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: [apiregistration.k8s.io]
+    resources: [apiservices]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources:
+      - controllerrevisions
+      - daemonsets
+      - deployments
+      - replicasets
+      - statefulsets
+    verbs: [get, list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [applications, appprojects]
+    verbs: [get, list, watch]
+  - apiGroups: [ate.dev]
+    resources: [csidriverconfigs, sandboxconfigs, workerpools]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [get, list, watch]
+  - apiGroups: [cert-manager.io]
+    resources: [certificaterequests, certificates, clusterissuers, issuers]
+    verbs: [get, list, watch]
+  - apiGroups: [certificates.k8s.io]
+    resources:
+      - certificatesigningrequests
+      - clustertrustbundles
+      - podcertificaterequests
+    verbs: [get, list, watch]
+  - apiGroups: [cfgate.io]
+    resources: [cloudflarednses, cloudflaretunnels]
+    verbs: [get, list, watch]
+  - apiGroups: [cilium.io]
+    resources:
+      - ciliumcidrgroups
+      - ciliumclusterwidenetworkpolicies
+      - ciliumendpoints
+      - ciliumidentities
+      - ciliuml2announcementpolicies
+      - ciliumloadbalancerippools
+      - ciliumnetworkpolicies
+      - ciliumnodeconfigs
+      - ciliumnodes
+      - ciliumpodippools
+    verbs: [get, list, watch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch]
+  - apiGroups: [deuxfleurs.fr]
+    resources: [garagenodes]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets, secretstores]
+    verbs: [get, list, watch]
+  - apiGroups: [flowcontrol.apiserver.k8s.io]
+    resources: [flowschemas, prioritylevelconfigurations]
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.envoyproxy.io]
+    resources:
+      - backends
+      - backendtrafficpolicies
+      - clienttrafficpolicies
+      - envoypatchpolicies
+      - envoyproxies
+      - httproutefilters
+      - securitypolicies
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources:
+      - backendtlspolicies
+      - gatewayclasses
+      - gateways
+      - grpcroutes
+      - httproutes
+      - listenersets
+      - referencegrants
+      - tcproutes
+      - tlsroutes
+      - udproutes
+    verbs: [get, list, watch]
+  - apiGroups: [generators.external-secrets.io]
+    resources: [githubaccesstokens]
+    verbs: [get, list, watch]
+  - apiGroups: [k3s.cattle.io]
+    resources: [addons, etcdsnapshotfiles]
+    verbs: [get, list, watch]
+  - apiGroups: [kargo.akuity.io]
+    resources: [freights, projects, promotions, stages, warehouses]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources:
+      - ingressclasses
+      - ingresses
+      - ipaddresses
+      - networkpolicies
+      - servicecidrs
+    verbs: [get, list, watch]
+  - apiGroups: [node.k8s.io]
+    resources: [runtimeclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [onepassword.com]
+    resources: [onepassworditems]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [backups, clusters, databases, scheduledbackups]
+    verbs: [get, list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterrolebindings, clusterroles, rolebindings, roles]
+    verbs: [get, list, watch]
+  - apiGroups: [resource.k8s.io]
+    resources:
+      - deviceclasses
+      - devicetaintrules
+      - resourceclaims
+      - resourceclaimtemplates
+      - resourceslices
+    verbs: [get, list, watch]
+  - apiGroups: [scheduling.k8s.io]
+    resources: [priorityclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources:
+      - csidrivers
+      - csinodes
+      - csistoragecapacities
+      - storageclasses
+      - volumeattachments
+      - volumeattributesclasses
+    verbs: [get, list, watch]
+  - apiGroups: [storagemigration.k8s.io]
+    resources: [storageversionmigrations]
     verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
