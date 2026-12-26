@@ -153,15 +153,26 @@ allows every listed issue, the step reads no other object. The next good cycle
 checks pull requests for withheld keys outside the manifest.
 
 When a listed issue leaves, the step checks each object it keeps against its
-manifest key. Only the issue that owns a session can keep its timeline events.
-The step drops issue and pull request labels from charts of totals. It keeps
-the remaining numbers and replaces the generated prose with the fixed headline.
+manifest key. It reads even departing timelines for session IDs missing from
+the manifest. Only the owner of a session can keep its timeline events.
+
+The step has no credential or network path of its own. It reads the private
+GitHub state without writing it. An issue leaves if a pull request it shows
+names a withheld issue. Without GitHub facts, each issue with a pull request
+leaves. An issue is exempt only if `issueToMergeHours` lists it and every
+pull request it shows has both a merge event and a `reviewRounds` point.
+Even a first-pass approval has one round.
+
+The step drops points from totals if their labels name an issue, a pull
+request or a withdrawn session. It keeps the other numbers and replaces
+generated prose with the fixed headline. An issue key or withdrawn session ID
+in the remaining story or goal metadata stops the step. The step does not
+scan the free text of retained issues for references.
 
 A guard checks the reduced objects and the serialized manifest before any
-write. The manifest keeps its version and exact `generatedAt`. Only the paths
-of changed objects need new hashes. The usual scan and schema checks apply.
-Cleanup uses the current time. If cleanup fails, the manifest already changed.
-
-The step has no credential or network path of its own. During withdrawal it
-reads the private GitHub state without writing it. An issue without a connector
-merge also leaves if it shows a pull request that names a withheld issue.
+write. The usual scan and schema checks apply. Only changed objects need new
+hashes. Withdrawal keeps the manifest version and exact `generatedAt`.
+Full publication writes a new `generatedAt`. Both use the current time for
+cleanup. If cleanup fails, the manifest that the publisher just wrote stays.
+The [runbook](README.md#withdraw-a-published-issue) checks removal separately
+from the age of the mirror and the presence of token data.

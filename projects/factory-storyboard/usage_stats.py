@@ -43,7 +43,7 @@ def measured(run):
 def public_model(model):
     """The model ID of a run, or UNKNOWN_MODEL for any other text."""
     known = model and len(model) <= 64 and MODEL_ID.fullmatch(model)
-    if not known or any(ISSUE_KEY.fullmatch(part) for part in re.split(r"[/:]", model)):
+    if not known or ISSUE_KEY.search(model):
         return UNKNOWN_MODEL
     return model
 

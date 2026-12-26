@@ -246,10 +246,14 @@ def test_totals_drop_issue_session_and_pull_request_labels(name):
         MERGED,
         "HOME-2",
         "vendor/DEMO-104",
+        "vendor/HOME-4-preview",
+        "(HOME-4)",
+        "(demo-build)",
         "model:HOME-2",
         "demo-build",
         "vendor/demo-build:free",
         "PR #900004",
+        "(PR #12)",
     )
     with store.change("story") as story:
         story["charts"][name][1:1] = [{"label": label, "value": 1} for label in labels]
@@ -263,6 +267,23 @@ def test_a_stat_that_names_an_issue_or_a_withdrawn_session_stops_the_step(label)
     with store.change("story") as story:
         story["stats"]["shipped"]["label"] = label
     with pytest.raises(ValueError, match="stat"):
+        store.withdraw(MERGED)
+    assert store.commits == []
+
+
+@pytest.mark.parametrize("field", ["notice", "summary", "goal"])
+def test_a_withdrawn_identifier_in_metadata_stops_the_step(field):
+    store = Store()
+    if field == "goal":
+        with store.change("goals", "reading-list") as goal:
+            goal["title"] = "demo-build"
+    else:
+        with store.change("story") as story:
+            if field == "notice":
+                story["notice"] = MERGED
+            else:
+                story["goals"][0]["title"] = "demo-build"
+    with pytest.raises(ValueError, match="names an issue or a withdrawn session"):
         store.withdraw(MERGED)
     assert store.commits == []
 
@@ -334,6 +355,15 @@ def test_each_place_that_shows_a_pull_request_counts(place, facts):
     assert "DEMO-105" not in store.commits[0][2]
 
 
+@pytest.mark.parametrize("facts", [[fact(7, MERGED, "DEMO-101")], None])
+def test_a_connector_merge_does_not_cover_another_pull_request(facts):
+    store = Store()
+    with store.change("issues", MERGED) as issue:
+        issue["pullRequests"].append({"number": 7, "title": "Another change"})
+    store.withdraw("DEMO-101", facts=facts)
+    assert MERGED not in store.commits[0][2]
+
+
 def test_an_allowed_key_cannot_keep_a_withdrawn_issue_under_another_name():
     store = Store()
     store.manifest["issues"]["DEMO-101"] = store.manifest["issues"][MERGED]
@@ -389,13 +419,26 @@ def test_a_session_under_another_id_leaves_with_its_events():
     assert "demo-correction" in sessions
 
 
-def test_a_session_missing_from_the_manifest_leaves_the_totals_too():
+@pytest.mark.parametrize("leaving", ["DEMO-101", MERGED])
+def test_a_session_missing_from_the_manifest_leaves_the_totals_too(leaving):
     store = Store()
     del store.manifest["sessions"]["demo-build"]
     with store.change("story") as story:
         story["charts"]["tokensByModel"].append({"label": "demo-build", "value": 1})
-    assert store.withdraw("DEMO-101") == (1, 0)
+    assert store.withdraw(leaving) == (1, int(leaving == MERGED))
     assert "demo-build" not in strings(list(store.commits[0]))
+
+
+def test_a_misfiled_departing_timeline_can_name_a_session():
+    store = Store()
+    del store.manifest["sessions"]["demo-build"]
+    with store.change("issues", MERGED) as issue:
+        issue["key"] = "DEMO-999"
+        issue["timeline"] = [None, {"sessionId": []}, {"sessionId": "demo-build"}]
+    with store.change("story") as story:
+        story["charts"]["tokensByModel"].append({"label": "(demo-build)", "value": 1})
+    store.withdraw(MERGED)
+    assert "(demo-build)" not in strings(list(store.commits[0]))
 
 
 def test_a_session_that_no_kept_issue_names_leaves():

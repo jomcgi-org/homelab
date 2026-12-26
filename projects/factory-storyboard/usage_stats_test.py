@@ -222,7 +222,15 @@ def test_a_model_id_publishes_as_it_is(model):
 
 @pytest.mark.parametrize(
     "key",
-    ["HOME-2", "A-1", "B2-123", "vendor/DEMO-104", "HOME-2/model", "vendor/model:A-1"],
+    [
+        "HOME-2",
+        "A-1",
+        "B2-123",
+        "vendor/DEMO-104",
+        "vendor/HOME-4-preview",
+        "HOME-2/model",
+        "vendor/model:A-1",
+    ],
 )
 def test_an_issue_key_is_no_model_id(key):
     assert public_model(key) == UNKNOWN_MODEL

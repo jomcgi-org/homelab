@@ -16,6 +16,7 @@ import threading
 import types
 from unittest.mock import MagicMock
 from urllib.error import HTTPError
+import weakref
 
 import pytest
 from jsonschema import Draft7Validator
@@ -2322,6 +2323,26 @@ def test_an_issue_leaves_the_story_when_the_cycle_fails(
     assert not any(text in caplog.text for text in PRIVATE_TEXTS)
 
 
+@pytest.mark.parametrize("facts", [True, False])
+def test_a_github_merge_with_an_issue_duration_still_leaves(
+    monkeypatch, last_story, facts
+):
+    manifest, documents = last_story.live()
+    story = documents["story"]
+    story["charts"]["issueToMergeHours"].append({"label": "HOME-5", "value": 1})
+    body = json.dumps(story).encode()
+    manifest["story"] = f"objects/{hashlib.sha256(body).hexdigest()}.json"
+    last_story.data[manifest["story"]] = body
+    last_story.data["manifest.json"] = json.dumps(manifest).encode()
+    if not facts:
+        monkeypatch.setattr(runtime, "last_facts", lambda _: None)
+    set_cycle(monkeypatch, LATER, WITHDRAWN)
+    runtime.withdraw(sys.modules["boto3"], last_story.s3)
+    manifest, documents = last_story.live()
+    assert list(manifest["issues"]) == (["HOME-6"] if facts else [])
+    assert "HOME-5" not in json.dumps(documents)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -2440,33 +2461,35 @@ def test_a_good_cycle_follows_the_step_with_new_numbers(last_story, caplog):
 @pytest.mark.parametrize("fault", [False, True])
 def test_the_cycle_holds_no_object_of_the_step(monkeypatch, last_story, fault):
     documents, publish = runtime.documents, runtime.publish
-    held, committed = [], []
+    tracked = []
 
-    def snapshots():
-        gc.collect()
-        kinds = ("story", "goal", "issue", "session")
-        return [
-            item["kind"]
-            for item in gc.get_objects()
-            if type(item) is dict and "version" in item and item.get("kind") in kinds
-        ]
+    class Marker(str):
+        """A string that can take a weak reference without changing the JSON."""
+
+    def track(record, key):
+        record[key] = Marker(record[key])
+        tracked.append(weakref.ref(record[key]))
 
     def step_publish(*args, withdraw_from=None):
         if not withdraw_from:
             return publish(*args)
-        committed.extend(snapshots())
+        story, goals, issues, sessions = args[3:]
+        for document in (story, *goals.values(), *issues.values(), *sessions.values()):
+            track(document, "kind")
+        # A retained chart can outlive its story.
+        for points in story["charts"].values():
+            for point in points:
+                track(point, "label")
         return raises() if fault else publish(*args, withdraw_from=withdraw_from)
 
     def usual_documents(*args, **options):
-        held.append(snapshots())
+        gc.collect()
+        assert tracked and all(ref() is None for ref in tracked)
         return documents(*args, **options)
 
     monkeypatch.setattr(runtime, "publish", step_publish)
     monkeypatch.setattr(runtime, "documents", usual_documents)
     last_story.next(WITHDRAWN)
-    # The search finds the objects while the step has them, and none after it.
-    assert "story" in committed and "issue" in committed
-    assert held == [[]]
 
 
 def test_ingest_uses_only_the_settings_of_its_bucket(monkeypatch, full_cycle):
