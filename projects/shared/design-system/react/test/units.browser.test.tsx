@@ -262,6 +262,10 @@ test("links that come after the hold draw, and the page does not move", async ()
     expect(await page.locator(".unit-answer > .unit-mark").innerText()).toMatch(
       /12 of 40 linked$/,
     );
+    // A list that comes late, for an item that the reader holds no more.
+    await give([[idOf(900), linksFrom(LIST, 900, 3)]]);
+    expect(await threadOf(page)).toMatchObject({ lines: 0, row: [], said: "" });
+    await give([[idOf(700), linksFrom(LIST, 700, 40)]]);
     // Nine more lines and nine more buttons, and some for the states.
     expect(forty.elements - three.elements).toBeLessThan(24);
 
@@ -333,16 +337,33 @@ test("a long row opens with the item itself in its middle", async () => {
     links: [[idOf(700), linksFrom(LIST, 700, 12)]],
   });
   await click(700);
-  const off = await page.evaluate(() => {
-    const middle = (selector: string) => {
-      const { left, width } = document
-        .querySelector(selector)!
-        .getBoundingClientRect();
-      return left + width / 2;
-    };
-    return middle(".unit-links > span") - middle(".unit-links");
-  });
-  expect(Math.abs(off)).toBeLessThan(2);
+  const offOf = async () =>
+    Math.abs(
+      await page.evaluate(() => {
+        const middle = (selector: string) => {
+          const { left, width } = document
+            .querySelector(selector)!
+            .getBoundingClientRect();
+          return left + width / 2;
+        };
+        return middle(".unit-links > span") - middle(".unit-links");
+      }),
+    );
+  expect(await offOf()).toBeLessThan(2);
+
+  // The reader goes to the start of the row. New data with the same links keeps
+  // that place, and new links open the row again.
+  const row = page.locator(".unit-links");
+  await row.evaluate((own) => own.scrollTo({ left: 0, behavior: "instant" }));
+  const give = (count: number) =>
+    page.evaluate((given) => live.units(given), {
+      count: COUNT,
+      links: [[idOf(700), linksFrom(LIST, 700, count)]] as [string, string[]][],
+    });
+  await give(12);
+  expect(await row.evaluate((own) => own.scrollLeft)).toBe(0);
+  await give(11);
+  expect(await offOf()).toBeLessThan(2);
   await close(page);
 });
 
@@ -379,7 +400,7 @@ test("a line to a square out of view ends at the edge of the view", async () => 
   await close(page);
 });
 
-test("the lines of a hold draw once, and a release fades them", async () => {
+test("the lines of each hold draw once, and a release fades them", async () => {
   const links: [string, string[]][] = [[idOf(700), linksFrom(LIST, 700, 3)]];
   for (const [level, name, time] of [
     ["quiet", "unit-fade", 120],
@@ -403,40 +424,56 @@ test("the lines of a hold draw once, and a release fades them", async () => {
           ]),
       );
     expect(await movesOf(), "a peek").toEqual([]);
-    // A line that has ended has no animation, so a slow clock keeps them.
-    const rows = await page.evaluate(() => {
-      const plot = document.querySelector(".chart-plot")!;
+    // The page can move to the answer, so the square has its place in the grid.
+    const square = await page.evaluate(() => {
       const svg = document.querySelector(".chart-svg")!.getBoundingClientRect();
       const ring = document.querySelector(".unit-now")!.getBoundingClientRect();
-      const at = {
-        ...{ bubbles: true, isPrimary: true, pointerType: "mouse" },
-        ...{ pointerId: 1, clientX: ring.left + ring.width / 2 },
-        clientY: Math.max(svg.top, ring.top + ring.height / 2),
+      return {
+        x: ring.left + ring.width / 2 - svg.left,
+        y: Math.max(0, ring.top + ring.height / 2 - svg.top),
       };
-      return new Promise<unknown[]>((done) => {
-        const eye = new MutationObserver(() => {
-          const lines = [
-            ...document.querySelectorAll(".chart-lines[data-held] > *"),
-          ];
-          if (!lines.length) return;
-          eye.disconnect();
-          done(
-            lines
-              .flatMap((line) => line.getAnimations())
-              .map((each) => [
-                (each as CSSAnimation).animationName,
-                each.effect!.getTiming().duration,
-              ]),
-          );
-        });
-        eye.observe(plot, { childList: true, subtree: true });
-        for (const type of ["pointerdown", "pointerup"])
-          plot.dispatchEvent(new PointerEvent(type, at));
-      });
     });
-    expect(rows).toEqual(Array.from({ length: 3 }, () => [name, time]));
-    await page.keyboard.press("Escape");
-    await expect.poll(() => threadOf(page)).toMatchObject(NONE);
+    // A line that has ended has no animation, so a slow clock keeps them.
+    const hold = () =>
+      page.evaluate((from) => {
+        const plot = document.querySelector(".chart-plot")!;
+        const svg = plot.querySelector(".chart-svg")!.getBoundingClientRect();
+        const at = {
+          ...{ bubbles: true, isPrimary: true, pointerType: "mouse" },
+          ...{ pointerId: 1, clientX: svg.left + from.x },
+          clientY: svg.top + from.y,
+        };
+        return new Promise<unknown[]>((done) => {
+          const eye = new MutationObserver(() => {
+            const lines = [
+              ...document.querySelectorAll(
+                ".chart-lines[data-held]:not([data-off]) > *",
+              ),
+            ];
+            if (!lines.length) return;
+            eye.disconnect();
+            done(
+              lines
+                .flatMap((line) => line.getAnimations())
+                .map((each) => [
+                  (each as CSSAnimation).animationName,
+                  each.effect!.getTiming().duration,
+                ]),
+            );
+          });
+          eye.observe(plot, { childList: true, subtree: true });
+          for (const type of ["pointerdown", "pointerup"])
+            plot.dispatchEvent(new PointerEvent(type, at));
+        });
+      }, square);
+    // The second hold of an item is a new one.
+    for (const which of ["the first hold", "the second hold"]) {
+      expect(await hold(), which).toEqual(
+        Array.from({ length: 3 }, () => [name, time]),
+      );
+      await page.keyboard.press("Escape");
+      await expect.poll(() => threadOf(page)).toMatchObject(NONE);
+    }
     await close(page);
   }
 });
@@ -789,7 +826,7 @@ test("a click just after a scroll of the grid holds", async () => {
   await close(page);
 });
 
-test("a finger scrolls the grid, and a tap that stops it answers nothing", async () => {
+test("a finger scrolls the grid, and a tap or a pen that stops it answers nothing", async () => {
   const count = 2500;
   const page = await pageWith({ count });
   const start = await placeOf(page, count - 1300, count);
@@ -801,31 +838,36 @@ test("a finger scrolls the grid, and a tap that stops it answers nothing", async
   await expect.poll(async () => (await viewOf(page)).toEnd).toBeGreaterThan(60);
   expect((await readerOf(page)).state).toBe("rest");
 
-  const tapAfter = (wait: number) =>
-    page.evaluate(async (time) => {
-      const view = document.querySelector(".unit-view") as HTMLElement;
-      const { left, top } = view.getBoundingClientRect();
-      const at = {
-        bubbles: true,
-        isPrimary: true,
-        pointerType: "touch",
-        pointerId: 9,
-        clientX: left + 100,
-        clientY: top + 100,
-      };
-      const isOver = new Promise<void>((done, fail) => {
-        view.addEventListener("scroll", () => done(), { once: true });
-        setTimeout(() => fail(new Error("the grid did not scroll")), 5000);
-      });
-      // At the oldest end a step back changes nothing, and no event comes.
-      const by = view.scrollLeft < 7 ? 7 : -7;
-      view.scrollTo({ left: view.scrollLeft + by, behavior: "instant" });
-      await isOver;
-      if (time) await new Promise((done) => setTimeout(done, time));
-      for (const type of ["pointerdown", "pointerup"])
-        view.dispatchEvent(new PointerEvent(type, at));
-    }, wait);
+  const tapAfter = (wait: number, type = "touch") =>
+    page.evaluate(
+      async ([time, pointerType]) => {
+        const view = document.querySelector(".unit-view") as HTMLElement;
+        const { left, top } = view.getBoundingClientRect();
+        const at = {
+          bubbles: true,
+          isPrimary: true,
+          pointerType,
+          pointerId: 9,
+          clientX: left + 100,
+          clientY: top + 100,
+        };
+        const isOver = new Promise<void>((done, fail) => {
+          view.addEventListener("scroll", () => done(), { once: true });
+          setTimeout(() => fail(new Error("the grid did not scroll")), 5000);
+        });
+        // At the oldest end a step back changes nothing, and no event comes.
+        const by = view.scrollLeft < 7 ? 7 : -7;
+        view.scrollTo({ left: view.scrollLeft + by, behavior: "instant" });
+        await isOver;
+        if (time) await new Promise((done) => setTimeout(done, time));
+        for (const type of ["pointerdown", "pointerup"])
+          view.dispatchEvent(new PointerEvent(type, at));
+      },
+      [wait, type] as const,
+    );
   await tapAfter(0);
+  expect((await readerOf(page)).state).toBe("rest");
+  await tapAfter(0, "pen");
   expect((await readerOf(page)).state).toBe("rest");
   await tapAfter(200);
   await expect.poll(async () => (await readerOf(page)).state).toBe("hold");
@@ -897,6 +939,41 @@ test("the answer of a hold comes into the window", async () => {
   expect((await ways())?.at(-1)).toBe("instant");
   await close(moving.page);
 });
+
+test.each(["mouse", "touch"])(
+  "the move to the answer goes on after a press on the key: %s",
+  async (pointerType) => {
+    const { page, at } = await plotOf(
+      { below: true, level: "quiet" },
+      { motion: true },
+    );
+    await hideAnswer(page);
+    // The press comes at the first step of the move.
+    await page.evaluate((type) => {
+      const press = () => {
+        const button = document.querySelector<HTMLElement>(".unit-key button")!;
+        const own = { bubbles: true, isPrimary: true, pointerId: 5 };
+        for (const name of ["pointerdown", "pointerup"])
+          button.dispatchEvent(
+            new PointerEvent(name, { ...own, pointerType: type }),
+          );
+        button.click();
+      };
+      addEventListener("scroll", press, { once: true });
+    }, pointerType);
+    const { x, y } = await at(700);
+    await page.mouse.click(x, y);
+    await expect
+      .poll(() => page.locator(".unit-key [aria-pressed=true]").count())
+      .toBe(1);
+    await expect.poll(async () => (await sightOf(page)).under).toBe(0);
+    expect(await readerOf(page)).toMatchObject({
+      state: "hold",
+      id: idOf(700),
+    });
+    await close(page);
+  },
+);
 
 test("the link opens in the page, and a modifier key goes to the address", async () => {
   const { page, click } = await plotOf({ opens: true });

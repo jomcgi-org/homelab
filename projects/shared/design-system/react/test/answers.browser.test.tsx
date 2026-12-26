@@ -418,6 +418,41 @@ async function sharedPage(width: number) {
   };
 }
 
+/** The place of a plot in the page of `sharedPage`. */
+const [CHART, UNITS] = [0, 1];
+interface Step extends Point {
+  type: string;
+  at: number;
+  mouse?: boolean;
+  key?: string;
+}
+/** Gives the plots of a page these events in one task, so React draws nothing
+ * between them. */
+const atOnce = (page: Page, ...steps: Step[]) =>
+  page.evaluate(async (all) => {
+    const plots = document.querySelectorAll<HTMLElement>(".chart-plot");
+    for (const { type, at, x, y, mouse, key } of all) {
+      const plot = plots[at]!;
+      // The browser does not know this finger, so it cannot give it to the plot.
+      plot.setPointerCapture = () => {};
+      plot.dispatchEvent(
+        key
+          ? new KeyboardEvent(type, { key, bubbles: true, cancelable: true })
+          : new PointerEvent(type, {
+              ...{ bubbles: true, cancelable: true, clientX: x, clientY: y },
+              ...{ pointerId: 7, isPrimary: true },
+              pointerType: mouse ? "mouse" : "touch",
+            }),
+      );
+    }
+    for (let i = 0; i < 2; i += 1) await new Promise(requestAnimationFrame);
+  }, steps);
+/** A finger that lands on a plot and goes from place to place. */
+const slide = (at: number, from: Point, ...to: Point[]): Step[] => [
+  { type: "pointerdown", at, ...from },
+  ...to.map((place) => ({ type: "pointermove", at, ...place })),
+];
+
 test("a chart and a unit plot share one answer: a mouse", async () => {
   const { page, columns, squareAt, turns } = await sharedPage(1360);
   const [, column] = columns;
@@ -477,6 +512,12 @@ test("a chart and a unit plot share one answer: the keys", async () => {
   await turns("no peek at a square", COLUMN);
   await units.focus();
   await turns("the focus leaves the chart", REST);
+
+  await page.mouse.click(column!.x, column!.y);
+  await units.focus();
+  await turns("the focus on the unit plot", COLUMN);
+  await page.keyboard.press("Escape");
+  await turns("Escape on the unit plot", REST);
   await page.context().close();
 });
 
@@ -495,6 +536,85 @@ test("a chart and a unit plot share one answer: a finger", async () => {
   const drag = [40, 20, 0].map((far) => ({ x: square.x - far, y: square.y }));
   await finger(page, ...drag, null);
   await turns("a drag on the unit plot", SQUARE);
+
+  // The lift of a drag to another square would hold that one.
+  const away = [0, 20, 40].map((far) => ({ x: square.x - far, y: square.y }));
+  await finger(page, ...away, "cancel");
+  await turns("the browser takes a drag from the held square", SQUARE);
+  await finger(page, across[0]!, null);
+  await turns("a tap on a column", COLUMN);
+  await finger(page, ...away, "cancel");
+  await turns("the browser takes a drag on the unit plot", COLUMN);
+  await page.keyboard.press("Escape");
+  await finger(page, ...away, "cancel");
+  await turns("a drag with no answer before it", REST);
+  await page.context().close();
+});
+
+test("a cancel gives the answer back before React shows the drag", async () => {
+  const { page, columns, squareAt, turns } = await sharedPage(390);
+  const square = squareAt(AT);
+  const [, column, next] = columns;
+  const across = slide(CHART, column!, next!);
+  const away = slide(UNITS, square, { x: square.x - 40, y: square.y });
+  const cancel = (at: number): Step => ({
+    type: "pointercancel",
+    at,
+    x: 0,
+    y: 0,
+  });
+  const move = ({ x, y }: Point) => page.mouse.move(x, y);
+
+  await finger(page, square, null);
+  await turns("a tap on a square", SQUARE);
+  await atOnce(page, ...across, cancel(CHART));
+  await turns("a drag on the chart", SQUARE);
+  await move(column!);
+  await turns("the square still holds, so no column peeks", SQUARE);
+  await atOnce(page, ...away, cancel(UNITS));
+  await turns("a drag on the unit plot", SQUARE);
+  await move(next!);
+  await turns("the square still holds", SQUARE);
+
+  await finger(page, column!, null);
+  await turns("a tap on a column", COLUMN);
+  await atOnce(page, ...away, cancel(UNITS));
+  await turns("a drag on the unit plot, with a held column", COLUMN);
+  // Escape ends a drag, and nothing comes back.
+  await atOnce(page, ...away);
+  await turns("a drag peeks", {
+    ...{ chart: "rest", square: "peek", lines: 0 },
+    id: expect.any(String),
+  });
+  await page.keyboard.press("Escape");
+  await turns("Escape", REST);
+  await atOnce(page, away[1]!, { type: "pointerup", at: UNITS, ...square });
+  await turns("the rest of the drag", REST);
+  await page.context().close();
+});
+
+test("a late peek takes no hold", async () => {
+  const { page, columns, squareAt, turns } = await sharedPage(1360);
+  await atOnce(
+    page,
+    { type: "pointermove", at: UNITS, mouse: true, ...squareAt(AT) },
+    { type: "keydown", at: CHART, key: "Home", ...columns[0]! },
+  );
+  await turns("a key on the chart after a move on the unit plot", COLUMN);
+  await page.context().close();
+});
+
+test("a plot gets the name of a new claim", async () => {
+  const { page, chart } = await sharedPage(390);
+  expect(await chart.getAttribute("aria-label")).toBe(CHARTS[COLUMNS]!.claim);
+  // The test page would draw the marks again too, so only the text changes here.
+  await page.evaluate(() => {
+    document.querySelector(".claim")!.textContent =
+      "The requests came on two days";
+  });
+  expect(await chart.getAttribute("aria-label")).toBe(
+    "The requests came on two days",
+  );
   await page.context().close();
 });
 
