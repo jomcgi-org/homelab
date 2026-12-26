@@ -489,7 +489,7 @@ export const Scene = ({
 /** A unit plot of a page, for its tests. */
 export interface UnitsProps extends Pick<
   UnitPlotProps,
-  "leads" | "dense" | "onOpen"
+  "leads" | "dense" | "links" | "onHold" | "onOpen"
 > {
   /** The length of an invented list. */
   count: number;

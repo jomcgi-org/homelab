@@ -4,6 +4,8 @@ import { expect, test } from "vitest";
 import {
   gridOf,
   itemAt,
+  lineOf,
+  linkedTo,
   pathsOf,
   squareOf,
   stepOf,
@@ -107,6 +109,50 @@ test("each state has one path, with one square for each item", () => {
   const squares = [...paths.values()].map((path) => path.split("M").length - 1);
   expect(squares).toEqual([456, 911]);
   expect(squareOf(grid, 33)).toBe("M8.5 8.5h6v6h-6z");
+});
+
+test("a path of some items has their squares only", () => {
+  const items = ["shipped", "running", "shipped", "review"].map((state) => ({
+    state,
+  }));
+  const grid = gridOf(items.length, 350, 260);
+  expect([...pathsOf(grid, items, [3, 0, 2])]).toEqual([
+    ["review", squareOf(grid, 3)],
+    ["shipped", squareOf(grid, 0) + squareOf(grid, 2)],
+  ]);
+});
+
+test("a link counts for both items, once, and only when both are in the list", () => {
+  const places = new Map(["a", "b", "c", "d"].map((id, i) => [id, i]));
+  const links = new Map([
+    ["a", ["b", "c", "a", "x", "b"]],
+    ["b", ["a"]],
+    ["x", ["d"]],
+  ]);
+  const of = (id: string) => linkedTo(places, links, id);
+  expect(of("a")).toEqual({ count: 2, near: [1, 2] });
+  expect(of("b")).toEqual({ count: 1, near: [0] });
+  expect(of("c")).toEqual({ count: 1, near: [0] });
+  expect(of("d")).toEqual({ count: 0, near: [] });
+  expect(linkedTo(places, undefined, "a")).toEqual({ count: 0, near: [] });
+});
+
+test("a plot draws the 12 nearest links, in the order of the list", () => {
+  const ids = Array.from({ length: 100 }, (_, i) => `JOB-${i}`);
+  const places = new Map(ids.map((id, i) => [id, i]));
+  const { count, near } = linkedTo(
+    places,
+    new Map([["JOB-50", ids.filter((_, i) => i % 2)]]),
+    "JOB-50",
+  );
+  expect(count).toBe(50);
+  expect(near).toEqual([39, 41, 43, 45, 47, 49, 51, 53, 55, 57, 59, 61]);
+});
+
+test("a line goes from the middle of a square to the middle of another", () => {
+  // A square of 7 px at a pitch of 8.
+  const grid = gridOf(1367, 350, 260);
+  expect(lineOf(grid, 0, 33)).toBe("M3.5 3.5L11.5 11.5");
 });
 
 /** The square that is nearest to a place, by the distance to each one. */
