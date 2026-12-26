@@ -124,7 +124,10 @@ py_test(
         "github_source.py",
         "github_source_test.py",
     ],
-    deps = ["@pip//pytest"],
+    deps = [
+        "@pip//botocore",
+        "@pip//pytest",
+    ],
 )
 
 py_venv_binary(
@@ -144,6 +147,7 @@ py_venv_binary(
     main = "runtime.py",
     deps = [
         "@pip//boto3",
+        "@pip//botocore",
         "@pip//psycopg",
         "@pip//psycopg_binary",
     ],
@@ -184,6 +188,7 @@ py_test(
         "//projects/factory-storyboard/publishrule:rule.json",
     ],
     deps = [
+        "@pip//botocore",
         "@pip//jsonschema",
         "@pip//pytest",
     ],

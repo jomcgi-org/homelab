@@ -487,6 +487,17 @@ reads. It ends 60 to 80 minutes after its first read, with at most 40 requests
 each hour. After the fill, a read mostly needs one request, so about four each
 hour.
 
+Each cycle writes one line with counts, also when no read is due. A read
+happened when the number of pages is not 0, and the fill ended when `complete`
+is `true`:
+
+```text
+INFO GitHub pull requests: 10 pages read, 61 in the state, complete false
+```
+
+The image has no CA certificates of the system, so the reader uses the CA file
+of the `botocore` package. It checks the certificate and the host name.
+
 The requests have no credential. GitHub allows 60 such requests each hour for
 one address, and other callers of the cluster can share that address. When
 GitHub refuses or does not answer, the cycle logs one warning, keeps the facts

@@ -11,13 +11,21 @@ from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPException
 import json
 import logging
+from pathlib import Path
 import re
 import ssl
 import time
 from urllib.error import HTTPError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import (
+    HTTPRedirectHandler,
+    HTTPSHandler,
+    Request,
+    build_opener,
+)
 
 LOG = logging.getLogger(__name__)
+# The root logger of the publisher shows warnings only.
+LOG.setLevel(logging.INFO)
 
 API = "https://api.github.com"
 STATE_KEY = "github-pulls.json"
@@ -201,6 +209,19 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _trust():
+    """Return a TLS context that checks the certificate and the host name.
+
+    The image of the publisher has no CA certificates of the system. botocore
+    has a CA file, and the publisher needs that package for its buckets.
+    """
+    import botocore
+
+    return ssl.create_default_context(
+        cafile=Path(botocore.__file__).with_name("cacert.pem")
+    )
+
+
 def _until(headers, now):
     """Return the time before which GitHub wants no request, if it gave one."""
 
@@ -229,7 +250,8 @@ def _lost(error):
         kind = f"time limit of {REQUEST_SECONDS} seconds"
     else:
         number = getattr(error, "verify_code", None) or getattr(error, "errno", None)
-        tls = isinstance(error, ssl.SSLError)
+        # The CA file is the only file that a connection reads.
+        tls = isinstance(error, (ssl.SSLError, FileNotFoundError))
         kind = f"{'TLS' if tls else 'connection'} error {number or 0}"
     return Unavailable(f"{kind} ({type(error).__name__})")
 
@@ -247,7 +269,7 @@ def fetch(chosen, page, now, deadline):
     )
     body = bytearray()
     try:
-        opener = build_opener(_NoRedirect())
+        opener = build_opener(_NoRedirect(), HTTPSHandler(context=_trust()))
         with opener.open(request, timeout=REQUEST_SECONDS) as response:
             if response.status != 200:
                 raise Unavailable(f"HTTP status {response.status}")
@@ -274,6 +296,8 @@ def fetch(chosen, page, now, deadline):
 def _read(state, chosen, now):
     """Read at most ten pages, and go on where the last read stopped.
 
+    Return the number of pages, and the fault that stopped the read or None.
+
     A pass goes from the newest change down to the cursor. A pull request that
     changes meanwhile moves to the top, so the others only move down and the
     pass meets each of them. The next pass gets the one that changed.
@@ -292,8 +316,11 @@ def _read(state, chosen, now):
     first, newest = current["page"], current["newest"]
     for page in range(first, first + MAX_REQUESTS):
         if time.monotonic() > deadline:
-            return
-        pulls = fetch(chosen, page, now, deadline)
+            return page - first, None
+        try:
+            pulls = fetch(chosen, page, now, deadline)
+        except Unavailable as fault:
+            return page - first, fault
         if newest is None:
             # A time after now would hide each later change.
             newest = min(pulls[0][1], _stamp(now)) if pulls else state["cursor"]
@@ -308,8 +335,9 @@ def _read(state, chosen, now):
                 state["pulls"].pop(str(number), None)
         if not pulls or pulls[-1][1] < floor:
             state.update({"cursor": newest, "pass": None, "complete": True})
-            return
+            return page - first + 1, None
         state["pass"] = dict(page=max(page, first + 1), newest=newest)
+    return MAX_REQUESTS, None
 
 
 def _stamp(at):
@@ -388,17 +416,24 @@ def _save(store, bucket, state):
 def refresh(store, bucket, chosen, now):
     """Return the facts, or None until the first fill reached the start date."""
     state = _load(store, bucket, chosen)
+    pages = 0
     if now >= datetime.fromisoformat(state["nextRead"]):
         # Before the first request, so a cycle that dies cannot read each time.
         state["nextRead"] = (now + READ_EVERY).isoformat()
         _save(store, bucket, state)
-        try:
-            _read(state, chosen, now)
-        except Unavailable as error:
-            LOG.warning("GitHub pull requests: %s; the last facts stay", error)
-            if error.until:
-                state["nextRead"] = max(now + READ_EVERY, error.until).isoformat()
+        pages, fault = _read(state, chosen, now)
+        if fault:
+            LOG.warning("GitHub pull requests: %s; the last facts stay", fault)
+            if fault.until:
+                state["nextRead"] = max(now + READ_EVERY, fault.until).isoformat()
         _save(store, bucket, state)
+    # One line in each cycle, with counts only.
+    LOG.info(
+        "GitHub pull requests: %d pages read, %d in the state, complete %s",
+        pages,
+        len(state["pulls"]),
+        str(state["complete"]).lower(),
+    )
     # invariant: HOME-2722-4
     if not state["complete"]:
         return None

@@ -9,11 +9,13 @@ import json
 import random
 import re
 import ssl
+import sys
 import threading
 import time
 import types
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
+from urllib.request import HTTPSHandler
 
 import pytest
 
@@ -84,6 +86,9 @@ class Api:
         self.before = lambda: None
         self.fault = lambda: None
         monkeypatch.setattr(github_source, "build_opener", lambda *handlers: self)
+        # The CA file has its own tests, and a load for each request is slow.
+        monkeypatch.setattr(github_source, "HTTPSHandler", lambda context: None)
+        monkeypatch.setattr(github_source, "_trust", lambda: None)
 
     def open(self, request, timeout):
         query = parse_qs(urlsplit(request.full_url).query)
@@ -99,6 +104,13 @@ class Api:
         response = BytesIO(body)
         response.status = 200
         return response
+
+
+def counts(pages, pulls, complete):
+    return (
+        f"GitHub pull requests: {pages} pages read, {pulls} in the state, "
+        f"complete {complete}"
+    )
 
 
 def refused(code, **headers):
@@ -231,7 +243,8 @@ def test_an_unexpected_field_stops_the_read(monkeypatch, caplog, changes):
     size = len(api.fault())
     store = Bucket()
     assert github_source.refresh(store, "private", CHOSEN, NOW) is None
-    (message,) = caplog.messages
+    message, count = caplog.messages
+    assert count == counts(0, 0, "false")
     assert re.fullmatch(
         rf"GitHub pull requests: wrong form in {size} bytes "
         r"\((ValueError|TypeError|KeyError)\); the last facts stay",
@@ -292,6 +305,38 @@ def test_a_request_has_no_credential_and_a_plain_name(server):
             "x-github-api-version",
         }
         assert headers["User-Agent"] == "factory-storyboard"
+
+
+def test_a_request_trusts_the_ca_file_of_botocore(monkeypatch, server):
+    context = github_source._trust()
+    assert context.cert_store_stats()["x509_ca"] > 50
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    given = []
+
+    def handler(context):
+        given.append(context)
+        return HTTPSHandler(context=context)
+
+    monkeypatch.setattr(github_source, "_trust", lambda: context)
+    monkeypatch.setattr(github_source, "HTTPSHandler", handler)
+    fetch()
+    assert given == [context]
+
+
+@pytest.mark.parametrize("body", [None, b""], ids=["absent", "empty"])
+def test_a_ca_file_without_a_certificate_stops_the_read(
+    monkeypatch, tmp_path, server, body
+):
+    monkeypatch.setitem(
+        sys.modules,
+        "botocore",
+        types.SimpleNamespace(__file__=str(tmp_path / "__init__.py")),
+    )
+    if body is not None:
+        (tmp_path / "cacert.pem").write_bytes(body)
+    with pytest.raises(github_source.Unavailable, match=r"^TLS error \d+ \("):
+        fetch()
+    assert server.requests == []
 
 
 def test_the_address_is_the_public_api():
@@ -498,7 +543,7 @@ def test_no_change_is_lost(monkeypatch, caplog, fault, stop):
     assert "SECRET" not in caplog.text
 
 
-def test_the_first_fill_continues_and_then_the_facts_count(monkeypatch):
+def test_the_first_fill_continues_and_then_the_facts_count(monkeypatch, caplog):
     monkeypatch.setattr(github_source, "PAGE_SIZE", 10)
     monkeypatch.setattr(github_source, "MAX_REQUESTS", 3)
     items = [pull(n, updated_at=stamp(NOW - timedelta(hours=n))) for n in range(1, 56)]
@@ -524,6 +569,15 @@ def test_the_first_fill_continues_and_then_the_facts_count(monkeypatch):
     # The next read asks for the first page only.
     github_source.refresh(store, "private", CHOSEN, NOW + timedelta(minutes=45))
     assert api.pages[8:] == [1]
+    # Each cycle has one line, also a cycle that sends no request.
+    assert caplog.messages == [
+        counts(3, 30, "false"),
+        counts(0, 30, "false"),
+        counts(3, 50, "false"),
+        counts(2, 55, "true"),
+        counts(1, 55, "true"),
+    ]
+    assert {r.levelname for r in caplog.records} == {"INFO"}
 
 
 @pytest.mark.parametrize("gone", [1, 7, 10])
@@ -581,8 +635,10 @@ def test_a_fault_keeps_the_facts_and_the_wait(monkeypatch, caplog, fault):
     api.fault = failing
     later = NOW + timedelta(minutes=15)
     assert github_source.refresh(store, "private", CHOSEN, later) == before
-    (message,) = caplog.messages
+    first, message, count = caplog.messages
+    assert first == counts(2, 1, "true")
     assert "SECRET" not in message and message.endswith("; the last facts stay")
+    assert count == counts(0, 1, "true")
     # The limit asks for 20 minutes. The other faults wait for the next read.
     api.fault = lambda: None
     wait = 20 if fault == "limit" else 15
