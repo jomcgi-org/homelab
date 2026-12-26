@@ -1,0 +1,331 @@
+/* Sheet: one item over the page of the reader. The kit has the look and no
+   script for it: README.md, "Rows and the sheet". A script opens it with
+   showModal().
+
+     dialog.sheet[aria-labelledby]         or an aria-label
+       div.sheet-bar
+         button.btn.sheet-back             "Back to" and the name of the list
+         span.row-id
+         button.btn.sheet-previous[aria-label], button.btn.sheet-next[aria-label]
+                                           optional, both or none. At an end of
+                                           the list one has aria-disabled="true"
+         span.sheet-grip[aria-hidden="true"]
+       div.sheet-view                      the part that scrolls
+         div.sheet-head                    span.state, h2.sheet-title,
+                                           p.row-facts
+         ol.steps.sheet-route[aria-label]  optional: li with an h3 and its
+                                           span.step-state (steps.css)
+         div.sheet-body                    dl.spec, prose, and last div.actions.
+                                           Prose is a p, ul or ol with no class
+       div.sheet-frame[aria-hidden="true"]
+
+   The row that opens it has aria-haspopup="dialog". On a phone the sheet fills
+   the window. From 760 px it stands at the right. data-gutter on the dialog
+   says that the page behind has a scrollbar with a width.
+
+   Only during a move, the script adds div.sheet-ghost, a copy of the row, and
+   div.sheet-edge with two i, the lines at the upper and the lower edge. The
+   script sets the custom properties at the top of .sheet, and no other style. */
+/* The look that a page with base.css gives these elements too. */
+:where(.sheet) {
+  overflow-wrap: break-word;
+}
+:where(.sheet, .sheet *) {
+  box-sizing: border-box;
+}
+:where(.sheet :is(.sheet-title, .row-facts)) {
+  margin: 0;
+}
+:where(.sheet-title) {
+  text-wrap: balance;
+}
+:where(.sheet .row-facts) {
+  text-wrap: pretty;
+}
+:where(.sheet-body > :is(p, ul, ol):not([class])) {
+  margin: 0;
+}
+:where(.sheet-body > p:not([class]), .sheet-body > :not([class]) > li) {
+  text-wrap: pretty;
+}
+:where(.sheet-body > :is(p, ul, ol):not([class]) a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.sheet-body > :is(p, ul, ol):not([class]) a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The times of a move. Without them, each change of the sheet is a cut. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  :is([data-motion="quiet"], [data-motion="plotted"]) {
+    --m-sheet: 240ms;
+    --m-sheet-back: 200ms;
+    /* The curve of motion.css, also in a block without that piece. */
+    --e-sheet: var(--e-out, cubic-bezier(0.22, 1, 0.36, 1));
+  }
+}
+
+.sheet {
+  /* Where the row is, from the corner of the sheet. */
+  --sheet-left: 0px;
+  --sheet-top: 0px;
+  --sheet-width: 0px;
+  --sheet-height: 0px;
+  /* How far a finger pulled the sheet down, as a share of its height. */
+  --sheet-drag: 0;
+  /* It has a move of its own, also as a block of the first screen. */
+  --arrive: none;
+  position: fixed;
+  inset: 0;
+  width: auto;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: clip;
+  color: var(--ink);
+  background: var(--ground);
+  border: 0;
+  outline: 0;
+  transform: translateY(calc(var(--sheet-drag) * 100%));
+  /* Text is smoothed one way, in a move and at rest: no pop at the end. */
+  will-change: transform;
+}
+.sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+.sheet::backdrop {
+  background: light-dark(
+    color-mix(in srgb, var(--ink) 38%, transparent),
+    color-mix(in srgb, var(--ground) 68%, transparent)
+  );
+  opacity: calc(1 - var(--sheet-drag));
+}
+/* The page behind keeps its place, and the room of its scrollbar if it has
+   one. */
+:root:has(.sheet[open]) {
+  overflow: hidden;
+}
+:root:has(.sheet[open][data-gutter]) {
+  scrollbar-gutter: stable;
+}
+/* The move answers a tap, so the browser adds no flash of its own. */
+.sheet,
+.row > a[aria-haspopup="dialog"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sheet-bar {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 3);
+  padding-block: calc(env(safe-area-inset-top) + var(--u) * 3) var(--u);
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.sheet-bar > .btn {
+  background: none;
+  border-color: transparent;
+}
+.sheet-bar > .btn::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  -webkit-mask: var(--mark-chevron) center / contain no-repeat;
+  mask: var(--mark-chevron) center / contain no-repeat;
+}
+.sheet-bar > .sheet-back {
+  gap: calc(var(--u) * 2);
+  margin-left: calc(var(--u) * -2);
+  padding-inline: calc(var(--u) * 2);
+  text-align: start;
+}
+.sheet-bar > .sheet-back::before {
+  transform: rotate(90deg);
+}
+.sheet-bar > .row-id {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.sheet-bar > :is(.sheet-previous, .sheet-next) {
+  flex: none;
+  padding: 0;
+}
+.sheet-bar > .sheet-previous::before {
+  transform: rotate(180deg);
+}
+.sheet-bar > .sheet-next {
+  margin-left: calc(var(--u) * -3);
+}
+.sheet-bar > .btn[aria-disabled="true"] {
+  color: var(--edge);
+  cursor: default;
+}
+.sheet-grip {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + var(--u));
+  left: calc(50% - 18px);
+  width: 36px;
+  height: 4px;
+  background: var(--edge);
+}
+
+/* A piece in the sheet asks the sheet for its width. */
+.sheet-view {
+  container: page / inline-size;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sheet-view > * {
+  flex: none;
+}
+.sheet-head {
+  padding-block: calc(var(--u) * 5);
+}
+.sheet .sheet-title {
+  margin-block: calc(var(--u) * 1.5);
+  font-family: var(--font-display);
+  font-size: 1.625rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+/* The stops of Steps with no text under them, so they stand closer. */
+.sheet-view > .sheet-route {
+  --clear: 5px;
+  padding-block: calc(var(--u) * 4);
+}
+.sheet-route > li {
+  grid-template-rows: var(--side) minmax(0, 1fr);
+}
+.sheet-route > li:not(:last-child) {
+  min-height: calc(var(--side) + var(--u) * 6);
+}
+
+/* Prose has the space of a row of Spec, and its lists are those of a page. */
+.sheet-body > :is(p, ul, ol):not([class]) {
+  padding-block: calc(var(--u) * 2.5);
+}
+.sheet-body > :is(ul, ol):not([class]) {
+  padding-left: 1.3em;
+}
+.sheet-body > ul:not([class]) {
+  list-style: disc;
+}
+.sheet-body > ol:not([class]) {
+  list-style: decimal;
+}
+.sheet-body > :is(ul, ol):not([class]) > li + li {
+  margin-top: calc(var(--u) * 1.5);
+}
+
+.sheet-body > .actions {
+  position: sticky;
+  bottom: 0;
+  padding-block: calc(var(--u) * 3)
+    calc(env(safe-area-inset-bottom) + var(--u) * 3);
+  background: var(--ground);
+}
+
+.sheet-frame,
+.sheet-ghost,
+.sheet-edge {
+  position: absolute;
+  pointer-events: none;
+}
+.sheet-frame,
+.sheet-edge {
+  inset: 0;
+}
+/* A band of paper: it hides the part of the sheet under it. */
+.sheet-ghost {
+  top: var(--sheet-top);
+  left: var(--sheet-left);
+  width: var(--sheet-width);
+  height: var(--sheet-height);
+  overflow: clip;
+  list-style: none;
+  background: var(--ground);
+}
+.sheet-edge > i {
+  position: absolute;
+  inset: 0 0 auto;
+  border-top: var(--rule) solid var(--line);
+}
+.sheet-edge > i + i {
+  inset: auto 0 0;
+}
+
+/* The sheet stands in the window, so the window says how wide it is. */
+@media (max-width: 759px) {
+  .sheet-body {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .sheet-body > .actions {
+    margin-top: auto;
+  }
+}
+@media (min-width: 760px) {
+  .sheet {
+    left: auto;
+    width: 560px;
+  }
+  .sheet-grip {
+    display: none;
+  }
+  .sheet .sheet-title {
+    font-size: 1.75rem;
+  }
+}
+
+/* On paper an open sheet is the document, and the page behind it is not. */
+@media print {
+  :root:has(.sheet[open]) {
+    overflow: visible;
+  }
+  :root:has(.sheet[open])
+    body
+    :not(:has(.sheet[open]), .sheet[open], .sheet[open] *) {
+    display: none;
+  }
+  .sheet {
+    position: absolute;
+    inset: 0 0 auto;
+    width: auto;
+    overflow: visible;
+    background: transparent;
+    transform: none;
+  }
+  .sheet[open],
+  .sheet-view {
+    display: block;
+  }
+  .sheet-view {
+    overflow: visible;
+  }
+  .sheet-body > .actions {
+    position: static;
+  }
+  .sheet::backdrop,
+  .sheet-frame,
+  .sheet-grip,
+  .sheet-bar > .btn {
+    display: none;
+  }
+}

@@ -8,7 +8,11 @@ import {
   Hero,
   Mark,
   Page,
+  Row,
+  Rows,
   Section,
+  Sheet,
+  type SheetProps,
   State,
   type Stat,
   Stats,
@@ -417,3 +421,73 @@ export const pairMarkup = (drawings: string[]) =>
         source,
       ),
   ).join("")}</div></div></section></div>`;
+
+/** The list and the sheet of `kit/test/sheet-page.mjs`. */
+const ITEMS = [
+  ["running", "JOB-140", "Healer: retry a dead session"],
+  ["review", "JOB-139", "Cache: drop the entries that nobody read for a week"],
+  ["blocked", "JOB-138", "Planner: read the calendar of the night crew"],
+  ["queued", "JOB-137", "Queue: show why a change left"],
+] as const;
+
+const nothing = () => {};
+export const ReactRows = () => (
+  <Rows label="Work">
+    {ITEMS.map(([state, id, title]) => (
+      <Row
+        key={id}
+        href={`#${id}`}
+        state={state}
+        id={id}
+        title={title}
+        facts="opened 25 Nov, night crew"
+        onOpen={nothing}
+      />
+    ))}
+  </Rows>
+);
+
+export const ReactSheet = (more: Partial<SheetProps>) => (
+  <Sheet
+    open
+    onClose={nothing}
+    state="blocked"
+    id="JOB-138"
+    title="Planner: read the calendar of the night crew"
+    facts="opened 25 Nov, night crew"
+    back="Back to Work"
+    route={[
+      { name: "Queue", state: "done" },
+      { name: "Working", state: "now" },
+      { name: "Review", state: "next" },
+    ]}
+    onPrevious={nothing}
+    {...more}
+  >
+    <dl className="spec">
+      <div>
+        <dt>Checks</dt>
+        <dd>12 of 12 passed</dd>
+      </div>
+      <div>
+        <dt>Branch</dt>
+        <dd>night-crew</dd>
+      </div>
+    </dl>
+    <p>
+      The planner read <a href="#calendar">the calendar</a> of the night crew
+      two times.
+    </p>
+    <ul>
+      <li>
+        It waits for <a href="#answer">an answer</a> now
+      </li>
+      <li>The next look is in one hour</li>
+    </ul>
+    <div className="actions">
+      <button type="button" className="btn primary">
+        Stop the work
+      </button>
+    </div>
+  </Sheet>
+);
