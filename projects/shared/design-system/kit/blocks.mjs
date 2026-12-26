@@ -1,13 +1,14 @@
-// Writes named pieces of the kit into a marked block of a CSS file, and finds
-// a block that differs from the sources: README.md, "Blocks".
+// Writes named pieces of the kit into a marked block of a CSS file, and named
+// scripts of the kit into a marked JS file. Finds each one that differs from the
+// sources: README.md, "Blocks".
 // Usage: node blocks.mjs --write [file]...
 //        node blocks.mjs --check [file]...
-// With no file it takes each tracked CSS file that has the marker.
+// With no file it takes each tracked CSS or JS file that has a marker.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SOURCES, TOKENS } from "./build.mjs";
+import { scoped, SOURCES, TOKENS } from "./build.mjs";
 
 const COMMAND = "node projects/shared/design-system/kit/blocks.mjs --write";
 const BEGIN = /^\/\* kit-block:begin((?: [a-z][a-z0-9-]*)*) \*\/$/;
@@ -15,10 +16,12 @@ const END = "/* kit-block:end */";
 /** The word of a marker that is no piece: the marks are files, for a page whose
  * policy refuses a `data:` image. */
 const MARK_FILES = "mark-files";
+/** The first line of a file with scripts of the kit. */
+const SCRIPT = /^\/\* kit-script:((?: [a-z][a-z0-9-]*)+) \*\/$/;
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-const nameOf = (file) => file.slice(0, -".css".length);
+const nameOf = (file) => basename(file, extname(file));
 /** The chart forms with a look of their own. Each one is a file of the grammar,
  * and no piece has its name. */
 const FORMS = SOURCES.grammar
@@ -40,6 +43,24 @@ const NEEDS = {
   "row-link": ["rows"],
   sheet: ["rows", "steps"],
   units: ["chart", "rows"],
+};
+
+/** The names that the marker of a script can have. `kit` is in each file. */
+export const SCRIPTS = SOURCES.script
+  .map(nameOf)
+  .filter((name) => name !== "kit");
+
+/** The scripts that do nothing without another one: `chart` draws each form and
+ * sends the drawings that `scrub` answers, and `motion` runs each draw. */
+const SCRIPT_NEEDS = {
+  ...Object.fromEntries(
+    SCRIPTS.filter((name) => name.startsWith("chart-")).map((name) => [
+      name,
+      ["chart"],
+    ]),
+  ),
+  plotted: ["motion"],
+  scrub: ["chart"],
 };
 
 /** Reads a mark. `--mark-size` is a size and no image. */
@@ -195,17 +216,56 @@ export function fill(text) {
   return { text: out.join("\n"), blocks, marks };
 }
 
-/** One line for each fault of a file with a block, and of the marks beside it. */
+/** The named scripts, each with what it needs, in the order of the kit. */
+function scriptOf(names) {
+  const unknown = names.filter((name) => !SCRIPTS.includes(name));
+  if (unknown.length)
+    throw new Error(
+      `no script ${unknown.join(", ")}. The names are: ${SCRIPTS.join(", ")}`,
+    );
+  const wanted = new Set([
+    "kit",
+    ...names.flatMap((name) => [name, ...(SCRIPT_NEEDS[name] ?? [])]),
+  ]);
+  // Each script keeps the text of kit.js, so the formatter must leave it.
+  return SOURCES.script
+    .filter((file) => wanted.has(nameOf(file)))
+    .map((file) => `// prettier-ignore\n${scoped(file)}`)
+    .join("\n");
+}
+
+/** The text of a file with scripts, written again after its marker. */
+export function fillScript(text) {
+  const [first] = text.split("\n", 1);
+  const marker = SCRIPT.exec(first);
+  if (!marker)
+    throw new Error("line 1: not a marker. Write /* kit-script: <names> */");
+  const names = marker[1].trim().split(" ");
+  const script = scriptOf(names);
+  return {
+    text: `${first}\n${script}`,
+    blocks: [{ names, bytes: Buffer.byteLength(script) }],
+  };
+}
+
+const isScript = (file) => extname(file) === ".js";
+const filledOf = (file, text) =>
+  isScript(file) ? fillScript(text) : fill(text);
+
+/** One line for each fault of a file with a marker, and of the marks beside it. */
 export function problemsIn(file, text) {
   let filled;
   try {
-    filled = fill(text);
+    filled = filledOf(file, text);
   } catch (error) {
     return [`${file}: ${error.message}`];
   }
   const repair = `Run: ${COMMAND} ${file}`;
   const problems = [];
-  if (filled.text !== text) problems.push(`a block is stale. ${repair}`);
+  if (filled.text !== text)
+    problems.push(
+      `${isScript(file) ? "the script" : "a block"} is stale. ${repair}`,
+    );
   if (filled.marks) {
     const beside = dirname(file);
     for (const [name, svg] of filled.marks) {
@@ -224,12 +284,12 @@ export function problemsIn(file, text) {
   return problems.map((problem) => `${file}: ${problem}`);
 }
 
-/** Writes each block of a file again, and the marks beside it. Returns the new
+/** Writes the kit into a file again, and the marks beside it. Returns the new
  * text of the file. */
 function write(file, text) {
   let filled;
   try {
-    filled = fill(text);
+    filled = filledOf(file, text);
   } catch {
     // A file with a wrong marker stays as it is, and its problem prints.
     return text;
@@ -250,7 +310,7 @@ function trackedFiles() {
   const root = fileURLToPath(new URL("../../../../", import.meta.url));
   return execFileSync(
     "git",
-    ["grep", "-lF", "kit-block:begin", "--", "*.css"],
+    ["grep", "-lE", "kit-(block:begin|script:)", "--", "*.css", "*.js"],
     {
       cwd: root,
       encoding: "utf8",
@@ -276,7 +336,7 @@ function main([mode, ...named]) {
       status = 1;
       continue;
     }
-    for (const { names, bytes } of fill(text).blocks)
+    for (const { names, bytes } of filledOf(file, text).blocks)
       console.log(`${file}: ${names.join(" ") || "tokens"}: ${bytes} bytes`);
   }
   return status;

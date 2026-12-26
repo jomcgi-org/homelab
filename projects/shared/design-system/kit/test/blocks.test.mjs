@@ -13,8 +13,15 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { format } from "prettier";
-import { cssOf, fill, NAMES, problemsIn } from "../blocks.mjs";
-import { build, SOURCES, TOKENS } from "../build.mjs";
+import {
+  cssOf,
+  fill,
+  fillScript,
+  NAMES,
+  problemsIn,
+  SCRIPTS,
+} from "../blocks.mjs";
+import { build, scoped, SOURCES, TOKENS } from "../build.mjs";
 
 const read = (path) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -320,4 +327,88 @@ test("the formatter does not change a block", async () => {
     const css = cssOf(names);
     assert.equal(await format(css, { parser: "css" }), css, `${names}`);
   }
+});
+
+/** The text of a file with these scripts. */
+const scriptWith = (names) =>
+  fillScript(`/* kit-script: ${names.join(" ")} */\n`).text;
+/** The names of the scripts that a text holds, in its order. */
+const scriptsIn = (text) =>
+  SOURCES.script
+    .map((file) => [file.slice(0, -3), text.indexOf(scoped(file))])
+    .filter(([, at]) => at >= 0)
+    .sort(([, a], [, b]) => a - b)
+    .map(([name]) => name);
+
+test("a script file holds the global, the named scripts and what they need", () => {
+  for (const [names, held] of [
+    [["tabs", "part", "motion"], "kit motion part tabs"],
+    [["part"], "kit part"],
+    [["plotted"], "kit motion plotted"],
+    [["scrub"], "kit chart scrub"],
+    [["chart-hbars"], "kit chart-hbars chart"],
+    [["tabs", "tabs"], "kit tabs"],
+  ])
+    assert.equal(scriptsIn(scriptWith(names)).join(" "), held);
+  // Each form of a chart needs the chart.
+  for (const name of SCRIPTS.filter((name) => name.startsWith("chart-")))
+    assert.ok(scriptsIn(scriptWith([name])).includes("chart"), name);
+
+  // With all names the file is kit.js, and only the lines of the tool come in.
+  const [, ...lines] = scriptWith(SCRIPTS).split("\n");
+  assert.equal(
+    lines.filter((line) => line !== "// prettier-ignore").join("\n"),
+    build()["kit.js"],
+  );
+  assert.ok(SCRIPTS.length > 10 && !SCRIPTS.includes("kit"));
+});
+
+test("a script file with a wrong marker or an unknown name is a problem", () => {
+  const faultOf = (text) => {
+    const problems = problemsIn("kit.js", text);
+    assert.equal(problems.length, 1);
+    return problems[0];
+  };
+  for (const text of [
+    "",
+    "/* kit-script: */\n",
+    "/* kit-script:part */\n",
+    "\n/* kit-script: part */\n",
+    " /* kit-script: part */\n",
+  ])
+    assert.equal(
+      faultOf(text),
+      "kit.js: line 1: not a marker. Write /* kit-script: <names> */",
+    );
+  for (const name of ["tab", "kit", "rows"])
+    assert.match(
+      faultOf(`/* kit-script: part ${name} */\n`),
+      new RegExp(
+        `^kit\\.js: no script ${name}\\. The names are: actionbar, .*part, .*tabs$`,
+      ),
+    );
+});
+
+test("a stale script file is a problem, and the command writes it again", async () => {
+  const file = join(strictCopy("script"), "kit.js");
+  const script = readFileSync(file, "utf8");
+  assert.deepEqual(scriptsIn(script), ["kit", "motion", "part", "tabs"]);
+  assert.deepEqual(problemsIn(file, script), []);
+  assert.equal(await format(script, { parser: "babel" }), script);
+  for (const stale of [
+    script.replace("const WAIT = 400;", "const WAIT = 500;"),
+    `${script}\n`,
+    script.replace(" tabs */", " */"),
+  ]) {
+    assert.notEqual(stale, script);
+    assert.deepEqual(problemsIn(file, stale), [
+      `${file}: the script is stale. Run: ${COMMAND} ${file}`,
+    ]);
+  }
+  writeFileSync(file, `${script.split("\n", 1)[0]}\n`);
+  assert.match(
+    write(file),
+    /^wrote .*kit\.js\n.*: part motion tabs: \d+ bytes/,
+  );
+  assert.equal(readFileSync(file, "utf8"), script);
 });

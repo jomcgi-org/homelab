@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { cssOf, fill } from "../blocks.mjs";
+import { cssOf, fill, fillScript, NAMES, SCRIPTS } from "../blocks.mjs";
 import { openPage } from "./browser.mjs";
+import { KIT_CSS } from "./rules.mjs";
 
 /** The policy of a service whose files come from its own host. */
 const POLICY =
@@ -114,3 +115,157 @@ for (const theme of ["light", "dark"])
     }
     await lab.context().close();
   });
+
+/** Runs in the page: presses the row, and returns the move that starts. */
+const press = (summary) => {
+  summary.click();
+  return summary.parentElement.dataset.fold;
+};
+
+for (const motion of [true, false])
+  test(`a fold row has its chevron, and it opens and closes, ${motion ? "with its move" : "with less motion"}`, async () => {
+    const { page, faults } = await open({ motion });
+    const late = page.locator("#done > .rows > .row");
+    await late.nth(2).waitFor();
+    // The row of the page, and one that the host wrote later.
+    for (const row of [page.locator("#copies > .row").first(), late.nth(1)]) {
+      const [summary, body, chevron] = ["summary", ".row-body", ".chev"].map(
+        (part) => row.locator(part),
+      );
+      assert.deepEqual(
+        await chevron.evaluate((mark) => {
+          const { width, height, maskImage } = getComputedStyle(mark);
+          return [width, height, maskImage];
+        }),
+        ["16px", "16px", 'url("http://page.test/mark-chevron.svg")'],
+      );
+      assert.equal(await body.isVisible(), false);
+      assert.equal(await summary.evaluate(press), motion ? "open" : undefined);
+      await body.waitFor({ state: "visible" });
+      await row.locator("details:not([data-fold])").waitFor();
+      assert.equal(await summary.evaluate(press), motion ? "close" : undefined);
+      await body.waitFor({ state: "hidden" });
+      assert.equal(await row.locator("details[open]").count(), 0);
+    }
+    assert.deepEqual(await faults(), []);
+    await page.context().close();
+  });
+
+test("a part that failed says its cause, and a press asks the host again", async () => {
+  const { page, faults } = await open();
+  const part = page.locator('[data-part="space"]');
+  const place = part.locator(".load");
+  assert.equal(await place.textContent(), "Did not load");
+  assert.equal(
+    await part.locator(".fail > p").textContent(),
+    "The source did not answer in time.",
+  );
+  const again = part.getByRole("button", { name: "Try again: Space" });
+  assert.equal(await again.textContent(), "Try again");
+  await page.evaluate(() => {
+    globalThis.asked = [];
+    document.addEventListener("kit:retry", ({ target }) =>
+      globalThis.asked.push(target.dataset.part),
+    );
+  });
+  await again.click();
+  assert.deepEqual(await page.evaluate(() => globalThis.asked), ["space"]);
+  // The host of the page answers the event with data.
+  await page.getByText("1.2 TB of 4 TB").waitFor();
+  assert.equal(await part.locator(".fail").count(), 0);
+  assert.equal(await place.textContent(), "");
+  assert.deepEqual(await faults(), []);
+  await page.context().close();
+});
+
+test("a part ends with the rows that the host writes after the page is ready", async () => {
+  let answer;
+  const late = new Promise((done) => {
+    answer = () => done(FILES["checks.json"]);
+  });
+  const { page, faults } = await open({ files: { "checks.json": late } });
+  const part = page.locator('[data-part="checks"]');
+  const place = part.locator(".load");
+  await place.getByText("Loading", { exact: true }).waitFor();
+  assert.equal(await part.getByRole("tab").count(), 2);
+  assert.equal(await part.locator(".row-title").count(), 0);
+
+  answer();
+  await part.locator(".row-title").first().waitFor();
+  assert.deepEqual(await part.locator("#done .row-title").allTextContents(), [
+    "Notes against their source",
+    "Photos against their source",
+    "Free space of the disk",
+  ]);
+  assert.equal(await part.getAttribute("data-load"), null);
+  assert.equal(await part.getAttribute("data-at"), "2026-12-22T12:00Z");
+  // The word "Loading" does not come back after its delay.
+  await page.waitForTimeout(600);
+  assert.equal(await place.textContent(), "");
+  assert.equal(await part.locator(".fail").count(), 0);
+  assert.doesNotMatch(await part.innerText(), /Loading|Did not load|Try again/);
+  // A tab counts the rows of the host, and not those of the frame.
+  assert.deepEqual(await part.locator(".count").allTextContents(), ["3", "1"]);
+  assert.deepEqual(await faults(), []);
+  await page.context().close();
+});
+
+test("the tabs of a board change the panel", async () => {
+  const { page, faults } = await open();
+  await page.locator("#done .row-title").first().waitFor();
+  const shown = () =>
+    page
+      .locator(".board > section")
+      .evaluateAll((panels) =>
+        panels.filter((panel) => panel.checkVisibility()).map(({ id }) => id),
+      );
+  const [done, waiting] = ["Done 3", "Waiting 1"].map((name) =>
+    page.getByRole("tab", { name, exact: true }),
+  );
+  assert.deepEqual(await shown(), ["done"]);
+  await waiting.click();
+  assert.deepEqual(await shown(), ["waiting"]);
+  assert.equal(await waiting.getAttribute("aria-selected"), "true");
+  await page.getByText("Photos against their source, again").waitFor();
+  await waiting.press("ArrowLeft");
+  assert.deepEqual(await shown(), ["done"]);
+  assert.equal(await done.getAttribute("aria-selected"), "true");
+  assert.deepEqual(await faults(), []);
+  await page.context().close();
+});
+
+test("the policy refuses no part of the kit", async () => {
+  const style = fill(
+    `/* kit-block:begin ${NAMES.join(" ")} mark-files */\n/* kit-block:end */\n`,
+  );
+  const script = fillScript(`/* kit-script: ${SCRIPTS.join(" ")} */\n`);
+  const own = {
+    "page.css": style.text,
+    "kit.js": script.text,
+    ...Object.fromEntries(style.marks),
+  };
+  const pages = readdirSync(new URL("../pages/", import.meta.url)).filter(
+    (name) => name.endsWith(".html"),
+  );
+  let drawings = 0;
+  for (const name of pages) {
+    const html = readFileSync(
+      new URL(`../pages/${name}`, import.meta.url),
+      "utf8",
+    )
+      .replace(KIT_CSS, "page.css")
+      .replace(KIT_CSS.replace(/css$/, "js"), "kit.js");
+    assert.ok(!html.includes(KIT_CSS.slice(0, -3)), name);
+    const { page, faults } = await open({
+      files: { ...own, "page.html": html },
+      motion: true,
+    });
+    // At this level a script turns Arrive off with a sheet of its own.
+    if (html.includes('data-motion="plotted"'))
+      await page.waitForFunction(() => document.adoptedStyleSheets.length);
+    drawings += await page.locator(".chart svg").count();
+    assert.deepEqual(await faults(), [], name);
+    await page.context().close();
+  }
+  assert.ok(drawings >= 5, `${drawings}`);
+});
