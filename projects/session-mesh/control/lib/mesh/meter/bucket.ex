@@ -111,7 +111,10 @@ defmodule Mesh.Meter.Bucket do
     count = map_size(state.buckets)
     state = Enum.reduce(Map.values(state.buckets), state, &close(&2, &1))
     left = map_size(state.buckets)
-    {%{closed: count - left, left: left}, state}
+    # The process can end after this job, and the journal has no unanswered
+    # admission. So give them back now.
+    state = Enum.reduce(state.releases, %{state | releases: []}, &release(&2, &1))
+    {%{closed: count - left, left: left + length(state.releases)}, state}
   end
 
   defp attempt(%{claims: claims, spec: spec} = call, bucket, id) do
@@ -332,8 +335,11 @@ defmodule Mesh.Meter.Bucket do
     ends = Map.get(release, :ends, now + release.params.ttl_seconds * 1000)
     delay = min(Map.get(release, :delay, div(@release_ms, 2)) * 2, @release_max_ms)
     release = Map.merge(release, %{ends: ends, delay: delay, due: now + delay})
-    # The ledger itself gives an unregistered reservation back with its lease.
-    if release.due < ends, do: update_in(state.releases, &[release | &1]), else: state
+    # The ledger itself gives an unregistered reservation back with its lease. It
+    # keeps a registered attempt, so only an answer ends that release.
+    if release.attempt != nil or release.due < ends,
+      do: update_in(state.releases, &[release | &1]),
+      else: state
   end
 
   defp release_all(%{releases: []} = state), do: state
@@ -370,8 +376,9 @@ defmodule Mesh.Meter.Bucket do
 
   defp give_back(state, %{attempt: {attempt, registration}} = release) do
     case Ledger.rpc(state, :settle, registration, release.token) do
-      {:ok, _} ->
-        # The ledger releases a registered attempt only with its usage.
+      answer when elem(answer, 0) == :ok or answer == {:error, :fenced} ->
+        # The ledger releases a registered attempt only with its usage, also
+        # after the end of its lease.
         final = %{
           registration
           | settle_seq: 2,
@@ -383,7 +390,7 @@ defmodule Mesh.Meter.Bucket do
 
         answered?(Ledger.rpc(state, :settle, final, release.token))
 
-      {:error, reason} when reason in [:ledger_unavailable, :fenced, :not_found] ->
+      {:error, reason} when reason in [:ledger_unavailable, :not_found] ->
         reason != :ledger_unavailable
 
       {:error, _} ->
@@ -476,7 +483,9 @@ defmodule Mesh.Meter.Bucket do
     same? =
       if is_nil(attempt.usage_event),
         do: receipt.status == :uncertain,
-        else: receipt.status == :settled and receipt.charged_units == attempt.actual_units
+        else:
+          receipt.status == :settled and receipt.charged_units == attempt.actual_units and
+            receipt.overage_units == Map.get(attempt, :overage_units, 0)
 
     if same?, do: {:settled, receipt, nil}, else: {:error, :conflict}
   end

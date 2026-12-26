@@ -72,7 +72,9 @@ defmodule Mesh.Meter.Recovery do
       request = %{
         reservation_id: id,
         fencing_epoch: epoch,
-        settle_seq: last_seq + length(attempts) + 1,
+        # Each new cost changes the request. A lost reply can hide the sequence
+        # of the last one, so the next request needs a higher sequence.
+        settle_seq: last_seq + length(attempts) + length(pending) + 1,
         spent_units: checkpoint.settled_units + Enum.sum_by(attempts, & &1.actual_units),
         authorized_through_units: watermark,
         usage_events: pending,
