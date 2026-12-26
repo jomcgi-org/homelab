@@ -368,6 +368,33 @@ describe("homelab data against the repository", () => {
 });
 
 describe("the count of the nodes", () => {
+  it("agrees with the script that starts the nodes of the cluster", () => {
+    // Bazel copies the script to this name.
+    const path = "projects/home-cluster/nodes/bootstrap-nodes.sh";
+    const script = readFileSync("cluster-node-lists.sh", "utf8");
+    /** The names in the default of a variable of the script. */
+    const names = (variable: string) => {
+      const list = script.match(
+        new RegExp(`\\$\\{${variable}:?-([^}]+)\\}`),
+      )?.[1];
+      if (!list)
+        throw new Error(
+          `This test finds no default list for ${variable} in ${path}. Change the pattern in projects/jomcgi-site/web/src/homelab.test.tsx to the new form of the script.`,
+        );
+      return list.trim().split(/\s+/);
+    };
+    const servers = [...names("FIRST"), ...names("JOINERS")];
+    const agents = [...names("AGENTS"), ...names("STORAGE_NODES")];
+    expect(
+      { servers: servers.length, agents: agents.length },
+      `The node lists of ${path} and \`nodes\` in projects/jomcgi-site/web/src/homelab-data.ts differ. Change \`nodes\` and the sentence about the home cluster there.`,
+    ).toEqual({ servers: nodes.servers, agents: nodes.agents });
+    expect(
+      new Set([...servers, ...agents]).size,
+      `A node is two times in the node lists of ${path}.`,
+    ).toBe(nodes.servers + nodes.agents);
+  });
+
   it("agrees with the sentence about the home cluster", () => {
     const word = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven"];
     expect(homeCluster.body).toMatch(
