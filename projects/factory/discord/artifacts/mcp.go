@@ -329,7 +329,12 @@ const putPrivateSchema = `"private":{"type":"boolean","default":false,"descripti
 
 const findPrivateSchema = `"private":{"type":"boolean","default":false,"description":"Leave it out. When not every member can read this channel, each new file is private, and a call finds the private files with or without private. A file from the time when every member could read the channel stays where it is and cannot be listed or deleted from here. In a channel that every member can read, true is refused: a private file cannot be listed or deleted from there."}`
 
-const pathSchema = `"path":{"type":"string","maxLength":200,"description":"File path under the channel, e.g. report.html or charts/q3.png. Letters, digits, '.', '_', '-'; up to 5 segments; extension .html .md .txt .csv .json or .png."}`
+const (
+	pathText = `"path":{"type":"string","maxLength":200,"description":"File path under the channel, e.g. report.html or charts/q3.png. Letters, digits, '.', '_', '-'; up to 5 segments; extension .html .md .txt .csv .json or .png.`
+
+	putPathSchema    = pathText + `"}`
+	deletePathSchema = pathText + ` The path of an old .svg file works here too."}`
+)
 
 // houseFiles are frozen with house-3: the brief, the list of the templates and
 // the page of each one. The README of the kit has the rule of a freeze
@@ -425,10 +430,10 @@ var Tools = []Tool{
 	{
 		Name: "put",
 		Description: fmt.Sprintf("Publish one file of this Discord channel and return its URL for Joe. Every member of the server can open it; with private true, only Joe can. Replaces a file at the same path, but in a channel that every member can read it never replaces a private file. To make a public file private, put it again with private true, then delete the public file. At most %d bytes. "+
-			pageRule+"Start each new HTML page from the template tool and follow its brief. put checks an HTML page for faults: a missing link to the house stylesheet, an old house version, emoji, a style or a script of its own, a class that the design kit does not have, a figure with no claim or no source line, or a state with no word. A page with a fault can be refused: the answer is then an error that names each fault, and the page is not stored. A page that is stored with a fault has warnings in its result. Fix each fault and put the page again. "+
+			pageRule+"Start each new HTML page from the template tool and follow its brief. put checks an HTML page for faults: a missing link to the house stylesheet, an old house version, emoji, a style, a script or a link element of its own, a class that the design kit does not have, a figure with no claim or no source line, or a state with no word. A page with a fault can be refused: the answer is then an error that names each fault, and the page is not stored. A page that is stored with a fault has warnings in its result. Fix each fault and put the page again. "+
 			"With the render gate on, put also opens a page of the design kit in a browser and measures it at 390 and 1360 px, light and dark. A page with a fault is not stored: the answer starts with NOT STORED, and each line has the state, the check, the element, the measured value and the limit. The answer has pictures of the page. Look at each picture before you post the link. "+
 			"PNG content is base64 with encoding base64; other types are UTF-8 text.", MaxBytes),
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` + pathSchema + `,` + putPrivateSchema + `,` +
+		InputSchema: json.RawMessage(`{"type":"object","properties":{` + putPathSchema + `,` + putPrivateSchema + `,` +
 			`"content":{"type":"string","description":"File content."},` +
 			`"encoding":{"type":"string","enum":["utf-8","base64"],"default":"utf-8"}},` +
 			`"required":["path","content"],"additionalProperties":false}`),
@@ -449,7 +454,7 @@ var Tools = []Tool{
 	{
 		Name:        "delete",
 		Description: "Delete one published file in this Discord channel. In a channel that every member can read, a call without private reaches only the files that every member can open, and private true is refused. When not every member can read the channel, a call reaches only its private files, with or without private. When no file is at the path, the answer says so. A thread and its channel each have their own files.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` + pathSchema + `,` + findPrivateSchema + `},"required":["path"],"additionalProperties":false}`),
+		InputSchema: json.RawMessage(`{"type":"object","properties":{` + deletePathSchema + `,` + findPrivateSchema + `},"required":["path"],"additionalProperties":false}`),
 		Annotations: map[string]any{"title": "Delete an artifact", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
 	},
 }
