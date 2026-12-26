@@ -2,6 +2,7 @@ package artifacts
 
 import (
 	"context"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -9,7 +10,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -206,49 +210,180 @@ func TestInitializeAndToolsList(t *testing.T) {
 	}
 }
 
-// Every page the template tool returns loads only the house design system
-// and the pinned libraries from /_lib/, so it works under the artifact CSP.
-func TestTemplatePagesLoadOnlyFromLib(t *testing.T) {
+// textsOf returns the texts of a good answer that has only texts.
+func textsOf(t *testing.T, res map[string]any) []string {
+	t.Helper()
+	if _, ok := res["structuredContent"]; ok || res["isError"] != false {
+		t.Fatalf("not a plain answer: %.300v", res)
+	}
+	var texts []string
+	for _, item := range res["content"].([]any) {
+		item := item.(map[string]any)
+		if item["type"] != "text" {
+			t.Fatalf("content of type %v", item["type"])
+		}
+		texts = append(texts, item["text"].(string))
+	}
+	return texts
+}
+
+func TestTemplateGivesTheBriefAndEachPage(t *testing.T) {
 	srv, _ := setup(t)
-	res := call(t, srv.URL, "template", map[string]any{})
-	got := res["structuredContent"].(map[string]any)
-	if !strings.Contains(got["brief"].(string), "Never use emoji as icons") {
-		t.Fatalf("brief %.80q", got["brief"])
+	got := textsOf(t, call(t, srv.URL, "template", map[string]any{}))
+	if len(got) != 3 || got[1] != designBrief || !strings.HasPrefix(got[1], "Design brief for artifact pages (house-3)\n") {
+		t.Fatalf("answer %.300q", got)
 	}
-	house := fmt.Sprintf("The current house version is house-%d. Use the link and script tags in html exactly", newestHouse)
-	if !strings.Contains(got["house"].(string), house) {
-		t.Errorf("house %q", got["house"])
+	house := fmt.Sprintf("The house version is house-%d. ", newestHouse)
+	if !strings.HasPrefix(got[0], house) || strings.Contains(got[0], "\n") {
+		t.Errorf("house %q", got[0])
 	}
-	pages := map[string]string{"template": got["html"].(string)}
-	for _, name := range got["examples"].([]any) {
-		res := call(t, srv.URL, "template", map[string]any{"example": name})
-		pages[name.(string)] = res["structuredContent"].(map[string]any)["html"].(string)
+	want := []string{"report", "explainer", "decision", "console", "charts"}
+	if !slices.Equal(templateNames(), want) {
+		t.Errorf("templates %q, want %q", templateNames(), want)
 	}
-	if len(pages) != 4 {
-		t.Fatalf("pages %v", len(pages))
-	}
-	ref := regexp.MustCompile(`(?:src|href)\s*=\s*["']([^"']*)`)
-	for name, html := range pages {
-		if !strings.HasPrefix(html, "<!doctype html>") {
-			t.Errorf("%s: not a whole page", name)
+	for _, c := range templates {
+		if !strings.Contains(got[2], "\n- "+c.Name+": "+c.Question) {
+			t.Errorf("the list does not have %s: %q", c.Name, got[2])
 		}
-		for _, m := range ref.FindAllStringSubmatch(html, -1) {
-			if !strings.HasPrefix(m[1], "/_lib/") && !strings.HasPrefix(m[1], "#") {
-				t.Errorf("%s loads %q", name, m[1])
+		page := textsOf(t, call(t, srv.URL, "template", map[string]any{"name": c.Name}))
+		if len(page) != 2 || page[0] != got[0] || page[1] != c.page || !strings.HasPrefix(c.page, "<!doctype html>") {
+			t.Errorf("%s: answer %.300q", c.Name, page)
+		}
+	}
+
+	_, out := rpc(t, srv.URL, "good", "tools/list", nil)
+	for _, tool := range out["result"].(map[string]any)["tools"].([]any) {
+		if tool := tool.(map[string]any); tool["name"] == "template" {
+			name := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)["name"].(map[string]any)
+			if fmt.Sprint(name["enum"]) != fmt.Sprint(want) {
+				t.Errorf("enum %v", name["enum"])
 			}
 		}
-		for _, external := range []string{"@import", "url("} {
-			if strings.Contains(html, external) {
-				t.Errorf("%s uses %q", name, external)
-			}
-		}
-		if n := len(regexp.MustCompile(`<script\s+src="/_lib/`).FindAllString(html, -1)); n != 6 {
-			t.Errorf("%s loads %d library scripts, want 6", name, n)
-		}
 	}
-	for _, args := range []map[string]any{{"name": "x"}, {"example": "poster"}} {
-		if res := call(t, srv.URL, "template", args); res["isError"] != true {
+	for text, args := range map[string]map[string]any{
+		`Invalid arguments: unknown field "example"`:                                {"example": "report"},
+		"Invalid name: must be one of report, explainer, decision, console, charts": {"name": "comparison"},
+	} {
+		res := call(t, srv.URL, "template", args)
+		if got := res["content"].([]any)[0].(map[string]any)["text"]; res["isError"] != true || got != text {
 			t.Errorf("template took %v: %v", args, res)
+		}
+	}
+}
+
+// The two tags of the kit are the only files that a page loads. So it works under
+// the content policy, and each file is one that the service serves.
+func TestATemplateLoadsOnlyTheHouseFiles(t *testing.T) {
+	// LIB_NAMES is set only under Bazel.
+	if served := strings.Fields(os.Getenv("LIB_NAMES")); len(served) > 0 &&
+		(!slices.Contains(served, "house-3.css") || !slices.Contains(served, "house-3.js")) {
+		t.Errorf("libs.bzl does not have the two files of house-3: %q", served)
+	}
+	want := []string{kitLinkTag, kitScriptTag}
+	tags := regexp.MustCompile(`<link\b[^>]*>|<script\b[^>]*>(?:</script>)?`)
+	for _, c := range templates {
+		if got := tags.FindAllString(c.page, -1); !slices.Equal(got, want) {
+			t.Errorf("%s: tags %q, want %q", c.Name, got, want)
+		}
+		for _, other := range []string{" src=", "@import", "url("} {
+			if n := strings.Count(c.page, other); n != strings.Count(want[1], other) {
+				t.Errorf("%s has %q %d times", c.Name, other, n)
+			}
+		}
+	}
+}
+
+func sri(file []byte) string {
+	sum := sha512.Sum384(file)
+	return "sha384-" + base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// Each template has the two tags with these hashes, so it pins the file that the
+// service serves.
+func TestTheHashesAreThoseOfTheHouseFiles(t *testing.T) {
+	for name, hash := range map[string]string{"HOUSE_CSS": kitCSSHash, "HOUSE_JS": kitJSHash} {
+		path := os.Getenv(name)
+		if path == "" {
+			t.Fatalf("%s names no file; the BUILD file sets it", name)
+		}
+		file, err := os.ReadFile(filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sri(file); got != hash {
+			t.Errorf("%s has the hash %s, and the lint has %s", path, got, hash)
+		}
+	}
+}
+
+func TestTheWordsOfHouse3AreFrozen(t *testing.T) {
+	const want = "sha384-pFIgwluR3QhcbrCYA86SYlvHU13EnE4GlmvALqGTv6sHHMHG7q5OqVXWURXat+A9"
+	if got := sri(kitWordsFile); got != want {
+		t.Errorf("house-3/kit-words.json has the hash %s, want %s. A file of house-3 never changes: make a new house version", got, want)
+	}
+}
+
+// The frozen brief, words and pages agree. The living brief of the kit has a test
+// of its own there.
+func TestTheFrozenBriefAgreesWithTheFrozenFiles(t *testing.T) {
+	find := func(pattern string) []string {
+		t.Helper()
+		m := regexp.MustCompile(pattern).FindStringSubmatch(designBrief)
+		if m == nil {
+			t.Fatalf("the brief has no %s", pattern)
+		}
+		return m[1:]
+	}
+	var named []string
+	for _, m := range regexp.MustCompile(`(?m)^- "([^"]*)".* \((\w+)\)$`).FindAllStringSubmatch(designBrief, -1) {
+		named = append(named, m[2]+": "+m[1])
+	}
+	named = append(named, find(`The template "(\w+)" shows each chart form`)[0])
+	var want []string
+	for _, c := range templates {
+		if c.Name == "charts" {
+			want = append(want, c.Name)
+		} else {
+			want = append(want, c.Name+": "+c.Question)
+		}
+	}
+	if !slices.Equal(named, want) {
+		t.Errorf("the brief names %q, want %q", named, want)
+	}
+	for _, m := range regexp.MustCompile(`(?m)^- [\w -]+: (\w+), with `).FindAllStringSubmatch(designBrief, -1) {
+		if !slices.Contains(templateNames(), m[1]) {
+			t.Errorf("the brief names the template %q", m[1])
+		}
+	}
+
+	var states []string
+	for _, word := range regexp.MustCompile(`, | or `).Split(find(`A state is a mark with its word: ([^.]*)\.`)[0], -1) {
+		states = append(states, strings.TrimPrefix(strings.ToLower(word), "in "))
+	}
+	if values := strings.Split(find(`span\.state\[data-state="([\w|]+)"\]`)[0], "|"); !slices.Equal(states, values) {
+		t.Errorf("the words %q and the values %q", states, values)
+	}
+	slices.Sort(states)
+	if !slices.Equal(states, kitWords.states) {
+		t.Errorf("the brief has the states %q, and the frozen words %q", states, kitWords.states)
+	}
+	steps := strings.Split(find(`ol\.steps > li\[data-state="([\w|]+)"\]`)[0], "|")
+	if slices.Sort(steps); !slices.Equal(steps, kitWords.steps) {
+		t.Errorf("the brief has the steps %q, and the frozen words %q", steps, kitWords.steps)
+	}
+
+	class := regexp.MustCompile(`\sclass="([^"]*)"`)
+	for _, c := range templates {
+		found := class.FindAllStringSubmatch(c.page, -1)
+		if len(found) == 0 {
+			t.Errorf("%s has no class", c.Name)
+		}
+		for _, m := range found {
+			for name := range strings.FieldsSeq(m[1]) {
+				if !kitWords.classes[name] {
+					t.Errorf("%s has the class %q, which is not in the frozen words", c.Name, name)
+				}
+			}
 		}
 	}
 }

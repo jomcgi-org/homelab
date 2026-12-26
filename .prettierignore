@@ -51,3 +51,8 @@ projects/grimoire/web/friends/src/theme/sheet.*
 # Written by the design system tools and compared with a fresh run byte for
 # byte (//projects/shared/design-system:drift_test).
 projects/shared/design-system/tokens/**
+
+# A frozen version of the house files. The stored copy of the style sheet and
+# the script never changes, so a formatter must not change these.
+projects/factory/discord/libs/house/house-3.*
+projects/factory/discord/artifacts/house-3/**

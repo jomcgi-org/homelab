@@ -40,15 +40,26 @@ const (
 	// table of names, and each later tag pays for the size of that table.
 	maxAttrs = 256
 
-	noKitLink = `The page has a link to the kit that a browser does not always apply. Write exactly this tag in the head: <link rel="stylesheet" href="/_lib/house-3.css">. Its rel is stylesheet, it has no media and no disabled, and it is not inside a template.`
+	// The hashes of the two files, as sri_test.py of the libs pins them.
+	kitCSSHash = "sha384-umrzYOoiyKdiPgJbFHcPQkTugM9nM01I1NKK64WWzHN0BJOK1d2s7BCQMzS/1Qvr"
+	kitJSHash  = "sha384-ign6sJkxzQiKcr09uW8kthPmW9xdRGUw5Bu0cbzYV1mhVqfmIjbg01DXJDY/LJYx"
 
-	kitScriptText = `The house script is not closed, or it has text in it. Close the house script with </script> and write nothing in it: <script defer src="/_lib/house-3.js"></script>.`
+	// The two tags of a kit page. The render gate and the content policy take only
+	// the absolute address, and a browser refuses a file with another hash.
+	kitLinkTag   = `<link rel="stylesheet" href="` + artifactHost + kitCSS + `" integrity="` + kitCSSHash + `" crossorigin="anonymous" />`
+	kitScriptTag = `<script defer src="` + artifactHost + kitJS + `" integrity="` + kitJSHash + `" crossorigin="anonymous"></script>`
+
+	noKitLink = `The page has a link to the kit that a browser does not always apply. Write exactly this tag in the head: ` + kitLinkTag + `. Its rel is stylesheet, it has no media and no disabled, and it is not inside a template.`
+
+	kitTagText = `A tag of a house file is not exact (%s). Write the two tags exactly so: ` + kitLinkTag + ` and ` + kitScriptTag + `.`
+
+	kitScriptText = `The house script is not closed, or it has text in it. Close the house script with </script> and write nothing in it: ` + kitScriptTag + `.`
 )
 
-// kitWordsFile comes from the build of the kit, so nobody keeps this list by
-// hand. BUILD copies it into this package.
+// kitWordsFile is frozen with house-3: it is the list that the build of the kit
+// made for that style sheet.
 //
-//go:embed kit-words.json
+//go:embed house-3/kit-words.json
 var kitWordsFile []byte
 
 // kitWords are the class names of the kit, and its data-state values for a state
@@ -186,8 +197,8 @@ type kitPass struct {
 	// A browser of today drops some tags in a select and reads their content.
 	hadSelect bool
 
-	kit, linked                                              bool
-	styles, scripts, classes, claims, sources, states, steps named
+	kit, linked                                                         bool
+	houseTags, styles, scripts, classes, claims, sources, states, steps named
 }
 
 // lintKit returns the faults of the kit rules, and whether the page links the
@@ -230,7 +241,11 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 	tag, more := z.TagName()
 	name := string(tag)
 	e := open{name: name, figure: -1, step: -1, hasData: true}
-	var rel, href, src, state string
+	var rel, href, src, state, integrity, crossorigin string
+	var raw []byte // the tag of a link or a script, before the tokenizer changes it
+	if name == "link" || name == "script" {
+		raw = bytes.Clone(z.Raw())
+	}
 	var hasState, isState, flow, unlinked bool
 	for n := 0; more; n++ {
 		if n == maxAttrs {
@@ -260,6 +275,8 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 					e.steps = true
 				}
 			}
+		case "crossorigin":
+			crossorigin = string(val)
 		case "data-load":
 			e.hasData = !noData[string(val)]
 		case "data-state":
@@ -272,6 +289,8 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 			if name == "meta" {
 				k.scripts.add("http-equiv on <meta>")
 			}
+		case "integrity":
+			integrity = string(val)
 		case "rel":
 			rel = strings.ToLower(string(val))
 		case "src":
@@ -291,6 +310,7 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 	switch {
 	case name == "link" && isHouseFile(href, kitCSS):
 		k.kit = true
+		k.checkHouseTag(name, href, integrity, crossorigin, kitCSSHash, raw)
 		_, inert := k.last["template"]
 		if strings.TrimSpace(rel) == "stylesheet" && !unlinked && !inert {
 			k.linked = true
@@ -301,6 +321,7 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 		k.scripts.add("the script ", quote(src))
 	case name == "script" && src != "":
 		e.kitJS = true
+		k.checkHouseTag(name, src, integrity, crossorigin, kitJSHash, raw)
 	case name == "script", programTags[name]:
 		k.scripts.add(tagName(name))
 	}
@@ -516,7 +537,8 @@ func (k *kitPass) faults() []fault {
 			faults = append(faults, fault{rule, fmt.Sprintf(format, strings.Join(found, ", "))})
 		}
 	}
-	add("own-style", k.styles, "The page has its own style (%s). Remove it: the kit styles each piece, and the only stylesheet is "+kitCSS+". A cell with a number has the class num. The kit also makes each drawing: put the data in a table with data-chart, or write a list with the class flow.")
+	add("house-link", k.houseTags, kitTagText)
+	add("own-style", k.styles, "The page has its own style (%s). Remove it: the kit styles each piece, and the only stylesheet is "+artifactHost+kitCSS+". A cell with a number has the class num. The kit also makes each drawing: put the data in a table with data-chart, or write a list with the class flow.")
 	add("own-script", k.scripts, "The page has its own script (%s). Remove it and use a piece of the kit: tabs, a segmented control, rows or a table that sorts. A page that needs its own program is not an artifact page.")
 	add("unknown-class", k.classes, "The kit does not have these classes: %s. Use the classes of its pieces, or remove the class.")
 	add("figure-claim", k.claims, `A figure has no claim (%s). Put the finding, with its numbers, in <figcaption class="claim">. If the figure has no data, set data-load="empty" or data-load="failed" on it.`)
@@ -524,6 +546,27 @@ func (k *kitPass) faults() []fault {
 	add("state-word", k.states, `A state is a mark of the kit and its word, such as <span class="state" data-state="failed">Failed</span> (%s). Write the word, and use one of these values: `+strings.Join(kitWords.states, ", ")+".")
 	add("state-word", k.steps, `A step has a mark of the kit and its word, such as <li data-state="done"><h3>Build</h3><span class="step-state">Done</span></li> (%s). Write the word in <span class="step-state">, and use one of these values: `+strings.Join(kitWords.steps, ", ")+".")
 	return faults
+}
+
+// checkHouseTag finds what is wrong with a tag that names a house file. The
+// tokenizer drops an attribute that comes a second time, so the search for one
+// reads the text of the tag. It also counts the name inside another word.
+func (k *kitPass) checkHouseTag(name, address, integrity, crossorigin, hash string, raw []byte) {
+	if !strings.HasPrefix(strings.TrimSpace(address), artifactHost) {
+		k.houseTags.add(tagName(name), " has no host in its address")
+	}
+	if integrity != hash {
+		k.houseTags.add(tagName(name), " does not have the integrity hash of its file")
+	}
+	if crossorigin != "anonymous" {
+		k.houseTags.add(tagName(name), ` does not have crossorigin="anonymous"`)
+	}
+	raw = bytes.ToLower(raw)
+	for _, attribute := range []string{"integrity", "crossorigin"} {
+		if bytes.Count(raw, []byte(attribute)) > 1 {
+			k.houseTags.add(tagName(name), " has ", attribute, " more than one time")
+		}
+	}
 }
 
 // isHouseFile reports whether the address is a house file, with or without the

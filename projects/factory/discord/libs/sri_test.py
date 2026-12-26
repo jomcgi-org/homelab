@@ -1,4 +1,4 @@
-"""Each page loads the house design system from /_lib/ with matching hashes."""
+"""A house-2 page loads the house files from /_lib/ with matching hashes."""
 
 import base64
 import hashlib
@@ -11,7 +11,7 @@ LIBS = dict(
 )
 PAGES = os.environ["PAGES"].split()
 REF = re.compile(r'(?:src|href)="/_lib/([^"]+)"\s+integrity="([^"]+)"')
-# What every page loads: the stylesheet, then the six scripts in order.
+# What a house-2 page loads: the stylesheet, then the six scripts in order.
 HOUSE = [
     "house-2.css",
     "lucide-1.72.0.min.js",
@@ -25,7 +25,7 @@ HOUSE = [
 
 # The bosun-libs Job never replaces a stored script, style or font, because
 # published pages load it by name and pin the hash of each script and style.
-# A change to one of these files goes in a new file (house-3, a new library
+# A change to one of these files goes in a new file (house-4, a new library
 # version) with a new entry here.
 FROZEN = {
     "mermaid-12.3.0.min.js": "sha384-HHW54r639fK42Ip0coGF3mz8oSiGn0eEoWNTLs75X7H63pLSDBa0Tqs0RwGmLlXE",
@@ -43,6 +43,8 @@ FROZEN = {
     "house-1.js": "sha384-9EOYVkdNo9W4GjxIL8cWRcTyJMNXZjkZn/PalibQakU5HfCPm2WvBFRQ6of/891+",
     "house-2.css": "sha384-a2fadyQmBhj6Aujn4v94i0XtFMp6Ab2iatksRuqSrURuIf26LE2KB0rBR5ouNLB2",
     "house-2.js": "sha384-QnBr/08aY6bzFwE+905otA0BI+TfSTDpsUrz/7FoJ5xlO9gNcC2ugi/gsjDa6H3E",
+    "house-3.css": "sha384-umrzYOoiyKdiPgJbFHcPQkTugM9nM01I1NKK64WWzHN0BJOK1d2s7BCQMzS/1Qvr",
+    "house-3.js": "sha384-ign6sJkxzQiKcr09uW8kthPmW9xdRGUw5Bu0cbzYV1mhVqfmIjbg01DXJDY/LJYx",
 }
 # The Job reads a stored file in one piece of at most this size to compare it.
 MAX_READ = 8 << 20
@@ -75,6 +77,17 @@ def test_the_stylesheets_load_fonts_from_lib_only():
         for url in re.findall(r"url\(\"?([^\")]+)", css):
             assert url.startswith("/_lib/"), (name, url)
             assert url.removeprefix("/_lib/") in LIBS, (name, url)
+
+
+def test_house_3_loads_its_fonts_from_its_own_folder():
+    # A relative name is a file beside the stylesheet, so a file of /_lib/.
+    css = Path(LIBS["house-3.css"]).read_text()
+    urls = re.findall(r"url\(\s*[\"']?([^\"')]+)", css)
+    files = [url for url in urls if not url.startswith("data:image/svg+xml,")]
+    assert len(files) == css.count("@font-face") > 0
+    for name in files:
+        assert name in LIBS and name.endswith(".woff2"), name
+    assert "@import" not in css
 
 
 def test_each_script_style_and_font_is_frozen():

@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en" data-motion="plotted">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>How a ticket becomes a deployed change</title>
+    <link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css" integrity="sha384-umrzYOoiyKdiPgJbFHcPQkTugM9nM01I1NKK64WWzHN0BJOK1d2s7BCQMzS/1Qvr" crossorigin="anonymous" />
+    <script defer src="https://artifact.jomcgi.dev/_lib/house-3.js" integrity="sha384-ign6sJkxzQiKcr09uW8kthPmW9xdRGUw5Bu0cbzYV1mhVqfmIjbg01DXJDY/LJYx" crossorigin="anonymous"></script>
+  </head>
+  <body>
+    <main class="page">
+      <header class="hero">
+        <p class="kicker">
+          <span class="kicker-name">Explainer</span>
+          <span class="kicker-rev"
+            >revision <time datetime="2026-12-22">22 Dec</time></span
+          >
+        </p>
+        <h1>
+          A ticket reaches the cluster in <em>five stages</em>, each with
+          <em>one gate</em>
+        </h1>
+        <p class="lede">
+          No stage trusts the one before it. Each gate checks one thing and
+          records the proof.
+        </p>
+        <dl class="meta">
+          <div>
+            <dt>Example</dt>
+            <dd>HOME-1516</dd>
+          </div>
+          <div>
+            <dt>State</dt>
+            <dd><span class="state" data-state="review">In review</span></dd>
+          </div>
+        </dl>
+      </header>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>The path</h2>
+          <span class="head-fact">ten parts, one new</span>
+        </div>
+        <div class="section-body">
+          <figure class="figure">
+            <figcaption class="claim">
+              The push guard, the new gate, scans each diff before it leaves the
+              sandbox
+            </figcaption>
+            <ol class="flow">
+              <li class="node"><span class="node-name">Tracker</span></li>
+              <li class="edge"><span>dispatches</span></li>
+              <li class="node">
+                <span class="node-no">1</span>
+                <span class="node-name">Connector</span>
+              </li>
+              <li class="edge"><span>starts</span></li>
+              <li class="group" aria-label="Sandbox">
+                <ol>
+                  <li class="node"><span class="node-name">Coder</span></li>
+                  <li class="edge"><span>pushes through</span></li>
+                  <li class="node" data-role="focal">
+                    <span class="node-no">2</span>
+                    <span class="node-name">Push guard</span>
+                    <span class="node-note">new: scans the diff</span>
+                  </li>
+                </ol>
+              </li>
+              <li class="edge"><span>opens</span></li>
+              <li class="node"><span class="node-name">Pull request</span></li>
+              <li class="edge"><span>triggers</span></li>
+              <li class="node">
+                <span class="node-no">3</span>
+                <span class="node-name">CI checks</span>
+              </li>
+              <li class="edge"><span>requests</span></li>
+              <li class="node">
+                <span class="node-no">4</span>
+                <span class="node-name">Reviewer</span>
+              </li>
+              <li class="edge"><span>enqueues</span></li>
+              <li class="node">
+                <span class="node-no">5</span>
+                <span class="node-name">Merge queue</span>
+              </li>
+              <li class="edge"><span>syncs</span></li>
+              <li class="node">
+                <span class="node-name">GitOps controller</span>
+              </li>
+              <li class="edge"><span>rolls out</span></li>
+              <li class="node"><span class="node-name">Cluster</span></li>
+            </ol>
+            <table class="key">
+              <thead>
+                <tr>
+                  <th scope="col">Key</th>
+                  <th scope="col">Part</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><span class="node-no">1</span></th>
+                  <td class="prose">
+                    <b>Connector.</b> Starts a sandbox only if a work slot is
+                    free.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="node-no">2</span></th>
+                  <td class="prose">
+                    <b>Push guard.</b> Blocks a diff that holds a secret.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="node-no">3</span></th>
+                  <td class="prose">
+                    <b>CI checks.</b> Pass a head only when its affected tests
+                    pass.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="node-no">4</span></th>
+                  <td class="prose">
+                    <b>Reviewer.</b> Reads the current head. A new push needs a
+                    new review.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="node-no">5</span></th>
+                  <td class="prose">
+                    <b>Merge queue.</b> Tests the change on top of main before
+                    it lands.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Where HOME-1516 is now</h2>
+          <span class="head-fact">stage 4 of 5</span>
+        </div>
+        <div class="section-body">
+          <ol class="steps">
+            <li data-state="done">
+              <h3>Claim</h3>
+              <p>
+                <em>Connector.</em> Takes the ticket and holds one work slot.
+              </p>
+              <span class="step-state">Done</span>
+            </li>
+            <li data-state="done">
+              <h3>Build</h3>
+              <p>
+                <em>Coder.</em> Writes the change and its tests in a sandbox.
+              </p>
+              <span class="step-state">Done</span>
+            </li>
+            <li data-state="done">
+              <h3>Check</h3>
+              <p><em>CI.</em> Runs the affected tests on the pushed head.</p>
+              <span class="step-state">Done</span>
+            </li>
+            <li data-state="now" aria-current="step">
+              <h3>Review</h3>
+              <p><em>Reviewer.</em> Reads the diff and records a verdict.</p>
+              <span class="step-state">Now</span>
+            </li>
+            <li data-state="next">
+              <h3>Land</h3>
+              <p>
+                <em>Merge queue.</em> Merges it, and the cluster rolls it out.
+              </p>
+              <span class="step-state">Next</span>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>How it got there</h2>
+          <span class="head-fact">four records, in UTC</span>
+        </div>
+        <div class="section-body">
+          <ol class="timeline">
+            <li>
+              <time datetime="2026-12-21T14:02Z">21 Dec, 14:02</time>
+              <h3>Ticket claimed</h3>
+              <p>A slot was free, and the sandbox started.</p>
+            </li>
+            <li>
+              <time datetime="2026-12-21T14:31Z">21 Dec, 14:31</time>
+              <h3>Diff scanned</h3>
+              <p>The push guard found no secret in two files.</p>
+            </li>
+            <li>
+              <time datetime="2026-12-21T14:38Z">21 Dec, 14:38</time>
+              <h3>Checks passed</h3>
+              <p>All 41 affected tests passed in 7 minutes.</p>
+            </li>
+            <li>
+              <time datetime="2026-12-22T07:40Z">22 Dec, 07:40</time>
+              <h3>Review started</h3>
+              <p>The reviewer reads the head that passed.</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>The set limits</h2>
+          <span class="head-fact">five values in config</span>
+        </div>
+        <div class="section-body">
+          <dl class="spec">
+            <div>
+              <dt>Work slots</dt>
+              <dd>30 at once</dd>
+            </div>
+            <div>
+              <dt>Review rounds</dt>
+              <dd>6, then a human looks</dd>
+            </div>
+            <div>
+              <dt>Queue batch</dt>
+              <dd>5 changes</dd>
+            </div>
+            <div>
+              <dt>Sandbox start</dt>
+              <dd>about 25 ms</dd>
+            </div>
+            <div>
+              <dt>Check time</dt>
+              <dd>7 min, median</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>What a gate reads</h2>
+          <span class="head-fact">one input, one record</span>
+        </div>
+        <div class="section-body">
+          <aside class="callout" data-tone="note">
+            <strong class="callout-title">Note</strong>
+            <p>
+              A gate reads one input and writes one record. It never repairs
+              what it rejects.
+            </p>
+          </aside>
+          <div class="code-box">
+            <p class="code-title" id="commit-message">Commit message</p>
+            <pre
+              class="code"
+              tabindex="0"
+              role="region"
+              aria-labelledby="commit-message"
+            ><code>fix(factory): retry a dead session once
+
+The healer now restarts a session that stops without a result.
+It records the first failure on the ticket before it retries, so a second failure goes to a human with both logs attached.
+
+Refs HOME-1516
+Activation: none</code></pre>
+          </div>
+          <div class="code-box">
+            <p class="code-title" id="gate-rule">Gate rule (YAML)</p>
+            <pre
+              class="code"
+              tabindex="0"
+              role="region"
+              aria-labelledby="gate-rule"
+            ><code>gate: push-guard
+reads: diff
+blocks_on:
+  - secret
+  - private_address
+  - unsigned_commit
+record:
+  to: ticket
+  keep_days: 90</code></pre>
+          </div>
+          <aside class="callout" data-tone="bad">
+            <strong class="callout-title">Warning</strong>
+            <p>A push that skips the guard is rejected at the remote.</p>
+          </aside>
+        </div>
+      </section>
+
+      <footer class="foot">
+        <dl class="prov">
+          <div>
+            <dt>Source</dt>
+            <dd>Factory architecture notes and the ticket record</dd>
+          </div>
+          <div>
+            <dt>Metric</dt>
+            <dd>Stage of the ticket, and set limits</dd>
+          </div>
+          <div>
+            <dt>As of</dt>
+            <dd>
+              <time datetime="2026-12-22T08:00Z" data-fresh="P30D"
+                >22 Dec 2026, 08:00 UTC</time
+              >
+            </dd>
+          </div>
+          <div>
+            <dt>Made by</dt>
+            <dd>Bosun</dd>
+          </div>
+        </dl>
+      </footer>
+    </main>
+  </body>
+</html>

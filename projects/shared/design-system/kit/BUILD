@@ -16,8 +16,8 @@ js_binary(
     entry_point = "build.mjs",
 )
 
-# kit-words.json has the class names and the states that the page lint of the
-# artifact service knows.
+# A freeze copies the three files into the artifact service (README.md,
+# "Freeze"). kit-words.json has the class names and the states for its page lint.
 js_run_binary(
     name = "kit",
     outs = [
@@ -60,12 +60,6 @@ kit_block_test(
 exports_files(
     ["pages/report-text.html"],
     visibility = ["//projects/factory/discord/gate:__pkg__"],
-)
-
-filegroup(
-    name = "pages",
-    srcs = glob(["pages/*.html"]),
-    visibility = ["//projects/factory/discord/artifacts:__pkg__"],
 )
 
 # The React package reads the sources, the table of states and the rules of the
@@ -130,17 +124,13 @@ NODE_TEST = [
     "--test-isolation=none",
 ]
 
-# The text that a model gets with the templates. brief.test.mjs reads it.
-BRIEF = "//projects/factory/discord/artifacts:brief-house-3.md"
-
 # The rules of the source files and of the two built files.
 js_test(
     name = "kit_test",
     args = ["$(rootpath %s)" % file for file in TESTS[1:]],
-    data = TEST_FILES + [BRIEF],
+    data = TEST_FILES + ["brief.md"],
     entry_point = TESTS[0],
     env = {"BUILT_CSS": "$(rootpath kit.css)"},
-    no_copy_to_bin = [BRIEF],
     node_options = NODE_TEST,
 )
 

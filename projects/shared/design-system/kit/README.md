@@ -1,8 +1,8 @@
 # Kit
 
 One stylesheet and one script for a page in the house language, Survey. The
-kit joins the generated colour tokens, the pieces and the look of Survey. No
-reader loads it yet.
+kit joins the generated colour tokens, the pieces and the look of Survey. An
+artifact page of Bosun loads a frozen copy of the built kit ([Freeze](#freeze)).
 
 ```mermaid
 flowchart LR
@@ -31,11 +31,52 @@ node build.mjs out
 ```
 
 It writes `out/kit.css`, `out/kit.js` and `out/kit-words.json`, the class names
-and the values of a state and of a step in the stylesheet. The
-[page lint of the artifact service](../../../factory/discord/artifacts/kit_lint.go)
-reads that list. Do not check the three files in. The Bazel
-target is `//projects/shared/design-system/kit:kit`. The tests run on
+and the values of a state and of a step in the stylesheet. Only a freeze checks
+the three files in. The Bazel target is `//projects/shared/design-system/kit:kit`. The tests run on
 BuildBuddy with `ci test -- //projects/shared/design-system/kit/...`.
+
+## Freeze
+
+The artifact service serves a copy of the built kit under a version name. The
+version now is `house-3`: the build of the kit at the commit that added it, and
+the test of the copy proved it there. No file of `house-3` follows the kit.
+
+| Frozen file | Copy of |
+| --- | --- |
+| `house-3.css` and `house-3.js` in `projects/factory/discord/libs/house/` | `kit.css` and `kit.js`, byte for byte |
+| `kit-words.json` in `projects/factory/discord/artifacts/house-3/` | `kit-words.json`, byte for byte. The [page lint](../../../factory/discord/artifacts/kit_lint.go) reads it |
+| `brief.md` in the same folder | [`brief.md`](brief.md), with the version in its title |
+| The five pages in the same folder | The pages of `pages/templates.json`, with the two tags of the version in the head. Each tag has the `integrity` hash of its file |
+
+The upload to the store is final: its Job never replaces a stored name. So never
+edit a file of `house-3`, and never format one. A change of the kit reaches an
+artifact page only as `house-4`.
+
+`//projects/factory/discord/artifacts:frozen_copy_test` compares the three byte
+copies with the build. It has this text: "house-3 is frozen. If you changed the
+kit after the freeze, remove this test: the hash pins hold the copy." So the first
+change of the built kit after the freeze removes the test.
+
+To make the copies:
+
+1. Name the new files in `.prettierignore`.
+2. Build the kit: `node build.mjs out`.
+3. Copy the three files to the places in the table, with the version in the name
+   of the style sheet and the script. Copy the brief and the pages when they
+   changed.
+4. Get the hash of each file: `openssl dgst -sha384 -binary <file> | base64 -w0`,
+   with `sha384-` before it.
+5. Write the hashes of the style sheet and the script into `FROZEN` in
+   `projects/factory/discord/libs/sri_test.py`, the constants `kitCSSHash` and
+   `kitJSHash` in `projects/factory/discord/artifacts/kit_lint.go`, and the two
+   tags of each of the five pages.
+6. Write the hash of the words file into `TestTheWordsOfHouse3AreFrozen` in
+   `projects/factory/discord/artifacts/artifacts_test.go`.
+7. Run `ci test -- //projects/factory/discord/... //projects/shared/design-system/kit/...`.
+
+A new version also needs its two names in `projects/factory/discord/libs/libs.bzl`
+and in `projects/factory/discord/libs/BUILD`, and its number in the lint and the
+gate. Make a copy again under the same name only before the upload.
 
 ## Blocks
 
@@ -456,10 +497,11 @@ in the width of A4.
 
 A model that makes a page copies one of five pages: `report`, `explainer`,
 `decision`, `console` or `charts`. `pages/templates.json` gives the page of each
-name. The text that the model gets with it is
-[`brief-house-3.md`](../../../factory/discord/artifacts/brief-house-3.md) in the
-artifacts package. `test/brief.test.mjs` keeps the two and the kit in agreement.
-So put a new class or `data-` attribute of a template in the brief too.
+name. The model also gets a brief. This folder has the living
+[`brief.md`](brief.md), and `test/brief.test.mjs` keeps the brief, the pages and
+the kit in agreement. So put a new class or `data-` attribute of a template in the
+brief too. A model gets the frozen copies, and not these files
+([Freeze](#freeze)).
 
 ## Add a test
 

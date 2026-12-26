@@ -6,6 +6,12 @@ carries its version: pages published earlier keep loading the version they
 name, so add a new name for a new version instead of replacing a file.
 sri_test.py holds the hash of each script, style and font, and the Job
 refuses a stored one whose content differs.
+
+house-3.css and house-3.js are byte copies of kit.css and kit.js: the build of
+projects/shared/design-system/kit at the commit that added them. The test of the
+copy proved it there. A byte copy can hold no note, so the note is here: never
+edit the two files. A change of the kit goes into house-4 (the README of the kit,
+"Freeze").
 """
 
 LIBS = {
@@ -24,6 +30,8 @@ LIBS = {
     "house-1.js": "//projects/factory/discord/libs:house/house-1.js",
     "house-2.css": "//projects/factory/discord/libs:house/house-2.css",
     "house-2.js": "//projects/factory/discord/libs:house/house-2.js",
+    "house-3.css": "//projects/factory/discord/libs:house/house-3.css",
+    "house-3.js": "//projects/factory/discord/libs:house/house-3.js",
     "selftest/architecture.html": "//projects/factory/discord/libs:selftest/architecture.html",
     "licenses/lucide.txt": "@discord_lib_lucide//:LICENSE",
     "licenses/inter.txt": "@discord_lib_inter//:LICENSE",

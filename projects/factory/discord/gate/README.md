@@ -94,8 +94,7 @@ as a pass.
   its state. All pictures of an answer have 16 MiB at most: window 0 of each state
   goes first, then window 1 of each state, until one does not fit.
 - A page that links `kit.css` or `house-3.css` must load each font family of that
-  file. Another page has no such check. `house-3.css` is not in the image yet. A
-  later pull request adds it.
+  file. Another page has no such check.
 - `GET /healthz` is 503 until both runs of the [start check](#start-check) ended
   well, and 200 after that. It never waits for a child.
 
@@ -210,8 +209,9 @@ memory limit of the pod stays in force.
 
 ## What the image holds
 
-- `lib/`: each file of [`libs.bzl`](../libs/libs.bzl), and `kit.css` and `kit.js`
-  of the [kit](../../../shared/design-system/kit/README.md).
+- `lib/`: each file of [`libs.bzl`](../libs/libs.bzl), with the frozen
+  `house-3.css` and `house-3.js`, and the live `kit.css` and `kit.js` of the
+  [kit](../../../shared/design-system/kit/README.md).
 - `policy.txt`: `artifacts.contentSecurityPolicy` of the
   [edge values](../../../home-cluster/platform/edge/chart/values.yaml). The build
   writes it, and a test compares the two.
@@ -277,7 +277,9 @@ of the node, 4,096 for each pod, and the alerts `PodCrashLooping` and
   answers, limits, the queue, the stop and, with a made-up `/proc`, the two
   measures of the memory.
 - `gate_test` starts the program with a real browser. A clean page follows each
-  hostile page.
+  hostile page. It also posts each page that the tool `template` gives and wants no
+  fault. With one wrong character in the hash of a house file, the page has a
+  fault.
 - `image_test` starts the image in Docker with no network and a read-only root.
   Ten checks run there, three of them of a hostile page. No process and no file is
   left after them.

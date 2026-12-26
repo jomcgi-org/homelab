@@ -4,17 +4,40 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
+// housePage is a page of house-2. Its one fault is old-house.
 const housePage = `<!doctype html><html><head>
 <link rel="stylesheet" href="/_lib/house-2.css" />
 <style>.note { color: var(--muted); }</style>
 </head><body><main class="page"><h1>Plain</h1></main></body></html>`
 
-func TestLintPassesTheHousePages(t *testing.T) {
-	pages := map[string]string{"template": pageTemplate, "house-2": housePage}
+// besideOldHouse returns the faults of a house-2 page but for old-house. Each such
+// page must have that one too.
+func besideOldHouse(t *testing.T, page string) []fault {
+	t.Helper()
+	faults := lintPage(page)
+	rest := slices.DeleteFunc(slices.Clone(faults), func(f fault) bool { return f.rule == "old-house" })
+	if len(rest) != len(faults)-1 {
+		t.Errorf("want one old-house, got %.2000q", faults)
+	}
+	return rest
+}
+
+func TestLintPassesTheTemplates(t *testing.T) {
+	for _, c := range templates {
+		if faults := lintPage(c.page); len(faults) != 0 {
+			t.Errorf("%s: unexpected faults %q", c.Name, faults)
+		}
+	}
+}
+
+// A page of house-2 is old, and it has no other fault.
+func TestLintNamesAnOldPage(t *testing.T) {
+	pages := map[string]string{"house-2": housePage}
 	if path := os.Getenv("SELFTEST_PAGE"); path != "" {
 		// A rootpath is relative to the workspace root in the runfiles.
 		if !filepath.IsAbs(path) {
@@ -26,16 +49,9 @@ func TestLintPassesTheHousePages(t *testing.T) {
 		}
 		pages["selftest/architecture.html"] = string(page)
 	}
-	for _, name := range exampleNames {
-		page, err := examplePages.ReadFile("examples/" + name + ".html")
-		if err != nil {
-			t.Fatal(err)
-		}
-		pages[name] = string(page)
-	}
 	for name, page := range pages {
-		if w := lintHTML(page); len(w) != 0 {
-			t.Errorf("%s: unexpected warnings %q", name, w)
+		if faults := besideOldHouse(t, page); len(faults) != 0 {
+			t.Errorf("%s: unexpected faults %q", name, faults)
 		}
 	}
 }
@@ -55,7 +71,7 @@ func TestLintWarnsWithoutTheHouseStylesheet(t *testing.T) {
 
 func TestLintNamesEmoji(t *testing.T) {
 	page := housePage + "<p>Done \U0001F680 ✅ \U0001F680 ⭐ \U0001F525 \U0001F389 \U0001F44D</p>"
-	w := lintHTML(page)
+	w := lintError(besideOldHouse(t, page)).texts()
 	if len(w) != 1 || !strings.Contains(w[0], "emoji") {
 		t.Fatalf("warnings %q", w)
 	}
@@ -72,7 +88,7 @@ func TestLintWarnsOnAPrivatePalette(t *testing.T) {
 		"--ink":                      `<style>@media (prefers-color-scheme: dark) { :root { --ink: #eee; } }</style>`,
 	}
 	for want, style := range cases {
-		w := lintHTML(housePage + style)
+		w := lintError(besideOldHouse(t, housePage+style)).texts()
 		if len(w) != 1 || !strings.Contains(w[0], "("+want+")") {
 			t.Errorf("%s: warnings %q", want, w)
 		}
@@ -81,13 +97,13 @@ func TestLintWarnsOnAPrivatePalette(t *testing.T) {
 		`<style>:root { --gap: 4px; --text-size: 18px; }</style>`,
 		`<style>.card { --bg: var(--surface); }</style>`,
 	} {
-		if w := lintHTML(housePage + style); len(w) != 0 {
+		if w := besideOldHouse(t, housePage+style); len(w) != 0 {
 			t.Errorf("%s: unexpected warnings %q", style, w)
 		}
 	}
 }
 
-func TestTheTemplateLinksTheNewestHouse(t *testing.T) {
+func TestTheTemplatesLinkTheNewestHouse(t *testing.T) {
 	// LIB_NAMES lists the files projects/factory/discord/libs serves.
 	names := strings.Fields(os.Getenv("LIB_NAMES"))
 	if len(names) == 0 {
@@ -100,17 +116,21 @@ func TestTheTemplateLinksTheNewestHouse(t *testing.T) {
 		}
 	}
 	if newest == 0 || newestHouse != newest {
-		t.Errorf("the template links house-%d; the libs serve house-%d", newestHouse, newest)
+		t.Errorf("the templates link house-%d; the libs serve house-%d", newestHouse, newest)
 	}
 }
 
 func TestLintWarnsOnAnOldHouseVersion(t *testing.T) {
 	old := fmt.Sprintf("house-%d", newestHouse-1)
-	page := strings.ReplaceAll(pageTemplate, fmt.Sprintf("house-%d", newestHouse), old)
+	page := fmt.Sprintf(`<link rel="stylesheet" href="/_lib/%s.css"><script src="/_lib/%s.js"></script>`, old, old)
 	w := lintHTML(page)
 	want := fmt.Sprintf("(%s.css, %s.js); the newest is house-%d", old, old, newestHouse)
 	if len(w) != 1 || !strings.Contains(w[0], want) {
 		t.Errorf("warnings %q, want one naming %q", w, want)
+	}
+	// Beside the link of the kit, an old stylesheet is also a style of the page.
+	if rules := rulesOf(kitPageWith(`<link rel="stylesheet" href="/_lib/house-2.css">`)); !slices.Equal(rules, []string{"own-style", "old-house"}) {
+		t.Errorf("a kit page with house-2: rules %q", rules)
 	}
 }
 
@@ -129,7 +149,7 @@ func TestLintNamesColourLiterals(t *testing.T) {
 		"#DBEAFE": "<pre class=\"mermaid\">flowchart TD\n  A --> B\n  style A fill:#DBEAFE\n</pre>",
 	}
 	for want, extra := range cases {
-		w := lintHTML(housePage + extra)
+		w := lintError(besideOldHouse(t, housePage+extra)).texts()
 		if len(w) != 1 || !strings.Contains(w[0], "("+want+")") {
 			t.Errorf("%s: warnings %q", want, w)
 		}
@@ -145,7 +165,7 @@ func TestLintNamesColourLiterals(t *testing.T) {
 		"<pre class=\"mermaid\">flowchart TD\n  A[PR #8805] --> B\n</pre>",
 		`<svg><path fill="none" stroke="currentColor"/></svg>`,
 	} {
-		if w := lintHTML(housePage + extra); len(w) != 0 {
+		if w := besideOldHouse(t, housePage+extra); len(w) != 0 {
 			t.Errorf("%s: unexpected warnings %q", extra, w)
 		}
 	}
@@ -168,8 +188,11 @@ func TestPutReturnsWarningsAndStoresTheFile(t *testing.T) {
 	if w := put("off.html", "<style>:root{--bg:#000}</style><p>\U0001F680</p>"); len(w) != 3 {
 		t.Errorf("off-house page: warnings %v, want 3", w)
 	}
-	if w := put("house.html", housePage); len(w) != 0 {
+	if w := put("house.html", kitPageWith("<h1>Plain</h1>")); len(w) != 0 {
 		t.Errorf("house page: warnings %v", w)
+	}
+	if w := put("old.html", housePage); len(w) != 1 || !strings.Contains(w[0].(string), "old house version (house-2.css)") {
+		t.Errorf("house-2 page: warnings %v", w)
 	}
 	if w := put("notes.md", "# Notes \U0001F680\n:root{--bg:#000}"); len(w) != 0 {
 		t.Errorf("markdown: warnings %v", w)
