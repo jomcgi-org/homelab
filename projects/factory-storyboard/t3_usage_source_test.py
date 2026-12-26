@@ -239,6 +239,34 @@ def test_a_fault_of_the_store_or_a_damaged_document_fails():
             source.read_state(Bucket(body), "private", "2026-12-15")
 
 
+def test_the_reader_bounds_bytes_read_from_the_store():
+    seen = []
+
+    class BoundedStream:
+        def __init__(self):
+            self.closed = False
+
+        def read(self, limit=-1):
+            seen.append(limit)
+            return b"x" * limit
+
+        def close(self):
+            self.closed = True
+
+    stream = BoundedStream()
+
+    class OversizedBucket:
+        exceptions = types.SimpleNamespace(NoSuchKey=KeyError)
+
+        def get_object(self, Bucket, Key):
+            return {"Body": stream}
+
+    with pytest.raises(source.StateError, match="more than"):
+        source.read_state(OversizedBucket(), "private", "2026-12-15")
+    assert seen == [source.MAX_BYTES + 1]
+    assert stream.closed
+
+
 @pytest.mark.parametrize("value", [None, "", "15 December", "2026-12-32"])
 def test_a_wrong_start_fails_by_name(value):
     with pytest.raises(RuntimeError, match="T3_USAGE_SINCE"):

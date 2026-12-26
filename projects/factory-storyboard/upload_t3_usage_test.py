@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 import copy
+from datetime import date
 import json
 from pathlib import Path
 import threading
@@ -10,6 +11,11 @@ import yaml
 import t3_usage_ingest
 import t3_usage_source
 import upload_t3_usage as upload
+
+
+@pytest.fixture(autouse=True)
+def fixed_today(monkeypatch):
+    monkeypatch.setattr(upload, "today", lambda: date(2026, 12, 26))
 
 
 def usage(day, model, totals, sessions=1, **changes):
@@ -169,6 +175,32 @@ def test_an_empty_upload_needs_its_own_option(tmp_path, capsys):
     path.write_text(json.dumps(cache(summary(untilDay="2026-12-14"))))
     with pytest.raises(SystemExit, match="no saved summary"):
         upload.main(["--input", str(path), "--allow-empty"])
+
+
+def test_an_older_nonempty_cache_is_refused_unless_allowed(tmp_path, capsys):
+    stale = cache(
+        summary(
+            usage("2026-12-16", "claude-opus-5-6", (5, 900, 95, 50, 0)),
+            untilDay="2026-12-16",
+            readAt="2026-12-16T20:00:00Z",
+        )
+    )
+    path = tmp_path / "stale.json"
+    path.write_text(json.dumps(stale))
+    with pytest.raises(SystemExit, match="use --allow-stale|pass --allow-stale"):
+        upload.main(["--input", str(path), "--dry-run"])
+    # A historical range opened today is also stale relative to readAt.
+    narrow = cache(
+        summary(
+            usage("2026-12-16", "claude-opus-5-6", (5, 900, 95, 50, 0)),
+            untilDay="2026-12-16",
+            readAt="2026-12-26T10:00:00Z",
+        )
+    )
+    with pytest.raises(upload.UploadError, match="stale"):
+        upload.payload(narrow, current_day=date(2026, 12, 17))
+    upload.main(["--input", str(path), "--dry-run", "--allow-stale"])
+    assert len(json.loads(capsys.readouterr().out)["buckets"]) == 1
 
 
 def test_the_first_day_is_the_one_of_the_chart():

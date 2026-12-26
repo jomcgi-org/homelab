@@ -176,7 +176,11 @@ def since_day(environ):
 def read_state(store, bucket, since):
     """Return the buckets from the day since on. No upload yet gives none."""
     try:
-        body = store.get_object(Bucket=bucket, Key=STATE_KEY)["Body"].read()
+        stream = store.get_object(Bucket=bucket, Key=STATE_KEY)["Body"]
+        try:
+            body = stream.read(MAX_BYTES + 1)
+        finally:
+            stream.close()
     except store.exceptions.NoSuchKey:
         return []
     except Exception as error:

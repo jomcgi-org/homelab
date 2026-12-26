@@ -14,7 +14,7 @@ stay on this computer. README.md "T3 usage" has the steps.
 import argparse
 from collections import defaultdict
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import http.client
 import json
 import os
@@ -38,6 +38,13 @@ POD = "pod/storyboard-usage-ingest-0"
 PORT = 8788
 START_SECONDS = 30
 ANSWER_SECONDS = 60
+# Refuse an old summary unless --allow-stale is passed, so a stale cache cannot
+# silently erase newer days already published.
+MAX_STALE_DAYS = 2
+
+
+def today():
+    return datetime.now(timezone.utc).date()
 
 
 class UploadError(Exception):
@@ -96,14 +103,25 @@ def newest_summary(cache, since):
     )
 
 
-def payload(cache, since=SINCE, allow_empty=False):
+def payload(cache, since=SINCE, allow_empty=False, allow_stale=False, current_day=None):
     """Return the document to upload. It takes named fields only.
 
-    An upload replaces the last one, so a document without usage is an error.
+    An upload replaces the last one, so an empty or stale summary is an error.
     """
     try:
         summary = newest_summary(cache, since)
+        until = date.fromisoformat(summary["untilDay"])
         read_at = datetime.fromisoformat(summary["readAt"]).astimezone(timezone.utc)
+        now_day = current_day or today()
+        if not allow_stale and (
+            until < now_day - timedelta(days=MAX_STALE_DAYS)
+            or until < read_at.date() - timedelta(days=1)
+        ):
+            raise UploadError(
+                f"T3's saved summary ends on {until.isoformat()} (stale for "
+                f"{now_day.isoformat()}): open Usage in T3 to refresh, or pass "
+                "--allow-stale"
+            )
         sums = defaultdict(lambda: dict.fromkeys(t3_usage_source.COUNTS, 0))
         for bucket in summary["buckets"]:
             counts = token_counts(bucket["totals"])
@@ -210,6 +228,11 @@ def main(arguments=None):
         help="upload also when T3 has no usage, which removes the last upload",
     )
     parser.add_argument(
+        "--allow-stale",
+        action="store_true",
+        help="upload also when the saved summary ends more than 2 days ago",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="print the upload and send nothing"
     )
     chosen = parser.parse_args(arguments)
@@ -218,7 +241,7 @@ def main(arguments=None):
     except (OSError, ValueError) as error:
         sys.exit(f"error: cannot read the T3 cache ({type(error).__name__})")
     try:
-        document = payload(cache, chosen.since, chosen.allow_empty)
+        document = payload(cache, chosen.since, chosen.allow_empty, chosen.allow_stale)
         # The time tells whether T3 must read its sessions again first.
         print(
             f"{len(document['buckets'])} buckets, "
