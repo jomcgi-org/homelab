@@ -11,10 +11,7 @@ import { Row, Rows } from "@homelab/design-system-react";
 import { states } from "../../../../factory-storyboard/schema/types";
 import {
   formatDate,
-  formatDay,
-  isLate,
   lookup,
-  newestEvent,
   paths,
   projectName,
   type Entry,
@@ -229,11 +226,6 @@ export function WorkPage({
         <Heading level={1}>
           Work in progress <span className="work-active">{active}</span>
         </Heading>
-        {isLate(snapshot) && (
-          <p className="facts">
-            On {formatDay(newestEvent(snapshot)!)}, the last day of the data.
-          </p>
-        )}
       </header>
       {unread > 0 && !query.unread && (
         <LoadNotice>

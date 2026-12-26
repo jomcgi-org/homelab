@@ -45,33 +45,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each<[Age, number, string, string | undefined, string]>([
-  [
-    "old",
-    41,
-    "Data to 6 Jun",
-    "On 6 Jun 2030, the last day of the data.",
-    "127 issues, latest activity first.",
-  ],
-  [
-    "mixed",
-    41,
-    "Data to 20 Jun",
-    undefined,
-    "157 issues, latest activity first.",
-  ],
-  [
-    "fresh",
-    40,
-    "Data to 20 Jun",
-    undefined,
-    "127 issues, latest activity first.",
-  ],
-])("says which day %s data goes to", async (age, count, day, late, readout) => {
+it.each<[Age, number, string, string]>([
+  ["old", 41, "Data to 6 Jun", "127 issues, latest activity first."],
+  ["mixed", 41, "Data to 20 Jun", "157 issues, latest activity first."],
+  ["fresh", 40, "Data to 20 Jun", "127 issues, latest activity first."],
+])("says which day %s data goes to", async (age, count, day, readout) => {
   await open("/factory/work", age);
   expect(text("h1")).toBe(`Work in progress ${count}`);
   expect(text(".factory-bar-time")).toBe(day);
-  expect(text(".work-lead .facts")).toBe(late);
+  // The notice of the shell and the bar have the day. The title has no line.
+  expect(text(".work-lead")).toBe(`Work in progress ${count}`);
   expect(text(".work-count")).toBe(readout);
 });
 
