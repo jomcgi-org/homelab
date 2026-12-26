@@ -15,15 +15,25 @@ const END = "/* kit-block:end */";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-/** The names that a marker can have. A reader of a block loads no font file. */
-export const NAMES = SOURCES.pieces
-  .map((file) => file.slice(0, -".css".length))
-  .filter((name) => name !== "fonts");
+const nameOf = (file) => file.slice(0, -".css".length);
+/** The chart forms with a look of their own. Each one is a file of the grammar,
+ * and no piece has its name. */
+const FORMS = SOURCES.grammar
+  .map(nameOf)
+  .filter((name) => name.startsWith("chart-"));
 
-/** The pieces that define a custom property which another piece reads. */
+/** The names that a marker can have. A reader of a block loads no font file. */
+export const NAMES = [
+  ...SOURCES.pieces.map(nameOf).filter((name) => name !== "fonts"),
+  ...FORMS,
+];
+
+/** The pieces that another piece stands on: they define a custom property that
+ * it reads, or they are the chart of a form. */
 const NEEDS = {
   actionbar: ["page", "toggle"],
   hero: ["page"],
+  ...Object.fromEntries(FORMS.map((name) => [name, ["chart"]])),
 };
 
 /** Reads a mark. `--mark-size` is a size and no image. */
@@ -102,7 +112,7 @@ export function cssOf(names) {
   );
   const layer = (folder, always) => {
     const rules = SOURCES[folder]
-      .filter((file) => file === always || wanted.has(file.slice(0, -4)))
+      .filter((file) => file === always || wanted.has(nameOf(file)))
       .flatMap((file) => {
         const all = parse(read(`src/${folder}/${file}`));
         return file !== "base.css" || wanted.has("base")

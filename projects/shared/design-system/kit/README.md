@@ -52,9 +52,9 @@ package of the reader fails when the block differs from the sources of the kit.
 ```
 
 Each marker is a line of its own, with no indent. A name is a file of
-`src/pieces/` without `.css`, in any order. `fonts` is not a name. Write the
-block again after a change of the names or of the kit. From the root of the
-repository:
+`src/pieces/` without `.css`, or a chart form with a look of its own, in any
+order. `fonts` is not a name. Write the block again after a change of the names
+or of the kit. From the root of the repository:
 
 ```bash
 node projects/shared/design-system/kit/blocks.mjs --write <file>...
@@ -67,7 +67,7 @@ problems and changes nothing. Both print the bytes of each block.
 | Marker | The block holds |
 | --- | --- |
 | No name | The generated tokens, byte for byte |
-| Names | The tokens, the sizes and fonts of the kit, its marks when a piece reads one, and the two files of each name |
+| Names | The tokens, the sizes and fonts of the kit, its marks when a piece reads one, and the files of each name |
 | Names with `base` | Also the ground, the text, the links and the focus of the page, from `src/pieces/base.css` |
 
 - **`base`.** Ask for it when the page is yours. Without it the block has each
@@ -89,14 +89,18 @@ problems and changes nothing. Both print the bytes of each block.
   each other case. Only a page with marks needs `img-src data:` in its policy.
   `grep -c 'url(' <file>` prints 0 for a file with none, for example with
   `base button callout`.
-- **Not in a block.** The comments and the script of the kit, and the files of
-  `src/grammar/` that have no piece of their name: three chart forms and
-  `print.css`. A page that people print needs its own rules for paper.
+- **Chart forms.** `chart` has the look of a line and of columns. `chart-hbars`,
+  `chart-paired` and `chart-multiples` add the look of ranked bars, pairs and
+  small multiples, and each one brings `chart` with it.
+- **Not in a block.** The comments and the script of the kit, and `print.css`. A
+  page that people print needs its own rules for paper.
 - **Formatter.** The block has the form of the formatter. The tokens keep their
   own form, behind `prettier-ignore`.
 
 When a piece reads a custom property of another piece, add the other one to
-`NEEDS` in `blocks.mjs`. The block then holds both.
+`NEEDS` in `blocks.mjs`. The block then holds both. A new file
+`src/grammar/chart-<name>.css` becomes a name. Add its root to `ROOTS` in
+`test/own-look.browser.test.mjs`.
 
 `test/block/` has a reader: its page, and its style with a block.
 

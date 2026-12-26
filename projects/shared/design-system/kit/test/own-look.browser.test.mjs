@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { LIB_URL } from "../../check/check.mjs";
 import { cssOf, NAMES } from "../blocks.mjs";
-import { build, SOURCES } from "../build.mjs";
+import { build } from "../build.mjs";
 import { openPage } from "./browser.mjs";
 import { board, figure, floor, head, hostPage, SLOTS } from "./host.mjs";
 import { KIT_CSS } from "./rules.mjs";
@@ -58,6 +58,9 @@ const ROOTS = {
   button: ".btn, .actions",
   actionbar: ".actionbar, .answer",
   chart: ".chart",
+  "chart-hbars": '.chart[data-type="hbars"]',
+  "chart-multiples": '.chart[data-type="multiples"]',
+  "chart-paired": '.chart[data-type="paired"]',
   code: ".code-box",
   compare: ".compare",
   field: ".field",
@@ -108,16 +111,14 @@ const ALLOWED = [
 const inPage = (css) => css.replace(/url\("(?!data:)/g, `$&${LIB_URL}`);
 const KIT = inPage(build()["kit.css"]);
 
-/** The page of a host with a block, and the files that no block has. */
+/** The page of a host with a block, and the one file that no block has. */
 function hostCss(names) {
-  const files = SOURCES.grammar.filter((file) => /^(chart-|print)/.test(file));
-  const forms = files.map((file) => read(`src/grammar/${file}`)).join("\n");
   const allowed = ALLOWED.map(({ content, look }) => `${content} { ${look} }`);
   return inPage(
     [
       read("src/pieces/fonts.css"),
       cssOf(names),
-      `@layer grammar {\n${forms}}`,
+      `@layer grammar {\n${read("src/grammar/print.css")}}`,
       HOST,
       ...allowed,
     ].join("\n"),
