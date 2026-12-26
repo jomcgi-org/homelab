@@ -41,7 +41,9 @@ A column of numbers and a count that changes have tabular figures.
 - `src/palette.css` has only the names of this site: data palettes, the
   recorded exceptions (`--portrait-*`, `--dial-*` and `--hikes-effort-*`),
   fonts, shapes, and the times and curves of the house kit (`motion_test`).
-  Each name is in one of the two files.
+  Each name is in one of the two files. A source file of the site never names
+  a custom property that `parts.css` of the React package declares: the site
+  has its own names, such as `--site-motion-fast` (`states.test.tsx`).
 - Ink on a near-white page (`--color-background-body`). The dark scheme is
   light ink on a dark navy page. Each token sets both through `light-dark()`.
 - Hairlines (`--color-border`) separate content. Nothing is boxed in ink,

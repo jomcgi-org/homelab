@@ -16,15 +16,16 @@ function value(css, name) {
 }
 
 test("the times, the scale and the curves equal those of the kit", () => {
-  for (const name of [
-    "--m-press",
-    "--m-fast",
-    "--m-base",
-    "--m-press-scale",
-    "--e-out",
-    "--e-spring",
+  // The site has names of its own: DESIGN.md, "Colour".
+  for (const [own, name] of [
+    ["--site-motion-press", "--m-press"],
+    ["--site-motion-fast", "--m-fast"],
+    ["--site-motion-base", "--m-base"],
+    ["--site-motion-press-scale", "--m-press-scale"],
+    ["--site-ease-out", "--e-out"],
+    ["--site-ease-spring", "--e-spring"],
   ])
-    assert.equal(value(site, name), value(kit, name), name);
+    assert.equal(value(site, own), value(kit, name), own);
 });
 
 test("the ripple and the wait of a touch have the time of Press", () => {

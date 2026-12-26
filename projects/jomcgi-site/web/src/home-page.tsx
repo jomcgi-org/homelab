@@ -43,7 +43,7 @@ const READS_OUT = "(hover: hover) and (min-width: 761px)";
 const LESS_MOTION = "(prefers-reduced-motion: reduce)";
 const matches = (query: string) => window.matchMedia(query).matches;
 
-// --m-press of the kit (motion_test.mjs): the time of each move of the ripple,
+// --site-motion-press (motion_test.mjs): the time of each move of the ripple,
 // the wait of a touch for its answer, and the least time that its ink stays.
 const PRESS_MS = 90;
 const RIPPLE_STEP_MS = 45;

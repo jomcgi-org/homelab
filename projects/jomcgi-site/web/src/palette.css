@@ -105,12 +105,12 @@
   --shadow-high: none;
   /* The times and the curves of the house kit (motion_test.mjs): it slows down
    * to its end, and a spring that never passes its end. */
-  --m-press: 90ms;
-  --m-fast: 140ms;
-  --m-base: 200ms;
-  --m-press-scale: 0.97;
-  --e-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --e-spring: linear(
+  --site-motion-press: 90ms;
+  --site-motion-fast: 140ms;
+  --site-motion-base: 200ms;
+  --site-motion-press-scale: 0.97;
+  --site-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --site-ease-spring: linear(
     0,
     0.055,
     0.173,

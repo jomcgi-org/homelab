@@ -504,7 +504,8 @@
   /* Arrive: the sheet comes in reading order, the title first. */
   .home > *,
   .home-lists > * {
-    animation: home-arrive var(--m-base) var(--e-out) backwards;
+    animation: home-arrive var(--site-motion-base) var(--site-ease-out)
+      backwards;
   }
   .home > .home-lists {
     animation: none;
@@ -523,7 +524,7 @@
   }
   .home-readout > *,
   .home-own.back > * {
-    animation: home-wipe var(--m-fast) var(--e-out);
+    animation: home-wipe var(--site-motion-fast) var(--site-ease-out);
   }
   .home-struck::after {
     animation: home-strike 220ms ease 60ms backwards;
@@ -534,14 +535,14 @@
       home-slop-ink 250ms ease 260ms backwards;
   }
   .home-face {
-    transition: transform var(--m-base) var(--e-spring);
+    transition: transform var(--site-motion-base) var(--site-ease-spring);
   }
   .home-face::before {
     transition: opacity 120ms;
   }
   .home-row[data-pressed] .home-face {
-    transform: scale(var(--m-press-scale));
-    transition: transform var(--m-press) var(--e-out);
+    transform: scale(var(--site-motion-press-scale));
+    transition: transform var(--site-motion-press) var(--site-ease-out);
   }
 }
 /* With no animation here, the sheet would arrive again after paper. */
