@@ -93,7 +93,7 @@ it("counts the overview's headline, floor key and lists from the one index", asy
     ]),
   );
   // The charts have their own page.
-  expect(container.querySelector("figure, .chart, table")).toBeNull();
+  expect(container.querySelector("figure, .dashboard-chart, table")).toBeNull();
   // With several projects, each has a row that counts from the same index.
   expect(
     screen.getByRole("progressbar", {

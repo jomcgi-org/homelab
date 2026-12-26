@@ -747,7 +747,7 @@ export function IssuePage({
           }}
         />
       </Context>
-      <header className="lead record-lead">
+      <header className="factory-lead record-lead">
         <Heading level={1}>{issue.title}</Heading>
         <p className="facts">
           <Status state={issue.state} />
@@ -889,7 +889,7 @@ export function IssueUnread({
         issueKey={entry.issueKey}
         goalId={entry.goalId}
       />
-      <header className="lead record-lead">
+      <header className="factory-lead record-lead">
         <Heading level={1}>{entry.title ?? entry.issueKey}</Heading>
         {entry.state && (
           <p className="facts">

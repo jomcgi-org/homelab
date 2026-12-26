@@ -130,7 +130,7 @@ export function WorkPage({
   const value = query.unread ? "unread" : (query.state ?? "all");
   return (
     <>
-      <header className="lead page-lead">
+      <header className="factory-lead page-lead">
         <Heading level={1}>Work</Heading>
         <p className="facts commentary">
           Every issue the factory has taken on
