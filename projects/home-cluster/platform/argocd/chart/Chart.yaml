@@ -6,7 +6,7 @@ version: 0.1.6
 appVersion: "v3.6.7"
 dependencies:
   - name: argo-cd
-    version: 10.20.12
+    version: 10.20.13
     repository: https://argoproj.github.io/argo-helm
 annotations:
   org.opencontainers.image.source: "https://github.com/jomcgi/homelab"
