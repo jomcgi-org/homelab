@@ -45,9 +45,9 @@ export const nodes = {
   source: ["projects/home-cluster"],
 };
 /** The title after its count of nodes. */
-export const claim = "at home run a software factory";
+export const claim = "at home";
 export const lede =
-  "It takes work from a tracker, opens pull requests, and ships what passes review.";
+  "A small cluster at home runs a software factory: it takes work from a tracker, opens pull requests, and ships what passes review.";
 
 export interface Path {
   id: string;
@@ -71,11 +71,11 @@ export const paths: Path[] = [
     flow: [
       { name: "Visitor" },
       { verb: "asks" },
-      { no: 1, name: "Cloudflare" },
+      { name: "Cloudflare" },
       { verb: "serves" },
-      { no: 2, name: "Static site", role: "focal" },
+      { no: 1, name: "Static site", role: "focal" },
     ],
-    principles: ["edge", "output"],
+    principles: ["output"],
     source: ["projects/jomcgi-site"],
   },
   {
@@ -89,13 +89,13 @@ export const paths: Path[] = [
       { verb: "admit to" },
       { name: "Merge queue" },
       { verb: "merges to" },
-      { no: 2, name: "main" },
+      { name: "main" },
       { verb: "is read by" },
       { name: "ArgoCD" },
       { verb: "deploys to" },
-      { no: 3, name: "Cluster" },
+      { no: 2, name: "Cluster" },
     ],
-    principles: ["merge", "recovery", "services"],
+    principles: ["merge", "services"],
     source: ["README.md", "docs/THREAT-MODEL.md"],
   },
   {
@@ -105,7 +105,7 @@ export const paths: Path[] = [
       "The agent holds placeholders. Real credentials are added outside the sandbox.",
     flow: [
       { no: 1, name: "Task from the tracker" },
-      { verb: "starts" },
+      { verb: "goes to" },
       { no: 2, name: "Sandboxed agent" },
       { verb: "returns" },
       { name: "Patch" },
@@ -201,6 +201,10 @@ export const principles: Principle[] = [
     source: ["AGENTS.md", "projects/home-cluster"],
   },
 ];
+
+/** The principles that belong to no single step of a path. The page prints them
+ * under the table. */
+export const wholePrinciples: PrincipleId[] = ["edge", "operators", "recovery"];
 
 export interface Position {
   who: string;

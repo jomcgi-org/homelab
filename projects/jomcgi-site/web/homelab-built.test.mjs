@@ -32,7 +32,7 @@ test("the homelab page is pre-rendered with its sections and metadata", () => {
     assert.match(nodes, /^[1-9]\d*$/);
     assert.equal(
       doc.querySelector("h1")?.textContent,
-      `${nodes} nodes at home run a software factory`,
+      `${nodes} nodes at home`,
     );
     const head = doc.querySelector('main h3 > svg[data-stage="live"]');
     const live = head.parentElement.nextElementSibling.children.length;
