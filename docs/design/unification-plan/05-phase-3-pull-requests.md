@@ -380,6 +380,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** Component rules in `sheetTheme.ts`: a frame of 1 px inside a secondary and a destructive button (2 px on hover), a line under the words of a ghost button, and a skeleton at full strength with no animation. A check on the compiled theme for these forms.
 - **Done when:** no box of the app changes its size or place; each button kind differs between rest, hover, press and focus; the check fails when a form is lost; the Drift row loses the words about plain buttons.
 - **Depends on:** S27b. **Size:** small. **Gated:** none. **Live change:** all of `grimoire.jomcgi.dev`. Revert. The tracker has it as HOME-2664.
+- **Built:** #10964, with the three commits of S27b and the two of this entry, on `main` of 2026-12-26. #10960 had the commits of S27b and is closed for it. Two files needed a merge by hand: one row of the Drift table, and the BUILD file of the kit, where `main` got a target at the same place. The token emitter writes the committed token files again on the new head.
 
 #### S28. Use the shared state marks in a Grimoire session
 - **Problem:** `Session.tsx:256-260` uses an Astryx `StatusDot`. The dot has one shape, and only its colour and the word beside it change.
@@ -434,12 +435,16 @@ groups, and a group stands on the group before it:
 | D | The sheet (S39), the unit plot (S32) and the gaps of S47 | #11026, commits 4 to 6 |
 
 #10965 merged at 04:56 UTC on 2026-12-26. Groups C and D are #11026, on
-`main` after the site batch (#10999, merged at 05:41 UTC). It has six
-commits: each kit commit stands with its React commit, so that the pull
+`main` after the site batch (#10999, merged at 05:41 UTC). It has seven
+commits. Each kit commit stands with its React commit, so that the pull
 request can share a round of the merge queue with the switch of the story
 source. Its first two commits are of the site: the rename of the class
 names `prose` and `stack` (S45), and a limit of 15 seconds for a unit test
-(ruling 18 of section 6a).
+(ruling 18 of section 6a). Its last commit repairs one test of the unit
+plot. The first run of the checks failed in that test, which waited for a
+scroll event until its limit of 120 seconds: at the oldest end of the grid
+the step of the test changes nothing, and no event comes. Why the grid
+stood there in that run is not proven.
 
 Each group changes the marked style block of the login page of the broker,
 of the join page of Grimoire and of the runbook pages. A landing publishes
@@ -449,13 +454,22 @@ services start again, and not only the three server pages. Group A changed
 no picture of the three pages in 456 pairs. The marker of group B adds
 rules for a marked phrase only, and none of the three pages has one.
 
+**The site batch.** #10999 is live on `next.jomcgi.dev` since 05:57 UTC on
+2026-12-26, with chart 0.405.3. The stylesheet of the site has the three
+font faces of Survey and no Inter, and each font file answers with the size
+of its committed file. The page that the server sends for `/` has the rows
+and the plate of the title sheet. The stylesheets of the home page and of
+the walkthrough post have no font size under 14 px. `jomcgi.dev` has the
+old home page: it gets the new one with a promotion, after Joe judged it.
+
 **The fit chain.** S40, S41 and S42 are built. They stand in one order on
 the kit line: Work, then Metrics, then the Overview, with the head
 `a84b3989f1` of the branch `t3/site-fit-overview`. Hosted tests of the site
 and of the design system on that head: 62 of 62 pass. The 18 commits of
-the three builders become nine, three for each page, and they land as one
-pull request after #11026. S09, S10, S19, S34, S18 and S45 are on `main`.
-The branch `t3/site-fit-base` is not used any more.
+the three builders become nine, three for each page. They are #11027, a
+draft that stands on #11026 until that lands. It then moves onto `main`
+and takes a round of the merge queue alone. S09, S10, S19, S34, S18 and
+S45 are on `main`. The branch `t3/site-fit-base` is not used any more.
 
 #### S35. Say the age of the Factory data
 - **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
