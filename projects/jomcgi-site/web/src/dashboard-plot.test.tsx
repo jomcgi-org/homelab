@@ -1,4 +1,5 @@
 import { render } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { expect, it, vi } from "vitest";
 import DashboardPlot from "./DashboardPlot";
 
@@ -6,7 +7,11 @@ import DashboardPlot from "./DashboardPlot";
 const phone = 326;
 
 /** The values that a plot shows above its columns, and the centre of each. */
-function shownValues(values: readonly (number | null)[], width = phone) {
+function shownValues(
+  values: readonly (number | null)[],
+  width = phone,
+  options: Partial<ComponentProps<typeof DashboardPlot>> = {},
+) {
   // Happy DOM has no layout. Supply a width so the plot renders.
   vi.stubGlobal(
     "ResizeObserver",
@@ -36,12 +41,14 @@ function shownValues(values: readonly (number | null)[], width = phone) {
       unit="%"
       maximum={100}
       formatValue={(value) => `${value}%`}
+      {...options}
     />,
   );
   return [...container.querySelectorAll(".dashboard-chart-values text")].map(
     (label) => ({
       text: label.textContent,
       x: Number(label.getAttribute("x")),
+      index: Number(label.getAttribute("data-index")),
     }),
   );
 }
@@ -78,6 +85,55 @@ it("leaves out values in a regular rhythm, whatever their widths", () => {
   expect(texts([92.6, 5, 92.6, 5, 92.6, 5, 92.6, 5])).toEqual(
     Array(4).fill("5%"),
   );
+});
+
+it("always shows the value of the claim, with the same rhythm at its sides", () => {
+  for (const focal of [0, 3, 6]) {
+    const shown = shownValues([92.6, 5, 92.6, 5, 92.6, 5, 92.6], phone, {
+      focal,
+    });
+    expect(shown.map(({ index }) => index)).toContain(focal);
+    const gaps = shown.slice(1).map(({ index }, n) => index - shown[n]!.index);
+    expect(new Set(gaps).size).toBe(1);
+    // The first and the last value stay in the plot.
+    expect(shown[0]!.x).toBeGreaterThanOrEqual(19);
+    expect(shown.at(-1)!.x).toBeLessThanOrEqual(phone - 19);
+  }
+});
+
+const marks = (kind: string) =>
+  [...document.querySelectorAll(`[data-mark="${kind}"]`)].map((mark) => [
+    Number(mark.getAttribute("data-index")),
+    mark.getAttribute("data-role"),
+  ]);
+
+it("gives each mark its place and its role", () => {
+  shownValues([30, null, 40, 12], phone, { focal: 2, open: 3 });
+  expect(marks("column")).toEqual([
+    [0, "context"],
+    [2, "focal"],
+    [3, "open"],
+  ]);
+});
+
+it("breaks a line at a gap, and sets the way to an open week apart", () => {
+  shownValues([30, 35, null, 40, 50, 12], phone, {
+    form: "line",
+    focal: 4,
+    open: 5,
+  });
+  expect(marks("line").map(([, role]) => role)).toEqual([
+    "focal",
+    "focal",
+    "open",
+  ]);
+  expect(marks("point")).toEqual([
+    [0, "line"],
+    [1, "line"],
+    [3, "line"],
+    [4, "focal"],
+    [5, "open"],
+  ]);
 });
 
 it("shows no value in a plot that is narrower than the value", () => {
