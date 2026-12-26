@@ -27,8 +27,6 @@ import (
 // whose values revision and chart both hold the merge. The merge time never
 // starts it.
 
-// invariant: HOME-1522-1
-// invariant: HOME-1522-2
 // FixVerdicts configures the verdict step. Nil turns it off.
 type FixVerdicts struct {
 	Policy planner.FixPolicy

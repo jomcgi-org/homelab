@@ -895,7 +895,7 @@ describes them. HOME-2505 deleted the code that nothing named.
 | --- | --- | --- |
 | The connector and the reviewer: about 158,000 lines of Go with their tests. No live program imports about 145,000 of them | Invariants, TLA+ models, the state machine registry and CI name them | HOME-2506 |
 | Database logins, tracker keys, tokens and one namespace | No program uses them | HOME-2515 |
-| Five alert rules | Tests of the connector and the invariant `HOME-571-1` name them. They read metrics of v1, so they cannot fire | HOME-2513 |
+| Five alert rules | Tests of the connector name them. They read metrics of v1, so they cannot fire | HOME-2513 |
 | The tables of v1 in the database `factory_connector` | The storyboard and `factory_sql` read them | HOME-2498 |
 
 Comments in the code cite sections of that version, such as "Arbiter first on

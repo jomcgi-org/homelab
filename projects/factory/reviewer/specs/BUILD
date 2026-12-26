@@ -12,9 +12,6 @@ _ANCHORED_SRCS = [
 
 # invariant: HOME-1519-1
 # invariant: HOME-1519-2
-# invariant: HOME-1519-3
-# invariant: HOME-1519-4
-# invariant: HOME-1519-5
 # TLC checks of the review and CI round classes (README.md, HOME-1519). The
 # correct config checks about 1.2 million states in about 30 seconds on two
 # cores. Each broken config fails in about one second. One list declares the

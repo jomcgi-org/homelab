@@ -1,3 +1,8 @@
+// invariant: FACT-10
+// invariant: FACT-19
+// invariant: HOME-489-1
+// invariant: HOME-1513-1
+
 package author
 
 import (
