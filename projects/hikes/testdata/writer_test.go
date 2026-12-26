@@ -50,7 +50,8 @@ func TestHikesSeedPayload(t *testing.T) {
 
 func TestHikesForecastRejectsPartialUpdates(t *testing.T) {
 	now := time.Date(2026, 6, 20, 10, 0, 0, 0, time.UTC)
-	const hour = `{"time":"2026-06-20T12:00:00Z","data":{"next_1_hours":{"details":{"precipitation_amount":2}}}}`
+	const data = `"data":{"instant":{"details":{"air_temperature":9,"wind_speed":4}},"next_1_hours":{"details":{"precipitation_amount":2}}}`
+	const hour = `{"time":"2026-06-20T12:00:00Z",` + data + `}`
 	const prefix = `{"properties":{"timeseries":[`
 	w := walk{Lat: 57, Lon: -4}
 	if err := forecast(strings.NewReader(prefix+hour+`]}}`), &w, now); err != nil || len(w.Hours) != 1 {
@@ -60,8 +61,8 @@ func TestHikesForecastRejectsPartialUpdates(t *testing.T) {
 		{"empty body", ""},
 		{"empty series", prefix + `]}}`},
 		{"truncated after a usable hour", prefix + hour + ","},
-		{"missing timestamp after a usable hour", prefix + hour + `,{"data":{"next_1_hours":{}}}]}}`},
-		{"invalid timestamp", prefix + hour + `,{"time":"noon"}]}}`},
+		{"missing timestamp after a usable hour", prefix + hour + `,{` + data + `}]}}`},
+		{"invalid timestamp", prefix + hour + `,{"time":"noon",` + data + `}]}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			last := now.Add(-time.Hour)
