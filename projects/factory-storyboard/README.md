@@ -111,6 +111,12 @@ storyboard pod can reach the kagent controller, because its trusted-proxy
 listener accepts unverified bearer tokens
 (`projects/factory/ARCHITECTURE.md` finding 5).
 
+The publisher writes an object again when its listed ETag is not the MD5 of
+its content, and logs `has the wrong ETag` with its key. A site refresh fails
+on such an object, so the sites keep their last copy. A cache can hold the
+wrong content for one year: purge the URLs of that key on each host. The list
+cannot show a data block that Garage lost, because the ETag stays.
+
 The publisher reads kagent session text through the connector store and
 publishes it by default
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-414#comment-5459)).

@@ -155,6 +155,7 @@ class Bucket:
     """
 
     exceptions = SimpleNamespace(NoSuchKey=KeyError)
+    etags = True
 
     def __init__(self):
         self.now = datetime(2026, 11, 18, 9, tzinfo=UTC)
@@ -210,7 +211,11 @@ class Bucket:
         def paginate(Bucket, Prefix):
             keys = sorted(key for key in self.objects if key.startswith(Prefix))
             for key in keys:
-                yield {"Contents": [{"Key": key, "LastModified": self.objects[key][2]}]}
+                body, _, written = self.objects[key]
+                entry = {"Key": key, "LastModified": written}
+                if self.etags:
+                    entry["ETag"] = f'"{hashlib.md5(body).hexdigest()}"'
+                yield {"Contents": [entry]}
             yield {}
 
         return SimpleNamespace(paginate=paginate)
@@ -269,6 +274,44 @@ def test_an_object_that_the_bucket_lost_is_written_again():
         ("put", key_of("text")),
         ("put", "manifest.json"),
     ]
+
+
+def test_an_object_with_other_content_is_written_again_and_logged(caplog):
+    bucket = Bucket()
+    bucket.cycle({"s1": "text"})
+    body, *rest = bucket.objects[key_of("text")]
+    bucket.objects[key_of("text")] = (body.upper(), *rest)
+    assert bucket.cycle({"s1": "text"}) == [
+        ("put", key_of("text")),
+        ("put", "manifest.json"),
+    ]
+    assert bucket.objects[key_of("text")][0] == body
+    (line,) = caplog.messages
+    assert line.startswith(f"{key_of('text')} has the wrong ETag ")
+    assert bucket.cycle({"s1": "text"}) == [("put", "manifest.json")]
+
+
+def test_an_old_object_with_other_content_is_written_again_and_kept():
+    bucket = Bucket()
+    texts = {"s1": "text", "s2": "unchanged"}
+    bucket.cycle(texts)
+    body, *rest = bucket.objects[key_of("text")]
+    bucket.objects[key_of("text")] = (body.upper(), *rest)
+    bucket.now += timedelta(hours=25)
+    # The unchanged object has the same age. It gets no write.
+    assert bucket.cycle(texts) == [
+        ("put", key_of("text")),
+        ("put", "manifest.json"),
+    ]
+    assert not bucket.marked()
+    assert bucket.objects[key_of("text")][0] == body
+
+
+def test_a_bucket_without_etags_gets_every_object_again():
+    bucket = Bucket()
+    bucket.etags = False
+    first = bucket.cycle({"s1": "text"})
+    assert len(first) == 3 and bucket.cycle({"s1": "text"}) == first
 
 
 def test_a_payload_that_returns_loses_its_mark():
