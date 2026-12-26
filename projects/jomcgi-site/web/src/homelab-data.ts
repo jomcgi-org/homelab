@@ -8,9 +8,11 @@
 // markers to this copy.
 //
 // `source` names where the repository states a fact: a document, or the project
-// directory whose README or architecture notes state it. The page does not show
-// it. homelab.test.tsx fails when a source is gone, and when a directory of
+// directory whose README or architecture notes state it. The page shows it under
+// a figure and nowhere else. homelab.test.tsx fails when a source is gone, and when a directory of
 // `projects/` is missing from the page.
+
+import type { FlowPath } from "@homelab/design-system-react";
 
 export const REPO = "https://github.com/jomcgi-org/homelab";
 export const repoFile = (path: string) => `${REPO}/blob/main/${path}`;
@@ -33,42 +35,67 @@ export function reviewAge(reviewed: string, now: number): number {
 export const isStale = (reviewed: string, now: number) =>
   reviewAge(reviewed, now) > STALE_AFTER_DAYS;
 
-export const intro =
-  "A small cluster at home runs a software factory: it takes work from a tracker, opens pull requests, and ships what passes review. This page is the current overview. The detail lives in the repository, and the history lives in the blog.";
-
 /** Paths of the repository that state a fact, from its root. */
 export type Source = string[];
+
+/** The nodes of the home cluster. The title of the page adds them up. */
+export const nodes = {
+  servers: 3,
+  agents: 3,
+  source: ["projects/home-cluster"],
+};
+/** The title after its count of nodes. */
+export const claim = "at home run a software factory";
+export const lede =
+  "It takes work from a tracker, opens pull requests, and ships what passes review.";
 
 export interface Path {
   id: string;
   title: string;
   /** One line on what the path is for. */
   summary: string;
-  steps: string[];
+  /** The steps in order, and what each one does to the next. A step with a
+   * principle has a number. */
+  flow: FlowPath;
+  /** The principle of each numbered step, from 1. */
+  principles: PrincipleId[];
   source: Source;
 }
 
-/** The three routes that matter for safety, drawn as steps in order. */
+/** The three routes that matter for safety. */
 export const paths: Path[] = [
   {
     id: "visit",
     title: "A visitor reads a page",
     summary: "Static files on Cloudflare. No request reaches a cluster.",
-    steps: ["Visitor", "Cloudflare", "Static site"],
+    flow: [
+      { name: "Visitor" },
+      { verb: "asks" },
+      { no: 1, name: "Cloudflare" },
+      { verb: "serves" },
+      { no: 2, name: "Static site", role: "focal" },
+    ],
+    principles: ["edge", "output"],
     source: ["projects/jomcgi-site"],
   },
   {
     id: "change",
     title: "A change reaches the cluster",
     summary: "What merges is what runs, so the merge is the guarded step.",
-    steps: [
-      "Pull request",
-      "Checks and factory review",
-      "Merge queue",
-      "main",
-      "ArgoCD",
-      "Cluster",
+    flow: [
+      { name: "Pull request" },
+      { verb: "starts" },
+      { no: 1, name: "Checks and factory review", role: "focal" },
+      { verb: "admit to" },
+      { name: "Merge queue" },
+      { verb: "merges to" },
+      { no: 2, name: "main" },
+      { verb: "is read by" },
+      { name: "ArgoCD" },
+      { verb: "deploys to" },
+      { no: 3, name: "Cluster" },
     ],
+    principles: ["merge", "recovery", "services"],
     source: ["README.md", "docs/THREAT-MODEL.md"],
   },
   {
@@ -76,38 +103,50 @@ export const paths: Path[] = [
     title: "An agent does a task",
     summary:
       "The agent holds placeholders. Real credentials are added outside the sandbox.",
-    steps: [
-      "Task from the tracker",
-      "Sandboxed agent",
-      "Patch",
-      "Apply worker",
-      "Push guard",
-      "GitHub",
+    flow: [
+      { no: 1, name: "Task from the tracker" },
+      { verb: "starts" },
+      { no: 2, name: "Sandboxed agent" },
+      { verb: "returns" },
+      { name: "Patch" },
+      { verb: "is checked by" },
+      { name: "Apply worker", role: "focal" },
+      { verb: "pushes through" },
+      { name: "Push guard" },
+      { verb: "writes to" },
+      { name: "GitHub" },
     ],
+    principles: ["text", "agents"],
     source: ["docs/THREAT-MODEL.md", "projects/factory"],
   },
 ];
 
-export const layout: { title: string; body: string; source: Source }[] = [
-  {
-    title: "Home cluster",
-    body: "Three k3s servers and three k3s agents run the factory and its tools. ArgoCD deploys the platform from Git.",
-    source: ["projects/home-cluster"],
-  },
-  {
-    title: "Cloud hub",
-    body: `The cloud hub was retired on 2026-11-25. Its code is kept at the ${HUB_FINAL} tag.`,
-    source: ["README.md", "projects/home-cluster"],
-  },
-  {
-    title: "This site",
-    body: "Static files served by a Cloudflare Worker. No script runs per request, and no public request reaches a cluster.",
-    source: ["projects/jomcgi-site"],
-  },
-];
+export const homeCluster = {
+  body: "Three k3s servers and three k3s agents run the factory and its tools. ArgoCD deploys the platform from Git.",
+  source: ["projects/home-cluster"],
+};
+export const cloudHub = {
+  body: `The cloud hub was retired on 2026-11-25. Its code is kept at the ${HUB_FINAL} tag.`,
+  source: ["README.md", "projects/home-cluster"],
+};
+export const thisSite = {
+  body: "Static files served by a Cloudflare Worker. No script runs per request, and no public request reaches a cluster.",
+  source: ["projects/jomcgi-site"],
+};
+export const layout = [homeCluster, cloudHub, thisSite];
+
+export type PrincipleId =
+  | "edge"
+  | "agents"
+  | "merge"
+  | "services"
+  | "text"
+  | "output"
+  | "operators"
+  | "recovery";
 
 export interface Principle {
-  id: string;
+  id: PrincipleId;
   title: string;
   body: string;
   source: Source;
@@ -262,207 +301,180 @@ export interface Project {
   ref?: string;
 }
 
-export interface ProjectGroup {
-  title: string;
-  projects: Project[];
-}
-
-export const groups: ProjectGroup[] = [
+export const allProjects: Project[] = [
   {
-    title: "The factory",
-    projects: [
-      {
-        name: "factory",
-        what: "Takes work from the tracker, runs coding agents in sandboxes, and reviews and lands pull requests.",
-        status: "live",
-        path: "projects/factory",
-      },
-      {
-        name: "home-cluster",
-        what: "The home cluster: its nodes, edge, storage, recovery and the platform apps ArgoCD deploys.",
-        status: "live",
-        path: "projects/home-cluster",
-      },
-      {
-        name: "factory-storyboard",
-        what: "The snapshot contract and fixtures behind the public Factory page.",
-        status: "live",
-        path: "projects/factory-storyboard",
-      },
-      {
-        name: "capacity-forecast",
-        what: "Reports each week which memory requests of steady services to change.",
-        status: "live",
-        path: "projects/capacity-forecast",
-      },
-      {
-        name: "bosun",
-        what: "Standalone Helm chart, Argo CD Application and runtime helpers for Bosun on Factory v2 Agent Substrate pools.",
-        status: "live",
-        path: "projects/bosun",
-      },
-      {
-        name: "factory-landing",
-        what: "Private landing page.",
-        status: "live",
-        path: "projects/factory-landing",
-      },
-      {
-        name: "factory-public",
-        what: "Garage bucket and R2 mirror for public factory data.",
-        status: "live",
-        path: "projects/factory-public",
-      },
-      {
-        name: "hindsight",
-        what: "Hindsight memory service of the factory; no factory turn uses it yet.",
-        status: "live",
-        path: "projects/hindsight",
-      },
-      {
-        name: "hindsight-discord",
-        what: "Hindsight memory bank for the Discord agents.",
-        status: "live",
-        path: "projects/hindsight-discord",
-      },
-      {
-        name: "session-mesh",
-        what: "Live session mesh control plane, adapters and homelab bridges.",
-        status: "live",
-        path: "projects/session-mesh",
-      },
-    ],
+    name: "factory",
+    what: "Takes work from the tracker, runs coding agents in sandboxes, and reviews and lands pull requests.",
+    status: "live",
+    path: "projects/factory",
   },
   {
-    title: "Public apps",
-    projects: [
-      {
-        name: "jomcgi-site",
-        what: "This site, built as static files and served by a Cloudflare Worker.",
-        status: "live",
-        path: "projects/jomcgi-site",
-      },
-      {
-        name: "hikes",
-        what: "Scottish walks with their weather windows.",
-        status: "live",
-        path: "projects/hikes",
-      },
-      {
-        name: "stars-forecast",
-        what: "Dark-sky sites and the nights worth going out.",
-        status: "live",
-        path: "projects/stars-forecast",
-      },
-      {
-        name: "scotland-connector",
-        what: "Walk and stargazing answers for AI assistants, over a public MCP endpoint.",
-        status: "live",
-        path: "projects/scotland-connector",
-      },
-      {
-        name: "trips",
-        what: "Trips day by day, with photos.",
-        status: "not-deployed",
-        path: "projects/trips",
-      },
-      {
-        name: "grimoire",
-        what: "A reader and campaign manager for open tabletop rules.",
-        status: "moving",
-        path: "projects/grimoire",
-      },
-    ],
+    name: "home-cluster",
+    what: "The home cluster: its nodes, edge, storage, recovery and the platform apps ArgoCD deploys.",
+    status: "live",
+    path: "projects/home-cluster",
   },
   {
-    title: "The cloud hub",
-    projects: [
-      {
-        name: "monolith",
-        what: "The personal knowledge graph, chat agent and tools behind most of the older services.",
-        status: "retired",
-        path: "projects/monolith",
-        ref: HUB_FINAL,
-      },
-      {
-        name: "mcp",
-        what: "The gateway that lets AI clients reach the monolith's tools with one sign-in.",
-        status: "retired",
-        path: "projects/mcp",
-        ref: HUB_FINAL,
-      },
-    ],
+    name: "factory-storyboard",
+    what: "The snapshot contract and fixtures behind the public Factory page.",
+    status: "live",
+    path: "projects/factory-storyboard",
   },
   {
-    title: "Tools and experiments",
-    projects: [
-      {
-        name: "home-assistant",
-        what: "Home Assistant and Zigbee2MQTT.",
-        status: "live",
-        path: "projects/home-assistant",
-      },
-      {
-        name: "inference",
-        what: "CPU embedding service for Grimoire using voyage-4-nano.",
-        status: "live",
-        path: "projects/inference",
-      },
-      {
-        name: "roam",
-        what: "Isolated Pi Roam host behind Authentik admins-only sign-in.",
-        status: "live",
-        path: "projects/roam",
-      },
-      {
-        name: "live-app",
-        what: "Node runtime for one page that admins can change while it runs in an ate sandbox, with shared state and version restore; no app runs yet.",
-        status: "not-deployed",
-        path: "projects/live-app",
-      },
-      {
-        name: "personal-mcp",
-        what: "Cluster-internal, read-only Go MCP service for Home Assistant, staged off with zero external ingress.",
-        status: "not-deployed",
-        path: "projects/personal-mcp",
-      },
-      {
-        name: "sextant",
-        what: "Generates type-safe Go state machines for Kubernetes operators, so an invalid transition is a compile error.",
-        status: "retired",
-        path: "projects/sextant",
-        ref: HUB_FINAL,
-      },
-      {
-        name: "oom-inference",
-        what: "Serves a 125B-parameter model from a 24 GB GPU. See the blog post.",
-        status: "retired",
-        path: "projects/oom-inference",
-        ref: HUB_FINAL,
-      },
-      {
-        name: "operators",
-        what: "Keeps the OCI model cache operator, which mounts Hugging Face models from a registry. It has no deployment today.",
-        status: "retired",
-        path: "projects/operators",
-        ref: HUB_FINAL,
-      },
-      {
-        name: "model-bench",
-        what: "Screened budget models on tasks from this repository.",
-        status: "retired",
-        path: "projects/model-bench",
-        ref: HUB_FINAL,
-      },
-      {
-        name: "embervm",
-        what: "Firecracker orchestration, a private Lambda on owned metal. Retired in November 2026. The blog keeps its story.",
-        status: "retired",
-        path: "projects/embervm",
-        ref: HUB_FINAL,
-      },
-    ],
+    name: "capacity-forecast",
+    what: "Reports each week which memory requests of steady services to change.",
+    status: "live",
+    path: "projects/capacity-forecast",
+  },
+  {
+    name: "bosun",
+    what: "Standalone Helm chart, Argo CD Application and runtime helpers for Bosun on Factory v2 Agent Substrate pools.",
+    status: "live",
+    path: "projects/bosun",
+  },
+  {
+    name: "factory-landing",
+    what: "Private landing page.",
+    status: "live",
+    path: "projects/factory-landing",
+  },
+  {
+    name: "factory-public",
+    what: "Garage bucket and R2 mirror for public factory data.",
+    status: "live",
+    path: "projects/factory-public",
+  },
+  {
+    name: "hindsight",
+    what: "Hindsight memory service of the factory; no factory turn uses it yet.",
+    status: "live",
+    path: "projects/hindsight",
+  },
+  {
+    name: "hindsight-discord",
+    what: "Hindsight memory bank for the Discord agents.",
+    status: "live",
+    path: "projects/hindsight-discord",
+  },
+  {
+    name: "session-mesh",
+    what: "Live session mesh control plane, adapters and homelab bridges.",
+    status: "live",
+    path: "projects/session-mesh",
+  },
+  {
+    name: "jomcgi-site",
+    what: "This site, built as static files and served by a Cloudflare Worker.",
+    status: "live",
+    path: "projects/jomcgi-site",
+  },
+  {
+    name: "hikes",
+    what: "Scottish walks with their weather windows.",
+    status: "live",
+    path: "projects/hikes",
+  },
+  {
+    name: "stars-forecast",
+    what: "Dark-sky sites and the nights worth going out.",
+    status: "live",
+    path: "projects/stars-forecast",
+  },
+  {
+    name: "scotland-connector",
+    what: "Walk and stargazing answers for AI assistants, over a public MCP endpoint.",
+    status: "live",
+    path: "projects/scotland-connector",
+  },
+  {
+    name: "trips",
+    what: "Trips day by day, with photos.",
+    status: "not-deployed",
+    path: "projects/trips",
+  },
+  {
+    name: "grimoire",
+    what: "A reader and campaign manager for open tabletop rules.",
+    status: "moving",
+    path: "projects/grimoire",
+  },
+  {
+    name: "monolith",
+    what: "The personal knowledge graph, chat agent and tools behind most of the older services.",
+    status: "retired",
+    path: "projects/monolith",
+    ref: HUB_FINAL,
+  },
+  {
+    name: "mcp",
+    what: "The gateway that lets AI clients reach the monolith's tools with one sign-in.",
+    status: "retired",
+    path: "projects/mcp",
+    ref: HUB_FINAL,
+  },
+  {
+    name: "home-assistant",
+    what: "Home Assistant and Zigbee2MQTT.",
+    status: "live",
+    path: "projects/home-assistant",
+  },
+  {
+    name: "inference",
+    what: "CPU embedding service for Grimoire using voyage-4-nano.",
+    status: "live",
+    path: "projects/inference",
+  },
+  {
+    name: "roam",
+    what: "Isolated Pi Roam host behind Authentik admins-only sign-in.",
+    status: "live",
+    path: "projects/roam",
+  },
+  {
+    name: "live-app",
+    what: "Node runtime for one page that admins can change while it runs in an ate sandbox, with shared state and version restore; no app runs yet.",
+    status: "not-deployed",
+    path: "projects/live-app",
+  },
+  {
+    name: "personal-mcp",
+    what: "Cluster-internal, read-only Go MCP service for Home Assistant, staged off with zero external ingress.",
+    status: "not-deployed",
+    path: "projects/personal-mcp",
+  },
+  {
+    name: "sextant",
+    what: "Generates type-safe Go state machines for Kubernetes operators, so an invalid transition is a compile error.",
+    status: "retired",
+    path: "projects/sextant",
+    ref: HUB_FINAL,
+  },
+  {
+    name: "oom-inference",
+    what: "Serves a 125B-parameter model from a 24 GB GPU. See the blog post.",
+    status: "retired",
+    path: "projects/oom-inference",
+    ref: HUB_FINAL,
+  },
+  {
+    name: "operators",
+    what: "Keeps the OCI model cache operator, which mounts Hugging Face models from a registry. It has no deployment today.",
+    status: "retired",
+    path: "projects/operators",
+    ref: HUB_FINAL,
+  },
+  {
+    name: "model-bench",
+    what: "Screened budget models on tasks from this repository.",
+    status: "retired",
+    path: "projects/model-bench",
+    ref: HUB_FINAL,
+  },
+  {
+    name: "embervm",
+    what: "Firecracker orchestration, a private Lambda on owned metal. Retired in November 2026. The blog keeps its story.",
+    status: "retired",
+    path: "projects/embervm",
+    ref: HUB_FINAL,
   },
 ];
-
-export const allProjects = groups.flatMap((group) => group.projects);

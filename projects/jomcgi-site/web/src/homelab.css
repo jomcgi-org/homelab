@@ -1,260 +1,76 @@
-/* /homelab: a long read, so it keeps one calm column. Text is ink on the
- * page, hairlines separate, and nothing relies on colour alone. */
+/* /homelab, a story (HOME-2744). The look of each part is in the house package.
+ * Here are only the places between the parts. */
+
+/* The words of the page stand on the edge of the site header, and a frame of
+ * the package hangs into the margin. The pieces ask the container for their
+ * width. */
+.homelab-room {
+  container: page / inline-size;
+  margin-inline: -1rem;
+}
+@media (min-width: 40.01rem) {
+  .homelab-room {
+    margin-inline: -1.5rem;
+  }
+}
+@media (min-width: 75rem) {
+  .homelab-room {
+    margin-inline: -2rem;
+  }
+}
+/* The rules of the site for plain elements have no layer, so they win over each
+ * layer of the package. Here each of these elements takes its layers again. */
+.site-main
+  .homelab
+  :where(
+    :is(h1, h2, h3, p, ul, ol, li, dl, dt, dd, b, em, strong, a, time),
+    :is(figure, figcaption, summary, table, caption, th, td)
+  ) {
+  all: revert-layer;
+}
 .homelab {
-  display: grid;
-  gap: 0;
-  min-width: 0;
+  font: 1rem / 1.6 var(--font-family-body);
 }
-.homelab section {
-  margin-block: 3rem 0;
-}
-.homelab section section {
-  margin-block: 1.5rem 0;
-}
-.homelab h2 {
-  margin-block: 0 1rem;
-}
-.homelab h3 {
-  margin-block: 2rem 0.5rem;
-}
-.homelab h4 {
-  margin-block: 0 0.25rem;
-}
-.homelab p {
-  line-height: 1.65;
-  margin-block: 0.75rem;
-}
-.homelab a {
-  color: var(--color-text-accent);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-.homelab :focus-visible {
-  outline: 2px solid var(--focus-outline-color);
-  outline-offset: 3px;
-  border-radius: var(--radius-inner);
-}
-.homelab-lede {
-  font-size: 1.125rem;
-  max-width: 62ch;
-}
-.homelab-meta {
-  color: var(--color-text-secondary);
-}
-.homelab-stale {
-  padding: 0.6rem 0.9rem;
-  border: 1px solid var(--color-border-emphasized);
-  border-left-width: 4px;
-  border-radius: var(--radius-element);
-}
-.homelab-index,
-.homelab-steps,
-.homelab-projects,
-.homelab-limits {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.homelab-index {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1.25rem;
-  margin-top: 1rem;
-}
-/* A 44px target with the underline kept on the text. */
-.homelab-index a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-}
-
-/* Layout cards and positions share a definition-list shape. */
-.homelab-layout,
-.homelab-positions {
-  display: grid;
-  margin: 0;
-}
-.homelab-layout {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  gap: 1rem 2rem;
-}
-.homelab-layout dt,
-.homelab-positions dt {
-  font-weight: 600;
-}
-.homelab-layout dd,
-.homelab-positions dd {
-  margin: 0.25rem 0 0;
+/* The reset of Astryx gives a paragraph 14px and a heading the serif. A callout
+ * has the type of the package. */
+.site-main .homelab :is(p:not([class], aside p), .homelab-method) {
+  font-size: 1rem;
   line-height: 1.6;
-  color: var(--color-text-secondary);
-  max-width: 60ch;
 }
-.homelab-positions > div {
-  display: grid;
-  grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr);
-  gap: 0.25rem 1.5rem;
-  padding-block: 0.9rem;
-  border-top: 1px solid var(--color-border);
-}
-.homelab-positions > div:last-child {
-  border-bottom: 1px solid var(--color-border);
-}
-.homelab-positions dd {
-  margin: 0;
-  color: var(--color-text-primary);
+.site-main .homelab h3 {
+  font-family: var(--font-family-body);
 }
 
-/* The three paths, each a row of steps with arrows between them. */
-.homelab-paths {
-  display: grid;
-  gap: 1.5rem;
+.homelab-stale,
+.homelab-numbers {
+  margin-top: 1.5rem;
 }
-.homelab .homelab-paths section {
-  margin: 0;
-  padding-top: 1rem;
-  border-top: 1px solid var(--color-border);
-}
-.homelab-paths p {
-  margin-block: 0 0.75rem;
+/* The name of a path stands over its claim, which is the stronger line. */
+.site-main .homelab .homelab-path {
+  margin-block: 2.5rem 0.25rem;
   color: var(--color-text-secondary);
 }
-.homelab-steps {
+/* A principle beside its number, and the note of a caption, start a line. */
+.site-main .homelab-principle,
+.homelab-by-design {
+  display: block;
+}
+.site-main .homelab-method {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 0.25rem;
+  gap: 0 1.5rem;
 }
-.homelab-steps li {
+.site-main .homelab-method a {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
-.homelab-step {
-  padding: 0.3rem 0.7rem;
-  border: 1px solid var(--color-border-emphasized);
-  border-radius: var(--radius-element);
-  font-size: 0.9375rem;
-}
-/* The arrow is drawn, not typed: the body font has no arrow glyph. */
-.homelab-arrow {
-  display: inline-block;
-  flex: none;
-  width: 0.5rem;
-  height: 0.5rem;
-  margin: 0 0.35rem 0 0.2rem;
-  border-top: 1.5px solid var(--color-text-secondary);
-  border-right: 1.5px solid var(--color-text-secondary);
-  transform: rotate(45deg);
-}
-
-/* The principles: a numbered run, title then a short paragraph. */
-.homelab-principles {
-  margin: 1.5rem 0 0;
-  padding: 0;
-  list-style: none;
-  counter-reset: principle;
-}
-.homelab-principles li {
-  counter-increment: principle;
-  display: grid;
-  grid-template-columns: 2.25rem minmax(0, 1fr);
-  column-gap: 0.5rem;
-  padding-block: 1.1rem;
-  border-top: 1px solid var(--color-border);
-}
-.homelab-principles li::before {
-  content: counter(principle);
-  grid-row: 1 / span 2;
-  color: var(--color-text-secondary);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.4;
-}
-.homelab-principles h3 {
-  margin: 0;
-  font-size: 1.0625rem;
-  line-height: 1.4;
-}
-.homelab-principles p {
-  margin: 0.25rem 0 0;
-  max-width: 62ch;
-}
-.homelab-limits {
-  margin-block: 0.5rem;
-  padding-left: 1rem;
-  border-left: 2px solid var(--color-border-emphasized);
-}
-.homelab-limits li {
-  padding-block: 0.3rem;
-  max-width: 62ch;
-}
-
-/* Projects: a name, its status, one line. */
-.homelab-projects li {
-  padding-block: 0.8rem;
-  border-top: 1px solid var(--color-border);
-}
-.homelab-project-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.25rem 1rem;
-}
-.homelab-project-head a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  margin-block: -0.5rem;
-  font-weight: 600;
-}
-.homelab-projects p {
-  margin: 0;
-  max-width: 62ch;
-  color: var(--color-text-secondary);
-}
-/* The status is a word first. The small mark repeats it by shape. */
-.homelab-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-size: 0.875rem;
-  color: var(--color-text-secondary);
-}
-.homelab-status::before {
-  content: "";
-  width: 0.625rem;
-  height: 0.625rem;
-  border-radius: var(--radius-inner);
-  background: var(--color-text-primary);
-}
-.homelab-status[data-status="moving"]::before {
-  background: none;
-  box-shadow: inset 0 0 0 2px var(--color-text-primary);
-}
-.homelab-status[data-status="experiment"]::before {
-  background: none;
-  box-shadow: inset 0 0 0 2px var(--color-text-secondary);
-  border-style: dashed;
-}
-.homelab-status[data-status="retired"]::before {
-  background: var(--color-border-emphasized);
-}
-
-@media (max-width: 40rem) {
-  /* A link that stands alone takes a tap in a box of 44px. */
-  .homelab-project-head a,
-  .homelab-method a {
-    min-width: 2.75rem;
-  }
-  .homelab-method a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 2.75rem;
-    margin-block: -0.5rem;
-  }
-  .homelab section {
-    margin-block: 2.5rem 0;
-  }
-  .homelab-positions > div {
-    grid-template-columns: minmax(0, 1fr);
-  }
+/* The rows of the package take their form from the width of this part. What a
+ * project does is a sentence, so it gets a line under the name at each width. */
+.homelab-projects {
+  container: page / inline-size;
+  max-width: 44rem;
 }
