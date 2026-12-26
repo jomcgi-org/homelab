@@ -15,3 +15,9 @@ export { type LeadStat, type Stat, Stats } from "./Stats.tsx";
 export type { Pace, Stroke, Strokes } from "./strokes.ts";
 export { Row, type RowProps, Rows } from "./Rows.tsx";
 export { Sheet, type SheetProps, type Stop } from "./Sheet.tsx";
+export {
+  type UnitItem,
+  UnitPlot,
+  type UnitPlotProps,
+  type UnitState,
+} from "./UnitPlot.tsx";
