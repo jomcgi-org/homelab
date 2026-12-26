@@ -40,7 +40,8 @@ defmodule Mesh.Supervisor do
           :ingress_launcher,
           :oidc_finch,
           :wake_gate,
-          :stream_proxy
+          :stream_proxy,
+          :upstream_pool
         ] do
       {key, Module.concat(namespace, key)}
     end
@@ -225,6 +226,11 @@ defmodule Mesh.Supervisor do
          plug: {Mesh.Router, Keyword.put(opts, :proxy_only, true)},
          ip: {127, 0, 0, 1},
          port: port,
+         # Bandit counts only received bytes as activity. An HTTP/2 connection
+         # that carries server streams alone receives none, and the default of
+         # 60 seconds would reset all of them. Envoy is the only client of this
+         # loopback listener, and it closes the connections that it leaves idle.
+         thousand_island_options: [read_timeout: :infinity],
          startup_log: false}
 
       control ++ [Supervisor.child_spec(proxy, id: :mesh_stream_proxy)]

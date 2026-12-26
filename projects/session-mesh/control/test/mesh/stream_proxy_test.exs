@@ -59,7 +59,14 @@ defmodule Mesh.StreamProxyTest do
     children = Supervisor.which_children(sup)
     {_, control, _, _} = Enum.find(children, &match?({{Bandit, _}, _, _, _}, &1))
     {_, proxy, _, _} = List.keyfind(children, :mesh_stream_proxy, 0)
-    %{opts: opts, server: opts[:stream_proxy], route: route, url: url(control), proxy: url(proxy)}
+    %{
+      opts: opts,
+      server: opts[:stream_proxy],
+      route: route,
+      url: url(control),
+      proxy: url(proxy),
+      listener: proxy
+    }
   end
 
   defp url(listener) do
@@ -181,6 +188,116 @@ defmodule Mesh.StreamProxyTest do
     assert {"grpc-status", "0"} in trailers
     assert {"grpc-message", "complete"} in trailers
     Mint.HTTP.close(http)
+  end
+
+  defmodule Heartbeat do
+    import Plug.Conn
+
+    def init(opts), do: opts
+
+    def call(conn, _) do
+      {:ok, _, conn} = read_body(conn)
+      conn |> put_resp_header("content-type", "application/grpc") |> send_chunked(200) |> beat()
+    end
+
+    defp beat(conn) do
+      with {:ok, conn} <- chunk(conn, "beat") do
+        Process.sleep(50)
+        beat(conn)
+      end
+    end
+  end
+
+  # Opens a server stream on a listener with the options of the proxy. The
+  # client sends END_STREAM with its message and then sends no more data.
+  defp half_closed(ctx, read_timeout) do
+    upstream =
+      start_supervised!(
+        {Bandit, plug: Heartbeat, ip: {127, 0, 0, 1}, port: 0, startup_log: false},
+        id: :heartbeat
+      )
+
+    {:ok, _} = RouteSync.put_route(%{ctx.route | route_epoch: 2, upstream_url: url(upstream)}, ctx.opts)
+
+    proxy =
+      start_supervised!(
+        {Bandit,
+         plug: {Mesh.Router, Keyword.put(ctx.opts, :proxy_only, true)},
+         ip: {127, 0, 0, 1},
+         port: 0,
+         thousand_island_options: [read_timeout: read_timeout],
+         startup_log: false},
+        id: :short_proxy
+      )
+
+    type = {"content-type", "application/grpc"}
+
+    check =
+      Finch.build(:post, ctx.url <> "/.mesh/ext_authz/bench.Echo/Watch", [type | headers(ctx)], "")
+      |> Finch.request!(__MODULE__.Client)
+
+    assert check.status == 200
+    selectors = Enum.filter(check.headers, &String.starts_with?(elem(&1, 0), "x-mesh-"))
+
+    {:ok, http} =
+      Mint.HTTP.connect(:http, "127.0.0.1", URI.parse(url(proxy)).port,
+        hostname: ctx.route.hostname, protocols: [:http2], mode: :passive
+      )
+
+    {:ok, http, ref} =
+      Mint.HTTP.request(http, "POST", "/bench.Echo/Watch", [type, {"te", "trailers"} | selectors], "ask")
+
+    {http, ref}
+  end
+
+  # Mint answers SETTINGS by itself, but it sends no DATA and no WINDOW_UPDATE
+  # for these few bytes. Thus the server receives nothing after the request.
+  defp beats(http, ref, until, count \\ 0) do
+    if System.monotonic_time(:millisecond) >= until do
+      {:alive, count}
+    else
+      case Mint.HTTP.recv(http, 0, 1_000) do
+        {:ok, http, events} ->
+          if Enum.any?(events, &match?({:error, ^ref, _}, &1)),
+            do: {:reset, count},
+            else: beats(http, ref, until, count + Enum.count(events, &match?({:data, ^ref, _}, &1)))
+
+        {:error, _, _, _} ->
+          {:reset, count}
+      end
+    end
+  end
+
+  test "a read timeout resets a half-closed HTTP/2 stream that still sends data", ctx do
+    {http, ref} = half_closed(ctx, 300)
+    assert {:reset, count} = beats(http, ref, System.monotonic_time(:millisecond) + 3_000)
+    assert count > 0
+  end
+
+  test "half-closed HTTP/2 streams stay open on the proxy listener", ctx do
+    {http, ref} = half_closed(ctx, :infinity)
+    assert {:alive, count} = beats(http, ref, System.monotonic_time(:millisecond) + 1_500)
+    assert count > 5
+
+    # The listener of the release uses the same setting, so no timer can run.
+    {:ok, idle} =
+      Mint.HTTP.connect(:http, "127.0.0.1", URI.parse(ctx.proxy).port, protocols: [:http2])
+
+    {:ok, [handler]} = await_connections(ctx.listener)
+    {socket, _} = :sys.get_state(handler)
+    assert socket.read_timeout == :infinity
+    Mint.HTTP.close(idle)
+  end
+
+  defp await_connections(listener, attempts \\ 100) do
+    case ThousandIsland.connection_pids(listener) do
+      {:ok, []} when attempts > 0 ->
+        Process.sleep(10)
+        await_connections(listener, attempts - 1)
+
+      result ->
+        result
+    end
   end
 
   test "bidirectional gRPC returns each message before upload EOF and resets on revoke", ctx do
@@ -580,6 +697,49 @@ defmodule Mesh.StreamProxyTest do
     assert_cut(ctx.opts, 100)
   end
 
+  test "a route retirement without a tenant cuts its streams at once", ctx do
+    {:ok, other} =
+      RouteSync.put_route(
+        ctx.route
+        |> Map.drop([:hostname, :owner_incarnation, :owner_node, :seq, :updated_at_ms])
+        |> Map.put(:route_id, Hostname.mint_route_id()),
+        ctx.opts
+      )
+
+    ref = events(ctx)
+    kept = events(%{ctx | route: other})
+
+    # A peer that never saw the route retires its ID like this.
+    deny = %{
+      kind: :route,
+      route_id: ctx.route.route_id,
+      tenant_id: nil,
+      emitted_at_ms: System.system_time(:millisecond),
+      revocation_version: 1,
+      deleted: true
+    }
+
+    :ok = RouteSync.merge_remote_snapshot("peer", 1, [], [deny], ctx.opts)
+    # The later recheck would give reason "revoked", not "route".
+    assert_receive {^ref, {:error, _}}, 1_000
+    assert StreamProxy.active_stream_count(ctx.server) == 1
+    assert_metric(ctx.opts, ~s(session_mesh_stream_proxy_revocations_total{reason="route"} 1), 100)
+    assert_receive {^kept, {:data, _}}, 1_000
+  end
+
+  defp assert_metric(_, expected, 0), do: flunk("missing metric: #{expected}")
+
+  defp assert_metric(opts, expected, attempts) do
+    body = Mesh.Metrics.render(metrics_table: opts[:metrics_table])
+
+    if body =~ expected do
+      :ok
+    else
+      Process.sleep(5)
+      assert_metric(opts, expected, attempts - 1)
+    end
+  end
+
   defp assert_cut(_, 0), do: flunk("no revocation sample")
 
   defp assert_cut(opts, attempts) do
@@ -669,6 +829,278 @@ defmodule Mesh.StreamProxyTest do
     req = Finch.build(:get, ctx.proxy <> "/echo", [{"host", ctx.route.hostname} | selectors])
     assert Finch.request!(req, __MODULE__.Client).status == 200
     assert Finch.request!(req, __MODULE__.Client).status == 403
+  end
+
+  defp selectors(ctx, path) do
+    response =
+      Finch.build(:get, ctx.url <> "/.mesh/ext_authz" <> path, headers(ctx))
+      |> Finch.request!(__MODULE__.Client)
+
+    assert response.status == 200
+    Enum.filter(response.headers, fn {key, _} -> String.starts_with?(key, "x-mesh-") end)
+  end
+
+  defp take(ctx, selectors) do
+    conn = Plug.Test.conn(:get, "http://#{ctx.route.hostname}/echo")
+    StreamProxy.take_grant(%{conn | req_headers: selectors}, ctx.opts)
+  end
+
+  test "only one of many concurrent requests can take a grant", ctx do
+    selectors = selectors(ctx, "/echo")
+    results = 1..50 |> Task.async_stream(fn _ -> take(ctx, selectors) end, max_concurrency: 50)
+    assert 1 == Enum.count(results, &match?({:ok, {:ok, _}}, &1))
+  end
+
+  test "an expired lease ends a pending grant, also after its renewal", ctx do
+    selectors = selectors(ctx, "/echo")
+    [{:lease, epoch, _}] = :ets.lookup(ctx.server, :lease)
+    [grant] = :ets.match_object(ctx.server, {:_, :_, epoch, :_})
+    :ok = StreamProxy.expire_lease(ctx.server)
+    assert :ets.match_object(ctx.server, {:_, :_, :_, :_}) == []
+    # A request that read the lease just before the expiry can still store its grant.
+    :ets.insert(ctx.server, grant)
+    assert :error = take(ctx, selectors)
+    :ets.insert(ctx.server, grant)
+    :ok = StreamProxy.renew_lease(ctx.server)
+    assert :error = take(ctx, selectors)
+    assert {:ok, _} = take(ctx, selectors(ctx, "/echo"))
+  end
+
+  test "a grant of an ended proxy never reaches the table of its successor", ctx do
+    selectors = selectors(ctx, "/echo")
+    [{handle, grant, epoch, _}] = :ets.match_object(ctx.server, {:_, :_, :_, :_})
+    # A writer stops here, between its read of the lease and its write.
+    assert {table, ^epoch} = lease = StreamProxy.open_lease(ctx.server)
+
+    proxy = Process.whereis(ctx.server)
+    monitor = Process.monitor(proxy)
+    Process.exit(proxy, :kill)
+    assert_receive {:DOWN, ^monitor, _, _, _}, 1_000
+    {next, renewed} = await_lease(ctx.server, table)
+    assert next != table and renewed != epoch
+
+    assert :expired = StreamProxy.store_grant(lease, handle, grant)
+    assert :ets.match_object(ctx.server, {:_, :_, :_, :_}) == []
+
+    # The epoch alone also refuses it, if it did reach the new table.
+    :ok = StreamProxy.store_grant({next, epoch}, handle, grant)
+    assert :error = take(ctx, selectors)
+    assert {:ok, _} = take(ctx, selectors(ctx, "/echo"))
+  end
+
+  defp await_lease(server, old, attempts \\ 200) do
+    lease =
+      with table when table not in [:undefined, old] <- :ets.whereis(server),
+           do: StreamProxy.open_lease(server)
+
+    case lease do
+      {_, _} ->
+        lease
+
+      _ when attempts > 0 ->
+        Process.sleep(10)
+        await_lease(server, old, attempts - 1)
+    end
+  end
+
+  test "a grant ends after the handoff window and leaves no memory behind", ctx do
+    selectors = selectors(ctx, "/echo")
+    [{handle, _, _, deadline}] = :ets.match_object(ctx.server, {:_, :_, :_, :_})
+    assert_in_delta deadline - System.monotonic_time(:millisecond), 5_000, 2_000
+    past = System.monotonic_time(:millisecond) - 1
+    true = :ets.update_element(ctx.server, handle, {4, past})
+    assert :error = take(ctx, selectors)
+
+    _ = selectors(ctx, "/echo")
+    [{handle, _, _, _}] = :ets.match_object(ctx.server, {:_, :_, :_, :_})
+    true = :ets.update_element(ctx.server, handle, {4, past})
+    send(ctx.server, :discard)
+    _ = :sys.get_state(ctx.server)
+    assert :ets.match_object(ctx.server, {:_, :_, :_, :_}) == []
+  end
+
+  # Accepts connections and reports each request with the number of its connection.
+  defp keepalive_upstream(answer) do
+    test = self()
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}, packet: :raw])
+    {:ok, port} = :inet.port(listener)
+
+    start_supervised!(
+      {Task,
+       fn ->
+         for n <- Stream.iterate(1, &(&1 + 1)) do
+           {:ok, socket} = :gen_tcp.accept(listener)
+           pid = spawn_link(fn -> receive(do: (:go -> serve(socket, n, test, answer))) end)
+           :ok = :gen_tcp.controlling_process(socket, pid)
+           send(pid, :go)
+         end
+       end},
+      id: :keepalive
+    )
+
+    "http://127.0.0.1:#{port}"
+  end
+
+  # Mint refuses an answer that comes before the end of the request, so read all
+  # of a chunked body first.
+  defp whole_request(socket, data \\ "") do
+    with {:ok, more} <- :gen_tcp.recv(socket, 0) do
+      data = data <> more
+      chunked = data =~ ~r/^transfer-encoding: chunked\r$/im
+
+      if String.ends_with?(data, if(chunked, do: "\r\n0\r\n\r\n", else: "\r\n\r\n")),
+        do: {:ok, data},
+        else: whole_request(socket, data)
+    end
+  end
+
+  defp serve(socket, n, test, answer) do
+    case whole_request(socket) do
+      {:ok, request} ->
+        send(test, {:served, n, request |> String.split(" ", parts: 2) |> hd()})
+        answer.(socket, n)
+        serve(socket, n, test, answer)
+
+      {:error, _} ->
+        send(test, {:closed, n})
+    end
+  end
+
+  @answer "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"
+
+  defp fetch(ctx, method \\ :get, body \\ nil, token \\ "a") do
+    Finch.build(method, ctx.url <> "/x", headers(ctx, token), body)
+    |> Finch.request!(__MODULE__.Client)
+  end
+
+  # Sends one request and then waits until the pool has the connection.
+  defp fetch_as(ctx, token) do
+    assert fetch(ctx, :get, nil, token).body == "ok"
+    _ = :sys.get_state(ctx.opts[:upstream_pool])
+  end
+
+  test "GET requests of one activation reuse the upstream connection", ctx do
+    url = keepalive_upstream(fn socket, _ -> :gen_tcp.send(socket, @answer) end)
+    {:ok, route} = RouteSync.put_route(%{ctx.route | route_epoch: 2, upstream_url: url}, ctx.opts)
+
+    for _ <- 1..3 do
+      response = fetch(ctx)
+      assert {response.status, response.body} == {200, "ok"}
+      # A response that arrives whole leaves with its length, not in chunks.
+      assert {"content-length", "2"} in response.headers
+      assert_receive {:served, 1, "GET"}, 1_000
+      # The return of the connection does not delay the response.
+      _ = :sys.get_state(ctx.opts[:upstream_pool])
+    end
+
+    assert fetch(ctx, :post, "a").status == 200
+    assert_receive {:served, 2, "POST"}, 1_000
+
+    {:ok, _} = RouteSync.put_route(%{route | route_epoch: 3, activation_id: "second"}, ctx.opts)
+    assert fetch(ctx).status == 200
+    assert_receive {:served, 3, "GET"}, 1_000
+  end
+
+  test "two callers of one sandbox never share an upstream connection", ctx do
+    # This caller has the actor of "a", but another activation of it.
+    a = TestSupport.principal("a", "client")
+    next = %{a | runtime_binding: %{a.runtime_binding | activation_id: "second"}}
+    Stub.put_token(ctx.opts[:stub], "a2", next)
+
+    url = keepalive_upstream(fn socket, _ -> :gen_tcp.send(socket, @answer) end)
+    {:ok, _} = RouteSync.put_route(%{ctx.route | route_epoch: 2, upstream_url: url}, ctx.opts)
+
+    for {token, connection} <- [{"a", 1}, {"b", 2}, {"a2", 3}, {"a", 1}, {"b", 2}, {"a2", 3}] do
+      fetch_as(ctx, token)
+      assert_receive {:served, ^connection, "GET"}, 1_000
+    end
+  end
+
+  test "a route without an activation gets a new upstream connection each time", ctx do
+    url = keepalive_upstream(fn socket, _ -> :gen_tcp.send(socket, @answer) end)
+
+    for {activation, n} <- [{nil, 1}, {"", 3}] do
+      route = %{ctx.route | route_epoch: n + 1, activation_id: activation, upstream_url: url}
+      {:ok, _} = RouteSync.put_route(route, ctx.opts)
+
+      for connection <- [n, n + 1] do
+        fetch_as(ctx, "a")
+        assert_receive {:served, ^connection, "GET"}, 1_000
+        assert_receive {:closed, ^connection}, 1_000
+      end
+    end
+  end
+
+  test "a request that Mint refuses does not go out again on a new connection", ctx do
+    url = keepalive_upstream(fn socket, _ -> :gen_tcp.send(socket, @answer) end)
+    {:ok, _} = RouteSync.put_route(%{ctx.route | route_epoch: 2, upstream_url: url}, ctx.opts)
+    fetch_as(ctx, "a")
+    assert_receive {:served, 1, "GET"}, 1_000
+
+    # Bandit accepts this path, but Mint does not send it.
+    {:ok, client} =
+      :gen_tcp.connect({127, 0, 0, 1}, URI.parse(ctx.url).port, [:binary, active: false])
+
+    lines = for {name, value} <- headers(ctx), do: [name, ": ", value, "\r\n"]
+    :ok = :gen_tcp.send(client, ["GET /a|b HTTP/1.1\r\n", lines, "\r\n"])
+    assert {:ok, "HTTP/1.1 502 " <> _} = :gen_tcp.recv(client, 0, 2_000)
+
+    # The request took the idle connection, and no second one followed.
+    assert_receive {:closed, 1}, 1_000
+    refute_receive {:closed, 2}, 200
+    refute_received {:served, _, _}
+  end
+
+  test "a GET that meets a closed idle connection goes out again, a POST never does", ctx do
+    url =
+      keepalive_upstream(fn
+        socket, 1 ->
+          if Process.put(:used, true),
+            do: :gen_tcp.close(socket),
+            else: :gen_tcp.send(socket, @answer)
+
+        socket, _ ->
+          :gen_tcp.send(socket, @answer)
+      end)
+
+    {:ok, _} = RouteSync.put_route(%{ctx.route | route_epoch: 2, upstream_url: url}, ctx.opts)
+    assert fetch(ctx).body == "ok"
+    _ = :sys.get_state(ctx.opts[:upstream_pool])
+    assert fetch(ctx).body == "ok"
+    for n <- [1, 1, 2], do: assert_receive({:served, ^n, "GET"}, 1_000)
+  end
+
+  test "unsolicited bytes never become the response of a later request", ctx do
+    url =
+      keepalive_upstream(fn socket, _ ->
+        :gen_tcp.send(socket, @answer <> "HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\nevil")
+      end)
+
+    {:ok, _} = RouteSync.put_route(%{ctx.route | route_epoch: 2, upstream_url: url}, ctx.opts)
+    for _ <- 1..3, do: assert(fetch(ctx).body == "ok")
+  end
+
+  test "a cut closes a reused upstream connection at once", ctx do
+    url =
+      keepalive_upstream(fn socket, _ ->
+        if Process.put(:used, true),
+          do: :gen_tcp.send(socket, "HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\npart"),
+          else: :gen_tcp.send(socket, @answer)
+      end)
+
+    {:ok, _} = RouteSync.put_route(%{ctx.route | route_epoch: 2, upstream_url: url}, ctx.opts)
+    assert fetch(ctx).body == "ok"
+    _ = :sys.get_state(ctx.opts[:upstream_pool])
+
+    ref =
+      Finch.build(:get, ctx.url <> "/x", headers(ctx)) |> Finch.async_request(__MODULE__.Client)
+
+    assert_receive {^ref, {:data, "part"}}, 2_000
+    for _ <- 1..2, do: assert_receive({:served, 1, "GET"}, 1_000)
+    {:ok, _} = RouteSync.revoke_route("t", ctx.route.route_id, ctx.opts)
+    assert_receive {:closed, 1}, 1_000
+    assert_receive {^ref, {:error, _}}, 1_000
+    assert StreamProxy.active_stream_count(ctx.server) == 0
   end
 
   defmodule Hold do

@@ -112,21 +112,21 @@ defmodule Mesh.Ingress.EnvoyBootstrap do
                       typed_config:
                         "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
       clusters:
-    #{cluster(control, control_port)}#{cluster(proxy, opts[:proxy_port] || 4001)}
-          typed_extension_protocol_options:
-            envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
-              "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
-              use_downstream_protocol_config:
-                http_protocol_options: {}
-                http2_protocol_options: {}
+    #{cluster(control, control_port, "explicit_http_config: {http_protocol_options: {}}")}#{cluster(proxy, opts[:proxy_port] || 4001, "use_downstream_protocol_config: {http_protocol_options: {}, http2_protocol_options: {}}")}
     """
   end
 
-  defp cluster(name, port) do
+  # The control listener closes an idle connection after 60 seconds. Envoy must
+  # close first, or a request can meet that close and fail with a 503.
+  defp cluster(name, port, protocol) do
     """
         - name: #{name}
           type: STATIC
           connect_timeout: 1s
+          # The default of 1024 also counts long streams.
+          circuit_breakers:
+            thresholds:
+              - {max_connections: 16384, max_pending_requests: 16384, max_requests: 16384}
           load_assignment:
             cluster_name: #{name}
             endpoints:
@@ -134,6 +134,11 @@ defmodule Mesh.Ingress.EnvoyBootstrap do
                   - endpoint:
                       address:
                         socket_address: {address: 127.0.0.1, port_value: #{port}}
+          typed_extension_protocol_options:
+            envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+              "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+              common_http_protocol_options: {idle_timeout: 30s}
+              #{protocol}
     """
   end
 end

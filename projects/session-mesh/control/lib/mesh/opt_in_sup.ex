@@ -175,6 +175,7 @@ defmodule Mesh.OptInSup do
         Mesh.Ingress.WakeGate,
         Keyword.put(opts, :name, opts[:wake_gate] || Mesh.Ingress.WakeGate)
       ),
+      isolated(Mesh.UpstreamPool, name: opts[:upstream_pool] || Mesh.UpstreamPool),
       isolated(
         Mesh.StreamProxy,
         Keyword.merge(opts,

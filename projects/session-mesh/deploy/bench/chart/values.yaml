@@ -30,7 +30,10 @@ wedges:
     envoySidecar:
       enabled: true
       xffNumTrustedHops: 0
+      # Both Envoys get the same share. The CPU requests also set the weight of
+      # each container on a busy node, where a small one adds run-queue delay.
       resources:
+        requests: { cpu: 500m }
         limits: { cpu: "1", memory: 512Mi }
 extensions:
   meter:
@@ -51,5 +54,5 @@ policy:
         - { from_zone: client, to_zone: sandbox, capabilities: [discover, route] }
         - { from_zone: client, to_zone: client, capabilities: [discover, route] }
 resources:
-  requests: { cpu: 250m, memory: 512Mi }
+  requests: { cpu: "1", memory: 512Mi }
   limits: { cpu: "2", memory: 1536Mi }

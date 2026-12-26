@@ -73,6 +73,8 @@ CI packages the [standalone templates](../chart/templates) and both image digest
 The chart adds node placement, an observer on port 4002 and a static Envoy on each pod.
 The namespace has no public route. Cilium allows the following traffic and DNS to CoreDNS.
 The fixture publishes its pod IP as the upstream, so a proxied request needs no DNS lookup.
+The static Envoy keeps its resolved address when DNS returns an empty answer. It logs each 5xx response with the Envoy cause.
+Both Envoys have the same CPU request and limit.
 
 ```mermaid
 flowchart LR
@@ -116,6 +118,7 @@ Each 60-second trial starts after the driver verifies 100, 1,000 or 3,000 live r
 The runtime accepts only the numbered seed routes.
 The driver holds 667 SSE, 667 WebSocket and 666 gRPC streams across the three ordinals.
 It checks each event or echo and fails a stream after ten seconds without data.
+The Job log names the first reset of each protocol on stderr. The JSON report on stdout does not change.
 
 The owner adds 25 temporary routes each second with MCP `expose` and removes each with `unexpose`.
 Set `changesPerSecond` from 10 to 50 to change the combined rate.
@@ -162,7 +165,8 @@ Count interventions outside the planned version change. The observer can detect 
 
 ```bash
 job=bench-second  # or soak-upgrade1
-kubectl -n "$ns" logs "job/$job" >"/tmp/$job.json"
+kubectl -n "$ns" logs "job/$job" >"/tmp/$job.log"
+tail -n 1 "/tmp/$job.log" >"/tmp/$job.json"  # the lines before it are from stderr
 python3 benchmarks/record.py --manual-repairs 0 <"/tmp/$job.json"
 git add benchmarks/results/
 ```

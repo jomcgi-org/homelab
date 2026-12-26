@@ -240,6 +240,7 @@ defmodule Mesh.Frontend.Room do
   end
 
   def handle_info({:mesh_route_update, _}, state), do: {:noreply, state}
+  def handle_info({:mesh_route_changed, _}, state), do: {:noreply, state}
 
   def handle_info({:mesh_tombstone, deny}, state) do
     state =
