@@ -7,11 +7,6 @@
 .blog h3 {
   margin-block: 1.5rem 1rem;
 }
-.blog h1,
-.blog h2,
-.blog h3 {
-  font-family: var(--font-family-heading);
-}
 .blog p {
   line-height: 1.65;
   margin-block: 1rem;
@@ -165,4 +160,27 @@
   border: 1px solid var(--color-border-emphasized);
   border-left-width: 4px;
   border-radius: var(--radius-element);
+}
+
+/* On a phone a link that stands alone, and the fold of a prompt, take a tap in
+ * a box of 44px. The negative margin keeps the title in its place. */
+@media (max-width: 40rem) {
+  .blog > nav a,
+  .blog > section > a,
+  .blog .disclosure-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+  .blog > nav > a {
+    margin-block: -0.5rem;
+  }
+  .blog article h2 a {
+    padding-block: 0.5rem;
+  }
+}
+/* A range of numbers stays on one line (blog-content.mjs). */
+.blog-range {
+  white-space: nowrap;
 }

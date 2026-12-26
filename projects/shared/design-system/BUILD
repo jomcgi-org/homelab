@@ -56,6 +56,13 @@ js_library(
     ],
 )
 
+# The font stacks that a site copies into its own package.
+js_library(
+    name = "site_fonts",
+    srcs = ["seed.json"],
+    visibility = ["//projects/jomcgi-site/web:__pkg__"],
+)
+
 # The colour pairs that an Astryx theme copies into its own package.
 js_library(
     name = "theme_pairs",

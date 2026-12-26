@@ -108,6 +108,13 @@ function externalizeStyles(html) {
     },
   );
 }
+/** Marks each range of numbers in the text, so a line does not end in one. */
+const keepRanges = (html) =>
+  html.replace(
+    /<(svg|pre|code)\b[\s\S]*?<\/\1>|<[^>]*>|\d[\d.,]*–\d+(?:[.,]\d+)*/g,
+    (part) =>
+      part[0] === "<" ? part : `<span class="blog-range">${part}</span>`,
+  );
 let rendered;
 async function posts() {
   if (rendered) return rendered;
@@ -124,7 +131,7 @@ async function posts() {
     });
     const body = splitFigures(html)
       .map((part) =>
-        part.ix ? (figures[part.ix] ?? part.fallback) : part.html,
+        part.ix ? (figures[part.ix] ?? part.fallback) : keepRanges(part.html),
       )
       .join("")
       .replace(

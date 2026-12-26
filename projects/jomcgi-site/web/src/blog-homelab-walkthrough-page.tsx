@@ -307,7 +307,7 @@ export function PostHomelabWalkthroughPage() {
                 <Tags tags={post.tags} />
               </div>
               <h1 id="walkthrough-title">{post.title}</h1>
-              <p className="wt-hero-lede">{post.summary}</p>
+              <p className="wt-hero-lede commentary">{post.summary}</p>
             </header>
 
             <div className="wt-pillars">
@@ -473,7 +473,7 @@ export function PostHomelabWalkthroughPage() {
                             y={node.y}
                             width={node.w}
                             height={node.h}
-                            rx={8}
+                            rx={2}
                             className="wt-node-rect"
                           />
                           <text

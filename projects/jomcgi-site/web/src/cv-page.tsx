@@ -51,7 +51,9 @@ export function CvPage() {
         <header className="site-hero cv-head">
           <Text type="body">Curriculum Vitae · {contact.location}</Text>
           <Heading level={1}>{name}</Heading>
-          <Text type="body">{tagline}</Text>
+          <Text type="body" className="commentary">
+            {tagline}
+          </Text>
           <ul className="cv-contact">
             <li>
               <a href={`mailto:${contact.email}`}>{contact.email}</a>

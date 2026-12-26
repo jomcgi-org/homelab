@@ -50,6 +50,40 @@ await withSiteBrowser(
             }));
             assert.deepEqual(page_.missing, [], `${label}: index anchors`);
           }
+          if (entry === "scotland.html") {
+            // A page with a title, running text and code. The browser of this
+            // test stops each request to another host, so a font that loads
+            // here comes from this site.
+            const fonts = await page.evaluate(async () => {
+              await document.fonts.ready;
+              const loaded = [...document.fonts]
+                .filter(({ status }) => status === "loaded")
+                .map(({ family }) => family.replaceAll('"', ""));
+              return ["h1", ".scotland-spec dd", "code"].map((selector) => {
+                const { fontFamily, fontStyle, fontWeight } = getComputedStyle(
+                  document.querySelector(selector),
+                );
+                const family = fontFamily.split(",")[0].replaceAll('"', "");
+                return {
+                  family,
+                  loaded:
+                    loaded.includes(family) &&
+                    document.fonts.check(
+                      `${fontStyle} ${fontWeight} 16px "${family}"`,
+                    ),
+                };
+              });
+            });
+            assert.deepEqual(
+              fonts,
+              [
+                { family: "Source Serif 4", loaded: true },
+                { family: "Source Sans 3", loaded: true },
+                { family: "JetBrains Mono", loaded: true },
+              ],
+              `${label}: fonts of the title, the body and code`,
+            );
+          }
           console.log(`PASS ${label}: axe, contrast, CSP, hydration`);
         }
       }

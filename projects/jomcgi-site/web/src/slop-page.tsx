@@ -10,7 +10,7 @@ export function SlopPage() {
         <Heading level={1}>Slop</Heading>
         <Text type="body">/ Drafts</Text>
         <Heading level={2}>Pages here are drafts.</Heading>
-        <Text type="body">
+        <Text type="body" className="commentary">
           They are hosted but not listed, and their wording is still moving.
         </Text>
       </VStack>

@@ -9,10 +9,10 @@ import "@astryxdesign/charts/charts.css";
 import type { ChartPoint } from "./DashboardChart";
 
 const maximumBarWidth = 48;
-/** The widths in px of a value's characters and of the gap between values.
+/** The widths in px of a value's characters, rounded up, and of the gap between values.
  * dashboard-chart.css sets the size and weight. */
-const digitWidth = 9;
-const otherWidths: Record<string, number> = { ".": 4, ",": 4, "%": 14 };
+const digitWidth = 8;
+const otherWidths: Record<string, number> = { ".": 4, ",": 4, "%": 12 };
 const valueGap = 2;
 const textWidth = (text: string) =>
   [...text].reduce((sum, char) => sum + (otherWidths[char] ?? digitWidth), 0);
