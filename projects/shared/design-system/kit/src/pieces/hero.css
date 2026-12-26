@@ -1,5 +1,6 @@
 /* Hero: header.hero > p.kicker (.kicker-name, .kicker-rev), h1, p.lede,
-   dl.meta > div > dt, dd. The h1 is a claim with its numbers. */
+   dl.meta > div > dt, dd. The h1 is a claim with its numbers. An em
+   in it holds the key numbers. */
 /* The look that a page with base.css gives these elements too. */
 :where(.hero) {
   overflow-wrap: break-word;
@@ -12,6 +13,10 @@
 }
 :where(.kicker, .lede, .meta dd) {
   text-wrap: pretty;
+}
+:where(.hero h1 em) {
+  font-style: normal;
+  font-weight: 600;
 }
 :where(.hero a) {
   color: inherit;

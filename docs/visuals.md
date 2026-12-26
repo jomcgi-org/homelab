@@ -135,7 +135,7 @@ Focal plus ink is the normal case. Add Comparison and Third only when the claim 
 
 Survey has three marks of its own:
 
-- **Marker.** The key numbers of the claim stand on `highlight`, a wash of the focal hue.
+- **Marker.** A stroke of the focal hue stands under the key numbers of a claim, in the lower half of the line: 24% of the focal hue over the surface by day, and 30% by night.
 - **Overprint.** Two series that share a column print at full strength. The shared part takes `overprint`, the hue between the two and darker than both. It is never the colour of a series.
 - **Project colourway.** Each project can take a listed colourway as the colour of its map sheet.
 
