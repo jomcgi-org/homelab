@@ -569,7 +569,12 @@ project page says what its two counts mean; the up arrow at the first row
 of Work does not scroll the page. A waiting page shows a key only in the
 form of an issue key, and the name of a project only when the code has it.
 Each other address waits with the word of its kind. Pull request: #11057,
-checks green, in the merge queue since 14:53 UTC on 2026-12-26. A comment of the generated
+merged at 17:54 UTC on 2026-12-26 and live on `next.jomcgi.dev` with site
+chart 0.453.3 since 18:12 UTC. A measure of each frame of a load at 390 px
+found that the head of a page keeps its place when the data arrives. One
+move is left, and it is older than this change: each address gets the first
+HTML of the Overview, so the head of Work, of a project and of an issue
+moves one time when the script starts (HOME-2769). A comment of the generated
 palette file still names the two removed colours: a small debt of the kit.
 
 **Three more cases that passed by their speed.** The check of #11028 failed
@@ -849,7 +854,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Tracker:** HOME-2745, with S54 on one branch, `t3/site-blog-fit`, because both change the same files. The builder of the leaderboard started on 2026-12-26 at 10:17 UTC, on the head of the rows branch.
 - **Rulings:** a post is a `Row` of the package: its tag is the date, its title the title, and its facts the one sentence. The filter shows when at least three tags each have two posts or more, and fewer than all posts.
 - **Built:** with S54, as five commits on the branch `t3/site-blog-fit`, on the rows branch of S49. Hosted tests of the site: 48 of 48 pass. The first screen of a phone has the three titles. On a wide page the summary first stood in the 13rem column of a row, far from its title, so the index is at most 44rem wide and a row keeps its phone form on each width. A limit stays: the wide form of a row starts at a fixed 760 px, and 44rem follows the font size of the browser, so at a root size of 20 px the summary goes back to the small column. The same holds for the list of `/homelab`. The repair belongs to the row of the package.
-- **Pull request:** #11053, a draft of five commits on `main` after #11043, since 13:34 UTC on 2026-12-26. The replay onto `main` kept each patch equal. Its first check passed at 13:49 UTC. It is in the merge queue since 14:53 UTC.
+- **Pull request:** #11053, a draft of five commits on `main` after #11043, since 13:34 UTC on 2026-12-26. The replay onto `main` kept each patch equal. Its first check passed at 13:49 UTC. It merged at 17:53 UTC and is live on `next.jomcgi.dev` with site chart 0.453.3 since 18:12 UTC: the index is a list of three posts, and a post starts with its hero.
 
 #### S54. Give a post its hero, its measure and its foot
 - **Problem:** A post starts with a small date and ends with nothing. A reader from another site has no way on.
@@ -868,7 +873,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** The frame `ix/Fig.svelte`, the nine figures, their data files with a `claim()` each, `blog-content.mjs`, and S17 for the Haynes figure. Ship it in two parts: first the frame, the text size and the colours, then the draw and the answer.
 - **Done when:** a test calculates each claim from its data; no `/blog/125b-on-a-4090` line is left in `house-faults.json`; at most three hues, and none is a status colour; each of the nine figures has its table from the markdown; picture check.
 - **Depends on:** S51 for the second part, S54. **Size:** large. **Takes over:** S17. **Gated:** none.
-- **First part built:** HOME-2751, five commits on the branch `t3/site-post-figures-floor`, on the head of the blog branch. It gives the page the text floor, the touch height and the house colours, and it removes capitals that CSS makes. A chart draws its marks in an SVG that stretches and its labels are HTML, so a label is 14 px at each width. The subject of a title has the focal hue; three figures compare two named series and have the comparison hue too; each other mark is ink or the context grey. The memory marks of the first figure are ink, so one memory tier has one colour in the post. A hollow bar replaces each hatched bar. The drawing of one layer and the incident graph scroll sideways on a phone, each in a frame with a label that takes the focus. The list of house faults has 94 lines, down from 294: each of the 200 lines of this page went. The first commit holds the words of each figure, the key and both recordings, and later commits change none of them. Hosted tests: 66 of 66 pass. The design lead looked at the pictures at 390 and 1360 px, light and dark, and accepts the part. Not verified: a real phone, Safari, a screen reader. Left for the second part: the recording of the EmberVM post, and the drawing guide of the posts, which still asks for 11 px labels. The blog pull request merged at 17:53 UTC on 2026-12-26. The five commits then moved onto `main` with equal patches (head `23273e22c9`), and #11065 is a draft since 17:55 UTC. Rulings of the design lead: no word of the post, a figure, a key or a recording changes, and a label that is too wide wraps; the focal hue is for the thing that the title names, a second hue only when the title compares two named series, and no third hue and no pattern; a test holds the words of each figure, and it is committed before the first change. The claim, the source line, the tables, the draw and the answer wait for Joe's choice 5 of HOME-2734 and for S51.
+- **First part built:** HOME-2751, five commits on the branch `t3/site-post-figures-floor`, on the head of the blog branch. It gives the page the text floor, the touch height and the house colours, and it removes capitals that CSS makes. A chart draws its marks in an SVG that stretches and its labels are HTML, so a label is 14 px at each width. The subject of a title has the focal hue; three figures compare two named series and have the comparison hue too; each other mark is ink or the context grey. The memory marks of the first figure are ink, so one memory tier has one colour in the post. A hollow bar replaces each hatched bar. The drawing of one layer and the incident graph scroll sideways on a phone, each in a frame with a label that takes the focus. The list of house faults has 94 lines, down from 294: each of the 200 lines of this page went. The first commit holds the words of each figure, the key and both recordings, and later commits change none of them. Hosted tests: 66 of 66 pass. The design lead looked at the pictures at 390 and 1360 px, light and dark, and accepts the part. Not verified: a real phone, Safari, a screen reader. Left for the second part: the recording of the EmberVM post, and the drawing guide of the posts, which still asks for 11 px labels. The blog pull request merged at 17:53 UTC on 2026-12-26. The five commits then moved onto `main` with equal patches (head `23273e22c9`), and #11065 opened at 17:55 UTC. Its check passed, and it is in the merge queue since 18:25 UTC. Rulings of the design lead: no word of the post, a figure, a key or a recording changes, and a label that is too wide wraps; the focal hue is for the thing that the title names, a second hue only when the title compares two named series, and no third hue and no pattern; a test holds the words of each figure, and it is committed before the first change. The claim, the source line, the tables, the draw and the answer wait for Joe's choice 5 of HOME-2734 and for S51.
 
 #### S56. Tell the walkthrough as one page
 - **Problem:** The deck breaks Back and Page Down, and the post does not say that its factory is gone.
@@ -1580,15 +1585,32 @@ delivery owner read the whole change and each test. Limits that stay: a
 copied link of a name works for the first 100 names, and nothing moves at
 the row after Back, because the kit has no such move.
 
-S72, S73 and S74 started at about 17:58 UTC as three commits on the same
-branch. Rulings of that brief: a memory saved on request has the words
-"Saved on request" in the tag place of its row of Days; no row shows the id
-of a document; the question tab has `view=question` in the address, and
-Back and Forward send no question; the admin line on the scope says only
-what the tool reads and what a turn in an open channel reads; the words
-"the best first" need a proof in the repository; a row of the root page has
-no mark element; the row of the viewer in the Drift table of
-`docs/visuals.md` says what still differs and stays until the fonts load.
+S72, S73 and S74 are built: three commits on the same branch, head
+`0c0873d798`, hosted tests 4 of 4. A row of Days or Names is a link with an
+address of its own, and a press with a modifier key belongs to the browser.
+A row of Days says when, where and how many, and shows no id of a document.
+A memory saved on request has the words "Saved on request" in the tag place.
+A row of Names also says when the name was last seen. "Try a question" is
+the last tab, with `view=question` in the address. It has a field of its
+own, a line on its scope and rows with their place in the answer. Only Run
+and Enter send a question, and both are off for the seconds of the limit.
+Back and Forward show the field and the last answer from the memory of the
+page, and a reload shows none. No address and no entry of the history has a
+question. An empty search can go to the tool as a question, and no request
+goes then. The field of each list says what it finds, and Escape clears it.
+The admin line on the scope says only what the tool reads and what a turn in
+an open channel reads. The words "the best first" are not on the page,
+because no file proves the order of an answer. The root page is a list in
+the frame of a server page: it asks for two files, and its rows have no
+mark. The row of the viewer in the Drift table of `docs/visuals.md` now
+names only the fonts. The delivery owner read each commit and each test, and
+looked at the pictures at 320, 390 and 1360 px. No assertion went: the page
+test has 65 cases, up from 46. Decisions of the builder that hold: a row of
+an answer opens Memories with no older filter; the tabs of a narrow page
+wrap to a second line; the sheet mark goes under 360 px; the answer has no
+heading. Limits that stay: long facts break over two lines in the column of
+the kit (the root page, a day from the channel history, a row of an
+answer), which is for S77; a row of the root page has no mark before S76.
 
 | Entry | Work | Size |
 | --- | --- | --- |
@@ -1603,7 +1625,7 @@ no mark element; the row of the viewer in the Drift table of
 | S74 | The root page as a list (HOME-2768). The row of the viewer leaves the Drift table of `docs/visuals.md`. A row has no mark before S76 | Small |
 | S75 | The store filters one channel of the scope. Security review | Small |
 | S76 | Survey fonts, and a mark for the root page, by exact paths at the edge. Only after a look at the live page. Security review | Small |
-| S77 | The kit gets the forms that the console proved, and the viewer names them in its block (HOME-2763): the four of ruling 2, a view under a tab with no second heading, and a day as the tag of a row. After S73 | Small |
+| S77 | The kit gets the forms that the console proved, and the viewer names them in its block (HOME-2763): the four of ruling 2, a view under a tab with no second heading, a day as the tag of a row, tabs that wrap on a narrow page, a line with its state and no heading, and room for long facts. After S73 | Small |
 
 **What no entry changes:** which servers exist, who reads which server, the
 admin paths, what a member sees, the rule "no list of open channels, no page",
