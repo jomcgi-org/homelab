@@ -215,6 +215,24 @@ const chapters = [
   ["quality", "Quality"],
 ] as const;
 
+const kicker = { name: "Factory", note: "Metrics" };
+/** The page before its data: its name in the place of its claim. */
+export const MetricsPending = ({ children }: { children?: ReactNode }) => (
+  <div className="metrics" data-title="Metrics">
+    <Page sheet="M">
+      <Hero
+        kicker={kicker}
+        title="Metrics"
+        lede={null}
+        facts={[
+          { name: "Data to", value: "Loading" },
+          { name: "Period", value: "Loading" },
+        ]}
+      />
+      {children}
+    </Page>
+  </div>
+);
 export function MetricsPage({
   story,
   snapshot,
@@ -275,7 +293,7 @@ export function MetricsPage({
     <div className="metrics" data-title="Metrics">
       <Page sheet="M" motion="plotted">
         <Hero
-          kicker={{ name: "Factory", note: "Metrics" }}
+          kicker={kicker}
           title={
             <>
               {before}

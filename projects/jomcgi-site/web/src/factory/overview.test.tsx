@@ -4,6 +4,7 @@ import type { Variant } from "../../factory-variants.mjs";
 import { FactoryPage } from "../factory-page";
 import { formatDate } from "./data";
 import { OverviewPending } from "./Overview";
+import { meaning } from "./overview-text";
 import { Pages } from "./Pages";
 import { fixtureSnapshot, mockFiles, overviewSnapshot } from "./test-fixtures";
 import { wayCandidates } from "./way";
@@ -255,6 +256,11 @@ it("tells a project in the form of the overview", async () => {
     /^219 of 313 issues merged from 24 Oct to 12 Dec 2026$/,
   );
   expect(all).not.toMatch(/\bnow\b|\bso far\b|\bhave merged\b/);
+  // What the two counts mean stands one time, under the chart.
+  expect(texts(container.querySelectorAll("figure .source"))).toEqual([
+    `Issues at the end of each day · ${meaning(snapshot.index)}`,
+  ]);
+  expect(all.split("An issue is shipped when")).toHaveLength(2);
   // The number of each outcome, and the way to each list of this project.
   const outcomes = container.querySelector<HTMLElement>("#states")!;
   const numbers = outcomes.closest("section")!.querySelector("dl")!;

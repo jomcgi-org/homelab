@@ -26,6 +26,7 @@ import {
   formatDay,
   formatInstant,
   formatShort,
+  knownProject,
   lookup,
   paths,
   projectName,
@@ -494,6 +495,33 @@ const stateSlugs = new Map<string, State>(
   ]),
 );
 
+/** A project before its data, with its name when this page knows it. */
+export function GoalPending({
+  id,
+  children,
+}: {
+  id: string;
+  children?: ReactNode;
+}) {
+  const known = knownProject(id);
+  const name = known ?? "Project";
+  return (
+    <div data-title={name}>
+      <Trail current={name} />
+      <div className="overview-room">
+        <Page className="overview overview-pending" sheet="P">
+          <Hero
+            kicker={{ name: known ?? "Factory", note: "Project" }}
+            title={name}
+            lede={null}
+            facts={[{ name: "Data", value: "Loading" }]}
+          />
+          {children}
+        </Page>
+      </div>
+    </div>
+  );
+}
 export function GoalPage({
   goal,
   snapshot,
@@ -562,7 +590,11 @@ export function GoalPage({
           <UnreadNotice unread={counts.unread} />
           {scope && (
             <Section id="scope" title="Scope and delivery">
-              <ScopeFigure points={goal.burnUp} scope={scope} />
+              <ScopeFigure
+                points={goal.burnUp}
+                scope={scope}
+                meaning={meaning(entries)}
+              />
             </Section>
           )}
           {counts.total > 0 && (

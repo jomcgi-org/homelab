@@ -967,6 +967,27 @@ export function IssuePage({
   );
 }
 
+/** An issue before its data, with its key or the word of its kind. */
+export const IssuePending = ({
+  title,
+  children,
+}: {
+  title: string;
+  children?: ReactNode;
+}) => (
+  <div className="record-page">
+    <Trail current={title} />
+    {/* The room of the way back and of the issues before and after. */}
+    <div className="context">
+      <div className="context-room" data-waits={children ? "" : undefined} />
+    </div>
+    <header className="factory-lead record-lead">
+      <Heading level={1}>{title}</Heading>
+    </header>
+    {children}
+  </div>
+);
+
 /** An issue the snapshot publishes whose record did not load. The page
  * keeps what the index knows of it, says once what happened and offers
  * another read. The way back to the list stays. */

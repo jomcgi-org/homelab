@@ -117,6 +117,21 @@ function WorkRow({
   );
 }
 
+/** The head of Work. Its number comes with the data. */
+export const WorkHead = ({ active }: { active?: number }) => (
+  <header className="factory-lead page-lead work-lead" data-title="Work">
+    <Heading level={1}>
+      Work in progress
+      {active !== undefined && (
+        <>
+          {" "}
+          <span className="work-active">{active}</span>
+        </>
+      )}
+    </Heading>
+  </header>
+);
+
 /** The work browser: one list of issues at a time, chosen by state, words,
  * project and order. The address holds the choice, so a link, a reload and
  * the Back button all return to the same list. */
@@ -223,11 +238,7 @@ export function WorkPage({
   const value = query.unread ? "unread" : (query.state ?? "all");
   return (
     <>
-      <header className="factory-lead page-lead work-lead" data-title="Work">
-        <Heading level={1}>
-          Work in progress <span className="work-active">{active}</span>
-        </Heading>
-      </header>
+      <WorkHead active={active} />
       {unread > 0 && !query.unread && (
         <LoadNotice>
           {unread === 1

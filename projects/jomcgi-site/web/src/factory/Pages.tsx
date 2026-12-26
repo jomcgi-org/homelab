@@ -4,18 +4,19 @@ import { Link } from "@astryxdesign/core/Link";
 import { ProseLinksProvider } from "../components/Prose";
 import {
   factoryRoute,
+  keyIn,
   lookup,
   paths,
   projectName,
   type Snapshot,
 } from "./data";
-import { IssuePage, IssueUnread, NoRecord } from "./Issue";
+import { IssuePage, IssuePending, IssueUnread, NoRecord } from "./Issue";
 import { factoryLinks, type IssueLink } from "./links";
-import { MetricsPage } from "./Metrics";
-import { GoalPage, StoryPage } from "./Overview";
+import { MetricsPage, MetricsPending } from "./Metrics";
+import { GoalPage, GoalPending, OverviewPending, StoryPage } from "./Overview";
 import { LoadNotice, NotAvailable, Trail } from "./parts";
 import { SessionPage } from "./Session";
-import { WorkPage } from "./Work";
+import { WorkHead, WorkPage } from "./Work";
 
 export { NotAvailable, withheldMessage } from "./parts";
 export { issueSentence } from "./Issue";
@@ -62,6 +63,47 @@ export function Pages({
     </RecordLinks>
   );
 }
+/** A page before its data. It has the frame of its own address, so the head
+ * stands still when the data comes. Any text can stand in an address, so only
+ * the key of an issue and the name of a known project show. */
+export function PagePending({
+  path,
+  children,
+}: {
+  path: string;
+  /** The part that waits. A load that failed has none. */
+  children?: ReactNode;
+}) {
+  const { kind, id } = factoryRoute(path);
+  if (kind === "work")
+    return (
+      <>
+        <WorkHead />
+        {children}
+      </>
+    );
+  if (kind === "metrics") return <MetricsPending>{children}</MetricsPending>;
+  if (kind === "goals") return <GoalPending id={id}>{children}</GoalPending>;
+  if (kind === "issues")
+    return <IssuePending title={keyIn(id) ?? "Issue"}>{children}</IssuePending>;
+  if (kind === "sessions" && id)
+    return (
+      <>
+        <SessionHead />
+        {children}
+      </>
+    );
+  return <OverviewPending>{children}</OverviewPending>;
+}
+/** A session that is known by its address only. */
+const SessionHead = () => (
+  <>
+    <Trail />
+    <header className="factory-lead page-lead">
+      <Heading level={1}>Session</Heading>
+    </header>
+  </>
+);
 function Page({
   snapshot,
   path,
@@ -137,10 +179,7 @@ function Page({
     if (Object.hasOwn(snapshot.manifest.sessions, id))
       return (
         <>
-          <Trail />
-          <header className="factory-lead page-lead">
-            <Heading level={1}>Session</Heading>
-          </header>
+          <SessionHead />
           <LoadNotice>
             This transcript did not load. The snapshot publishes it; the host
             did not answer for its record.

@@ -117,7 +117,7 @@ it("shows the shell while the first snapshot loads, with the factory's views as 
   window.history.replaceState(null, "", "/factory/issues/DEMO-104");
   const { container } = render(<App />);
   expect(
-    screen.getByRole("heading", { level: 1, name: "Factory" }),
+    screen.getByRole("heading", { level: 1, name: "DEMO-104" }),
   ).toBeDefined();
   expect(container.querySelectorAll(".pending div")).toHaveLength(3);
   // The bar marks the view the address belongs to before the data comes.
@@ -130,6 +130,90 @@ it("shows the shell while the first snapshot loads, with the factory's views as 
   expect(container.querySelector(".factory-bar-time")).toBeNull();
   expect(container.querySelector(".unavailable")).toBeNull();
 });
+
+// The title, the words of the frame, and the tab after a load that failed.
+const waiting: [path: string, title: string, words: string, tab?: string][] = [
+  ["/factory/work", "Work in progress", "", "Work"],
+  [
+    "/factory/metrics",
+    "Metrics",
+    "FactoryMetrics|Data toLoading|PeriodLoading",
+  ],
+  ["/factory/goals/home", "Homelab", "HomelabProject|DataLoading"],
+  // Any text can stand in an address, so a page writes only what it knows.
+  ...["quiet-shelf", "constructor", "__proto__", "Send%20money%20now"].map(
+    (id): [string, string, string] => [
+      `/factory/goals/${id}`,
+      "Project",
+      "FactoryProject|DataLoading",
+    ],
+  ),
+  ["/factory/issues/DEMO-104", "DEMO-104", ""],
+  [`/factory/issues/DEMO-${"1".repeat(19)}`, `DEMO-${"1".repeat(19)}`, ""],
+  ...[
+    `DEMO-${"1".repeat(20)}`,
+    "%3Cb%3E",
+    "Send%20money%20now",
+    "DEMO-104%0ASend",
+    "constructor",
+    "%E0%A4%A",
+  ].map((key): [string, string, string] => [
+    `/factory/issues/${key}`,
+    "Issue",
+    "",
+  ]),
+  ["/factory/sessions/demo-build", "Session", ""],
+];
+/** The titles, the words of the frame and the way back of the page. */
+const frame = () => {
+  const content = document.querySelector("#factory-content")!;
+  const texts = (selector: string) =>
+    [...content.querySelectorAll(selector)].map((part) => part.textContent);
+  return {
+    titles: texts("h1"),
+    words: texts("header > p:first-child, header dl > div").join("|"),
+    trail: texts(".trail li"),
+  };
+};
+const frameOf = (path: string, title: string, words: string) => ({
+  titles: [title],
+  words,
+  // The way back names the pages that the address knows.
+  trail: /goals|issues/.test(path)
+    ? ["/Factory", `/${title}`]
+    : path.includes("sessions")
+      ? ["/Factory"]
+      : [],
+});
+it.each(waiting)(
+  "waits at %s in the frame of its own page",
+  (path, title, words) => {
+    mockFiles().mockImplementation(() => new Promise<Response>(() => {}));
+    window.history.replaceState(null, "", path);
+    const { container } = render(<App />);
+    expect(frame()).toEqual(frameOf(path, title, words));
+    expect(document.title).toBe("Factory · jomcgi.dev");
+    expect(
+      [...container.querySelectorAll(".pending")].map(
+        (part) => part.textContent,
+      ),
+    ).toEqual([""]);
+    // The words of the overview are on no other page.
+    expect(container.textContent).not.toContain("software factory");
+  },
+);
+
+it.each(waiting)(
+  "keeps that frame at %s after a load that failed",
+  async (path, title, words, tab = title) => {
+    mockFiles(new Map());
+    window.history.replaceState(null, "", path);
+    render(<App />);
+    await screen.findByText(/Trying again/);
+    expect(frame()).toEqual(frameOf(path, title, words));
+    expect(document.title).toBe(`${tab} · Factory · jomcgi.dev`);
+  },
+);
 
 it("says after five seconds that the first snapshot still loads", () => {
   mockFiles().mockImplementation(() => new Promise<Response>(() => {}));
@@ -197,7 +281,7 @@ it("shows an initial manifest failure and keeps the factory's views reachable", 
     "Latest snapshot not available. Trying again.",
   );
   expect(
-    screen.getByRole("heading", { level: 1, name: "Factory" }),
+    screen.getByRole("heading", { level: 1, name: "Project" }),
   ).toBeDefined();
   expect(
     screen.getByRole("link", { name: "Overview" }).getAttribute("href"),
@@ -647,6 +731,35 @@ it("keeps the publisher's late notice during the transition", async () => {
   window.history.replaceState(null, "", "/factory/metrics");
   render(<App />);
   expect(await screen.findByText(notice)).toBeDefined();
+});
+
+const chartNotices = [
+  "The review, speed and token charts count only the factory's own coders. Their newest data is from 12 December 2026.",
+  "The review and speed charts and the tokens of each merged issue count only the factory's own coders. Their newest data is from 15 December 2026. The cache hit rate and the tokens by model also count T3 Code sessions on a workstation, to 24 December 2026.",
+];
+const otherNotice = "The data of this page ends on 12 December 2026.";
+it.each([
+  ["/factory/work", false],
+  ["/factory/goals/reading-list", false],
+  ["/factory/issues/DEMO-100", true],
+])("shows a notice about the charts at %s: %s", async (path, shows) => {
+  for (const notice of [...chartNotices, otherNotice]) {
+    mockFiles(variantFiles("mixed", (story) => ({ ...story, notice })));
+    window.history.replaceState(null, "", path);
+    const { container, unmount } = render(<App />);
+    await waitFor(() =>
+      expect(container.querySelector(".factory-bar-time")).not.toBeNull(),
+    );
+    const found = screen.queryByText(notice);
+    expect(found !== null, notice).toBe(shows || notice === otherNotice);
+    // It comes with the data, so it stands under all that the page has.
+    if (found) {
+      const content = container.querySelector("#factory-content")!;
+      expect(content.lastElementChild).toBe(found);
+      expect(found.previousElementSibling).not.toBeNull();
+    }
+    unmount();
+  }
 });
 
 it("hides the publisher's T3 chart notice on Metrics during the transition", async () => {
