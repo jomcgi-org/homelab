@@ -18,11 +18,13 @@ def public_frontmatter(
     date: str = "2026-01-15",
     summary: str = "One sentence.",
     tags: str | None = None,
+    mark: str | None = None,
 ) -> str:
     tag_line = f"tags: {tags}\n" if tags is not None else ""
+    mark_line = f"mark: {mark}\n" if mark is not None else ""
     return (
         f"title: \"{title}\"\ndate: {date}\nsummary: '{summary}'\n"
-        f"{tag_line}public: true\n"
+        f"{tag_line}{mark_line}public: true\n"
     )
 
 
@@ -238,6 +240,43 @@ def test_invalid_tags_raise(tmp_path: Path, tags: str, message: str):
         tmp_path,
         "2026-01-15-example.md",
         public_frontmatter(tags=tags),
+    )
+
+    with pytest.raises(ValueError, match=message) as exc_info:
+        build_manifest(tmp_path, [path])
+
+    assert str(exc_info.value).startswith(path)
+
+
+def test_mark_is_a_list_of_the_parts_of_the_title(tmp_path: Path):
+    path = write_post(
+        tmp_path,
+        "2026-01-15-example.md",
+        public_frontmatter(title="Serve 134 GB with 24 GB", mark="134 GB,  24 GB"),
+    )
+
+    assert build_manifest(tmp_path, [path])[0]["mark"] == ["134 GB", "24 GB"]
+
+
+@pytest.mark.parametrize(
+    ("mark", "message"),
+    [
+        ("134 GB,", "empty part"),
+        ("134 GB,,24 GB", "empty part"),
+        ("Serve, 134 GB, 24 GB", "one or two parts"),
+        ("true", "comma-separated string"),
+        ("99 GB", "exactly once"),
+        ("GB", "exactly once"),
+        ("134 GB, 134 GB", "overlap"),
+        ("134 GB, GB with", "overlap"),
+        ("GB with, 134 GB", "overlap"),
+    ],
+)
+def test_invalid_mark_raises(tmp_path: Path, mark: str, message: str):
+    path = write_post(
+        tmp_path,
+        "2026-01-15-example.md",
+        public_frontmatter(title="Serve 134 GB with 24 GB", mark=mark),
     )
 
     with pytest.raises(ValueError, match=message) as exc_info:

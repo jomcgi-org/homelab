@@ -186,6 +186,33 @@ def _parse_tags(metadata: dict[str, object]) -> list[str]:
     return tags
 
 
+def _parse_mark(metadata: dict[str, object]) -> list[str] | None:
+    """Return the parts of the title that get the marker, or None for none."""
+    if "mark" not in metadata:
+        return None
+    raw = metadata["mark"]
+    if not isinstance(raw, str):
+        raise ValueError("mark must be a comma-separated string")
+    parts = [part.strip() for part in raw.split(",")]
+    if not all(parts):
+        raise ValueError("mark may not contain an empty part")
+    if len(parts) > 2:
+        raise ValueError("mark must contain one or two parts")
+
+    title = str(metadata["title"])
+    spans: list[tuple[int, int]] = []
+    for part in parts:
+        start = title.find(part)
+        # A second start can be inside the first one, which str.count ignores.
+        if start < 0 or title.find(part, start + 1) >= 0:
+            raise ValueError(f"mark part '{part}' must be in the title exactly once")
+        spans.append((start, start + len(part)))
+    spans.sort()
+    if any(end > start for (_, end), (start, _) in zip(spans, spans[1:])):
+        raise ValueError("mark parts may not overlap in the title")
+    return parts
+
+
 def _local_name(name: str) -> str:
     return name.rsplit("}", 1)[-1]
 
@@ -306,6 +333,7 @@ def build_manifest(
                 continue
             _validate_public_post(rel_path, metadata)
             tags = _parse_tags(metadata)
+            mark = _parse_mark(metadata)
         except ValueError as exc:
             raise ValueError(f"{rel_path}: {exc}") from exc
         check_public_content(rel_path, body)
@@ -326,6 +354,8 @@ def build_manifest(
             "tags": tags,
             "content": body.replace("\x00", ""),
         }
+        if mark:
+            entry["mark"] = mark
         if figures:
             entry["figures"] = figures
         entries.append(entry)

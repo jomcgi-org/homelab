@@ -12,6 +12,9 @@ Each post must follow these conventions:
 - `tags` is optional. Its value is a comma-separated string of one to six
   unique tags. Tags are lowercased, may contain lowercase letters, numbers, and
   hyphens, and may be at most 24 characters. Empty items are invalid.
+- `mark` is optional. Its value is a comma-separated string of one or two parts
+  of the title, which get the marker on the post page. Each part must be in the
+  title exactly once, and two parts may not overlap.
 - A `public` key, if present, must be the literal `public: true` or
   `public: false`, with no quotes and no indentation. Anything else is an error.
 - Only posts with `public: true` are included in the manifest.
