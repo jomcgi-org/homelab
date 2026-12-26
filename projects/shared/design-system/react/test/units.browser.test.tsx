@@ -594,8 +594,18 @@ test("the link opens in the page, and a modifier key goes to the address", async
   await link.press("Enter");
   await link.press(" ");
   await page.locator(".chart-plot").focus();
+  // Enter in the plot is the whole press. A keypress after it would press the
+  // control that has the focus when the item is open.
+  await page.evaluate(() =>
+    addEventListener("keypress", () =>
+      document.body.setAttribute("data-typed", ""),
+    ),
+  );
   await page.keyboard.press("Enter");
   expect(await count()).toBe(4);
+  expect(
+    await page.evaluate(() => document.body.hasAttribute("data-typed")),
+  ).toBe(false);
   expect(await hash()).toBe("");
   for (const press of [
     { modifiers: ["Control" as const] },

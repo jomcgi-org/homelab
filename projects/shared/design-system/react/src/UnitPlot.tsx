@@ -411,7 +411,13 @@ function Chart({
   const onKeyDown = (event: KeyboardEvent) => {
     if ((event.target as Element).closest("button")) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.key === "Enter") link.current?.click();
+    if (event.key === "Enter" && link.current) {
+      // The press ends here. A keypress after it would press the control that
+      // has the focus then, such as the back control of a sheet that the link
+      // opened.
+      event.preventDefault();
+      link.current.click();
+    }
     const i = stepOf(grid, items.length, event.key, now?.i);
     if (i === undefined) return;
     event.preventDefault();
