@@ -1090,16 +1090,24 @@ old house version, emoji, or its own colours in CSS, attributes, Mermaid style
 lines or chart specs. A page of `house-3` has no place for a colour, so seven
 rules take the place of the colour rules (`artifacts/kit_lint.go`):
 
-- a tag of a house file that is not exact: no host in the address, or an
-  `integrity` or `crossorigin` that is not the one of the template. The house
-  `link` has no other attribute, its `rel` is `stylesheet`, and it is not in a
-  `template` or after a `select`. Each other `link` is a fault too;
+- a tag of a house file that is not exact, or another `link`. These rules hold for
+  the house `link` and the house script:
+  - the address is the host and the path, with no query, no fragment, no white
+    space around it and no character reference in it;
+  - `integrity` and `crossorigin` are those of the template. These two attributes
+    and the address each come one time;
+  - the `link` has only `rel`, `href`, `integrity` and `crossorigin`. The script
+    has only `src`, `integrity`, `crossorigin` and `defer`, and can omit `defer`;
+  - the tag is not in a `template`. It is also not after a `template` when a tag
+    before it is in a wrong order;
+  - the `rel` of the `link` is `stylesheet`, and the `link` is not after a
+    `select`;
 - its own style: another stylesheet, one of the elements `basefont`, `big`,
   `blink`, `center`, `font`, `marquee`, `math`, `strike`, `style`, `svg` and `tt`,
   or one of the attributes `align`, `background`, `bgcolor`, `border`,
   `cellpadding`, `cellspacing`, `color`, `face`, `hspace`, `nowrap`, `style`,
-  `valign` and `vspace`. A part of a table, an `hr` and a `pre` have no `width`
-  and no `height`;
+  `valign` and `vspace`. The elements `col`, `colgroup`, `hr`, `pre`, `table`,
+  `td`, `th` and `tr` have no `width` and no `height`;
 - its own script, or a tag that no kit page uses:
   - a script, text in the house script, or a `javascript:` address;
   - an attribute that starts with `on`, `shadowroot` or `attribution`, or
