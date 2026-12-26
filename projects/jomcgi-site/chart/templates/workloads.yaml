@@ -17,7 +17,11 @@ earlier sync could stay live while site-check is off (routes off below). */}}
 {{- if not (kindIs "bool" .Values.edge.serveRoutes) }}
 {{- fail "edge.serveRoutes must be true or false" }}
 {{- end }}
+{{- $host := ternary "next.jomcgi.dev" "jomcgi.dev" (eq .Values.stage "dev") }}
 {{- $deploy := index .Values.workloads "jomcgi-site-deploy" }}
+{{- /* The snapshot reads the Factory data that the stage's site has now when
+new data does not fit the build (HOME-2714). The refresh CronJob copies this. */}}
+{{- $_ := set $deploy.network "egress" (append $deploy.network.egress (dict "peer" "stage-site" "fqdn" $host "port" 443)) }}
 {{- range $deploy.env }}
 {{- if has .name (list "STAGE" "MODE" "RELEASE" "DEV_VERSION_DEPLOY") }}
 {{- fail (printf "the deploy Job's %s comes from the chart; do not set it in env" .name) }}
@@ -33,7 +37,8 @@ earlier sync could stay live while site-check is off (routes off below). */}}
 {{- if .Values.refresh.enabled }}
 {{- $refresh := deepCopy $deploy }}
 {{- $_ := unset $refresh "hook" }}
-{{- $_ := unset $refresh "backoffLimit" }}
+{{- /* The next run of the schedule is the retry. */}}
+{{- $_ := set $refresh "backoffLimit" 0 }}
 {{- $_ := set $refresh "kind" "CronJob" }}
 {{- $_ := set $refresh "schedule" .Values.refresh.schedule }}
 {{- $_ := set $refresh "concurrencyPolicy" "Forbid" }}
@@ -48,7 +53,6 @@ earlier sync could stay live while site-check is off (routes off below). */}}
 {{- fail "site-check egress comes from .Values.stage; do not set egress" }}
 {{- end }}
 {{- $_ := set $check "args" (list .Values.stage) }}
-{{- $host := ternary "next.jomcgi.dev" "jomcgi.dev" (eq .Values.stage "dev") }}
 {{- $_ := set $check.network "egress" (list (dict "peer" "stage-site" "fqdn" $host "port" 443) (dict "peer" "map-tiles" "fqdn" "tiles.openfreemap.org" "port" 443) (dict "peer" "trip-photos" "fqdn" "factory-data.jomcgi.dev" "port" 443)) }}
 {{- if .Values.edge.enabled }}
 {{- if ne .Values.stage "prod" }}

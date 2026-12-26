@@ -14,6 +14,12 @@ js_library(
 )
 
 js_library(
+    name = "broken_rule",
+    srcs = ["broken-rule.mjs"],
+    deps = ["//projects/factory-storyboard:web_schema"],
+)
+
+js_library(
     name = "stars_summary",
     srcs = [
         "stars-summary.d.mts",
@@ -33,6 +39,7 @@ js_library(
     ],
     visibility = ["//projects/jomcgi-site/web:__pkg__"],
     deps = [
+        ":broken_rule",
         ":hikes_freshness",
         ":stars_summary",
         ":trip_snapshot",
@@ -52,6 +59,7 @@ js_library(
         "//projects/jomcgi-site/web:__pkg__",
     ],
     deps = [
+        ":broken_rule",
         ":hikes_freshness",
         ":stars_summary",
         ":trip_snapshot",
@@ -67,6 +75,7 @@ js_binary(
         "snapshot.mjs",
         "sources.json",
         "trips.mjs",
+        ":broken_rule",
         ":hikes_freshness",
         ":stars_summary",
         "//projects/factory-storyboard:web_schema",
@@ -87,10 +96,24 @@ js_test(
         "snapshot.mjs",
         "sources.json",
         "trips.mjs",
+        ":broken_rule",
         ":stars_summary",
         "//projects/factory-storyboard:web_schema",
     ],
     entry_point = "snapshot.test.mjs",
+)
+
+# Runs the job's entry point against a stub network.
+js_test(
+    name = "keep_last_story_test",
+    data = [
+        "fence.mjs",
+        "main.mjs",
+        ":broken_rule",
+        ":snapshot_inputs",
+        "//projects/factory-storyboard:web_schema",
+    ],
+    entry_point = "keep-last-story.test.mjs",
 )
 
 js_test(
@@ -98,6 +121,7 @@ js_test(
     data = [
         "hikes-page.mjs",
         "snapshot.mjs",
+        ":broken_rule",
         ":hikes_freshness",
         ":stars_summary",
         ":trip_snapshot",

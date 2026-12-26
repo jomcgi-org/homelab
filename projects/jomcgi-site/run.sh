@@ -17,6 +17,13 @@
 #   (the sync replaced the CronJob's spec), so the hook always deploys last.
 #   It then confirms its release is live, or fails so Argo CD retries.
 #
+# Factory story. When new Factory data does not fit the schema of this build,
+# the snapshot step decides if the copy keeps the Factory data that the site has
+# now (README.md "Kept Factory story"), and exits with MISFIT. The run deploys
+# that copy, with the new data of the other sections. A refresh then fails, so
+# that a person sees it. A sync ends as usual, because a failed sync stops the
+# edge Job and site-check (HOME-2714).
+#
 # Env: STAGE (dev|prod), MODE (sync|refresh), RELEASE, R2_ACCESS_KEY_ID,
 # R2_SECRET_ACCESS_KEY, CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID.
 # The *_BIN, SITE_SRC/SITE_DIR, REFRESH_BUDGET, SYNC_WINDOW, FENCE_INTERVAL,
@@ -35,10 +42,12 @@ FENCE_TIMEOUT="${FENCE_TIMEOUT:-30}"
 # that ignores SIGTERM still ends; the hard bound of a refresh is
 # REFRESH_BUDGET + KILL_GRACE.
 KILL_GRACE="${KILL_GRACE:-5}"
+# The exit code of data/main.mjs for a complete copy with a misfit.
+MISFIT=20
 
 case "${STAGE:-}" in
-dev) export WORKER=jomcgi-site-dev ;;
-prod) export WORKER=jomcgi-site ;;
+dev) export WORKER=jomcgi-site-dev SITE_ORIGIN=https://next.jomcgi.dev ;;
+prod) export WORKER=jomcgi-site SITE_ORIGIN=https://jomcgi.dev ;;
 *)
 	echo "STAGE must be dev or prod, not '${STAGE:-}'" >&2
 	exit 2
@@ -137,7 +146,11 @@ fi
 
 step rm -rf "$SITE_DIR"
 step cp -R "$SITE_SRC" "$SITE_DIR"
-step "$SNAPSHOT_BIN" "$SITE_DIR/web/dist/data"
+snapshot=0
+step "$SNAPSHOT_BIN" "$SITE_DIR/web/dist/data" || snapshot=$?
+if ((snapshot != 0 && snapshot != MISFIT)); then
+	exit "$snapshot"
+fi
 
 if [[ "$MODE" == refresh ]]; then
 	refresh_gate "before the deploy"
@@ -171,4 +184,9 @@ if [[ "$MODE" == sync ]]; then
 		exit 1
 	fi
 	echo "confirmed: $RELEASE is live"
+fi
+
+if [[ "$MODE" == refresh ]] && ((snapshot == MISFIT)); then
+	echo "refresh failed after its deploy: new Factory data does not fit this build" >&2
+	exit "$MISFIT"
 fi

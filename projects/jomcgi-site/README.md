@@ -48,12 +48,15 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
 - **Rollback.** Lower `targetRevision` in `deploy/application-prod.yaml` to a
   chart that prod served before, and change nothing else. The deploy Job
   publishes the older Worker, then the edge Job applies the older routes. A
-  section that the older Worker lacks answers 404. The Factory publisher
-  writes the issue index and the token measures. Chart 0.275.13 is the lowest
-  one confirmed to read both. On a chart that cannot read them, the Overview
-  and Metrics pages say "Story not available." Before you go below 0.275.13,
-  turn off `PUBLISH_ISSUE_INDEX` and `PUBLISH_USAGE_STATS` in
-  `projects/factory-storyboard/chart/values.yaml`. When the storyboard chart
+  section that the older Worker lacks answers 404. A chart with this change
+  (HOME-2714) can keep its last good Factory story while it is live ("Kept
+  Factory story" below). A chart without it cannot. No chart brings an older
+  story back in a rollback, so the older build must be able to read the story of
+  today. If it cannot, the Overview and Metrics pages say "Story not available." On a chart
+  with this change, the sync passes, and each refresh then fails. So first turn
+  off the flag of each field that the older build does not know, in
+  `projects/factory-storyboard/chart/values.yaml`. Below 0.275.13, the flags are
+  `PUBLISH_ISSUE_INDEX` and `PUBLISH_USAGE_STATS`. When the storyboard chart
   with these values is live, wait for one publisher cycle and one site copy,
   about 40 minutes from that time. Never go below 0.165.6. While
   the Scotland API cache is on, go to its staged image first (see "Scotland
@@ -115,7 +118,12 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   release is live (only its own label counts; "no deployment" does not),
   or fails the sync so Argo CD retries. Every check runs
   under a timeout. A failed check fails the refresh Job. A Worker with another
-  release or with no deployment is a skip. Same-origin static assets need no
+  release or with no deployment is a skip.
+  A failed refresh has no retry: it waits for the next run of the schedule.
+  The snapshot can keep the Factory data that the site has (see "Kept Factory
+  story" below). A wrong digest or an invalid manifest of the new Factory data
+  ends the run before the deploy, and the site stays as it is.
+  Same-origin static assets need no
   CORS and cost nothing per request. HOME-178 planned a public bucket on
   `data.jomcgi.dev`; until it exists, this is the data path, and moving to it
   changes only the base path pages read.
@@ -141,6 +149,37 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   contrast in light and dark modes.
   The PostSync check runs axe with colour contrast enabled in a real browser,
   with the deployed CSS and CSP, in both colour modes (HOME-181).
+
+## Kept Factory story
+
+The snapshot checks each new Factory object against the schema of its own build
+(HOME-2714). When one does not fit, the release can keep all the Factory data
+that the site has. The job reads that data from the site (`/data/factory/`).
+Stars and Hikes refresh in the same run. "Names" are the goals, issues and
+sessions of the manifest that the site has, and its age comes from
+`generatedAt`:
+
+| New data | Data of the site                   | Names in the new manifest | Age          | Factory data of the release | Sync     | Refresh                 |
+| -------- | ---------------------------------- | ------------------------- | ------------ | --------------------------- | -------- | ----------------------- |
+| fits     | not read                           |                           |              | new                         | as usual | as usual                |
+| misfit   | fits                               | all                       | 24 h or less | kept                        | as usual | fails after the deploy  |
+| misfit   | fits                               | one or more gone          | any          | new                         | as usual | fails after the deploy  |
+| misfit   | fits                               | all                       | over 24 h    | new                         | as usual | fails after the deploy  |
+| misfit   | none, or this build cannot read it |                           |              | new                         | as usual | fails after the deploy  |
+| misfit   | the read fails                     |                           |              | sync: new. Refresh: none    | as usual | fails before the deploy |
+
+- **Withdrawal.** A name that the publisher withdraws leaves the site with the
+  next copy, also during a misfit. A text that changed inside an object that
+  keeps its name can stay while the story is kept, which is at most 24 hours
+  after its `generatedAt`.
+- **Log.** One line starts with `factory:`. It gives the kinds, the counts, the
+  first rule of the schema and what the release got. It has no name and no value.
+- **Repair.** Promote a chart that reads the new field, or turn off the flag of
+  that field in the publisher. Until then each refresh fails, so that the alert
+  stays.
+- **Before a new field.** A chart without this check copies a story that its
+  pages cannot read. So before the publisher adds a field, promote a chart that
+  has the check or reads the field.
 
 ## Blog
 
@@ -680,8 +719,8 @@ issue that the reader holds in the unit plot. That read has one try. When it
 fails, the plot shows no links and no message. An issue page reads its
 own record and transcripts. A snapshot without the index makes the
 reader read every issue object. The publisher writes the index (HOME-1377).
-A site build from before the index rejects that story (see "Rollback"
-above). The reader runs at most 16 object
+The pages of a site build from before the index reject that story (see
+"Rollback" above). The reader runs at most 16 object
 reads at once and tries a busy or failing read three times: the host answered a burst
 of several hundred reads with HTTP 429, and the pages then counted a partial
 set. Every count now comes from the one index. An issue whose record did not
