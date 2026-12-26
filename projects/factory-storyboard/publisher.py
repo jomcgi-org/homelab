@@ -184,6 +184,19 @@ def public_turns(turns, user_ids, scan=gitleaks):
 _OBJECT_KEY = re.compile(r"objects/[a-f0-9]{64}\.json")
 
 
+def _references(body):
+    """Return the object keys in a manifest, or None if the body is not one."""
+    try:
+        manifest = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("story"), str):
+        return None
+    if not _OBJECT_KEY.fullmatch(manifest["story"]):
+        return None
+    return {text for text in _strings(manifest) if _OBJECT_KEY.fullmatch(text)}
+
+
 def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
     """Commit pre-sanitized documents, then expire unreachable objects."""
     objects = {}
@@ -201,22 +214,28 @@ def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
     }
     for name, records in (("goals", goals), ("issues", issues), ("sessions", sessions)):
         manifest[name] = {key: put(records[key]) for key in sorted(records)}
-    writes = [*objects.items(), ("manifest.json", encode(manifest))]
+    commit = encode(manifest)
     # One scan covers every body before the first write.
-    if scan([body for _, body in writes]):
+    if scan([*objects.values(), commit]):
         raise ValueError("secret detected in public object")
     try:
         last = s3.get_object(Bucket=bucket, Key="manifest.json")["Body"].read()
     except s3.exceptions.NoSuchKey:
         last = b""
-    committed = set(_OBJECT_KEY.findall(last.decode(errors="replace")))
+    committed = _references(last)
     pages = s3.get_paginator("list_objects_v2").paginate(
         Bucket=bucket, Prefix="objects/"
     )
     stored = {
         entry["Key"]: entry for page in pages for entry in page.get("Contents", [])
     }
-    for key, body in writes:
+    # Without a last manifest that names its objects, any listed object can be
+    # live. Then the cycle writes each object of its story, and expires none.
+    live = committed
+    if committed is None:
+        committed = set()
+        live = {key for key in stored if _OBJECT_KEY.fullmatch(key)}
+    for key, body in objects.items():
         # The name of an object is its content, so an object that the last
         # manifest references needs no write while the bucket has that content.
         if key in committed and key in stored:
@@ -226,23 +245,9 @@ def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
                 continue
             LOG.warning("%s has the wrong ETag %s: writing it again", key, etag)
         s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json")
-    # invariant: STORYBOARD-1
-    # The cycle that drops an object marks it after the commit. The copy starts
-    # a new LastModified interval, and a later cycle deletes the object at its
-    # end. The put of an object that returns clears the mark.
-    day = timedelta(hours=24)
-    for key, entry in stored.items():
-        if key in objects or not _OBJECT_KEY.fullmatch(key):
-            continue
-        if key not in committed:
-            if now - entry["LastModified"] < day:
-                continue
-            # Another publisher can mark the object after this cycle listed it.
-            head = s3.head_object(Bucket=bucket, Key=key)
-            if head["Metadata"].get("dropped") == "1":
-                if now - head["LastModified"] >= day:
-                    s3.delete_object(Bucket=bucket, Key=key)
-                continue
+
+    def mark(key):
+        # The copy starts a new LastModified interval.
         s3.copy_object(
             Bucket=bucket,
             Key=key,
@@ -251,3 +256,29 @@ def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
             Metadata={"dropped": "1"},
             ContentType="application/json",
         )
+
+    # invariant: STORYBOARD-1
+    # A cycle marks each object that it drops before it commits the manifest. A
+    # later cycle deletes the object when that mark is a day old. So each drop
+    # has a mark of its own cycle, also when the cycle stops at any write. The
+    # put of an object that returns clears the mark.
+    for key in sorted((live & stored.keys()) - objects.keys()):
+        mark(key)
+    s3.put_object(
+        Bucket=bucket,
+        Key="manifest.json",
+        Body=commit,
+        ContentType="application/json",
+    )
+    day = timedelta(hours=24)
+    for key, entry in stored.items():
+        if key in objects or key in live or not _OBJECT_KEY.fullmatch(key):
+            continue
+        if now - entry["LastModified"] < day:
+            continue
+        # Another publisher can mark the object after this cycle listed it.
+        head = s3.head_object(Bucket=bucket, Key=key)
+        if head["Metadata"].get("dropped") != "1":
+            mark(key)
+        elif now - head["LastModified"] >= day:
+            s3.delete_object(Bucket=bucket, Key=key)
