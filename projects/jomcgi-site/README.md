@@ -177,6 +177,11 @@ Each entry script imports its own page. The browser hydrates the rendered
 HTML; the index applies `?tag=` and follows browser history. Add an HTML
 entry, entry script and registered page when adding a manifest post.
 
+The index is a list with one row for each post. Its tag filter shows only when
+at least three tags each have two posts or more and fewer than all posts
+(`filterTags` in [blog-shared.tsx](web/src/blog-shared.tsx)). An address with
+`?tag=` works with no filter too.
+
 [blog-embed.tsx](web/src/blog-embed.tsx) starts imports only after its Load
 button is activated. Conformance loads `ConformanceReplay`; research and
 coding load `QwenReplay` with their respective `qwen-replay.json` and
@@ -192,6 +197,7 @@ are relative to `//projects/jomcgi-site/web`.
 | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------- |
 | Every manifest post has an emitted page, title, sections and index link                            | [prerendered.mjs](web/prerendered.mjs) opens the built HTML and compares it with the manifest                                                    | `:prerendered_test` |
 | Original content, figures, tags and preview metadata; tag history navigation                       | [blog.test.tsx](web/src/blog.test.tsx), including all nine figures and the original title, description, canonical, Open Graph and Twitter values | `:test`             |
+| The first screen of a phone has three titles; a row is one link; Back returns to the tag            | [blog-browser.mjs](web/blog-browser.mjs) opens the built index in Chromium                                                                       | `:blog_browser_test` |
 | Intent loading, retries, disposal, play, scrub and graph interaction                               | The replay tests in [blog.test.tsx](web/src/blog.test.tsx) mount the shared components and run axe on the loaded embeds                          | `:test`             |
 | Every route has its own entry and passes structural axe checks                                     | [a11y.test.tsx](web/src/a11y.test.tsx) enumerates all HTML entries and registered pages                                                          | `:test`             |
 | Light/dark contrast, distinct replay keys, no inline styles or colour literals outside the palette | [contrast.test.tsx](web/src/contrast.test.tsx) checks the site, shared replay styles and generated figure CSS                                    | `:test`             |

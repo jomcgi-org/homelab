@@ -1,3 +1,5 @@
+import type { PostSummary } from "./blog-types";
+
 export function formatDate(date: string) {
   return new Intl.DateTimeFormat("en-CA", {
     day: "numeric",
@@ -16,6 +18,22 @@ export function Tags({ tags }: { tags: string[] }) {
       ))}
     </ul>
   );
+}
+
+/** The tags of the filter of the list, the most used first. A tag helps when it
+ * has two posts or more and leaves some out. With fewer than three such tags
+ * the list needs no filter, and there is none. */
+export function filterTags(
+  posts: readonly PostSummary[],
+): (readonly [tag: string, count: number])[] {
+  const counts = new Map<string, number>();
+  for (const { tags } of posts)
+    for (const tag of tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  const tags = [...counts].sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  );
+  const helps = tags.filter(([, count]) => count >= 2 && count < posts.length);
+  return helps.length >= 3 ? tags : [];
 }
 
 /** Tags of projects that no longer run. A post with one stays as history and

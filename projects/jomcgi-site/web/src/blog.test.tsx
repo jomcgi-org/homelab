@@ -14,9 +14,9 @@ const manifest: (PostSummary & { content: string })[] = JSON.parse(
   readFileSync("hub/src/lib/public/posts/posts-manifest.json", "utf8"),
 );
 import { atom } from "../machine-readable.mjs";
-import { BlogPage } from "./blog-page";
+import { BlogIndex, BlogPage } from "./blog-page";
 import { BlogPost } from "./blog-post";
-import { RETIRED_PROJECTS } from "./blog-shared";
+import { RETIRED_PROJECTS, filterTags, formatDate } from "./blog-shared";
 import { retiredTags } from "../site-inputs.mjs";
 import { BlogEmbed, type EmbedKind } from "./blog-embed";
 import { PAGES } from "./pages";
@@ -121,27 +121,143 @@ describe("blog content contract", () => {
   });
 });
 
-describe("tag filter", () => {
-  it("reads ?tag= after hydration, filters and follows browser history", async () => {
-    window.history.replaceState(null, "", "/blog?tag=tla");
+const rows = () =>
+  within(screen.getByRole("list", { name: "Blog posts" })).getAllByRole(
+    "listitem",
+  );
+const filter = () =>
+  screen.queryByRole("navigation", { name: "Filter by tag" });
+const list = (count: number, tagsOf: (i: number) => string[]) =>
+  Array.from({ length: count }, (_, i) => ({
+    slug: `post-${i}`,
+    title: `Post ${i}`,
+    summary: `Summary ${i}`,
+    date: `2026-01-${String(count - i).padStart(2, "0")}`,
+    tags: tagsOf(i),
+  }));
+/** Each tag has four posts of the twelve. */
+const twelve = list(12, (i) => ["all", ["alpha", "beta", "gamma"][i % 3]!]);
+
+describe("the index", () => {
+  it("is a list of rows, the newest first, and each row is a link", () => {
+    window.history.replaceState(null, "", "/blog");
     page(<BlogPage />);
-    const posts = screen.getByRole("region", { name: "Blog posts" });
-    expect(within(posts).getAllByRole("article")).toHaveLength(1);
-    expect(posts.textContent).toContain("Formal verification at home");
-    fireEvent.click(screen.getByRole("link", { name: "inference (1)" }));
-    expect(window.location.search).toBe("?tag=inference");
-    expect(posts.textContent).toContain("How to serve 134 GB");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Blog");
+    const newest = [...manifest].sort((a, b) => b.date.localeCompare(a.date));
+    expect(rows()).toHaveLength(manifest.length);
+    rows().forEach((row, i) => {
+      const post = newest[i]!;
+      const links = within(row).getAllByRole("link");
+      expect(links).toHaveLength(1);
+      expect(links[0]!.getAttribute("href")).toBe(`/blog/${post.slug}`);
+      expect(links[0]!.querySelector("time")!.dateTime).toBe(post.date);
+      for (const words of [formatDate(post.date), post.title, post.summary])
+        expect(links[0]!.textContent).toContain(words);
+    });
+  });
+
+  it("says that nothing is published only for a blog with no post", () => {
+    window.history.replaceState(null, "", "/blog?tag=tla");
+    page(<BlogIndex posts={[]} />);
+    expect(screen.getByText("Nothing published yet.")).toBeTruthy();
+    expect(screen.queryByText("No post has this tag")).toBeNull();
+    window.history.replaceState(null, "", "/blog");
+  });
+});
+
+describe("tag filter", () => {
+  it("shows when three tags each divide the list", () => {
+    // The tag of each post divides nothing.
+    expect(filterTags(twelve)).toEqual([
+      ["all", 12],
+      ["alpha", 4],
+      ["beta", 4],
+      ["gamma", 4],
+    ]);
+    expect(filterTags(manifest)).toEqual([]);
+    // Two tags, and a third one with one post.
+    expect(
+      filterTags(list(12, (i) => [i === 0 ? "one" : i % 2 ? "alpha" : "beta"])),
+    ).toEqual([]);
+    // Three tags that each post has.
+    expect(filterTags(list(12, () => ["alpha", "beta", "gamma"]))).toEqual([]);
+    expect(filterTags([])).toEqual([]);
+  });
+
+  it("does not show for the posts of today", () => {
+    window.history.replaceState(null, "", "/blog?tag=homelab");
+    page(<BlogPage />);
+    expect(filter()).toBeNull();
+    window.history.replaceState(null, "", "/blog");
+  });
+
+  it("filters twelve posts, marks the tag and follows the history", () => {
+    window.history.replaceState(null, "", "/blog");
+    page(<BlogIndex posts={twelve} />);
+    const chips = within(filter()!);
+    expect(chips.getAllByRole("link").map((a) => a.textContent)).toEqual([
+      "All (12)",
+      "all (12)",
+      "alpha (4)",
+      "beta (4)",
+      "gamma (4)",
+    ]);
+    const current = () =>
+      chips
+        .getAllByRole("link")
+        .filter((a) => a.getAttribute("aria-current") === "page")
+        .map((a) => a.textContent);
+    expect(current()).toEqual(["All (12)"]);
+    fireEvent.click(chips.getByRole("link", { name: "beta (4)" }));
+    expect(window.location.search).toBe("?tag=beta");
+    expect(current()).toEqual(["beta (4)"]);
+    expect(rows().map((row) => row.querySelector("a")!.pathname)).toEqual([
+      "/blog/post-1",
+      "/blog/post-4",
+      "/blog/post-7",
+      "/blog/post-10",
+    ]);
     window.history.replaceState(null, "", "/blog");
     fireEvent.popState(window);
-    expect(within(posts).getAllByRole("article")).toHaveLength(manifest.length);
+    expect(rows()).toHaveLength(12);
+    expect(current()).toEqual(["All (12)"]);
   });
-  it("ignores malformed tags and shows an empty state for unknown valid tags", () => {
+
+  it("reads ?tag= after hydration, filters and follows browser history", () => {
+    window.history.replaceState(null, "", "/blog?tag=tla");
+    page(<BlogPage />);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]!.textContent).toContain("Formal verification at home");
+    expect(screen.getByText("Posts with the tag tla")).toBeTruthy();
+    window.history.replaceState(null, "", "/blog?tag=inference");
+    fireEvent.popState(window);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]!.textContent).toContain("How to serve 134 GB");
+    expect(screen.getByText("Posts with the tag inference")).toBeTruthy();
+    const before = window.history.length;
+    fireEvent.click(screen.getByRole("link", { name: "All posts" }));
+    expect(window.location.pathname + window.location.search).toBe("/blog");
+    expect(window.history.length).toBe(before + 1);
+    expect(rows()).toHaveLength(manifest.length);
+    expect(screen.queryByRole("link", { name: "All posts" })).toBeNull();
+    window.history.replaceState(null, "", "/blog?tag=tla");
+    fireEvent.popState(window);
+    expect(rows()).toHaveLength(1);
+    window.history.replaceState(null, "", "/blog");
+  });
+
+  it("ignores malformed tags and says that no post has an unknown one", () => {
     window.history.replaceState(null, "", "/blog?tag=%3Cbad%3E");
     page(<BlogPage />);
-    expect(screen.getAllByRole("article")).toHaveLength(manifest.length);
+    expect(rows()).toHaveLength(manifest.length);
+    expect(screen.queryByText(/^Posts with the tag/)).toBeNull();
     window.history.replaceState(null, "", "/blog?tag=unknown");
     fireEvent.popState(window);
-    expect(screen.getByText("Nothing published yet.")).toBeTruthy();
+    expect(screen.getByText("No post has this tag")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Blog posts" })).toBeNull();
+    expect(screen.queryByText("Nothing published yet.")).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "All posts" }));
+    expect(rows()).toHaveLength(manifest.length);
     window.history.replaceState(null, "", "/blog");
   });
 });

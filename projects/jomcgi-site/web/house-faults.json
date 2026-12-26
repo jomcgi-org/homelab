@@ -1,6 +1,4 @@
 [
-  "/blog 390 dark touch: a: 32.4 px high",
-  "/blog 390 light touch: a: 32.4 px high",
   "/blog/125b-on-a-4090 1360 dark type-floor: b: 11.2 px",
   "/blog/125b-on-a-4090 1360 dark type-floor: b: 13.6 px",
   "/blog/125b-on-a-4090 1360 dark type-floor: button.disclosure-toggle: 11.2 px",
@@ -91,7 +89,6 @@
   "/blog/125b-on-a-4090 1360 light type-floor: text.axis: 12.8 px",
   "/blog/125b-on-a-4090 1360 light type-floor: text.wire-cost: 13 px",
   "/blog/125b-on-a-4090 1360 light type-floor: text.wire-label: 13 px",
-  "/blog/125b-on-a-4090 390 dark touch: a: 32.4 px high",
   "/blog/125b-on-a-4090 390 dark touch: input: 3 px high",
   "/blog/125b-on-a-4090 390 dark type-floor: b: 11.2 px",
   "/blog/125b-on-a-4090 390 dark type-floor: b: 13.6 px",
@@ -147,7 +144,6 @@
   "/blog/125b-on-a-4090 390 dark type-floor: text: 10.1 px",
   "/blog/125b-on-a-4090 390 dark type-floor: text: 5 px",
   "/blog/125b-on-a-4090 390 dark type-floor: tspan.wait: 6.6 px",
-  "/blog/125b-on-a-4090 390 light touch: a: 32.4 px high",
   "/blog/125b-on-a-4090 390 light touch: input: 3 px high",
   "/blog/125b-on-a-4090 390 light type-floor: b: 11.2 px",
   "/blog/125b-on-a-4090 390 light type-floor: b: 13.6 px",
