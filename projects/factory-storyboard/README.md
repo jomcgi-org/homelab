@@ -41,6 +41,11 @@ reader lists and counts issues from it without reading each issue object
 ([UX review](https://github.com/jomcgi-org/homelab/issues/9193)). The index
 is complete or absent: a reader ignores one that does not list exactly the
 manifest's issues.
+An entry of the index can have the field `origin`, which says who delivered the
+issue: `factory` for a coder of the factory, `session` for a session. It comes
+from the author of the pull request that closes the issue. No publisher writes
+the field yet. A site rejects a story with a field that it does not know, so
+each site must know `origin` before a publisher writes it.
 Goals carry their chapter, issue keys and burn-up measurements. Issues carry
 one ordered timeline with issue creation, session turns, PRs, review rounds,
 checks, merge queue changes and merge. Sessions carry individual turns, tool

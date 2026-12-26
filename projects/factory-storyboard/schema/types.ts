@@ -44,6 +44,9 @@ export interface IssueEntry extends IssueSummary {
   mergedAt?: string;
   // The time of the issue's last timeline event.
   updatedAt?: string;
+  // Who delivered the issue: a coder of the factory, or a session. From the
+  // author of the pull request that closes it. No publisher writes it yet.
+  origin?: "factory" | "session";
 }
 export interface Story {
   version: 1;

@@ -151,6 +151,27 @@ it("lists the issues from the story's index and reads an issue only for its page
   expect(absent.issues).toEqual({});
 });
 
+it("keeps the origin that an entry of the index names", async () => {
+  mockFiles(
+    await indexedFiles(([first, second, ...others]) => [
+      { ...(first as object), origin: "factory" },
+      { ...(second as object), origin: "session" },
+      ...others,
+    ]),
+  );
+  const { index } = await createLoader()(
+    new AbortController().signal,
+    "/factory/work",
+  );
+  expect(index.map(({ origin }) => origin)).toEqual([
+    "factory",
+    "session",
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
 it("reads every issue when the story has no index or its index does not match", async () => {
   const manifest = fixtureManifest();
   const count = async (files: Map<string, string>) => {
