@@ -438,7 +438,7 @@ export function formatDate(value: string): string {
 }
 const week = 7 * 86_400_000;
 /** The time at which the date at the end of a label starts, or NaN. */
-function labelTime(label = ""): number {
+export function labelTime(label = ""): number {
   const date = /(\d{4}-\d{2}-\d{2})$/.exec(label)?.[1];
   return date ? Date.parse(`${date}T00:00:00Z`) : NaN;
 }
@@ -498,12 +498,12 @@ export type Measure = { label: string; value: number | null };
 /** A bin's label and the value that is too large for it. */
 type Bins = readonly (readonly [string, number])[];
 const hourBins: Bins = [
-  ["Under 6 h", 6],
+  ["<6 h", 6],
   ["6–12 h", 12],
   ["12–24 h", 24],
   ["1–2 d", 48],
   ["2–4 d", 96],
-  ["Over 4 d", Infinity],
+  ["4 d+", Infinity],
 ];
 /** Short labels: each one has its place under a column on a phone. */
 const tokenBins: Bins = [
@@ -557,34 +557,6 @@ export function weekOpen(label: string | undefined, now: string): boolean {
   // An unknown time makes the comparison false.
   return Date.parse(now) < labelTime(label) + week;
 }
-export function weekSentence(points: readonly Tally[], now = "") {
-  const last = points.at(-1);
-  const before = points.at(-2);
-  if (!last) return undefined;
-  const open = weekOpen(last.label, now);
-  const count = `${formatShort(last.value)} ${last.value === 1 ? "issue" : "issues"} merged ${open ? "so far " : ""}in the week of ${axisLabel(last.label)}`;
-  return before
-    ? `${count}, after ${formatShort(before.value)} in the ${open ? "whole " : ""}week before.`
-    : `${count}.`;
-}
-export function mergeSentence(hours: readonly number[]) {
-  const middle = median(hours);
-  return middle === undefined
-    ? undefined
-    : `Half of the issues merge within ${duration(middle)}.`;
-}
-export function roundsSentence(rounds: readonly number[]) {
-  const middle = median(rounds);
-  return middle === undefined
-    ? undefined
-    : `A typical PR takes ${formatShort(middle)} review ${middle === 1 ? "round" : "rounds"}.`;
-}
-export function firstPassSentence(points: readonly Tally[], now = "") {
-  const last = points.at(-1);
-  return last
-    ? `${formatShort(last.value)}% of PRs passed review the first time ${weekOpen(last.label, now) ? "so far " : ""}in the week of ${axisLabel(last.label)}.`
-    : undefined;
-}
 /** How much of a set has a measurement, or nothing when the snapshot does
  * not say how much is missing. */
 export function coverage(
@@ -598,24 +570,5 @@ export function coverage(
     ? `${formatShort(measured)} of ${formatShort(all)} ${noun}${all === 1 ? "" : "s"} measured`
     : undefined;
 }
-export function tokensSentence(tokens: readonly number[]) {
-  const middle = median(tokens);
-  return middle === undefined
-    ? undefined
-    : `Coding agents use ${formatWords(middle)} tokens on a typical merged issue.`;
-}
-export function cacheSentence(points: readonly Tally[], now = "") {
-  const last = points.at(-1);
-  return last
-    ? `Coding agents read ${formatShort(last.value)}% of their input from the cache ${weekOpen(last.label, now) ? "so far " : ""}in the week of ${axisLabel(last.label)}.`
-    : undefined;
-}
 /** The publisher's label for the runs whose model it does not know. */
-const unknownModel = "Not recorded";
-export function modelSentence(points: readonly Tally[]) {
-  const total = points.reduce((sum, { value }) => sum + value, 0);
-  const lead = points.find(({ label }) => label !== unknownModel);
-  return lead && total
-    ? `Coding agents spent ${formatShort((100 * lead.value) / total)}% of ${formatWords(total)} measured tokens on ${lead.label}.`
-    : undefined;
-}
+export const unknownModel = "Not recorded";

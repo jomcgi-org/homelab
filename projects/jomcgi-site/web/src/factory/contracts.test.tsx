@@ -18,7 +18,7 @@ const pages = [
     "Session 1: Remember the saved reading list",
   ],
   ["/factory/work", "Work in progress 3"],
-  ["/factory/metrics", "Metrics"],
+  ["/factory/metrics", "1 issue merged since 6 May"],
 ];
 
 describe.each(["light", "dark"] as const)("%s theme", (mode) => {
@@ -66,26 +66,22 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
             container.querySelectorAll(".dashboard-chart-plot svg"),
           ).toHaveLength(6),
         );
-        for (const label of [
-          "Deploy frequency",
-          "Change failure rate",
-          "Time to restore",
-        ]) {
-          expect(screen.getByText(label)).toBeTruthy();
-        }
-        expect(screen.getAllByText("no data")).toHaveLength(3);
-        const bar = screen
+        // The fixture has no merge in its last 7 days.
+        for (const quiet of [
+          "Deploy frequency: no data for the last 7 days.",
+          "Change failure rate and time to restore: no data for the last 7 days.",
+        ])
+          expect(screen.getByText(quiet)).toBeTruthy();
+        // A column is never wider than the cap.
+        const columns = screen
           .getByRole("img", { name: /^Merged per week\./ })
-          .querySelector("svg path[fill]");
-        // The square path runs from the left edge to the right edge of
-        // one column. A column is never wider than the cap.
-        const edges = bar
-          ?.getAttribute("d")
-          ?.match(/^M([\d.]+),[^H]+H([\d.]+)V/);
-        expect(edges).not.toBeNull();
-        const width = Number(edges?.[2]) - Number(edges?.[1]);
-        expect(width).toBeGreaterThan(0);
-        expect(width).toBeLessThanOrEqual(48);
+          .querySelectorAll('[data-mark="column"]');
+        expect(columns).toHaveLength(3);
+        for (const column of columns) {
+          const width = Number(column.getAttribute("width"));
+          expect(width).toBeGreaterThan(0);
+          expect(width).toBeLessThanOrEqual(64);
+        }
       }
       // Include every tool call and the burn-up table in the accessibility
       // check. The chart tables are always in the tree.
@@ -177,7 +173,7 @@ it("never interprets tool input, output or diffs as HTML or Markdown", async () 
   ).toHaveLength(0);
 });
 
-it("converts the seven-day merge count to PRs per day", async () => {
+it("converts the seven-day merge count to merges a day", async () => {
   const snapshot = await fixtureSnapshot();
   snapshot.story!.stats.sevenDayMerges = {
     label: "Merged in seven days",
@@ -185,5 +181,8 @@ it("converts the seven-day merge count to PRs per day", async () => {
     unit: "issues",
   };
   render(<Pages path="/factory/metrics" snapshot={snapshot} />);
-  expect(screen.getByText("2 PRs/day")).toBeTruthy();
+  const frequency = screen.getByText(/^Deploy frequency:/);
+  expect(frequency.textContent).toBe(
+    "Deploy frequency: 2 issues merged a day, over the last 7 days.",
+  );
 });

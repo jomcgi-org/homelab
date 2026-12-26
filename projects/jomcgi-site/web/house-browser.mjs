@@ -43,6 +43,7 @@ const PAGES = [
     name: "/factory/work with DEMO-104 in the sheet",
     press: '.work-row > a[href$="/DEMO-104"]',
   },
+  factory("/factory/metrics", ".metrics .dashboard-chart-values text"),
   { path: "/homelab", now: NOW },
   { path: "/llm-leaderboard", now: NOW },
   {

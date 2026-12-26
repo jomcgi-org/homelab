@@ -1,5 +1,6 @@
 // The marks of the states and the ring of the search field on the built Factory
-// pages, in Chromium (HOME-2680).
+// pages, in Chromium (HOME-2680). The size, the colour and the draw of the
+// charts of Metrics, with three invented snapshots (HOME-2710).
 // CI target :factory_browser_test.
 // Usage: node factory-browser.mjs <dist> <folder of the factory fixtures>
 import assert from "node:assert/strict";
@@ -8,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { launchBrowser } from "../../shared/design-system/check/browser.mjs";
+import { VARIANTS, variantFiles } from "./factory-variants.mjs";
 import { BEACON, siteServer } from "./preview-shots.mjs";
 
 const [dist, fixtures] = process.argv.slice(2).map((path) => resolve(path));
@@ -204,4 +206,184 @@ test("an issue that did not load is not a stopped one", async () => {
     assert.notEqual(floor.unread.look, floor.Stopped.look);
     assert.notEqual(key.unread.look, key.Stopped.look);
   }
+});
+
+/** Counts each animation that a script starts on a mark or a value of a chart,
+ * by the place of its figure. It runs in the page before the scripts of it. */
+function countStrokes() {
+  window.strokes = {};
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = function (...given) {
+    const figure = this.closest("figure");
+    if (figure && this.closest("svg")) {
+      const place = [...document.querySelectorAll("figure")].indexOf(figure);
+      window.strokes[place] = (window.strokes[place] ?? 0) + 1;
+    }
+    return animate.apply(this, given);
+  };
+}
+
+/** Opens Metrics with an invented snapshot and gives the page to `run`. */
+async function metrics(variant, { width, reduced = false }, run) {
+  const context = await browser.newContext({
+    viewport: { width, height: width === 390 ? 844 : 900 },
+    reducedMotion: reduced ? "reduce" : "no-preference",
+  });
+  const files = variantFiles(variant);
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(countStrokes);
+    await page.route(BEACON, (route) =>
+      route.fulfill({ contentType: "text/javascript", body: "" }),
+    );
+    await page.route("**/data/factory/**", (route) => {
+      const body = files.get(new URL(route.request().url()).pathname);
+      return route.fulfill(
+        body
+          ? { contentType: "application/json", body }
+          : { status: 404, body: "" },
+      );
+    });
+    await page.goto(
+      `http://127.0.0.1:${server.address().port}/factory/metrics`,
+    );
+    // Seven charts: six plots and the table of the models.
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll(".metrics figure")].filter((figure) =>
+          figure.querySelector("[data-mark]"),
+        ).length === 7,
+    );
+    return await run(page);
+  } finally {
+    await context.close();
+  }
+}
+
+/** Puts each figure in the window, and waits until its draw has ended. */
+async function readAll(page) {
+  for (const figure of await page.locator(".metrics figure").all()) {
+    await figure.locator(".chart").scrollIntoViewIfNeeded();
+    // The draw starts at a report of the browser after the scroll.
+    await page.waitForTimeout(150);
+    await page.waitForFunction(
+      () =>
+        !document
+          .getAnimations()
+          .some(
+            ({ playState, effect }) =>
+              playState === "running" && effect.target.closest("figure svg"),
+          ),
+    );
+  }
+}
+
+test("the first screen of Metrics on a phone has the claim and a number", async () => {
+  for (const variant of VARIANTS)
+    await metrics(variant, { width: 390 }, async (page) => {
+      const { claim, numbers, wide } = await page.evaluate(() => {
+        const box = (element) => element.getBoundingClientRect();
+        return {
+          claim: box(document.querySelector("h1")).bottom,
+          numbers: [...document.querySelectorAll(".metrics-keys dl > div")].map(
+            (number) => [box(number).top, box(number).bottom],
+          ),
+          wide: document.documentElement.scrollWidth,
+        };
+      });
+      assert.equal(numbers.length, 3);
+      assert.ok(claim < 844, `${variant}: the claim ends at ${claim}`);
+      assert.ok(numbers[0][1] < 844, `${variant}: ${numbers[0]}`);
+      assert.ok(numbers[1][0] < 844, `${variant}: ${numbers[1]}`);
+      assert.equal(wide, 390);
+    });
+});
+
+test("Metrics has readable text, high lead charts and few colours", async () => {
+  for (const variant of VARIANTS)
+    for (const width of [390, 1360])
+      await metrics(variant, { width }, async (page) => {
+        const found = await page.evaluate(() => {
+          const words = document.createTreeWalker(
+            document.querySelector(".metrics"),
+            NodeFilter.SHOW_TEXT,
+          );
+          const small = [];
+          while (words.nextNode()) {
+            const { parentElement, data } = words.currentNode;
+            const size = parseFloat(getComputedStyle(parentElement).fontSize);
+            const least = parentElement.closest("svg") ? 12 : 14;
+            if (data.trim() && size < least) small.push(`${data}: ${size} px`);
+          }
+          const colours = [...document.querySelectorAll(".metrics figure")].map(
+            (figure) => {
+              const used = new Set();
+              for (const mark of figure.querySelectorAll("[data-mark]")) {
+                const { fill, stroke } = getComputedStyle(mark);
+                for (const paint of [fill, stroke])
+                  if (paint !== "none") used.add(paint);
+              }
+              return used.size;
+            },
+          );
+          const lead = [...document.querySelectorAll("[data-tall] svg")];
+          return {
+            small,
+            colours,
+            heights: lead.map((svg) =>
+              Math.round(svg.getBoundingClientRect().height),
+            ),
+          };
+        });
+        assert.deepEqual(found.small, []);
+        assert.deepEqual(found.heights, [230, 230, 230]);
+        // The focal hue, the grey of the others and the ground of the chart.
+        for (const count of found.colours) assert.ok(count <= 3, `${count}`);
+      });
+});
+
+test("each chart of Metrics draws once", async () => {
+  for (const width of [390, 1360])
+    await metrics("fresh", { width }, async (page) => {
+      await readAll(page);
+      const first = await page.evaluate(() => ({ ...window.strokes }));
+      assert.deepEqual(Object.keys(first), ["0", "1", "2", "3", "4", "5", "6"]);
+      await page.evaluate(() => scrollTo(0, 0));
+      await readAll(page);
+      assert.deepEqual(await page.evaluate(() => window.strokes), first);
+    });
+});
+
+test("with less motion asked, no chart of Metrics moves", async () => {
+  await metrics("fresh", { width: 390, reduced: true }, async (page) => {
+    await readAll(page);
+    assert.deepEqual(await page.evaluate(() => window.strokes), {});
+  });
+});
+
+test("a press on a chart of Metrics ends its draw", async () => {
+  await metrics("fresh", { width: 1360 }, async (page) => {
+    const chart = page.locator(".metrics figure .chart").first();
+    // The draw would take longer than the test if nothing ended it.
+    await page.evaluate(() => {
+      const play = Animation.prototype.play;
+      Animation.prototype.play = function () {
+        this.playbackRate = 0.001;
+        return play.call(this);
+      };
+    });
+    await chart.scrollIntoViewIfNeeded();
+    const moving = () =>
+      chart.evaluate(
+        (element) => element.getAnimations({ subtree: true }).length,
+      );
+    await page.waitForFunction(() =>
+      document
+        .getAnimations()
+        .some(({ effect }) => effect.target.closest?.("[data-mark]")),
+    );
+    assert.notEqual(await moving(), 0);
+    await chart.click();
+    assert.equal(await moving(), 0);
+  });
 });

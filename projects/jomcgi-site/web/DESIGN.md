@@ -47,8 +47,8 @@ A column of numbers and a count that changes have tabular figures.
 - Ink on a near-white page (`--color-background-body`). The dark scheme is
   light ink on a dark navy page. Each token sets both through `light-dark()`.
 - Hairlines (`--color-border`) separate content. Nothing is boxed in ink,
-  except the title block and the portrait of the home page: each has the
-  neatline of a map sheet.
+  except the title block and the portrait of the home page, and the hero and
+  the charts of a story page (Metrics): each has the neatline of a map sheet.
 - Links are ink and underlined. The current nav item is underlined, so
   colour is never the only mark.
 - The interface has no accent hue. Action, selection and focus are ink, and so
@@ -98,7 +98,8 @@ State in the PR how the change meets each one that applies.
    section name or an event text that repeats its own heading.
 3. **No dead space.** A plot, a card and a column fill their box at 390 px
    and at 1360 px. A chart's scale follows its data. A weekly chart keeps one
-   empty slot for the week to come, and at least four columns. A blank area taller than a quarter of a phone screen
+   empty slot for the week to come while its series is current, and at least
+   four columns. A blank area taller than a quarter of a phone screen
    is a defect.
 4. **Look at the page before you ship it.** Render each changed page with
    real data, at phone and desktop width, in the light and the dark scheme,
@@ -159,6 +160,8 @@ component. These stay, for these reasons (HOME-965):
 | Notices (`.notice`, `.withheld`, `NotAvailable`) | One status line inside a list, a turn or a section. Astryx `Banner` is a page-level message.                                                                         |
 | Overview figures (`dl.figures`)                  | A value above the words for its measure, three across. Astryx `MetadataList` sets a label beside a value at text size.                                               |
 | Bar rows (`.dashboard-chart-rows`)               | Each row holds a name, a value and a bar. Astryx charts have no sideways bar, and Astryx `ProgressBar` draws a small share too wide on a touch screen.               |
+| Marks of a plot (`DashboardPlot.tsx`)            | Astryx draws the scales, the axes and the grid. Its marks have one colour for a series and no address, so the claim could not have its own mark.                     |
+| Draw of a plot (`chart-draw.ts`)                 | The React package draws a chart of the kit, and it takes the strokes of another chart from the page that has it.                                                     |
 | Review findings (`ul.finding-list`)              | Each finding holds a severity, a title, prose and the reviewer's reference. Astryx `List` rows hold one line of content.                                             |
 | Site header menus (`details` in `Shell.tsx`)     | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.                                                           |
 | Issue sheet (`factory/IssueSheet.tsx`)           | The `Sheet` of the house kit. Its moves, its keys and its focus come from the package; the site has the history (`factory-page.tsx`).                                |

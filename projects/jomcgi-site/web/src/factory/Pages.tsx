@@ -11,7 +11,8 @@ import {
 } from "./data";
 import { IssuePage, IssueUnread, NoRecord } from "./Issue";
 import { factoryLinks, type IssueLink } from "./links";
-import { GoalPage, MetricsPage, StoryPage } from "./Overview";
+import { MetricsPage } from "./Metrics";
+import { GoalPage, StoryPage } from "./Overview";
 import { LoadNotice, NotAvailable, Trail } from "./parts";
 import { SessionPage } from "./Session";
 import { WorkPage } from "./Work";
