@@ -357,7 +357,7 @@ flowchart LR
 - **Goal:** `STORYBOARD-1` holds with an error at each step.
 - **Changes:** In `publish` of `SB/publisher.py`, a cycle marks each object that it drops before it commits the manifest. A last manifest that is absent, or that is no manifest, makes each listed object count as live: the cycle marks each object that it does not publish and deletes nothing, so an expiry can take one more day (ruling of the delivery owner, 2026-12-26). The README gets one rule for each write by hand to the bucket.
 - **Done when:** a test puts an error after each write of a cycle, and each dropped payload stays for 990 seconds; the statement of `STORYBOARD-1` is the same as before.
-- **Depends on:** nothing. **Size:** small. **Gated:** none, if the test that the invariant names keeps its target and only gets stronger. If a reviewer reads the changed tests as a changed `live` test, Joe approves the head. **Built:** the second commit of #11019, on `main`, with an independent security review.
+- **Depends on:** nothing. **Size:** small. **Gated:** none, if the test that the invariant names keeps its target and only gets stronger. If a reviewer reads the changed tests as a changed `live` test, Joe approves the head. **Built:** the second commit of #11019. Its independent security review gave "land" with two findings, and a third commit repairs both: the next cycle writes again a published object that changed after the last manifest, which clears a mark that a stopped cycle left on a live payload, and a cycle that does not know its last manifest logs one line. The README has the steps for a rollback of the publisher. One limit stays, an older manifest that a person puts back (HOME-2725).
 
 #### P04. Write an object again when its content in the bucket is wrong
 - **Problem:** The bucket can lose or damage an object, and each cycle should repair it.
@@ -455,6 +455,9 @@ flowchart LR
 - **Two PRs:** the reader with its switch off (HOME-2722), and then the state bucket, the network rule to `api.github.com` and the switch (HOME-2723).
 - **Done when:** the publish rule has the same tests for this source, and a withheld issue is absent also when a public PR names it; a test puts a marker word into the title, the description and a comment of the board issue, and no object holds it; the means of the hours and the rounds are the same with and without these issues; an issue that v1 delivered keeps its v1 form; the validator and the page code of the site at the production pin accept each object; a failed read of GitHub changes no issue and fails no cycle; after the switch `verify-rollout.mjs` passes, and the newest event is less than one hour old while sessions merge.
 - **Depends on:** P01, P02. P03 lands before the switch. **Size:** medium. **Gated:** none after Joe's answer. **Revert:** the switch goes back, and the story of v1 stands again.
+- **Built:** the branches `t3/storyboard-github-source` and `t3/storyboard-github-on`. A dry run on the public pull requests since 1 December read 2,200 of them: 133 are sources (114 merged, 19 open), and they close 128 issues with a merge. 1,646 have no closing line, 46 have an author outside the list, 14 have another base branch, and none comes from a fork. Of the 612 pull requests that sessions merged since 15 December, 79 have a closing line and 380 name their issue only with `Refs`. So the story gets about 128 issues, and not one for each merged pull request.
+- **Choices of the builder that the delivery owner accepted:** each pass also reads 10 minutes past its cursor; the time of the next read is saved before the first request; the first merge of an issue sets its week; a change of the settings starts the fill again; the gate counts a key in any letter case; GitHub is read before the board, so the labels are the newest read; the gate covers keys of the public project only. The switch also changes the bucket owners of the object store and one ignore rule of the Argo CD application.
+- **Invariants:** five new rows hold the rules, `HOME-2722-1` to `HOME-2722-5`: the source rule, the gate, no text of a pull request but its issue keys, no fact before the first fill ends, and the state never in the public bucket.
 
 #### P18. Mark the origin of an issue
 - **Problem:** A page cannot count the work of the factory and the work of sessions apart.
@@ -524,6 +527,12 @@ Why it is Joe's: the decision for v1 was about another kind of text (section 6).
 2. Yes, merge queue events and check results. The contract already has both kinds of event, and no publisher ever wrote them.
 3. Yes, and also the cost of a turn in dollars. This needs a new field.
 
+**Question 4. Does the story get a storyboard agent again?** Not asked. The first choice holds until Joe answers.
+1. *(Recommended)* Not in this delivery. The pages get sentences that the code calculates.
+2. Yes. A new agent on the v2 platform writes the headline and the paragraphs of the story and of each project.
+
+Why it is Joe's: it is a new project, and it puts the words of a model on a public page. The narrative of factory v1 is no switch: `narrative.enabled` is off, its harness image has had no release since 2026-12-23 (`44d00b71dc`), and HOME-2506 deletes it with factory v1.
+
 **No other decision is open.** The plan has no destructive step: the v1 tables stay, and each switch goes back with one value. No statement of an existing invariant changes. HOME-2506 and HOME-2515 must keep the five v1 views, the database `factory_connector` and the login `factory_storyboard`, because the history of the story lives there. Both tickets have a note.
 
 **An owner is missing.** No running program applies the migrations of `V1M/` (HOME-2506). P05 and P16 are migrations there, so each needs an owner of that schema before it starts.
@@ -543,5 +552,5 @@ Why it is Joe's: the decision for v1 was about another kind of text (section 6).
 | The SQL of section 4 | I did not run it. It is a sketch |
 | P01 and P02 against live PostgreSQL | Their tests use SQLite. The branch `t3/storyboard-one-source` has both, with hosted tests |
 | That 60 requests each hour are enough for a caller of GitHub with no credential | The limit counts for one address, and other callers of the cluster share it. The publisher asks at most four times each hour after its first fill |
-| That the site at the production pin shows an issue with no opening event | P15 checks the validator and reads the page code of that commit. The pages need a look after the switch |
+| That the site at the production pin shows an issue with no opening event | Its validator accepts a story with 129 issues, 54 of them with no row of the connector. Its page code says "Merged D." for such an issue, shows the heading "Brief" over an empty body, and says on the Overview that the factory opened the pull request. The pages need a look after the switch, and the fit repairs both sentences |
 | The intervals under load | The 44 minutes are the sum of the schedules. The 9 minutes are from `SB/README.md:203-212` |

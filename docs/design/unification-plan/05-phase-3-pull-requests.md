@@ -833,6 +833,14 @@ live request.
    merged 600 (GitHub, read on 2026-12-25). From 1 to 12 December the bot
    merged 639. So the story is current only with the work of sessions
    (decision 10 of section 6b).
+8. The GitHub source counts an issue that a merged pull request closes.
+   A dry run on 2026-12-26 found 128 such issues since 1 December. Of the
+   612 pull requests that sessions merged since 15 December, 79 have a
+   closing line and 380 name their issue only with `Refs`.
+9. With that source, the counts, the lists and the merges of each week
+   are current. The hours from an issue to its merge, the review charts
+   and the token charts keep the data of factory v1, to 12 December. An
+   issue that only GitHub has holds two events and no brief.
 
 | Page | It says | Display | Interaction | Data |
 | --- | --- | --- | --- | --- |
@@ -843,7 +851,7 @@ live request.
 | An issue | One way: brief, sessions, reviews, merge | The sheet: state, key, title and facts. The route of its states, with the time in each. Pull requests, brief, history | Quiet. A sheet from a list, a page from a link of another site | The issue file |
 | A session | The words of the agent, turn by turn | A page. Dense turns, the turn links, folds | Quiet. Arrows and swipe as today | The session file |
 
-Three rules hold for each Factory page:
+Five rules hold for each Factory page:
 
 - **Two counts, two words.** "Shipped" is a state of the board, and "merged"
   is the merge of a factory pull request. In the capture, 993 issues are
@@ -855,12 +863,24 @@ Three rules hold for each Factory page:
 - **One way to open an issue.** A link to an issue inside Factory opens the
   sheet over the page of the reader. The address is that of the issue, so a
   link from another site opens the same content as a page.
+- **Old series.** A sentence about a series whose newest point is older
+  than 14 days is in the past tense and names its last day. The key
+  numbers of a hero and of a chapter take a measure that is current.
+- **An issue with few facts.** An issue that only GitHub has shows no
+  heading over an empty part, and no sentence says that the factory
+  opened its pull request. "The way of one issue" takes an issue with
+  five events or more and says its date.
 
 The fit publishes no new kind of data but the origin of an issue (decision
 10). Cost in dollars, tool calls, diffs, checks and queue events are in
 factory v2 and not in the public schema. Each of them is a decision for Joe.
 Until the story source lands, the pages say that their data ends on 12
 December (S35).
+
+A later slice can add these with no new kind of public data: the hours
+from the opening of a pull request to its merge, as a new key of
+`stats`, and the reverts that GitHub shows, for the change failure rate.
+The tokens of a session need a new source and a security review.
 
 ### d. The other pages and surfaces
 
