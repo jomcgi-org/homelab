@@ -1,6 +1,6 @@
-/* A reader of the kit whose policy refuses a data: image and each inline style:
-   README.md, "A page with a strict policy". */
-/* kit-block:begin base page rows state spec mark-files */
+/* A reader of the kit whose policy takes only files of its own host: README.md,
+   "A page with a strict policy". */
+/* kit-block:begin base page rows state spec part button tabs motion mark-files */
 @layer tokens, pieces, grammar;
 /* prettier-ignore */
 @layer tokens {
@@ -341,6 +341,520 @@
     --mark: var(--mark-stopped);
     --tone: var(--ink2);
   }
+  :where(.btn) {
+    box-sizing: border-box;
+    overflow-wrap: break-word;
+  }
+  :where(.btn:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--tap);
+    min-height: var(--tap);
+    padding: calc(var(--u) * 2) calc(var(--u) * 4);
+    font: 500 1rem / 1.2 var(--font-text);
+    text-decoration: none;
+    color: var(--ink);
+    background: var(--surface);
+    border: var(--rule) solid var(--ink);
+    border-radius: var(--r-control);
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .btn.primary {
+    color: var(--on-action);
+    background: var(--action);
+    border-color: var(--action);
+  }
+  .btn:disabled {
+    color: var(--ink2);
+    background: var(--band);
+    border-color: var(--edge);
+    cursor: default;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--u) * 2);
+  }
+  :is([data-motion="quiet"], [data-motion="plotted"]) {
+    --m-press: 90ms;
+    --m-fast: 140ms;
+    --m-base: 200ms;
+    --m-press-scale: 0.97;
+    --e-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --e-spring: linear(
+      0,
+      0.055,
+      0.173,
+      0.31,
+      0.442,
+      0.559,
+      0.657,
+      0.737,
+      0.801,
+      0.85,
+      0.888,
+      0.917,
+      0.939,
+      0.955,
+      0.967,
+      0.976,
+      0.983,
+      0.987,
+      0.991,
+      0.993,
+      0.995,
+      0.997,
+      0.998,
+      0.998,
+      1
+    );
+    @media screen and (prefers-reduced-motion: no-preference) {
+      :is(
+        .btn,
+        .seg > button,
+        .tabs > [role="tab"],
+        .sort,
+        .row > a,
+        .row > details > summary
+      ) {
+        transition: transform var(--m-base) var(--e-spring);
+      }
+      :is(.btn, .seg > button) {
+        --press-edge: var(--rule);
+      }
+      .actionbar .btn[aria-pressed="true"] {
+        --press-edge: var(--rule-strong);
+      }
+      :is(
+          .btn,
+          .seg > button,
+          .tabs > [role="tab"],
+          .sort,
+          .row > a,
+          .row > details > summary
+        ):active:not(:disabled, :has(:is(a, button, input, label):active)) {
+        transform: scale(var(--m-press-scale));
+        transition: transform var(--m-press) var(--e-out);
+        &:is(.btn, .num > .sort)::after,
+        &:not(.btn, .num > .sort)::before {
+          all: unset;
+          content: "";
+          position: absolute;
+          z-index: -1;
+          inset: calc(
+            (1 - 1 / var(--m-press-scale)) * 50% - var(--press-edge, 0px) /
+              var(--m-press-scale)
+          );
+        }
+      }
+    }
+    :is(.tabs > [role="tab"], .seg > button)::after {
+      transform-origin: 0 0;
+      pointer-events: none;
+    }
+    [data-slide] {
+      z-index: 1;
+    }
+    [data-fold] {
+      overflow-y: clip;
+    }
+    [data-fold="close"] > summary > .chev {
+      rotate: none;
+    }
+    [data-wash] {
+      justify-self: start;
+      width: fit-content;
+      background-clip: content-box;
+    }
+    &[data-motion="plotted"] {
+      --arrive: arrive;
+      @media (prefers-reduced-motion: no-preference) {
+        .hero > *,
+        .section:nth-of-type(-n + 2) > .section-head,
+        .section:nth-of-type(-n + 2)
+          > .section-body
+          > :not(.answer, .why, .fail, .chart) {
+          animation: var(--m-base) var(--e-out) var(--at, 150ms) backwards;
+          animation-name: var(--arrive);
+          @media print {
+            animation-duration: 0s;
+            animation-delay: 0s;
+          }
+        }
+      }
+      .hero > h1 {
+        --at: 0ms;
+      }
+      .hero > .kicker {
+        --at: 30ms;
+      }
+      .hero > .lede {
+        --at: 60ms;
+      }
+      .hero > :is(.meta, .actions) {
+        --at: 90ms;
+      }
+      .section:nth-of-type(1) > .section-head {
+        --at: 120ms;
+      }
+      .roll {
+        overflow-y: clip;
+      }
+      .roll > span {
+        position: relative;
+        display: inline-block;
+        white-space: pre;
+        &::before {
+          content: attr(data-text);
+        }
+        &[data-way]::after {
+          content: attr(data-way);
+          position: absolute;
+          bottom: 100%;
+          left: 0;
+        }
+      }
+      [data-roll] {
+        position: relative;
+      }
+      [data-roll] > .roll {
+        position: absolute;
+        top: 0;
+        left: 0;
+        line-height: normal;
+        white-space: nowrap;
+      }
+      .chart-marks,
+      [data-mark="column"],
+      [data-mark="row"],
+      .bar {
+        transform-box: fill-box;
+        transform-origin: 0 100%;
+      }
+      [data-mark="point"],
+      .point {
+        transform-box: fill-box;
+        transform-origin: center;
+      }
+    }
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  :where(.why, .fail) {
+    box-sizing: border-box;
+    overflow-wrap: break-word;
+  }
+  :where(.why, .fail p) {
+    margin: 0;
+    text-wrap: pretty;
+  }
+  :where(.load, .load > span, .count) {
+    box-sizing: border-box;
+  }
+  :where(.why a) {
+    color: inherit;
+    text-decoration-line: underline;
+    text-underline-offset: 3px;
+  }
+  :where(.why a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  [data-state="loading"] {
+    --mark: var(--mark-queued);
+  }
+  [data-state="late"] {
+    --mark: var(--mark-blocked);
+    --tone: var(--warn);
+  }
+  .state:not([data-state]) {
+    font-weight: 400;
+  }
+  .state:not([data-state])::before {
+    content: none;
+  }
+  [data-part] {
+    --state-room: 9.5rem;
+  }
+  .load {
+    position: absolute;
+    top: 0;
+    right: 0;
+    align-items: center;
+    line-height: inherit;
+    white-space: nowrap;
+    color: var(--ink);
+  }
+  .load > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .figure[data-part] > .source {
+    position: relative;
+  }
+  .figure[data-part] > .source::before {
+    content: "";
+    float: right;
+    width: var(--state-room);
+    height: 1lh;
+  }
+  .board[data-part] {
+    display: flex;
+    flex-direction: column;
+  }
+  .board[data-part] > .readout {
+    padding-right: var(--state-room);
+  }
+  .board > .readout + .load {
+    --line: calc(var(--read-size) * 1.45);
+    position: static;
+    align-self: flex-end;
+    height: var(--line);
+    margin-top: calc((var(--u) * 4 + var(--line)) * -1);
+  }
+  .figure[data-part]:not(:has(> .source)),
+  .board[data-part]:not(:has(> .readout)) {
+    position: relative;
+  }
+  .figure[data-part]:not(:has(> .source)) > :first-child,
+  .board[data-part]:not(:has(> .readout)) > :first-child {
+    margin-right: var(--state-room);
+  }
+  .why,
+  .fail {
+    max-width: var(--measure);
+  }
+  .state + .why {
+    margin-top: calc(var(--u) * 1);
+  }
+  .figure > .state:has(+ .why) {
+    display: flex;
+  }
+  [data-part] {
+    --why: none;
+  }
+  :is([data-load="empty"], [data-load="failed"]:not([data-part])) {
+    --why: block;
+  }
+  [data-part]:is([data-load="loading"], [data-load="failed"])
+    :is([data-load="empty"], [data-load="failed"]) {
+    --why: none;
+  }
+  .why {
+    display: var(--why, block);
+  }
+  .fail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--u) * 3) calc(var(--u) * 4);
+  }
+  .board > :is(.why, .fail) {
+    padding-block: calc(var(--u) * 4);
+  }
+  .stats:has(> .fail) {
+    position: relative;
+  }
+  :is(.chart, .stats) > :is(.why, .fail) {
+    position: absolute;
+    inset: 0;
+    align-content: center;
+    justify-content: center;
+    max-width: none;
+    margin: 0;
+    text-align: center;
+  }
+  .stats > .fail {
+    background: var(--ground);
+  }
+  .chart > .fail {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+  [data-part]:is(
+      [data-load="loading"],
+      [data-load="empty"],
+      [data-load="failed"]
+    )
+    :is(
+      .claim,
+      .comment,
+      .value,
+      .delta,
+      .readout,
+      .more,
+      .table tbody,
+      .chart-table,
+      .key,
+      .spec dd,
+      .callout,
+      .compare,
+      .timeline,
+      .steps,
+      .code > *,
+      .flow > *,
+      .section-body > :is(p, ul, ol):not(.why, .rows)
+    ) {
+    visibility: hidden;
+  }
+  [data-part]:is(
+      [data-load="loading"],
+      [data-load="empty"],
+      [data-load="failed"]
+    )
+    .empty {
+    display: none;
+  }
+  .figure[data-part]:is(
+      [data-load="loading"],
+      [data-load="empty"],
+      [data-load="failed"]
+    )
+    > .claim {
+    min-height: 2lh;
+  }
+  [data-part] .count {
+    display: inline-block;
+    min-width: 2ch;
+  }
+  [data-part]:is([data-load="loading"], [data-load="failed"])
+    :is(.value, .count) {
+    position: relative;
+    visibility: hidden;
+  }
+  [data-part]:is([data-load="loading"], [data-load="failed"])
+    :is(.value, .count)::after {
+    content: "";
+    position: absolute;
+    bottom: 0.2em;
+    left: 0;
+    width: 2ch;
+    border-bottom: var(--rule) solid var(--line);
+    visibility: visible;
+  }
+  [data-part]:is([data-load="loading"], [data-load="failed"])
+    :is(.value, .delta) {
+    min-width: 2ch;
+    min-height: 1lh;
+  }
+  [data-part][data-load="loading"] .row {
+    height: calc(
+      var(--fact-size) * var(--read-leading) + var(--read-size) * 1.35 +
+        var(--fact-size) * 1.4 + var(--u) * 6 + var(--rule)
+    );
+  }
+  [data-part][data-load="loading"] .row > * {
+    display: none;
+  }
+  [data-part][data-load="loading"] .row[hidden] {
+    display: list-item;
+  }
+  [data-part][data-load="loading"] .table tbody tr {
+    height: calc(1lh + var(--u) * 5 + var(--rule));
+  }
+  @container page (width >= 760px) {
+    [data-part][data-load="loading"] .row {
+      height: calc(
+        max(var(--tap), var(--read-size) * 1.35 + var(--u) * 5) + var(--rule)
+      );
+    }
+  }
+  [data-part]:is([data-load="empty"], [data-load="failed"])
+    :is(
+      .rows,
+      .more,
+      .table-wrap,
+      .key,
+      .spec,
+      .callout,
+      .compare,
+      .timeline,
+      .steps,
+      .code-box,
+      .flow,
+      .section-body > :is(p, ul, ol):not(.why, .rows)
+    ),
+  [data-part]:is([data-load="empty"], [data-load="failed"])
+    .figure:not(:has(.chart))
+    > :is(.claim, .comment),
+  .figure[data-part]:is([data-load="empty"], [data-load="failed"]):not(
+      :has(.chart)
+    )
+    > :is(.claim, .comment, .table),
+  :is(
+      .board[data-part][data-load="failed"],
+      [data-part][data-load="failed"] .board
+    )
+    > section,
+  :is(
+      .board[data-part][data-load="empty"],
+      [data-part][data-load="empty"] .board
+    )
+    > section:not(
+      :has(.why:not(.board [data-part]:not([data-load="empty"]) .why))
+    ),
+  [data-part][data-load="empty"] .stats {
+    display: none;
+  }
+  [data-part]:is([data-load="empty"], [data-load="failed"]) .baseline {
+    visibility: hidden;
+  }
+  @container page (width >= 760px) {
+    .grid.two
+      > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part]) {
+      display: grid;
+      grid-row: span var(--lines, 3);
+      grid-template-rows: subgrid;
+      align-items: start;
+    }
+    .grid.two
+      > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
+      > :is(.state, .why) {
+      grid-area: 1 / 1 / var(--lines, 3) / 2;
+    }
+    .grid.two
+      > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
+      > .state
+      + .why {
+      padding-top: calc(var(--fact-size) * 1.4);
+    }
+    .grid.two
+      > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
+      > .source {
+      grid-row: var(--lines, 3);
+    }
+  }
+  time[data-fresh] + .state {
+    white-space: nowrap;
+  }
+  time[data-fresh]:has(+ .state:not(:empty)) {
+    margin-right: calc(var(--u) * 1);
+  }
+  time[data-fresh] + .state:empty {
+    display: none;
+  }
+  @media print {
+    .fail > .btn,
+    time[data-fresh] + .state {
+      display: none;
+    }
+    .board > .readout + .load {
+      margin-top: 0;
+    }
+  }
   :where(.rows, .more, .empty) {
     overflow-wrap: break-word;
   }
@@ -610,6 +1124,94 @@
       display: none;
     }
   }
+  :where(.board) {
+    overflow-wrap: break-word;
+  }
+  :where(.tabs, .tabs > [role="tab"]) {
+    box-sizing: border-box;
+  }
+  :where(.board > section > h3) {
+    margin: 0;
+    font-size: var(--read-size);
+    font-weight: 600;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+  :where(.tabs > [role="tab"]:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .board {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: calc(var(--u) * 4);
+  }
+  .board > section + section:not([role]) {
+    margin-top: calc(var(--u) * 6);
+  }
+  .board > section > h3 {
+    margin-bottom: calc(var(--u) * 2);
+  }
+  .board > .readout {
+    min-height: 1lh;
+  }
+  .filterbar[hidden] + .readout {
+    display: none;
+  }
+  @container page (width < 760px) {
+    .board > .readout {
+      margin-top: calc(var(--u) * -2);
+    }
+  }
+  .tabs {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tabs[hidden] {
+    display: none;
+  }
+  .tabs > [role="tab"] {
+    position: relative;
+    flex: none;
+    min-width: var(--tap);
+    min-height: calc(var(--tap) + var(--u));
+    padding: 0 calc(var(--u) * 4);
+    font: 500 1rem / 1.2 var(--font-text);
+    white-space: nowrap;
+    color: var(--ink);
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .tabs > [role="tab"]:focus-visible {
+    outline-offset: -2px;
+  }
+  .tabs > [aria-selected="true"] {
+    font-weight: 600;
+  }
+  .tabs > [aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    border-bottom: 4px solid var(--select);
+  }
+  .count {
+    margin-left: calc(var(--u) * 1);
+    font-variant-numeric: tabular-nums;
+  }
+  @media print {
+    .tabs,
+    .board > .readout {
+      display: none;
+    }
+    .board > section[hidden],
+    .board > section > h3[hidden] {
+      display: block;
+    }
+  }
 }
 @layer grammar {
   :root {
@@ -685,6 +1287,50 @@
       grid-column: 1 / -1;
     }
   }
+  :is(.section[data-part], .section:has(> .section-body[data-part]))
+    > .section-head {
+    --state-room: 9.5rem;
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(var(--state-room), 1fr);
+    grid-auto-flow: column;
+  }
+  .section-head > .load {
+    grid-area: 1 / 2 / 2 / 3;
+    inset: 0 0 0 auto;
+    height: fit-content;
+    margin-block: auto;
+    background: var(--ground);
+  }
+  .section-head > .load:not(:empty) {
+    padding-left: calc(var(--u) * 2);
+  }
+  @container page (width < 760px) {
+    :is(.section[data-part], .section:has(> .section-body[data-part]))
+      > .section-head {
+      grid-template-columns: auto minmax(var(--state-room), 1fr) auto;
+      grid-auto-flow: row;
+    }
+  }
+  [data-part][data-load="loading"] table[data-chart]:not(.chart-table > *) {
+    box-sizing: content-box;
+    display: block;
+    width: auto;
+    height: 230px;
+    margin-inline: calc(var(--out) * -1);
+    padding-block: calc(var(--u) * 4)
+      calc(var(--u) * 4 + clamp(0px, (100% - 479px) * 999, 60px));
+    background: var(--surface);
+    border: var(--rule-strong) solid var(--ink);
+    outline: var(--rule) solid var(--line);
+    outline-offset: -6px;
+  }
+  [data-part][data-load="loading"] table[data-chart]:not(.chart-table > *) > * {
+    display: none;
+  }
+  [data-part][data-load="loading"] .table tbody tr {
+    border-bottom: var(--rule) solid var(--hairline);
+  }
   :root {
     --mark-chevron: url("mark-chevron.svg");
   }
@@ -714,6 +1360,12 @@
       padding-block: calc(var(--u) * 0.5);
       border: 0;
     }
+  }
+  .tabs {
+    border-bottom: var(--rule) solid var(--ink);
+  }
+  .count {
+    font: 400 0.875rem / 1 var(--font-mono);
   }
 }
 /* kit-block:end */

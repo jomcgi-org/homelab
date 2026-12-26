@@ -83,6 +83,10 @@ function wordsOf(css) {
   };
 }
 
+/** The text of a script in a scope of its own, so `Kit` is the only global. */
+export const scoped = (file) =>
+  `(() => {\n"use strict";\n${read(`src/script/${file}`)}})();\n`;
+
 /** Returns the text of each built file. */
 export function build() {
   const css = [
@@ -94,13 +98,7 @@ export function build() {
   return {
     "kit.css": css,
     "kit-words.json": `${JSON.stringify(wordsOf(css), null, 2)}\n`,
-    // Each file gets a scope of its own, so `Kit` is the only global.
-    "kit.js": SOURCES.script
-      .map(
-        (file) =>
-          `(() => {\n"use strict";\n${read(`src/script/${file}`)}})();\n`,
-      )
-      .join("\n"),
+    "kit.js": SOURCES.script.map(scoped).join("\n"),
   };
 }
 
