@@ -724,7 +724,7 @@ alone at 09:53 UTC and merged at 10:22 UTC. `next.jomcgi.dev` had it at
 - **Done when:** a story with an unknown field does not reach the bucket, with a test; a site build whose schema rejects the newest story keeps its last good story, with a test; the rollback rule of S37 goes.
 - **Depends on:** nothing. It lands before the publisher writes a new field (P18 of the story source). **Size:** two small. **Gated:** none. The publisher is a publication boundary, so an independent review reads that part.
 - **Tracker:** HOME-2714. A builder started on 2026-12-26 at 13:55 UTC, on two branches from `main`: `t3/site-keep-last-story` and `t3/story-schema-check`.
-- **Built:** two pull requests, both drafts since 15:00 UTC on 2026-12-26. #11059 is the copy job part (hosted tests 48 of 48). The job reads the Factory data that the site of its own stage serves, because the mirror keeps old objects for about a day only. That adds one egress rule: the two jobs reach the site of their own stage on port 443. A table of six cases in the README of the site says what a release gets, and a test holds each row. #11060 is the publisher part (hosted tests 20 of 20): a checker of its own in the standard library, held to the reader by 40 shared cases and compared with the library of the tests on 13,786 changed fixtures. Each gets an independent security review after its check passes.
+- **Built:** two pull requests, both drafts since 15:00 UTC on 2026-12-26. #11059 is the copy job part (hosted tests 48 of 48). The job reads the Factory data that the site of its own stage serves, because the mirror keeps old objects for about a day only. That adds one egress rule: the two jobs reach the site of their own stage on port 443. A table of six cases in the README of the site says what a release gets, and a test holds each row. #11060 is the publisher part (hosted tests 20 of 20): a checker of its own in the standard library, held to the reader by 40 shared cases and compared with the library of the tests on 13,786 changed fixtures. The check of each passed, and an independent security review of each runs since 15:32 UTC.
 - **The data of today fits:** on 2026-12-26 the reader and the new checker both accept the manifest and each of the 2,632 objects that `next.jomcgi.dev` serves (one story, one goal, 1,518 issues, 1,112 sessions). So neither check stops a run at its rollout.
 - **Rulings:** the Factory snapshot is one set: if one object fails the check of the copy job, the release keeps the snapshot that the site has, and Stars and Hikes still refresh. The run then ends with a failed exit state, so that a person sees it, and no alert rule changes. The publisher checks only an object that the cycle would write. A failed check writes no object and no manifest, and its log line has no value of an object. The site chart of the second promotion should have the copy job part, so that P18 can follow that promotion.
 - **Rulings after the first build (2026-12-26):** a sync never fails for data that does not fit, because a failed sync stops the edge Job and the site check, and Argo CD starts it again with a new deploy. Only a refresh ends with the failed state, and it has no second try in its slot. A kept story never outlives a withdrawal: the job keeps a story only when each name of its manifest is in the new manifest too, so the withdrawal steps of the publisher stay true. A kept story is at most 24 hours old, because a text can change inside an object that keeps its name. The image of the publisher gets no new package, because the publisher holds credentials: it gets a small checker of its own, which tests hold to the reader of the site and compare with the library of the tests.
@@ -1463,9 +1463,9 @@ changes nothing of what a member can see.
 **What changes for the reader**
 
 - The page has the name of its job: "What Bosun remembers". The words of the
-  store go. A member reads "Day", "Saved on request", "Fact", "About Bosun" and
-  "Summary". The builder confirms two of these meanings against the documents
-  of the store.
+  store go. A member reads "Day", "Saved on request", "Fact", "By Bosun" and
+  "Summary". The meanings of the three kinds follow the paper of the store
+  (arXiv 2512.12818).
 - The search field comes first and stays in view. A memory opens in its place,
   with its channel, its day and a link to that day. It gets no sheet: the
   viewer cannot read one memory by its id, and a repair of a day can change
@@ -1488,8 +1488,11 @@ changes nothing of what a member can see.
 1. **The viewer takes the kit by a block.** This replaces "the viewer serves
    `house-3`". Three server pages already take the living kit this way. The
    frozen files lack the rows that this page needs, and their marks are
-   `data:` images, which the policy of the viewer refuses. The script stays
-   the viewer's own.
+   `data:` images, which the policy of the viewer refuses. Its own script
+   gets the data. The script of the kit pieces that it uses comes as a file
+   of its own host, which the block tool writes and checks (S69). So the page
+   has the data states, the tabs and the moves of the kit, and builds none of
+   them a second time.
 2. **Shared first.** A row of running text, its numbered form, tools that stay
    in view and a "more" line go into the living kit when the kit lacks them.
    The viewer then names them in its block. Only layout that is special to
@@ -1504,14 +1507,20 @@ changes nothing of what a member can see.
    the full scope. It gets an independent security review.
 6. **Members and the admin keep one shared limit of questions.**
 
-**The entries.** One builder does S66 to S68 in one pull request.
+**The entries.** One builder did S66 to S68 in one pull request: #11061, a
+draft since 15:31 UTC on 2026-12-26, with three commits on the branch
+`t3/viewer-true-and-readable`. Its hosted tests pass, and a new test opens the
+real viewer program in a browser with an invented store. The delivery owner
+read each file of the change: no route, API answer, header, policy or member
+scope changes, and a member page shows fewer fields than before. S69 has its
+own builder since 15:34 UTC.
 
 | Entry | Work | Size |
 | --- | --- | --- |
 | S66 | Token block, 14 px floor, visible focus, a test page with invented answers | Small |
 | S67 | Plain words, the true channel filter, the bars go, the last change on the root page | Small |
 | S68 | Reasons for a failure, "Try again", the ended sign-in, the `noscript` sentence | Small |
-| S69 | Marks as files. A kit piece only if the console finds a gap in the living kit | Small |
+| S69 | The block tool gives a page with a strict policy its marks and the script of kit pieces as files (HOME-2760). A new kit piece only if the console finds a gap in the living kit | Small |
 | S70 | The server page as a console: head, tabs, tools that stay, rows that open | Medium |
 | S71 | The address and Back | Medium |
 | S72 | Days and Names as rows | Small |
