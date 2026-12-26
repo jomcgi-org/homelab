@@ -1,7 +1,22 @@
 /* Rows: ul.rows > li.row[data-<key>] > details
      summary       span.state, span.row-id, span.row-title, span.row-facts,
-                   span.chev[aria-hidden="true"]
-     div.row-body  dl.spec
+                   span.row-number, span.chev[aria-hidden="true"]
+     div.row-body  dl.spec, or prose: a p, ul or ol with no class
+   Only the title must be there. The columns of a wide list are those that one of
+   its rows has, so the titles start on one line. A row that has no part leaves
+   its place empty there, and on a narrow page it has no line for it.
+
+   In the place of the state a page can put span.row-tag: a short mark or word of
+   its own, such as a stage or a date. A drawing in it is an svg of 14px. The
+   tag is 9rem wide at most, and a longer one goes on in a second line.
+
+   A ranked list has a number and its bar in each row, longest bar first:
+     span.row-number > svg.row-bar[aria-hidden="true"] > rect.bar[width="62%"]
+                       and then the number as text
+   The width is a share of the largest number of the list. A row with no number
+   has words, and an svg with no rect. li.row[data-focal] is the row that the
+   claim is about. With no such row, each bar has the focal hue.
+
    A data-<key> is what a filter asks for (filterbar.css). More than one row can
    be open, and a row opens without script.
    A row that has an address is a link, a row with a body is a fold, and a row
@@ -28,12 +43,36 @@
 :where(.row) {
   text-wrap: pretty;
 }
-:where(.row, .row summary, .chev, .row-body, .more, .empty) {
+:where(
+  .row,
+  .row summary,
+  .row-tag,
+  .row-number,
+  .chev,
+  .row-body,
+  .more,
+  .empty
+) {
   box-sizing: border-box;
 }
 :where(.more, .empty) {
   margin: 0;
   text-wrap: pretty;
+}
+:where(.row-body > :is(p, ul, ol):not([class])) {
+  margin: 0;
+}
+:where(.row-body > p:not([class]), .row-body > :not([class]) > li) {
+  text-wrap: pretty;
+}
+:where(.row-body > :is(p, ul, ol):not([class]) a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.row-body > :is(p, ul, ol):not([class]) a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 :where(.row summary:focus-visible) {
   outline: 2px solid var(--focus);
@@ -52,12 +91,64 @@
 .section-body > .rows {
   max-width: none;
 }
+/* The lines of a row on a narrow page. The first one comes with a state, a tag
+   or a key, and the last one with a number. */
+.row {
+  --row-top: ;
+  --row-end: ;
+}
+.row:has(> * > .row-id, > details > summary > .row-id) {
+  --row-top: "id id chev";
+}
+.row:has(
+  > * > .state,
+  > * > .row-tag,
+  > details > summary > .state,
+  > details > summary > .row-tag
+) {
+  --row-top: "state id chev";
+}
+.row:has(> * > .row-number, > details > summary > .row-number) {
+  --row-end: "number number chev";
+}
+/* The columns of a wide page. The copy of a row in a move of a sheet stands
+   outside its list, so the script puts a hidden row there for the rest. */
+:is(.rows, .sheet-ghost) {
+  --row-state: ;
+  --row-id: ;
+  --row-number: ;
+}
+:is(.rows, .sheet-ghost):has(
+  > .row > * > .state,
+  > .row > details > summary > .state
+) {
+  --row-state: [state] 6.5rem;
+}
+:is(.rows, .sheet-ghost):has(
+  > .row > * > .row-tag,
+  > .row > details > summary > .row-tag
+) {
+  --row-state: [state] 9rem;
+}
+:is(.rows, .sheet-ghost):has(
+  > .row > * > .row-id,
+  > .row > details > summary > .row-id
+) {
+  --row-id: [id] 6.5rem;
+}
+:is(.rows, .sheet-ghost):has(
+  > .row > * > .row-number,
+  > .row > details > summary > .row-number
+) {
+  --row-number: [number] minmax(0, 0.7fr);
+}
 .row > details > summary {
   display: grid;
   grid-template:
-    "state id chev"
+    var(--row-top)
     "title title chev"
-    "facts facts chev" / auto minmax(0, 1fr) 24px;
+    "facts facts chev"
+    var(--row-end) / auto minmax(0, 1fr) 24px;
   align-items: center;
   gap: calc(var(--u) * 0.5) calc(var(--u) * 3);
   min-height: var(--tap);
@@ -71,6 +162,22 @@
 }
 .row summary > .state {
   grid-area: state;
+}
+.row-tag {
+  grid-area: state;
+  display: inline-flex;
+  align-items: baseline;
+  gap: calc(var(--u) * 1.75);
+  max-width: 9rem;
+  font-size: var(--fact-size);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+/* A drawing stands beside the first line, as the mark of a state. */
+.row-tag > svg {
+  flex: none;
+  align-self: flex-start;
+  margin-top: calc((1lh - var(--mark-size)) / 2);
 }
 .row-id {
   grid-area: id;
@@ -88,6 +195,37 @@
   line-height: 1.4;
   color: var(--ink2);
 }
+/* The numbers of a list end on one line, and each bar has the same length to
+   fill from one zero line. */
+.row-number {
+  grid-area: number;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.5rem;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  text-align: right;
+}
+.row-bar {
+  position: relative;
+  top: 1px;
+  width: 100%;
+  height: 12px;
+}
+.row-bar > .bar {
+  fill: var(--focal);
+}
+:is(.rows, .sheet-ghost):has(> .row[data-focal]) > .row:not([data-focal]) {
+  .row-title {
+    font-weight: 400;
+  }
+  .row-bar > .bar {
+    fill: var(--context);
+  }
+}
+.row[data-focal] .row-number {
+  font-weight: 600;
+}
 .chev {
   grid-area: chev;
   justify-self: end;
@@ -99,6 +237,26 @@
 }
 details[open] > summary > .chev {
   rotate: 180deg;
+}
+/* Prose has the space of a row of Spec, and its lists are those of a page. */
+.row-body > :is(p, ul, ol):not([class]) {
+  max-width: var(--measure);
+  padding-block: calc(var(--u) * 2.5);
+}
+.row-body > :is(p, ul, ol):not([class]):last-child {
+  padding-bottom: 0;
+}
+.row-body > :is(ul, ol):not([class]) {
+  padding-left: 1.3em;
+}
+.row-body > ul:not([class]) {
+  list-style: disc;
+}
+.row-body > ol:not([class]) {
+  list-style: decimal;
+}
+.row-body > :is(ul, ol):not([class]) > li + li {
+  margin-top: calc(var(--u) * 1.5);
 }
 .more {
   padding-block: calc(var(--u) * 3);
@@ -118,8 +276,9 @@ details[open] > summary > .chev {
   /* The parts of all rows share their left edges. */
   .row > details > summary {
     grid-template:
-      "state id title facts chev" / 6.5rem 6.5rem minmax(0, 1fr)
-      13rem 24px;
+      [state id title facts number chev] auto / var(--row-state)
+      var(--row-id) [title] minmax(0, 1fr) [facts] 13rem
+      var(--row-number) [chev] 24px;
     align-items: baseline;
     gap: calc(var(--u) * 4);
   }

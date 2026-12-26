@@ -9,6 +9,7 @@ import { cssOf, NAMES } from "../blocks.mjs";
 import { build } from "../build.mjs";
 import { openPage } from "./browser.mjs";
 import { board, figure, floor, head, hostPage, SLOTS } from "./host.mjs";
+import { bareSheet, formsPage, listMarkup } from "./row-forms.mjs";
 import { KIT_CSS } from "./rules.mjs";
 import { linkRows, sheet, sheetPage } from "./sheet-page.mjs";
 import { storyPage } from "./story-page.mjs";
@@ -53,6 +54,11 @@ const PAGES = new Map([
   ["a story", storyPage()],
   ["rows with an address", sheetPage(linkRows())],
   ["a row with its sheet open", sheetPage(linkRows() + sheet())],
+  ["lists of things that are no work", formsPage()],
+  [
+    "a sheet with no state and no key",
+    sheetPage(listMarkup("no state and no key") + bareSheet()),
+  ],
   ["a unit plot without script", unitsPage(plainUnits(UNITS))],
   [
     "a unit plot, and one with a held square",

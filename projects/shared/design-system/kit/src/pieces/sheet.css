@@ -5,14 +5,14 @@
      dialog.sheet[aria-labelledby]         or an aria-label
        div.sheet-bar
          button.btn.sheet-back             "Back to" and the name of the list
-         span.row-id
+         span.row-id                       optional
          button.btn.sheet-previous[aria-label], button.btn.sheet-next[aria-label]
                                            optional, both or none. At an end of
                                            the list one has aria-disabled="true"
          span.sheet-grip[aria-hidden="true"]
        div.sheet-view                      the part that scrolls
-         div.sheet-head                    span.state, h2.sheet-title,
-                                           p.row-facts
+         div.sheet-head                    span.state (optional),
+                                           h2.sheet-title, p.row-facts
          ol.steps.sheet-route[aria-label]  optional: li with an h3 and its
                                            span.step-state (steps.css)
          div.sheet-body                    dl.spec, prose, and last div.actions.
@@ -23,7 +23,8 @@
    the window. From 760 px it stands at the right. data-gutter on the dialog
    says that the page behind has a scrollbar with a width.
 
-   Only during a move, the script adds div.sheet-ghost, a copy of the row, and
+   Only during a move, the script adds div.sheet-ghost, a copy of the row with a
+   hidden row for each part that only other rows of its list have, and
    div.sheet-edge with two i, the lines at the upper and the lower edge. The
    script sets the custom properties at the top of .sheet, and no other style. */
 /* The look that a page with base.css gives these elements too. */
@@ -146,7 +147,7 @@
 }
 .sheet-bar > .sheet-back {
   gap: calc(var(--u) * 2);
-  margin-left: calc(var(--u) * -2);
+  margin-inline: calc(var(--u) * -2) auto;
   padding-inline: calc(var(--u) * 2);
   text-align: start;
 }
@@ -154,7 +155,6 @@
   transform: rotate(90deg);
 }
 .sheet-bar > .row-id {
-  margin-left: auto;
   white-space: nowrap;
 }
 .sheet-bar > :is(.sheet-previous, .sheet-next) {
@@ -195,6 +195,11 @@
 }
 .sheet-head {
   padding-block: calc(var(--u) * 5);
+}
+/* With no state the title keeps its place, so it does not jump from one item to
+   the next one. */
+.sheet-head:not(:has(> .state)) {
+  padding-top: calc(var(--u) * 5 + 1lh);
 }
 .sheet .sheet-title {
   margin-block: calc(var(--u) * 1.5);

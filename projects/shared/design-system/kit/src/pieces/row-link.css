@@ -1,6 +1,5 @@
-/* A row with an address: li.row > a[href] in ul.rows, with the five parts of
-   the summary in rows.css: span.state, span.row-id, span.row-title,
-   span.row-facts, span.chev[aria-hidden="true"].
+/* A row with an address: li.row > a[href] in ul.rows, with the parts of the
+   summary in rows.css, and span.chev[aria-hidden="true"] last.
    It looks as the closed fold, and its mark points right. With
    aria-haspopup="dialog" a script opens the item as a sheet (sheet.css).
 
@@ -23,9 +22,10 @@
 .row-line {
   display: grid;
   grid-template:
-    "state id chev"
+    var(--row-top)
     "title title chev"
-    "facts facts chev" / auto minmax(0, 1fr) 24px;
+    "facts facts chev"
+    var(--row-end) / auto minmax(0, 1fr) 24px;
   align-items: center;
   gap: calc(var(--u) * 0.5) calc(var(--u) * 3);
   min-height: var(--tap);
@@ -49,8 +49,9 @@
   .row > a,
   .row-line {
     grid-template:
-      "state id title facts chev" / 6.5rem 6.5rem minmax(0, 1fr)
-      13rem 24px;
+      [state id title facts number chev] auto / var(--row-state)
+      var(--row-id) [title] minmax(0, 1fr) [facts] 13rem
+      var(--row-number) [chev] 24px;
     align-items: baseline;
     gap: calc(var(--u) * 4);
   }
