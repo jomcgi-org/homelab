@@ -170,6 +170,7 @@
 [data-part]:is([data-load="loading"], [data-load="empty"], [data-load="failed"])
   :is(
     .claim,
+    .comment,
     .value,
     .delta,
     .readout,
@@ -272,11 +273,11 @@
   ),
 [data-part]:is([data-load="empty"], [data-load="failed"])
   .figure:not(:has(.chart))
-  > .claim,
+  > :is(.claim, .comment),
 .figure[data-part]:is([data-load="empty"], [data-load="failed"]):not(
     :has(.chart)
   )
-  > :is(.claim, .table),
+  > :is(.claim, .comment, .table),
 :is(.board[data-part][data-load="failed"], [data-part][data-load="failed"] .board)
   > section,
 /* Without script a tab can hold the sentence of its board. */
@@ -297,14 +298,14 @@
   .grid.two
     > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part]) {
     display: grid;
-    grid-row: span 3;
+    grid-row: span var(--lines, 3);
     grid-template-rows: subgrid;
     align-items: start;
   }
   .grid.two
     > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
     > :is(.state, .why) {
-    grid-area: 1 / 1 / 3 / 2;
+    grid-area: 1 / 1 / var(--lines, 3) / 2;
   }
   .grid.two
     > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
@@ -315,7 +316,7 @@
   .grid.two
     > .figure:is([data-load="empty"], [data-load="failed"]):not([data-part])
     > .source {
-    grid-row: 3;
+    grid-row: var(--lines, 3);
   }
 }
 

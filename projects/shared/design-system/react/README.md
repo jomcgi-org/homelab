@@ -2,7 +2,7 @@
 
 The pieces of the [kit](../kit/README.md) that a React page needs and that
 Astryx does not have: `State`, `Foot`, `UnitPlot`, the parts of a story page,
-`Rows` with `Row`, and `Sheet`. One import gives the markup of the kit and its
+`Meter`, `Rows` with `Row`, and `Sheet`. One import gives the markup of the kit and its
 look. The [Factory pages](../../../jomcgi-site/README.md) use `State`.
 
 ```mermaid
@@ -87,8 +87,15 @@ the facts. `facts` has the same type as in `Foot`.
   }
   lede="Review met its target for the first time in five weeks."
   facts={[{ name: "Period", value: "14 to 20 Dec 2026" }]}
+  actions={[
+    { name: "See the work", href: "/work" },
+    { name: "Numbers", href: "#numbers" },
+  ]}
 />
 ```
+
+`actions` are the ways on, under the sheet. The first one is the main button, and
+one or two links can follow it.
 
 ## Mark
 
@@ -99,10 +106,26 @@ draws the marker under it in these two places only.
 <Mark>1.4 per PR</Mark>
 ```
 
+## Count
+
+A number in text that rolls once at Plotted. It goes in a `Mark`, in the title of a
+`Hero` or in a number of `Stats`, and it has the times of the kit.
+
+```tsx
+<Mark>
+  <Count>1,367</Count> issues
+</Mark>
+```
+
+Its child is the text that the reader sees, and the app writes the separator. A
+screen reader gets that text at each moment. The number stands still below Plotted,
+with less motion, with no script, and when the reader saw it before the script.
+
 ## Stats
 
-Two to four key numbers, and the first one can lead. A value has at most nine
-characters, and the lead has at most seven.
+One to four key numbers, and the first one can lead. A value has at most nine
+characters, and the lead has at most seven. A link in a name or in a change has a
+target of 44 px on a phone.
 
 ```tsx
 <Stats
@@ -113,13 +136,15 @@ characters, and the lead has at most seven.
 />
 ```
 
-In a `Page` with `motion="plotted"`, each number rolls once to its value, with the
+In a `Page` with `motion="plotted"`, each number that is a text rolls once to its value, with the
 times and the rules of [Count](../kit/README.md#motion). The value is in the
 markup from the start, for a reader with no script and for a screen reader.
 
 ## Section
 
-A chapter with its head line. The kit counts the chapters of a `Page`: A1, A2.
+A chapter with its head line. The kit counts the chapters of a `Page`: A1, A2. The
+`id` goes on the name of the chapter, and not on the root. A link to it moves the
+focus to the name, and an app that scrolls by script calls `focus()` on it.
 
 ```tsx
 <Section title="Speed" fact="five weeks" id="speed">
@@ -139,14 +164,31 @@ one of Astryx, goes in `chart`. The figure gives it the frame of the kit:
       Review rounds fell <Mark>under the target</Mark>
     </>
   }
+  comment="The night crew closed the old gate."
   source="Source: the list of runs · Median rounds · Weeks 47 to 51, 2026"
   chart={<RoundsChart />}
 />
 ```
 
+`comment` is one sentence about the finding, between the claim and the chart.
+
 A chart of the kit has its frame already, so it goes in as a child: a whole
 `div.chart` with its `data-type`. It draws once at Plotted. A chart in `chart`
 draws when the app gives it a draw ([The draw](#the-draw)).
+
+## Meter
+
+How much of a whole is in use. Up to 40 units it has one cell for each, and over
+that one bar. It fills once at Plotted. The words are its text for a screen reader,
+so write the value and the unit in them.
+
+```tsx
+<Meter value={22} max={30} unit="slots">
+  <b>22 of 30</b> slots in use, 8 free
+</Meter>
+```
+
+With a value that is not between 0 and `max` it shows only its words.
 
 ## Grid
 
@@ -199,6 +241,8 @@ marks and the states are in
 ```
 
 - **Order.** The app gives the oldest item first. The part reads no date.
+- **Counts.** A count has a comma at each thousand, on a server and in each
+  browser. The app writes its claim the same way.
 - **Facts.** The answer has room for the first two. The list has each one.
 - **`leads`.** With `"shipped"` the shipped work has the leading colour, for a
   story. With `"open"` the open work has it, for a console.
@@ -233,9 +277,36 @@ stateDiagram-v2
 ```
 
 `Figure` draws the marks of a kit chart with the strokes and the times of
-[`plotted.js`](../kit/README.md#motion). `useDraw` gives the same draw to a chart
-of the app. It takes a function that reads the marks from the page and returns
-their strokes, and it gives the ref of the part:
+[`plotted.js`](../kit/README.md#motion). `useMarks` gives them to an SVG chart that
+the app draws. Give each mark its name, and put the ref around the chart:
+
+```tsx
+function Merges({ weeks }: { weeks: Week[] }) {
+  return (
+    <div ref={useMarks<HTMLDivElement>()}>
+      <svg>
+        {weeks.map(({ x, y, height }) => (
+          <rect key={x} data-mark="column" x={x} y={y} height={height} />
+        ))}
+      </svg>
+    </div>
+  );
+}
+```
+
+| `data-mark` | The draw |
+| --- | --- |
+| `column` | Grows from its foot, from the left to the right |
+| `row` | Grows from its left end, from the top down |
+| `line` | The pen draws it. A part that starts after the last one goes on with the same line, over the gap |
+| `point` | Grows when the pen gets to it |
+| `value` | Fades in when its column, its row or its place on the line is there |
+
+A mark with no name stands from the first frame, such as an axis. Over 100 marks,
+one clip shows them all in 700 ms.
+
+`useDraw` is for a chart with another form. It takes a function that reads the
+marks from the page and returns their strokes, and it gives the ref of the part:
 
 ```tsx
 const columns: Strokes = (part, { out }) =>
@@ -272,7 +343,8 @@ function Merges() {
 
 A row is a link to its item. With `onOpen` a plain click, Enter and Space open
 the item over the list instead. A click with a modifier key or with the middle
-button follows the link, so the reader gets a new tab.
+button follows the link, so the reader gets a new tab. A row with no `href` goes
+nowhere: it is no link, and it has no mark at its end.
 
 ```tsx
 <Rows label="Work in progress">
@@ -359,8 +431,8 @@ ground and the room around them
 
 A rule of the app with no cascade layer wins over the package. So the app has no
 rule of its own for the classes of the kit in the markup of a part, such as
-`state`, `foot`, `page`, `section`, `stat`, `value`, `figure`, `source`, `chart`,
-`grid`, `row`, `btn`, `steps` and `sheet`.
+`state`, `foot`, `page`, `section`, `stat`, `value`, `figure`, `comment`, `source`,
+`chart`, `meter`, `grid`, `row`, `actions`, `btn`, `steps` and `sheet`.
 
 ## Rules
 
@@ -372,7 +444,7 @@ rule of its own for the classes of the kit in the markup of a part, such as
   exceptions: `Page` sets the custom properties `--sheet` and `--arrive`,
   `UnitPlot` sets `--unit-view`, and `src/move.ts` sets `--sheet-*` on the dialog.
   If a look is wrong, repair the kit and write the block again.
-- **Strokes.** `src/strokes.ts` and `src/count.ts` follow `plotted.js` of the kit.
+- **Strokes.** `src/strokes.ts`, `src/marks.ts` and `src/count.ts` follow `plotted.js` of the kit.
   Change a stroke or a time there first. The kit has no script for the unit plot,
   so its arithmetic and its stroke are in `src/units.ts`.
 
@@ -398,7 +470,7 @@ rule of its own for the classes of the kit in the markup of a part, such as
 | Target | Fails when |
 | --- | --- |
 | `:test` | The markup, a key or a word differs from the kit, a rule above does not hold, or a Vite app cannot build with the package |
-| `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1180 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure or a number draws at a wrong time, draws two times, or has other strokes than the kit. A block arrives after the first arrival. |
+| `:browser_test` | A picture of the parts differs from the picture of the plain markup with `kit.css` in one pixel, light or dark, at 390 px and for a story also at 1360 px. Two states have the same mark. The frames of two charts of an app do not line up. A link or a margin of the Foot loses its look in a page with no reset or with the reset of Astryx. A figure, a meter or a number draws at a wrong time, draws two times, or has other strokes than the kit. A named mark of an app draws at a wrong time. A jump to a chapter does not move the focus. A block arrives after the first arrival. |
 | `:sheet_test` | At 390 px or 1360 px, the sheet does not open from its row and close back into it: the focus, the keys, the history, the drag, the place of the list, or a move that uses another property |
 | `:units_test` | The drawing of a unit plot differs from the markup of the kit, or a press, a key or a finger on it has another answer than the kit says |
 | `:style_block_test` | The block differs from the sources of the kit |

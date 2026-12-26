@@ -71,6 +71,10 @@ export interface UnitPlotProps extends RootProps {
   onOpen?: (id: string, link: HTMLElement) => void;
 }
 
+/** A count, as each number of a page. One locale gives a server and a browser the
+ * same text. */
+const { format } = new Intl.NumberFormat("en-GB");
+
 interface Group extends UnitState {
   count: number;
 }
@@ -135,7 +139,7 @@ export function UnitPlot({
         {groups.map((group) => (
           <tr key={group.state} data-state={group.state}>
             <th scope="row">{group.name}</th>
-            <td className="num">{group.count}</td>
+            <td className="num">{format(group.count)}</td>
           </tr>
         ))}
       </tbody>
@@ -163,7 +167,7 @@ export function UnitPlot({
         onToggle={(event) => event.currentTarget.open && list()}
       >
         <summary onClick={list}>
-          <span>{`${items.length} ${items.length === 1 ? noun.one : noun.many}`}</span>
+          <span>{`${format(items.length)} ${items.length === 1 ? noun.one : noun.many}`}</span>
           <span className="chev" aria-hidden="true" />
         </summary>
         <ol>{listed && <Lines items={items} groups={groups} />}</ol>
@@ -473,7 +477,7 @@ function Chart({
               setOnly(group.state === only ? undefined : group.state)
             }
           >
-            <b>{group.count}</b> <span>{group.name}</span>
+            <b>{format(group.count)}</b> <span>{group.name}</span>
           </button>
         ))}
       </div>

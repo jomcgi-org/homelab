@@ -19,6 +19,7 @@ type Chart =
 /** A chart with its claim and its source line. A kit chart in it draws once. */
 export function Figure({
   claim,
+  comment,
   source,
   chart,
   children,
@@ -26,6 +27,8 @@ export function Figure({
 }: {
   /** The finding, with its key numbers in a `Mark`. */
   claim: ReactNode;
+  /** One sentence about the finding, between the claim and the chart. */
+  comment?: ReactNode;
   /** The source, the metric, the units and the dates. */
   source: ReactNode;
 } & Chart &
@@ -34,6 +37,7 @@ export function Figure({
   return (
     <figure {...rootProps("figure", root)} ref={ref}>
       <figcaption className="claim">{claim}</figcaption>
+      {comment !== undefined && <p className="comment">{comment}</p>}
       {chart === undefined ? (
         children
       ) : (

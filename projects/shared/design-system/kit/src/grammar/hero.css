@@ -69,6 +69,11 @@
   margin-bottom: calc(var(--u) * 4);
   font: italic 400 1.125rem / 1.45 var(--font-note);
 }
+/* The actions are no part of the sheet, so they stand under its frame. */
+.hero > .actions {
+  grid-area: 5 / 1;
+  margin-top: calc(var(--u) * 4);
+}
 /* A figure inside a comment stays upright: it is a fact. */
 .lede em {
   font: 600 0.96em / 1 var(--font-text);
@@ -95,6 +100,9 @@
     margin: 0 calc(var(--u) * 8) calc(var(--u) * 10) 0;
     font-size: 1.25rem;
     text-wrap: balance;
+  }
+  .hero > .actions {
+    grid-area: 4 / 1 / 5 / -1;
   }
   .meta {
     grid-area: 2 / 2 / 4 / 3;

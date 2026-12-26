@@ -135,6 +135,7 @@ for running text gives that text more:
 | `steps`, `timeline` | The `p` | A link |
 | `sheet` | A `p`, `ul` or `ol` with no class in `div.sheet-body` | The space between them, the markers of the list, a link |
 | `figure` | `figcaption.claim` | An `em`, a link |
+| `figure` | `p.comment` | The serif italic and the second ink, a link |
 | `figure`, `key`, `rows`, `part` | `p.source`, `td.prose`, a row and `p.more`, `p.why` | A link |
 
 A link has the colour of its text, a line and the focus ring of the kit. In a
@@ -397,11 +398,21 @@ stateDiagram-v2
    its box.
 4. Put a link alone in a cell or in a `dd` as its direct child. The kit then
    gives it 44 by 44 px. Put a sentence with a link in a `p`.
-5. Give a `dl.stats` two to four numbers. A value has at most nine characters,
+5. Give a `dl.stats` one to four numbers. A value has at most nine characters,
    such as `12,345.67`, and the lead value at most seven, such as `123,456`. A
    value never breaks. With large text on a phone, the name goes under its value.
    When four long numbers do not fit in one row, they stand two by two. A browser
    without `flex-wrap: balance` shows three and one.
+
+A story can have three more places. Their markup is in the comment of the piece:
+
+- **The ways on.** `div.actions` stands last in the hero, under the sheet: one main
+  button, `a.btn.primary`, and one or two links.
+- **A comment.** `p.comment` stands between the claim of a figure and its chart,
+  with one sentence about the finding.
+- **A chapter that a link goes to.** Its `h2` takes an `id` and `tabindex="-1"`.
+  After the jump the focus is on the name of the chapter, with room over it. The
+  name is no control, so it has no focus ring.
 
 The tests take each file of `pages/`. A page passes the page checks in four
 states, shows its text without script ("Rules"), and prints as dark text on white
@@ -552,15 +563,16 @@ and colours: see [Data states](#data-states).
 
 ## Rows and the sheet
 
-A row that has an address is a link, and a row without one is a fold:
+The mark at the end of a row says what a press does:
 
-| Row | Markup | A press |
-| --- | --- | --- |
-| Fold | `li.row > details > summary` | The row opens in its place, without script |
-| Link | `li.row > a[href]` | The address of the item opens. With `aria-haspopup="dialog"` a script opens it as a sheet |
+| Row | Markup | A press | The mark |
+| --- | --- | --- | --- |
+| Fold | `li.row > details > summary` | The row opens in its place, without script | A chevron down, which turns when the row is open |
+| Link | `li.row > a[href]` | The address of the item opens. With `aria-haspopup="dialog"` a script opens it as a sheet | A chevron to the right |
+| Line | `li.row > div.row-line` | Nothing | None |
 
-Both have the same five parts and the same look. `src/pieces/row-link.css` has
-the link, so a block with `rows` and no `row-link` does not hold it.
+The three have the same parts and the same look. `src/pieces/row-link.css` has
+the link and the line, so a block with `rows` and no `row-link` does not hold them.
 
 A sheet shows one item over the list, and the list keeps its place. The markup
 is in `src/pieces/sheet.css`. The kit has no script for the sheet yet, and
@@ -727,7 +739,7 @@ author writes nothing for it:
 | Part | The draw | Time |
 | --- | --- | --- |
 | The first screen | Arrive: the blocks of the hero and of the first two sections fade in and rise 6 px, in reading order, the `h1` first | 200 ms each, all in at 350 ms |
-| Stats | Count: each digit rolls to its value, and each number starts 60 ms after the one before | 700 ms each, all in at 1,000 ms |
+| Stats, and a number in text with `data-roll` | Count: each digit rolls to its value, and each number starts 60 ms after the one before | 700 ms each, all in at 1,000 ms |
 | Steps, Timeline | Route: the line runs from stop to stop, and the mark of a stop comes as the line gets to it. The words are there | 700 ms at most |
 | Meter | Fill: the cells take their colour in order, 12 ms apart. One bar grows from the left | 300 ms at most |
 | A part that loaded | Settle: the frame stands, the data fades in, and then its charts draw | 200 ms, then the chart |
@@ -749,6 +761,9 @@ The value of a column or a bar fades in at the end of its growth.
 - **A number is its value.** The text of a number that rolls is its value at each
   moment, for a screen reader and for a copy. When a host writes another number,
   the roll ends.
+- **A number in text.** Write `<span data-roll><span>1,367</span></span>` for a
+  number in a title, a claim or a stat. The outer element gives the roll its place,
+  so the words around the number do not move.
 - **No script for Arrive.** It is a rule of `motion.css`, so it runs at the first
   paint. A page whose script did not come arrives too.
 - **Arrive runs once.** When the first arrival ends, the script turns the rule off
