@@ -249,7 +249,8 @@ describe("InitiativeEditor", () => {
     const { user, backend } = open();
     const name = field("Cellar rats", "Name");
     await user.clear(name);
-    await user.type(name, `  ${"x".repeat(90)}`);
+    await user.click(name);
+    await user.paste(`  ${"x".repeat(90)}`);
     await user.click(button("Save order"));
     await findToast("Initiative order saved.");
     expect(sent(backend).entries[1]!.label).toBe("x".repeat(78));
