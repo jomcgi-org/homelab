@@ -80,7 +80,7 @@
   margin-bottom: 0.5rem;
 }
 /* The sheet has a frame, so the history needs none. */
-.issue-sheet .timeline {
+.issue-sheet .issue-timeline {
   padding: 0.5rem 0 0 0.25rem;
   border: 0;
 }
@@ -244,8 +244,8 @@
   .factory :is(.factory-bar, .work-tools) .astryx-tab,
   .factory .work-fields :is(input, button),
   .factory .records-more button,
-  .factory .timeline :is(.astryx-collapsible-trigger, .fold-link a),
-  .factory .timeline .event-heading > a,
+  .factory .issue-timeline :is(.astryx-collapsible-trigger, .fold-link a),
+  .factory .issue-timeline .event-heading > a,
   .factory .record-facts .link-rows a {
     min-height: 44px;
   }

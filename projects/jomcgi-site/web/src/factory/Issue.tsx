@@ -646,7 +646,7 @@ function Context({
     >
       {entry && (
         <>
-          <span className="key">{entry.issueKey}</span> {entry.title}
+          <span className="issue-key">{entry.issueKey}</span> {entry.title}
         </>
       )}
     </PagerLink>
@@ -828,7 +828,7 @@ export function IssueContent({
               {note}
             </p>
           ))}
-          <ol className="timeline">
+          <ol className="issue-timeline">
             {/* Rows keep their identity when a refresh adds an earlier
              * event: a session row by its session and first turn, an event
              * by its kind, time, PR and text. */}

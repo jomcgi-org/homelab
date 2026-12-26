@@ -35,11 +35,11 @@ const PAGES = [
   { path: "/blog", now: NOW },
   factory("/factory", ".overview-lists a"),
   factory("/factory/goals/reading-list", ".stats a"),
-  factory("/factory/issues/DEMO-101", "ol.timeline"),
+  factory("/factory/issues/DEMO-101", "ol.issue-timeline"),
   factory("/factory/sessions/demo-build", "ol.turns"),
   factory("/factory/work", ".work-row .state"),
   {
-    ...factory("/factory/work", "dialog[open] ol.timeline"),
+    ...factory("/factory/work", "dialog[open] ol.issue-timeline"),
     name: "/factory/work with DEMO-104 in the sheet",
     press: '.work-row > a[href$="/DEMO-104"]',
   },
