@@ -284,6 +284,7 @@ Live change for each entry of this track: `next.jomcgi.dev` at the merge, and
 - **Changes:** A React form of the unit plot in the shared package, after the contract "Unit plot" of the prototype (`showcase-src/HOOKS.md`), and its use in `web/src/factory/`. P2-24 ports the plain form later, to the same contract. The four counts become the key of the plot. Delete the square code of the grid in `factory/page.css` and the names `--factory-review` and `--factory-stopped`.
 - **Done when:** the grid is 260 px high at most at 390 px, and 130 px at 1360 px; a square is 6 px or more; a list that does not fit scrolls from its newest end; a press holds an answer, and four things release it; the keyboard reaches each square; picture check of `/factory` with 1,367 and with 20,000 issues.
 - **Depends on:** S08, S10. The thread also needs answer b3. **Parallel with:** S11 to S19. **Size:** large. Ship the bound and the hold first, and the thread second. **Gated:** none. **Collides with:** unpushed work on the public storyboard.
+- **Built:** the branch `t3/design-system-react-units`, with the kit piece `units` and the React part `UnitPlot`. The delivery owner accepted it from its pictures at 390 and 1360 px. It lands with the sheet, as group D of the kit line (track G). S42 puts it into the Overview and deletes the square code of the grid.
 
 ### Track C: the factory landing page
 
@@ -414,7 +415,29 @@ with S18, S20, S21, S23, S25, S26, and the last of S22, S27 and S30. #10937 edit
 Section 8 has the fit. Live change for each site entry: as in track B.
 The tracker has S35a as HOME-2705, S35b as HOME-2706, S36 as HOME-2498, S37
 as HOME-1710 and HOME-1941, S38 as HOME-2707, S39 as HOME-2708, S32 as
-HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, and S44 as HOME-2714.
+HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, S44 as HOME-2714, and S45
+as HOME-2726.
+
+**The kit line.** The open changes of the kit are one line of 16 commits
+in four groups, and a group stands on the group before it:
+
+| Group | Holds | Pull request |
+| --- | --- | --- |
+| A | Each piece gives its own look (HOME-2677) | #10995 |
+| B | The draws of a Plotted page (HOME-2657) and the marker (P2-13b) | #10965 |
+| C | The gaps of the kit and the React parts of a story page (S38) | after S45 |
+| D | The sheet (S39) with the unit plot (S32) | after C |
+
+Groups A, B and C change the marked style block of the login page of the
+broker, of the join page of Grimoire and of the runbook pages, so each
+landing starts those three services again. Group A changed no picture of
+the three pages in 456 pairs. The marker of group B adds rules for a marked
+phrase only, and none of the three pages has one.
+
+**The fit base.** S40, S41 and S42 are in work since 2026-12-26, each on
+its own branch from `t3/site-fit-base`. That branch joins the kit line and
+the open site changes (S09, S10, S19, S34 and S18), and it never merges.
+Each builder moves its branch to `main` when its parents are there.
 
 #### S35. Say the age of the Factory data
 - **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
@@ -422,6 +445,7 @@ HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, and S44 as HOME-2714.
 - **Changes:** Two pull requests. (a) The publisher writes one sentence with the date into `story.notice` when its newest event is older than 48 hours. The site of today shows that notice on each page, so `jomcgi.dev` gets it with no promotion. (b) The site shows "Data to D" in place of the snapshot time, on a phone too. On late data, each sentence has the date in the place of "now".
 - **Done when:** with a clock of the test, fresh data has no notice and late data has one on each page; no sentence says "now" on late data; the notice holds a date and no word of an issue.
 - **Depends on:** S10 for (b). **Size:** two small. Part (a) is #11016. **Gated:** none. The publisher is a publication boundary, so an independent review reads (a).
+- **Live:** part (a) since 2026-12-26. The story of the mirror, of `next.jomcgi.dev` and of `jomcgi.dev` holds the notice "The newest work in this data is from 12 December 2026. Newer work of the factory is not published here yet." No person has seen it in a browser yet. Part (b) is in S41.
 
 #### S36. Make the public story current again
 - **Problem:** The story reads the delivery of factory v1, which stopped on 13 December. Since 15 December sessions deliver the work (fact 7 of section 8c), and no source of the story has it. The reader of the publisher has one connection, and factory v2 is in another database (HOME-2498).
@@ -436,6 +460,7 @@ HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, and S44 as HOME-2714.
 - **Changes:** Both values of the publisher in one pull request. The site chart of `jomcgi.dev` knows both fields since the first promotion (0.275.13). The README of the site gets a rollback rule: a chart below 0.275.13 cannot read a story with these fields, so the flags go off before such a rollback. S44 ends that rule. The pull request lands after S35a, and never together with a promotion.
 - **Done when:** `verify-rollout.mjs` passes after the next copy; the first load of `/factory` asks for no issue file; the three token charts show data on `jomcgi.dev` and on `next.jomcgi.dev`.
 - **Depends on:** the first promotion, which is done, and S35a. **Size:** small. **Gated:** none.
+- **Built:** #11020. Its independent security review gave "land". After the merge, the rollout check reads the three token counts by hand: each is above zero, or the flags go back. A note of the review: a model with one measured run shows which model built that one issue. The routing of the models is in the public repository already.
 
 #### S38. Give React the parts of a story page
 - **Problem:** The React package has State and Foot only. A story page needs the hero, the figure with its claim and source line, the key numbers and the section head of the kit, and the Plotted level.
@@ -488,6 +513,14 @@ HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, and S44 as HOME-2714.
 - **Done when:** a story with an unknown field does not reach the bucket, with a test; a site build whose schema rejects the newest story keeps its last good story, with a test; the rollback rule of S37 goes.
 - **Depends on:** nothing. It lands before the publisher writes a new field (P18 of the story source). **Size:** two small. **Gated:** none. The publisher is a publication boundary, so an independent review reads that part.
 
+#### S45. Keep the class names of the site apart from the kit
+- **Problem:** The Factory pages load all of `parts.css` of the React package. It has 4 class names on `main` and 83 at the head of the kit line. Three names of the site are also names of the kit: `lead`, `section-head` and `chart`. With the 83 names, each section head of the Overview gets a grey line, and no site test fails.
+- **Goal:** The kit grows with no change of a site page.
+- **Changes:** The three names get a prefix of the site (ruling 14 of section 6a). A new site test follows the imports of each page: a page that loads the package fails when its sheets or its markup have a class of the kit. The sheets of the home page and of the leaderboard are exceptions until their page loads the package.
+- **Done when:** the pictures of ten Factory pages are equal before and after; with the 83 names no picture changes; the test fails on a new clash.
+- **Depends on:** nothing. Group C of the kit line lands after it. **Size:** small. **Live change:** none. **Gated:** none.
+- **Built:** the branch `t3/jomcgi-site-kit-class-names`. On the fixtures, 30 of 30 pictures of ten Factory pages are equal before and after. With the 83 names, 6 of 21 pictures change without the change, and none with it. The test reads the source with patterns, so it does not see a class name that a script puts together.
+
 ## 4. Dependencies
 
 React surfaces:
@@ -514,6 +547,7 @@ The fit of the Factory pages:
 ```mermaid
 flowchart LR
   M[P2-13b marker] -->|gives the mark| S38[S38 story parts]
+  S45[S45 class names] -->|frees the names| S38
   S38 --> S40[S40 Metrics chapters]
   S40 --> S43[S43 chart answers]
   S39[S39 sheet] --> S41[S41 Work console]
@@ -643,6 +677,23 @@ changes a look.
     round six: the head with the count, the state tabs with their counts,
     the filter bar, the readout line and the rows of the kit. An earlier
     draft of S41 had a row of two lines and 64 px. It is withdrawn.
+14. **The site keeps its class names apart from the kit (2026-12-26).**
+    A page that loads the style of the React package gives the rules of
+    the kit to each class with a name of the kit. The site changes, and
+    the kit keeps its names: a class of the site never has a name of the
+    kit, and the site writes no rule for a class of the kit. A site test
+    holds both (S45). The names of the kit are the markup contract of each
+    page that a model wrote and of each style block, so they do not move.
+15. **One pull request can hold two entries (2026-12-26).** Each landing
+    waits for a full run of the merge queue. Entries of one area with no
+    review of their own land together: S10 with S19, S34 with S18,
+    HOME-2657 with P2-13b, and the sheet with the unit plot. The pull
+    request names each entry and closes each ticket that it ends.
+16. **Who reads a change (2026-12-26).** For a change of look, the
+    delivery owner reads the diff and the pictures of the builder, and
+    the required review check records the pass of the author. A change on
+    a boundary (the publisher, the recall, the tools) and a change of
+    logic with risk get an independent review after green checks.
 
 ### b. Decided by Joe
 

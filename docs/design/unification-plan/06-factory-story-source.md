@@ -343,14 +343,14 @@ flowchart LR
 - **Goal:** The publisher names its source, and an absent view or column stops the cycle.
 - **Changes:** `SB/connector_source.py` reads `public` only. The lookup of schemas, the owner search and the `owner` argument go away. A missing required column raises. `SB/ARCHITECTURE.md` and `SB/README.md` say the same.
 - **Done when:** the output for the test data of v1 is the same byte for byte; a missing view or column fails the cycle and writes nothing; the text says that a v2 source needs its own connection.
-- **Depends on:** nothing. **Size:** small. **Gated:** none.
+- **Depends on:** nothing. **Size:** small. **Gated:** none. **Built:** the first commit of #11021.
 
 #### P02. Fail a cycle that finds no public issue
 - **Problem:** A source that is empty, or that joins no issue of the board, must not empty the story.
 - **Goal:** The last good story stays when a source is empty.
-- **Changes:** `SB/runtime.py` raises when the board has an issue that the rule allows, and no such issue has a delivery row. It also raises for an empty board and for an absent key. The README names the label as the way to withdraw an issue.
-- **Done when:** an empty view, an empty board and rows that join no issue each fail the cycle and write no object; one withdrawn issue still leaves the story; the alert text is right for a first install.
-- **Depends on:** P01. **Size:** small. **Gated:** none.
+- **Changes:** `SB/runtime.py` raises when the board has an issue that the rule allows, and the delivery view has no row of the project. It also raises for an empty board and for an absent key. The README names the label as the way to withdraw an issue.
+- **Done when:** an empty view, an empty board and rows that join no issue each fail the cycle and write no object; one withdrawn issue still leaves the story, and so does each issue with a row when all of them are withdrawn; the alert text is right for a first install.
+- **Depends on:** P01. **Size:** small. **Gated:** none. **Built:** the second and third commits of #11021. Its independent security review gave "land" with one finding. The first form of the rule failed the cycle when no allowed issue had a delivery row, so the withdrawal of each issue with a row was held back. The third commit gives the rule above. A second review reads that commit with P15.
 
 #### P03. Keep a dropped payload for its full time after an error
 - **Problem:** The time that an object stays must hold also when a cycle stops half way.
@@ -455,7 +455,7 @@ flowchart LR
 - **Two PRs:** the reader with its switch off (HOME-2722), and then the state bucket, the network rule to `api.github.com` and the switch (HOME-2723).
 - **Done when:** the publish rule has the same tests for this source, and a withheld issue is absent also when a public PR names it; a test puts a marker word into the title, the description and a comment of the board issue, and no object holds it; the means of the hours and the rounds are the same with and without these issues; an issue that v1 delivered keeps its v1 form; the validator and the page code of the site at the production pin accept each object; a failed read of GitHub changes no issue and fails no cycle; after the switch `verify-rollout.mjs` passes, and the newest event is less than one hour old while sessions merge.
 - **Depends on:** P01, P02. P03 lands before the switch. **Size:** medium. **Gated:** none after Joe's answer. **Revert:** the switch goes back, and the story of v1 stands again.
-- **Built:** the branches `t3/storyboard-github-source` and `t3/storyboard-github-on`. A dry run on the public pull requests since 1 December read 2,200 of them: 133 are sources (114 merged, 19 open), and they close 128 issues with a merge. 1,646 have no closing line, 46 have an author outside the list, 14 have another base branch, and none comes from a fork. Of the 612 pull requests that sessions merged since 15 December, 79 have a closing line and 380 name their issue only with `Refs`. So the story gets about 128 issues, and not one for each merged pull request.
+- **Built:** #11022 (the reader, switched off) and #11023 (the switch), on the branches `t3/storyboard-github-source` and `t3/storyboard-github-on`. A dry run on the public pull requests since 1 December read 2,200 of them: 133 are sources (114 merged, 19 open), and they close 128 issues with a merge. 1,646 have no closing line, 46 have an author outside the list, 14 have another base branch, and none comes from a fork. Of the 612 pull requests that sessions merged since 15 December, 79 have a closing line and 380 name their issue only with `Refs`. So the story gets about 128 issues, and not one for each merged pull request.
 - **Choices of the builder that the delivery owner accepted:** each pass also reads 10 minutes past its cursor; the time of the next read is saved before the first request; the first merge of an issue sets its week; a change of the settings starts the fill again; the gate counts a key in any letter case; GitHub is read before the board, so the labels are the newest read; the gate covers keys of the public project only. The switch also changes the bucket owners of the object store and one ignore rule of the Argo CD application.
 - **Invariants:** five new rows hold the rules, `HOME-2722-1` to `HOME-2722-5`: the source rule, the gate, no text of a pull request but its issue keys, no fact before the first fill ends, and the state never in the public bucket.
 

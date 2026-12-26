@@ -166,6 +166,7 @@ Each pull request here adds one real page to `kit/pages/` and runs the checks of
 - **Done when:** ink on the stroke has 4.5 to 1 or more in both schemes; a marked phrase that wraps keeps the stroke on each line; no new colour value and no new token name; each block that holds the hero or the figure equals a fresh build.
 - **Depends on:** 05. It lands after HOME-2677 and before 19: without `base`, a marked phrase needs the upright weight from its piece, and that rule goes into this pull request. **Size:** small. The tracker has it as HOME-2704.
 - **Live change:** none. **Gated:** none.
+- **Built:** the marker is the last part of #10965, after the draws of HOME-2657: one pull request for both saves a round of the merge queue. #10965 stands on #10995 (HOME-2677). Track G of [phase 3](05-phase-3-pull-requests.md) has the order of the kit line.
 
 #### 14. Write the artifact brief for the five archetypes
 - **Problem:** The brief names old parts and "Blue is the one accent" (`artifacts/brief.md:21`). It has three examples and no choice of archetype.
