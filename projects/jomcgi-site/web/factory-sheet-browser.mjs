@@ -102,7 +102,8 @@ const rest = (page) =>
         wait();
       }),
   );
-const opened = (page) => page.locator("dialog[open] ol.timeline").waitFor();
+const opened = (page) =>
+  page.locator("dialog[open] ol.issue-timeline").waitFor();
 const closed = (page) =>
   page.waitForFunction(() => !document.querySelector("dialog[open]"));
 const ROWS = '#work-results a[href^="/factory/issues/"]';

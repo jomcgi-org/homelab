@@ -389,7 +389,7 @@ it("navigates from the overview to a turn and back, with focus on the new conten
     },
   });
   const row = document.querySelector<HTMLElement>(
-    ".timeline > li[data-current]",
+    ".issue-timeline > li[data-current]",
   )!;
   expect(row.getAttribute("data-select")).toBe("session-demo-build");
   expect(row.querySelectorAll(".fold-body .turn").length).toBe(28);
