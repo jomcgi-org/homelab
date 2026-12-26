@@ -69,6 +69,31 @@ func TestLintWarnsWithoutTheHouseStylesheet(t *testing.T) {
 	}
 }
 
+// Under LintBlock such a page is not stored, so each stored page is a kit page.
+func TestAPageThatIsNoKitPageHasAFault(t *testing.T) {
+	const script = `<script>go()</script>`
+	for page, want := range map[string]string{
+		`<p>Plain</p>`: "house-link",
+		`<!doctype html><!-- <link href="/_lib/house-3.css"> -->` + script:                                     "house-link",
+		`<!doctype html><!-- <link href="/_lib/house-2.css"> -->` + script:                                     "old-house",
+		`<link rel="stylesheet" href="/_lib/house-4.css">` + script:                                            "house-link",
+		`<link rel="stylesheet" href="/_lib/house-03.css">` + script:                                           "house-link",
+		`<link rel="stylesheet" href="/_lib/house-02.css">` + script:                                           "old-house",
+		`<link rel="stylesheet" href="/_lib/house-99999999999999999999.css">` + script:                         "house-link",
+		`<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/./house-3.css"` + cssPin + `>` + script: "house-link",
+	} {
+		faults, kit := lint(page)
+		if rules := lintError(faults).rules(); kit || !slices.Equal(rules, []string{want}) {
+			t.Errorf("want only %s, got %q for %s (kit page: %v)", want, rules, page, kit)
+		}
+	}
+
+	// This one is a kit page, so it gets the kit rules.
+	if rules := rulesOf(`<link rel="stylesheet" href="/_lib/house-3.css">` + script); !slices.Equal(rules, []string{"house-link", "own-script"}) {
+		t.Errorf("no host: rules %q", rules)
+	}
+}
+
 func TestLintNamesEmoji(t *testing.T) {
 	page := housePage + "<p>Done \U0001F680 ✅ \U0001F680 ⭐ \U0001F525 \U0001F389 \U0001F44D</p>"
 	w := lintError(besideOldHouse(t, page)).texts()

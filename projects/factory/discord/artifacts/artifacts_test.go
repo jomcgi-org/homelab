@@ -465,6 +465,44 @@ func TestPutRefusals(t *testing.T) {
 	}
 }
 
+func TestPutStoresNoSVGFile(t *testing.T) {
+	const drawing = `<svg xmlns="http://www.w3.org/2000/svg"/>`
+	for _, mode := range []LintMode{LintBlock, LintWarn} {
+		g := newGated(t, inMemory(answers(200, report(0))))
+		g.handler.Store.Lint = mode
+		want := g.put(map[string]any{"path": "a.js", "content": drawing}).text()
+		if !strings.Contains(want, "extension must be one of .html .md .txt .csv .json .png") {
+			t.Fatalf("%s: a.js: %q", mode, want)
+		}
+		for _, path := range []string{"a.svg", "A.SVG", "charts/q3.Svg"} {
+			for _, args := range []map[string]any{
+				{"path": path, "content": drawing},
+				{"path": path, "content": drawing, "private": true},
+				{"path": path, "content": base64.StdEncoding.EncodeToString([]byte(drawing)), "encoding": "base64"},
+			} {
+				if a := g.put(args); !a.IsError || a.text() != want || len(g.fake.objects) != 0 || g.asked != 0 {
+					t.Errorf("%s: %v: %d objects, %+v", mode, args, len(g.fake.objects), a)
+				}
+			}
+		}
+	}
+}
+
+func TestAnOldSVGFileCanBeListedAndDeleted(t *testing.T) {
+	srv, fake := setup(t)
+	key := guild + "/" + channel + "/old.svg"
+	fake.objects[key] = stored{[]byte("<svg/>"), "image/svg+xml"}
+	if res := call(t, srv.URL, "put", map[string]any{"path": "old.svg", "content": "<svg></svg>"}); res["isError"] != true || string(fake.objects[key].body) != "<svg/>" {
+		t.Fatalf("put replaced the old file: %v", res)
+	}
+	if got := paths(call(t, srv.URL, "list", map[string]any{})); !slices.Equal(got, []string{"old.svg"}) {
+		t.Fatalf("list %q", got)
+	}
+	if res := call(t, srv.URL, "delete", map[string]any{"path": "old.svg"}); res["isError"] != false || len(fake.objects) != 0 {
+		t.Fatalf("delete: %v, %d objects", res, len(fake.objects))
+	}
+}
+
 func TestContentTypeComesFromTheExtension(t *testing.T) {
 	for p, want := range map[string]string{
 		"a.md": "text/plain; charset=utf-8", "A.HTML": "text/html; charset=utf-8",

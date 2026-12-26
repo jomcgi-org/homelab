@@ -73,7 +73,8 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"old-house", same, housePage, kitLink + `<h1>Plain</h1>`},
 		{"emoji", kit, "<p>Done \U0001F680</p>", "<p>Done</p>"},
 
-		// The gate and the content policy refuse an address with no host.
+		// The gate refuses an address with no host. On the live host it gives the
+		// same file.
 		{"house-link", same, `<link rel="stylesheet" href="/_lib/house-3.css"` + cssPin + `>`, kitLink},
 		{"house-link", same, `<link rel="stylesheet" href=" /_lib/house-3.css?v=1"` + cssPin + `>`, kitLink},
 		{"house-link", kit, `<script defer src="/_lib/house-3.js"` + jsPin + `></script>`, kitScript},
@@ -140,6 +141,8 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		{"own-script", kit, `<applet></applet>`, `<div></div>`},
 		{"own-script", kit, `<portal src="x"></portal>`, `<a href="x">x</a>`},
 		{"own-script", kit, `<frame src="x">`, `<a href="x">x</a>`},
+		{"own-script", kit, `<frameset cols="*"></frameset>`, `<div></div>`},
+		{"own-script", kit, `<template></template><table class="table"><col></table>`, `<table class="table"><col></table><template></template>`},
 		{"own-script", kit, `<noscript><style>p{margin:0}</style></noscript>`, `<p>x</p>`},
 		{"own-script", kit, `<meta http-equiv="refresh" content="0;url=x">`, `<meta name="description" content="x">`},
 		{"own-script", kit, `<base href="https://example.com/">`, `<a href="https://example.com/">x</a>`},
@@ -175,6 +178,40 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		if faults := lintPage(c.page(c.good)); len(faults) != 0 {
 			t.Errorf("%s: unexpected faults %q for %s", c.rule, faults, c.good)
 		}
+	}
+}
+
+// The lint and each browser agree on where a text or a comment ends, or the page
+// has a fault.
+func TestAnElementThatBrowsersReadInDifferentWaysIsAFault(t *testing.T) {
+	const looseLink = `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css">`
+	for _, hidden := range []string{`<script>go()</script>`, looseLink, `<p onclick="go()">x</p>`} {
+		for _, name := range []string{"noembed", "noframes", "plaintext", "title", "xmp"} {
+			start, end := "<"+name+" hidden>", "</"+name+">"
+			for _, body := range []string{
+				`<select hidden></select>` + start + `<!--` + end + hidden + `<!-- -->`,
+				`<select hidden>` + start + `<!--` + end + hidden + `<!-- --></select>`,
+				`<select hidden></select>` + start + end,
+			} {
+				if text := oneFault(t, kitPageWith(body), "own-script"); !strings.Contains(text, "<"+name+"> after a <select>") {
+					t.Errorf("text %q for %s", text, body)
+				}
+			}
+		}
+		for _, name := range []string{"noembed", "noframes", "plaintext", "textarea", "title", "xmp"} {
+			body := `<template><col><` + name + `></template>` + hidden + `</` + name + `>`
+			if text := oneFault(t, kitPageWith(body), "own-script"); !strings.Contains(text, "<col> after a <template>") {
+				t.Errorf("text %q for %s", text, body)
+			}
+		}
+	}
+	if text := oneFault(t, kitLink+`<frameset><xmp><frame src="x"></xmp></frameset>`, "own-script"); !strings.Contains(text, "(<frameset>)") {
+		t.Errorf("text %q", text)
+	}
+
+	// The title of the page is in its head, before each select.
+	if rules := rulesOf(kitPageWith(`<select><option>A</select><textarea>x</textarea>`)); len(rules) != 0 {
+		t.Errorf("a select and a title in the head: rules %q", rules)
 	}
 }
 
