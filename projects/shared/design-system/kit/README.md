@@ -52,9 +52,9 @@ package of the reader fails when the block differs from the sources of the kit.
 ```
 
 Each marker is a line of its own, with no indent. A name is a file of
-`src/pieces/` without `.css`, in any order. `fonts` is not a name. Write the
-block again after a change of the names or of the kit. From the root of the
-repository:
+`src/pieces/` without `.css`, or a chart form with a look of its own, in any
+order. `fonts` is not a name. Write the block again after a change of the names
+or of the kit. From the root of the repository:
 
 ```bash
 node projects/shared/design-system/kit/blocks.mjs --write <file>...
@@ -67,7 +67,7 @@ problems and changes nothing. Both print the bytes of each block.
 | Marker | The block holds |
 | --- | --- |
 | No name | The generated tokens, byte for byte |
-| Names | The tokens, the sizes and fonts of the kit, its marks when a piece reads one, and the two files of each name |
+| Names | The tokens, the sizes and fonts of the kit, its marks when a piece reads one, and the files of each name |
 | Names with `base` | Also the ground, the text, the links and the focus of the page, from `src/pieces/base.css` |
 
 - **`base`.** Ask for it when the page is yours. Without it the block has each
@@ -89,14 +89,18 @@ problems and changes nothing. Both print the bytes of each block.
   each other case. Only a page with marks needs `img-src data:` in its policy.
   `grep -c 'url(' <file>` prints 0 for a file with none, for example with
   `base button callout`.
-- **Not in a block.** The comments and the script of the kit, and the files of
-  `src/grammar/` that have no piece of their name: three chart forms and
-  `print.css`. A page that people print needs its own rules for paper.
+- **Chart forms.** `chart` has the look of a line and of columns. `chart-hbars`,
+  `chart-paired` and `chart-multiples` add the look of ranked bars, pairs and
+  small multiples, and each one brings `chart` with it.
+- **Not in a block.** The comments and the script of the kit, and `print.css`. A
+  page that people print needs its own rules for paper.
 - **Formatter.** The block has the form of the formatter. The tokens keep their
   own form, behind `prettier-ignore`.
 
 When a piece reads a custom property of another piece, add the other one to
-`NEEDS` in `blocks.mjs`. The block then holds both.
+`NEEDS` in `blocks.mjs`. The block then holds both. A new file
+`src/grammar/chart-<name>.css` becomes a name. Add its root to `ROOTS` in
+`test/own-look.browser.test.mjs`.
 
 `test/block/` has a reader: its page, and its style with a block.
 
@@ -120,16 +124,20 @@ for running text gives that text more:
 
 | Piece | Place | The piece gives |
 | --- | --- | --- |
+| `page` | The `h2` and `span.head-fact` of `div.section-head` | A link |
 | `page` | A `p`, `ul` or `ol` with no class, and an `h3`, in `div.section-body` | The space between them, the markers of the list, a link |
 | `hero` | The `h1` and `p.lede` | An `em`, a link |
+| `stats` | The `dt` and `dd.delta` | A link |
 | `callout` | Its `p` | No margin, a link |
 | `spec`, `foot`, `table` | A `dd` or a cell | No margin on a `p`, a link |
 | `compare` | `p.option-sub` and the `li` | A link |
 | `steps`, `timeline` | The `p` | A link |
-| `figure` | `figcaption.claim` | An `em` |
+| `figure` | `figcaption.claim` | An `em`, a link |
 | `figure`, `key`, `rows`, `part` | `p.source`, `td.prose`, a row and `p.more`, `p.why` | A link |
 
-A link has the colour of its text, a line and the focus ring of the kit.
+A link has the colour of its text, a line and the focus ring of the kit. In a
+section head, a stat and a claim, keep words beside the link. A link that is all
+the text is a small control, and the page check wants 44 by 44 px for it.
 
 ### Add the test of a reader
 
@@ -650,8 +658,10 @@ The value of a column or a bar fades in at the end of its growth.
   have no group, so there the first 100 bars grow, and each later one is there. The
   values after the first 99 of ranked bars are there too.
 - **Touch.** A press or a key on the plot ends the draw, and then it gets its
-  answer. A mouse that only moves does not end the draw, and the peek starts after
-  it. A sort ends the draw of its table.
+  answer. A tap, a click and a sideways drag are a press. A finger that lands and
+  scrolls the page is no press, so a chart that waits or draws keeps its draw. A
+  mouse that only moves does not end the draw, and the peek starts after it. A
+  sort ends the draw of its table.
 - **Still.** With less motion asked and at each other level nothing draws. Paper
   ends each draw, and a chart that waits does not draw after it.
 
