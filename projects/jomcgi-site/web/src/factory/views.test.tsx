@@ -187,7 +187,7 @@ it("words the difference between shipped and merged from the index", async () =>
   ).toBeDefined();
   // A week that has ended is final: no "so far", no note.
   expect(container.querySelector("figcaption")?.textContent).toMatch(
-    /^1 issue merged in the last week with data \(to 26 May\), 1 more than the week before /,
+    /^1 issue merged in the last week with data \(to 26 May\), 1 more than the week before$/,
   );
   expect(container.textContent).not.toContain("so far");
   expect(screen.queryByText(/has not ended/)).toBeNull();

@@ -133,14 +133,9 @@ function Measure({
           {before}
           <Mark>{key}</Mark>
           {after}
-          {comment && (
-            <>
-              {" "}
-              <span className="metrics-comment">{comment}</span>
-            </>
-          )}
         </>
       }
+      comment={comment}
       source={source}
       chart={chart}
     />
@@ -214,12 +209,6 @@ const chapters = [
   ["cost", "Cost"],
   ["quality", "Quality"],
 ] as const;
-/** The name of a chapter, which takes the focus after a jump to it. */
-const chapter = (id: string, name: string) => (
-  <span id={id} tabIndex={-1} className="metrics-chapter">
-    {name}
-  </span>
-);
 
 export function MetricsPage({
   story,
@@ -303,7 +292,7 @@ export function MetricsPage({
           </div>
         )}
         <UnreadNotice unread={unread} />
-        <Section title={chapter("speed", "Speed")} fact={dayNote(merges)}>
+        <Section id="speed" title="Speed" fact={dayNote(merges)}>
           <Measure
             title="Merged per week"
             claim={mergesClaim(weeks, merges, now)}
@@ -347,7 +336,8 @@ export function MetricsPage({
           </Beside>
         </Section>
         <Section
-          title={chapter("cost", "Cost")}
+          id="cost"
+          title="Cost"
           fact={cost ? dayNote(tokens) : undefined}
         >
           {cost ? (
@@ -430,7 +420,7 @@ export function MetricsPage({
             <p className="metrics-none">The data has no count of tokens yet.</p>
           )}
         </Section>
-        <Section title={chapter("quality", "Quality")} fact={dayNote(reviews)}>
+        <Section id="quality" title="Quality" fact={dayNote(reviews)}>
           <Measure
             title="First-pass review rate"
             claim={rateClaim(rates, reviews, now, [

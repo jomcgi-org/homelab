@@ -278,7 +278,10 @@ test("Metrics has readable text, high lead charts and few colours", async () => 
           const colours = [...document.querySelectorAll(".metrics figure")].map(
             (figure) => {
               const used = new Set();
-              for (const mark of figure.querySelectorAll("[data-mark]")) {
+              // A value is text, in ink.
+              for (const mark of figure.querySelectorAll(
+                '[data-mark]:not([data-mark="value"])',
+              )) {
                 const { fill, stroke } = getComputedStyle(mark);
                 for (const paint of [fill, stroke])
                   if (paint !== "none") used.add(paint);
