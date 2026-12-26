@@ -21,7 +21,11 @@ defmodule Mesh.Runtime do
 
         %{transport: :grpc, endpoint: endpoint} ->
           {Adapter.GRPC,
-           [endpoint: endpoint, allow_insecure_local: config.wedges.ingress.local_dev_only]}
+           [
+             endpoint: endpoint,
+             allow_insecure_local: config.wedges.ingress.local_dev_only,
+             pool: opts[:runtime_pool] || Adapter.GRPC.Pool
+           ]}
       end
     end)
   end

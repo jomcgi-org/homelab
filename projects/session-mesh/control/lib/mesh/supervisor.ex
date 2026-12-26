@@ -23,6 +23,7 @@ defmodule Mesh.Supervisor do
           :mailbox_store,
           :route_store,
           :stub,
+          :runtime_pool,
           :provisioner,
           :provisioner_stub,
           :acp,
@@ -119,7 +120,9 @@ defmodule Mesh.Supervisor do
         do: children ++ [{Route, name: opts[:route_store] || Route}],
         else: children
 
-    Supervisor.init(children ++ bootstrap(opts) ++ runtime(opts) ++ wakes(opts) ++ http(opts),
+    # The pool comes last, so its restart cuts no live stream.
+    Supervisor.init(
+      children ++ bootstrap(opts) ++ runtime(opts) ++ wakes(opts) ++ http(opts) ++ pool(opts),
       strategy: :rest_for_one
     )
   end
@@ -167,6 +170,17 @@ defmodule Mesh.Supervisor do
   defp runtime(opts) do
     if !opts[:runtime] and opts[:config].adapters.runtime.transport == :stub do
       [{Adapter.Stub, name: opts[:stub] || Adapter.Stub}]
+    else
+      []
+    end
+  end
+
+  defp pool(opts) do
+    runtime = opts[:config].adapters.runtime
+
+    if !opts[:runtime] and runtime.transport == :grpc and is_binary(runtime.endpoint) do
+      {Adapter.GRPC, rpc} = Mesh.Runtime.adapter(opts)
+      [{Adapter.GRPC.Pool, Keyword.put(rpc, :name, rpc[:pool])}]
     else
       []
     end
