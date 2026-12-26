@@ -55,6 +55,22 @@
       "The page does not know which channels are open to every member. It shows no memories without that list.",
   };
 
+  /** The label and the hint of the search field on each tab. */
+  const FIELDS = {
+    memories: [
+      "Search these memories",
+      "Finds each memory that has these letters.",
+    ],
+    days: [
+      "Find a channel or a day",
+      "Finds the rows on this page that have these letters.",
+    ],
+    names: [
+      "Find a name",
+      "Finds the names on this page that have these letters.",
+    ],
+  };
+
   const partOf = (name) => {
     const box = document.querySelector('[data-part="' + name + '"]');
     const find = (selector) => box && box.querySelector(selector);
@@ -85,16 +101,18 @@
   const lists = { memories, names, days };
 
   const count = { ...partOf("count"), stats: null };
+  /** The last question, and its answer. */
   const question = { ...partOf("answers"), text: "", rows: [] };
+  /** The part of each tab. */
+  const views = { ...lists, question };
   const parts = [count, memories, names, days, question].filter((p) => p.box);
 
   /** The timer after the last letter of a search. */
   let typing = null;
 
   const state = {
-    tab: "memories", // memories | names | days
-    asking: false, // The field takes a question, and no search.
-    draft: "", // The question in the field. It is never a word of a search.
+    tab: "memories", // A key of views.
+    draft: "", // The words in the field of a question. No address has them.
     q: "",
     type: "all", // A key of KINDS.
     channel: "all",
@@ -103,8 +121,6 @@
     channels: new Set(),
     channelNames: {},
   };
-  /** The other tabs have no question, so the field there is a search. */
-  const isAsking = () => state.asking && state.tab === "memories";
 
   const $ = (id) => document.getElementById(id);
   const elScope = $("scope");
@@ -113,17 +129,18 @@
   const elNotice = $("notice");
   const elLists = $("lists");
   const elTabs = [...document.querySelectorAll('[role="tab"]')];
-  const elModeSearch = $("mode-search");
-  const elModeQuestion = $("mode-question");
-  const elModeHint = $("mode-hint");
+  const elHint = $("hint");
+  const elTools = $("tools");
   const elChoices = $("choices");
   const elChannel = $("channel-select");
   const elKind = $("kind-select");
   const elQ = $("q");
-  const elRun = $("run");
   const elReadout = $("readout");
   const elFurther = $("further");
   const elAll = $("all-memories");
+  const elQuestion = $("question");
+  const elRun = $("run");
+  const elAnswer = $("answer");
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -237,20 +254,21 @@
       part.loaded = true;
     } catch (err) {
       if (asked !== part.asked) return;
-      part.failure = { reason: err.reason || "source", more: Boolean(more) };
-      if (err.reason === "busy") waitFor(part, err.seconds);
+      if (err.reason === "busy") waitFor(err.seconds);
+      else
+        part.failure = { reason: err.reason || "source", more: Boolean(more) };
     }
     part.loading = false;
     render();
     settle();
   }
 
-  /** Keeps a part from a new read for these seconds. */
-  function waitFor(part, seconds) {
-    const failure = part.failure;
-    failure.seconds = seconds;
+  /** After the limit of questions: the seconds to the next one. */
+  let limit = null;
+  function waitFor(seconds) {
+    const own = (limit = { seconds });
     window.setTimeout(() => {
-      failure.seconds = 0;
+      own.seconds = 0;
       render();
     }, seconds * 1000);
   }
@@ -330,17 +348,25 @@
     });
   }
 
-  function runQuestion(text) {
+  /** Takes the last question and its answer away. */
+  function clearAnswer() {
+    question.asked++;
+    Object.assign(question, {
+      text: "",
+      rows: [],
+      loaded: false,
+      loading: false,
+      failure: null,
+    });
+  }
+
+  /** Sends the question that the field shows. */
+  function runQuestion() {
+    const text = state.draft.trim();
+    limit = null;
+    clearAnswer();
+    if (!text) return render();
     question.text = text;
-    question.rows = [];
-    question.loaded = false;
-    fromStart = true;
-    if (!text) {
-      question.asked++;
-      question.loading = false;
-      question.failure = null;
-      return render();
-    }
     return ask(question, "/recall?q=" + encodeURIComponent(text), (answer) => {
       question.rows = answer.results || [];
       recordChannels(question.rows);
@@ -348,6 +374,12 @@
   }
 
   // Channels
+
+  /** The head has the number of the open channels. An admin reads each channel,
+   * and a partial page does not have all of them. */
+  const [openChannels] = /^[\d,]+/.exec(page.from) || [];
+  const allChannels =
+    openChannels && !admin && !partial ? "All " + openChannels : "All";
 
   function rebuildChannels() {
     const ids = new Set(state.channels);
@@ -359,7 +391,7 @@
       }),
     );
     elChannel.replaceChildren(
-      ...[["all", page.channels], ...sorted.map((id) => [id])].map(
+      ...[["all", allChannels], ...sorted.map((id) => [id])].map(
         ([id, words]) => {
           const option = el("option", "", words || channelLabel(id));
           option.value = id;
@@ -431,7 +463,8 @@
   /** Makes the address and the entry true for what the page shows. */
   function writePlace(how = "replaceState") {
     const entry = { n: here };
-    if (state.q) entry.q = state.q;
+    // A search can be the question too, and no entry has a question.
+    if (state.q && state.tab !== "question") entry.q = state.q;
     if (state.name && state.name.name) entry.name = state.name.name;
     window.history[how](entry, "", address());
   }
@@ -443,8 +476,7 @@
     const entry = window.history.state || {};
     const text = (key) => (typeof entry[key] === "string" ? entry[key] : "");
     const [tab, id] = [get("view"), get("name")];
-    state.tab =
-      ["names", "days"].includes(tab) && lists[tab].box ? tab : "memories";
+    state.tab = Object.hasOwn(views, tab) && views[tab].box ? tab : "memories";
     state.channel = /^\d+$/.test(get("channel")) ? get("channel") : "all";
     state.type =
       Object.keys(KINDS).find((kind) => KINDS[kind].word === get("kind")) ||
@@ -482,23 +514,21 @@
   function settle() {
     const dropped = dropUnknown();
     if (dropped) writePlace();
-    const isOpen = state.tab === "memories" && !state.asking;
-    if (isOpen && (dropped || memories.waits)) loadMemories();
+    if (state.tab === "memories" && (dropped || memories.waits)) loadMemories();
     else if (dropped) render();
   }
 
-  /** Keeps what the open entry shows. An entry has no question, so it keeps the
-   * list that stands behind one. */
+  /** Keeps what the open entry shows. */
   function keepEntry() {
-    const { tab, q, type, channel, name, day } = state;
-    const { rows, total, next, params, limit, loaded, failure, at } =
-      lists[tab];
-    const { row = -1, scroll = 0 } = entries.get(here) || {};
+    const { tab, q, type, channel, name, day, draft } = state;
+    const { rows, total, next, params, limit, loaded, failure, at, text } =
+      views[tab];
     const entry = {
       place: { tab, q, type, channel, name, day },
-      read: { rows, total, next, params, limit, loaded, failure, at },
-      scroll: isAsking() ? scroll : window.scrollY,
-      row,
+      read: { rows, total, next, params, limit, loaded, failure, at, text },
+      draft,
+      scroll: window.scrollY,
+      row: (entries.get(here) || { row: -1 }).row,
     };
     // The entry that the reader left last stands last.
     entries.delete(here);
@@ -514,8 +544,7 @@
     // The last letters of a search can wait for their timer.
     writePlace();
     const entry = keepEntry();
-    // An answer to a question is not a row of the entry.
-    const row = from && !isAsking() && from.closest(".row");
+    const row = from && from.closest(".row");
     entry.row = row ? [...row.parentElement.children].indexOf(row) : -1;
 
     const place = () => address() + JSON.stringify([state.day, state.name]);
@@ -534,13 +563,11 @@
 
   /** Shows the open tab, and reads its list if the page does not have it. */
   function openTab() {
-    const list = lists[state.tab];
-    if (list === memories) {
-      if (!state.asking && isStale()) loadMemories();
-      else render();
-    } else if (list.asked) render();
-    else if (list === names) loadNames();
-    else loadDays();
+    const list = views[state.tab];
+    if (list === memories && isStale()) loadMemories();
+    else if (list === names && !names.asked) loadNames();
+    else if (list === days && !days.asked) loadDays();
+    else render();
   }
 
   /** Back and Forward show an entry as it was, with no read. After a reload
@@ -550,20 +577,26 @@
     keepEntry();
     if (opened && Number.isInteger(opened.n)) here = opened.n;
     else startEntry(here + 1);
-    state.asking = false;
     const entry = entries.get(here);
     if (entry) {
-      Object.assign(state, entry.place);
-      const list = lists[state.tab];
-      // The answer to a read that still runs is not for these rows.
-      if (entry.read.loaded)
-        Object.assign(list, entry.read, {
+      const { place, read, draft } = entry;
+      Object.assign(state, place);
+      const list = views[state.tab];
+      if (list === question) state.draft = draft;
+      // The answer to a read that still runs is not for these rows. A question
+      // that ran on after the reader left it can have its answer now.
+      if (read.loaded || (list === question && read.text !== question.text))
+        Object.assign(list, read, {
           asked: list.asked + 1,
           loading: false,
           waits: false,
         });
     } else {
       readPlace();
+      if (state.tab === "question") {
+        state.draft = "";
+        clearAnswer();
+      }
     }
     writePlace();
     fromStart = !entry;
@@ -574,7 +607,7 @@
 
   /** After Back, the focus goes to the row that the reader came from. */
   function focusEntry(entry) {
-    const row = entry && lists[state.tab].list.children[entry.row];
+    const row = entry && views[state.tab].list.children[entry.row];
     const button = row && row.querySelector("summary, a");
     const active = document.activeElement;
     if (button) button.focus({ preventScroll: true });
@@ -667,21 +700,24 @@
     return plural(total, what.one, what.many) + filters + ".";
   }
 
-  function questionLine(rows) {
-    const all = question.rows.length;
-    if (!all) return "Bosun finds no memory for this question.";
-    if (rows.length < all)
-      return (
-        (rows.length ? number(rows.length) : "None") +
-        " of the " +
-        plural(all, "memory", "memories") +
-        " for “" +
-        question.text +
-        "” " +
-        (rows.length === 1 || !rows.length ? "has" : "have") +
-        " this kind and channel."
+  /** The status of the question tool: its answer, and the limit. */
+  function questionLine() {
+    const { loaded, rows, text } = question;
+    const words = [];
+    if (loaded)
+      words.push(
+        rows.length
+          ? plural(rows.length, "memory", "memories") + " for “" + text + "”."
+          : "Bosun finds no memory for this question.",
       );
-    return plural(all, "memory", "memories") + " for “" + question.text + "”.";
+    if (limit && (limit.seconds || !loaded))
+      words.push(
+        "Too many questions on this server.",
+        limit.seconds
+          ? "Try again in " + plural(limit.seconds, "second", "seconds") + "."
+          : "You can ask again now.",
+      );
+    return words.join(" ");
   }
 
   /** The parts of a row of the kit: a tag, a title and facts. */
@@ -695,7 +731,8 @@
     ];
   }
 
-  function buildMemory(m) {
+  /** The row of a memory. In an answer, the tag gives way to the place `n`. */
+  function buildMemory(m, n) {
     const { day } = partsOf(m.document_id || "");
     const at = day || m.date || m.created_at;
     const kind = KINDS[m.type] || KINDS.world;
@@ -704,8 +741,11 @@
     const summary = el("summary");
     const chevron = el("span", "chev");
     chevron.setAttribute("aria-hidden", "true");
+    const short = formatDay(at, "short");
+    if (n) summary.append(el("span", "row-id", n));
     summary.append(
-      ...rowParts(formatDay(at, "short"), m.text || "(no text)", [
+      ...rowParts(n ? "" : short, m.text || "(no text)", [
+        n && short,
         channel,
         m.remembered && "Saved on request",
         kind !== KINDS.world && kind.name,
@@ -841,27 +881,14 @@
           : noneYet("days");
       return { part: days, rows, build: buildDay, line };
     }
-    if (isAsking()) {
-      const rows = question.rows.filter(
-        (m) => inChannel(m) && (state.type === "all" || m.type === state.type),
-      );
-      const line = question.loaded ? questionLine(rows) : "";
-      return { part: question, rows, build: buildMemory, line };
+    if (state.tab === "question") {
+      const { rows } = question;
+      const build = (m) => buildMemory(m, rows.indexOf(m) + 1);
+      return { part: question, rows, build, line: questionLine() };
     }
     const rows = memories.rows.filter((m) => inChannel(m) && hasName(m));
     const line = memoriesLine(rows);
-    return { part: memories, rows, build: buildMemory, line };
-  }
-
-  /** The words of a failure, for the notice and for the next rows. */
-  function reasonWords({ reason, seconds }) {
-    if (reason !== "busy") return REASONS[reason];
-    return (
-      "Too many questions on this server. " +
-      (seconds
-        ? "Try again in " + plural(seconds, "second", "seconds") + "."
-        : "You can ask again now.")
-    );
+    return { part: memories, rows, build: (m) => buildMemory(m), line };
   }
 
   /** A cause that a part of the kit shows itself. */
@@ -870,14 +897,14 @@
     !failure.more &&
     ["source", "timeout", "offline"].includes(failure.reason);
 
-  /** Reads these parts again if they failed. It sends a question only from the
-   * question tool, and drops the failure of a hidden one. */
+  /** Reads these parts again if they failed. A question that is not in view
+   * loses its failure, so no press sends it. */
   function tryAgain(failed) {
-    if (!isAsking()) question.failure = null;
+    if (state.tab !== "question" || elLists.hidden) question.failure = null;
     for (const part of failed) {
       if (!part.failure) continue;
       if (part === count) loadCount();
-      else if (part === question) runQuestion(question.text);
+      else if (part === question) runQuestion();
       else readMore(part);
     }
     render();
@@ -945,20 +972,20 @@
     else list.replaceChildren(...next);
   }
 
-  /** The button under an empty list, when an action helps. */
+  /** The buttons under an empty list, when an action helps. */
   function renderEmpty(part, rows) {
-    const all = part.loaded && !rows.length && !(part.path && hasMore(part));
-    const own = part === memories || part === question;
-    const searched = part !== question && state.q.trim();
+    const all = part.loaded && !rows.length && !hasMore(part);
+    const own = part === memories;
     let press = null;
-    if (all && searched && !(own && part.total)) press = clearSearch;
+    if (all && state.q.trim() && !(own && part.total)) press = clearSearch;
     else if (all && own && part.rows.length && state.channel !== "all")
       press = showAllChannels;
     part.empty.hidden = !press;
-    const btn = part.empty.firstElementChild;
+    const [btn, asks] = part.empty.children;
     btn.textContent =
       press === clearSearch ? "Clear the search" : "All channels";
     btn.onclick = press;
+    if (asks) asks.hidden = press !== clearSearch;
   }
 
   /** The button for the next rows. */
@@ -991,23 +1018,11 @@
     renderNotice(closed || failed("signin"));
     elScope.hidden = elLists.hidden = Boolean(closed);
 
-    const asking = isAsking();
-    elModeSearch.setAttribute("aria-pressed", String(!asking));
-    elModeQuestion.setAttribute("aria-pressed", String(asking));
-    const field = asking ? "Your question" : "Search these memories";
-    elQ.placeholder = field;
-    elQ.setAttribute("aria-label", field);
-    const typed = asking ? state.draft : state.q;
-    if (elQ.value !== typed) elQ.value = typed;
+    if (elQ.value !== state.q) elQ.value = state.q;
+    if (elQuestion.value !== state.draft) elQuestion.value = state.draft;
+    elRun.disabled = question.loading || Boolean(limit && limit.seconds);
     elKind.value = state.type;
     if (elChannel.value !== state.channel) rebuildChannels();
-    elModeHint.textContent = asking
-      ? "Bosun looks up memories before it answers. See what it finds."
-      : "Finds each memory that has these letters.";
-    elRun.hidden = !asking;
-    const waits = question.failure && question.failure.reason === "busy";
-    elRun.disabled =
-      question.loading || Boolean(waits && question.failure.seconds);
 
     for (const tab of elTabs) {
       const on = tab.id === "tab-" + state.tab;
@@ -1015,33 +1030,36 @@
       tab.tabIndex = on ? 0 : -1;
       $(tab.getAttribute("aria-controls")).hidden = !on;
     }
-    question.box.hidden = !asking;
-    memories.box.hidden = asking;
-    elChoices.hidden = state.tab !== "memories";
-
     renderRows(part, rows, build);
-    renderEmpty(part, rows);
     parts.forEach(renderState);
 
-    elReadout.textContent = part.loaded
-      ? line
-      : asking && waits
-        ? reasonWords(question.failure)
-        : "";
-    if (fromStart) toStart(part);
+    // The question has a field and a line of its own.
+    elHint.hidden = elTools.hidden = part === question;
+    if (part === question) elAnswer.textContent = line;
+    else renderList(part, rows, line);
     fromStart = false;
-    elAll.hidden = asking || part !== memories || !(state.name || state.day);
+  }
 
-    const list = part === question ? null : part;
+  /** The tools and the line of a list, and the button for its next rows. */
+  function renderList(list, rows, line) {
+    elChoices.hidden = list !== memories;
+    const [field, hint] = FIELDS[state.tab];
+    elQ.placeholder = field;
+    elQ.setAttribute("aria-label", field);
+    elHint.textContent = hint;
+    renderEmpty(list, rows);
+    elReadout.textContent = list.loaded ? line : "";
+    if (fromStart) toStart(list);
+    elAll.hidden = list !== memories || !(state.name || state.day);
+
     // When the page finds the rows, the button stands beside their line.
     const further = list === memories && pageFinds();
     elFurther.hidden = true;
-    part.more.hidden = !list || !hasMore(list) || Boolean(further);
-    if (!list) return;
+    list.more.hidden = !hasMore(list) || Boolean(further);
     const left = Math.min(list.limit, list.total - list.next);
     const reason =
       list.failure && list.failure.more
-        ? "The next " + left + " did not load. " + reasonWords(list.failure)
+        ? "The next " + left + " did not load. " + REASONS[list.failure.reason]
         : hasMore(list) && !canRead(list)
           ? "The page stops here. Search to find older words."
           : "";
@@ -1069,14 +1087,18 @@
     }, from);
 
   /** The control that had the focus is gone, so the line of the list gets it. */
-  const focusLine = () => elReadout.focus({ preventScroll: true });
+  const focusLine = () =>
+    (state.tab === "question" ? elAnswer : elReadout).focus({
+      preventScroll: true,
+    });
 
   /** Shows the memories for other filters, from the start. */
   function showMemories(change, from) {
     go(() => {
+      // The question tool shows no filter, so a row of it brings none.
+      if (state.tab === "question") Object.assign(state, START);
       change();
       state.tab = "memories";
-      state.asking = false;
     }, from);
     loadMemories();
     focusLine();
@@ -1084,20 +1106,11 @@
 
   $("search-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    if (isAsking()) {
-      runQuestion(state.draft.trim());
-    } else if (state.tab === "memories") {
-      loadMemories();
-    } else {
-      render();
-    }
+    if (state.tab === "memories") loadMemories();
+    else render();
   });
 
   elQ.addEventListener("input", () => {
-    if (isAsking()) {
-      state.draft = elQ.value;
-      return;
-    }
     state.q = elQ.value;
     window.clearTimeout(typing);
     const inPage = state.tab !== "memories";
@@ -1105,21 +1118,31 @@
     typing = window.setTimeout(inPage ? () => writePlace() : loadMemories, 250);
   });
 
-  elModeSearch.addEventListener("click", () => {
-    if (!isAsking()) return;
-    state.asking = false;
-    openTab();
+  // Not each browser clears the field itself.
+  elQ.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.isComposing || !state.q) return;
+    e.preventDefault();
+    clearSearch();
   });
 
-  elModeQuestion.addEventListener("click", () => {
-    if (isAsking()) return;
+  elQuestion.addEventListener("input", () => {
+    state.draft = elQuestion.value;
+  });
+
+  $("question-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!elRun.disabled) runQuestion();
+  });
+
+  /** Puts the words of a search in the field of the question, and sends none. */
+  $("ask-search").addEventListener("click", () => {
     go(() => {
-      state.asking = true;
-      state.tab = "memories";
-      state.draft ||= state.q;
+      state.tab = "question";
     });
+    state.draft = state.q.trim();
+    clearAnswer();
     render();
-    elQ.focus();
+    elQuestion.focus();
   });
 
   function selectTab(tab) {
@@ -1148,26 +1171,19 @@
     });
   });
 
-  /** The question keeps its answer when a filter changes. */
-  function filtersChanged() {
-    if (!isAsking()) return loadMemories();
-    writePlace();
-    render();
-  }
-
   elKind.addEventListener("change", () => {
     state.type = elKind.value;
-    filtersChanged();
+    loadMemories();
   });
 
   elChannel.addEventListener("change", () => {
     state.channel = elChannel.value;
-    filtersChanged();
+    loadMemories();
   });
 
   function showAllChannels() {
     state.channel = "all";
-    filtersChanged();
+    loadMemories();
     elChannel.focus();
   }
 

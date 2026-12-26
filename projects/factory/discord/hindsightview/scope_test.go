@@ -187,8 +187,8 @@ func TestAMemberWithoutOpenChannelsSeesNothing(t *testing.T) {
 func TestThePageNamesItsChannels(t *testing.T) {
 	h := NewHandler(newTestClient("http://127.0.0.1:1"), quiet(), members)
 	for base, want := range map[string][]string{
-		"/" + homelab:       {`data-channels="Channels that every member can read"`, `<option value="all">Channels that every member can read<`, "Memories from 1 channel that every member can read.", "Private channels, private threads and age-restricted channels are not on this page."},
-		"/admin/" + homelab: {`data-channels="All channels"`, `<option value="all">All channels<`, "Memories from all channels.", BankID(homelab), `href="/` + homelab + `/"`, "Names<"},
+		"/" + homelab:       {`data-from="1 channel that every member can read"`, `<option value="all">All<`, "Memories from 1 channel that every member can read.", "Private channels, private threads and age-restricted channels are not on this page."},
+		"/admin/" + homelab: {`data-from="all channels"`, `<option value="all">All<`, "Memories from all channels.", BankID(homelab), `href="/` + homelab + `/"`, "Names<"},
 	} {
 		w := doReq(t, h, http.MethodGet, base+"/")
 		want = append(want, `data-base="`+base+`"`, `href="`+base+`/_static/app.css"`, `src="`+base+`/_static/app.js"`)
@@ -230,7 +230,7 @@ func TestALongChannelListFitsInTheURL(t *testing.T) {
 	if recalled != len(ids) {
 		t.Errorf("a recall has %d channels, want %d", recalled, len(ids))
 	}
-	if page := doReq(t, h, http.MethodGet, "/"+homelab+"/").Body.String(); !strings.Contains(page, "every member can read (400 of 1000)") {
+	if page := doReq(t, h, http.MethodGet, "/"+homelab+"/").Body.String(); !strings.Contains(page, "Memories from 400 of 1,000 channels and threads that every member can read.") {
 		t.Errorf("the page does not say that its lists have 400 channels: %s", page)
 	}
 }

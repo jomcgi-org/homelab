@@ -1,6 +1,6 @@
 /* The style of the memory viewer. The policy of its pages permits no data: image,
    so the marks are files beside this one. */
-/* kit-block:begin base button callout field mark-files motion page part readout row-link rows segmented spec state tabs */
+/* kit-block:begin base button callout field mark-files motion page part readout row-link rows spec state tabs */
 @layer tokens, pieces, grammar;
 /* prettier-ignore */
 @layer tokens {
@@ -1264,60 +1264,6 @@
       display: none;
     }
   }
-  :where(.seg) {
-    overflow-wrap: break-word;
-  }
-  :where(.seg > button) {
-    box-sizing: border-box;
-  }
-  :where(.seg > button:focus-visible) {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
-  }
-  .seg {
-    display: flex;
-  }
-  .seg > button {
-    position: relative;
-    flex: 1 1 auto;
-    min-width: var(--tap);
-    min-height: var(--tap);
-    padding: calc(var(--u) * 2) calc(var(--u) * 3);
-    font: 500 1rem / 1.2 var(--font-text);
-    color: var(--ink);
-    background: var(--surface);
-    border: var(--rule) solid var(--ink);
-    border-radius: 0;
-    cursor: pointer;
-    touch-action: manipulation;
-  }
-  .seg > button + button {
-    border-left-width: 0;
-  }
-  .seg > button:first-child {
-    border-radius: var(--r-control) 0 0 var(--r-control);
-  }
-  .seg > button:last-child {
-    border-radius: 0 var(--r-control) var(--r-control) 0;
-  }
-  .seg > button[aria-pressed="true"] {
-    font-weight: 600;
-    background: var(--band);
-  }
-  .seg > button[aria-pressed="true"]::after {
-    content: "";
-    position: absolute;
-    inset: auto 0 0;
-    border-bottom: 4px solid var(--select);
-  }
-  .seg > button:focus-visible {
-    z-index: 1;
-  }
-  @media print {
-    .seg > button[aria-pressed] {
-      background: transparent;
-    }
-  }
   :where(.board) {
     overflow-wrap: break-word;
   }
@@ -1664,12 +1610,49 @@
   display: none;
 }
 
-.mode {
+/* Each tab is in view on a narrow page, so the row has a second line there. */
+@container page (width < 760px) {
+  .tabs {
+    flex-wrap: wrap;
+  }
+  .tabs > [role="tab"] {
+    padding-inline: 8px;
+  }
+}
+
+.hint {
+  padding-block: 12px 4px;
+}
+
+/* The question tool */
+.intro,
+.reach {
+  max-width: var(--measure);
+}
+.intro {
+  padding-top: 16px;
+}
+.ask {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: var(--measure);
   padding-block: 12px;
+}
+.ask > .field {
+  flex: 1;
+}
+/* "Loading" and "Did not load" stand in the place of the line, which is not in
+   view then. An age stands under the line. */
+.section > .readout + .load {
+  position: static;
+  display: block;
+  &:is([data-state="loading"], [data-state="failed"]) {
+    margin-top: calc(-1lh - 8px);
+  }
+}
+.section > .readout {
+  margin-bottom: 8px;
 }
 
 /* Tools. On a phone the field and the line of the list stay in view, and the
@@ -1785,6 +1768,13 @@
 }
 #lists .section-head {
   margin-bottom: 8px;
+}
+/* The title and the room for a state fill a page of 320 px, so the number of
+   the sheet would give it a sideways scroll. */
+@container page (width < 360px) {
+  .section-head::after {
+    content: none;
+  }
 }
 .section-body > :is(.more, .empty) {
   margin-top: 0;
