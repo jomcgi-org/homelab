@@ -127,6 +127,15 @@ def test_the_message_counts_the_kinds_and_holds_no_value():
     public_schema.refuse_misfits([good])
 
 
+def load(monkeypatch, path, text):
+    """Read a schema file with this text, as the start of a cycle does."""
+    path = path / "schema.json"
+    if text is not None:
+        path.write_text(text)
+    monkeypatch.setattr(public_schema, "_FILE", path)
+    return public_schema.definitions.__wrapped__()
+
+
 def test_the_check_reads_the_whole_schema():
     assert public_schema.definitions() == SCHEMA["definitions"]
 
@@ -159,12 +168,57 @@ def test_the_check_reads_the_whole_schema():
     ],
     ids=json.dumps,
 )
-def test_a_rule_that_the_check_does_not_know_stops_it(rule):
+def test_a_rule_that_the_check_does_not_know_stops_it(monkeypatch, tmp_path, rule):
     names = {**SCHEMA["definitions"], "text": rule}
     with pytest.raises(ValueError, match="cannot read the public schema"):
-        public_schema._load({**SCHEMA, "definitions": names})
+        load(monkeypatch, tmp_path, json.dumps({**SCHEMA, "definitions": names}))
 
 
-def test_an_unknown_keyword_at_the_top_stops_the_check():
+def test_an_unknown_keyword_at_the_top_stops_the_check(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="cannot read the public schema"):
-        public_schema._load({**SCHEMA, "allOf": []})
+        load(monkeypatch, tmp_path, json.dumps({**SCHEMA, "allOf": []}))
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "^[]a[b]$",
+        "^[^]a[b]$",
+        "^a++$",
+        "^a*+$",
+        "^a{1,2}+$",
+        "^a{,3}$",
+        "^(?>a)$",
+        "^(?P<n>a)$",
+        "^(?#c)a$",
+        "^(?x: a )$",
+        "^(?a:a)$",
+        "^(?=a)*a$",
+        "^(a)?(?(1)b|a)$",
+    ],
+)
+def test_a_pattern_that_only_python_reads_this_way_stops_the_check(
+    monkeypatch, tmp_path, pattern
+):
+    rule = {"type": "string", "pattern": pattern}
+    names = {**SCHEMA["definitions"], "text": rule}
+    with pytest.raises(
+        ValueError, match="public schema: .*pattern can have another meaning"
+    ):
+        load(monkeypatch, tmp_path, json.dumps({**SCHEMA, "definitions": names}))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        "{",
+        "[]",
+        "{}",
+        '{"definitions": {"text": {"type": "string", "pattern": "^(a$"}}}',
+    ],
+    ids=["absent", "no JSON", "a list", "no definitions", "a broken pattern"],
+)
+def test_each_fault_of_the_schema_file_gives_one_message(monkeypatch, tmp_path, text):
+    with pytest.raises(ValueError, match="^the check cannot read the public schema: "):
+        load(monkeypatch, tmp_path, text)
