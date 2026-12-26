@@ -11,7 +11,7 @@ import {
   checkUrl,
   faultLine,
 } from "../../../../shared/design-system/check/check.mjs";
-import { GARDEN, POND, startViewer } from "./fake.mjs";
+import { ALLOTMENTS, GARDEN, POND, ROWING, startViewer } from "./fake.mjs";
 
 const out = resolve(process.env.TEST_UNDECLARED_OUTPUTS_DIR ?? "pictures");
 mkdirSync(out, { recursive: true });
@@ -215,12 +215,170 @@ test("the store fails", () =>
         "failed-store",
         member(),
         async (page) => {
-          await shows(page, "Did not load");
+          await shows(page, /^The source has a fault\.$/);
           await shows(page, /^The count did not load\./);
         },
         { fails: true },
       ),
   ));
+
+test("the store does not answer in time", async () => {
+  await look("failed-timeout", member(), async (page) => {
+    await loaded(page);
+    await page.clock.install();
+    await withStore(
+      () => "hang",
+      async () => {
+        await page.locator("#q").fill("tomatoes");
+        await page.clock.runFor(300);
+        await shows(page, "Loading");
+        await page.clock.runFor(14_000);
+        assert.equal(await readout(page), "Loading");
+        await page.clock.runFor(1_000);
+        await shows(page, "The source did not answer in time.");
+      },
+    );
+  });
+});
+
+test("the device is offline", async () => {
+  await look(
+    "failed-offline",
+    member(),
+    async (page) => {
+      await loaded(page);
+      await page.context().setOffline(true);
+      await page.locator("#q").fill("tomatoes");
+      await shows(page, "This device is offline.");
+    },
+    { fails: true },
+  );
+});
+
+test("the sign-in ended", async (t) => {
+  const steps = async (page) => {
+    await loaded(page);
+    viewer.faults.signedOut = true;
+    try {
+      await page.getByRole("button", { name: "Show 50 more" }).click();
+      await shows(page, "Your sign-in ended.");
+      await page.getByRole("button", { name: "Load the page again" }).waitFor();
+    } finally {
+      viewer.faults.signedOut = false;
+    }
+    assert.equal(await rows(page), 50);
+  };
+  await look("failed-sign-in", member(), steps);
+
+  const { page } = await visit(t, member());
+  await page.evaluate(() => (globalThis.first = true));
+  await steps(page);
+  // The page does not load itself again. The button does it.
+  assert.equal(await page.evaluate(() => globalThis.first), true);
+  await press(page, "Load the page again");
+  await page.waitForFunction(() => !globalThis.first);
+  await loaded(page);
+});
+
+test("the open channels are not known", () =>
+  look(
+    "failed-channels",
+    member(ALLOTMENTS),
+    async (page) => {
+      await shows(page, /does not know which channels are open/);
+      assert.equal(await page.locator("#tools").isVisible(), false);
+    },
+    { fails: true },
+  ));
+
+test("too many questions", async () => {
+  await look(
+    "failed-questions",
+    member(ROWING),
+    async (page) => {
+      await press(page, "Try a question");
+      await page.locator("#q").fill("When does the training start?");
+      const run = page.getByRole("button", { name: "Run" });
+      const full = page.getByText(/Try again in \d+ seconds?\.$/);
+      const found = page.locator("#readout", { hasText: "for “When" });
+      for (let n = 0; n < 9 && !(await full.isVisible()); n++) {
+        await run.click();
+        await found.or(full).first().waitFor();
+      }
+      await full.waitFor();
+      assert.equal(await run.isDisabled(), true);
+    },
+    { fails: true },
+  );
+});
+
+test("a question can go again after the seconds of the limit", async (t) => {
+  let limited = true;
+  const { page } = await visit(t, member(), {
+    async change(address, route) {
+      if (!limited || !address.pathname.endsWith("/recall")) return false;
+      await route.fulfill({
+        status: 429,
+        headers: { "retry-after": "7" },
+        json: {},
+      });
+      return true;
+    },
+  });
+  await loaded(page);
+  await page.clock.install();
+  await press(page, "Try a question");
+  await page.locator("#q").fill("Which tomatoes did well?");
+  await press(page, "Run");
+  await shows(
+    page,
+    "Too many questions on this server. Try again in 7 seconds.",
+  );
+  const again = page.getByRole("button", { name: "Try again" });
+  assert.equal(await again.isDisabled(), true);
+  limited = false;
+  await page.clock.runFor(7_000);
+  await shows(page, /You can ask again now\.$/);
+  await again.click();
+  await shows(page, "2 memories for “Which tomatoes did well?”.");
+});
+
+test("a failed read of more rows keeps the rows", async () => {
+  await look(
+    "failed-more",
+    member(),
+    async (page) => {
+      await loaded(page);
+      await withStore(
+        (path) => path.endsWith("/list"),
+        async () => {
+          await press(page, "Show 50 more");
+          await shows(
+            page,
+            "50 of 239. The next 50 did not load. The source has a fault.",
+          );
+        },
+      );
+      assert.equal(await rows(page), 50);
+    },
+    { fails: true },
+  );
+});
+
+test("a read can start again after a failure", async (t) => {
+  const { page } = await visit(t, member());
+  await loaded(page);
+  await withStore(
+    (path) => path.endsWith("/list"),
+    async () => {
+      await press(page, "Show 50 more");
+      await shows(page, /The next 50 did not load/);
+    },
+  );
+  await press(page, "Try again");
+  await shows(page, "100 of 239.");
+  assert.equal(await rows(page), 100);
+});
 
 test("an older question does not replace a newer one", async (t) => {
   let release;
@@ -246,4 +404,14 @@ test("an older question does not replace a newer one", async (t) => {
   await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.equal(await readout(page), "2 memories with “tomatoes”.");
   assert.equal(await rows(page), 2);
+});
+
+test("a server page without script says so", async (t) => {
+  const { page } = await visit(t, member(), { javaScriptEnabled: false });
+  const words = page.locator("noscript p");
+  assert.equal(await words.isVisible(), true);
+  assert.equal(
+    await words.textContent(),
+    "This page needs its script to show memories.",
+  );
 });
