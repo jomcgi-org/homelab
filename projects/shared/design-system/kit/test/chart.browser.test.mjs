@@ -498,8 +498,7 @@ test("a value and a name of a pair stand at a column of their series", async () 
 
 test("a pair with no place for its names says so on the console", async () => {
   const tab = await openPage("<!doctype html><title>Empty</title>");
-  const errors = [];
-  tab.on("console", (message) => errors.push(message.text()));
+  const said = tab.waitForEvent("console");
   const long = "a name that is much too long for the width of a phone";
   await tab.setContent(
     chartPage(
@@ -508,8 +507,7 @@ test("a pair with no place for its names says so on the console", async () => {
       [day(1, 3, 4), day(2, 4, 5)],
     ),
   );
-  await tab.locator(".chart .bar").first().waitFor({ state: "attached" });
-  assert.match(errors[0], /^No place for the names a name that/);
+  assert.match((await said).text(), /^No place for the names a name that/);
   await tab.context().close();
 });
 

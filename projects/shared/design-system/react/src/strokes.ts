@@ -28,14 +28,14 @@ export type Strokes = (part: HTMLElement, pace: Pace) => Stroke[];
 /** The most animations of one draw. */
 export const MOST = 100;
 /** The draw of one chart ends in this time. */
-const LONGEST = 1000;
+export const LONGEST = 1000;
 /** The time of the pen, from the first point of a line to its last. */
-const LINE = 700;
-const POINT = 160;
+export const LINE = 700;
+export const POINT = 160;
 const TARGET = 250;
 /** The time between two rows, the time of one bar, and how much later the focal
  * column of a pair starts. */
-const BARS = {
+export const BARS = {
   bars: { step: 30, time: 420, lag: 0 },
   paired: { step: 30, time: 420, lag: 50 },
   hbars: { step: 55, time: 480, lag: 0 },
@@ -44,10 +44,10 @@ const BARS = {
 const CAP = 5;
 
 /** The way of the pen at a share of its time. */
-const pen = (time: number) => time - Math.sin(2 * Math.PI * time) * 0.07;
+export const pen = (time: number) => time - Math.sin(2 * Math.PI * time) * 0.07;
 export const PEN = `linear(${Array.from({ length: 21 }, (_, i) => pen(i / 20).toFixed(4))})`;
 /** The time, in ms, at which the pen has a share of its way. */
-function penAt(way: number) {
+export function penAt(way: number) {
   let [low, high] = [0, 1];
   for (let i = 0; i < 14; i += 1) {
     const middle = (low + high) / 2;
@@ -279,6 +279,32 @@ function bars(
     ),
   ];
 }
+
+/** The time of a meter, of one of its cells, and between two cells. */
+const FILL = { time: 300, cell: 120, step: 12 };
+/** A meter: its cells take their colour in order, or its one bar grows. */
+export const meterStrokes: Strokes = (part, { out }) => {
+  const cells = all(part, ".meter-cell[data-on]");
+  const pace = Math.min(
+    FILL.step,
+    (FILL.time - FILL.cell) / Math.max(1, cells.length - 1),
+  );
+  return [
+    ...cells.map((mark, i) => ({
+      mark,
+      // With no last keyframe the cell gets the colour that it has.
+      frames: [{ offset: 0, fill: "var(--surface)" }],
+      time: FILL.cell,
+      delay: i * pace,
+    })),
+    ...all(part, ".bar").map((mark) => ({
+      mark,
+      frames: { transform: ["scaleX(0)", "scaleX(1)"] },
+      time: FILL.time,
+      easing: out,
+    })),
+  ];
+};
 
 /** The strokes of each kit chart in a part. */
 export const chartStrokes: Strokes = (part, pace) =>

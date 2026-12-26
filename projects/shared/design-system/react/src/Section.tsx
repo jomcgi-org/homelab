@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import { type RootProps, rootProps } from "./root.ts";
 
-/** A chapter with its head line. A link to its `id` goes to it. */
+/** A chapter with its head line. A link to its `id` goes to its name, which takes
+ * the focus. */
 export function Section({
   title,
+  id,
   fact,
   children,
   ...root
@@ -16,7 +18,9 @@ export function Section({
   return (
     <section {...rootProps("section", root)}>
       <div className="section-head">
-        <h2>{title}</h2>
+        <h2 id={id} tabIndex={id === undefined ? undefined : -1}>
+          {title}
+        </h2>
         {fact !== undefined && <span className="head-fact">{fact}</span>}
       </div>
       <div className="section-body">{children}</div>

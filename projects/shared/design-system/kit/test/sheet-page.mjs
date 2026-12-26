@@ -10,9 +10,11 @@ const ITEMS = [
   ["queued", "JOB-137", "Queue: show why a change left"],
 ];
 
-/** The five parts of a row, the same in a fold and in a link. */
-const parts = ([state, id, title]) =>
-  `<span class="state" data-state="${state}">${STATES[state]}</span><span class="row-id">${id}</span><span class="row-title">${title}</span><span class="row-facts">opened 25 Nov, night crew</span><span class="chev" aria-hidden="true"></span>`;
+/** The parts of each row. A fold and a link have a mark too. */
+const facts = ([state, id, title]) =>
+  `<span class="state" data-state="${state}">${STATES[state]}</span><span class="row-id">${id}</span><span class="row-title">${title}</span><span class="row-facts">opened 25 Nov, night crew</span>`;
+const parts = (item) =>
+  `${facts(item)}<span class="chev" aria-hidden="true"></span>`;
 
 const rowsOf = (row, items) =>
   `<ul class="rows">${items.map((item) => `<li class="row">${row(item)}</li>`).join("")}</ul>`;
@@ -27,6 +29,9 @@ export const linkRows = (items = ITEMS) =>
     (item) => `<a href="#${item[1]}" aria-haspopup="dialog">${parts(item)}</a>`,
     items,
   );
+/** Rows with no action. */
+export const lineRows = (items = ITEMS) =>
+  rowsOf((item) => `<div class="row-line">${facts(item)}</div>`, items);
 /** A list that is higher than the window. */
 export const MANY = Array.from({ length: 30 }, (_, i) => ITEMS[i % 4]);
 

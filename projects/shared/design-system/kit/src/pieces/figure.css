@@ -1,6 +1,6 @@
-/* Figure: figure.figure > figcaption.claim, a chart, p.source. The claim is the
-   finding in 8 to 14 words, with its numbers. An em in it holds the key
-   numbers. The source line holds the source, the metric, the units and the
+/* Figure: figure.figure > figcaption.claim, p.comment, a chart, p.source. The
+   claim is the finding in 8 to 14 words, with its numbers. An em in it holds the
+   key numbers. The comment is optional: one sentence. The source line holds the source, the metric, the units and the
    dates. Two figures side by side on a wide page: div.grid.two >
    figure.figure. */
 /* The look that a page with base.css gives these elements too. */
@@ -14,16 +14,20 @@
   font-style: normal;
   font-weight: 600;
 }
-:where(.source) {
+:where(.comment, .source) {
   margin: 0;
   text-wrap: pretty;
 }
-:where(.claim a, .source a) {
+:where(.claim a, .comment a, .source a) {
   color: inherit;
   text-decoration-line: underline;
   text-underline-offset: 3px;
 }
-:where(.claim a:focus-visible, .source a:focus-visible) {
+:where(
+  .claim a:focus-visible,
+  .comment a:focus-visible,
+  .source a:focus-visible
+) {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -62,8 +66,15 @@
     background: none;
   }
 }
-.claim + * {
+.claim + *,
+.comment + * {
   margin-top: calc(var(--u) * 4);
+}
+.comment {
+  max-width: var(--measure);
+  margin-top: calc(var(--u) * 1.5);
+  font: italic 400 1.0625rem / 1.45 var(--font-note);
+  color: var(--ink2);
 }
 .source {
   margin-top: calc(var(--u) * 3);
@@ -85,17 +96,33 @@
    source line follows its frame. */
 @container page (width >= 760px) {
   .grid.two {
+    --lines: 3;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 calc(var(--u) * 20);
   }
   .grid.two > .figure:has(> .chart) {
     display: grid;
-    grid-row: span 3;
+    grid-row: span var(--lines);
     grid-template: subgrid / minmax(0, 1fr);
     align-items: start;
   }
   .grid.two .claim {
     align-self: end;
+  }
+  /* One comment gives each figure of the pair a line for it. */
+  .grid.two:has(> .figure > .comment) {
+    --lines: 4;
+  }
+  .grid.two:has(> .figure > .comment) > .figure {
+    > .claim:not(:has(+ .comment)) {
+      grid-row: 1 / 3;
+    }
+    > .chart {
+      grid-row: 3;
+    }
+    > .source {
+      grid-row: 4;
+    }
   }
   /* A column never gets wider for its drawing, so a drawing that measures its
      place follows a window that gets narrow. */
