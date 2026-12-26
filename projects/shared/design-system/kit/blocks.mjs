@@ -4,14 +4,17 @@
 //        node blocks.mjs --check [file]...
 // With no file it takes each tracked CSS file that has the marker.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SOURCES, TOKENS } from "./build.mjs";
 
 const COMMAND = "node projects/shared/design-system/kit/blocks.mjs --write";
 const BEGIN = /^\/\* kit-block:begin((?: [a-z][a-z0-9-]*)*) \*\/$/;
 const END = "/* kit-block:end */";
+/** The word of a marker that is no piece: the marks are files, for a page whose
+ * policy refuses a `data:` image. */
+const MARK_FILES = "mark-files";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -41,8 +44,8 @@ const NEEDS = {
 
 /** Reads a mark. `--mark-size` is a size and no image. */
 const READS_MARK = /var\(--mark-(?!size\))/;
-/** A line that declares a mark. */
-const MARK = /^ *--mark-[\w-]+: url\(.*\n/gm;
+/** A line that declares a mark: its start, its name and its drawing. */
+const MARK = /^( *--mark-([\w-]+): )url\("data:image\/svg\+xml,([^"]*)"\);\n/gm;
 
 /** The rules and the declarations of a stylesheet, with no comment. */
 function parse(css) {
@@ -105,7 +108,7 @@ export function cssOf(names) {
   const unknown = names.filter((name) => !NAMES.includes(name));
   if (unknown.length)
     throw new Error(
-      `no piece ${unknown.join(", ")}. The names are: ${NAMES.join(", ")}`,
+      `no piece ${unknown.join(", ")}. The names are: ${NAMES.join(", ")}. A marker can also have the word ${MARK_FILES}`,
     );
   // The token file has its own form, so the formatter must leave it.
   const tokens = `/* prettier-ignore */\n@layer tokens {\n${read(TOKENS)}}\n`;
@@ -131,10 +134,31 @@ export function cssOf(names) {
   return `@layer tokens, pieces, grammar;\n${tokens}${used}`;
 }
 
-/** The text with each block written again, and the names and bytes of each. */
+/** The CSS with only the marks that it reads, each one as the address of a file
+ * beside it, and the text of each file by its name. */
+function withFiles(css) {
+  const read = new Set(
+    [...css.matchAll(/var\(--mark-([\w-]+)/g)].map(([, name]) => name),
+  );
+  const marks = new Map();
+  const text = css.replace(MARK, (_, start, name, drawing) => {
+    if (!read.has(name)) return "";
+    const file = `mark-${name}.svg`;
+    marks.set(file, `${decodeURIComponent(drawing)}\n`);
+    return `${start}url("${file}");\n`;
+  });
+  return { css: text, marks };
+}
+
+/**
+ * The text with each block written again, and the names and bytes of each.
+ * `marks` has the text of each mark file, by its name. It is undefined when no
+ * block has its marks in files.
+ */
 export function fill(text) {
   const out = [];
   const blocks = [];
+  let marks;
   let open = false;
   for (const [i, line] of text.split("\n").entries()) {
     const fail = (words) => {
@@ -154,27 +178,72 @@ export function fill(text) {
     const names = begin[1].split(" ").filter(Boolean);
     let css;
     try {
-      css = cssOf(names);
+      css = cssOf(names.filter((name) => name !== MARK_FILES));
     } catch (error) {
       fail(error.message);
+    }
+    if (names.includes(MARK_FILES)) {
+      const own = withFiles(css);
+      css = own.css;
+      marks = new Map([...(marks ?? []), ...own.marks]);
     }
     blocks.push({ names, bytes: Buffer.byteLength(css) });
     out.push(css.trimEnd());
   }
   if (open) throw new Error("the last block has no end");
   if (!blocks.length) throw new Error("no block");
-  return { text: out.join("\n"), blocks };
+  return { text: out.join("\n"), blocks, marks };
 }
 
-/** One line for each fault of a file with a block. */
+/** One line for each fault of a file with a block, and of the marks beside it. */
 export function problemsIn(file, text) {
+  let filled;
   try {
-    if (fill(text).text !== text)
-      throw new Error(`a block is stale. Run: ${COMMAND} ${file}`);
-    return [];
+    filled = fill(text);
   } catch (error) {
     return [`${file}: ${error.message}`];
   }
+  const repair = `Run: ${COMMAND} ${file}`;
+  const problems = [];
+  if (filled.text !== text) problems.push(`a block is stale. ${repair}`);
+  if (filled.marks) {
+    const beside = dirname(file);
+    for (const [name, svg] of filled.marks) {
+      const path = join(beside, name);
+      if (!existsSync(path))
+        problems.push(
+          `no ${name} beside it. ${repair}. A kit_block_test has the file in marks`,
+        );
+      else if (readFileSync(path, "utf8") !== svg)
+        problems.push(`${name} is stale. ${repair}`);
+    }
+    for (const name of readdirSync(beside).sort())
+      if (/^mark-.*\.svg$/.test(name) && !filled.marks.has(name))
+        problems.push(`no block reads ${name}. Run: rm ${join(beside, name)}`);
+  }
+  return problems.map((problem) => `${file}: ${problem}`);
+}
+
+/** Writes each block of a file again, and the marks beside it. Returns the new
+ * text of the file. */
+function write(file, text) {
+  let filled;
+  try {
+    filled = fill(text);
+  } catch {
+    // A file with a wrong marker stays as it is, and its problem prints.
+    return text;
+  }
+  const files = [...(filled.marks ?? [])].map(([name, svg]) => [
+    join(dirname(file), name),
+    svg,
+  ]);
+  for (const [path, own] of [[file, filled.text], ...files]) {
+    if (existsSync(path) && readFileSync(path, "utf8") === own) continue;
+    writeFileSync(path, own);
+    console.log(`wrote ${path}`);
+  }
+  return filled.text;
 }
 
 function trackedFiles() {
@@ -200,14 +269,7 @@ function main([mode, ...named]) {
   let status = 0;
   for (const file of named.length ? named : trackedFiles()) {
     let text = readFileSync(file, "utf8");
-    if (mode === "--write" && problemsIn(file, text).length)
-      try {
-        text = fill(text).text;
-        writeFileSync(file, text);
-        console.log(`wrote ${file}`);
-      } catch {
-        // A file with a wrong marker stays as it is, and its problem prints.
-      }
+    if (mode === "--write") text = write(file, text);
     const problems = problemsIn(file, text);
     if (problems.length) {
       console.error(problems.join("\n"));
