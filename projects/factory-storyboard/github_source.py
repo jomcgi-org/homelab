@@ -37,6 +37,8 @@ PAGE_SIZE = 50
 # The longest text has 65,536 characters. A character can take six bytes in
 # JSON, so such a text has 393 KB. A page of 50 has 19.7 MB of them, and this
 # limit of 33.5 MB leaves 277 KB for the other fields of each pull request.
+# The sum uses two facts about GitHub: the limit of a text is in characters,
+# and a character outside the first plane comes as four bytes of UTF-8.
 MAX_BYTES = 32 * 1024 * 1024
 MAX_TITLE = 256
 MAX_NUMBER = 2**53 - 1

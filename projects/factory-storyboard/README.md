@@ -226,6 +226,11 @@ every issue of the board takes nothing out: the cycle fails, and the last story
 stays. To withdraw an issue, use a label
 ([steps](#withdraw-a-published-issue)).
 
+An issue that only GitHub has also leaves the story when no pull request counts
+for it any more ([rules](#which-pull-request-counts)), when
+`githubSource.enabled` goes off, and from the start of a new fill until that
+fill ends.
+
 To roll back the publisher, lower `targetRevision` in
 `deploy/application.yaml` to an earlier pin whose publisher works with the
 current connector views. Do not go below chart 0.19.34. A publisher below
@@ -474,10 +479,12 @@ labels of each cycle.
 
 The merged and the open issues of GitHub count in the totals, the lists, the
 burn-up and the issues shipped per week. An issue counts in the week of its
-first merge, and `mergedAt` of the index is the same merge. The issue-to-merge
-time, the review rounds, the first-pass rate, the change failure rate, the time
-to restore and the token metrics count only the connector's issues, because
-GitHub alone does not have their facts.
+first merge, and `mergedAt` of the index is the same merge. The burn-up counts
+an issue that only GitHub has from the day its first pull request opened, and
+that day can be before `GITHUB_SINCE`. The issue-to-merge time, the review
+rounds, the first-pass rate, the change failure rate, the time to restore and
+the token metrics count only the connector's issues, because GitHub alone does
+not have their facts.
 
 ### State and faults
 
@@ -488,13 +495,15 @@ where the last one stopped. Until the fill reaches `GITHUB_SINCE`, the story has
 no fact of GitHub.
 
 A page of 50 pull requests with the longest texts fits in the size limit of one
-answer. A read of the fill starts one page early, so an item that moves up
-between two reads is read. The first read thus gets ten pages, and each later
-one gets nine new pages. On 26 December 2026, 2,133 pull requests had a change
-since 1 December. They have 43 pages, so that fill takes 47 requests in five
-reads. It ends 60 to 80 minutes after its first read, with at most 40 requests
-each hour. After the fill, a read mostly needs one request, so about four each
-hour.
+answer. A read of the fill starts one page early, with the last page of the
+read before. So it also gets up to one page of pull requests that left the list
+between two reads. It does not get more of them, and a read that got one page
+only starts at the next page. The first read thus gets ten pages, and each
+later one gets nine new pages. On 26 December 2026, 2,133 pull requests had a
+change since 1 December. They have 43 pages, so that fill takes 47 requests in
+five reads. It ends 60 to 80 minutes after its first read, with at most 40
+requests each hour. After the fill, a read mostly needs one request, so about
+four each hour.
 
 Each cycle writes one line with counts, also when no read is due. A read
 happened when the number of pages is not 0, and the fill ended when `complete`
