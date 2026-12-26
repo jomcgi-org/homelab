@@ -45,6 +45,10 @@ check_host_free() {
 	fi
 }
 mkdir -p "$state"
+# umask 077 protects the backing image file and staging dir, but /var/lib/ate
+# itself must be 0755 so gVisor forkd (running as nobody) can traverse
+# /var/lib/ate/forkd-bin.
+chmod 0755 "$state"
 if [[ ! -e "$image" ]]; then
 	if mountpoint -q "$state"; then
 		echo "unexpected existing mount at $state" >&2
@@ -80,6 +84,7 @@ if ! grep -Fxq "$entry" /etc/fstab; then
 fi
 systemctl daemon-reload
 mountpoint -q "$state" || mount "$state"
+chmod 0755 "$state"
 if ! grep -Fxq discard < <(findmnt -no OPTIONS --mountpoint "$state" | tr , '\n'); then
 	mount -o remount,discard "$state"
 	fstrim "$state"
