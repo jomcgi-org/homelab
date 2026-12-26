@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { faultsOf, openPage } from "./browser.mjs";
 import {
   drawnUnits,
+  linksOf,
   plainUnits,
   UNIT_STATES,
   unitItems,
@@ -89,18 +90,121 @@ test("the answer has one height for the hint and for each item", async () => {
     ...{ title, facts },
   }));
   for (const width of [390, 1360]) {
-    const heights = new Set();
-    for (const at of [-1, 0, 1, 2])
-      for (const held of [false, true])
-        heights.add(
-          await inPage(
-            drawnUnits(items, { at, held }),
-            { width },
-            () => document.querySelector(".unit-answer").offsetHeight,
-          ),
-        );
-    assert.equal(heights.size, 1, [...heights].join());
+    // Each list of links has the room of the row, and no list has none.
+    const rooms = [[undefined], [[], [1], [0, 1, 2]]].map(async (lists) => {
+      const heights = new Set();
+      for (const links of lists)
+        for (const at of [-1, 0, 1, 2])
+          for (const held of [false, true])
+            heights.add(
+              await inPage(
+                drawnUnits(items, {
+                  ...{ at, held },
+                  links: links?.filter((i) => at >= 0 && i !== at),
+                }),
+                { width },
+                () => document.querySelector(".unit-answer").offsetHeight,
+              ),
+            );
+      assert.equal(heights.size, 1, [...heights].join());
+      return [...heights][0];
+    });
+    const [plain, linked] = await Promise.all(rooms);
+    assert.equal(linked - plain, 44);
   }
+});
+
+const HELD = 700;
+const threadOf = (count, more = {}) =>
+  drawnUnits(ITEMS, {
+    ...{ at: HELD, held: true, links: linksOf(ITEMS, HELD, count) },
+    ...more,
+  });
+
+test("a thread is ink, and its squares keep their colour in a faint grid", async () => {
+  for (const theme of ["light", "dark"]) {
+    const found = await inPage(
+      threadOf(12, { only: "stopped" }),
+      { theme },
+      () => {
+        const look = (selector) =>
+          getComputedStyle(document.querySelector(selector));
+        const own = [...document.querySelectorAll(".chart-front > .unit")];
+        return {
+          ink: look(".claim").color,
+          line: look(".unit-line").stroke,
+          ring: [look(".unit-ring").stroke, look(".unit-ring").strokeWidth],
+          lines: document.querySelectorAll(".unit-line").length,
+          marks: look(".chart-marks").opacity,
+          states: own.length,
+          faint: own.filter((path) => getComputedStyle(path).opacity !== "1")
+            .length,
+        };
+      },
+    );
+    const { ink, states, ...rest } = found;
+    assert.ok(states > 1);
+    assert.deepEqual(rest, {
+      ...{ line: ink, ring: [ink, "1px"], lines: 12 },
+      ...{ marks: "0.3", faint: 0 },
+    });
+  }
+});
+
+test("the row is one line that scrolls, with room for a finger", async () => {
+  for (const width of [390, 1360]) {
+    const { row, inside, small, side, words } = await inPage(
+      threadOf(40),
+      { width },
+      () => {
+        const row = document.querySelector(".unit-links");
+        const buttons = [...row.querySelectorAll("button")].map((button) =>
+          button.getBoundingClientRect(),
+        );
+        return {
+          row: row.offsetHeight,
+          inside: row.scrollWidth > row.clientWidth,
+          small: buttons.filter(
+            ({ width, height }) => width < 44 || height < 44,
+          ).length,
+          side: document.documentElement.scrollWidth - innerWidth,
+          words: document.querySelector(".unit-answer > .unit-mark").innerText,
+        };
+      },
+    );
+    assert.deepEqual([row, small, side], [44, 0, 0], `${width}`);
+    if (width === 390) assert.ok(inside);
+    assert.match(words, /12 of 40 linked$/);
+  }
+});
+
+test("the lines draw at Plotted, fade in at Quiet, and are there at once at Still", async () => {
+  for (const [level, motion, wanted] of [
+    ["plotted", true, ["unit-draw", 240]],
+    ["quiet", true, ["unit-fade", 120]],
+    ["", true, undefined],
+    ["plotted", false, undefined],
+  ])
+    for (const held of [true, false]) {
+      const page = await openPage(unitsPage(threadOf(2, { held })), { motion });
+      // The style of a level starts the moves of the page. This reads them in
+      // the same task.
+      const found = await page.evaluate((level) => {
+        document.documentElement.dataset.motion = level;
+        return [...document.querySelectorAll(".unit-line")].flatMap((line) =>
+          line
+            .getAnimations()
+            .map((each) => [
+              each.animationName,
+              each.effect.getTiming().duration,
+            ]),
+        );
+      }, level);
+      const at = `${level}, motion ${motion}, held ${held}`;
+      const moves = held && wanted ? [wanted, wanted] : [];
+      assert.deepEqual(found, moves, at);
+      await page.context().close();
+    }
 });
 
 /** The inside and the line of each state, as the names of the tokens. */
@@ -196,6 +300,14 @@ const PAGES = {
   "without script": [plainUnits(ITEMS)],
   "at rest": [drawnUnits(ITEMS)],
   "with a held square": [drawnUnits(ITEMS, { at: 700, held: true })],
+  "with a thread of 2": [threadOf(2)],
+  "with 12 of 40 links": [threadOf(40)],
+  "that scrolls, with a thread": [
+    drawnUnits(ITEMS, {
+      ...{ most: 130, dense: true, at: 1300, held: true },
+      links: linksOf(ITEMS, 1300, 5),
+    }),
+  ],
   "that scrolls, dense": [
     drawnUnits(ITEMS, { most: 130, dense: true, at: 1300 }),
   ],
@@ -211,9 +323,7 @@ for (const [name, figures] of Object.entries(PAGES))
 test("paper has the whole grid, and no answer", async () => {
   for (const most of [260, 20]) {
     const page = await openPage(
-      unitsPage(
-        drawnUnits(ITEMS, { most, at: 700, held: true, only: "review" }),
-      ),
+      unitsPage(threadOf(5, { most, only: "review" })),
       { width: 640 },
     );
     await page.emulateMedia({ media: "print" });
@@ -230,10 +340,11 @@ test("paper has the whole grid, and no answer", async () => {
         answer: shown(".unit-answer"),
         row: shown(".unit-row"),
         ring: shown(".unit-now"),
+        line: shown(".unit-line"),
         marks: shown(".chart-marks"),
-        faded: [...document.querySelectorAll(".chart-marks > *")].some(
-          (path) => getComputedStyle(path).opacity !== "1",
-        ),
+        faded: [
+          ...document.querySelectorAll(".chart-marks, .chart-marks > *"),
+        ].some((path) => getComputedStyle(path).opacity !== "1"),
         inside: drawing.left >= plot.left && drawing.right <= plot.right,
         ratio: drawing.width / drawing.height,
         whole: (({ width, height }) => width / height)(
@@ -243,8 +354,8 @@ test("paper has the whole grid, and no answer", async () => {
     });
     const { ratio, whole, ...rest } = found;
     assert.deepEqual(rest, {
-      ...{ answer: false, row: false, ring: false, marks: true },
-      ...{ faded: false, inside: true },
+      ...{ answer: false, row: false, ring: false, line: false },
+      ...{ marks: true, faded: false, inside: true },
     });
     assert.ok(Math.abs(ratio / whole - 1) < 0.02, `${ratio} ${whole}`);
     await page.context().close();

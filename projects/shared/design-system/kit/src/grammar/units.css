@@ -36,7 +36,14 @@
 .unit-now,
 .unit-ring {
   fill: var(--surface);
+}
+.unit-now,
+.unit-ring,
+.unit-line {
   stroke: var(--ink);
+}
+.unit-answer > .unit-mark > span {
+  color: var(--ink2);
 }
 .chart-svg .unit-end {
   fill: var(--ink2);

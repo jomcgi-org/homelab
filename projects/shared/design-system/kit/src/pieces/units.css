@@ -11,7 +11,8 @@
        details.units
          summary                           span with the count, span.chev
          ol > li.unit-mark[data-state]     a with the id, b with the word, span with
-                                           the title, small for each fact
+                                           the title, small for each fact.
+                                           data-links has the ids of its linked items
 
    In the place of the table a script draws:
 
@@ -22,15 +23,28 @@
          svg.chart-svg[aria-hidden="true"]
            g.chart-marks > path.unit[data-state]     one for each state. A press on
                                            the key gives the others data-off
+                                           data-off. A held item with links gives the
+                                           g data-thread
+           g.chart-lines[data-held] > path.unit-line[pathLength="1"]
+                                           one for each linked item, from the current
+                                           one. data-off fades them after a release
            g.chart-front > path.unit-now, path.unit-ring, path.unit
-                                           the ring of the current square, and the
-                                           second ring of a held one
+                                           the ring of the current square, the thin
+                                           rings of a held one and of the linked ones,
+                                           and these squares, one path for each state
            g.chart-text > text.unit-end    the first and the last id
        div.unit-answer                     p with the hint, or p.unit-mark (b, code),
                                            p.unit-title, p.unit-facts, a.btn, and
-                                           button.unit-clear[aria-label] in a hold
+                                           button.unit-clear[aria-label] in a hold.
+                                           With data-linked it has room for a row:
+         div.unit-links[role="group"][aria-label]
+                                           button.unit-mark[data-state][aria-label] with
+                                           the id of each linked item, and between them
+                                           span.unit-mark[data-state][aria-hidden], the
+                                           item itself
        div.chart-table > table.table       for a screen reader
-       p.chart-status[role="status"]       the held item, for a screen reader
+       p.chart-status[role="status"]       the held item, for a screen reader, and a
+                                           second one with the count of its links
 
    A grid that scrolls has in div.chart-plot, in place of the drawing:
 
@@ -73,6 +87,7 @@
   .chart[data-type="units"] > .chart-plot:focus-visible,
   .unit-key button:focus-visible,
   .unit-clear:focus-visible,
+  .unit-links button:focus-visible,
   .units :is(summary, a):focus-visible
 ) {
   outline: 2px solid var(--focus);
@@ -111,8 +126,16 @@
 .unit-now {
   stroke-width: 2px;
 }
-.unit-ring {
+.unit-ring,
+.unit-line {
   stroke-width: 1px;
+}
+/* The rest of the grid steps back for the thread of a held item. */
+.chart-marks[data-thread] {
+  opacity: 0.3;
+}
+.chart-lines[data-off] {
+  opacity: 0;
 }
 .chart-svg .unit-end {
   font-weight: 600;
@@ -135,8 +158,35 @@
   margin: 5px 0 5px 5px;
 }
 @media screen and (prefers-reduced-motion: no-preference) {
-  :is([data-motion="quiet"], [data-motion="plotted"]) .unit-view {
-    scroll-behavior: smooth;
+  :is([data-motion="quiet"], [data-motion="plotted"]) {
+    .unit-view {
+      scroll-behavior: smooth;
+    }
+    .chart[data-type="units"] :is(.chart-marks, .chart-lines) {
+      transition: opacity 120ms;
+    }
+    .chart-lines[data-held] > .unit-line {
+      animation: unit-fade 120ms;
+    }
+  }
+  /* Each line starts at the held square. Its path has a length of 1. */
+  [data-motion="plotted"] .chart-lines[data-held] > .unit-line {
+    animation: unit-draw 240ms var(--e-out, ease-out);
+  }
+}
+@keyframes unit-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes unit-draw {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
   }
 }
 .unit-row {
@@ -192,13 +242,16 @@
   width: 100%;
 }
 
-/* Each row has a height, so the hint and each item have one height. A row for
-   the linked items of an item can join them at the end. */
+/* Each row has a height, so the hint and each item have one height. The row of
+   the linked items keeps its room when there are none. */
 .unit-answer {
   display: grid;
   grid-template: 1.5rem 2.75rem 2.75rem / minmax(0, 1fr) auto;
   font-size: var(--fact-size);
   line-height: 1.3;
+}
+.unit-answer[data-linked] {
+  grid-template-rows: 1.5rem 2.75rem 2.75rem 2.75rem;
 }
 .unit-answer > * {
   grid-column: 1 / -1;
@@ -249,10 +302,43 @@
   -webkit-mask: var(--mark-failed) center / contain no-repeat;
   mask: var(--mark-failed) center / contain no-repeat;
 }
+/* One line that scrolls sideways. A line of ink joins each item to the next. */
+.unit-links {
+  position: relative;
+  grid-row: -2;
+  display: flex;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.unit-links > * {
+  flex: none;
+}
+.unit-links > button {
+  min-height: var(--tap);
+}
+.unit-links > :focus-visible {
+  outline-offset: -2px;
+}
+.unit-links > * + .unit-mark::after {
+  content: "";
+  order: -1;
+  width: 16px;
+  margin-left: calc(var(--u) * 1.5);
+  border-top: var(--rule) solid;
+}
+.unit-links > span::before {
+  margin: 4px;
+  outline: 2px solid;
+  outline-offset: 2px;
+}
 @container page (width >= 760px) {
   .unit-answer {
     grid-template: 1.5rem 1.5rem / minmax(0, 1fr) auto auto 28px;
     column-gap: calc(var(--u) * 6);
+  }
+  .unit-answer[data-linked] {
+    grid-template-rows: 1.5rem 1.5rem 2.75rem;
   }
   .unit-answer > :is(.unit-mark, .unit-title) {
     grid-column: 1;
@@ -261,10 +347,10 @@
     -webkit-line-clamp: 1;
   }
   .unit-answer > .unit-facts {
-    grid-area: 1 / 2 / -1;
+    grid-area: 1 / 2 / 3;
   }
   .unit-answer > .btn {
-    grid-area: 1 / 3 / -1;
+    grid-area: 1 / 3 / 3;
     align-self: center;
   }
   .unit-answer > .unit-clear {
@@ -326,8 +412,11 @@
 @media print {
   .unit-answer,
   .unit-row,
-  .chart[data-type="units"] .chart-front {
+  .chart[data-type="units"] :is(.chart-front, .chart-lines) {
     display: none;
+  }
+  .chart-marks[data-thread] {
+    opacity: 1;
   }
   .unit-view {
     width: 100%;
