@@ -264,6 +264,7 @@ js_test(
         "factory-variants.mjs",
         "preview-shots.mjs",
         ":build",
+        ":node_modules/axe-core",
         "//projects/factory-storyboard:web_fixtures",
         "//projects/shared/design-system/check",
     ],
