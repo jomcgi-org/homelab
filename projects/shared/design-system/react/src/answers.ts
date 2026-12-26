@@ -328,7 +328,7 @@ function bind(chart: Chart, signal: AbortSignal) {
 
 /** Lets a chart answer while it is in the page. Returns the function that takes
  * that away. */
-function answerWith(frame: HTMLElement) {
+export function answerWith(frame: HTMLElement) {
   const area = frame.querySelector<HTMLElement>(".chart-plot") ?? frame;
   const own = new AbortController();
   let last: Drawing | undefined;
@@ -403,7 +403,7 @@ const OWN_ATTRIBUTES = new Set([
 const isOwn = (node: Node) =>
   node instanceof Element && node.matches(".hair, .ring, .scrub, g.chart-svg");
 /** Whether a record is a change by the app, and not by an answer. */
-function isChange(record: MutationRecord) {
+export function isChange(record: MutationRecord) {
   const { type, target, attributeName, addedNodes, removedNodes } = record;
   if (target instanceof Element && target.closest(".scrub, g.chart-svg"))
     return false;
