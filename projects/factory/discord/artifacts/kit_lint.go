@@ -96,10 +96,15 @@ var (
 	voidTags = set("area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img", "input",
 		"keygen", "link", "meta", "param", "source", "track", "wbr")
 
-	// programTags run a program, load another page or change what the page
-	// loads. The elements noscript and frameset are here because a browser and the
-	// lint read what follows them in different ways.
-	programTags = set("applet", "base", "embed", "frame", "frameset", "iframe", "noscript", "object", "portal")
+	// programTags run a program, load another page or a medium, or change what the
+	// page loads. A browser and the lint can read noscript, frameset, noembed,
+	// noframes, plaintext and xmp, or what follows them, in different ways. No kit
+	// page needs one of these elements.
+	programTags = set("applet", "audio", "base", "embed", "fencedframe", "frame", "frameset", "iframe", "model",
+		"noembed", "noframes", "noscript", "object", "plaintext", "portal", "video", "xmp")
+
+	// metaNames are the names of a meta that change what a browser sends or asks for.
+	metaNames = set("apple-itunes-app", "referrer")
 
 	// lookTags and lookAttrs set a look with no stylesheet.
 	lookTags = set("basefont", "big", "blink", "center", "font", "marquee", "math", "strike", "style", "svg", "tt")
@@ -297,6 +302,10 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 			}
 		case "integrity":
 			integrity = string(val)
+		case "name":
+			if value := strings.ToLower(strings.TrimSpace(string(val))); name == "meta" && metaNames[value] {
+				k.scripts.add("the name ", value, " on <meta>")
+			}
 		case "rel":
 			rel = strings.ToLower(string(val))
 		case "src":
@@ -308,7 +317,7 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 		if lookAttrs[string(key)] || sizeTags[name] && (string(key) == "width" || string(key) == "height") {
 			k.styles.add(string(key), " on ", tagName(name))
 		}
-		if bytes.HasPrefix(key, []byte("on")) && len(k.scripts) < maxNamed {
+		if isProgramAttr(key) && len(k.scripts) < maxNamed {
 			k.scripts.add(clip(string(key)), " on ", tagName(name))
 		}
 		if urlAttrs[string(key)] && isProgram(val) {
@@ -338,7 +347,7 @@ func (k *kitPass) start(z *html.Tokenizer, selfClosing bool) {
 	}
 
 	// Browsers do not agree on these elements after a select, so each is a fault,
-	// and the lint also reads the content.
+	// and the lint also reads the content, to name each fault in it.
 	switch name {
 	case "select":
 		k.hadSelect = true
@@ -554,7 +563,7 @@ func (k *kitPass) faults() []fault {
 	add("house-link", k.houseTags, kitTagText)
 	add("house-link", k.links, otherLinkText)
 	add("own-style", k.styles, "The page has its own style (%s). Remove it: the kit styles each piece, and the only stylesheet is "+artifactHost+kitCSS+". A cell with a number has the class num. The kit also makes each drawing: put the data in a table with data-chart, or write a list with the class flow.")
-	add("own-script", k.scripts, "The page has its own script, or an element that a browser can read in another way than the lint (%s). Remove it and use a piece of the kit: tabs, a segmented control, rows or a table that sorts. A page that needs its own program is not an artifact page.")
+	add("own-script", k.scripts, "The page has its own script, or an element or an attribute that no kit page uses (%s). Remove it and use a piece of the kit: tabs, a segmented control, rows or a table that sorts. A page that needs its own program is not an artifact page.")
 	add("unknown-class", k.classes, "The kit does not have these classes: %s. Use the classes of its pieces, or remove the class.")
 	add("figure-claim", k.claims, `A figure has no claim (%s). Put the finding, with its numbers, in <figcaption class="claim">. If the figure has no data, set data-load="empty" or data-load="failed" on it.`)
 	add("figure-source", k.sources, `A figure has no source line (%s). Put the source, the metric, the units and the dates in <p class="source">, the last part of the figure.`)
@@ -613,6 +622,13 @@ func isHouseFile(address, path string) bool {
 		address = address[:end]
 	}
 	return address == path
+}
+
+// isProgramAttr reports whether an attribute runs a program, changes what a
+// browser sends, or makes a shadow root.
+func isProgramAttr(key []byte) bool {
+	return bytes.HasPrefix(key, []byte("on")) || bytes.HasPrefix(key, []byte("attribution")) ||
+		bytes.HasPrefix(key, []byte("shadowroot")) || string(key) == "referrerpolicy"
 }
 
 // isProgram reports whether a browser runs the address as a program. It drops
