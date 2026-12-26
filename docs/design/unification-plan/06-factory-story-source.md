@@ -355,16 +355,16 @@ flowchart LR
 #### P03. Keep a dropped payload for its full time after an error
 - **Problem:** The time that an object stays must hold also when a cycle stops half way.
 - **Goal:** `STORYBOARD-1` holds with an error at each step.
-- **Changes:** The order of the steps in `publish` of `SB/publisher.py`. The README rule on a Job by hand.
+- **Changes:** In `publish` of `SB/publisher.py`, a cycle marks each object that it drops before it commits the manifest. A last manifest that is absent, or that is no manifest, makes each listed object count as live: the cycle marks each object that it does not publish and deletes nothing, so an expiry can take one more day (ruling of the delivery owner, 2026-12-26). The README gets one rule for each write by hand to the bucket.
 - **Done when:** a test puts an error after each write of a cycle, and each dropped payload stays for 990 seconds; the statement of `STORYBOARD-1` is the same as before.
-- **Depends on:** nothing. **Size:** small. **Gated:** none, if the test that the invariant names keeps its target and only gets stronger. If a reviewer reads the changed tests as a changed `live` test, Joe approves the head.
+- **Depends on:** nothing. **Size:** small. **Gated:** none, if the test that the invariant names keeps its target and only gets stronger. If a reviewer reads the changed tests as a changed `live` test, Joe approves the head. **Built:** the second commit of #11019, on `main`, with an independent security review.
 
 #### P04. Write an object again when its content in the bucket is wrong
 - **Problem:** The bucket can lose or damage an object, and each cycle should repair it.
 - **Goal:** A damaged object heals in one cycle.
 - **Changes:** The publisher compares the listed ETag with the MD5 of the body, writes the object again and logs it.
 - **Done when:** a changed object is written again, also when it is older than 24 hours; an unchanged one is not.
-- **Depends on:** nothing. **Size:** small. **Gated:** none.
+- **Depends on:** nothing. **Size:** small. **Gated:** none. **Built:** the first commit of #11019.
 
 #### P05. Hold one project rule in the database for all five v1 views
 - **Problem:** The rule "project `HOME` only" should stand in the database for each view, as a second check behind the publisher.
@@ -450,8 +450,9 @@ flowchart LR
 - **Goal:** The story shows each public `HOME` issue that a merged pull request closed, with the facts that GitHub shows and no other. `jomcgi.dev` shows it with the site that it runs today.
 - **Decided:** Joe, 2026-12-26, question 1 of section 8. For such an issue the story holds its key, and of its pull request the number, the title, the time of the opening and the time of the merge. No title, description, comment or time of the tracker leaves it, and no word of a session.
 - **Changes:** The publisher reads the pull requests of the repository from the public API of GitHub, with no credential. It keeps their facts in a private state bucket and asks only for the pull requests that changed, at most each 15 minutes. A closing line has the grammar of `V2/worker/schedules/session_merge.go:44`, in the title and the text of a pull request. The live labels of the board decide in each cycle which issue is public, as for each other issue. When GitHub does not answer, the cycle uses the facts that it has.
-- **In the fields of today:** such an issue has the title of its pull request, an empty description, the events "pull request" and "merged", and the state of its pull request: a draft is Working, an open one is In review, a merged one is Shipped. An issue whose pull requests all closed with no merge is absent. The issue joins the counts, the lists, the burn-up and the shipped issues of each week. It joins no mean of hours or of review rounds, no first-pass rate and no token measure, because a session PR often has no model review and no issue time. While those series are old, the notice says so with fixed words and one date.
-- **Two PRs:** the reader with its switch off, and then the state bucket, the network rule to `api.github.com` and the switch.
+- **Rules of the source (delivery owner, 2026-12-26):** A pull request is a source only when its base is `main`, its head is in the repository itself and its author is in a list of the chart. Any person can open a pull request from a fork with any title, so a fork is never a source. A pull request is used in a cycle only when each `HOME` key that its title or text names is a public issue of the board in that cycle. So a pull request that names a withheld issue gives nothing to any issue. The state keeps the keys and never the text. While the state is absent or its first fill is not complete, the story holds no GitHub fact. A closing line that is only in a commit message does not count.
+- **In the fields of today:** such an issue has the title of its pull request, an empty description, the events "pull request" and "merged", and the state of its pull request: a draft is Working, an open one is In review, a merged one is Shipped. An issue whose pull requests all closed with no merge is absent. An issue that factory v1 left open, and that no open or merged pull request closes, becomes Stopped, because factory v1 does no work. The issue joins the counts, the lists, the burn-up and the shipped issues of each week. It joins no mean of hours or of review rounds, no first-pass rate and no token measure, because a session PR often has no model review and no issue time. While those series are old, the notice says so with fixed words and one date.
+- **Two PRs:** the reader with its switch off (HOME-2722), and then the state bucket, the network rule to `api.github.com` and the switch (HOME-2723).
 - **Done when:** the publish rule has the same tests for this source, and a withheld issue is absent also when a public PR names it; a test puts a marker word into the title, the description and a comment of the board issue, and no object holds it; the means of the hours and the rounds are the same with and without these issues; an issue that v1 delivered keeps its v1 form; the validator and the page code of the site at the production pin accept each object; a failed read of GitHub changes no issue and fails no cycle; after the switch `verify-rollout.mjs` passes, and the newest event is less than one hour old while sessions merge.
 - **Depends on:** P01, P02. P03 lands before the switch. **Size:** medium. **Gated:** none after Joe's answer. **Revert:** the switch goes back, and the story of v1 stands again.
 
@@ -460,7 +461,7 @@ flowchart LR
 - **Goal:** Each issue of the story says whether the factory or a session delivered it.
 - **Changes:** The public schema gets one field, the origin of an issue. GitHub shows the author of a pull request, so the field is a fact of GitHub. New series for the pages of the fit: the shipped issues of each week by origin, and the hours from the opening of a pull request to its merge.
 - **Done when:** the site learned the field first (S44 of phase 3), and `jomcgi.dev` runs that site; an older site is named in the rollback rule of the flags.
-- **Depends on:** P15, S44, the second promotion of `jomcgi.dev`. **Size:** small. **Gated:** none.
+- **Depends on:** P15, S44, the second promotion of `jomcgi.dev`. **Size:** small. **Gated:** none. **Ticket:** HOME-2724.
 
 #### P16. Add the merge times that v1 missed
 - **Problem:** The PRs that landed after the pause have no merge time.

@@ -443,6 +443,7 @@ HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, and S44 as HOME-2714.
 - **Changes:** `Hero`, `Figure`, `Mark`, `Stats` and `Section` in the package. The level `data-motion` on the root of a React page, with the times of the kit, and one hook that starts the draw of a figure once, when 35% of it is in the window.
 - **Done when:** the React output equals the plain markup of the kit; both bindings have equal pictures; a figure draws once, and with less motion nothing moves; no inline style.
 - **Depends on:** S05, HOME-2677, HOME-2657 and P2-13b. Until those land, the work stands on the base branch `t3/design-system-kit-next`, which joins the open pull requests of the kit and never merges. **Parallel with:** S39, S32. **Size:** medium. **Live change:** none. **Gated:** none.
+- **Built:** the kit branch `t3/design-system-kit-story-gaps` and the React branch `t3/design-system-react-story`. More than the entry asked: `Page`, `Grid` and the roll of a count, and `Figure` takes a chart of the caller into the frame of the kit. The kit gets the link look of the stats, the figure and the page, and three block names for charts. A scroll no longer ends a draw.
 
 #### S39. Give React the sheet with an address
 - **Problem:** A row of Work opens a new page. The sheet of the prototype (D18) is plain script that moves elements, and it has no address.
@@ -450,6 +451,7 @@ HOME-2709, S40 to S43 as HOME-2710 to HOME-2713, and S44 as HOME-2714.
 - **Changes:** Two parts. The kit gets the piece `sheet`, CSS only, and a row with an address (rulings 11 and 12 of section 6a). The package gets `Rows`, `Row` and `Sheet`, after the contract "Sheet" of the prototype (`showcase-src/HOOKS.md`): the two poses, the moves of 240 ms and 200 ms, the drag on a phone, the focus and the keys. New is the address: the router of the caller opens and closes the sheet.
 - **Done when:** Back closes the sheet and the list keeps its place; the address of the sheet, opened from another site, gives the page of the issue; the focus goes back to the row; Escape and a drag of 30% of the window close it; with less motion each change is a cut.
 - **Depends on:** S05, and the base branch of S38. **Parallel with:** S38, S32. **Size:** medium. **Live change:** none. **Gated:** none.
+- **Built:** the branch `t3/design-system-react-sheet`, which stands on the React branch of S38. Rulings of the delivery owner, 2026-12-26: a script sets a custom property only when its name starts with `--sheet-`; Previous and Next stay, with a close guard of one second; the row with an address is a piece of its own (`row-link`), so a block with rows and no link does not hold it; a link in the prose of the sheet body gets its look from the sheet piece.
 
 #### S40. Tell Metrics in three chapters
 - **Problem:** Seven charts of equal weight stand in one column, with ink bars. Joe chose three chapters (decision 7 of section 6b).
