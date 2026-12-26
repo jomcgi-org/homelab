@@ -311,9 +311,10 @@
     if (state.q.trim()) params.q = state.q.trim();
     if (state.name && state.name.id) params.entity_id = state.name.id;
     if (state.day) params.document_id = state.day;
+    if (state.channel !== "all") params.channel = state.channel;
     return params;
   }
-  const memoriesLimit = () => (pageFinds() ? MAX_ROWS : 50);
+  const memoriesLimit = () => (nameOnly() ? MAX_ROWS : 50);
 
   /** True when the page did not read the memories for these filters. */
   const isStale = () =>
@@ -326,8 +327,10 @@
     window.clearTimeout(typing);
     memories.waits = mustWait();
     if (memories.waits) {
+      // Without the names of the channels the page cannot check this one.
+      const failure = knowsChannel() || count.loading ? null : count.failure;
       memories.asked++;
-      Object.assign(memories, { loading: true, loaded: false, failure: null });
+      Object.assign(memories, { loading: !failure, loaded: false, failure });
       return render();
     }
     dropUnknown();
@@ -415,17 +418,15 @@
     if (state.channels.size > before) rebuildChannels();
   }
 
+  /** The store filters the channel, and the page checks each row again. */
   const inChannel = (row) =>
     state.channel === "all" || row.channel_id === state.channel;
 
-  /** The store cannot find a name without its id. */
+  /** The store cannot find a name without its id. So the page itself finds its
+   * rows: it reads more of them, and says how many. */
   const nameOnly = () => state.name && !state.name.id;
   const hasName = (row) =>
     !nameOnly() || (row.entities || []).includes(state.name.name);
-
-  /** The page itself finds the rows of a channel, and of a name without an
-   * id. So it reads more rows, and says how many. */
-  const pageFinds = () => state.channel !== "all" || nameOnly();
 
   // The place: what the page shows. The address has it, without the words of a
   // search. The entry of the history has those words, and the text of a name.
@@ -493,7 +494,7 @@
 
   /** True while the page cannot check a value of the address. */
   const mustWait = () =>
-    (!knowsChannel() && count.loading) || (isNewName() && names.loading);
+    (!knowsChannel() && !count.stats) || (isNewName() && names.loading);
 
   /** Drops a channel and a name that the server does not have. */
   function dropUnknown() {
@@ -679,25 +680,21 @@
     const withName = state.name
       ? " with the name “" + state.name.name + "”"
       : "";
+    const inOne = state.channel !== "all";
+    const missing =
+      partial && inOne
+        ? " The lists do not have every channel of this server."
+        : "";
     const filters =
+      (inOne ? " from " + channelLabel(state.channel) : "") +
       withLetters(params.q) +
       (nameOnly() ? "" : withName) +
       (state.day ? " " + dayWords(state.day) : "");
-    if (pageFinds()) {
-      const inOne = state.channel !== "all";
-      const found =
-        (inOne ? " from " + channelLabel(state.channel) : "") +
-        (nameOnly() ? withName : "");
-      return (
-        lineOf(memories, rows.length, what, found, filters) +
-        (partial && inOne
-          ? " The lists do not have every channel of this server."
-          : "")
-      );
-    }
+    if (nameOnly())
+      return lineOf(memories, rows.length, what, withName, filters) + missing;
     if (!total && !filters) return noneYet(what.many);
-    if (!rows.length) return lineOf(memories, 0, what, "", filters);
-    return plural(total, what.one, what.many) + filters + ".";
+    if (!rows.length) return lineOf(memories, 0, what, "", filters) + missing;
+    return plural(total, what.one, what.many) + filters + "." + missing;
   }
 
   /** The status of the question tool: its answer, and the limit. */
@@ -905,7 +902,10 @@
       if (!part.failure) continue;
       if (part === count) loadCount();
       else if (part === question) runQuestion();
-      else readMore(part);
+      else if (part.waits) {
+        if (!count.loading) loadCount();
+        loadMemories();
+      } else readMore(part);
     }
     render();
   }
@@ -978,8 +978,7 @@
     const own = part === memories;
     let press = null;
     if (all && state.q.trim() && !(own && part.total)) press = clearSearch;
-    else if (all && own && part.rows.length && state.channel !== "all")
-      press = showAllChannels;
+    else if (all && own && state.channel !== "all") press = showAllChannels;
     part.empty.hidden = !press;
     const [btn, asks] = part.empty.children;
     btn.textContent =
@@ -1053,7 +1052,7 @@
     elAll.hidden = list !== memories || !(state.name || state.day);
 
     // When the page finds the rows, the button stands beside their line.
-    const further = list === memories && pageFinds();
+    const further = list === memories && nameOnly();
     elFurther.hidden = true;
     list.more.hidden = !hasMore(list) || Boolean(further);
     const left = Math.min(list.limit, list.total - list.next);
