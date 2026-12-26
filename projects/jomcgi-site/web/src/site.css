@@ -467,11 +467,11 @@
     display: none;
   }
 
-  /* A job or a part with a head stays on one sheet when it fits there. The part
-   * with the jobs does not, so its jobs do. */
+  /* A block with a head stays on one sheet when it fits there. A job with named
+   * parts can break between them: whole, it can leave half a sheet blank. */
   .cv-head,
   .cv > section:not(:has(.cv-job)),
-  .cv-job,
+  .cv-job:not(:has(.cv-highlight)),
   .cv-highlight,
   .cv-skills > div,
   .cv li {
@@ -480,7 +480,8 @@
 
   .cv :is(h1, h2, h3, h4),
   .cv-job-head,
-  .cv-role {
+  .cv-role,
+  .cv-job :not(.cv-highlight):has(+ .cv-highlight) {
     break-after: avoid;
   }
 

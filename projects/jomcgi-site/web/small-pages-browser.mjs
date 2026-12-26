@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
+import { inflateSync } from "node:zlib";
 import { launchBrowser } from "../../shared/design-system/check/browser.mjs";
 import { BEACON, siteServer } from "./preview-shots.mjs";
 
@@ -144,8 +145,6 @@ test("the CV on paper has its words, and no menu", async (t) => {
       0,
     );
     assert.deepEqual(faults, []);
-    if (colorScheme === "light")
-      writeFileSync(join(out, "cv.pdf"), await page.pdf({ format: "A4" }));
   }
 });
 
@@ -185,7 +184,7 @@ test("the CV on paper is black on white, and a link is its text", async (t) => {
   }
 });
 
-test("the CV on paper divides no job, and a head stays with its text", async (t) => {
+test("the CV on paper divides no block, and a head stays with its text", async (t) => {
   const { page } = await open(t, "/cv");
   await page.emulateMedia({ media: "print" });
   const valuesOf = (selector, name) =>
@@ -195,20 +194,81 @@ test("the CV on paper divides no job, and a head stays with its text", async (t)
         (all, name) => all.map((each) => getComputedStyle(each)[name]),
         name,
       );
-  const jobs = await valuesOf("article", "breakInside");
-  assert.ok(jobs.length > 5);
-  assert.deepEqual(new Set(jobs), new Set(["avoid"]));
+  const allAvoid = async (selector, name, least) => {
+    const values = await valuesOf(selector, name);
+    assert.ok(values.length >= least, `${values.length} of ${selector}`);
+    assert.deepEqual(new Set(values), new Set(["avoid"]), selector);
+  };
+  await allAvoid("article:not(:has(.cv-highlight))", "breakInside", 5);
+  await allAvoid(".cv-highlight", "breakInside", 2);
+  await allAvoid("main li:visible, main dl > div", "breakInside", 20);
   // Each part with a head, except the one with the jobs: it is longer than a
   // sheet.
-  const parts = await valuesOf(
-    "main section:not(#experience), .cv-highlight",
+  await allAvoid(
+    "main header, main section:not(#experience)",
     "breakInside",
+    4,
   );
-  assert.ok(parts.length > 4);
-  assert.deepEqual(new Set(parts), new Set(["avoid"]));
-  const heads = await valuesOf("main :is(h1, h2, h3, h4)", "breakAfter");
-  assert.ok(heads.length > 10);
-  assert.deepEqual(new Set(heads), new Set(["avoid"]));
+  // A job with named parts breaks between them, and only there.
+  const long = "article:has(.cv-highlight)";
+  assert.deepEqual(
+    new Set(await valuesOf(long, "breakInside")),
+    new Set(["auto"]),
+  );
+  await allAvoid(
+    `${long} :has(~ .cv-highlight):not(.cv-highlight)`,
+    "breakAfter",
+    3,
+  );
+  await allAvoid("main :is(h1, h2, h3, h4)", "breakAfter", 10);
+});
+
+/** The blank foot of each sheet of a PDF of Chromium, as a share of its height.
+ * It reads the base line of each text: "cm" scales and moves, "Tm" places. */
+function feetOf(pdf) {
+  const feet = [];
+  const raw = pdf.toString("latin1");
+  for (const { 0: head, 1: length, index } of raw.matchAll(
+    /\/Length (\d+)[^>]*>>\s*stream\r?\n/g,
+  )) {
+    const start = index + head.length;
+    const bytes = pdf.subarray(start, start + Number(length));
+    // Only a deflated stream starts with this byte.
+    const text = bytes[0] === 0x78 ? inflateSync(bytes).toString("latin1") : "";
+    const [, height] = text.match(/^\S+ 0 0 -\S+ 0 (\S+) cm\n/) ?? [];
+    if (!height) continue;
+    let now = [1, 0];
+    let lowest = Number(height);
+    const saved = [];
+    for (const [, scale, y, name] of text.matchAll(
+      /^(?:\S+ \S+ \S+ (\S+) \S+ (\S+) )?(cm|Tm|q|Q)$/gm,
+    )) {
+      if (name === "q") saved.push(now);
+      else if (name === "Q") now = saved.pop();
+      else {
+        const at = now[0] * Number(y) + now[1];
+        if (name === "cm") now = [now[0] * Number(scale), at];
+        else lowest = Math.min(lowest, at);
+      }
+    }
+    feet.push(lowest / Number(height));
+  }
+  return feet;
+}
+
+test("no sheet of the CV but the last has a large blank foot", async (t) => {
+  const { page } = await open(t, "/cv");
+  const pdf = await page.pdf({ format: "A4" });
+  writeFileSync(join(out, "cv.pdf"), pdf);
+  const feet = feetOf(pdf);
+  t.diagnostic(feet.map((foot) => `${Math.round(foot * 100)}%`).join(", "));
+  assert.equal(
+    feet.length,
+    pdf.toString("latin1").match(/\/Type \/Page\b/g).length,
+  );
+  assert.ok(feet.length > 1);
+  for (const foot of feet) assert.ok(foot > 0 && foot < 1);
+  for (const foot of feet.slice(0, -1)) assert.ok(foot <= 1 / 3, `${foot}`);
 });
 
 test("the rules for paper change no pixel of the CV on a screen", async (t) => {
