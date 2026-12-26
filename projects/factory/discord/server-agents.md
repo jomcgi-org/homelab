@@ -1060,8 +1060,9 @@ The sandbox gives each page an opaque origin. Thus a page cannot read
 cookies or storage, and it cannot load other artifacts. The fetch
 directives (`default-src 'none'`, `connect-src 'none'`) stop a page from
 reaching any origin, so it cannot send what it holds past the egress
-gateway's scanner. An HTML artifact must inline its CSS and images, and
-load scripts only from `/_lib/`; a CDN library does not load. The tools'
+gateway's scanner. A kit page has no CSS of its own. It loads its style sheet,
+script and fonts only from `/_lib/`, and an image is in the page as a `data:`
+URL; a CDN library does not load. The tools'
 descriptions tell the model this. Residual: a page can still navigate
 itself to another URL.
 

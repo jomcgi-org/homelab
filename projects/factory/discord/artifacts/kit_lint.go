@@ -44,8 +44,8 @@ const (
 	kitCSSHash = "sha384-umrzYOoiyKdiPgJbFHcPQkTugM9nM01I1NKK64WWzHN0BJOK1d2s7BCQMzS/1Qvr"
 	kitJSHash  = "sha384-ign6sJkxzQiKcr09uW8kthPmW9xdRGUw5Bu0cbzYV1mhVqfmIjbg01DXJDY/LJYx"
 
-	// The two tags of a kit page. The render gate and the content policy take only
-	// the absolute address, and a browser refuses a file with another hash.
+	// The two tags of a kit page. The render gate takes only the absolute address,
+	// and a browser refuses a file with another hash.
 	kitLinkTag   = `<link rel="stylesheet" href="` + artifactHost + kitCSS + `" integrity="` + kitCSSHash + `" crossorigin="anonymous" />`
 	kitScriptTag = `<script defer src="` + artifactHost + kitJS + `" integrity="` + kitJSHash + `" crossorigin="anonymous"></script>`
 
