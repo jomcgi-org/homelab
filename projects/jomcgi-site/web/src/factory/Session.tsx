@@ -143,6 +143,22 @@ export function SessionPage({
         issueKey={session.issueKey}
         current={name}
       />
+      <header
+        className="factory-lead record-lead"
+        data-title={`${name} · ${session.issueKey}`}
+      >
+        <Heading level={1}>
+          {name}: {session.title}
+        </Heading>
+        <p className="facts">
+          <Status state={session.state} />{" "}
+          <span>
+            {turns.length === 1 ? "One turn" : `${turns.length} turns`}
+            {turns[0] && ` on ${formatDay(turns[0].at)}`}.
+            {tools && " Tool calls open on request."}
+          </span>
+        </p>
+      </header>
       <nav
         className="context pager"
         aria-label={`Sessions of ${session.issueKey}`}
@@ -194,22 +210,6 @@ export function SessionPage({
           </div>
         )}
       </nav>
-      <header
-        className="factory-lead record-lead"
-        data-title={`${name} · ${session.issueKey}`}
-      >
-        <Heading level={1}>
-          {name}: {session.title}
-        </Heading>
-        <p className="facts">
-          <Status state={session.state} />{" "}
-          <span>
-            {turns.length === 1 ? "One turn" : `${turns.length} turns`}
-            {turns[0] && ` on ${formatDay(turns[0].at)}`}.
-            {tools && " Tool calls open on request."}
-          </span>
-        </p>
-      </header>
       <div id="transcript" tabIndex={-1}>
         {turns.map((turn, index) => (
           <TranscriptTurn

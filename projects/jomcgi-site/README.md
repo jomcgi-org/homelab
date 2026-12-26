@@ -736,7 +736,9 @@ snapshot. When that event is more than 48 hours old, no page says "now".
   and rows are the same. A reload, a new tab and a link from another site give
   the page of the issue. The links of a pager and of a trail stay on pages.
 - **Session.** Named by its place in the issue ("Session 2"), with a turn
-  index and the way back to its row in the issue's history.
+  index and the way back to its row in the issue's history. The title and the
+  state come first, at the place that they have before the data. The index is
+  below them on a narrow page and beside them on a wide one.
 
 ```mermaid
 flowchart LR

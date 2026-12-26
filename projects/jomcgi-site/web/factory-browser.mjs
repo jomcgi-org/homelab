@@ -2,7 +2,8 @@
 // pages, in Chromium (HOME-2680). The size, the colour and the draw of the
 // charts of Metrics (HOME-2710), and of the overview and a project page
 // (HOME-2712), with three invented snapshots. The first HTML of each kind of
-// address, whose head stands still until the data is there (HOME-2769).
+// address, whose head stands still until the data is there (HOME-2769). The
+// places of the head and of the panel of a session (HOME-2772).
 // CI target :factory_browser_test.
 // Usage: node factory-browser.mjs <dist> <folder of the factory fixtures>
 import assert from "node:assert/strict";
@@ -943,9 +944,7 @@ test("the text of the overview and of a project is 14 px or more, in each age", 
 });
 
 /** An address of each kind, and the title of the waiting form before and after
- * the script reads the address. The panel of a transcript is above its title on
- * a phone and has a row for its turns, so that title has its place only with the
- * data. */
+ * the script reads the address. */
 const KINDS = [
   ["/factory", "Factory", "Factory"],
   ["/factory/work", "Work in progress", "Work in progress"],
@@ -1017,10 +1016,7 @@ test("each address has the first HTML of its own page, and its head stands still
         await page.locator(".pending").waitFor({ state: "detached" });
         const loaded = await headOf(page);
         assert.notEqual(loaded.title, waiting, at);
-        const still = path.includes("/sessions/")
-          ? [started]
-          : [started, loaded];
-        for (const { title, top } of still)
+        for (const { title, top } of [started, loaded])
           assert.ok(
             Math.abs(top - html.top) <= 1,
             `${at}: "${title}" is at ${top}, and the first HTML at ${html.top}`,
@@ -1029,4 +1025,53 @@ test("each address has the first HTML of its own page, and its head stands still
         assert.deepEqual(faults, [], at);
       });
     }
+});
+
+test("a session has its head first, and its panel below on a phone or beside", async () => {
+  /** The edges of each part of the page, before and after a long way down. */
+  const placesOf = async () => {
+    await document.fonts.ready;
+    const edges = (selector) => {
+      const { top, right, bottom, left } = document
+        .querySelector(`.record-page > ${selector}`)
+        .getBoundingClientRect();
+      return { top, right, bottom, left };
+    };
+    const [trail, head, panel, transcript] = [
+      ".trail",
+      ".record-lead",
+      "nav.context",
+      "#transcript",
+    ].map(edges);
+    window.scrollTo({ top: 1500, behavior: "instant" });
+    await new Promise((done) => requestAnimationFrame(done));
+    return { trail, head, panel, transcript, later: edges("nav.context") };
+  };
+  const near = (found, wanted, what) =>
+    assert.ok(
+      Math.abs(found - wanted) <= 1,
+      `${what} is at ${found}, not at ${wanted}`,
+    );
+  for (const width of [390, 1000, 1024, 1360]) {
+    const { trail, head, panel, transcript, later } = await look(
+      "/factory/sessions/demo-build",
+      { width, shows: "#transcript" },
+      placesOf,
+    );
+    const at = `at ${width} px the panel`;
+    assert.ok(trail.bottom <= head.top, at);
+    if (width < 1024) {
+      assert.ok(head.bottom <= panel.top, at);
+      assert.ok(panel.bottom <= transcript.top, at);
+      near(panel.left, head.left, at);
+      near(later.top, panel.top - 1500, `${at} after a scroll`);
+    } else {
+      // The panel has 5 px on each side for a focus ring. It starts with the
+      // trail, 3.5rem beside the transcript, and stays below the bar.
+      near(panel.top, trail.top - 5, at);
+      near(panel.left, transcript.right + 56 - 5, at);
+      assert.ok(head.bottom <= transcript.top, at);
+      near(later.top, 4.5 * 16 - 5, `${at} after a scroll`);
+    }
+  }
 });

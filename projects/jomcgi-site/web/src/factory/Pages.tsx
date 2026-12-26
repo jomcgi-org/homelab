@@ -89,23 +89,18 @@ export function PagePending({
   if (kind === "goals") return <GoalPending id={id}>{children}</GoalPending>;
   if (kind === "issues")
     return <IssuePending title={keyIn(id) ?? "Issue"}>{children}</IssuePending>;
-  if (kind === "sessions")
-    return (
-      <>
-        <SessionHead />
-        {children}
-      </>
-    );
+  if (kind === "sessions") return <SessionFrame>{children}</SessionFrame>;
   return <OverviewPending>{children}</OverviewPending>;
 }
-/** A session that is known by its address only. */
-const SessionHead = () => (
-  <>
+/** A session that is known by its address only, in the frame of its page. */
+const SessionFrame = ({ children }: { children?: ReactNode }) => (
+  <div className="record-page">
     <Trail />
-    <header className="factory-lead page-lead">
+    <header className="factory-lead record-lead">
       <Heading level={1}>Session</Heading>
     </header>
-  </>
+    {children}
+  </div>
 );
 function Page({
   snapshot,
@@ -181,13 +176,12 @@ function Page({
     // The snapshot publishes the session, and its record did not load.
     if (Object.hasOwn(snapshot.manifest.sessions, id))
       return (
-        <>
-          <SessionHead />
+        <SessionFrame>
           <LoadNotice>
             This transcript did not load. The snapshot publishes it; the host
             did not answer for its record.
           </LoadNotice>
-        </>
+        </SessionFrame>
       );
     return <NoRecord path={path} what="session" />;
   }

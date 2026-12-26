@@ -1296,6 +1296,15 @@ it("names a session by its place in its issue, with the way back and the turns b
   const context = screen.getByRole("navigation", {
     name: "Sessions of DEMO-104",
   });
+  // The title and the state come before the way back and the list of turns.
+  const lead = title.closest("header")!;
+  expect(lead.querySelector("[data-state]")).not.toBeNull();
+  expect([...document.querySelector(".record-page")!.children]).toEqual([
+    document.querySelector(".trail"),
+    lead,
+    context,
+    document.querySelector("#transcript"),
+  ]);
   expect(context.className).toContain("pager");
   const back = context.querySelector(".context-back a")!;
   expect(back.textContent).toBe("DEMO-104");

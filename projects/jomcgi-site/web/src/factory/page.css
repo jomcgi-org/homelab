@@ -138,9 +138,11 @@
   margin-bottom: 0.5rem;
 }
 /* The site sets every list item to body size. The trail keeps the size
- * of its supporting variant. */
+ * of its supporting variant. An item is as high as the line and the room of
+ * its separator, so a trail of one page is as high as a longer one. */
 .factory .trail li {
   font-size: 0.875rem;
+  min-height: calc(1lh + 0.5rem);
 }
 /* The room of a finger, in the place of the word. */
 .factory .trail a {
@@ -618,8 +620,10 @@
 }
 
 /* Where the reader is: the way back to the list, the place in it, and the
- * issue before and after. On a narrow screen it is one row above the
- * title. On a wide one it stays in view beside the page. */
+ * record before and after. On a narrow screen it is one row, above the title
+ * of an issue and below the head of a session: the turns of a session differ
+ * in number, and its title stands still. On a wide one it stays in view beside
+ * the page. */
 .factory .context {
   margin-bottom: 1rem;
 }
@@ -686,6 +690,11 @@
   }
   .factory .context-moves a {
     align-content: center;
+  }
+}
+@media (max-width: 63.99rem) {
+  .factory .record-lead:has(+ .context) {
+    margin-bottom: 0.75rem;
   }
 }
 /* Before the data: the room of the way back and of the neighbours. */
