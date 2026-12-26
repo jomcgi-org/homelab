@@ -101,6 +101,37 @@ test("a row is one link, and Back returns to the tag", async (t) => {
   assert.deepEqual(errors, []);
 });
 
+test("the summary of a post stands under its title on a wide page", async (t) => {
+  const { page, errors } = await open(t, "/blog", WIDE);
+  const rows = await page.locator(".blog-row").evaluateAll((rows) =>
+    rows.map((row) => {
+      const box = (selector) => {
+        const range = document.createRange();
+        range.selectNodeContents(row.querySelector(selector));
+        const { left, top, bottom } = range.getBoundingClientRect();
+        // One box for each line of the text.
+        const lines = [...range.getClientRects()].map(({ width }) => width);
+        return { left, top, bottom, lines };
+      };
+      return {
+        width: row.getBoundingClientRect().width,
+        title: box(".row-title"),
+        summary: box(".row-facts"),
+      };
+    }),
+  );
+  assert.equal(rows.length, posts.length);
+  rows.forEach(({ width, title, summary }, i) => {
+    const { slug } = posts[i];
+    assert.ok(Math.abs(summary.left - title.left) < 1, `${slug}: left edge`);
+    assert.ok(summary.top >= title.bottom - 1, `${slug}: under the title`);
+    assert.ok(summary.lines.length > 0, `${slug}: lines`);
+    for (const line of summary.lines.slice(0, -1))
+      assert.ok(line >= width / 2, `${slug}: ${line} px of ${width} px`);
+  });
+  assert.deepEqual(errors, []);
+});
+
 /** The posts of blog-post.tsx. The walkthrough has a page of its own. */
 const POSTS = ["/blog/125b-on-a-4090", "/blog/ember-conformance"];
 
