@@ -36,8 +36,9 @@ rules for every change are in [AGENTS.md](AGENTS.md).
 
 ## Today and direction
 
-Everything runs on the factory home cluster: three k3s nodes at home. The GKE
-hub is scaled to zero and retired (HOME-262); its data stays in snapshots.
+Everything runs on the factory home cluster: three k3s servers and three k3s
+agents at home. The GKE hub is scaled to zero and retired (HOME-262); its data
+stays in snapshots.
 
 | Area | Today | Direction | Tracks |
 | --- | --- | --- | --- |
