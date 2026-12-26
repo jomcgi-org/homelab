@@ -1,6 +1,25 @@
 /* Key: table.key > thead (Key, Part), tbody > tr > th[scope="row"] >
    span.node-no, td.prose. It stands under a flow and gives each number its
    part. The head is for assistive technology. */
+/* The look that a page with base.css gives these elements too. */
+:where(.key) {
+  box-sizing: border-box;
+  margin: 0;
+  overflow-wrap: break-word;
+}
+:where(.key :is(thead, th, td)) {
+  box-sizing: border-box;
+}
+:where(.key a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+:where(.key a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .key {
   width: 100%;
   max-width: var(--measure);

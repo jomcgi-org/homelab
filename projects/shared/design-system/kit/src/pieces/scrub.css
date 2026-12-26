@@ -12,6 +12,12 @@
      p.chart-status[role="status"]     one for the page, for a screen reader
 
    README.md, "Touch", has the rules. */
+/* The look that a page with base.css gives these elements too. */
+:where(.chart-status) {
+  box-sizing: border-box;
+  margin: 0;
+}
+
 .chart-plot {
   /* A finger that goes up or down scrolls the page, and two fingers zoom it. */
   touch-action: pan-y pinch-zoom;

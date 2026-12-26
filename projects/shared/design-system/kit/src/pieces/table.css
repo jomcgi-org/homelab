@@ -5,6 +5,29 @@
    as the text, and prose wraps in its cell. A table whose numbers and longest
    words need more room grows to the width of the page, and then it scrolls in
    its box. */
+/* The look that a page with base.css gives these elements too. */
+:where(.table) {
+  overflow-wrap: break-word;
+}
+:where(.table-wrap, .table, .table :is(caption, thead, tr, th, td, a)) {
+  box-sizing: border-box;
+}
+:where(.table, .table p) {
+  margin: 0;
+}
+:where(.table p) {
+  text-wrap: pretty;
+}
+:where(.table-wrap:focus-visible, .table a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+:where(.table a) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+
 .table-wrap {
   width: min-content;
   min-width: min(100%, var(--measure));

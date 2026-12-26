@@ -70,17 +70,14 @@ problems and changes nothing. Both print the bytes of each block.
 | Names | The tokens, the sizes and fonts of the kit, its marks when a piece reads one, and the two files of each name |
 | Names with `base` | Also the ground, the text, the links and the focus of the page, from `src/pieces/base.css` |
 
-- **`base`.** Ask for it when the page is yours. Without it no rule matches an
-  element outside the markup of the kit, and `page` and `hero` lose their rules
-  for `h1`, `h2` and `h3`. `:root` gets only `color-scheme` and custom
-  properties.
-- **Own elements.** A piece must give the elements of its own markup all of their
-  look, such as their margins and the line and colour of a link. Then a block
-  without `base` needs from its page only the font, the ground and the room
-  around the piece.
+- **`base`.** Ask for it when the page is yours. Without it the block has each
+  rule of its pieces, and no rule matches an element outside the markup of the
+  kit. `:root` gets only `color-scheme` and custom properties.
+- **Own elements.** Each piece gives the elements of its own markup all of their
+  look: [What the host gives](#what-the-host-gives).
 - **Width.** The pieces ask the container `page` for their width. `base` declares
-  it on `body`. Without `base`, set `container: page / inline-size` on an element
-  around the pieces, or they keep their narrow layout.
+  it on `body`. Without `base`, set it on an element around the pieces, or they
+  keep their narrow layout.
 - **Margins.** `--gutter` and `--out` have a value only in an element with the
   class `page`. Put a callout and rows there.
 - **Your own rules.** The block keeps the layers of the kit. A rule with no layer
@@ -102,6 +99,36 @@ When a piece reads a custom property of another piece, add the other one to
 `NEEDS` in `blocks.mjs`. The block then holds both.
 
 `test/block/` has a reader: its page, and its style with a block.
+
+### What the host gives
+
+A page that holds a block without `base` gives the pieces this, and nothing more:
+
+- **The text around them:** `font-family`, `font-size` and `line-height`.
+- **The ground and the ink:** `background` and `color`.
+- **The room:** the space around a piece, and `container: page / inline-size` on
+  an element around the pieces.
+
+Each other property of an element comes from its piece, when the comment at the
+top of the file of that piece names the element. `test/own-look.browser.test.mjs`
+holds this: it shows each page of the kit with a block without `base`, and the
+picture of each piece must stay the same.
+
+Each other element inside a piece is content, such as an `em`, a `code`, a
+`strong` or a list in a list. Its look comes from the host. A piece with a place
+for running text gives that text more:
+
+| Piece | Place | The piece gives |
+| --- | --- | --- |
+| `page` | A `p`, `ul` or `ol` with no class, and an `h3`, in `div.section-body` | The space between them, the markers of the list, a link |
+| `hero` | `p.lede` | An `em`, a link |
+| `callout` | Its `p` | No margin, a link |
+| `spec`, `foot`, `table` | A `dd` or a cell | No margin on a `p`, a link |
+| `compare` | `p.option-sub` and the `li` | A link |
+| `steps`, `timeline` | The `p` | A link |
+| `figure`, `key`, `rows`, `part` | `p.source`, `td.prose`, a row and `p.more`, `p.why` | A link |
+
+A link has the colour of its text, a line and the focus ring of the kit.
 
 ### Add the test of a reader
 
@@ -146,11 +173,14 @@ A Python package with no `BUILD` in Git takes steps 2 and 3 with
 1. Write its structure in `src/pieces/<name>.css`. Start the file with its
    markup in a comment. Keep the class names of the
    [prototype](https://github.com/jomcgi-org/homelab/blob/4c56bc15c5/docs/design/unification-plan/showcase-src/pieces.css).
+   After the comment, give each element what `base.css` gives it, in rules with
+   `:where()`, so that each other rule wins. Name the piece in each selector.
 2. Write its look in `src/grammar/<name>.css`, if it has one.
 3. If it needs script, write `src/script/<name>.js` and call
    `Kit.piece(selector, setup)`. `setup` gets each element of the selector when
    the page is ready.
-4. Use the piece on a page in `pages/`, and add its tests.
+4. Use the piece on a page in `pages/`, add its root to `ROOTS` in
+   `test/own-look.browser.test.mjs`, and add its tests.
 
 The build takes each new file in name order, and it keeps `kit.js` first and
 `print.css` last. List a file in `build.mjs` only when it needs another place.
@@ -302,6 +332,7 @@ A test file joins its target by its name:
 | --- | --- | --- |
 | `test/<name>.test.mjs` | `kit_test` | Node |
 | `test/<name>.browser.test.mjs` | `kit_browser_test` | Headless Chromium |
+| `test/own-look.browser.test.mjs` | `own_look_browser_test` | Headless Chromium |
 
 `test/browser.mjs` gives a browser test the built kit, its fonts and one
 browser for all files:

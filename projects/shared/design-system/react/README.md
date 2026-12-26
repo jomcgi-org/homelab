@@ -66,14 +66,15 @@ nothing else.
    import { Foot, State } from "@homelab/design-system-react";
    ```
 
-A part gives its own elements all of their look. The app gives the page around
-them:
+A part gives its own elements all of their look. The app gives the text, the
+ground and the room around them
+([What the host gives](../kit/README.md#what-the-host-gives)):
 
 | The app gives | Without it |
 | --- | --- |
 | `container: page / inline-size` on an element around the Foot | The Foot keeps two columns on a wide page |
 | `--section-gap` on an element around the Foot | The Foot has no space above it |
-| A font, and `var(--ink)` on `var(--ground)` | The words have the font and the colour of the app |
+| `font-family`, `font-size` and `line-height`, and `var(--ink)` on `var(--ground)` | The words have the font and the colour of the app |
 | `img-src data:` in its content policy | A state has no mark |
 | The styles of Astryx, when it has them, before the import of this package | A layer that is named later wins, so the reset of Astryx takes the line of a link away |
 
