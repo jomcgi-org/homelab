@@ -79,9 +79,9 @@ class Store:
         allowed = set(KEYS) - set(leaving)
         return withdrawal.withdraw(self, "b", NOW, allowed, lambda: facts, self.commit)
 
-    def commit(self, s3, bucket, now, *documents, generated_at):
+    def commit(self, s3, bucket, now, *documents, withdraw_from):
         assert (s3, bucket, now) == (self, "b", NOW)
-        assert generated_at == datetime(2030, 5, 21, 18, tzinfo=UTC)
+        assert withdraw_from == self.manifest
         story, *records = documents
         bodies = [("story", encode(story))]
         for kind, record in zip(("goal", "issue", "session"), records):
@@ -237,6 +237,18 @@ def test_an_unknown_chart_stops_the_step():
     assert store.commits == []
 
 
+@pytest.mark.parametrize("name", sorted(withdrawal.TOTAL_CHARTS))
+def test_totals_drop_issue_and_pull_request_labels(name):
+    store = Store()
+    before = store.story()["charts"][name]
+    with store.change("story") as story:
+        story["charts"][name][1:1] = [
+            {"label": label, "value": 1} for label in (MERGED, "HOME-2", "PR #900004")
+        ]
+    store.withdraw(MERGED)
+    assert store.commits[0][0]["charts"][name] == before
+
+
 def test_a_point_of_a_merge_needs_a_kept_issue_with_that_merge():
     store = Store()
     with store.change("story") as story:
@@ -289,6 +301,61 @@ def test_each_place_that_shows_a_pull_request_counts(place, facts):
         )
     store.withdraw("DEMO-101", facts=facts)
     assert "DEMO-105" not in store.commits[0][2]
+
+
+def test_an_allowed_key_cannot_keep_a_withdrawn_issue_under_another_name():
+    store = Store()
+    store.manifest["issues"]["DEMO-101"] = store.manifest["issues"][MERGED]
+    assert store.withdraw(MERGED) == (2, 2)
+    assert {MERGED, "DEMO-101", "demo-build", "demo-correction"}.isdisjoint(
+        strings(list(store.commits[0]))
+    )
+
+
+def test_a_goal_under_another_id_stops_the_step():
+    store = Store()
+    store.manifest["goals"]["quiet-shelf"] = store.manifest["goals"]["reading-list"]
+    with pytest.raises(ValueError, match="damaged"):
+        store.withdraw(MERGED)
+    assert store.commits == []
+
+
+@pytest.mark.parametrize("owner", ["DEMO-101", "DEMO-105"])
+def test_a_session_of_another_issue_leaves_its_timeline(owner):
+    store = Store()
+    with store.change("sessions", "demo-build") as session:
+        session["issueKey"] = owner
+    assert store.withdraw("DEMO-101") == (1, 1)
+    _, _, issues, sessions = store.commits[0]
+    assert MERGED in issues and "demo-correction" in sessions
+    assert "demo-build" not in strings([issues, sessions])
+
+
+@pytest.mark.parametrize("leaving", [MERGED, "DEMO-105"])
+def test_only_the_owner_can_keep_a_shared_session(leaving):
+    store = Store()
+    before = store.documents("issues")
+    with store.change("issues", "DEMO-101") as issue:
+        issue["timeline"].append(before[MERGED]["timeline"][1])
+    store.withdraw(leaving)
+    _, _, issues, sessions = store.commits[0]
+    assert issues["DEMO-101"] == before["DEMO-101"]
+    if leaving == MERGED:
+        assert sessions == {}
+    else:
+        assert issues[MERGED] == before[MERGED]
+        assert sessions == store.documents("sessions")
+
+
+def test_a_session_under_another_id_leaves_with_its_events():
+    store = Store()
+    store.manifest["sessions"]["demo-build"] = store.manifest["sessions"][
+        "demo-correction"
+    ]
+    assert store.withdraw("DEMO-101") == (1, 1)
+    _, _, issues, sessions = store.commits[0]
+    assert "demo-build" not in strings([issues, sessions])
+    assert "demo-correction" in sessions
 
 
 def test_a_session_that_no_kept_issue_names_leaves():
@@ -372,6 +439,15 @@ def test_a_body_that_is_no_manifest_stops_the_step(monkeypatch, body):
     with pytest.raises(Exception):
         store.withdraw("DEMO-101")
     assert store.commits == []
+
+
+@pytest.mark.parametrize("leaving", [(), (MERGED,)])
+def test_a_manifest_without_a_version_stops_before_any_object_read(leaving):
+    store = Store()
+    del store.manifest["version"]
+    with pytest.raises(ValueError, match="public schema"):
+        store.withdraw(*leaving)
+    assert store.reads == ["manifest.json"] and store.commits == []
 
 
 def snapshot():

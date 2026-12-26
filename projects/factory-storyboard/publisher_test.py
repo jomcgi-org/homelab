@@ -12,6 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 import public_schema
+import publisher
 import withdrawal
 from publisher import (
     _scan_inputs,
@@ -341,9 +342,12 @@ class Bucket:
         records = {"g": {}, "i": {}, "s": {}}
         for name, text in texts.items():
             records[name[0]][name] = {"text": text}
-        for goal in records["g"].values():
-            goal.update(chapter=[], issueKeys=sorted(records["i"]))
+        for name, goal in records["g"].items():
+            goal.update(id=name, chapter=[], issueKeys=sorted(records["i"]))
+        for name, session in records["s"].items():
+            session.update(id=name, issueKey=f"i{name[1:]}")
         for name, issue in records["i"].items():
+            issue["key"] = name
             issue["timeline"] = [{"kind": "session", "sessionId": f"s{name[1:]}"}]
         story = {
             "records": sorted(texts),
@@ -368,7 +372,8 @@ class Bucket:
 
 
 def key_of(text):
-    return f"objects/{hashlib.sha256(encode({'text': text})).hexdigest()}.json"
+    body = encode({"text": text, "id": "s1", "issueKey": "i1"})
+    return f"objects/{hashlib.sha256(body).hexdigest()}.json"
 
 
 def test_a_cycle_writes_only_the_objects_that_changed():
@@ -945,6 +950,51 @@ def test_a_withdraw_only_commit_writes_only_what_changed(real_schema):
     bucket.now += timedelta(minutes=5)
     assert bucket.withdraw(issues.keys() - {"DEMO-104"}) == (0, 0)
     assert bucket.writes == []
+
+
+# invariant: HOME-2761-2
+def test_withdrawal_preserves_the_manifest_fields_and_fractional_time(real_schema):
+    bucket = Bucket()
+    bucket.publish(*fixture_documents())
+    first = bucket.last_manifest()
+    first["generatedAt"] = "2030-05-21T18:00:00.123Z"
+    bucket.damage_manifest(encode(first))
+    bucket.withdraw(first["issues"].keys() - {"DEMO-101"})
+    last = bucket.last_manifest()
+    assert last.keys() == first.keys()
+    assert last["version"] == first["version"]
+    assert last["generatedAt"] == first["generatedAt"]
+    for name in ("goals", "issues", "sessions"):
+        assert last[name].keys() == first[name].keys() - {"DEMO-101"}
+
+
+@pytest.mark.parametrize(
+    "field", ["extra", "version", "generatedAt", "goals", "issues", "sessions"]
+)
+def test_the_guard_checks_the_serialized_manifest_before_any_write(
+    real_schema, monkeypatch, field
+):
+    bucket = Bucket()
+    bucket.publish(*fixture_documents())
+    first = bucket.last_manifest()
+
+    def change(value):
+        if "generatedAt" in value and "story" in value:
+            if field == "extra":
+                value[field] = "added"
+            elif field == "version":
+                value[field] = 2
+            elif field == "generatedAt":
+                value[field] = "2030-05-21T18:00:00Z"
+            else:
+                key = "DEMO-999" if field == "issues" else "extra"
+                value[field][key] = first["story"]
+        return encode(value)
+
+    monkeypatch.setattr(publisher, "encode", change)
+    with pytest.raises(ValueError, match="adds to the last manifest"):
+        bucket.withdraw(first["issues"].keys() - {"DEMO-101"})
+    assert bucket.writes == [] and bucket.last_manifest() == first
 
 
 def test_a_withdraw_only_commit_deletes_by_the_real_time(real_schema):

@@ -137,24 +137,31 @@ that gives the usual cycle its allowed issues, on a board read of its own:
 
 ```mermaid
 flowchart TD
-  S[Cycle starts] --> B{"Does the publish rule allow each issue of the last story?"}
+  S[Cycle starts] --> B{"Does the publish rule allow each issue in the last manifest?"}
   B -->|yes: no write| C[Read the sources and build the new story]
   B -->|no| W["Commit the last story without these issues"]
-  B -->|"a fault: one log line, no change"| C
-  W --> C
+  B -->|read fault| L[Log the error class]
+  W -->|fault before or after commit| L
+  L --> C
+  W -->|success| C
   C -->|good| P["Commit the new story with new numbers"]
   C -->|fault| F["The Job fails, and the last commit stays"]
 ```
 
-`withdrawal.py` reads the last manifest and its objects. It keeps an issue only
-when the rule allows it, and a session only when such an issue names it. Each
-list and each chart point of the other issues goes. The public objects do not
-hold the data behind the numbers, so the numbers and `generatedAt` stay those of
-the last good cycle. The fixed headline replaces the generated prose. A guard
-refuses a result that holds more than the last story. The commit uses the code
-of the usual cycle: the scan, the schema check, the marks and the deletion by the
-real time.
+`withdrawal.py` checks the manifest against the public schema. If the rule
+allows every listed issue, the step reads no other object. The next good cycle
+checks pull requests for withheld keys outside the manifest.
 
-The step has no credential and no network path of its own. It reads the private
-state of the GitHub source and never writes it. An issue that the connector did
-not merge also leaves when it shows a pull request that names a withheld issue.
+When a listed issue leaves, the step checks each object it keeps against its
+manifest key. Only the issue that owns a session can keep its timeline events.
+The step drops issue and pull request labels from charts of totals. It keeps
+the remaining numbers and replaces the generated prose with the fixed headline.
+
+A guard checks the reduced objects and the serialized manifest before any
+write. The manifest keeps its version and exact `generatedAt`. Only the paths
+of changed objects need new hashes. The usual scan and schema checks apply.
+Cleanup uses the current time. If cleanup fails, the manifest already changed.
+
+The step has no credential or network path of its own. During withdrawal it
+reads the private GitHub state without writing it. An issue without a connector
+merge also leaves if it shows a pull request that names a withheld issue.

@@ -73,6 +73,8 @@ py_test(
         "public_schema.py",
         "publisher.py",
         "publisher_test.py",
+        "t3_usage_source.py",
+        "usage_stats.py",
         "withdrawal.py",
     ],
     data = [
@@ -91,6 +93,8 @@ py_test(
     srcs = [
         "public_schema.py",
         "publisher.py",
+        "t3_usage_source.py",
+        "usage_stats.py",
         "withdrawal.py",
         "withdrawal_test.py",
     ],

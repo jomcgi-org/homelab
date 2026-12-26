@@ -2273,9 +2273,9 @@ def stop_at(monkeypatch, last_story, github, t3_usage, place):
     else:
         assert place == "last scan"
 
-        def scan_fails(*args, generated_at=None):
-            if generated_at:
-                return publish(*args, generated_at=generated_at)
+        def scan_fails(*args, withdraw_from=None):
+            if withdraw_from:
+                return publish(*args, withdraw_from=withdraw_from)
             return publish(*args, scan=raises)
 
         monkeypatch.setattr(runtime, "publish", scan_fails)
@@ -2398,8 +2398,8 @@ def test_a_fault_of_the_step_does_not_stop_the_cycle(
         last_story.data[last_story.live()[0]["story"]] += b" "
     else:
 
-        def commit_fails(*args, generated_at=None):
-            return raises() if generated_at else publish(*args)
+        def commit_fails(*args, withdraw_from=None):
+            return raises() if withdraw_from else publish(*args)
 
         monkeypatch.setattr(runtime, "publish", commit_fails)
     caplog.clear()
@@ -2451,11 +2451,11 @@ def test_the_cycle_holds_no_object_of_the_step(monkeypatch, last_story, fault):
             if type(item) is dict and "version" in item and item.get("kind") in kinds
         ]
 
-    def step_publish(*args, generated_at=None):
-        if not generated_at:
+    def step_publish(*args, withdraw_from=None):
+        if not withdraw_from:
             return publish(*args)
         committed.extend(snapshots())
-        return raises() if fault else publish(*args, generated_at=generated_at)
+        return raises() if fault else publish(*args, withdraw_from=withdraw_from)
 
     def usual_documents(*args, **options):
         held.append(snapshots())

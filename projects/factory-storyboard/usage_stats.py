@@ -15,6 +15,7 @@ from t3_usage_source import UNKNOWN_MODEL, public_t3_model
 # gpt-6.2-sol or vendor/model:tag publishes. Each part starts with a letter and
 # a dot needs a digit after it, so an IP address or a domain name has no match.
 NAME = r"[A-Za-z](?:[A-Za-z0-9_-]|\.[0-9])*"
+ISSUE_KEY = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
 MODEL_ID = re.compile(rf"(?:{NAME}/)?{NAME}(?::{NAME})?")
 
 
@@ -38,10 +39,11 @@ def measured(run):
     )
 
 
+# invariant: HOME-2761-1
 def public_model(model):
     """The model ID of a run, or UNKNOWN_MODEL for any other text."""
     known = model and len(model) <= 64 and MODEL_ID.fullmatch(model)
-    return model if known else UNKNOWN_MODEL
+    return model if known and not ISSUE_KEY.fullmatch(model) else UNKNOWN_MODEL
 
 
 def week_of(day):
