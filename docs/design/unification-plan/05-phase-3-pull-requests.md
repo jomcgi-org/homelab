@@ -165,6 +165,8 @@ An entry that changes a page follows the fit of that page (section 8).
 - **Done when:** a test covers each load state; a retry button is 44 px high; the age changes with a fixed test clock; both bindings have equal pictures.
 - **Depends on:** S05, HOME-2677. **Parallel with:** S07, S08. **Size:** medium. **Live change:** none. **Gated:** none.
 - **Tracker:** HOME-2736. A builder started on 2026-12-26. It changes no source of the kit.
+- **Built, not landed:** one commit on the branch `t3/react-callout-part`. `Callout` takes a tone, a title and one paragraph. `Part` gives a chapter or a figure the states of the kit: it takes the name of the part, the load state, a cause, a reason, a time and a retry. A test compares the kit and React in 12 states: the markup is the same except for the hidden table of a kit chart and the name of the button, and the pictures are equal in each pixel at 390 and 1360 px, light and dark. Hosted tests of the design system: 16 of 16 pass. The style of the package grows from 59,608 to 69,228 bytes.
+- **Decision of the delivery owner:** the `part` piece brings the kit names `key` and `timeline`, and four Factory files of the site use these names for their own elements. The builder proposed to narrow `kit-classes.test.tsx`. The test stays as it is, and the two site classes get names of their own (ruling 14). The reason: the kit rules for these names apply inside a part, and a Factory page will use `Part`. The builder renames them on top of #11028 and gives the chart of a `Part` the answers of a `Figure`. S06 lands after #11028.
 
 #### S07. Add Compare in React and finish the catalog
 - **Problem:** The plan names Compare as a shared component. No page shows all pieces in both bindings.
@@ -518,15 +520,37 @@ for Joe's look. Seen during the deploy: the page read at 08:28:51 UTC named
 a script that gave status 404 at 08:29:15 UTC, and the page read at
 08:29:24 UTC named new scripts that loaded.
 
-**Three more cases that pass by their speed.** The check of #11028 failed
+**Three more cases that passed by their speed.** The check of #11028 failed
 at 07:58 UTC in two cases: `a line to a square out of view ends at the edge
 of the view` of the package, and `a held issue reads its record once, and
 shows the issues that it names` of the site. The third is the case of the
-merge run above. My reading, which is not proven: each case acts while the
-page still moves, or right after a scroll. The builder of the unit plot has
-the three logs. It finds for each case whether the test or the product is
-at fault. A repair removes no assertion, adds no retry around one and
-raises no limit to hide a race.
+merge run above. The builder of the unit plot found each cause and showed
+it with a local script. My reading was right for one case of the three.
+
+- **A fault of the unit plot.** A press in the 80 ms after a scroll of the
+  grid answers nothing, because the tap of a finger can only stop a scroll.
+  The rule also took the click of a mouse. The grid scrolls to its newest
+  end when it opens, and a busy page gives the event of that scroll late.
+  Then a click on a square stayed a peek, and the answer went away with the
+  mouse on its way to a button. A person can meet this on a slow page. The
+  fault is on `main` since #11027. The rule is now for a finger and a pen
+  only. A new case clicks in the event of a scroll and fails with the old
+  rule.
+- **A fault of a test.** After the Home key the page scrolls smoothly until
+  the answer is in the window. Two cases of the site read a place at the
+  start of that scroll and pressed another square. They now wait until the
+  whole answer is in the window.
+- **A fault of a test.** For a picture of the full page the browser changes
+  the size of the window for a moment. The mouse is then out of the page,
+  the peek ends, and the grid is built again. A press could land beside
+  the grid. The window now has the height of the picture, and the picture
+  is a clip.
+
+No assertion is gone or weaker, no case has a retry, and no limit is
+higher. The three repairs are the ninth commit of #11028. The builder also
+saw one fault and did not change it: at 1360 px a click while the page
+moves to the answer can stop the move, and the answer then stays 2 to 47 px
+under the window. Its cause is not known (HOME-2729).
 
 **What the current data shows.** The fill of the GitHub source ended at
 08:20 UTC on 2026-12-26 (P15 of the story source). The Overview says
@@ -539,22 +563,23 @@ right by its rule and tells a wrong story (S64).
 **The answers and the thread.** S43 and the thread of S32 are built, as
 #11028: nine commits. Commits 1 to 4 give each chart of a Factory page an
 answer and move Metrics to the parts of the package. Commits 5 to 7 are
-the thread. Commits 8 and 9 give a page one answer for its charts and its
-unit plot: the unit plot takes its turn in the module that has the answer
-of the charts, by the rules of `scrub.js`. Hosted tests of the site and of
-the design system on the joined head: 63 of 63 pass. #11028 is a draft that
-stands on #11027. Two independent reviews read it after its checks pass,
-one for the package and the kit and one for the site. It lands alone in a
-round of the merge queue, after #11027. Its landing changes three pieces
-of the kit, so CI publishes the charts of the kit readers one more time.
-Entry 19 of phase 2 (the kit as `house-3`) starts after it, because both
-change the kit. After the repair of #11027 it stands on that head as
-`f7f87c6a3d`: the same nine commits, with one line of `UnitPlot.tsx` joined
-by hand (the rule of the thread for a key that stays down, and the repair
-of Enter). Its check on that head failed at 07:58 UTC in two cases of
-the unit plot (see above), and it gets no new push before the builder of
-the unit plot reports. A replay of its nine commits onto `main` at
-`094dfd4dd9` has no conflict.
+the thread. Commit 8 gives a page one answer for its charts and its unit
+plot: the unit plot takes its turn in the module that has the answer of
+the charts, by the rules of `scrub.js`. Commit 9 has the three repairs
+above. Two independent reviews read #11028 after its checks pass, one for
+the package and the kit and one for the site. It lands alone in a round of
+the merge queue. Its landing changes three pieces of the kit, so CI
+publishes the charts of the kit readers one more time. Entry 19 of phase 2
+(the kit as `house-3`) starts after it, because both change the kit.
+
+The head of #11028 is `38c40aa9db` since 09:09 UTC on 2026-12-26, on `main`
+at `5195a42f3d`. The delivery owner replayed the nine commits of the builder
+and the three repair commits onto `main` with no conflict. The pull request
+stays at nine commits: the fix for one answer and its test of the site are
+one commit, and the three repairs are one commit. The change is the same as
+before the join: the patch id of the whole diff is equal, and the tree is
+the tree of the plain replay. Hosted tests of the site and of the design
+system before the replay: 63 of 63 pass.
 
 #### S35. Say the age of the Factory data
 - **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
