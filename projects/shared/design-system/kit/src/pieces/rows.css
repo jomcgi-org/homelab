@@ -4,6 +4,8 @@
      div.row-body  dl.spec
    A data-<key> is what a filter asks for (filterbar.css). More than one row can
    be open, and a row opens without script.
+   A row that has an address is a link, and a row without one is a fold:
+   row-link.css has the link.
 
    Empty: p.empty[hidden] after the list, with its words and button.btn. The
    script shows it when no row of the panel matches the filter, and the button
