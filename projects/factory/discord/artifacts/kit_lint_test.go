@@ -106,7 +106,24 @@ func TestEachRuleHasABadPageAndAGoodPage(t *testing.T) {
 		// E: the link of the kit is one that a browser applies.
 		{"house-link", same, `<link rel="alternate stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel=" Stylesheet " href="https://artifact.jomcgi.dev/_lib/house-3.css?v=1"` + cssPin + `>`},
 		{"house-link", same, `<link rel="stylesheet" media="print" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house&#45;3.css"` + cssPin + `>`},
-		{"house-link", same, `<link rel="stylesheet" disabled href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel="stylesheet" title="x" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`},
+		{"house-link", same, `<link rel="stylesheet" disabled href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, kitLink},
+		{"house-link", same, `<link rel="stylesheet" title="x" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, kitLink},
+		{"house-link", same, `<link rel="stylesheet" type="text/plain" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, kitLink},
+		{"house-link", same, `<LINK REL="STYLESHEET" TYPE="text/css" HREF="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<LINK REL="STYLESHEET" HREF="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`},
+		{"house-link", same, `<link rel="&nbsp;stylesheet" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, "<link rel=\"\tstylesheet\n\" href=\"https://artifact.jomcgi.dev/_lib/house-3.css\"" + cssPin + ">"},
+		{"house-link", same, `<link rel="stylesheet preload" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, kitLink},
+		{"house-link", same, `<link rel="stylesheet" href="&nbsp;https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`, `<link rel="stylesheet" href=" https://artifact.jomcgi.dev/_lib/house-3.css "` + cssPin + `>`},
+		{"house-link", same, `<select>` + kitLink + `</select>`, kitLink + `<select></select>`},
+		{"house-link", kit, `<select></select>` + kitLink, `<select></select>`},
+
+		// A page has one kind of link element.
+		{"house-link", kit, `<link rel="preconnect" href="https://example.com">`, `<a href="https://example.com">x</a>`},
+		{"house-link", kit, `<LINK REL="DNS-Prefetch" HREF="//example.com">`, `<a href="//example.com">x</a>`},
+		{"house-link", kit, `<link rel="icon" href="data:,">`, `<p>x</p>`},
+		{"house-link", kit, `<link rel="canonical" href="https://example.com/a">`, `<p>x</p>`},
+		{"house-link", kit, `<link itemprop="url" href="https://example.com/a">`, `<p>x</p>`},
+		{"house-link", kit, `<link>`, `<p>x</p>`},
+		{"own-style", kit, `<LINK REL="Alternate StyleSheet" HREF="https://example.com/a.css">`, `<p>x</p>`},
 		{"house-link", same, `<template>` + kitLink + `</b></template>`, `<template></template>` + kitLink},
 		{"unknown-class", same, `<link rel="stylesheet" href="https://artifact.jomcgi.dev/_lib/house&#45;3.css"` + cssPin + `><p class="tile">x</p>`, kitLink + `<!-- <p class="tile">x</p> -->`},
 
@@ -212,6 +229,24 @@ func TestAnElementThatBrowsersReadInDifferentWaysIsAFault(t *testing.T) {
 	// The title of the page is in its head, before each select.
 	if rules := rulesOf(kitPageWith(`<select><option>A</select><textarea>x</textarea>`)); len(rules) != 0 {
 		t.Errorf("a select and a title in the head: rules %q", rules)
+	}
+}
+
+// A link that a browser does not apply is a fault beside a good one too.
+func TestEachHouseLinkIsExact(t *testing.T) {
+	for link, want := range map[string]string{
+		`<link rel="stylesheet" media="print" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`: "<link> has the attribute media",
+		`<link rel="preload" href="https://artifact.jomcgi.dev/_lib/house-3.css"` + cssPin + `>`:                  `<link> does not have rel="stylesheet"`,
+		`<template>` + kitLink + `</template>`: "<link> is inside a <template>",
+		`<select></select>` + kitLink:          "<link> is after a <select>",
+	} {
+		if text := oneFault(t, kitPageWith(link), "house-link"); !strings.Contains(text, "("+want+")") {
+			t.Errorf("text %q for %s", text, link)
+		}
+	}
+	text := oneFault(t, kitPageWith(`<link rel="icon" href="data:,">`), "house-link")
+	if !strings.Contains(text, `(rel "icon"). Remove it.`) || !strings.Contains(text, kitLinkTag) {
+		t.Errorf("another link: text %q", text)
 	}
 }
 
