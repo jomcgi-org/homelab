@@ -87,9 +87,10 @@ and the last manifest stays. The usage view counts only while
 that one source withholds is absent from the story, whatever another source
 holds.
 
-A cycle also fails when it finds no public issue to read: an empty board, or no
-delivery row for any issue that the publish rule allows. Only the labels can
-empty the story. The [README](README.md#rollout-order) lists the errors.
+A cycle also fails when a source is empty: a board with no issue, or a delivery
+view with no row of the project. When the view has rows and each one belongs to
+an issue that is withdrawn, the cycle publishes the story without them. The
+[README](README.md#rollout-order) lists the errors.
 
 `usage_stats.py` turns these rows into tokens per merged issue, a weekly cache
 hit rate and tokens by model (HOME-1941). It reads only issues that pass the

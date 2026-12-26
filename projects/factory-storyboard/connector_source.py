@@ -1,7 +1,8 @@
 """Read the story from the v1 views of factory_connector in one transaction.
 
 This is the one source of the story. A second source needs its own connection
-(ARCHITECTURE.md). Each read takes one issue that the board already allows.
+(ARCHITECTURE.md). Each read of a row takes one issue that the board already
+allows.
 """
 
 ALLOWED_PROJECTS = frozenset({"HOME"})
@@ -38,6 +39,20 @@ def check_views(cursor, usage_stats):
     for view, columns in VIEWS.items():
         if view != USAGE_VIEW or usage_stats:
             cursor.execute(f"SELECT {columns} FROM public.{view} LIMIT 0")
+
+
+def has_delivery(cursor, project):
+    """Whether the delivery view has a row of the project. It reads no column."""
+    if project not in ALLOWED_PROJECTS:
+        return False
+    cursor.execute(
+        """SELECT 1 FROM public.storyboard_delivery
+           WHERE itsaplan_project = %s
+             AND SUBSTR(UPPER(COALESCE(issue_key, '')), 1, 5) = 'HOME-'
+           LIMIT 1""",
+        (project,),
+    )
+    return cursor.fetchone() is not None
 
 
 def delivery(cursor, project, issue_id):

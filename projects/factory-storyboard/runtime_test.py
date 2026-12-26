@@ -1169,7 +1169,7 @@ def test_cycle_without_token_metrics_needs_no_usage_view(
     assert USAGE_CHARTS.isdisjoint(story["charts"])
 
 
-NO_ROW = "storyboard_delivery has no row of a public issue of project HOME"
+NO_ROW = "storyboard_delivery has no row of project HOME"
 
 
 @pytest.mark.parametrize(
@@ -1177,16 +1177,36 @@ NO_ROW = "storyboard_delivery has no row of a public issue of project HOME"
     [
         ("1", board((4, 1, []))),
         ("itsaplan_project = 'HOME'", board((4, 1, []), (5, 1, []))),
-        ("0", board((6, 1, []), (7, 1, []))),
-        ("0", board((4, 1, [7]), (6, 1, []))),
     ],
-    ids=["empty view", "other project", "no issue of the board", "labelled issue"],
+    ids=["empty view", "other project"],
 )
-def test_cycle_fails_when_no_public_issue_has_a_row(views, full_cycle, rows, items):
+def test_cycle_fails_when_the_view_has_no_row_of_the_project(
+    views, full_cycle, rows, items
+):
     views.execute(f"DELETE FROM public.storyboard_delivery WHERE {rows}")
     with pytest.raises(RuntimeError, match=NO_ROW):
         full_cycle(DAY_AFTER, items)
     assert written() == {}
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        board((6, 1, []), (7, 1, [])),
+        board((4, 1, [7]), (6, 1, [])),
+        [
+            dict(item, archivedAt="2026-11-03T00:00:00Z" if item["id"] == 4 else None)
+            for item in board((4, 1, []), (6, 1, []))
+        ],
+    ],
+    ids=["no issue of the board", "labelled issue", "archived issue"],
+)
+def test_the_withdrawal_of_each_issue_with_a_row_takes_effect(views, full_cycle, items):
+    full_cycle(DAY_AFTER, items)
+    objects = written()
+    assert objects["manifest.json"]["issues"] == {}
+    assert objects["manifest.json"]["sessions"] == {}
+    assert "HOME-4" not in json.dumps(objects)
 
 
 def test_one_withdrawn_issue_leaves_the_story(views, full_cycle):

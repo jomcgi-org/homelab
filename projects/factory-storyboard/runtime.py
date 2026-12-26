@@ -14,6 +14,7 @@ from brief import brief_text, review_findings
 from connector_source import (
     check_views,
     delivery,
+    has_delivery,
     pull_requests,
     reviews,
     run_usage,
@@ -118,8 +119,8 @@ def documents(
     users = [entry["userId"] for entry in project["assignees"]]
     goal_id = key.lower()
     # A read that finds no issue would withdraw every issue from the site. It
-    # fails the cycle, and the last manifest stays. Only the labels can empty
-    # the story: an archive of every issue also ends here.
+    # fails the cycle, and the last manifest stays. An archive of every issue
+    # also ends here.
     ours = [
         item
         for item in sorted(board, key=lambda row: row["identifier"])
@@ -153,10 +154,10 @@ def documents(
         eligible.append(
             (item, row, session_messages(cursor, key, item["id"]), prs, verdicts)
         )
-    if allowed and not eligible:
-        raise RuntimeError(
-            f"storyboard_delivery has no row of a public issue of project {key}"
-        )
+    # An empty view is a fault. A view whose rows all belong to withdrawn issues
+    # is not: the story goes on without them.
+    if allowed and not eligible and not has_delivery(cursor, key):
+        raise RuntimeError(f"storyboard_delivery has no row of project {key}")
     # One scan covers every title, description, PR title and review text.
     # Each issue's texts start at its offset: title, description, then the
     # PR titles and review findings when review_detail is set.

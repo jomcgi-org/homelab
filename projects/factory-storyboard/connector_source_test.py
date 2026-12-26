@@ -114,6 +114,24 @@ def test_each_read_takes_one_issue_of_home(db):
     assert connector_source.reviews(cursor, "OTHER", 4) == []
 
 
+def test_a_row_of_home_shows_that_the_view_is_not_empty(db):
+    cursor = db.cursor(_Cursor)
+    assert not connector_source.has_delivery(cursor, "HOME")
+    db.executescript("""
+        INSERT INTO public.storyboard_delivery VALUES
+            ('OTHER', 4, 'HOME-4', 'review', 0, 41, NULL, NULL),
+            ('HOME', 6, 'OTHER-6', 'review', 0, 60, NULL, NULL),
+            ('HOME', 7, NULL, 'review', 0, 70, NULL, NULL);
+    """)
+    assert not connector_source.has_delivery(cursor, "HOME")
+    assert not connector_source.has_delivery(cursor, "OTHER")
+    db.execute(
+        "INSERT INTO public.storyboard_delivery VALUES "
+        "('HOME', 5, 'HOME-5', 'review', 0, 50, NULL, NULL)"
+    )
+    assert connector_source.has_delivery(cursor, "HOME")
+
+
 def test_run_usage_filters_orders_and_preserves_nulls(db):
     db.executescript("""
         INSERT INTO public.storyboard_run_usage VALUES
