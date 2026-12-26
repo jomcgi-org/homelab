@@ -16,6 +16,8 @@ spec:
     helm:
       releaseName: broker-meter
       valuesObject:
+        accountOnlyAtespaces:
+          - "live-apps"
         tokenReview:
           brokerCallers:
             - "factory/factory-broker"
