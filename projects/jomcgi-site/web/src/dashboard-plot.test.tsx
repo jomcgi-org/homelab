@@ -55,8 +55,8 @@ it("shows the value of each column that has room, and none for a gap", () => {
 
 // The width in px that a browser gives to each pair of values in the page's font.
 it.each([
-  { value: 92.6, last: 90.8, width: 45 },
-  { value: 92, last: 90, width: 32 },
+  { value: 92.6, last: 90.8, width: 38 },
+  { value: 92, last: 90, width: 27 },
 ])(
   "keeps $value% clear of its neighbours, and shows the last value",
   ({ value, last, width }) => {
@@ -81,5 +81,5 @@ it("leaves out values in a regular rhythm, whatever their widths", () => {
 });
 
 it("shows no value in a plot that is narrower than the value", () => {
-  expect(texts([12.5], 40)).toEqual([]);
+  expect(texts([12.5], 36)).toEqual([]);
 });

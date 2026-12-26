@@ -1,5 +1,5 @@
 /* Factory pages, in the site's design language (site.css): ink on a
- * near-white page, hairlines, soft corners. Blue marks review and running work
+ * near-white page, hairlines, 2px corners. Blue marks review and running work
  * in the floor and its key, and nothing else. Keyboard focus, the pointer and
  * the part of a page an address names are marked in ink. Fills carry no
  * text. */
@@ -122,7 +122,7 @@
   white-space: nowrap;
 }
 
-/* Panels: a hairline and a soft corner. */
+/* Panels: a hairline and the site corner. */
 .factory .chapters,
 .factory .measures,
 .factory .timeline,
@@ -194,13 +194,9 @@
 }
 .factory .page-lead h1 {
   font-size: 2rem;
-  letter-spacing: -0.03em;
-  line-height: 1.15;
 }
 .factory .record-lead h1 {
   font-size: clamp(1.625rem, 3vw, 2rem);
-  letter-spacing: -0.03em;
-  line-height: 1.15;
   max-width: 32ch;
 }
 /* The story: its words beside the floor on a wide screen, so the count,
@@ -225,10 +221,6 @@
   margin: 0 0 1rem;
   max-width: 11ch;
   font-size: clamp(2.25rem, 4.4vw, 3rem);
-  font-weight: 600;
-  line-height: 1.05;
-  letter-spacing: -0.045em;
-  text-wrap: balance;
 }
 .factory .story-actions {
   display: flex;
@@ -262,7 +254,6 @@
   max-width: none;
   font-size: 1.25rem;
   font-weight: 600;
-  letter-spacing: -0.02em;
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
@@ -356,7 +347,6 @@
   margin: 0;
   font-size: 1.25rem;
   font-weight: 600;
-  letter-spacing: -0.02em;
   line-height: 1.25;
   /* Secondary text, not the border grey: that grey is 3.5:1 on the page,
    * under the 4.5:1 that axe checks for text. */
@@ -635,7 +625,6 @@
   font-size: clamp(1.25rem, 2.2vw, 1.625rem);
   font-weight: 600;
   line-height: 1.2;
-  letter-spacing: -0.03em;
   text-wrap: balance;
 }
 .factory figcaption {
@@ -1239,10 +1228,11 @@
 .factory .turn[data-current] {
   box-shadow: inset 3px 0 0 var(--color-text-primary);
 }
+/* The name of a speaker is a label, not the head of a section. */
 .factory .turn-head h2 {
+  font-family: var(--font-family-body);
   font-size: 0.875rem;
   font-weight: 600;
-  letter-spacing: 0;
   line-height: 1.6;
 }
 .factory .turn-head h2 span {
@@ -1339,9 +1329,6 @@
   /* Smaller squares keep the floor to about a quarter of a phone screen. */
   .factory .floor-grid {
     font-size: 10px;
-  }
-  .factory .floor-grid a[data-key] {
-    border-radius: 2px;
   }
   .factory .floor-grid a[data-state="Working"] {
     box-shadow: inset 0 0 0 1.5px var(--factory-review);

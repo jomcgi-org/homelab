@@ -15,10 +15,10 @@ export function BlogPost({ post }: { post: Post }) {
         <header>
           <time dateTime={post.date}>{formatDate(post.date)}</time>
           <h1>{post.title}</h1>
-          <p>{post.summary}</p>
+          <p className="commentary">{post.summary}</p>
           <Tags tags={post.tags} />
           {retired && (
-            <p className="blog-note" role="note">
+            <p className="blog-note commentary" role="note">
               {retired} was retired in November 2026. This post stays as
               history, so some details no longer match what runs.
             </p>

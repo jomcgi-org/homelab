@@ -13,7 +13,9 @@ export function GrimoirePage() {
       <VStack gap={8}>
         <header className="site-hero">
           <Heading level={1}>Grimoire</Heading>
-          <Text type="body">{lede}</Text>
+          <Text type="body" className="commentary">
+            {lede}
+          </Text>
         </header>
         <nav aria-label="Grimoire">
           <ul className="grimoire-links">

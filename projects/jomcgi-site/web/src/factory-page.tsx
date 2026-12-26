@@ -405,7 +405,7 @@ export function FactoryPage() {
             <>
               <header className="lead page-lead">
                 <Heading level={1}>Factory</Heading>
-                <p className="facts">
+                <p className="facts commentary">
                   A software factory: coding agents take each issue from its
                   brief, through review, to a merged pull request.
                 </p>

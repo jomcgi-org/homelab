@@ -146,7 +146,7 @@ export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
           <h1>LLM leaderboard</h1>
           <FactoryOutcomes />
           <h2>Frozen model-bench results</h2>
-          <p>
+          <p className="commentary">
             Models doing real tasks in my monorepos, graded by the repo's own
             tests.
           </p>
