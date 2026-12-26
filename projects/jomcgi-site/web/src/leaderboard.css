@@ -17,6 +17,11 @@
 .lb-page :is(.lead p, .caption, .stats .m, .stats .k, .slug, .aside, .meta) {
   color: var(--color-text-secondary);
 }
+/* The date and the summary are the facts of the head, so they are ink. */
+.lb-page .lead p:not(.commentary) {
+  margin-top: 0.5rem;
+  color: var(--color-text-primary);
+}
 .lb-page :is(.caption, .stats .m, .slug, .meta, em) {
   font-size: 0.75rem;
 }

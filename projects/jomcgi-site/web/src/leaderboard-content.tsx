@@ -1,4 +1,3 @@
-import { FactoryOutcomes } from "./factory-outcomes";
 import { useEffect, useState } from "react";
 import { BarChart, Scatter, TaskMatrix } from "./leaderboard-charts";
 import { Selector } from "./leaderboard-selector";
@@ -6,8 +5,6 @@ import {
   METRICS,
   fmtDate,
   hardRate,
-  indexRoles,
-  indexRows,
   kfmt,
   money,
   orderedTasks,
@@ -18,17 +15,14 @@ import {
   serializeSelection,
   shortName,
 } from "./leaderboard-model";
-import type {
-  IndexedModel,
-  Leaderboard,
-  MetricKey,
-  Model,
-} from "./leaderboard-model";
+import type { Leaderboard, MetricKey, Model } from "./leaderboard-model";
+import { hardResults, summaryLine } from "./leaderboard-summary";
 
 const COLS = [
   ["rank", "#"],
   ["name", "model"],
   ["hard", "hard"],
+  ["results", "hard tasks graded"],
   ["floor", "floor"],
   ["cost", "$ / task"],
   ["solve", "$ / solve"],
@@ -42,15 +36,7 @@ type SortKey = (typeof COLS)[number][0];
 const tokens = (m: Model) => (m.role === "anchor" ? null : m.mean_tokens);
 const turns = (m: Model) => (m.role === "anchor" ? null : m.mean_turns);
 // These columns list the highest value first. The others list the lowest.
-const HIGH_FIRST = new Set<SortKey>(["hard", "floor", "tools"]);
-const INDEX_Y = {
-  get: (m: IndexedModel) => m.index_value,
-  title: "Agent index",
-  axis: "agent index",
-  point: "index",
-  corner: "Claude's index, for less",
-};
-
+const HIGH_FIRST = new Set<SortKey>(["hard", "results", "floor", "tools"]);
 export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
   const { models, tasks } = lb;
   const keyed = orderedTasks(tasks);
@@ -92,6 +78,7 @@ export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
     rank: (m) => ranked.indexOf(m),
     name: shortName,
     hard: hardRate,
+    results: (m) => hardResults(m, tasks),
     floor: (m) => (m.floor_n ? m.floor_pass / m.floor_n : 0),
     cost: (m) => m.cost_usd,
     solve: (m) => m.cost_per_solve_usd,
@@ -117,25 +104,7 @@ export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
       setSortDir(HIGH_FIRST.has(key) ? -1 : 1);
     }
   }
-  const index = lb.index;
-  const roles = indexRoles(index);
-  const [role, setRole] = useState<string | null>(null);
-  const activeRole = role ?? roles[0] ?? "";
-  const indexed = indexRows(shown, index, activeRole);
-  const picks = index?.picks?.[activeRole] ?? {};
-  const nameOf = (id?: string) => {
-    const m = models.find((x) => x.id === id);
-    return m ? shortName(m) : (id ?? "n/a");
-  };
-  const leader = ranked[0];
-  const cheapestPerfect = [...models]
-    .filter(
-      (m) =>
-        hardRate(m) >= 1 &&
-        m.role !== "anchor" &&
-        (m.cost_per_solve_usd ?? 0) > 0,
-    )
-    .sort((a, b) => a.cost_per_solve_usd! - b.cost_per_solve_usd!)[0];
+  const summary = summaryLine(lb);
   const qualified = models.filter((m) => m.qualified).length;
   const hardCount = tasks.filter((t) => t.tier === "hard").length;
   const realCount = tasks.filter((t) => t.real_test).length;
@@ -144,36 +113,17 @@ export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
       <div className="frame">
         <div className="lead">
           <h1>LLM leaderboard</h1>
-          <FactoryOutcomes />
-          <h2>Frozen model-bench results</h2>
           <p className="commentary">
             Models doing real tasks in my monorepos, graded by the repo's own
             tests.
           </p>
+          <p>
+            These are the benchmark results as of {fmtDate(lb.generated_at)}.
+            They do not change any more.
+          </p>
+          {summary && <p>{summary}</p>}
         </div>
         <div className="stats">
-          <div>
-            <div className="k">Leader</div>
-            <div className="v">
-              {leader ? `${leader.hard_pass}/${leader.hard_n}` : "n/a"}
-              <small>hard</small>
-            </div>
-            <div className="m">{leader ? shortName(leader) : ""}</div>
-          </div>
-          <div>
-            <div className="k">Cheapest full marks</div>
-            <div className="v">
-              {cheapestPerfect
-                ? money(cheapestPerfect.cost_per_solve_usd)
-                : "n/a"}
-              <small>/ solve</small>
-            </div>
-            <div className="m">
-              {cheapestPerfect
-                ? `${shortName(cheapestPerfect)} · ${cheapestPerfect.hard_pass}/${cheapestPerfect.hard_n} hard`
-                : ""}
-            </div>
-          </div>
           <div>
             <div className="k">Models</div>
             <div className="v">{models.length}</div>
@@ -185,11 +135,6 @@ export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
             <div className="m">
               {hardCount} hard · {realCount} repo-tested
             </div>
-          </div>
-          <div>
-            <div className="k">Updated</div>
-            <div className="v">{fmtDate(lb.generated_at)}</div>
-            <div className="m">harness {lb.harness_version}</div>
           </div>
         </div>
         <Selector models={models} selected={selected} onChange={choose} />
@@ -216,98 +161,6 @@ export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
               <h2 className="sec-label">/ Capability vs efficiency</h2>
               <Scatter {...chart} />
             </section>
-            {roles.length > 0 && (
-              <section>
-                <h2 className="sec-label">
-                  / Agent index{" "}
-                  <span className="aside">
-                    per factory role, weights in index.yaml
-                  </span>
-                </h2>
-                <div className="seg" role="group" aria-label="Factory role">
-                  {roles.map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      aria-pressed={activeRole === r}
-                      onClick={() => setRole(r)}
-                    >
-                      {r}
-                    </button>
-                  ))}
-                </div>
-                {indexed.length ? (
-                  <>
-                    <Scatter {...chart} models={indexed} y={INDEX_Y} />
-                    <div
-                      className="panel table-wrap"
-                      role="region"
-                      aria-label="Agent index data"
-                      tabIndex={0}
-                    >
-                      <table className="ranked" aria-label="Agent index">
-                        <thead>
-                          <tr>
-                            <th className="l">model</th>
-                            <th>index</th>
-                            <th>95% CI</th>
-                            <th>coverage</th>
-                            <th>$ / task</th>
-                            <th>wall / task</th>
-                            <th className="l">low n</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {indexed.map((m) => (
-                            <tr
-                              key={m.id}
-                              data-model={m.id}
-                              className={hot === m.id ? "hot" : ""}
-                            >
-                              <td className="l">
-                                <span className="nm">
-                                  <i
-                                    className="sw"
-                                    data-slot={providerSlot(m.id)}
-                                  />
-                                  {shortName(m)}
-                                </span>
-                              </td>
-                              <td className="num">
-                                {m.index_value.toFixed(3)}
-                              </td>
-                              <td className="num">
-                                {m.index_ci
-                                  ? `${m.index_ci[0].toFixed(2)} to ${m.index_ci[1].toFixed(2)}`
-                                  : "n/a"}
-                              </td>
-                              <td className="num">
-                                {Math.round((m.index_coverage ?? 0) * 100)}%
-                              </td>
-                              <td className="num">{money(m.cost_usd)}</td>
-                              <td className="num">
-                                {secs((m.mean_latency_ms ?? 0) / 1000)}
-                              </td>
-                              <td className="l">{m.index_low_n.join(", ")}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <p className="caption">
-                      Best: {nameOf(picks.best)}. Cheapest near best:{" "}
-                      {nameOf(picks.cheapest)}. Fastest near best:{" "}
-                      {nameOf(picks.fastest)}. Low n: axis measured on fewer
-                      than {index!.min_n} tasks.
-                    </p>
-                  </>
-                ) : (
-                  <p className="panel empty">
-                    No selected model has a {activeRole} index.
-                  </p>
-                )}
-              </section>
-            )}
             <section>
               <h2 className="sec-label">/ Every task</h2>
               <TaskMatrix {...chart} tasks={tasks} />
@@ -382,6 +235,7 @@ export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
                         <td className="num">
                           {m.hard_pass}/{m.hard_n}
                         </td>
+                        <td className="num">{hardResults(m, tasks)}</td>
                         <td className="num">
                           {m.floor_pass}/{m.floor_n}
                         </td>
