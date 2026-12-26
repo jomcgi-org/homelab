@@ -18,12 +18,12 @@
   margin: 0;
   text-wrap: pretty;
 }
-:where(.source a) {
+:where(.claim a, .source a) {
   color: inherit;
   text-decoration-line: underline;
   text-underline-offset: 3px;
 }
-:where(.source a:focus-visible) {
+:where(.claim a:focus-visible, .source a:focus-visible) {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }

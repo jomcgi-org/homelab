@@ -120,16 +120,20 @@ for running text gives that text more:
 
 | Piece | Place | The piece gives |
 | --- | --- | --- |
+| `page` | The `h2` and `span.head-fact` of `div.section-head` | A link |
 | `page` | A `p`, `ul` or `ol` with no class, and an `h3`, in `div.section-body` | The space between them, the markers of the list, a link |
 | `hero` | The `h1` and `p.lede` | An `em`, a link |
+| `stats` | The `dt` and `dd.delta` | A link |
 | `callout` | Its `p` | No margin, a link |
 | `spec`, `foot`, `table` | A `dd` or a cell | No margin on a `p`, a link |
 | `compare` | `p.option-sub` and the `li` | A link |
 | `steps`, `timeline` | The `p` | A link |
-| `figure` | `figcaption.claim` | An `em` |
+| `figure` | `figcaption.claim` | An `em`, a link |
 | `figure`, `key`, `rows`, `part` | `p.source`, `td.prose`, a row and `p.more`, `p.why` | A link |
 
-A link has the colour of its text, a line and the focus ring of the kit.
+A link has the colour of its text, a line and the focus ring of the kit. In a
+section head, a stat and a claim, keep words beside the link. A link that is all
+the text is a small control, and the page check wants 44 by 44 px for it.
 
 ### Add the test of a reader
 
