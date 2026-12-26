@@ -40,6 +40,8 @@ flowchart LR
   V["storyboard_prose_messages view (HOME, completed, binding agent)"] -->|read-only login| P
   R["storyboard_pull_requests and storyboard_reviews views (HOME)"] -->|read-only login| P
   U["storyboard_run_usage view (HOME, coder runs)"] -->|read-only login| P
+  H["api.github.com (pull requests)"] -->|no credential| P
+  P <-->|facts of the pull requests| T[(Garage storyboard-state, private)]
   P -->|redact, gitleaks| G[(Garage factory-public)]
   G -->|mirror| R[(R2 factory-data.jomcgi.dev)]
 ```
@@ -60,7 +62,7 @@ trusted-proxy listener accepts unverified bearer tokens.
 
 Two more HOME views give each PR's title and opening time and the trusted
 reviewer check's verdict on each head (HOME-965). The connector records them
-from its PR polls, so the publisher needs no GitHub access. Each verdict is a
+from its PR polls, so the publisher reads no review from GitHub. Each verdict is a
 `review` event. Its round is the view's `review_round`: the connector's
 review rounds before the verdict, plus 1 (HOME-1074). A rebase head or a
 human-gate hold keeps the round before it, as `review_rounds` does.
@@ -86,9 +88,9 @@ and the last manifest stays. The usage view counts only while
 `PUBLISH_USAGE_STATS` is on. A second database needs its own connection.
 
 A second source, `github_source.py`, reads the pull requests that GitHub shows
-to everyone (HOME-2722). It is off. It uses no credential and follows no
-redirect. It checks the certificate of GitHub with the CA file of `botocore`,
-because the image has none. It treats each field of an answer as untrusted. It admits only
+to everyone (HOME-2722). It uses no credential and follows no redirect. It
+checks the certificate of GitHub with the CA file of `botocore`, because the
+image has none. It treats each field of an answer as untrusted. It admits only
 pull requests of the listed authors from branches of the same repository, so no
 fork can put a title into the story. Its facts stay in a private bucket, and
 the text of a pull request is never kept. The publisher applies the publish rule

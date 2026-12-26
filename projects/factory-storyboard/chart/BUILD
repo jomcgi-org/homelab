@@ -30,8 +30,12 @@ py_test(
     srcs = ["scheduled_test.py"],
     data = [
         ":chart",
+        "//projects/factory-storyboard/deploy:application.yaml",
         "@multitool//tools/helm",
     ],
-    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
+    env = {
+        "APPLICATION_YAML": "$(rootpath //projects/factory-storyboard/deploy:application.yaml)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
     deps = ["@pip//pyyaml"],
 )
