@@ -12,3 +12,7 @@ export declare function variantFiles(
   change?: (story: Story) => Story,
   changeGoal?: (goal: Goal) => Goal,
 ): Map<string, string>;
+export declare function overviewFiles(
+  variant: Variant,
+  options?: { count?: number; second?: boolean; narrative?: string[] },
+): Map<string, string>;
