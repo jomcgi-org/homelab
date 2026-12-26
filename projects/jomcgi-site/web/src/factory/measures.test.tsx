@@ -334,16 +334,16 @@ describe("the page of each age of the data", () => {
     async (variant) => {
       const { container, all } = await metrics(variant);
       const sections = [...container.querySelectorAll("section")].filter(
-        (section) => section.querySelector(".metrics-chapter[id]"),
+        (section) => section.querySelector("h2[id]"),
       );
       expect(sections).toHaveLength(3);
       for (const section of sections) {
         expect(section.querySelectorAll("[data-tall]")).toHaveLength(1);
-        expect(section.querySelectorAll(".metrics-comment")).toHaveLength(1);
+        expect(section.querySelectorAll("figure > .comment")).toHaveLength(1);
         // The lead figure comes first, with the comment under its claim.
         const [lead] = section.querySelectorAll("figure");
         expect(lead?.querySelector("[data-tall]")).not.toBeNull();
-        expect(lead?.querySelector(".metrics-comment")).not.toBeNull();
+        expect(lead?.querySelector(".claim + .comment")).not.toBeNull();
       }
       // Seven measures, each with one marked claim and its table.
       expect(all("figure figcaption em")).toHaveLength(7);

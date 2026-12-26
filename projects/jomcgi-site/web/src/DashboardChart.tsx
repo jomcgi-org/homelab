@@ -1,6 +1,5 @@
 import { lazy, Suspense } from "react";
-import { useDraw } from "@homelab/design-system-react";
-import { plotStrokes } from "./chart-draw";
+import { useMarks } from "@homelab/design-system-react";
 import type { PlotForm } from "./DashboardPlot";
 import { LazyBoundary } from "./LazyBoundary";
 import "./dashboard-chart.css";
@@ -58,7 +57,7 @@ export function PlottedChart({
   // the height for that half, and the axis says so.
   const minimum = form === "line" && least >= top / 2 ? top / 2 : 0;
   return (
-    <div className="dashboard-chart" ref={useDraw<HTMLDivElement>(plotStrokes)}>
+    <div className="dashboard-chart" ref={useMarks<HTMLDivElement>()}>
       {!rows && (
         <div
           className="dashboard-chart-plot"
