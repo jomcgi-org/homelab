@@ -1,7 +1,9 @@
 /* The index: a head, then one row for each post. The rows of the package take
- * their form from the width of this part. */
+ * their form from the width of this part. It is narrow, so the summary of a
+ * post stands under its title and not in the small column of a wide row. */
 .blog-index {
   container: page / inline-size;
+  max-width: 44rem;
 }
 .blog-chosen {
   display: flex;
