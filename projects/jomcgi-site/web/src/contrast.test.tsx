@@ -171,8 +171,6 @@ const ROLES: Record<string, Role> = {
   "--color-stars-low": "non-text",
   "--color-stars-mid": "non-text",
   "--color-stars-high": "non-text",
-  "--factory-review": "non-text",
-  "--factory-stopped": "non-text",
   "--dial-connector": "data",
   "--dial-reviewer": "data",
   "--dial-substrate": "data",
