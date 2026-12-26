@@ -583,7 +583,24 @@ test("a chart draws when it gets its first data", async () => {
 const svgOf = (tab) =>
   tab.evaluate(() => document.querySelector(".chart").outerHTML);
 
-test("a touch ends the draw and gets the answer of the Still chart", async () => {
+/** A finger on the page: it goes from place to place, and `null` lifts it. */
+async function fingerOf(tab) {
+  const cdp = await tab.context().newCDPSession(tab);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  return async (...places) => {
+    for (const [i, place] of places.entries()) {
+      const down = i ? "touchMove" : "touchStart";
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: place ? down : "touchEnd",
+        touchPoints: place ? [place] : [],
+      });
+      // The browser gives the moves of a finger to the page once a frame.
+      for (const _ of [1, 2]) await tab.evaluate(() => frame());
+    }
+  };
+}
+
+test("a press ends the draw and gets the answer of the Still chart", async () => {
   const charts = {
     line: HARD["two lines that end together"],
     pairs: HARD["long numbers in pairs"],
@@ -591,9 +608,23 @@ test("a touch ends the draw and gets the answer of the Still chart", async () =>
     panels: HARD["seven panels with long names"],
   };
   const inputs = {
-    tap: async (tab) => {
+    click: async (tab) => {
       const { x, y, width } = await tab.locator(".chart-svg").boundingBox();
       await tab.mouse.click(x + width * 0.7, y + 60);
+    },
+    "tap of a finger": async (tab) => {
+      const { x, y, width } = await tab.locator(".chart-svg").boundingBox();
+      const move = await fingerOf(tab);
+      await move({ x: x + width * 0.7, y: y + 60 }, null);
+    },
+    "sideways drag of a finger": async (tab) => {
+      const { x, y, width } = await tab.locator(".chart-svg").boundingBox();
+      const move = await fingerOf(tab);
+      const places = [0.3, 0.4, 0.5].map((share) => ({
+        x: x + width * share,
+        y: y + 60,
+      }));
+      await move(...places, null);
     },
     key: async (tab) => {
       await tab.locator(".chart-plot").focus();
@@ -618,6 +649,68 @@ test("a touch ends the draw and gets the answer of the Still chart", async () =>
       assert.match(answers[0], /data-scrub/, `${name}, ${input}`);
       assert.equal(answers[1], answers[0], `${name}, ${input}`);
     }
+});
+
+test("a finger that scrolls the page takes no draw away", async () => {
+  const html = plotted(below(HARD["two lines that end together"]));
+  const states = (tab) =>
+    tab.evaluate(() => document.getAnimations().map((each) => each.playState));
+  const from = async (tab, shown) =>
+    tab.evaluate((height) => {
+      const { top } = document.querySelector(".chart").getBoundingClientRect();
+      scrollBy(0, top - innerHeight + height);
+    }, shown);
+  const upBy = (y, ...ways) => ways.map((way) => ({ x: 195, y: y - way }));
+
+  // A draw that waits: 60 px of the chart are in the window.
+  const waits = await openPage(html, { motion: true });
+  await from(waits, 60);
+  await waits.evaluate(() => frame());
+  const before = await states(waits);
+  assert.ok(before.length && before.every((state) => state === "paused"));
+  const at = await waits.evaluate(() => scrollY);
+  const finger = await fingerOf(waits);
+  await finger(...upBy(820, 0, 10, 20, 30, 40), null);
+  assert.ok((await waits.evaluate(() => scrollY)) > at);
+  assert.deepEqual(await states(waits), before);
+  // The next finger brings the chart into the window, and it draws to its end.
+  await waits.evaluate(() => {
+    const ends = document.getAnimations().map(({ finished }) => finished);
+    globalThis.ends = Promise.allSettled(ends);
+  });
+  await finger(...upBy(800, 0, 20, 90, 160, 230, 300), null);
+  // The promise of a draw that a press ends is not fulfilled.
+  const ends = await waits.evaluate(() => globalThis.ends);
+  assert.ok(ends.every(({ status }) => status === "fulfilled"));
+  assert.equal(await waits.locator("[data-scrub]").count(), 0);
+  await waits.context().close();
+
+  // A draw that runs. The page is at its end, so the finger goes down.
+  const runs = await openPage(html, { motion: true, stopped: true });
+  const own = await stopAt(runs, 300);
+  const { y, height } = await runs.locator(".chart-svg").boundingBox();
+  const start = await runs.evaluate(() => scrollY);
+  const other = await fingerOf(runs);
+  await other(...upBy(y + height / 2, 0, -10, -20, -30, -40), null);
+  assert.ok((await runs.evaluate(() => scrollY)) < start);
+  assert.equal(await count(runs), own);
+  assert.equal(await runs.locator("[data-scrub]").count(), 0);
+  await runs.context().close();
+
+  // A tap ends a draw that waits too, at its lift.
+  const taps = await openPage(html, { motion: true });
+  await from(taps, 60);
+  const tap = await fingerOf(taps);
+  await tap(...upBy(820, 0));
+  assert.equal(await count(taps), before.length);
+  await taps.context().close();
+  const lifts = await openPage(html, { motion: true });
+  await from(lifts, 60);
+  await (
+    await fingerOf(lifts)
+  )(...upBy(820, 0), null);
+  assert.equal(await count(lifts), 0);
+  assert.equal(await lifts.locator("[data-scrub]").count(), 1);
 });
 
 test("a mouse that moves gets no answer before the end of the draw", async () => {

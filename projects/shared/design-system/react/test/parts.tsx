@@ -1,5 +1,20 @@
 // The parts of the tests: the plain markup of the kit, and the same as React.
-import { type Fact, Foot, State } from "../src/index.ts";
+import { useLayoutEffect, useRef, useState } from "react";
+import {
+  type Fact,
+  Figure,
+  Foot,
+  Grid,
+  Hero,
+  Mark,
+  Page,
+  Section,
+  State,
+  type Stat,
+  Stats,
+  type Strokes,
+  useDraw,
+} from "../src/index.ts";
 import type { StateKey } from "../src/states.ts";
 
 export const stateMarkup = (key: string, word: string) =>
@@ -38,3 +53,367 @@ export const ReactParts = ({ states }: { states: StateKey[] }) => (
     <Foot facts={FACTS} />
   </>
 );
+
+/** The drawing that the script of the kit made from a table: its form, and the
+ * markup inside `div.chart`. */
+export interface Drawing {
+  type: string;
+  html: string;
+}
+
+/** A table of the kit with its chart form. */
+const table = (
+  attributes: string,
+  heads: string[],
+  rows: [name: string, date: string, ...cells: number[]][],
+) =>
+  `<table class="table" ${attributes}><caption>Runs</caption>` +
+  `<thead><tr><th scope="col">Week</th>${heads.map((head) => `<th scope="col" class="num" data-label="${head}">${head}</th>`).join("")}</tr></thead>` +
+  `<tbody>${rows.map(([name, date, ...cells]) => `<tr data-at="${date}"><th scope="row">${name}</th>${cells.map((cell) => `<td class="num">${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+
+/** The charts of the story, as the tables that the kit draws. */
+export const TABLES = [
+  table(
+    'data-chart="line" data-target="1.5"',
+    ["Rounds"],
+    [
+      ["W47", "2026-11-16", 2.6],
+      ["W48", "2026-11-23", 2.1],
+      ["W49", "2026-11-30", 1.9],
+      ["W50", "2026-12-07", 1.7],
+      ["W51", "2026-12-14", 1.4],
+    ],
+  ),
+  table(
+    'data-chart="bars" data-focal-at="W51"',
+    ["Merged"],
+    [
+      ["W48", "2026-11-23", 96],
+      ["W49", "2026-11-30", 117],
+      ["W50", "2026-12-07", 125],
+      ["W51", "2026-12-14", 148],
+    ],
+  ),
+  table(
+    'data-chart="hbars" data-focal="Lock file" data-unit="h"',
+    ["Hours"],
+    [
+      ["Lock file", "2026-12-14", 6.2],
+      ["Flaky tests", "2026-12-14", 2.1],
+      ["Rebases", "2026-12-14", 0.9],
+    ],
+  ),
+];
+
+const figureMarkup = (claim: string, chart: string, source: string) =>
+  `<figure class="figure"><figcaption class="claim">${claim}</figcaption>${chart}<p class="source">${source}</p></figure>`;
+
+/** A story page of the kit. `charts` are the tables, or what the kit made of
+ * them. */
+export const storyMarkup = (charts: string[]) =>
+  '<div class="page" data-motion="plotted">' +
+  '<header class="hero"><p class="kicker"><span class="kicker-name">Weekly report</span>' +
+  '<span class="kicker-rev">rev <time datetime="2026-12-22">22 Dec</time></span></p>' +
+  "<h1><em>148 runs</em> merged; review rounds fell to <em>1.4 per run</em></h1>" +
+  '<p class="lede">Review met its target for the first time in five weeks.</p>' +
+  '<dl class="meta"><div><dt>Period</dt><dd>14–20 Dec 2026</dd></div>' +
+  '<div><dt>State</dt><dd><span class="state" data-state="shipped">Shipped</span></dd></div></dl></header>' +
+  '<section class="section" id="numbers"><div class="section-head"><h2>By the numbers</h2><span class="head-fact">against last week</span></div>' +
+  '<div class="section-body"><dl class="stats">' +
+  '<div class="stat lead"><dt>Runs merged</dt><dd class="value">148</dd><dd class="delta">+23 on last week</dd></div>' +
+  '<div class="stat"><dt>Median review rounds</dt><dd class="value">1.4</dd><dd class="delta">−0.3, better</dd></div>' +
+  '<div class="stat"><dt>Queue ejections</dt><dd class="value">19</dd></div></dl>' +
+  figureMarkup(
+    "Review rounds fell <em>under the 1.5 target</em> in week 51",
+    charts[0] ?? "",
+    'Source: <a href="#runs">the list of runs</a> · Median review rounds · Weeks 47–51, 2026',
+  ) +
+  '</div></section><section class="section"><div class="section-head"><h2>Merges and the queue</h2></div>' +
+  '<div class="section-body"><div class="grid two">' +
+  figureMarkup(
+    "<em>148 runs</em> merged in week 51, the most of the four weeks in this report",
+    charts[1] ?? "",
+    "Source: the list of runs · Merged runs · 2026",
+  ) +
+  figureMarkup(
+    "One lock file cost <em>6.2 of 9.2 hours</em>",
+    charts[2] ?? "",
+    "Source: the list of runs · Hours lost · 2026",
+  ) +
+  `</div><p>The lock file has its own build now.</p></div></section>${FOOT_MARKUP}</div>`;
+
+/** A chart of the kit in a React page: the marks, and no script of the kit. */
+export const KitChart = ({ type, html }: Drawing) => (
+  <div
+    className="chart"
+    data-type={type}
+    dangerouslySetInnerHTML={{ __html: html }}
+  />
+);
+
+/** The same page as React. */
+export const Story = ({
+  charts,
+  sheet,
+}: {
+  charts: Drawing[];
+  sheet?: string;
+}) => {
+  const [line, columns, ranked] = charts.map((chart, i) => (
+    <KitChart key={i} {...chart} />
+  ));
+  return (
+    <Page motion="plotted" sheet={sheet}>
+      <Hero
+        kicker={{
+          name: "Weekly report",
+          note: (
+            <>
+              rev <time dateTime="2026-12-22">22 Dec</time>
+            </>
+          ),
+        }}
+        title={
+          <>
+            <Mark>148 runs</Mark> merged; review rounds fell to{" "}
+            <Mark>1.4 per run</Mark>
+          </>
+        }
+        lede="Review met its target for the first time in five weeks."
+        facts={[
+          { name: "Period", value: "14–20 Dec 2026" },
+          { name: "State", value: <State state="shipped" /> },
+        ]}
+      />
+      <Section title="By the numbers" fact="against last week" id="numbers">
+        <Stats
+          numbers={[
+            {
+              name: "Runs merged",
+              value: "148",
+              delta: "+23 on last week",
+              lead: true,
+            },
+            {
+              name: "Median review rounds",
+              value: "1.4",
+              delta: "−0.3, better",
+            },
+            { name: "Queue ejections", value: "19" },
+          ]}
+        />
+        <Figure
+          claim={
+            <>
+              Review rounds fell <Mark>under the 1.5 target</Mark> in week 51
+            </>
+          }
+          source={
+            <>
+              Source: <a href="#runs">the list of runs</a> · Median review
+              rounds · Weeks 47–51, 2026
+            </>
+          }
+        >
+          {line}
+        </Figure>
+      </Section>
+      <Section title="Merges and the queue">
+        <Grid>
+          <Figure
+            claim={
+              <>
+                <Mark>148 runs</Mark> merged in week 51, the most of the four
+                weeks in this report
+              </>
+            }
+            source="Source: the list of runs · Merged runs · 2026"
+          >
+            {columns}
+          </Figure>
+          <Figure
+            claim={
+              <>
+                One lock file cost <Mark>6.2 of 9.2 hours</Mark>
+              </>
+            }
+            source="Source: the list of runs · Hours lost · 2026"
+          >
+            {ranked}
+          </Figure>
+        </Grid>
+        <p>The lock file has its own build now.</p>
+      </Section>
+      <Foot facts={FACTS} />
+    </Page>
+  );
+};
+
+/** One figure of a page, for the tests of the draw. */
+export interface SceneProps {
+  level?: "quiet" | "plotted";
+  /** The figure starts under the first screen. */
+  below?: boolean;
+  /** A chart of the kit. With `false` its figure is not there yet. */
+  chart?: Drawing | false;
+  /** Shows a chart of the app that has its own strokes. */
+  own?: boolean;
+  /** The values of the key numbers. */
+  values?: readonly [string, string, string?, string?];
+  /** The paragraphs of the first section. */
+  words?: string[];
+  onPress?: () => void;
+}
+
+const ownStrokes: Strokes = (part, { out }) =>
+  [...part.children].map((mark, i) => ({
+    mark,
+    frames: { opacity: [0, 1] },
+    time: 300,
+    delay: i * 100,
+    easing: out,
+  }));
+function OwnChart() {
+  const ref = useDraw<HTMLUListElement>(ownStrokes);
+  return (
+    <ul className="own" ref={ref}>
+      <li>One</li>
+      <li>Two</li>
+    </ul>
+  );
+}
+
+const statOf = (value: string, i: number): Stat => ({
+  name: `Number ${i + 1}`,
+  value,
+});
+
+export const Scene = ({
+  level,
+  below,
+  chart,
+  own,
+  values,
+  words,
+  onPress,
+}: SceneProps) => {
+  const text = {
+    claim: (
+      <>
+        The number is <Mark>12</Mark>
+      </>
+    ),
+    source: "Source: planted",
+  };
+  return (
+    <Page motion={level}>
+      {words && (
+        <Section title="Words">
+          {words.map((each) => (
+            <p key={each}>{each}</p>
+          ))}
+        </Section>
+      )}
+      {below && <div className="room" />}
+      {values && (
+        <Stats
+          numbers={[
+            statOf(values[0], 0),
+            statOf(values[1], 1),
+            values[2] === undefined ? undefined : statOf(values[2], 2),
+            values[3] === undefined ? undefined : statOf(values[3], 3),
+          ]}
+        />
+      )}
+      {own ? (
+        <Figure {...text} chart={<OwnChart />} />
+      ) : (
+        chart !== false && (
+          <div onPointerDown={onPress}>
+            <Figure {...text}>{chart && <KitChart {...chart} />}</Figure>
+          </div>
+        )
+      )}
+      <div className="room" />
+    </Page>
+  );
+};
+
+/** A chart that an app draws, as wide as its place: the drawing has a width in
+ * px, as in a chart library that measures its parent. */
+export function AppChart({ height }: { height: number }) {
+  const place = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const parent = place.current;
+    if (!parent) return;
+    const eye = new ResizeObserver(() => setWidth(parent.clientWidth));
+    eye.observe(parent);
+    setWidth(parent.clientWidth);
+    return () => eye.disconnect();
+  }, []);
+  return (
+    <div ref={place}>
+      <AppDrawing width={width} height={height} />
+    </div>
+  );
+}
+export const AppDrawing = ({ width = 0, height = 0 }) => (
+  <svg width={width} height={height} display="block" fill="currentColor">
+    {[0.4, 0.7, 1].map((share, i) => (
+      <rect
+        key={share}
+        x={(i * width) / 3}
+        y={height * (1 - share)}
+        width={width / 4}
+        height={height * share}
+      />
+    ))}
+  </svg>
+);
+
+const PAIR = [
+  {
+    claim: "Half of the runs merge in a day, and the longest one needs a week",
+    source: "Source: planted · Hours · 2026",
+    height: 220,
+  },
+  {
+    claim: "Three runs failed",
+    source: "Source: planted · Runs that failed, of the 148 that ended · 2026",
+    height: 140,
+  },
+];
+/** Two figures side by side, each with a chart of the app. */
+export const Pair = ({ framed = true }: { framed?: boolean }) => (
+  <Page>
+    <Section title="Two charts of the app">
+      <Grid>
+        {PAIR.map(({ height, ...text }) =>
+          framed ? (
+            <Figure
+              key={height}
+              {...text}
+              chart={<AppChart height={height} />}
+            />
+          ) : (
+            <Figure key={height} {...text}>
+              <AppChart height={height} />
+            </Figure>
+          ),
+        )}
+      </Grid>
+    </Section>
+  </Page>
+);
+/** The same in the plain markup of the kit. `drawings` are the charts. */
+export const pairMarkup = (drawings: string[]) =>
+  '<div class="page"><section class="section"><div class="section-head"><h2>Two charts of the app</h2></div>' +
+  `<div class="section-body"><div class="grid two">${PAIR.map(
+    ({ claim, source }, i) =>
+      figureMarkup(
+        claim,
+        `<div class="chart"><div class="chart-plot">${drawings[i] ?? ""}</div></div>`,
+        source,
+      ),
+  ).join("")}</div></div></section></div>`;

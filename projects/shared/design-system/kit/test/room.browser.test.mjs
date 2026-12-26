@@ -190,3 +190,21 @@ test("Table: a sentence takes the full line of its record", async () => {
     await tab.context().close();
   }
 });
+
+test("Figure: a drawing in a pair does not make its column wider", async () => {
+  const figure = `<figure class="figure"><figcaption class="claim">A claim</figcaption>
+    <div class="chart"><div class="chart-plot"><svg width="900" height="80"></svg></div></div>
+    <p class="source">Source: planted</p></figure>`;
+  const tab = await openPage(
+    page(`<div class="grid two">${figure}${figure}</div>`),
+    { width: 1000 },
+  );
+  const widths = await tab.evaluate(() =>
+    [".figure", ".chart"].map(
+      (part) => document.querySelector(part).getBoundingClientRect().width,
+    ),
+  );
+  const [figures, charts] = widths;
+  assert.ok(figures < 500, `${figures}`);
+  assert.equal(charts, figures);
+});

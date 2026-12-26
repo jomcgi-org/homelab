@@ -168,6 +168,15 @@
     margin: 0;
     text-wrap: balance;
   }
+  :where(.section-head :is(h2, .head-fact) a) {
+    color: inherit;
+    text-decoration-line: underline;
+    text-underline-offset: 3px;
+  }
+  :where(.section-head :is(h2, .head-fact) a:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
   :where(.section-body > :is(p, ul, ol):not([class])) {
     box-sizing: border-box;
     margin: 0;
@@ -628,12 +637,12 @@
     margin: 0;
     text-wrap: pretty;
   }
-  :where(.source a) {
+  :where(.claim a, .source a) {
     color: inherit;
     text-decoration-line: underline;
     text-underline-offset: 3px;
   }
-  :where(.source a:focus-visible) {
+  :where(.claim a:focus-visible, .source a:focus-visible) {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
@@ -693,7 +702,7 @@
     .grid.two > .figure:has(> .chart) {
       display: grid;
       grid-row: span 3;
-      grid-template-rows: subgrid;
+      grid-template: subgrid / minmax(0, 1fr);
       align-items: start;
     }
     .grid.two .claim {
@@ -701,10 +710,12 @@
     }
     .grid.two > .figure > .chart {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       align-self: stretch;
     }
     .grid.two .chart-plot {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       align-content: center;
     }
   }
