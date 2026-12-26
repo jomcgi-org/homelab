@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { check } from "./verify-rollout.mjs";
+import { check, mirrorAge } from "./verify-rollout.mjs";
 
 const url = "https://storyboard.test/data/factory/manifest.json";
 const load = async (path) =>
@@ -101,11 +101,11 @@ test("checks the age only when the host has a limit", async (t) => {
   t.mock.timers.enable({ apis: ["Date"] });
   const at = (minutes) =>
     t.mock.timers.setTime(Date.parse(manifest.generatedAt) + minutes * minute);
-  at(7);
-  await check(url, 7 * minute);
-  for (const minutes of [8, -1]) {
+  at(25 * 60);
+  await check(url, mirrorAge);
+  for (const minutes of [25 * 60 + 1, -1]) {
     at(minutes);
-    await assert.rejects(check(url, 7 * minute), /manifest generated at/);
+    await assert.rejects(check(url, mirrorAge), /manifest generated at/);
     await check(url);
   }
 });
