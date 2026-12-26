@@ -582,6 +582,16 @@ before the join: the patch id of the whole diff is equal, and the tree is
 the tree of the plain replay. Hosted tests of the site and of the design
 system before the replay: 63 of 63 pass.
 
+The check of that head ended green at 09:34 UTC. Two independent reviews
+then read it, and both say that it can land: no blocking fault, three
+faults to repair soon and fifteen smaller points. A drag on a chart that is
+taken back in one frame can leave a held square that the page no longer
+counts as held. A cancelled slide of a finger on the unit plot holds a
+square that the reader did not choose. A press of a mouse stops the move to
+the answer, and nothing starts it again: this is the probable cause of the
+fault at 1360 px. The repairs are S65. #11028 went into the merge queue
+alone at 09:53 UTC.
+
 #### S35. Say the age of the Factory data
 - **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
 - **Goal:** A reader knows to which day the data goes, on `jomcgi.dev` too.
@@ -691,6 +701,17 @@ system before the replay: 63 of 63 pass.
 - **Depends on:** S40 to S42. It keeps away from the lines of #11028. **Size:** small. **Live change:** words of two Factory pages. **Gated:** none.
 - **Tracker:** HOME-2739.
 - **Built:** #11032, one commit on the branch `t3/site-pace-events`. The event list is `pace-events.ts`. On the data of today the Overview says "2 issues merged in the week of 14 Dec" and "That week misses work: Factory v2 replaced the first version on 15 Dec." From the week of 28 December it says "The week before counts 2 and misses work", with the same cause. Metrics says the same and makes no comparison. Both captions end with "The week of 14 Dec misses work: most of its pull requests did not name the issue that they close". Hosted tests of the site: 47 of 47 pass. The comparison forms that a test held for a week after 14 December are held for weeks with no event in the new test file.
+- **Landed:** #11032 on 2026-12-26 at 09:26 UTC. Its first check lost its runner, because the CI runner pods were replaced at about 09:03 UTC. No test failed, and the second run passed.
+- **Live:** `next.jomcgi.dev` since 09:37 UTC. The scripts of `/factory` and of `/factory/metrics` hold both sentences, and a picture of the Overview at 390 px shows them under The pace.
+
+#### S65. Repair the findings of the review of the answers
+- **Problem:** Two reviews of #11028 found three faults to repair soon and some smaller ones. The text of #11028 has the list.
+- **Goal:** The one answer of a page holds through a cancel, a late peek and a stopped move.
+- **Changes:** In the package: the answer before a drag comes back after a cancel in the same frame; a cancelled slide on the unit plot gives back the answer before it; only a finger or a pen stops the move to the answer, and a press in the part starts it again; a late peek does not take a hold; the row of links keeps its place at new data. In the site: a text that is cut at its limit gives no shorter key; the merged dot of the burn-up is over the scope dot; a test holds the series of a burn-up mark to its value; three sentences and two comments are exact. No kit source changes.
+- **Done when:** each of the three faults has a test that fails before its repair; no assertion of a strict test is removed or loosened.
+- **Depends on:** #11028. **Size:** small. **Live change:** the Factory pages in rare cases. **Gated:** none.
+- **Tracker:** HOME-2743. The builder of the unit plot started on 2026-12-26 at about 09:52 UTC, on the head of #11028.
+- **Accepted as limits:** the live region is in `body`, so a chart in a modal dialog would not be spoken, and no page has such a chart; the mark "12 of 40 linked" can break its line on a phone of 320 px, and its repair is in a kit source, so it waits for a later change of the kit.
 
 ### Track H: the fit of the other pages of jomcgi.dev
 
@@ -732,7 +753,7 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** A hook in the package, such as `useFigures(ref)`. It finds `figure.figure` and the marks with `data-mark` and `data-index`. It uses the same code as `Figure`.
 - **Done when:** a page of ready HTML and the same page in React have equal pictures; each figure draws once; with less motion nothing moves; one answer is open at a time; no inline style.
 - **Depends on:** S43 (#11028), S47. **Size:** medium. **Gated:** none.
-- **Tracker:** HOME-2742. It starts after the reviews of #11028, so that the builder of the answers is free for their findings.
+- **Tracker:** HOME-2742. The repairs of the reviews of #11028 went to the builder of the unit plot (S65), so the builder of the answers is free. This entry starts on the head of the callout branch (S06) when a running builder ends, to keep the load on CI down.
 
 #### S52. Tell /homelab as a story
 - **Problem:** The page is seven lists. No sentence says why a reader should care, and three paths look like three rows of buttons.
