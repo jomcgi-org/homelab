@@ -724,10 +724,11 @@ alone at 09:53 UTC and merged at 10:22 UTC. `next.jomcgi.dev` had it at
 - **Done when:** a story with an unknown field does not reach the bucket, with a test; a site build whose schema rejects the newest story keeps its last good story, with a test; the rollback rule of S37 goes.
 - **Depends on:** nothing. It lands before the publisher writes a new field (P18 of the story source). **Size:** two small. **Gated:** none. The publisher is a publication boundary, so an independent review reads that part.
 - **Tracker:** HOME-2714. A builder started on 2026-12-26 at 13:55 UTC, on two branches from `main`: `t3/site-keep-last-story` and `t3/story-schema-check`.
-- **Built:** two pull requests, both drafts since 15:00 UTC on 2026-12-26. #11059 is the copy job part (hosted tests 48 of 48). The job reads the Factory data that the site of its own stage serves, because the mirror keeps old objects for about a day only. That adds one egress rule: the two jobs reach the site of their own stage on port 443. A table of six cases in the README of the site says what a release gets, and a test holds each row. #11060 is the publisher part (hosted tests 20 of 20): a checker of its own in the standard library, held to the reader by 40 shared cases and compared with the library of the tests on 13,786 changed fixtures. The check of each passed, and an independent security review of each runs since 15:32 UTC.
+- **Built:** two pull requests, both drafts since 15:00 UTC on 2026-12-26. #11059 is the copy job part (hosted tests 48 of 48). The job reads the Factory data that the site of its own stage serves, because the mirror keeps old objects for about a day only. That adds one egress rule: the two jobs reach the site of their own stage on port 443. A table in the README of the site says what a release gets, and a test holds each row. #11060 is the publisher part (hosted tests 20 of 20): a checker of its own in the standard library, held to the reader by 40 shared cases and compared with the library of the tests on 13,786 changed fixtures. The check of each passed, and an independent security review read each first commit. Each branch then got one repair commit: the copy job got the three rules after the review (below), and the publisher check got a stricter rule for a pattern of the schema and one message for each fault of the schema file. The check of each new head passed, and a second review of both repairs runs since 15:58 UTC.
 - **The data of today fits:** on 2026-12-26 the reader and the new checker both accept the manifest and each of the 2,632 objects that `next.jomcgi.dev` serves (one story, one goal, 1,518 issues, 1,112 sessions). So neither check stops a run at its rollout.
 - **Rulings:** the Factory snapshot is one set: if one object fails the check of the copy job, the release keeps the snapshot that the site has, and Stars and Hikes still refresh. The run then ends with a failed exit state, so that a person sees it, and no alert rule changes. The publisher checks only an object that the cycle would write. A failed check writes no object and no manifest, and its log line has no value of an object. The site chart of the second promotion should have the copy job part, so that P18 can follow that promotion.
-- **Rulings after the first build (2026-12-26):** a sync never fails for data that does not fit, because a failed sync stops the edge Job and the site check, and Argo CD starts it again with a new deploy. Only a refresh ends with the failed state, and it has no second try in its slot. A kept story never outlives a withdrawal: the job keeps a story only when each name of its manifest is in the new manifest too, so the withdrawal steps of the publisher stay true. A kept story is at most 24 hours old, because a text can change inside an object that keeps its name. The image of the publisher gets no new package, because the publisher holds credentials: it gets a small checker of its own, which tests hold to the reader of the site and compare with the library of the tests.
+- **Rulings after the first build (2026-12-26):** a sync never fails for data that does not fit, because a failed sync stops the edge Job and the site check, and Argo CD starts it again with a new deploy. Only a refresh ends with the failed state, and it has no second try in its slot. A kept story never outlives a withdrawal: the job keeps a story only when each name of its manifest is in the new manifest too, so the withdrawal steps of the publisher stay true. A run keeps a story only while it is 23 hours old or less, because a text can change inside an object that keeps its name. With a refresh each 30 minutes, a kept story then leaves the site about 24 hours after its `generatedAt`. The image of the publisher gets no new package, because the publisher holds credentials: it gets a small checker of its own, which tests hold to the reader of the site and compare with the library of the tests.
+- **Rulings after the review (2026-12-26):** when the job cannot read the manifest of the site, it copies the new set in a sync and in a refresh, so a withdrawal never waits for that read. A story that is dated more than 5 minutes after the run is not kept. A refresh that cannot read an object of a story that it can keep still fails before its deploy, and its log line about the misfit comes first. The publisher check keeps the form that refuses: one misfit stops the cycle, as a finding of the secret scan does. A withdrawal by label then waits as with each failed cycle, so the README tells an operator to lower the chart pin first.
 
 #### S45. Keep the class names of the site apart from the kit
 - **Problem:** The Factory pages load all of `parts.css` of the React package. It has 4 class names on `main` and 83 at the head of the kit line. Three names of the site are also names of the kit: `lead`, `section-head` and `chart`. With the 83 names, each section head of the Overview gets a grey line, and no site test fails.
@@ -1508,12 +1509,29 @@ changes nothing of what a member can see.
 6. **Members and the admin keep one shared limit of questions.**
 
 **The entries.** One builder did S66 to S68 in one pull request: #11061, a
-draft since 15:31 UTC on 2026-12-26, with three commits on the branch
+draft since 15:31 UTC on 2026-12-26, on the branch
 `t3/viewer-true-and-readable`. Its hosted tests pass, and a new test opens the
 real viewer program in a browser with an invented store. The delivery owner
 read each file of the change: no route, API answer, header, policy or member
-scope changes, and a member page shows fewer fields than before. S69 has its
-own builder since 15:34 UTC.
+scope changes. Its check passed, and an independent security review said that
+it can land. The review found three values that a member page showed for the
+first time, each one already in the API answer of that member. The day of
+storing is now for the admin view only. The names of the open channels in the
+channel choice and the number of open channels stay: they are facts of the
+scope, and no memory. The builder added a fourth commit with six repairs
+after the review, and its hosted tests pass: a true line for a name with no id
+in the admin view, a new try that sends a question only from the question
+tool, the day of storing, one more sentence for a server with more channels
+than the page reads, a longer time limit for a question, and exact words about
+the reasons.
+
+S69 is built: #11062, a draft since 15:58 UTC, with two commits on the branch
+`t3/kit-block-strict-policy`. The word `mark-files` in the marker of a block
+gives each mark that the block reads as a file beside the style. A `.js` file
+with a marker in its first line gets the named scripts of the kit, with the
+text of the built `kit.js`. The built kit is equal byte for byte, and no
+present reader changes. A test page with the policy of the viewer holds the
+folds, a failed part, rows that come late and the tabs.
 
 | Entry | Work | Size |
 | --- | --- | --- |
