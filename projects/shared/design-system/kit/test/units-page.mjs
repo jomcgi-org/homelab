@@ -97,10 +97,20 @@ const figureOf = (items, chart, attributes = "") =>
 
 /** The figure as a script draws it in a plot of `width` px. `at` is the square
  * of a peek, or of a hold with `held`. `only` is the state that a press on the
- * key picked. */
+ * key picked. `links` has the places of the linked items of `at`: an empty list
+ * keeps the room of their row. */
 export function drawnUnits(
   items,
-  { width = 350, most = 260, at = -1, held = false, only, open, dense } = {},
+  {
+    width = 350,
+    most = 260,
+    at = -1,
+    held = false,
+    only,
+    open,
+    dense,
+    links,
+  } = {},
 ) {
   const { pitch, rows, scrolls } = unitGrid(items.length, width, most);
   const last = items.length - 1;
@@ -112,20 +122,55 @@ export function drawnUnits(
       `<path class="unit" data-state="${state}"${only && only !== state ? ' data-off="true"' : ""} d="${items.map((item, i) => (item.state === state ? square(i) : "")).join("")}"></path>`,
   ).join("");
   const item = items[at];
-  const front = item
-    ? `<path class="unit-now" d="${square(at, -4, pitch + 7)}"></path>${held ? `<path class="unit-ring" d="${square(at, -1.5, pitch + 2)}"></path>` : ""}<path class="unit" data-state="${item.state}" d="${square(at)}"></path>`
+  const byPlace = (a, b) => a - b;
+  // The 12 nearest links, in the order of the list.
+  const near = [...(links ?? [])]
+    .sort((a, b) => Math.abs(a - at) - Math.abs(b - at) || a - b)
+    .slice(0, 12)
+    .sort(byPlace);
+  const middle = (i) =>
+    `${Math.floor(i / rows) * pitch + (pitch - 1) / 2} ${(i % rows) * pitch + (pitch - 1) / 2}`;
+  const lines = near.length
+    ? `<g class="chart-lines"${held ? ' data-held="true"' : ""}>${near.map((i) => `<path class="unit-line" pathLength="1" d="M${middle(at)}L${middle(i)}"></path>`).join("")}</g>`
     : "";
+  const thread = [at, ...near];
+  const rings = held ? thread : near;
+  const own = [...new Set(thread.map((i) => items[i]?.state))].map(
+    (state) =>
+      `<path class="unit" data-state="${state}" d="${thread
+        .filter((i) => items[i]?.state === state)
+        .map((i) => square(i))
+        .join("")}"></path>`,
+  );
+  const front = item
+    ? `<path class="unit-now" d="${square(at, -4, pitch + 7)}"></path>${rings.length ? `<path class="unit-ring" d="${rings.map((i) => square(i, -1.5, pitch + 2)).join("")}"></path>` : ""}${own.join("")}`
+    : "";
+  const row = near.length
+    ? `<div class="unit-links" role="group" aria-label="Linked issues">${thread
+        .sort(byPlace)
+        .map((i) =>
+          i === at
+            ? `<span class="unit-mark" data-state="${items[i].state}" aria-hidden="true"></span>`
+            : `<button type="button" class="unit-mark" data-state="${items[i].state}" aria-label="${items[i].id}, ${nameOf(items[i].state)}">${items[i].id}</button>`,
+        )
+        .join("")}</div>`
+    : "";
+  const count = links?.length ?? 0;
+  const more =
+    count > near.length
+      ? ` <span>${near.length} of ${count} linked</span>`
+      : "";
   const [wide, high] = scrolls
     ? [columns * pitch + 4, rows * pitch - 1]
     : [width, rows * pitch + 20];
   const ends = `<g class="chart-text"><text class="unit-end" x="0" y="${high - 21}" dy="1rem">${items[0].id}</text><text class="unit-end" x="${columns * pitch - 1}" y="${high - 21}" dy="1rem" text-anchor="end">${items[last].id}</text></g>`;
-  const drawing = `<svg class="chart-svg" width="${wide}" height="${high}" viewBox="0 0 ${wide} ${high}" aria-hidden="true"><g class="chart-marks">${marks}</g><g class="chart-front">${front}</g>${scrolls ? "" : ends}</svg>`;
+  const drawing = `<svg class="chart-svg" width="${wide}" height="${high}" viewBox="0 0 ${wide} ${high}" aria-hidden="true"><g class="chart-marks"${held && near.length ? ' data-thread="true"' : ""}>${marks}</g>${lines}<g class="chart-front">${front}</g>${scrolls ? "" : ends}</svg>`;
   const first = Math.max(0, columns - Math.floor((width - 4) / pitch)) * rows;
   const plot = scrolls
     ? `<div class="unit-view" tabindex="-1">${drawing}</div><div class="unit-row"><button type="button" class="btn">Older</button><span>${items[first].id}</span><span>${items[last].id}</span><button type="button" class="btn" disabled="">Newer</button></div>`
     : drawing;
   const answer = item
-    ? `<p class="unit-mark" data-state="${item.state}"><b>${nameOf(item.state)}</b> <code>${item.id}</code></p><p class="unit-title">${item.title}</p>${item.facts.length ? `<p class="unit-facts">${item.facts.join("\n")}</p>` : ""}<a class="btn" href="${item.href}">Open ${item.id}</a>${held ? '<button type="button" class="unit-clear" aria-label="Clear the selection"></button>' : ""}`
+    ? `<p class="unit-mark" data-state="${item.state}"><b>${nameOf(item.state)}</b> <code>${item.id}</code>${more}</p><p class="unit-title">${item.title}</p>${item.facts.length ? `<p class="unit-facts">${item.facts.join("\n")}</p>` : ""}<a class="btn" href="${item.href}">Open ${item.id}</a>${row}${held ? '<button type="button" class="unit-clear" aria-label="Clear the selection"></button>' : ""}`
     : "<p>Touch a square to read its issue.</p>";
   const said =
     item && held
@@ -138,10 +183,18 @@ export function drawnUnits(
         `<button type="button" class="unit-mark" data-state="${state}" aria-pressed="${state === only}"><b>${countOf(items, state)}</b> <span>${name}</span></button>`,
     ).join(
       "",
-    )}</div><div class="chart-plot" tabindex="0" role="group" aria-labelledby="claim">${plot}</div><div class="unit-answer">${answer}</div><div class="chart-table">${tableOf(items)}</div><p class="chart-status" role="status">${said}</p></div>`,
+    )}</div><div class="chart-plot" tabindex="0" role="group" aria-labelledby="claim">${plot}</div><div class="unit-answer"${links ? ' data-linked="true"' : ""}>${answer}</div><div class="chart-table">${tableOf(items)}</div><p class="chart-status" role="status">${said}</p>${links ? `<p class="chart-status" role="status">${held && count ? `${count} linked ${count === 1 ? "issue" : "issues"}` : ""}</p>` : ""}</div>`,
     `${open ? ' data-units="open"' : ""}${dense ? ' data-density="dense"' : ""}`,
   );
 }
+
+/** The places of `count` linked items of the item `at`, on both sides of it and
+ * in more than one state. */
+export const linksOf = (items, at, count) =>
+  Array.from({ length: count }, (_, i) => {
+    const far = (i + 1) * 13 + ((i * 7) % 11);
+    return (at + (i % 3 ? -far : far) + items.length) % items.length;
+  });
 
 /** A page with figures. No script of the kit draws a unit plot. */
 export const unitsPage = (...figures) =>
