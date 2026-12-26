@@ -248,6 +248,10 @@
   :where(.kicker, .lede, .meta dd) {
     text-wrap: pretty;
   }
+  :where(.hero h1 em) {
+    font-style: normal;
+    font-weight: 600;
+  }
   :where(.hero a) {
     color: inherit;
     text-decoration-line: underline;
@@ -616,6 +620,10 @@
   :where(.claim) {
     box-sizing: border-box;
   }
+  :where(.claim em) {
+    font-style: normal;
+    font-weight: 600;
+  }
   :where(.source) {
     margin: 0;
     text-wrap: pretty;
@@ -638,6 +646,27 @@
     font-weight: 600;
     line-height: 1.35;
     text-wrap: balance;
+  }
+  .claim em {
+    --stroke: light-dark(
+      color-mix(in oklab, var(--focal) 24%, var(--surface)),
+      color-mix(in oklab, var(--focal) 30%, var(--surface))
+    );
+    margin-inline: -0.12em;
+    padding-inline: 0.12em;
+    background: linear-gradient(
+      to top,
+      transparent 0.165em,
+      var(--stroke) 0.165em 0.585em,
+      transparent 0.585em
+    );
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  @media (forced-colors: active) {
+    .claim em {
+      background: none;
+    }
   }
   .claim + * {
     margin-top: calc(var(--u) * 4);
@@ -1233,6 +1262,27 @@
   .hero h1 {
     grid-area: 2 / 1;
     margin-block: calc(var(--u) * 5) calc(var(--u) * 4);
+  }
+  .hero h1 em {
+    --stroke: light-dark(
+      color-mix(in oklab, var(--focal) 24%, var(--surface)),
+      color-mix(in oklab, var(--focal) 30%, var(--surface))
+    );
+    margin-inline: -0.12em;
+    padding-inline: 0.12em;
+    background: linear-gradient(
+      to top,
+      transparent 0.1em,
+      var(--stroke) 0.1em 0.52em,
+      transparent 0.52em
+    );
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  @media (forced-colors: active) {
+    .hero h1 em {
+      background: none;
+    }
   }
   .lede {
     grid-area: 3 / 1;

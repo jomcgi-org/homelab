@@ -1,13 +1,18 @@
 /* Figure: figure.figure > figcaption.claim, a chart, p.source. The claim is the
-   finding in 8 to 14 words, with its numbers. The source line holds the
-   source, the metric, the units and the dates. Two figures side by side on a
-   wide page: div.grid.two > figure.figure. */
+   finding in 8 to 14 words, with its numbers. An em in it holds the key
+   numbers. The source line holds the source, the metric, the units and the
+   dates. Two figures side by side on a wide page: div.grid.two >
+   figure.figure. */
 /* The look that a page with base.css gives these elements too. */
 :where(.figure) {
   overflow-wrap: break-word;
 }
 :where(.claim) {
   box-sizing: border-box;
+}
+:where(.claim em) {
+  font-style: normal;
+  font-weight: 600;
 }
 :where(.source) {
   margin: 0;
@@ -32,6 +37,30 @@
   font-weight: 600;
   line-height: 1.35;
   text-wrap: balance;
+}
+/* em holds the key numbers of the claim. The marker under them is that of the
+   title (grammar/hero.css). The text font has 0.065em more under its baseline
+   than the title font, so the stops are that much higher. */
+.claim em {
+  --stroke: light-dark(
+    color-mix(in oklab, var(--focal) 24%, var(--surface)),
+    color-mix(in oklab, var(--focal) 30%, var(--surface))
+  );
+  margin-inline: -0.12em;
+  padding-inline: 0.12em;
+  background: linear-gradient(
+    to top,
+    transparent 0.165em,
+    var(--stroke) 0.165em 0.585em,
+    transparent 0.585em
+  );
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+@media (forced-colors: active) {
+  .claim em {
+    background: none;
+  }
 }
 .claim + * {
   margin-top: calc(var(--u) * 4);

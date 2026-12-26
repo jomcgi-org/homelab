@@ -28,6 +28,7 @@ The first phone screen, 390 px wide, shows:
 
 Rules:
 - The h1 is a claim with its numbers, such as "148 PRs merged; review rounds fell to 1.4 per PR". It is not a topic. The lede says in one or two sentences why it matters.
+- Put the key numbers of the h1 and of each figure claim in em, one or two phrases of a few words each, and the kit draws the marker under them.
 - One idea for each section. A section has an h2 of two to six words.
 - Delete each block that the content does not need. Leave no sample text.
 - A number that matters is a stat (two to four in a page), a chart, or a cell of a table. Do not put a row of numbers in a paragraph.
