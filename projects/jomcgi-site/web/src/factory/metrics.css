@@ -34,10 +34,8 @@
   line-height: 1.6;
 }
 
-/* The name of a chapter takes the focus after a jump to it. */
-.factory .metrics .metrics-chapter {
-  display: inline-block;
-  outline: none;
+/* On a phone a bar of the site covers the top of the window after a jump. */
+.factory .metrics h2[id] {
   scroll-margin-top: 5rem;
 }
 /* The key numbers follow the claim of the page. */
@@ -49,14 +47,6 @@
   display: inline-block;
   margin: -12px -7px;
   padding: 12px 7px;
-}
-/* The line of comment of a chapter, under the claim that it is about. */
-.factory .metrics .metrics-comment {
-  display: block;
-  margin-top: 0.5rem;
-  font: italic 400 1rem/1.45 var(--font-family-heading);
-  color: var(--color-text-secondary);
-  text-wrap: pretty;
 }
 /* A measure without data says so, and takes no room from the others. */
 .factory .metrics .metrics-none {

@@ -24,8 +24,9 @@ const textWidth = (text: string) =>
   [...text].reduce((sum, char) => sum + (otherWidths[char] ?? digitWidth), 0);
 
 /** The values that have room, from the last column back, so the newest value
- * always shows. The value of the claim comes first when there is one. Each value takes the room of the widest one, so the values
- * that are left out have a regular rhythm. */
+ * always shows. The value of the claim comes first when there is one. Each
+ * value takes the room of the widest one, so the values that are left out have
+ * a regular rhythm. */
 function fitValues<Value extends { x: number; text: string; focal?: boolean }>(
   values: readonly Value[],
   width: number,
@@ -98,6 +99,7 @@ function CapValues({
           x={x}
           y={y}
           textAnchor="middle"
+          data-mark="value"
           data-index={slot}
           data-role={focal ? "focal" : undefined}
         >
