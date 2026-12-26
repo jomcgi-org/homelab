@@ -147,7 +147,7 @@
               (active?.type === "summary" && edge.kind === "failure")}
           >
             <path
-              class="edge"
+              class="post-edge"
               class:feedback={edge.kind === "feedback"}
               d={path(edge, i)}
               marker-end={`url(#${instance}-${tone(edge)})`}
@@ -341,7 +341,7 @@
     height: auto;
     overflow: visible;
   }
-  .edge {
+  .post-edge {
     fill: none;
     stroke: currentColor;
     stroke-width: 2;
@@ -359,12 +359,12 @@
     cursor: pointer;
     outline: none;
   }
-  .connection:has(.edge-hit:focus-visible) .edge {
+  .connection:has(.edge-hit:focus-visible) .post-edge {
     stroke: var(--color-text-primary);
   }
-  .connection:has(.edge-hit:hover) .edge,
-  .connection:focus-within .edge,
-  .connection.chosen .edge {
+  .connection:has(.edge-hit:hover) .post-edge,
+  .connection:focus-within .post-edge,
+  .connection.chosen .post-edge {
     opacity: 1;
   }
   .graph-node {
@@ -477,11 +477,11 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .edge,
+    .post-edge,
     .graph-node {
       transition: none;
     }
-    .edge,
+    .post-edge,
     .graph-node {
       animation: none;
     }

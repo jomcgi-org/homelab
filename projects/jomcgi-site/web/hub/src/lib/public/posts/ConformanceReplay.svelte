@@ -281,7 +281,7 @@
         {events.length} records replayed, all {shown.length} rules passed
       {:else if seen}
         {chapter.n}. {chapter.title}
-        <span class="count">record {seen} of {events.length}</span>
+        <span class="post-count">record {seen} of {events.length}</span>
       {/if}
     </span>
     <span class="controls">
@@ -295,7 +295,7 @@
       >
         {playing ? "Pause" : complete ? "Replay" : "Play"}
       </button>
-      <label class="scrub">
+      <label class="post-scrub">
         <span class="sr-only">Position in the run</span><input
           type="range"
           min="0"
@@ -375,11 +375,11 @@
         <rect x="290" y="20" width="200" height="176" />
         <line x1="290" y1="46" x2="490" y2="46" />
         <text class="t" x="300" y="38">CONTROL PLANE</text>
-        <text class="row" x="300" y="74">dispatcher</text>
-        <text class="row" x="300" y="96">session manager</text>
-        <text class="row" x="300" y="118">node registry</text>
+        <text class="post-row" x="300" y="74">dispatcher</text>
+        <text class="post-row" x="300" y="96">session manager</text>
+        <text class="post-row" x="300" y="118">node registry</text>
         <line x1="290" y1="136" x2="490" y2="136" />
-        <text class="row" x="300" y="160">SpecTrace writer</text>
+        <text class="post-row" x="300" y="160">SpecTrace writer</text>
         <text class="sub" x="300" y="180">one record per action</text>
       </g>
       <g class="pod dim">
@@ -406,7 +406,7 @@
           </g>
         {/each}
       </g>
-      <g class="edge dim">
+      <g class="post-edge dim">
         <line x1="232" y1="100" x2="290" y2="100" marker-end="url(#cr-ah)" />
         <text class="lbl" x="261" y="90" text-anchor="middle">HTTP</text>
         <line x1="490" y1="92" x2="548" y2="92" marker-end="url(#cr-ah)" />
@@ -435,7 +435,7 @@
     </header>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      class="rows"
+      class="post-rows"
       bind:this={track}
       onpointerdown={onPointer}
       onpointermove={onPointer}
@@ -506,7 +506,7 @@
       {/each}
     </div>
     {#if focus}
-      <p class="why">{focus.why}</p>
+      <p class="post-why">{focus.why}</p>
     {/if}
   </div>
 </section>
@@ -542,7 +542,7 @@
     text-overflow: ellipsis;
     color: var(--color-text-secondary);
   }
-  .chapter .count {
+  .chapter .post-count {
     margin-left: 0.6rem;
     color: var(--color-text-secondary);
   }
@@ -569,7 +569,7 @@
     outline: 2px solid var(--color-text-accent);
     outline-offset: 2px;
   }
-  .scrub input {
+  .post-scrub input {
     width: 9rem;
     margin: 0;
     accent-color: var(--color-text-accent);
@@ -605,7 +605,7 @@
     fill: currentColor;
   }
   .pod .sub,
-  .pod .row {
+  .pod .post-row {
     fill: var(--color-text-secondary);
   }
   .pod .t {
@@ -616,11 +616,11 @@
     font-size: 18px;
     font-weight: 600;
   }
-  .edge line {
+  .post-edge line {
     stroke: currentColor;
     stroke-width: 1;
   }
-  .edge .lbl {
+  .post-edge .lbl {
     font-family: var(--font-family-code);
     font-size: 11px;
     fill: var(--color-text-secondary);
@@ -757,7 +757,7 @@
   .trace {
     border-bottom: 1px solid var(--color-border-emphasized);
   }
-  .rows {
+  .post-rows {
     position: relative;
     display: grid;
     gap: 0.3rem;
@@ -878,7 +878,7 @@
     border: 0;
     background: var(--color-blog-warning);
   }
-  .why {
+  .post-why {
     margin: 0;
     padding: 0.6rem 1rem;
     border-top: 1px solid var(--color-border);
@@ -904,7 +904,7 @@
       grid-column: 1 / -1;
       grid-row: 2;
     }
-    .scrub input {
+    .post-scrub input {
       width: 7rem;
     }
     .part header .hint {

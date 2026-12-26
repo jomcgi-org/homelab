@@ -99,12 +99,12 @@
     </text>
   </svg>
   <figcaption>
-    <span class="key lookup">
+    <span class="post-key lookup">
       3+ tokens, likely prompt lookup{tinted ? " (tinted code)" : ""}
     </span>
-    <span class="key draft">2 tokens, draft likely kept</span>
-    <span class="key single">1 token</span>
-    <span class="key rate-key">Output rate</span>
+    <span class="post-key draft">2 tokens, draft likely kept</span>
+    <span class="post-key single">1 token</span>
+    <span class="post-key rate-key">Output rate</span>
   </figcaption>
 </figure>
 
@@ -152,7 +152,7 @@
     color: var(--color-text-secondary);
     font: 0.65rem var(--font-family-code);
   }
-  .key::before {
+  .post-key::before {
     content: "";
     display: inline-block;
     width: 0.6rem;
@@ -160,18 +160,18 @@
     margin-right: 0.35rem;
     vertical-align: -0.05rem;
   }
-  .key.lookup::before {
+  .post-key.lookup::before {
     background: var(--color-text-accent);
   }
-  .key.draft::before {
+  .post-key.draft::before {
     background: var(--color-background-surface);
     border: 1px solid;
     border-color: var(--color-blog-success);
   }
-  .key.single::before {
+  .post-key.single::before {
     background: var(--color-text-primary);
   }
-  .key.rate-key::before {
+  .post-key.rate-key::before {
     height: 2px;
     vertical-align: 0.2rem;
     background: var(--color-text-primary);

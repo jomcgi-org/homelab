@@ -124,7 +124,7 @@
     <button type="button" onclick={toggle}>
       {playing ? "Pause" : position >= turn.durationMs ? "Replay" : "Play"}
     </button>
-    <label class="timeline">
+    <label class="post-timeline">
       <span class="sr-only">Recorded time</span><input
         type="range"
         min="0"
@@ -230,7 +230,11 @@
         </ol>
       </div>
     {:else}
-      <div class="answer" role="region" aria-label={`Recorded ${kind} answer`}>
+      <div
+        class="post-answer"
+        role="region"
+        aria-label={`Recorded ${kind} answer`}
+      >
         {#if kind === "coding"}
           <CodeOutput
             events={turn.events}
@@ -301,7 +305,7 @@
     padding-block: 0;
   }
   .landing .controls button,
-  .landing .timeline {
+  .landing .post-timeline {
     min-height: 2.75rem;
     display: flex;
     align-items: center;
@@ -320,12 +324,12 @@
   .demo-body.output-expanded {
     min-height: 33.5rem;
   }
-  .answer,
+  .post-answer,
   .input-scan {
     min-width: 0;
     grid-area: 1 / 1;
   }
-  .answer {
+  .post-answer {
     align-self: start;
   }
   .input-scan {
@@ -370,7 +374,7 @@
   .document-pages li.read {
     background: var(--color-blog-success);
   }
-  .answer {
+  .post-answer {
     font-size: 0.9rem;
     line-height: 1.6;
   }
@@ -424,7 +428,7 @@
     cursor: pointer;
     text-align: left;
   }
-  .timeline {
+  .post-timeline {
     flex: 1;
     min-width: 0;
   }

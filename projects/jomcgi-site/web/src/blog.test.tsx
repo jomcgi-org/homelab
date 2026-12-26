@@ -223,7 +223,7 @@ describe("replay intent", () => {
           );
           await tick();
         });
-        expect(container.querySelector(".why")!.textContent).toContain(
+        expect(container.querySelector(".post-why")!.textContent).toContain(
           "after the node confirmed",
         );
       } else if (kind === "research") {

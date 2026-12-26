@@ -48,8 +48,10 @@
       aria-label={`Tokens per second against draft tokens kept. A draft step beats ${r0(ONE_TOKEN_RATE)} tok/s once it keeps ${breakEven.low.toFixed(1)} to ${breakEven.high} tokens. Prompt lookup on file edits keeps ${lookup.low.toFixed(1)} to ${lookup.high.toFixed(1)}.`}
     >
       {#each [0, 20, 40, 60, 80] as v}
-        <line x1={L} x2={VBW - R} y1={y(v)} y2={y(v)} class="grid" />
-        <text x={L - 6} y={y(v) + 3.5} class="tick" text-anchor="end">{v}</text>
+        <line x1={L} x2={VBW - R} y1={y(v)} y2={y(v)} class="post-grid" />
+        <text x={L - 6} y={y(v) + 3.5} class="post-tick" text-anchor="end"
+          >{v}</text
+        >
       {/each}
       <rect
         x={x(breakEven.low)}
@@ -58,7 +60,9 @@
         height={H - T - B}
         class="even"
       />
-      <text x={x(breakEven.low)} y={T - 22} class="tick ink">break-even</text>
+      <text x={x(breakEven.low)} y={T - 22} class="post-tick ink"
+        >break-even</text
+      >
       <rect
         x={x(lookup.low)}
         y={T}
@@ -66,7 +70,12 @@
         height={H - T - B}
         class="lookup"
       />
-      <text x={x(lookup.high)} y={T - 6} class="tick ink" text-anchor="end">
+      <text
+        x={x(lookup.high)}
+        y={T - 6}
+        class="post-tick ink"
+        text-anchor="end"
+      >
         lookup, file edits · {pct(lookupKept.low)}–{pct(lookupKept.high)}% kept
       </text>
       <polygon points={band} class="band" />
@@ -77,26 +86,26 @@
         y2={y(ONE_TOKEN_RATE)}
         class="one"
       />
-      <text x={L + 4} y={y(ONE_TOKEN_RATE) - 5} class="tick ink">
+      <text x={L + 4} y={y(ONE_TOKEN_RATE) - 5} class="post-tick ink">
         1 token per step · {r0(ONE_TOKEN_RATE)} tok/s
       </text>
       <text
         x={x(5.5)}
         y={y(draftRate(5.5).high) - 8}
-        class="tick hot"
+        class="post-tick hot"
         text-anchor="end"
       >
         8-token draft step
       </text>
       {#each ks as k}
-        <text x={x(k)} y={H - B + 15} class="tick" text-anchor="middle">
+        <text x={x(k)} y={H - B + 15} class="post-tick" text-anchor="middle">
           {k}
         </text>
       {/each}
-      <text x={VBW - R} y={H - 3} class="tick" text-anchor="end">
+      <text x={VBW - R} y={H - 3} class="post-tick" text-anchor="end">
         draft tokens kept of {DRAFT_TOKENS}
       </text>
-      <text x={L} y={H - 3} class="tick">tok/s</text>
+      <text x={L} y={H - 3} class="post-tick">tok/s</text>
     </svg>
   </div>
 
@@ -130,18 +139,18 @@
     height: auto;
     font-family: var(--font-code);
   }
-  .grid {
+  .post-grid {
     stroke: var(--line);
     stroke-width: 1;
   }
-  .tick {
+  .post-tick {
     fill: var(--ink-2);
     font-size: 11px;
   }
-  .tick.ink {
+  .post-tick.ink {
     fill: var(--ink);
   }
-  .tick.hot {
+  .post-tick.hot {
     fill: var(--tone-hot);
   }
   .even {
