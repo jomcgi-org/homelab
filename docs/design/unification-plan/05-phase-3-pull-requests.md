@@ -164,6 +164,7 @@ An entry that changes a page follows the fit of that page (section 8).
 - **Changes:** `Callout` and `Part` in the package, with the attributes `data-part`, `data-load`, `data-at` and `data-cause` of the kit README.
 - **Done when:** a test covers each load state; a retry button is 44 px high; the age changes with a fixed test clock; both bindings have equal pictures.
 - **Depends on:** S05, HOME-2677. **Parallel with:** S07, S08. **Size:** medium. **Live change:** none. **Gated:** none.
+- **Tracker:** HOME-2736. A builder started on 2026-12-26. It changes no source of the kit.
 
 #### S07. Add Compare in React and finish the catalog
 - **Problem:** The plan names Compare as a shared component. No page shows all pieces in both bindings.
@@ -498,6 +499,43 @@ test. Both cases had passed before, and each passed only by its speed.
 The two small phone repairs of #11027 are one commit now, so it stays at
 nine. Its head is `7a2b659b8e`, on `main` of 07:18 UTC.
 
+**The fit is on `main` and on `next.jomcgi.dev`.** #11027 merged at
+08:19 UTC on 2026-12-26, in its second merge run. The first merge run
+failed in one case of the unit plot, `pictures of the plot, 390 px, light`:
+a press after a picture of the whole page held no square. That case is the
+same on `main`, and it had passed in the check 15 minutes before. I read
+the log and queued the pull request again with no change. CI published
+chart 0.424.0 of the site at 08:23 UTC. Argo CD synced `jomcgi-site-dev`
+from 08:28 to 08:35 UTC, and `next.jomcgi.dev` serves the new build since
+08:29 UTC. The built script holds the four new texts of the fit, and no
+longer the old sentence about a pull request that the factory opened. A
+headless browser loaded `/factory`, `/factory/work` and `/factory/metrics`
+at 390 px and 1360 px in light, and at 390 px in dark: status 200, one
+`h1`, no page error, no text under 12 px, no sideways overflow, 3 figures
+on the Overview and 7 on Metrics. Not verified: a real phone, Safari and
+Firefox. `jomcgi.dev` keeps the old pages until promotion 2, which waits
+for Joe's look. Seen during the deploy: the page read at 08:28:51 UTC named
+a script that gave status 404 at 08:29:15 UTC, and the page read at
+08:29:24 UTC named new scripts that loaded.
+
+**Three more cases that pass by their speed.** The check of #11028 failed
+at 07:58 UTC in two cases: `a line to a square out of view ends at the edge
+of the view` of the package, and `a held issue reads its record once, and
+shows the issues that it names` of the site. The third is the case of the
+merge run above. My reading, which is not proven: each case acts while the
+page still moves, or right after a scroll. The builder of the unit plot has
+the three logs. It finds for each case whether the test or the product is
+at fault. A repair removes no assertion, adds no retry around one and
+raises no limit to hide a race.
+
+**What the current data shows.** The fill of the GitHub source ended at
+08:20 UTC on 2026-12-26 (P15 of the story source). The Overview says
+"1,129 of 1,501 issues shipped", with data to 26 December. Two things show
+now. Issues that one pull request closes have the same title, because the
+title of the pull request is the only text of a session issue. And the pace
+charts count 2 merged issues for the week of 14 December: the count is
+right by its rule and tells a wrong story (S64).
+
 **The answers and the thread.** S43 and the thread of S32 are built, as
 #11028: nine commits. Commits 1 to 4 give each chart of a Factory page an
 answer and move Metrics to the parts of the package. Commits 5 to 7 are
@@ -513,7 +551,10 @@ Entry 19 of phase 2 (the kit as `house-3`) starts after it, because both
 change the kit. After the repair of #11027 it stands on that head as
 `f7f87c6a3d`: the same nine commits, with one line of `UnitPlot.tsx` joined
 by hand (the rule of the thread for a key that stays down, and the repair
-of Enter).
+of Enter). Its check on that head failed at 07:58 UTC in two cases of
+the unit plot (see above), and it gets no new push before the builder of
+the unit plot reports. A replay of its nine commits onto `main` at
+`094dfd4dd9` has no conflict.
 
 #### S35. Say the age of the Factory data
 - **Problem:** The data ended with factory v1. The pages show a snapshot time that is new each cycle, and they say "in progress now" and "Running now" for states that v1 left.
@@ -616,6 +657,14 @@ of Enter).
 - **Depends on:** S38. The repair of the draw hook lands with S38 or before a fitted page. **Size:** medium. **Gated:** none.
 - **Built, with a part open:** the package has each part, in #11026. Metrics uses the parts of the package with commit 1 of #11028. Open: the four gaps of Work stay for a later change. The repair of the draw hook exists, and its five test cases fail without it. The Overview found four more gaps, and they join this entry: the roll of a number is not exported; the unit plot prints a count with no separator; there is no `Meter` part and no place for actions in `Hero`; a row that is a plain link shows the mark of a row that opens in place. A row has one of three marks: down for a row that opens in place, right for a row that opens a sheet or a page, and none for a row with no action.
 
+#### S64. Say why the week of 14 December counts 2 issues
+- **Problem:** The pace charts of the Overview and of Metrics count 2 merged issues for the week of 14 December 2026, and "The pace" opens with that number and "The week before had 326." GitHub shows 148 merged pull requests for that week, 128 of them from sessions. 73 of the 128 referred to an issue, and 3 said that they close one. The page counts an issue of a session only when a merged pull request says that it closes the issue.
+- **Goal:** A reader of the pace knows what the count of that week leaves out.
+- **Changes:** A list of dated events of the pace in the site, with one entry. The claim makes no comparison with an event week, the line under it names the cause ("Factory v2 replaced the first version on 15 Dec", a fact of the root README), and the caption under the chart says that the week misses work. "How we count" on Metrics says when an issue of a session counts. Words only: no new mark in a chart and no new field of the public data.
+- **Done when:** a test holds the words of both pages on a day in the week of 21 December and on a day in the week of 28 December; data with no event week gives the words of today.
+- **Depends on:** S40 to S42. It keeps away from the lines of #11028. **Size:** small. **Live change:** words of two Factory pages. **Gated:** none.
+- **Tracker:** HOME-2739. A builder started on 2026-12-26.
+
 ### Track H: the fit of the other pages of jomcgi.dev
 
 Section 8d has the fit. Live change for each entry: `next.jomcgi.dev`
@@ -629,7 +678,9 @@ number S57 is not used, and `/stars` and `/hikes` are not built now.
 - **Changes:** `homelab-data.ts` and `homelab.test.tsx`. Each static fact gets a `source` field with a path in the repository. `REVIEWED` gets the new day. No change of layout. The three-node sentence of the root README goes in the same pull request.
 - **Done when:** a test fails when a directory of `projects/` is in no list; a test fails when a `source` path does not exist; no line of the table above is left; a reviewer other than the author read the page against the threat model.
 - **Depends on:** nothing. **Size:** small. **Live change:** the words of `/homelab`. **Gated:** none.
-- **Tracker:** HOME-2732. A builder started on 2026-12-26.
+- **Tracker:** HOME-2732.
+- **Built:** #11029, two commits on the branch `t3/site-homelab-true`. The first is of the builder: seven corrected statements, eleven new project rows with words of the root README, a hidden `source` for each static statement, and the two tests. An independent reader then read each sentence against the code of `main`, not only against the documents, and gave `block`. Two sentences were false: a factory agent reaches the session mesh too, and the production pin of the site moves by pull request. Four more said more than the documents. The second commit cuts or narrows each, and the directory test now says what to do when it fails. The reader found the project rows and the tests right, and no detail that the page did not state before. Its notes about other documents have tickets of their own.
+- **Stays:** three sentences as Joe wrote them, which the repository does not prove: "It is planned", "The factory's is next" and "There are no open inbound ports". A pull request that adds a directory under `projects/` fails the test of the page until the page has a row, or the test names a reason.
 
 #### S49. Let a row and a sheet hold any thing
 - **Problem:** `Row` and `Sheet` take one of nine states of work and a key such as HOME-12. A model, a project or a post has neither.
@@ -703,7 +754,9 @@ and the page needs a title with its date and a state for each article.
 - **Changes:** Remove `factory-outcomes.tsx`, its JSON file, the index part and its types. The head gets the date sentence. The tiles "Leader" and "Cheapest full marks" go. The summary line comes from a function over the shared tasks. The table gets a column with the number of hard tasks that the model ran.
 - **Done when:** a test calculates the summary line from the file, and a changed file changes it; at 390 px the date is on the first screen; no text says "leader" or "updated"; `factory-outcomes` is in no file of `web/src`.
 - **Depends on:** nothing. Only this page and its test read the outcomes file. **Size:** small. **Live change:** words and one table. **Gated:** none.
-- **Tracker:** HOME-2733. A builder started on 2026-12-26.
+- **Tracker:** HOME-2733.
+- **Live:** #11030 merged at 08:32 UTC on 2026-12-26, as two commits: the page, and the sentence of the not-found page (S63). `next.jomcgi.dev` had it at 08:41 UTC, with chart 0.424.2: the page that the server sends has the date sentence and the column "hard tasks graded", and no longer the old heading or the tile "Cheapest full marks". At 390 px the date is on the first screen. The summary line of today's file: "22 of the 27 models have a result for the same 7 hard tasks. 9 of these 22 solved all 7, for a total of $0.044 to $6.01 per model."
+- **Stays for decision 2:** "graded by the repo's own tests" (true for 12 of the 17 tasks, and a tile gives that count), the order of the ranked table, and the label "ceiling" of two older models.
 
 #### S60. Make the leaderboard one list with a sheet
 - **Problem:** Six views show the same 27 models, only a mouse gets an answer, and eight hues stand for providers.
@@ -718,6 +771,7 @@ and the page needs a title with its date and a state for each article.
 - **Changes:** `not-found-page.tsx`, `SectionGrid.tsx`, a print block in the CV style, and the page check gets `/404`.
 - **Done when:** no sentence speaks of a move; each listed section is a row of 44 px or more; a PDF picture of the CV has no menu and no divided job.
 - **Depends on:** S49 for the row. **Size:** small. **Gated:** none.
+- **Tracker:** HOME-2735. The sentence about a move is gone: it landed with #11030, and a not-found address of `next.jomcgi.dev` shows only "Every section is listed below." The rows of 44 px and the print of the CV are open.
 
 ## 4. Dependencies
 
@@ -1217,7 +1271,8 @@ as React parts (S50); the draw and the answer on ready HTML (S51); and the
 callout (S06).
 
 **Decisions for Joe, not asked yet.** Nothing is built for them until Joe
-answers. The first choice is the proposal.
+answers. The first choice is the proposal. The tracker has them as
+HOME-2734.
 
 1. `/engineering`: publish its ten drafts as posts of 22 August 2026 and
    redirect the page; or redirect only; or keep it as a dated archive page.
