@@ -5,6 +5,11 @@ import type {
   ObjectPath,
 } from "../../../../factory-storyboard/schema/types";
 import { validate } from "../../../../factory-storyboard/schema/validate";
+import {
+  overviewFiles,
+  VARIANT_NOW,
+  type Variant,
+} from "../../factory-variants.mjs";
 import { createLoader, entryOf, sha256 } from "./data";
 
 const objects = import.meta.glob<string>(
@@ -46,6 +51,16 @@ export function mockFiles(files = fixtureFiles()) {
 export async function fixtureSnapshot() {
   mockFiles();
   return createLoader()(new AbortController().signal);
+}
+/** An invented snapshot of one age, as the overview reads it. The clock of the
+ * page is the time of the snapshot. */
+export async function overviewSnapshot(
+  variant: Variant,
+  options?: Parameters<typeof overviewFiles>[1],
+) {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(VARIANT_NOW) });
+  mockFiles(overviewFiles(variant, options));
+  return createLoader()(new AbortController().signal, "/factory");
 }
 export async function replaceObject(
   files: Map<string, string>,
