@@ -17,8 +17,8 @@ export const ALLOTMENTS = "444444444444444444";
 /** A server with more open channels than one read of a list can have. */
 export const MARKET = "777777777777777777";
 
-const EVENTS = "333333333333333301";
-const BEDS = "333333333333333302";
+export const EVENTS = "333333333333333301";
+export const BEDS = "333333333333333302";
 const TABLE = "333333333333333303";
 /** Its only memory is row 201 of the list that a member gets. */
 export const POND = "333333333333333304";
