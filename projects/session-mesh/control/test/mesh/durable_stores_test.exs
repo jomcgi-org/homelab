@@ -120,7 +120,14 @@ defmodule Mesh.DurableStoresTest do
     do: @tag(skip: "requires POSTGRES_BIN_DIR from the embedded PostgreSQL target")
 
   test "PostgreSQL 16 restores mailboxes, reply fences, grants and denies across tree restarts" do
-    {dsn, password_dsn} = postgres()
+    %{dsn: dsn} =
+      postgres("""
+      host template1 mesh 127.0.0.1/32 password
+      host postgres mesh 127.0.0.1/32 trust
+      """)
+
+    password_dsn = dsn.("template1", "")
+    dsn = dsn.("postgres", "")
     assert {:ok, authenticated} = PgWire.connect(password_dsn)
     assert :ok = PgWire.close(authenticated)
     assert {:ok, socket} = PgWire.connect(dsn)
@@ -140,6 +147,56 @@ defmodule Mesh.DurableStoresTest do
     System.put_env(env, dsn)
     on_exit(fn -> System.delete_env(env) end)
     exercise(%{backend: :postgres, dsn_env: env})
+  end
+
+  if !System.get_env("POSTGRES_BIN_DIR") && !System.get_env("HEX_OFFLINE"),
+    do: @tag(skip: "requires POSTGRES_BIN_DIR from the embedded PostgreSQL target")
+
+  @tag :capture_log
+  test "PostgreSQL 16 stores work over TLS with SCRAM-SHA-256 and survive a server restart" do
+    %{dsn: dsn, ca: ca, stop: stop, start: start} =
+      postgres("hostssl all all 127.0.0.1/32 scram-sha-256\n", tls: true)
+
+    env = "MESH_STORE_TLS_TEST_DSN"
+    on_exit(fn -> System.delete_env(env) end)
+    verified = "?sslmode=verify-ca&sslrootcert=" <> ca
+
+    # Each mode gets an empty database, because the store fences are permanent.
+    for {db, query} <- [{"postgres", "?sslmode=require"}, {"template1", verified}] do
+      assert {:ok, {:ssl, _} = socket} = PgWire.connect(dsn.(db, query))
+      sql = "SELECT ssl, current_setting('password_encryption') FROM pg_stat_ssl WHERE pid = pg_backend_pid()"
+      assert {:ok, [["t", "scram-sha-256"]]} = PgWire.query(socket, sql)
+      assert {:error, {:postgres, "22012"}} = PgWire.query(socket, "SELECT 1/0")
+      assert :ok = PgWire.close(socket)
+
+      System.put_env(env, dsn.(db, query))
+      exercise_fences(%{backend: :postgres, dsn_env: env})
+      for id <- [Mailbox, Route, :another_mailbox, :another_route_store], do: stop_supervised!(id)
+    end
+
+    assert {:ok, socket} = PgWire.connect(dsn.("postgres", "?sslmode=verify-full&sslrootcert=" <> ca))
+    PgWire.close(socket)
+    assert {:error, {:postgres, "28000"}} = PgWire.connect(dsn.("postgres", "?sslmode=disable"))
+    wrong = %{URI.parse(dsn.("postgres", "?sslmode=require")) | userinfo: "mesh:wrong"}
+    assert {:error, {:postgres, "28P01"}} = PgWire.connect(URI.to_string(wrong))
+
+    # A failover closes every connection. The store reports the lost call,
+    # because a write could have committed, and connects again for the next one.
+    routes = start_supervised!({Route, name: nil, backend: :postgres, dsn: dsn.("postgres", verified)})
+    assert {:ok, saved} = Route.load_all(server: routes)
+    assert saved.routes != []
+    stop.()
+    assert {:error, _} = Route.load_all(server: routes)
+    assert {:error, :econnrefused} = Route.load_all(server: routes)
+    start.()
+    assert {:ok, ^saved} = Route.load_all(server: routes)
+    stop.()
+    start.()
+    grant = %{route_id: "after-restart", tenant_id: "t", route_epoch: 1, revocation_version: 9}
+    assert {:error, _} = Route.put_route(grant, server: routes)
+    assert :ok = Route.put_route(grant, server: routes)
+    assert {:ok, loaded} = Route.load_all(server: routes)
+    assert grant in loaded.routes
   end
 
   defp exercise(store) do
@@ -444,13 +501,16 @@ defmodule Mesh.DurableStoresTest do
     start_supervised!({Mesh.Supervisor, opts})
   end
 
-  defp postgres do
+  # `dsn` takes a database name and a query string.
+  defp postgres(hba, opts \\ []) do
     {path, 0} = System.cmd("mktemp", ["-d", "/tmp/mesh-pg.XXXXXXXX"])
     dir = String.trim(path)
     on_exit(fn -> File.rm_rf!(dir) end)
     bin = stage_postgres(dir)
-    password = Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false) <> ":@"
+    password = Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false) <> ":@+%"
     File.write!(Path.join(dir, "password"), password <> "\n")
+    # Before the chown below, so that the server owns its key.
+    if opts[:tls], do: write_identity(dir)
     {uid, 0} = System.cmd("id", ["-u"])
 
     # PostgreSQL refuses to run as root. Some remote executors run as root
@@ -476,27 +536,58 @@ defmodule Mesh.DurableStoresTest do
       "--pwfile=password", "--no-sync", "-L", Path.join(dir, "pg/usr/share/postgresql/16")
     ])
 
-    File.write!(Path.join(dir, "data/pg_hba.conf"), """
-    host template1 mesh 127.0.0.1/32 password
-    host postgres mesh 127.0.0.1/32 trust
-    """)
+    File.write!(Path.join(dir, "data/pg_hba.conf"), hba)
+
+    if opts[:tls] do
+      File.write!(Path.join(dir, "data/postgresql.conf"), """
+
+      ssl = on
+      ssl_cert_file = '#{dir}/server.crt'
+      ssl_key_file = '#{dir}/server.key'
+      password_encryption = 'scram-sha-256'
+      """, [:append])
+    end
 
     {:ok, listener} = :gen_tcp.listen(0, ip: {127, 0, 0, 1}, active: false)
     {:ok, port} = :inet.port(listener)
     :ok = :gen_tcp.close(listener)
 
-    on_exit(fn ->
-      if File.exists?(Path.join(dir, "data/postmaster.pid")),
-        do: run.("pg_ctl", ["-D", "data", "-w", "-m", "fast", "stop"])
-    end)
+    stop = fn -> run.("pg_ctl", ["-D", "data", "-w", "-m", "fast", "stop"]) end
 
-    run.("pg_ctl", [
-      "-D", "data", "-l", "postgres.log", "-w", "-t", "20",
-      "-o", "-h 127.0.0.1 -p #{port} -k #{dir}", "start"
-    ])
+    start = fn ->
+      run.("pg_ctl", [
+        "-D", "data", "-l", "postgres.log", "-w", "-t", "20",
+        "-o", "-h 127.0.0.1 -p #{port} -k #{dir}", "start"
+      ])
+    end
 
-    {"postgres://mesh@127.0.0.1:#{port}/postgres",
-     "postgres://mesh:#{URI.encode_www_form(password)}@127.0.0.1:#{port}/template1"}
+    on_exit(fn -> if File.exists?(Path.join(dir, "data/postmaster.pid")), do: stop.() end)
+    start.()
+
+    %{
+      dsn: &"postgres://mesh:#{URI.encode_www_form(password)}@127.0.0.1:#{port}/#{&1}#{&2}",
+      ca: Path.join(dir, "ca.crt"),
+      stop: stop,
+      start: start
+    }
+  end
+
+  defp write_identity(dir) do
+    curve = [key: {:namedCurve, :secp256r1}, digest: :sha256]
+    root = :public_key.pkix_test_root_cert(~c"Mesh Test CA", curve)
+    san = {:Extension, {2, 5, 29, 17}, false, [iPAddress: <<127, 0, 0, 1>>]}
+    leaf = :public_key.pkix_test_data(%{root: root, peer: [extensions: [san]] ++ curve})
+    {type, key} = leaf[:key]
+
+    for {name, tag, der} <- [
+          {"ca.crt", :Certificate, root.cert},
+          {"server.crt", :Certificate, leaf[:cert]},
+          {"server.key", type, key}
+        ] do
+      path = Path.join(dir, name)
+      File.write!(path, :public_key.pem_encode([{tag, der, :not_encrypted}]))
+      File.chmod!(path, 0o600)
+    end
   end
 
   defp stage_postgres(dir) do

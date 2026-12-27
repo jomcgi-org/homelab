@@ -15,7 +15,7 @@ defmodule Mesh.MixProject do
     ]
   end
 
-  def application, do: [extra_applications: [:logger, :crypto], mod: {Mesh.Application, []}]
+  def application, do: [extra_applications: [:logger, :crypto, :public_key, :ssl], mod: {Mesh.Application, []}]
 
   # The offline build stages both the complete dependency graph and generated
   # sources. A standalone checkout uses Hex and the system protoc instead.
