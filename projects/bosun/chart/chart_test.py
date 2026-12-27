@@ -389,19 +389,18 @@ def test_only_joe_starts_turns() -> None:
     assert _policy(_render())["users"] == "operator"
 
 
-def test_only_the_homelab_pool_may_call_personal_mcp() -> None:
+def test_each_pool_gets_only_its_deployed_mcp_servers() -> None:
     pools = _policy_pools(_render(use_deploy_values=True))
     assert {
-        pool["atespace"]: pool["mcpServers"]
-        for pool in pools.values()
-        if "mcpServers" in pool
-    } == {"discord-1501965852042330302": ["personal-mcp"]}
+        name: pool["mcpServers"] for name, pool in pools.items() if "mcpServers" in pool
+    } == {"agent": ["bosun-artifacts"], "homelab": ["personal-mcp"]}
     assert len(pools) == len(_EXPECTED_POOLS)
 
     # The chart itself grants nothing: a deployment names each server.
     assert not any("mcpServers" in pool for pool in _policy_pools(_render()).values())
 
 
+_NO_PAGE_TOOLS = "pools.agent.mcpServers=null"
 _PAGE_TOOLS = "pools.agent.mcpServers={bosun-artifacts}"
 
 
@@ -840,11 +839,13 @@ _GATE_ON = (*_PAGES_ON, *_GATE_BLOCK)
 def test_the_artifact_service_and_the_gate_are_off() -> None:
     renders = (
         _render(),
-        # The way back of the deploy values.
-        _render("pages.enabled=false", use_deploy_values=True),
+        # Remove the tools when the service is off.
+        _render(_NO_PAGE_TOOLS, "pages.enabled=false", use_deploy_values=True),
         # The gate does not run without the service.
         _render(*_GATE_BLOCK),
-        _render(*_GATE_BLOCK, "pages.enabled=false", use_deploy_values=True),
+        _render(
+            *_GATE_BLOCK, _NO_PAGE_TOOLS, "pages.enabled=false", use_deploy_values=True
+        ),
         # Without the bridge there is no caller.
         _render(*_GATE_ON, "bridge.enabled=false", use_deploy_values=True),
     )
@@ -1214,7 +1215,9 @@ def test_wrong_values_of_the_artifact_service_fail_the_render() -> None:
         ),
     ):
         args = [
-            arg for item in ("pages.enabled=true", *sets) for arg in ("--set", item)
+            arg
+            for item in (_NO_PAGE_TOOLS, "pages.enabled=true", *sets)
+            for arg in ("--set", item)
         ]
         res = _helm("--values", str(_DEPLOY_VALUES), *args)
         assert res.returncode != 0, sets

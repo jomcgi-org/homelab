@@ -81,8 +81,7 @@ bridge:
 render:
   enabled: true
 
-# The artifact service and the render gate both run. No turn can call them yet:
-# HOME-2684 turns the tools on.
+# Only pools.agent enables bosun-artifacts. Lint and the render gate block faulty pages.
 pages:
   enabled: true
   pools: [agent]
@@ -95,6 +94,8 @@ pools:
     namespace: factory-discord-agent
     name: bosun
     class: interactive
+    mcpServers:
+      - bosun-artifacts
     minReplicas: 0
     maxReplicas: 2
     scaleDown:
