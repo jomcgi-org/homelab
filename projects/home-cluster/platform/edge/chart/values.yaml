@@ -166,7 +166,7 @@ roam:
 sessionMesh:
   enabled: true
   authHostname: mesh-auth.jomcgi.dev
-  wildcardHostname: "*.jomcgi.dev"
+  wildcardHostname: "*.jomcgi.app"
   service: session-mesh-session-mesh-ingress
   namespace: session-mesh
   port: 8080

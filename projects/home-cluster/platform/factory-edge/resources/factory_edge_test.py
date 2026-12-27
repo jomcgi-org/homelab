@@ -48,7 +48,7 @@ def test_cfgate_finds_the_routes_and_their_tunnel():
     assert controller == "cfgate.io/cloudflare-tunnel-controller"
     assert DOCS["CloudflareDNS"]["spec"] == {
         "tunnelRef": {"name": "factory"},
-        "zones": [{"name": "jomcgi.dev"}],
+        "zones": [{"name": "jomcgi.dev"}, {"name": "jomcgi.app"}],
         "policy": "sync",
         "source": {
             "gatewayRoutes": {

@@ -101,13 +101,23 @@ def test_stage_3_live_applications_and_values():
             "tlsSecretName": "session-mesh-runtime-client-tls",
             "tlsMtls": False,
         },
+        "routeStore": {
+            "backend": "postgres",
+            "dsnSecretName": "session-mesh-routes-db",
+            "dsnSecretKey": "DATABASE_URL",
+        },
     }
     assert values["wedges"]["ingress"] == {
         "enabled": True,
         "mode": "ext_authz",
         "authHost": "mesh-auth.jomcgi.dev",
-        "sandboxDomain": "jomcgi.dev",
+        "sandboxDomain": "jomcgi.app",
         "launchZones": ["coder"],
+        "routeIdFormat": "words",
+        "namedRoutes": {
+            "enabled": True,
+            "claimZones": ["coder"],
+        },
         "proxyPort": 4001,
         "interstitialEnabled": True,
         "meshIssuer": "homelab-session-mesh",

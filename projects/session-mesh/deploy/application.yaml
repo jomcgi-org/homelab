@@ -58,13 +58,21 @@ spec:
               projectedTokenAudience: "session-mesh-meter"
               tlsSecretName: "session-mesh-runtime-client-tls"
               tlsMtls: false
+            routeStore:
+              backend: "postgres"
+              dsnSecretName: "session-mesh-routes-db"
+              dsnSecretKey: "DATABASE_URL"
           wedges:
             ingress:
               enabled: true
               mode: "ext_authz"
               authHost: "mesh-auth.jomcgi.dev"
-              sandboxDomain: "jomcgi.dev"
+              sandboxDomain: "jomcgi.app"
               launchZones: ["coder"]
+              routeIdFormat: "words"
+              namedRoutes:
+                enabled: true
+                claimZones: ["coder"]
               proxyPort: 4001
               interstitialEnabled: true
               meshIssuer: "homelab-session-mesh"
