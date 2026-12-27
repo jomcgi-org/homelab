@@ -1,7 +1,7 @@
 defmodule Mesh.IngressCacheSecurityTest do
   use ExUnit.Case, async: true
 
-  alias Mesh.{Config, OptInSup, Policy, Principal, RouteSync, Supervisor}
+  alias Mesh.{Config, OptInSup, Policy, Principal, RouteSync, StreamProxy, Supervisor}
   alias Mesh.Ingress.{CallerCache, ExtAuthz, Hostname}
 
   @domain "apps.mesh.localhost"
@@ -757,6 +757,67 @@ defmodule Mesh.IngressCacheSecurityTest do
           _ -> false
         end
       end)
+    end
+
+    test "StreamProxy.take_grant respects SWR without duplicate sync ResolveEndpoint and fails closed when off" do
+      {_sup, opts} =
+        start_mesh(:swr_proxy_grant, %{
+          endpoint_ttl_ms: 50,
+          endpoint_stale_while_revalidate_ms: 500
+        })
+
+      viewer = make_principal("viewer", "client")
+      now_ms = System.system_time(:millisecond)
+      seed_route(opts, %{endpoint_verified_at_ms: now_ms - 100})
+      gate = self()
+
+      agent =
+        ControlledRuntime.start_state(%{
+          callers: %{"viewer" => {:ok, viewer}},
+          resolve_fn: fn _, _, _ ->
+            send(gate, {:proxy_resolve, self()})
+
+            receive do
+              {:reply, res} -> res
+            end
+          end
+        })
+
+      call_opts =
+        [
+          runtime: {ControlledRuntime, [agent: agent]},
+          endpoint_ttl_ms: 50,
+          endpoint_stale_while_revalidate_ms: 500
+        ] ++ opts
+
+      req = request([bearer("viewer")])
+      assert {:allow, decision} = ExtAuthz.check(req, call_opts)
+      assert :ok = StreamProxy.grant(req, decision, call_opts)
+      assert_receive {:proxy_resolve, worker}, 500
+
+      conn =
+        Plug.Test.conn(:get, "/")
+        |> Map.put(:host, @host)
+        |> Map.put(:req_headers, decision.set_headers ++ [{"host", @host}])
+
+      # Must take the grant immediately via SWR without spawning a second synchronous ResolveEndpoint.
+      assert {:ok, %{route: %{route_id: @route_id}}} = StreamProxy.take_grant(conn, call_opts)
+      refute_receive {:proxy_resolve, _}, 50
+
+      # With SWR disabled (or endpoint_ttl_ms: 0), take_grant must resolve synchronously and fail closed on error.
+      assert :ok = StreamProxy.grant(req, decision, call_opts)
+
+      ControlledRuntime.update(agent, fn s ->
+        %{s | resolve_fn: fn _, _, _ -> {:error, :not_found} end}
+      end)
+
+      assert :error =
+               StreamProxy.take_grant(
+                 conn,
+                 Keyword.put(call_opts, :endpoint_stale_while_revalidate_ms, 0)
+               )
+
+      send(worker, {:reply, {:error, :not_found}})
     end
   end
 
