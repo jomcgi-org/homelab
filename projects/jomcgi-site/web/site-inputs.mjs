@@ -8,8 +8,17 @@ export const posts = JSON.parse(
     "utf8",
   ),
 );
-// EmberVM is retired, so its posts stay addressable but leave the home page.
-export const retiredTags = ["embervm"];
+// Retired projects stay in the blog archive and leave the home page.
+export const retiredTags = [
+  "agent-platform",
+  "embervm",
+  "knowledge-graph",
+  "loom",
+  "oci-model-cache",
+  "sextant",
+  "ships",
+  "trips",
+];
 export function latestPosts(manifest = posts) {
   return [...manifest]
     .filter(({ tags = [] }) => !tags.some((tag) => retiredTags.includes(tag)))

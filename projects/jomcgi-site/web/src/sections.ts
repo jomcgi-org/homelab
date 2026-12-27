@@ -111,16 +111,6 @@ export const SECTIONS: readonly Section[] = [
     summary: "The software factory: goals, work in flight and what shipped.",
   },
   {
-    name: "Engineering",
-    group: "About",
-    path: "/engineering",
-    live: true,
-    // Unlisted: the Homelab page covers these systems and links to the
-    // repository for detail. The page stays at its address.
-    listed: false,
-    summary: "How this site and its cluster are engineered.",
-  },
-  {
     name: "CV",
     group: "About",
     path: "/cv",

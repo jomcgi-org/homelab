@@ -27,3 +27,5 @@
 /scotland/v1/* https://scotland-mcp.jomcgi.dev/v1/:splat 308
 /docs /homelab 301
 /docs/* /homelab 301
+/engineering /blog 301
+/engineering/* /blog 301

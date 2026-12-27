@@ -84,6 +84,13 @@
 .post-page .post-foot :is(dl, dt, dd, time) {
   all: revert-layer;
 }
+/* Keep the longer lines in the snapshots within 68 characters. */
+[data-snapshot] .post-hero > h1 + p {
+  max-width: 46ch;
+}
+[data-snapshot] .blog-prose > p {
+  max-width: 26rem;
+}
 .post-up {
   display: inline-flex;
   align-items: center;
@@ -368,6 +375,7 @@
  * a box of 44px. The negative margin keeps the title in its place. */
 @media (max-width: 40rem) {
   .blog > section > a,
+  [data-snapshot] .blog-prose > ul > li > a:only-child,
   .blog .disclosure-toggle {
     display: inline-flex;
     align-items: center;

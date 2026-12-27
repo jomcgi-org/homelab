@@ -1,8 +1,9 @@
 ---
 title: Knowledge Graph
 date: 2026-08-22
+tags: knowledge-graph, postgres, snapshot
 summary: An LLM pipeline that decomposes my notes into structured facts, embeds them, and serves semantic search, both to my agents and to this site's search bar.
-public: false
+public: true
 ---
 
 An on-cluster model breaks each of my notes into atomic facts and stores them so a question pulls back the right one.
@@ -21,7 +22,4 @@ An on-cluster model breaks each of my notes into atomic facts and stores them so
 
 ## Source
 
-- [Browse the notes](/app/notes)
-- [projects/monolith/knowledge](https://github.com/jomcgi/homelab/tree/main/projects/monolith/knowledge)
-
-<!-- Numbers above were current on 2026-08-22 when this was transcribed from the engineering page. This is a point-in-time post; do not update it, write a new one. -->
+- [projects/monolith/knowledge](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/monolith/knowledge)

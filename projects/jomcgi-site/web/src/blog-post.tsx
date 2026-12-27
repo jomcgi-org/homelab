@@ -50,13 +50,14 @@ export function BlogPost({
   note?: ReactNode;
   children?: ReactNode;
 }) {
+  const snapshot = post.tags.includes("snapshot");
   const retired = retiredProject(post.tags);
   const next = nextPost(posts, post);
   const way = wayOn(post.tags);
   const date = <time dateTime={post.date}>{formatDate(post.date)}</time>;
   return (
     <Shell current="/blog">
-      <article className="post-room">
+      <article className="post-room" data-snapshot={snapshot || undefined}>
         <Page className="post-page" sheet="B" motion="plotted">
           <Hero
             className="post-hero"
@@ -66,7 +67,7 @@ export function BlogPost({
                   Blog
                 </a>
               ),
-              note: date,
+              note: snapshot ? <>As of {date}</> : date,
             }}
             title={<Title title={post.title} mark={post.mark} />}
             lede={post.summary}

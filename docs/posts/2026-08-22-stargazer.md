@@ -1,8 +1,9 @@
 ---
 title: Stars: Dark-Sky Windows
 date: 2026-08-22
+tags: stars, maps, snapshot
 summary: Finds the best dark-sky viewing windows across Scotland: scores each site's upcoming hours for darkness and clear sky, then serves the ones that qualify.
-public: false
+public: true
 ---
 
 Finding a good stargazing night means combining how dark a site is with whether the sky will actually be clear once it gets dark. Stars pairs a light-pollution grid of road-accessible dark sites with rolling weather forecasts and surfaces the upcoming hours that are both dark and clear.
@@ -19,6 +20,4 @@ Finding a good stargazing night means combining how dark a site is with whether 
 
 ## Source
 
-- [Live at jomcgi.dev/app/stars](https://jomcgi.dev/app/stars)
-
-<!-- Numbers above were current on 2026-08-22 when this was transcribed from the engineering page. This is a point-in-time post; do not update it, write a new one. -->
+- [Find a dark sky in Scotland](/stars)
