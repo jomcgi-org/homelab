@@ -20,6 +20,8 @@ Open `http://127.0.0.1:8080`. Edit `/tmp/live-app/app/public/index.html`, and th
 ci test -- //projects/live-app/...
 ```
 
+A new app opens on a blank canvas. As an admin, describe the page or choose an example, then press **Build page**. A timer shows how long the change takes. All open pages reload when it is ready. Use **Edit this page** for later changes.
+
 ## Inputs
 
 Each input is a variable. An empty variable means the default.

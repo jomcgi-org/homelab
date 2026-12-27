@@ -1,6 +1,6 @@
 # Live app architecture
 
-A live app is one page that its readers change while it runs. One Node 26 process serves the page, its shared state and its versions. It has no packages, and it is made for one `ate` sandbox behind `session-mesh`. An admin or an agent changes the page, and each open browser loads it again after about 100 ms. The first app is Homelab / Factory Pulse. A signed-in `human_operator` starts or opens any app from `https://mesh-auth.jomcgi.dev/.mesh/launch`.
+A live app is one page that its readers change while it runs. One Node 26 process serves the page, its shared state and its versions. It has no packages, and it is made for one `ate` sandbox behind `session-mesh`. An admin or an agent changes the page, and each open browser loads it again after about 100 ms. A signed-in `human_operator` starts or opens any app from `https://mesh-auth.jomcgi.dev/.mesh/launch`.
 
 ```mermaid
 flowchart LR
@@ -20,7 +20,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | Server | Serves the page, the API, the events and the versions | `projects/live-app/server.mjs` | Requests from the ingress, files in `public/`, model answers, mesh answers | None in the sandbox. A server outside it can hold an LLM token and a mesh token |
 | Browser runtime | Gives a page `window.LiveApp` and the reload | `browserRuntime` in `projects/live-app/server.mjs` | State, presence and answers from the server | None |
-| Starter | Homelab / Factory Pulse, the first page of a new app | `projects/live-app/starter` | Board items, peers and model text | None |
+| Starter | Blank canvas with an admin prompt and a waiting message for other viewers | `projects/live-app/starter` | Presence, prompts and error messages | None |
 | Worker pool | Scale-to-zero `WorkerPool` `live-apps/live-apps` on Systrap, 0 to 2 workers | `projects/live-app/chart`, `projects/live-app/deploy` | None | None |
 
 The look comes from the [Survey kit](../shared/design-system/kit/README.md). The server sends the built kit at `/_kit/` and redirects its fonts to the artifact host.
@@ -82,6 +82,7 @@ sequenceDiagram
   end
 ```
 
+- **Editor.** The model instructions replace the welcome screen with the requested app and keep a compact admin editor with a timer and a link to versions.
 - **Pre-flight.** It compiles each inline script, checks the tags and refuses an external URL. It is a check for mistakes. The policy of the page is the security control.
 - **Files.** `{files}` in place of `{prompt}` writes the files of the caller, with the same checks.
 - **Disk edits.** The server watches `public/`, so an agent can also edit the files. An edit on the disk has no pre-flight. The server commits it before the next change or restore.

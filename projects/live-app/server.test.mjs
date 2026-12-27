@@ -388,7 +388,14 @@ test("the kit, the runtime and the starter page load", async (t) => {
 
   const home = await app.call("GET", "/", MEMBER);
   assert.match(home.headers["content-type"], /^text\/html/);
-  assert.match(home.text, /Homelab \/ Factory Pulse/);
+  assert.match(home.text, /<title>Blank canvas \/ Live app<\/title>/);
+  assert.match(home.text, /What should this page be\?/);
+  assert.match(home.text, /Build page/);
+  assert.match(home.text, /This app has not been built yet/);
+  assert.match(home.text, /href="\/_versions" hidden/);
+  assert.match(home.text, /class="spinner"/);
+  assert.match(home.text, /prefers-reduced-motion: reduce/);
+  assert.match(home.text, /role="timer"/);
   assert.equal(home.text.split(RUNTIME_TAG).length, 2);
   assert.ok(home.text.indexOf(RUNTIME_TAG) < home.text.indexOf("</body>"));
   assert.deepEqual(preflightHtml(readFileSync(app.index, "utf8")), {
@@ -849,6 +856,8 @@ test("a prompt makes a page through the model", async (t) => {
   assert.equal(sent.headers["x-mesh-charge-handle"], "charge-2");
   assert.ok(sent.body.messages[0].content.includes(before));
   assert.match(sent.body.system, /window\.LiveApp/);
+  assert.match(sent.body.system, /Edit this page.*isAdmin/);
+  assert.match(sent.body.system, /\/_versions.*elapsed seconds/);
 
   // An edit that comes while the model works must not be lost.
   const edit = page("<h1>edit</h1>");
