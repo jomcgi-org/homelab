@@ -2,5 +2,5 @@ apiVersion: v2
 name: session-mesh
 description: Live Session Mesh Elixir/OTP control plane
 type: application
-version: 0.193.37
+version: 0.194.2
 appVersion: "0.1.0"
