@@ -47,3 +47,8 @@ export const totalGb = (parts = weights) =>
 
 // Width of `gb` on the shared scale, as a percentage of the largest bar.
 export const widthPct = (gb, max = totalGb()) => (gb / max) * 100;
+
+export function claim(parts, memory) {
+  const combined = memory.find((c) => c.key === "both");
+  return `The weights need ${totalGb(parts)} GB. VRAM and RAM hold ${combined.gb} GB`;
+}

@@ -1,6 +1,6 @@
 <script>
   import Fig from "./Fig.svelte";
-  import { settings, KL_SCALE } from "./data-precision.js";
+  import { claim, settings, KL_SCALE } from "./data-precision.js";
 
   const SPEED_SCALE = 25;
   const klText = (kl) =>
@@ -9,7 +9,10 @@
       : `KL ${kl[0].toFixed(2)}–${kl[1].toFixed(2)}`;
 </script>
 
-<Fig title="What each precision setting buys, and what it costs in accuracy">
+<Fig
+  headline={claim(settings)}
+  source="oom-inference precision tests · Change from the exact reference in %"
+>
   <div class="post-grid">
     <span class="head"></span>
     <span class="head">Faster</span>

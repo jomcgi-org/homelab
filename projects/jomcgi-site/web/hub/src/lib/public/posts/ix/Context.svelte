@@ -1,14 +1,7 @@
 <script>
   import Fig from "./Fig.svelte";
-  import { weights } from "./data-fit.js";
-  import { CONTEXTS, kvCache, gb } from "./data-context.js";
+  import { claim, DENSE, gb, rows, VRAM } from "./data-context.js";
 
-  const VRAM = 24e9;
-  const DENSE = weights.find((w) => w.key === "dense").gb * 1e9;
-  const rows = CONTEXTS.map((tokens) => {
-    const kv = kvCache(tokens);
-    return { tokens, kv, experts: VRAM - DENSE - kv.bytes };
-  });
   const pct = (bytes) => `${(bytes / VRAM) * 100}%`;
   // The key repeats the place of each part on the longest cache.
   const { kv, experts } = rows.at(-1);
@@ -24,7 +17,10 @@
   ];
 </script>
 
-<Fig title="KV cache and experts share the same VRAM">
+<Fig
+  headline={claim(rows)}
+  source="oom-inference buffer sizes · KV cache in GB and expert records"
+>
   <div class="post-rows">
     {#each rows as r}
       <div class="post-row">

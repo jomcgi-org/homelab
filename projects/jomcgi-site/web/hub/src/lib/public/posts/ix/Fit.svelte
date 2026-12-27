@@ -1,6 +1,6 @@
 <script>
   import Fig from "./Fig.svelte";
-  import { capacities, totalGb, weights, widthPct } from "./data-fit.js";
+  import { claim, capacities, totalGb, weights, widthPct } from "./data-fit.js";
 
   const total = totalGb();
   // VRAM alone, and VRAM plus host RAM, marked on the weights bar itself.
@@ -12,7 +12,10 @@
   }));
 </script>
 
-<Fig title="134 GB of weights against 88 GB of memory">
+<Fig
+  headline={claim(weights, capacities)}
+  source="oom-inference release inventory · Text weights and memory in GB"
+>
   <div class="post-chart">
     <div
       class="post-bar"

@@ -1,6 +1,7 @@
 <script>
   import Fig from "./Fig.svelte";
   import {
+    claim,
     DRAFT_TOKENS,
     ONE_TOKEN_MS,
     ONE_TOKEN_RATE,
@@ -33,7 +34,10 @@
   const marked = [3, 4, 5, 7].map((k) => ({ k, ...draftRate(k) }));
 </script>
 
-<Fig title="When does checking a 7-token draft pay?">
+<Fig
+  headline={claim(breakEven, DRAFT_TOKENS)}
+  source="oom-inference prompt lookup · Break-even from step times in ms"
+>
   <div
     class="plot"
     role="img"

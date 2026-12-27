@@ -1,11 +1,14 @@
 <script>
   import Fig from "./Fig.svelte";
-  import { runs, REUSED } from "./data-prefix-race.js";
+  import { claim, runs, REUSED } from "./data-prefix-race.js";
 
   const end = Math.max(...runs.map((r) => r.seconds));
 </script>
 
-<Fig title="First token for a follow-up question on a 32k-token document">
+<Fig
+  headline={claim(runs)}
+  source="oom-inference prefix tests (#6859) · Time to first token in seconds"
+>
   <div class="race">
     {#each runs as r}
       <div class="lane">

@@ -35,3 +35,9 @@ export const expertPaths = [
     illustrative: true,
   },
 ];
+
+export function claim(paths) {
+  const cpu = paths.find((p) => p.key === "cpu");
+  const copy = paths.find((p) => p.key === "copy");
+  return `A host hit takes about ${cpu.micros} µs on CPU or ${copy.micros} µs to copy`;
+}

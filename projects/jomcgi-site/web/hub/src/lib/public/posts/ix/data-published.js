@@ -69,3 +69,11 @@ export function rate(row) {
     ? `${row.from.toFixed(1)} tok/s`
     : `${row.from.toFixed(1)}–${row.to.toFixed(1)} tok/s`;
 }
+
+export function claim(data) {
+  const replay = data.find((r) => r.ours);
+  const reports = data.filter((r) => !r.ours);
+  const from = Math.min(...reports.map((r) => r.from));
+  const to = Math.max(...reports.map((r) => r.to));
+  return `Published runs span ${rate({ from, to })}. The replay reaches ${rate(replay)}`;
+}

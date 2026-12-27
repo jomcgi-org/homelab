@@ -2,6 +2,7 @@
 // (oominf-models-qwen: attention.rs buffer_lens; oominf-core backend.rs
 // KvFormat::row_bytes). Dimensions from the model's config.json.
 
+import { capacities, weights } from "./data-fit.js";
 import { RECORD_BYTES } from "./data.js";
 
 // The figure's rows: the initial allocation (attention.rs INITIAL_KV_TOKENS),
@@ -43,3 +44,15 @@ export function kvCache(tokens, format = "k8v6") {
 }
 
 export const gb = (bytes) => (bytes / 1e9).toFixed(2);
+
+export const VRAM = capacities.find((c) => c.key === "vram").gb * 1e9;
+export const DENSE = weights.find((w) => w.key === "dense").gb * 1e9;
+export const rows = CONTEXTS.map((tokens) => {
+  const kv = kvCache(tokens);
+  return { tokens, kv, experts: VRAM - DENSE - kv.bytes };
+});
+
+export function claim(data) {
+  const { tokens, kv } = data.at(-1);
+  return `At ${tokens.toLocaleString("en-US")} tokens, the KV cache displaces ${kv.records.toLocaleString("en-US")} expert records`;
+}

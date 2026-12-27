@@ -42,3 +42,7 @@ export const lookupOutcome = {
 // MTP catch-up across lookup steps ("Why keep residuals across lookup steps"):
 // share of the head's drafts kept, the blog demo, warm, medians.
 export const catchUp = { before: 76, after: 83 };
+
+export function claim(range, tokens) {
+  return `Keeping ${range.low.toFixed(1)} to ${range.high} of ${tokens} draft tokens breaks even`;
+}
