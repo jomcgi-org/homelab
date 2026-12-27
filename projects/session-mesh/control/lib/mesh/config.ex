@@ -14,6 +14,8 @@ defmodule Mesh.Config do
                 mode: :ext_authz,
                 proxy_port: 4001,
                 endpoint_ttl_ms: 5_000,
+                endpoint_stale_while_revalidate_ms: 0,
+                caller_cache_ttl_ms: 0,
                 oidc_authorize_url: nil,
                 oidc_token_url: nil,
                 oidc_jwks_url: nil,
@@ -112,6 +114,15 @@ defmodule Mesh.Config do
              "ingress.auth_host must be a non-local DNS name"},
             {ingress.lease_ttl_ms < cluster.revocation_bound_ms,
              "ingress.lease_ttl_ms must be below revocation_bound_ms"},
+            {ingress.caller_cache_ttl_ms == 0 or
+               ingress.caller_cache_ttl_ms + ingress.lease_ttl_ms < cluster.revocation_bound_ms,
+             "ingress.caller_cache_ttl_ms + ingress.lease_ttl_ms must be below revocation_bound_ms"},
+            {ingress.endpoint_stale_while_revalidate_ms == 0 or ingress.endpoint_ttl_ms > 0,
+             "ingress.endpoint_stale_while_revalidate_ms requires positive endpoint_ttl_ms"},
+            {ingress.endpoint_stale_while_revalidate_ms == 0 or
+               ingress.endpoint_ttl_ms + ingress.endpoint_stale_while_revalidate_ms + 1_000 <=
+                 cluster.revocation_bound_ms,
+             "ingress.endpoint_ttl_ms + ingress.endpoint_stale_while_revalidate_ms must leave room below revocation_bound_ms"},
             {not ingress.local_dev_only or
                String.ends_with?(ingress.sandbox_domain, ".localhost"),
              "local_dev_only requires a .localhost sandbox domain"},
@@ -253,6 +264,12 @@ defmodule Mesh.Config do
   end
 
   defp field("wedges.ingress.endpoint_ttl_ms", value, _),
+    do: check(value, is_integer(value) and value >= 0)
+
+  defp field("wedges.ingress.endpoint_stale_while_revalidate_ms", value, _),
+    do: check(value, is_integer(value) and value >= 0)
+
+  defp field("wedges.ingress.caller_cache_ttl_ms", value, _),
     do: check(value, is_integer(value) and value >= 0)
 
   defp field("wedges.ingress.proxy_port", value, _),

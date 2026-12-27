@@ -4,7 +4,7 @@ defmodule Mesh.Ingress.ExtAuthz do
   authority and peer address from trusted transport metadata.
   """
   alias Mesh.{Policy, Principal, RouteSync, Runtime}
-  alias Mesh.Ingress.{Browser, Headers, Hostname, Login, WakeGate}
+  alias Mesh.Ingress.{Browser, CallerCache, Headers, Hostname, Login, WakeGate}
 
   @robots {"x-robots-tag", "noindex"}
   @html {"content-type", "text/html; charset=utf-8"}
@@ -80,7 +80,7 @@ defmodule Mesh.Ingress.ExtAuthz do
         [bearer] ->
           with [token] <-
                  Regex.run(~r/\ABearer[ \t]+([^\s,]+)\z/i, bearer, capture: :all_but_first),
-               {:ok, principal} <- Runtime.verify_caller(token, opts) do
+               {:ok, principal} <- CallerCache.verify(token, opts) do
             {:ok, principal, :bearer}
           else
             _ -> {:error, :unauthorized}
@@ -180,16 +180,22 @@ defmodule Mesh.Ingress.ExtAuthz do
   # arrive, so authorize again after it. Without a lookup nothing happened since
   # the first check. Only an authorized caller gets here (MESH-7).
   defp endpoint(route, host, principal, credential, opts) do
-    if RouteSync.endpoint_current?(route, opts) do
-      {:ok, route}
-    else
-      with {:ok, resolved} <- RouteSync.ensure_endpoint(route, opts),
-           {:ok, current} <- authorize(host, principal, credential, opts),
-           true <- RouteSync.same_grant?(resolved, current) do
-        {:ok, current}
-      else
-        _ -> {:error, :not_found}
-      end
+    cond do
+      RouteSync.endpoint_current?(route, opts) ->
+        {:ok, route}
+
+      RouteSync.endpoint_stale_revalidatable?(route, opts) ->
+        RouteSync.refresh_endpoint_async(route, opts)
+        {:ok, route}
+
+      true ->
+        with {:ok, resolved} <- RouteSync.ensure_endpoint(route, opts),
+             {:ok, current} <- authorize(host, principal, credential, opts),
+             true <- RouteSync.same_grant?(resolved, current) do
+          {:ok, current}
+        else
+          _ -> {:error, :not_found}
+        end
     end
   end
 

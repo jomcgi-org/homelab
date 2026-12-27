@@ -56,6 +56,12 @@ wedges:
     # route to them. Needs OIDC and adapters.provisioner.endpoint. Empty answers 404.
     launchZones: []
     proxyPort: 4001
+    # Opt-in short-TTL cache for verified bearer callers (0 disables).
+    # Must satisfy callerCacheTtlMs + leaseTtlMs < revocationBoundMs.
+    callerCacheTtlMs: 0
+    # Opt-in stale-while-revalidate window for verified non-parked endpoints (0 disables).
+    # Requires positive endpointTtlMs and leaves room below revocationBoundMs.
+    endpointStaleWhileRevalidateMs: 0
     sandboxDomain: "apps.example.net"
     interstitialEnabled: true
     # Issuer of the signed browser session cookies.

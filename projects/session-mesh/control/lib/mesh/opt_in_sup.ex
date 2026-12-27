@@ -163,7 +163,12 @@ defmodule Mesh.OptInSup do
         do: [{Finch, oidc_finch(opts)}],
         else: []
 
-    clients ++ [
+    caller_cache =
+      if Map.get(ingress, :caller_cache_ttl_ms, 0) > 0,
+        do: [isolated(Mesh.Ingress.CallerCache, name: opts[:caller_cache] || Mesh.Ingress.CallerCache)],
+        else: []
+
+    clients ++ caller_cache ++ [
       isolated(Mesh.Ingress.Login,
         name: opts[:ingress_login] || Mesh.Ingress.Login,
         auth_host: ingress.auth_host,

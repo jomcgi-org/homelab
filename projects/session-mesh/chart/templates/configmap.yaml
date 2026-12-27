@@ -57,6 +57,12 @@ data:
         launch_zones: {{ toJson . }}
         {{- end }}
         proxy_port: {{ $ingress.proxyPort | int }}
+        {{- if gt (int ($ingress.callerCacheTtlMs | default 0)) 0 }}
+        caller_cache_ttl_ms: {{ $ingress.callerCacheTtlMs | int }}
+        {{- end }}
+        {{- if gt (int ($ingress.endpointStaleWhileRevalidateMs | default 0)) 0 }}
+        endpoint_stale_while_revalidate_ms: {{ $ingress.endpointStaleWhileRevalidateMs | int }}
+        {{- end }}
         sandbox_domain: {{ $ingress.sandboxDomain | quote }}
         interstitial_enabled: {{ $ingress.interstitialEnabled }}
         mesh_issuer: {{ $ingress.meshIssuer | quote }}

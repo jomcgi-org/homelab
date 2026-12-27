@@ -41,7 +41,8 @@ defmodule Mesh.Supervisor do
           :oidc_finch,
           :wake_gate,
           :stream_proxy,
-          :upstream_pool
+          :upstream_pool,
+          :caller_cache
         ] do
       {key, Module.concat(namespace, key)}
     end
