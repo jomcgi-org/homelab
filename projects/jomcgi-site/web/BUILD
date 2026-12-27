@@ -38,15 +38,10 @@ js_library(
 # build never reads them.
 js_library(
     name = "hub_migration_sources",
-    srcs = glob(["hub/src/routes/public/engineering/diagrams/*.svelte"]) + [
+    srcs = [
         "hub/src/lib/cache-headers.js",
         "hub/src/lib/public/components/Seo.svelte",
-        "hub/src/lib/public/fcstory/data/trace.js",
-        "hub/src/lib/public/fcstory/metrics.js",
         "hub/src/lib/public/seo.js",
-        "hub/src/routes/public/engineering/+page.svelte",
-        "hub/src/routes/public/engineering/diagrams/index.js",
-        "hub/src/routes/public/engineering/engineering-data.js",
         "hub/src/routes/public/scotland/+page.svelte",
         "hub/src/routes/public/scotland/marketplace.json/+server.js",
         "hub/src/routes/public/scotland/policy-data.js",

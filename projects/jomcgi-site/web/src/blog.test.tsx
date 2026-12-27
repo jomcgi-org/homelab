@@ -1,6 +1,16 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { act } from "react";
+import agentPlatform from "virtual:blog/agent-platform";
+import bazel from "virtual:blog/bazel";
+import embervm from "virtual:blog/embervm";
+import knowledgeGraph from "virtual:blog/knowledge-graph";
+import loom from "virtual:blog/loom";
+import ociModelCache from "virtual:blog/oci-model-cache";
+import sextant from "virtual:blog/sextant";
+import ships from "virtual:blog/ships";
+import stargazer from "virtual:blog/stargazer";
+import trips from "virtual:blog/trips";
 import inference from "virtual:blog/125b-on-a-4090";
 import conformance from "virtual:blog/ember-conformance";
 import walkthrough from "virtual:blog/homelab-walkthrough";
@@ -186,12 +196,11 @@ describe("tag filter", () => {
   it("shows when three tags each divide the list", () => {
     // The tag of each post divides nothing.
     expect(filterTags(twelve)).toEqual([
-      ["all", 12],
       ["alpha", 4],
       ["beta", 4],
       ["gamma", 4],
     ]);
-    expect(filterTags(manifest)).toEqual([]);
+    expect(filterTags(manifest)).toContainEqual(["snapshot", 10]);
     // Two tags, and a third one with one post.
     expect(
       filterTags(list(12, (i) => [i === 0 ? "one" : i % 2 ? "alpha" : "beta"])),
@@ -201,10 +210,12 @@ describe("tag filter", () => {
     expect(filterTags([])).toEqual([]);
   });
 
-  it("does not show for the posts of today", () => {
+  it("shows shared tags and keeps single-post tags out of the filter", () => {
     window.history.replaceState(null, "", "/blog?tag=homelab");
     page(<BlogPage />);
-    expect(filter()).toBeNull();
+    const chips = within(filter()!);
+    expect(chips.getByRole("link", { name: "snapshot (10)" })).toBeTruthy();
+    expect(chips.queryByRole("link", { name: "tla (1)" })).toBeNull();
     window.history.replaceState(null, "", "/blog");
   });
 
@@ -214,7 +225,6 @@ describe("tag filter", () => {
     const chips = within(filter()!);
     expect(chips.getAllByRole("link").map((a) => a.textContent)).toEqual([
       "All (12)",
-      "all (12)",
       "alpha (4)",
       "beta (4)",
       "gamma (4)",
@@ -280,7 +290,20 @@ describe("tag filter", () => {
 });
 
 describe("a post", () => {
-  const built = [inference, conformance];
+  const built = [
+    inference,
+    conformance,
+    agentPlatform,
+    bazel,
+    embervm,
+    knowledgeGraph,
+    loom,
+    ociModelCache,
+    sextant,
+    ships,
+    stargazer,
+    trips,
+  ];
   const prerendered = (slug: string) => {
     const container = document.createElement("div");
     container.innerHTML = prerender(`blog/${slug}.html`);
@@ -302,6 +325,34 @@ describe("a post", () => {
       inference,
       "975b832f691dc70c27ae985515101c8477a676d439a96447e6bc166eac692089",
     ],
+    [
+      agentPlatform,
+      "72084073cc0bb16c901253b81bcc9aaa6afd70fc9c4e42f0e5b9d587bf264cfc",
+    ],
+    [bazel, "101ae0ed8b7d8bdfcbcb3c2f291d67a46c0cec8353341ed5fa3c0471051099b2"],
+    [
+      embervm,
+      "b181cc8a434a7115430ac340e685d9bcc8469939dc2cc3eadc7b2f642966b7be",
+    ],
+    [
+      knowledgeGraph,
+      "602d8f3c8660d3c925cfb02f1f95800b91aabe7b493016536fe19cbffc30a2ee",
+    ],
+    [loom, "791157f68ef45a46e12a4ce0361b54666201f752af3b92017844dd07e6f6c7d4"],
+    [
+      ociModelCache,
+      "71462ce8b2f24d666bba2183e2c5e50375041073bb9a855a3fbbc3ec1506cc0c",
+    ],
+    [
+      sextant,
+      "9ec743a3d7e8f89837f0ecc899d807ae5029dd6f18273468e8c00901f836d3f1",
+    ],
+    [ships, "ef7456f39ccb3c74d63f54c47037990b2de6f4f9bd0b319597ba7852a3cb38bf"],
+    [
+      stargazer,
+      "0e8f8958c0d0d118473efe42ae78c6a351b1450bafadbf3a932b8dcad89adc4b",
+    ],
+    [trips, "4e81fd0c6334b1990e3f6dd1e5c4c9cd3e9a710c542ffa73f99e274335d1f863"],
   ])("keeps the words of $slug", ({ html }, digest) => {
     const words = html
       .replace(/<[^>]*>/g, " ")

@@ -54,7 +54,6 @@ const PAGES = [
     // page shows its failure message and not its map.
     answer: baseMap,
   },
-  { path: "/engineering", now: NOW },
   { path: "/cv", now: NOW },
   // The page of each dead link, at its own address. At another one the browser
   // logs the answer 404, which the check counts as a fault.

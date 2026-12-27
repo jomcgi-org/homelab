@@ -109,7 +109,6 @@ export default defineConfig({
         trip: "trip.html",
         "trip-day": "trip-day.html",
         "trip-timeline": "trip-timeline.html",
-        engineering: "engineering.html",
         hikes: "hikes.html",
         stars: "stars.html",
         grimoire: "grimoire.html",

@@ -59,7 +59,7 @@ async function open(t, path, options) {
   return { page, errors };
 }
 
-test("the first screen of a phone has the title of each post", async (t) => {
+test("the first screen of a phone has the three newest titles", async (t) => {
   const { page, errors } = await open(t, "/blog", PHONE);
   const newest = posts.slice(0, 3);
   assert.equal(newest.length, 3);
@@ -76,6 +76,38 @@ test("the first screen of a phone has the title of each post", async (t) => {
         .filter(({ width, height }) => width < 44 || height < 44),
     );
   assert.deepEqual(low, []);
+  assert.deepEqual(errors, []);
+});
+
+test("the first screen dates each engineering snapshot and identifies retired systems", async (t) => {
+  const snapshots = posts.filter(({ date }) => date === "2026-08-22");
+  assert.equal(snapshots.length, 10);
+  const { page, errors } = await open(t, "/blog", PHONE);
+  for (const { slug, date } of snapshots) {
+    await page.goto(origin + "/blog/" + slug);
+    await page.evaluate(() => document.fonts.ready);
+    const hero = page.locator(".post-hero");
+    const time = hero.locator("time");
+    assert.equal(await time.getAttribute("datetime"), date, slug);
+    assert.match(await hero.innerText(), /As of/i, slug);
+    const retired = !["bazel", "stargazer"].includes(slug);
+    const note = page.getByRole("note");
+    assert.equal(await note.count(), retired ? 1 : 0, slug);
+    if (retired) assert.match(await note.innerText(), /was retired/, slug);
+    for (const part of retired ? [time, note] : [time]) {
+      const box = await part.boundingBox();
+      assert.ok(
+        box && box.y >= 0 && box.y + box.height <= PHONE.viewport.height,
+        slug,
+      );
+    }
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+      slug,
+    );
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -133,7 +165,10 @@ test("the summary of a post stands under its title on a wide page", async (t) =>
 });
 
 /** Posts that render their Markdown in one block. */
-const POSTS = ["/blog/125b-on-a-4090", "/blog/ember-conformance"];
+const INFERENCE = "/blog/125b-on-a-4090";
+const POSTS = posts
+  .filter(({ slug }) => slug !== "homelab-walkthrough")
+  .map(({ slug }) => "/blog/" + slug);
 
 test("a line of text is short, and a figure is wider", async (t) => {
   for (const path of POSTS) {
@@ -180,11 +215,14 @@ test("a line of text is short, and a figure is wider", async (t) => {
         );
       return {
         text: Math.max(...width("#post-body > p")),
-        wide: Math.min(...width("#post-body > figure, .blog-embed")),
+        wide: width("#post-body > figure, .blog-embed"),
       };
     });
     assert.ok(widths.text > 300, `${path}: ${widths.text} px`);
-    assert.ok(widths.wide > 1000, `${path}: ${widths.wide} px`);
+    if (path === INFERENCE || path === "/blog/ember-conformance")
+      assert.ok(widths.wide.length > 0, path);
+    for (const width of widths.wide)
+      assert.ok(width > 1000, `${path}: ${width} px`);
     assert.deepEqual(errors, []);
   }
 });
@@ -209,7 +247,7 @@ async function settled(page) {
 
 test("a section link has an address, and Back and a reload keep the place", async (t) => {
   for (const size of [PHONE, WIDE]) {
-    const { page, errors } = await open(t, POSTS[0], size);
+    const { page, errors } = await open(t, INFERENCE, size);
     const fold = page.locator('nav[aria-label="Sections"] details');
     assert.equal(await fold.evaluate((it) => it.open), size === WIDE);
     await page.locator(".post-sections").scrollIntoViewIfNeeded();
@@ -238,7 +276,7 @@ test("a section link has an address, and Back and a reload keep the place", asyn
 
 test("with no script the sections open and their links work", async (t) => {
   for (const size of [PHONE, WIDE]) {
-    const { page } = await open(t, POSTS[0], {
+    const { page } = await open(t, INFERENCE, {
       ...size,
       javaScriptEnabled: false,
     });
@@ -259,7 +297,7 @@ test("each control that the page of a post adds takes a finger", async (t) => {
     if (await summary.count()) await summary.tap();
     const boxes = await page
       .locator(
-        ".post-hero a, .post-sections :is(summary, a), .post-foot a, .blog > section > a",
+        ".post-hero a, .post-sections :is(summary, a), .post-foot a, .blog > section > a, .blog-prose > ul > li > a:only-child",
       )
       .evaluateAll((controls) =>
         controls.map((control) => {

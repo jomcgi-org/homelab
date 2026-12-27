@@ -1,6 +1,6 @@
 // HOME-206: verify the emitted home without executing its scripts.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { hub, latestPosts, posts } from "./site-inputs.mjs";
@@ -86,7 +86,9 @@ export function checkHome(dist) {
     ]),
   );
   const sitemap = read("sitemap.xml").toString();
-  // Both pages are unlisted, so the sitemap leaves them out.
+  // Engineering redirects to the blog. The leaderboard remains unlisted.
+  assert(!existsSync(join(dist, "engineering.html")));
+  assert(!existsSync(join(dist, "engineering")));
   for (const path of ["/engineering", "/llm-leaderboard"]) {
     assert(!sitemap.includes(`<loc>${PUBLIC_BASE}${path}</loc>`), path);
   }

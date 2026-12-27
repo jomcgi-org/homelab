@@ -508,8 +508,13 @@ test("production wildcard routes include query URLs and retired-page 404s", () =
   for (const path of scope.junkPaths) {
     assert.equal(matchRedirect(redirects, path), undefined, path);
   }
-  // The legacy /app/* sections keep their 301s to the new pages.
+  // The Worker redirects old section URLs to their new pages.
   for (const [path, to] of [
+    ["/engineering", "/blog"],
+    ["/engineering/", "/blog"],
+    ["/engineering/diagrams/ships", "/blog"],
+    ["/docs", "/homelab"],
+    ["/docs/embervm", "/homelab"],
     ["/app/hikes", "/hikes"],
     ["/app/hikes/walk/uuid", "/hikes"],
     ["/app/stars/map", "/stars"],

@@ -1,8 +1,9 @@
 ---
 title: Agent Platform
 date: 2026-08-22
+tags: agent-platform, firecracker, snapshot
 summary: Autonomous agents that do real platform work, each running in its own hardware-isolated Firecracker microVM, snapshotted to near-zero cost when idle and restored from memory in tens of milliseconds on the next turn.
-public: false
+public: true
 ---
 
 The first version ran unattended Claude agents in sandboxed Kubernetes pods. When Claude's terms of service changed around unattended agent use, that dispatch model no longer held. I split the execution substrate apart from the model choice and rebuilt the substrate on Firecracker: every agent request gets its own hardware-isolated microVM, paused and snapshotted when idle so it costs nothing, and restored in tens of milliseconds when woken. The durable pieces from v1 carried over: on-cluster inference, the MCP gateway, the knowledge-graph surface.
@@ -21,6 +22,4 @@ The first version ran unattended Claude agents in sandboxed Kubernetes pods. Whe
 
 ## Source
 
-- [projects/firecracker](https://github.com/jomcgi/homelab/tree/hub-final/projects/firecracker)
-
-<!-- Numbers above were current on 2026-08-22 when this was transcribed from the engineering page. This is a point-in-time post; do not update it, write a new one. -->
+- [projects/firecracker](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/firecracker)

@@ -1,8 +1,9 @@
 ---
 title: OCI Model Cache Operator
 date: 2026-08-22
+tags: oci-model-cache, kubernetes, snapshot
 summary: Reference a HuggingFace model in a pod spec like a container image; the operator caches it in an OCI registry and rewrites the pod at admission.
-public: false
+public: true
 ---
 
 HuggingFace models are huge and slow to download. I wanted to reference a model in a pod spec the same way you reference a container image, and have it just work. The operator caches models in an OCI registry and streams them to pods without touching disk.
@@ -19,6 +20,4 @@ HuggingFace models are huge and slow to download. I wanted to reference a model 
 
 ## Source
 
-- [projects/operators/oci-model-cache](https://github.com/jomcgi/homelab/tree/hub-final/projects/operators/oci-model-cache)
-
-<!-- Numbers above were current on 2026-08-22 when this was transcribed from the engineering page. This is a point-in-time post; do not update it, write a new one. -->
+- [projects/operators/oci-model-cache](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/operators/oci-model-cache)

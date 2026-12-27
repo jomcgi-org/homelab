@@ -7,13 +7,22 @@ import { BlogPage } from "./blog-page";
 import { PostHomelabWalkthroughPage } from "./blog-homelab-walkthrough-page";
 import { PostEmberConformancePage } from "./blog-ember-conformance-page";
 import { Post125bOnA4090Page } from "./blog-125b-on-a-4090-page";
+import { PostAgentPlatformPage } from "./blog-agent-platform-page";
+import { PostBazelPage } from "./blog-bazel-page";
+import { PostEmberVMPage } from "./blog-embervm-page";
+import { PostKnowledgeGraphPage } from "./blog-knowledge-graph-page";
+import { PostLoomPage } from "./blog-loom-page";
+import { PostOciModelCachePage } from "./blog-oci-model-cache-page";
+import { PostSextantPage } from "./blog-sextant-page";
+import { PostShipsPage } from "./blog-ships-page";
+import { PostStargazerPage } from "./blog-stargazer-page";
+import { PostTripsPage } from "./blog-trips-page";
 import { LlmLeaderboardPage } from "./llm-leaderboard-page";
 import { HomelabPage } from "./homelab-page";
 import { TripsPage } from "./trips-page";
 import { TripPage } from "./trip-page";
 import { TripDayPage } from "./trip-day-page";
 import { TripTimelinePage } from "./trip-timeline-page";
-import { EngineeringPage } from "./engineering-page";
 import { StarsPage } from "./stars-page";
 import { CvPage } from "./cv-page";
 import { HomePage } from "./home-page";
@@ -57,13 +66,22 @@ export const PAGES: Record<string, () => React.JSX.Element> = {
   "blog/homelab-walkthrough.html": PostHomelabWalkthroughPage,
   "blog/ember-conformance.html": PostEmberConformancePage,
   "blog/125b-on-a-4090.html": Post125bOnA4090Page,
+  "blog/agent-platform.html": PostAgentPlatformPage,
+  "blog/bazel.html": PostBazelPage,
+  "blog/embervm.html": PostEmberVMPage,
+  "blog/knowledge-graph.html": PostKnowledgeGraphPage,
+  "blog/loom.html": PostLoomPage,
+  "blog/oci-model-cache.html": PostOciModelCachePage,
+  "blog/sextant.html": PostSextantPage,
+  "blog/ships.html": PostShipsPage,
+  "blog/stargazer.html": PostStargazerPage,
+  "blog/trips.html": PostTripsPage,
   "llm-leaderboard.html": LlmLeaderboardPage,
   "homelab.html": HomelabPage,
   "trips.html": TripsPage,
   "trip.html": TripPage,
   "trip-day.html": TripDayPage,
   "trip-timeline.html": TripTimelinePage,
-  "engineering.html": EngineeringPage,
   "hikes.html": HikesPage,
   "stars.html": StarsPage,
   "grimoire.html": GrimoirePage,

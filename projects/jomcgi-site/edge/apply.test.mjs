@@ -197,6 +197,8 @@ test("routed pages are served with and without a query string", () => {
     "/blog/",
     "/blog/homelab-walkthrough",
     "/blog/ember-conformance",
+    "/blog/agent-platform",
+    "/blog/trips",
     "/blog/125b-on-a-4090",
     "/llm-leaderboard",
     "/llm-leaderboard/",
@@ -262,13 +264,12 @@ test("a pattern without a wildcard says why, since a query string bypasses it", 
   }
 });
 
-test("the shipped manifest applies engineering routes and supports rollback", async () => {
-  const engineering = ["jomcgi.dev/engineering*"];
-  for (const pattern of engineering)
-    assert.ok(ROUTES.patterns.includes(pattern));
+test("the Worker keeps the old section routes for redirects and supports rollback", async () => {
+  const redirects = ["jomcgi.dev/docs*", "jomcgi.dev/engineering*"];
+  for (const pattern of redirects) assert.ok(ROUTES.patterns.includes(pattern));
   const zone = fakeZone({ rules: [MONOLITH] });
   await apply(zone.call, ROUTES, RULES);
-  for (const pattern of engineering) {
+  for (const pattern of redirects) {
     assert.ok(
       zone.state.routes.some(
         (route) => route.pattern === pattern && route.script === SCRIPT,
@@ -276,7 +277,7 @@ test("the shipped manifest applies engineering routes and supports rollback", as
     );
   }
   const retained = ROUTES.patterns.filter(
-    (pattern) => !engineering.includes(pattern),
+    (pattern) => !redirects.includes(pattern),
   );
   await apply(zone.call, routesFile(retained), RULES);
   assert.deepEqual(

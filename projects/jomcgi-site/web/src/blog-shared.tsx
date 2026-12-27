@@ -34,13 +34,20 @@ export function filterTags(
     (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
   );
   const helps = tags.filter(([, count]) => count >= 2 && count < posts.length);
-  return helps.length >= 3 ? tags : [];
+  return helps.length >= 3 ? helps : [];
 }
 
 /** Tags of projects that no longer run. A post with one stays as history and
  * says so. site-inputs.mjs keeps the same tags off the home page. */
 export const RETIRED_PROJECTS: Record<string, string> = {
+  "agent-platform": "The Firecracker agent platform",
   embervm: "EmberVM",
+  "knowledge-graph": "The knowledge graph",
+  loom: "The hub deployment of Loom",
+  "oci-model-cache": "The OCI Model Cache operator",
+  sextant: "Sextant",
+  ships: "The Ships app",
+  trips: "The original Trips app",
 };
 export function retiredProject(tags: string[]): string | undefined {
   const tag = tags.find((tag) => Object.hasOwn(RETIRED_PROJECTS, tag));

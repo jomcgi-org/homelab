@@ -214,21 +214,16 @@ inline dimensions into CSS. [vite.config.ts](web/vite.config.ts) takes an
 HTML input for every manifest slug; [build.mjs](web/build.mjs) fills each
 entry from [pages.tsx](web/src/pages.tsx) before it is shipped.
 
-| URL                       | HTML entry                                                | Page module                                                                |
-| ------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `/blog`                     | [blog.html](web/blog.html)                                      | [blog-page.tsx](web/src/blog-page.tsx)                                           |
-| `/blog/homelab-walkthrough` | [homelab-walkthrough.html](web/blog/homelab-walkthrough.html)   | [blog-homelab-walkthrough-page.tsx](web/src/blog-homelab-walkthrough-page.tsx)   |
-| `/blog/ember-conformance`   | [ember-conformance.html](web/blog/ember-conformance.html)       | [blog-ember-conformance-page.tsx](web/src/blog-ember-conformance-page.tsx)       |
-| `/blog/125b-on-a-4090`      | [125b-on-a-4090.html](web/blog/125b-on-a-4090.html)             | [blog-125b-on-a-4090-page.tsx](web/src/blog-125b-on-a-4090-page.tsx)             |
+The index uses [blog.html](web/blog.html) and [blog-page.tsx](web/src/blog-page.tsx).
+Each post has an HTML file in [blog/](web/blog/), an entry script
+`src/blog-<slug>.tsx` and a registered page `src/blog-<slug>-page.tsx`.
+Copy the [EmberVM conformance page](web/src/blog-ember-conformance-page.tsx)
+for a new post. Each entry imports only its own post body. The browser
+hydrates the rendered HTML and follows `?tag=` through browser history.
 
-Each entry script imports its own page. The browser hydrates the rendered
-HTML; the index applies `?tag=` and follows browser history. Add an HTML
-entry, entry script and registered page when adding a manifest post.
-
-The index is a list with one row for each post. Its tag filter shows only when
-at least three tags each have two posts or more and fewer than all posts
-(`filterTags` in [blog-shared.tsx](web/src/blog-shared.tsx)). An address with
-`?tag=` works with no filter too.
+The index shows a filter when at least three tags each match two or more
+posts and leave some out. Only those tags appear in the filter. A post links
+to all its tags, and `?tag=` also works for a tag with one post.
 
 A post ([blog-post.tsx](web/src/blog-post.tsx)) has the hero and the foot of
 the house package. Its text is at most 68 characters wide, and a figure, a
@@ -326,12 +321,17 @@ The data file holds the date someone last read the page against the repository
 age at view time and shows a notice after 90 days. A date-based test would block
 unrelated pull requests, so the notice is the only check on age.
 
-`/docs` and everything under it redirect to `/homelab` with 301
-(`web/public/_redirects`). `jomcgi.dev/docs*` stays in `edge/routes.json` beside
-the catch-all, so the Worker answers old links with the redirect. A blog post tagged with a retired project (`embervm`)
-shows a notice that the project was retired, and the home page leaves such
-posts out. `site-inputs.mjs` and `src/blog-shared.tsx` keep the same tag list,
-and `src/blog.test.tsx` checks they agree.
+`/docs` and its descendants redirect to `/homelab` with 301.
+`/engineering` and its descendants redirect to `/blog` with 301 (HOME-2734).
+The Worker keeps both route patterns in `edge/routes.json` to serve the
+redirects in `web/public/_redirects`.
+
+The ten posts from the engineering page describe the systems on 22 August
+2026. Their `snapshot` tag puts “As of” beside the date. A retired project
+tag adds a notice and keeps the post off the home page. `site-inputs.mjs`
+and `src/blog-shared.tsx` keep the same tag list. `src/blog.test.tsx` checks
+they agree. `blog-browser.mjs` checks the date and notice on the first
+screen at 390 px.
 
 From `web/`, `node homelab-built.test.mjs dist` (`web:homelab_built_test`) checks
 the emitted page's headings and metadata, that no docs page is built, that the
@@ -836,37 +836,7 @@ Check the HTTP 404 status and follow the navigation back to Trips from a
 legacy day or timeline URL. Promote the verified release through the
 production pin PR described above.
 
-## Engineering migration (HOME-197)
-
-`web/engineering.html` and `web/src/engineering.tsx` serve `/engineering` without
-the hub's SvelteKit runtime. The build pre-renders all 11 records and diagrams;
-the browser hydrates the systems index. The page makes no data request.
-Application links keep their `jomcgi.dev` destination on the preview host.
-The links to retired hub pages (`/app/notes`, `/app/trips`) are removed
-(HOME-261); the parity test allows only that difference.
-
-The source is `web/hub/src/routes/public/engineering/`, a copy of the hub page.
-Its data and Svelte files are inputs only to the parity test, through
-`web:hub_migration_sources`; the production
-entry imports the React page and its copied data and diagrams.
-
-| HOME-197 requirement                                                                              | Implementation and executable evidence                                                                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Every content record and all 11 diagrams survive the move                                         | `web/src/engineering-parity.test.tsx` compares all hub data exports and each diagram's box, group and arrow labels. `engineering.test.tsx` checks every rendered record, fact, snippet, link and diagram.                                                                                                                     |
-| Keep `/engineering`, its own HTML entry and page module, and build-time rendering                 | `web/engineering.html` loads only `src/engineering.tsx`; `src/pages.tsx` registers it for `build.mjs`. `a11y.test.tsx` checks the page registry and import boundaries; `:prerendered_test` checks built HTML.                                                                                                                 |
-| Copy the metadata                                                                                 | `engineering.test.tsx` checks the title, description, canonical, Open Graph and Twitter tags. The parity test compares title and description with the hub's `<Seo>`.                                                                                                                                                          |
-| Hydrate interaction and stay within 500 KiB JS                                                    | `engineering.test.tsx` exercises the systems index observer and cleanup; `prerender.test.tsx` checks hydration without a mismatch. `:budget_test` measures the built entry and its imported JS. There is no large data request or heavy optional interaction to load on intent.                                               |
-| No inline styles, colour literals outside the palette, axe violations or low-contrast token pairs | `engineering.test.tsx` checks the rendered page for inline styles, `contrast.test.tsx` scans all styles and both palettes, and `a11y.test.tsx` runs axe on the registered engineering page.                                                                                                                                   |
-| Mark the section live and route it through the prod Worker                                        | `src/sections.ts` marks engineering live; `edge/routes.json` uses `jomcgi.dev/engineering*` for `/engineering` and its descendants, including query strings. `edge/apply.test.mjs` tests URL coverage, applying the route and removing it for rollback. The prod chart checks cover the deploy and route reconciliation Jobs. |
-
-The frontend tests run in `//projects/jomcgi-site/web:test`; the edge tests
-run in `//projects/jomcgi-site/edge:apply_test`.
-
-Local checks establish source and build parity. After the dev deploy, verify
-`https://next.jomcgi.dev/engineering` before production promotion; a local
-pass does not establish a live rollout.
-
-### PR fixture uploads
+## PR fixture uploads
 
 Install `preview/upload.sh`, `preview/isolated-build.sh` and `preview/build.sh`
 together from reviewed main outside the checkout. Run the installed

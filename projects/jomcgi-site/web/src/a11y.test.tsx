@@ -111,6 +111,19 @@ describe("per-page code", () => {
       const script = scriptPath(entry, src);
       const reached = closure(script);
       expect(reached.has("src/pages.tsx")).toBe(false);
+      // Vite resolves post bodies outside the relative import graph.
+      if (entry.startsWith("blog/")) {
+        const bodies = [...reached].flatMap((file) =>
+          [
+            ...readFileSync(file, "utf8").matchAll(
+              /from "virtual:blog\/([\w-]+)"/g,
+            ),
+          ]
+            .map(([, slug]) => slug)
+            .filter((slug) => slug !== "index" && slug !== "figure-styles"),
+        );
+        expect(bodies).toEqual([entry.slice("blog/".length, -".html".length)]);
+      }
       expect([...reached].filter((f) => pageModules.has(f))).toEqual([
         moduleOf.get(PAGES[entry]!),
       ]);
