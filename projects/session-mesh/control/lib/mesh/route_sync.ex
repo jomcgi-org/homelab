@@ -19,6 +19,8 @@ defmodule Mesh.RouteSync do
   # take an incremental answer. Owners are strings, and the previous release
   # reads only its own owner from the vector, so it ignores this key.
   @incremental {__MODULE__, :incremental}
+  @max_background_refreshes 16
+  @max_refresh_queue 4_096
   @defaults %{
     owner_actor_id: nil,
     owner_actor_uid: nil,
@@ -203,13 +205,55 @@ defmodule Mesh.RouteSync do
 
   @doc "True if `ensure_endpoint/2` returns this route as it is, without a call to the runtime."
   def endpoint_current?(route, opts) do
-    ingress = if opts[:config], do: opts[:config].wedges.ingress, else: %{}
-    ttl = opts[:endpoint_ttl_ms] || ingress[:endpoint_ttl_ms] || 5_000
+    {ttl, _swr} = endpoint_windows(opts)
 
     case route[:endpoint_verified_at_ms] do
       nil -> is_nil(route[:endpoint_name]) and is_nil(route[:service_url])
       verified -> (now() - verified) in 0..(ttl - 1)//1
     end
+  end
+
+  @doc """
+  True when an already-verified, non-parked route is inside its opt-in
+  stale-while-revalidate window and may be served while refreshing asynchronously.
+  """
+  def endpoint_stale_revalidatable?(route, opts) do
+    {ttl, swr} = endpoint_windows(opts)
+    verified = route[:endpoint_verified_at_ms]
+
+    ttl > 0 and swr > 0 and route[:parked] == false and http_url?(route[:upstream_url]) and
+      is_integer(verified) and verified > 0 and
+      (now() - verified) in ttl..(ttl + swr - 1)//1
+  end
+
+  @doc "Trigger a coalesced background endpoint refresh bounded below revocation_bound_ms."
+  def refresh_endpoint_async(route, opts) do
+    {ttl, swr} = endpoint_windows(opts)
+    cluster = if opts[:config], do: opts[:config].cluster, else: %{}
+    bound = opts[:revocation_bound_ms] || Map.get(cluster, :revocation_bound_ms, 30_000)
+    timeout = refresh_timeout(bound, ttl, swr, opts[:refresh_timeout_ms])
+    adapter = Mesh.Runtime.adapter(opts)
+    GenServer.cast(server(opts), {:refresh_endpoint_async, route, adapter, timeout, ttl})
+  end
+
+  defp endpoint_windows(opts) do
+    ingress = if opts[:config], do: opts[:config].wedges.ingress, else: %{}
+    ttl = Keyword.get(opts, :endpoint_ttl_ms, Map.get(ingress, :endpoint_ttl_ms, 5_000))
+
+    swr =
+      Keyword.get(
+        opts,
+        :endpoint_stale_while_revalidate_ms,
+        Map.get(ingress, :endpoint_stale_while_revalidate_ms, 0)
+      )
+
+    {if(is_integer(ttl) and ttl >= 0, do: ttl, else: 5_000),
+     if(is_integer(swr) and swr > 0, do: swr, else: 0)}
+  end
+
+  defp refresh_timeout(bound, ttl, swr, explicit) do
+    budget = max(bound - (ttl + swr), 1_000)
+    min(explicit || 5_000, budget)
   end
 
   def same_grant?(left, right) do
@@ -377,6 +421,14 @@ defmodule Mesh.RouteSync do
     )
 
     timer = Process.send_after(self(), :sync_authority, max(div(ttl, 4), 1))
+    {endpoint_ttl_ms, swr_ms} = endpoint_windows(opts)
+    cluster = if opts[:config], do: opts[:config].cluster, else: %{}
+    revocation_bound_ms = opts[:revocation_bound_ms] || Map.get(cluster, :revocation_bound_ms, 30_000)
+
+    runtime_adapter =
+      if endpoint_ttl_ms > 0 and swr_ms > 0 and (opts[:runtime] || opts[:config]) do
+        Mesh.Runtime.adapter(opts)
+      end
 
     state = %{
       store: route_store(opts),
@@ -393,6 +445,14 @@ defmodule Mesh.RouteSync do
       retired: retired,
       domain: opts[:sandbox_domain] || "mesh.localhost",
       ttl: ttl,
+      endpoint_ttl_ms: endpoint_ttl_ms,
+      swr_ms: swr_ms,
+      runtime_adapter: runtime_adapter,
+      refresh_timeout_ms: refresh_timeout(revocation_bound_ms, endpoint_ttl_ms, swr_ms, opts[:refresh_timeout_ms]),
+      refreshing: %{},
+      refresh_refs: %{},
+      refresh_queue: :queue.new(),
+      refresh_queued: MapSet.new(),
       retention: ttl + (opts[:max_partition_ms] || 60_000),
       credential_ttl: opts[:max_credential_ttl_ms] || 86_400_000,
       owner: owner,
@@ -545,43 +605,14 @@ defmodule Mesh.RouteSync do
     {:reply, state.fresh_at, state}
   end
 
-  def handle_call({:invalidate_endpoint, previous}, from, state) do
-    if get(state.table, previous.route_id) == previous and previous.upstream_url != nil do
-      # Keep the selector for a later retry, but cut streams to the old IP.
-      invalid = %{previous | upstream_url: nil, endpoint_verified_at_ms: 0}
-      handle_call({:refresh, previous, invalid}, from, state)
-    else
-      {:reply, :ok, state}
-    end
+  def handle_call({:invalidate_endpoint, previous}, _, state) do
+    {reply, state} = apply_invalidate_endpoint(previous, state)
+    {:reply, reply, state}
   end
 
-  def handle_call({:refresh, previous, resolved}, from, state) do
-    current = get(state.table, previous.route_id)
-
-    cond do
-      current && same_grant?(current, resolved) ->
-        # Reverification alone must not change ownership, cut live streams
-        # or invalidate concurrent single-use handoffs.
-        time = max(current.endpoint_verified_at_ms || 0, resolved.endpoint_verified_at_ms)
-        updated = %{current | endpoint_verified_at_ms: time}
-        :ets.insert(state.table, {updated.route_id, updated})
-        {:reply, {:ok, updated}, state}
-
-      not is_nil(current) and same_grant?(current, previous) and
-          (current == previous or resolved.endpoint_verified_at_ms >= current.endpoint_verified_at_ms) ->
-        route = %{resolved | route_epoch: previous.route_epoch + 1}
-        handle_call({:put, route, nil}, from, state)
-
-      not is_nil(current) and current.route_epoch == previous.route_epoch + 1 and
-          same_grant?(
-            Map.drop(current, [:route_epoch, :owner_incarnation, :owner_node, :seq, :updated_at_ms]),
-            Map.drop(resolved, [:route_epoch, :owner_incarnation, :owner_node, :seq, :updated_at_ms])
-          ) ->
-        {:reply, {:ok, current}, state}
-
-      true ->
-        {:reply, {:error, :stale_route_epoch}, state}
-    end
+  def handle_call({:refresh, previous, resolved}, _, state) do
+    {reply, state} = apply_refresh(previous, resolved, state)
+    {:reply, reply, state}
   end
 
   def handle_call({:subscribe, pid}, _, state) do
@@ -595,21 +626,8 @@ defmodule Mesh.RouteSync do
   end
 
   def handle_call({:put, route, version}, _, state) do
-    seq = state.vector.owners[state.owner] + 1
-
-    with {:ok, route} <- normalize(route, state),
-         route =
-           %{route | revocation_version: version || route.revocation_version}
-           |> Map.put(:owner_incarnation, state.owner),
-         :ok <- admissible(route, state),
-         route = Map.merge(route, %{owner_node: node(), seq: seq, updated_at_ms: now()}),
-         :ok <- store_route(state, route) do
-      state = publish(state, state.owner, seq, route.revocation_version)
-      broadcast(state, {:delta, state.owner, seq, [route], []})
-      {:reply, {:ok, route}, state}
-    else
-      error -> {:reply, error, state}
-    end
+    {reply, state} = put_route_state(route, version, state)
+    {:reply, reply, state}
   end
 
   def handle_call({:delete, id}, _, state) do
@@ -642,6 +660,160 @@ defmodule Mesh.RouteSync do
 
   def handle_call({:down, owner}, _, state),
     do: {:reply, :ok, hold(%{state | clustered: true}, owner)}
+
+  @impl true
+  def handle_cast(_, %{retiring: true} = state), do: {:noreply, state}
+
+  def handle_cast({:refresh_endpoint_async, route, adapter, timeout, ttl}, state) do
+    {:noreply, enqueue_refresh(state, route.route_id, adapter, timeout, ttl)}
+  end
+
+  defp apply_invalidate_endpoint(previous, state) do
+    current = get(state.table, previous.route_id)
+
+    if current != nil and same_grant?(current, previous) and
+         (current.endpoint_verified_at_ms || 0) <= (previous.endpoint_verified_at_ms || 0) and
+         current.upstream_url != nil do
+      # Keep the selector for a later retry, but cut streams to the old IP.
+      invalid = %{current | upstream_url: nil, endpoint_verified_at_ms: 0}
+      apply_refresh(current, invalid, state)
+    else
+      {:ok, state}
+    end
+  end
+
+  defp apply_refresh(previous, resolved, state) do
+    current = get(state.table, previous.route_id)
+
+    cond do
+      current && not denied?(state.denies, current.tenant_id, current.route_id, nil, current) &&
+          same_grant?(current, resolved) ->
+        # Reverification alone must not change ownership, cut live streams
+        # or invalidate concurrent single-use handoffs.
+        time = max(current.endpoint_verified_at_ms || 0, resolved.endpoint_verified_at_ms)
+        updated = %{current | endpoint_verified_at_ms: time}
+        :ets.insert(state.table, {updated.route_id, updated})
+        {{:ok, updated}, state}
+
+      not is_nil(current) and same_grant?(current, previous) and
+          (current == previous or
+             (resolved.endpoint_verified_at_ms || 0) >= (current.endpoint_verified_at_ms || 0)) ->
+        route = %{resolved | route_epoch: previous.route_epoch + 1}
+        put_route_state(route, nil, state)
+
+      not is_nil(current) and current.route_epoch == previous.route_epoch + 1 and
+          same_grant?(
+            Map.drop(current, [:route_epoch, :owner_incarnation, :owner_node, :seq, :updated_at_ms]),
+            Map.drop(resolved, [:route_epoch, :owner_incarnation, :owner_node, :seq, :updated_at_ms])
+          ) ->
+        {{:ok, current}, state}
+
+      true ->
+        {{:error, :stale_route_epoch}, state}
+    end
+  end
+
+  defp put_route_state(route, version, state) do
+    seq = state.vector.owners[state.owner] + 1
+
+    with {:ok, route} <- normalize(route, state),
+         route =
+           %{route | revocation_version: version || route.revocation_version}
+           |> Map.put(:owner_incarnation, state.owner),
+         :ok <- admissible(route, state),
+         route = Map.merge(route, %{owner_node: node(), seq: seq, updated_at_ms: now()}),
+         :ok <- store_route(state, route) do
+      state = publish(state, state.owner, seq, route.revocation_version)
+      broadcast(state, {:delta, state.owner, seq, [route], []})
+      {{:ok, route}, state}
+    else
+      error -> {error, state}
+    end
+  end
+
+  defp enqueue_refresh(state, route_id, adapter, timeout, ttl) do
+    cond do
+      Map.has_key?(state.refreshing, route_id) or MapSet.member?(state.refresh_queued, route_id) ->
+        state
+
+      map_size(state.refreshing) < @max_background_refreshes ->
+        start_refresh(state, route_id, adapter, timeout, ttl)
+
+      MapSet.size(state.refresh_queued) < @max_refresh_queue ->
+        %{
+          state
+          | refresh_queue: :queue.in({route_id, adapter, timeout, ttl}, state.refresh_queue),
+            refresh_queued: MapSet.put(state.refresh_queued, route_id)
+        }
+
+      true ->
+        state
+    end
+  end
+
+  defp start_refresh(state, route_id, {adapter, runtime_opts}, timeout, ttl) do
+    case get(state.table, route_id) do
+      %{parked: false} = route ->
+        needs_resolve = not is_nil(route[:endpoint_name]) or not is_nil(route[:service_url])
+        verified = route[:endpoint_verified_at_ms]
+
+        fresh =
+          is_integer(verified) and verified > 0 and ttl > 0 and
+            (now() - verified) in 0..(ttl - 1)//1
+
+        if needs_resolve and not fresh and http_url?(route[:upstream_url]) and
+             not denied?(state.denies, route.tenant_id, route.route_id, nil, route) do
+          parent = self()
+          expected = if is_nil(verified) and is_nil(route[:service_url]), do: route.activation_id
+
+          {pid, ref} =
+            spawn_monitor(fn ->
+              result =
+                try do
+                  resolve(route, adapter, Keyword.put(runtime_opts, :timeout, timeout), expected)
+                rescue
+                  _ -> {:error, :unavailable}
+                catch
+                  _, _ -> {:error, :unavailable}
+                end
+
+              send(parent, {:refresh_result, self(), route, result})
+            end)
+
+          %{
+            state
+            | refreshing: Map.put(state.refreshing, route_id, {ref, pid, route, false}),
+              refresh_refs: Map.put(state.refresh_refs, ref, route_id)
+          }
+        else
+          state
+        end
+
+      _ ->
+        state
+    end
+  end
+
+  defp drain_refresh_queue(state) do
+    if map_size(state.refreshing) >= @max_background_refreshes do
+      state
+    else
+      case :queue.out(state.refresh_queue) do
+        {{:value, {route_id, adapter, timeout, ttl}}, rest} ->
+          state = %{
+            state
+            | refresh_queue: rest,
+              refresh_queued: MapSet.delete(state.refresh_queued, route_id)
+          }
+
+          state = start_refresh(state, route_id, adapter, timeout, ttl)
+          drain_refresh_queue(state)
+
+        {:empty, _} ->
+          state
+      end
+    end
+  end
 
   defp normalize(%{route_id: id, shard: shard, tenant_id: tenant} = input, state)
        when is_binary(tenant) and tenant != "" do
@@ -910,9 +1082,9 @@ defmodule Mesh.RouteSync do
     state = %{state | pending_denies: pending_denies}
     known = Map.get(state.vector.owners, owner, -1)
 
-    {changed, version, route_failed} =
+    {changed, version, route_failed, prewarm} =
       if seq >= known and not MapSet.member?(state.retired_writers, owner) do
-        Enum.reduce(routes, {changed, version, false}, fn input, {c, v, err} ->
+        Enum.reduce(routes, {changed, version, false, []}, fn input, {c, v, err, ids} ->
           input =
             input
             |> grant()
@@ -924,17 +1096,36 @@ defmodule Mesh.RouteSync do
           with {:ok, route} <- normalize(input, state),
                :ok <- admissible(route, state) do
             case store_route(state, route) do
-              :ok -> {true, max(v, route.revocation_version), err}
-              {:error, :stale_route_epoch} -> {c, v, err}
-              {:error, _} -> {c, v, true}
+              :ok ->
+                ids =
+                  if state.swr_ms > 0 and not is_nil(state.runtime_adapter) and
+                       owner != state.owner and route.parked == false and
+                       is_nil(route.endpoint_verified_at_ms) and
+                       (not is_nil(route[:endpoint_name]) or not is_nil(route[:service_url])) and
+                       http_url?(route[:upstream_url]),
+                     do: [route.route_id | ids],
+                     else: ids
+
+                {true, max(v, route.revocation_version), err, ids}
+
+              {:error, :stale_route_epoch} ->
+                {c, v, err, ids}
+
+              {:error, _} ->
+                {c, v, true, ids}
             end
           else
-            _ -> {c, v, err}
+            _ -> {c, v, err, ids}
           end
         end)
       else
-        {changed, version, false}
+        {changed, version, false, []}
       end
+
+    state =
+      Enum.reduce(Enum.reverse(prewarm), state, fn id, acc ->
+        enqueue_refresh(acc, id, acc.runtime_adapter, acc.refresh_timeout_ms, acc.endpoint_ttl_ms)
+      end)
 
     failed = deny_failed or route_failed
 
@@ -1370,11 +1561,47 @@ defmodule Mesh.RouteSync do
     {:noreply, state}
   end
 
-  def handle_info({:DOWN, ref, :process, pid, _}, state) do
-    if state.subscribers[pid] == ref do
-      {:noreply, %{state | subscribers: Map.delete(state.subscribers, pid)}}
-    else
-      {:noreply, state}
+  def handle_info({:refresh_result, pid, route, result}, state) do
+    case state.refreshing[route.route_id] do
+      {ref, ^pid, ^route, false} ->
+        {_, state} =
+          case result do
+            {:ok, resolved} -> apply_refresh(route, resolved, state)
+            {:error, _} -> apply_invalidate_endpoint(route, state)
+          end
+
+        {:noreply, %{state | refreshing: Map.put(state.refreshing, route.route_id, {ref, pid, route, true})}}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
+    cond do
+      route_id = state.refresh_refs[ref] ->
+        state = %{state | refresh_refs: Map.delete(state.refresh_refs, ref)}
+
+        state =
+          case Map.pop(state.refreshing, route_id) do
+            {{^ref, ^pid, route, false}, refreshing} ->
+              {_, state} = apply_invalidate_endpoint(route, %{state | refreshing: refreshing})
+              state
+
+            {{^ref, ^pid, _route, true}, refreshing} ->
+              %{state | refreshing: refreshing}
+
+            {nil, _} ->
+              state
+          end
+
+        {:noreply, drain_refresh_queue(state)}
+
+      state.subscribers[pid] == ref ->
+        {:noreply, %{state | subscribers: Map.delete(state.subscribers, pid)}}
+
+      true ->
+        {:noreply, state}
     end
   end
 end
