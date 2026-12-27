@@ -423,6 +423,68 @@ defmodule Mesh.IngressSecurityTest do
     refute_received :woke
   end
 
+  defmodule Recorder do
+    def verify_caller(token, opts) do
+      send(opts[:observer], {:verify, token})
+      # A lookup that runs beside this call has the time to start.
+      Process.sleep(50)
+      with :error <- Map.fetch(opts[:callers], token), do: {:error, :unauthorized}
+    end
+
+    def resolve_endpoint("t", uid, opts) do
+      send(opts[:observer], :resolve)
+      opts[:during].()
+
+      {:ok,
+       %{
+         runtime_binding: %{actor_uid: uid, activation_id: "next"},
+         upstream_uri: "http://192.0.2.9:80",
+         parked: false
+       }}
+    end
+  end
+
+  test "MESH-7 only an authorized caller causes an endpoint lookup, also on an expired route",
+       ctx do
+    named = %{ctx.route | route_epoch: 2, endpoint_name: "web", endpoint_verified_at_ms: 1}
+    {:ok, route} = RouteSync.put_route(named, ctx.opts)
+    callers = %{"viewer" => ctx.principal, "outsider" => %{ctx.principal | groups: []}}
+    runtime = {Recorder, [observer: self(), callers: callers, during: fn -> :ok end]}
+    opts = [runtime: runtime] ++ ctx.opts
+
+    check = fn token, host ->
+      ExtAuthz.check(request([{"x-mesh-authorization", "Bearer " <> token}], %{host: host}), opts)
+    end
+
+    assert {:deny, %{status: 401}} = ExtAuthz.check(request([]), opts)
+    # A known and an unknown route give the same answer after the same calls.
+    assert {:deny, %{status: 401}} = denied = check.("unknown", @host)
+    assert denied == check.("unknown", "a-#{@other}.#{@domain}")
+    for _ <- 1..2, do: assert_received({:verify, "unknown"})
+
+    # An authenticated caller outside the audience causes no lookup either.
+    assert {:deny, %{status: 403}} = check.("outsider", @host)
+    refute_received :resolve
+    assert {:ok, ^route} = RouteSync.lookup_route(route.route_id, ctx.opts)
+
+    assert {:allow, %{route: %{activation_id: "next", route_epoch: 3}}} = check.("viewer", @host)
+    assert_received :resolve
+    # The binding is fresh now.
+    assert {:allow, %{route: %{route_epoch: 3}}} = check.("viewer", @host)
+    refute_received :resolve
+  end
+
+  test "MESH-7 a deny that arrives during the endpoint lookup refuses the request", ctx do
+    named = %{ctx.route | route_epoch: 2, endpoint_name: "web", endpoint_verified_at_ms: 1}
+    {:ok, _} = RouteSync.put_route(named, ctx.opts)
+    uid = Principal.actor_uid(ctx.principal)
+    deny = fn -> {:ok, _} = RouteSync.revoke_principal("t", uid, ctx.opts) end
+    runtime = {Recorder, [observer: self(), callers: %{"viewer" => ctx.principal}, during: deny]}
+    opts = [runtime: runtime] ++ ctx.opts
+    assert {:deny, %{status: 404}} = ExtAuthz.check(request([@bearer]), opts)
+    assert_received :resolve
+  end
+
   test "MESH-7 rate limit is per peer and runs before authentication", ctx do
     opts = [rate_limit: 1, rate_window_ms: 60_000] ++ ctx.opts
     assert {:deny, %{status: 401}} = ExtAuthz.check(request([]), opts)

@@ -23,8 +23,14 @@ defmodule Mesh.Ingress.Headers do
   end
 
   def values(headers, name) do
-    for {key, value} <- headers, String.downcase(key, :ascii) == name, do: value
+    for {key, value} <- headers, lower(key) == name, do: value
   end
+
+  # Bandit gives most names in lower case, and each request reads them many times.
+  defp lower(name), do: if(lower?(name), do: name, else: String.downcase(name, :ascii))
+  defp lower?(<<c, _::binary>>) when c in ?A..?Z, do: false
+  defp lower?(<<_, rest::binary>>), do: lower?(rest)
+  defp lower?(<<>>), do: true
 
   def reject_mesh_issuer_auth?(headers, opts \\ []) do
     issuer = opts[:mesh_issuer] || "mesh"
@@ -91,11 +97,11 @@ defmodule Mesh.Ingress.Headers do
 
       {removed, kept} =
         Enum.split_with(headers, fn {key, _} ->
-          name = String.downcase(key, :ascii)
+          name = lower(key)
           strip?(name) or (rewrite and name == "cookie")
         end)
 
-      names = Enum.map(removed, fn {name, _} -> String.downcase(name, :ascii) end)
+      names = Enum.map(removed, fn {name, _} -> lower(name) end)
       set = verified_headers(route, principal, opts)
       set = if rewrite and clean != nil, do: [{"cookie", clean} | set], else: set
 
@@ -129,7 +135,7 @@ defmodule Mesh.Ingress.Headers do
   def sanitize_response(headers, _opts \\ []) do
     kept =
       Enum.reject(headers, fn {key, value} ->
-        case String.downcase(key, :ascii) do
+        case lower(key) do
           "set-cookie" ->
             forbidden_set_cookie?(value)
 
