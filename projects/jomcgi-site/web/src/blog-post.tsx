@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import posts from "virtual:blog/index";
 // The layers of Astryx come first, so its reset loses to the house package.
 import { Shell } from "./Shell";
@@ -41,7 +41,15 @@ function Title({ title, mark = [] }: Pick<Post, "title" | "mark">) {
   );
 }
 
-export function BlogPost({ post }: { post: Post }) {
+export function BlogPost({
+  post,
+  note,
+  children,
+}: {
+  post: Post;
+  note?: ReactNode;
+  children?: ReactNode;
+}) {
   const retired = retiredProject(post.tags);
   const next = nextPost(posts, post);
   const way = wayOn(post.tags);
@@ -68,6 +76,7 @@ export function BlogPost({ post }: { post: Post }) {
                 : []
             }
           />
+          {note}
           {retired && (
             <div className="blog-note" role="note">
               <Callout
@@ -118,19 +127,21 @@ export function BlogPost({ post }: { post: Post }) {
               </section>
             )}
             {!!post.toc.length && <Sections toc={post.toc} />}
-            <div
-              id="post-body"
-              className="blog-prose"
-              dangerouslySetInnerHTML={{
-                __html:
-                  post.slug === "125b-on-a-4090"
-                    ? post.html.replace(
-                        /<h2 id="inference-demo">.*?<\/h2>\n/,
-                        "",
-                      )
-                    : post.html,
-              }}
-            />
+            {children ?? (
+              <div
+                id="post-body"
+                className="blog-prose"
+                dangerouslySetInnerHTML={{
+                  __html:
+                    post.slug === "125b-on-a-4090"
+                      ? post.html.replace(
+                          /<h2 id="inference-demo">.*?<\/h2>\n/,
+                          "",
+                        )
+                      : post.html,
+                }}
+              />
+            )}
             {post.slug === "ember-conformance" && (
               <BlogEmbed kind="conformance" label="Conformance replay" />
             )}

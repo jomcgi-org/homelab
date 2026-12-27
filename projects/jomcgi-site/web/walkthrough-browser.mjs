@@ -148,20 +148,20 @@ for (const width of [320, 390, 1360])
         for (const fault of [...(await faults(page, width)), ...more])
           wrong.push(`${name}: ${fault}`);
       };
-      const chapters = page.locator(".wt-chapter-btn");
-      assert.equal(await chapters.count(), 5);
-      for (const chapter of await chapters.all()) {
-        await press(chapter);
-        const name = (await chapter.innerText()).replace(/\s+/g, " ");
-        const picks = page.locator(
-          ".wt-journey-btn:visible, .wt-rail-btn:visible, .wt-seg-btn:visible",
+      await look("Overview");
+      const figures = page.locator("#post-body figure");
+      assert.equal(await figures.count(), 4);
+      for (const figure of await figures.all()) {
+        const name = await figure.getAttribute("aria-labelledby");
+        const picks = figure.locator(
+          ".wt-journey-btn, .wt-rail-btn, .wt-seg-btn",
         );
         if (!(await picks.count())) await look(name);
         for (const pick of await picks.all()) {
           await press(pick);
           assert.equal(await pick.getAttribute("aria-pressed"), "true");
           const state = `${name}, ${(await pick.innerText()).replace(/\s+/g, " ")}`;
-          const steps = await page.locator(".wt-dot-btn:visible").all();
+          const steps = await figure.locator(".wt-dot-btn").all();
           if (!steps.length) await look(state);
           for (const [i, step] of steps.entries()) {
             // A phone taps the step. A keyboard goes to the next one.

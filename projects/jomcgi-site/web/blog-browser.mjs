@@ -132,7 +132,7 @@ test("the summary of a post stands under its title on a wide page", async (t) =>
   assert.deepEqual(errors, []);
 });
 
-/** The posts of blog-post.tsx. The walkthrough has a page of its own. */
+/** Posts that render their Markdown in one block. */
 const POSTS = ["/blog/125b-on-a-4090", "/blog/ember-conformance"];
 
 test("a line of text is short, and a figure is wider", async (t) => {
@@ -272,6 +272,76 @@ test("each control that the page of a post adds takes a finger", async (t) => {
       boxes.filter(({ width, height }) => width < 44 || height < 44),
       [],
     );
+    assert.deepEqual(errors, []);
+  }
+});
+
+const WALKTHROUGH = "/blog/homelab-walkthrough";
+const chapters = [
+  "service-map",
+  "sandbox-boundaries",
+  "failure-modes",
+  "designed-solutions",
+];
+
+test("old walkthrough addresses land on the section before script runs", async (t) => {
+  for (const id of chapters) {
+    const { page, errors } = await open(t, WALKTHROUGH + "#" + id, {
+      ...PHONE,
+      javaScriptEnabled: false,
+    });
+    const heading = id === "service-map" ? "cluster-service-map" : id;
+    const { y } = await page.locator("#" + heading).boundingBox();
+    assert.ok(Math.abs(y) < 8, `${id}: ${y}`);
+    assert.deepEqual(errors, []);
+  }
+});
+
+test("the walkthrough scrolls as one post and Back returns to the section list", async (t) => {
+  for (const size of [PHONE, WIDE]) {
+    const { page, errors } = await open(t, WALKTHROUGH, size);
+    const figures = page.locator("#post-body figure");
+    assert.equal(await figures.count(), 4);
+    for (const figure of await figures.all())
+      assert.ok(await figure.isVisible());
+    const scrollers = await page
+      .locator("article *")
+      .evaluateAll((elements) =>
+        elements
+          .filter(
+            (el) =>
+              /auto|scroll/.test(getComputedStyle(el).overflowX) &&
+              el.scrollWidth > el.clientWidth,
+          )
+          .map((el) => el.className),
+      );
+    assert.deepEqual(scrollers, size === PHONE ? ["wt-map-wrap"] : []);
+    const frame = page.locator(".wt-map-wrap");
+    assert.equal(await frame.getAttribute("tabindex"), "0");
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      size.viewport.width,
+    );
+
+    const nav = page.locator(".post-sections");
+    if (size === PHONE) await nav.locator("summary").tap();
+    for (const id of chapters) {
+      const link = nav.locator(`a[href="#${id}"]`);
+      await link.scrollIntoViewIfNeeded();
+      const before = await page.evaluate(() => scrollY);
+      await link.click();
+      assert.equal(page.url(), origin + WALKTHROUGH + "#" + id);
+      const section = page.locator("#" + id);
+      const { y } = await section.boundingBox();
+      assert.ok(Math.abs(y) < 8, `${id}: ${y}`);
+      await page.goBack();
+      assert.equal(page.url(), origin + WALKTHROUGH);
+      await page.waitForFunction((y) => Math.abs(scrollY - y) < 8, before, {
+        timeout: 3000,
+      });
+    }
+    await page.goForward();
+    assert.equal(page.url(), origin + WALKTHROUGH + "#designed-solutions");
     assert.deepEqual(errors, []);
   }
 });

@@ -787,27 +787,6 @@ export const OUTAGE_SCENARIOS: OutageScenario[] = [
   },
 ];
 
-export type SlideId =
-  | "overview"
-  | "service-map"
-  | "sandbox-boundaries"
-  | "failure-modes"
-  | "designed-solutions";
-
-export interface WalkthroughSlide {
-  id: SlideId;
-  num: string;
-  label: string;
-}
-
-export const WALKTHROUGH_SLIDES: WalkthroughSlide[] = [
-  { id: "overview", num: "01", label: "Overview" },
-  { id: "service-map", num: "02", label: "Service map" },
-  { id: "sandbox-boundaries", num: "03", label: "Sandbox boundaries" },
-  { id: "failure-modes", num: "04", label: "Failure modes" },
-  { id: "designed-solutions", num: "05", label: "Designed solutions" },
-];
-
 export const OVERVIEW_PILLARS = [
   {
     stat: "3 k3s nodes",

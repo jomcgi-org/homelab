@@ -243,7 +243,7 @@
 }
 /* A line of text has at most 68 characters. A figure, a table, a recording and
  * code take the full width. */
-.blog-prose > :is(p, ul, ol, blockquote, details),
+:is(.blog-prose, .blog-passage) > :is(p, ul, ol, blockquote, details),
 .blog > section > p {
   max-width: 27rem;
   text-wrap: pretty;
@@ -254,7 +254,7 @@
 }
 /* A long post needs section headings that stand out from the body. Short
  * pages keep the 1.25rem section size from site.css. */
-.site-main .blog-prose > h2 {
+.site-main :is(.blog-prose, .blog-passage) > h2 {
   font-size: 1.5rem;
   margin-block: 2.5rem 0.75rem;
   padding-top: 1.5rem;
