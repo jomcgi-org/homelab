@@ -405,6 +405,15 @@ go_deps.gazelle_override(
     path = "github.com/grpc-ecosystem/grpc-gateway/v2",
 )
 
+# Use the generated Go files shipped with the Kubernetes API extensions.
+# Gazelle resolves their apimachinery proto imports inside this module.
+go_deps.gazelle_override(
+    directives = [
+        "gazelle:proto disable",
+    ],
+    path = "k8s.io/apiextensions-api",
+)
+
 # Fix for konnectivity-client proto generation issue
 # Use the upstream BUILD files instead of gazelle-generated ones
 go_deps.gazelle_override(
