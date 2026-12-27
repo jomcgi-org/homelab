@@ -642,6 +642,79 @@ defmodule Mesh.StreamProxyTest do
     assert StreamProxy.active_stream_count(ctx.server) == 0
   end
 
+  defp registered(ctx) do
+    registry = :ets.lookup_element(ctx.server, :registry, 2)
+    rows = for table <- [:streams, :routes, :handles], do: :ets.info(registry[table], :size)
+    {rows, map_size(:sys.get_state(ctx.server).watched)}
+  end
+
+  test "a request does not wait for a busy proxy, and the proxy still cuts it", ctx do
+    :ok = :sys.suspend(ctx.server)
+    request = Finch.build(:get, ctx.url <> "/echo", headers(ctx))
+    assert Finch.request!(request, __MODULE__.Client).status == 200
+    ref = events(ctx)
+    {:ok, _} = RouteSync.revoke_route("t", ctx.route.route_id, ctx.opts)
+    # Nothing new opens after the denial, also while the proxy did not read it.
+    assert Finch.request!(request, __MODULE__.Client).status == 404
+    :ok = :sys.resume(ctx.server)
+    assert_receive {^ref, {:error, _}}, 1_000
+    # A recheck that waited in the mailbox can come first, so any reason is right.
+    assert_metric(ctx.opts, "session_mesh_revocation_cut_ms_count 1", 100)
+    assert registered(ctx) == {[0, 0, 0], 0}
+  end
+
+  test "requests, refusals and cuts leave nothing in the registry", ctx do
+    decision = fn route ->
+      headers = [{"x-mesh-charge-handle", "handle-#{System.unique_integer()}"}]
+      %{route: route, principal: TestSupport.principal("a", "client"), forwarded_headers: headers}
+    end
+
+    open = fn route ->
+      Plug.Test.conn(:get, "http://#{route.hostname}/echo")
+      |> StreamProxy.proxy_conn(decision.(route), ctx.opts)
+      |> Map.fetch!(:status)
+    end
+
+    assert open.(ctx.route) == 200
+    assert open.(%{ctx.route | activation_id: "other"}) == 404
+    ref = events(ctx)
+    assert {[1, 1, 1], 1} = registered(ctx)
+    :ok = StreamProxy.expire_lease(ctx.server)
+    assert_receive {^ref, {:error, _}}, 1_000
+    assert open.(ctx.route) == 503
+    assert registered(ctx) == {[0, 0, 0], 0}
+  end
+
+  test "route and policy changes during many requests leave no stale stream", ctx do
+    client = Module.concat(__MODULE__, ChurnClient)
+    start_supervised!({Finch, name: client, pools: %{default: [size: 8, count: 1]}})
+    request = Finch.build(:get, ctx.url <> "/echo", headers(ctx))
+
+    requests =
+      for _ <- 1..8 do
+        Task.async(fn ->
+          for _ <- 1..60 do
+            case Finch.request(request, client) do
+              {:ok, %{status: status}} -> status
+              # A cut can end the connection of the request that it hits.
+              {:error, _} -> :cut
+            end
+          end
+        end)
+      end
+
+    for n <- 2..40 do
+      {:ok, _} = RouteSync.put_route(%{ctx.route | route_epoch: n, activation_id: "run-#{n}"}, ctx.opts)
+      {:ok, _} = Mesh.Policy.reload(Map.put(TestSupport.policy(), :version, n), ctx.opts)
+    end
+
+    statuses = requests |> Task.await_many(30_000) |> List.flatten()
+    assert 200 in statuses
+    assert Enum.uniq(statuses) -- [200, 404, :cut] == []
+    assert Finch.request!(request, client).status == 200
+    assert registered(ctx) == {[0, 0, 0], 0}
+  end
+
   test "a policy reload cuts established SSE when route permission is removed", ctx do
     ref = events(ctx)
     policy =
@@ -886,6 +959,37 @@ defmodule Mesh.StreamProxyTest do
     :ok = StreamProxy.store_grant({next, epoch}, handle, grant)
     assert :error = take(ctx, selectors)
     assert {:ok, _} = take(ctx, selectors(ctx, "/echo"))
+  end
+
+  test "the lease of a successor never admits a stream that its predecessor registered", ctx do
+    stream = StreamProxy.stream(self(), ctx.route, TestSupport.principal("a", "client"), nil, "h")
+    {{registry, _, _}, epoch} = registration = StreamProxy.register_stream(ctx.server, stream)
+    # The registry has the identifier of one incarnation, not the shared name.
+    assert is_reference(registry.grants) and is_reference(epoch)
+    assert registered(ctx) == {[1, 1, 1], 1}
+
+    proxy = Process.whereis(ctx.server)
+    monitor = Process.monitor(proxy)
+    Process.exit(proxy, :kill)
+    assert_receive {:DOWN, ^monitor, _, _, _}, 1_000
+    {_, renewed} = await_lease(ctx.server, registry.grants)
+    assert renewed != epoch
+
+    assert :expired = StreamProxy.admit_stream(registration, stream)
+    assert registered(ctx) == {[0, 0, 0], 0}
+    # No message of the old proxy stays for the next request of this process.
+    assert {:messages, []} = Process.info(self(), :messages)
+
+    again = StreamProxy.register_stream(ctx.server, stream)
+    assert {:ok, _} = StreamProxy.admit_stream(again, stream)
+  end
+
+  test "a renewed lease with another epoch refuses a pending admission", ctx do
+    stream = StreamProxy.stream(self(), ctx.route, TestSupport.principal("a", "client"), nil, "h")
+    {open, _} = StreamProxy.register_stream(ctx.server, stream)
+    assert StreamProxy.lease_valid?(ctx.server)
+    assert :expired = StreamProxy.admit_stream({open, make_ref()}, stream)
+    assert registered(ctx) == {[0, 0, 0], 0}
   end
 
   defp await_lease(server, old, attempts \\ 200) do
@@ -1187,6 +1291,49 @@ defmodule Mesh.StreamProxyTest do
 
       assert StreamProxy.lookup_charge_handle(handle, ctx.opts) == :error
       assert StreamProxy.active_stream_count(ctx.server) == 0
+    end
+  end
+
+  test "a queued lookup never returns the handle of a request that died", ctx do
+    %{handle: handle} = held(ctx, :direct)
+    %{streams: streams} = :ets.lookup_element(ctx.server, :registry, 2)
+    [{_, %{pid: pid}, _}] = :ets.tab2list(streams)
+    assert {:ok, _} = StreamProxy.lookup_charge_handle(handle, ctx.opts)
+
+    :ok = :sys.suspend(ctx.server)
+    lookup = Task.async(fn -> StreamProxy.lookup_charge_handle(handle, ctx.opts) end)
+    # The lookup is in the mailbox before the DOWN of the request.
+    await_queued(ctx.server, handle)
+    monitor = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^monitor, _, _, _}, 1_000
+    assert [{_, %{pid: ^pid}, _}] = :ets.tab2list(streams)
+    :ok = :sys.resume(ctx.server)
+
+    assert Task.await(lookup) == :error
+    assert StreamProxy.active_stream_count(ctx.server) == 0
+  end
+
+  defp await_queued(server, handle, attempts \\ 200) do
+    {:messages, messages} = server |> Process.whereis() |> Process.info(:messages)
+
+    unless Enum.any?(messages, &match?({:"$gen_call", _, {:charge_handle, ^handle}}, &1)) do
+      if attempts == 0, do: flunk("the lookup did not arrive")
+      Process.sleep(10)
+      await_queued(server, handle, attempts - 1)
+    end
+  end
+
+  test "a lookup needs both rows of the handle", ctx do
+    %{handle: handle} = held(ctx, :direct)
+    %{streams: streams, handles: handles} = :ets.lookup_element(ctx.server, :registry, 2)
+
+    for table <- [handles, streams] do
+      [row] = :ets.tab2list(table)
+      true = :ets.delete_object(table, row)
+      assert StreamProxy.lookup_charge_handle(handle, ctx.opts) == :error
+      true = :ets.insert(table, row)
+      assert {:ok, _} = StreamProxy.lookup_charge_handle(handle, ctx.opts)
     end
   end
 

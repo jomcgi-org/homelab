@@ -180,33 +180,35 @@ defmodule Mesh.RouteSync do
 
   @doc "Recheck runtime bindings before a new handoff. Static grants have no selector or timestamp."
   def ensure_endpoint(route, opts) do
-    verified = route[:endpoint_verified_at_ms]
+    if endpoint_current?(route, opts) do
+      {:ok, route}
+    else
+      verified = route[:endpoint_verified_at_ms]
+      {adapter, runtime_opts} = Mesh.Runtime.adapter(opts)
+      # Pin the first selector lookup to its publisher. Later refreshes
+      # ask for the current incarnation so replacement is observable.
+      expected = if is_nil(verified) and is_nil(route[:service_url]), do: route.activation_id
+
+      case resolve(route, adapter, runtime_opts, expected) do
+        {:ok, resolved} ->
+          GenServer.call(server(opts), {:refresh, route, resolved})
+
+        {:error, _} = error ->
+          if verified || route.upstream_url,
+            do: GenServer.call(server(opts), {:invalidate_endpoint, route})
+          error
+      end
+    end
+  end
+
+  @doc "True if `ensure_endpoint/2` returns this route as it is, without a call to the runtime."
+  def endpoint_current?(route, opts) do
     ingress = if opts[:config], do: opts[:config].wedges.ingress, else: %{}
     ttl = opts[:endpoint_ttl_ms] || ingress[:endpoint_ttl_ms] || 5_000
-    age = if verified, do: now() - verified
 
-    cond do
-      is_integer(age) and age >= 0 and age < ttl ->
-        {:ok, route}
-
-      is_nil(verified) and is_nil(route[:endpoint_name]) and is_nil(route[:service_url]) ->
-        {:ok, route}
-
-      true ->
-        {adapter, runtime_opts} = Mesh.Runtime.adapter(opts)
-        # Pin the first selector lookup to its publisher. Later refreshes
-        # ask for the current incarnation so replacement is observable.
-        expected = if is_nil(verified) and is_nil(route[:service_url]), do: route.activation_id
-
-        case resolve(route, adapter, runtime_opts, expected) do
-          {:ok, resolved} ->
-            GenServer.call(server(opts), {:refresh, route, resolved})
-
-          {:error, _} = error ->
-            if verified || route.upstream_url,
-              do: GenServer.call(server(opts), {:invalidate_endpoint, route})
-            error
-        end
+    case route[:endpoint_verified_at_ms] do
+      nil -> is_nil(route[:endpoint_name]) and is_nil(route[:service_url])
+      verified -> (now() - verified) in 0..(ttl - 1)//1
     end
   end
 

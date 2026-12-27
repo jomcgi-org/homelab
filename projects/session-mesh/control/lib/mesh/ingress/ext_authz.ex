@@ -176,13 +176,20 @@ defmodule Mesh.Ingress.ExtAuthz do
     end
   end
 
+  # The lookup can change the route and can take long enough for a deny to
+  # arrive, so authorize again after it. Without a lookup nothing happened since
+  # the first check. Only an authorized caller gets here (MESH-7).
   defp endpoint(route, host, principal, credential, opts) do
-    with {:ok, resolved} <- RouteSync.ensure_endpoint(route, opts),
-         {:ok, current} <- authorize(host, principal, credential, opts),
-         true <- RouteSync.same_grant?(resolved, current) do
-      {:ok, current}
+    if RouteSync.endpoint_current?(route, opts) do
+      {:ok, route}
     else
-      _ -> {:error, :not_found}
+      with {:ok, resolved} <- RouteSync.ensure_endpoint(route, opts),
+           {:ok, current} <- authorize(host, principal, credential, opts),
+           true <- RouteSync.same_grant?(resolved, current) do
+        {:ok, current}
+      else
+        _ -> {:error, :not_found}
+      end
     end
   end
 

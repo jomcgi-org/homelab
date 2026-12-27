@@ -9,6 +9,21 @@ defmodule Mesh.StreamProxy do
   the lease epoch, a unique reference. An expiry or a restart makes a new epoch
   and thus ends all older grants. A request finds the table by name once and
   then uses its identifier, so it cannot write to the table of a later proxy.
+
+  A request also registers and removes its own stream in public tables, so it
+  does not wait while this process reads all streams. Each side writes before it
+  reads, so a change that the request misses always finds the row:
+
+      request:  insert the row  ->  read lease, grant, denials and policy
+      change:   write one of these  ->  this process scans the rows and cuts
+
+  The request reads the lease epoch before the insert too, and only the same
+  epoch admits it. All its tables belong to one proxy incarnation, so the lease
+  of a successor never admits a row that ended with its predecessor.
+
+  The process that takes the row out ends the stream. The request takes it at
+  its end, or this process takes it and kills the request. Thus a kill never
+  reaches a request process that already serves the next request.
   """
   use GenServer
   import Plug.Conn
@@ -227,26 +242,36 @@ defmodule Mesh.StreamProxy do
     :telemetry.detach(handler)
     :ok = :telemetry.attach(handler, [:mesh, :policy, :reload], &__MODULE__.on_policy/4, self())
 
-    grants =
-      :ets.new(opts[:name] || __MODULE__, [
-        :named_table,
-        :public,
-        read_concurrency: true,
-        write_concurrency: true
-      ])
+    name = opts[:name] || __MODULE__
+    table_opts = [:named_table, :public, read_concurrency: true, write_concurrency: true]
+    # The name would lead a request to the table of a successor. The identifier
+    # ends with this process.
+    grants = name |> :ets.new(table_opts) |> :ets.whereis()
 
     Process.send_after(self(), :discard, @handoff_ms)
+
+    registry = %{
+      proxy: self(),
+      grants: grants,
+      # {stream ID, stream, policy version of its last check}
+      streams: :ets.new(:active_streams, [:public, write_concurrency: true]),
+      # Charge handle that the upstream received => stream ID.
+      handles: :ets.new(:stream_charge_handles, [:public, write_concurrency: true]),
+      # {route ID, stream ID}, so a route change reads only its own streams.
+      routes: :ets.new(:stream_routes, [:public, :ordered_set]),
+      opts: Keyword.take(opts, [:route_table, :table])
+    }
+
+    :ets.insert(grants, {:registry, registry})
 
     state = %{
       handler: handler,
       authority: sync,
       disabled: false,
       cuts: :ets.new(:terminating_streams, [:private]),
-      streams: :ets.new(:active_streams, [:private]),
-      # Charge handle that the upstream received => stream ID.
-      handles: :ets.new(:stream_charge_handles, [:private]),
-      # {route ID, stream ID}, so a route change reads only its own streams.
-      routes: :ets.new(:stream_routes, [:private, :ordered_set]),
+      # Stream ID => monitor, expiry timer and index keys of its request.
+      watched: %{},
+      registry: registry,
       grants: grants,
       epoch: make_ref(),
       recheck: nil,
@@ -300,6 +325,9 @@ defmodule Mesh.StreamProxy do
   end
 
   @impl true
+  def handle_cast({:watch, id, stream}, state), do: {:noreply, watch(state, id, stream)}
+  def handle_cast({:unwatch, id}, state), do: {:noreply, unwatch(state, id)}
+
   def handle_cast({:heartbeat, fresh_at}, state) do
     if state.disabled,
       do: {:noreply, state},
@@ -316,20 +344,20 @@ defmodule Mesh.StreamProxy do
 
   def handle_call(:expire, _, state), do: {:reply, :ok, expire(%{state | disabled: true})}
   def handle_call(:valid, _, state), do: {:reply, valid?(state), state}
-  def handle_call(:count, _, state), do: {:reply, :ets.info(state.streams, :size), state}
-
-  def handle_call({:open, route, principal}, from, state),
-    do: handle_call({:open, route, principal, nil, nil}, from, state)
+  def handle_call(:count, _, state), do: {:reply, :ets.info(state.registry.streams, :size), state}
 
   # Revocations arrive in the same mailbox, so a lookup after one misses.
   # Revalidate current route/policy ownership before returning the handle.
   def handle_call({:charge_handle, handle}, _, state) do
+    # The request writes and removes its rows itself, and its DOWN can wait
+    # behind this call. Check the rows last, and then that its process lives.
     reply =
-      with true <- valid?(state),
-           [{_, id}] <- :ets.lookup(state.handles, handle),
-           [{_, stream}] <- :ets.lookup(state.streams, id),
+      with {:ok, id, stream} <- open_handle(state.registry, handle),
            true <- stream.expires_at_ms > wall_time(),
-           true <- allowed?(stream.route, stream.principal, state.opts) do
+           true <- allowed?(stream.route, stream.principal, state.opts),
+           {:ok, ^id, _} <- open_handle(state.registry, handle),
+           true <- Process.alive?(stream.pid),
+           true <- valid?(state) do
         {:ok, %{principal: stream.principal, route: stream.route, stream_id: id}}
       else
         _ -> :error
@@ -338,48 +366,32 @@ defmodule Mesh.StreamProxy do
     {:reply, reply, state}
   end
 
+  # The same registration for a caller that does not run `proxy_conn/3`.
+  def handle_call({:open, route, principal}, from, state),
+    do: handle_call({:open, route, principal, nil, nil}, from, state)
+
   def handle_call({:open, route, principal, downstream, charge_handle}, {pid, _}, state) do
-    # Capture the version before authorization so a concurrent reload cannot
-    # mark a decision taken on the old snapshot as already rechecked.
-    version = Policy.version(state.opts)
+    id = make_ref()
+    stream = stream(pid, route, principal, downstream, charge_handle)
+    version = Policy.version(state.registry.opts)
+    state = watch(state, id, stream)
 
-    cond do
-      not valid?(state) ->
-        {:reply, :expired, expire(state)}
+    epoch = epoch(state.registry.grants)
+    insert(state.registry, id, stream, version)
 
-      not allowed?(route, principal, state.opts) ->
-        {:reply, :revoked, state}
-
-      true ->
-        id = Process.monitor(pid)
-        expiry = DateTime.to_unix(principal.expires_at, :millisecond)
-
-        stream = %{
-          pid: pid,
-          downstream: downstream,
-          principal: principal,
-          policy_version: version,
-          charge_handle: charge_handle,
-          route: route,
-          route_id: route.route_id,
-          route_epoch: route.route_epoch,
-          activation_id: route.activation_id,
-          runtime_ref: route[:runtime_ref],
-          upstream_url: route.upstream_url,
-          expires_at_ms: expiry,
-          timer: expiry_timer(id, expiry)
-        }
-
-        :ets.insert(state.streams, {id, stream})
-        :ets.insert(state.routes, {{route.route_id, id}})
-        if charge_handle, do: :ets.insert(state.handles, {charge_handle, id})
+    case admit(state.registry, epoch, stream) do
+      :ok ->
         {:reply, {:ok, id}, state}
+
+      refused ->
+        forget(state.registry, id)
+        {:reply, refused, unwatch(state, id)}
     end
   end
 
   def handle_call({:close, id}, _, state) do
-    remove(state, id)
-    {:reply, :ok, state}
+    forget(state.registry, id)
+    {:reply, :ok, unwatch(state, id)}
   end
 
   @impl true
@@ -387,8 +399,10 @@ defmodule Mesh.StreamProxy do
     {:stop, :shutdown, expire(state)}
   end
 
-  def handle_info({:DOWN, id, _, _, _}, state) do
-    remove(state, id)
+  def handle_info({{:stream_down, id}, _, _, _, _}, state) do
+    forget(state.registry, id)
+    # The process can end after it wrote the index rows and before its own row.
+    forget_index(state.registry, id, state.watched[id])
 
     case :ets.take(state.cuts, id) do
       [{_, reason, started}] ->
@@ -402,24 +416,24 @@ defmodule Mesh.StreamProxy do
         :ok
     end
 
-    {:noreply, state}
+    {:noreply, unwatch(state, id)}
   end
 
   def handle_info({:mesh_tombstone, deny}, state) do
     streams =
       if deny.kind == :route,
         do: route_streams(state, deny.route_id),
-        else: :ets.tab2list(state.streams)
+        else: :ets.tab2list(state.registry.streams)
 
-    for {id, stream} <- streams, matches?(deny, stream) do
-      kill(state, id, stream, deny[:reason] || deny.kind, deny[:emitted_at_ms] || wall_time())
+    for {id, stream, _} <- streams, matches?(deny, stream) do
+      kill(state, id, deny[:reason] || deny.kind, deny[:emitted_at_ms] || wall_time())
     end
 
     {:noreply, state}
   end
 
   def handle_info({:policy_reload, started}, state) do
-    recheck(state, :ets.tab2list(state.streams), started)
+    recheck(state, :ets.tab2list(state.registry.streams), started)
     {:noreply, state}
   end
 
@@ -435,21 +449,23 @@ defmodule Mesh.StreamProxy do
     do: {:noreply, %{state | recheck: Process.send_after(self(), :recheck, @recheck_ms)}}
 
   def handle_info(:recheck, state) do
-    recheck(state, :ets.tab2list(state.streams), wall_time())
+    recheck(state, :ets.tab2list(state.registry.streams), wall_time())
     {:noreply, %{state | recheck: nil}}
   end
 
   def handle_info({:credential, id}, state) do
-    if stream = :ets.lookup_element(state.streams, id, 2, nil) do
-      if stream.expires_at_ms <= wall_time() do
-        kill(state, id, stream, :expired, stream.expires_at_ms)
-      else
-        timer = expiry_timer(id, stream.expires_at_ms)
-        :ets.insert(state.streams, {id, %{stream | timer: timer}})
-      end
-    end
+    case state.watched[id] do
+      nil ->
+        {:noreply, state}
 
-    {:noreply, state}
+      %{expires_at_ms: expiry} ->
+        if expiry <= wall_time() do
+          kill(state, id, :expired, expiry)
+          {:noreply, state}
+        else
+          {:noreply, put_in(state.watched[id].timer, expiry_timer(id, expiry))}
+        end
+    end
   end
 
   def handle_info({:timeout, timer, :lease}, %{timer: timer} = state),
@@ -492,8 +508,8 @@ defmodule Mesh.StreamProxy do
     overdue = if state.deadline, do: max(now() - state.deadline, 0), else: 0
     started = wall_time() - overdue
 
-    for {id, stream} <- :ets.tab2list(state.streams) do
-      kill(state, id, stream, :lease_expired, started)
+    for {id, _, _} <- :ets.tab2list(state.registry.streams) do
+      kill(state, id, :lease_expired, started)
     end
 
     %{state | deadline: nil, timer: nil, epoch: epoch}
@@ -535,83 +551,241 @@ defmodule Mesh.StreamProxy do
   end
 
   defp route_streams(state, route_id) do
-    for id <- :ets.select(state.routes, [{{{route_id, :"$1"}}, [], [:"$1"]}]),
-        entry <- :ets.lookup(state.streams, id),
+    for id <- :ets.select(state.registry.routes, [{{{route_id, :"$1"}}, [], [:"$1"]}]),
+        entry <- :ets.lookup(state.registry.streams, id),
         do: entry
+  end
+
+  defp open_handle(registry, handle) do
+    with [{_, id}] <- :ets.lookup(registry.handles, handle),
+         [{_, stream, _}] <- :ets.lookup(registry.streams, id),
+         do: {:ok, id, stream}
   end
 
   defp recheck(state, streams, started) do
     version = Policy.version(state.opts)
 
-    for {id, stream} <- streams do
+    for {id, stream, checked} <- streams do
       case RouteSync.lookup_route(stream.route_id, state.opts) do
         {:ok, route} ->
           cond do
             route.route_epoch != stream.route_epoch or route.activation_id != stream.activation_id or
                 route[:runtime_ref] != stream.runtime_ref or
                 route.upstream_url != stream.upstream_url ->
-              kill(state, id, stream, :revoked, route[:updated_at_ms] || started)
+              kill(state, id, :revoked, route[:updated_at_ms] || started)
 
             stream.expires_at_ms <= wall_time() ->
-              kill(state, id, stream, :expired, stream.expires_at_ms)
+              kill(state, id, :expired, stream.expires_at_ms)
 
-            version == stream.policy_version ->
+            version == checked ->
               :ok
 
             allowed?(route, stream.principal, state.opts) ->
-              :ets.insert(state.streams, {id, %{stream | policy_version: version}})
+              # Never bring back a row that the request took out in the meantime.
+              :ets.update_element(state.registry.streams, id, {3, version})
 
             true ->
-              kill(state, id, stream, :revoked, started)
+              kill(state, id, :revoked, started)
           end
 
         _ ->
-          kill(state, id, stream, :revoked, started)
+          kill(state, id, :revoked, started)
       end
     end
   end
 
-  defp kill(state, id, stream, reason, started) do
-    # Only :kill interrupts blocked socket I/O. Observe DOWN before recording latency.
-    :ets.insert(state.cuts, {id, reason, started})
-    Process.cancel_timer(stream.timer)
-    :ets.delete(state.streams, id)
-    :ets.delete(state.routes, {stream.route_id, id})
-    :ets.delete(state.handles, stream.charge_handle)
-    Process.exit(stream.pid, :kill)
-    reset_stream(stream.downstream)
+  defp kill(state, id, reason, started) do
+    # Without the row the request has ended, and its process can be in another one.
+    if stream = forget(state.registry, id) do
+      # Only :kill interrupts blocked socket I/O. Observe DOWN before recording latency.
+      :ets.insert(state.cuts, {id, reason, started})
+      Process.exit(stream.pid, :kill)
+      reset_stream(stream.downstream)
+    end
   end
 
-  defp remove(state, id) do
-    case :ets.take(state.streams, id) do
-      [{_, stream}] ->
-        :ets.delete(state.routes, {stream.route_id, id})
-        :ets.delete(state.handles, stream.charge_handle)
-        Process.cancel_timer(stream.timer)
-        Process.demonitor(id, [:flush])
+  # The take is atomic, so exactly one process gets the stream.
+  defp forget(registry, id) do
+    case :ets.take(registry.streams, id) do
+      [{_, stream, _}] ->
+        forget_index(registry, id, stream)
+        stream
 
       [] ->
-        :ok
+        nil
+    end
+  end
+
+  defp forget_index(registry, id, stream) do
+    :ets.delete(registry.routes, {stream.route_id, id})
+    :ets.delete(registry.handles, stream.charge_handle)
+  end
+
+  defp watch(state, id, stream) do
+    entry =
+      stream
+      |> Map.take([:expires_at_ms, :route_id, :charge_handle])
+      |> Map.put(:monitor, Process.monitor(stream.pid, tag: {:stream_down, id}))
+      |> Map.put(:timer, expiry_timer(id, stream.expires_at_ms))
+
+    put_in(state.watched[id], entry)
+  end
+
+  defp unwatch(state, id) do
+    case pop_in(state.watched[id]) do
+      {%{monitor: monitor, timer: timer}, state} ->
+        Process.demonitor(monitor, [:flush])
+        Process.cancel_timer(timer)
+        state
+
+      {nil, state} ->
+        state
+    end
+  end
+
+  @doc false
+  def stream(pid, route, principal, downstream, charge_handle) do
+    %{
+      pid: pid,
+      downstream: downstream,
+      principal: principal,
+      charge_handle: charge_handle,
+      route: route,
+      route_id: route.route_id,
+      route_epoch: route.route_epoch,
+      activation_id: route.activation_id,
+      runtime_ref: route[:runtime_ref],
+      upstream_url: route.upstream_url,
+      expires_at_ms: DateTime.to_unix(principal.expires_at, :millisecond)
+    }
+  end
+
+  # The caller reads the policy version before, so a concurrent reload cannot
+  # mark a decision taken on the old snapshot as already rechecked. The row of
+  # the stream comes last, so whoever takes it finds the index rows too.
+  defp insert(registry, id, stream, version) do
+    :ets.insert(registry.routes, {{stream.route_id, id}})
+    if stream.charge_handle, do: :ets.insert(registry.handles, {stream.charge_handle, id})
+    :ets.insert(registry.streams, {id, stream, version})
+  end
+
+  # Runs after the insert. `epoch` is the lease from before it. After a refusal
+  # the caller takes the row out.
+  defp admit(registry, epoch, stream) do
+    cond do
+      is_nil(epoch) or epoch(registry.grants) != epoch -> :expired
+      not allowed?(stream.route, stream.principal, registry.opts) -> :revoked
+      true -> :ok
+    end
+  end
+
+  # The two halves of one admission. They are apart so that a test can end the
+  # proxy between them.
+  @doc false
+  def register_stream(server, stream) do
+    registry = registry(server)
+    version = Policy.version(registry.opts)
+    monitor = Process.monitor(registry.proxy)
+    id = make_ref()
+    # The proxy watches this process before the row exists, so no row can stay
+    # behind after a kill.
+    watched = Map.take(stream, [:pid, :expires_at_ms, :route_id, :charge_handle])
+    GenServer.cast(registry.proxy, {:watch, id, watched})
+    open = {registry, id, monitor}
+
+    epoch =
+      guarded(open, fn ->
+        epoch = epoch(registry.grants)
+        insert(registry, id, stream, version)
+        epoch
+      end)
+
+    {open, epoch}
+  end
+
+  @doc false
+  def admit_stream({{registry, _, _} = open, epoch}, stream) do
+    case guarded(open, fn -> admit(registry, epoch, stream) end) do
+      :ok ->
+        {:ok, open}
+
+      refused ->
+        abandon_stream(open)
+        refused || :expired
+    end
+  end
+
+  # The tables end with the proxy, and nil admits nothing. After any other
+  # failure no row may stay with a process that goes on to other requests.
+  defp guarded(open, fun) do
+    fun.()
+  catch
+    :error, :badarg ->
+      nil
+
+    kind, reason ->
+      abandon_stream(open)
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
+
+  defp registry(server) do
+    :ets.lookup_element(grants(server), :registry, 2)
+  rescue
+    ArgumentError -> unavailable(server)
+  end
+
+  defp close_stream({registry, _, monitor} = open) do
+    unless release(open) do
+      # The proxy took the row, so its kill is on the way.
+      receive do
+        {:DOWN, ^monitor, _, _, _} -> unavailable(registry.proxy)
+      end
+    end
+
+    :ok
+  rescue
+    # The proxy ended, and its tables with it.
+    ArgumentError -> unavailable(registry.proxy)
+  end
+
+  # Ends a stream that was not admitted. If the proxy took the row or ended, its
+  # kill can still be on the way. It comes before the DOWN of the same process,
+  # so it cannot reach a later request.
+  defp abandon_stream({_, _, monitor} = open) do
+    released =
+      try do
+        release(open)
+      rescue
+        ArgumentError -> false
+      end
+
+    unless released do
+      receive do
+        {:DOWN, ^monitor, _, _, _} -> :ok
+      end
+    end
+  end
+
+  defp release({registry, id, monitor}) do
+    if forget(registry, id) do
+      GenServer.cast(registry.proxy, {:unwatch, id})
+      Process.demonitor(monitor, [:flush])
     end
   end
 
   def proxy_conn(conn, %{route: route, principal: principal} = decision, opts) do
-    proxy = GenServer.whereis(server(opts))
-
     # sanitize_request/4 makes a new handle each time, so the handle of the grant
     # is a different one. Register the handle that the upstream receives.
     [handle] = Headers.values(decision.forwarded_headers, "x-mesh-charge-handle")
+    stream = stream(self(), route, principal, downstream(conn), handle)
 
-    case GenServer.call(proxy, {:open, route, principal, downstream(conn), handle}) do
-      {:ok, id} ->
-        monitor = Process.monitor(proxy)
-
+    case opts |> server() |> register_stream(stream) |> admit_stream(stream) do
+      {:ok, {_, _, monitor} = open} ->
         result =
           try do
             forward(conn, decision, monitor, opts)
           after
-            Process.demonitor(monitor, [:flush])
-            GenServer.call(proxy, {:close, id})
+            close_stream(open)
           end
 
         # Unregister before writing a complete response so a route update right
