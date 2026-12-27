@@ -40,15 +40,26 @@ func localPaths(t *testing.T, data []byte) []string {
 	var paths []string
 	for _, job := range workflow.Jobs {
 		// A job calls a workflow file. A step calls an action directory.
-		if strings.HasPrefix(job.Uses, "./") {
-			paths = append(paths, path.Clean(job.Uses))
+		if ref, ok := cleanLocalRef(job.Uses); ok {
+			paths = append(paths, ref)
 		}
 		for _, step := range job.Steps {
-			if strings.HasPrefix(step.Uses, "./") {
-				dir := path.Clean(step.Uses)
+			if dir, ok := cleanLocalRef(step.Uses); ok {
 				paths = append(paths, dir, path.Join(dir, "action.yml"), path.Join(dir, "action.yaml"), path.Join(dir, "dist/index.js"))
 			}
 		}
 	}
 	return paths
+}
+
+func cleanLocalRef(raw string) (string, bool) {
+	ref := strings.TrimSpace(raw)
+	switch {
+	case strings.HasPrefix(ref, "./"):
+		return path.Clean(ref), true
+	case strings.HasPrefix(ref, "$/"):
+		return path.Clean(strings.TrimPrefix(ref, "$/")), true
+	default:
+		return "", false
+	}
 }
