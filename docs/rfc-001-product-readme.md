@@ -32,6 +32,8 @@ flowchart LR
 ### 1. Give every agent sandbox a safe, wake-on-click URL
 
 Give each sandbox a permanent single-label HTTPS or gRPC hostname (`<shard>-<route_id>.<sandbox-domain>`).
+The `route_id` is random hex by default. An operator can choose readable words, such as `a-brave-otter.<sandbox-domain>`.
+An operator can also allow named routes (`<alias>.<sandbox-domain>`). An alias stays with one actor until a tenant admin moves it. Both forms need a durable route store, and a shared one with two or more replicas.
 
 - **Live previews and dashboards:** Share a web app, dev server, or agent UI with teammates or customers without opening a VPN or exposing the cluster.
 - **Sleep until clicked:** Idle sandboxes stay parked to save compute. Clicking a link logs the user in, shows a wake splash, and starts the sandbox on demand. Cross-site links and background fetches cannot trigger a wake without an explicit click.

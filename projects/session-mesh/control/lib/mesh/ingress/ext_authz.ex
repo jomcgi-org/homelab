@@ -23,7 +23,7 @@ defmodule Mesh.Ingress.ExtAuthz do
     if WakeGate.admit?(key, opts) do
       with {:ok, principal, credential} <- authenticate(request.headers, opts),
            :ok <- origin(request, credential),
-           {:ok, host} <- hostname(request, opts[:sandbox_domain] || ingress[:sandbox_domain]),
+           {:ok, host} <- hostname(request, opts[:sandbox_domain] || ingress[:sandbox_domain], opts),
            :ok <- bind_cookie(host, credential),
            {:ok, authorized} <- authorize(host, principal, credential, opts),
            {:ok, route} <- endpoint(authorized, host, principal, credential, opts),
@@ -118,14 +118,14 @@ defmodule Mesh.Ingress.ExtAuthz do
     embed = name == "__Host-mesh-embed-session"
 
     case Login.authenticate_cookie(token, opts) do
-      {:ok, principal, id, ^embed} -> {:ok, principal, {:cookie, id, embed}}
+      {:ok, principal, %{embed: ^embed} = cookie} -> {:ok, principal, {:cookie, cookie}}
       _ -> {:error, :unauthenticated}
     end
   end
 
   defp origin(_, :bearer), do: :ok
 
-  defp origin(request, {:cookie, _, _}) do
+  defp origin(request, {:cookie, _}) do
     case String.split(request[:host] || "", ":", parts: 2) do
       [host] ->
         Browser.check_origin(
@@ -146,8 +146,9 @@ defmodule Mesh.Ingress.ExtAuthz do
     end
   end
 
-  defp hostname(request, domain) do
-    with {:ok, host} <- Hostname.parse_host(request[:host], domain),
+  defp hostname(request, domain, opts) do
+    with {:ok, host} <-
+           Hostname.parse_host(request[:host], domain, Hostname.hostname_opts(opts)),
          false <- String.starts_with?(request[:path] || "/", "/.mesh/") do
       {:ok, host}
     else
@@ -156,15 +157,22 @@ defmodule Mesh.Ingress.ExtAuthz do
   end
 
   defp bind_cookie(_, :bearer), do: :ok
-  defp bind_cookie(%{route_id: id}, {:cookie, id, _}), do: :ok
+  defp bind_cookie(%{route_id: id}, {:cookie, %{route_id: id}}), do: :ok
   defp bind_cookie(_, _), do: {:error, :route_mismatch}
+
+  # An alias can move after the sign-in. Its host is the same then, but the
+  # viewer signed in to the application of the previous owner.
+  defp current_binding?(_, :bearer), do: true
+
+  defp current_binding?(route, {:cookie, cookie}),
+    do: cookie.owner_binding == RouteSync.owner_binding(route)
 
   defp authorize(host, principal, credential, opts) do
     # Only the configured shard may claim a runtime-derived host.
     lookup = Keyword.merge(opts, tenant_id: principal.tenant_id, shard: opts[:shard] || "a")
 
     with {:ok, route} <- RouteSync.lookup_route(host.route_id, lookup),
-         true <- route.hostname == host.host and route.shard == host.shard,
+         true <- route.hostname == host.host and (is_nil(host.shard) or route.shard == host.shard),
          true <- principal.tenant_id == route.tenant_id,
          true <- is_binary(route.owner_actor_uid) and route.owner_actor_uid != "",
          false <-
@@ -177,7 +185,10 @@ defmodule Mesh.Ingress.ExtAuthz do
          target = %{tenant_id: route.tenant_id, zone: route.owner_zone},
          :allow <- Policy.authorize(principal, target, :discover, opts) do
       cond do
-        match?({:cookie, _, true}, credential) and not route.allow_iframe_embed ->
+        not current_binding?(route, credential) ->
+          {:error, :unauthenticated}
+
+        match?({:cookie, %{embed: true}}, credential) and not route.allow_iframe_embed ->
           {:error, :unauthorized}
 
         Policy.authorize(principal, target, :route, opts) != :allow ->
@@ -212,6 +223,7 @@ defmodule Mesh.Ingress.ExtAuthz do
              true <- RouteSync.same_grant?(resolved, current) do
           {:ok, current}
         else
+          {:error, :unauthenticated} = error -> error
           _ -> {:error, :not_found}
         end
     end
@@ -229,7 +241,7 @@ defmodule Mesh.Ingress.ExtAuthz do
   defp interstitial(request, route, principal, ingress, opts) do
     if route.interstitial_enabled and Map.get(ingress, :interstitial_enabled, true) and
          WakeGate.classify(request.method, request.headers) == :browser_nav and
-         not Login.interstitial_confirmed?(route.route_id, principal.actor_id, opts) do
+         not Login.interstitial_confirmed?(RouteSync.binding_id(route), principal.actor_id, opts) do
       {:respond, 200, [@html, @robots], @interstitial}
     else
       :ok
@@ -261,6 +273,7 @@ defmodule Mesh.Ingress.ExtAuthz do
 
         {:ok, %{parked: false} = fresh}
         when fresh.route_epoch == route.route_epoch + 1 and
+               fresh.owner_actor_uid == route.owner_actor_uid and
                fresh.activation_id != route.activation_id ->
           if RouteSync.http_url?(fresh.upstream_url),
             do: {:ok, {nil, fresh}},

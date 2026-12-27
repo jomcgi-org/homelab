@@ -1,8 +1,13 @@
 defmodule Mesh.Router do
   use Plug.Router
-  alias Mesh.{Audit, MCP, Metrics, Runtime, RouteSync, StreamProxy}
+  alias Mesh.{Audit, MCP, Metrics, Policy, Principal, Runtime, RouteSync, Session, SessionSup, StreamProxy}
   alias Mesh.Ingress.{Browser, ExtAuthz, Headers, Hostname, Launcher, LaunchPage, Login, WakeGate}
   alias Mesh.Meter.{Mint, Service}
+
+  # The body of a named route. An upstream URL is not a field: the endpoint is a
+  # runtime selector, so a caller cannot point an alias at an arbitrary address.
+  @named_fields ~w(tenant owner_actor_uid owner_zone endpoint activation_id allow_principals
+                   allow_groups allow_zones rebind source_route_id)
 
   plug(:match)
   plug(:dispatch)
@@ -112,6 +117,15 @@ defmodule Mesh.Router do
     end
   end
 
+  # Admin API of the opt-in named routes.
+  put "/routes/named/:name" do
+    named_route(conn, name, &put_named/4)
+  end
+
+  delete "/routes/named/:name" do
+    named_route(conn, name, &delete_named/4)
+  end
+
   get "/.mesh/login" do
     ingress(conn, :login)
   end
@@ -182,6 +196,231 @@ defmodule Mesh.Router do
   match _ do
     ingress(conn, :proxy)
   end
+
+  defp named_route(conn, name, action) do
+    opts = conn.private.mesh
+    settings = opts[:config].wedges.ingress
+    host_opts = Hostname.hostname_opts(opts)
+
+    cond do
+      # On a sandbox host this path belongs to the application behind it.
+      match?({:ok, _}, Hostname.parse_host(conn.host, settings.sandbox_domain, host_opts)) ->
+        ingress(conn, :proxy)
+
+      not (settings.enabled and settings.named_routes.enabled) ->
+        json(conn, {404, %{error: :not_found}})
+
+      true ->
+        opts =
+          Keyword.merge(opts,
+            route_sync: opts[:route_sync] || RouteSync,
+            route_table: opts[:route_table] || :mesh_route_sync
+          )
+
+        with {:ok, token} <- credential(conn),
+             {:ok, principal} <- Runtime.verify_caller(token, opts) do
+          {conn, response} = action.(conn, name, principal, opts)
+          json(conn, response)
+        else
+          {:error, :unavailable} -> json(conn, {503, %{error: :unavailable}})
+          _ -> json(conn, {401, %{error: :unauthorized}})
+        end
+    end
+  catch
+    :exit, _ -> json(conn, {503, %{error: :unavailable}})
+  end
+
+  defp put_named(conn, name, admin, opts) do
+    with {:ok, body, conn} <- read_body(conn, length: 65_536),
+         {:ok, %{"tenant" => tenant} = params} when is_binary(tenant) <- Jason.decode(body) do
+      response =
+        with true <- Policy.tenant_admin?(admin, tenant, opts),
+             :ok <- check_alias(name, opts),
+             {:ok, grant} <- named_grant(name, params),
+             {:ok, zone} <- owner_zone(tenant, grant.owner_actor_uid, params, opts),
+             grant = Map.put(grant, :owner_zone, zone),
+             rebind = Map.get(params, "rebind", false),
+             operation = if(rebind, do: "rebind", else: "bind"),
+             :ok <- audit_alias(operation, tenant, name, grant.owner_actor_uid, admin, opts),
+             {:ok, route} <- write_named(rebind, grant, opts) do
+          {200,
+           %{
+             alias: route.route_id,
+             tenant: route.tenant_id,
+             hostname: route.hostname,
+             owner_actor_uid: route.owner_actor_uid,
+             owner_zone: route.owner_zone,
+             endpoint: route.endpoint_name,
+             route_epoch: route.route_epoch,
+             rebind_generation: route.rebind_generation
+           }}
+        else
+          error -> named_error(error)
+        end
+
+      {conn, response}
+    else
+      {:more, _, conn} -> {conn, {413, %{error: :request_too_large}}}
+      _ -> {conn, {400, %{error: :invalid_request}}}
+    end
+  end
+
+  defp delete_named(conn, name, admin, opts) do
+    conn = fetch_query_params(conn)
+
+    response =
+      with {:tenant, tenant} when is_binary(tenant) <- {:tenant, conn.query_params["tenant"]},
+           true <- Policy.tenant_admin?(admin, tenant, opts),
+           :ok <- check_alias(name, opts),
+           :ok <- audit_alias("remove", tenant, name, nil, admin, opts),
+           {:ok, %{tenant_id: ^tenant} = route} <- RouteSync.named_route(name, opts),
+           # A rebind by another admin can win the race with this removal.
+           expected = [
+             expected_owner_uid: route.owner_actor_uid,
+             expected_rebind_generation: route.rebind_generation,
+             route_kind: :named
+           ],
+           {:ok, _} <- RouteSync.revoke_route(tenant, name, expected ++ opts),
+           {:error, :not_found} <- RouteSync.named_route(name, opts) do
+        {200, %{removed: true}}
+      else
+        {:tenant, _} -> {400, %{error: :invalid_request}}
+        # The alias of another tenant does not exist for this admin.
+        {:ok, _} -> {404, %{error: :not_found}}
+        error -> named_error(error)
+      end
+
+    {conn, response}
+  end
+
+  defp write_named(true, grant, opts), do: RouteSync.rebind_named_route(grant, opts)
+  defp write_named(false, grant, opts), do: RouteSync.put_named_route(grant, opts)
+
+  defp check_alias(name, opts) do
+    reserved = Hostname.reserved_aliases(opts[:config].wedges.ingress)
+    if Hostname.valid_alias?(name, reserved), do: :ok, else: {:error, :invalid_alias}
+  end
+
+  # The audit log keeps only identifiers of this form. Refuse an owner that it
+  # could not name.
+  defp named_grant(name, params) do
+    uid = params["owner_actor_uid"]
+    audience = for key <- ~w(allow_principals allow_groups allow_zones), do: params[key]
+
+    if Map.keys(params) -- @named_fields == [] and
+         matches?(uid, ~r/\A[A-Za-z0-9_-]{1,256}\z/) and
+         (not is_map_key(params, "owner_zone") or zone?(params["owner_zone"])) and
+         (not is_map_key(params, "source_route_id") or
+            matches?(params["source_route_id"], ~r/\A[a-z0-9-]{1,63}\z/)) and
+         matches?(params["endpoint"], ~r/\A[A-Za-z0-9_.-]+\z/) and
+         (is_nil(params["activation_id"]) or matches?(params["activation_id"], ~r/\A[^\s]{1,256}\z/)) and
+         is_boolean(Map.get(params, "rebind", false)) and Enum.all?(audience, &audience?/1) do
+      {:ok,
+       %{
+         route_id: name,
+         tenant_id: params["tenant"],
+         owner_actor_uid: uid,
+         activation_id: params["activation_id"],
+         endpoint_name: params["endpoint"],
+         allow_principals: params["allow_principals"],
+         allow_groups: params["allow_groups"],
+         allow_zones: params["allow_zones"]
+       }}
+    else
+      {:error, :invalid_request}
+    end
+  end
+
+  # The policy decides on the zone of the owner, so a caller must not choose it.
+  # Take it from a source that authenticated the actor: its live session, or the
+  # runtime. A zone in the request only states what the caller expects.
+  defp owner_zone(tenant, uid, params, opts) do
+    with {:ok, zone} <- verified_zone(tenant, uid, params["source_route_id"], opts) do
+      if Map.get(params, "owner_zone", zone) == zone,
+        do: {:ok, zone},
+        else: {:error, :owner_zone_mismatch}
+    end
+  end
+
+  defp verified_zone(tenant, uid, source, opts) do
+    with {:ok, pid} <- SessionSup.lookup({:actor_uid, tenant, uid}, opts),
+         {:ok, %{principal: principal}} <- Session.info(pid),
+         # Without a runtime binding, the UID is only the name of a caller.
+         %{tenant_id: ^tenant, runtime_binding: %{actor_uid: ^uid}, zone: zone} <- principal,
+         true <- not Principal.expired?(principal) and zone?(zone) do
+      {:ok, zone}
+    else
+      _ -> runtime_zone(tenant, uid, source || String.replace(uid, "-", ""), opts)
+    end
+  end
+
+  defp runtime_zone(tenant, uid, route_id, opts) do
+    {adapter, runtime_opts} = Runtime.adapter(opts)
+
+    with {:ok, %{tenant_id: ^tenant, actor_uid: ^uid, zone: zone} = found} <-
+           adapter.lookup_route(tenant, route_id, runtime_opts),
+         true <- Map.get(found, :route_id, route_id) == route_id and zone?(zone) do
+      {:ok, zone}
+    else
+      {:error, :unavailable} = error -> error
+      _ -> {:error, :owner_zone_unverified}
+    end
+  end
+
+  defp zone?(value), do: matches?(value, ~r/\A[^\s]{1,256}\z/)
+
+  defp matches?(value, pattern), do: is_binary(value) and Regex.match?(pattern, value)
+
+  defp audience?(nil), do: true
+
+  defp audience?(list),
+    do: is_list(list) and Enum.all?(list, &(is_binary(&1) and String.trim(&1) != ""))
+
+  # MESH-12: without an audit record there is no change. The log drops an
+  # identifier that could be a credential, and a record must name the tenant and
+  # the admin.
+  defp audit_alias(operation, tenant, name, owner, admin, opts) do
+    if Enum.all?([tenant, admin.actor_id], &matches?(&1, ~r/\A[A-Za-z0-9_-]{1,256}\z/)) do
+      Audit.record(
+        :admin,
+        %{
+          tenant_id: tenant,
+          actor_id: admin.actor_id,
+          route_id: name,
+          target_id: owner,
+          operation: operation
+        },
+        server: opts[:audit_server] || Audit,
+        metrics_table: opts[:metrics_table]
+      )
+    else
+      {:error, :unauditable_identity}
+    end
+  end
+
+  defp named_error(false), do: {403, %{error: :forbidden}}
+
+  defp named_error({:error, reason}) when reason in [:invalid_request, :invalid_alias],
+    do: {400, %{error: reason}}
+
+  defp named_error({:error, reason}) when reason in [:invalid_route, :invalid_host],
+    do: {400, %{error: :invalid_request}}
+
+  defp named_error({:error, reason})
+       when reason in [:route_id_reused, :stale_route_epoch, :revoked],
+       do: {409, %{error: reason}}
+
+  defp named_error({:error, reason}) when reason in [:owner_zone_mismatch, :unauditable_identity],
+    do: {403, %{error: reason}}
+
+  defp named_error({:error, :owner_zone_unverified}), do: {422, %{error: :owner_zone_unverified}}
+
+  defp named_error({:error, :shared_store_required}),
+    do: {503, %{error: :shared_store_required}}
+
+  defp named_error({:error, :not_found}), do: {404, %{error: :not_found}}
+  defp named_error({:error, :audit_unavailable}), do: {503, %{error: :audit_unavailable}}
+  defp named_error(_), do: {503, %{error: :unavailable}}
 
   # Each meter endpoint serves only the services of the listed zones.
   defp meter(conn, metric, authorize, action) do
@@ -350,7 +589,8 @@ defmodule Mesh.Router do
   defp dispatch_ingress(conn, action, opts) do
     # Bind the code and all confirmations to the exact route host. Never
     # accept a principal, redirect host or route selector from query params.
-    with {:ok, host} <- Hostname.parse_host(conn.host, opts[:sandbox_domain]) do
+    with {:ok, host} <-
+           Hostname.parse_host(conn.host, opts[:sandbox_domain], Hostname.hostname_opts(opts)) do
       browser(fetch_query_params(conn), action, host, opts)
     else
       _ -> send_resp(conn, 404, "")
@@ -624,7 +864,9 @@ defmodule Mesh.Router do
          {:ok, session} <- Login.exchange_handoff_code(code, host.route_id, opts),
          {:ok, route} <- browser_route(host, session.principal, opts),
          true <- route.hostname == host.host,
-         true <- session.principal.tenant_id == route.tenant_id do
+         true <- session.principal.tenant_id == route.tenant_id,
+         # An alias can move between the sign-in and this request.
+         true <- session.owner_binding == RouteSync.owner_binding(route) do
       conn
       |> put_resp_header("set-cookie", session.set_cookie)
       |> see_other("/")
@@ -645,8 +887,9 @@ defmodule Mesh.Router do
              request.port
            ),
          {:ok, {"__Host-mesh-session", token}} <- Browser.extract_mesh_cookie(conn.req_headers),
-         {:ok, principal} <- Login.verify_cookie(token, host.route_id, opts),
+         {:ok, principal, binding} <- Login.verify_bound_cookie(token, host.route_id, opts),
          {:ok, route} <- browser_route(host, principal, opts),
+         true <- binding == RouteSync.owner_binding(route),
          true <- route.hostname == host.host,
          true <- principal.tenant_id == route.tenant_id,
          false <-
@@ -657,8 +900,8 @@ defmodule Mesh.Router do
              opts
            ) do
       case action do
-        :wake -> Login.confirm_wake_click(route.route_id, principal.actor_id, opts)
-        :interstitial -> Login.confirm_interstitial(route.route_id, principal.actor_id, opts)
+        :wake -> Login.confirm_wake_click(RouteSync.binding_id(route), principal.actor_id, opts)
+        :interstitial -> Login.confirm_interstitial(RouteSync.binding_id(route), principal.actor_id, opts)
       end
 
       conn |> put_resp_header("location", "/") |> send_resp(303, "")

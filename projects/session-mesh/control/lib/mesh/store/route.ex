@@ -1,7 +1,12 @@
 defmodule Mesh.Store.Route do
   @moduledoc """
   Durable route grants, permanent retirements and deny records. A route
-  tombstone commits together with the retirement and removal of its grant.
+  tombstone commits together with the retirement and removal of its grant. A
+  rebound alias is the one exception to a retirement: its grant commits together
+  with the removal of the retirement that it supersedes.
+
+  The kind and the tenant of a route never change, also after its retirement. A
+  retirement from before kinds existed is ephemeral.
   """
   use GenServer
   alias Mesh.Store.Snapshot
@@ -42,8 +47,18 @@ defmodule Mesh.Store.Route do
   @spec retire_route(String.t(), keyword()) :: :ok | {:error, term()}
   def retire_route(id, opts \\ []), do: call(opts, {:retire, id})
 
+  @doc """
+  Store a deny. `:expected_owner_uid` and `:expected_rebind_generation` name the
+  binding that the caller means to retire. The check runs under the store lock,
+  so a late retirement cannot end the binding of the next owner.
+  """
   @spec put_tombstone(term(), map(), keyword()) :: :ok | {:error, term()}
-  def put_tombstone(key, deny, opts \\ []), do: call(opts, {:deny, key, deny})
+  def put_tombstone(key, deny, opts \\ []) do
+    case Map.new(Keyword.take(opts, [:expected_owner_uid, :expected_rebind_generation])) do
+      expected when expected == %{} -> call(opts, {:deny, key, deny})
+      expected -> call(opts, {:deny, key, deny, expected})
+    end
+  end
 
   @spec load_all(keyword()) :: {:ok, snapshot()} | {:error, term()}
   def load_all(opts \\ []), do: call(opts, :load)
@@ -110,7 +125,7 @@ defmodule Mesh.Store.Route do
       Snapshot.locked(path, fn ->
         with {:ok, journal} <- read_journal(path),
              :ok <- check(journal, op) do
-          Snapshot.write(path, change(journal, op))
+          Snapshot.write(path, change(journal, settle(journal, op)))
         end
       end)
 
@@ -123,8 +138,8 @@ defmodule Mesh.Store.Route do
   def handle_call(op, _, {:postgres, _, _} = state) do
     # Grants and permanent retirements span three tables. Lock them in the
     # same order, then read the relevant rows under READ COMMITTED.
-    write = sql(op)
-    {id, key} = selectors(op)
+    {id, keys} = selectors(op)
+    keys = Enum.map_join(keys, ", ", &"'#{Snapshot.encode(&1)}'")
     query = """
     BEGIN;
     LOCK TABLE mesh_durable_routes, mesh_retired_routes, mesh_route_tombstones
@@ -132,7 +147,7 @@ defmodule Mesh.Store.Route do
     SELECT 'route', route_id, payload_b64 FROM mesh_durable_routes WHERE route_id = #{id}
     UNION ALL SELECT 'retired', route_id, NULL FROM mesh_retired_routes WHERE route_id = #{id}
     UNION ALL SELECT 'deny', tombstone_key, payload_b64 FROM mesh_route_tombstones
-      WHERE tombstone_key = '#{Snapshot.encode(key)}'
+      WHERE tombstone_key IN (#{keys})
     """
 
     case Snapshot.query(state, query, &decode_rows/1) do
@@ -144,7 +159,7 @@ defmodule Mesh.Store.Route do
         }
 
         case check(journal, op) do
-          :ok -> Snapshot.query(state, write <> "; COMMIT")
+          :ok -> Snapshot.query(state, sql(settle(journal, op)) <> "; COMMIT")
           error -> Snapshot.query(state, "ROLLBACK", fn [] -> error end)
         end
 
@@ -158,26 +173,59 @@ defmodule Mesh.Store.Route do
     ArgumentError -> {:reply, {:error, :invalid_route_id}, state}
   end
 
-  defp selectors({:put, route}), do: {quote_literal(route.route_id), {:tenant, route.tenant_id}}
-  defp selectors({:deny, {:route, id} = key, _}), do: {quote_literal(id), key}
-  defp selectors({:deny, key, _}), do: {"NULL", key}
-  defp selectors({_, id}), do: {quote_literal(id), {:route, id}}
+  defp selectors({:put, route}) do
+    {quote_literal(route.route_id), [{:tenant, route.tenant_id}, {:route, route.route_id}]}
+  end
+
+  defp selectors({:deny, key, deny, _}), do: selectors({:deny, key, deny})
+  defp selectors({:deny, {:route, id} = key, _}), do: {quote_literal(id), [key]}
+  defp selectors({:deny, key, _}), do: {"NULL", [key]}
+  defp selectors({_, id}), do: {quote_literal(id), [{:route, id}]}
+
+  defp named?(record), do: record[:route_kind] == :named
+  defp generation(record), do: record[:rebind_generation] || 0
+  defp epoch(record), do: record[:route_epoch] || 0
+
+  # A retired ID without a record is from before kinds existed.
+  defp retirement(journal, id) do
+    if MapSet.member?(journal.retired, id), do: journal.tombstones[{:route, id}] || %{}
+  end
+
+  # Only a rebind of an alias in its own tenant may replace an owner or a
+  # retirement, and it must advance all three fences.
+  defp rebinds?(nil, _), do: false
+
+  defp rebinds?(previous, route) do
+    named?(previous) and named?(route) and previous[:tenant_id] == route.tenant_id and
+      generation(route) > generation(previous) and
+      (route[:route_epoch] || 0) > (previous[:route_epoch] || 0) and
+      (route[:revocation_version] || 0) > (previous[:revocation_version] || 0)
+  end
 
   defp check(journal, {:put, route}) do
     previous = journal.routes[route.route_id]
     denied = journal.tombstones[{:tenant, route.tenant_id}]
     version = route[:revocation_version] || 0
     epoch = route[:route_epoch] || 0
+    retired = MapSet.member?(journal.retired, route.route_id)
+    superseded = previous || (retired && journal.tombstones[{:route, route.route_id}]) || nil
+    rebind = rebinds?(superseded, route)
 
     cond do
       not is_integer(epoch) or epoch < 0 or not is_integer(version) or version < 0 ->
         {:error, :invalid_route}
 
-      MapSet.member?(journal.retired, route.route_id) ->
+      retired and not rebind ->
         {:error, :route_id_reused}
 
       denied && denied.revocation_version >= version ->
         {:error, :revoked}
+
+      rebind ->
+        :ok
+
+      previous && named?(previous) != named?(route) ->
+        {:error, :route_id_reused}
 
       previous && (previous.tenant_id != route.tenant_id or
                      previous[:owner_actor_uid] != route[:owner_actor_uid]) ->
@@ -185,6 +233,9 @@ defmodule Mesh.Store.Route do
 
       previous && version < (previous[:revocation_version] || 0) ->
         {:error, :revoked}
+
+      previous && generation(previous) != generation(route) ->
+        {:error, :stale_route_epoch}
 
       previous && previous != route && epoch <= (previous[:route_epoch] || 0) ->
         {:error, :stale_route_epoch}
@@ -194,38 +245,138 @@ defmodule Mesh.Store.Route do
     end
   end
 
-  defp check(journal, {:deny, key, deny}) do
+  defp check(journal, {:deny, key, deny}), do: check(journal, {:deny, key, deny, %{}})
+
+  defp check(journal, {:deny, key, deny, expected}) do
     previous = journal.tombstones[key]
-    route = case key do
-      {:route, id} -> journal.routes[id]
-      _ -> nil
-    end
 
-    cond do
-      not is_integer(deny[:revocation_version]) or deny.revocation_version < 0 ->
-        {:error, :invalid_version}
+    {route, retired} =
+      case key do
+        {:route, id} -> {journal.routes[id], retirement(journal, id)}
+        _ -> {nil, nil}
+      end
 
-      route && (route[:revocation_version] || 0) > deny.revocation_version ->
-        {:error, :stale_version}
+    with :ok <- valid_version(deny),
+         :ok <- expected_binding(route, retired, expected),
+         :ok <- same_identity(route, deny),
+         :ok <- same_identity(retired, deny),
+         :ok <- current_generation(route || retired, deny) do
+      cond do
+        route && (route[:revocation_version] || 0) > deny.revocation_version ->
+          {:error, :stale_version}
 
-      route && deny[:tenant_id] && route.tenant_id != deny.tenant_id ->
-        {:error, :route_id_reused}
+        retired && raises_fence?(retired, deny) ->
+          :ok
 
-      previous && previous != deny &&
-          ((match?({:principal, _, _}, key) and previous[:expires_at_ms] > deny[:expires_at_ms]) or
-             previous.revocation_version > deny.revocation_version or
-             (previous.revocation_version == deny.revocation_version and
-                previous[:expires_at_ms] >= deny[:expires_at_ms])) ->
-        {:error, :stale_version}
+        previous && previous != deny &&
+            ((match?({:principal, _, _}, key) and previous[:expires_at_ms] > deny[:expires_at_ms]) or
+               previous.revocation_version > deny.revocation_version or
+               (previous.revocation_version == deny.revocation_version and
+                  previous[:expires_at_ms] >= deny[:expires_at_ms])) ->
+          {:error, :stale_version}
 
-      true ->
-        :ok
+        true ->
+          :ok
+      end
     end
   end
 
   defp check(_, _), do: :ok
 
-  defp change(journal, {:put, route}), do: put_in(journal.routes[route.route_id], route)
+  defp valid_version(deny) do
+    if is_integer(deny[:revocation_version]) and deny.revocation_version >= 0,
+      do: :ok,
+      else: {:error, :invalid_version}
+  end
+
+  defp expected_binding(_, _, expected) when expected == %{}, do: :ok
+  defp expected_binding(nil, nil, _), do: :ok
+
+  defp expected_binding(route, retired, expected) do
+    owner = expected[:expected_owner_uid]
+    generation = expected[:expected_rebind_generation]
+    known = route || retired
+
+    cond do
+      route && owner && route[:owner_actor_uid] != owner -> {:error, :not_found}
+      generation && generation(known) != generation -> {:error, :stale_route_epoch}
+      true -> :ok
+    end
+  end
+
+  # An ephemeral deny may come from a writer that did not know the tenant.
+  defp same_identity(nil, _), do: :ok
+
+  defp same_identity(known, deny) do
+    same_tenant =
+      known[:tenant_id] == deny[:tenant_id] or
+        (not named?(known) and (is_nil(known[:tenant_id]) or is_nil(deny[:tenant_id])))
+
+    if named?(known) == named?(deny) and same_tenant,
+      do: :ok,
+      else: {:error, :route_id_reused}
+  end
+
+  # A writer that missed a rebind must not retire the binding of the next owner.
+  defp current_generation(nil, _), do: :ok
+
+  defp current_generation(known, deny) do
+    if generation(deny) < generation(known), do: {:error, :stale_route_epoch}, else: :ok
+  end
+
+  # Two writers can retire an alias at one version, one of them after a rebind
+  # that the other never saw. The higher fences must survive a restart.
+  defp raises_fence?(retired, deny) do
+    named?(retired) and named?(deny) and
+      {generation(deny), epoch(deny)} > {generation(retired), epoch(retired)}
+  end
+
+  # `check/2` refused a lower generation, so this never raises a stale one. The
+  # epoch, the version and the deadline of one alias only go up.
+  defp settle(journal, {:deny, key, deny, _}), do: settle(journal, {:deny, key, deny})
+
+  defp settle(journal, {:deny, {:route, id} = key, deny} = op) do
+    route = journal.routes[id]
+    retired = retirement(journal, id)
+    known = route || retired
+
+    cond do
+      is_nil(known) ->
+        op
+
+      named?(known) ->
+        deny = Map.put(deny, :route_epoch, max(epoch(known), epoch(deny)))
+        {:deny, key, if(retired, do: join(retired, deny), else: deny)}
+
+      is_nil(deny[:tenant_id]) and known[:tenant_id] != nil ->
+        {:deny, key, Map.put(deny, :tenant_id, known.tenant_id)}
+
+      true ->
+        op
+    end
+  end
+
+  defp settle(_, op), do: op
+
+  defp join(retired, deny) do
+    Map.merge(deny, %{
+      revocation_version: max(retired.revocation_version, deny.revocation_version),
+      expires_at_ms: max(retired[:expires_at_ms] || 0, deny[:expires_at_ms] || 0)
+    })
+  end
+
+  # `check/2` admits a retired ID only for a rebind.
+  defp change(journal, {:put, route}) do
+    id = route.route_id
+
+    %{
+      journal
+      | routes: Map.put(journal.routes, id, route),
+        retired: MapSet.delete(journal.retired, id),
+        tombstones: Map.delete(journal.tombstones, {:route, id})
+    }
+  end
+
   defp change(journal, {:delete, id}), do: update_in(journal.routes, &Map.delete(&1, id))
 
   defp change(journal, {:retire, id}) do
@@ -247,7 +398,7 @@ defmodule Mesh.Store.Route do
     INSERT INTO mesh_durable_routes VALUES
       (#{quote_literal(route.route_id)}, '#{Snapshot.encode(route)}')
     ON CONFLICT (route_id) DO UPDATE SET payload_b64 = EXCLUDED.payload_b64
-    """
+    """ <> supersede(route)
   end
 
   defp sql({:delete, id}),
@@ -271,6 +422,19 @@ defmodule Mesh.Store.Route do
     case key do
       {:route, id} -> upsert <> ";" <> sql({:retire, id})
       _ -> upsert
+    end
+  end
+
+  defp supersede(route) do
+    if named?(route) do
+      """
+      ;
+      DELETE FROM mesh_retired_routes WHERE route_id = #{quote_literal(route.route_id)};
+      DELETE FROM mesh_route_tombstones
+        WHERE tombstone_key = '#{Snapshot.encode({:route, route.route_id})}'
+      """
+    else
+      ""
     end
   end
 

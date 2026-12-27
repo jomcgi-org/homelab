@@ -6,6 +6,15 @@ defmodule Mesh.RouteSync do
   A route epoch fences owners. The revocation clock fences grants. A route ID
   stays retired after its short-lived deny record expires.
 
+  A named route is an alias that a caller chose. Only `rebind_named_route/2`
+  moves it to another actor of the same tenant or revives it. Each rebind
+  raises the rebind generation, the epoch and the revocation version together,
+  so a peer can tell it from a stale or conflicting grant.
+
+  A caller chooses an alias, and a word ID comes from a small set, so two
+  replicas can pick the same name at once. Only a transaction in a shared store
+  decides that. Without one, a writer that has peers refuses these routes.
+
   Set :expected_peers (or :cluster_peers) to the cluster's stable node names
   to require contact after restart. Local replicas can use :node_incarnation
   IDs. Update this list for future starts when retiring a writer.
@@ -19,6 +28,9 @@ defmodule Mesh.RouteSync do
   # take an incremental answer. Owners are strings, and the previous release
   # reads only its own owner from the vector, so it ignores this key.
   @incremental {__MODULE__, :incremental}
+  # A final answer of the store: the name has another binding. No retry helps.
+  @superseded [:not_found, :route_id_reused, :stale_route_epoch]
+  @settled [:stale_version, :not_found, :route_id_reused, :stale_route_epoch]
   @max_background_refreshes 16
   @max_refresh_queue 4_096
   @defaults %{
@@ -38,7 +50,9 @@ defmodule Mesh.RouteSync do
     allow_iframe_embed: false,
     frame_ancestors: [],
     interstitial_enabled: true,
-    parked: false
+    parked: false,
+    route_kind: :ephemeral,
+    rebind_generation: 0
   }
 
   def start_link(opts \\ []) do
@@ -60,6 +74,100 @@ defmodule Mesh.RouteSync do
     GenServer.call(server(opts), {:put, route, opts[:revocation_version]})
   end
 
+  @doc """
+  Bind an alias to one actor, or update the grant of the actor that has it.
+  Without a `:route_epoch`, the writer gives an update the next epoch. With
+  `:expected_rebind_generation`, a rebind that came first refuses the update.
+  """
+  @spec put_named_route(map(), keyword()) ::
+          {:ok, map()} | {:ok, map(), map() | nil} | {:error, atom()}
+  def put_named_route(route, opts \\ []) do
+    expected = opts[:expected_rebind_generation]
+    return_previous = opts[:return_previous] == true
+
+    GenServer.call(
+      server(opts),
+      {:put_named, route, opts[:revocation_version], expected, return_previous}
+    )
+  end
+
+  @doc """
+  Move an alias to another actor of its tenant, or revive a retired alias. This
+  is an admin action: the caller must authorize and audit it first.
+  """
+  @spec rebind_named_route(map(), keyword()) :: {:ok, map()} | {:error, atom()}
+  def rebind_named_route(route, opts \\ []) do
+    GenServer.call(server(opts), {:rebind_named, route, opts[:revocation_version]})
+  end
+
+  @doc """
+  The tenant and owner of an alias that is live or whose lease expired. A
+  retired alias has none.
+  """
+  @spec named_route(String.t(), keyword()) :: {:ok, map()} | {:error, :not_found}
+  def named_route(id, opts \\ []) do
+    table = table(opts)
+
+    case get(table, id) || get(table, {:expired, id}) do
+      %{route_kind: :named} = route -> {:ok, route}
+      _ -> {:error, :not_found}
+    end
+  rescue
+    ArgumentError -> {:error, :not_found}
+  end
+
+  @doc """
+  Whether this node knows the ID as live, expired, retired or denied. This read
+  only avoids a collision. The writer refuses a taken ID again.
+  """
+  @spec route_id_taken?(String.t(), keyword()) :: boolean()
+  def route_id_taken?(id, opts \\ []) do
+    table = table(opts)
+    %{denies: denies, retired: retired} = get(table, :tables)
+
+    :ets.member(table, id) or :ets.member(table, {:expired, id}) or :ets.member(retired, id) or
+      :ets.member(denies, {:route, id})
+  rescue
+    # Without a table there is no route. The writer decides when it is back.
+    ArgumentError -> false
+  end
+
+  @doc "Whether this node knows that the ID is retired."
+  @spec route_retired?(String.t(), keyword()) :: boolean()
+  def route_retired?(id, opts \\ []) do
+    %{retired: retired} = get(table(opts), :tables)
+    :ets.member(retired, id)
+  rescue
+    ArgumentError -> false
+  end
+
+  @doc """
+  The tenant, owner and generation that an alias is bound to, or nil for an
+  ephemeral route, which never moves.
+  """
+  @spec owner_binding(map()) :: {String.t(), String.t(), non_neg_integer()} | nil
+  def owner_binding(%{route_kind: :named} = route),
+    do: {route.tenant_id, route.owner_actor_uid, route.rebind_generation}
+
+  def owner_binding(_), do: nil
+
+  @doc """
+  Names the binding of a route for state that belongs to the owner, such as a
+  confirmation or a pseudonym. An alias can move to an actor that did not earn
+  the state of the previous one, and can move back.
+  """
+  @spec binding_id(map()) :: String.t()
+  def binding_id(route) do
+    case owner_binding(route) do
+      nil ->
+        route.route_id
+
+      {tenant, owner, generation} ->
+        # The size keeps two pairs of tenant and owner apart.
+        "#{route.route_id}##{generation}##{byte_size(tenant)}##{tenant}##{owner}"
+    end
+  end
+
   def delete_route(id, opts \\ []), do: GenServer.call(server(opts), {:delete, id})
 
   @spec lookup_route(String.t(), keyword()) :: {:ok, map()} | {:error, :not_found | :revoked}
@@ -75,11 +183,18 @@ defmodule Mesh.RouteSync do
       denied?(denies, tenant, id, nil, route) -> {:error, :revoked}
       :ets.member(retired, id) -> {:error, :not_found}
       route -> {:ok, route}
-      opts[:runtime_fallback] && tenant -> from_runtime(tenant, id, opts)
+      opts[:runtime_fallback] && tenant && runtime_id?(id, opts) -> from_runtime(tenant, id, opts)
       true -> {:error, :not_found}
     end
   rescue
     ArgumentError -> {:error, :not_found}
+  end
+
+  # The runtime may supply only ephemeral routes. An alias needs a claim here,
+  # and a word ID must name the configured shard.
+  defp runtime_id?(id, opts) do
+    Hostname.hex_route_id?(id) or
+      (Hostname.hostname_opts(opts)[:allow_words] and Hostname.word_route_id?(id, opts[:shard]))
   end
 
   defp from_runtime(tenant, id, opts) do
@@ -94,7 +209,7 @@ defmodule Mesh.RouteSync do
         |> Map.take(
           Map.keys(@defaults) ++ [:shard, :tenant_id, :hostname, :upstream_protocol, :http2]
         )
-        |> Map.put(:route_id, id)
+        |> Map.merge(%{route_id: id, route_kind: :ephemeral, rebind_generation: 0})
         |> Map.put_new(:shard, opts[:shard])
         |> Map.put_new(:owner_actor_uid, Map.get(result, :actor_uid))
         |> Map.put_new(:owner_zone, Map.get(result, :zone))
@@ -260,9 +375,22 @@ defmodule Mesh.RouteSync do
     grant(left) == grant(right)
   end
 
-  # A grant from before :runtime_ref existed names no runtime target.
-  defp grant(route),
-    do: route |> Map.delete(:endpoint_verified_at_ms) |> Map.put_new(:runtime_ref, nil)
+  # A grant from before :runtime_ref existed names no runtime target. A grant
+  # without a kind is ephemeral.
+  defp grant(route) do
+    route
+    |> Map.delete(:endpoint_verified_at_ms)
+    |> Map.put_new(:runtime_ref, nil)
+    |> Map.put_new(:route_kind, :ephemeral)
+    |> Map.put_new(:rebind_generation, 0)
+  end
+
+  # The previous release refuses a journal with an atom that it does not know.
+  # Send and store an ephemeral grant in its form, so that a rollback can start.
+  defp portable(%{route_kind: :ephemeral} = route),
+    do: Map.drop(route, [:route_kind, :rebind_generation])
+
+  defp portable(route), do: route
 
   @doc "Verify the wake binding and replace only the parked grant that initiated it."
   def refresh_wake(route, response, opts) do
@@ -281,7 +409,20 @@ defmodule Mesh.RouteSync do
     end
   end
 
-  def revoke_route(tenant, id, opts \\ []), do: revoke(:route, tenant, id, opts)
+  @doc """
+  Retire a route. For an alias, `:expected_owner_uid` and
+  `:expected_rebind_generation` name the binding that the caller means. A late
+  call then cannot end the binding of the next owner: it gets `:not_found` or
+  `:stale_route_epoch`. Give `route_kind: :named` as well, so that this node
+  keeps the name rebindable when it does not know the alias.
+  """
+  def revoke_route(tenant, id, opts \\ []) do
+    case Keyword.take(opts, [:expected_owner_uid, :expected_rebind_generation, :route_kind]) do
+      [] -> revoke(:route, tenant, id, opts)
+      expected -> GenServer.call(server(opts), {:retire_binding, tenant, id, expected})
+    end
+  end
+
   def kill_tenant(tenant, opts \\ []), do: revoke(:tenant, tenant, nil, opts)
   def revoke_principal(tenant, uid, opts \\ []), do: revoke(:principal, tenant, uid, opts)
 
@@ -374,7 +515,7 @@ defmodule Mesh.RouteSync do
   end
 
   defp handoff(route, target, remote, opts) do
-    grant = %{route | route_epoch: route.route_epoch + 1}
+    grant = portable(%{route | route_epoch: route.route_epoch + 1})
 
     with {:ok, adopted} <-
            :erpc.call(target, __MODULE__, :put_route, [grant, remote], opts[:timeout_ms] || 5_000) do
@@ -430,10 +571,24 @@ defmodule Mesh.RouteSync do
         Mesh.Runtime.adapter(opts)
       end
 
+    ingress = if opts[:config], do: opts[:config].wedges.ingress, else: %{}
+    named_routes = opts[:named_routes] || Map.get(ingress, :named_routes, %{})
+
     state = %{
+      route_id_format: opts[:route_id_format] || Map.get(ingress, :route_id_format, :hex),
+      named_routes: %{
+        enabled: Map.get(named_routes, :enabled, false) == true,
+        reserved_aliases:
+          Hostname.reserved_aliases(%{
+            named_routes: named_routes,
+            auth_host: opts[:auth_host] || ingress[:auth_host],
+            sandbox_domain: opts[:sandbox_domain] || ingress[:sandbox_domain]
+          })
+      },
       store: route_store(opts),
       shared_store: match?(%{adapters: %{route_store: %{backend: :postgres}}}, opts[:config]),
       clustered: contacts != %{} or Keyword.get(opts, :clustered, Node.alive?()),
+      clustered_config: Keyword.get(opts, :clustered, false) == true,
       fresh_at: if(contacts == %{}, do: started, else: started - ttl),
       peer_contacts: contacts,
       retired_writers: MapSet.new(),
@@ -531,6 +686,12 @@ defmodule Mesh.RouteSync do
             :ets.member(state.retired, route.route_id) ->
               {seq, version}
 
+            not Hostname.hex_route_id?(route.route_id) and
+                not match?({:ok, _}, normalize(route, state)) ->
+              # The configuration no longer permits this name. Keep its fence.
+              expire_route(state, route)
+              {seq, version}
+
             denied?(state.denies, route.tenant_id, route.route_id, nil, route) ->
               # Keep the tenant and epoch fence without trying to republish a killed grant.
               expire_route(state, route)
@@ -626,14 +787,58 @@ defmodule Mesh.RouteSync do
   end
 
   def handle_call({:put, route, version}, _, state) do
-    {reply, state} = put_route_state(route, version, state)
+    state = catch_up(state, route[:route_id])
+
+    {reply, state} =
+      if shared_name?(route, state) and split?(state),
+        do: {{:error, :shared_store_required}, state},
+        else: put_route_state(route, version, state)
+
+    {:reply, reply, state}
+  end
+
+  def handle_call({:put_named, route, version, expected, return_previous}, _, state) do
+    state = catch_up(state, route[:route_id])
+    previous_live = get(state.table, route[:route_id])
+    previous = is_integer(expected) && previous_route(state, route[:route_id])
+
+    {reply, state} =
+      if previous && generation(previous) != expected,
+        do: {{:error, :stale_route_epoch}, state},
+        else: put_named_state(route, version, state)
+
+    reply =
+      case {return_previous, reply} do
+        {true, {:ok, published}} -> {:ok, published, previous_live}
+        {_, result} -> result
+      end
+
+    {:reply, reply, state}
+  end
+
+  def handle_call({:rebind_named, route, version}, _, state) do
+    {reply, state} = rebind_named_state(route, version, catch_up(state, route[:route_id]))
     {:reply, reply, state}
   end
 
   def handle_call({:delete, id}, _, state) do
+    state = catch_up(state, id)
     route = get(state.table, id)
     tenant = route && route.tenant_id
     local_deny(state, :route, tenant, id, nil, true)
+  end
+
+  def handle_call({:retire_binding, tenant, id, expected}, _, state) do
+    state = catch_up(state, id)
+
+    case expected_binding(state, id, expected) do
+      :ok -> local_deny(state, :route, tenant, id, nil, false, expected)
+      error -> {:reply, error, state}
+    end
+  end
+
+  def handle_call({:deny, :route, tenant, id, expiry}, _, state) do
+    local_deny(catch_up(state, id), :route, tenant, id, expiry, false)
   end
 
   def handle_call({:deny, kind, tenant, subject, expiry}, _, state) do
@@ -713,18 +918,120 @@ defmodule Mesh.RouteSync do
     end
   end
 
-  defp put_route_state(route, version, state) do
+  defp named?(route), do: Map.get(route, :route_kind) == :named
+
+  # A live grant, or the fence of one whose lease expired.
+  defp previous_route(state, id), do: get(state.table, id) || get(state.table, {:expired, id})
+
+  # Another replica may have changed this name in the shared store. A hex ID has
+  # one minter, so it needs no read.
+  defp catch_up(%{shared_store: true} = state, id) when is_binary(id),
+    do: if(Hostname.hex_route_id?(id), do: state, else: sync_store(state))
+
+  defp catch_up(state, _), do: state
+
+  # Without a shared store, peers cannot decide which of two claims came first.
+  # Keep the guard even after peer retirement if distribution is alive or
+  # clustering was explicitly configured.
+  defp split?(state),
+    do: (state.clustered or state.clustered_config or Node.alive?()) and not state.shared_store
+
+  defp shared_name?(route, state) do
+    named?(route) or
+      (state.route_id_format == :words and
+         Hostname.word_route_id?(route[:route_id], route[:shard]))
+  end
+
+  defp put_named_state(_, _, %{named_routes: %{enabled: false}} = state),
+    do: {{:error, :forbidden}, state}
+
+  defp put_named_state(route, version, state) do
+    if split?(state) do
+      {{:error, :shared_store_required}, state}
+    else
+      do_put_named_state(route, version, state)
+    end
+  end
+
+  defp do_put_named_state(%{route_id: id} = route, version, state) do
+    previous = previous_route(state, id) || %{route_epoch: 0}
+    epoch = Map.get(route, :route_epoch) || previous.route_epoch + 1
+
+    route
+    |> Map.merge(%{
+      route_kind: :named,
+      shard: nil,
+      route_epoch: epoch,
+      # An update keeps the fences of the last rebind.
+      rebind_generation: Map.get(previous, :rebind_generation, 0),
+      revocation_version:
+        max(Map.get(route, :revocation_version) || 0, previous[:revocation_version] || 0)
+    })
+    |> put_route_state(version, state)
+  end
+
+  defp do_put_named_state(_, _, state), do: {{:error, :invalid_route}, state}
+
+  defp rebind_named_state(_, _, %{named_routes: %{enabled: false}} = state),
+    do: {{:error, :forbidden}, state}
+
+  defp rebind_named_state(route, version, state) do
+    if split?(state) do
+      {{:error, :shared_store_required}, state}
+    else
+      do_rebind_named_state(route, version, state)
+    end
+  end
+
+  defp do_rebind_named_state(%{route_id: id, tenant_id: tenant} = route, version, state) do
+    live = get(state.table, id)
+    previous = live || get(state.table, {:expired, id}) || get(state.retired, id)
+    requested = version || Map.get(route, :revocation_version) || 0
+    killed = get(state.denies, {:tenant, tenant})
+
+    cond do
+      is_nil(previous) ->
+        put_named_state(route, version, state)
+
+      not named?(previous) or previous.tenant_id != tenant ->
+        {{:error, :route_id_reused}, state}
+
+      # A rebind picks its own version, which must not lift a tenant kill.
+      killed && killed.revocation_version >= max(requested, (live && live.revocation_version) || 0) ->
+        {{:error, :revoked}, state}
+
+      true ->
+        route
+        |> Map.merge(%{
+          route_kind: :named,
+          shard: nil,
+          rebind_generation: previous.rebind_generation + 1,
+          route_epoch: max(previous.route_epoch + 1, Map.get(route, :route_epoch) || 1),
+          revocation_version:
+            Enum.max([
+              state.vector.tombstone_version + 1,
+              previous.revocation_version + 1,
+              requested
+            ])
+        })
+        |> put_route_state(nil, state, :rebind)
+    end
+  end
+
+  defp do_rebind_named_state(_, _, state), do: {{:error, :invalid_route}, state}
+
+  defp put_route_state(route, version, state, mode \\ :put) do
     seq = state.vector.owners[state.owner] + 1
 
     with {:ok, route} <- normalize(route, state),
          route =
            %{route | revocation_version: version || route.revocation_version}
            |> Map.put(:owner_incarnation, state.owner),
-         :ok <- admissible(route, state),
+         :ok <- admissible(route, state, mode),
          route = Map.merge(route, %{owner_node: node(), seq: seq, updated_at_ms: now()}),
          :ok <- store_route(state, route) do
       state = publish(state, state.owner, seq, route.revocation_version)
-      broadcast(state, {:delta, state.owner, seq, [route], []})
+      broadcast(state, {:delta, state.owner, seq, [portable(route)], []})
       {{:ok, route}, state}
     else
       error -> {error, state}
@@ -817,19 +1124,52 @@ defmodule Mesh.RouteSync do
 
   defp normalize(%{route_id: id, shard: shard, tenant_id: tenant} = input, state)
        when is_binary(tenant) and tenant != "" do
-    with {:ok, host} <- Hostname.format_host(shard, id, state.domain),
+    kind = Map.get(input, :route_kind, :ephemeral)
+    generation = Map.get(input, :rebind_generation, 0)
+
+    host_opts = [
+      route_kind: kind,
+      route_id_format: state.route_id_format,
+      named_routes: state.named_routes.enabled,
+      reserved_aliases: state.named_routes.reserved_aliases
+    ]
+
+    with true <- valid_kind?(kind, generation, shard),
+         {:ok, host} <- Hostname.format_host(shard, id, state.domain, host_opts),
          ^host <- Map.get(input, :hostname, host) do
       {:ok, @defaults |> Map.merge(input) |> Map.put(:hostname, host)}
     else
+      false -> {:error, :invalid_route}
       _ -> {:error, :invalid_host}
     end
   end
 
   defp normalize(_, _), do: {:error, :invalid_route}
 
-  defp admissible(route, state) do
+  defp valid_kind?(:ephemeral, 0, _), do: true
+  defp valid_kind?(:named, generation, nil), do: is_integer(generation) and generation >= 0
+  defp valid_kind?(_, _, _), do: false
+
+  # A rebind replaces the grant or the retirement of an alias in the same
+  # tenant. All three fences must advance.
+  defp rebinds?(previous, route),
+    do: overtakes?(previous, route) and epoch(previous) < route.route_epoch
+
+  defp overtakes?(previous, route) do
+    named?(previous) and named?(route) and previous.tenant_id == route.tenant_id and
+      previous.rebind_generation < route.rebind_generation and
+      previous.revocation_version < route.revocation_version
+  end
+
+  defp epoch(record), do: Map.get(record, :route_epoch) || 0
+
+  # Mode :put is a write of this node, which may not rebind. Mode :rebind is an
+  # admin action, and :merge a grant that a peer or the shared store accepted.
+  defp admissible(route, state, mode) do
     live = get(state.table, route.route_id)
     previous = live || get(state.table, {:expired, route.route_id})
+    retired = get(state.retired, route.route_id)
+    rebind = mode != :put and rebinds?(previous || retired || %{}, route)
     tenant_deny = get(state.denies, {:tenant, route.tenant_id})
 
     cond do
@@ -837,13 +1177,32 @@ defmodule Mesh.RouteSync do
         not is_integer(route.revocation_version) or route.revocation_version < 0 ->
         {:error, :invalid_route}
 
-      :ets.member(state.retired, route.route_id) ->
+      # Two aliases without an owner would look like one owner.
+      named?(route) and (not is_binary(route.owner_actor_uid) or route.owner_actor_uid == "") ->
+        {:error, :invalid_route}
+
+      rebind and tenant_deny != nil and
+          tenant_deny.revocation_version >= route.revocation_version ->
+        {:error, :revoked}
+
+      rebind ->
+        :ok
+
+      retired ->
+        {:error, :route_id_reused}
+
+      previous && (named?(previous) != named?(route)) ->
         {:error, :route_id_reused}
 
       previous &&
           (previous.tenant_id != route.tenant_id or previous.hostname != route.hostname or
              previous.owner_actor_uid != route.owner_actor_uid) ->
         {:error, :route_id_reused}
+
+      # The same owner, but from before or after a rebind that this grant does
+      # not carry in full.
+      previous && Map.get(previous, :rebind_generation, 0) != route.rebind_generation ->
+        {:error, :stale_route_epoch}
 
       previous && route.route_epoch < previous.route_epoch ->
         {:error, :stale_route_epoch}
@@ -869,6 +1228,12 @@ defmodule Mesh.RouteSync do
       :ets.insert(state.table, {route.route_id, route})
       :ets.delete(state.table, {:expired, route.route_id})
 
+      # Only an admitted rebind gets here with a retired ID.
+      if :ets.member(state.retired, route.route_id) do
+        :ets.delete(state.retired, route.route_id)
+        :ets.delete(state.denies, {:route, route.route_id})
+      end
+
       # Only a live grant can carry a stream that this change must cut.
       if previous && not same_grant?(previous, route),
         do: notify(state, {:mesh_route_changed, route.route_id})
@@ -882,7 +1247,7 @@ defmodule Mesh.RouteSync do
   defp persist_grant(store, route) do
     # Verification time belongs to this replica. It cannot distinguish two
     # grants at the same epoch or certify a binding after a restart.
-    saved = grant(%{route | owner_node: to_string(route.owner_node)})
+    saved = portable(grant(%{route | owner_node: to_string(route.owner_node)}))
 
     case Route.put_route(saved, server: store) do
       {:error, :stale_route_epoch} = error ->
@@ -909,7 +1274,9 @@ defmodule Mesh.RouteSync do
         :owner_actor_uid,
         :owner_incarnation,
         :route_epoch,
-        :revocation_version
+        :revocation_version,
+        :route_kind,
+        :rebind_generation
       ])
 
     :ets.insert(state.table, {{:expired, route.route_id}, fence})
@@ -917,7 +1284,21 @@ defmodule Mesh.RouteSync do
     notify(state, {:mesh_route_changed, route.route_id})
   end
 
-  defp local_deny(state, kind, tenant, subject, expiry, deleted) do
+  defp expected_binding(state, id, expected) do
+    owner = expected[:expected_owner_uid]
+    generation = expected[:expected_rebind_generation]
+    live = previous_route(state, id)
+    known = live || get(state.retired, id)
+
+    cond do
+      is_nil(known) -> :ok
+      live && owner && live.owner_actor_uid != owner -> {:error, :not_found}
+      generation && generation(known) != generation -> {:error, :stale_route_epoch}
+      true -> :ok
+    end
+  end
+
+  defp local_deny(state, kind, tenant, subject, expiry, deleted, expected \\ []) do
     version = state.vector.tombstone_version + 1
 
     deny = %{
@@ -931,9 +1312,10 @@ defmodule Mesh.RouteSync do
       deleted: deleted
     }
 
+    deny = identify(state, deny, expected)
     seq = state.vector.owners[state.owner] + 1
 
-    case install_deny(state, deny) do
+    case install_deny(state, deny, expected) do
       {:error, _} = error ->
         {:reply, error, state}
 
@@ -960,19 +1342,94 @@ defmodule Mesh.RouteSync do
   defp deny_key(%{kind: :principal, tenant_id: tenant, actor_uid: uid}),
     do: {:principal, tenant, uid}
 
-  defp install_deny(state, deny) do
+  # A retirement by this node names the kind, the tenant and the fences of the
+  # route that this node knows. A later rebind needs all of them.
+  defp identify(state, %{kind: :route, route_id: id} = deny, expected) do
+    known = previous_route(state, id) || get(state.retired, id)
+    tenant = deny.tenant_id || (known && known[:tenant_id])
+
+    known =
+      if is_nil(known) and expected[:route_kind] == :named,
+        do: %{
+          route_kind: :named,
+          tenant_id: tenant,
+          rebind_generation: expected[:expected_rebind_generation]
+        },
+        else: known
+
+    if known != nil and named?(known) and known.tenant_id == tenant do
+      Map.merge(deny, %{
+        tenant_id: tenant,
+        route_kind: :named,
+        rebind_generation: generation(known),
+        route_epoch: epoch(known)
+      })
+    else
+      %{deny | tenant_id: tenant}
+    end
+  end
+
+  defp identify(_, deny, _), do: deny
+
+  defp generation(record), do: Map.get(record, :rebind_generation) || 0
+
+  # The kind and the tenant of an ID never change, also after its retirement. An
+  # ephemeral retirement may name no tenant.
+  defp same_identity?(known, deny) do
+    named?(known) == named?(deny) and
+      (known[:tenant_id] == deny[:tenant_id] or
+         (not named?(known) and (is_nil(known[:tenant_id]) or is_nil(deny[:tenant_id]))))
+  end
+
+  # Two nodes can retire an alias at one version, one of them after a rebind that
+  # the other never saw. Both must then ask the next rebind for the same fences,
+  # also after a restart.
+  defp raise_alias_fence(state, retired, deny) do
+    raised =
+      Map.merge(retired, %{
+        rebind_generation: generation(deny),
+        route_epoch: max(epoch(retired), epoch(deny))
+      })
+
+    with :ok <- persist_deny(state.store, {:route, deny.route_id}, raised) do
+      :ets.insert(state.retired, {deny.route_id, raised, stamp()})
+      false
+    end
+  end
+
+  # The shared store has a binding that this node does not know yet. Serve
+  # nothing for the name until the next read of the store.
+  defp drop_stale(state, id) do
+    if route = get(state.table, id), do: expire_route(state, route)
+  end
+
+  defp install_deny(state, deny, expected \\ []) do
     key = deny_key(deny)
     previous = get(state.denies, key)
+    route = if deny.kind == :route, do: previous_route(state, deny.route_id)
+    retired = if deny.kind == :route, do: get(state.retired, deny.route_id)
+    known = route || retired
 
-    route =
-      deny.kind == :route &&
-        (get(state.table, deny.route_id) || get(state.table, {:expired, deny.route_id}))
-
-    retired = deny.kind == :route && get(state.retired, deny.route_id)
+    deny =
+      if known != nil and not named?(known) and is_nil(deny[:tenant_id]),
+        do: Map.put(deny, :tenant_id, known[:tenant_id]),
+        else: deny
 
     cond do
-      route && (deny.tenant_id != nil and route.tenant_id != deny.tenant_id) ->
+      # Another tenant learns nothing from this refusal.
+      route && deny.tenant_id != nil && route.tenant_id != deny.tenant_id ->
         false
+
+      known && not same_identity?(known, deny) ->
+        {:error, :route_id_reused}
+
+      # The writer of this deny missed a rebind.
+      known && generation(deny) < generation(known) ->
+        {:error, :stale_route_epoch}
+
+      retired && named?(retired) && retired.revocation_version >= deny.revocation_version &&
+          {generation(deny), epoch(deny)} > {generation(retired), epoch(retired)} ->
+        raise_alias_fence(state, retired, deny)
 
       route && route.revocation_version > deny.revocation_version ->
         false
@@ -997,7 +1454,12 @@ defmodule Mesh.RouteSync do
             deny
           end
 
-        with :ok <- persist_deny(state.store, key, deny) do
+        deny =
+          if known != nil and named?(known),
+            do: Map.put(deny, :route_epoch, max(epoch(known), epoch(deny))),
+            else: deny
+
+        with :ok <- persist_deny(state.store, key, deny, expected) do
           if deny.kind == :route do
             # The stamp orders the retirements for incremental pulls.
             :ets.insert(state.retired, {deny.route_id, deny, stamp()})
@@ -1015,14 +1477,21 @@ defmodule Mesh.RouteSync do
 
           notify(state, {:mesh_tombstone, deny})
           true
+        else
+          {:error, reason} = error ->
+            if reason in @superseded and deny.kind == :route,
+              do: drop_stale(state, deny.route_id)
+
+            error
         end
     end
   end
 
-  defp persist_deny(nil, _, _), do: :ok
+  defp persist_deny(store, key, deny, expected \\ [])
+  defp persist_deny(nil, _, _, _), do: :ok
 
-  defp persist_deny(store, key, deny) do
-    Route.put_tombstone(key, deny, server: store)
+  defp persist_deny(store, key, deny, expected) do
+    Route.put_tombstone(key, deny, [server: store] ++ expected)
   catch
     :exit, _ -> {:error, :unavailable}
   end
@@ -1049,8 +1518,11 @@ defmodule Mesh.RouteSync do
           # During read-only replay (store: nil), never clear pending_denies.
           {installed, err, pending} =
             case install_deny(state, deny) do
+              {:error, reason} when reason in @superseded ->
+                {false, err, Map.delete(pending, key)}
+
               {:error, _} ->
-                {install_deny(%{state | store: nil}, deny), true,
+                {install_deny(%{state | store: nil}, deny) == true, true,
                  Map.update(pending, key, deny, &newer_deny(&1, deny))}
 
               true ->
@@ -1066,7 +1538,9 @@ defmodule Mesh.RouteSync do
 
                     case persist_deny(store, key, candidate) do
                       :ok -> {false, err, Map.delete(pending, key)}
-                      {:error, :stale_version} -> {false, err, Map.delete(pending, key)}
+                      {:error, reason} when reason in @settled ->
+                        {false, err, Map.delete(pending, key)}
+
                       {:error, _} -> {false, true, Map.put(pending, key, candidate)}
                     end
 
@@ -1082,9 +1556,9 @@ defmodule Mesh.RouteSync do
     state = %{state | pending_denies: pending_denies}
     known = Map.get(state.vector.owners, owner, -1)
 
-    {changed, version, route_failed, prewarm} =
+    {changed, version, route_failed, prewarm, overtaken} =
       if seq >= known and not MapSet.member?(state.retired_writers, owner) do
-        Enum.reduce(routes, {changed, version, false, []}, fn input, {c, v, err, ids} ->
+        Enum.reduce(routes, {changed, version, false, [], []}, fn input, {c, v, err, ids, late} ->
           input =
             input
             |> grant()
@@ -1094,7 +1568,7 @@ defmodule Mesh.RouteSync do
             |> Map.put_new_lazy(:updated_at_ms, &now/0)
 
           with {:ok, route} <- normalize(input, state),
-               :ok <- admissible(route, state) do
+               :ok <- admissible(route, state, :merge) do
             case store_route(state, route) do
               :ok ->
                 ids =
@@ -1106,21 +1580,23 @@ defmodule Mesh.RouteSync do
                      do: [route.route_id | ids],
                      else: ids
 
-                {true, max(v, route.revocation_version), err, ids}
+                {true, max(v, route.revocation_version), err, ids, late}
 
-              {:error, :stale_route_epoch} ->
-                {c, v, err, ids}
+              {:error, reason} when reason in @superseded ->
+                {c, v, err, ids, late}
 
               {:error, _} ->
-                {c, v, true, ids}
+                {c, v, true, ids, late}
             end
           else
-            _ -> {c, v, err, ids}
+            _ -> {c, v, err, ids, if(named?(input), do: [input | late], else: late)}
           end
         end)
       else
-        {changed, version, false, []}
+        {changed, version, false, [], []}
       end
+
+    state = Enum.reduce(overtaken, state, &finish_rebind/2)
 
     state =
       Enum.reduce(Enum.reverse(prewarm), state, fn id, acc ->
@@ -1162,6 +1638,24 @@ defmodule Mesh.RouteSync do
     end
   end
 
+  # A refresh on this node can raise the epoch of the old owner while a peer
+  # rebinds the alias. The rebind still wins, or this node would keep the old
+  # owner. Publish it again under the next epoch, so that all peers take it.
+  defp finish_rebind(route, state) do
+    route = Map.merge(@defaults, route)
+    previous = previous_route(state, route.route_id) || get(state.retired, route.route_id)
+
+    if previous != nil and overtakes?(previous, route) and
+         route.route_epoch <= epoch(previous) do
+      {_, state} =
+        put_route_state(%{route | route_epoch: epoch(previous) + 1}, nil, state, :rebind)
+
+      state
+    else
+      state
+    end
+  end
+
   defp newer_deny(existing, incoming) do
     chosen =
       if {incoming.revocation_version, incoming.expires_at_ms} >=
@@ -1169,10 +1663,19 @@ defmodule Mesh.RouteSync do
          do: incoming,
          else: existing
 
-    if existing.kind == :principal and incoming.kind == :principal do
-      %{chosen | expires_at_ms: max(existing.expires_at_ms, incoming.expires_at_ms)}
-    else
-      chosen
+    cond do
+      existing.kind == :principal and incoming.kind == :principal ->
+        %{chosen | expires_at_ms: max(existing.expires_at_ms, incoming.expires_at_ms)}
+
+      named?(existing) and named?(incoming) and existing.tenant_id == incoming.tenant_id ->
+        # Both retired this alias. The next rebind must pass both.
+        Map.merge(chosen, %{
+          rebind_generation: max(generation(existing), generation(incoming)),
+          route_epoch: max(epoch(existing), epoch(incoming))
+        })
+
+      true ->
+        chosen
     end
   end
 
@@ -1184,7 +1687,7 @@ defmodule Mesh.RouteSync do
       Enum.reduce(state.pending_denies, %{}, fn {key, deny}, acc ->
         case persist_deny(state.store, key, deny) do
           :ok -> acc
-          {:error, :stale_version} -> acc
+          {:error, reason} when reason in @settled -> acc
           {:error, _} -> Map.put(acc, key, deny)
         end
       end)
@@ -1430,6 +1933,7 @@ defmodule Mesh.RouteSync do
     unless since && from >= seq do
       list_routes(table: state.table)
       |> Enum.filter(&(&1.owner_incarnation == state.owner and (is_nil(since) or &1.seq > from)))
+      |> Enum.map(&portable/1)
       |> Enum.chunk_every(256)
       |> Enum.each(&send(peer, {:delta, state.owner, seq, &1, []}))
     end

@@ -58,6 +58,7 @@ defmodule Mesh.Frontend.ACP do
       caller: caller,
       zone: nil,
       route_id: opts[:route_id],
+      owner_binding: nil,
       subscriber_pid: opts[:subscriber_pid],
       actor_pid: opts[:actor_pid],
       turns: [],
@@ -85,7 +86,7 @@ defmodule Mesh.Frontend.ACP do
 
           view =
             thread
-            |> Map.drop([:caller, :subscriber_pid, :actor_pid])
+            |> Map.drop([:caller, :owner_binding, :subscriber_pid, :actor_pid])
             |> Map.merge(%{
               activation_id: binding && binding.activation_id,
               suspended: is_nil(binding),
@@ -136,7 +137,7 @@ defmodule Mesh.Frontend.ACP do
       {:ok, %{owner_zone: zone} = route}
       when route.tenant_id == thread.tenant_id and route.owner_actor_uid == thread.actor_uid and
              is_binary(zone) and zone != "" ->
-        {:ok, %{thread | zone: zone}}
+        {:ok, %{thread | zone: zone, owner_binding: RouteSync.owner_binding(route)}}
 
       missing when missing in [nil, {:error, :not_found}] ->
         resolve_actor(state, thread)
@@ -171,8 +172,27 @@ defmodule Mesh.Frontend.ACP do
     :exit, _ -> {:error, :not_found}
   end
 
+  # An alias can move to another actor and back before this server handles the
+  # notice, so compare the generation as well as the owner.
+  defp bound?(_, %{route_id: nil}), do: true
+
+  defp bound?(state, thread) do
+    case RouteSync.lookup_route(thread.route_id, state.routes) do
+      {:ok, route} ->
+        route.tenant_id == thread.tenant_id and route.owner_actor_uid == thread.actor_uid and
+          RouteSync.owner_binding(route) == thread.owner_binding
+
+      {:error, :not_found} ->
+        is_nil(thread.owner_binding) and not RouteSync.route_retired?(thread.route_id, state.routes)
+
+      _ ->
+        false
+    end
+  end
+
   defp allowed?(state, caller, thread) do
-    Policy.authorize(caller, thread, :ask, state.policy) == :allow and
+    bound?(state, thread) and
+      Policy.authorize(caller, thread, :ask, state.policy) == :allow and
       Policy.authorize(caller, thread, :route, state.policy) == :allow and
       not RouteSync.revoked?(
         thread.tenant_id,
@@ -283,7 +303,20 @@ defmodule Mesh.Frontend.ACP do
   end
 
   def handle_info({:mesh_route_update, _}, state), do: {:noreply, state}
-  def handle_info({:mesh_route_changed, _}, state), do: {:noreply, state}
+
+  # A thread stays with the actor that it opened, so it ends with the binding
+  # (MESH-8).
+  def handle_info({:mesh_route_changed, id}, state) do
+    live = match?({:ok, _}, RouteSync.lookup_route(id, state.routes))
+    reason = if live, do: :rebound, else: :lease_expired
+
+    for {_, thread} <- :ets.tab2list(state.threads),
+        thread.route_id == id and not bound?(state, thread),
+        do: revoke(state, thread, reason)
+
+    {:noreply, state}
+  end
+
   def handle_info({:EXIT, _, _}, state), do: {:noreply, state}
 
   def handle_info({:DOWN, ref, :process, _, _}, state),

@@ -1,5 +1,6 @@
 defmodule Mesh.Ingress.Headers do
   @moduledoc "Selective request and response rewrites for the sandbox boundary."
+  alias Mesh.RouteSync
 
   @type t :: [{String.t(), String.t()}]
   @forwarding ~w(forwarded x-envoy-external-address via x-real-ip traceparent tracestate baggage)
@@ -115,7 +116,7 @@ defmodule Mesh.Ingress.Headers do
   end
 
   defp verified_headers(route, principal, opts) do
-    user = pseudonymous_user(route.route_id, principal.tenant_id, principal.actor_id, opts)
+    user = pseudonymous_user(RouteSync.binding_id(route), principal.tenant_id, principal.actor_id, opts)
     groups = matched_groups(route, principal)
 
     [

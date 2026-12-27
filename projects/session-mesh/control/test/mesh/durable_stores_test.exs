@@ -280,6 +280,153 @@ defmodule Mesh.DurableStoresTest do
     assert {:ok, loaded} = Route.load_all(server: routes)
     assert {key, deny} in loaded.tombstones
     refute Enum.any?(loaded.routes, &(&1.route_id == "fenced"))
+    exercise_aliases(primary, routes)
+  end
+
+  # Two writers of one store. Only an explicit rebind moves or revives an alias.
+  defp exercise_aliases(first, second) do
+    put = fn route, server -> Route.put_route(route, server: server) end
+
+    bound = %{
+      route_id: "preview",
+      tenant_id: "t",
+      owner_actor_uid: "uid-a",
+      route_kind: :named,
+      rebind_generation: 0,
+      route_epoch: 1,
+      revocation_version: 3
+    }
+
+    assert :ok = put.(bound, first)
+    takeover = %{bound | owner_actor_uid: "uid-b", route_epoch: 2, revocation_version: 4}
+    assert {:error, :route_id_reused} = put.(takeover, second)
+    assert {:error, :route_id_reused} = put.(%{takeover | tenant_id: "stranger", rebind_generation: 1}, second)
+
+    # Concurrent rebinds of two writers have one winner.
+    results =
+      for {server, uid} <- [{first, "uid-b"}, {second, "uid-c"}] do
+        Task.async(fn ->
+          moved = %{takeover | owner_actor_uid: uid, rebind_generation: 1}
+          retry_busy(fn -> put.(moved, server) end, 100)
+        end)
+      end
+      |> Enum.map(&Task.await/1)
+
+    assert Enum.sort(results) == [:ok, {:error, :route_id_reused}]
+    assert {:error, :route_id_reused} = put.(%{bound | route_epoch: 9, revocation_version: 9}, first)
+
+    # A writer that saw only generation 0 cannot retire generation 1.
+    key = {:route, "preview"}
+
+    deny = %{
+      kind: :route,
+      route_id: "preview",
+      tenant_id: "t",
+      revocation_version: 5,
+      expires_at_ms: 999,
+      route_kind: :named,
+      rebind_generation: 0,
+      route_epoch: 1
+    }
+
+    assert {:error, :stale_route_epoch} = Route.put_tombstone(key, deny, server: second)
+    assert {:ok, loaded} = Route.load_all(server: first)
+    assert %{rebind_generation: 1} = live = Enum.find(loaded.routes, &(&1.route_id == "preview"))
+    refute "preview" in loaded.retired
+
+    # Neither can a caller that names another owner or generation.
+    deny = %{deny | rebind_generation: 1, route_epoch: 1}
+    fenced = &Route.put_tombstone(key, deny, [server: second] ++ &1)
+    assert {:error, :not_found} = fenced.(expected_owner_uid: "uid-a", expected_rebind_generation: 1)
+
+    assert {:error, :stale_route_epoch} =
+             fenced.(expected_owner_uid: live.owner_actor_uid, expected_rebind_generation: 0)
+
+    assert :ok = fenced.(expected_owner_uid: live.owner_actor_uid, expected_rebind_generation: 1)
+    assert {:error, :stale_route_epoch} = fenced.(expected_rebind_generation: 0)
+    assert {:ok, loaded} = Route.load_all(server: first)
+    assert "preview" in loaded.retired
+    assert {_, %{rebind_generation: 1, route_epoch: 2}} = List.keyfind(loaded.tombstones, key, 0)
+
+    revived = %{bound | rebind_generation: 2, route_epoch: 3, revocation_version: 6}
+
+    for bad <- [
+          %{revived | rebind_generation: 1},
+          %{revived | route_epoch: 2},
+          %{revived | revocation_version: 5},
+          %{revived | tenant_id: "stranger"},
+          Map.drop(revived, [:route_kind, :rebind_generation])
+        ],
+        do: assert({:error, :route_id_reused} = put.(bad, first))
+
+    assert :ok = put.(revived, first)
+    assert {:ok, loaded} = Route.load_all(server: second)
+    refute "preview" in loaded.retired
+    refute List.keymember?(loaded.tombstones, key, 0)
+    assert revived in loaded.routes
+    exercise_identity(first, second)
+  end
+
+  # The kind and the tenant of an ID are permanent, whatever version a deny has.
+  defp exercise_identity(first, second) do
+    deny = fn id, fields ->
+      record = %{kind: :route, route_id: id, tenant_id: "t", revocation_version: 3, expires_at_ms: 999}
+      Route.put_tombstone({:route, id}, Map.merge(record, fields), server: second)
+    end
+
+    saved = fn id ->
+      {:ok, loaded} = Route.load_all(server: first)
+      assert id in loaded.retired
+      {_, record} = List.keyfind(loaded.tombstones, {:route, id}, 0, {nil, nil})
+      record
+    end
+
+    named = %{route_kind: :named, rebind_generation: 5, route_epoch: 9, revocation_version: 50}
+    route = %{tenant_id: "t", owner_actor_uid: "uid-a", route_epoch: 1, revocation_version: 1}
+    hex = Hostname.mint_route_id()
+
+    for id <- ["a-brave-otter", hex] do
+      assert :ok = Route.put_route(Map.put(route, :route_id, id), server: first)
+      # Live, then retired.
+      assert {:error, :route_id_reused} = deny.(id, named)
+      assert :ok = deny.(id, %{})
+      before = saved.(id)
+
+      for change <- [named, Map.put(named, :tenant_id, "other"), %{tenant_id: "other", revocation_version: 50}],
+          do: assert({:error, :route_id_reused} = deny.(id, change))
+
+      assert saved.(id) == before
+      # A deny without a tenant keeps the known one.
+      assert :ok = deny.(id, %{tenant_id: nil, revocation_version: 4})
+      assert %{tenant_id: "t", revocation_version: 4} = saved.(id)
+
+      takeover = Map.merge(route, %{route_id: id, route_kind: :named, rebind_generation: 6})
+      takeover = %{takeover | route_epoch: 60, revocation_version: 60}
+      assert {:error, :route_id_reused} = Route.put_route(takeover, server: second)
+    end
+
+    # A retirement from before kinds existed has no record. It is ephemeral.
+    assert :ok = Route.retire_route("legacy", server: first)
+    assert {:error, :route_id_reused} = deny.("legacy", named)
+    assert saved.("legacy") == nil
+
+    # An alias keeps its kind and its tenant too.
+    name = Map.merge(route, %{route_id: "docs-ui", route_kind: :named, rebind_generation: 0})
+    assert :ok = Route.put_route(name, server: first)
+    assert {:error, :route_id_reused} = deny.("docs-ui", %{})
+    retire = %{named | rebind_generation: 0, route_epoch: 1, revocation_version: 3}
+    assert :ok = deny.("docs-ui", retire)
+
+    for change <- [%{revocation_version: 50}, Map.put(named, :tenant_id, "other"), Map.put(named, :tenant_id, nil)],
+        do: assert({:error, :route_id_reused} = deny.("docs-ui", change))
+
+    assert %{tenant_id: "t", route_kind: :named, rebind_generation: 0} = saved.("docs-ui")
+
+    # Two writers retired it at one version. The store keeps the highest fences.
+    assert :ok = deny.("docs-ui", %{retire | rebind_generation: 2, route_epoch: 7})
+    assert %{rebind_generation: 2, route_epoch: 7, revocation_version: 3} = saved.("docs-ui")
+    assert {:error, :stale_route_epoch} = deny.("docs-ui", %{retire | revocation_version: 80})
+    assert %{rebind_generation: 2, route_epoch: 7, revocation_version: 3} = saved.("docs-ui")
   end
 
   defp grant(tenant, opts) do

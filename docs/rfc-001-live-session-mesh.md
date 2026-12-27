@@ -35,7 +35,7 @@ Every implementation and configuration must uphold these invariants. Operators c
 | `MESH-1` | **Tenant boundary:** Cross-tenant discovery, messaging, and routing are denied in v1. Dedicated tenants or high-isolation tiers use one control-plane cell and router identity per tenant; pooled SaaS uses logical `tenant_id` isolation with isolated sandboxes per tenant. |
 | `MESH-2` | **No self-asserted identity:** `tenant_id`, `actor_id`, `zone`, `groups`, and `attested_topics` come only from verified credentials. |
 | `MESH-3` | **Default-deny directed policy:** Allowing `(A, B)` grants zero capabilities on `(B, A)`. |
-| `MESH-4` | **Permanent single-label hostnames:** Routes use `<shard>-<route_id>.<sandbox-domain>` (128-bit random `route_id`, never reused). Scaling never adds a second subdomain label. |
+| `MESH-4` | **Permanent single-label hostnames:** Ephemeral routes use `<shard>-<route_id>.<sandbox-domain>`. A retired `route_id` is never reused. By default it is 128 random bits in hex. The opt-in `words` format mints a readable ID and checks it against active and retired IDs. It tries two words, then three words, then the 128-bit hex form. An opt-in named route binds `<alias>.<sandbox-domain>` to one `(tenant_id, actor_uid)`, and no claim can move it to another actor silently. A claim needs a tenant admin or a zone in `wedges.ingress.named_routes.claim_zones`. A move to another `actor_uid` stays in the tenant and needs an explicit admin action. That action fails closed without its audit record (`MESH-12`) and cuts active streams immediately (`MESH-8`). It also ends the browser sessions, handoff codes and confirmations of the previous binding. Two or more replicas may use word IDs or named routes only with one shared transactional route store. Without it, each replica refuses new ones. Rebind an alias only between versions of one application, because the browser scopes storage to the origin. Another trust boundary needs another alias. Scaling never adds a second subdomain label. |
 | `MESH-5` | **Browser isolation and exact Origin:** Cookie-authenticated upgrades (WebSocket `GET`/HTTP2 `CONNECT`) and unsafe methods require `Origin` to match `(scheme, host, port)` of the request exactly (reject missing or `null`). Strip upstream `Set-Cookie` for reserved mesh prefixes. |
 | `MESH-6` | **Selective credential stripping:** Carry mesh bearer auth in `x-mesh-authorization`. Strip all inbound `x-mesh-*`, `__Host-mesh-*` cookies, proxy forwarding headers, and caller runtime selectors before upstream forwarding. Preserve non-mesh app cookies and app `Authorization`. |
 | `MESH-7` | **Auth before wake:** Always evaluate rate limit, authenticate, authorize, then wake. Return identical pre-auth responses for real and nonexistent routes. Require an explicit user click before waking for any `Sec-Fetch-Site` value other than `same-origin` or `none`. |
@@ -100,6 +100,7 @@ flowchart LR
 
 - **Domains:** Isolate external tenants or trust tiers on dedicated registrable domains separate from control, auth, and email domains. Register `<sandbox-domain>` on the Public Suffix List whenever mutually untrusted routes share one domain so `SameSite=Lax` cookies never cross sibling subdomains on top-level `GET` requests. Add `X-Robots-Tag: noindex`, an optional first-visit untrusted-content interstitial, and instant per-route or per-tenant kill switches (permitting domain rotation on abuse takedowns).
 - **OAuth handoff:** Use one exact redirect URI on the control-domain auth host (PKCE, `state`, `nonce`). Redirect to a gateway-only `/.mesh/` path with a `<= 30 s` one-time code to set a route-scoped `__Host-mesh-session` cookie (`Path=/`, `Secure`, `HttpOnly`, `SameSite=Lax`, no `Domain`). Reject duplicate mesh cookies.
+- **Named routes:** Bind each handoff code, session cookie, interstitial confirmation and wake confirmation to `(tenant_id, owner_actor_uid, rebind_generation)` as well as to the route. After a rebind, a browser signs in again and an open tab of the previous application cannot confirm anything. The browser still gives cookies and `localStorage` of the application to each owner of the origin. Rebind an alias only between versions or incarnations of one application in one trust boundary. Use a new alias, and thus a new origin, for another trust boundary.
 - **Cross-site embeds:** Opt-in only, using `SameSite=None; Partitioned`, a distinct cookie name, popup login handoff, and gateway-owned `CSP frame-ancestors`.
 - **Header handling (`MESH-6`):** Reject any `Authorization` JWT carrying the mesh issuer. Inject only verified target selectors, a per-route pseudonymous `x-mesh-user`, matched `x-mesh-groups`, an opaque charge handle, and a gateway-generated linked trace span.
 - **Audience narrowing:** `expose` accepts optional tenant-scoped `allow_principals` and `allow_groups` (strictly narrowing within zone policy; `404` when `discover` is denied).
@@ -193,6 +194,11 @@ Every operator-tunable setting is explicit and validated at startup. Non-listed 
 | Config key | Scope | Default | Constraint / purpose |
 | --- | --- | --- | --- |
 | `wedges.ingress.enabled` | Deployment | `false` | Enables Wedge 1 (scoped sandbox endpoints) |
+| `wedges.ingress.route_id_format` | Deployment | `hex` | `words` mints `<shard>-<word>-<word>` IDs. Needs a durable `adapters.route_store` |
+| `wedges.ingress.named_routes.enabled` | Deployment | `false` | Allows aliases: `<alias>.<sandbox-domain>` (`MESH-4`). Needs a durable `adapters.route_store` |
+| `wedges.ingress.named_routes.claim_zones` | Deployment | `[]` | Zones that may claim a free alias. When empty, only a tenant admin may claim one |
+| `wedges.ingress.named_routes.reserved_aliases` | Deployment | `[]` | Labels that no caller may claim, in addition to the built-in list and the `auth_host` label |
+| `adapters.route_store.backend` | Deployment | `runtime_derived` | `disk` keeps grants, retired IDs and alias owners for one replica. `postgres` keeps them for all replicas. Word IDs and named routes need `postgres` with two or more replicas |
 | `wedges.coordination.enabled` | Deployment | `true` | Enables Wedge 2 (agent discovery and messaging) |
 | `extensions.{acp,room,service_pool,meter}` | Deployment | `false` | Opt-in feature flags; zero overhead when off |
 | `revocation_bound_ms` | Deployment | `30000` | Must exceed `lease_ttl_ms` and `net_ticktime_ms` |
@@ -205,6 +211,26 @@ Every operator-tunable setting is explicit and validated at startup. Non-listed 
 | `ingress.interstitial_enabled` | Tenant | `true` | Gateway untrusted-content interstitial on first browser visit |
 | `ingress.allow_iframe_embed` | Route | `false` | Opt-in for `SameSite=None; Partitioned` + `frame-ancestors` |
 | `audit.fail_closed_actions` | Deployment | `[policy_reload, explain, admin]` | Actions halted during audit sink outage (`MESH-12`) |
+
+### Route names
+
+| Form | Host label | Lifetime |
+| --- | --- | --- |
+| Hex (default) | `<shard>-<32 hex digits>` | One route. A retired ID never returns |
+| Words (opt-in) | `<shard>-<word>-<word>` or `<shard>-<word>-<word>-<word>` | One route. A retired ID never returns |
+| Named (opt-in) | `<alias>` | One actor, until an admin rebinds the alias |
+
+- A word ID is a name. It is easy to guess, so it protects nothing. Authentication and policy protect each route form (`MESH-7`).
+- The `runtime_derived` route store keeps names in memory, so a restart forgets the owners and the retired IDs. Use it for word IDs and aliases only in local development.
+- Two replicas can get requests for one name at the same time. Only a transaction in the shared `postgres` store decides which claim or rebind wins. A replica that has peers but no shared store refuses new word IDs and aliases with `shared_store_required`.
+- The kind and the tenant of a name are permanent, also after its retirement. A retired word or hex ID never becomes an alias.
+- A retirement names the owner and the generation that it ends. A late one gets an error and does not change the binding of the next owner.
+- After its session ends, the owner may claim its alias again. Any other actor gets `409`.
+- `unexpose` and an admin removal retire the alias. Only an admin rebind can use it again.
+- `PUT /routes/named/<alias>` binds an alias, and rebinds it with `"rebind": true`. `DELETE /routes/named/<alias>?tenant=<id>` removes it. Both need a tenant admin and an audit record.
+- The gateway takes the zone of the owner from the live session of that actor. Without one, it asks the runtime through `LookupRoute`. An unknown actor gets `422`. If the request has an `owner_zone`, it must match, or the answer is `403`.
+- The browser keeps cookies and storage by origin. After a rebind, the new actor can read what the previous application stored there. Section 4.1 gives the rule.
+- Enable `words` or named routes after every replica runs a release that knows them. An older release refuses the configuration keys and the stored alias records.
 
 ### Out-of-process gRPC contracts and local DX
 

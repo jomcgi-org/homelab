@@ -57,6 +57,11 @@ defmodule Mesh.Policy do
     end
   end
 
+  @doc "Whether the current policy makes this principal an admin of the tenant."
+  @spec tenant_admin?(Principal.t(), String.t(), keyword()) :: boolean()
+  def tenant_admin?(%Principal{} = principal, tenant, opts \\ []),
+    do: admin?(principal, tenant, snapshot(opts).tenants[tenant])
+
   @spec sender_identity(Principal.t(), Principal.t(), keyword()) ::
           {:visible | :alias, String.t()}
   def sender_identity(%Principal{} = from, %Principal{} = to, opts \\ []) do

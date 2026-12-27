@@ -1,6 +1,6 @@
 defmodule Mesh.CLI do
   @moduledoc "The credential comes from the environment, never from the principal being explained."
-  alias Mesh.{DevCoordination, Policy, Runtime, Session, SessionSup}
+  alias Mesh.{DevCoordination, Policy, RouteSync, Runtime, Session, SessionSup}
 
   defmodule Escript do
     @moduledoc false
@@ -127,7 +127,9 @@ defmodule Mesh.CLI do
     credential = opts[:credential] || System.get_env("MESH_CREDENTIAL")
 
     with {:ok, admin} <- Runtime.verify_caller(credential, opts),
-         true <- tenant_admin?(admin, tenant, opts),
+         # Gate lookups before revealing whether a route exists. Policy.explain
+         # rechecks the current snapshot and records the audited decision.
+         true <- Policy.tenant_admin?(admin, tenant, opts),
          {:ok, from} <- resolve(tenant, source, opts),
          {:ok, to} <- resolve(tenant, target, opts) do
       Policy.explain(admin, tenant, from, to, opts)
@@ -137,29 +139,23 @@ defmodule Mesh.CLI do
     end
   end
 
-  # Gate lookups before revealing whether a route exists. Policy.explain
-  # rechecks the current snapshot and records the audited decision.
-  defp tenant_admin?(admin, tenant, opts) do
-    with true <- admin.tenant_id == tenant,
-         {:ok, snapshot} <- Mesh.PolicyStore.get_snapshot(opts[:table] || :mesh_policy_store),
-         {:ok, policy} <- Map.fetch(snapshot.tenants, tenant) do
-      admin.zone in policy.admin_zones or Enum.any?(admin.groups, &(&1 in policy.admin_groups))
-    else
-      _ -> false
-    end
-  end
-
   defp resolve(_, "zone:" <> zone, _) when zone != "", do: {:ok, zone}
   defp resolve(_, "zone:", _), do: {:error, :invalid_arguments}
 
   defp resolve(tenant, "route:" <> id, opts) do
-    case SessionSup.lookup({:route, tenant, id}, opts) do
-      {:ok, pid} ->
-        route_owner(pid)
+    case route_target(tenant, id, opts) do
+      {:ok, _} = found ->
+        found
 
       {:error, :not_found} ->
         {adapter, runtime_opts} = Runtime.adapter(opts)
         adapter.lookup_route(tenant, id, runtime_opts)
+
+      {:error, :retired} ->
+        {:error, :not_found}
+
+      error ->
+        error
     end
   end
 
@@ -169,15 +165,38 @@ defmodule Mesh.CLI do
       {:ok, info.principal}
     else
       {:error, :not_found} ->
-        case SessionSup.lookup({:route, tenant, actor}, opts) do
-          {:ok, pid} -> route_owner(pid)
-          {:error, :not_found} -> {:error, :not_found}
-        end
+        with {:error, :retired} <- route_target(tenant, actor, opts), do: {:error, :not_found}
     end
   end
 
-  defp route_owner(pid) do
-    with {:ok, info} <- Session.info(pid), do: {:ok, info.principal}
+  # The session that claimed an alias can outlive its binding, and an alias that
+  # an admin bound has no session. Only the route table names the current owner,
+  # and its retirement is final: a session or the runtime can still remember it.
+  defp route_target(tenant, id, opts) do
+    routes = Keyword.take(opts, [:route_table])
+
+    case RouteSync.lookup_route(id, [tenant_id: tenant] ++ routes) do
+      {:ok, %{route_kind: :named} = route} ->
+        {:ok, %{tenant_id: tenant, zone: route.owner_zone}}
+
+      {:error, :revoked} ->
+        {:error, :retired}
+
+      _ ->
+        # An alias whose lease expired has no owner to name either.
+        if RouteSync.route_retired?(id, routes) or
+             expired_alias?(id, routes),
+           do: {:error, :retired},
+           else: session_target(tenant, id, opts)
+    end
+  end
+
+  defp expired_alias?(id, routes), do: match?({:ok, _}, RouteSync.named_route(id, routes))
+
+  defp session_target(tenant, id, opts) do
+    with {:ok, pid} <- SessionSup.lookup({:route, tenant, id}, opts),
+         {:ok, info} <- Session.info(pid),
+         do: {:ok, info.principal}
   end
 
   def printable(%{decisions: decisions} = report) do

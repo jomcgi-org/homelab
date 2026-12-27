@@ -13,6 +13,9 @@ defmodule Mesh.Audit do
   # The app that a user launches has no UID yet. Its zone and name identify it.
   @launch_ids @ids ++ [:zone, :name]
 
+  # One endpoint binds, rebinds and removes an alias. Its record must tell which.
+  @admin_ids @ids ++ [:operation]
+
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
@@ -166,11 +169,15 @@ defmodule Mesh.Audit do
   defp pattern(:zone), do: ~r/\A[A-Za-z0-9_.-]{1,64}\z/
   defp pattern(_), do: ~r/\A[A-Za-z0-9_-]+\z/
 
+  defp ids(:launch), do: @launch_ids
+  defp ids(:admin), do: @admin_ids
+  defp ids(_), do: @ids
+
   # Allow only scalar identifiers. Arbitrary nested fields can hide payloads
   # and credentials even when their parent key looks harmless.
   defp sanitize(event, action) do
     ids =
-      for key <- if(action == :launch, do: @launch_ids, else: @ids),
+      for key <- ids(action),
           value = Map.get(event, key, Map.get(event, Atom.to_string(key))),
           is_binary(value) and byte_size(value) in 1..256,
           Regex.match?(pattern(key), value),

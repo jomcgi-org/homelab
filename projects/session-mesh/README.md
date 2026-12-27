@@ -109,6 +109,33 @@ A user sees only the zones where the policy gives them `discover` and `route`.
 Each user can have four launches in progress.
 A launch or a browser wake waits up to `limits.coldWakeTimeoutMs` for a new worker. Other requests wait up to `limits.wakeTimeoutMs`.
 
+### Choose readable or fixed host names
+
+Before you change these values, run a release that knows them on every replica.
+
+1. Set a durable route store. The chart refuses the next steps without one, except in `localDevOnly` with one replica.
+   - One replica: set `adapters.routeStore.backend=disk`. This adds a volume claim, which Kubernetes accepts only in a new StatefulSet.
+   - Two or more replicas: set `adapters.routeStore.backend=postgres`, and put the connection string in the Secret `adapters.routeStore.dsnSecretName`.
+2. For readable IDs such as `a-brave-otter`, set `wedges.ingress.routeIdFormat=words`.
+3. For fixed names, set `wedges.ingress.namedRoutes.enabled=true`. List the zones that may claim an alias in `namedRoutes.claimZones`. A tenant admin may always claim one.
+4. To keep a label free, add it to `namedRoutes.reservedAliases`.
+
+An agent claims an alias with the `alias` argument of the `expose` tool. Another actor that asks for it gets 409.
+A tenant admin binds an alias through the control Service:
+
+```bash
+curl -X PUT "$MESH_CONTROL_URL/routes/named/preview" \
+  -H "x-mesh-authorization: Bearer $MESH_CREDENTIAL" \
+  -d '{"tenant": "t1", "owner_actor_uid": "uid-1", "endpoint": "web"}'
+```
+
+The mesh takes the zone of the actor from its live session, or from the runtime with `LookupRoute`. The default route ID for that lookup is the actor UID without hyphens. Set `source_route_id` if the runtime uses another one.
+An actor that neither source knows gets 422. The optional `owner_zone` states the zone that you expect, and another zone gets 403.
+
+To move the alias to another actor of the tenant, add `"rebind": true`. This cuts the open streams and ends the browser sessions of the previous binding.
+Rebind an alias only between versions of one application. The browser gives the stored data of the old owner to the new one, so another trust boundary needs another alias.
+To remove it, send `DELETE /routes/named/preview?tenant=t1`. A removed alias needs a rebind before anyone can use it again.
+
 ### Route sandboxes through a shared mTLS router
 
 Use these values when the runtime returns one `https` router URL for all actors.
