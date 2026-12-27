@@ -76,6 +76,10 @@ spec:
       # come from an older CloudNativePG, so PUBLIC can connect to them, also after a revoke.
       - host factory_connector factory_broker_accounting all reject
       - host factory_connector factory_mesh_meter all reject
+      - host factory_connector session_mesh_routes all reject
+      - host factory_v2 session_mesh_routes all reject
+      - host itsaplan session_mesh_routes all reject
+      - host factory_discord_archive session_mesh_routes all reject
   bootstrap:
     initdb:
       database: itsaplan
@@ -400,6 +404,19 @@ spec:
         connectionLimit: 16
         passwordSecret:
           name: factory-db-mesh-meter-login
+      # session-mesh shared durable route store (word IDs + named aliases).
+      - name: session_mesh_routes
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 12
+        passwordSecret:
+          name: factory-db-session-mesh-routes-login
       # No program uses these roles, so none of them can log in (HOME-2515).
       # They stay because grants, row policies, connect entries or a database
       # depend on them. To use one again, restore its lines from the commit for
@@ -656,4 +673,21 @@ spec:
         type: grant
       - name: factory_mesh_meter
         type: grant
+  databaseReclaimPolicy: retain
+---
+# session-mesh durable route store for multi-replica word IDs and named aliases.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: factory-db-session-mesh-routes
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  cluster:
+    name: factory-db
+  name: session_mesh_routes
+  owner: session_mesh_routes
+  ensure: present
   databaseReclaimPolicy: retain

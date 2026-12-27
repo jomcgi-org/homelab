@@ -157,6 +157,13 @@ LOGINS = [
         "session-mesh",
         "broker-meter-db",
     ),
+    # session-mesh shared durable route store (session_mesh_routes).
+    (
+        "factory-db-session-mesh-routes-login",
+        "session_mesh_routes",
+        "session-mesh",
+        "session-mesh-routes-db",
+    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {
@@ -857,8 +864,10 @@ def test_factory_v2_database_and_rls_roles():
         ("factory-discord", "bosun-requests", "5432", False),
         ("session-mesh", "broker-meter", "5432", True),
         ("session-mesh", "broker-meter", "8000", False),
-        ("session-mesh", "session-mesh", "5432", False),
+        ("session-mesh", "session-mesh", "5432", True),
+        ("session-mesh", "session-mesh", "8000", False),
         ("other", "broker-meter", "5432", False),
+        ("other", "session-mesh", "5432", False),
     ],
 )
 def test_database_ingress_is_scoped(namespace, name, port, allowed):
@@ -886,6 +895,37 @@ def test_database_ingress_is_scoped(namespace, name, port, allowed):
         for rule in policy["spec"]["ingress"]
     )
     assert permitted is allowed
+
+
+def test_session_mesh_routes_database_and_role_are_isolated():
+    """session_mesh_routes owns only its database and is blocked from other DBs."""
+    cluster, roles, databases = cluster_manifests()
+    by_name = {db["name"]: db for db in databases}
+    db = by_name["session_mesh_routes"]
+    assert db["owner"] == "session_mesh_routes"
+    assert db["databaseReclaimPolicy"] == "retain"
+    role = roles["session_mesh_routes"]
+    assert role["ensure"] == "present"
+    assert role["login"] is True
+    assert role["inherit"] is False
+    assert role["connectionLimit"] == 12
+    assert not role.get("inRoles")
+    for capability in (
+        "superuser",
+        "createdb",
+        "createrole",
+        "replication",
+        "bypassrls",
+    ):
+        assert role[capability] is False
+    hba = cluster["postgresql"]["pg_hba"]
+    for other in (
+        "factory_connector",
+        "factory_v2",
+        "itsaplan",
+        "factory_discord_archive",
+    ):
+        assert f"host {other} session_mesh_routes all reject" in hba
 
 
 def test_the_instances_reach_each_other():

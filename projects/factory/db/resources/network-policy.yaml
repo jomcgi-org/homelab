@@ -70,6 +70,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: session-mesh
             app.kubernetes.io/name: broker-meter
+        # session-mesh shared durable route store (session_mesh_routes).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: session-mesh
         # Replication and pg_basebackup between instances.
         - matchLabels:
             cnpg.io/cluster: factory-db

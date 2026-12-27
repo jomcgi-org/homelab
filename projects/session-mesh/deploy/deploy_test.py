@@ -161,6 +161,7 @@ def test_stage_3_live_applications_and_values():
         {"kind": "Secret", "name": "mesh-charge-keys", "jsonPointers": ["/data"]},
         {"kind": "Secret", "name": "mesh-charge-jwks", "jsonPointers": ["/data"]},
         {"kind": "Secret", "name": "broker-meter-db", "jsonPointers": ["/data"]},
+        {"kind": "Secret", "name": "session-mesh-routes-db", "jsonPointers": ["/data"]},
         {"kind": "Secret", "name": "mesh-oidc-client", "jsonPointers": ["/data"]},
     ]
 
@@ -320,17 +321,18 @@ def test_secrets_and_secret_init_are_scoped_and_idempotent():
             secret["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
             == "Delete=false"
         )
-    db_secret = by_key["Secret", "broker-meter-db"]
-    assert (
-        db_secret["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
-        == "Prune=false,Delete=false"
-    )
+    for db_name in ("broker-meter-db", "session-mesh-routes-db"):
+        db_secret = by_key["Secret", db_name]
+        assert (
+            db_secret["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+            == "Prune=false,Delete=false"
+        )
     db_role = by_key["Role", "factory-db-setup"]
     assert db_role["rules"] == [
         {
             "apiGroups": [""],
             "resources": ["secrets"],
-            "resourceNames": ["broker-meter-db"],
+            "resourceNames": ["broker-meter-db", "session-mesh-routes-db"],
             "verbs": ["get", "update"],
         }
     ]
@@ -561,6 +563,7 @@ def test_cilium_allows_only_internal_peers():
             ate: {("50051", "TCP")},
             meter: {("50052", "TCP")},
             ("ate-system", "app", "atenet-router"): {("8443", "TCP")},
+            ("factory-db", "cnpg.io/cluster", "factory-db"): {("5432", "TCP")},
         },
         "ate-bridge": {
             ("ate-system", "app", "ate-api-server"): {("443", "TCP")},
