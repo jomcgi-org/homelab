@@ -709,7 +709,7 @@ defmodule Mesh.Router do
   end
 
   defp deny(conn, denial),
-    do: conn |> prepend_resp_headers(denial.headers) |> send_resp(denial.status, denial.body)
+    do: conn |> merge_resp_headers(denial.headers) |> send_resp(denial.status, denial.body)
 
   # No JWT belongs in the application Authorization header on this control endpoint.
   defp credential(conn) do
