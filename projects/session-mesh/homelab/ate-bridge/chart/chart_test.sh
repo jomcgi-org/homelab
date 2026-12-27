@@ -15,7 +15,7 @@ for required in \
 	'--service-callers={\"factory/factory-broker\":\"llm_broker\",\"roam-broker/roam-broker\":\"roam_ui\"}' \
 	'--service-token-audience=session-mesh-service' \
 	'\"live-apps\":\"coder\"' \
-	'--template-map={\"coder\":{\"atespace\":\"live-apps\",\"name\":\"live-app-r2\"}}' \
+	'--template-map={\"coder\":{\"atespace\":\"live-apps\",\"name\":\"live-app-r3\"}}' \
 	'"--metrics-listen=:9090"' \
 	'containerPort: 9090' \
 	'targetPort: metrics' \

@@ -52,14 +52,14 @@ _CLAUDE_SEED_IMAGE = (
 )
 _LIVE_APP_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/live-app:"
-    "2026.12.26.03.11.24-f4e21c29d"
-    "@sha256:75e1fd0d3117040c98aaaab419622db4a8a5c40c4fa1177cbe3fbb6c2dbd26fb"
+    "2026.12.27.09.07.44-1e6b5243d"
+    "@sha256:504f09ba2cbfbbba7e1b668632ecf0ff2b0200212091d6afe72f5ea03b0f6da3"
 )
 _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-22"
+_PROVISION_JOB = "factory-v2-fork-provision-23"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -372,7 +372,7 @@ def test_t3_operator_template_uses_the_seed_with_working_tools() -> None:
 def test_live_app_template_runs_the_server_behind_the_mesh() -> None:
     t = yaml.safe_load((_HERE / "live-app.yaml").read_text())
     assert t == json.loads((_HERE / "live-app.json").read_text())
-    assert t["metadata"] == {"atespace": "live-apps", "name": "live-app-r2"}
+    assert t["metadata"] == {"atespace": "live-apps", "name": "live-app-r3"}
     assert t["workerSelector"] == {
         "matchLabels": {
             "ate.dev/worker-pool-name": "live-apps",
@@ -395,6 +395,7 @@ def test_live_app_template_runs_the_server_behind_the_mesh() -> None:
         "LIVE_APP_ALLOW_ALL_ADMIN": "true",
         "LIVE_APP_LLM_URL": "http://roam-broker.roam-broker.svc.${CLUSTER_DOMAIN}:8081/api/v1/v1/messages",
         "LIVE_APP_MESH_URL": "http://session-mesh-session-mesh.session-mesh.svc.${CLUSTER_DOMAIN}:4000/mcp",
+        "LIVE_APP_EGRESS_AUTH_PLACEHOLDER": "true",
         "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
     }
     # The ATE API refuses these names.
@@ -546,8 +547,8 @@ def test_template_checks_pass_and_catch_edits() -> None:
 def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     mod = _load()
     # Only the live app runs without a turn-agent.
-    assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == ["live-app-r2"]
-    spec = next(s for s in mod.TEMPLATES if s.name == "live-app-r2")
+    assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == ["live-app-r3"]
+    spec = next(s for s in mod.TEMPLATES if s.name == "live-app-r3")
     text = (_HERE / "live-app.yaml").read_text()
     assert mod.template_checks(spec, text) == []
     for old, new in (
