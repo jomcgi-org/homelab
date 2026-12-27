@@ -16,14 +16,8 @@ const contains = (text, value) =>
 const html = asset("llm-leaderboard.html");
 assert(!html.includes("<!--ssr-->"), "report must be rendered at build time");
 contains(html, 'id="leaderboard-report"');
-contains(html, 'aria-label="Ranked models"');
-contains(html, 'aria-label="Per-task results"');
-assert.equal(
-  [...html.matchAll(/class="panel bars"/g)].length,
-  4,
-  "all four bar charts must be static",
-);
-contains(html, 'aria-label="Hard-task pass against mean price per task"');
+contains(html, 'aria-label="Models"');
+assert.equal([...html.matchAll(/class="row lb-model"/g)].length, 27);
 assert(!/\bstyle\s*=/.test(html), "report must not use inline styles");
 const redirects = asset("_redirects").trim().split("\n");
 for (const path of ["/app/llm-leaderboard", "/app/llm-leaderboard/*"]) {
@@ -41,7 +35,7 @@ const snapshot = JSON.parse(
     ),
   ),
 );
-for (const task of snapshot.tasks) contains(html, task.id);
+contains(html, snapshot.generated_at);
 const { files, inline } = initialScripts(html);
 assert.deepEqual(inline, [], "all executable scripts must be external");
 const initial = files.map(asset).join("\n");
@@ -63,6 +57,7 @@ for (const model of snapshot.models) {
     "snapshot leaked into initial JS: " + model.id,
   );
   contains(deferred, model.id);
+  contains(html, `href="?m=${encodeURIComponent(model.id)}"`);
 }
 const budget = measure(dist).find(
   ({ page }) => page === "llm-leaderboard.html",
@@ -91,5 +86,5 @@ try {
   await window.happyDOM.close();
 }
 console.log(
-  "ok   leaderboard: static charts, rankings, tasks and 301 redirects; deferred snapshot/code; zero structural axe violations",
+  "ok   leaderboard: static models, date and 301 redirects; deferred snapshot/code; zero structural axe violations",
 );

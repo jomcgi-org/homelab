@@ -55,7 +55,8 @@ try {
   for (const width of [390, 1280])
     for (const colorScheme of ["light", "dark"]) {
       const context = await browser.newContext({
-        viewport: { width, height: 900 },
+        viewport: { width, height: 844 },
+        hasTouch: width === 390,
         colorScheme,
       });
       const page = await context.newPage();
@@ -63,7 +64,7 @@ try {
       await page.route(beacon, (route) =>
         route.fulfill({ contentType: "text/javascript", body: "" }),
       );
-      const bars = page.locator(".bars");
+      const rows = page.locator(".lb-model > a");
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       let release,
@@ -79,43 +80,92 @@ try {
       await page.route("**/__axe.js", (route) =>
         route.fulfill({ contentType: "text/javascript", body: axe.source }),
       );
-      await page.goto(`${server.resolvedUrls.local[0]}llm-leaderboard`, {
-        waitUntil: "networkidle",
-      });
+      await page.goto(
+        `${server.resolvedUrls.local[0]}llm-leaderboard?keep=yes#results`,
+        {
+          waitUntil: "networkidle",
+        },
+      );
       assert.equal(requests, 0, "report JS must wait for intent");
-      assert.equal(await bars.count(), 4);
+      assert.equal(await rows.count(), 27);
+      assert(
+        await page
+          .locator("time")
+          .evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight),
+      );
       await page.evaluate(() => {
         window.reportNode = document.querySelector(".lb-page");
       });
       const download = page.waitForRequest("**/leaderboard-interactive-*.js");
-      await page
-        .getByRole("button", { name: "Clear all", exact: true })
-        .click();
+      const row = rows.nth(1);
+      if (width === 390) await row.tap();
+      else await row.press("Enter");
       await download;
-      assert.equal(await bars.count(), 4, "SSR stays readable during download");
-      release();
-      await page
-        .getByText("No models selected. Pick a preset or search above.")
-        .waitFor();
-      assert.equal(requests, 1);
-      assert(
-        await page.evaluate(() => window.reportNode.isConnected),
-        "hydration must reuse the report node",
+      assert.equal(
+        await rows.count(),
+        27,
+        "SSR stays readable during download",
       );
+      release();
+      const sheet = page.getByRole("dialog");
+      await sheet.waitFor();
+      assert.equal(requests, 1);
+      assert(await page.evaluate(() => window.reportNode.isConnected));
       await page.addScriptTag({ url: "/__axe.js" });
-      for (const name of ["All", "Self-hosted", "Clear all"]) {
-        await page.getByRole("button", { name, exact: true }).click();
-        if (name !== "Clear all")
+      const check = async (name) => {
+        // Astryx positions the sort popup at runtime. The report has no inline styles.
+        assert.equal(
           await page
-            .getByRole("group", { name: "X axis metric" })
-            .getByRole("button", { name: "Tokens per task", exact: true })
-            .click();
-        assert.equal(await page.locator("[style]:not([style=''])").count(), 0);
+            .locator(
+              "[style]:not([style='']):not([style*='--x---_layer-keyboard'])",
+            )
+            .count(),
+          0,
+        );
         const violations = await page.evaluate(
           async () => (await window.axe.run()).violations,
         );
         assert.deepEqual(violations, [], `${width}/${colorScheme}/${name}`);
+      };
+      await check("sheet");
+      for (const close of ["Back", "Escape", "button"]) {
+        if (close !== "Back") await row.press("Space");
+        await sheet.waitFor();
+        const url = new URL(page.url());
+        assert(url.searchParams.has("m"));
+        assert.equal(url.searchParams.get("keep"), "yes");
+        assert.equal(url.hash, "#results");
+        if (close === "Back") await page.goBack();
+        else if (close === "Escape") await page.keyboard.press("Escape");
+        else
+          await sheet.getByRole("button", { name: "Back to models" }).click();
+        await sheet.waitFor({ state: "detached" });
+        assert(await row.evaluate((el) => el === document.activeElement));
       }
+      await rows.last().scrollIntoViewIfNeeded();
+      assert(
+        await page.locator(".lb-tools").evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return (
+            box.top >= 0 &&
+            box.bottom <= innerHeight &&
+            box.height <= innerHeight / 4
+          );
+        }),
+      );
+      await check("list");
+      await page.getByRole("combobox").click();
+      await page.getByRole("option", { name: "Cost per task" }).click();
+      const prices = (await rows.allTextContents()).map((text) =>
+        Number(text.match(/\$([\d.]+)/)[1]),
+      );
+      assert.deepEqual(
+        prices,
+        [...prices].sort((a, b) => a - b),
+      );
+      await page.getByRole("searchbox").fill("qwen");
+      assert((await rows.count()) > 0 && (await rows.count()) < 27);
+      await check("search");
       assert.deepEqual(errors, [], "no browser or hydration errors");
       console.log(`ok   ${width}/${colorScheme}: deferred hydration and axe`);
       await context.close();

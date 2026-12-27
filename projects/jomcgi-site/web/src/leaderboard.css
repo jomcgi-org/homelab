@@ -1,388 +1,76 @@
-/* Shared report typography, controls and surfaces; paint stays in palette.css. */
 .lb-page {
-  font: 0.875rem/1.5 var(--font-family-body);
+  container: page / inline-size;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-.lb-page :is(p, ol, h1, h2) {
+.lb-tools {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(9rem, 35%);
+  gap: var(--spacing-2);
+  padding-block: var(--spacing-2);
+  background: var(--color-background-body);
+}
+.lb-tools > * {
+  min-width: 0;
+}
+.lb-tools :is(input, button),
+.lb-source {
+  min-height: 44px;
+}
+.lb-tools input {
+  font-size: 1rem;
+}
+.lb-tools :is(.astryx-text-input, .astryx-selector) {
+  height: auto;
+  padding-block: 0;
+}
+.lb-source {
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  text-decoration: underline;
+}
+.site-main .lb-model {
+  max-width: none;
+}
+.lb-model > a {
+  scroll-margin-top: 5rem;
+}
+@container page (width >= 760px) {
+  .lb-model > a {
+    grid-template-columns: [title] minmax(0, 1fr) [facts] 23rem [chev] 24px;
+  }
+}
+.lb-model[aria-current] > a {
+  box-shadow: inset 3px 0 currentcolor;
+  padding-left: var(--spacing-3);
+}
+.lb-facts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+.lb-facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+.lb-task,
+.lb-facts > div {
+  padding-block: var(--spacing-2);
+  border-bottom: 1px solid var(--color-border);
+}
+.lb-task p {
   margin: 0;
 }
-.lb-page :is(.lead, .blurb, .nm) {
-  font-family: var(--font-family-body);
-}
-.lb-page :is(.frame, .tasks .body) {
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-.lb-page :is(.lead p, .caption, .stats .m, .stats .k, .slug, .aside, .meta) {
-  color: var(--color-text-secondary);
-}
-/* The date and the summary are the facts of the head, so they are ink. */
-.lb-page .lead p:not(.commentary) {
-  margin-top: 0.5rem;
-  color: var(--color-text-primary);
-}
-.lb-page :is(.caption, .stats .m, .slug, .meta, em) {
-  font-size: 0.75rem;
-}
-.lb-page :is(.sec-label, .stats .k, legend) {
-  font-family: var(--font-family-body);
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-.lb-page :is(.sec-label, .caption) {
-  margin-block: 0.6rem;
-}
-.lb-page
-  :is(.sec-label, .panel-head, .selector .row, .legend, .key, label, .nm) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5em 1em;
-}
-.lb-page :is(.aside, .panel-head .b, em) {
-  margin-left: auto;
-}
-/* A press can come from anywhere in this long report, so its message stays in
- * view at the foot of the window. A focused control scrolls clear of it. The
- * dark banner lets light through, so the message has a ground of its own. */
 .lb-notice {
   position: sticky;
   bottom: 0;
   background: var(--color-background-body);
-  border-radius: var(--radius-container);
 }
 html:has(.lb-notice > *) {
   scroll-padding-bottom: 6rem;
-}
-@media print {
-  .lb-notice {
-    display: none;
-  }
-}
-/* A panel is a hairline with the site corner. Controls keep a stronger edge. */
-.lb-page :is(.panel, .stats, details, fieldset) {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-container);
-}
-.lb-page .seg {
-  border: 1px solid var(--color-border-emphasized);
-  border-radius: var(--radius-element);
-  overflow: hidden;
-}
-.lb-page :is(.panel-head, th) {
-  color: var(--color-text-secondary);
-}
-.lb-page :is(.tasks li:target, button[aria-pressed="true"]) {
-  background: var(--color-background-muted);
-}
-.lb-page
-  :is(
-    .panel-head,
-    summary,
-    .panel-body,
-    fieldset,
-    .stats > div,
-    .tasks li,
-    .empty,
-    .key
-  ) {
-  padding: 0.6rem;
-}
-.lb-page :is(.panel-head, .key, th, td, .tasks li, .bars li) {
-  border-bottom: 1px solid var(--color-border);
-}
-.lb-page :is(.grid2, .stats, .groups) {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
-  gap: 1rem;
-}
-.lb-page :is(.stats, .groups) {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: 0;
-}
-.lb-page :is(.stats > div, fieldset, .tasks .body, .bars .name) {
-  min-width: 0;
-}
-.lb-page .stats .v {
-  font-size: 1.4rem;
-  font-weight: 700;
-}
-.lb-page small {
-  font-size: 0.75rem;
-  margin-left: 0.4em;
-}
-.lb-page a {
-  color: var(--color-text-accent);
-}
-.lb-page :is(button, input, summary) {
-  color: var(--color-text-primary);
-  font: inherit;
-}
-.lb-page :is(button, summary, label) {
-  cursor: pointer;
-}
-.lb-page button {
-  border: 0;
-  padding: 0.35em 0.7em;
-  background: none;
-}
-.lb-page :is(button:hover, label:hover, .on) {
-  color: var(--color-text-accent);
-}
-.lb-page :is(button[aria-pressed="true"], button.on) {
-  box-shadow: inset 0 -2px 0 var(--color-text-accent);
-}
-.lb-page :disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-.lb-page :focus-visible {
-  outline: 2px solid var(--focus-outline-color);
-  outline-offset: 3px;
-}
-.lb-page .seg {
-  display: inline-flex;
-  flex-wrap: wrap;
-}
-/* The group clips its corners, so a ring outside a button would be cut. This
- * one is inside, clear of the line under the pressed button. */
-.lb-page .seg button:focus-visible {
-  outline-offset: -6px;
-}
-.lb-page .seg button + button {
-  border-left: 1px solid var(--color-border-emphasized);
-}
-.lb-page :is(.num, table) {
-  font-variant-numeric: tabular-nums;
-}
-.lb-page :is(.bars ol, .tasks) {
-  padding: 0;
-  list-style: none;
-}
-.lb-page :is(.plot, .scroll, .table-wrap) {
-  overflow-x: auto;
-}
-.lb-page :is(table, .track, .scatter svg) {
-  width: 100%;
-}
-.lb-page table {
-  border-collapse: collapse;
-}
-.lb-page :is(th, td) {
-  padding: 0.35em 0.6em;
-  text-align: right;
-  white-space: nowrap;
-}
-.lb-page :is(th, .nm) {
-  font-weight: 600;
-}
-.lb-page :is(.l, .matrix .m, .tiers th) {
-  text-align: left;
-}
-.lb-page .hot {
-  background: var(--color-background-muted);
-}
-.lb-page .search {
-  flex: 0 1 14em;
-  min-width: 8em;
-  padding: 0.35em;
-  border: 1px solid var(--color-border-emphasized);
-  background: var(--color-background-surface);
-}
-.lb-page .search::placeholder {
-  color: var(--color-text-secondary);
-}
-.lb-page .selector :is(details, fieldset) {
-  margin: 0.7em 0 0;
-}
-.lb-page .selector input {
-  accent-color: var(--color-text-accent);
-}
-.lb-page .selector label {
-  flex-wrap: nowrap;
-  align-items: baseline;
-}
-.lb-page em {
-  font-weight: inherit;
-}
-.lb-page .tasks li {
-  display: grid;
-  grid-template-columns: 2em minmax(0, 1fr) auto 3em;
-  gap: 0.6em;
-}
-.lb-page .tasks .body {
-  gap: 0;
-  overflow-wrap: anywhere;
-}
-.lb-page .bars li {
-  display: grid;
-  grid-template-columns: minmax(0, 14em) minmax(0, 1fr) 9em;
-  align-items: center;
-  gap: 0.6em;
-  padding: 0.25em;
-}
-.lb-page .bars .name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.lb-page .bars .val {
-  text-align: right;
-}
-.lb-page .track {
-  height: 0.8em;
-  border-left: 1px solid var(--color-text-primary);
-}
-.lb-page .scatter svg {
-  display: block;
-  min-width: 640px;
-  height: auto;
-}
-.lb-page .scatter .grid {
-  stroke: var(--color-border);
-}
-.lb-page :is(.scatter .axis, .scatter .brk, .scatter .frontier) {
-  stroke: var(--color-text-primary);
-  fill: none;
-}
-.lb-page :is(.tick, .axis-title) {
-  fill: var(--color-text-secondary);
-  font-size: 12px;
-}
-.lb-page .zone {
-  fill: var(--color-background-muted);
-}
-.lb-page .frontier {
-  stroke-dasharray: 1.5 4;
-  stroke-width: 1.6;
-}
-.lb-page .mk {
-  stroke: var(--color-background-surface);
-  stroke-width: 2;
-}
-.lb-page :is(.pareto, .hot) .mk {
-  stroke: var(--color-text-primary);
-}
-.lb-page .lbl {
-  fill: var(--color-text-primary);
-  font-size: 12px;
-  paint-order: stroke;
-  stroke: var(--color-background-surface);
-  stroke-width: 3px;
-}
-.lb-page .hit {
-  fill: transparent;
-}
-.lb-page :is(.sw, .cell, .line, .corner) {
-  display: inline-block;
-  flex: none;
-  width: 0.75em;
-  height: 0.75em;
-  margin-right: 0.4em;
-  border: 1px solid var(--color-text-primary);
-}
-.lb-page .line {
-  width: 1.6em;
-  height: 0;
-  border: 0;
-  border-top: 2px dotted var(--color-text-primary);
-}
-.lb-page .corner {
-  background: var(--color-background-muted);
-}
-.lb-page .sw {
-  background: currentColor;
-}
-.lb-page :is(.mk, .track rect) {
-  fill: currentColor;
-}
-.lb-page [data-slot] {
-  color: var(--color-text-secondary);
-}
-.lb-page [data-slot="1"] {
-  color: var(--lb-provider-1);
-}
-.lb-page [data-slot="2"] {
-  color: var(--lb-provider-2);
-}
-.lb-page [data-slot="3"] {
-  color: var(--lb-provider-3);
-}
-.lb-page [data-slot="4"] {
-  color: var(--lb-provider-4);
-}
-.lb-page [data-slot="5"] {
-  color: var(--lb-provider-5);
-}
-.lb-page [data-slot="6"] {
-  color: var(--lb-provider-6);
-}
-.lb-page [data-slot="7"] {
-  color: var(--lb-provider-7);
-}
-.lb-page [data-slot="8"] {
-  color: var(--lb-provider-8);
-}
-.lb-page .matrix :is(.c, td) {
-  min-width: 1.7em;
-  text-align: center;
-}
-.lb-page .matrix :is(.tier-start, .tiers th) {
-  border-left: 1px solid var(--color-border-emphasized);
-}
-.lb-page .cell.pass {
-  background: var(--color-text-primary);
-}
-.lb-page .cell.fail {
-  border-color: var(--lb-fail);
-  background: var(--lb-fail);
-}
-.lb-page .cell.errored {
-  border-style: dashed;
-}
-.lb-page .cell.none {
-  width: 0.25em;
-  height: 0.25em;
-  border: 0;
-  background: var(--color-text-secondary);
-}
-@media (max-width: 40rem) {
-  /* The number of a task is a link to it, in a box of 44px. */
-  .lb-page .matrix .c {
-    padding: 0;
-  }
-  .lb-page .matrix .c a {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 2.75rem;
-    min-height: 2.75rem;
-  }
-  .lb-page .tasks li {
-    grid-template-columns: 2em minmax(0, 1fr) 3em;
-  }
-  .lb-page .tasks .meta {
-    grid-column: 2;
-    grid-row: 2;
-  }
-  .lb-page .tasks .score {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  /* A phone has no room for a name column. The full name sits on its own
-   * row above the bar, so similar names stay apart. */
-  .lb-page .bars li {
-    grid-template-columns: minmax(0, 1fr) 6em;
-    row-gap: 0.1em;
-  }
-  .lb-page .bars .name {
-    grid-column: 1 / -1;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .lb-page .bars small {
-    display: block;
-    margin-left: 0;
-  }
 }

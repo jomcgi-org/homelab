@@ -24,8 +24,6 @@
    --color-context              context     new; context series, target line, hollow mark
 
    Names that this file leaves to a site, and what to do with them:
-   --lb-provider-*:
-     one provider is the focal series; each other one has its name on the mark
    --factory-review, --factory-stopped:
      a state is a mark with its word, and no colour of its own
    --color-stars-low, -mid, -high:

@@ -38,16 +38,19 @@ export function onLeaderboardIntent(
   const action = (event: Event) => {
     if (hydrated || !(event.target instanceof Element)) return;
     // Replay on the control: hydration replaces the icon that was pressed.
-    // Links and document text keep their native behaviour even if loading fails.
-    const target = event.target.closest("button, input, summary");
+    // Ordinary links and document text keep their native behaviour even if loading fails.
+    const target = event.target.closest("button, input, a[aria-haspopup]");
     if (!target) return;
+    if (
+      target instanceof HTMLAnchorElement &&
+      event instanceof MouseEvent &&
+      (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+    )
+      return;
     // Preserve native typing, tab navigation and button keyboard activation.
-    // Only the search input has a key handler that needs replaying.
     if (
       event instanceof KeyboardEvent &&
-      (!(target instanceof HTMLInputElement) ||
-        target.type !== "search" ||
-        !["Enter", "Escape"].includes(event.key))
+      !(target instanceof HTMLAnchorElement && event.key === " ")
     )
       return;
     const value =

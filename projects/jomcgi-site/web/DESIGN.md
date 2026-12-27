@@ -58,7 +58,7 @@ A column of numbers and a count that changes have tabular figures.
 - The interface has no accent hue. Action, selection and focus are ink, and so
   are the pointer's mark and the mark of the part that a page address names.
   A control has one focus ring. It keeps a gap of at least 2 px to an ink fill.
-- Hue is for data. Data palettes (`--lb-provider-*`, `--data-focal-step-*`,
+- Hue is for data. Data palettes (`--data-focal-step-*`,
   `--hikes-effort-*`) are for charts and maps only. No label of a state has a
   hue.
 - A map or chart follows the page scheme. Stars uses the OpenFreeMap

@@ -181,10 +181,6 @@ const themePairs = (d) =>
     .join(",\n")}\n}\n`;
 const ASTRYX_NONE = [
   [
-    "--lb-provider-*",
-    "one provider is the focal series; each other one has its name on the mark",
-  ],
-  [
     "--factory-review, --factory-stopped",
     "a state is a mark with its word, and no colour of its own",
   ],
