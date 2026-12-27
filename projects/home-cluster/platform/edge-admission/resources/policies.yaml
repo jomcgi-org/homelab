@@ -489,8 +489,8 @@ spec:
     - expression: >-
         request.namespace == 'edge' ||
         !has(object.spec.hostnames) ||
-        !object.spec.hostnames.exists(h, h == '*.jomcgi.dev')
-      message: Only the edge namespace may route *.jomcgi.dev.
+        !object.spec.hostnames.exists(h, h == '*.jomcgi.app')
+      message: Only the edge namespace may route *.jomcgi.app.
     - expression: request.namespace != 'session-mesh'
       message: The session-mesh namespace may not create routes.
     - expression: request.namespace != 'roam'
@@ -511,7 +511,7 @@ spec:
            'factory-kube.jomcgi.dev', 'scotland-mcp.jomcgi.dev', 't3.jomcgi.dev', 'home.jomcgi.dev',
            'artifact.jomcgi.dev', 'hindsight.jomcgi.dev', 'github-hooks.jomcgi.dev',
            'grimoire.jomcgi.dev', 'roam.jomcgi.dev',
-           'mesh-auth.jomcgi.dev', '*.jomcgi.dev']))
+           'mesh-auth.jomcgi.dev', '*.jomcgi.app']))
       message: Routes in edge must name only its assigned hostnames.
     - expression: >-
         request.namespace != 'grimoire' ||

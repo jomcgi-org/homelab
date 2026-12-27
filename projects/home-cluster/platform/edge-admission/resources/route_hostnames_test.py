@@ -24,7 +24,7 @@ EDGE_HOSTNAMES = (
     "grimoire.jomcgi.dev",
     "roam.jomcgi.dev",
     "mesh-auth.jomcgi.dev",
-    "*.jomcgi.dev",
+    "*.jomcgi.app",
 )
 
 

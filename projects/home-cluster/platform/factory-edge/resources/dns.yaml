@@ -15,6 +15,7 @@ spec:
     name: factory
   zones:
     - name: jomcgi.dev
+    - name: jomcgi.app
   policy: sync
   source:
     gatewayRoutes:

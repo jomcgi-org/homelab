@@ -792,7 +792,7 @@ def test_edge_hostnames_are_owned_and_published():
         "hindsight.jomcgi.dev",
         "roam.jomcgi.dev",
         "mesh-auth.jomcgi.dev",
-        "*.jomcgi.dev",
+        "*.jomcgi.app",
     ):
         assert {
             "expression": "request.namespace == 'edge' || "
@@ -834,7 +834,7 @@ def test_edge_hostnames_are_owned_and_published():
         "hindsight.jomcgi.dev",
         "roam.jomcgi.dev",
         "mesh-auth.jomcgi.dev",
-        "*.jomcgi.dev",
+        "*.jomcgi.app",
     } <= set(hostnames)
     assert "notes.jomcgi.dev" not in set(hostnames)
     assert "friends.jomcgi.dev" not in set(hostnames)
@@ -1495,7 +1495,7 @@ def test_session_mesh_delegates_only_to_the_mesh_sidecar(docs):
                 "sectionName": "http",
             }
         ],
-        "hostnames": ["mesh-auth.jomcgi.dev", "*.jomcgi.dev"],
+        "hostnames": ["mesh-auth.jomcgi.dev", "*.jomcgi.app"],
         "rules": [
             {
                 "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
