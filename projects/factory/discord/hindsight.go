@@ -61,26 +61,33 @@ func DocumentID(channelID string, at time.Time) string {
 // The kinds of a RecallScope. Each is a fixed word for the log.
 const (
 	scopeOpen    = "open"    // The channels that every member can read.
-	scopePrivate = "private" // The whole bank.
+	scopePrivate = "private" // The channel of the turn and the open channels.
 	scopeOwn     = "own"     // The channel of the turn.
 )
 
 // RecallScope is the part of a server's bank that a turn recalls
-// (Places.turnScope). Only the kind scopePrivate reads the whole bank. Each
-// other scope without channels reads nothing, the zero RecallScope included.
+// (Places.turnScope). A scope without a channel reads nothing.
 type RecallScope struct {
 	kind string
 	// channels are the channels and threads to read, the turn's own first.
 	channels []string
 }
 
-// maxRecallTags bounds the channel tags of one recall. A scope with more
-// channels loses the last ones, which hides memories and shows none.
+// maxRecallTags bounds the channel tags of one recall.
 const maxRecallTags = 1000
+
+// allowedChannels limits both the request and the result check to the same
+// channels. Without the turn's own channel, the scope permits nothing.
+func (s RecallScope) allowedChannels() []string {
+	if len(s.channels) == 0 || s.channels[0] == "" {
+		return nil
+	}
+	return s.channels[:min(len(s.channels), maxRecallTags)]
+}
 
 // tags are the channel tags that a recall of the scope sends.
 func (s RecallScope) tags() []string {
-	ids := s.channels[:min(len(s.channels), maxRecallTags)]
+	ids := s.allowedChannels()
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
 		out = append(out, ChannelTag(id))
@@ -92,13 +99,11 @@ func (s RecallScope) tags() []string {
 // channel, and no channel outside the scope. The memory viewer has the same
 // rule (hindsightview.Scope).
 func (s RecallScope) shows(tags []string) bool {
-	if s.kind == scopePrivate {
-		return true
-	}
+	allowed := s.allowedChannels()
 	shown := false
 	for _, t := range tags {
 		if id, ok := strings.CutPrefix(t, ChannelTag("")); ok {
-			if !slices.Contains(s.channels, id) {
+			if !slices.Contains(allowed, id) {
 				return false
 			}
 			shown = true
@@ -139,9 +144,6 @@ type RetainItem struct {
 // request, because one without tags reads the whole bank: ok is false then.
 func NewRecall(scope RecallScope, query string, maxTokens int) (req RecallRequest, ok bool) {
 	req = RecallRequest{Query: query, MaxTokens: maxTokens}
-	if scope.kind == scopePrivate {
-		return req, true
-	}
 	if req.Tags = scope.tags(); len(req.Tags) == 0 {
 		return RecallRequest{}, false
 	}

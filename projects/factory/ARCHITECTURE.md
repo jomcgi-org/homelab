@@ -333,13 +333,16 @@ Bosun turn runs in its own atespace, without a repository or a credential
 ([isolation
 decision](https://github.com/jomcgi-org/homelab/pull/8188#issuecomment-6960669519)).
 
-- **Memory.** Each server has its own Hindsight bank. The place of a turn sets
-  what a recall reads (`HOME-2681-1`): a turn in an open channel reads only the
-  memories of open channels, a turn in a private place reads the whole bank of
-  the server, and a turn with no place reads only its own channel
-  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2681#comment-38344),
-  which changes [the earlier one](https://factory-plan.jomcgi.dev/factory/issue/HOME-162#comment-12817)).
-  A retain keeps the tag and the observation scope of the channel.
+- **Memory.** Each server has its own Hindsight bank. Under `HOME-2681-1`, a
+  turn in an open channel recalls only open channels and threads. A turn in a
+  [private place](https://factory-plan.jomcgi.dev/factory/issue/HOME-2719#comment-39243)
+  recalls only its own channel or thread and the server's open channels and
+  threads. With no known place, it recalls only its own channel. Without a
+  channel ID, it recalls nothing. The bridge checks each result against the
+  channel tags it sent. A retain keeps the channel's tag and observation scope.
+  [Joe's original rule for open and unknown places](https://factory-plan.jomcgi.dev/factory/issue/HOME-2681#comment-38344)
+  replaced [server-wide recall](https://factory-plan.jomcgi.dev/factory/issue/HOME-162#comment-12817)
+  for those turns.
 - **Backfill.** With `bridge.backfill.enabled` in the Bosun chart, the bridge
   imports the history of each server with `history: true`
   (`discord/backfill.go`, HOME-836). It runs one pass after the gateway is

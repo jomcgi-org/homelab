@@ -405,11 +405,10 @@ func (p *Places) turnPlace(guildID, channelID string) (place turnplace.Place, un
 // turnScope returns the place of a turn (turnPlace) and what the turn recalls,
 // from one read of the cache:
 //
-//   - In a channel that every member can read: the channels and threads that
-//     every member can read, the turn's own first.
-//   - In a private place: the whole bank.
-//   - With no place: the turn's own channel. Every member may read the answer,
-//     and who can read the answer can read that channel.
+//   - In an open or private place: the turn's own channel, then the other
+//     channels and threads that every member can read. A thread has its own ID.
+//   - With no place: only the turn's own channel.
+//   - Without a channel ID: nothing.
 //
 // invariant: HOME-2681-1
 func (p *Places) turnScope(guildID, channelID string) (place turnplace.Place, scope RecallScope, unknown string) {
@@ -418,20 +417,21 @@ func (p *Places) turnScope(guildID, channelID string) (place turnplace.Place, sc
 		defer p.mu.RUnlock()
 	}
 	place, unknown = p.turnPlace(guildID, channelID)
-	switch {
-	case unknown != "":
-		scope.kind = scopeOwn
-		if channelID != "" {
-			scope.channels = []string{channelID}
-		}
-	case place.Private:
+	scope.kind = scopeOwn
+	if channelID == "" {
+		return place, scope, unknown
+	}
+	scope.channels = []string{channelID}
+	if unknown != "" {
+		return place, scope, unknown
+	}
+	scope.kind = scopeOpen
+	if place.Private {
 		scope.kind = scopePrivate
-	default:
-		scope.kind, scope.channels = scopeOpen, []string{channelID}
-		for _, id := range p.guilds[guildID].openChannels(guildID) {
-			if id != channelID {
-				scope.channels = append(scope.channels, id)
-			}
+	}
+	for _, id := range p.guilds[guildID].openChannels(guildID) {
+		if id != "" && id != channelID {
+			scope.channels = append(scope.channels, id)
 		}
 	}
 	return place, scope, unknown

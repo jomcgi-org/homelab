@@ -1249,29 +1249,27 @@ channel, it says also that a call without `private` reaches only the files that
 every member can open. From a private place, it says that a file from the time when
 every member could read the channel can still be open to them.
 
-**What a turn recalls (HOME-2681).** Every member can open a page of an open
+**What a turn recalls (HOME-2681, HOME-2719).** Every member can open a page of an open
 channel, and text in a message can ask for a memory. So the scope of a recall
 follows the place of the turn (`Places.turnScope`), for each kind of turn:
 
 | Place of the turn | The recall reads |
 | --- | --- |
 | Open | Only memories of the channels and threads that every member can read now |
-| Private | The whole bank of the server |
+| Private | Only its own channel and the open channels and threads |
 | Not known | Only memories of the channel of the turn |
 
-A place is open only when the permissions of the channel show that every member
-can read it. The bridge does not know which members have a role. So in a server
-where the role `@everyone` cannot read a channel and another role gives the
-access, each channel is private, and each turn recalls the whole bank of the
-server.
+A thread counts as a separate channel. A private thread can recall its parent
+only if the parent is open. A channel is open only when its permissions show
+that every member can read it. The bridge does not know which members have a
+role. If each channel requires a role, each turn recalls only its own channel.
 
-The bridge sends the scope as channel tags with `tags_match: any_strict`. It then
-checks the tags of each result again, and removes a memory with no channel tag or
-with the tag of a channel outside the scope. A scope without channels sends no
-request, because Hindsight reads the whole bank when a request has no tags. A
-request has at most 1,000 tags: the channel of the turn, then the open channels,
-then the open threads, each from new to old. The log line `recalled` has the kind
-of scope and the counts.
+The bridge sends at most 1,000 channel tags with `tags_match: any_strict`. It
+puts the turn's own channel first, then open channels, then open threads, each
+from new to old. It removes each result that has no channel tag or has any
+channel tag it did not send. Without a channel ID, the bridge sends no recall
+request because Hindsight reads the whole bank without tags. The log line
+`recalled` has the kind of scope and the counts.
 
 **The limits of a server (HOME-2678).** Each server has two folders, and each
 folder has its own limits. So a server that is full does not stop another server,
@@ -1915,7 +1913,7 @@ the operator exception in `operator.go`; Joe checks it against HOME-162.
 | 2 | One dedicated model key for Bosun | One dedicated key per server agent, each with its own limit |
 | 3 | The agent has no tools; the bridge is the only Hindsight client | Per-server MCP allowlist, read-only by default; the agent recalls its own bank through the gateway |
 | 4 | A turn's context is the tagged message and its channel's memory | The server's persistent session also carries earlier turns in that server |
-| 5 | Recall reads one channel's tag (ingest already amended retain, HOME-833) | Recall is server-wide inside the server's bank (HOME-904). Decided: Joe chose this on 2026-11-26, told that it can show private-channel text to members who cannot see that channel. Only a turn in a private place still has this scope. A turn in an open channel recalls only open channels, and a turn with no place only its own channel ([Joe's decision of 2026-12-25](https://factory-plan.jomcgi.dev/factory/issue/HOME-2681#comment-38344)) |
+| 5 | Recall reads one channel's tag (ingest already amended retain, HOME-833) | Joe limited server-wide recall (HOME-904) to [private places](https://factory-plan.jomcgi.dev/factory/issue/HOME-2681#comment-38344). He then limited [private turns](https://factory-plan.jomcgi.dev/factory/issue/HOME-2719#comment-39243) to their own channel and open channels and threads. |
 | 6 | Replies ping nobody | Same |
 | 7 | User, guild and global turn limits | Same, plus a token and tool-call budget per turn |
 | 8 | Server allowlist; one bank per server | Same, plus one atespace and identity per server |
