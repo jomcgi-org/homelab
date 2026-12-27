@@ -178,6 +178,13 @@ LOGINS = [
         "session-mesh",
         "broker-meter-db",
     ),
+    # session-mesh shared durable route store (session_mesh_routes).
+    (
+        "factory-db-session-mesh-routes-login",
+        "session_mesh_routes",
+        "session-mesh",
+        "session-mesh-routes-db",
+    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {

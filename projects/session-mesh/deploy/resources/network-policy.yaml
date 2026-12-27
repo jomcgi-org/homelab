@@ -118,6 +118,15 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
+    # Shared durable route store in factory-db (session_mesh_routes).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-db
+            cnpg.io/cluster: factory-db
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

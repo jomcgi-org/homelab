@@ -203,6 +203,9 @@ spec:
       name: broker-meter-db
       jsonPointers: [/data]
     - kind: Secret
+      name: session-mesh-routes-db
+      jsonPointers: [/data]
+    - kind: Secret
       name: mesh-oidc-client
       jsonPointers: [/data]
   syncPolicy:
