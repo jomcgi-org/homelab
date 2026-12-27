@@ -55,7 +55,7 @@ flowchart LR
 
 - **Template.** [`live-app-r2`](../home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/live-app.yaml) in atespace `live-apps` runs the published image with 1 CPU and 512 MiB. A new image needs a new template name, because `provision.py` refuses a change in place.
 - **Egress.** `EnsureActor` and `Wake` reconcile each `live-apps` actor's `EgressPolicy` before resuming it, leaving other atespaces in zone `coder` untouched. The policy names two services: `session-mesh` on port 4000 and `roam-broker` on port 8081. The [ate-bridge chart](../session-mesh/homelab/ate-bridge/chart/values.yaml) has the rules.
-- **Host name.** `<shard>-<32 hex digits>.jomcgi.dev` carries the actor UID without its hyphens. `ate-bridge` puts them back when it looks up the route.
+- **Host name.** `<shard>-<32 hex digits>.jomcgi.app` carries the actor UID without its hyphens. `ate-bridge` puts them back when it looks up the route.
 - **Workers.** The pool scales from 0 to 2 workers ([Application](deploy/application.yaml)). `ate-bridge` exports `factory_worker_pool_demand{pool_namespace="live-apps",pool="live-apps",source="pending"}` on `:9090` when a wake or launch runs, retries `ResumeActor` for up to 90 seconds while the HPA boots a worker, and holds a 45-second handoff grace until `author-runner`'s census reports the live actor. `factory-artifacts` does not own `live-apps`, so a missing `ate-bridge` series stops the HPA from scaling down.
 - **Access.** `ate-bridge` is the editor of the atespace. `author-runner` only reads it, for the census of the HPA.
 - **Zone.** `live-apps` is in the mesh zone `coder`. Only `human_operator` has the `route` right to that zone ([review rule](../session-mesh/REVIEW.md)).
@@ -111,7 +111,7 @@ The server sends each change to all open pages with a revision number. A page th
 | Direction | Implementation | State |
 | --- | --- | --- |
 | Wake an actor when the pool has no free worker | `ate-bridge` exports `pending` demand on `:9090` and retries `ResumeActor` up to 90 s; `live-apps` scales from `minReplicas: 0` | `live` |
-| Create an actor for a user | `https://mesh-auth.jomcgi.dev/.mesh/launch` calls `ProvisionerService/EnsureActor` for authorized `launch_zones` (`coder`) and redirects to `https://a-<32hex>.jomcgi.dev/.mesh/login` | `live` |
+| Create an actor for a user | `https://mesh-auth.jomcgi.dev/.mesh/launch` calls `ProvisionerService/EnsureActor` for authorized `launch_zones` (`coder`) and redirects to `https://a-<32hex>.jomcgi.app/.mesh/login` | `live` |
 | Bill each model call to the user who made it | `x-mesh-charge-handle` exchange in `session-mesh`, `broker-meter` and `roam-broker` | `live` |
 
 ### Step 2: bill the user

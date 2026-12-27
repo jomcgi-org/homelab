@@ -80,7 +80,7 @@ An actor keeps the template that it started with.
 
 1. Open `https://mesh-auth.jomcgi.dev/.mesh/launch` and sign in as a member of `human_operator`.
 2. Choose zone `coder` and enter a name (1 to 48 lowercase letters, digits and hyphens), such as `pulse`.
-3. Press **Start app**. If `WorkerPool/live-apps` is scaled to 0, the status page refreshes every 2 seconds while the HPA boots a worker (typically 30 to 60 seconds), then redirects to `https://a-<32 hex digits>.jomcgi.dev/.mesh/login`.
+3. Press **Start app**. If `WorkerPool/live-apps` is scaled to 0, the status page refreshes every 2 seconds while the HPA boots a worker (typically 30 to 60 seconds), then redirects to `https://a-<32 hex digits>.jomcgi.app/.mesh/login`.
 
 Repeating the same name opens the same durable actor and reconciles its egress policy. An operator can also call `ProvisionerService/EnsureActor` directly via `grpcurl` if the browser launcher is unavailable:
 
