@@ -235,8 +235,8 @@ the house package. Its text is at most 68 characters wide, and a figure, a
 table or a recording takes the full width. The list of its sections is a fold on
 a phone and is open on a wide page, also with no script. The foot has the date,
 the source file, the next older post, and Factory for a post with the tag
-`factory` or Homelab for each other post. The page of the walkthrough is not
-made with this part.
+`factory` or Homelab for each other post. The walkthrough puts its four
+figures after the text they explain. Its old section addresses still work.
 
 [blog-embed.tsx](web/src/blog-embed.tsx) starts imports only after its Load
 button is activated. Conformance loads `ConformanceReplay`; research and
