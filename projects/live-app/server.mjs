@@ -520,7 +520,8 @@ document.addEventListener("click", async (event) => {
 const MUTATE_SYSTEM = `You edit one HTML page of a live app. Return the full new page and nothing else: from <!doctype html> to </html>, with no code fence and no comment on your work.
 
 Rules:
-- Keep each part of the page that the request does not name.
+- Replace the blank canvas welcome and examples with the requested app. On later edits keep each part the request does not name.
+- Always include a compact "Edit this page" <details> drawer hidden until me() confirms isAdmin. Include a prompt form calling mutate({ prompt }) and a /_versions link. Disable submit while pending, show a spinner (static for reduced motion) and elapsed seconds, stop the timer in finally and show errors. The runtime reloads on success.
 - Use inline classic scripts. No ES modules, no packages, no external URL. Only ${LIBS} is allowed.
 - Keep <link rel="stylesheet" href="/_kit/kit.css"> and <script defer src="/_kit/kit.js"></script> in the head. The server adds the LiveApp runtime itself.
 - Start your code in document.addEventListener("DOMContentLoaded", ...). window.LiveApp does not exist before that event.
