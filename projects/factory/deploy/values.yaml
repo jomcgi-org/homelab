@@ -192,6 +192,7 @@ v2:
         pool: intsec-v2
   review:
     shadowMode: false
+    quotaPauseEnabled: true
     actorTemplate: reviewer-v2-claude-r11
     cli: claude
     model: claude-sonnet-5-5
