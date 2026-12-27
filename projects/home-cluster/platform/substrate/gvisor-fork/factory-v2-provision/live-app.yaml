@@ -6,14 +6,14 @@
 # No forkConfig: a standard Systrap actor, whose /data survives a suspend.
 metadata:
   atespace: live-apps
-  name: live-app-r2
+  name: live-app-r3
 workerSelector:
   matchLabels:
     ate.dev/worker-pool-name: live-apps
     ate.dev/worker-pool-namespace: live-apps
 containers:
   - name: live-app
-    image: ghcr.io/jomcgi/homelab/projects/live-app:2026.12.26.03.11.24-f4e21c29d@sha256:75e1fd0d3117040c98aaaab419622db4a8a5c40c4fa1177cbe3fbb6c2dbd26fb # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published live-app image)
+    image: ghcr.io/jomcgi/homelab/projects/live-app:2026.12.27.09.07.44-1e6b5243d@sha256:504f09ba2cbfbbba7e1b668632ecf0ff2b0200212091d6afe72f5ea03b0f6da3 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published live-app image)
     command:
       - /usr/bin/node
       - /app/projects/live-app/server.runfiles/_main/projects/live-app/server.mjs
@@ -32,6 +32,8 @@ containers:
         value: http://roam-broker.roam-broker.svc.${CLUSTER_DOMAIN}:8081/api/v1/v1/messages
       - name: LIVE_APP_MESH_URL
         value: http://session-mesh-session-mesh.session-mesh.svc.${CLUSTER_DOMAIN}:4000/mcp
+      - name: LIVE_APP_EGRESS_AUTH_PLACEHOLDER
+        value: "true"
       - name: NODE_EXTRA_CA_CERTS
         value: /etc/substrate/ca/egress-mitm.crt
     volumeMounts:

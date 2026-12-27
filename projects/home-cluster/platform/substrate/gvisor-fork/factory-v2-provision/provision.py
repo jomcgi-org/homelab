@@ -342,7 +342,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="live-apps",
-        name="live-app-r2",
+        name="live-app-r3",
         workload="live-apps",
         filename="live-app",
         fork=False,
@@ -362,6 +362,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
             ("LIVE_APP_DATA_DIR", "/data/state"),
             ("LIVE_APP_REQUIRE_MESH_HEADERS", "true"),
             ("LIVE_APP_ALLOW_ALL_ADMIN", "true"),
+            ("LIVE_APP_EGRESS_AUTH_PLACEHOLDER", "true"),
         ),
     ),
     TemplateSpec(
@@ -483,6 +484,7 @@ RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab-planner", "planner-v2"),
     ("factory-intsec", "intsec-v2"),
     ("live-apps", "live-app-r1"),
+    ("live-apps", "live-app-r2"),
 )
 
 # Only the warm KVM pools must have ACTIVE workers before provisioning;
