@@ -119,7 +119,7 @@ projects/               # Services, operators and sites, each with its deploy co
 ├── jomcgi-site/        #   Public jomcgi.dev: static Astryx pages on a Cloudflare Worker
 ├── personal-mcp/       #   Cluster-internal read-only MCP service for Home Assistant (staged off)
 ├── roam/               #   Isolated Stage R0 Pi Roam host at roam.jomcgi.dev behind Authentik
-├── session-mesh/       #   Live session mesh control plane, adapters and homelab bridges (staged off)
+├── session-mesh/       #   Live session mesh control plane, adapters and homelab bridges (Stage 3 live)
 └── scotland-connector/ #   Scottish dark-sky and walk-weather service
 bazel/                  # Build rules, tools and images
 docs/                   # Cross-domain documentation and runbooks
