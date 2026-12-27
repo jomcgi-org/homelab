@@ -1,14 +1,13 @@
 # Per-server Discord agents
 
 [Bosun](../../bosun/ARCHITECTURE.md) replaced the runtime of this design. Its
-turns run in direct ATE actors on the v2 Claude and Codex seed images. No turn
-has MCP tools yet, because no pool names the artifact server (see "Wiring").
+turns run in direct ATE actors on the v2 Claude and Codex seed images. Only the
+default `agent` pool gets the page tools (see "Wiring").
 The kagent Agents, the Hermes image
 and the `discord-*.yaml` chart templates below are not on `main`
 ([archive](../../../docs/archive.md)). The bridge stays live, so its rules
-for messages, actions and memory still apply. The bosun chart runs the
-artifact server and the render gate, but no turn has a tool that reaches them
-(see "Artifacts"). No chart turns on the notes, request and history servers.
+for messages, actions and memory still apply. No chart turns on the notes,
+request and history servers.
 
 Design for [HOME-905](https://factory-plan.jomcgi.dev/factory/issue/HOME-905).
 Each allowlisted Discord server gets its own persistent Hermes agent on ATE.
@@ -983,8 +982,8 @@ With this service, an agent can publish a page or file and give Joe a link. The
 `bosun-artifacts` MCP server (`artifacts/`) writes to Garage bucket
 `bosun-artifacts`. Garage's website endpoint serves it at
 `https://artifact.jomcgi.dev`. The bosun chart holds the server's Deployment
-(`projects/bosun/chart/templates/pages.yaml`). It runs, but no turn has its
-tools, so no agent can publish today ("Wiring" below).
+(`projects/bosun/chart/templates/pages.yaml`). The default runner can
+publish pages for turns with a place (see "Wiring" below).
 
 **Who can open a file (HOME-917).** A Discord sign-in at
 `factory-auth.jomcgi.dev` puts a person in Authentik group
@@ -1391,12 +1390,12 @@ names an unknown pool or a pool that is off. The egress gateway already reaches
 the service on 8080
 (`../../home-cluster/platform/substrate/resources/network-policy.yaml`).
 
-These values give a turn no tool. The `agent` pool also needs
+Only the `agent` pool sets
 `mcpServers: [bosun-artifacts]` (`mcp_servers.go`). Each turn of the default
 runner that has a place then gets the egress rule to the service, and a `claude`
 command with the tools. A server in `bridge.policy.serverAgents` gets neither. If
 another pool names the service, the bridge logs a warning at its start and adds
-neither. No pool names the service yet.
+neither.
 
 | Part of the turn (`direct_ate_turn.go`) | With the tools | Without them |
 | --- | --- | --- |
