@@ -18,6 +18,10 @@ defmodule Mesh.RouteSync do
   Set :expected_peers (or :cluster_peers) to the cluster's stable node names
   to require contact after restart. Local replicas can use :node_incarnation
   IDs. Update this list for future starts when retiring a writer.
+
+  A grant has no deadline of its own. It leaves this table when its writer is
+  gone for the lease TTL. With a shared store, `recover_routes/3` lets another
+  replica take over such a grant, so a saved URL does not depend on one replica.
   """
   use GenServer
 
@@ -72,6 +76,16 @@ defmodule Mesh.RouteSync do
   @spec put_route(map(), keyword()) :: {:ok, map()} | {:error, atom()}
   def put_route(route, opts \\ []) do
     GenServer.call(server(opts), {:put, route, opts[:revocation_version]})
+  end
+
+  @doc """
+  Store an ephemeral word route or reuse an existing live word route matching
+  `match_fields`. Serialized locally and under the shared store lock across
+  replicas so concurrent launches never mint duplicate word IDs for one actor.
+  """
+  @spec ensure_word_route(map(), [atom()], keyword()) :: {:ok, map()} | {:error, atom()}
+  def ensure_word_route(route, match_fields, opts \\ []) do
+    GenServer.call(server(opts), {:ensure_word_route, route, match_fields})
   end
 
   @doc """
@@ -183,11 +197,55 @@ defmodule Mesh.RouteSync do
       denied?(denies, tenant, id, nil, route) -> {:error, :revoked}
       :ets.member(retired, id) -> {:error, :not_found}
       route -> {:ok, route}
-      opts[:runtime_fallback] && tenant && runtime_id?(id, opts) -> from_runtime(tenant, id, opts)
+      opts[:runtime_fallback] && tenant -> fallback(tenant, id, previous, opts)
       true -> {:error, :not_found}
     end
   rescue
     ArgumentError -> {:error, :not_found}
+  end
+
+  # The lease of a known route expired with its writer. Its own grant has the
+  # owner and the epoch, which an answer of the runtime cannot replace.
+  defp fallback(tenant, id, previous, opts) do
+    if previous, do: recover_routes(tenant, {:route, id}, opts)
+
+    cond do
+      previous && get(table(opts), id) ->
+        lookup_route(id, Keyword.delete(opts, :runtime_fallback))
+
+      runtime_id?(id, opts) ->
+        from_runtime(tenant, id, opts)
+
+      true ->
+        {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Take over the expired grants of `{:route, id}` or `{:owner, actor_uid}` whose
+  writer is gone. Only the shared store can decide that no retirement and no
+  other replica came first, so without one this changes nothing. The owner, the
+  audience and the rebind generation stay, and the epoch goes up.
+  """
+  @spec recover_routes(String.t(), {:route | :owner, String.t()}, keyword()) :: :ok
+  def recover_routes(tenant, match, opts \\ []) do
+    if orphans(table(opts), tenant, match) != [],
+      do: GenServer.call(server(opts), {:recover, tenant, match})
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  catch
+    :exit, _ -> :ok
+  end
+
+  defp orphans(table, tenant, {:route, id}) do
+    if match?(%{tenant_id: ^tenant}, get(table, {:expired, id})), do: [id], else: []
+  end
+
+  defp orphans(table, tenant, {:owner, uid}) do
+    for {{:expired, id}, %{tenant_id: ^tenant, owner_actor_uid: ^uid}} <- :ets.tab2list(table),
+        do: id
   end
 
   # The runtime may supply only ephemeral routes. An alias needs a claim here,
@@ -302,11 +360,8 @@ defmodule Mesh.RouteSync do
     else
       verified = route[:endpoint_verified_at_ms]
       {adapter, runtime_opts} = Mesh.Runtime.adapter(opts)
-      # Pin the first selector lookup to its publisher. Later refreshes
-      # ask for the current incarnation so replacement is observable.
-      expected = if is_nil(verified) and is_nil(route[:service_url]), do: route.activation_id
 
-      case resolve(route, adapter, runtime_opts, expected) do
+      case resolve(route, adapter, runtime_opts, pinned_activation(route)) do
         {:ok, resolved} ->
           GenServer.call(server(opts), {:refresh, route, resolved})
 
@@ -316,6 +371,16 @@ defmodule Mesh.RouteSync do
           error
       end
     end
+  end
+
+  # Pin the first selector lookup to its publisher. Later refreshes ask for the
+  # current incarnation so replacement is observable. A restart forgets the
+  # verification time, but only a resolved grant names a runtime target. Without
+  # that check, an actor that resumed in the meantime would never resolve again.
+  defp pinned_activation(route) do
+    if is_nil(route[:endpoint_verified_at_ms]) and is_nil(route[:service_url]) and
+         is_nil(route[:runtime_ref]),
+       do: route.activation_id
   end
 
   @doc "True if `ensure_endpoint/2` returns this route as it is, without a call to the runtime."
@@ -589,6 +654,7 @@ defmodule Mesh.RouteSync do
       shared_store: match?(%{adapters: %{route_store: %{backend: :postgres}}}, opts[:config]),
       clustered: contacts != %{} or Keyword.get(opts, :clustered, Node.alive?()),
       clustered_config: Keyword.get(opts, :clustered, false) == true,
+      started_at: started,
       fresh_at: if(contacts == %{}, do: started, else: started - ttl),
       peer_contacts: contacts,
       retired_writers: MapSet.new(),
@@ -797,6 +863,17 @@ defmodule Mesh.RouteSync do
     {:reply, reply, state}
   end
 
+  def handle_call({:ensure_word_route, route, match_fields}, _, state) do
+    state = catch_up(state, route[:route_id])
+
+    {reply, state} =
+      if split?(state),
+        do: {{:error, :shared_store_required}, state},
+        else: ensure_word_route_state(route, match_fields, state)
+
+    {:reply, reply, state}
+  end
+
   def handle_call({:put_named, route, version, expected, return_previous}, _, state) do
     state = catch_up(state, route[:route_id])
     previous_live = get(state.table, route[:route_id])
@@ -820,6 +897,11 @@ defmodule Mesh.RouteSync do
     {reply, state} = rebind_named_state(route, version, catch_up(state, route[:route_id]))
     {:reply, reply, state}
   end
+
+  def handle_call({:recover, tenant, match}, _, %{shared_store: true} = state),
+    do: {:reply, :ok, recover(state, tenant, match)}
+
+  def handle_call({:recover, _, _}, _, state), do: {:reply, :ok, state}
 
   def handle_call({:delete, id}, _, state) do
     state = catch_up(state, id)
@@ -930,6 +1012,40 @@ defmodule Mesh.RouteSync do
 
   defp catch_up(state, _), do: state
 
+  # The store holds each committed retirement and deny, and its lock admits one
+  # writer for an epoch. A former writer that comes back reads the new epoch.
+  defp recover(state, tenant, match) do
+    {saved, state} = load_store(state)
+
+    if peers_known?(state) do
+      for(id <- orphans(state.table, tenant, match), route <- saved, route.route_id == id, do: route)
+      |> Enum.reject(&live_writer?(state, &1.owner_incarnation))
+      |> Enum.reduce(state, fn route, state ->
+        route = Map.merge(@defaults, grant(route))
+
+        case put_route_state(%{route | route_epoch: route.route_epoch + 1}, nil, state) do
+          {{:ok, _}, state} -> state
+          # Another replica can win. Take its grant.
+          {_, state} -> sync_store(state)
+        end
+      end)
+    else
+      state
+    end
+  end
+
+  # After a start, a missing writer can be a peer that did not answer yet. A
+  # takeover would then cut its live streams.
+  defp peers_known?(state) do
+    contacts = Map.values(state.peer_contacts)
+
+    monotonic() - state.started_at >= state.ttl or
+      (contacts != [] and nil not in contacts and nil not in Map.values(state.peers))
+  end
+
+  defp live_writer?(state, owner),
+    do: owner == state.owner or owner in Map.values(state.peers) or is_map_key(state.down, owner)
+
   # Without a shared store, peers cannot decide which of two claims came first.
   # Keep the guard even after peer retirement if distribution is alive or
   # clustering was explicitly configured.
@@ -1019,6 +1135,81 @@ defmodule Mesh.RouteSync do
   end
 
   defp do_rebind_named_state(_, _, state), do: {{:error, :invalid_route}, state}
+
+  defp ensure_word_route_state(route, match_fields, state) do
+    seq = state.vector.owners[state.owner] + 1
+
+    with {:ok, normalized} <- normalize(route, state) do
+      case find_word_route(state.table, normalized, match_fields) do
+        %{} = existing ->
+          {{:ok, existing}, state}
+
+        nil ->
+          candidate =
+            normalized
+            |> Map.put(:owner_incarnation, state.owner)
+            |> Map.merge(%{owner_node: node(), seq: seq, updated_at_ms: now()})
+
+          with :ok <- admissible(candidate, state, :put) do
+            case persist_word_grant(state.store, candidate, match_fields) do
+              :ok ->
+                commit_route_ets(state, candidate)
+                state = publish(state, state.owner, seq, candidate.revocation_version)
+                broadcast(state, {:delta, state.owner, seq, [portable(candidate)], []})
+                {{:ok, candidate}, state}
+
+              {:existing, existing} ->
+                state =
+                  state
+                  |> sync_store()
+                  |> recover(existing.tenant_id, {:route, existing.route_id})
+
+                {{:ok, get(state.table, existing.route_id) || existing}, state}
+
+              error ->
+                {error, state}
+            end
+          else
+            error -> {error, state}
+          end
+      end
+    else
+      error -> {error, state}
+    end
+  end
+
+  defp find_word_route(table, route, match_fields) do
+    list_routes(table: table)
+    |> Enum.sort_by(& &1.route_id)
+    |> Enum.find(fn existing ->
+      existing.route_kind == :ephemeral and
+        Hostname.word_route_id?(existing.route_id, route.shard) and
+        Enum.all?(match_fields, &(existing[&1] == route[&1]))
+    end)
+  end
+
+  defp persist_word_grant(nil, _, _), do: :ok
+
+  defp persist_word_grant(store, route, match_fields) do
+    saved = portable(grant(%{route | owner_node: to_string(route.owner_node)}))
+    Route.put_word_if_absent(saved, match_fields, server: store)
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
+
+  defp commit_route_ets(state, route) do
+    previous = get(state.table, route.route_id)
+    :ets.insert(state.table, {route.route_id, route})
+    :ets.delete(state.table, {:expired, route.route_id})
+
+    if :ets.member(state.retired, route.route_id) do
+      :ets.delete(state.retired, route.route_id)
+      :ets.delete(state.denies, {:route, route.route_id})
+    end
+
+    if previous && not same_grant?(previous, route),
+      do: notify(state, {:mesh_route_changed, route.route_id})
+  end
 
   defp put_route_state(route, version, state, mode \\ :put) do
     seq = state.vector.owners[state.owner] + 1
@@ -1775,10 +1966,13 @@ defmodule Mesh.RouteSync do
     end
   end
 
-  defp sync_store(%{store: nil} = state), do: state
-  defp sync_store(%{clustered: true, shared_store: false} = state), do: state
+  defp sync_store(state), do: state |> load_store() |> elem(1)
 
-  defp sync_store(state) do
+  # Returns the stored routes and the state after the merge of the store.
+  defp load_store(%{store: nil} = state), do: {[], state}
+  defp load_store(%{clustered: true, shared_store: false} = state), do: {[], state}
+
+  defp load_store(state) do
     started = System.monotonic_time(:millisecond)
 
     case Route.load_all(server: state.store) do
@@ -1805,13 +1999,13 @@ defmodule Mesh.RouteSync do
             do: max(state.fresh_at, started),
             else: state.fresh_at
 
-        %{replay | store: state.store, fresh_at: fresh_at}
+        {saved.routes, %{replay | store: state.store, fresh_at: fresh_at}}
 
       _ ->
-        state
+        {[], state}
     end
   catch
-    :exit, _ -> state
+    :exit, _ -> {[], state}
   end
 
   defp hold(state, owner) do

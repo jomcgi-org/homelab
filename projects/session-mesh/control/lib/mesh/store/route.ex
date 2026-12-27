@@ -41,6 +41,16 @@ defmodule Mesh.Store.Route do
   @spec put_route(map(), keyword()) :: :ok | {:error, term()}
   def put_route(route, opts \\ []), do: call(opts, {:put, route})
 
+  @doc """
+  Store an ephemeral word route only if no live word route for the same shard
+  already matches `match_fields`. Runs under the store lock so concurrent
+  launches across replicas cannot mint duplicate word IDs for one actor.
+  """
+  @spec put_word_if_absent(map(), [atom()], keyword()) ::
+          :ok | {:existing, map()} | {:error, term()}
+  def put_word_if_absent(route, match_fields, opts \\ []),
+    do: call(opts, {:put_word_if_absent, route, match_fields})
+
   @spec delete_route(String.t(), keyword()) :: :ok | {:error, term()}
   def delete_route(id, opts \\ []), do: call(opts, {:delete, id})
 
@@ -120,6 +130,25 @@ defmodule Mesh.Store.Route do
     {:reply, result, state}
   end
 
+  def handle_call({:put_word_if_absent, route, match_fields}, _, {:disk, path} = state) do
+    result =
+      Snapshot.locked(path, fn ->
+        with {:ok, journal} <- read_journal(path) do
+          case existing_word_route(journal, route, match_fields) do
+            %{} = existing ->
+              {:existing, existing}
+
+            nil ->
+              with :ok <- check(journal, {:put, route}) do
+                Snapshot.write(path, change(journal, settle(journal, {:put, route})))
+              end
+          end
+        end
+      end)
+
+    {:reply, result, state}
+  end
+
   def handle_call(op, _, {:disk, path} = state) do
     result =
       Snapshot.locked(path, fn ->
@@ -134,6 +163,43 @@ defmodule Mesh.Store.Route do
 
   def handle_call(:load, _, {:postgres, _, _} = state),
     do: Snapshot.query(state, @select, &decode_rows/1)
+
+  def handle_call({:put_word_if_absent, route, match_fields}, _, {:postgres, _, _} = state) do
+    query = """
+    BEGIN;
+    LOCK TABLE mesh_durable_routes, mesh_retired_routes, mesh_route_tombstones
+      IN SHARE ROW EXCLUSIVE MODE;
+    #{@select}
+    """
+
+    case Snapshot.query(state, query, &decode_rows/1) do
+      {:reply, {:ok, saved}, state} ->
+        journal = %{
+          routes: Map.new(saved.routes, &{&1.route_id, &1}),
+          retired: MapSet.new(saved.retired),
+          tombstones: Map.new(saved.tombstones)
+        }
+
+        case existing_word_route(journal, route, match_fields) do
+          %{} = existing ->
+            Snapshot.query(state, "ROLLBACK", fn [] -> {:existing, existing} end)
+
+          nil ->
+            case check(journal, {:put, route}) do
+              :ok -> Snapshot.query(state, sql(settle(journal, {:put, route})) <> "; COMMIT")
+              error -> Snapshot.query(state, "ROLLBACK", fn [] -> error end)
+            end
+        end
+
+      {:reply, error, {:postgres, _, socket} = state} when not is_nil(socket) ->
+        Snapshot.query(state, "ROLLBACK", fn [] -> error end)
+
+      error ->
+        error
+    end
+  rescue
+    ArgumentError -> {:reply, {:error, :invalid_route_id}, state}
+  end
 
   def handle_call(op, _, {:postgres, _, _} = state) do
     # Grants and permanent retirements span three tables. Lock them in the
@@ -181,6 +247,24 @@ defmodule Mesh.Store.Route do
   defp selectors({:deny, {:route, id} = key, _}), do: {quote_literal(id), [key]}
   defp selectors({:deny, key, _}), do: {"NULL", [key]}
   defp selectors({_, id}), do: {quote_literal(id), [{:route, id}]}
+
+  defp existing_word_route(journal, route, match_fields) do
+    shard = route[:shard]
+    tenant_deny = journal.tombstones[{:tenant, route.tenant_id}]
+
+    journal.routes
+    |> Map.values()
+    |> Enum.sort_by(& &1.route_id)
+    |> Enum.find(fn existing ->
+      existing[:route_kind] == :ephemeral and
+        Mesh.Ingress.Hostname.word_route_id?(existing.route_id, shard) and
+        not MapSet.member?(journal.retired, existing.route_id) and
+        is_nil(journal.tombstones[{:route, existing.route_id}]) and
+        (is_nil(tenant_deny) or
+           (existing[:revocation_version] || 0) > tenant_deny.revocation_version) and
+        Enum.all?(match_fields, &(existing[&1] == route[&1]))
+    end)
+  end
 
   defp named?(record), do: record[:route_kind] == :named
   defp generation(record), do: record[:rebind_generation] || 0

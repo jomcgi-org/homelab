@@ -2,7 +2,7 @@ defmodule Mesh.LauncherTest do
   use ExUnit.Case, async: true
   alias Mesh.{Audit, Config, Policy, RateLease, Router, RouteSync, TestSupport}
   alias Mesh.Adapter.Stub
-  alias Mesh.Ingress.{Launcher, LaunchPage, Login, WakeGate}
+  alias Mesh.Ingress.{ExtAuthz, Hostname, Launcher, LaunchPage, Login, WakeGate}
 
   @auth "auth.example.net"
   @uid "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -31,16 +31,20 @@ defmodule Mesh.LauncherTest do
   end
 
   setup tags do
+    ingress = %{
+      enabled: true,
+      auth_host: @auth,
+      sandbox_domain: "apps.example.net",
+      launch_zones: tags[:launch_zones] || ["apps", "seen", "routed", "closed"]
+    }
+
+    store =
+      if tags[:durable], do: %{route_store: %{backend: :disk, data_dir: tags.tmp_dir}}, else: %{}
+
     {:ok, config} =
       Config.validate(%{
-        wedges: %{
-          ingress: %{
-            enabled: true,
-            auth_host: @auth,
-            sandbox_domain: "apps.example.net",
-            launch_zones: tags[:launch_zones] || ["apps", "seen", "routed", "closed"]
-          }
-        },
+        wedges: %{ingress: Map.merge(ingress, tags[:ingress] || %{})},
+        adapters: store,
         limits: %{wake_bulkhead_max: tags[:max] || 64},
         http: %{enabled: false}
       })
@@ -366,6 +370,353 @@ defmodule Mesh.LauncherTest do
 
     put_route(ctx, %{route_epoch: 2})
     assert_redirect(warm.(), 303, @app)
+  end
+
+  describe "short hosts" do
+    @named %{named_routes: %{enabled: true, claim_zones: ["apps"], reserved_aliases: ["billing"]}}
+    @words %{route_id_format: :words}
+    @domain "apps.example.net"
+
+    # What the runtime knows about the actor that the launcher starts.
+    defp actor(ctx, route \\ %{}, endpoint \\ %{}) do
+      url = "http://apps.example.svc:80"
+      binding = %{actor_uid: @uid, activation_id: "run", runtime_ref: "ref"}
+
+      Stub.put_route(
+        ctx.opts[:stub],
+        "t",
+        @route_id,
+        Map.merge(%{tenant_id: "t", actor_uid: @uid, zone: "apps", endpoint: url, route_epoch: 1}, route)
+      )
+
+      Stub.put_endpoint(
+        ctx.opts[:stub],
+        "t",
+        @uid,
+        Map.merge(%{runtime_binding: binding, upstream_uri: url, parked: false}, endpoint)
+      )
+    end
+
+    defp opened(ctx) do
+      conn = post(ctx, %{zone: "apps", name: "warm"})
+      assert conn.status == 303
+      URI.parse(header(conn, "location")).host
+    end
+
+    defp visit(ctx, host, headers, extra \\ []) do
+      request = %{method: "GET", path: "/", host: host, port: 443, scheme: :https, headers: headers}
+      ExtAuthz.check(request, extra ++ [runtime_fallback: true] ++ ctx.opts)
+    end
+
+    defp claim(ctx, change) do
+      {:ok, route} =
+        RouteSync.put_named_route(
+          Map.merge(
+            %{
+              route_id: "warm",
+              tenant_id: "t",
+              owner_zone: "apps",
+              owner_actor_uid: @uid,
+              activation_id: "run",
+              upstream_url: "http://apps.example.svc:80"
+            },
+            change
+          ),
+          ctx.opts
+        )
+
+      route
+    end
+
+    @tag ingress: Map.merge(@named, @words)
+    test "an alias comes first, and the next launch changes nothing", ctx do
+      actor(ctx)
+      assert opened(ctx) == "warm." <> @domain
+      {:ok, route} = RouteSync.lookup_route("warm", ctx.opts)
+      assert %{route_kind: :named, owner_actor_uid: @uid, owner_zone: "apps"} = route
+      assert opened(ctx) == "warm." <> @domain
+      assert {:ok, ^route} = RouteSync.lookup_route("warm", ctx.opts)
+    end
+
+    @tag ingress: @named
+    test "the whole browser sign-in works on an alias", ctx do
+      actor(ctx)
+      host = opened(ctx)
+      login = call(:get, "https://#{host}/.mesh/login", [], ctx.opts)
+      query = URI.decode_query(URI.parse(header(login, "location")).query)
+      exchange = fn _, _, _ -> {:ok, ctx.user, query["nonce"]} end
+      callback = "#{query["redirect_uri"]}?code=c&state=#{query["state"]}"
+      # Only a sign-in to the launcher is bound to the browser that started it.
+      tx = {"cookie", "__Host-mesh-oauth-tx=" <> String.duplicate("a", 43)}
+      callback = call(:get, callback, [tx], [oidc_exchange: exchange] ++ ctx.opts)
+      assert callback.status == 303
+      handoff = call(:get, header(callback, "location"), [], ctx.opts)
+      assert_redirect(handoff, 303, "/")
+      session = {"cookie", hd(String.split(header(handoff, "set-cookie"), ";"))}
+      assert {:allow, %{route: %{route_id: "warm"}}} = visit(ctx, host, [session])
+      # The cookie of the alias does not open the hex host.
+      assert {:deny, _} = visit(ctx, @app_host, [session])
+    end
+
+    @tag ingress: Map.merge(@named, @words)
+    test "a name of another actor is never taken over", ctx do
+      actor(ctx)
+      claim(ctx, %{owner_actor_uid: "other"})
+      host = opened(ctx)
+      assert host =~ ~r/\Aa-[a-z]+-[a-z]+\.apps\.example\.net\z/
+      assert {:ok, %{owner_actor_uid: "other"}} = RouteSync.lookup_route("warm", ctx.opts)
+    end
+
+    @tag ingress: @named
+    test "a name of another tenant and a retired name give the hex host", ctx do
+      actor(ctx)
+      claim(ctx, %{tenant_id: "t2"})
+      assert opened(ctx) == @app_host
+      {:ok, _} = RouteSync.revoke_route("t2", "warm", ctx.opts)
+      assert opened(ctx) == @app_host
+    end
+
+    for {label, ingress} <- [
+          {"reserved", put_in(@named.named_routes.reserved_aliases, ["warm"])},
+          {"outside the claim zones", put_in(@named.named_routes.claim_zones, ["seen"])}
+        ] do
+      @tag ingress: ingress
+      test "a name that is #{label} gives the hex host", ctx do
+        actor(ctx)
+        assert opened(ctx) == @app_host
+        assert {:error, :not_found} = RouteSync.named_route("warm", ctx.opts)
+      end
+    end
+
+    @tag ingress: put_in(@named.named_routes.claim_zones, [])
+    test "a tenant admin claims an alias for any launch zone", ctx do
+      actor(ctx)
+      admin = policy(2, [:discover, :route]) |> put_in([:tenants, "t", :admin_zones], ["client"])
+      {:ok, _} = Policy.reload(admin, server: ctx.opts[:policy])
+      assert opened(ctx) == "warm." <> @domain
+    end
+
+    @tag ingress: @named
+    test "a launch keeps the audience that an admin gave the alias", ctx do
+      actor(ctx)
+      claim(ctx, %{allow_principals: ["other"]})
+      assert_error_page(post(ctx, %{zone: "apps", name: "warm"}), 403)
+      assert {:ok, %{allow_principals: ["other"]}} = RouteSync.lookup_route("warm", ctx.opts)
+    end
+
+    @tag ingress: Map.merge(@named, @words)
+    test "a short host has the audience of the runtime", ctx do
+      actor(ctx, %{allow_groups: ["readers"]})
+      assert_error_page(post(ctx, %{zone: "apps", name: "warm"}), 403)
+      assert {:ok, %{allow_groups: ["readers"]}} = RouteSync.lookup_route("warm", ctx.opts)
+    end
+
+    @tag ingress: Map.merge(@named, @words)
+    test "no short host hides a deny or a wrong zone of the actor", ctx do
+      actor(ctx, %{zone: "seen"})
+      assert_error_page(post(ctx, %{zone: "apps", name: "warm"}), 403)
+      {:ok, _} = RouteSync.revoke_route("t", @route_id, ctx.opts)
+      assert_error_page(post(ctx, %{zone: "apps", name: "warm"}), 403)
+      assert {:error, :not_found} = RouteSync.named_route("warm", ctx.opts)
+    end
+
+    @tag ingress: @words
+    test "a word ID stays the same, but not for another endpoint of the actor", ctx do
+      actor(ctx)
+
+      {:ok, _} =
+        RouteSync.put_route(
+          %{
+            route_id: "a-aaa-aaa",
+            shard: "a",
+            tenant_id: "t",
+            owner_zone: "apps",
+            owner_actor_uid: @uid,
+            activation_id: "run",
+            endpoint_name: "debug"
+          },
+          ctx.opts
+        )
+
+      host = opened(ctx)
+      [id | _] = String.split(host, ".")
+      assert Hostname.word_route_id?(id, "a") and id != "a-aaa-aaa"
+      assert opened(ctx) == host
+
+      # A retired ID never returns.
+      {:ok, _} = RouteSync.revoke_route("t", id, ctx.opts)
+      refute opened(ctx) in [host, @app_host]
+    end
+
+    @tag :tmp_dir
+    @tag durable: true
+    @tag ingress: @words
+    test "concurrent launches mint one word ID for the same actor", ctx do
+      actor(ctx)
+
+      hosts =
+        1..4
+        |> Task.async_stream(fn _ -> opened(ctx) end, max_concurrency: 4)
+        |> Enum.map(fn {:ok, host} -> host end)
+
+      assert [host] = Enum.uniq(hosts)
+      [id | _] = String.split(host, ".")
+      assert Hostname.word_route_id?(id, "a")
+
+      word_routes =
+        ctx.opts
+        |> RouteSync.list_routes()
+        |> Enum.filter(&Hostname.word_route_id?(&1.route_id, "a"))
+
+      assert Enum.map(word_routes, & &1.route_id) == [id]
+    end
+
+    @tag ingress: @named
+    test "an intervening same-generation audience update fences activation refresh", ctx do
+      actor(ctx, %{endpoint: "web"})
+
+      {:ok, initial} =
+        RouteSync.put_named_route(
+          %{
+            route_id: "warm",
+            tenant_id: "t",
+            owner_actor_id: "apps/warm",
+            owner_actor_uid: @uid,
+            owner_zone: "apps",
+            activation_id: "old-run",
+            endpoint_name: "web"
+          },
+          ctx.opts
+        )
+
+      # Admin narrows audience at the same rebind generation, advancing route_epoch.
+      {:ok, narrowed} =
+        RouteSync.put_named_route(
+          %{
+            route_id: "warm",
+            tenant_id: "t",
+            owner_actor_id: "apps/warm",
+            owner_actor_uid: @uid,
+            owner_zone: "apps",
+            activation_id: "old-run",
+            endpoint_name: "web",
+            allow_principals: ["other"]
+          },
+          [expected_rebind_generation: initial.rebind_generation] ++ ctx.opts
+        )
+
+      assert narrowed.route_epoch == initial.route_epoch + 1
+
+      # Attempting to refresh activation with the stale epoch must fail closed.
+      stale = initial |> Map.put(:route_epoch, initial.route_epoch + 1) |> Map.put(:activation_id, "new-run")
+
+      assert {:error, :stale_route_epoch} =
+               RouteSync.put_named_route(
+                 stale,
+                 [expected_rebind_generation: initial.rebind_generation] ++ ctx.opts
+               )
+
+      assert {:ok, %{allow_principals: ["other"], route_epoch: epoch}} =
+               RouteSync.lookup_route("warm", ctx.opts)
+
+      assert epoch == narrowed.route_epoch
+    end
+
+    @tag ingress: Map.merge(@named, @words)
+    test "a runtime without a route for the actor gives the hex host", ctx do
+      assert opened(ctx) == @app_host
+    end
+
+    test "the check of the app needs the exact host, and a live route for a short one", ctx do
+      put_route(ctx, %{})
+      check = &Launcher.authorize_app(ctx.user, "apps", Map.merge(%{host: @app_host, uid: @uid}, &1), ctx.opts)
+      # The form of the previous release has no route ID.
+      assert check.(%{}) == :ok
+      assert check.(%{route_id: @route_id}) == :ok
+      assert check.(%{host: "warm." <> @domain}) == {:error, :forbidden}
+      assert check.(%{route_id: "warm", host: "warm." <> @domain}) == {:error, :unavailable}
+    end
+
+    for {label, ingress, endpoint} <- [
+          {"alias", @named, "http://apps.example.svc:80"},
+          {"word ID", @words, "http://apps.example.svc:80"},
+          {"alias with a selector", @named, "web"}
+        ] do
+      @tag :tmp_dir
+      @tag durable: true
+      @tag ingress: ingress
+      @tag endpoint: endpoint
+      test "a saved URL with an #{label} wakes a parked actor after a restart", ctx do
+        actor(ctx, %{endpoint: ctx.endpoint})
+        host = opened(ctx)
+
+        :ok = stop_supervised(Mesh.Supervisor)
+        start_supervised!({Mesh.Supervisor, ctx.opts})
+        Stub.put_token(ctx.opts[:stub], "user", ctx.user)
+
+        # The actor ran again and parked while no replica was up.
+        binding = %{actor_uid: @uid, activation_id: "later", runtime_ref: "later"}
+        actor(ctx, %{endpoint: ctx.endpoint}, %{runtime_binding: binding, upstream_uri: "", parked: true})
+
+        wake = fn ->
+          woken = %{binding | activation_id: "awake"}
+          actor(ctx, %{endpoint: ctx.endpoint}, %{runtime_binding: woken})
+          {:ok, %{runtime_binding: woken}}
+        end
+
+        bearer = [{"x-mesh-authorization", "Bearer user"}]
+        assert {:allow, %{route: route}} = visit(ctx, host, bearer, wake_fn: wake)
+        assert %{activation_id: "awake", parked: false, hostname: ^host} = route
+        assert opened(ctx) == host
+      end
+    end
+  end
+
+  describe "the bare sandbox domain" do
+    defp apex(ctx, method, url, headers \\ []), do: call(method, url, headers, ctx.opts)
+
+    test "sends / to the launcher in each mode, and sets no cookie", ctx do
+      session = cookie(ctx.user, ctx.opts)
+
+      for method <- [:get, :head],
+          url <- ["https://apps.example.net/", "https://APPS.example.net:8443/", "https://apps.example.net/?a=b"],
+          path <- ["/", "/.mesh/ext_authz/", "/.mesh/ext_authz"],
+          headers <- [[], [session], [{"accept", "text/html"}]] do
+        conn = apex(ctx, method, URI.to_string(%{URI.parse(url) | path: path}), headers)
+        assert_redirect(conn, 302, @url)
+        assert header(conn, "x-robots-tag") == "noindex"
+        assert header(conn, "set-cookie") == []
+      end
+
+      proxy = [proxy_only: true] ++ ctx.opts
+      assert_redirect(call(:get, "https://apps.example.net/", [], proxy), 302, @url)
+    end
+
+    test "keeps each other path, method and host closed", ctx do
+      for prefix <- ["", "/.mesh/ext_authz"],
+          {method, host, path} <- [
+            {:post, "apps.example.net", "/"},
+            {:options, "apps.example.net", "/"},
+            {:get, "apps.example.net", "/x"},
+            {:get, "apps.example.net", "//"},
+            {:get, "warm.apps.example.net", "/"},
+            {:get, "example.net", "/"},
+            {:get, "apps.example.net.evil.example", "/"},
+            {:get, @auth, "/"}
+          ] do
+        conn = apex(ctx, method, "https://#{host}#{prefix}#{path}")
+        assert conn.status in [401, 403, 404]
+        assert header(conn, "location") == []
+      end
+
+      assert apex(ctx, :get, "https://apps.example.net/.mesh/login").status == 404
+    end
+
+    @tag launch_zones: []
+    test "answers as before without a launcher", ctx do
+      assert apex(ctx, :get, "https://apps.example.net/.mesh/ext_authz/").status == 401
+      assert apex(ctx, :get, "https://apps.example.net/").status == 403
+    end
   end
 
   test "a warm launch redirects to the app at once and leaves an audit event", ctx do

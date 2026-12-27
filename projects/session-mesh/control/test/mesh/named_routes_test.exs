@@ -681,6 +681,71 @@ defmodule Mesh.NamedRoutesTest do
     end
   end
 
+  describe "a replica that is gone" do
+    @describetag :tmp_dir
+
+    setup %{tmp_dir: dir} do
+      pg()
+      one = shared(dir, Keyword.put(@opts, :lease_ttl_ms, 100))
+      two = other(one)
+      start(one)
+      start(two, :other)
+      %{one: one, two: two, request: [tenant_id: "t", runtime_fallback: true] ++ two}
+    end
+
+    defp lose(ctx, id) do
+      eventually(fn -> owner(ctx.two, id) == "uid-a" end)
+      :ok = stop_supervised(:sync)
+      eventually(fn -> owner(ctx.two, id) == {:error, :not_found} end)
+    end
+
+    test "leaves its routes to the next request on another replica", ctx do
+      narrow = %{allow_principals: ["user"]}
+      {:ok, _} = RouteSync.put_named_route(grant("uid-a", narrow), ctx.one)
+      {:ok, _} = RouteSync.rebind_named_route(grant("uid-a", narrow), ctx.one)
+      {:ok, _} = RouteSync.put_route(word("a-brave-otter"), ctx.one)
+      {:ok, before} = RouteSync.lookup_route("preview", ctx.one)
+      lose(ctx, "preview")
+
+      # Another tenant learns nothing and changes nothing.
+      foreign = Keyword.put(ctx.request, :tenant_id, "other")
+      assert {:error, :not_found} = RouteSync.lookup_route("preview", foreign)
+      assert {:error, :not_found} = RouteSync.lookup_route("preview", ctx.two)
+
+      assert {:ok, route} = RouteSync.lookup_route("preview", ctx.request)
+      assert route.route_epoch > before.route_epoch
+      kept = [:tenant_id, :owner_actor_uid, :owner_zone, :rebind_generation, :allow_principals]
+      assert Map.take(route, kept) == Map.take(before, kept)
+      assert RouteSync.owner_binding(route) == RouteSync.owner_binding(before)
+
+      :ok = RouteSync.recover_routes("t", {:owner, "uid-a"}, ctx.two)
+      assert owner(ctx.two, "a-brave-otter") == "uid-a"
+
+      # The former writer cannot bring its old epoch back.
+      start(ctx.one)
+      eventually(fn -> owner(ctx.one) == "uid-a" end)
+      assert {:ok, %{route_epoch: epoch} = current} = RouteSync.lookup_route("preview", ctx.one)
+      assert epoch >= route.route_epoch
+      assert RouteSync.owner_binding(current) == RouteSync.owner_binding(before)
+    end
+
+    test "leaves no retired route and no route of a killed tenant", ctx do
+      {:ok, _} = RouteSync.put_named_route(grant(), ctx.one)
+      {:ok, _} = RouteSync.put_route(word("a-brave-otter"), ctx.one)
+      lose(ctx, "preview")
+
+      # A replica that this one does not see wrote both denies to the store.
+      put = &Route.put_tombstone(&1, &2, server: ctx.one[:route_store])
+      deny = %{tenant_id: "t", revocation_version: 5, expires_at_ms: :infinity}
+      retired = Map.merge(deny, %{kind: :route, route_id: "preview", route_kind: :named, rebind_generation: 0})
+      :ok = put.({:route, "preview"}, retired)
+      assert {:error, _} = RouteSync.lookup_route("preview", ctx.request)
+
+      :ok = put.({:tenant, "t"}, Map.put(deny, :kind, :tenant))
+      assert {:error, _} = RouteSync.lookup_route("a-brave-otter", ctx.request)
+    end
+  end
+
   describe "a runtime route" do
     defmodule Runtime do
       def lookup_route(tenant, id, opts) do

@@ -4,7 +4,7 @@ defmodule Mesh.Ingress.ExtAuthz do
   authority and peer address from trusted transport metadata.
   """
   alias Mesh.{Policy, Principal, RouteSync, Runtime}
-  alias Mesh.Ingress.{Browser, CallerCache, Headers, Hostname, Login, WakeGate}
+  alias Mesh.Ingress.{Browser, CallerCache, Headers, Hostname, Launcher, Login, WakeGate}
 
   @robots {"x-robots-tag", "noindex"}
   @html {"content-type", "text/html; charset=utf-8"}
@@ -21,7 +21,8 @@ defmodule Mesh.Ingress.ExtAuthz do
     key = opts[:rate_key] || request[:remote_ip] || request[:rate_key] || :unknown
 
     if WakeGate.admit?(key, opts) do
-      with {:ok, principal, credential} <- authenticate(request.headers, opts),
+      with :ok <- apex(request, opts),
+           {:ok, principal, credential} <- authenticate(request.headers, opts),
            :ok <- origin(request, credential),
            {:ok, host} <- hostname(request, opts[:sandbox_domain] || ingress[:sandbox_domain], opts),
            :ok <- bind_cookie(host, credential),
@@ -78,6 +79,38 @@ defmodule Mesh.Ingress.ExtAuthz do
   catch
     :exit, _ -> deny(503, "unavailable")
   end
+
+  @doc """
+  Send a browser that opens the bare sandbox domain to the launcher. The answer
+  depends only on the request line and the configuration, and it sets no cookie.
+  Any other request gets `:ok` and takes the normal path.
+  """
+  @spec apex(map(), keyword()) :: :ok | {:respond, 302, Headers.t(), binary()}
+  def apex(%{method: method} = request, opts) when method in ["GET", "HEAD"] do
+    with true <- request[:path] in [nil, "", "/"],
+         %{wedges: %{ingress: ingress}} <- opts[:config],
+         true <- Launcher.enabled?(opts),
+         true <- apex_host?(request[:host], opts[:sandbox_domain] || ingress.sandbox_domain) do
+      {:respond, 302,
+       [
+         {"location", "https://#{ingress.auth_host}/.mesh/launch"},
+         {"cache-control", "no-store"},
+         {"referrer-policy", "no-referrer"},
+         @robots
+       ], ""}
+    else
+      _ -> :ok
+    end
+  end
+
+  def apex(_, _), do: :ok
+
+  defp apex_host?(host, domain) when is_binary(host) and is_binary(domain) do
+    name = host |> String.downcase(:ascii) |> String.replace(~r/:[0-9]{1,5}\z/, "")
+    name == String.downcase(domain, :ascii)
+  end
+
+  defp apex_host?(_, _), do: false
 
   defp deny(status, body, headers \\ [@robots]),
     do: {:deny, %{status: status, headers: headers, body: body}}

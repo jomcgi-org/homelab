@@ -5,6 +5,11 @@ defmodule Mesh.Ingress.Launcher do
   The replica that starts a launch keeps its result. A status token names that
   replica, so any replica can serve the status page. Losing the owner loses the
   token. A repeated launch of the same name returns the same actor.
+
+  The app opens on the shortest host that the configuration permits: the alias
+  `<name>`, then a word ID, then the hex ID that the runtime derives from the
+  UID. An alias or word route copies the zone, the audience and the endpoint of
+  the hex route, so a short name never permits more than the runtime does.
   """
   use GenServer
   alias Mesh.{Policy, Principal, Provisioner, RouteSync}
@@ -15,8 +20,32 @@ defmodule Mesh.Ingress.Launcher do
   @name ~r/\A[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?\z/
   @max_wait 4_000
   @sweep 30_000
+  @mint_attempts 3
 
-  @type app :: %{host: String.t(), uid: String.t()}
+  # What a short route takes from the hex route of the same actor.
+  @target [:service_url, :endpoint_name]
+  @audience [:allow_principals, :allow_groups, :allow_zones]
+  @grant [
+           :owner_actor_uid,
+           :owner_zone,
+           :activation_id,
+           :runtime_ref,
+           :upstream_url,
+           :upstream_protocol,
+           :http2,
+           :endpoint_verified_at_ms,
+           :parked,
+           :revocation_version,
+           :allow_iframe_embed,
+           :frame_ancestors,
+           :interstitial_enabled
+         ] ++ @target ++ @audience
+
+  @type app :: %{
+          required(:host) => String.t(),
+          required(:uid) => String.t(),
+          optional(:route_id) => String.t()
+        }
   @type status :: :pending | {:ok, app()} | {:error, atom()}
 
   def start_link(opts \\ []) do
@@ -49,8 +78,10 @@ defmodule Mesh.Ingress.Launcher do
   """
   @spec authorize_app(Principal.t(), String.t(), app(), keyword()) ::
           :ok | {:error, :forbidden | :unavailable}
-  def authorize_app(principal, zone, %{uid: uid}, opts) do
-    id = route_id(uid)
+  def authorize_app(principal, zone, %{host: host, uid: uid} = app, opts) do
+    hex = hex_id(uid)
+    # A replica of the previous release returns an app without a route ID.
+    id = Map.get(app, :route_id, hex)
     # The runtime can answer slowly, so read the denies and the policy after it.
     route = lookup(id, principal, opts)
 
@@ -63,10 +94,18 @@ defmodule Mesh.Ingress.Launcher do
 
       true ->
         case route do
-          {:ok, route} -> if owns?(route, principal, zone, uid), do: :ok, else: {:error, :forbidden}
-          {:error, :revoked} -> {:error, :forbidden}
-          # Only the runtime can say that a new app has no route yet.
-          {:error, :not_found} -> if opts[:runtime_fallback], do: {:error, :unavailable}, else: :ok
+          {:ok, route} ->
+            if route.hostname == host and owns?(route, principal, zone, uid),
+              do: :ok,
+              else: {:error, :forbidden}
+
+          {:error, :revoked} ->
+            {:error, :forbidden}
+
+          # Only the runtime can say that a new app has no route yet. A short
+          # name always has one.
+          {:error, :not_found} ->
+            if opts[:runtime_fallback] || id != hex, do: {:error, :unavailable}, else: :ok
         end
     end
   end
@@ -89,7 +128,7 @@ defmodule Mesh.Ingress.Launcher do
       route.owner_actor_uid == uid and ExtAuthz.audience?(route, principal)
   end
 
-  defp route_id(uid), do: String.replace(uid, "-", "")
+  defp hex_id(uid), do: String.replace(uid, "-", "")
 
   @doc "How long a launch request waits before it redirects to the status page."
   def wait_ms(opts), do: min(@max_wait, opts[:config].limits.wake_timeout_ms)
@@ -122,10 +161,19 @@ defmodule Mesh.Ingress.Launcher do
 
     ingress = opts[:config].wedges.ingress
 
+    shard = opts[:shard] || "a"
+    known = [:config, :route_sync, :route_table, :runtime, :stub, :runtime_pool]
+
     target = %{
-      shard: opts[:shard] || "a",
+      shard: shard,
       domain: opts[:sandbox_domain] || ingress.sandbox_domain,
-      provisioner: Keyword.take(opts, [:provisioner])
+      provisioner: Keyword.take(opts, [:provisioner]),
+      alias: alias?(principal, zone, name, ingress, opts),
+      words: ingress.route_id_format == :words,
+      reserved: Hostname.reserved_aliases(ingress),
+      routes:
+        [tenant_id: principal.tenant_id, shard: shard, runtime_fallback: true] ++
+          Keyword.take(opts, known)
     }
 
     GenServer.call(server(opts), {:launch, entry, target, wait}, wait + 5_000)
@@ -162,20 +210,125 @@ defmodule Mesh.Ingress.Launcher do
     :exit, _ -> {:error, :not_found}
   end
 
+  defp alias?(principal, zone, name, ingress, opts) do
+    named = ingress.named_routes
+
+    named.enabled and Hostname.valid_alias?(name, Hostname.reserved_aliases(ingress)) and
+      (zone in named.claim_zones or Policy.tenant_admin?(principal, principal.tenant_id, opts))
+  end
+
   defp provision(entry, target) do
     actor = entry.zone <> "/" <> entry.name
 
-    with {:ok, %{actor_uid: uid}} when is_binary(uid) <-
+    with {:ok, %{actor_uid: uid} = binding} when is_binary(uid) <-
            Provisioner.ensure_actor(entry.tenant_id, actor, entry.zone, target.provisioner),
-         {:ok, host} <-
-           Hostname.format_host(target.shard, route_id(uid), target.domain) do
-      {:ok, %{host: host, uid: uid}}
+         {:ok, host} <- Hostname.format_host(target.shard, hex_id(uid), target.domain) do
+      case short_route(entry, binding, target) do
+        %{hostname: short, route_id: id} -> {:ok, %{host: short, uid: uid, route_id: id}}
+        nil -> {:ok, %{host: host, uid: uid, route_id: hex_id(uid)}}
+      end
     else
       {:error, reason} when is_atom(reason) -> {:error, reason}
       _ -> {:error, :unavailable}
     end
   catch
     :exit, _ -> {:error, :unavailable}
+  end
+
+  # A short name is a convenience. Any failure leaves the hex host.
+  defp short_route(entry, binding, target) do
+    (target.alias && alias_route(entry, binding, target)) ||
+      (target.words && word_route(entry, binding.actor_uid, target)) || nil
+  catch
+    :exit, _ -> nil
+  end
+
+  defp alias_route(%{zone: zone, name: name} = entry, %{actor_uid: uid} = binding, target) do
+    case RouteSync.lookup_route(name, target.routes) do
+      {:ok, %{route_kind: :named, owner_actor_uid: ^uid, owner_zone: ^zone} = live} ->
+        reuse(live, Map.get(binding, :activation_id), target)
+
+      {:error, :not_found} ->
+        # An expired alias that did not come back has a grant in the store. A
+        # claim would replace the audience that an admin gave it.
+        with {:error, :not_found} <- RouteSync.named_route(name, target.routes),
+             %{} = grant <- grant(entry, uid, target),
+             grant = Map.put(grant, :route_id, name),
+             {:ok, route} <- RouteSync.put_named_route(grant, target.routes) do
+          route
+        else
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # A write raises the epoch and cuts the open streams, and it could widen an
+  # audience that an admin narrowed. So change only a selector that the actor
+  # published before it resumed and that nobody resolved: it names an old run.
+  defp reuse(live, activation, target) do
+    if live.endpoint_name && is_nil(live.runtime_ref) && is_nil(live.endpoint_verified_at_ms) &&
+         is_binary(activation) && live.activation_id != activation do
+      expected = [expected_rebind_generation: live.rebind_generation]
+      grant = live |> Map.put(:route_epoch, live.route_epoch + 1) |> Map.put(:activation_id, activation)
+
+      case RouteSync.put_named_route(grant, expected ++ target.routes) do
+        {:ok, route} -> route
+        _ -> nil
+      end
+    else
+      live
+    end
+  end
+
+  defp word_route(entry, uid, target) do
+    if grant = grant(entry, uid, target) do
+      RouteSync.recover_routes(entry.tenant_id, {:owner, uid}, target.routes)
+      same = [:tenant_id, :owner_actor_id, :owner_actor_uid, :owner_zone] ++ @target ++ @audience
+
+      # The actor can expose other endpoints on word IDs of its own.
+      Enum.find(RouteSync.list_routes(target.routes), fn route ->
+        Hostname.word_route_id?(route.route_id, target.shard) and
+          route.route_kind == :ephemeral and
+          Enum.all?(same, &(route[&1] == grant[&1]))
+      end) || mint(grant, same, target, @mint_attempts)
+    end
+  end
+
+  # Another writer can take the ID or mint a matching word route first. The
+  # route table and shared store serialize both decisions.
+  defp mint(grant, same, target, attempts) do
+    id =
+      Hostname.mint_route_id(:words,
+        shard: target.shard,
+        taken?: &RouteSync.route_id_taken?(&1, target.routes),
+        reserved_aliases: target.reserved
+      )
+
+    route = Map.merge(grant, %{route_id: id, shard: target.shard})
+
+    case RouteSync.ensure_word_route(route, same, target.routes) do
+      {:ok, route} -> route
+      {:error, :route_id_reused} when attempts > 1 -> mint(grant, same, target, attempts - 1)
+      _ -> nil
+    end
+  end
+
+  # The hex route has the verified zone, audience and endpoint of the actor. An
+  # unknown, denied or foreign one gives no short name, and authorize_app/4 then
+  # decides on the hex route itself.
+  defp grant(%{tenant_id: tenant, zone: zone} = entry, uid, target) do
+    case RouteSync.lookup_route(hex_id(uid), target.routes) do
+      {:ok, %{tenant_id: ^tenant, owner_actor_uid: ^uid, owner_zone: ^zone} = route} ->
+        route
+        |> Map.take(@grant)
+        |> Map.merge(%{tenant_id: tenant, owner_actor_id: zone <> "/" <> entry.name})
+
+      _ ->
+        nil
+    end
   end
 
   defp random, do: Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
