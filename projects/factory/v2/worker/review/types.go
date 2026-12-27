@@ -165,6 +165,9 @@ type PrepareReviewResult struct {
 	// The field is about ActionReview, and it is false in shadow mode.
 	Passes bool `json:"passes,omitempty"`
 
+	// QuotaRetryAt is when a turn for ActionReview can start. Zero: now.
+	QuotaRetryAt time.Time `json:"quota_retry_at,omitzero"`
+
 	CandidateReused       bool   `json:"candidate_reused,omitempty"`
 	ReusedCandidateID     string `json:"reused_candidate_id,omitempty"`
 	CandidateRejectReason string `json:"candidate_reject_reason,omitempty"`
@@ -192,6 +195,8 @@ type StageReviewInputsInput struct {
 	Binding             string `json:"binding,omitempty"`
 	ReviewerRole        string `json:"reviewer_role,omitempty"`
 	ReviewerModel       string `json:"reviewer_model,omitempty"`
+	ReviewerCLI         string `json:"reviewer_cli,omitempty"`
+	ReviewerAtespace    string `json:"reviewer_atespace,omitempty"`
 	InvariantBaseDigest string `json:"invariant_base_digest,omitempty"`
 }
 
@@ -200,9 +205,12 @@ type StageReviewInputsResult struct {
 	HeadSHA string `json:"head_sha,omitempty"`
 	// BasisHash and RulesDigest are about the prompt. The PR can change after
 	// PrepareReview read it.
-	BasisHash       string                `json:"basis_hash,omitempty"`
-	RulesDigest     string                `json:"rules_digest,omitempty"`
-	Superseded      bool                  `json:"superseded,omitempty"`
+	BasisHash   string `json:"basis_hash,omitempty"`
+	RulesDigest string `json:"rules_digest,omitempty"`
+	Superseded  bool   `json:"superseded,omitempty"`
+	// QuotaRetryAt is when the turn can start. Zero: now. The turn can wait two
+	// hours for its slot, so PrepareReview read an older quota.
+	QuotaRetryAt    time.Time             `json:"quota_retry_at,omitzero"`
 	StagedInputs    []activities.InputRef `json:"staged_inputs,omitempty"`
 	PromptInputName string                `json:"prompt_input_name,omitempty"`
 }

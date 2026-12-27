@@ -35,12 +35,27 @@ const ErrorTypeTurnRejected = "TurnRejected"
 // errOutage marks the failure of a service, which says nothing about the turn.
 var errOutage = errors.New("service outage")
 
+// errQuotaRefused marks a turn that ended because a call got no Claude quota.
+var errQuotaRefused = errors.New("the provider or factory-broker refused a call for quota")
+
+// refusedRE is the HTTP status in Claude Code's report of a refused request:
+// `API Error: Request rejected (429) · {"factory_error":"claude_quota_warning"}`.
+var refusedRE = regexp.MustCompile(`API Error: (?:Request rejected \()?429\b`)
+
+// QuotaRefused says if err rejects a turn that ended for want of Claude quota.
+func QuotaRefused(err error) bool {
+	var appErr *temporal.ApplicationError
+	var refused bool
+	return errors.As(err, &appErr) && appErr.Type() == ErrorTypeTurnRejected && appErr.HasDetails() &&
+		appErr.Details(&refused) == nil && refused
+}
+
 // rejects makes err reject the turn, unless a service failed.
 func rejects(err error) error {
 	if errors.Is(err, errOutage) {
 		return err
 	}
-	return temporal.NewNonRetryableApplicationError(err.Error(), ErrorTypeTurnRejected, err)
+	return temporal.NewNonRetryableApplicationError(err.Error(), ErrorTypeTurnRejected, err, errors.Is(err, errQuotaRefused))
 }
 
 // VerifiedTurnBundle holds the cryptographically and scope-verified artifacts
@@ -105,6 +120,15 @@ func VerifyTurnBundle(
 		return nil, errors.New("review turn timed out before clean completion")
 	}
 	if manifest.ExitCode != 0 {
+		// The result only says why the turn failed, so a missing one is no error.
+		var res TurnResult
+		raw, err := getBlob("result.json")
+		if errors.Is(err, errOutage) {
+			return nil, fmt.Errorf("fetch result.json: %w", err)
+		}
+		if err == nil && json.Unmarshal(raw, &res) == nil && refusedRE.MatchString(res.FinalText) {
+			return nil, fmt.Errorf("review turn exited with non-zero code %d: %w", manifest.ExitCode, errQuotaRefused)
+		}
 		return nil, fmt.Errorf("review turn exited with non-zero code %d", manifest.ExitCode)
 	}
 	if len(manifest.Artifacts) == 0 {

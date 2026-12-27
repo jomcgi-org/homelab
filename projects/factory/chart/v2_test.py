@@ -913,6 +913,12 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
     assert cfg["reviewShadowMode"] is False
     chart_defaults = yaml.safe_load((_CHART / "values.yaml").read_text())
     assert chart_defaults["v2"]["review"]["shadowMode"] is True
+    # HOME-2778 stage 1: nothing writes a quota wait into a workflow history.
+    assert chart_defaults["v2"]["review"]["quotaPauseEnabled"] is False
+    assert cfg["reviewQuotaPauseEnabled"] is False
+    on = _render("v2.enabled=true", "v2.review.quotaPauseEnabled=true")
+    on_cfg = _one(on, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
+    assert yaml.safe_load(on_cfg)["reviewQuotaPauseEnabled"] is True
     assert cfg["reviewCheckName"] == "factory review"
     assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r11"
     assert cfg["reviewerAtespace"] == "factory-r-homelab-review"

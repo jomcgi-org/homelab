@@ -720,3 +720,65 @@ func TestStoredReviewNeedsItsReport(t *testing.T) {
 		})
 	}
 }
+
+// shedFor is a broker that sheds the Claude calls of one atespace for a time.
+type shedFor struct {
+	atespace string
+	until    time.Time
+}
+
+func (s shedFor) ClaudeShedUntil(_ context.Context, atespace string) time.Time {
+	if atespace != s.atespace {
+		return time.Time{}
+	}
+	return s.until
+}
+
+// Only a new Claude turn waits for quota (HOME-2778).
+func TestQuotaRetryAt(t *testing.T) {
+	const space = "factory-r-homelab-review"
+	ctx, now := context.Background(), time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		cli, atespace string
+		shed          time.Duration // until the broker accepts a call
+		joe           bool          // the authorship pass applies
+		action        string
+		wait          time.Duration
+	}{
+		"the broker sheds the reviewer":      {cli: "claude", atespace: space, shed: 20 * time.Minute, action: review.ActionReview, wait: 20 * time.Minute},
+		"the quota is gone for days":         {cli: "claude", atespace: space, shed: 72 * time.Hour, action: review.ActionReview, wait: 30 * time.Minute},
+		"the time is near":                   {cli: "claude", atespace: space, shed: time.Millisecond, action: review.ActionReview, wait: time.Minute},
+		"a probe is due":                     {cli: "claude", atespace: space, shed: -time.Second, action: review.ActionReview},
+		"another atespace":                   {cli: "claude", atespace: "factory-r-other", shed: time.Hour, action: review.ActionReview},
+		"a Codex reviewer":                   {cli: "codex", atespace: space, shed: time.Hour, action: review.ActionReview},
+		"the authorship pass needs no model": {cli: "claude", atespace: space, shed: time.Hour, joe: true, action: review.ActionAuthorApproved},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh := onePR()
+			if tc.joe {
+				gh.pr.Author, gh.pr.AuthorApp = "jomcgi", ""
+				gh.refActivity = []review.RefActivity{{Ref: "refs/heads/factory/home-1", Type: "branch_creation", ActorLogin: "jomcgi", After: "head"}}
+			}
+			acts, _ := reviewerOf(gh, newFakeArtifactsStore())
+			acts.Policy.AuthorApprovedEnabled = true
+			acts.Now = func() time.Time { return now }
+			acts.ReviewerCLI, acts.ReviewerAtespace = tc.cli, tc.atespace
+			acts.ClaudeQuota = shedFor{space, now.Add(tc.shed)}
+			var want time.Time
+			if tc.wait > 0 {
+				want = now.Add(tc.wait)
+			}
+			prep, err := acts.PrepareReview(ctx, review.PrepareReviewInput{Owner: "o", Repo: "r", PRNumber: 7, TurnID: "t"})
+			if err != nil || prep.Action != tc.action || !prep.QuotaRetryAt.Equal(want) {
+				t.Errorf("PrepareReview: %q waits until %s, %v, want %q until %s", prep.Action, prep.QuotaRetryAt, err, tc.action, want)
+			}
+			if tc.joe {
+				return
+			}
+			staged, err := acts.StageReviewInputs(ctx, review.StageReviewInputsInput{Owner: "o", Repo: "r", PRNumber: 7, TurnID: "t"})
+			if err != nil || !staged.QuotaRetryAt.Equal(want) {
+				t.Errorf("StageReviewInputs waits until %s, %v, want %s", staged.QuotaRetryAt, err, want)
+			}
+		})
+	}
+}

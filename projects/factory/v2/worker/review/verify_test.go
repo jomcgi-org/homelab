@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"go.temporal.io/sdk/testsuite"
+
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
@@ -330,5 +332,49 @@ func TestCheckVerdictReadsThePublishedCheck(t *testing.T) {
 		if got := review.CheckVerdict(&run); got != want {
 			t.Errorf("read %s from %q, want %s", got, marker, want)
 		}
+	}
+}
+
+// Only a turn that ended because its call got no quota says so (HOME-2778).
+func TestQuotaRefused(t *testing.T) {
+	const shed = `API Error: Request rejected (429) · {"factory_error":"claude_quota_warning"}`
+	for name, tc := range map[string]struct {
+		exit   int
+		text   string
+		noFile bool
+		want   bool
+	}{
+		"the broker sheds the call":   {exit: 1, text: shed, want: true},
+		"the provider refuses it":     {exit: 1, text: "API Error: 429 quota", want: true},
+		"the provider is down":        {exit: 1, text: "API Error: 529 overloaded"},
+		"the model has no permission": {exit: 1, text: `API Error: 403 {"factory_error":"claude_model_denied"}`},
+		"the turn has no result":      {exit: 1, text: shed, noFile: true},
+		"the turn names a 429":        {exit: 0, text: shed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newFakeArtifactsStore()
+			seedValidBundle(t, store, "t", readAll("a.go"), tc.text)
+			var manifest review.TurnManifest
+			if err := json.Unmarshal(store.blobs["t/manifest.json"], &manifest); err != nil {
+				t.Fatal(err)
+			}
+			manifest.ExitCode = tc.exit
+			raw, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store.blobs["t/manifest.json"] = raw
+			if tc.noFile {
+				delete(store.blobs, "t/result.json")
+			}
+			sum := sha256.Sum256(raw)
+			acts, _ := reviewerOf(onePR(), store)
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.RegisterActivity(acts)
+			_, err = env.ExecuteActivity(acts.VerifyAndPublishReview, publishOf("t", hex.EncodeToString(sum[:])))
+			if err == nil || review.QuotaRefused(err) != tc.want {
+				t.Errorf("QuotaRefused(%v) = %t, want %t", err, !tc.want, tc.want)
+			}
+		})
 	}
 }

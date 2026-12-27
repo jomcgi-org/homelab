@@ -397,9 +397,10 @@ StageDone ==
               /\ UNCHANGED <<dirty, result, slot>>
     /\ UNCHANGED <<ghVars, wakeVars, saved, known, behind, queued, tries, truth, unheard, cut, unearned>>
 
-\* The run gets no slot, or no actor.
+\* The run gets no slot, no actor or no quota, or its turn ends because the
+\* provider refused a call for quota. That is no turn without a report.
 StageFault ==
-    /\ pc = "slot"
+    /\ pc \in {"slot", "model"}
     /\ GivesUp /\ FreesSlot
     /\ UNCHANGED <<ghVars, wakeVars, saved, tries, ghosts>>
 

@@ -145,6 +145,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $_ := set $workerCfg "brokerTokenFile" "/var/run/broker/token" }}
 {{- $_ := set $workerCfg "githubApiBaseUrl" $rev.githubApiBaseUrl }}
 {{- $_ := set $workerCfg "reviewShadowMode" $rev.shadowMode }}
+{{- $_ := set $workerCfg "reviewQuotaPauseEnabled" $rev.quotaPauseEnabled }}
 {{- $_ := set $workerCfg "reviewCheckName" $rev.checkName }}
 {{- $_ := set $workerCfg "reviewerTemplate" $rev.actorTemplate }}
 {{- $_ := set $workerCfg "reviewerAtespace" $rev.atespace }}

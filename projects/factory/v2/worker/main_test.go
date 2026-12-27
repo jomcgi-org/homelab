@@ -72,6 +72,9 @@ func (c *fakeScheduleClient) GetHandle(_ context.Context, id string) schedules.S
 
 func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 	cfg := roles.Config{
+		BrokerURL:             "http://factory-broker.example.test/",
+		BrokerTokenFile:       "/var/run/broker/token",
+		ReviewQuotaPause:      true,
 		ReviewBrokerURL:       "https://review-broker.example.test/",
 		ReviewBrokerTokenFile: "/var/run/secrets/review-broker/token",
 		GitHubAPIBaseURL:      "https://api.github.com",
@@ -91,6 +94,15 @@ func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 		acts.ReviewerModel != "gpt-5.4" ||
 		acts.ReviewerCLI != "codex" {
 		t.Fatalf("reviewer runtime defaults not wired: %+v", acts)
+	}
+
+	quota, ok := acts.ClaudeQuota.(*liveBrokerQuotaClient)
+	if !ok || quota.BaseURL != "http://factory-broker.example.test" || quota.TokenFile != "/var/run/broker/token" {
+		t.Fatalf("ClaudeQuota = %+v, want the client of factory-broker", acts.ClaudeQuota)
+	}
+	cfg.ReviewQuotaPause = false
+	if off := buildReviewApplyActivities(cfg); off.ClaudeQuota != nil {
+		t.Fatalf("ClaudeQuota = %+v while the pause is off, want none", off.ClaudeQuota)
 	}
 
 	ghClient, ok := acts.GitHubWriter.(*review.HTTPGitHubClient)

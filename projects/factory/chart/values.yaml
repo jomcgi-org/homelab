@@ -440,6 +440,10 @@ v2:
       - factory-r-homelab-planner
   review:
     shadowMode: true
+    # Let a PR review wait while Claude quota is shed (HOME-2778). Turn it on only
+    # when the pin to go back to also has this key: an older worker cannot replay
+    # the history of a run that waited.
+    quotaPauseEnabled: false
     checkName: "factory review"
     atespace: "factory-r-homelab-review"
     actorTemplate: "reviewer-v2-r5"

@@ -271,6 +271,12 @@
             "resources": { "type": "object" }
           }
         },
+        "review": {
+          "type": "object",
+          "properties": {
+            "quotaPauseEnabled": { "type": "boolean" }
+          }
+        },
         "quota": {
           "type": "object",
           "additionalProperties": false,

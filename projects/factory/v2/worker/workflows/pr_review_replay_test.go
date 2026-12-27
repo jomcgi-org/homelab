@@ -427,6 +427,96 @@ func TestPRReviewReplay(t *testing.T) {
 	}
 }
 
+// While the provider is out of quota the run starts no turn that cannot work, and
+// the check blames no turn. The PR is the only caller of the broker here, so its
+// own probes must end the warning (HOME-2778).
+func TestPRReviewWaitsForQuota(t *testing.T) {
+	warns := func(d time.Duration) func(*reviewWorld) { return func(w *reviewWorld) { w.warns(d) } }
+	for _, tr := range []struct {
+		name         string
+		setup        func(*reviewWorld)
+		steps        reviewSteps
+		turns, slots int
+		reads        int // of the PR at most: a reconcile pass costs none
+	}{
+		{name: "the warning ends before the first probe", setup: warns(10 * time.Minute), turns: 1, slots: 1, reads: 5},
+		{name: "four probes find the warning, more than the turns without a report", setup: warns(145 * time.Minute), turns: 5, slots: 5, reads: 13},
+		{name: "the warning starts while the turn waits for its slot", steps: reviewSteps{
+			"AcquireReviewSlot 1": warns(10 * time.Minute),
+		}, turns: 1, slots: 2, reads: 6},
+		{name: "the warning starts during the turn", setup: func(w *reviewWorld) {
+			w.model = func(turn int) string {
+				if turn == 1 {
+					w.after(time.Minute, func() { w.warns(10 * time.Minute) })
+					return "shed"
+				}
+				return "clean"
+			}
+		}, turns: 2, slots: 2, reads: 6},
+		{name: "a push during the wait", setup: warns(10 * time.Minute), steps: reviewSteps{
+			"rest 1": pushesHead,
+		}, turns: 1, slots: 1, reads: 6},
+		{name: "the run continues as new during the wait", setup: warns(10 * time.Minute), steps: reviewSteps{
+			"PrepareReview 1": restarts,
+		}, turns: 1, slots: 1, reads: 6},
+		{name: "a stored review needs no quota", steps: reviewSteps{
+			"rest 1": (*reviewWorld).closes,
+			"end 1":  inTurn((*reviewWorld).reopens, warns(100*time.Hour)),
+		}, turns: 1, slots: 1, reads: 8},
+	} {
+		t.Run(tr.name, func(t *testing.T) {
+			w := newReviewWorld(t)
+			if tr.setup != nil {
+				tr.setup(w)
+			}
+			tr.steps.play(w)
+			if got := w.shows(); got != review.VerdictApproved || w.models != tr.turns || w.started["AcquireReviewSlot"] != tr.slots {
+				w.broken("the check says %q after %d turns and %d slots, want %q after %d and %d",
+					got, w.models, w.started["AcquireReviewSlot"], review.VerdictApproved, tr.turns, tr.slots)
+			}
+			if reads := w.started["PrepareReview"]; reads > tr.reads {
+				w.broken("the run read the PR %d times, want at most %d", reads, tr.reads)
+			}
+			for _, c := range w.checks {
+				if review.CheckVerdict(&c) == review.VerdictNoReport {
+					w.broken("the check of %.7s blames a turn: %s", c.HeadSHA, c.Summary)
+				}
+			}
+			w.check(t)
+		})
+	}
+}
+
+// A turn that failed for another reason counts, also when a quota warning starts
+// before the run reads the quota. The third one shows in the check, and the next
+// turn waits (HOME-2778).
+func TestPRReviewCountsAFailureBeforeAWarning(t *testing.T) {
+	for _, failure := range []string{"fails", "exits"} {
+		for warnedTurn := 1; warnedTurn <= 3; warnedTurn++ {
+			t.Run(fmt.Sprintf("%s, and the warning starts in turn %d", failure, warnedTurn), func(t *testing.T) {
+				w := newReviewWorld(t)
+				w.model = func(turn int) string {
+					if turn == warnedTurn {
+						w.after(time.Minute, func() { w.warns(10 * time.Minute) })
+					}
+					if turn <= 3 {
+						return failure
+					}
+					return "clean"
+				}
+				reviewSteps{}.play(w)
+				blamed := slices.ContainsFunc(w.checks, func(c review.CheckRun) bool {
+					return review.CheckVerdict(&c) == review.VerdictNoReport
+				})
+				if got := w.shows(); !blamed || got != review.VerdictApproved || w.models != 4 {
+					w.broken("the check says %q after %d turns, and it named the failures: %t", got, w.models, blamed)
+				}
+				w.check(t)
+			})
+		}
+	}
+}
+
 // reviewCalls are the calls that a review can lose.
 var reviewCalls = []string{
 	"github.pr", "github.files", "github.comments", "github.reviews", "github.checks", "github.statuses",
@@ -472,6 +562,9 @@ func playReviewSeed(t *testing.T, seed int64) *reviewWorld {
 	w.closing, w.takes = pick("", "", "late", "lost"), time.Duration(1+rng.Intn(14))*time.Minute
 	if oneIn(4) {
 		w.files = []worldFile{noDiff}
+	}
+	if seed%7 == 3 { // it takes nothing from rng, so the other seeds keep their traces
+		w.warns(time.Duration(seed%50) * 5 * time.Minute)
 	}
 	budget, changes, faults, outages := 10+rng.Intn(60), rng.Intn(9), rng.Intn(6), rng.Intn(3)
 	weak := pick(reviewCalls...)

@@ -453,7 +453,11 @@ broker](chart/templates/review-broker.yaml)).
 - **Quota.** The broker records the quota windows of Codex and the quota status
   of Claude in the ConfigMap `factory-broker-quota`. On a Claude warning it
   stops the calls of the reviewer and INTSEC atespaces first, so that chat
-  turns keep running.
+  turns keep running. One of their calls passes every 30 minutes as a probe.
+  `/claude/quota` says when (`shed_until`). With `v2.review.quotaPauseEnabled`, a
+  PR review waits until then before it starts a turn. The waiting reviews send the
+  probe, so they can clear the warning without another caller (HOME-2778). A
+  worker from before that key cannot replay a run that waited.
 - **Unused parts of v1.** The brokers still write a `github-git` token into
   two namespaces every 30 minutes. External Secrets mints two Dependabot
   tokens with the key of a third App every 20 minutes. No pod reads any of

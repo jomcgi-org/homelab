@@ -59,7 +59,8 @@ must approve now, a check that passes fails at once (`gate`).
   the last read, when the check of an open PR waits for CI, or when the group has
   no check.
 - **Fault.** An activity can fail before or after its effect. A turn can give no
-  complete report.
+  complete report. The provider can be out of quota (`StageFault`): then the run
+  starts no turn, and a turn whose call it refused does not count.
 
 ## Properties
 
@@ -125,6 +126,9 @@ failed invariant.
 
 - The run's comment moves `updated_at`, so the next pass costs one more read of
   the PR.
+- The wait for Claude quota. factory-broker says when a call is next worth a try
+  (`shed_until`), and the run reads the PR again then, or at a signal. The model
+  has a run that reads the PR again (`dirty`), and the replay covers the time.
 - The pause after a round that did not finish. The next signal ends it, which
   the replay covers.
 - A review that factory-artifacts does not take, and the count of the turns

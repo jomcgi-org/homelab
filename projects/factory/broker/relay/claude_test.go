@@ -599,7 +599,7 @@ func TestClaudeQuotaRecovery(t *testing.T) {
 			t.Fatalf("response %d: %s", rec.Code, rec.Body)
 		}
 		rec = httptest.NewRecorder()
-		ClaudeQuotaHandler(h.Quota).ServeHTTP(rec, httptest.NewRequest("GET", "/claude/quota", nil))
+		h.QuotaHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/claude/quota", nil))
 		var status QuotaStatus
 		if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
 			t.Fatal(err)
@@ -841,7 +841,7 @@ func TestClaudeShedsConfiguredAtespacesOnWarning(t *testing.T) {
 	}
 	quotaStatus := func() QuotaStatus {
 		rec := httptest.NewRecorder()
-		ClaudeQuotaHandler(h.Quota).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/claude/quota", nil))
+		h.QuotaHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/claude/quota", nil))
 		var s QuotaStatus
 		if err := json.Unmarshal(rec.Body.Bytes(), &s); err != nil {
 			t.Fatal(err)
@@ -913,5 +913,140 @@ func TestClaudeShedsConfiguredAtespacesOnWarning(t *testing.T) {
 	h.ServeHTTP(rec, reqFor("factory-r-homelab-review"))
 	if rec.Code != 200 || h.calls.Load() != 5 {
 		t.Fatalf("steady-state call after clear = %d, calls=%d", rec.Code, h.calls.Load())
+	}
+}
+
+// A caller that waits for shed_until is the one that clears the warning, so the
+// time must be the one when the relay lets its call pass (HOME-2778).
+func TestClaudeQuotaSaysWhenTheRelayAcceptsACall(t *testing.T) {
+	const shedSpace, otherSpace = "factory-r-homelab-review", "factory-r-homelab-planner"
+	start := time.Date(2026, 4, 18, 12, 0, 0, 0, time.UTC)
+	now := start
+	status, reset, code := "allowed_warning", time.Time{}, http.StatusOK
+	h := newClaudeHarness(t, func(w http.ResponseWriter, _ *http.Request) {
+		if status != "" {
+			w.Header().Set("Anthropic-Ratelimit-Unified-Status", status)
+		}
+		if !reset.IsZero() {
+			w.Header().Set("Anthropic-Ratelimit-Unified-Reset", strconv.FormatInt(reset.Unix(), 10))
+		}
+		w.WriteHeader(code)
+	})
+	h.Quota = quota.NewStore()
+	h.Now = func() time.Time { return now }
+	h.ShedOnWarningAtespaces = []string{shedSpace}
+	h.ModelAllowlist = map[string][]string{
+		"actor/" + shedSpace + "/session-*":  {claudeModel},
+		"actor/" + otherSpace + "/session-*": {claudeModel},
+	}
+	call := func(atespace string, want int) {
+		t.Helper()
+		r := h.request(t, "/anthropic/v1/messages", claudeBody)
+		r.Header.Set("X-Api-Key", h.signer.Sign(t, fakes.ActorClaims(h.idp.URL, audience, atespace, "session-1", time.Now())))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != want {
+			t.Fatalf("a call from %s at %s = %d, want %d", atespace, now, rec.Code, want)
+		}
+	}
+	shows := func(atespace string, want time.Time) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.QuotaHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/claude/quota?atespace="+atespace, nil))
+		var got QuotaStatus
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		text := ""
+		if !want.IsZero() {
+			text = want.Format(time.RFC3339Nano)
+		}
+		if got.ShedUntil != text {
+			t.Fatalf("%s at %s: shed_until = %q, want %q", atespace, now, got.ShedUntil, text)
+		}
+	}
+
+	shows(shedSpace, time.Time{}) // no reading
+	call(otherSpace, 200)
+	shows(otherSpace, time.Time{})
+	shows(shedSpace, start.Add(DefaultQuotaProbeInterval))
+	call(shedSpace, 429)
+
+	// The probe is due. A read does not claim it, and a probe that finds the
+	// warning again moves the time.
+	now = start.Add(DefaultQuotaProbeInterval)
+	shows(shedSpace, time.Time{})
+	shows(shedSpace, time.Time{})
+	call(shedSpace, 200)
+	shows(shedSpace, now.Add(DefaultQuotaProbeInterval))
+	call(shedSpace, 429)
+
+	// A probe that the provider does not answer leaves no reading.
+	now = now.Add(DefaultQuotaProbeInterval)
+	status, code = "", http.StatusInternalServerError
+	call(shedSpace, 500)
+	shows(shedSpace, now.Add(DefaultQuotaProbeInterval))
+
+	// The window of the warning ends before the next probe.
+	status, code, reset = "allowed_warning", 200, now.Add(5*time.Minute)
+	call(otherSpace, 200)
+	shows(shedSpace, reset)
+	now = reset
+	shows(shedSpace, time.Time{})
+	call(shedSpace, 200)
+
+	// A rejection is about each atespace, until its reset.
+	now = now.Add(time.Minute)
+	status, code, reset = "rejected", 429, now.Add(2*time.Hour)
+	call(otherSpace, 429)
+	shows(shedSpace, reset)
+	shows(otherSpace, reset)
+	now = reset
+	shows(shedSpace, time.Time{})
+
+	// One without a reset does not stop all calls for ever.
+	reset = time.Time{}
+	call(otherSpace, 429)
+	shows(shedSpace, now.Add(DefaultQuotaProbeInterval))
+	now = now.Add(DefaultQuotaProbeInterval)
+	shows(shedSpace, time.Time{})
+
+	status, code = "allowed", 200
+	call(shedSpace, 200)
+	shows(shedSpace, time.Time{})
+}
+
+// The time and the decision to shed must come from one reading: another caller
+// can refresh the warning between two (HOME-2778).
+func TestClaudeShedUntilUsesOneReading(t *testing.T) {
+	const shedSpace = "factory-r-homelab-review"
+	start := time.Date(2026, 4, 18, 12, 0, 0, 0, time.UTC)
+	now := start.Add(DefaultQuotaProbeInterval)
+	store := quota.NewStore()
+	c := &Claude{Quota: store, ShedOnWarningAtespaces: []string{shedSpace}}
+	reads := func(at time.Time) quota.View {
+		t.Helper()
+		obs := quota.Observation{ObservedAt: at.Format(time.RFC3339Nano), Status: "warning"}
+		if err := store.PutGrant(ClaudeQuotaProvider, ClaudeQuotaProvider, obs, at); err != nil {
+			t.Fatal(err)
+		}
+		return c.quotaView(now)
+	}
+	old := reads(start)
+	fresh := reads(now.Add(-time.Minute)) // the store has this one from here on
+
+	for name, tc := range map[string]struct {
+		view quota.View
+		want time.Time
+	}{
+		"the probe of the old reading is due": {old, time.Time{}},
+		"the fresh reading sheds the call":    {fresh, now.Add(DefaultQuotaProbeInterval - time.Minute)},
+		"no reading":                          {quota.View{}, time.Time{}},
+	} {
+		until := c.shedUntil(now, shedSpace, tc.view)
+		_, shed := c.warningShed(now, shedSpace, tc.view, false)
+		if !until.Equal(tc.want) || shed == until.IsZero() {
+			t.Errorf("%s: shed_until = %s and shed = %t, want %s", name, until, shed, tc.want)
+		}
 	}
 }

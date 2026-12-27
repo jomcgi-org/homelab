@@ -84,6 +84,7 @@ type ReviewApplyActivities struct {
 	GitHubWriter      GitHubWriter
 	Artifacts         ArtifactsStore
 	ModelVerifier     ModelVerifier
+	ClaudeQuota       ClaudeQuota
 	Policy            GatePolicy
 	CheckName         string
 	DefaultShadowMode bool
@@ -134,6 +135,23 @@ func (a *ReviewApplyActivities) basisHash(in BasisInput, pr *PullRequest, files 
 		})
 	}
 	return ComputeBasisHash(in)
+}
+
+// The wait for Claude quota. Another caller can clear a warning before the time
+// that the broker names, so a run asks again after maxQuotaWait.
+const minQuotaWait, maxQuotaWait = time.Minute, 30 * time.Minute
+
+// quotaRetryAt is when a turn of cli can start. It is zero when that is now.
+func (a *ReviewApplyActivities) quotaRetryAt(ctx context.Context, cli, atespace string) time.Time {
+	if a.ClaudeQuota == nil || !strings.EqualFold(cli, "claude") {
+		return time.Time{}
+	}
+	now := a.now()
+	until := a.ClaudeQuota.ClaudeShedUntil(ctx, atespace)
+	if !until.After(now) {
+		return time.Time{}
+	}
+	return now.Add(min(max(until.Sub(now), minQuotaWait), maxQuotaWait))
 }
 
 // sharedHead says if another open PR has the head of pr (FACT-11).
@@ -382,6 +400,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	}
 
 	res.Action = ActionReview
+	res.QuotaRetryAt = a.quotaRetryAt(ctx, resolvedCLI, resolvedAtespace)
 	if !in.ShadowMode && !a.DefaultShadowMode {
 		res.Passes = a.passes(checks, pr.HeadSHA)
 		for _, group := range mergeGroups(in.MergeGroupHead, in.EarlierGroups) {
@@ -531,6 +550,7 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 			MergeBaseInvariantDigest: in.InvariantBaseDigest,
 		}, pr, files, trusted),
 		RulesDigest:     rulesDigest,
+		QuotaRetryAt:    a.quotaRetryAt(ctx, firstNonEmpty(in.ReviewerCLI, a.ReviewerCLI), firstNonEmpty(in.ReviewerAtespace, a.ReviewerAtespace)),
 		StagedInputs:    stagedInputs,
 		PromptInputName: "prompt.md",
 	}, nil

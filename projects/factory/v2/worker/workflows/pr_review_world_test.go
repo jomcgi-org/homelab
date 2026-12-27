@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -59,13 +60,18 @@ const (
 	// time that the run needs to act on a signal.
 	worldTurnTime = 4 * time.Minute
 	worldAnswer   = time.Minute
+
+	// worldProbe is the time between two probes of the broker
+	// (relay.DefaultQuotaProbeInterval).
+	worldProbe = 30 * time.Minute
 )
 
 // worldTurn is one turn of the reviewer's model. Its result is "clean",
 // "proved", "defects" or "model" when it gives a report. A turn without a
 // complete report opens no file ("partial"), no file without a diff ("skips"),
 // or writes no JSON ("broken"). Or its model ends with an error ("exits"), its
-// actor is gone ("fails"), or it takes too long ("hangs").
+// actor is gone ("fails"), or it takes too long ("hangs"). Or the provider is out
+// of quota ("shed"), and that is no turn without a report.
 type worldTurn struct {
 	head    string   // the PR's head at the start of the turn
 	targets []string // the files that the assignment names
@@ -79,6 +85,8 @@ type worldTurn struct {
 func (t *worldTurn) reviewed() bool {
 	return slices.Contains([]string{"clean", "proved", "defects", "model"}, t.result)
 }
+
+func (t *worldTurn) exits() bool { return t.result == "exits" || t.result == "shed" }
 
 func (t *worldTurn) clean() bool { return t.result == "clean" || t.result == "proved" }
 
@@ -140,6 +148,12 @@ type reviewWorld struct {
 
 	// The model verifier refuses each run.
 	refusing bool
+
+	// factory-broker has a quota warning since the reading at warnedAt, or since
+	// its last probe. The provider has quota again at lifts, and the broker hears
+	// of it at the next probe.
+	warned          bool
+	warnedAt, lifts time.Time
 
 	// The model. truth has the first accepted review of each input, and tried
 	// has the end of each turn that gave no report. The end of a run forgets
@@ -357,6 +371,9 @@ func (w *reviewWorld) signal(sig workflows.PRHeadSignal) {
 // merge group when that has no check.
 func (w *reviewWorld) reconciles() workflows.PRHeadSignal {
 	w.unheard, w.missed = false, false
+	if w.waitsForQuota() {
+		w.quiet = 0
+	}
 	if w.quiet++; w.quiet > worldCatchUp {
 		w.broken("CheckCatchesUp: the check is not right %d reconcile passes after the last change", w.quiet)
 		w.env.CancelWorkflow()
@@ -369,6 +386,39 @@ func (w *reviewWorld) reconciles() workflows.PRHeadSignal {
 		sig.MergeGroupHead = w.group
 	}
 	return sig
+}
+
+// warns starts a quota warning that the provider ends after d.
+func (w *reviewWorld) warns(d time.Duration) {
+	w.warned, w.warnedAt, w.lifts = true, w.now(), w.now().Add(d)
+	w.note("broker: a quota warning starts")
+}
+
+// ClaudeShedUntil follows relay.Claude.QuotaHandler.
+func (w *reviewWorld) ClaudeShedUntil(context.Context, string) time.Time {
+	if due := w.warnedAt.Add(worldProbe); w.warned && w.now().Before(due) {
+		return due
+	}
+	return time.Time{}
+}
+
+// hasQuota is the first call of a turn. It takes the probe.
+func (w *reviewWorld) hasQuota() bool {
+	if !w.warned {
+		return true
+	}
+	if w.now().Before(w.warnedAt.Add(worldProbe)) {
+		w.broken("a turn starts, and the broker refuses its calls")
+		return false
+	}
+	w.warnedAt, w.warned = w.now(), w.now().Before(w.lifts)
+	w.note("broker: a probe passes (warning: %t)", w.warned)
+	return !w.warned
+}
+
+// waitsForQuota says that the PR needs a turn, and that the broker has a warning.
+func (w *reviewWorld) waitsForQuota() bool {
+	return w.warned && w.state == "open" && w.truth[w.input()] == nil
 }
 
 func (w *reviewWorld) nextTick() time.Time { return w.now().Truncate(worldTick).Add(worldTick) }
@@ -674,6 +724,7 @@ func (w *reviewWorld) getBlob(req *http.Request) (any, error) {
 	// The coverage is the last file of a bundle, so the run knows then if the
 	// turn gave a report. The manifest says that the model ended with an error.
 	switch last := name == "coverage.json"; {
+	case w.read.turn.result == "shed":
 	case last && w.read.turn.reviewed():
 		w.accepts(w.read.turn)
 	case last || w.read.turn.result == "exits":
@@ -757,6 +808,9 @@ func (w *reviewWorld) startModel(id string) error {
 	if w.models++; w.model != nil {
 		t.result = w.model(w.models)
 	}
+	if !w.hasQuota() {
+		t.result = "shed"
+	}
 	w.note("model: turn %d starts, and it ends with %q", w.models, t.result)
 	if w.truth[t.input] != nil {
 		w.broken("ReviewedOnce: the model reviews an input that has a review")
@@ -809,7 +863,7 @@ func (w *reviewWorld) endTurn(id string) error {
 	case "hangs":
 		w.gaveNoReport(t)
 		return temporal.NewTimeoutError(enums.TIMEOUT_TYPE_SCHEDULE_TO_CLOSE, nil)
-	case "exits":
+	case "exits", "shed":
 		w.outcome[id] = "failed"
 	}
 
@@ -819,7 +873,7 @@ func (w *reviewWorld) endTurn(id string) error {
 	coverage := review.CoverageReport{Status: "complete", TargetFiles: t.targets}
 	complete := true
 	for _, f := range w.changed(t.head) {
-		if t.result == "partial" || t.result == "exits" || t.result == "skips" && f.noDiff {
+		if t.result == "partial" || t.exits() || t.result == "skips" && f.noDiff {
 			complete = false
 			continue
 		}
@@ -850,8 +904,11 @@ func (w *reviewWorld) endTurn(id string) error {
 		text = []byte("No findings.")
 	}
 	manifest := review.TurnManifest{TurnID: id, HeadSHA: t.head}
-	if t.result == "exits" {
+	if t.exits() {
 		text, manifest.ExitCode = []byte("The model provider is down."), 1
+	}
+	if t.result == "shed" {
+		text = []byte(`API Error: Request rejected (429) · {"factory_error":"claude_quota_warning"}`)
 	}
 	for _, f := range []struct {
 		name string
@@ -946,6 +1003,7 @@ func (w *reviewWorld) run(sig workflows.PRHeadSignal) {
 			GitHubReader: github, GitHubWriter: github, Now: env.Now,
 			Artifacts:     &review.HTTPArtifactsStore{BaseURL: "http://artifacts", HTTPClient: client},
 			ModelVerifier: &review.HTTPModelVerifier{Endpoint: "http://verifier/verify", HTTPClient: client},
+			ClaudeQuota:   w,
 			ReviewerModel: "model", ReviewerCLI: "claude",
 			Policy: review.GatePolicy{
 				HumanApprovers: []string{worldPerson}, TrustedCommenters: []string{worldPerson},
@@ -1063,7 +1121,7 @@ func (w *reviewWorld) slotFreed(when string) {
 // settled checks IdleIsCurrent: when no webhook is on the way and the run heard
 // of each change, then the check is right.
 func (w *reviewWorld) settled(when string) {
-	if len(w.wire) > 0 || w.unheard {
+	if len(w.wire) > 0 || w.unheard || w.waitsForQuota() {
 		return
 	}
 	switch got, want := w.shows(), w.verdict(); {

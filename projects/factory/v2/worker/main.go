@@ -72,6 +72,7 @@ func main() {
 		githubAPIBaseURLFlag       = flag.String("github-api-base-url", envOr("FACTORY_V2_GITHUB_API_BASE_URL", ""), "GitHub REST API base URL")
 		modelVerifierURLFlag       = flag.String("model-verifier-url", envOr("FACTORY_V2_MODEL_VERIFIER_URL", ""), "Loopback model-verifier sidecar URL")
 		reviewShadowModeFlag       = flag.Bool("review-shadow-mode", envBool("FACTORY_V2_REVIEW_SHADOW_MODE"), "Run review-apply in strict zero-write shadow mode")
+		reviewQuotaPauseFlag       = flag.Bool("review-quota-pause-enabled", envBool("FACTORY_V2_REVIEW_QUOTA_PAUSE_ENABLED"), "Let a PR review wait while Claude quota is shed")
 		reviewCheckNameFlag        = flag.String("review-check-name", envOr("FACTORY_V2_REVIEW_CHECK_NAME", ""), "GitHub check run name for factory review")
 		reviewerTemplateFlag       = flag.String("reviewer-template", envOr("FACTORY_V2_REVIEWER_TEMPLATE", ""), "Default Substrate actor template for reviewer turns")
 		reviewerAtespaceFlag       = flag.String("reviewer-atespace", envOr("FACTORY_V2_REVIEWER_ATESPACE", ""), "Default Substrate atespace for reviewer turns")
@@ -131,6 +132,7 @@ func main() {
 		githubAPIBaseURL:       *githubAPIBaseURLFlag,
 		modelVerifierURL:       *modelVerifierURLFlag,
 		reviewShadowMode:       *reviewShadowModeFlag,
+		reviewQuotaPause:       *reviewQuotaPauseFlag,
 		reviewCheckName:        *reviewCheckNameFlag,
 		reviewerTemplate:       *reviewerTemplateFlag,
 		reviewerAtespace:       *reviewerAtespaceFlag,
@@ -720,6 +722,10 @@ func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities 
 			TokenFile: cfg.ArtifactsTokenFile,
 		}
 	}
+	var claudeQuota review.ClaudeQuota
+	if brokerBase := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); cfg.ReviewQuotaPause && brokerBase != "" {
+		claudeQuota = &liveBrokerQuotaClient{BaseURL: brokerBase, TokenFile: cfg.BrokerTokenFile}
+	}
 	var modelVerifier review.ModelVerifier
 	if strings.TrimSpace(cfg.ModelVerifierURL) != "" {
 		modelVerifier = &review.HTTPModelVerifier{
@@ -738,6 +744,7 @@ func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities 
 		GitHubWriter:      ghClient,
 		Artifacts:         artifactsStore,
 		ModelVerifier:     modelVerifier,
+		ClaudeQuota:       claudeQuota,
 		CheckName:         cfg.ReviewCheckName,
 		DefaultShadowMode: cfg.ReviewShadowMode,
 		ReviewerAtespace:  cfg.ReviewerAtespace,
@@ -870,6 +877,7 @@ type overrideValues struct {
 	githubAPIBaseURL       string
 	modelVerifierURL       string
 	reviewShadowMode       bool
+	reviewQuotaPause       bool
 	reviewCheckName        string
 	reviewerTemplate       string
 	reviewerAtespace       string
@@ -984,6 +992,9 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 	}
 	if o.reviewShadowMode {
 		cfg.ReviewShadowMode = true
+	}
+	if o.reviewQuotaPause {
+		cfg.ReviewQuotaPause = true
 	}
 	if o.reviewCheckName != "" {
 		cfg.ReviewCheckName = o.reviewCheckName
