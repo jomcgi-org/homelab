@@ -1162,6 +1162,7 @@ export async function createLiveAppServer({
   meshUrl,
   meshTokenFile,
   meshToken,
+  egressAuthPlaceholder = false,
 }) {
   appDir = path.resolve(appDir);
   dataDir = path.resolve(dataDir);
@@ -1347,7 +1348,9 @@ export async function createLiveAppServer({
     if (system !== undefined && typeof system !== "string")
       throw new HttpError(400, "invalid_system");
     const messages = llmMessages(body);
-    const token = readToken(llmTokenFile, llmToken, "llm_token_unavailable");
+    const token =
+      readToken(llmTokenFile, llmToken, "llm_token_unavailable") ||
+      (egressAuthPlaceholder ? "actor-jwt" : "");
     const raw = await postJson(
       "llm",
       llmUrl,
@@ -1377,7 +1380,9 @@ export async function createLiveAppServer({
       throw new HttpError(403, "tool_not_allowed", { tools: MESH_TOOLS });
     if (!meshUrl) throw new HttpError(503, "mesh_not_configured");
     if (!isRecord(args)) throw new HttpError(400, "invalid_args");
-    const token = readToken(meshTokenFile, meshToken, "mesh_token_unavailable");
+    const token =
+      readToken(meshTokenFile, meshToken, "mesh_token_unavailable") ||
+      (egressAuthPlaceholder ? "actor-jwt" : "");
     const wait = Number.isInteger(args.timeout_s) ? args.timeout_s : 60;
     const { result } = await postJson(
       "mesh",
@@ -1707,6 +1712,7 @@ export function optionsFromEnvironment(env) {
     meshUrl: env.LIVE_APP_MESH_URL,
     meshTokenFile: env.LIVE_APP_MESH_TOKEN_FILE,
     meshToken: env.LIVE_APP_MESH_TOKEN,
+    egressAuthPlaceholder: env.LIVE_APP_EGRESS_AUTH_PLACEHOLDER === "true",
   };
   // An empty variable means the default.
   return Object.fromEntries(

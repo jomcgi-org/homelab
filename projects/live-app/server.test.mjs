@@ -298,14 +298,17 @@ test("the relaxed modes name a user and do not make an admin", async (t) => {
 
 test("the variables make the options, and an empty one is the default", () => {
   assert.equal(optionsFromEnvironment({}).requireMeshHeaders, true);
+  assert.equal(optionsFromEnvironment({}).egressAuthPlaceholder, false);
   const options = optionsFromEnvironment({
     LIVE_APP_REQUIRE_MESH_HEADERS: "false",
     LIVE_APP_ALLOW_ALL_ADMIN: "true",
+    LIVE_APP_EGRESS_AUTH_PLACEHOLDER: "true",
     LIVE_APP_ADMIN_GROUPS: "a b, c",
     LIVE_APP_LLM_MODELS: "",
   });
   assert.equal(options.requireMeshHeaders, false);
   assert.equal(options.allowAllAdmin, true);
+  assert.equal(options.egressAuthPlaceholder, true);
   assert.deepEqual(options.adminGroups, ["a b", "c"]);
   assert.equal("llmModels" in options, false);
 });
@@ -680,6 +683,34 @@ test("a mesh call is for admins, for listed tools, with the token", async (t) =>
   const bare = await startApp(t);
   const off = await bare.call("POST", "/_api/mesh", ADMIN, { tool: "peers" });
   assert.equal(off.status, 503);
+});
+
+test("egressAuthPlaceholder sends non-secret placeholders when no token is configured", async (t) => {
+  const llmMock = await startMock(t, () => says("ok"));
+  const meshMock = await startMock(t, () => ({
+    json: {
+      jsonrpc: "2.0",
+      id: "1",
+      result: { structuredContent: { peers: [] } },
+    },
+  }));
+  const app = await startApp(t, {
+    llmUrl: `${llmMock.url}/api/v1/v1/messages`,
+    meshUrl: `${meshMock.url}/mcp`,
+    egressAuthPlaceholder: true,
+  });
+
+  const llm = await app.call("POST", "/_api/llm", ADMIN, { prompt: "hi" });
+  assert.equal(llm.status, 200);
+  assert.equal(llmMock.requests[0].headers.authorization, "Bearer actor-jwt");
+
+  const mesh = await app.call("POST", "/_api/mesh", ADMIN, { tool: "peers" });
+  assert.equal(mesh.status, 200);
+  assert.equal(
+    meshMock.requests[0].headers["x-mesh-authorization"],
+    "Bearer actor-jwt",
+  );
+  assert.equal("authorization" in meshMock.requests[0].headers, false);
 });
 
 // ---------- 7. Mutations ----------
