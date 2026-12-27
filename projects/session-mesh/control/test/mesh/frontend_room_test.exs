@@ -7,7 +7,11 @@ defmodule Mesh.FrontendRoomTest do
     %{opts: opts} = ctx = TestSupport.mesh(__MODULE__)
 
     start_supervised!(
-      {RouteSync, name: opts[:route_sync], route_table: opts[:route_table], pg: opts[:pg]}
+      {RouteSync,
+       name: opts[:route_sync],
+       route_table: opts[:route_table],
+       pg: opts[:pg],
+       named_routes: %{enabled: true}}
     )
 
     start_supervised!(
@@ -152,6 +156,54 @@ defmodule Mesh.FrontendRoomTest do
     assert {:error, :not_found} = Room.create_room(ctx.c, "app", opts)
     assert {:ok, %{zone: "restricted"}} = Room.create_room(ctx.b, "app", opts)
     assert {:error, :not_found} = Room.join(ctx.a, "app", self(), opts)
+  end
+
+  test "a rebind of an alias ends the room of its previous owner", ctx do
+    alias_of = fn uid ->
+      %{route_id: "preview", tenant_id: "t", owner_actor_uid: uid, owner_zone: "reviewer"}
+    end
+
+    {:ok, _} = RouteSync.put_named_route(alias_of.("uid-b"), ctx.opts)
+    opts = Keyword.put(ctx.opts, :route_id, "preview")
+    assert {:ok, _} = Room.create_room(ctx.b, "app", opts)
+    assert {:ok, _} = Room.join(ctx.a, "app", self(), opts)
+
+    {:ok, _} = RouteSync.put_named_route(Map.put(alias_of.("uid-b"), :activation_id, "next"), opts)
+    refute_receive {:room_revoked, _, _}, 50
+
+    {:ok, _} = RouteSync.rebind_named_route(alias_of.("uid-c"), opts)
+    assert_receive {:room_revoked, "app", :rebound}, 500
+    assert {:error, :not_found} = Room.join(ctx.a, "app", self(), opts)
+    assert {:error, :not_found} = Room.create_room(ctx.b, "app", opts)
+    assert {:ok, _} = Room.create_room(ctx.c, "app", opts)
+  end
+
+  test "an alias that moved away and back ends the room before the notice arrives", ctx do
+    alias_of = fn uid ->
+      %{route_id: "preview", tenant_id: "t", owner_actor_uid: uid, owner_zone: "reviewer"}
+    end
+
+    {:ok, _} = RouteSync.put_named_route(alias_of.("uid-b"), ctx.opts)
+    opts = Keyword.put(ctx.opts, :route_id, "preview")
+    {:ok, _} = Room.create_room(ctx.b, "app", opts)
+    {:ok, _} = Room.join(ctx.a, "app", self(), opts)
+    assert {:ok, %{delivered: 1}} = Room.broadcast(ctx.b, "app", :first, opts)
+    assert_receive {:room_event, "app", :first}
+
+    :ok = :sys.suspend(opts[:room])
+
+    for uid <- ["uid-c", "uid-b"] do
+      {:ok, _} = RouteSync.rebind_named_route(alias_of.(uid), opts)
+      # A broadcast reads the room without the server, which has not seen this.
+      assert {:error, :not_found} = Room.broadcast(ctx.b, "app", :leak, opts)
+      assert Room.members(ctx.b, "app", opts) == []
+    end
+
+    :ok = :sys.resume(opts[:room])
+    assert_receive {:room_revoked, "app", :rebound}, 500
+    refute_received {:room_event, _, _}
+    assert {:error, :not_found} = Room.join(ctx.a, "app", self(), opts)
+    assert {:ok, _} = Room.create_room(ctx.b, "app", opts)
   end
 
   test "viewer slots return on disconnect and explicit leave", ctx do

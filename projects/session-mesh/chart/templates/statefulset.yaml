@@ -9,6 +9,8 @@
 {{- end }}
 {{- $meter := .Values.extensions.meter }}
 {{- $projectedToken := .Values.adapters.meter.projectedTokenAudience }}
+{{- $routeStore := .Values.adapters.routeStore | default dict }}
+{{- $routeDisk := eq ($routeStore.backend | default "") "disk" }}
 {{- $ingress := .Values.wedges.ingress }}
 {{- $envoy := $ingress.envoySidecar }}
 {{- $upstream := $ingress.upstreamTls }}
@@ -166,7 +168,7 @@ spec:
             - name: MESH_CHARGE_KEYS_FILE
               value: /etc/mesh/charge/keys.json
             {{- end }}
-            {{- range $name, $adapter := .Values.adapters }}
+            {{- range $name, $adapter := omit .Values.adapters "routeStore" }}
             {{- if and (eq $name "meter") $projectedToken }}
             - name: MESH_METER_AUTH_TOKEN_FILE
               value: /var/run/secrets/mesh-meter/token
@@ -190,6 +192,13 @@ spec:
               value: /etc/mesh/adapters/{{ $name }}-tls/tls.key
             {{- end }}
             {{- end }}
+            {{- end }}
+            {{- if eq ($routeStore.backend | default "") "postgres" }}
+            - name: MESH_ROUTE_STORE_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "adapters.routeStore.dsnSecretName is required for the postgres backend" $routeStore.dsnSecretName | quote }}
+                  key: {{ $routeStore.dsnSecretKey | default "dsn" | quote }}
             {{- end }}
             {{- if $ingress.oidcClientSecretName }}
             - name: {{ $ingress.oidcClientSecretEnv | default "MESH_OIDC_CLIENT_SECRET" }}
@@ -256,7 +265,7 @@ spec:
             {{- if .Values.chargeKeys.secretName }}
             - { name: charge-keys, mountPath: /etc/mesh/charge, readOnly: true }
             {{- end }}
-            {{- range $name, $adapter := .Values.adapters }}
+            {{- range $name, $adapter := omit .Values.adapters "routeStore" }}
             {{- if $adapter.tlsSecretName }}
             - { name: {{ $name }}-tls, mountPath: /etc/mesh/adapters/{{ $name }}-tls, readOnly: true }
             {{- end }}
@@ -280,6 +289,9 @@ spec:
             {{- end }}
             {{- if $meter.enabled }}
             - { name: outbox, mountPath: /var/lib/mesh/outbox }
+            {{- end }}
+            {{- if $routeDisk }}
+            - { name: routes, mountPath: /var/lib/mesh/routes }
             {{- end }}
         {{- if $envoy.enabled }}
         - name: envoy
@@ -330,7 +342,7 @@ spec:
               - key: {{ required "chargeKeys.secretKey is required" .Values.chargeKeys.secretKey | quote }}
                 path: keys.json
         {{- end }}
-        {{- range $name, $adapter := .Values.adapters }}
+        {{- range $name, $adapter := omit .Values.adapters "routeStore" }}
         {{- if $adapter.tlsSecretName }}
         - name: {{ $name }}-tls
           secret:
@@ -427,8 +439,10 @@ spec:
         - name: outbox
           emptyDir: {}
         {{- end }}
-  {{- if and $meter.enabled $meter.outbox.persistent }}
+  {{- $outbox := and $meter.enabled $meter.outbox.persistent }}
+  {{- if or $outbox $routeDisk }}
   volumeClaimTemplates:
+    {{- if $outbox }}
     - metadata:
         name: outbox
       spec:
@@ -436,4 +450,14 @@ spec:
         resources:
           requests:
             storage: {{ $meter.outbox.size | quote }}
+    {{- end }}
+    {{- if $routeDisk }}
+    - metadata:
+        name: routes
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ ($routeStore.disk | default dict).size | default "1Gi" | quote }}
+    {{- end }}
   {{- end }}

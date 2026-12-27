@@ -55,6 +55,21 @@ wedges:
     # https://<authHost>/.mesh/launch. The user's zone also needs discover and
     # route to them. Needs OIDC and adapters.provisioner.endpoint. Empty answers 404.
     launchZones: []
+    # The form of a new route ID: "hex" (32 random hex digits) or "words"
+    # (<shard>-<word>-<word>). "words" needs a durable adapters.routeStore, so
+    # that a retired ID never names another route. See the notes there.
+    # Every replica must run a release with this key before you set "words".
+    routeIdFormat: "hex"
+    # Opt-in aliases: <alias>.<sandboxDomain> names one actor of a tenant. A
+    # tenant admin or a caller in claimZones may claim one. Aliases also need a
+    # durable adapters.routeStore, which keeps the owner of each one.
+    # Every replica must run a release with this key before you enable it.
+    namedRoutes:
+      enabled: false
+      claimZones: []
+      # Labels that no one may claim, in addition to the built-in list and the
+      # label of authHost.
+      reservedAliases: []
     proxyPort: 4001
     # Opt-in short-TTL cache for verified bearer callers (0 disables).
     # Must satisfy callerCacheTtlMs + leaseTtlMs < revocationBoundMs.
@@ -169,6 +184,18 @@ adapters:
     authSecretKey: "token"
     tlsSecretName: ""
     tlsMtls: false
+  # Keeps route grants, retired route IDs and alias owners.
+  #   runtime_derived: memory only. The runtime supplies the grants again.
+  #   disk: one volume for each replica. Safe for word IDs and aliases with one
+  #     replica only. The volume claim is fixed when the StatefulSet is created.
+  #   postgres: one database for all replicas. Word IDs and aliases with two or
+  #     more replicas need it, because its transactions decide who gets a name.
+  routeStore:
+    backend: "runtime_derived"
+    # Secret with the connection string, such as postgres://user:password@host/db.
+    dsnSecretName: ""
+    dsnSecretKey: "dsn"
+    disk: { size: "1Gi" }
 limits:
   maxPayloadBytes: 65536
   mailboxMaxMsgs: 256

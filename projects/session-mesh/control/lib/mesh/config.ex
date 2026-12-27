@@ -26,6 +26,8 @@ defmodule Mesh.Config do
                 interstitial_enabled: true,
                 auth_host: "auth.localhost",
                 launch_zones: [],
+                route_id_format: :hex,
+                named_routes: %{enabled: false, claim_zones: [], reserved_aliases: []},
                 mesh_issuer: "mesh",
                 local_dev_only: false,
                 lease_ttl_ms: 20_000,
@@ -123,6 +125,10 @@ defmodule Mesh.Config do
                ingress.endpoint_ttl_ms + ingress.endpoint_stale_while_revalidate_ms + 1_000 <=
                  cluster.revocation_bound_ms,
              "ingress.endpoint_ttl_ms + ingress.endpoint_stale_while_revalidate_ms must leave room below revocation_bound_ms"},
+            {ingress.named_routes.enabled or
+               (ingress.named_routes.claim_zones == [] and
+                  ingress.named_routes.reserved_aliases == []),
+             "ingress.named_routes.claim_zones and reserved_aliases require named_routes.enabled"},
             {not ingress.local_dev_only or
                String.ends_with?(ingress.sandbox_domain, ".localhost"),
              "local_dev_only requires a .localhost sandbox domain"},
@@ -203,6 +209,7 @@ defmodule Mesh.Config do
   end
 
   defp field("wedges.ingress.mode", value, _), do: enum(value, [:ext_authz])
+  defp field("wedges.ingress.route_id_format", value, _), do: enum(value, [:hex, :words])
 
   defp field("wedges.ingress.upstream_target_header", "", _), do: {:ok, nil}
 
@@ -255,12 +262,24 @@ defmodule Mesh.Config do
   end
 
   # Mesh.Audit keeps the same characters, so a launch event always names its zone.
-  defp field("wedges.ingress.launch_zones", zones, _) do
+  defp field(path, zones, _)
+       when path in ["wedges.ingress.launch_zones", "wedges.ingress.named_routes.claim_zones"] do
     valid =
       is_list(zones) and Enum.uniq(zones) == zones and
         Enum.all?(zones, &(is_binary(&1) and Regex.match?(~r/\A[A-Za-z0-9_.-]{1,64}\z/, &1)))
 
     check(zones, valid)
+  end
+
+  defp field("wedges.ingress.named_routes.reserved_aliases", labels, _) do
+    valid =
+      is_list(labels) and Enum.uniq(labels) == labels and
+        Enum.all?(labels, fn label ->
+          is_binary(label) and
+            Regex.match?(~r/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/, label)
+        end)
+
+    check(labels, valid)
   end
 
   defp field("wedges.ingress.endpoint_ttl_ms", value, _),

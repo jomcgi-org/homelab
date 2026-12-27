@@ -189,6 +189,78 @@ launch=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
 	--set wedges.ingress.enabled=true --set 'wedges.ingress.launchZones={apps_a,apps_b}')
 [[ $(grep -Fxc '        launch_zones: ["apps_a","apps_b"]' <<<"$launch") == 1 ]]
 
+# An older image refuses these keys, so the defaults must not render them.
+[[ $defaults != *route_id_format* && $defaults != *named_routes* ]]
+[[ $launch != *route_id_format* && $launch != *named_routes* ]]
+empty=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
+	--set wedges.ingress.routeIdFormat= --set wedges.ingress.namedRoutes=null)
+[[ $empty != *route_id_format* && $empty != *named_routes* ]]
+route_postgres=(--set adapters.routeStore.backend=postgres --set adapters.routeStore.dsnSecretName=route-db)
+named=$("$helm" template test "$chart" --show-only templates/configmap.yaml "${route_postgres[@]}" \
+	--set wedges.ingress.enabled=true --set wedges.ingress.routeIdFormat=words \
+	--set wedges.ingress.namedRoutes.enabled=true \
+	--set 'wedges.ingress.namedRoutes.claimZones={apps_a,apps_b}' \
+	--set 'wedges.ingress.namedRoutes.reservedAliases={billing-ui}')
+[[ $(grep -Fxc '        route_id_format: "words"' <<<"$named") == 1 ]]
+[[ $named == *$'        named_routes:\n          enabled: true\n          claim_zones: ["apps_a","apps_b"]\n          reserved_aliases: ["billing-ui"]\n'* ]]
+unclaimed=$("$helm" template test "$chart" --show-only templates/configmap.yaml "${route_postgres[@]}" \
+	--set wedges.ingress.enabled=true --set wedges.ingress.namedRoutes.enabled=true)
+[[ $unclaimed == *$'        named_routes:\n          enabled: true\n'* ]]
+[[ $unclaimed != *claim_zones* && $unclaimed != *reserved_aliases* && $unclaimed != *route_id_format* ]]
+expect_failure 'wedges.ingress.routeIdFormat must be hex or words' \
+	--set wedges.ingress.routeIdFormat=uuid
+expect_failure 'claimZones and reservedAliases require namedRoutes.enabled' \
+	--set 'wedges.ingress.namedRoutes.claimZones={apps_a}'
+expect_failure 'claimZones and reservedAliases require namedRoutes.enabled' \
+	--set 'wedges.ingress.namedRoutes.reservedAliases={billing-ui}'
+
+# A quoted "false" must not enable the aliases.
+expect_failure 'wedges.ingress.namedRoutes.enabled must be a boolean' \
+	--set-string wedges.ingress.namedRoutes.enabled=false
+expect_failure 'wedges.ingress.namedRoutes.enabled must be a boolean' \
+	"${route_postgres[@]}" --set-string wedges.ingress.namedRoutes.enabled=true
+
+# Word IDs and aliases need a store that decides between replicas and survives a restart.
+[[ $defaults != *route_store* && $defaults != *routeStore* && $defaults != *MESH_ROUTE_STORE* ]]
+[[ $named == *$'      route_store:\n        backend: "postgres"\n        dsn_env: "MESH_ROUTE_STORE_DSN"\n    limits:'* ]]
+one=(--set replicaCount=1 --set podDisruptionBudget.enabled=false)
+for feature in wedges.ingress.routeIdFormat=words wedges.ingress.namedRoutes.enabled=true; do
+	for backend in runtime_derived disk; do
+		expect_failure 'need adapters.routeStore.backend=postgres' \
+			--set "$feature" --set adapters.routeStore.backend="$backend"
+		expect_failure 'need adapters.routeStore.backend=postgres' --set wedges.ingress.localDevOnly=true \
+			--set "$feature" --set adapters.routeStore.backend="$backend"
+		# One replica with distribution can meet a peer.
+		expect_failure 'need adapters.routeStore.backend=postgres' "${one[@]}" \
+			--set cluster.distributionTls.enabled=true \
+			--set "$feature" --set adapters.routeStore.backend="$backend"
+	done
+	expect_failure 'need adapters.routeStore.backend=disk or postgres' "${one[@]}" --set "$feature"
+	expect_failure 'need adapters.routeStore.backend=disk or postgres' "${one[@]}" --set "$feature" \
+		--set-string wedges.ingress.localDevOnly=false
+	"$helm" template test "$chart" "${one[@]}" --set "$feature" --set wedges.ingress.localDevOnly=true >/dev/null
+	"$helm" template test "$chart" "${one[@]}" --set "$feature" "${route_postgres[@]}" >/dev/null
+	"$helm" template test "$chart" --set "$feature" "${route_postgres[@]}" >/dev/null
+	route_disk=$("$helm" template test "$chart" "${one[@]}" --set "$feature" \
+		--set adapters.routeStore.backend=disk --set adapters.routeStore.disk.size=2Gi)
+	[[ $route_disk == *$'      route_store:\n        backend: "disk"\n        data_dir: "/var/lib/mesh/routes"\n'* ]]
+	[[ $route_disk == *'{ name: routes, mountPath: /var/lib/mesh/routes }'* ]]
+	[[ $route_disk == *$'  volumeClaimTemplates:\n    - metadata:\n        name: routes\n'*'storage: "2Gi"'* ]]
+	[[ $route_disk != *MESH_ROUTE_STORE_DSN* && $route_disk != *'name: outbox'* ]]
+done
+expect_failure 'adapters.routeStore.backend must be runtime_derived, disk or postgres' \
+	--set adapters.routeStore.backend=memory
+expect_failure 'adapters.routeStore.dsnSecretName is required' --set adapters.routeStore.backend=postgres
+route_db=$("$helm" template test "$chart" "${route_postgres[@]}" --set adapters.routeStore.dsnSecretKey=url \
+	--show-only templates/statefulset.yaml)
+grep -A4 'name: MESH_ROUTE_STORE_DSN' <<<"$route_db" | grep -F 'name: "route-db"' >/dev/null
+grep -A4 'name: MESH_ROUTE_STORE_DSN' <<<"$route_db" | grep -F 'key: "url"' >/dev/null
+[[ $route_db != *volumeClaimTemplates:* && $route_db != *routeStore* && $route_db != *ROUTESTORE* ]]
+both=$("$helm" template test "$chart" --show-only templates/statefulset.yaml \
+	--set extensions.meter.enabled=true --set adapters.routeStore.backend=disk)
+[[ $both == *'name: outbox'*'storage: "1Gi"'*'name: routes'*'storage: "1Gi"'* ]]
+[[ $(grep -c 'volumeClaimTemplates:' <<<"$both") == 1 ]]
+
 [[ $defaults != *caller_cache_ttl_ms* && $defaults != *endpoint_stale_while_revalidate_ms* ]]
 cached=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
 	--set wedges.ingress.enabled=true --set wedges.ingress.callerCacheTtlMs=5000 \
@@ -226,6 +298,7 @@ if [[ -n ${APPLICATION_YAML:-} ]]; then
 	[[ $rendered_app != *'kind: ServiceMonitor'* ]]
 	[[ $rendered_app != *'kind: Secret'* && $rendered_app != *'cert-manager.io/'* ]]
 	[[ $rendered_app != *caller_cache_ttl_ms* && $rendered_app != *endpoint_stale_while_revalidate_ms* ]]
+	[[ $rendered_app != *route_id_format* && $rendered_app != *named_routes* ]]
 	[[ $rendered_app == *'replicas: 3'* && $rendered_app == *'mode: "ext_authz"'* ]]
 	[[ $rendered_app == *'secretName: "mesh-dist-tls"'* && $rendered_app == *'secretName: "mesh-reply-keys"'* ]]
 	grep -A4 'name: RELEASE_COOKIE' <<<"$rendered_app" | grep -F 'name: "mesh-dist-cookie"' >/dev/null

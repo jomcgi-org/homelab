@@ -29,7 +29,7 @@ defmodule Mesh.MCP do
      %{"reply_token" => @string, "payload" => %{}}, ["reply_token", "payload"]},
     {"expose", "Expose a named endpoint to a narrower audience",
      %{"endpoint" => @string, "allow_principals" => @strings, "allow_groups" => @strings,
-       "allow_zones" => @strings},
+       "allow_zones" => @strings, "alias" => @string},
      ["endpoint"]},
     {"unexpose", "Remove an exposed route", %{"route_id" => @string}, ["route_id"]}
   ]
@@ -86,6 +86,8 @@ defmodule Mesh.MCP do
         :forbidden -> {403, -32003}
         :not_found -> {404, -32004}
         :stale_epoch -> {409, -32009}
+        :route_id_reused -> {409, -32009}
+        :stale_route_epoch -> {409, -32009}
         :policy_lag -> {503, -32053}
         :policy_lagging -> {503, -32053}
         :overloaded -> {429, -32029}
@@ -247,6 +249,7 @@ defmodule Mesh.MCP do
             allow_principals: args["allow_principals"]
           }
 
+          route = if args["alias"], do: Map.put(route, :alias, args["alias"]), else: route
           Session.expose(pid, route, opts)
 
         "unexpose" ->

@@ -10,6 +10,31 @@
 {{- end }}
 {{- end }}
 {{- end }}
+{{- $routeIdFormat := $ingress.routeIdFormat | default "hex" }}
+{{- if not (has $routeIdFormat (list "hex" "words")) }}
+{{- fail "wedges.ingress.routeIdFormat must be hex or words" }}
+{{- end }}
+{{- $named := $ingress.namedRoutes | default dict }}
+{{- /* A quoted "false" is a non-empty string, and would enable the aliases. */}}
+{{- if and (hasKey $named "enabled") (not (kindIs "bool" $named.enabled)) }}
+{{- fail "wedges.ingress.namedRoutes.enabled must be a boolean" }}
+{{- end }}
+{{- if and (not $named.enabled) (or $named.claimZones $named.reservedAliases) }}
+{{- fail "wedges.ingress.namedRoutes.claimZones and reservedAliases require namedRoutes.enabled" }}
+{{- end }}
+{{- $routeStore := .Values.adapters.routeStore | default dict }}
+{{- $routeBackend := $routeStore.backend | default "runtime_derived" }}
+{{- if not (has $routeBackend (list "runtime_derived" "disk" "postgres")) }}
+{{- fail "adapters.routeStore.backend must be runtime_derived, disk or postgres" }}
+{{- end }}
+{{- if or (eq $routeIdFormat "words") $named.enabled }}
+{{- if and (or (gt (int .Values.replicaCount) 1) (include "session-mesh.distributed" .)) (ne $routeBackend "postgres") }}
+{{- fail "routeIdFormat=words and namedRoutes.enabled need adapters.routeStore.backend=postgres with more than one replica or with distribution. Without one shared store, two replicas can give one name to two owners" }}
+{{- end }}
+{{- if and (eq $routeBackend "runtime_derived") (not (and (kindIs "bool" $ingress.localDevOnly) $ingress.localDevOnly)) }}
+{{- fail "routeIdFormat=words and namedRoutes.enabled need adapters.routeStore.backend=disk or postgres outside localDevOnly. A restart would forget the retired names and the owners" }}
+{{- end }}
+{{- end }}
 {{- $upstream := $ingress.upstreamTls }}
 {{- if $upstream.enabled }}
 {{- $bundle := $upstream.caTrustBundle }}
@@ -57,6 +82,20 @@ data:
         launch_zones: {{ toJson . }}
         {{- end }}
         proxy_port: {{ $ingress.proxyPort | int }}
+        {{- /* Older images refuse a key that they do not know. */}}
+        {{- if eq $routeIdFormat "words" }}
+        route_id_format: "words"
+        {{- end }}
+        {{- if $named.enabled }}
+        named_routes:
+          enabled: true
+          {{- with $named.claimZones }}
+          claim_zones: {{ toJson . }}
+          {{- end }}
+          {{- with $named.reservedAliases }}
+          reserved_aliases: {{ toJson . }}
+          {{- end }}
+        {{- end }}
         {{- if gt (int ($ingress.callerCacheTtlMs | default 0)) 0 }}
         caller_cache_ttl_ms: {{ $ingress.callerCacheTtlMs | int }}
         {{- end }}
@@ -110,10 +149,19 @@ data:
         charge_handle_admit_zones: {{ toJson . }}
         {{- end }}
     adapters:
-      {{- range $name, $adapter := .Values.adapters }}
+      {{- range $name, $adapter := omit .Values.adapters "routeStore" }}
       {{ $name }}:
         transport: {{ $adapter.transport | quote }}
         endpoint: {{ if $adapter.endpoint }}{{ $adapter.endpoint | quote }}{{ else }}null{{ end }}
+      {{- end }}
+      {{- if eq $routeBackend "postgres" }}
+      route_store:
+        backend: "postgres"
+        dsn_env: "MESH_ROUTE_STORE_DSN"
+      {{- else if eq $routeBackend "disk" }}
+      route_store:
+        backend: "disk"
+        data_dir: "/var/lib/mesh/routes"
       {{- end }}
     limits:
       {{- range $key, $value := .Values.limits }}

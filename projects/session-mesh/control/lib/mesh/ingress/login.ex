@@ -5,7 +5,7 @@ defmodule Mesh.Ingress.Login do
   stored nonce and PKCE verifier, then issues a code for the verified principal.
   """
   use GenServer
-  alias Mesh.{Keys, Principal}
+  alias Mesh.{Keys, Principal, RouteSync}
 
   @max_ttl 30_000
   @type_header "mesh-session+jwt"
@@ -186,9 +186,28 @@ defmodule Mesh.Ingress.Login do
     end
   end
 
+  @doc """
+  Issue a one-time code. On an alias, the code and its cookie belong to the
+  binding that is live now, so a rebind ends both.
+  """
   def issue_handoff_code(%Principal{} = principal, route_id, opts \\ []) do
-    {_, code} = call(opts, {:store, :handoff, {route_id, principal}})
+    data =
+      case owner_binding(principal, route_id, opts) do
+        nil -> {route_id, principal}
+        binding -> {route_id, principal, binding}
+      end
+
+    {_, code} = call(opts, {:store, :handoff, data})
     {:ok, code}
+  end
+
+  # An alias of another tenant gives no binding. The gateway then refuses the
+  # cookie, because the live route has one.
+  defp owner_binding(%{tenant_id: tenant}, route_id, opts) do
+    case RouteSync.named_route(route_id, opts) do
+      {:ok, %{tenant_id: ^tenant} = route} -> RouteSync.owner_binding(route)
+      _ -> nil
+    end
   end
 
   # Route a take to the one ETS owner. Copying codes to multiple replicas
@@ -210,11 +229,12 @@ defmodule Mesh.Ingress.Login do
              cookie_name: String.t(),
              cookie_value: String.t(),
              set_cookie: String.t(),
-             principal: Principal.t()
+             principal: Principal.t(),
+             owner_binding: {String.t(), String.t(), non_neg_integer()} | nil
            }}
           | {:error, :invalid_code | :expired | :route_mismatch}
   def exchange_handoff_code(code, route_id, opts \\ []) do
-    with {:ok, {^route_id, principal}} <- take(:handoff, code, opts),
+    with {:ok, {^route_id, principal, binding}} <- take_handoff(code, opts),
          false <- Principal.expired?(principal) do
       config = call(opts, :config)
       embed = opts[:embed] == true
@@ -241,6 +261,15 @@ defmodule Mesh.Ingress.Login do
           do: claims,
           else: Map.put(claims, "runtime_binding", principal.runtime_binding)
 
+      claims =
+        case binding do
+          nil ->
+            claims
+
+          {_, uid, generation} ->
+            Map.merge(claims, %{"owner_actor_uid" => uid, "rebind_generation" => generation})
+        end
+
       {kid, key} = Keys.current_key(:mesh_jwt, config.keys)
       header = %{"alg" => "EdDSA", "kid" => kid, "typ" => @type_header}
       {_, token} = JOSE.JWT.sign(key, header, claims) |> JOSE.JWS.compact()
@@ -251,7 +280,15 @@ defmodule Mesh.Ingress.Login do
           else: {"__Host-mesh-session", "SameSite=Lax"}
 
       cookie = "#{name}=#{token}; Path=/; Secure; HttpOnly; #{attributes}"
-      {:ok, %{cookie_name: name, cookie_value: token, set_cookie: cookie, principal: principal}}
+
+      {:ok,
+       %{
+         cookie_name: name,
+         cookie_value: token,
+         set_cookie: cookie,
+         principal: principal,
+         owner_binding: binding
+       }}
     else
       {:ok, _} -> {:error, :route_mismatch}
       true -> {:error, :expired}
@@ -259,18 +296,39 @@ defmodule Mesh.Ingress.Login do
     end
   end
 
+  defp take_handoff(code, opts) do
+    with {:ok, {route_id, principal}} <- take(:handoff, code, opts),
+         do: {:ok, {route_id, principal, nil}}
+  end
+
   @spec verify_cookie(String.t(), String.t(), keyword()) ::
           {:ok, Principal.t()} | {:error, :invalid_cookie | :expired | :route_mismatch}
   def verify_cookie(token, route_id, opts \\ []) do
-    with {:ok, principal, ^route_id, _embed} <- authenticate_cookie(token, opts) do
-      {:ok, principal}
-    else
-      {:ok, _, _, _} -> {:error, :route_mismatch}
+    with {:ok, principal, _binding} <- verify_bound_cookie(token, route_id, opts),
+         do: {:ok, principal}
+  end
+
+  @doc """
+  Verify a cookie and return the alias binding that it belongs to, or nil. The
+  caller must compare it with `Mesh.RouteSync.owner_binding/1` of the live route.
+  """
+  def verify_bound_cookie(token, route_id, opts \\ []) do
+    case authenticate_cookie(token, opts) do
+      {:ok, principal, %{route_id: ^route_id, owner_binding: binding}} -> {:ok, principal, binding}
+      {:ok, _, _} -> {:error, :route_mismatch}
       error -> error
     end
   end
 
-  @doc "Authenticate before route lookup. The gateway must match both route and cookie mode."
+  defp claimed_binding(%{"tenant_id" => tenant, "owner_actor_uid" => uid, "rebind_generation" => n}),
+    do: {tenant, uid, n}
+
+  defp claimed_binding(_), do: nil
+
+  @doc """
+  Authenticate before route lookup. The gateway must match the route, the cookie
+  mode and, on an alias, the binding.
+  """
   def authenticate_cookie(token, opts) do
     config = call(opts, :config)
     issuer = config.issuer
@@ -288,7 +346,9 @@ defmodule Mesh.Ingress.Login do
          {:ok, principal} <- Principal.from_verified(Map.put(claims, "expires_at", exp)) do
       if Principal.expired?(principal),
         do: {:error, :expired},
-        else: {:ok, principal, route_id, embed}
+        else:
+          {:ok, principal,
+           %{route_id: route_id, embed: embed, owner_binding: claimed_binding(claims)}}
     else
       _ -> {:error, :invalid_cookie}
     end

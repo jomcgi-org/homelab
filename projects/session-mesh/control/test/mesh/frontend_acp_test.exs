@@ -8,7 +8,11 @@ defmodule Mesh.FrontendACPTest do
     %{opts: opts} = ctx = TestSupport.mesh(__MODULE__)
 
     start_supervised!(
-      {RouteSync, name: opts[:route_sync], route_table: opts[:route_table], pg: opts[:pg]}
+      {RouteSync,
+       name: opts[:route_sync],
+       route_table: opts[:route_table],
+       pg: opts[:pg],
+       named_routes: %{enabled: true}}
     )
 
     stub = start_supervised!({ProvisionerStub, name: nil, delay_ms: 40})
@@ -150,6 +154,71 @@ defmodule Mesh.FrontendACPTest do
     assert {:error, :not_found} = ACP.open_thread(ctx.a, "other", opts)
     assert {:error, :not_found} = ACP.open_thread(%{ctx.a | tenant_id: "other"}, "app", opts)
     assert ProvisionerStub.ensure_count(ctx.stub, {"t", "app"}) == 0
+  end
+
+  test "a rebind of an alias ends the threads with its previous actor only", ctx do
+    alias_of = fn uid ->
+      %{route_id: "preview", tenant_id: "t", owner_actor_uid: uid, owner_zone: "reviewer"}
+    end
+
+    {:ok, _} = RouteSync.put_named_route(alias_of.("app"), ctx.opts)
+    {:ok, other} = ACP.open_thread(ctx.a, "app", ctx.opts)
+    opts = Keyword.put(ctx.opts, :route_id, "preview")
+    assert {:ok, id} = ACP.open_thread(ctx.a, "app", opts)
+
+    # An update of the same binding changes nothing for the thread.
+    {:ok, _} = RouteSync.put_named_route(Map.put(alias_of.("app"), :activation_id, "next"), opts)
+    refute_receive {:acp_revoked, _, _}, 50
+
+    {:ok, _} = RouteSync.rebind_named_route(alias_of.("app-2"), opts)
+    assert_receive {:acp_revoked, ^id, :rebound}, 500
+    assert {:error, :not_found} = ACP.get_thread(ctx.a, id, opts)
+    assert {:error, :not_found} = ACP.open_thread(ctx.a, "app", opts)
+    assert {:ok, _} = ACP.get_thread(ctx.a, other, ctx.opts)
+  end
+
+  test "an alias that moved away and back ends the thread of the old binding", ctx do
+    alias_of = fn uid ->
+      %{route_id: "preview", tenant_id: "t", owner_actor_uid: uid, owner_zone: "reviewer"}
+    end
+
+    {:ok, _} = RouteSync.put_named_route(alias_of.("app"), ctx.opts)
+    opts = Keyword.put(ctx.opts, :route_id, "preview")
+    {:ok, id} = ACP.open_thread(ctx.a, "app", opts)
+    {:ok, %{turn_id: turn}} = ACP.send_prompt(ctx.a, id, "one", opts)
+
+    # Both notices wait, so the server sees only the last binding.
+    :ok = :sys.suspend(opts[:acp])
+    {:ok, _} = RouteSync.rebind_named_route(alias_of.("app-2"), opts)
+    {:ok, _} = RouteSync.rebind_named_route(alias_of.("app"), opts)
+    :ok = :sys.resume(opts[:acp])
+
+    assert_receive {:acp_revoked, ^id, :rebound}, 500
+    assert {:error, :not_found} = ACP.get_thread(ctx.a, id, opts)
+    assert {:error, :not_found} = ACP.deliver_reply(id, turn, "late", opts)
+    refute_receive {:acp_reply, _, _, _}, 10
+    assert {:ok, _} = ACP.open_thread(ctx.a, "app", opts)
+  end
+
+  test "a thread checks its binding also when no notice arrived", ctx do
+    alias_of = fn uid ->
+      %{route_id: "preview", tenant_id: "t", owner_actor_uid: uid, owner_zone: "reviewer"}
+    end
+
+    {:ok, _} = RouteSync.put_named_route(alias_of.("app"), ctx.opts)
+    opts = Keyword.put(ctx.opts, :route_id, "preview")
+    {:ok, id} = ACP.open_thread(ctx.a, "app", opts)
+    {:ok, %{turn_id: turn}} = ACP.send_prompt(ctx.a, id, "one", opts)
+
+    # Without subscribers, RouteSync sends no notice.
+    :sys.replace_state(opts[:route_sync], &%{&1 | subscribers: %{}})
+    {:ok, _} = RouteSync.rebind_named_route(alias_of.("app-2"), opts)
+    {:ok, _} = RouteSync.rebind_named_route(alias_of.("app"), opts)
+
+    assert {:error, :not_found} = ACP.get_thread(ctx.a, id, opts)
+    assert {:error, :not_found} = ACP.send_prompt(ctx.a, id, "two", opts)
+    assert {:error, :not_found} = ACP.deliver_reply(id, turn, "late", opts)
+    refute_receive {:acp_reply, _, _, _}, 10
   end
 
   for reason <- [:route, :principal, :tenant] do

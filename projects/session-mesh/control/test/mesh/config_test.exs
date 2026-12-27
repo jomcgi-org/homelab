@@ -154,6 +154,46 @@ defmodule Mesh.ConfigTest do
     end
   end
 
+  test "word IDs and named routes are off by default" do
+    ingress = Config.default().wedges.ingress
+    assert ingress.route_id_format == :hex
+    assert ingress.named_routes == %{enabled: false, claim_zones: [], reserved_aliases: []}
+    validate = fn ingress -> Config.validate(%{wedges: %{ingress: ingress}}) end
+
+    for format <- [:words, "words"] do
+      assert {:ok, config} = validate.(%{route_id_format: format})
+      assert config.wedges.ingress.route_id_format == :words
+      assert Config.validate(config) == {:ok, config}
+    end
+
+    named = %{enabled: true, claim_zones: ["apps", "team.a"], reserved_aliases: ["billing-ui", "x"]}
+    assert {:ok, config} = validate.(%{named_routes: named})
+    assert config.wedges.ingress.named_routes == named
+    assert {:ok, config} = validate.(%{named_routes: %{enabled: true}})
+    assert config.wedges.ingress.named_routes.claim_zones == []
+
+    for format <- [nil, "", "uuid", "WORDS", 1],
+        do: assert({:error, [_ | _]} = validate.(%{route_id_format: format}))
+
+    for bad <- [
+          %{claim_zones: ["apps"]},
+          %{reserved_aliases: ["billing-ui"]},
+          %{enabled: "yes"},
+          %{enabled: true, claim_zones: nil},
+          %{enabled: true, claim_zones: ["a b"]},
+          %{enabled: true, claim_zones: ["apps", "apps"]},
+          %{enabled: true, reserved_aliases: ["Up"]},
+          %{enabled: true, reserved_aliases: ["a.b"]},
+          %{enabled: true, reserved_aliases: ["-a"]},
+          %{enabled: true, reserved_aliases: ["a\n"]},
+          %{enabled: true, reserved_aliases: ["x", "x"]},
+          %{enabled: true, reserved_aliases: [String.duplicate("a", 64)]},
+          %{enabled: true, unknown: 1}
+        ] do
+      assert {:error, [_ | _]} = validate.(%{named_routes: bad})
+    end
+  end
+
   test "the launcher starts only with launch zones" do
     children = fn zones ->
       {:ok, config} =

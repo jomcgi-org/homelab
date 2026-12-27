@@ -6,12 +6,14 @@ defmodule Mesh.Session do
   """
   @behaviour :gen_statem
   alias Mesh.{Policy, Principal, ReplyToken, RouteSync, Runtime, SessionSup, Topic}
+  alias Mesh.Ingress.Hostname
   alias Mesh.Store.Mailbox
 
   def child_spec(arg),
     do: %{id: __MODULE__, start: {__MODULE__, :start_link, [arg]}, restart: :temporary}
 
   @max_hops 3
+  @mint_attempts 4
   @active [:attached, :parked]
 
   def start_link(opts, args) do
@@ -260,6 +262,8 @@ defmodule Mesh.Session do
     with :ok <- Mailbox.save(p.tenant_id, Principal.actor_uid(p), saved, server: data.mailbox) do
       {:ok, %{data | revision: data.revision + 1}}
     end
+  catch
+    :exit, _ -> {:error, :unavailable}
   end
 
   # Stop on an ambiguous write. The next attachment reads the committed
@@ -805,19 +809,19 @@ defmodule Mesh.Session do
   end
 
   defp dispatch({:expose, route}, from, data) do
-    id = Mesh.Ingress.Hostname.mint_route_id()
-    route =
-      Map.merge(%{allow_principals: nil, allow_groups: nil, allow_zones: nil}, route)
-      |> Map.put(:route_id, id)
+    route = Map.merge(%{allow_principals: nil, allow_groups: nil, allow_zones: nil}, route)
 
-    with :ok <- sync_route(data, {:publish, route}) do
+    with {:ok, %{route_id: id} = route, undo} <- publish(route, data) do
       case persist(put_in(data.routes[id], route)) do
         {:ok, next} ->
-          join(data, [{:route, data.principal.tenant_id, id}])
+          # A second join would leave the group with a member after one leave.
+          unless Map.has_key?(data.routes, id),
+            do: join(data, [{:route, data.principal.tenant_id, id}])
+
           respond(from, {:ok, route}, next)
 
         {:error, _} ->
-          sync_route(data, {:revoke, id})
+          undo_publish(undo, data)
           unavailable(from)
       end
     else
@@ -841,8 +845,9 @@ defmodule Mesh.Session do
   defp dispatch({:route, id, caller}, from, data) do
     with {:ok, route} <- Map.fetch(data.routes, id),
          :ok <- authorize(caller, data.principal, :route, data.opts),
-         true <- audience?(caller, route) do
-      respond(from, {:ok, route})
+         {:ok, effective} <- effective_route(data, route),
+         true <- audience?(caller, effective) do
+      respond(from, {:ok, effective})
     else
       _ -> respond(from, {:error, :not_found})
     end
@@ -895,6 +900,165 @@ defmodule Mesh.Session do
 
   defp dispatch(_, from, _), do: respond(from, {:error, :not_found})
 
+  defp publish(%{alias: name} = route, data) when not is_nil(name) do
+    ingress = data.opts[:config].wedges.ingress
+    named = ingress.named_routes
+    p = data.principal
+
+    cond do
+      not named.enabled ->
+        {:error, :forbidden}
+
+      p.zone not in named.claim_zones and not Policy.tenant_admin?(p, p.tenant_id, data.opts) ->
+        {:error, :forbidden}
+
+      not Hostname.valid_alias?(name, Hostname.reserved_aliases(ingress)) ->
+        {:error, :invalid_params}
+
+      true ->
+        route = Map.put(route, :route_id, name)
+
+        with {:ok, published, previous} <- sync_route(data, {:publish, route}) do
+          # The generation fences a late unexpose against a rebind.
+          {:ok, Map.put(route, :rebind_generation, published.rebind_generation),
+           {published, previous}}
+        end
+    end
+  end
+
+  defp publish(route, data), do: publish_minted(Map.delete(route, :alias), data, @mint_attempts)
+
+  # A word ID can lose a race with another writer. The route table has the
+  # final word, so mint again when it refuses the ID.
+  defp publish_minted(route, data, attempts) do
+    route = Map.put(route, :route_id, mint(data))
+
+    case sync_route(data, {:publish, route}) do
+      {:ok, published, _previous} -> {:ok, route, {published, nil}}
+      {:error, :route_id_reused} when attempts > 1 -> publish_minted(route, data, attempts - 1)
+      error -> error
+    end
+  end
+
+  defp mint(data) do
+    ingress = data.opts[:config].wedges.ingress
+    tenant = data.principal.tenant_id
+    table = data.opts[:route_table] || :mesh_route_sync
+
+    taken? = fn id ->
+      Map.has_key?(data.routes, id) or RouteSync.route_id_taken?(id, route_table: table) or
+        :pg.get_members(scope(data), {:route, tenant, id}) != []
+    end
+
+    Hostname.mint_route_id(ingress.route_id_format,
+      shard: data.opts[:shard] || "a",
+      taken?: taken?,
+      reserved_aliases: Hostname.reserved_aliases(ingress)
+    )
+  end
+
+  # An admin can narrow the audience or move an alias while this session still
+  # remembers its claim. Check ownership, generation and audience against the
+  # live grant so narrowed permissions take effect immediately.
+  defp effective_route(_data, %{alias: nil} = route), do: {:ok, route}
+
+  defp effective_route(data, %{alias: _} = route) do
+    with %{rebind_generation: generation} = live <- live_alias(data, route.route_id),
+         true <- generation == Map.get(route, :rebind_generation, generation) do
+      {:ok,
+       Map.merge(
+         route,
+         Map.take(live, [:allow_principals, :allow_groups, :allow_zones, :route_epoch])
+       )}
+    else
+      _ -> :error
+    end
+  end
+
+  defp effective_route(_data, route), do: {:ok, route}
+
+  # The live grant of an alias, if this actor has it.
+  defp live_alias(data, id) do
+    uid = Principal.actor_uid(data.principal)
+
+    case RouteSync.lookup_route(id, route_opts(data)) do
+      {:ok, %{route_kind: :named, owner_actor_uid: ^uid} = route} -> route
+      _ -> nil
+    end
+  end
+
+  defp route_opts(data) do
+    [
+      tenant_id: data.principal.tenant_id,
+      route_sync: data.opts[:route_sync] || RouteSync,
+      route_table: data.opts[:route_table] || :mesh_route_sync
+    ]
+  end
+
+  # The caller got an error, so the new audience must not stay live. The fences
+  # keep a rebind by an admin out of this. A revocation retires an alias, so an
+  # update first tries to bring the previous grant back.
+  defp undo_publish({nil, _}, _), do: :ok
+
+  defp undo_publish({published, previous}, data) do
+    opts = route_opts(data)
+    generation = published.rebind_generation
+
+    restored =
+      with %{rebind_generation: ^generation} <- previous,
+           grant = %{previous | route_epoch: published.route_epoch + 1},
+           expected = [expected_rebind_generation: generation],
+           {:ok, _} <- RouteSync.put_named_route(grant, expected ++ opts) do
+        :ok
+      else
+        _ -> :revoke
+      end
+
+    case restored do
+      :ok -> :ok
+      :revoke -> revoke_published(published, opts, 2)
+    end
+  catch
+    :exit, _ -> revoke_published(published, route_opts(data), 1)
+  end
+
+  defp revoke_published(published, opts, attempts) do
+    result =
+      try do
+        RouteSync.revoke_route(published.tenant_id, published.route_id, fences(published) ++ opts)
+      catch
+        :exit, _ -> {:error, :unavailable}
+      end
+
+    case result do
+      {:ok, _} ->
+        :ok
+
+      {:error, reason} when reason in [:not_found, :revoked, :stale_route_epoch] ->
+        :ok
+
+      _ when attempts > 1 ->
+        revoke_published(published, opts, attempts - 1)
+
+      error ->
+        :telemetry.execute([:mesh, :session, :expose_rollback_failed], %{count: 1}, %{
+          tenant_id: published.tenant_id,
+          route_id: published.route_id,
+          reason: error
+        })
+
+        error
+    end
+  end
+
+  defp fences(route) do
+    [
+      expected_owner_uid: route.owner_actor_uid,
+      expected_rebind_generation: route.rebind_generation,
+      route_kind: route.route_kind
+    ]
+  end
+
   defp sync_route(data, operation) do
     opts = data.opts
     server = opts[:route_sync] || RouteSync
@@ -932,7 +1096,9 @@ defmodule Mesh.Session do
     if Map.has_key?(data.routes, id), do: :ok, else: {:error, :not_found}
   end
 
-  defp local_route(_, {:publish, _}), do: :ok
+  # Only the route table can tell that an alias has one owner.
+  defp local_route(_, {:publish, %{alias: _}}), do: {:error, :unavailable}
+  defp local_route(_, {:publish, _}), do: {:ok, nil, nil}
 
   defp bound?(%{runtime_binding: %{actor_uid: uid, activation_id: activation}}),
     do: Enum.all?([uid, activation], &(is_binary(&1) and String.trim(&1) != ""))
@@ -957,30 +1123,47 @@ defmodule Mesh.Session do
       allow_zones: route.allow_zones
     }
 
-    with {:ok, _} <- RouteSync.put_route(grant, route_sync: server), do: :ok
+    if route[:alias] do
+      RouteSync.put_named_route(grant, return_previous: true, route_sync: server)
+    else
+      with {:ok, published} <- RouteSync.put_route(grant, route_sync: server),
+           do: {:ok, published, nil}
+    end
   end
 
   defp sync_route(data, {:revoke, id}, server) do
     p = data.principal
     tenant = p.tenant_id
     uid = Principal.actor_uid(p)
-    opts = [
-      tenant_id: tenant,
-      route_sync: server,
-      route_table: data.opts[:route_table] || :mesh_route_sync
-    ]
+    opts = Keyword.put(route_opts(data), :route_sync, server)
+    claim = data.routes[id]
 
     # The grant outlives the process that published it. A reattached actor may
     # have no local route entry and a different activation.
     with true <- bound?(p),
          ^server <- :ets.info(opts[:route_table], :owner),
-         {:ok, %{tenant_id: ^tenant, owner_actor_uid: ^uid}} <- RouteSync.lookup_route(id, opts) do
-      commit_revocation(tenant, id, opts)
+         {:ok, %{tenant_id: ^tenant, owner_actor_uid: ^uid} = route} <-
+           RouteSync.lookup_route(id, opts) do
+      # A rebind can win the race with this call. Name the binding to retire.
+      generation = Map.get(claim || %{}, :rebind_generation, route.rebind_generation)
+      expected = fences(%{route | rebind_generation: generation})
+      commit_revocation(tenant, id, expected ++ opts)
     else
       :undefined -> {:error, :unavailable}
       other when is_pid(other) -> {:error, :unavailable}
       {:error, :revoked} ->
-        with :ok <- local_route(data, {:revoke, id}), do: commit_revocation(tenant, id, opts)
+        with :ok <- local_route(data, {:revoke, id}) do
+          expected =
+            if claim[:alias],
+              do: [
+                expected_owner_uid: uid,
+                expected_rebind_generation: Map.get(claim, :rebind_generation, 0),
+                route_kind: :named
+              ],
+              else: []
+
+          commit_revocation(tenant, id, expected ++ opts)
+        end
 
       {:error, :unavailable} = error -> error
       _ -> {:error, :not_found}
@@ -992,6 +1175,7 @@ defmodule Mesh.Session do
          {:error, :revoked} <- RouteSync.lookup_route(id, opts) do
       :ok
     else
+      {:error, reason} = error when reason in [:not_found, :stale_route_epoch] -> error
       _ -> {:error, :unavailable}
     end
   end

@@ -125,6 +125,7 @@ defmodule Mesh.Frontend.Room do
       owner_uid: Principal.actor_uid(owner),
       zone: opts[:target_zone] || owner.zone,
       route_id: opts[:route_id],
+      owner_binding: nil,
       viewers: %{},
       routes: state.routes,
       policy: state.policy
@@ -144,7 +145,7 @@ defmodule Mesh.Frontend.Room do
 
       true ->
         store(state, room)
-        {:reply, {:ok, Map.drop(room, [:routes, :policy, :viewers])}, state}
+        {:reply, {:ok, Map.drop(room, [:routes, :policy, :viewers, :owner_binding])}, state}
     end
   end
 
@@ -207,7 +208,7 @@ defmodule Mesh.Frontend.Room do
     case RouteSync.lookup_route(room.route_id, room.routes) do
       {:ok, route}
       when route.tenant_id == room.tenant_id and route.owner_actor_uid == room.owner_uid ->
-        %{room | zone: route.owner_zone || room.zone}
+        %{room | zone: route.owner_zone || room.zone, owner_binding: RouteSync.owner_binding(route)}
 
       {:error, :not_found} ->
         room
@@ -218,7 +219,26 @@ defmodule Mesh.Frontend.Room do
   end
 
   defp revoked?(room, uid),
-    do: RouteSync.revoked?(room.tenant_id, room.route_id, uid, room.routes)
+    do: RouteSync.revoked?(room.tenant_id, room.route_id, uid, room.routes) or not bound?(room)
+
+  # An alias can move to another actor and back before this server handles the
+  # notice, so compare the generation as well as the owner. Each delivery calls
+  # this, because a broadcast runs outside the server.
+  defp bound?(%{route_id: nil}), do: true
+
+  defp bound?(room) do
+    case RouteSync.lookup_route(room.route_id, room.routes) do
+      {:ok, route} ->
+        route.tenant_id == room.tenant_id and route.owner_actor_uid == room.owner_uid and
+          RouteSync.owner_binding(route) == room.owner_binding
+
+      {:error, :not_found} ->
+        is_nil(room.owner_binding) and not RouteSync.route_retired?(room.route_id, room.routes)
+
+      _ ->
+        false
+    end
+  end
 
   defp allowed?(room, viewer) do
     Policy.authorize(viewer, room, :discover, room.policy) == :allow and
@@ -240,7 +260,20 @@ defmodule Mesh.Frontend.Room do
   end
 
   def handle_info({:mesh_route_update, _}, state), do: {:noreply, state}
-  def handle_info({:mesh_route_changed, _}, state), do: {:noreply, state}
+
+  # A room stays with its owner, so it ends with the binding (MESH-8).
+  def handle_info({:mesh_route_changed, id}, state) do
+    live = match?({:ok, _}, RouteSync.lookup_route(id, state.routes))
+    reason = if live, do: :rebound, else: :lease_expired
+
+    state =
+      for {_, room} <- :ets.tab2list(state.table),
+          room.route_id == id and not bound?(room),
+          reduce: state,
+          do: (state -> evict(state, room, reason, :all))
+
+    {:noreply, state}
+  end
 
   def handle_info({:mesh_tombstone, deny}, state) do
     state =

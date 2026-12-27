@@ -5,6 +5,7 @@ defmodule Mesh.Ingress.WakeGate do
   """
   use GenServer
   alias Mesh.Ingress.{Browser, Headers, Login}
+  alias Mesh.RouteSync
 
   @robots {"x-robots-tag", "noindex"}
   @html [{"content-type", "text/html; charset=utf-8"}, @robots]
@@ -60,7 +61,7 @@ defmodule Mesh.Ingress.WakeGate do
   def handle_parked(method, headers, route, principal, wake_fn, opts \\ []) do
     with :ok <- check_handoff(method, opts[:handed_off]) do
       if Browser.wake_click_required?(headers) and
-           not Login.wake_click_confirmed?(route.route_id, principal.actor_id, opts) do
+           not Login.wake_click_confirmed?(RouteSync.binding_id(route), principal.actor_id, opts) do
         {:respond, 200, @html, @click}
       else
         actor = {principal.tenant_id, principal.actor_id}
