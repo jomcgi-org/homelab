@@ -478,7 +478,11 @@ func (d *deps) adminMux(cfg config.Config, metricsHandler http.Handler) *http.Se
 	mux.Handle("/github/connector-token", d.reviewer.Require(cfg.TokenReview.ConnectorSubjects, connector))
 	// Both dispatchers pause work until the shared grant reads usable.
 	quotaSubjects := append(append([]string(nil), cfg.TokenReview.ConnectorSubjects...), cfg.TokenReview.ReviewerSubjects...)
-	mux.Handle("GET /claude/quota", d.reviewer.Require(quotaSubjects, relay.ClaudeQuotaHandler(d.relay.Quota)))
+	claude := d.claude
+	if claude == nil {
+		claude = &relay.Claude{Quota: d.relay.Quota}
+	}
+	mux.Handle("GET /claude/quota", d.reviewer.Require(quotaSubjects, claude.QuotaHandler()))
 	mux.Handle("GET /codex/quota", d.reviewer.Require(quotaSubjects, d.relay.QuotaHandler()))
 	mux.Handle("/runs/reviewer", d.reviewer.Require(cfg.TokenReview.ReviewerSubjects, d.runStore.ReviewerHandler(cfg.ReviewBindings)))
 	mux.Handle(provenance.BindReviewerTaskPath, d.reviewer.Require(cfg.TokenReview.ReviewerSubjects, d.runStore.ReviewerTaskHandler(cfg.ReviewBindings, true)))

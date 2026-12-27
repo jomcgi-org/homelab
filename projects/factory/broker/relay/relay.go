@@ -865,6 +865,9 @@ type QuotaStatus struct {
 	// ReceivedAt is when the broker received the reading, empty before
 	// the first one.
 	ReceivedAt string `json:"received_at,omitempty"`
+	// ShedUntil is when a Claude call of the atespace in the query is next
+	// worth a try. It is empty when that is now (HOME-2778).
+	ShedUntil string `json:"shed_until,omitempty"`
 }
 
 // QuotaHandler serves QuotaStatus. It reads the stored reading only: it
@@ -875,55 +878,53 @@ func (rl *Relay) QuotaHandler() http.Handler {
 	})
 }
 
-func ClaudeQuotaHandler(store *quota.Store) http.Handler {
-	return quotaHandler(func() quota.View {
-		if store == nil {
-			return quota.View{}
-		}
-		return store.GetGrant(ClaudeQuotaProvider)
+func quotaHandler(read func() quota.View) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeQuotaStatus(w, quotaStatus(read()))
 	})
 }
 
-func quotaHandler(read func() quota.View) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		view := read()
-		until := quotaReset(view)
-		var out QuotaStatus
-		if view.Observed && view.Status == "warning" {
-			out.Warning = true
-		}
-		if view.Observed {
-			maxPct := -1
-			for _, win := range view.Windows {
-				if win.Expired {
-					continue
-				}
-				pct := int(win.UsedPercent)
-				if pct > maxPct {
-					maxPct = pct
-				}
+func writeQuotaStatus(w http.ResponseWriter, out QuotaStatus) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func quotaStatus(view quota.View) QuotaStatus {
+	until := quotaReset(view)
+	var out QuotaStatus
+	if view.Observed && view.Status == "warning" {
+		out.Warning = true
+	}
+	if view.Observed {
+		maxPct := -1
+		for _, win := range view.Windows {
+			if win.Expired {
+				continue
 			}
-			if maxPct >= 0 {
-				out.MaxUsedPercent = &maxPct
-			}
-		}
-		if view.Provider == ClaudeQuotaProvider && view.Observed && view.Status == "rejected" {
-			out.Exhausted = len(view.Windows) == 0
-			// Claude records one unified window. Preserve its elapsed reset so
-			// dispatch can retry without waiting for another upstream response.
-			if len(view.Windows) == 1 && view.Windows[0].Expired {
-				out.ResetsAt = view.Windows[0].ResetsAt
+			pct := int(win.UsedPercent)
+			if pct > maxPct {
+				maxPct = pct
 			}
 		}
-		if !until.IsZero() {
-			out.Exhausted, out.ResetsAt = true, until.UTC().Format(time.RFC3339)
+		if maxPct >= 0 {
+			out.MaxUsedPercent = &maxPct
 		}
-		if view.Observed && !view.ReceivedAt.IsZero() {
-			out.ReceivedAt = view.ReceivedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if view.Provider == ClaudeQuotaProvider && view.Observed && view.Status == "rejected" {
+		out.Exhausted = len(view.Windows) == 0
+		// Claude records one unified window. Preserve its elapsed reset so
+		// dispatch can retry without waiting for another upstream response.
+		if len(view.Windows) == 1 && view.Windows[0].Expired {
+			out.ResetsAt = view.Windows[0].ResetsAt
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(out)
-	})
+	}
+	if !until.IsZero() {
+		out.Exhausted, out.ResetsAt = true, until.UTC().Format(time.RFC3339)
+	}
+	if view.Observed && !view.ReceivedAt.IsZero() {
+		out.ReceivedAt = view.ReceivedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return out
 }
 
 // probe reports whether a request may pass a block whose reading, or last

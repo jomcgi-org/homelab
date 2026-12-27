@@ -497,6 +497,7 @@ type brokerQuotaStatus struct {
 	MaxUsedPercent *int   `json:"max_used_percent,omitempty"`
 	ResetsAt       string `json:"resets_at,omitempty"`
 	ReceivedAt     string `json:"received_at,omitempty"`
+	ShedUntil      string `json:"shed_until,omitempty"`
 }
 
 // liveBrokerQuotaClient reads factory-broker's read-only /codex/quota and
@@ -575,6 +576,26 @@ func (q *liveBrokerQuotaClient) AllowClaude(ctx context.Context, shedOnWarning b
 		return false, "claude_quota_warning"
 	}
 	return true, ""
+}
+
+var _ review.ClaudeQuota = (*liveBrokerQuotaClient)(nil)
+
+// ClaudeShedUntil asks the broker when a Claude call from atespace is next worth
+// a try. An answer that does not come stops no review.
+func (q *liveBrokerQuotaClient) ClaudeShedUntil(ctx context.Context, atespace string) time.Time {
+	st, ok := q.fetch(ctx, "/claude/quota?atespace="+url.QueryEscape(atespace))
+	if !ok {
+		slog.WarnContext(ctx, "factory-broker gave no Claude quota, so the review goes on", "atespace", atespace)
+		return time.Time{}
+	}
+	if st.ShedUntil == "" {
+		return time.Time{}
+	}
+	until, err := time.Parse(time.RFC3339, st.ShedUntil)
+	if err != nil {
+		slog.WarnContext(ctx, "factory-broker gave a shed_until that is no time", "error", err)
+	}
+	return until
 }
 
 type liveItsaplanReconciler struct {

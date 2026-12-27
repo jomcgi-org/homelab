@@ -172,6 +172,7 @@ type Config struct {
 	ModelVerifierURL      string   `yaml:"modelVerifierUrl"`
 	ReviewShadowMode      bool     `yaml:"reviewShadowMode"`
 	ReviewCheckName       string   `yaml:"reviewCheckName"`
+	ReviewQuotaPause      bool     `yaml:"reviewQuotaPauseEnabled"`
 	ReviewerTemplate      string   `yaml:"reviewerTemplate"`
 	ReviewerAtespace      string   `yaml:"reviewerAtespace"`
 	ReviewerPool          string   `yaml:"reviewerPool"`

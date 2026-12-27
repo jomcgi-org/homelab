@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 )
@@ -45,6 +46,12 @@ type ArtifactsStore interface {
 	FetchCandidate(ctx context.Context, basisHash string) (*CandidateReview, bool, error)
 	SaveCandidate(ctx context.Context, cand CandidateReview) error
 	RecordShadowDiff(ctx context.Context, rec ShadowDiffRecord) (string, error)
+}
+
+// ClaudeQuota says until when factory-broker or the provider refuses the Claude
+// calls of an atespace. Zero: a turn can start now, or nobody knows.
+type ClaudeQuota interface {
+	ClaudeShedUntil(ctx context.Context, atespace string) time.Time
 }
 
 // ModelVerifier calls the loopback model-verifier sidecar to corroborate

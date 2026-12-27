@@ -718,3 +718,34 @@ func TestLiveIntsecTrackerAndSessionMergeFactoryOwnership(t *testing.T) {
 		t.Fatalf("PR #502 IsFactoryOwnedPR = (%v, %v), want false", owned, err)
 	}
 }
+
+func TestClaudeShedUntil(t *testing.T) {
+	tokFile := filepath.Join(t.TempDir(), "broker-token")
+	if err := os.WriteFile(tokFile, []byte("broker-tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Date(2026, 12, 27, 10, 30, 0, 5, time.UTC)
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		want       time.Time
+	}{
+		{"the broker sheds the atespace", `{"warning":true,"shed_until":"2026-12-27T10:30:00.000000005Z"}`, 200, until},
+		{"a probe is due", `{"warning":true}`, 200, time.Time{}},
+		{"the broker is down", ``, 503, time.Time{}},
+		{"the time is bad", `{"shed_until":"soon"}`, 200, time.Time{}},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer broker-tok" || r.URL.Path != "/claude/quota" || r.URL.Query().Get("atespace") != "factory-r-homelab-review" {
+				t.Errorf("%s: unexpected request %s", tc.name, r.URL)
+			}
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		quota := &liveBrokerQuotaClient{BaseURL: srv.URL, TokenFile: tokFile}
+		if got := quota.ClaudeShedUntil(context.Background(), "factory-r-homelab-review"); !got.Equal(tc.want) {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+		srv.Close()
+	}
+}

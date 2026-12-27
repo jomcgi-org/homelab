@@ -466,7 +466,8 @@ func (c *Claude) forward(r *http.Request, body []byte, token string) (*http.Resp
 
 // shed refuses a call that a quota warning keeps from the provider.
 func (c *Claude) shed(w http.ResponseWriter, r *http.Request, atespace string, claim bool) (outcome, bool) {
-	until, shed := c.warningShed(c.now(), atespace, claim)
+	now := c.now()
+	until, shed := c.warningShed(now, atespace, c.quotaView(now), claim)
 	if !shed {
 		return outcome{}, false
 	}
@@ -478,13 +479,21 @@ func (c *Claude) shed(w http.ResponseWriter, r *http.Request, atespace string, c
 	return writeError(w, http.StatusTooManyRequests, ErrClaudeQuotaWarning, "quota_shed", extra), true
 }
 
-// warningShed lets one request per QuotaProbeInterval pass a warning. A
-// request passes a due probe without claim, and takes it with claim.
-func (c *Claude) warningShed(now time.Time, atespace string, claim bool) (time.Time, bool) {
-	if c.Quota == nil || len(c.ShedOnWarningAtespaces) == 0 || !slices.Contains(c.ShedOnWarningAtespaces, atespace) {
+// quotaView is the stored reading of the Claude grant. A decision about a call
+// reads it once: a refresh can come between two reads.
+func (c *Claude) quotaView(now time.Time) quota.View {
+	if c.Quota == nil {
+		return quota.View{}
+	}
+	return c.Quota.GetGrantAt(ClaudeQuotaProvider, now.UTC())
+}
+
+// warningShed lets one request per QuotaProbeInterval pass the warning in view.
+// A request passes a due probe without claim, and takes it with claim.
+func (c *Claude) warningShed(now time.Time, atespace string, view quota.View, claim bool) (time.Time, bool) {
+	if !slices.Contains(c.ShedOnWarningAtespaces, atespace) {
 		return time.Time{}, false
 	}
-	view := c.Quota.GetGrantAt(ClaudeQuotaProvider, now.UTC())
 	if !view.Observed || view.Status != "warning" {
 		return time.Time{}, false
 	}
@@ -502,19 +511,60 @@ func (c *Claude) warningShed(now time.Time, atespace string, claim bool) (time.T
 }
 
 func (c *Claude) probe(now, observed time.Time, claim bool) bool {
+	last := c.lastProbe.Load()
+	if now.Before(c.probeDue(last, observed)) {
+		return false
+	}
+	return !claim || c.lastProbe.CompareAndSwap(last, now.UnixNano())
+}
+
+// probeDue is one QuotaProbeInterval after the last probe or reading.
+func (c *Claude) probeDue(last int64, observed time.Time) time.Time {
 	interval := c.QuotaProbeInterval
 	if interval <= 0 {
 		interval = DefaultQuotaProbeInterval
 	}
-	last := c.lastProbe.Load()
 	since := observed
 	if last != 0 && time.Unix(0, last).After(since) {
 		since = time.Unix(0, last)
 	}
-	if now.Sub(since) < interval {
-		return false
+	return since.Add(interval)
+}
+
+// shedUntil is when view makes a call from atespace next worth a try, or zero
+// when that is now. A warning sheds the call here until the next probe is due. After a
+// rejection the provider refuses it until the reset. A rejection without a reset
+// clears only when a call passes, so that one also gets a try each interval.
+func (c *Claude) shedUntil(now time.Time, atespace string, view quota.View) time.Time {
+	until := quotaReset(view)
+	if reset, shed := c.warningShed(now, atespace, view, false); shed {
+		until = c.probeDue(c.lastProbe.Load(), view.ReceivedAt)
+		if !reset.IsZero() && reset.Before(until) {
+			until = reset
+		}
+	} else if view.Observed && view.Status == "rejected" && len(view.Windows) == 0 {
+		until = c.probeDue(c.lastProbe.Load(), view.ReceivedAt)
 	}
-	return !claim || c.lastProbe.CompareAndSwap(last, now.UnixNano())
+	if !until.After(now) {
+		return time.Time{}
+	}
+	return until
+}
+
+// QuotaHandler serves QuotaStatus. ShedUntil is about the atespace that the
+// query names. A read claims no probe.
+func (c *Claude) QuotaHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		now := c.now()
+		view := c.quotaView(now)
+		out := quotaStatus(view)
+		if atespace := r.URL.Query().Get("atespace"); atespace != "" {
+			if until := c.shedUntil(now, atespace, view); !until.IsZero() {
+				out.ShedUntil = until.UTC().Format(time.RFC3339Nano)
+			}
+		}
+		writeQuotaStatus(w, out)
+	})
 }
 
 func (c *Claude) recordQuota(ctx context.Context, resp *http.Response, now time.Time) {

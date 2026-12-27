@@ -105,6 +105,9 @@ type PRReviewInput struct {
 	RejectedReviewID string `json:"rejected_review_id,omitempty"`
 	// NoReport counts the turns without a report.
 	NoReport NoReport `json:"no_report,omitzero"`
+	// QuotaRetryAt is when the run looks again for the Claude quota that a turn
+	// needs. Zero: no turn waits for it.
+	QuotaRetryAt time.Time `json:"quota_retry_at,omitzero"`
 }
 
 // ReviewTurn is a committed turn of the reviewer's model.
@@ -125,6 +128,9 @@ type NoReport struct {
 	Turns   int       `json:"turns"`
 	Reason  string    `json:"reason"`
 	RetryAt time.Time `json:"retry_at,omitzero"` // zero when the next turn may start
+	// Refused: the last turn ended because a call got no Claude quota. It does not
+	// count when the run now waits for that quota.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // reviewInput names what the model reviews.
@@ -196,6 +202,7 @@ func runPRReviewLegacy(ctx workflow.Context, in PRReviewInput) (PRReviewResult, 
 type reviewTurnOutcome struct {
 	turn           ReviewTurn
 	superseded     bool
+	noQuota        bool // the provider took no call when the turn got its slot
 	currentHeadSHA string
 	noReport       bool // the model started, and no bundle came
 	err            error
@@ -226,9 +233,16 @@ type roundEnd int
 const (
 	roundDone     roundEnd = iota // the next signal, or the next try of a turn
 	roundClosed                   // the end of the run
-	roundStale                    // a new round, because the PR changed
+	roundStale                    // a new round, because the PR or the quota changed
 	roundRejected                 // a new round, because the review is no good
 )
+
+// waitsForQuota says if a turn must wait until retryAt for quota. A history of an
+// older worker can have a retryAt that its run did not follow. The version is
+// read only then, so that a run that was open at the rollout also waits.
+func waitsForQuota(ctx workflow.Context, retryAt time.Time) bool {
+	return !retryAt.IsZero() && workflow.GetVersion(ctx, "pr-review-quota-wait", workflow.DefaultVersion, 1) >= 1
+}
 
 // roundPause is the wait after a number of unfinished rounds in a row.
 func roundPause(unfinished int) time.Duration {
@@ -404,6 +418,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		state.NoReport.Reason = noReportReason(err)
 		failed := turn.Outcome == "failed" || turn.Outcome == "" && !temporal.IsTimeoutError(err)
 		state.NoReport.RetryAt = workflow.Now(ctx).Add(reviewRetryWait(state.NoReport.Turns, failed))
+		state.NoReport.Refused = review.QuotaRefused(err)
 		state.Turn = nil
 	}
 
@@ -481,13 +496,15 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			}
 		}
 
-		if outcome.err == nil && !outcome.superseded {
+		if outcome.err == nil && !outcome.superseded && !outcome.noQuota {
 			state.Turn = &outcome.turn
 		}
 		switch {
 		case superseded || outcome.superseded:
 			toHead(outcome.currentHeadSHA)
 			return roundStale, nil
+		case outcome.noQuota:
+			return roundStale, nil // the next read of the PR says until when to wait
 		case outcome.noReport:
 			noReport(outcome.turn, outcome.err)
 			return roundRejected, nil
@@ -499,6 +516,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 	// is an outage: the PR needs the same round again.
 	round := func() (roundEnd, error) {
 		state.ReviewRounds++
+		state.QuotaRetryAt = time.Time{}
 		roundNum := state.ReviewRounds
 		turnID := fmt.Sprintf("pr-review-%s-%s-%d-r%d", state.Owner, state.Repo, state.PRNumber, roundNum)
 		if runScopedV1 {
@@ -589,6 +607,12 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 				}
 				passes = pub.Verdict == ""
 			}
+			noQuota := waitsForQuota(ctx, prep.QuotaRetryAt)
+			if noQuota && state.NoReport.Refused {
+				state.NoReport.Turns--
+				state.NoReport.RetryAt = time.Time{}
+			}
+			state.NoReport.Refused = false
 			switch waits := !state.NoReport.RetryAt.IsZero(); {
 			case hasTurn:
 			case waits && state.NoReport.Turns < maxReviewTries:
@@ -596,6 +620,9 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 				return roundDone, nil
 			case waits:
 				verify.NoReport, verify.NextTurnAt = state.NoReport.Reason, state.NoReport.RetryAt
+			case noQuota:
+				state.QuotaRetryAt, state.ReadAt = prep.QuotaRetryAt, prep.UpdatedAt
+				return roundDone, nil
 			default:
 				if end, err := runTurn(turnID, roundNum, prep, passes); err != nil || end != roundDone {
 					return end, err
@@ -691,6 +718,9 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			state.NoReport.RetryAt = time.Time{}
 			state.Dirty = true
 		}
+		if retryAt := state.QuotaRetryAt; !retryAt.IsZero() && !workflow.Now(ctx).Before(retryAt) {
+			state.Dirty = true
+		}
 
 		if state.Dirty {
 			newHead = false
@@ -715,7 +745,8 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			continue
 		}
 
-		// 2. Wait for the next PR signal, the next try of a turn or the idle timeout.
+		// 2. Wait for the next PR signal, the next try of a turn, the quota or the
+		// idle timeout.
 		wait := DefaultPRReviewIdleTimeout
 		if state.IdleTimeoutSeconds > 0 {
 			wait = time.Duration(state.IdleTimeoutSeconds) * time.Second
@@ -723,10 +754,13 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		if retryAt := state.NoReport.RetryAt; !retryAt.IsZero() {
 			wait = min(wait, retryAt.Sub(workflow.Now(ctx)))
 		}
+		if retryAt := state.QuotaRetryAt; !retryAt.IsZero() {
+			wait = min(wait, retryAt.Sub(workflow.Now(ctx)))
+		}
 		if !waitForSignal(wait) {
 			for drainSignals() {
 			}
-			if !state.Dirty && state.NoReport.RetryAt.IsZero() {
+			if !state.Dirty && state.NoReport.RetryAt.IsZero() && state.QuotaRetryAt.IsZero() {
 				return result("idle"), nil
 			}
 		}
@@ -904,12 +938,17 @@ func executeReviewTurn(
 		Binding:             state.Binding,
 		ReviewerRole:        "reviewer",
 		ReviewerModel:       reviewerModel,
+		ReviewerCLI:         cli,
+		ReviewerAtespace:    atespace,
 		InvariantBaseDigest: prep.InvariantBaseDigest,
 	}).Get(ctx, &staged); err != nil {
 		return reviewTurnOutcome{err: err}
 	}
 	if staged.Superseded {
 		return reviewTurnOutcome{superseded: true, currentHeadSHA: staged.HeadSHA}
+	}
+	if waitsForQuota(ctx, staged.QuotaRetryAt) {
+		return reviewTurnOutcome{noQuota: true}
 	}
 	turn := ReviewTurn{
 		TurnID:              turnID,

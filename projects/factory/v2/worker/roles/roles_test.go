@@ -82,6 +82,7 @@ reviewBrokerTokenFile: /var/run/secrets/review-broker/token
 githubApiBaseUrl: https://api.github.com
 modelVerifierUrl: http://127.0.0.1:8085/verify
 reviewShadowMode: true
+reviewQuotaPauseEnabled: true
 reviewCheckName: factory review
 reviewerTemplate: reviewer-v2
 reviewerAtespace: factory-r-homelab
@@ -115,7 +116,7 @@ requiredChecks:
 	if cfg.TaskQueue != "review-apply" || cfg.Namespace != roles.NamespaceFactory {
 		t.Fatalf("unexpected defaults: ns=%q tq=%q", cfg.Namespace, cfg.TaskQueue)
 	}
-	if !cfg.ReviewShadowMode || !cfg.AuthorApproved || cfg.ModelVerifierURL != "http://127.0.0.1:8085/verify" {
+	if !cfg.ReviewShadowMode || !cfg.ReviewQuotaPause || !cfg.AuthorApproved || cfg.ModelVerifierURL != "http://127.0.0.1:8085/verify" {
 		t.Fatalf("review config fields not parsed: %+v", cfg)
 	}
 	if cfg.SemgrepAppID != 12345 || len(cfg.HumanApprovers) != 1 || len(cfg.RequiredChecks) != 1 {

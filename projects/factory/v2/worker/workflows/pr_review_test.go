@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/workflow"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
@@ -265,5 +267,34 @@ func TestPRReviewPublishesOnTheLastMergeGroups(t *testing.T) {
 	want := []string{"", "g1", "g2 g1", "g3 g1 g2", "g2 g1 g3", "g4 g1 g3 g2", "g5 g1 g3 g2 g4", "g6 g3 g2 g4 g5"}
 	if err := env.GetWorkflowError(); err != nil || !slices.Equal(read, want) || !slices.Equal(published, want) {
 		t.Errorf("read the merge groups %q and published on %q, %v, want %q", read, published, err, want)
+	}
+}
+
+// At the rollout an older worker can get a quota_retry_at and start a turn. The
+// replay of that history must start the turn too.
+func TestPRReviewOlderHistoryIgnoresTheQuota(t *testing.T) {
+	for version, want := range map[workflow.Version]int{workflow.DefaultVersion: 1, 1: 0} {
+		env, runnerActs, reviewActs := newGuardedPRReviewEnv(t)
+		env.OnGetVersion("pr-review-quota-wait", workflow.DefaultVersion, workflow.Version(1)).Return(version)
+		env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Return(
+			func(context.Context, review.PrepareReviewInput) (review.PrepareReviewResult, error) {
+				return review.PrepareReviewResult{
+					Action: review.ActionReview, HeadSHA: "head", BasisHash: "basis",
+					QuotaRetryAt: env.Now().Add(30 * time.Minute),
+				}, nil
+			})
+		slots := 0
+		env.OnActivity(runnerActs.AcquireReviewSlot, mock.Anything, mock.Anything).Return(
+			func(context.Context, activities.AcquireReviewSlotInput) (activities.AcquireReviewSlotResult, error) {
+				slots++
+				env.CancelWorkflow()
+				return activities.AcquireReviewSlotResult{}, context.Canceled
+			})
+		env.OnActivity(runnerActs.CancelReviewSlot, mock.Anything, mock.Anything).Return(nil)
+		env.RegisterDelayedCallback(env.CancelWorkflow, 20*time.Minute)
+		env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{Owner: "o", Repo: "r", PRNumber: 1, HeadSHA: "head"})
+		if slots != want {
+			t.Errorf("version %d: the run took %d slots, want %d", version, slots, want)
+		}
 	}
 }

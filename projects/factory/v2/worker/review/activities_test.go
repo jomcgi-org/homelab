@@ -343,6 +343,8 @@ func TestActiveModePublishAndCandidateReuse(t *testing.T) {
 		GitHubReader: reader,
 		GitHubWriter: writer,
 		Artifacts:    store,
+		ReviewerCLI:  "claude",
+		ClaudeQuota:  shedFor{until: time.Now().Add(time.Hour)},
 		Policy: review.GatePolicy{
 			RequiredChecks: []string{"pr-checks"},
 		},
@@ -358,7 +360,7 @@ func TestActiveModePublishAndCandidateReuse(t *testing.T) {
 		ReviewRound:     1,
 		ReviewerModel:   "gpt-5.4",
 	})
-	if err != nil || prep1.Action != review.ActionReview {
+	if err != nil || prep1.Action != review.ActionReview || prep1.QuotaRetryAt.IsZero() {
 		t.Fatalf("prep1 = (%+v, %v)", prep1, err)
 	}
 
@@ -403,7 +405,7 @@ func TestActiveModePublishAndCandidateReuse(t *testing.T) {
 		ReviewRound:     2,
 		ReviewerModel:   "gpt-5.4",
 	})
-	if err != nil || prep2.Action != review.ActionReuse || !prep2.CandidateReused {
+	if err != nil || prep2.Action != review.ActionReuse || !prep2.CandidateReused || !prep2.QuotaRetryAt.IsZero() {
 		t.Fatalf("expected candidate reuse on identical basis, got (%+v, %v)", prep2, err)
 	}
 }
