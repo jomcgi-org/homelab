@@ -423,6 +423,57 @@ defmodule Mesh.IngressSecurityTest do
     refute_received :woke
   end
 
+  test "MESH-7 redirects unauthenticated browser navigations identically without waking", ctx do
+    {:ok, _} = RouteSync.put_route(%{ctx.route | parked: true, route_epoch: 2}, ctx.opts)
+    owner = self()
+    opts = [wake_fn: fn -> send(owner, :woke) end] ++ ctx.opts
+
+    redirect =
+      {:deny,
+       %{
+         status: 302,
+         headers: [
+           {"location", "/.mesh/login"},
+           {"cache-control", "no-store"},
+           {"referrer-policy", "no-referrer"},
+           {"x-robots-tag", "noindex"}
+         ],
+         body: ""
+       }}
+
+    for host <- [@host, "a-#{@other}.#{@domain}", "bad.host"],
+        headers <- [
+          @nav,
+          [{"sec-fetch-mode", "navigate"} | @nav],
+          [{"cookie", "__Host-mesh-session=malformed"} | @nav],
+          [{"cookie", "__Host-mesh-session=a.b.c"} | @nav]
+        ] do
+      assert ^redirect = ExtAuthz.check(request(headers, %{host: host}), opts)
+    end
+
+    # Programmatic requests, non-navigate fetches and bearer failures stay 401.
+    for headers <- [
+          [{"sec-fetch-mode", "cors"} | @nav],
+          [{"sec-fetch-mode", "same-origin"} | @nav],
+          [{"x-mesh-authorization", "Bearer unknown"} | @nav],
+          [{"cookie", "__Host-mesh-session=a; __Host-mesh-session=b"} | @nav]
+        ] do
+      assert {:deny, %{status: 401, body: "unauthorized"}} =
+               ExtAuthz.check(request(headers), opts)
+    end
+
+    assert {:deny, %{status: 401, body: "unauthorized"}} =
+             ExtAuthz.check(request(@nav, %{method: "POST"}), opts)
+
+    # An embed cookie on a non-embeddable route stays 401 and never loops to login.
+    embed = session(ctx, embed: true)
+
+    assert {:deny, %{status: 401, body: "unauthorized"}} =
+             ExtAuthz.check(request([cookie(embed) | @nav]), opts)
+
+    refute_received :woke
+  end
+
   defmodule Recorder do
     def verify_caller(token, opts) do
       send(opts[:observer], {:verify, token})

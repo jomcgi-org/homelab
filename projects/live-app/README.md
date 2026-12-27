@@ -44,6 +44,7 @@ Each input is a variable. An empty variable means the default.
 | `LIVE_APP_ALLOW_MEMBER_LLM` | `false` | `true` lets each signed-in user call the model |
 | `LIVE_APP_MESH_URL` | None | The full URL of the `ate-mesh` MCP endpoint |
 | `LIVE_APP_MESH_TOKEN_FILE`, `LIVE_APP_MESH_TOKEN` | None | The mesh credential of the sandbox |
+| `LIVE_APP_EGRESS_AUTH_PLACEHOLDER` | `false` | `true` sends `Bearer actor-jwt` when no token is set, so Substrate `replace_headers` injects the actor JWT |
 
 Do not set `LIVE_APP_DEV_USER` or `LIVE_APP_REQUIRE_MESH_HEADERS=false` in a sandbox.
 The actor template [`live-app.yaml`](../home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/live-app.yaml) sets the values for the sandbox.

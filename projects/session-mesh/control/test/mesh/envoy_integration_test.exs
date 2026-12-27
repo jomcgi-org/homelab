@@ -199,6 +199,18 @@ defmodule Mesh.EnvoyIntegrationTest do
 
     assert %{status: 401, body: denial} = request(ctx, [])
     assert %{status: 401, body: ^denial} = request(ctx, [], "/", sibling)
+
+    nav = [{"accept", "text/html"}, {"sec-fetch-mode", "navigate"}]
+    assert %{status: 302, headers: nav_headers, body: ""} = request(ctx, nav)
+    assert Headers.values(nav_headers, "location") == ["/.mesh/login"]
+    assert Headers.values(nav_headers, "cache-control") == ["no-store"]
+    assert Headers.values(nav_headers, "referrer-policy") == ["no-referrer"]
+    assert {"x-robots-tag", "noindex"} in nav_headers
+    assert %{status: 302, headers: sibling_nav, body: ""} = request(ctx, nav, "/", sibling)
+    assert Headers.values(sibling_nav, "location") == ["/.mesh/login"]
+
+    assert %{status: 401, body: ^denial} =
+             request(ctx, [{"accept", "text/html"}, {"sec-fetch-mode", "cors"}])
     {:ok, code} = Login.issue_handoff_code(ctx.principal, ctx.route.route_id, ctx.opts)
     {:ok, session} = Login.exchange_handoff_code(code, ctx.route.route_id, ctx.opts)
     cookie = {"cookie", session.cookie_name <> "=" <> session.cookie_value}

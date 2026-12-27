@@ -55,6 +55,18 @@ defmodule Mesh.Ingress.ExtAuthz do
         {:error, :not_found} ->
           deny(404, "not found")
 
+        {:error, :unauthenticated} ->
+          if browser_login_redirect?(request) do
+            deny(302, "", [
+              {"location", "/.mesh/login"},
+              {"cache-control", "no-store"},
+              {"referrer-policy", "no-referrer"},
+              @robots
+            ])
+          else
+            deny(401, "unauthorized")
+          end
+
         {:error, _} ->
           deny(401, "unauthorized")
       end
@@ -94,14 +106,20 @@ defmodule Mesh.Ingress.ExtAuthz do
     end
   end
 
-  defp authenticate_cookie(nil, _), do: {:error, :unauthorized}
+  defp browser_login_redirect?(request) do
+    WakeGate.classify(request.method, request.headers) == :browser_nav and
+      not String.starts_with?(request[:path] || "/", "/.mesh/") and
+      Headers.values(request.headers, "sec-fetch-mode") in [[], ["navigate"]]
+  end
+
+  defp authenticate_cookie(nil, _), do: {:error, :unauthenticated}
 
   defp authenticate_cookie({name, token}, opts) do
     embed = name == "__Host-mesh-embed-session"
 
     case Login.authenticate_cookie(token, opts) do
       {:ok, principal, id, ^embed} -> {:ok, principal, {:cookie, id, embed}}
-      _ -> {:error, :unauthorized}
+      _ -> {:error, :unauthenticated}
     end
   end
 
