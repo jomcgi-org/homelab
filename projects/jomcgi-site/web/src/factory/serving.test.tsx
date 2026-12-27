@@ -52,6 +52,7 @@ function request(
 it.each([
   "/factory",
   "/factory/",
+  "/factory/index.html",
   "/factory/goals/x",
   "/factory/issues/DEMO-104",
   "/factory/sessions/demo-build",
@@ -86,26 +87,27 @@ const shells: [address: string, entry: string, kind?: string][] = [
     [`/factory/${entry.replace(".html", "")}`, entry, kind],
     [`/factory/${kind}`, "index.html"],
     [`/factory/${kind}/`, "index.html"],
-    [`/factory/${kind}/DEMO-104/more`, "index.html"],
   ]),
-  ["/factory/work/more", "index.html"],
-  ["/factory/other", "index.html"],
-  ["/factory/other/DEMO-104", "index.html"],
   ["/factory/models", "models/index.html"],
   ["/factory/models/", "models/index.html"],
 ];
+const rules = redirectRules("public");
 const kindOf = (html: string) =>
   /<html [^>]*data-factory="(\w+)"/.exec(html)?.[1];
 
 it.each(shells)("gives %s the shell %s", async (address, entry, kind) => {
   const path = new URL(address, "https://jomcgi.dev").pathname;
   expect(factoryRoute(path).kind).toBe(kind);
-  // The rule of the asset server, as the release check reads it.
-  const rule = matchRedirect(redirectRules("public"), path);
-  expect(rule?.status).toBe(200);
-  const file = rule!.to.endsWith("/")
-    ? `${rule!.to}index.html`
-    : `${rule!.to}.html`;
+  // /factory/ serves its directory index without a rewrite.
+  const rule = matchRedirect(rules, path);
+  const inFileOrder = rules.find((candidate) =>
+    matchRedirect([candidate], path),
+  );
+  expect(rule).toEqual(inFileOrder);
+  if (path === "/factory/") expect(rule).toBeUndefined();
+  else expect(rule?.status).toBe(200);
+  const target = rule?.to ?? path;
+  const file = target.endsWith("/") ? `${target}index.html` : `${target}.html`;
   expect(file).toBe(`/factory/${entry}`);
   const source = readFileSync(`.${file}`, "utf8");
   expect(kindOf(source)).toBe(kind);
@@ -115,6 +117,19 @@ it.each(shells)("gives %s the shell %s", async (address, entry, kind) => {
   expect(kindOf(body)).toBe(kind);
   const title = /<title>.*<\/title>/.exec(source)![0];
   expect(body).toContain(title);
+});
+
+it.each([
+  "/factory/work/more",
+  "/factory/metrics/more",
+  "/factory/other",
+  "/factory/other/DEMO-104",
+  "/factory/goals/DEMO-104/more",
+  "/factory/issues/DEMO-104/more",
+  "/factory/sessions/DEMO-104/more",
+])("leaves %s unmatched and returns 404 in Vite", async (path) => {
+  expect(matchRedirect(rules, path)).toBeUndefined();
+  expect((await request(path)).status).toBe(404);
 });
 
 it("Vite serves exact fixture bytes on the site's data path", async () => {

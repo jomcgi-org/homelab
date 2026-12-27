@@ -158,13 +158,16 @@ describe("the models page is unlisted", () => {
     );
   });
 
-  it("is served from its own entry, ahead of the Factory shell's rewrite", () => {
+  it("serves both models paths from their own entry before dynamic rules", () => {
     const rules = readFileSync("public/_redirects", "utf8").split("\n");
     const own = rules.indexOf("/factory/models /factory/models/ 200");
     expect(own).toBeGreaterThanOrEqual(0);
     expect(rules.indexOf("/factory/models/ /factory/models/ 200")).toBe(
       own + 1,
     );
-    expect(own).toBeLessThan(rules.indexOf("/factory/* /factory/ 200"));
+    const firstDynamic = rules.findIndex((line) =>
+      /\*|:[A-Za-z]/.test(line.split(" ")[0]!),
+    );
+    expect(own + 1).toBeLessThan(firstDynamic);
   });
 });

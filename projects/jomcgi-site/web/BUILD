@@ -121,6 +121,7 @@ js_library(
         ":node_modules/svelte",
         ":node_modules/vite",
         "//projects/factory-storyboard:web_schema",
+        "//projects/jomcgi-site/check:redirects",
         "//projects/jomcgi-site/data:hikes_freshness",
         "//projects/jomcgi-site/data:stars_summary",
     ],
@@ -206,6 +207,12 @@ js_test(
     ],
 )
 
+js_library(
+    name = "preview_shots",
+    srcs = ["preview-shots.mjs"],
+    deps = ["//projects/jomcgi-site/check:redirects"],
+)
+
 # The main pages under the shared page check (HOME-2653). The faults must equal
 # house-faults.json. The undeclared outputs have one PNG for each page and state.
 js_test(
@@ -220,9 +227,9 @@ js_test(
         "house-faults.mjs",
         "house-pages.mjs",
         "house-stars.mjs",
-        "preview-shots.mjs",
         "writable-copy.mjs",
         ":build",
+        ":preview_shots",
         "//projects/factory-storyboard:web_fixtures",
         "//projects/jomcgi-site/data:snapshot_inputs",
         "//projects/shared/design-system/check",
@@ -241,8 +248,8 @@ js_test(
     size = "medium",
     args = ["$(rootpath :build)"],
     data = [
-        "preview-shots.mjs",
         ":build",
+        ":preview_shots",
         "//projects/shared/design-system/check",
     ],
     entry_point = "small-pages-browser.mjs",
@@ -262,8 +269,8 @@ js_test(
     ],
     data = [
         "factory-variants.mjs",
-        "preview-shots.mjs",
         ":build",
+        ":preview_shots",
         "//projects/factory-storyboard:web_fixtures",
         "//projects/shared/design-system/check",
     ],
@@ -284,8 +291,8 @@ js_test(
     ],
     data = [
         "factory-ages.mjs",
-        "preview-shots.mjs",
         ":build",
+        ":preview_shots",
         "//projects/factory-storyboard:web_fixtures",
         "//projects/shared/design-system/check",
     ],
@@ -306,8 +313,8 @@ js_test(
         "projects/factory-storyboard/fixtures",
     ],
     data = [
-        "preview-shots.mjs",
         ":build",
+        ":preview_shots",
         "//projects/factory-storyboard:web_fixtures",
         "//projects/shared/design-system/check",
     ],
@@ -327,10 +334,10 @@ js_test(
         "projects/factory-storyboard/fixtures",
     ],
     data = [
-        "preview-shots.mjs",
         "site-inputs.mjs",
         ":build",
         ":hub_site_inputs",
+        ":preview_shots",
         "//projects/factory-storyboard:web_fixtures",
         "//projects/shared/design-system/check",
     ],
@@ -348,7 +355,7 @@ js_test(
     data = [
         "house-faults.mjs",
         "house-pages.mjs",
-        "preview-shots.mjs",
+        ":preview_shots",
         "//projects/shared/design-system/check",
     ],
     entry_point = "house-pages.test.mjs",
@@ -364,9 +371,9 @@ js_test(
     name = "preview_shots_test",
     size = "medium",
     data = [
-        "preview-shots.mjs",
         ":node_modules/@sparticuz/chromium",
         ":node_modules/playwright",
+        ":preview_shots",
     ],
     entry_point = "preview-shots.test.mjs",
     target_compatible_with = [
@@ -475,8 +482,8 @@ js_test(
     args = ["dist"],
     chdir = package_name(),
     data = [
-        "preview-shots.mjs",
         ":build",
+        ":preview_shots",
         ":src",
         "//projects/shared/design-system/check",
     ],

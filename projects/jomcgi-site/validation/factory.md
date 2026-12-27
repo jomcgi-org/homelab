@@ -6,8 +6,10 @@ pnpm 10.34.5 and locked dependencies. Remote Bazel checks run in PR CI.
 ## The storyboard is part of the site
 
 The [registry](../web/src/pages.tsx) and [Vite entries](../web/vite.config.ts) build
-a shell for each kind of address; [_redirects](../web/public/_redirects) gives an
-address the shell of its kind. [App.test.tsx](../web/src/factory/App.test.tsx)
+a shell for each kind of address. [serving.test.tsx](../web/src/factory/serving.test.tsx)
+checks each shell in Vite and in both file and Cloudflare order for
+[_redirects](../web/public/_redirects). Unknown paths return 404.
+[App.test.tsx](../web/src/factory/App.test.tsx)
 hydrates each shell at an address of its kind, with no recoverable hydration errors.
 
 | Route                          | Content                                                                                                              | Tests                                                                      |

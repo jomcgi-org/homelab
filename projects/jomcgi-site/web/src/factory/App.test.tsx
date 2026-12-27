@@ -65,8 +65,8 @@ it.each([
   ],
   ["/factory/work", "Work in progress 3", "Work", "work.html"],
   ["/factory/metrics", "1 issue merged since 6 May", "Metrics", "metrics.html"],
-  // An address of no kind has the shell of the overview.
-  ["/factory/goals/reading-list/more", "No published page", "", "index.html"],
+  // A section root uses the overview shell.
+  ["/factory/goals", "No published page", "", "index.html"],
 ])(
   "hydrates the site's pre-rendered Factory shell from fixtures at %s",
   async (path, title, prefix, entry) => {

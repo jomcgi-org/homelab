@@ -40,8 +40,14 @@ const files = {
     "<!doctype html><title>Data</title><script>fetch('/data/stars/latest.json')</script>",
   "fixture.html":
     "<!doctype html><title>Fixture</title><script>fetch('/data/factory/objects/missing.json')</script>",
-  _redirects:
-    "/factory /factory/ 200\n/factory/goals/:id /factory/goals/project 200\n/factory/* /factory/ 200\n/old /blog 301\n",
+  _redirects: [
+    "/factory /factory/ 200",
+    "/factory/goals /factory/ 200",
+    "/factory/goals/:id /factory/goals/project 200",
+    "/old /blog 301",
+    "/a/:id /blog 200",
+    "/a/* /factory/ 200",
+  ].join("\n"),
   _headers: "/*\n  X-Policy: site\n\n/stars\n  ! X-Policy\n  X-Policy: map\n",
 };
 for (const [name, body] of Object.entries(files)) {
@@ -86,7 +92,8 @@ test("server", async () => {
     assert.match(await (await get("/factory/goals/x")).text(), /Project/);
     // A rule reads the path before its escapes are decoded.
     assert.match(await (await get("/factory/goals/x%2Fy")).text(), /Project/);
-    assert.match(await (await get("/factory/goals/x/y")).text(), /Factory/);
+    assert.equal((await get("/factory/goals/x/y")).status, 404);
+    assert.match(await (await get("/a/x")).text(), /Factory/);
     response = await get("/stars");
     assert.equal(response.headers.get("x-policy"), "map");
     response = await get("/old");
