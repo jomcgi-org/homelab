@@ -6,14 +6,14 @@
 # No forkConfig: a standard Systrap actor, whose /data survives a suspend.
 metadata:
   atespace: live-apps
-  name: live-app-r3
+  name: live-app-r4
 workerSelector:
   matchLabels:
     ate.dev/worker-pool-name: live-apps
     ate.dev/worker-pool-namespace: live-apps
 containers:
   - name: live-app
-    image: ghcr.io/jomcgi/homelab/projects/live-app:2026.12.27.09.07.44-1e6b5243d@sha256:504f09ba2cbfbbba7e1b668632ecf0ff2b0200212091d6afe72f5ea03b0f6da3 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published live-app image)
+    image: ghcr.io/jomcgi/homelab/projects/live-app:2026.12.27.21.21.34-5cb4aedce@sha256:6106ec2c94e6b90b93dd2642d3e66ad2f9c31f1af87a6b9dc418fdfccbec7d93 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published live-app image)
     command:
       - /usr/bin/node
       - /app/projects/live-app/server.runfiles/_main/projects/live-app/server.mjs

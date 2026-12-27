@@ -52,14 +52,14 @@ _CLAUDE_SEED_IMAGE = (
 )
 _LIVE_APP_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/live-app:"
-    "2026.12.27.09.07.44-1e6b5243d"
-    "@sha256:504f09ba2cbfbbba7e1b668632ecf0ff2b0200212091d6afe72f5ea03b0f6da3"
+    "2026.12.27.21.21.34-5cb4aedce"
+    "@sha256:6106ec2c94e6b90b93dd2642d3e66ad2f9c31f1af87a6b9dc418fdfccbec7d93"
 )
 _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-23"
+_PROVISION_JOB = "factory-v2-fork-provision-24"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -372,7 +372,7 @@ def test_t3_operator_template_uses_the_seed_with_working_tools() -> None:
 def test_live_app_template_runs_the_server_behind_the_mesh() -> None:
     t = yaml.safe_load((_HERE / "live-app.yaml").read_text())
     assert t == json.loads((_HERE / "live-app.json").read_text())
-    assert t["metadata"] == {"atespace": "live-apps", "name": "live-app-r3"}
+    assert t["metadata"] == {"atespace": "live-apps", "name": "live-app-r4"}
     assert t["workerSelector"] == {
         "matchLabels": {
             "ate.dev/worker-pool-name": "live-apps",
@@ -547,8 +547,8 @@ def test_template_checks_pass_and_catch_edits() -> None:
 def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     mod = _load()
     # Only the live app runs without a turn-agent.
-    assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == ["live-app-r3"]
-    spec = next(s for s in mod.TEMPLATES if s.name == "live-app-r3")
+    assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == ["live-app-r4"]
+    spec = next(s for s in mod.TEMPLATES if s.name == "live-app-r4")
     text = (_HERE / "live-app.yaml").read_text()
     assert mod.template_checks(spec, text) == []
     for old, new in (

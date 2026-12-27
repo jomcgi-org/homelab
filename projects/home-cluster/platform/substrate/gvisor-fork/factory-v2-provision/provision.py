@@ -342,7 +342,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="live-apps",
-        name="live-app-r3",
+        name="live-app-r4",
         workload="live-apps",
         filename="live-app",
         fork=False,
@@ -485,6 +485,7 @@ RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-intsec", "intsec-v2"),
     ("live-apps", "live-app-r1"),
     ("live-apps", "live-app-r2"),
+    ("live-apps", "live-app-r3"),
 )
 
 # Only the warm KVM pools must have ACTIVE workers before provisioning;
