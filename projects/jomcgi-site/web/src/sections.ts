@@ -80,11 +80,9 @@ export const SECTIONS: readonly Section[] = [
     group: "Apps",
     path: "/llm-leaderboard",
     live: true,
-    // Unlisted until the agent factory supplies its data. The page stays at
-    // its address.
     listed: false,
     summary:
-      "Models doing real tasks in my monorepos, graded by the repo's own tests.",
+      "On 2 October 2026, I compared 27 models on 17 tasks from my repositories.",
   },
   {
     name: "Grimoire",

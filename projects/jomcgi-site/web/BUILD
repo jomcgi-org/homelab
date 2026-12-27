@@ -44,7 +44,6 @@ js_library(
         "hub/src/lib/public/fcstory/data/trace.js",
         "hub/src/lib/public/fcstory/metrics.js",
         "hub/src/lib/public/seo.js",
-        "hub/src/routes/public/app/llm-leaderboard/+page.svelte",
         "hub/src/routes/public/engineering/+page.svelte",
         "hub/src/routes/public/engineering/diagrams/index.js",
         "hub/src/routes/public/engineering/engineering-data.js",

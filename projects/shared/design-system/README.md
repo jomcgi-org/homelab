@@ -186,7 +186,7 @@ run `node projects/roam/tokens.mjs --write` from the repository root.
 `--focus-outline-color`), `--lb-fail`, and the data colours `--data-focal`,
 `--data-comparison`, `--data-third` and `--color-context`. It leaves these names
 to a site: `--dial-*` and `--hikes-effort-*` (recorded exceptions),
-`--portrait-*`, `--color-stars-*`, `--factory-*`, `--lb-provider-*`, and the
+`--portrait-*`, `--color-stars-*`, `--factory-*`, and the
 fonts, corners and shadows. The comment in the file says what to do with each
 one. A site takes a checked copy from `:site_palette`, with a test that fails
 when the copy differs, as `projects/roam/tokens.mjs` does.

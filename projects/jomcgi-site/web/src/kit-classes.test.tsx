@@ -7,11 +7,6 @@ import { PAGES } from "./pages";
 // of the site with a name of the kit gets the look of that part (HOME-2726).
 const KIT = "node_modules/@homelab/design-system-react";
 
-/** Sheets with a name of the kit, on pages that do not load the package. */
-const APART: Record<string, string> = {
-  "src/leaderboard.css": "The leaderboard keeps the names of the hub page.",
-};
-
 const read = (file: string) => readFileSync(file, "utf8");
 
 /** The file of an import, or nothing for another package or a virtual file. */
@@ -113,7 +108,7 @@ it.each(withKit)("$entry has no class with a name of the kit", ({ files }) => {
 it("has no other sheet with a name of the kit", () => {
   const faults = readdirSync("src", { recursive: true, encoding: "utf8" })
     .map((name) => `src/${name}`)
-    .filter((file) => file.endsWith(".css") && !(file in APART))
+    .filter((file) => file.endsWith(".css"))
     .flatMap((file) =>
       shared(file).map((name) => `${file}: "${name}" is a class of the kit`),
     );

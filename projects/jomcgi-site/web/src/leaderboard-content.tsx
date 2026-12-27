@@ -1,300 +1,267 @@
-import { useEffect, useState } from "react";
-import { BarChart, Scatter, TaskMatrix } from "./leaderboard-charts";
-import { Selector } from "./leaderboard-selector";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Selector } from "@astryxdesign/core/Selector";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { Row, Rows, Sheet } from "@homelab/design-system-react";
 import {
   METRICS,
+  cellState,
   fmtDate,
   hardRate,
   kfmt,
   money,
   orderedTasks,
-  parseSelection,
-  providerSlot,
   rank,
   secs,
-  serializeSelection,
   shortName,
+  type Leaderboard,
+  type Model,
+  type Task,
 } from "./leaderboard-model";
-import type { Leaderboard, MetricKey, Model } from "./leaderboard-model";
 import { hardResults, summaryLine } from "./leaderboard-summary";
 
-const COLS = [
-  ["rank", "#"],
-  ["name", "model"],
-  ["hard", "hard"],
-  ["results", "hard tasks graded"],
-  ["floor", "floor"],
-  ["cost", "$ / task"],
-  ["solve", "$ / solve"],
-  ["wall", "wall / task"],
-  ["tokens", "tokens / task"],
-  ["turns", "steps"],
-  ["tools", "tool calls ok"],
-] as const;
-type SortKey = (typeof COLS)[number][0];
-// Claude ran in another harness, so its tokens and steps do not compare.
-const tokens = (m: Model) => (m.role === "anchor" ? null : m.mean_tokens);
-const turns = (m: Model) => (m.role === "anchor" ? null : m.mean_turns);
-// These columns list the highest value first. The others list the lowest.
-const HIGH_FIRST = new Set<SortKey>(["hard", "results", "floor", "tools"]);
-export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
-  const { models, tasks } = lb;
-  const keyed = orderedTasks(tasks);
-  const ranked = rank(models);
-  // The first browser render matches the static HTML. Apply a linked selection
-  // after hydration, and on back/forward navigation, without a server request.
-  const [selected, setSelected] = useState(() => parseSelection(models, null));
+const source =
+  "https://github.com/jomcgi/homelab/tree/hub-final/projects/model-bench";
+const orders = [
+  { value: "name", label: "Model name" },
+  { value: "hard", label: "Pass rate" },
+  { value: "cost", label: "Cost per task" },
+  { value: "time", label: "Time per task" },
+  { value: "rank", label: "Original rank" },
+];
+
+function price(m: Model, value: Model["cost_usd"]) {
+  return money(value) + (value != null && m.cost_estimated ? " est." : "");
+}
+
+function duration(m: Model) {
+  return secs(m.mean_latency_ms == null ? null : m.mean_latency_ms / 1000);
+}
+
+function Results({
+  model: m,
+  tasks,
+  position,
+}: {
+  model: Model;
+  tasks: Task[];
+  position: number;
+}) {
+  const anchor = m.role === "anchor";
+  const facts = [
+    ["Original rank", position],
+    ["Hard tasks passed", `${m.hard_pass}/${m.hard_n}`],
+    ["Hard tasks graded", hardResults(m, tasks)],
+    ["Floor tasks passed", `${m.floor_pass}/${m.floor_n}`],
+    ["Cost per task", price(m, m.cost_usd)],
+    ["Cost per solve", price(m, m.cost_per_solve_usd)],
+    ["Time per task", duration(m)],
+    ["Tokens per task", kfmt(anchor ? null : m.mean_tokens)],
+    ["Steps per task", METRICS.turns.fmt(anchor ? null : m.mean_turns)],
+    [
+      "Successful tool calls",
+      m.tool_use_ok == null ? "n/a" : Math.round(m.tool_use_ok * 100) + "%",
+    ],
+  ];
+  return (
+    <>
+      <dl className="lb-facts">
+        {facts.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p>
+        The original ranking put models that cleared the floor first. It then
+        used hard-task pass rate, cost per solve (or per task if missing), then
+        time per task.
+      </p>
+      {anchor && (
+        <p>
+          This model ran in a different harness. Token and step counts do not
+          compare.
+        </p>
+      )}
+      {m.self_hosted && (
+        <p>I used the local rate for one RTX 4090 to estimate the cost.</p>
+      )}
+      <a className="lb-source" href={source}>
+        Benchmark source
+      </a>
+      <h3>Task results</h3>
+      <p>
+        Errors do not count as failures. The totals show passes across all
+        models.
+      </p>
+      {orderedTasks(tasks).map((t) => (
+        <div key={t.id} className="lb-task">
+          <strong>{t.id}</strong>
+          <p>
+            {
+              {
+                pass: "Passed",
+                fail: "Failed",
+                none: "Not run",
+                errored: "Error",
+              }[cellState(m, t.id)]
+            }{" "}
+            · {t.tier} · {t.real_test ? "repository test" : "behavioural check"}{" "}
+            · {t.passed}/{t.n} overall
+          </p>
+          <p>{t.blurb}</p>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function modelURL(id?: string, address = window.location.href) {
+  const url = new URL(address);
+  if (id) url.searchParams.set("m", id);
+  else url.searchParams.delete("m");
+  return url;
+}
+
+export function LeaderboardContent({ data }: { data: Leaderboard }) {
+  const { models, tasks } = data;
+  const summary = useMemo(() => summaryLine(data), [data]);
+  const ranked = useMemo(() => rank(models), [models]);
+  const [query, setQuery] = useState("");
+  const [order, setOrder] = useState("name");
+  const [linked, setLinked] = useState<string[]>([]);
+  const list = useRef<HTMLDivElement>(null);
+  const [address, setAddress] = useState<string>();
+  const [origin, setOrigin] = useState<Element | null>(null);
+  const current =
+    linked.length === 1 ? models.find((m) => m.id === linked[0]) : undefined;
+
   useEffect(() => {
-    const read = () =>
-      setSelected(
-        parseSelection(
-          models,
-          new URL(window.location.href).searchParams.get("m"),
+    function read() {
+      const raw = new URLSearchParams(location.search)
+        .getAll("m")
+        .flatMap((v) => v.split(","));
+      const ids = [
+        ...new Set(
+          raw
+            .map((s) => s.trim())
+            .filter((id) => models.some((m) => m.id === id)),
         ),
-      );
+      ];
+      if (ids.length === 1) {
+        // Give a directly linked sheet a list entry to return to.
+        if (!history.state?.modelSheet) {
+          const href = location.href;
+          history.replaceState(history.state, "", modelURL());
+          history.pushState({ ...history.state, modelSheet: true }, "", href);
+        }
+        const link = [...list.current!.querySelectorAll("a")].find(
+          (a) => new URL(a.href).searchParams.get("m") === ids[0],
+        );
+        if (!link) setQuery("");
+        setOrigin(link?.parentElement ?? null);
+      }
+      setAddress(location.href);
+      setLinked(ids);
+    }
     read();
     window.addEventListener("popstate", read);
     return () => window.removeEventListener("popstate", read);
   }, [models]);
-  function choose(next: Set<string>) {
-    setSelected(next);
-    const url = new URL(window.location.href);
-    const value = serializeSelection(models, next);
-    if (value) url.searchParams.set("m", value);
-    else url.searchParams.delete("m");
-    window.history.replaceState(window.history.state, "", url);
-  }
-  const [hot, setHot] = useState<string | null>(null);
-  const shown = ranked.filter((m) => selected.has(m.id));
-  const chart = { models: shown, hot, onHover: setHot };
-  const [sortKey, setSortKey] = useState<SortKey>("rank");
-  const [sortDir, setSortDir] = useState(1);
-  // Each value is the one its column shows, so aria-sort names the order a
-  // reader sees.
-  const SORT_GET: Record<
-    SortKey,
-    (m: Model) => string | number | null | undefined
-  > = {
-    rank: (m) => ranked.indexOf(m),
-    name: shortName,
-    hard: hardRate,
-    results: (m) => hardResults(m, tasks),
-    floor: (m) => (m.floor_n ? m.floor_pass / m.floor_n : 0),
-    cost: (m) => m.cost_usd,
-    solve: (m) => m.cost_per_solve_usd,
-    wall: (m) => m.mean_latency_ms ?? 0,
-    tokens,
-    turns,
-    tools: (m) => m.tool_use_ok ?? 0,
-  };
-  const rows = [...shown].sort((a, b) => {
-    const x = SORT_GET[sortKey](a),
-      y = SORT_GET[sortKey](b);
-    // A value that shows as "n/a" is last in both orders.
-    if (x == null || y == null) return Number(x == null) - Number(y == null);
-    return (
-      sortDir *
-      (typeof x === "string" ? x.localeCompare(String(y)) : x - Number(y))
-    );
+
+  const q = query.trim().toLowerCase();
+  const rows = ranked.filter((m) =>
+    `${shortName(m)} ${m.id}`.toLowerCase().includes(q),
+  );
+  rows.sort((a, b) => {
+    if (order === "hard") return hardRate(b) - hardRate(a);
+    if (order === "cost")
+      return (a.cost_usd ?? Infinity) - (b.cost_usd ?? Infinity);
+    if (order === "time")
+      return (a.mean_latency_ms ?? Infinity) - (b.mean_latency_ms ?? Infinity);
+    if (order === "rank") return 0;
+    return shortName(a).localeCompare(shortName(b), "en");
   });
-  function sortBy(key: SortKey) {
-    if (sortKey === key) setSortDir(-sortDir);
-    else {
-      setSortKey(key);
-      setSortDir(HIGH_FIRST.has(key) ? -1 : 1);
-    }
-  }
-  const summary = summaryLine(lb);
-  const qualified = models.filter((m) => m.qualified).length;
-  const hardCount = tasks.filter((t) => t.tier === "hard").length;
-  const realCount = tasks.filter((t) => t.real_test).length;
   return (
     <div className="lb-page">
-      <div className="frame">
-        <div className="lead">
-          <h1>LLM leaderboard</h1>
-          <p className="commentary">
-            Models doing real tasks in my monorepos, graded by the repo's own
-            tests.
-          </p>
-          <p>
-            These are the benchmark results as of {fmtDate(lb.generated_at)}.
-            They do not change any more.
-          </p>
-          {summary && <p>{summary}</p>}
-        </div>
-        <div className="stats">
-          <div>
-            <div className="k">Models</div>
-            <div className="v">{models.length}</div>
-            <div className="m">{qualified} cleared the floor</div>
-          </div>
-          <div>
-            <div className="k">Tasks</div>
-            <div className="v">{tasks.length}</div>
-            <div className="m">
-              {hardCount} hard · {realCount} repo-tested
-            </div>
-          </div>
-        </div>
-        <Selector models={models} selected={selected} onChange={choose} />
-        {!shown.length ? (
-          <p className="panel empty">
-            No models selected. Pick a preset or search above.
-          </p>
-        ) : (
-          <>
-            <section>
-              <h2 className="sec-label">/ Headline metrics</h2>
-              <div className="grid2">
-                {(["hard", "cost", "wall", "tokens"] as MetricKey[]).map(
-                  (metric) => (
-                    <BarChart key={metric} {...chart} metric={metric} />
-                  ),
-                )}
-              </div>
-              <p className="caption">
-                Means per task. Self-hosted: factory local rate, one RTX 4090.
-              </p>
-            </section>
-            <section>
-              <h2 className="sec-label">/ Capability vs efficiency</h2>
-              <Scatter {...chart} />
-            </section>
-            <section>
-              <h2 className="sec-label">/ Every task</h2>
-              <TaskMatrix {...chart} tasks={tasks} />
-            </section>
-            <section>
-              <h2 className="sec-label">
-                / Ranked{" "}
-                <span className="aside">
-                  hard-task pass rate, then $ per solve
-                </span>
-              </h2>
-              <div
-                className="panel table-wrap"
-                role="region"
-                aria-label="Ranked model data"
-                tabIndex={0}
-              >
-                <table
-                  className={`ranked ${hot ? "hovering" : ""}`}
-                  aria-label="Ranked models"
-                >
-                  <thead>
-                    <tr>
-                      {COLS.map(([key, label], i) => (
-                        <th
-                          key={key}
-                          className={i < 2 ? "l" : ""}
-                          aria-sort={
-                            sortKey === key
-                              ? sortDir > 0
-                                ? "ascending"
-                                : "descending"
-                              : undefined
-                          }
-                        >
-                          <button
-                            type="button"
-                            className={sortKey === key ? "on" : ""}
-                            onClick={() => sortBy(key)}
-                          >
-                            {label}
-                            {sortKey === key ? (sortDir > 0 ? " ↑" : " ↓") : ""}
-                          </button>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((m) => (
-                      <tr
-                        key={m.id}
-                        data-model={m.id}
-                        className={hot === m.id ? "hot" : ""}
-                        onMouseEnter={() => setHot(m.id)}
-                        onMouseLeave={() => setHot(null)}
-                      >
-                        <td className="l num rk">{ranked.indexOf(m) + 1}</td>
-                        <td className="l">
-                          <span className="nm">
-                            <i className="sw" data-slot={providerSlot(m.id)} />
-                            {shortName(m)}
-                          </span>
-                          <span className="slug">
-                            {m.id}
-                            {m.role === "anchor"
-                              ? " · ceiling"
-                              : m.self_hosted
-                                ? " · self-hosted"
-                                : ""}
-                          </span>
-                        </td>
-                        <td className="num">
-                          {m.hard_pass}/{m.hard_n}
-                        </td>
-                        <td className="num">{hardResults(m, tasks)}</td>
-                        <td className="num">
-                          {m.floor_pass}/{m.floor_n}
-                        </td>
-                        <td className="num">
-                          {money(m.cost_usd)}
-                          {m.cost_estimated ? " est." : ""}
-                        </td>
-                        <td className="num">
-                          {money(m.cost_per_solve_usd)}
-                          {m.cost_estimated ? " est." : ""}
-                        </td>
-                        <td className="num">
-                          {secs((m.mean_latency_ms ?? 0) / 1000)}
-                        </td>
-                        <td className="num">{kfmt(tokens(m))}</td>
-                        <td className="num">{METRICS.turns.fmt(turns(m))}</td>
-                        <td className="num">
-                          {Math.round((m.tool_use_ok ?? 0) * 100)}%
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="caption">Errored cells are excluded, not failed.</p>
-            </section>
-          </>
-        )}
-        <section>
-          <h2 className="sec-label">
-            / Tasks{" "}
-            <span className="aside">
-              passed / ran, across all {models.length} models
-            </span>
-          </h2>
-          <ol className="panel tasks">
-            {keyed.map((t) => (
-              <li key={t.id} id={`task-${t.no}`}>
-                <span className="n num">{t.no}</span>
-                <span className="body">
-                  <span className="id">{t.id}</span>
-                  <span className="blurb">{t.blurb}</span>
-                </span>
-                <span className="meta">
-                  {t.tier} · {t.real_test ? "repo test" : "behavioural"}
-                </span>
-                <span className="score num">
-                  {t.passed}/{t.n}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </section>
-        <footer className="caption method">
-          <a href="https://github.com/jomcgi/homelab/tree/hub-final/projects/model-bench">
-            projects/model-bench
-          </a>
-        </footer>
+      <h1>LLM leaderboard</h1>
+      <p>
+        <strong>
+          Snapshot from{" "}
+          <time dateTime={data.generated_at}>{fmtDate(data.generated_at)}</time>
+          .
+        </strong>{" "}
+        I ran {tasks.length} tasks from my repositories. Repository tests graded{" "}
+        {tasks.filter((t) => t.real_test).length} of them.
+      </p>
+      {summary && <p>{summary}</p>}
+      <div className="lb-tools">
+        <TextInput
+          type="search"
+          label="Search models"
+          isLabelHidden
+          placeholder="Search models"
+          size="lg"
+          value={query}
+          onChange={setQuery}
+        />
+        <Selector
+          label="Sort models by"
+          isLabelHidden
+          size="lg"
+          variant="secondary"
+          options={orders}
+          value={order}
+          onChange={setOrder}
+        />
       </div>
+      <div ref={list}>
+        <Rows label="Models">
+          {rows.map((m) => (
+            <Row
+              key={m.id}
+              className="lb-model"
+              title={shortName(m)}
+              facts={`${m.hard_pass}/${m.hard_n} hard tasks passed · ${price(m, m.cost_usd)} per task · ${duration(m)}`}
+              href={
+                address
+                  ? modelURL(m.id, address).href
+                  : `?m=${encodeURIComponent(m.id)}`
+              }
+              aria-current={linked.includes(m.id) || undefined}
+              onOpen={(row) => {
+                history.pushState(
+                  { ...history.state, modelSheet: true },
+                  "",
+                  modelURL(m.id),
+                );
+                setOrigin(row);
+                setLinked([m.id]);
+              }}
+            />
+          ))}
+        </Rows>
+        {!rows.length && <p role="status">No models match your search.</p>}
+      </div>
+      <a className="lb-source" href={source}>
+        projects/model-bench
+      </a>
+      <Sheet
+        open={!!current}
+        origin={origin}
+        title={current && shortName(current)}
+        facts={current?.id}
+        back="Back to models"
+        onClose={() => history.back()}
+      >
+        {current && (
+          <Results
+            model={current}
+            tasks={tasks}
+            position={ranked.indexOf(current) + 1}
+          />
+        )}
+      </Sheet>
     </div>
   );
 }

@@ -40,14 +40,6 @@
  * neutral theme supplies the built component CSS and spacing.
  */
 [data-astryx-theme="neutral"] {
-  --lb-provider-1: light-dark(#2a78d6, #3987e5);
-  --lb-provider-2: light-dark(#c74d20, #df693c);
-  --lb-provider-3: light-dark(#11845b, #199e70);
-  --lb-provider-4: light-dark(#9c6900, #c98500);
-  --lb-provider-5: light-dark(#b94b79, #df6594);
-  --lb-provider-6: light-dark(#008300, #21a521);
-  --lb-provider-7: light-dark(#4a3aa7, #9085e9);
-  --lb-provider-8: light-dark(#c43939, #e66767);
   /* The lifecycle dial (docs/visuals.md). Cool hues name the owner of an
    * arc. The one hot hue, the Jasper focal, is a counterexample after it
    * leaves the protocol. Four hues are one over the house cap: Joe allowed

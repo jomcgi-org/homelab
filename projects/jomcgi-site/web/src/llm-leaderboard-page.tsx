@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Shell } from "./Shell";
 import { onLeaderboardIntent } from "./leaderboard-intent";
+import "@homelab/design-system-react";
 import "./leaderboard.css";
 
-// Vite removes the SSR branch from the browser bundle. Both data and chart
-// code are loaded on intent; the initial client render preserves the HTML.
+// Load the kit styles with the static list. Only the report code and data
+// wait for intent.
 const serverHTML = import.meta.env.SSR
   ? (await import("./leaderboard-static")).html
   : undefined;
