@@ -2,7 +2,7 @@
 
 Includes: projects/home-cluster/platform/REVIEW.md
 
-- **Staged rollout and ingress boundary.** Stages 1–3 are live (`ate-bridge`, `broker-meter`, and the Envoy ingress wedge behind `edge` on `mesh-auth.jomcgi.dev` and `*.jomcgi.app` under approved `PLAT-2`/`PLAT-3` exceptions in `projects/home-cluster/platform/INVARIANTS.yaml`). Publish chart changes before referencing new values in `deploy/application.yaml` so ArgoCD never reconciles active pods against an incompatible chart revision.
+- **Staged rollout and ingress boundary.** Stages 1–3 are live (`ate-bridge`, `broker-meter`, and the Envoy ingress wedge behind `edge` on `mesh-auth.jomcgi.dev`, `jomcgi.app`, and `*.jomcgi.app` under approved `PLAT-2`/`PLAT-3` exceptions in `projects/home-cluster/platform/INVARIANTS.yaml`). Publish chart changes before referencing new values in `deploy/application.yaml` so ArgoCD never reconciles active pods against an incompatible chart revision.
 - **Activation prerequisites and live invariants.** Keep [TLS](deploy/resources/tls.yaml), [secrets](deploy/resources/secrets.yaml), [1Password pull secret](deploy/onepassword/templates/onepassword.yaml), [ReferenceGrant](deploy/resources/reference-grant.yaml), and [Cilium](deploy/resources/network-policy.yaml) managed through GitOps.
   - Check GHCR visibility for each image. For private images, assign the pull item in `projects/home-cluster/platform/onepassword/admission.yaml` and set `imagePullSecrets`.
   - Verify that cert-manager issues the regional SPIFFE certificate (`mesh-dist-tls` under `session-mesh-dist-ca`) and separate bridge/meter certificates (`ate-bridge-tls`, `broker-meter-tls`, and `session-mesh-runtime-client-tls` under `session-mesh-bridge-ca`), and that Cilium enforces both directions.

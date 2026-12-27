@@ -166,6 +166,7 @@ roam:
 sessionMesh:
   enabled: true
   authHostname: mesh-auth.jomcgi.dev
+  apexHostname: jomcgi.app
   wildcardHostname: "*.jomcgi.app"
   service: session-mesh-session-mesh-ingress
   namespace: session-mesh

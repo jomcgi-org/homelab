@@ -68,6 +68,7 @@ spec:
     - grimoire.jomcgi.dev
     - roam.jomcgi.dev
     - mesh-auth.jomcgi.dev
+    - jomcgi.app
     - "*.jomcgi.app"
   # matches and weight are the schema defaults, stated so ArgoCD's diff owns
   # them.
