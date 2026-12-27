@@ -1,13 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
+import { matchRedirect, redirectRules } from "../check/redirects.mjs";
 
-/** The name of the entry for one record of each kind. */
-const records: Record<string, string> = {
-  goals: "project",
-  issues: "issue",
-  sessions: "session",
-};
+const entry = (target: string) =>
+  target.endsWith("/") ? `${target}index.html` : `${target}.html`;
 
 /** Only the development server serves invented data. Builds contain none. */
 export function factoryFixtures(): Plugin {
@@ -31,21 +28,21 @@ export function factoryFixtures(): Plugin {
         response.statusCode = 404;
         response.end(JSON.stringify({ error: "Not available" }));
       });
-      // Match public/_redirects, while leaving the HTML entry itself to Vite.
-      server.middlewares.use((request, _response, next) => {
+      const rules = redirectRules(server.config.publicDir);
+      const entries = new Set(
+        rules.filter(({ status }) => status === 200).map(({ to }) => entry(to)),
+      );
+      server.middlewares.use((request, response, next) => {
         const path = request.url?.split("?")[0] ?? "";
-        const [, view] = /^\/factory\/(work|metrics)\/?$/.exec(path) ?? [];
-        const [, kind] =
-          /^\/factory\/(goals|issues|sessions)\/[^/]+\/?$/.exec(path) ?? [];
-        // The models dial is its own entry, as its rewrite rule says.
-        if (path === "/factory/models" || path === "/factory/models/") {
-          request.url = "/factory/models/index.html";
-        } else if (view) {
-          request.url = `/factory/${view}.html`;
-        } else if (kind) {
-          request.url = `/factory/${kind}/${records[kind]}.html`;
-        } else if (path === "/factory" || path.startsWith("/factory/")) {
-          request.url = "/factory/index.html";
+        if (path !== "/factory" && !path.startsWith("/factory/")) return next();
+        const rule = matchRedirect(rules, path);
+        if (rule?.status === 200) request.url = entry(rule.to);
+        else if (path === "/factory/") request.url = entry(path);
+        else if (!entries.has(path)) {
+          // Stop Vite's SPA fallback from serving the site's root index.
+          response.statusCode = 404;
+          response.end();
+          return;
         }
         next();
       });

@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { matchRedirect, redirectRules } from "../check/redirects.mjs";
 
 export const DEFAULT_PAGES = [
   "/",
@@ -106,16 +107,6 @@ function headersFor(rules, path) {
   return headers;
 }
 
-// Cloudflare's _redirects: "from to status"; 200 rewrites, 3xx redirects.
-function redirectRules(dist) {
-  const file = join(dist, "_redirects");
-  if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8")
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/))
-    .filter(([from]) => from?.startsWith("/"));
-}
-
 // Serves dist as the Worker's assets do (auto-trailing-slash, 404 page), and
 // the fixtures under /data/factory/ as Vite does in development.
 export function siteServer(dist, fixtures) {
@@ -146,14 +137,13 @@ export function siteServer(dist, fixtures) {
       response.setHeader("Content-Type", TYPES[".json"]);
       return response.end(readFileSync(file));
     }
-    for (const [from, to, status = "302"] of redirects) {
-      if (!matches(from, pathname)) continue;
+    const rule = matchRedirect(redirects, pathname);
+    if (rule) {
+      const { from, to, status } = rule;
       const splat = from.endsWith("*") ? pathname.slice(from.length - 1) : "";
       const target = to.replace(":splat", splat);
-      if (status === "200") path = target;
-      else
-        return response.writeHead(Number(status), { Location: target }).end();
-      break;
+      if (status === 200) path = target;
+      else return response.writeHead(status, { Location: target }).end();
     }
     const candidates = path.endsWith("/")
       ? [`${path}index.html`]

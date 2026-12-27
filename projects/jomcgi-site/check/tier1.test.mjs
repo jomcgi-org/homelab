@@ -629,7 +629,7 @@ test("the release fixture applies _redirects like the Worker's asset server", ()
   try {
     writeFileSync(
       join(dist, "_redirects"),
-      "# comment\n/factory /factory/ 200\n/factory/* /factory/ 200\n/app/old /new 301\n",
+      "# comment\n/factory /factory/ 200\n/factory/goals/:id /factory/goals/project 200\n/app/old /new 301\n",
     );
     const rules = redirectRules(dist);
     assert.deepEqual(matchRedirect(rules, "/factory"), {
@@ -637,7 +637,10 @@ test("the release fixture applies _redirects like the Worker's asset server", ()
       to: "/factory/",
       status: 200,
     });
-    assert.equal(matchRedirect(rules, "/factory/goals/1").to, "/factory/");
+    assert.equal(
+      matchRedirect(rules, "/factory/goals/1").to,
+      "/factory/goals/project",
+    );
     assert.equal(matchRedirect(rules, "/app/old").status, 301);
     assert.equal(matchRedirect(rules, "/factoryx"), undefined);
     assert.equal(matchRedirect(rules, "/app/old/x"), undefined);
@@ -647,12 +650,62 @@ test("the release fixture applies _redirects like the Worker's asset server", ()
   }
 });
 
+test("Cloudflare checks the static prefix before sorting dynamic rules by source path", () => {
+  const rules = [
+    { from: "/a/early", to: "/early", status: 200 },
+    { from: "/a/:id", to: "/record", status: 200 },
+    { from: "/a/late", to: "/late", status: 200 },
+    { from: "/a/*", to: "/splat", status: 200 },
+  ];
+  assert.equal(matchRedirect(rules, "/a/early").to, "/early");
+  assert.equal(matchRedirect(rules, "/a/demo").to, "/splat");
+  assert.equal(matchRedirect(rules, "/a/late").to, "/splat");
+});
+
+test("Factory addresses reach their own shells in Cloudflare rule order", () => {
+  const rules = redirectRules(
+    fileURLToPath(new URL("../web/public", import.meta.url)),
+  );
+  const rewrite = (path, to) => {
+    const rule = matchRedirect(rules, path);
+    assert.equal(rule?.status, 200, path);
+    assert.equal(rule.to, to, path);
+  };
+  rewrite("/factory", "/factory/");
+  // The directory index needs no rewrite.
+  assert.equal(matchRedirect(rules, "/factory/"), undefined);
+  for (const slash of ["", "/"]) {
+    rewrite(`/factory/models${slash}`, "/factory/models/");
+    rewrite(`/factory/work${slash}`, "/factory/work");
+    rewrite(`/factory/metrics${slash}`, "/factory/metrics");
+    for (const [kind, entry] of [
+      ["goals", "project"],
+      ["issues", "issue"],
+      ["sessions", "session"],
+    ]) {
+      const root = `/factory/${kind}`;
+      rewrite(root + slash, "/factory/");
+      for (const id of [entry, "demo", "DEMO%2F104"])
+        rewrite(`${root}/${id}${slash}`, `${root}/${entry}`);
+    }
+  }
+  for (const path of [
+    "/factory/other",
+    "/factory/work/more",
+    "/factory/other/DEMO-104",
+    "/factory/goals/DEMO-104/more",
+    "/factory/issues/DEMO-104/more",
+    "/factory/sessions/demo/more",
+  ])
+    assert.equal(matchRedirect(rules, path), undefined, path);
+});
+
 test("a named part of a rule matches one part of a path", () => {
   const dist = mkdtempSync(join(tmpdir(), "site-check-redirects-"));
   try {
     writeFileSync(
       join(dist, "_redirects"),
-      "/a/:id /a/one 200\n/a/:id/ /a/one 200\n/v1.0/x /dot 200\n/a/* /a/ 200\n",
+      "/a/:id /a/one 200\n/a/:id/ /a/one 200\n/v1.0/x /dot 200\n",
     );
     const rules = redirectRules(dist);
     for (const [path, to] of [
@@ -660,9 +713,9 @@ test("a named part of a rule matches one part of a path", () => {
       ["/a/x/", "/a/one"],
       ["/a/x%2Fy", "/a/one"],
       ["/a/x%20y", "/a/one"],
-      ["/a/", "/a/"],
-      ["/a/x/y", "/a/"],
-      ["/a/x//", "/a/"],
+      ["/a/", undefined],
+      ["/a/x/y", undefined],
+      ["/a/x//", undefined],
       ["/v1.0/x", "/dot"],
       ["/v1-0/x", undefined],
       ["/a", undefined],

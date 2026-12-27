@@ -708,8 +708,7 @@ function Factory({ shell }: { shell?: string }) {
   );
 }
 
-/** The page as the shell of each kind of address holds it. An address of no
- * kind has the shell of the overview. */
+/** The overview and the roots of goals, issues and sessions share this shell. */
 export function FactoryPage() {
   return <Factory />;
 }

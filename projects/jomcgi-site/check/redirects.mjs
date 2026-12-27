@@ -32,5 +32,14 @@ const pattern = (from) =>
   );
 
 export function matchRedirect(rules, path) {
-  return rules.find(({ from }) => pattern(from).test(path));
+  // Cloudflare keeps only the initial exact rules in staticRules. The edge
+  // can sort every remaining key in rules, including later exact paths.
+  const first = rules.findIndex(({ from }) => /\*|:[A-Za-z]/.test(from));
+  const exact = first < 0 ? rules : rules.slice(0, first);
+  const match = exact.find(({ from }) => from === path);
+  if (match || first < 0) return match;
+  return rules
+    .slice(first)
+    .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0))
+    .find(({ from }) => pattern(from).test(path));
 }

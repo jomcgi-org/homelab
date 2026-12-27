@@ -666,7 +666,9 @@ font file or a font stack differs from the house kit, or a corner is not 2px:
 Each kind of Factory address has its own pre-rendered shell in `web/factory/`:
 the overview, Work, Metrics, a project, an issue and a session. A `200` rule of
 `web/public/_redirects` gives an address the shell of its kind and keeps the
-address. Each other address under `/factory/` gets the shell of the overview.
+address. The roots of `goals`, `issues` and `sessions` use the overview shell.
+Unknown paths return the 404 page. Keep dynamic rules disjoint because
+Cloudflare can sort them by source path.
 The entries share one script, which reads the kind from `data-factory` on the
 root element. Client navigation preserves ordinary links and each history entry
 keeps the reader's place.
