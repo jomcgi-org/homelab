@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jomcgi/homelab/projects/factory/reviewer/config/gatetest"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 )
 
@@ -133,6 +135,16 @@ requiredChecks:
 	}
 }
 
+func TestPRChecksRequireHumanReview(t *testing.T) {
+	policy := review.GatePolicy{HumanGatePaths: roles.DefaultHumanGatePaths}
+	for _, p := range gatetest.PRCheckPaths(t, "../../../../..") {
+		got := review.EvaluateHumanGates(policy, review.GateEvalInput{ChangedPaths: []string{p}})
+		if !got.Needed {
+			t.Errorf("default human gate misses %q", p)
+		}
+	}
+}
+
 func TestReviewApplyHumanGateDefaults(t *testing.T) {
 	t.Run("populates default paths and labels when empty", func(t *testing.T) {
 		cfg := roles.Config{
@@ -148,6 +160,9 @@ func TestReviewApplyHumanGateDefaults(t *testing.T) {
 			"REVIEW.md",
 			"**/REVIEW.md",
 			".github/CODEOWNERS",
+			".github/workflows/pr-checks.yml",
+			".github/actions/**",
+			"buildbuddy.yaml",
 			"projects/factory/broker/config/**",
 			"projects/factory/chart/gate/**",
 			"projects/factory/v2/worker/review/policy.go",

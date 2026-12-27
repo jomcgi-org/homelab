@@ -46,6 +46,7 @@ var (
 		".bazelrc", ".bazelignore", "bazel/tools/pytest/**",
 		"projects/factory/reviewer/review/authorapproved.go",
 		"projects/factory/reviewer/cmd/**",
+		".github/workflows/pr-checks.yml", ".github/actions/**",
 		"buildbuddy.yaml",
 		"bazel/tools/ci/local-affected-test.sh",
 		"bazel/tools/ci/affected-targets.sh",

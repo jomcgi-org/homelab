@@ -148,10 +148,14 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork/engine-pro:__pkg__"],
 )
 
-# The test of the required PR checks reads this workflow.
+# CI and both human gate tests read the required PR workflow.
 exports_files(
     [".github/workflows/pr-checks.yml"],
-    visibility = ["//bazel/tools/ci:__pkg__"],
+    visibility = [
+        "//bazel/tools/ci:__pkg__",
+        "//projects/factory/reviewer/review:__pkg__",
+        "//projects/factory/v2/worker/roles:__pkg__",
+    ],
 )
 
 # The preflight parser test reads the real catalogues and their template.

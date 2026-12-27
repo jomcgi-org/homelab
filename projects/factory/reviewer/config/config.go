@@ -204,8 +204,8 @@ var (
 	// DefaultHumanGatePaths are what could weaken the gate itself: the
 	// rules, the reviewer's verdict, gate and rule-loading code, its config
 	// defaults (these lists), the Apps' permission config and CODEOWNERS
-	// (Joe, 2026-11-14: #7817 comment 6884458635), and the CI scripts that
-	// choose what pr-checks runs. Busy files that only partly set the gate
+	// (Joe, 2026-11-14: #7817 comment 6884458635), and the workflows,
+	// actions and scripts that define CI. Busy files that only partly set the gate
 	// (deploy values, chart templates, engine.go) get normal review: chart/gate
 	// pins their rendered gate config, and verdict_boundary_test keeps passing
 	// verdicts in gated files (Joe's decision HOME-1769). The agent reports the
@@ -222,6 +222,7 @@ var (
 		".bazelrc", ".bazelignore", "bazel/tools/pytest/**",
 		"projects/factory/reviewer/review/authorapproved.go",
 		"projects/factory/reviewer/cmd/**",
+		".github/workflows/pr-checks.yml", ".github/actions/**",
 		"buildbuddy.yaml",
 		"bazel/tools/ci/local-affected-test.sh",
 		"bazel/tools/ci/affected-targets.sh",

@@ -109,8 +109,9 @@ go_test(
         "starve_test.go",
         "verdict_boundary_test.go",
     ],
-    # verdict_boundary_test parses the package's sources.
+    # verdict_boundary_test parses the package's sources and the PR workflow.
     data = glob(["*.go"]) + [
+        "//:.github/workflows/pr-checks.yml",
         # keep
         # keep
         "//projects:invariant_catalogues",
@@ -141,6 +142,7 @@ go_test(
         "//projects/factory/connector/kagent",
         "//projects/factory/connector/provenance",
         "//projects/factory/reviewer/config",
+        "//projects/factory/reviewer/config/gatetest",
         "//projects/factory/reviewer/metrics",
         "//projects/factory/reviewer/reviewsim",
         "@com_github_bazelbuild_buildtools//build",
