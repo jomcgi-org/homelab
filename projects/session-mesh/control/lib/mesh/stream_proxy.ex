@@ -209,12 +209,26 @@ defmodule Mesh.StreamProxy do
     with [id] when id == route.route_id <- get_req_header(conn, "x-mesh-route-id"),
          {:ok, current} <- RouteSync.lookup_route(id, opts),
          true <- RouteSync.same_grant?(current, route),
-         {:ok, verified} <- RouteSync.ensure_endpoint(current, opts),
+         {:ok, verified} <- ensure_endpoint(current, opts),
          true <- RouteSync.same_grant?(verified, route),
          {:ok, headers} <- Headers.sanitize_request(conn.req_headers, verified, principal, opts) do
       {:ok, Map.merge(headers, %{route: verified, principal: principal})}
     else
       _ -> :error
+    end
+  end
+
+  defp ensure_endpoint(route, opts) do
+    cond do
+      RouteSync.endpoint_current?(route, opts) ->
+        {:ok, route}
+
+      RouteSync.endpoint_stale_revalidatable?(route, opts) ->
+        RouteSync.refresh_endpoint_async(route, opts)
+        {:ok, route}
+
+      true ->
+        RouteSync.ensure_endpoint(route, opts)
     end
   end
 
