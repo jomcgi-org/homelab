@@ -105,7 +105,7 @@ invariants:
   test: //projects/factory/discord/artifacts:artifacts_test
   state: live
 - id: HOME-2681-1
-  statement: A turn in an open channel, or in a channel whose readers the bridge does not know, recalls no memory of a channel that is not open. A channel is open when its permissions show that every member of the server can read it. The turn's own channel is the one exception, because who reads the answer can read that channel.
+  statement: In an open or private place, a turn recalls only its own channel and open channels in the same server. Each thread counts as a separate channel. A channel is open only if its permissions show that every member can read it. With no known place, a turn recalls only its own channel. Without a channel ID, it recalls nothing.
   mechanism:
   - projects/factory/discord/bridge.go
   - projects/factory/discord/hindsight.go

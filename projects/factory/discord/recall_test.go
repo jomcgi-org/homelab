@@ -18,11 +18,11 @@ import (
 // recallStore is a memory store that ignores the filter of a recall: it answers
 // each one with the same results, or with an error that repeats the request.
 type recallStore struct {
-	mu      sync.Mutex
-	recalls []string // The body of each recall.
-	other   []string // Each other request.
-	results []map[string]any
-	fail    int
+	mu       sync.Mutex
+	recalls  []string // The body of each recall.
+	retained []RetainItem
+	results  []map[string]any
+	fail     int
 }
 
 func (s *recallStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -30,7 +30,13 @@ func (s *recallStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !strings.HasSuffix(r.URL.Path, "/memories/recall") {
-		s.other = append(s.other, r.Method+" "+r.URL.Path)
+		if strings.HasSuffix(r.URL.Path, "/memories") {
+			var req struct {
+				Items []RetainItem `json:"items"`
+			}
+			_ = json.Unmarshal(body, &req)
+			s.retained = append(s.retained, req.Items...)
+		}
 		_, _ = io.WriteString(w, `{}`)
 		return
 	}
@@ -60,7 +66,7 @@ func recallTurns(t *testing.T) (b *Bridge, store *recallStore, out *bytes.Buffer
 	run = func(guild, channel string) ([]string, []string) {
 		t.Helper()
 		n++
-		store.recalls = nil
+		store.recalls, store.retained = nil, nil
 		m := tagged(fmt.Sprint(n), recallQuestion)
 		m.GuildID, m.ChannelID = guild, channel
 		b.Turn(t.Context(), m)
@@ -83,14 +89,9 @@ func promptMemories(t *testing.T, prompt string) []string {
 	return data.Memories
 }
 
-// recallBody is the body of a recall with the tags of channels, or without a
-// filter when there are none.
+// recallBody is the request for the given channels, in order.
 func recallBody(channels ...string) string {
-	body := `{"query":"` + recallQuestion + `","max_tokens":2000`
-	if len(channels) > 0 {
-		body += `,"tags":["channel:` + strings.Join(channels, `","channel:`) + `"],"tags_match":"any_strict"`
-	}
-	return body + `}`
+	return `{"query":"` + recallQuestion + `","max_tokens":2000,"tags":["channel:` + strings.Join(channels, `","channel:`) + `"],"tags_match":"any_strict"}`
 }
 
 // memoriesOf gives one memory for each kind of tags.
@@ -114,13 +115,6 @@ func memoriesOf() []map[string]any {
 		item("no tags"),
 		{"text": "no tag list"},
 	}
-}
-
-func everyMemory() (texts []string) {
-	for _, m := range memoriesOf() {
-		texts = append(texts, m["text"].(string))
-	}
-	return texts
 }
 
 // recallLines are the log lines of the recalls, from the kind of scope on.
@@ -171,23 +165,48 @@ func TestATurnInAnOpenChannelRecallsOnlyOpenChannels(t *testing.T) {
 	}
 }
 
-// A turn in a private place has the request and the memories that it had before
-// the bridge filtered a recall. A public thread of a closed channel is private.
-func TestATurnInAPrivatePlaceRecallsTheServer(t *testing.T) {
-	_, store, out, run := recallTurns(t)
-	store.results = memoriesOf()
-	for _, channel := range []string{closedA, closedThrA, privThreadA, adultA} {
+// The store ignores the filter. A thread keeps its own tag even when its
+// parent is private, and a private channel cannot read its threads.
+// invariant: HOME-2681-1
+func TestAPrivateTurnRecallsOnlyItsChannelAndOpenChannels(t *testing.T) {
+	b, store, out, run := recallTurns(t)
+	const privateInClosed = "311111111111111122"
+	b.Places.Apply("THREAD_CREATE", json.RawMessage(`{"id":"`+privateInClosed+`","guild_id":"`+placeGuildA+`","type":12,"parent_id":"`+closedA+`"}`))
+	store.results = append(memoriesOf(),
+		map[string]any{"text": "adult", "tags": []string{"channel:" + adultA}},
+		map[string]any{"text": "private in closed", "tags": []string{"channel:" + privateInClosed}},
+		map[string]any{"text": "two private", "tags": []string{"channel:" + closedA, "channel:" + adultA}},
+	)
+	open := []string{"own", "own fact", "open", "open thread", "two open"}
+	for channel, own := range map[string][]string{
+		closedA:         {"closed", "open and closed"},
+		closedThrA:      {"closed thread"},
+		privThreadA:     {"private thread"},
+		privateInClosed: {"private in closed"},
+		adultA:          {"adult"},
+	} {
 		out.Reset()
 		recalls, memories := run(placeGuildA, channel)
-		if want := []string{recallBody()}; !slices.Equal(recalls, want) {
+		if want := []string{recallBody(channel, openA2, openA, threadA)}; !slices.Equal(recalls, want) {
 			t.Errorf("%s: recalls %s, want %s", channel, recalls, want)
 		}
-		if want := everyMemory(); !slices.Equal(memories, want) {
+		want := slices.Concat(open, own)
+		if !slices.Equal(memories, want) {
 			t.Errorf("%s: memories %q, want %q", channel, memories, want)
 		}
-		if got, want := recallLines(out), []string{"scope=private tags=0 found=14 removed=0"}; !slices.Equal(got, want) {
-			t.Errorf("%s: log %q, want %q", channel, got, want)
+		line := fmt.Sprintf("scope=private tags=4 found=%d removed=%d", len(store.results), len(store.results)-len(want))
+		if got := recallLines(out); !slices.Equal(got, []string{line}) {
+			t.Errorf("%s: log %q, want %q", channel, got, line)
 		}
+		if len(store.retained) != 1 || !slices.Equal(store.retained[0].Tags, []string{"channel:" + channel}) {
+			t.Errorf("%s: retained %+v", channel, store.retained)
+		}
+	}
+	// If every channel requires a role, even a private turn reads only its own.
+	b.Places.Apply("GUILD_ROLE_UPDATE", json.RawMessage(`{"guild_id":"`+placeGuildA+`","role":{"id":"`+placeGuildA+`","permissions":"0"}}`))
+	recalls, memories := run(placeGuildA, closedA)
+	if !slices.Equal(recalls, []string{recallBody(closedA)}) || !slices.Equal(memories, []string{"closed"}) {
+		t.Errorf("no open channels: recalls %s, memories %q", recalls, memories)
 	}
 }
 
@@ -265,14 +284,24 @@ func TestAChannelThatClosesLeavesTheScope(t *testing.T) {
 // the store: a recall without tags would read the whole bank.
 // invariant: HOME-2681-1
 func TestAnEmptyScopeSendsNoRecall(t *testing.T) {
-	_, store, out, run := recallTurns(t)
+	b, store, out, run := recallTurns(t)
 	store.results = memoriesOf()
-	if recalls, memories := run(placeGuildA, ""); len(recalls) != 0 || len(memories) != 0 {
-		t.Errorf("recalls %s, memories %q", recalls, memories)
+	check := func() {
+		t.Helper()
+		out.Reset()
+		if recalls, memories := run(placeGuildA, ""); len(recalls) != 0 || len(memories) != 0 {
+			t.Errorf("recalls %s, memories %q", recalls, memories)
+		}
+		if got, want := recallLines(out), []string{"scope=own tags=0 found=0 removed=0"}; !slices.Equal(got, want) {
+			t.Errorf("log %q, want %q", got, want)
+		}
 	}
-	if got, want := recallLines(out), []string{"scope=own tags=0 found=0 removed=0"}; !slices.Equal(got, want) {
-		t.Errorf("log %q, want %q", got, want)
-	}
+	check()
+	// Even a malformed private channel in the cache must not open a recall.
+	b.Places.Apply("GUILD_CREATE", json.RawMessage(`{"id":"`+placeGuildA+`",`+fmt.Sprintf(placeRoles, placeGuildA)+`,"channels":[
+		{"id":"","type":0,"nsfw":true,"permission_overwrites":[]},
+		{"id":"`+openA+`","type":0,"permission_overwrites":[]}]}`))
+	check()
 }
 
 // The list is cut from its end, so the channel of the turn stays, also when it is
@@ -283,21 +312,36 @@ func TestALongScopeIsCut(t *testing.T) {
 	for n := range 1100 {
 		b.Places.Apply("THREAD_CREATE", json.RawMessage(`{"id":"`+thread(n)+`","guild_id":"`+placeGuildA+`","type":11,"parent_id":"`+openA+`"}`))
 	}
-	store.results = []map[string]any{{"text": "closed", "tags": []string{"channel:" + closedA}}}
-	scope := []string{thread(0), openA2, openA}
-	for n := 1099; len(scope) < 1000; n-- {
-		scope = append(scope, thread(n))
-	}
-	recalls, memories := run(placeGuildA, thread(0))
-	if want := []string{recallBody(scope...)}; !slices.Equal(recalls, want) {
-		t.Errorf("recalls %s\nwant %s", recalls, want)
-	}
-	if len(memories) != 0 {
-		t.Errorf("memories %q", memories)
-	}
-	// 2 channels, threadA and the 1,100 threads.
-	if log := out.String(); strings.Count(log, "level=WARN") != 1 || !strings.Contains(log, "scope=open tags=1000 channels=1103\n") {
-		t.Errorf("want one warning with the two counts, log:\n%s", log)
+	for _, c := range []struct {
+		channel, kind string
+		total         int
+	}{
+		{thread(0), "open", 1103},
+		{privThreadA, "private", 1104},
+	} {
+		out.Reset()
+		scope := []string{c.channel, openA2, openA}
+		for n := 1099; len(scope) < maxRecallTags; n-- {
+			scope = append(scope, thread(n))
+		}
+		store.results = []map[string]any{
+			{"text": "first", "tags": []string{"channel:" + c.channel}},
+			{"text": "last", "tags": []string{"channel:" + scope[len(scope)-1]}},
+			{"text": "cut", "tags": []string{"channel:" + thread(1)}},
+			{"text": "mixed", "tags": []string{"channel:" + c.channel, "channel:" + thread(1)}},
+			{"text": "closed", "tags": []string{"channel:" + closedA}},
+		}
+		recalls, memories := run(placeGuildA, c.channel)
+		if want := []string{recallBody(scope...)}; !slices.Equal(recalls, want) {
+			t.Errorf("%s: recalls %s\nwant %s", c.kind, recalls, want)
+		}
+		if !slices.Equal(memories, []string{"first", "last"}) {
+			t.Errorf("%s: memories %q", c.kind, memories)
+		}
+		counts := fmt.Sprintf("scope=%s tags=1000 channels=%d\n", c.kind, c.total)
+		if log := out.String(); strings.Count(log, "level=WARN") != 1 || !strings.Contains(log, counts) {
+			t.Errorf("want one warning with %q, log:\n%s", counts, log)
+		}
 	}
 }
 
@@ -339,7 +383,7 @@ func TestEachRunnerRecallsByTheChannel(t *testing.T) {
 			memories []string
 		}{
 			openA:    {recallBody(openA, openA2, threadA), []string{"own", "own fact", "open", "open thread", "two open"}},
-			closedA:  {recallBody(), everyMemory()},
+			closedA:  {recallBody(closedA, openA2, openA, threadA), []string{"own", "own fact", "open", "open thread", "two open", "closed", "open and closed"}},
 			unknownA: {recallBody(unknownA), []string{"not known"}},
 		} {
 			b, store, _, _ := recallTurns(t)

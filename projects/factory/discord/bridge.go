@@ -884,7 +884,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 // counts: no channel list, no query and no memory.
 // invariant: HOME-2681-1
 func (b *Bridge) recall(ctx context.Context, l *slog.Logger, guildID string, scope RecallScope, query string) []string {
-	tags := len(scope.tags())
+	tags := len(scope.allowedChannels())
 	l = l.With("scope", scope.kind, "tags", tags)
 	if n := len(scope.channels); n > tags {
 		l.WarnContext(ctx, "recall scope cut", "channels", n)
