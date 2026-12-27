@@ -106,6 +106,7 @@ For a provider behind a private CA, set `oidcCaTrustBundleName` to a ClusterTrus
 To let signed-in users start apps, list the allowed zones in `wedges.ingress.launchZones`. An empty list turns the launcher off.
 The page is `https://<authHost>/.mesh/launch`. It needs browser sign-in and `adapters.provisioner`.
 A user sees only the zones where the policy gives them `discover` and `route`.
+A browser that opens `https://<sandboxDomain>/` goes to this page if the proxy in front of Envoy also sends the bare domain to it.
 Each user can have four launches in progress.
 A launch or a browser wake waits up to `limits.coldWakeTimeoutMs` for a new worker. Other requests wait up to `limits.wakeTimeoutMs`.
 
@@ -119,6 +120,23 @@ Before you change these values, run a release that knows them on every replica.
 2. For readable IDs such as `a-brave-otter`, set `wedges.ingress.routeIdFormat=words`.
 3. For fixed names, set `wedges.ingress.namedRoutes.enabled=true`. List the zones that may claim an alias in `namedRoutes.claimZones`. A tenant admin may always claim one.
 4. To keep a label free, add it to `namedRoutes.reservedAliases`.
+
+The launcher opens an app on the shortest host that these values permit:
+
+```mermaid
+flowchart LR
+  start[App started] --> alias{Alias enabled, permitted, and free or bound to this actor?}
+  alias -- yes --> named["&lt;name&gt;.&lt;sandboxDomain&gt;"]
+  alias -- no --> words{routeIdFormat=words?}
+  words -- yes --> word["&lt;shard&gt;-&lt;word&gt;-&lt;word&gt;.&lt;sandboxDomain&gt;"]
+  words -- no --> hex["&lt;shard&gt;-&lt;32 hex digits&gt;.&lt;sandboxDomain&gt;"]
+```
+
+The launcher may claim an alias if the zone of the app is in `claimZones` or the user is a tenant admin.
+The alias or word route copies the audience and the endpoint of the actor from `LookupRoute`. If the runtime does not know the actor, or the route store refuses the name, the app opens on the next form.
+A later launch reuses the same host and does not change the audience that an admin set.
+These hosts have no expiry, so users can save them. A saved URL wakes a parked actor. With the `postgres` store, another replica takes over the route if its replica is gone.
+An app that the runtime deletes and creates again is a new actor. Its old alias stays with the old actor until an admin rebinds it.
 
 An agent claims an alias with the `alias` argument of the `expose` tool. Another actor that asks for it gets 409.
 A tenant admin binds an alias through the control Service:

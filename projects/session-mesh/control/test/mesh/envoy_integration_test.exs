@@ -15,7 +15,8 @@ defmodule Mesh.EnvoyFixture do
     assert output =~ "/1.40.2/"
     ingress = %{
       enabled: true,
-      auth_host: "auth.example.net"
+      auth_host: "auth.example.net",
+      launch_zones: ["reviewer"]
     }
     {:ok, config} = Config.validate(%{wedges: %{ingress: ingress}})
 
@@ -196,6 +197,12 @@ defmodule Mesh.EnvoyIntegrationTest do
         path <- ["/.mesh/meter/#{action}", "/.mesh//meter/#{action}"],
         headers <- [[], auth()],
         do: assert(%{status: 404, body: ""} = request(ctx, headers, path))
+
+    assert %{status: 302, headers: apex, body: ""} = request(ctx, [], "/", "mesh.localhost")
+    assert Headers.values(apex, "location") == ["https://auth.example.net/.mesh/launch"]
+    assert Headers.values(apex, "cache-control") == ["no-store"]
+    assert Headers.values(apex, "set-cookie") == []
+    assert request(ctx, [], "/other", "mesh.localhost").status == 401
 
     assert %{status: 401, body: denial} = request(ctx, [])
     assert %{status: 401, body: ^denial} = request(ctx, [], "/", sibling)

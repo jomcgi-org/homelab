@@ -548,12 +548,20 @@ defmodule Mesh.Router do
   end
 
   defp dispatch_ingress(conn, :proxy, opts) do
+    request = request(conn, conn.request_path, opts)
+    apex = ExtAuthz.apex(request, opts)
+
     cond do
       opts[:config].wedges.ingress.local_dev_only && !opts[:proxy_only] ->
-        case ExtAuthz.check(request(conn, conn.request_path, opts), opts) do
+        case ExtAuthz.check(request, opts) do
           {:allow, decision} -> StreamProxy.proxy_conn(conn, decision, opts)
           {:deny, denial} -> deny(conn, denial)
         end
+
+      # Envoy answers the apex through ext_authz. This is for a direct request.
+      apex != :ok ->
+        {:respond, status, headers, body} = apex
+        deny(conn, %{status: status, headers: headers, body: body})
 
       true ->
         case StreamProxy.take_grant(conn, opts) do
