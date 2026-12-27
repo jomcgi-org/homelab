@@ -25,7 +25,7 @@ invariants:
   state: live
 - id: PLAT-3
   statement: Only named namespaces attach routes, each to its assigned hostnames.
-    Only edge may route mesh-auth.jomcgi.dev and the wildcard '*.jomcgi.app' for session-mesh.
+    Only edge may route mesh-auth.jomcgi.dev, jomcgi.app and the wildcard '*.jomcgi.app' for session-mesh.
     All other assignments require exact hostnames. The session-mesh namespace cannot create routes.
   mechanism:
   - projects/home-cluster/platform/edge-admission/resources/policies.yaml
