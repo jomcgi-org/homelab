@@ -16,13 +16,7 @@ spec:
     helm:
       releaseName: run
       valuesObject:
-        enabled: true
-        run: bench
-        runID: fifth
-        wedges:
-          ingress:
-            callerCacheTtlMs: 5000
-            endpointStaleWhileRevalidateMs: 20000
+        enabled: false
   destination:
     server: https://kubernetes.default.svc
     namespace: session-mesh-bench
