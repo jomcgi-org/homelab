@@ -39,6 +39,7 @@ resources:
   - upstream/postgres.yaml
   - api-server-config.yaml
   - garage-snapshots.yaml
+  - rustfs-data-pvc.yaml
   - sandboxconfig-microvm.yaml
   - microvm-assets.yaml
   - microvm-spike.yaml
