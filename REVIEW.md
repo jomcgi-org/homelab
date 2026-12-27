@@ -360,9 +360,13 @@ finding still blocks as before.
 - Changes to any of the following paths require approval of the head.
   - `projects/factory/reviewer/review/verdict.go`
   - `projects/factory/reviewer/cmd/**`
-  - `buildbuddy.yaml`
+  - `.github/workflows/pr-checks.yml` and `.github/actions/**`. The gate
+    also covers each local action or reusable workflow that `pr-checks` calls
+    ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2737#comment-39245)).
+  - `buildbuddy.yaml` controls CI on `main`, image publishing, chart
+    write-back and `factory-merge-preview/*` runs.
   - `bazel/tools/ci/local-affected-test.sh`, `affected-targets.sh` and
-    `ratchets.sh`: they choose what `pr-checks` runs.
+    `ratchets.sh` select tests and run CI checks.
   - `AGENTS.md`
   - `renovate.json`
   - `projects/factory/reviewer/review/verdict_boundary_test.go`: it keeps

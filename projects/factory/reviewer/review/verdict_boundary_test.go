@@ -9,7 +9,19 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/reviewer/config"
+	"github.com/jomcgi/homelab/projects/factory/reviewer/config/gatetest"
 )
+
+func TestPRChecksRequireHumanReview(t *testing.T) {
+	b := &Binding{HumanGatePaths: config.DefaultHumanGatePaths}
+	for _, p := range gatetest.PRCheckPaths(t, "../../../..") {
+		if humanGate(b, []string{p}, nil, nil) == nil {
+			t.Errorf("default human gate misses %q", p)
+		}
+	}
+}
 
 // gatedSources are the package files REVIEW.md "Joe decides" gates. Only they
 // may give a check a passing conclusion (HOME-1769).

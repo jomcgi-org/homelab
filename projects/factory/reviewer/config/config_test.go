@@ -70,7 +70,7 @@ func TestParseAppliesDefaults(t *testing.T) {
 		"projects/factory/reviewer/review/verdict_boundary_test.go,projects/factory/chart/gate/**," +
 		".bazelrc,.bazelignore,bazel/tools/pytest/**," +
 		"projects/factory/reviewer/review/authorapproved.go," +
-		"projects/factory/reviewer/cmd/**,buildbuddy.yaml," +
+		"projects/factory/reviewer/cmd/**,.github/workflows/pr-checks.yml,.github/actions/**,buildbuddy.yaml," +
 		"bazel/tools/ci/local-affected-test.sh,bazel/tools/ci/affected-targets.sh," +
 		"bazel/tools/ci/ratchets.sh,AGENTS.md,renovate.json," +
 		"projects/factory/connector/holdruling/**,projects/factory/connector/dispatch/hold_arbiter.go," +

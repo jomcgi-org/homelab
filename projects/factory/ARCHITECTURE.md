@@ -624,20 +624,27 @@ flowchart LR
   author["author-apply: author App token"] -->|branch and PR| pr["PR head: untrusted diff"]
   person["maintainer: own GitHub login"] -->|branch and PR| pr
   pr -->|reads| review["review-apply: reviewer App token"]
-  pr -->|builds and tests| ci["BuildBuddy"]
+  pr -->|builds and tests| ci["GitHub Actions"]
   review -->|factory review| checks["required checks of main"]
   ci -->|pr-checks| checks
   checks -->|both pass| queue["merge queue"]
-  queue -->|group commit| checks
+  queue -->|group commit| ci
+  queue -->|group commit| review
   queue -->|rebase| main["main"]
 ```
 
-GitHub ruleset 9180009 protects `main`. It requires `pr-checks` from BuildBuddy
-and `factory review` from the App `jomcgi-factory-review`, and it accepts a
-change only through the merge queue
+GitHub ruleset 9180009 protects `main`. It requires `pr-checks` from GitHub
+Actions and `factory review` from the App `jomcgi-factory-review`. Changes
+must go through the merge queue
 ([decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6882698416)).
 An organization admin can bypass the ruleset. This covers Joe's emergency
 access and the chart version commits of CI.
+
+[`.github/workflows/pr-checks.yml`](../../.github/workflows/pr-checks.yml)
+defines `pr-checks` for PRs and merge groups. The human gate covers the
+workflow and its local actions ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2737#comment-39245)).
+On pushes to `main`, [BuildBuddy](../../buildbuddy.yaml) runs tests, publishes
+images and writes back chart updates. It also runs `factory-merge-preview/*` replays.
 
 ### Verdict
 
@@ -787,7 +794,7 @@ or repeated delivery costs one read, and at most one more turn of the review
   workflow `pr-review/{owner}/{repo}/{pr}`, also when the write failed. It
   does this for PR, review, PR comment and check events, and for a requested
   merge group. The events of the reviewer App itself wake nothing. A final
-  `status`, such as `pr-checks`, names no PR. The receiver finds the open PRs
+  `status` names no PR. The receiver finds the open PRs
   with that head in the stored facts, and wakes only a review that waits for CI.
 - **Repair.** The answer to GitHub does not wait for Temporal. The receiver
   repeats a refused signal for up to one hour, and a stopping pod does so for up
