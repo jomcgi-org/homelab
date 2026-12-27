@@ -1,5 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { sessionKeys } from "../../api/session";
 import { openApp } from "../../test/app";
 import type { Routes } from "../../test/backend";
 import { characters, ids, lobby } from "../../test/fixtures";
@@ -144,7 +145,7 @@ describe("Session read recovery", () => {
   });
 
   it("lets the reader change journal views after an error and retry the chosen view", async () => {
-    const { user, backend } = openApp(
+    const { user, backend, client } = openApp(
       {
         ...dm,
         [journalRoute]: (call) =>
@@ -154,6 +155,10 @@ describe("Session read recovery", () => {
       },
       path,
     );
+    const partyCalls = () =>
+      backend
+        .callsTo(journalRoute)
+        .filter((call) => call.query.get("view") === "party");
     const box = await screen.findByRole("textbox", { name: "Set the scene" });
     await user.type(box, "The door creaks.");
     await user.click(screen.getByRole("tab", { name: "Journal" }));
@@ -161,7 +166,10 @@ describe("Session read recovery", () => {
     const journal = within(
       screen.getByRole("region", { name: "Session journal" }),
     );
-    await user.click(journal.getByRole("radio", { name: "Party" }));
+    // Astryx SegmentedControl tracks pointer presses against zeroed happy-dom
+    // bounding boxes and clicks the first segment after 300ms when no trusted
+    // click follows; click the radio directly to avoid that synthetic revert.
+    fireEvent.click(journal.getByRole("radio", { name: "Party" }));
     await screen.findByRole("heading", { name: "Could not load the journal" });
     expect(
       journal
@@ -169,13 +177,24 @@ describe("Session read recovery", () => {
         .getAttribute("aria-checked"),
     ).toBe("true");
 
-    await user.click(journal.getByRole("radio", { name: "Mine" }));
+    fireEvent.click(journal.getByRole("radio", { name: "Mine" }));
     expect(await screen.findByText("Nothing recorded yet.")).toBeTruthy();
-    await user.click(journal.getByRole("radio", { name: "Party" }));
+    const partyBeforeReturn = partyCalls().length;
+    fireEvent.click(journal.getByRole("radio", { name: "Party" }));
+    await waitFor(() => {
+      expect(partyCalls().length).toBeGreaterThan(partyBeforeReturn);
+      expect(
+        client.isFetching({
+          queryKey: sessionKeys.journal(ids.owned, activeSession.id, "party"),
+        }),
+      ).toBe(0);
+    });
     await screen.findByRole("heading", { name: "Could not load the journal" });
+    const partyBeforeRetry = partyCalls().length;
     backend.set({ [journalRoute]: {} });
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByText("Nothing recorded yet.");
+    expect(partyCalls()).toHaveLength(partyBeforeRetry + 1);
     expect(backend.callsTo(journalRoute).at(-1)?.query.get("view")).toBe(
       "party",
     );
