@@ -115,7 +115,7 @@ Before you change these values, run a release that knows them on every replica.
 
 1. Set a durable route store. The chart refuses the next steps without one, except in `localDevOnly` with one replica.
    - One replica: set `adapters.routeStore.backend=disk`. This adds a volume claim, which Kubernetes accepts only in a new StatefulSet.
-   - Two or more replicas: set `adapters.routeStore.backend=postgres`, and put the connection string in the Secret `adapters.routeStore.dsnSecretName`.
+   - Two or more replicas: set `adapters.routeStore.backend=postgres`, and put the connection string in the Secret `adapters.routeStore.dsnSecretName`. The store supports SCRAM-SHA-256 and the `sslmode` values `disable` (the default), `prefer`, `require`, `verify-ca` and `verify-full`. For a private CA, `sslrootcert` names a PEM file in the container.
 2. For readable IDs such as `a-brave-otter`, set `wedges.ingress.routeIdFormat=words`.
 3. For fixed names, set `wedges.ingress.namedRoutes.enabled=true`. List the zones that may claim an alias in `namedRoutes.claimZones`. A tenant admin may always claim one.
 4. To keep a label free, add it to `namedRoutes.reservedAliases`.

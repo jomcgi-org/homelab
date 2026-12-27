@@ -192,7 +192,9 @@ adapters:
   #     more replicas need it, because its transactions decide who gets a name.
   routeStore:
     backend: "runtime_derived"
-    # Secret with the connection string, such as postgres://user:password@host/db.
+    # Secret with the connection string, such as
+    # postgres://user:password@host/db?sslmode=require. Without sslmode, the
+    # connection has no TLS.
     dsnSecretName: ""
     dsnSecretKey: "dsn"
     disk: { size: "1Gi" }
