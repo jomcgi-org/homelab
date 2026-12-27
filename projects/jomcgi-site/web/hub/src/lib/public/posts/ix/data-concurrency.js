@@ -24,3 +24,10 @@ export const rows = [
 ];
 
 export const RATE_MAX = 60;
+
+export function claim(data) {
+  const peak = data.reduce((best, row) =>
+    row.batched.aggregate > best.batched.aggregate ? row : best,
+  );
+  return `Total output peaks at ${peak.batched.aggregate} tok/s with ${peak.k} concurrent requests`;
+}

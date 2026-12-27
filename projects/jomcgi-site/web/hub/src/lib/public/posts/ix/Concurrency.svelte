@@ -1,6 +1,6 @@
 <script>
   import Fig from "./Fig.svelte";
-  import { rows, RATE_MAX } from "./data-concurrency.js";
+  import { claim, rows, RATE_MAX } from "./data-concurrency.js";
 
   // One unit down is one tok/s. The number of requests has even steps.
   const last = rows.length - 1;
@@ -29,7 +29,10 @@
   ];
 </script>
 
-<Fig title="Requests at once: total output against each request's speed">
+<Fig
+  headline={claim(rows)}
+  source="oom-inference HTTP benchmark · Total output in tokens per second"
+>
   <div
     class="plot"
     role="img"

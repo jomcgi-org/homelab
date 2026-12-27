@@ -66,3 +66,8 @@ export const settings = [
 ];
 
 export const KL_SCALE = 0.15;
+
+export function claim(data) {
+  const setting = data.find((s) => s.status === "Default");
+  return `The ${setting.label} speeds up ${setting.gainPhase} by ${setting.gainPercent}% at long context`;
+}

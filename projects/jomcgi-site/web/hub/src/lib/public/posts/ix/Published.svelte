@@ -1,9 +1,12 @@
 <script>
   import Fig from "./Fig.svelte";
-  import { pct, published, rate, ticks } from "./data-published.js";
+  import { claim, pct, published, rate, ticks } from "./data-published.js";
 </script>
 
-<Fig title="Published decode rates on a 96 GB RTX PRO 6000, and the 4090">
+<Fig
+  headline={claim(published)}
+  source="RTX PRO 6000 reports below and the 4090 replay · Decode in tokens per second"
+>
   <div class="post-chart" role="list" aria-label="Decode rate by configuration">
     {#each published as r}
       <div

@@ -587,6 +587,15 @@ js_library(
     ],
 )
 
+js_test(
+    name = "blog_claims_test",
+    data = [
+        "package.json",
+        ":hub_site_inputs",
+    ],
+    entry_point = "blog-claims.test.mjs",
+)
+
 vitest_bin.vitest_test(
     name = "test",
     args = ["run"],

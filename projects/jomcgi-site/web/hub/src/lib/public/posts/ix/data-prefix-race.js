@@ -23,3 +23,9 @@ export const runs = [
 ];
 
 export const REUSED = "Both reuse 32,531 of about 32,549 prompt tokens";
+
+export function claim(data) {
+  const full = data.find((r) => r.key === "prefill");
+  const live = data.find((r) => r.key === "live");
+  return `A live checkpoint cuts time to first token from ${full.seconds} s to ${live.seconds} s`;
+}

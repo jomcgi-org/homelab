@@ -1,6 +1,7 @@
 <script>
   import Fig from "./Fig.svelte";
   import {
+    claim,
     ARRIVE_MS,
     PIECE_RECORDS,
     STAGE_MS,
@@ -24,7 +25,10 @@
   });
 </script>
 
-<Fig title="Prefetch in small batches so urgent copies don't wait">
+<Fig
+  headline={claim(results)}
+  source="oom-inference copy queue tests · Warm prefill in seconds"
+>
   <div
     class="plot"
     role="img"
@@ -93,9 +97,9 @@
     {#each results as r}
       <div>
         <span class="label">{r.tokens} prefill</span>
-        <span class="post-num"
-          >{r.before.toFixed(2)} → {r.after.toFixed(2)} s</span
-        >
+        <span class="post-num">
+          {r.before.toFixed(2)} → {r.after.toFixed(2)} s
+        </span>
       </div>
     {/each}
     <div>

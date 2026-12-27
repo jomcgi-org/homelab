@@ -114,6 +114,12 @@ describe("blog content contract", () => {
     const container = document.createElement("div");
     container.innerHTML = prerender("blog/125b-on-a-4090.html");
     expect(container.querySelectorAll("figure.ix")).toHaveLength(9);
+    for (const figure of container.querySelectorAll("figure.ix")) {
+      expect(figure.querySelector("figcaption")?.textContent).toMatch(/\d/);
+      expect(figure.querySelector(".ix-source")?.textContent).toMatch(
+        /^Source · .+/,
+      );
+    }
     const normalizedText = container.textContent!.replace(/\s+/g, " ");
     for (const text of [
       "134.26 GB",
@@ -294,7 +300,7 @@ describe("a post", () => {
     ],
     [
       inference,
-      "ef67bd902638165a67bac32f3c770cde91e75236c1be487581f613b43beb6415",
+      "975b832f691dc70c27ae985515101c8477a676d439a96447e6bc166eac692089",
     ],
   ])("keeps the words of $slug", ({ html }, digest) => {
     const words = html

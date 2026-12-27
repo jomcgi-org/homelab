@@ -1,12 +1,15 @@
 <script>
   import Fig from "./Fig.svelte";
-  import { expertPaths } from "./data.js";
+  import { claim, expertPaths } from "./data.js";
 
   const max = Math.max(...expertPaths.map((p) => p.micros));
   const at = Object.fromEntries(expertPaths.map((p) => [p.key, p]));
 </script>
 
-<Fig title="Bandwidth constraints for expert tiers">
+<Fig
+  headline={claim(expertPaths)}
+  source="oom-inference host compute tests · Time per expert in µs"
+>
   <svg
     role="img"
     aria-label={expertPaths.map((p) => `${p.label}: ${p.cost}`).join("; ")}

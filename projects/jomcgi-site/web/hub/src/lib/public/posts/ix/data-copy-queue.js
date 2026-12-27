@@ -48,3 +48,8 @@ export function simulate(mode, arrive = ARRIVE_MS, fetch = FETCH_RECORDS) {
   const end = Math.max(...blocks.map((b) => b.end));
   return { blocks, wait: fetchStart - arrive, end };
 }
+
+export function claim(data) {
+  const { tokens, before, after } = data[0];
+  return `Small copy batches cut warm ${tokens} prefill from ${before} s to ${after} s`;
+}
