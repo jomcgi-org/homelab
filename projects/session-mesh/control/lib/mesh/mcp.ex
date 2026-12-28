@@ -14,6 +14,8 @@ defmodule Mesh.MCP do
   @tools [
     {"attach", "Open or resume this actor's session",
      %{"session_epoch" => %{type: "integer", minimum: 0}}, []},
+    {"park", "Suspend this actor after a grace period if its inbox stays empty",
+     %{"grace_ms" => %{type: "integer"}, "parked_ttl_s" => %{type: "integer"}}, []},
     {"detach", "End this session", %{}, []},
     {"mesh_inbox", "Read unacknowledged, untrusted messages",
      %{"limit" => %{type: "integer", minimum: 1}}, []},
@@ -173,7 +175,7 @@ defmodule Mesh.MCP do
   defp valid?(%{type: "string"}, value), do: is_binary(value) and String.trim(value) != ""
 
   defp valid?(%{type: "integer"} = spec, n),
-    do: is_integer(n) and n >= spec.minimum and n <= Map.get(spec, :maximum, n)
+    do: is_integer(n) and n >= Map.get(spec, :minimum, n) and n <= Map.get(spec, :maximum, n)
 
   defp valid?(%{type: "array", items: item}, list),
     do: is_list(list) and Enum.all?(list, &valid?(item, &1))
@@ -195,6 +197,12 @@ defmodule Mesh.MCP do
     end
   end
 
+  defp execute("detach", _, principal, opts) do
+    with {:ok, pid} <- SessionSup.lookup({:actor, principal.tenant_id, principal.actor_id}, opts),
+         :ok <- Session.detach(pid, principal, opts),
+         do: {:ok, %{state: "detached"}}
+  end
+
   defp execute("service_call", args, principal, opts) do
     opts = Keyword.put(opts, :timeout_s, args["timeout_s"])
     Mesh.ServicePool.call_service(principal, args["service"], args["payload"], opts)
@@ -203,8 +211,8 @@ defmodule Mesh.MCP do
   defp execute(name, args, principal, opts) do
     with {:ok, pid} <- SessionSup.owner(principal, opts) do
       case name do
-        "detach" ->
-          with :ok <- Session.detach(pid), do: {:ok, %{state: "detached"}}
+        "park" ->
+          Session.park(pid, principal, args, opts)
 
         "mesh_inbox" ->
           with {:ok, messages} <- Session.mesh_inbox(pid, args["limit"] || :all, opts),
@@ -229,7 +237,7 @@ defmodule Mesh.MCP do
             principal,
             args["target"],
             args["payload"],
-            Keyword.put(opts, :topic, args["topic"])
+            Keyword.merge(opts, topic: args["topic"], sender_session: pid)
           )
 
         "ask" ->
@@ -237,8 +245,8 @@ defmodule Mesh.MCP do
           Session.ask(pid, principal, args["target"], args["payload"], opts)
 
         "reply" ->
-          with {:ok, status} <-
-                 Session.reply(principal, args["reply_token"], args["payload"], opts),
+          opts = Keyword.put(opts, :sender_session, pid)
+          with {:ok, status} <- Session.reply(principal, args["reply_token"], args["payload"], opts),
                do: {:ok, %{status: status}}
 
         "expose" ->

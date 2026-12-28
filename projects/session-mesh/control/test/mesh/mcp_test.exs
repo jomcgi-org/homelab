@@ -28,7 +28,7 @@ defmodule Mesh.MCPTest do
              post(url, "a", %{jsonrpc: "2.0", id: 2, method: "tools/list"})
 
     assert Enum.map(tools, & &1["name"]) ==
-             ~w(attach detach mesh_inbox ack set_topics peers notify ask reply expose unexpose)
+             ~w(attach park detach mesh_inbox ack set_topics peers notify ask reply expose unexpose)
   end
 
   test "/mcp answers each other method with 405, with and without a credential", %{url: url} do
@@ -174,7 +174,7 @@ defmodule Mesh.MCPTest do
              tool(url, "b", "mesh_inbox")
 
     assert Map.keys(message) |> Enum.sort() ==
-             ~w(from from_zone msg_id payload received_at reply_to tenant_id topic)
+             ~w(from from_zone hop_count msg_id payload received_at reply_to tenant_id topic)
 
     assert {200, %{"messages" => [^message]}} = tool(url, "b", "mesh_inbox")
     assert {200, %{"acknowledged" => 1}} = tool(url, "b", "ack", %{msg_ids: [id]})

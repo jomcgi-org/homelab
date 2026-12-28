@@ -68,7 +68,26 @@ defmodule Mesh.Runtime.Wakes do
   def start_link(opts),
     do: GenServer.start_link(__MODULE__, opts, name: opts[:wakes] || __MODULE__)
 
+  # Reserve before the session commits a delivery. A fresh local session must
+  # also respect this actor's previous admissions across activation changes.
+  def reserve(opts, {tenant, uid, _}, zone, history) do
+    limit = Mesh.Config.wake_limits(opts[:config], zone).wakes_per_hour
+    GenServer.call(opts[:wakes] || __MODULE__, {:reserve, {tenant, uid}, limit, history})
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
+
   def request(opts, key, generation) do
+    case reserve(opts, key, nil, []) do
+      {:ok, _} -> request_reserved(opts, key, generation)
+      error ->
+        ref = make_ref()
+        send(self(), {:wake, generation, ref, error})
+        ref
+    end
+  end
+
+  def request_reserved(opts, key, generation) do
     server = opts[:wakes] || __MODULE__
     ref = Process.monitor(server)
     GenServer.cast(server, {:wake, key, {self(), generation, ref}})
@@ -84,10 +103,30 @@ defmodule Mesh.Runtime.Wakes do
        limits: opts[:config].limits,
        metrics_table: opts[:metrics_table],
        jobs: %{},
+       admissions: %{},
        failures: 0,
        cooldown: nil,
        retry_at: nil
      }}
+  end
+
+  @impl true
+  def handle_call({:reserve, actor, limit, history}, _, state) do
+    now = System.system_time(:millisecond)
+    previous = Map.get(state.admissions, actor, [])
+
+    recent =
+      (previous ++ history)
+      |> Enum.uniq()
+      |> Enum.filter(fn {at, _} -> at > now - 3_600_000 end)
+
+    if length(recent) >= limit do
+      {:reply, {:error, :overloaded}, state}
+    else
+      entry = {now, :crypto.strong_rand_bytes(12)}
+      Process.send_after(self(), {:forget, actor, entry}, 3_600_000)
+      {:reply, {:ok, [entry | recent]}, put_in(state.admissions[actor], [entry | previous])}
+    end
   end
 
   @impl true
@@ -125,6 +164,13 @@ defmodule Mesh.Runtime.Wakes do
   end
 
   @impl true
+  def handle_info({:forget, actor, entry}, state) do
+    case List.delete(state.admissions[actor], entry) do
+      [] -> {:noreply, %{state | admissions: Map.delete(state.admissions, actor)}}
+      entries -> {:noreply, put_in(state.admissions[actor], entries)}
+    end
+  end
+
   def handle_info({:timeout, ref}, state), do: finish(ref, {:error, :timeout}, state)
 
   def handle_info({:DOWN, ref, :process, _, _}, state),

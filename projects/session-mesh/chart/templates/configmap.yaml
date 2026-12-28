@@ -172,6 +172,15 @@ data:
         backend: "postgres"
         dsn_env: "MESH_MAILBOX_STORE_DSN"
       {{- end }}
+    {{- with .Values.wakeZones }}
+    wake_zones:
+      {{- range $zone, $limits := . }}
+      {{ $zone | quote }}:
+        {{- range $key, $value := $limits }}
+        {{ $key | snakecase }}: {{ $value | toJson }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
     limits:
       {{- range $key, $value := .Values.limits }}
       {{ $key | snakecase }}: {{ $value | int }}

@@ -25,7 +25,12 @@ defmodule Mesh.OptInSup do
         feature(feature, workers(feature, opts))
       end
 
-    Supervisor.init(routes(opts) ++ provisioners ++ extensions,
+    loaders =
+      if config.wedges.coordination.enabled and config.adapters.mailbox_store.backend in [:disk, :postgres],
+        do: [isolated(Mesh.ParkedLoader, Keyword.take(opts, [:pg, :sessions, :cluster, :mailbox_store, :wakes]))],
+        else: []
+
+    Supervisor.init(routes(opts) ++ provisioners ++ extensions ++ loaders,
       strategy: :one_for_one,
       max_restarts: 1_000,
       max_seconds: 1

@@ -90,8 +90,11 @@ defmodule Mesh.ReplyToken do
     expiry = Map.get(input, :expiry, Map.get(input, "expiry"))
     expiry = if is_struct(expiry, DateTime), do: DateTime.to_unix(expiry), else: expiry
 
-    if is_integer(expiry) and
+    hop = Map.get(input, :hop_count, Map.get(input, "hop_count"))
+
+    if (is_nil(hop) or (is_integer(hop) and hop >= 0)) and is_integer(expiry) and
          Enum.all?(Map.values(ids), &(is_binary(&1) and &1 != "" and String.valid?(&1))) do
+      ids = if is_nil(hop), do: ids, else: Map.put(ids, :hop_count, hop)
       {:ok, Map.put(ids, :expiry, expiry)}
     else
       {:error, :invalid_claims}

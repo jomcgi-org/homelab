@@ -37,10 +37,15 @@ defmodule Mesh.Policy do
 
   @spec can_join_topic?(Principal.t(), Topic.t(), keyword()) :: boolean()
   def can_join_topic?(%Principal{} = principal, %Topic{} = topic, opts \\ []) do
+    not Principal.expired?(principal) and topic_allowed?(principal, topic, opts)
+  end
+
+  # Existing claims can outlive the JWT. Only can_join_topic? admits new claims.
+  def topic_allowed?(principal, topic, opts) do
     policy = snapshot(opts).tenants[principal.tenant_id]
 
     cond do
-      Principal.expired?(principal) or is_nil(policy) ->
+      is_nil(policy) ->
         false
 
       topic.source == :attested ->
