@@ -319,22 +319,6 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
                 }
             ],
         },
-        {
-            "fromEndpoints": [
-                {
-                    "matchLabels": {
-                        "k8s:io.kubernetes.pod.namespace": "ate-system",
-                        "app": "atenet-egress",
-                    }
-                }
-            ],
-            "toPorts": [
-                {
-                    "ports": [{"port": "8080", "protocol": "TCP"}],
-                    "rules": {"http": [{"method": "POST", "path": "^/peers/mcp$"}]},
-                }
-            ],
-        },
     ]
     assert {
         "toEntities": ["kube-apiserver"],
@@ -344,8 +328,6 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
     no_notify_docs = _render(
         "bridge.notify.enabled=false",
         "hindsightView.enabled=false",
-        "bridge.peers.enabled=false",
-        _PAGE_TOOLS,
         use_deploy_values=True,
     )
     no_notify_cnp = _one(
@@ -423,8 +405,8 @@ def test_the_operator_channel_is_not_ordinary_chat() -> None:
     }
 
 
-def test_only_joe_starts_turns() -> None:
-    assert _policy(_render(use_deploy_values=True))["users"] == "operator"
+def test_only_joe_starts_turns_by_chart_default() -> None:
+    assert _policy(_render(use_deploy_values=True))["users"] == "all"
     # A deployment that names nobody answers nobody else either.
     assert _policy(_render())["users"] == "operator"
 
@@ -434,7 +416,6 @@ def test_each_pool_gets_only_its_deployed_mcp_servers() -> None:
     assert {
         name: pool["mcpServers"] for name, pool in pools.items() if "mcpServers" in pool
     } == {
-        "agent": ["bosun-artifacts", "bosun-peers"],
         "homelab": ["personal-mcp"],
     }
     assert len(pools) == len(_EXPECTED_POOLS)
@@ -515,46 +496,16 @@ _NO_OPENROUTER = {
 }
 
 
-# What HOME-2799 changes in projects/bosun/deploy/values.yaml. Argo CD reads those
-# values from main, but the chart from its pin. So they change only after the pin
-# names a chart and a bridge image that have the cost limits.
-_PUBLIC_TURNS = (
-    "bridge.openrouter.enabled=true",
-    "bridge.policy.users=all",
-    "bridge.policy.userLimit.count=20",
-    "bridge.policy.userCostLimit.micros=100000",
-    "bridge.policy.userCostLimit.window=24h",
-    "bridge.policy.globalCostLimit.micros=1000000",
-    "bridge.policy.globalCostLimit.window=24h",
-    "bridge.policy.openrouter.model=qwen/qwen4-35b-a3b",
-    "bridge.policy.openrouter.maxTokens=8192",
-    "bridge.policy.openrouter.reasoning=true",
-    "bridge.policy.openrouter.provider.only={primeintellect/flex}",
-    "bridge.policy.openrouter.provider.allowFallbacks=false",
-    "pages.enabled=false",
-    "pages.pools={}",
-    _NO_PAGE_TOOLS,
-)
-
-
-def test_the_deployment_does_not_call_openrouter_yet() -> None:
-    docs = _render(use_deploy_values=True)
-    assert _openrouter_wiring(docs) == _NO_OPENROUTER
-    policy = _policy(docs)
-    assert not {"userCostLimit", "globalCostLimit"} & policy.keys()
-    assert policy["userLimit"] == {"count": 60, "window": "1h"}
-
-
 # invariant: HOME-2799-2
 def test_public_turns_have_cost_limits() -> None:
-    docs = _render(*_PUBLIC_TURNS, use_deploy_values=True)
+    docs = _render(use_deploy_values=True)
     policy = _policy(docs)
     assert policy["users"] == "all"
     assert policy["userLimit"] == {"count": 20, "window": "1h"}
     # 0.10 and 1 US dollar.
     assert policy["userCostLimit"] == {"micros": 100_000, "window": "24h"}
     assert policy["globalCostLimit"] == {"micros": 1_000_000, "window": "24h"}
-    # An OpenRouter turn has no tools, so the page service is off.
+    # An OpenRouter turn has no tools, so the page and peer services are off.
     assert "mcpServers" not in _policy_pools(docs)["agent"]
     names = {d["metadata"]["name"] for d in docs}
     assert not names & {"bosun-artifacts", "bosun-gate"}
@@ -575,7 +526,7 @@ def test_the_policy_holds_whole_micros(tmp_path: Path) -> None:
 
 
 def test_public_turns_call_openrouter() -> None:
-    docs = _render(*_PUBLIC_TURNS, use_deploy_values=True)
+    docs = _render(use_deploy_values=True)
     prompt = _policy_pools(docs)["agent"]["systemPrompt"]
     assert _openrouter_wiring(docs) == {
         "policy": {
@@ -622,9 +573,7 @@ def test_openrouter_has_one_switch() -> None:
     """Off, the bridge has no key and no way out, and the pool runs the turns."""
     assert _openrouter_wiring(_render()) == _NO_OPENROUTER
     # The policy still names the model.
-    docs = _render(
-        *_PUBLIC_TURNS, "bridge.openrouter.enabled=false", use_deploy_values=True
-    )
+    docs = _render("bridge.openrouter.enabled=false", use_deploy_values=True)
     assert _openrouter_wiring(docs) == _NO_OPENROUTER
     assert _policy_pools(docs)["agent"]["model"] == "claude-opus-5-5"
 
@@ -1064,19 +1013,19 @@ def test_the_artifact_service_and_the_gate_are_off() -> None:
         assert "bosun-gate" not in rendered
 
 
-def test_the_deploy_values_turn_the_artifact_service_and_the_gate_on() -> None:
+def test_the_deploy_values_turn_the_artifact_service_off() -> None:
     values = yaml.safe_load(_DEPLOY_VALUES.read_text())
     # The chart defaults hold each other setting.
     assert values["pages"] == {
-        "enabled": True,
-        "pools": ["agent"],
+        "enabled": False,
+        "pools": [],
         "lintMode": "block",
         "gateMode": "block",
     }
 
 
-def test_the_deployed_artifact_service_uses_the_deployed_gate() -> None:
-    docs = _render(use_deploy_values=True)
+def test_the_artifact_service_uses_the_gate_when_enabled() -> None:
+    docs = _render(*_GATE_ON, _PAGE_TOOLS, use_deploy_values=True)
     for name in ("bosun-artifacts", "bosun-gate"):
         kinds = sorted(d["kind"] for d in docs if d["metadata"]["name"] == name)
         assert kinds == ["CiliumNetworkPolicy", "Deployment", "Service"], name
@@ -1416,13 +1365,8 @@ def test_the_peer_tools_are_off_by_chart_default() -> None:
 
 
 def test_the_bridge_serves_the_peer_tools_when_they_are_on() -> None:
-    off = _render(
-        "bridge.peers.enabled=false",
-        "bridge.peers.pools=null",
-        _PAGE_TOOLS,
-        use_deploy_values=True,
-    )
-    docs = _render(use_deploy_values=True)
+    off = _render(use_deploy_values=True)
+    docs = _render(*_PAGES_ON, *_PEERS_ON, _PEER_TOOLS, use_deploy_values=True)
     pools = _policy_pools(docs)
     assert pools["agent"]["mcpServers"] == ["bosun-artifacts", "bosun-peers"]
     cm = _one(docs, "ConfigMap", "discord-bridge-policy", namespace="factory-discord")
@@ -1490,16 +1434,27 @@ def test_the_bridge_serves_the_peer_tools_when_they_are_on() -> None:
 def test_wrong_values_of_the_peer_tools_fail_the_render() -> None:
     for sets, message in (
         (
-            ("bridge.peers.enabled=false", "bridge.peers.pools=null", _PEER_TOOLS),
+            (
+                "bridge.peers.enabled=false",
+                "bridge.peers.pools=null",
+                *_PAGES_ON,
+                _PEER_TOOLS,
+            ),
             "pools.agent.mcpServers names bosun-peers, but the peer tools are off: "
             "set bridge.peers.enabled to true",
         ),
         (
-            ("bridge.peers.enabled=false", _PEER_TOOLS, "bridge.peers.pools={agent}"),
+            (
+                "bridge.peers.enabled=false",
+                *_PAGES_ON,
+                _PEER_TOOLS,
+                "bridge.peers.pools={agent}",
+            ),
             "but the peer tools are off",
         ),
         (
             (
+                *_PAGES_ON,
                 _PEER_TOOLS,
                 "bridge.peers.enabled=true",
                 "bridge.peers.pools={homelab}",
@@ -1507,11 +1462,11 @@ def test_wrong_values_of_the_peer_tools_fail_the_render() -> None:
             'but the bridge refuses pool "agent": add it to bridge.peers.pools',
         ),
         (
-            ("bridge.peers.enabled=true", "bridge.peers.pools=null", _PAGE_TOOLS),
+            ("bridge.peers.enabled=true", "bridge.peers.pools=null"),
             "bridge.peers.pools is empty",
         ),
         (
-            ("bridge.peers.enabled=true", "bridge.peers.pools={nope}", _PAGE_TOOLS),
+            ("bridge.peers.enabled=true", "bridge.peers.pools={nope}"),
             'bridge.peers.pools: "nope" is no pool',
         ),
         (
