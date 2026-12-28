@@ -145,6 +145,7 @@ invariants:
 - id: HOME-2799-2
   statement: A public turn starts only when the cost that the bridge knows for the window, a fixed hold for each turn in flight and the hold of the new turn fit into the global cost limit and, except for Joe, into the limit of its user. The bridge reads the cost of earlier turns back after a restart, and starts no turn that has a cost limit before that.
   mechanism:
+  - projects/bosun/deploy/values.yaml
   - projects/factory/discord/archive/usage.go
   - projects/factory/discord/bridge.go
   - projects/factory/discord/cost_quota.go
