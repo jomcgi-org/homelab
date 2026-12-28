@@ -661,7 +661,8 @@ findings, and the code computes the verdict:
 | Failure | `No review report` | Three turns in a row gave no complete report. The check names the reason and the time of the next turn |
 | Success | `No blocking findings` | None of the conditions above applies |
 | Success | `Human gate cleared by LOGIN` | A gate applies, and this person approved the exact head |
-| Success | `Review skipped: author approves` | The [authorship pass](#authorship-pass) applies |
+| Success | `Human gate cleared by authorship` | A gate applies, the review found no other blocker, and the authorship waiver clears it |
+| Success | `Review skipped: author approves` | `authorApproved: true` and the [authorship pass](#authorship-pass) applies |
 
 Each changed result adds a completed check run to the head. During an outage the
 last result stays, and the run tries again every 1 to 10 minutes. A check that
@@ -717,12 +718,12 @@ these are true:
 - No commit has a Renovate author.
 - No label or shared head holds the PR.
 
-The pass does not look at the changed paths.
-[AGENTS.md](../../AGENTS.md#merge-authority) therefore tells a session to land
-a gated change only when Joe asked for it. If the commits or the push history
-cannot be read, the PR gets a full review. Joe chose the pass on 2026-11-24,
-because his sessions review these PRs first and the reviewer's tokens go to
-other PRs.
+The pass does not look at the changed paths. If the commits or the push
+history cannot be read, the PR gets a full review. Joe enabled this pass on
+2026-11-24 and turned it off (`authorApproved: false`) on 2026-12-28 so
+`jomcgi` PRs get a model review again while keeping the authorship waiver for
+human gates
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-3476#comment-39259)).
 
 ### Delivery
 

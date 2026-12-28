@@ -62,7 +62,7 @@
   "reviewApply": {
     "artifactsTokenFile": "/var/run/artifacts/token",
     "artifactsUrl": "http://factory-artifacts.factory.svc:8080",
-    "authorApproved": true,
+    "authorApproved": false,
     "brokerTokenFile": "/var/run/broker/token",
     "brokerUrl": "http://factory-broker.factory.svc:8081",
     "githubApiBaseUrl": "https://api.github.com",

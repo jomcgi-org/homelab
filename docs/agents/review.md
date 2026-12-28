@@ -16,10 +16,10 @@ heads" has the rules for the next ones. The landing owner confirms that
 passing review permits landing. Whether and when to land stays with the landing
 owner, and a hold on landing still applies.
 
-In factory v2, a Claude turn reviews each ready head
-([workflow](../../projects/factory/v2-architecture.md#prreviewworkflow-and-candidate_review_v1)).
-A PR that passes by authorship gets no turn, and its check says
-`Review skipped: author approves`
+In factory v2, a Claude turn reviews each ready head, including `jomcgi` PRs
+([workflow](../../projects/factory/v2-architecture.md#prreviewworkflow-and-candidate_review_v1),
+[decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-3476#comment-39259)).
+The optional `authorApproved` pass (`Review skipped: author approves`) is off
 ([rule](../../projects/factory/ARCHITECTURE.md#authorship-pass)). A review
 reads the root `AGENTS.md` and `REVIEW.md` of the base branch only. The scoped
 `REVIEW.md` files
@@ -55,9 +55,9 @@ set. Both `renovate@whitesourcesoftware.com` and the maintenance workflow's
 `renovate[bot]@users.noreply.github.com` remain excluded when `gitAuthor` is
 configured. Renovate needs a separate identity without admin permissions;
 this exclusion applies until then. A hold label and a shared head still need an
-APPROVED review. A PR that passes by authorship has no findings, so only the
-other required checks still block it. Eligible PRs use the merge queue through
-requested auto-merge.
+APPROVED review. The authorship waiver clears only the human gate; blocking
+review findings and required checks still block the PR. Eligible PRs use the
+merge queue through requested auto-merge.
 
 ## Changing rules
 
