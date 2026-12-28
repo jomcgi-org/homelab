@@ -75,3 +75,7 @@ defmodule Mesh.TestSupport do
     conn.status
   end
 end
+
+# Test files load in parallel, so a module that several of them import comes first.
+for file <- ["fuzz", "ingress_corpus", "envoy_fixture"],
+    do: Code.require_file("support/#{file}.exs", __DIR__)

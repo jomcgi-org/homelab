@@ -205,8 +205,11 @@ defmodule Mesh.StreamProxy do
 
   defp authorized(_, :deny, response, _), do: {:deny, response}
 
+  # Envoy joins separate Cookie fields with a comma for ext_authz, which hides a
+  # second mesh cookie there. This listener gets the original fields (MESH-5).
   defp authorized(conn, route, principal, opts) do
     with [id] when id == route.route_id <- get_req_header(conn, "x-mesh-route-id"),
+         {:ok, _} <- Browser.extract_mesh_cookie(conn.req_headers),
          {:ok, current} <- RouteSync.lookup_route(id, opts),
          true <- RouteSync.same_grant?(current, route),
          {:ok, verified} <- ensure_endpoint(current, opts),
@@ -848,7 +851,7 @@ defmodule Mesh.StreamProxy do
         host = if HTTP.protocol(http) == :http1, do: host_header(route, conn, opts), else: []
 
         request_headers =
-          Enum.reject(end_to_end(headers), fn {key, _} ->
+          Enum.reject(upstream_headers(decision), fn {key, _} ->
             key = String.downcase(key, :ascii)
             key in ["host", "expect"] or List.keymember?(target, key, 0)
           end) ++ host ++ target
@@ -1261,6 +1264,13 @@ defmodule Mesh.StreamProxy do
       {type, _, _} when type in [:tcp_error, :ssl_error] ->
         :closed
     end
+  end
+
+  # A caller names its own hop-by-hop headers in Connection. It cannot name a
+  # header that the mesh set, or it could hide its identity from the upstream.
+  defp upstream_headers(%{forwarded_headers: headers} = decision) do
+    set = Map.get(decision, :set_headers, [])
+    end_to_end(headers -- set) ++ set
   end
 
   defp end_to_end(headers) do

@@ -492,6 +492,7 @@ defmodule Mesh.Router do
   defp ingress(conn, action), do: serve_ingress(conn, action)
 
   defp serve_ingress(conn, action) do
+    conn = %{conn | req_headers: Headers.fill_empty(conn.req_headers)}
     opts = conn.private.mesh
     settings = opts[:config].wedges.ingress
 
