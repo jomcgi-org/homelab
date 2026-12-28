@@ -697,8 +697,8 @@ A human gate applies to a head when one of these is true:
 Two things clear it. The first is an APPROVED review of the exact head by a
 login in `humanApprovers`. The second is the authorship waiver of
 [REVIEW.md](../../REVIEW.md#joe-decides), which clears neither a shared head
-nor a label. A gate finding of the review also counts as a blocking finding, so
-an approval alone does not make the check green. Joe's decisions: [human
+nor a label. A `human-gate` finding of the review clears with the gate; any
+other blocking finding still fails the check. Joe's decisions: [human
 gate](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6878730211),
 [gate
 scope](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6884458635),

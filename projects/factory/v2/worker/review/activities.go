@@ -163,6 +163,39 @@ func (a *ReviewApplyActivities) sharedHead(ctx context.Context, owner, repo stri
 	return slices.ContainsFunc(open, func(number int) bool { return number != pr.Number }), nil
 }
 
+// evalAuthorshipWaiver reads the evidence of the authorship of pr from GitHub and
+// evaluates it for the head of pr (FACT-11). It returns the reason of a waiver.
+func (a *ReviewApplyActivities) evalAuthorshipWaiver(ctx context.Context, owner, repo string, pr *PullRequest, sharedHead bool) (bool, string, error) {
+	commits, commitsErr := a.GitHubReader.ListPullRequestCommits(ctx, owner, repo, pr.Number, pr.HeadSHA)
+	refActivity, activityErr := a.GitHubReader.ListHeadRefActivity(ctx, owner, repo, pr.HeadRef)
+	renovateCfg, configErr := a.GitHubReader.GetFileContent(ctx, owner, repo, "renovate.json", pr.BaseRef)
+	if isNotFoundErr(configErr) {
+		configErr = nil
+	}
+	// A read that GitHub refuses gives no evidence. Any other error is an outage,
+	// also when GitHub refuses another read.
+	refused := false
+	for _, err := range []error{commitsErr, activityErr, configErr} {
+		if err != nil && !errors.Is(err, conflict.ErrRefused) {
+			return false, "", fmt.Errorf("read the evidence of the authorship: %w", err)
+		}
+		refused = refused || err != nil
+	}
+	if refused {
+		return false, "", nil
+	}
+	ok, reason := EvaluateAuthorshipWaiver(a.Policy, AuthorApprovedInput{
+		Repository:     owner + "/" + repo,
+		PR:             *pr,
+		RenovateConfig: renovateCfg,
+		Commits:        commits,
+		RefActivity:    refActivity,
+		SharedHead:     sharedHead,
+		HasGateLabel:   len(matchingGateLabels(a.Policy.HumanGateLabels, pr.Labels)) > 0,
+	})
+	return ok, reason, nil
+}
+
 // PrepareReview rereads authoritative GitHub PR state, computes FACT-9 base
 // rules & invariant digests, evaluates FACT-11 gates & authorApproved waiver,
 // resolves configured reviewer runtime defaults, and checks candidate_review_v1
@@ -287,53 +320,36 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		res.MergeGroupHeadSHA = strings.TrimSpace(in.MergeGroupHead)
 	}
 
-	// Evaluate FACT-11 authorApproved waiver.
-	var authorWaiver bool
-	var authorWaiverReason string
-	if a.Policy.AuthorApprovedEnabled {
-		commits, commitsErr := a.GitHubReader.ListPullRequestCommits(ctx, in.Owner, in.Repo, in.PRNumber, pr.HeadSHA)
-		refAct, activityErr := a.GitHubReader.ListHeadRefActivity(ctx, in.Owner, in.Repo, pr.HeadRef)
-		renovateCfg, configErr := a.GitHubReader.GetFileContent(ctx, in.Owner, in.Repo, "renovate.json", pr.BaseRef)
-		if isNotFoundErr(configErr) {
-			configErr = nil
-		}
-		// A read that GitHub refuses gives no evidence. Any other error is an outage.
-		err := errors.Join(commitsErr, activityErr, configErr)
-		if err != nil && !errors.Is(err, conflict.ErrRefused) {
-			return PrepareReviewResult{}, fmt.Errorf("read the evidence of the authorship: %w", err)
-		}
-		if err == nil {
-			hasGateLabel := len(matchingGateLabels(a.Policy.HumanGateLabels, pr.Labels)) > 0
-			authorWaiver, authorWaiverReason = EvaluateAuthorApproved(a.Policy, AuthorApprovedInput{
-				Repository:      repoKey,
-				PR:              *pr,
-				RenovateConfig:  renovateCfg,
-				Commits:         commits,
-				RefActivity:     refAct,
-				SharedHead:      res.SharedHead,
-				HasGateLabel:    hasGateLabel,
-				SemgrepRequired: a.Policy.Semgrep != nil && !semgrepSt.Verified,
-			})
-		}
+	// Evaluate FACT-11 human gates. The authorship costs three more reads, so
+	// read it only when it can skip the review or clear a gate.
+	gateIn := GateEvalInput{
+		Repository:    repoKey,
+		HeadSHA:       pr.HeadSHA,
+		ChangedPaths:  extractChangedPaths(files),
+		Labels:        pr.Labels,
+		WeakenedFiles: weakened,
+		SharedHead:    res.SharedHead,
+		Reviews:       reviews,
 	}
-	res.AuthorApproved = authorWaiver
-	res.AuthorApprovedReason = authorWaiverReason
+	gateRes := EvaluateHumanGates(a.Policy, gateIn)
+	if a.Policy.AuthorApprovedEnabled || authorshipCanClear(a.Policy, gateRes, pr.Author) {
+		gateIn.AuthorWaiver, gateIn.AuthorWaiverWho, err = a.evalAuthorshipWaiver(ctx, in.Owner, in.Repo, pr, res.SharedHead)
+		if err != nil {
+			return PrepareReviewResult{}, err
+		}
+		gateRes = EvaluateHumanGates(a.Policy, gateIn)
+	}
 
-	// Evaluate FACT-11 human gates.
-	gateRes := EvaluateHumanGates(a.Policy, GateEvalInput{
-		Repository:      repoKey,
-		HeadSHA:         pr.HeadSHA,
-		ChangedPaths:    extractChangedPaths(files),
-		Labels:          pr.Labels,
-		WeakenedFiles:   weakened,
-		SharedHead:      res.SharedHead,
-		Reviews:         reviews,
-		AuthorWaiver:    authorWaiver,
-		AuthorWaiverWho: authorWaiverReason,
-	})
+	// The authorship skips the model review only when the policy enables that, no
+	// hold needs an APPROVED review, and Semgrep is off or verified.
+	if a.Policy.AuthorApprovedEnabled && gateIn.AuthorWaiver && !gateRes.ReviewRequired && (a.Policy.Semgrep == nil || semgrepSt.Verified) {
+		res.AuthorApproved = true
+		res.AuthorApprovedReason = gateIn.AuthorWaiverWho
+	}
 	res.HumanGateNeeded = gateRes.Needed
 	res.HumanGatePaths = gateRes.Paths
 	res.HumanGateLabels = gateRes.Labels
+	res.HumanGateCleared = gateRes.Needed && gateRes.Cleared
 	res.JoeExactHeadApproved = gateRes.JoeExactHeadApproved
 	res.JoeApprover = gateRes.Approver
 
@@ -361,8 +377,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		res.TargetFiles = nil
 	}
 
-	// Check authorApproved fast-skip path (when no reviewRequired hold and Semgrep is either disabled or already verified).
-	if authorWaiver && !gateRes.ReviewRequired && (a.Policy.Semgrep == nil || semgrepSt.Verified) {
+	if res.AuthorApproved {
 		res.Action = ActionAuthorApproved
 		return res, nil
 	}
@@ -824,7 +839,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	semgrepSt := EvaluateSemgrep(a.Policy.Semgrep, pr.HeadSHA, checks, comments)
 	reqGreen, pendingChecks := EvaluateRequiredChecks(a.Policy.RequiredChecks, pr.HeadSHA, checks)
 
-	gateRes := EvaluateHumanGates(a.Policy, GateEvalInput{
+	gateIn := GateEvalInput{
 		Repository:      repoKey,
 		HeadSHA:         pr.HeadSHA,
 		ChangedPaths:    extractChangedPaths(files),
@@ -835,7 +850,18 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		Reviews:         reviews,
 		AuthorWaiver:    in.AuthorApproved,
 		AuthorWaiverWho: in.AuthorApprovedReason,
-	})
+	}
+	gateRes := EvaluateHumanGates(a.Policy, gateIn)
+	// The model reviewed this PR, and only the authorship of the head read above
+	// can clear the gate without an APPROVED review. PrepareReview read it before
+	// the turn, which can take hours, so read it again.
+	if !in.AuthorApproved && authorshipCanClear(a.Policy, gateRes, pr.Author) {
+		gateIn.AuthorWaiver, gateIn.AuthorWaiverWho, err = a.evalAuthorshipWaiver(ctx, in.Owner, in.Repo, pr, sharedHead)
+		if err != nil {
+			return VerifyAndPublishResult{}, err
+		}
+		gateRes = EvaluateHumanGates(a.Policy, gateIn)
+	}
 
 	mergeGroupHead := strings.TrimSpace(in.MergeGroupHead)
 	mergeGroupActive := mergeGroupHead != ""
@@ -1288,10 +1314,26 @@ func matchingGateLabels(gateLabels, prLabels []string) []string {
 	return out
 }
 
+// isHumanGateFinding reports a finding that clears only through the human gate:
+// any ':'-separated rule segment after the path (or the whole ID when it has no
+// ':') starting with "human-gate", matching v1 report.go isGate semantics.
+func isHumanGateFinding(f Finding) bool {
+	parts := strings.Split(strings.ToLower(f.ID), ":")
+	if len(parts) > 1 {
+		parts = parts[1:]
+	}
+	for _, p := range parts {
+		if strings.HasPrefix(strings.TrimSpace(p), HumanGateFindingID) {
+			return true
+		}
+	}
+	return false
+}
+
 func extractGateFindings(findings []Finding) []Finding {
 	var out []Finding
 	for _, f := range findings {
-		if f.ID == HumanGateFindingID {
+		if isHumanGateFinding(f) {
 			out = append(out, f)
 		}
 	}

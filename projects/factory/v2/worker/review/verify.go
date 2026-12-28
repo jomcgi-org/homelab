@@ -453,7 +453,12 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 
 	var blocking []Finding
 	var codeBlocking int
+	var gateFindingsInReport bool
 	for _, f := range in.Findings {
+		if isHumanGateFinding(f) {
+			gateFindingsInReport = true
+			continue
+		}
 		if f.IsBlocking() {
 			blocking = append(blocking, f)
 			codeBlocking++
@@ -491,14 +496,22 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 		})
 	}
 
-	humanGatePending := in.Gate.Needed && !in.Gate.Cleared
+	gateNeeded := in.Gate.Needed || gateFindingsInReport
+	// Fail closed: a human-gate finding in the report clears only when the gate
+	// was actually cleared by an exact-head approval or verified authorship.
+	gateCleared := in.Gate.Cleared && (!gateFindingsInReport || in.Gate.JoeExactHeadApproved || in.Gate.ClearedByAuthorship)
+	humanGatePending := gateNeeded && !gateCleared
+	holdReasons := in.Gate.HoldReasons
+	if humanGatePending && len(holdReasons) == 0 && gateFindingsInReport {
+		holdReasons = []string{"has unresolved human-gate findings"}
+	}
 	if humanGatePending {
 		blocking = append(blocking, Finding{
 			ID:       HumanGateFindingID,
 			Severity: SeverityHigh,
 			Kind:     KindHold,
 			Title:    "Needs an approving review on this exact head",
-			Detail:   strings.Join(in.Gate.HoldReasons, "; "),
+			Detail:   strings.Join(holdReasons, "; "),
 		})
 	}
 
@@ -527,7 +540,7 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			BlockingFindings: blocking,
 			HumanGatePending: true,
 			Title:            "Waiting for human approval on this exact head",
-			Summary:          strings.Join(in.Gate.HoldReasons, "; "),
+			Summary:          strings.Join(holdReasons, "; "),
 		}
 	case !in.RequiredChecksGreen:
 		return VerdictResult{
@@ -541,12 +554,12 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 	default:
 		title := "No blocking findings"
 		summary := "All review checks, gates, and required CI checks passed on this exact head."
-		if in.Gate.Needed && in.Gate.JoeExactHeadApproved {
+		if gateNeeded && in.Gate.JoeExactHeadApproved {
 			title = "Human gate cleared by " + in.Gate.Approver
 			summary = fmt.Sprintf("%s approved this exact head, clearing the human gate.", in.Gate.Approver)
-		} else if in.Gate.Needed && in.Gate.ClearedByAuthorship {
+		} else if gateNeeded && in.Gate.ClearedByAuthorship {
 			title = "Human gate cleared by authorship"
-			summary = in.AuthorApprovedReason
+			summary = firstNonEmpty(in.Gate.AuthorshipReason, in.AuthorApprovedReason)
 		}
 		return VerdictResult{
 			Verdict:    VerdictApproved,

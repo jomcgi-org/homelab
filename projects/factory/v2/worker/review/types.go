@@ -146,6 +146,7 @@ type PrepareReviewResult struct {
 	HumanGateNeeded      bool     `json:"human_gate_needed,omitempty"`
 	HumanGatePaths       []string `json:"human_gate_paths,omitempty"`
 	HumanGateLabels      []string `json:"human_gate_labels,omitempty"`
+	HumanGateCleared     bool     `json:"human_gate_cleared,omitempty"`
 	SharedHead           bool     `json:"shared_head,omitempty"`
 	JoeExactHeadApproved bool     `json:"joe_exact_head_approved,omitempty"`
 	JoeApprover          string   `json:"joe_approver,omitempty"`
