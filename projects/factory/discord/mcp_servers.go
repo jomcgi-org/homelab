@@ -35,6 +35,15 @@ type mcpServer struct {
 
 const defaultMCPTimeoutMs = 60_000
 
+// sessionMeshName is the name of session-mesh in the command of a turn.
+const sessionMeshName = "session-mesh"
+
+// sessionMeshTools are the tools of session-mesh that a turn may call. With them
+// a turn reads and answers what a peer sent to it. Discord text can steer a turn,
+// so the list has no tool that starts a message to a peer (notify, ask), lists
+// the peers, or opens a route to the actor (expose).
+var sessionMeshTools = []string{"attach", "set_topics", "mesh_inbox", "ack", "reply"}
+
 // mcpServers holds each server that a pool's mcpServers list can name. The
 // policy names a server and never gives a host, so it cannot send an actor
 // JWT to another service.
@@ -150,8 +159,11 @@ func (r *DirectATERunner) turnServers(ctx context.Context) ([]turnServer, error)
 // mcpConfig returns the value of Claude Code's --mcp-config for the place-bound
 // servers, and the full names of their tools. Both are empty without such a
 // server. The values come from mcpServers, and none from Discord or a policy.
+// With a place-bound server, the turn also gets session-mesh at meshURL, unless
+// meshURL is empty. A turn without a place gets no MCP server, so it gets no
+// session-mesh tools either: turn-agent alone attaches it.
 // invariant: HOME-2683-1
-func mcpConfig(servers []turnServer, clusterDomain string) (config string, tools []string) {
+func mcpConfig(servers []turnServer, clusterDomain, meshURL string) (config string, tools []string) {
 	type entry struct {
 		Type    string            `json:"type"`
 		URL     string            `json:"url"`
@@ -179,6 +191,19 @@ func mcpConfig(servers []turnServer, clusterDomain string) (config string, tools
 	}
 	if len(entries) == 0 {
 		return "", nil
+	}
+	if meshURL != "" {
+		entries[sessionMeshName] = entry{
+			Type: "http",
+			URL:  meshURL,
+			// Never Authorization: the egress rule of the mesh replaces this header.
+			Headers:    map[string]string{"x-mesh-authorization": "Bearer actor-jwt"},
+			AlwaysLoad: true,
+			Timeout:    defaultMCPTimeoutMs,
+		}
+		for _, tool := range sessionMeshTools {
+			tools = append(tools, "mcp__"+sessionMeshName+"__"+tool)
+		}
 	}
 	raw, _ := json.Marshal(map[string]any{"mcpServers": entries}) // Strings and numbers always encode.
 	return string(raw), tools

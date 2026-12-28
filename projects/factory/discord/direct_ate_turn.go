@@ -26,7 +26,8 @@ import (
 // The command gives the model none of Claude Code's own tools and no skills, and
 // attaches no file that the prompt names. So text from Discord can change what an
 // answer says. In a turn with a place-bound MCP server (mcpConfig), it can also
-// change which of that server's tools the model calls, in the place of the turn.
+// change which of that server's tools the model calls, in the place of the turn,
+// and which of sessionMeshTools.
 const (
 	// maxTurnPrompt is the longest argument that Linux and gVisor pass to a
 	// new process.
@@ -42,8 +43,9 @@ const (
 )
 
 // assignment is what the turn agent runs for prompt. servers are the MCP servers
-// that the turn has an egress rule for (turnServers).
-func (p DirectAtePool) assignment(prompt string, timeout time.Duration, servers []turnServer, clusterDomain string) (*directATEAssignment, error) {
+// that the turn has an egress rule for (turnServers). meshURL is session-mesh, or
+// empty when the pool has no access to it.
+func (p DirectAtePool) assignment(prompt string, timeout time.Duration, servers []turnServer, clusterDomain, meshURL string) (*directATEAssignment, error) {
 	if p.Model == "" {
 		return nil, &AgentUnavailable{Step: "pool has no model", Err: errors.New(p.Atespace + "/" + p.Pool)}
 	}
@@ -64,12 +66,15 @@ func (p DirectAtePool) assignment(prompt string, timeout time.Duration, servers 
 	}
 	// invariant: HOME-2683-1
 	steps, mcpFlags := "1", []string(nil)
-	if config, tools := mcpConfig(servers, clusterDomain); config != "" {
+	if config, tools := mcpConfig(servers, clusterDomain, meshURL); config != "" {
 		steps = mcpTurnSteps
 		// Each of these options takes a list, so another option must follow it.
 		mcpFlags = []string{"--mcp-config", config, "--allowedTools", strings.Join(tools, ",")}
 		// Tool search hides MCP tools behind a tool that `--tools ""` removes.
 		env["ENABLE_TOOL_SEARCH"] = "false"
+	}
+	if meshURL != "" {
+		env["SESSION_MESH_URL"] = meshURL // turn-agent attaches the turn before the command.
 	}
 	return &directATEAssignment{
 		CLI:   "claude",

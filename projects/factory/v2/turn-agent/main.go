@@ -238,6 +238,9 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 		}
 		assignment.MCPConfigPath = mcpPath
 	}
+	if meshURL != "" {
+		startMeshSession(ctx, meshURL, assignment, meshStartTimeout)
+	}
 
 	maxLife := cfg.MaxLifetimeSec
 	if assignment.MaxLifetimeSeconds > 0 {

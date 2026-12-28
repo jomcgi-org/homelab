@@ -1159,7 +1159,8 @@ func TestInitWorkspaceFromShallowBaseBundle(t *testing.T) {
 }
 
 func TestSessionMeshMCPConfigForClaudeAndCodex(t *testing.T) {
-	meshURL := "http://session-mesh.mesh.svc.example.test:4000/mcp"
+	mesh := newFakeMesh(t, nil)
+	meshURL := mesh.url
 
 	// Codex receives -c mcp_servers.session_mesh.url="..." from assignment env.
 	bin, args, err := BuildCLICommand(&Assignment{
@@ -1254,16 +1255,17 @@ func TestSessionMeshMCPConfigForClaudeAndCodex(t *testing.T) {
 	}
 	var parsed struct {
 		MCPServers map[string]struct {
-			Type    string            `json:"type"`
-			URL     string            `json:"url"`
-			Headers map[string]string `json:"headers"`
+			Type       string            `json:"type"`
+			URL        string            `json:"url"`
+			Headers    map[string]string `json:"headers"`
+			AlwaysLoad bool              `json:"alwaysLoad"`
 		} `json:"mcpServers"`
 	}
 	if err := json.Unmarshal(rawCfg, &parsed); err != nil {
 		t.Fatalf("parse claude mcp-config.json: %v", err)
 	}
 	sm := parsed.MCPServers["session-mesh"]
-	if sm.Type != "http" || sm.URL != meshURL {
+	if sm.Type != "http" || sm.URL != meshURL || !sm.AlwaysLoad {
 		t.Fatalf("unexpected mcp-config.json session-mesh entry: %+v", sm)
 	}
 	if got := sm.Headers["x-mesh-authorization"]; got != actorJWTPlaceholder {

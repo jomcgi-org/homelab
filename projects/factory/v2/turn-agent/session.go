@@ -134,7 +134,8 @@ func PrepareEphemeralConfigDir(workDir, workspaceDir, cli, staticConfigPath, ses
 // registering the cluster-internal session-mesh MCP server inside configDir.
 // Substrate's atenet-egress replaces existing headers via replace_headers, so
 // the config sends the x-mesh-authorization placeholder (never Authorization)
-// and holds zero real credentials.
+// and holds zero real credentials. alwaysLoad shows the tools from the first
+// step: without it Claude Code hides them behind its ToolSearch tool.
 func WriteClaudeMCPConfig(configDir, meshURL string) (string, error) {
 	if strings.TrimSpace(configDir) == "" {
 		return "", errors.New("claude mcp config: empty config dir")
@@ -142,24 +143,23 @@ func WriteClaudeMCPConfig(configDir, meshURL string) (string, error) {
 	if strings.TrimSpace(meshURL) == "" {
 		return "", errors.New("claude mcp config: empty session-mesh URL")
 	}
+	type server struct {
+		Type       string            `json:"type"`
+		URL        string            `json:"url"`
+		Headers    map[string]string `json:"headers,omitempty"`
+		AlwaysLoad bool              `json:"alwaysLoad"`
+	}
 	payload := struct {
-		MCPServers map[string]struct {
-			Type    string            `json:"type"`
-			URL     string            `json:"url"`
-			Headers map[string]string `json:"headers,omitempty"`
-		} `json:"mcpServers"`
+		MCPServers map[string]server `json:"mcpServers"`
 	}{
-		MCPServers: map[string]struct {
-			Type    string            `json:"type"`
-			URL     string            `json:"url"`
-			Headers map[string]string `json:"headers,omitempty"`
-		}{
+		MCPServers: map[string]server{
 			"session-mesh": {
 				Type: "http",
 				URL:  meshURL,
 				Headers: map[string]string{
 					"x-mesh-authorization": actorJWTPlaceholder,
 				},
+				AlwaysLoad: true,
 			},
 		},
 	}

@@ -456,19 +456,13 @@ func (r *DirectATERunner) runTurn(ctx context.Context, sessionID, messageID, pro
 	if err != nil {
 		return "", &AgentUnavailable{Step: "MCP servers not set", Err: err}
 	}
-	assignment, err := r.Pool.assignment(prompt, timeout, servers, r.clusterDomain())
+	meshURL := ""
+	if r.sessionMeshEnabledFor(atespace) {
+		meshURL = r.sessionMeshURL()
+	}
+	assignment, err := r.Pool.assignment(prompt, timeout, servers, r.clusterDomain(), meshURL)
 	if err != nil {
 		return "", err
-	}
-	if r.sessionMeshEnabledFor(atespace) {
-		if meshURL := r.sessionMeshURL(); meshURL != "" {
-			if assignment.Env == nil {
-				assignment.Env = map[string]string{}
-			}
-			if assignment.Env["SESSION_MESH_URL"] == "" {
-				assignment.Env["SESSION_MESH_URL"] = meshURL
-			}
-		}
 	}
 	if record, ok := ctx.Value(turnRecordKey{}).(*turnRecord); ok {
 		record.model = assignment.Model

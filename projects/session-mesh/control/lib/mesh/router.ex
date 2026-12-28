@@ -117,6 +117,21 @@ defmodule Mesh.Router do
     end
   end
 
+  # The transport is stateless. A 405 tells a Streamable HTTP client that this
+  # server has no event stream (GET) and no transport session to end (DELETE).
+  match "/mcp" do
+    # On a sandbox host this path belongs to the application behind it.
+    if sandbox_host?(conn) do
+      ingress(conn, :proxy)
+    else
+      Metrics.request(:mcp, :unknown, 405, conn.private.mesh)
+
+      conn
+      |> put_resp_header("allow", "POST")
+      |> json({405, %{error: :method_not_allowed}})
+    end
+  end
+
   # Admin API of the opt-in named routes.
   put "/routes/named/:name" do
     named_route(conn, name, &put_named/4)
@@ -197,14 +212,19 @@ defmodule Mesh.Router do
     ingress(conn, :proxy)
   end
 
+  defp sandbox_host?(conn) do
+    opts = conn.private.mesh
+    domain = opts[:config].wedges.ingress.sandbox_domain
+    match?({:ok, _}, Hostname.parse_host(conn.host, domain, Hostname.hostname_opts(opts)))
+  end
+
   defp named_route(conn, name, action) do
     opts = conn.private.mesh
     settings = opts[:config].wedges.ingress
-    host_opts = Hostname.hostname_opts(opts)
 
     cond do
       # On a sandbox host this path belongs to the application behind it.
-      match?({:ok, _}, Hostname.parse_host(conn.host, settings.sandbox_domain, host_opts)) ->
+      sandbox_host?(conn) ->
         ingress(conn, :proxy)
 
       not (settings.enabled and settings.named_routes.enabled) ->
