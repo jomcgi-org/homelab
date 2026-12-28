@@ -50,8 +50,8 @@ exports_files(["bin/java"], visibility = ["//visibility:public"])
 def _tla_impl(_ctx):
     http_archive(
         name = "everystate_linux_amd64",
-        urls = ["https://github.com/mattzcarey/everystate/releases/download/v0.4.13/everystate-linux-x64.tar.gz"],
-        sha256 = "5eed54097e679e41b8e669b2b701eaf6c9b56167fd51589d611f8330968f9691",
+        urls = ["https://github.com/mattzcarey/everystate/releases/download/v0.4.14/everystate-linux-x64.tar.gz"],
+        sha256 = "ea859928a337615de7eb28498c0788bdbe705238134728af9c25c62d435dcb6e",
         build_file_content = 'exports_files(["everystate"], visibility = ["//visibility:public"])',
     )
     http_file(
