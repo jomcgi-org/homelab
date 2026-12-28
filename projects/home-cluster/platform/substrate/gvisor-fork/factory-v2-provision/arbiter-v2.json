@@ -1,7 +1,7 @@
 {
   "metadata": {
     "atespace": "factory-arbiter",
-    "name": "arbiter-v2-r2"
+    "name": "arbiter-v2-r3"
   },
   "workerSelector": {
     "matchLabels": {
@@ -11,7 +11,7 @@
   "containers": [
     {
       "name": "arbiter",
-      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.24.15.49.44-c04a27d14@sha256:8438d7c515249264a4b1fc8953dfe747723431e4312c2baf4c25367efb63cb59",
+      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.28.22.50.53-fdf38516d@sha256:89ebaae47bdfd4dfd7191572b4c84dbf8f95ded954d681cb5602945abbf89caf",
       "command": ["/usr/local/bin/turn-agent", "--mode=direct"],
       "env": [
         {

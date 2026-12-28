@@ -6,14 +6,14 @@
 # No forkConfig: standard Systrap actor on WorkerPool/explorer.
 metadata:
   atespace: discord-explorer
-  name: explorer-r2
+  name: explorer-r3
 workerSelector:
   matchLabels:
     ate.dev/worker-pool-name: explorer
     ate.dev/worker-pool-namespace: discord-explorer
 containers:
   - name: explorer
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.24.15.49.44-c04a27d14@sha256:fe09b17c122f83bd96a4b593abceef498bab65db4168e3e3e5b9e28ea0ff8db8 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.28.22.50.53-fdf38516d@sha256:6796ad21bc862c950d8e348a201266d6a88aaaa2286a02d938487ce0ccf1d4c2 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=direct

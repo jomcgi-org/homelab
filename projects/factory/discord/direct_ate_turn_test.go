@@ -127,7 +127,7 @@ func turnFixture(t *testing.T) (*DirectATERunner, *fakeArtifacts, *fakeATEContro
 	ate := &fakeATEControl{actorUID: "uid-1", onDelete: func() { f.called("delete actor") }}
 	return &DirectATERunner{
 		Pool: DirectAtePool{
-			Atespace: "factory-discord-agent", Pool: "bosun", Class: "interactive", ActorTemplate: "bosun-r2",
+			Atespace: "factory-discord-agent", Pool: "bosun", Class: "interactive", ActorTemplate: "bosun-r3",
 			Model: "claude-opus-5-5", Effort: "low", SystemPrompt: "You are Bosun.",
 		},
 		ATEClient:          ate,
@@ -160,7 +160,7 @@ func TestATurnRunsAndCleansUp(t *testing.T) {
 		len(ate.deletedActors) != 1 || ate.deletedActors[0].GetOptions().GetUid() != "uid-1" {
 		t.Errorf("ATE calls = %+v", ate)
 	}
-	if ref := ate.createdActors[0].GetActor().GetActorTemplate(); ref.GetAtespace() != "factory-discord-agent" || ref.GetName() != "bosun-r2" {
+	if ref := ate.createdActors[0].GetActor().GetActorTemplate(); ref.GetAtespace() != "factory-discord-agent" || ref.GetName() != "bosun-r3" {
 		t.Errorf("actor template = %+v, want the template of the policy", ref)
 	}
 	want := []slog.Attr{slog.Int64("input_tokens", 115), slog.Int64("output_tokens", 9)}
