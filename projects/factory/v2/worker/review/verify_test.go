@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -433,6 +435,85 @@ func TestHumanGateFindingsRouteThroughTheGate(t *testing.T) {
 			}
 			if tc.want == review.VerdictWaitingHumanGate && (!v.HumanGatePending || v.Summary == "") {
 				t.Fatalf("expected non-empty pending human gate summary, got %+v", v)
+			}
+		})
+	}
+}
+
+// The ID forms and the negative cases follow isGate of the v1 reviewer
+// (projects/factory/reviewer/review/report.go).
+func TestIsHumanGateFinding(t *testing.T) {
+	for id, want := range map[string]bool{
+		"human-gate":     true,
+		"Human-Gate":     true,
+		"human-gate#sym": true,
+		".github/workflows/pr-checks.yml:human-gate":     true,
+		".github/workflows/pr-checks.yml:human-gate:sym": true,
+		".github/workflows/pr-checks.yml:human-gate#sym": true,
+		"REVIEW.md:gate:human-gate-paths":                true,
+		"REVIEW.md: HUMAN-GATE ":                         true,
+		"":                                               false,
+		"a.go:gate":                                      false,
+		"a.go:correctness":                               false,
+		"a.go:not-human-gate":                            false,
+		"a.go:human":                                     false,
+		"human-gate.go:correctness":                      false,
+		"docs/human-gate.md:goal":                        false,
+	} {
+		for _, severity := range []string{review.SeverityHigh, review.SeverityLow} {
+			if got := review.IsHumanGateFinding(review.Finding{ID: id, Severity: severity}); got != want {
+				t.Errorf("IsHumanGateFinding(%q at %s) = %t, want %t", id, severity, got, want)
+			}
+		}
+	}
+}
+
+// A gate that waits shows the findings of the model beside the finding of the
+// service. A cleared gate shows neither.
+func TestWaitingGateShowsTheModelFindings(t *testing.T) {
+	const id = ".github/workflows/pr-checks.yml:human-gate"
+	defect := review.Finding{ID: "a.go:correctness", Severity: review.SeverityHigh, Kind: review.KindDefect, Title: "nil deref"}
+	waiting := review.GateEvalResult{Needed: true, HoldReasons: []string{"has unresolved human-gate findings"}}
+	approved := review.GateEvalResult{Needed: true, Cleared: true, JoeExactHeadApproved: true, Approver: "jomcgi"}
+	for name, tc := range map[string]struct {
+		gate     review.GateEvalResult
+		severity string
+		deferred bool
+		more     []review.Finding
+		want     string
+		ids      []string
+	}{
+		"before the approval":          {gate: waiting, severity: review.SeverityHigh, want: review.VerdictWaitingHumanGate, ids: []string{"human-gate", id}},
+		"a low severity":               {gate: waiting, severity: review.SeverityLow, want: review.VerdictWaitingHumanGate, ids: []string{"human-gate", id}},
+		"a deferred finding":           {gate: waiting, severity: review.SeverityMedium, deferred: true, want: review.VerdictWaitingHumanGate, ids: []string{"human-gate", id}},
+		"no gate evaluation":           {severity: review.SeverityHigh, want: review.VerdictWaitingHumanGate, ids: []string{"human-gate", id}},
+		"no gate evaluation, low":      {severity: review.SeverityLow, want: review.VerdictWaitingHumanGate, ids: []string{"human-gate", id}},
+		"cleared for no reason":        {gate: review.GateEvalResult{Needed: true, Cleared: true}, severity: review.SeverityHigh, want: review.VerdictWaitingHumanGate, ids: []string{"human-gate", id}},
+		"a defect before the approval": {gate: waiting, severity: review.SeverityHigh, more: []review.Finding{defect}, want: review.VerdictChangesRequested, ids: []string{"human-gate", id, defect.ID}},
+		"after the approval":           {gate: approved, severity: review.SeverityHigh, want: review.VerdictApproved},
+		"a defect after the approval":  {gate: approved, severity: review.SeverityHigh, more: []review.Finding{defect}, want: review.VerdictChangesRequested, ids: []string{defect.ID}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := review.Finding{ID: id, Severity: tc.severity, Kind: review.KindDefect, Defer: tc.deferred, Title: "Changes a gated path"}
+			v := review.ComputeVerdict(review.VerdictInput{Findings: append([]review.Finding{f}, tc.more...), Gate: tc.gate, RequiredChecksGreen: true})
+			if v.Verdict != tc.want || len(v.BlockingFindings) != len(tc.ids) {
+				t.Fatalf("got %+v, want %s with %v", v, tc.want, tc.ids)
+			}
+			for _, want := range tc.ids {
+				if !slices.ContainsFunc(v.BlockingFindings, func(b review.Finding) bool {
+					return b.ID == want && (b.Kind == review.KindHold) == (want != defect.ID)
+				}) {
+					t.Errorf("no finding %q of the right kind in %+v", want, v.BlockingFindings)
+				}
+			}
+			if shows := strings.Contains(v.Summary, id); shows != v.HumanGatePending {
+				t.Errorf("the summary says %q", v.Summary)
+			}
+			if tc.want == review.VerdictApproved && v.Title != "Human gate cleared by jomcgi" {
+				t.Errorf("the title says %q", v.Title)
+			}
+			if got := review.CheckVerdict(&review.CheckRun{Conclusion: v.Conclusion, Title: v.Title, Summary: v.Summary}); got != tc.want {
+				t.Errorf("read %s from the check, want %s", got, tc.want)
 			}
 		})
 	}

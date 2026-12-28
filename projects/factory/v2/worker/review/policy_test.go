@@ -289,6 +289,7 @@ func TestHOME1519RoundClassificationMatrix(t *testing.T) {
 
 	rec := review.BuildRoundRecord("h2", "h1", "h1", baseFacts(), []review.Finding{
 		{ID: review.HumanGateFindingID, Severity: review.SeverityHigh, Kind: review.KindHold},
+		{ID: "a.go:human-gate:sym", Severity: review.SeverityHigh, Kind: review.KindDefect, Path: "a.go"},
 		{ID: review.SemgrepFindingID, Severity: review.SeverityMedium, Kind: review.KindHold},
 		{ID: "a.go:persistent", Severity: review.SeverityHigh, Kind: review.KindDefect, Path: "a.go"},
 	}, nil)

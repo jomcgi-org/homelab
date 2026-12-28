@@ -1314,10 +1314,11 @@ func matchingGateLabels(gateLabels, prLabels []string) []string {
 	return out
 }
 
-// isHumanGateFinding reports a finding that clears only through the human gate:
+// IsHumanGateFinding reports a finding that clears only through the human gate:
 // any ':'-separated rule segment after the path (or the whole ID when it has no
-// ':') starting with "human-gate", matching v1 report.go isGate semantics.
-func isHumanGateFinding(f Finding) bool {
+// ':') starting with "human-gate", matching v1 report.go isGate semantics. The
+// severity does not matter, so a low severity cannot turn the gate off.
+func IsHumanGateFinding(f Finding) bool {
 	parts := strings.Split(strings.ToLower(f.ID), ":")
 	if len(parts) > 1 {
 		parts = parts[1:]
@@ -1333,7 +1334,7 @@ func isHumanGateFinding(f Finding) bool {
 func extractGateFindings(findings []Finding) []Finding {
 	var out []Finding
 	for _, f := range findings {
-		if isHumanGateFinding(f) {
+		if IsHumanGateFinding(f) {
 			out = append(out, f)
 		}
 	}
