@@ -276,6 +276,37 @@ defmodule Mesh.SelfParkTest do
     end
   end
 
+  @tag :tmp_dir
+  test "implicit idle timeout stops the session without deleting its durable inbox", %{
+    tmp_dir: dir
+  } do
+    config = put_in(Config.default().http.enabled, false)
+    config = put_in(config.adapters.mailbox_store.backend, :disk)
+    config = put_in(config.adapters.mailbox_store.data_dir, dir)
+
+    opts =
+      Mesh.Supervisor.names(__MODULE__) ++
+        [
+          config: config,
+          initial_policy: policy(),
+          reply_key: {"test", :crypto.strong_rand_bytes(32)},
+          idle_ttl_ms: 40
+        ]
+
+    start_supervised!({Mesh.Supervisor, opts})
+    a = principal("a", "client")
+    b = principal("b", "reviewer")
+    {:ok, pid} = SessionSup.attach(b, opts)
+    ref = Process.monitor(pid)
+    assert {:ok, _} = Session.notify(a, "b", "keep-me", opts)
+    :ok = Session.park(pid)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+
+    assert {:ok, _} = Mailbox.load("t", "uid-b", opts)
+    {:ok, reattached} = SessionSup.attach(b, opts)
+    assert {:ok, [%{payload: "keep-me"}]} = Session.mesh_inbox(reattached)
+  end
+
   defp bidirectional_policy do
     base = policy()
     rules = base.tenants["t"].rules
