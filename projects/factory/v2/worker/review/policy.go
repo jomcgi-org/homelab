@@ -637,7 +637,7 @@ func BuildRoundRecord(head, priorHead, firstHead string, facts RoundFacts, block
 	}
 	rec.Rebase = facts.Rebase
 	for _, b := range blocking {
-		if b.ID == HumanGateFindingID || b.Kind == KindHold {
+		if IsHumanGateFinding(b) || b.Kind == KindHold {
 			continue
 		}
 		if len(rec.Blockers) == maxRoundEntries {

@@ -453,10 +453,11 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 
 	var blocking []Finding
 	var codeBlocking int
-	var gateFindingsInReport bool
+	var gateFindings []Finding
 	for _, f := range in.Findings {
-		if isHumanGateFinding(f) {
-			gateFindingsInReport = true
+		if IsHumanGateFinding(f) {
+			f.Kind = KindHold
+			gateFindings = append(gateFindings, f)
 			continue
 		}
 		if f.IsBlocking() {
@@ -496,6 +497,7 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 		})
 	}
 
+	gateFindingsInReport := len(gateFindings) > 0
 	gateNeeded := in.Gate.Needed || gateFindingsInReport
 	// Fail closed: a human-gate finding in the report clears only when the gate
 	// was actually cleared by an exact-head approval or verified authorship.
@@ -513,6 +515,7 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			Title:    "Needs an approving review on this exact head",
 			Detail:   strings.Join(holdReasons, "; "),
 		})
+		blocking = append(blocking, gateFindings...)
 	}
 
 	// Sort blocking findings deterministically by severity then ID.
@@ -534,13 +537,17 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			Summary:          formatBlockingSummary(blocking),
 		}
 	case humanGatePending:
+		summary := strings.Join(holdReasons, "; ")
+		if gateFindingsInReport {
+			summary += "\n\n" + formatBlockingSummary(gateFindings)
+		}
 		return VerdictResult{
 			Verdict:          VerdictWaitingHumanGate,
 			Conclusion:       ConclusionFailure,
 			BlockingFindings: blocking,
 			HumanGatePending: true,
 			Title:            "Waiting for human approval on this exact head",
-			Summary:          strings.Join(holdReasons, "; "),
+			Summary:          summary,
 		}
 	case !in.RequiredChecksGreen:
 		return VerdictResult{

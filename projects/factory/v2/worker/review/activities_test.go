@@ -1770,6 +1770,56 @@ func TestPublishReadsTheAuthorshipAgain(t *testing.T) {
 	}
 }
 
+// A Renovate PR changes a workflow and the model reports the gate with the path
+// in the ID. Joe's approval of the exact head clears it, as PR #11093 needed.
+func TestApprovalClearsTheModelGateFinding(t *testing.T) {
+	const (
+		workflow = ".github/workflows/pr-checks.yml"
+		report   = `{"summary":"gated","findings":[{"id":"` + workflow + `:human-gate","severity":"%s","path":"` + workflow + `","line":1,"title":"Gated path changed"}]}`
+	)
+	for name, tc := range map[string]struct {
+		severity string
+		paths    []string
+	}{
+		"a gated path":                 {review.SeverityHigh, []string{".github/**"}},
+		"only the finding":             {review.SeverityHigh, nil},
+		"only a finding at low":        {review.SeverityLow, nil},
+		"a gated path, finding at low": {review.SeverityLow, []string{".github/**"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh, store := onePR(), newFakeArtifactsStore()
+			gh.pr.Author, gh.pr.AuthorApp = "jomcgi-factory-renovate[bot]", "jomcgi-factory-renovate[bot]"
+			gh.files = []review.PullRequestFile{{Path: workflow, Status: "modified", SHA: "blob-w"}}
+			acts, writer := reviewerOf(gh, store)
+			acts.Policy.HumanGatePaths = tc.paths
+			in := publishOf("t", seedValidBundle(t, store, "t", readAll(workflow), fmt.Sprintf(report, tc.severity)))
+
+			approval := review.PullRequestReview{Author: "jomcgi", State: "APPROVED", CommitSHA: "head"}
+			oldHead, otherAuthor := approval, approval
+			oldHead.CommitSHA, otherAuthor.Author = "old", "someone"
+			for i, step := range []struct {
+				reviews []review.PullRequestReview
+				want    string
+				title   string
+			}{
+				{nil, review.VerdictWaitingHumanGate, "Waiting for human approval on this exact head"},
+				{[]review.PullRequestReview{oldHead, otherAuthor}, review.VerdictWaitingHumanGate, "Waiting for human approval on this exact head"},
+				{[]review.PullRequestReview{approval}, review.VerdictApproved, "Human gate cleared by jomcgi"},
+			} {
+				gh.reviews = step.reviews
+				pub, err := acts.VerifyAndPublishReview(context.Background(), in)
+				if err != nil || pub.Verdict != step.want || len(writer.checkRuns) != i+1 {
+					t.Fatalf("step %d: got %+v, %v and %d checks, want %s", i, pub, err, len(writer.checkRuns), step.want)
+				}
+				run, waits := writer.checkRuns[i], step.want == review.VerdictWaitingHumanGate
+				if run.Title != step.title || (run.Conclusion == review.ConclusionFailure) != waits || strings.Contains(run.Summary, workflow+":human-gate") != waits {
+					t.Errorf("step %d: published %s: %q, %q", i, run.Conclusion, run.Title, run.Summary)
+				}
+			}
+		})
+	}
+}
+
 // A check that passes by authorship stays during a new turn, and fails when the
 // authorship does not hold any more.
 func TestGateOnlyReadsTheAuthorship(t *testing.T) {
