@@ -5,7 +5,8 @@
 // every human message (HOME-833). With BACKFILL_ENABLED, it also replays the
 // history of each server with `history: true` into its bank in the background
 // (HOME-164, HOME-836). With ARCHIVE_DATABASE_URL_FILE, it also keeps the
-// verbatim archive of every message for Bosun's history tools (HOME-909).
+// verbatim archive of every message for Bosun's history tools (HOME-909). With
+// PEER_MCP_AUDIENCE, it serves the peer tools at POST /peers/mcp (HOME-2791).
 package main
 
 import (
@@ -186,19 +187,20 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	}
 	defer ateConn.Close()
 
-	var meshSpaces []string
-	for _, part := range strings.Split(strings.TrimSpace(os.Getenv("SESSION_MESH_ATESPACES")), ",") {
-		if sp := strings.TrimSpace(part); sp != "" {
-			meshSpaces = append(meshSpaces, sp)
-		}
+	peerVerifier, err := newPeerVerifier(log)
+	if err != nil {
+		return err
 	}
 	factory := &directATEFactory{
 		ate:                  ateapi.NewControlClient(ateConn),
 		stream:               streamClient,
 		cfg:                  policy.DirectAte,
 		sessionMeshActorHost: strings.TrimSpace(os.Getenv("SESSION_MESH_ACTOR_HOST")),
-		sessionMeshAtespaces: meshSpaces,
+		sessionMeshAtespaces: listEnv("SESSION_MESH_ATESPACES"),
 		log:                  log,
+	}
+	if peerVerifier != nil {
+		factory.peerAllowed = policy.Peers.HasTargets
 	}
 	defaultPool := factory.pool(defaultPoolName, discord.DirectAtePool{
 		Atespace: "factory-discord-agent",
@@ -226,6 +228,9 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		SessionPlaces: &discord.SessionPlaces{},
 		// Server agent turns see the images Joe sends (HOME-939).
 		Images: &discord.ImageFetcher{HTTP: &http.Client{Timeout: 30 * time.Second}},
+	}
+	if peerVerifier != nil {
+		bridge.PeerAgent = factory.peerRunner(defaultPool).Stateless()
 	}
 	if u := os.Getenv("DISCORD_RENDER_URL"); u != "" {
 		bridge.Render = &discord.HTTPRenderer{BaseURL: u}
@@ -414,6 +419,10 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	mux.Handle("POST /notify", discord.NotificationHandler(policy.NotificationChannels, notifyAuth, notifySubjects, rest))
 	mux.Handle("GET /sessions/{id}", bridge.SessionPlaces)
 	mux.HandleFunc("GET /places", bridge.Places.ServeNames)
+	if peerVerifier != nil {
+		go peerVerifier.Run(ctx)
+		mux.Handle("/peers/mcp", &discord.PeersHandler{Bridge: bridge, Verifier: peerVerifier, Log: log.With("service", "peers")})
+	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))

@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,15 +17,23 @@ import (
 type mcpServer struct {
 	host     string
 	port     int32
+	path     string // "/mcp" when empty.
 	audience string
+	// timeoutMs is the limit of one call; 0 is defaultMCPTimeoutMs.
+	timeoutMs int
 	// placeBound is a server that serves each Discord server and takes the
 	// place of a call from the token. The rule of a turn then names a second
 	// audience, the place of that turn (turnplace).
 	placeBound bool
+	// openOnly is a place-bound server for turns in open channels alone, and only
+	// of the Discord servers that DirectATERunner.PeerAllowed admits.
+	openOnly bool
 	// tools are the tools of a place-bound server that a turn may call. A new
 	// tool of the server reaches no turn until this list names it.
 	tools []string
 }
+
+const defaultMCPTimeoutMs = 60_000
 
 // mcpServers holds each server that a pool's mcpServers list can name. The
 // policy names a server and never gives a host, so it cannot send an actor
@@ -33,6 +42,13 @@ var mcpServers = map[string]mcpServer{
 	"bosun-artifacts": {
 		host: "bosun-artifacts.factory-discord.svc", port: 8080, audience: "bosun-artifacts", placeBound: true,
 		tools: []string{"put", "template", "list", "delete"},
+	},
+	// The bridge itself (peers_mcp.go). An ask waits for a whole turn of the
+	// other server.
+	"bosun-peers": {
+		host: "discord-bridge.factory-discord.svc", port: 8080, path: "/peers/mcp", audience: "bosun-peers",
+		timeoutMs: 180_000, placeBound: true, openOnly: true,
+		tools: []string{"peers_list", "peer_ask", "peer_post"},
 	},
 	"personal-mcp": {host: "personal-mcp.personal-mcp.svc", port: 8080, audience: "personal-mcp"},
 }
@@ -74,15 +90,17 @@ func withTurnPlace(ctx context.Context, p turnplace.Place) context.Context {
 // audiences are the audiences of the actor JWT for a call to the server in the
 // turn of ctx. A place-bound server has none, and so no rule, in a turn whose
 // place the bridge does not know. A context that holds no place value at all is a
-// fault in the wiring, so it is an error.
+// fault in the wiring, so it is an error. An open-only server has no audience in
+// a private place either.
 // invariant: HOME-2675-1
 // invariant: HOME-2675-2
+// invariant: HOME-2791-1
 func (s mcpServer) audiences(ctx context.Context) ([]string, error) {
 	if !s.placeBound {
 		return []string{s.audience}, nil
 	}
 	p, ok := ctx.Value(turnPlaceKey{}).(turnplace.Place)
-	if ok && p == (turnplace.Place{}) {
+	if ok && (p == (turnplace.Place{}) || (s.openOnly && p.Private)) {
 		return nil, nil
 	}
 	place, err := p.Audience()
@@ -104,6 +122,7 @@ type turnServer struct {
 // the command of a turn both come from this list, so the command names no server
 // without a rule.
 // invariant: HOME-2683-1
+// invariant: HOME-2791-1
 func (r *DirectATERunner) turnServers(ctx context.Context) ([]turnServer, error) {
 	var servers []turnServer
 	for _, name := range r.MCPServers {
@@ -111,12 +130,17 @@ func (r *DirectATERunner) turnServers(ctx context.Context) ([]turnServer, error)
 		if !ok {
 			return nil, fmt.Errorf("unknown MCP server %q", name)
 		}
+		if server.openOnly {
+			if place, ok := ctx.Value(turnPlaceKey{}).(turnplace.Place); ok && (r.PeerAllowed == nil || !r.PeerAllowed(place.Server)) {
+				continue
+			}
+		}
 		audiences, err := server.audiences(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("the turn has no place for MCP server %q: %w", name, err)
 		}
 		if len(audiences) == 0 {
-			continue // The bridge does not know the place of the turn.
+			continue // The place of the turn is not known, or not open enough.
 		}
 		servers = append(servers, turnServer{mcpServer: server, name: name, signed: audiences})
 	}
@@ -143,11 +167,11 @@ func mcpConfig(servers []turnServer, clusterDomain string) (config string, tools
 		}
 		entries[s.name] = entry{
 			Type: "http",
-			URL:  "http://" + expandClusterHosts(s.host, clusterDomain)[0] + ":" + strconv.Itoa(int(s.port)) + "/mcp",
+			URL:  "http://" + expandClusterHosts(s.host, clusterDomain)[0] + ":" + strconv.Itoa(int(s.port)) + cmp.Or(s.path, "/mcp"),
 			// The egress gateway puts the actor JWT in place of this fixed word.
 			Headers:    map[string]string{"Authorization": "Bearer actor-jwt"},
 			AlwaysLoad: true,
-			Timeout:    60_000,
+			Timeout:    cmp.Or(s.timeoutMs, defaultMCPTimeoutMs),
 		}
 		for _, tool := range s.tools {
 			tools = append(tools, "mcp__"+s.name+"__"+tool)

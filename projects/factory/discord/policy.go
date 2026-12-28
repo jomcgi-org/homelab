@@ -34,6 +34,12 @@ type policyFile struct {
 	Unsafe *unsafeFile `json:"unsafe"`
 	// DirectAte holds standalone Bosun direct-ATE pool routing.
 	DirectAte *DirectAteConfig `json:"directAte"`
+	// PeerGroups, PeerLinks and the two limits set which servers' Bosuns may
+	// ask or message each other (HOME-2791, peers.go).
+	PeerGroups    map[string][]string `json:"peerGroups,omitempty"`
+	PeerLinks     []PeerLink          `json:"peerLinks,omitempty"`
+	PeerAskLimit  *limitFile          `json:"peerAskLimit,omitempty"`
+	PeerPostLimit *limitFile          `json:"peerPostLimit,omitempty"`
 }
 
 // unsafeFile places unsafe mode. Both fields are required.
@@ -156,6 +162,9 @@ func ParsePolicy(data []byte) (Config, error) {
 			}
 		}
 		c.Operator = Operator{Guild: o.Guild, Channels: o.Channels, Session: o.Session}
+	}
+	if err := p.peers(&c); err != nil {
+		return Config{}, err
 	}
 	for guild, ref := range p.ServerAgents {
 		if _, ok := c.Guilds[guild]; !ok {

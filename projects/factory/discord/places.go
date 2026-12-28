@@ -293,7 +293,7 @@ func (pg *placeGuild) put(c placeChannel) {
 		return
 	}
 	pg.channels[c.ID] = placeChannel{
-		Channel:    Channel{ID: c.ID, Name: c.Name, Type: c.Type, ParentID: c.ParentID},
+		Channel:    Channel{ID: c.ID, Name: c.Name, Type: c.Type, ParentID: c.ParentID, LastMessageID: c.LastMessageID},
 		NSFW:       c.NSFW,
 		Overwrites: c.Overwrites,
 	}
@@ -367,6 +367,7 @@ const (
 	unknownSession = "no_session"
 	unknownServer  = "server_not_sent"
 	unknownChannel = "channel_not_known"
+	unknownRoles   = "roles_not_known" // The permissions of @everyone.
 )
 
 // turnPlace is where the files of a turn in a channel go: the folder of the
@@ -435,6 +436,78 @@ func (p *Places) turnScope(guildID, channelID string) (place turnplace.Place, sc
 		}
 	}
 	return place, scope, unknown
+}
+
+// OpenScope returns what another server may recall of a server: only the channels
+// and threads that every member can read. When the bridge does not know the
+// permissions, the scope reads nothing, and unknown is the reason.
+// invariant: HOME-2791-2
+func (p *Places) OpenScope(guildID string) (scope RecallScope, unknown string) {
+	scope.kind = scopeOpen
+	if p == nil {
+		return scope, unknownSession
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	pg, ok := p.guilds[guildID]
+	switch {
+	case !p.live:
+		return scope, unknownSession
+	case guildID == "" || !ok || !pg.sent:
+		return scope, unknownServer
+	case pg.everyone == "":
+		return scope, unknownRoles
+	}
+	for _, id := range pg.openChannels(guildID) {
+		if id != "" {
+			scope.channels = append(scope.channels, id)
+		}
+	}
+	return scope, ""
+}
+
+// OpenPostChannels returns the channels and public threads of a server that
+// every member can read and that accept text messages. Without a live gateway
+// session that has sent the server and its @everyone permissions, it returns
+// none and the reason.
+// invariant: HOME-2791-2
+func (p *Places) OpenPostChannels(guildID string) (channels []Channel, unknown string) {
+	if p == nil {
+		return nil, unknownSession
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	pg, ok := p.guilds[guildID]
+	switch {
+	case !p.live:
+		return nil, unknownSession
+	case guildID == "" || !ok || !pg.sent:
+		return nil, unknownServer
+	case pg.everyone == "":
+		return nil, unknownRoles
+	}
+	for _, c := range pg.channels {
+		if c.ID != "" && historyChannelTypes[c.Type] && c.Type != privateThread && pg.open(guildID, c) {
+			channels = append(channels, c.Channel)
+		}
+	}
+	return channels, ""
+}
+
+// channelIn returns a channel of a server's cache. sent is whether the current
+// gateway session sent the server, and known whether the server has the channel.
+func (p *Places) channelIn(guildID, channelID string) (c Channel, sent, known bool) {
+	if p == nil {
+		return Channel{}, false, false
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	pg, ok := p.guilds[guildID]
+	if !ok {
+		return Channel{}, false, false
+	}
+	pc, known := pg.channels[channelID]
+	return pc.Channel, pg.sent, known
 }
 
 // GuildNames is the public display name of one Discord server and its current
