@@ -11,6 +11,7 @@ defmodule Mesh.MixProject do
       escript: [main_module: Mesh.CLI.Escript, name: "mesh", app: nil],
       releases: [session_mesh: [include_executables_for: [:unix], include_erts: false]],
       elixirc_paths: ["lib", generated()],
+      test_ignore_filters: [&String.starts_with?(&1, "test/support/")],
       aliases: [compile: [&generate/1, "compile"]]
     ]
   end

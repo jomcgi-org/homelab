@@ -96,10 +96,13 @@ defmodule Mesh.Ingress.EnvoyBootstrap do
                                 - exact: accept
                                 - exact: content-type
                           authorization_response:
+                            # No cookie: Envoy joins separate Cookie fields with a
+                            # comma for this check only, so a rewrite of that text
+                            # can lose an application cookie. The stream proxy
+                            # gets the original fields and strips them.
                             allowed_upstream_headers:
                               patterns:
                                 - prefix: x-mesh-
-                                - exact: cookie
                                 - exact: traceparent
                             allowed_upstream_headers_to_append:
                               patterns: [{exact: tracestate}]

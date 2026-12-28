@@ -188,12 +188,17 @@ defmodule Mesh.IngressSecurityTest do
   test "MESH-5 removes reserved Set-Cookie fields and overrides conflicting robots tags" do
     app = [{"set-cookie", "app=one; Secure"}, {"set-cookie", "app2=two; Path=/"}]
 
+    # A browser sends a cookie without a name back as its value alone.
     reserved =
-      for prefix <- ["__Host-mesh-", "__SECURE-mesh-", "mesh-"],
-          do: {"Set-Cookie", prefix <> "session=bad"}
+      for start <- ["", "=", " = "],
+          prefix <- ["__Host-mesh-", "__SECURE-mesh-", "mesh-"],
+          do: {"Set-Cookie", start <> prefix <> "session=bad"}
 
     assert [{"x-robots-tag", "noindex"} | ^app] =
              Headers.sanitize_response([{"X-Robots-Tag", "index"} | app ++ reserved])
+
+    # An HTTP/2 upstream can send an empty value, which HPACK decodes as nil.
+    assert {"set-cookie", ""} in Headers.sanitize_response([{"set-cookie", nil}])
   end
 
   test "MESH-6 rejects mesh JWTs in application auth, even with another valid credential", ctx do

@@ -23,6 +23,12 @@ defmodule Mesh.Ingress.Headers do
     end
   end
 
+  @doc """
+  HPACK has names without a value in its static table, and the HTTP/2 decoder
+  gives `nil` for an empty value of such a name. All other code needs a string.
+  """
+  def fill_empty(headers), do: Enum.map(headers, fn {name, value} -> {name, value || ""} end)
+
   def values(headers, name) do
     for {key, value} <- headers, lower(key) == name, do: value
   end
@@ -135,7 +141,7 @@ defmodule Mesh.Ingress.Headers do
   @spec sanitize_response(t(), keyword()) :: t()
   def sanitize_response(headers, _opts \\ []) do
     kept =
-      Enum.reject(headers, fn {key, value} ->
+      Enum.reject(fill_empty(headers), fn {key, value} ->
         case lower(key) do
           "set-cookie" ->
             forbidden_set_cookie?(value)
@@ -156,7 +162,15 @@ defmodule Mesh.Ingress.Headers do
   # toss cookies onto sibling subdomains or the auth host.
   defp forbidden_set_cookie?(value) do
     [pair | attrs] = String.split(value, ";")
-    name = String.downcase(String.trim_leading(pair), :ascii)
+
+    # A browser stores "=name=value" as a cookie without a name and sends back
+    # "name=value", so the text after the first "=" can also be a reserved name.
+    name =
+      pair
+      |> String.trim_leading()
+      |> String.trim_leading("=")
+      |> String.trim_leading()
+      |> String.downcase(:ascii)
 
     String.starts_with?(name, @reserved) or
       Enum.any?(attrs, fn attr ->

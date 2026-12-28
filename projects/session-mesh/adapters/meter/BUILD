@@ -36,6 +36,7 @@ go_test(
     name = "meter_test",
     size = "medium",
     srcs = [
+        "ledger_stateful_test.go",
         "postgres_test.go",
         "server_test.go",
     ],
@@ -43,6 +44,7 @@ go_test(
     embed = [":meter_lib"],
     deps = [
         "//projects/session-mesh/proto/mesh/v1:meshv1",
+        "@com_github_lib_pq//:pq",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//credentials",
