@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/factory/discord/archive"
 )
 
 // policyFile is the bridge's policy as values render it.
@@ -40,6 +41,36 @@ type policyFile struct {
 	PeerLinks     []PeerLink          `json:"peerLinks,omitempty"`
 	PeerAskLimit  *limitFile          `json:"peerAskLimit,omitempty"`
 	PeerPostLimit *limitFile          `json:"peerPostLimit,omitempty"`
+	// OpenRouter answers the default agent's turns with direct model calls
+	// (HOME-2799, openrouter.go); absent, direct-ATE turns answer them.
+	OpenRouter *OpenRouterConfig `json:"openrouter"`
+	// UserCostLimit and GlobalCostLimit bound what turns cost (cost_quota.go).
+	UserCostLimit   *costLimitFile `json:"userCostLimit"`
+	GlobalCostLimit *costLimitFile `json:"globalCostLimit"`
+}
+
+// costLimitFile allows a cost, in millionths of a US dollar, per window.
+type costLimitFile struct {
+	Micros int64  `json:"micros"`
+	Window string `json:"window"`
+}
+
+// limit reads an optional cost limit; an absent one limits nothing.
+func (l *costLimitFile) limit(name string) (CostLimit, error) {
+	if l == nil {
+		return CostLimit{}, nil
+	}
+	if l.Micros <= 0 {
+		return CostLimit{}, fmt.Errorf("%s: micros must be positive", name)
+	}
+	w, err := time.ParseDuration(l.Window)
+	if err != nil || w <= 0 {
+		return CostLimit{}, fmt.Errorf("%s: bad window %q", name, l.Window)
+	}
+	if w > archive.UsageRetention {
+		return CostLimit{}, fmt.Errorf("%s: window %q is longer than the %s that usage is kept", name, l.Window, archive.UsageRetention)
+	}
+	return CostLimit{Micros: l.Micros, Window: w}, nil
 }
 
 // unsafeFile places unsafe mode. Both fields are required.
@@ -134,6 +165,18 @@ func ParsePolicy(data []byte) (Config, error) {
 	}
 	if c.GlobalLimit, err = p.GlobalLimit.limit("globalLimit"); err != nil {
 		return Config{}, err
+	}
+	if c.UserCostLimit, err = p.UserCostLimit.limit("userCostLimit"); err != nil {
+		return Config{}, err
+	}
+	if c.GlobalCostLimit, err = p.GlobalCostLimit.limit("globalCostLimit"); err != nil {
+		return Config{}, err
+	}
+	if p.OpenRouter != nil {
+		if err := p.OpenRouter.validate(); err != nil {
+			return Config{}, err
+		}
+		c.OpenRouter = p.OpenRouter
 	}
 	c.NotificationChannels = p.NotificationChannels
 	c.Guilds = p.Guilds

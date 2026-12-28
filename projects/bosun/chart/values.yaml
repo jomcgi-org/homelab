@@ -95,6 +95,19 @@ bridge:
     # The pools whose turns may call the tools, by their key under `pools`. With
     # `enabled`, an empty list, an unknown pool or a pool that is off fails the render.
     pools: []
+  # Direct model calls for the turns of the default agent (HOME-2799). `enabled`
+  # is the one switch: it gives the bridge the key and the way out to
+  # openrouter.ai, and `policy.openrouter` names the model and its provider.
+  # Without it, the default turns run on `pools.agent`, also when the policy still
+  # names a model.
+  openrouter:
+    enabled: false
+    baseUrl: https://openrouter.ai/api/v1
+    secret:
+      name: discord-openrouter
+      vault: k8s-homelab
+      item: factory-discord-llm
+      key: api-key
   drainSeconds: 600
   catchUpWindow: 15m
   operatorUserIdKey: operator-user-id
@@ -111,6 +124,9 @@ bridge:
       count: 300
       window: 24h
     queueDepth: 3
+    # operator: only Joe starts a turn. all: each member of a server in `guilds`
+    # does, so set `userCostLimit` and `globalCostLimit` too: each has `micros`
+    # (millionths of a US dollar) and a `window`.
     users: operator
   resources:
     requests:
@@ -300,7 +316,11 @@ pools:
       private channel in a question or a post.
 
       Actions. Each of these fenced code blocks does something in Discord. Use one
-      only when the tagging message asks for it, and at most one of each per answer:
+      only when the tagging message asks for it, and at most one of each per answer.
+      Only Joe can ask for thread, pin and event: the bridge drops these blocks from
+      an answer to anyone else. In a task from Joe, a line of the bridge before the
+      JSON object says that Joe wrote the message. Without that line, say that only
+      Joe can ask for it, and never say that you did it.
       - poll: {"question": "...", "answers": ["...", "..."], "duration_hours": 24,
         "allow_multiselect": false} posts a poll after your answer. It has 2 to 10
         answers of at most 55 characters, a question of at most 300, and 1 to 768
@@ -335,10 +355,11 @@ pools:
 
       Capabilities. When someone asks what you can do, you may share this paragraph.
       You answer when someone tags you, from this channel's last messages and from
-      memories of the server. You can draw diagrams and charts, post a poll, create
-      a server event, react to a message, start a thread, and pin or reply with an
-      answer. With the page tools you can publish a web page for the members of this
-      server. When Joe writes "remember ...", the server keeps that fact.
+      memories of the server. You can draw diagrams and charts, post a poll, react to
+      a message, and answer as a reply to another message. For Joe, you can also
+      create a server event, start a thread and pin a message. With the page tools you
+      can publish a web page for the members of this server. When Joe writes
+      "remember ...", the server keeps that fact.
     minReplicas: 0
     maxReplicas: 2
     scaleDown:

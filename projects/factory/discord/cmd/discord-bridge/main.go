@@ -1,8 +1,9 @@
 // discord-bridge connects Bosun to Discord's gateway (HOME-162): it answers
 // messages that tag the bot in allowlisted servers, with memory from
 // hindsight-discord and direct Agent Substrate turns streaming SSE events from
-// factory-artifacts. In a server whose policy sets `ingest`, it also stores
-// every human message (HOME-833). With BACKFILL_ENABLED, it also replays the
+// factory-artifacts. When the policy sets `openrouter`, the default agent's
+// turns are direct calls to OpenRouter instead (HOME-2799). In a server whose
+// policy sets `ingest`, it also stores every human message (HOME-833). With BACKFILL_ENABLED, it also replays the
 // history of each server with `history: true` into its bank in the background
 // (HOME-164, HOME-836). With ARCHIVE_DATABASE_URL_FILE, it also keeps the
 // verbatim archive of every message for Bosun's history tools (HOME-909). With
@@ -123,6 +124,9 @@ func notifyAuthenticator(log *slog.Logger) (func(context.Context, string) (strin
 	return reviewer.Review, allowed
 }
 
+// usageWait bounds how long the start waits for the earlier spend (HOME-2799).
+const usageWait = 15 * time.Second
+
 type runOptions struct {
 	restBase string
 	onListen func(addr string)
@@ -236,6 +240,9 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		bridge.Render = &discord.HTTPRenderer{BaseURL: u}
 		log.Info("renderer on", "url", u)
 	}
+	if err := wireOpenRouter(log, bridge); err != nil {
+		return err
+	}
 	wireOperatorUser(log, bridge)
 	wireShare(log, bridge)
 	wireServerAgents(log, bridge, factory)
@@ -245,9 +252,6 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		return err
 	}
 	warnPlaceServers(log, policy.DirectAte)
-	if opts.onBridge != nil {
-		opts.onBridge(bridge)
-	}
 	// Turns run on work, not ctx: on SIGTERM the gateway closes, so no new
 	// turn starts, and the bridge drains the in-flight turns before work
 	// ends (Bridge.Drain).
@@ -291,6 +295,16 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		bridge.Archive = archiver      // A refused message's row is cleared (HOME-938).
 		bridge.Failures = archiveStore // Each failed turn's reason (HOME-504).
 	}
+	// The archive's database also keeps what each turn cost, so the cost limits
+	// hold across restarts (HOME-2799).
+	var usage discord.UsageStore
+	if archiveStore != nil {
+		usage = archiveStore
+	}
+	bridge.Costs = discord.NewCostLimiter(policy, usage, log)
+	if opts.onBridge != nil {
+		opts.onBridge(bridge)
+	}
 
 	ln, err := net.Listen("tcp", cfg.health)
 	if err != nil {
@@ -326,6 +340,13 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	} else {
 		close(archiveDone)
 	}
+	costsDone := make(chan struct{})
+	costsCtx, stopCosts := context.WithCancel(context.Background())
+	defer stopCosts()
+	go func() {
+		defer close(costsDone)
+		bridge.Costs.Run(costsCtx)
+	}()
 	// The backfill starts once the gateway is ready, with Bosun's user ID
 	// from READY. It stops with ctx.
 	ready := make(chan struct{})
@@ -448,9 +469,13 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		log.Warn("clear stale slash commands", "error", err)
 	}
 
+	mode := "direct-ate"
+	if policy.OpenRouter != nil {
+		mode = "openrouter"
+	}
 	log.Info("discord bridge starting",
 		"guilds", len(policy.Guilds),
-		"mode", "direct-ate",
+		"mode", mode,
 		"ate_endpoint", cfg.ateEndpoint,
 		"artifacts_url", cfg.artifactsURL,
 		"default_pool", defaultPool.Atespace+"/"+defaultPool.Pool,
@@ -459,12 +484,20 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		"backfill", backfill != nil,
 		"archive", archiver != nil,
 	)
+	// Without the earlier spend, the limiter refuses each turn that has a cost
+	// limit. Give the database time first, so that a restart refuses nobody.
+	if !bridge.Costs.WaitLoaded(ctx, usageWait) && ctx.Err() == nil {
+		log.Warn("the earlier spend is not read yet; turns with a cost limit are refused until it is")
+	}
 	err = gateway.Run(ctx)
 	bridge.Drain(drain)
 	stopWork()
 	bridge.Wait()
 	stopIngest()
 	<-ingestDone
+	// Before the archive closes the database.
+	stopCosts()
+	<-costsDone
 	stopArchive()
 	<-archiveDone
 	if errors.Is(err, context.Canceled) {

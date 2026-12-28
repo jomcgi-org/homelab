@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,6 +77,37 @@ func TestServerAgentsKeepMCPServersWithTheirOwnServer(t *testing.T) {
 		if r := b.Unsafe.(*discord.DirectATERunner); len(r.MCPServers) != 0 {
 			t.Fatalf("unsafe turns have MCP servers %q, want none", r.MCPServers)
 		}
+	}
+}
+
+// The one switch between the two runtimes of the default agent is `openrouter`
+// in the policy.
+func TestThePolicySelectsTheRuntimeOfTheDefaultAgent(t *testing.T) {
+	var out bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&out, nil))
+	pool := (&directATEFactory{log: log}).defaultRunner(discord.DirectAtePool{Atespace: "a", Pool: "p"}).Stateless()
+
+	b := &discord.Bridge{Agent: pool, Config: discord.Config{GlobalCostLimit: discord.CostLimit{Micros: 1, Window: time.Hour}}}
+	if err := wireOpenRouter(log, b); err != nil || b.Agent != pool {
+		t.Fatalf("without openrouter the agent is %T (%v), want the pool's", b.Agent, err)
+	}
+	if !strings.Contains(out.String(), "the cost limits count no direct-ATE turn") {
+		t.Errorf("no warning about the cost limits: %s", out.String())
+	}
+
+	b.Config.OpenRouter = &discord.OpenRouterConfig{Model: "m", SystemPrompt: "s"}
+	t.Setenv("OPENROUTER_API_KEY_FILE", "")
+	if err := wireOpenRouter(log, b); err == nil || !strings.Contains(err.Error(), "OPENROUTER_API_KEY_FILE is not set") {
+		t.Fatalf("without a key file: %v", err)
+	}
+	t.Setenv("OPENROUTER_API_KEY_FILE", "/key")
+	t.Setenv("OPENROUTER_BASE_URL", "https://example.test/v1")
+	if err := wireOpenRouter(log, b); err != nil {
+		t.Fatal(err)
+	}
+	want := &discord.OpenRouterAgent{Config: *b.Config.OpenRouter, BaseURL: "https://example.test/v1", KeyFile: "/key"}
+	if !reflect.DeepEqual(b.Agent, discord.Agent(want)) {
+		t.Errorf("agent = %+v, want %+v", b.Agent, want)
 	}
 }
 

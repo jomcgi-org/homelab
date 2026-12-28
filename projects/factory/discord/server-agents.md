@@ -2,7 +2,8 @@
 
 [Bosun](../../bosun/ARCHITECTURE.md) replaced the runtime of this design. Its
 turns run in direct ATE actors on the v2 Claude and Codex seed images. Only the
-default `agent` pool gets the page tools (see "Wiring").
+default `agent` pool gets the page tools (see "Wiring"). The bridge can also answer
+default turns with direct calls to OpenRouter (HOME-2799); that path is off.
 The kagent Agents, the Hermes image
 and the `discord-*.yaml` chart templates below are not on `main`
 ([archive](../../../docs/archive.md)). The bridge stays live, so its rules
@@ -46,7 +47,9 @@ message the tag replies to) or the `id` of a
 `channel_messages_since_your_last_turn` line (`m1` is the oldest). The
 bridge maps labels to Discord IDs for this turn only (`Targets`); any other
 target is logged and ignored; a pin with such a target pins nothing. A
-pin with no target pins the answer. In a server with a `channels` list,
+pin with no target pins the answer. Only in an answer to Joe does the bridge do a
+`thread`, `pin`, `event`, `explore` or `share` block (`HOME-2799-3`). It drops them
+from an answer to anyone else and logs their names. In a server with a `channels` list,
 the bridge does not answer a tag inside a new thread: its ID is not listed.
 Follow-up: reminders need state that survives a restart, so they wait for a
 persisted store. Other controls below are not seen live yet, so each one is
@@ -532,8 +535,8 @@ cause a write.
   pin block in an answer into a Discord action. A fetched page could hold
   such a block, so the prompt allows one only when the tagging message
   asks for that action and never from a page, memory or tool result. The
-  bridge does not check this yet; a follow-up can require the action word
-  in Joe's message before it acts.
+  bridge checks only the author: a thread, a pin or an event needs a message by
+  Joe (`HOME-2799-3`). A follow-up can require the action word in his message.
 - **Allowlists, not prompts, stop new tools.** `tools.include` lists each
   MCP tool by exact name; the compiler refuses a binding without a list, a
   `requireApproval` binding (Hermes denies every approval) and header
@@ -1391,7 +1394,8 @@ the service on 8080
 (`../../home-cluster/platform/substrate/resources/network-policy.yaml`).
 
 Only the `agent` pool sets
-`mcpServers: [bosun-artifacts]` (`mcp_servers.go`). Each turn of the default
+`mcpServers: [bosun-artifacts]` (`mcp_servers.go`). An OpenRouter turn has no tools,
+so `bridge.openrouter` must be off. Each turn of the default
 runner that has a place then gets the egress rule to the service, and a `claude`
 command with the tools. A server in `bridge.policy.serverAgents` gets neither. If
 another pool names the service, the bridge logs a warning at its start and adds

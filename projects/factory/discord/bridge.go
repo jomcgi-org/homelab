@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/factory/discord/archive"
 )
 
 // Replier posts replies.
@@ -68,6 +69,10 @@ type Config struct {
 	UserLimit   Limit            `json:"-"`
 	GuildLimit  Limit            `json:"-"`
 	GlobalLimit Limit            `json:"-"`
+	// UserCostLimit and GlobalCostLimit bound what turns cost (HOME-2799,
+	// cost_quota.go); zero for none.
+	UserCostLimit   CostLimit `json:"-"`
+	GlobalCostLimit CostLimit `json:"-"`
 	// QueueDepth bounds the messages waiting in one channel.
 	QueueDepth int `json:"-"`
 	// Operator places Joe's operator channels; zero for none.
@@ -103,6 +108,9 @@ type Config struct {
 	// posts from one server to another.
 	PeerAskLimit  Limit `json:"-"`
 	PeerPostLimit Limit `json:"-"`
+	// OpenRouter answers the turns of Agent with direct model calls (HOME-2799,
+	// openrouter.go); nil leaves them to the direct-ATE pool.
+	OpenRouter *OpenRouterConfig `json:"-"`
 }
 
 // DirectAtePool describes one scale-to-zero Substrate WorkerPool from policy.json.
@@ -149,6 +157,9 @@ const (
 	ReplyPollFailed = "I couldn't post that poll."
 	// ReplyActionFailed answers an answer of only actions that all failed.
 	ReplyActionFailed = "I couldn't do that in Discord."
+	// ReplyOperatorAction answers another person's turn whose answer was only
+	// actions that Joe alone can ask for.
+	ReplyOperatorAction = "Only Joe can ask me to do that in Discord."
 )
 
 // Bridge decides which messages start a turn and runs each turn: recall the
@@ -223,6 +234,8 @@ type Bridge struct {
 	// none. TurnMetrics counts them; nil counts none.
 	Failures    FailureRecorder
 	TurnMetrics *TurnMetrics
+	// Costs applies Config's cost limits; nil applies none.
+	Costs *CostLimiter
 
 	mu    sync.Mutex
 	botID string
@@ -360,42 +373,45 @@ func (b *Bridge) answer(ctx context.Context, m Message) bool {
 	return b.queueTurn(ctx, notices, m, operator)
 }
 
-// queueTurn counts m against the limits and puts it on its channel's
-// queue, starting the channel's worker once.
+// queueTurn puts m on its channel's queue, or answers why it cannot.
 func (b *Bridge) queueTurn(ctx context.Context, notices chan notice, m Message, operator bool) bool {
 	b.mu.Lock()
-	allowed, retry := b.take(b.now(), m, operator)
-	key := m.ChannelID
-	q, exists := b.queues[key]
-	if !exists && allowed {
-		q = make(chan Message, max(b.Config.QueueDepth, 1))
-		b.queues[key] = q
-		b.wg.Add(1)
-		go b.worker(ctx, q, b.Turn)
-	}
+	refusal := b.putTurn(ctx, m, operator)
 	b.mu.Unlock()
-	if !allowed {
-		b.sendNotice(ctx, notices, notice{m: m, text: b.noticeFor(m, LimitedReply(retry)), limited: true})
+	if refusal != "" {
+		b.sendNotice(ctx, notices, notice{m: m, text: b.noticeFor(m, refusal), limited: true})
 		return false
 	}
-	return b.enqueue(ctx, notices, q, m)
+	return true
 }
 
-// reserveTurn queues Joe's m only when the global limit and the channel
-// queue both take it, and reports whether they did; it posts no notice. A
+// reserveTurn queues Joe's m only when the global limits and the channel
+// queue all take it, and reports whether they did; it posts no notice. A
 // gloves offer or retry (offer.go, credits.go) stays pending when it fails.
 func (b *Bridge) reserveTurn(ctx context.Context, m Message) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.draining {
-		return false
-	}
+	return !b.draining && b.putTurn(ctx, m, true) == ""
+}
+
+// putTurn counts m against the limits and puts it on its channel's queue,
+// starting the channel's worker once. Otherwise it returns the reply that says
+// why not, and m then counts against no limit. Each send to a turn queue is
+// here, under b.mu, so a queue that has room keeps it until the send. b.mu is
+// held.
+func (b *Bridge) putTurn(ctx context.Context, m Message, operator bool) (refusal string) {
 	q, exists := b.queues[m.ChannelID]
 	if exists && len(q) >= cap(q) {
-		return false
+		return ReplyBusy
 	}
-	if ok, _ := b.take(b.now(), m, true); !ok {
-		return false
+	now := b.now()
+	// invariant: HOME-2799-2
+	if ok, retry := b.Costs.Reserve(now, m.ID, m.Author.ID, operator); !ok {
+		return LimitedReply(retry)
+	}
+	if ok, retry := b.take(now, m, operator); !ok {
+		b.Costs.Release(m.ID)
+		return LimitedReply(retry)
 	}
 	if !exists {
 		q = make(chan Message, max(b.Config.QueueDepth, 1))
@@ -403,21 +419,13 @@ func (b *Bridge) reserveTurn(ctx context.Context, m Message) bool {
 		b.wg.Add(1)
 		go b.worker(ctx, q, b.Turn)
 	}
-	select {
-	case q <- m:
-		b.active++ // As enqueue's track(1); the worker counts it down.
-		return true
-	default:
-		// A gateway turn took the last place meanwhile: give back the turn.
-		if t := b.turns["global"]; b.Config.GlobalLimit.Count > 0 && len(t) > 0 {
-			b.turns["global"] = t[:len(t)-1]
-		}
-		return false
-	}
+	q <- m
+	b.active++ // As enqueue's track(1); the worker counts it down.
+	return ""
 }
 
-// enqueue puts m on a channel queue and counts it as in flight until its
-// turn ends; a full queue answers busy.
+// enqueue puts m on an operator thread's queue and counts it as in flight until
+// its turn ends; a full queue answers busy.
 func (b *Bridge) enqueue(ctx context.Context, notices chan notice, q chan Message, m Message) bool {
 	b.track(1)
 	select {
@@ -606,6 +614,9 @@ type turnRecord struct {
 	// written; edits counts its edits.
 	stream, live string
 	edits        int
+	// inputTokens, outputTokens and costMicros go to the cost limits. Only an
+	// OpenRouter turn sets them.
+	inputTokens, outputTokens, costMicros int64
 }
 
 type turnRecordKey struct{}
@@ -634,6 +645,12 @@ func (r *turnRecord) log(ctx context.Context, b *Bridge, m Message) {
 func (b *Bridge) Turn(ctx context.Context, m Message) {
 	record := turnRecord{outcome: "error"}
 	defer record.log(ctx, b, m)
+	defer func() {
+		b.Costs.Settle(ctx, archive.TurnUsage{
+			At: b.now(), UserID: m.Author.ID, GuildID: m.GuildID, MessageID: m.ID, Model: record.model,
+			InputTokens: record.inputTokens, OutputTokens: record.outputTokens, CostMicros: record.costMicros,
+		})
+	}()
 	b.Places.Learn(m.GuildID, m.Users()...)
 	w, gloves := b.unsafeWindowOf(m.ID)
 	blocked := false
@@ -831,6 +848,15 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	var acts Actions
 	if actor != nil {
 		answer, acts = TakeActions(answer)
+		// invariant: HOME-2799-3
+		if !b.fromOperator(m) {
+			if ignored := acts.dropPrivileged(); len(ignored) > 0 {
+				l.InfoContext(ctx, "action blocks ignored: only the operator can ask for them", "actions", ignored)
+				if answer == "" && !acts.Any() {
+					answer = ReplyOperatorAction
+				}
+			}
+		}
 	}
 	if acts.Share != nil {
 		acts.Share.Place = place

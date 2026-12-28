@@ -60,6 +60,32 @@ func (a Actions) Any() bool {
 	return len(a.React) > 0 || a.Thread != "" || a.Pin || a.Explore != nil || a.Event != nil || a.Share != nil
 }
 
+// dropPrivileged removes the actions that only the operator can ask for, and
+// names them. They change the server for everybody (a pin, a thread, an event),
+// start work on another agent, or ask Joe for a public link. A poll, a reaction
+// and the choice of the message to reply to stay in the turn's channel.
+// invariant: HOME-2799-3
+func (a *Actions) dropPrivileged() (dropped []string) {
+	for _, p := range []struct {
+		name string
+		set  bool
+	}{
+		{"pin", a.Pin},
+		{"thread", a.Thread != ""},
+		{"event", a.Event != nil},
+		{"explore", a.Explore != nil},
+		{"share", a.Share != nil},
+	} {
+		if p.set {
+			dropped = append(dropped, p.name)
+		}
+	}
+	a.Pin, a.PinTarget = false, ""
+	a.Thread, a.ThreadTarget = "", ""
+	a.Event, a.Explore, a.Share = nil, nil, nil
+	return dropped
+}
+
 // TargetTagged and TargetReplied label the tagged message and the message
 // it replies to; a channel line's label is "m" and its number.
 const (

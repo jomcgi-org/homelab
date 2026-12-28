@@ -408,6 +408,8 @@ def test_the_agent_pool_has_what_a_turn_needs() -> None:
         "Replace or delete a page only when the tagging message asks for it",
         "Your last step is always the answer",
         "never write a share block",
+        # The bridge drops these actions from an answer to anyone else.
+        "Only Joe can ask for thread, pin and event",
     ):
         assert phrase in line, phrase
 
@@ -474,6 +476,172 @@ def _bridge(docs: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, str]]
     pod = deploy["spec"]["template"]["spec"]
     (container,) = pod["containers"]
     return pod, {item["name"]: item["value"] for item in container["env"]}
+
+
+def _openrouter_wiring(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Each place where a render names OpenRouter."""
+    pod, env = _bridge(docs)
+    (container,) = pod["containers"]
+    egress = _one(docs, "CiliumNetworkPolicy", "discord-bridge")["spec"]["egress"]
+    name = {"matchName": "openrouter.ai"}
+    return {
+        "policy": _policy(docs).get("openrouter"),
+        "env": {k: v for k, v in env.items() if k.startswith("OPENROUTER_")},
+        "mounts": [m for m in container["volumeMounts"] if m["name"] == "openrouter"],
+        "volumes": [v for v in pod["volumes"] if v["name"] == "openrouter"],
+        "items": [
+            d["spec"]["itemPath"].rpartition("/")[2]
+            for d in docs
+            if d["kind"] == "OnePasswordItem"
+            and d["metadata"]["name"] == "discord-openrouter"
+        ],
+        "dns": sum(
+            name in port.get("rules", {}).get("dns", [])
+            for rule in egress
+            for port in rule["toPorts"]
+        ),
+        "https": [r["toPorts"] for r in egress if name in r.get("toFQDNs", [])],
+    }
+
+
+_NO_OPENROUTER = {
+    "policy": None,
+    "env": {},
+    "mounts": [],
+    "volumes": [],
+    "items": [],
+    "dns": 0,
+    "https": [],
+}
+
+
+# What HOME-2799 changes in projects/bosun/deploy/values.yaml. Argo CD reads those
+# values from main, but the chart from its pin. So they change only after the pin
+# names a chart and a bridge image that have the cost limits.
+_PUBLIC_TURNS = (
+    "bridge.openrouter.enabled=true",
+    "bridge.policy.users=all",
+    "bridge.policy.userLimit.count=20",
+    "bridge.policy.userCostLimit.micros=100000",
+    "bridge.policy.userCostLimit.window=24h",
+    "bridge.policy.globalCostLimit.micros=1000000",
+    "bridge.policy.globalCostLimit.window=24h",
+    "bridge.policy.openrouter.model=qwen/qwen4-35b-a3b",
+    "bridge.policy.openrouter.maxTokens=8192",
+    "bridge.policy.openrouter.reasoning=true",
+    "bridge.policy.openrouter.provider.only={primeintellect/flex}",
+    "bridge.policy.openrouter.provider.allowFallbacks=false",
+    "pages.enabled=false",
+    "pages.pools={}",
+    _NO_PAGE_TOOLS,
+)
+
+
+def test_the_deployment_does_not_call_openrouter_yet() -> None:
+    docs = _render(use_deploy_values=True)
+    assert _openrouter_wiring(docs) == _NO_OPENROUTER
+    policy = _policy(docs)
+    assert not {"userCostLimit", "globalCostLimit"} & policy.keys()
+    assert policy["userLimit"] == {"count": 60, "window": "1h"}
+
+
+# invariant: HOME-2799-2
+def test_public_turns_have_cost_limits() -> None:
+    docs = _render(*_PUBLIC_TURNS, use_deploy_values=True)
+    policy = _policy(docs)
+    assert policy["users"] == "all"
+    assert policy["userLimit"] == {"count": 20, "window": "1h"}
+    # 0.10 and 1 US dollar.
+    assert policy["userCostLimit"] == {"micros": 100_000, "window": "24h"}
+    assert policy["globalCostLimit"] == {"micros": 1_000_000, "window": "24h"}
+    # An OpenRouter turn has no tools, so the page service is off.
+    assert "mcpServers" not in _policy_pools(docs)["agent"]
+    names = {d["metadata"]["name"] for d in docs}
+    assert not names & {"bosun-artifacts", "bosun-gate"}
+
+
+def test_the_policy_holds_whole_micros(tmp_path: Path) -> None:
+    """Helm reads a number of a values file as a float. The bridge reads an integer."""
+    values = tmp_path / "values.yaml"
+    limit = {"micros": 1_000_000, "window": "24h"}
+    values.write_text(
+        yaml.safe_dump({"bridge": {"policy": {"globalCostLimit": limit}}})
+    )
+    result = _helm("--values", str(values))
+    assert result.returncode == 0, result.stderr
+    docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+    cm = _one(docs, "ConfigMap", "discord-bridge-policy", namespace="factory-discord")
+    assert '"micros":1000000,' in cm["data"]["policy.json"]
+
+
+def test_public_turns_call_openrouter() -> None:
+    docs = _render(*_PUBLIC_TURNS, use_deploy_values=True)
+    prompt = _policy_pools(docs)["agent"]["systemPrompt"]
+    assert _openrouter_wiring(docs) == {
+        "policy": {
+            "model": "qwen/qwen4-35b-a3b",
+            "maxTokens": 8192,
+            "reasoning": True,
+            "provider": {"only": ["primeintellect/flex"], "allowFallbacks": False},
+            # Bosun has one system prompt, whatever runs the turn.
+            "systemPrompt": prompt,
+        },
+        "env": {
+            "OPENROUTER_API_KEY_FILE": "/var/run/secrets/openrouter/api-key",
+            "OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1",
+        },
+        "mounts": [
+            {
+                "name": "openrouter",
+                "mountPath": "/var/run/secrets/openrouter",
+                "readOnly": True,
+            }
+        ],
+        "volumes": [
+            {
+                "name": "openrouter",
+                "secret": {
+                    "secretName": "discord-openrouter",
+                    "items": [{"key": "api-key", "path": "api-key"}],
+                },
+            }
+        ],
+        # chart_items_test checks the full path when the deploy values turn it on.
+        "items": ["factory-discord-llm"],
+        "dns": 1,
+        "https": [[{"ports": [{"port": "443", "protocol": "TCP"}]}]],
+    }
+    item = _one(
+        docs, "OnePasswordItem", "discord-openrouter", namespace="factory-discord"
+    )
+    # The Secret exists before the pod that mounts it.
+    assert item["metadata"]["annotations"] == {"argocd.argoproj.io/sync-wave": "-2"}
+
+
+def test_openrouter_has_one_switch() -> None:
+    """Off, the bridge has no key and no way out, and the pool runs the turns."""
+    assert _openrouter_wiring(_render()) == _NO_OPENROUTER
+    # The policy still names the model.
+    docs = _render(
+        *_PUBLIC_TURNS, "bridge.openrouter.enabled=false", use_deploy_values=True
+    )
+    assert _openrouter_wiring(docs) == _NO_OPENROUTER
+    assert _policy_pools(docs)["agent"]["model"] == "claude-opus-5-5"
+
+
+def test_openrouter_needs_a_model_and_a_prompt() -> None:
+    result = _helm("--set", "bridge.openrouter.enabled=true")
+    assert result.returncode != 0
+    assert "needs bridge.policy.openrouter.model" in result.stderr
+
+    model = ("bridge.openrouter.enabled=true", "bridge.policy.openrouter.model=m")
+    own = "bridge.policy.openrouter.systemPrompt=Be brief."
+    assert _policy(_render(*model, own))["openrouter"]["systemPrompt"] == "Be brief."
+
+    args = [arg for item in model for arg in ("--set", item)]
+    result = _helm(*args, "--set", "pools.agent.systemPrompt=")
+    assert result.returncode != 0
+    assert "set pools.agent.systemPrompt" in result.stderr
 
 
 def test_the_deployed_bridge_backfills_history() -> None:

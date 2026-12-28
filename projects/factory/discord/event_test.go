@@ -103,6 +103,7 @@ const eventAnswer = "Booked.\n```event\n{\"name\":\"Pub quiz\",\"start\":\"2026-
 
 func TestATurnCreatesOneEventAndLinksIt(t *testing.T) {
 	b, mem, _ := newBridge(&fakeAgent{answer: eventAnswer})
+	b.Config.Operator.UserID = "u1" // Joe wrote the message.
 	rep := &eventReplies{}
 	b.Replies = rep
 	b.Turn(context.Background(), tagged("1", "book the quiz"))
@@ -129,6 +130,7 @@ func TestARefusedEventFailsSoftly(t *testing.T) {
 		"permission": {eventAnswer, &HTTPError{Status: http.StatusForbidden}, "I lack the Create Events permission here"},
 	} {
 		b, mem, _ := newBridge(&fakeAgent{answer: c.answer})
+		b.Config.Operator.UserID = "u1" // Joe wrote the message.
 		rep := &eventReplies{err: c.err}
 		b.Replies = rep
 		b.Turn(context.Background(), tagged("1", "book it"))
@@ -142,6 +144,7 @@ func TestARefusedEventFailsSoftly(t *testing.T) {
 func TestAnEventLinkSurvivesALongAnswer(t *testing.T) {
 	long := strings.Repeat("a", maxReplyChars) + "\n```event\n{\"name\":\"Quiz\",\"start\":\"2026-11-20T19:30:00Z\",\"location\":\"x\"}\n```"
 	b, _, _ := newBridge(&fakeAgent{answer: long})
+	b.Config.Operator.UserID = "u1" // Joe wrote the message.
 	rep := &eventReplies{}
 	b.Replies = rep
 	b.Turn(context.Background(), tagged("1", "book it"))

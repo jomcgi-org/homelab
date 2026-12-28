@@ -328,8 +328,9 @@ the Arbiter gets authority (HOME-2509).
 
 Bosun answers mentions in the configured Discord servers, and its policy now
 admits only Joe. [Bosun architecture](../bosun/ARCHITECTURE.md) describes its
-bridge, pools and turns, and this directory holds the code of the bridge. A
-Bosun turn runs in its own atespace, without a repository or a credential
+bridge, pools, turns and cost limits, and the step that opens it to each member.
+This directory holds the code of the bridge. A Bosun turn runs in its own
+atespace, without a repository or a credential
 ([isolation
 decision](https://github.com/jomcgi-org/homelab/pull/8188#issuecomment-6960669519)).
 
