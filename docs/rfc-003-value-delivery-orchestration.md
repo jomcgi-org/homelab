@@ -1,6 +1,6 @@
 # RFC 3: Value Delivery Orchestration on ate-mesh and Temporal
 
-Status: Draft v1.0 (decisions locked in [HOME-2793](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40513))
+Status: Draft v1.1 (decisions locked in [HOME-2793](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40513) and [comment-40548](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40548))
 Builds on: [RFC 1: Live Session Mesh](rfc-001-live-session-mesh.md), [RFC 1.1: Elixir/OTP and Envoy Implementation](rfc-001.1-elixir-envoy-implementation.md), [RFC 2: Wakeable Self-Parking Agents](rfc-002-wakeable-agents.md)
 
 ## 1. Problem and goals
@@ -21,6 +21,7 @@ This RFC defines a value-delivery system where top-level `HOME` Todo issues repr
 - Enforce hard hierarchical microdollar budgets (`factory-pool`, `feature`, `wi`) in `broker-meter` alongside soft provider quota-window throttling from `factory-broker`.
 - Use live `ate-mesh` peer discovery (`area:`, `feature:`, `task:`, `pr:`) to prevent overlapping edits, answer design questions, and surface `intsec` advisories early.
 - Verify parent `Done when` criteria at the feature level and measure real cost per merged outcome.
+- Surface live and parked factory sessions inside T3 Code under a top-level `Factory` project, with one collapsible folder per active feature and direct `human_operator` chat over `ate-mesh`.
 
 ### Non-goals
 
@@ -213,11 +214,66 @@ Because `broker-meter` settles actual microdollars against `feature=<HOME-N>` an
 Factory Orchestrator reads a compact 14-day summary on each planning wake to calibrate `S`, `M`, and `L` envelope sizing and surface chronic rework hotspots.
 Once Slice 4 is live, `FactoryOrchestratorWorkflow` replaces the stubbed `triage` schedule (`HOME-2509`).
 
-## 7. Phased rollout
+## 7. T3 Code operator control plane (`t3-ate`)
 
-Slice 1 and Slice 2 can run in parallel with RFC 2 Slices 1 through 3 (`HOME-2782` through `HOME-2784`).
+`t3-ate` already connects local T3 Code on the operator workstation node to `t3-ate-bridge` over a host-proxied Unix socket (`/run/t3-ate-client/bridge.sock`), and `t3-ate-sync` mirrors cluster actors into a dedicated `Factory` project using T3 Code's native `ThreadGroup` collapsible folders, state icons, auto-settle, and PR or issue badges (`projects/home-cluster/platform/t3-ate/`).
+
+Four gaps currently block live Factory v2 operation in T3 Code:
+
+1. Installed host binaries (`t3-ate-acp`, `t3-ate-sync`) fail every 15 seconds with `session_resume_unsupported` and attempt to import `seed-*` actors.
+2. `t3-ate-sync` groups threads into static per-atespace folders (`Coder`, `Reviewer`, `Planner`) rather than per-feature folders.
+3. `t3-ate-bridge` marks only bridge-owned `t3-operator` threads as interactive and does not stream `factory-artifacts` SSE or committed transcripts for Factory v2 turns.
+4. Factory actor threads accept only control commands (`status`, `suspend`, `revert`) rather than live conversation, and Temporal `/steer` fails on an operator-name mismatch (`HOME-2519`).
+
+### Sidebar hierarchy
+
+`t3-ate-sync` organizes the top-level `Factory` T3 project by live `ate-mesh` topics and Temporal `FeatureWorkflow` ownership instead of static atespaces:
+
+```text
+Factory (T3 Project)
+├── Factory Orchestrator            (top-level thread, ask and notify directly)
+├── HOME-2793 · Value Delivery      (ThreadGroup from topic feature:HOME-2793)
+│   ├── Orchestrator · HOME-2793    (Feature Orchestrator, parked 7d, wakes on message)
+│   ├── Coder · HOME-2794           (live SSE stream, linked PR and issue badges)
+│   ├── Coder · HOME-2795           (parked 24h, wakes on message)
+│   └── Reviewer · PR #11140        (live review transcript, linked PR badge)
+├── HOME-2781 · Wakeable Agents     (ThreadGroup from topic feature:HOME-2781)
+│   └── ...
+└── Standalone / Ops                (fast-path single-PR fixes, t3-operator)
+```
+
+### Live streaming and direct `human_operator` chat
+
+```mermaid
+sequenceDiagram
+  participant T3 as T3 Code (Factory project)
+  participant ACP as t3-ate-acp / t3-ate-sync
+  participant BR as t3-ate-bridge (t3-ate)
+  participant SM as session-mesh (human_operator)
+  participant ART as factory-artifacts
+  participant ACT as parked orchestrator or coder
+
+  T3->>ACP: user sends message in feature or coder thread
+  ACP->>BR: POST /v1/actors/{atespace}/{name}/message (AF_UNIX)
+  BR->>SM: ask or notify as human_operator
+  SM->>ACT: Wake (ResumeActor if parked) + deliver message
+  ACT->>ART: POST /v1/events (live turn SSE)
+  BR->>ART: GET /v1/turns/{turn_id}/stream
+  ART-->>BR: SSE text, tool, and usage events
+  BR-->>ACP: streamed turn chunks
+  ACP-->>T3: live reply in thread
+```
+
+- **Transcript and SSE visibility (Part A, `HOME-2800`):** `t3-ate-bridge` resolves the active or latest `turn_id` for any Factory v2 actor, replays committed transcripts on `session/load`, and streams live `GET /v1/turns/{turn_id}/stream` SSE events on attach. `t3-ate-sync` skips `seed-*` actors, and `t3-ate-bridge` aligns its operator subject with `WorkItemWorkflow`'s `AllowedOperators` (`HOME-2519`) so `/steer` and `/decide` work immediately.
+- **Direct mesh chat and feature folders (Part B, `HOME-2801`):** `t3-ate-bridge` authenticates to `session-mesh` in zone `human_operator` (already granted `[discover, ask, notify]` to factory zones in `projects/session-mesh/deploy/application.yaml`). Sending a message in any Feature Orchestrator, Factory Orchestrator, or coder thread dispatches an `ask` or `notify` that wakes a parked actor in 1 to 2 seconds and streams its response back into T3 Code. `t3-ate-sync` reads `feature:<HOME-N>` topic membership from the bridge to assign each thread to its feature `ThreadGroup` folder.
+- **Trust boundary unchanged:** `t3-ate-bridge` keeps zero Kubernetes API RBAC, zero cluster ingress (`CiliumNetworkPolicy` default-deny ingress), and host Unix socket isolation (`0600 jomcgi:jomcgi`). Hard stops and gated choices still pass through fenced Temporal `/decide` updates.
+
+## 8. Phased rollout
+
+Slice 1, Slice 2, and Slice 5 can run in parallel with RFC 2 Slices 1 through 3 (`HOME-2782` through `HOME-2784`).
 Slice 3 depends on Slice 1, Slice 2, and RFC 2 Slice 3 (`HOME-2784`).
 Slice 4 depends on Slice 3 and RFC 2 Slice 4 (`HOME-2785`).
+Slice 6 depends on Slice 5, Slice 3 (`HOME-2796`), and RFC 2 Slice 3 (`HOME-2784`).
 
 | Slice | Tracking | Scope | Exit gate |
 | --- | --- | --- | --- |
@@ -225,10 +281,13 @@ Slice 4 depends on Slice 3 and RFC 2 Slice 4 (`HOME-2785`).
 | **2. Conserved hierarchical budgets** | [HOME-2795](https://factory-plan.jomcgi.dev/factory/issue/HOME-2795) | Add `allocated` column, `Allocate`, `Transfer`, `Reclaim`, and `GetBalance` to `mesh.v1.MeterService` and `broker-meter`, add `GET /quota/pressure` to `factory-broker`, and bind `WorkItemWorkflow` to `wi=<HOME-N>` accounts. | Postgres and TLA+ conservation tests prove concurrent `Allocate`, `Transfer`, `Reserve`, and `Reclaim` never exceed parent funding (`VAL-3`); live `WorkItemWorkflow` settles spend and reclaims unspent funds on exit. |
 | **3. `FeatureWorkflow` and Feature Orchestrator** | [HOME-2796](https://factory-plan.jomcgi.dev/factory/issue/HOME-2796) | Implement `FeatureWorkflow`, the `author-apply` orchestrator intent bridge, Spec-to-Plan decomposition (and adoption), `<= 2x` child top-ups, and Feature Acceptance Checks (`VAL-5`). | Live pilot feature with two parallel sub-issues decomposes or adopts tasks, coordinates coders on `feature:`, verifies `Done when` after both PRs merge, closes the parent `Done`, and reclaims unspent budget. |
 | **4. Factory Orchestrator portfolio loop** | [HOME-2797](https://factory-plan.jomcgi.dev/factory/issue/HOME-2797) | Deploy `FactoryOrchestratorWorkflow` on `factory_orchestrator`, pull top-level `Todo` items (`VAL-1`) with `area:` peer conflict checks and dual-gate pacing (`VAL-4`), wire cross-feature reallocation, export cost-per-outcome metrics, and retire stubbed `triage` (`HOME-2509`). | Moving a top-level spec into `Todo` triggers automatic sizing, area-safe dispatch (fast path for `S`, `FeatureWorkflow` for multi-PR), audited cross-feature reallocation under load, and fail-closed human escalation at the global cap. |
+| **5. Restore `t3-ate` v2 live sync and `/steer`** | [HOME-2800](https://factory-plan.jomcgi.dev/factory/issue/HOME-2800) | Fix `t3-ate-acp` `session/load` and `session/resume`, skip `seed-*` actors in `t3-ate-sync`, stream `factory-artifacts` SSE and transcripts for Factory v2 turns, fix `/steer` operator identity (`HOME-2519`), and reinstall host binaries on the operator workstation node. | `t3-ate-sync.service` imports live Factory v2 turns into T3 Code with zero `session_resume_unsupported` errors, shows live transcripts, and executes `/steer` and `/decide` cleanly. |
+| **6. Per-feature T3 folders and `human_operator` mesh chat** | [HOME-2801](https://factory-plan.jomcgi.dev/factory/issue/HOME-2801) | Connect `t3-ate-bridge` to `session-mesh` as `human_operator` for wake-on-message `ask` and `notify`, and group `t3-ate-sync` threads dynamically by `feature:<HOME-N>` under the `Factory` project. | T3 `Factory` project displays `Factory Orchestrator` at top level and one collapsible folder per active feature containing its orchestrator and child executors; sending a message wakes a parked actor and streams its reply back into the thread. |
 
-## 8. Decisions
+## 9. Decisions
 
-Recorded on [HOME-2793](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40513) on 2026-12-28:
+Recorded on [HOME-2793](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40513) and [comment-40548](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40548) on 2026-12-28:
 
 1. **Feature-level `Todo` queue:** Top-level `HOME` issues (`parentId == null`) in `Todo` represent approved Features or Specs. Moving a top-level issue into `Todo` authorizes Factory Orchestrator pickup without a separate `task-agent` delegation click. `Backlog` remains human-curated. Sub-issues (`parentId != null`) belong to their parent Feature Orchestrator, and single-PR fixes take a direct `WorkItemWorkflow` fast path.
 2. **Dual-gate budgeting:** `broker-meter` enforces hard hierarchical microdollar envelopes (`factory-pool`, `feature`, `wi`) with conserved `Allocate`, `Transfer`, and `Reclaim` operations. `factory-broker` exposes provider quota-window pressure as a soft throttle so Factory Orchestrator paces non-urgent work when rolling windows tighten.
+3. **T3 Code Factory control plane:** T3 Code serves as the operator control surface under the top-level `Factory` project, with `Factory Orchestrator` at the top level and one collapsible `ThreadGroup` folder per active feature containing its Feature Orchestrator and child executors. Live v2 turn streaming and `/steer` land first (`HOME-2800`), followed by `human_operator` `ate-mesh` chat and dynamic per-feature folder grouping (`HOME-2801`).
