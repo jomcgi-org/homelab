@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ci: local affected-target feedback on the same hosted Linux runner shape as PR CI.
+# ci: local affected-target feedback with NativeLink or BuildBuddy.
 #
 # Steps:
 #   1. lint     format only files changed vs origin/main
@@ -7,25 +7,27 @@
 #               (complete guest validation also runs the image's pinned Gazelle)
 #   3. ratchet  commit titles, chart versions, source patterns, invariant
 #               markers and the public content scan
-#   4. test     bb remote (Linux) affected Bazel tests with the pr-checks flags
+#   4. test     affected Bazel tests with the pr-checks flags
 #
 # Usage:
 #   ci              # lint + regen + ratchet + remote test
 #   ci lint         # format changed files only
 #   ci regen        # selective generators (ordinary local runs defer Gazelle to CI)
 #   ci ratchet      # ordered repository guards against the resolved merge base
-#   ci test         # bb remote affected tests only
+#   ci test         # affected tests only
 #   ci test -- //path:target  # explicit target override, including //...
 #   ci --help
 #
 # Env:
 #   CI_BASE_REF     git ref to diff against (default: origin/main)
+#   CI_TEST_BACKEND  auto (default), nativelink or bb
+#   CI_NATIVELINK_ENDPOINT  NativeLink URL (default: grpc://127.0.0.1:50051)
 #   SKIP_REMOTE=1   skip the remote test step when running full `ci`
 #
 # Test flags are locked to buildbuddy.yaml "pr-checks" for action-cache sharing.
 # Local and PR feedback use affected targets; queue and main run `//...`.
 #
-# Secrets: `ci test` passes include-secrets=true so the remote runner matches CI
+# Secrets: the BuildBuddy backend passes include-secrets=true so the remote runner matches CI
 # (Docker Hub etc.). That widens org secrets from CI-only runners to any local
 # `ci test` (including agent-driven). Treat the working tree as CI-equivalent.
 set -euo pipefail
@@ -92,7 +94,7 @@ code_changed() {
 	changed_paths="$(changed_files)" || return 1
 	while IFS= read -r f; do
 		case "$f" in
-		docs/* | .claude/* | *.md | */*.md) continue ;;
+		docs/* | .claude/* | *.md) continue ;;
 		"") continue ;;
 		*) return 0 ;;
 		esac
@@ -195,7 +197,7 @@ need_generators() {
 		projects/jomcgi-site/posts/* | docs/posts/figures/*)
 			return 0
 			;;
-		*.md | */*.md) return 0 ;;
+		*.md) return 0 ;;
 		*/deploy/application.yaml | */deploy/kustomization.yaml | */apko.yaml | */apko.lock.json)
 			return 0
 			;;
@@ -324,7 +326,7 @@ cmd_ratchet() {
 	PYTHONPATH=projects/jomcgi-site/posts python3 ./bazel/tools/ci/pr_content_scan.py "$merge_base" HEAD
 }
 
-# ---------- test (bb remote = Workflows backend, Linux) ----------
+# ---------- test ----------
 cmd_test() {
 	# Parse args before requiring bb so unit tests can validate flag rejection
 	# in hermetic sandboxes that do not install the BuildBuddy CLI.
@@ -348,6 +350,30 @@ cmd_test() {
 		fi
 		targets+=("$a")
 	done
+
+	local backend="${CI_TEST_BACKEND:-auto}" endpoint="${CI_NATIVELINK_ENDPOINT:-}" bazel_bin
+	case "$backend" in
+	bb) ;;
+	auto | nativelink)
+		if [[ "$(uname -s)" == Linux && "$(uname -m)" =~ ^(x86_64|amd64)$ ]] &&
+			bazel_bin="$(command -v bazel || command -v bb)"; then
+			if [[ -z "$endpoint" ]] && timeout 0.3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/50051' 2>/dev/null; then
+				endpoint=grpc://127.0.0.1:50051
+			fi
+			if [[ -n "$endpoint" || "$backend" == nativelink ]]; then
+				test_nativelink "$bazel_bin" "$endpoint" "${targets[@]}"
+				return
+			fi
+		elif [[ "$backend" == nativelink ]]; then
+			err "ci test: NativeLink requires Linux amd64 and bazel or bb on PATH"
+			return 1
+		fi
+		;;
+	*)
+		err "ci test: invalid CI_TEST_BACKEND '$backend' (use auto, nativelink or bb)"
+		return 2
+		;;
+	esac
 
 	if ! command -v bb >/dev/null 2>&1; then
 		err "bb (BuildBuddy CLI) not found. Install: https://www.buildbuddy.io/cli/"
@@ -465,7 +491,6 @@ EOF
 	out="$(mktemp)"
 	trap 'rm -f "${out:-}"' RETURN INT TERM
 	local bb_status=0
-	local esc=$'\x1b'
 	bb remote --os=linux --arch=amd64 \
 		--container_image="$CI_RUNNER_IMAGE" \
 		--runner_exec_properties=include-secrets=true \
@@ -474,6 +499,88 @@ EOF
 		--runner_exec_properties=EstimatedMemory="$CI_RUNNER_MEMORY" \
 		"${remote_args[@]}" 2>&1 | tee "$out" || bb_status=$?
 
+	verify_test_output "$out" "$bb_status"
+}
+
+cleanup_nativelink() {
+	trap - INT TERM
+	if [[ -n "$forward_pid" ]]; then
+		kill "$forward_pid" 2>/dev/null || true
+		wait "$forward_pid" 2>/dev/null || true
+	fi
+	rm -rf "$run_dir"
+}
+
+test_nativelink() {
+	local bazel_bin="$1" endpoint="$2"
+	shift 2
+	local run_dir forward_pid="" config="${KUBECONFIG:-$HOME/.kube/factory-sessions.yaml}"
+	run_dir="$(mktemp -d)"
+	trap 'trap - RETURN; cleanup_nativelink' RETURN
+	trap 'cleanup_nativelink; exit 130' INT
+	trap 'cleanup_nativelink; exit 143' TERM
+
+	if [[ -z "$endpoint" ]]; then
+		# Let kubectl bind a free port atomically. It reports the port after listen().
+		if command -v kubectl >/dev/null && [[ -f "$config" ]]; then
+			: >"$run_dir/forward"
+			KUBECONFIG="$config" kubectl -n nativelink port-forward svc/nativelink :50051 >"$run_dir/forward" 2>&1 &
+			forward_pid=$!
+			local i port
+			for ((i = 0; i < 50; i++)); do
+				kill -0 "$forward_pid" 2>/dev/null || break
+				port="$(sed -nE 's/^Forwarding from 127[.]0[.]0[.]1:([0-9]+) -> .*/\1/p' "$run_dir/forward")"
+				if [[ -n "$port" ]]; then
+					endpoint="grpc://127.0.0.1:$port"
+					break
+				fi
+				sleep 0.1
+			done
+		fi
+		if [[ -z "$endpoint" ]]; then
+			[[ ! -f "$run_dir/forward" ]] || cat "$run_dir/forward" >&2
+			err "ci test: cannot reach NativeLink. Set CI_NATIVELINK_ENDPOINT or run kubectl -n nativelink port-forward svc/nativelink 50051:50051"
+			return 1
+		fi
+	fi
+
+	log "test: NativeLink (linux/amd64)"
+	./bazel/sync/sync-all.sh || return $?
+	local -a targets=("$@")
+	local status=0 merge_base
+	if [[ $# == 0 ]]; then
+		if ! merge_base="$(git merge-base "$BASE_REF" HEAD)"; then
+			err "ci test: cannot find the merge base of $BASE_REF and HEAD"
+			return 1
+		fi
+		BAZEL="$bazel_bin" ./bazel/tools/ci/affected-targets.sh "$merge_base" HEAD -- \
+			--config=nativelink "--remote_cache=$endpoint" >"$run_dir/targets" 2>"$run_dir/query" || status=$?
+		cat "$run_dir/query" >&2
+		[[ "$status" == 0 ]] || return "$status"
+		if [[ ! -s "$run_dir/targets" ]]; then
+			echo "ci-local-affected: no Bazel targets affected; skipping bazel test" | tee -a "$run_dir/query"
+			verify_test_output "$run_dir/query" 0 || return $?
+			return 0
+		fi
+		targets=("--target_pattern_file=$run_dir/targets")
+	fi
+	{
+		if [[ $# == 0 ]]; then
+			echo "ci-local-affected: running bazel test on $(wc -l <"$run_dir/targets") affected target(s)"
+		fi
+		"$bazel_bin" test --config=nativelink "--remote_executor=$endpoint" "--remote_cache=$endpoint" \
+			--build_tests_only --test_output=errors --test_summary=short \
+			--test_tag_filters=-no-remote-exec,-manual,-no-nativelink "${targets[@]}"
+	} 2>&1 | tee "$run_dir/output" || status=$?
+	if [[ $# == 0 && "$status" == 4 ]]; then
+		echo "ci-local-affected: affected targets contain no tests; build succeeded" | tee -a "$run_dir/output"
+		status=0
+	fi
+	verify_test_output "$run_dir/output" "$status" || return $?
+}
+
+verify_test_output() {
+	local out="$1" status="$2" esc=$'\x1b'
 	# bb remote exits 0 when the remote ACTION fails, so require positive evidence
 	# of a test summary before accepting (#4118). Diagnose red test runs before
 	# runner failures because a genuine red run can include both outputs.
@@ -517,7 +624,7 @@ EOF
 		fi
 	fi
 	if grep -qE 'ci-local-affected: (no Bazel targets affected; skipping bazel test|affected targets contain no tests; build succeeded)' "$out"; then
-		return "$bb_status"
+		return "$status"
 	fi
 	if ! grep -qE 'Executed [0-9]+ out of [0-9]+ tests?' "$out"; then
 		if grep -qF 'Multiple entries with same key: Range' "$out"; then
@@ -531,12 +638,12 @@ EOF
 			dim "the build aborted before any test ran; re-running usually succeeds (issue #4849)"
 		fi
 		err "no bazel test summary was found, so nothing was verified (issue #4118)"
-		if [[ "$bb_status" -ne 0 ]]; then
-			return "$bb_status"
+		if [[ "$status" -ne 0 ]]; then
+			return "$status"
 		fi
 		return 1
 	fi
-	return "$bb_status"
+	return "$status"
 }
 
 cmd_all() {

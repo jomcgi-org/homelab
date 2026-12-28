@@ -10,7 +10,7 @@ ci              # lint changed files + selective regen + remote Linux test
 ci lint         # format only files changed vs origin/main
 ci regen        # generators only, and only when inputs changed
 ci ratchet      # commit titles, chart versions, source patterns, invariant markers, content scan
-ci test         # affected tests on one hosted Linux runner
+ci test         # affected tests through NativeLink or BuildBuddy
 ci test -- //...  # explicit full-suite escape hatch
 
 helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
@@ -19,6 +19,11 @@ helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
 `./bootstrap.sh` then `direnv allow` puts `ci`, `helm`, `crane`, `go`,
 `python`, `pnpm`, `node` and the formatters on PATH.
 
+- `CI_TEST_BACKEND=auto` uses NativeLink on Linux amd64 with `bazel` or `bb`
+  when you set `CI_NATIVELINK_ENDPOINT` or `127.0.0.1:50051` is open.
+  Otherwise it uses BuildBuddy. Set `CI_TEST_BACKEND=bb` to force BuildBuddy.
+  `CI_TEST_BACKEND=nativelink ci test` can start a temporary port forward
+  with `kubectl` and `${KUBECONFIG:-$HOME/.kube/factory-sessions.yaml}`.
 - Use `ci`, not bare `bazel` or `bazelisk`: a Mac has no matching remote
   executors. `bb remote` is allowed, but a direct call gets neither the runner
   image of PR CI nor the generated BUILD files: for tests, use
