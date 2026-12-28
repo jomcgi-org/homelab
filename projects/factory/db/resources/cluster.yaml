@@ -80,6 +80,12 @@ spec:
       - host factory_v2 session_mesh_routes all reject
       - host itsaplan session_mesh_routes all reject
       - host factory_discord_archive session_mesh_routes all reject
+      - host session_mesh_mailboxes session_mesh_routes all reject
+      - host factory_connector session_mesh_mailboxes all reject
+      - host factory_v2 session_mesh_mailboxes all reject
+      - host itsaplan session_mesh_mailboxes all reject
+      - host factory_discord_archive session_mesh_mailboxes all reject
+      - host session_mesh_routes session_mesh_mailboxes all reject
   bootstrap:
     initdb:
       database: itsaplan
@@ -417,6 +423,19 @@ spec:
         connectionLimit: 12
         passwordSecret:
           name: factory-db-session-mesh-routes-login
+      # session-mesh shared durable mailbox store (messages that wait for a session).
+      - name: session_mesh_mailboxes
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 12
+        passwordSecret:
+          name: factory-db-session-mesh-mailboxes-login
       # No program uses these roles, so none of them can log in (HOME-2515).
       # They stay because grants, row policies, connect entries or a database
       # depend on them. To use one again, restore its lines from the commit for
@@ -689,5 +708,22 @@ spec:
     name: factory-db
   name: session_mesh_routes
   owner: session_mesh_routes
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# session-mesh durable mailbox store for messages that wait for a session.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: factory-db-session-mesh-mailboxes
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  cluster:
+    name: factory-db
+  name: session_mesh_mailboxes
+  owner: session_mesh_mailboxes
   ensure: present
   databaseReclaimPolicy: retain

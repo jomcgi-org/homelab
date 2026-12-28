@@ -97,6 +97,9 @@ type DirectAtePool struct {
 	Atespace string `json:"atespace"`
 	Pool     string `json:"pool"`
 	Class    string `json:"class,omitempty"`
+	// ActorTemplate names the template of the pool's actors. Without it, the
+	// template has the name of the pool.
+	ActorTemplate string `json:"actorTemplate,omitempty"`
 	// Model, Effort and SystemPrompt make the pool's agent. A pool without
 	// them runs no turn.
 	Model        string `json:"model,omitempty"`

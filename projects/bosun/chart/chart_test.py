@@ -22,6 +22,11 @@ _APPLICATION_YAML = Path(
     )
 )
 
+_PROVISION = (
+    _CHART_DIR.parents[1]
+    / "home-cluster/platform/substrate/gvisor-fork/factory-v2-provision"
+)
+
 _EXPECTED_POOLS = {
     ("factory-discord-agent", "bosun"): 600,
     ("factory-discord-operator", "bosun-operator"): 600,
@@ -341,6 +346,21 @@ def _policy(docs: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _policy_pools(docs: list[dict[str, Any]]) -> dict[str, Any]:
     return _policy(docs)["directAte"]["pools"]
+
+
+def test_each_pool_names_an_actor_template_that_the_provision_job_makes() -> None:
+    templates = {
+        (template["metadata"]["atespace"], template["metadata"]["name"]): template
+        for template in map(json.loads, map(Path.read_text, _PROVISION.glob("*.json")))
+    }
+    pools = _policy_pools(_render(use_deploy_values=True))
+    assert len(pools) == len(_EXPECTED_POOLS)
+    for pool in pools.values():
+        template = templates[pool["atespace"], pool["actorTemplate"]]
+        assert template["workerSelector"]["matchLabels"] == {
+            "ate.dev/worker-pool-namespace": pool["atespace"],
+            "ate.dev/worker-pool-name": pool["pool"],
+        }
 
 
 def test_the_agent_pool_has_what_a_turn_needs() -> None:

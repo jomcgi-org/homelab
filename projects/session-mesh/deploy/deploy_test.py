@@ -172,6 +172,11 @@ def test_stage_3_live_applications_and_values():
         {"kind": "Secret", "name": "mesh-charge-jwks", "jsonPointers": ["/data"]},
         {"kind": "Secret", "name": "broker-meter-db", "jsonPointers": ["/data"]},
         {"kind": "Secret", "name": "session-mesh-routes-db", "jsonPointers": ["/data"]},
+        {
+            "kind": "Secret",
+            "name": "session-mesh-mailboxes-db",
+            "jsonPointers": ["/data"],
+        },
         {"kind": "Secret", "name": "mesh-oidc-client", "jsonPointers": ["/data"]},
     ]
 
@@ -331,7 +336,11 @@ def test_secrets_and_secret_init_are_scoped_and_idempotent():
             secret["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
             == "Delete=false"
         )
-    for db_name in ("broker-meter-db", "session-mesh-routes-db"):
+    for db_name in (
+        "broker-meter-db",
+        "session-mesh-routes-db",
+        "session-mesh-mailboxes-db",
+    ):
         db_secret = by_key["Secret", db_name]
         assert (
             db_secret["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
@@ -342,7 +351,11 @@ def test_secrets_and_secret_init_are_scoped_and_idempotent():
         {
             "apiGroups": [""],
             "resources": ["secrets"],
-            "resourceNames": ["broker-meter-db", "session-mesh-routes-db"],
+            "resourceNames": [
+                "broker-meter-db",
+                "session-mesh-routes-db",
+                "session-mesh-mailboxes-db",
+            ],
             "verbs": ["get", "update"],
         }
     ]

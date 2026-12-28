@@ -70,7 +70,8 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: session-mesh
             app.kubernetes.io/name: broker-meter
-        # session-mesh shared durable route store (session_mesh_routes).
+        # session-mesh shared durable stores (session_mesh_routes and
+        # session_mesh_mailboxes).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: session-mesh
             app.kubernetes.io/name: session-mesh

@@ -11,6 +11,11 @@
 {{- $projectedToken := .Values.adapters.meter.projectedTokenAudience }}
 {{- $routeStore := .Values.adapters.routeStore | default dict }}
 {{- $routeDisk := eq ($routeStore.backend | default "") "disk" }}
+{{- $mailboxStore := .Values.adapters.mailboxStore | default dict }}
+{{- $mailboxPostgres := eq ($mailboxStore.backend | default "") "postgres" }}
+{{- if and $mailboxPostgres (not $replyKeys) }}
+{{- fail "replyKeys.secretName is required when adapters.mailboxStore.backend is postgres" }}
+{{- end }}
 {{- $ingress := .Values.wedges.ingress }}
 {{- $envoy := $ingress.envoySidecar }}
 {{- $upstream := $ingress.upstreamTls }}
@@ -168,7 +173,7 @@ spec:
             - name: MESH_CHARGE_KEYS_FILE
               value: /etc/mesh/charge/keys.json
             {{- end }}
-            {{- range $name, $adapter := omit .Values.adapters "routeStore" }}
+            {{- range $name, $adapter := omit .Values.adapters "routeStore" "mailboxStore" }}
             {{- if and (eq $name "meter") $projectedToken }}
             - name: MESH_METER_AUTH_TOKEN_FILE
               value: /var/run/secrets/mesh-meter/token
@@ -199,6 +204,13 @@ spec:
                 secretKeyRef:
                   name: {{ required "adapters.routeStore.dsnSecretName is required for the postgres backend" $routeStore.dsnSecretName | quote }}
                   key: {{ $routeStore.dsnSecretKey | default "dsn" | quote }}
+            {{- end }}
+            {{- if $mailboxPostgres }}
+            - name: MESH_MAILBOX_STORE_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "adapters.mailboxStore.dsnSecretName is required for the postgres backend" $mailboxStore.dsnSecretName | quote }}
+                  key: {{ $mailboxStore.dsnSecretKey | default "dsn" | quote }}
             {{- end }}
             {{- if $ingress.oidcClientSecretName }}
             - name: {{ $ingress.oidcClientSecretEnv | default "MESH_OIDC_CLIENT_SECRET" }}
@@ -265,7 +277,7 @@ spec:
             {{- if .Values.chargeKeys.secretName }}
             - { name: charge-keys, mountPath: /etc/mesh/charge, readOnly: true }
             {{- end }}
-            {{- range $name, $adapter := omit .Values.adapters "routeStore" }}
+            {{- range $name, $adapter := omit .Values.adapters "routeStore" "mailboxStore" }}
             {{- if $adapter.tlsSecretName }}
             - { name: {{ $name }}-tls, mountPath: /etc/mesh/adapters/{{ $name }}-tls, readOnly: true }
             {{- end }}
@@ -342,7 +354,7 @@ spec:
               - key: {{ required "chargeKeys.secretKey is required" .Values.chargeKeys.secretKey | quote }}
                 path: keys.json
         {{- end }}
-        {{- range $name, $adapter := omit .Values.adapters "routeStore" }}
+        {{- range $name, $adapter := omit .Values.adapters "routeStore" "mailboxStore" }}
         {{- if $adapter.tlsSecretName }}
         - name: {{ $name }}-tls
           secret:

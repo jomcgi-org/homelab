@@ -256,6 +256,32 @@ route_db=$("$helm" template test "$chart" "${route_postgres[@]}" --set adapters.
 grep -A4 'name: MESH_ROUTE_STORE_DSN' <<<"$route_db" | grep -F 'name: "route-db"' >/dev/null
 grep -A4 'name: MESH_ROUTE_STORE_DSN' <<<"$route_db" | grep -F 'key: "url"' >/dev/null
 [[ $route_db != *volumeClaimTemplates:* && $route_db != *routeStore* && $route_db != *ROUTESTORE* ]]
+
+# The defaults keep the mailboxes in memory and name no store.
+[[ $defaults != *mailbox_store* && $defaults != *mailboxStore* && $defaults != *MAILBOX* ]]
+mailbox_postgres=(
+	--set replyKeys.secretName=reply-keys --set adapters.mailboxStore.backend=postgres
+	--set adapters.mailboxStore.dsnSecretName=mailbox-db
+)
+for backend in jetstream disk; do
+	expect_failure 'adapters.mailboxStore.backend must be memory or postgres' \
+		--set adapters.mailboxStore.backend="$backend"
+done
+expect_failure 'adapters.mailboxStore.dsnSecretName is required' \
+	--set replyKeys.secretName=reply-keys --set adapters.mailboxStore.backend=postgres
+expect_failure 'replyKeys.secretName is required when adapters.mailboxStore.backend is postgres' \
+	"${mailbox_postgres[@]}" "${one[@]}" --set replyKeys.secretName=
+mailbox_db=$("$helm" template test "$chart" "${mailbox_postgres[@]}" --set adapters.mailboxStore.dsnSecretKey=url)
+[[ $mailbox_db == *$'      mailbox_store:\n        backend: "postgres"\n        dsn_env: "MESH_MAILBOX_STORE_DSN"\n    limits:'* ]]
+grep -A4 'name: MESH_MAILBOX_STORE_DSN' <<<"$mailbox_db" | grep -F 'name: "mailbox-db"' >/dev/null
+grep -A4 'name: MESH_MAILBOX_STORE_DSN' <<<"$mailbox_db" | grep -F 'key: "url"' >/dev/null
+[[ $mailbox_db != *mailboxStore* && $mailbox_db != *MAILBOXSTORE* && $mailbox_db != *route_store* ]]
+# The two stores have separate connection strings.
+stores=$("$helm" template test "$chart" "${route_postgres[@]}" "${mailbox_postgres[@]}")
+[[ $stores == *$'      route_store:\n'*$'      mailbox_store:\n'* ]]
+grep -A4 'name: MESH_ROUTE_STORE_DSN' <<<"$stores" | grep -F 'name: "route-db"' >/dev/null
+grep -A4 'name: MESH_MAILBOX_STORE_DSN' <<<"$stores" | grep -F 'name: "mailbox-db"' >/dev/null
+
 both=$("$helm" template test "$chart" --show-only templates/statefulset.yaml \
 	--set extensions.meter.enabled=true --set adapters.routeStore.backend=disk)
 [[ $both == *'name: outbox'*'storage: "1Gi"'*'name: routes'*'storage: "1Gi"'* ]]

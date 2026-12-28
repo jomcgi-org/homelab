@@ -110,6 +110,13 @@ A browser that opens `https://<sandboxDomain>/` goes to this page if the proxy i
 Each user can have four launches in progress.
 A launch or a browser wake waits up to `limits.coldWakeTimeoutMs` for a new worker. Other requests wait up to `limits.wakeTimeoutMs`.
 
+### Keep messages after a restart
+
+By default a session keeps its inbox and its open asks in memory, and they go when its replica stops.
+To keep them, run a release that knows `adapters.mailboxStore` on every replica. Then set `adapters.mailboxStore.backend=postgres`, and put the connection string in the Secret `adapters.mailboxStore.dsnSecretName`.
+The store needs the signing keys in `replyKeys.secretName`. It has the same connection string options as the route store below, and it can use a different database.
+While the database is down, the mesh refuses a message that it cannot store.
+
 ### Choose readable or fixed host names
 
 Before you change these values, run a release that knows them on every replica.

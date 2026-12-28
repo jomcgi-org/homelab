@@ -167,6 +167,7 @@ type StageAuthorInputsInput struct {
 	BaseRef              string   `json:"base_ref"`
 	BaseSHA              string   `json:"base_sha"`
 	Branch               string   `json:"branch"`
+	PRNumber             int      `json:"pr_number,omitempty"`
 	PriorAuthorTurnID    string   `json:"prior_author_turn_id,omitempty"`
 	PriorSessionBlobKey  string   `json:"prior_session_blob_key,omitempty"`
 	PriorSessionTurnID   string   `json:"prior_session_turn_id,omitempty"`

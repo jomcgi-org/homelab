@@ -24,6 +24,7 @@ py_test(
         "values.yaml",
         "//projects/bosun/deploy:application.yaml",
         "//projects/bosun/deploy:deploy_values",
+        "//projects/home-cluster/platform/substrate/gvisor-fork/factory-v2-provision:kustomize_inputs",
         "@multitool//tools/helm",
     ] + glob(["templates/**/*"]),
     env = {

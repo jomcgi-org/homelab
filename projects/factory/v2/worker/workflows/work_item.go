@@ -1341,6 +1341,7 @@ func executeAuthorTurn(
 		BaseRef:              state.BaseRef,
 		BaseSHA:              state.BaseSHA,
 		Branch:               state.Branch,
+		PRNumber:             state.PRNumber,
 		PriorAuthorTurnID:    state.LastAuthorTurnID,
 		PriorSessionTurnID:   state.LastSessionTurnID,
 		PriorSessionBlobKey:  state.LastSessionBlobKey,

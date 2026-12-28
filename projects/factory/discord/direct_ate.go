@@ -180,7 +180,6 @@ type DirectATERunner struct {
 	// runner has Pool.PlaceMCPServers. Only a place-bound one is in the command
 	// of a turn (mcpConfig).
 	MCPServers           []string
-	Template             string
 	ATEClient            ateapi.ControlClient
 	Stream               *stream.Client
 	ArtifactsURL         string
@@ -239,7 +238,7 @@ func (r *DirectATERunner) sessionID(key string) string {
 }
 
 func (r *DirectATERunner) templateName() string {
-	if t := strings.TrimSpace(r.Template); t != "" {
+	if t := strings.TrimSpace(r.Pool.ActorTemplate); t != "" {
 		return t
 	}
 	return strings.TrimSpace(r.Pool.Pool)

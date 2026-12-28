@@ -164,6 +164,13 @@ LOGINS = [
         "session-mesh",
         "session-mesh-routes-db",
     ),
+    # session-mesh shared durable mailbox store (session_mesh_mailboxes).
+    (
+        "factory-db-session-mesh-mailboxes-login",
+        "session_mesh_mailboxes",
+        "session-mesh",
+        "session-mesh-mailboxes-db",
+    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {
@@ -926,6 +933,40 @@ def test_session_mesh_routes_database_and_role_are_isolated():
         "factory_discord_archive",
     ):
         assert f"host {other} session_mesh_routes all reject" in hba
+
+
+def test_session_mesh_mailboxes_database_and_role_are_isolated():
+    """session_mesh_mailboxes owns only its database and is blocked from other DBs."""
+    cluster, roles, databases = cluster_manifests()
+    by_name = {db["name"]: db for db in databases}
+    db = by_name["session_mesh_mailboxes"]
+    assert db["owner"] == "session_mesh_mailboxes"
+    assert db["databaseReclaimPolicy"] == "retain"
+    role = roles["session_mesh_mailboxes"]
+    assert role["ensure"] == "present"
+    assert role["login"] is True
+    assert role["inherit"] is False
+    assert role["connectionLimit"] == 12
+    assert not role.get("inRoles")
+    for capability in (
+        "superuser",
+        "createdb",
+        "createrole",
+        "replication",
+        "bypassrls",
+    ):
+        assert role[capability] is False
+    hba = cluster["postgresql"]["pg_hba"]
+    for other in (
+        "factory_connector",
+        "factory_v2",
+        "itsaplan",
+        "factory_discord_archive",
+        "session_mesh_routes",
+    ):
+        assert f"host {other} session_mesh_mailboxes all reject" in hba
+    # The route store login does not read the message bodies.
+    assert "host session_mesh_mailboxes session_mesh_routes all reject" in hba
 
 
 def test_the_instances_reach_each_other():

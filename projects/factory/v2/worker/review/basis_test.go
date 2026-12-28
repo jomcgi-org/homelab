@@ -1,6 +1,7 @@
 package review_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -180,6 +181,17 @@ func TestCandidateReviewNonReuseMutationMatrix(t *testing.T) {
 	}
 }
 
+func TestBuildReviewPromptLimitsMeshAreas(t *testing.T) {
+	var files []review.PullRequestFile
+	for i := range 20 {
+		files = append(files, review.PullRequestFile{Path: fmt.Sprintf("projects/p%02d/main.go", i), Status: "modified"})
+	}
+	prompt := review.BuildReviewPrompt(review.PromptInput{Repository: "o/r", ChangedFiles: files})
+	if got := strings.Count(prompt, `{"kind":"area"`); got != 8 {
+		t.Fatalf("the prompt has %d area topics, want 8", got)
+	}
+}
+
 func TestBuildReviewPromptOmitsPRIdentity(t *testing.T) {
 	prompt := review.BuildReviewPrompt(review.PromptInput{
 		Repository:  "jomcgi-org/homelab",
@@ -187,10 +199,13 @@ func TestBuildReviewPromptOmitsPRIdentity(t *testing.T) {
 		HeadSHA:     "deadbeef1234",
 		MergeBase:   "00001111",
 		Title:       "feat: clean change",
-		Body:        "Details without PR link",
+		Body:        "Details without PR link\n\nRefs HOME-42",
 		RulesDigest: "rd-1",
 		ChangedFiles: []review.PullRequestFile{
 			{Path: "projects/factory/v2/worker/main.go", Status: "modified", Additions: 5, Deletions: 1},
+			{Path: "projects/factory/README.md", Status: "modified", Additions: 1},
+			{Path: "docs/writing.md", Status: "modified", Additions: 1},
+			{Path: "AGENTS.md", Status: "modified", Additions: 1},
 		},
 	})
 	for _, forbidden := range []string{"refs/pull/", "/pull/", "PR #"} {
@@ -201,7 +216,8 @@ func TestBuildReviewPromptOmitsPRIdentity(t *testing.T) {
 	if !strings.Contains(prompt, "deadbeef1234") || !strings.Contains(prompt, "projects/factory/v2/worker/main.go") {
 		t.Fatalf("prompt missing expected commit or file info: %s", prompt)
 	}
-	if !strings.Contains(prompt, "## Live Session Mesh Coordination") || !strings.Contains(prompt, `"key":"deadbeef1234"`) {
+	topics := `[{"kind":"commit","key":"deadbeef1234"},{"kind":"task","key":"HOME-42"},{"kind":"area","key":"docs"},{"kind":"area","key":"projects/factory"}]`
+	if !strings.Contains(prompt, "## Live Session Mesh Coordination") || !strings.Contains(prompt, topics) {
 		t.Fatalf("prompt missing session-mesh coordination guidance: %s", prompt)
 	}
 }

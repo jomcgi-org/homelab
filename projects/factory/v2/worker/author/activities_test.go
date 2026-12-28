@@ -473,6 +473,7 @@ func TestAuthorApplyStageInputsBaseBundlePriorWorkspace(t *testing.T) {
 		BaseRef:           "main",
 		BaseSHA:           fx.baseSHA,
 		Branch:            "factory/home-42",
+		PRNumber:          77,
 		PriorAuthorTurnID: "turn-1",
 	})
 	if err != nil {
@@ -496,7 +497,8 @@ func TestAuthorApplyStageInputsBaseBundlePriorWorkspace(t *testing.T) {
 	if !strings.Contains(prompt, "## Execution Environment") || !strings.Contains(prompt, "Refs HOME-42") || !strings.Contains(prompt, "patch.bundle") {
 		t.Fatalf("prompt.md missing Factory v2 sandbox commit instructions: %s", prompt)
 	}
-	if !strings.Contains(prompt, "## Live Session Mesh Coordination") || !strings.Contains(prompt, `"key":"HOME-42"`) {
+	topics := `[{"kind":"task","key":"HOME-42"},{"kind":"pr","key":"jomcgi-org/homelab#77"}]`
+	if !strings.Contains(prompt, "## Live Session Mesh Coordination") || !strings.Contains(prompt, topics) || !strings.Contains(prompt, `"kind":"area"`) {
 		t.Fatalf("prompt.md missing session-mesh coordination guidance: %s", prompt)
 	}
 }

@@ -6,14 +6,14 @@
 # No forkConfig: standard Systrap actor on WorkerPool/t3-operator.
 metadata:
   atespace: t3-operator
-  name: t3-operator-r2
+  name: t3-operator-r3
 workerSelector:
   matchLabels:
     ate.dev/worker-pool-name: t3-operator
     ate.dev/worker-pool-namespace: t3-operator
 containers:
   - name: t3-operator
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.23.05.56.26-6953b0a67@sha256:d2bf6c43b4a3a1e956db43778237587dff36929b5a94bf7defcacfa789c4feb4 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.24.15.49.44-c04a27d14@sha256:fe09b17c122f83bd96a4b593abceef498bab65db4168e3e3e5b9e28ea0ff8db8 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=direct
