@@ -27,13 +27,13 @@ _HERE = Path(__file__).resolve().parent
 _GVISOR_FORK = _HERE.parent
 _CODEX_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
-    "2026.12.24.15.49.44-c04a27d14"
-    "@sha256:8438d7c515249264a4b1fc8953dfe747723431e4312c2baf4c25367efb63cb59"
+    "2026.12.28.22.50.53-fdf38516d"
+    "@sha256:89ebaae47bdfd4dfd7191572b4c84dbf8f95ded954d681cb5602945abbf89caf"
 )
 _CLAUDE_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
-    "2026.12.24.15.49.44-c04a27d14"
-    "@sha256:fe09b17c122f83bd96a4b593abceef498bab65db4168e3e3e5b9e28ea0ff8db8"
+    "2026.12.28.22.50.53-fdf38516d"
+    "@sha256:6796ad21bc862c950d8e348a201266d6a88aaaa2286a02d938487ce0ccf1d4c2"
 )
 _LIVE_APP_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/live-app:"
@@ -44,7 +44,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-25"
+_PROVISION_JOB = "factory-v2-fork-provision-26"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -133,77 +133,77 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "coder-v2",
             "factory-r-homelab",
-            "coder-v2-r11",
+            "coder-v2-r12",
             "coder-v2",
             _CODEX_SEED_IMAGE,
         ),
         (
             "coder-v2-claude",
             "factory-r-homelab",
-            "coder-v2-claude-r11",
+            "coder-v2-claude-r12",
             "coder-v2",
             _CLAUDE_SEED_IMAGE,
         ),
         (
             "reviewer-v2",
             "factory-r-homelab-review",
-            "reviewer-v2-r11",
+            "reviewer-v2-r12",
             "reviewer-v2",
             _CODEX_SEED_IMAGE,
         ),
         (
             "reviewer-v2-claude",
             "factory-r-homelab-review",
-            "reviewer-v2-claude-r11",
+            "reviewer-v2-claude-r12",
             "reviewer-v2",
             _CLAUDE_SEED_IMAGE,
         ),
         (
             "pilot-systrap-v2",
             "pilot-systrap",
-            "pilot-systrap-v2-r11",
+            "pilot-systrap-v2-r12",
             "pilot-systrap",
             _CODEX_SEED_IMAGE,
         ),
         (
             "planner-v2",
             "factory-r-homelab-planner",
-            "planner-v2-r2",
+            "planner-v2-r3",
             "planner-v2",
             _CODEX_SEED_IMAGE,
         ),
         (
             "fable-v2",
             "factory-fable",
-            "fable-v2-r2",
+            "fable-v2-r3",
             "fable-v2",
             _CODEX_SEED_IMAGE,
         ),
         (
             "arbiter-v2",
             "factory-arbiter",
-            "arbiter-v2-r2",
+            "arbiter-v2-r3",
             "arbiter-v2",
             _CODEX_SEED_IMAGE,
         ),
         (
             "memory-audit-v2",
             "factory-memory-audit",
-            "memory-audit-v2-r2",
+            "memory-audit-v2-r3",
             "memory-audit-v2",
             _CODEX_SEED_IMAGE,
         ),
         (
             "storyboard-agent-v2",
             "storyboard-agent",
-            "storyboard-agent-v2-r2",
+            "storyboard-agent-v2-r3",
             "storyboard-agent-v2",
             _CODEX_SEED_IMAGE,
         ),
         (
             "intsec-v2",
             "factory-intsec",
-            "intsec-v2-r2",
+            "intsec-v2-r3",
             "intsec-v2",
             _CLAUDE_SEED_IMAGE,
         ),
@@ -344,7 +344,7 @@ def test_pilot_systrap_v2_template_is_non_fork_direct_mode() -> None:
 def test_t3_operator_template_uses_the_seed_with_working_tools() -> None:
     t = yaml.safe_load((_HERE / "t3-operator.yaml").read_text())
     assert t == json.loads((_HERE / "t3-operator.json").read_text())
-    assert t["metadata"] == {"atespace": "t3-operator", "name": "t3-operator-r3"}
+    assert t["metadata"] == {"atespace": "t3-operator", "name": "t3-operator-r4"}
     assert t["workerSelector"] == {
         "matchLabels": {
             "ate.dev/worker-pool-name": "t3-operator",
@@ -517,7 +517,7 @@ def test_template_checks_pass_and_catch_edits() -> None:
     loaded = mod.load_and_validate_templates(_HERE)
     assert len(loaded) == len(mod.TEMPLATES) == 18
 
-    coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r11")
+    coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r12")
     coder_text = (_HERE / "coder-v2.yaml").read_text()
     for old, new in (
         ("egress: FORK_EGRESS_GATEWAY", "egress: FORK_EGRESS_NONE"),
@@ -528,7 +528,7 @@ def test_template_checks_pass_and_catch_edits() -> None:
         assert old in coder_text
         assert mod.template_checks(coder_spec, coder_text.replace(old, new, 1))
 
-    systrap_spec = next(s for s in mod.TEMPLATES if s.name == "pilot-systrap-v2-r11")
+    systrap_spec = next(s for s in mod.TEMPLATES if s.name == "pilot-systrap-v2-r12")
     systrap_text = (_HERE / "pilot-systrap-v2.yaml").read_text()
     assert mod.template_checks(
         systrap_spec, systrap_text + "\nforkConfig:\n  mode: FORK_MODE_SEED_AND_FORK\n"
@@ -561,7 +561,7 @@ def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     bare = dataclasses.replace(spec, expected_command=())
     assert mod.template_checks(bare, text)
     # A turn-agent template keeps its checks.
-    cli_spec = next(s for s in mod.TEMPLATES if s.name == "t3-operator-r3")
+    cli_spec = next(s for s in mod.TEMPLATES if s.name == "t3-operator-r4")
     cli_text = (_HERE / "t3-operator.yaml").read_text()
     assert mod.template_checks(cli_spec, cli_text) == []
     for old in ("/usr/local/bin/turn-agent", "--mode=direct", "TURN_AGENT_CLI"):
@@ -1085,10 +1085,10 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         assert env_vals["FACTORY_ARTIFACTS_URL"].endswith(f".{mod.CLUSTER_DOMAIN}:8080")
     # All 4 KVM fork seeds were polled until ACTOR_STATE_RUNNING; pilot-systrap was NOT.
     assert set(state["seed_polls"]) == {
-        ("factory-r-homelab", "seed-coder-v2-r11"),
-        ("factory-r-homelab", "seed-coder-v2-claude-r11"),
-        ("factory-r-homelab-review", "seed-reviewer-v2-r11"),
-        ("factory-r-homelab-review", "seed-reviewer-v2-claude-r11"),
+        ("factory-r-homelab", "seed-coder-v2-r12"),
+        ("factory-r-homelab", "seed-coder-v2-claude-r12"),
+        ("factory-r-homelab-review", "seed-reviewer-v2-r12"),
+        ("factory-r-homelab-review", "seed-reviewer-v2-claude-r12"),
     }
     assert all(count == 2 for count in state["seed_polls"].values())
 
@@ -1098,17 +1098,17 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
     assert not any(c[0] in ("create", "update", "delete") for c in calls)
 
     # Stored fork template drift fails closed.
-    state["templates"][("factory-r-homelab", "coder-v2-r11")]["containers"][0][
+    state["templates"][("factory-r-homelab", "coder-v2-r12")]["containers"][0][
         "image"
     ] = "ghcr.io/other@sha256:" + "1" * 64
     with pytest.raises(mod.Failed, match="differs at"):
         mod.apply(_HERE, tmp_path)
 
-    # Restore coder-v2-r11; adding forkConfig to pilot-systrap-v2-r11 also fails closed.
-    state["templates"][("factory-r-homelab", "coder-v2-r11")]["containers"][0][
+    # Restore coder-v2-r12; adding forkConfig to pilot-systrap-v2-r12 also fails closed.
+    state["templates"][("factory-r-homelab", "coder-v2-r12")]["containers"][0][
         "image"
     ] = _CODEX_SEED_IMAGE
-    state["templates"][("pilot-systrap", "pilot-systrap-v2-r11")]["forkConfig"] = {
+    state["templates"][("pilot-systrap", "pilot-systrap-v2-r12")]["forkConfig"] = {
         "mode": "FORK_MODE_SEED_AND_FORK"
     }
     with pytest.raises(mod.Failed, match=r"\.forkConfig"):

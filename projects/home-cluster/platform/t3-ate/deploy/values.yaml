@@ -51,7 +51,7 @@ agents:
     name: t3-operator
     atespace: t3-operator
     pool: t3-operator
-    actorTemplate: t3-operator-r3
+    actorTemplate: t3-operator-r4
     poolClass: systrap
     temporalNamespace: factory
     taskQueue: author-runner
@@ -67,7 +67,7 @@ agents:
     atespace: factory-r-homelab
     poolNamespace: substrate-coder-v2
     pool: coder-v2
-    actorTemplate: coder-v2-r11
+    actorTemplate: coder-v2-r12
     poolClass: kvm
     temporalNamespace: factory
     taskQueue: author-runner
@@ -86,7 +86,7 @@ agents:
     atespace: factory-r-homelab-review
     poolNamespace: substrate-reviewer-v2
     pool: reviewer-v2
-    actorTemplate: reviewer-v2-claude-r11
+    actorTemplate: reviewer-v2-claude-r12
     poolClass: kvm
     temporalNamespace: factory
     taskQueue: reviewer-runner
@@ -102,7 +102,7 @@ agents:
     atespace: factory-r-homelab-planner
     poolNamespace: substrate-planner-v2
     pool: planner-v2
-    actorTemplate: planner-v2-r2
+    actorTemplate: planner-v2-r3
     poolClass: systrap
     temporalNamespace: factory
     taskQueue: author-runner
@@ -117,7 +117,7 @@ agents:
     name: explorer
     atespace: discord-explorer
     pool: explorer
-    actorTemplate: explorer-r2
+    actorTemplate: explorer-r3
     poolClass: systrap
     temporalNamespace: factory
     taskQueue: author-runner
@@ -132,7 +132,7 @@ agents:
     name: bosun-operator
     atespace: factory-discord-operator
     pool: bosun-operator
-    actorTemplate: bosun-operator-r2
+    actorTemplate: bosun-operator-r3
     poolClass: systrap
     temporalNamespace: factory
     taskQueue: author-runner

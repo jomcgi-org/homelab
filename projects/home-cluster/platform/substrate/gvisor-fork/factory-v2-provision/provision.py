@@ -197,7 +197,7 @@ EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
 TEMPLATES: tuple[TemplateSpec, ...] = (
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-r11",
+        name="coder-v2-r12",
         workload="coder-v2",
         filename="coder-v2",
         fork=True,
@@ -209,7 +209,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-claude-r11",
+        name="coder-v2-claude-r12",
         workload="coder-v2",
         filename="coder-v2-claude",
         fork=True,
@@ -221,7 +221,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2-r11",
+        name="reviewer-v2-r12",
         workload="reviewer-v2",
         filename="reviewer-v2",
         fork=True,
@@ -233,7 +233,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2-claude-r11",
+        name="reviewer-v2-claude-r12",
         workload="reviewer-v2",
         filename="reviewer-v2-claude",
         fork=True,
@@ -245,7 +245,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="pilot-systrap",
-        name="pilot-systrap-v2-r11",
+        name="pilot-systrap-v2-r12",
         workload="pilot-systrap",
         filename="pilot-systrap-v2",
         fork=False,
@@ -257,7 +257,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-planner",
-        name="planner-v2-r2",
+        name="planner-v2-r3",
         workload="planner-v2",
         filename="planner-v2",
         fork=False,
@@ -269,7 +269,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-fable",
-        name="fable-v2-r2",
+        name="fable-v2-r3",
         workload="fable-v2",
         filename="fable-v2",
         fork=False,
@@ -281,7 +281,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-arbiter",
-        name="arbiter-v2-r2",
+        name="arbiter-v2-r3",
         workload="arbiter-v2",
         filename="arbiter-v2",
         fork=False,
@@ -293,7 +293,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-memory-audit",
-        name="memory-audit-v2-r2",
+        name="memory-audit-v2-r3",
         workload="memory-audit-v2",
         filename="memory-audit-v2",
         fork=False,
@@ -305,7 +305,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="storyboard-agent",
-        name="storyboard-agent-v2-r2",
+        name="storyboard-agent-v2-r3",
         workload="storyboard-agent-v2",
         filename="storyboard-agent-v2",
         fork=False,
@@ -317,7 +317,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-intsec",
-        name="intsec-v2-r2",
+        name="intsec-v2-r3",
         workload="intsec-v2",
         filename="intsec-v2",
         fork=False,
@@ -329,7 +329,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="t3-operator",
-        name="t3-operator-r3",
+        name="t3-operator-r4",
         workload="t3-operator",
         filename="t3-operator",
         fork=False,
@@ -367,7 +367,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-discord-agent",
-        name="bosun-r2",
+        name="bosun-r3",
         workload="bosun",
         filename="bosun",
         fork=False,
@@ -380,7 +380,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-discord-operator",
-        name="bosun-operator-r2",
+        name="bosun-operator-r3",
         workload="bosun-operator",
         filename="bosun-operator",
         fork=False,
@@ -393,7 +393,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="discord-1501965852042330302",
-        name="homelab-r2",
+        name="homelab-r3",
         workload="homelab",
         filename="homelab",
         fork=False,
@@ -406,7 +406,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="discord-explorer",
-        name="explorer-r2",
+        name="explorer-r3",
         workload="explorer",
         filename="explorer",
         fork=False,
@@ -419,7 +419,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="discord-unsafe",
-        name="unsafe-r2",
+        name="unsafe-r3",
         workload="unsafe",
         filename="unsafe",
         fork=False,
@@ -432,8 +432,8 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
 )
 
-# Superseded v2 templates replaced blue/green by -r11; retired before creating
-# -r11 so old seeds stop consuming pilot worker slots. Never names any v1 template.
+# Superseded v2 templates replaced blue/green by -r12; retired before creating
+# -r12 so old seeds stop consuming pilot worker slots. Never names any v1 template.
 # A template without a seed uses no worker slot, so its old revision stays: runs in
 # flight and the consumers that did not roll out yet still name it.
 RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
@@ -483,6 +483,11 @@ RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab-review", "reviewer-v2-r10"),
     ("factory-r-homelab-review", "reviewer-v2-claude-r10"),
     ("pilot-systrap", "pilot-systrap-v2-r10"),
+    ("factory-r-homelab", "coder-v2-r11"),
+    ("factory-r-homelab", "coder-v2-claude-r11"),
+    ("factory-r-homelab-review", "reviewer-v2-r11"),
+    ("factory-r-homelab-review", "reviewer-v2-claude-r11"),
+    ("pilot-systrap", "pilot-systrap-v2-r11"),
     ("factory-r-homelab-planner", "planner-v2"),
     ("factory-intsec", "intsec-v2"),
     ("live-apps", "live-app-r1"),

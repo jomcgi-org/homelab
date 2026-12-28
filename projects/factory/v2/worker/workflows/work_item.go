@@ -1263,7 +1263,7 @@ func executeAuthorTurn(
 	shortCtx := workflow.WithActivityOptions(ctx, shortAO)
 
 	atespace := firstNonEmpty(state.AuthorAtespace, "factory-r-homelab")
-	template := firstNonEmpty(state.AuthorTemplate, "coder-v2-r11")
+	template := firstNonEmpty(state.AuthorTemplate, "coder-v2-r12")
 	pool := firstNonEmpty(state.AuthorPool, "coder-v2")
 	cli := firstNonEmpty(state.AuthorCLI, "codex")
 	model := state.AuthorModel
@@ -1451,7 +1451,7 @@ func executePrePushReviewTurn(
 
 	poolKey := firstNonEmpty(state.ReviewerPool, "reviewer-v2")
 	atespace := firstNonEmpty(state.ReviewerAtespace, "factory-r-homelab-review")
-	template := firstNonEmpty(state.ReviewerTemplate, "reviewer-v2-claude-r11")
+	template := firstNonEmpty(state.ReviewerTemplate, "reviewer-v2-claude-r12")
 	cli := firstNonEmpty(state.ReviewerCLI, "claude")
 	model := state.ReviewerModel
 	maxConc := state.PrePushMaxConcurrency

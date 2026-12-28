@@ -229,7 +229,7 @@ func TestParsePolicyDirectAte(t *testing.T) {
 			"streamPathTemplate": "/v1/turns/{turn_id}/stream",
 			"pools": {
 				"agent": {"atespace": "factory-discord-agent", "pool": "bosun", "class": "interactive",
-					"actorTemplate": "bosun-r2", "model": "claude-opus-5-5", "effort": "low", "systemPrompt": "You are Bosun."},
+					"actorTemplate": "bosun-r3", "model": "claude-opus-5-5", "effort": "low", "systemPrompt": "You are Bosun."},
 				"homelab": {"atespace": "discord-1501965852042330302", "pool": "homelab", "class": "interactive"}
 			}
 		},
@@ -249,7 +249,7 @@ func TestParsePolicyDirectAte(t *testing.T) {
 	if p := cfg.DirectAte.Pools["agent"]; p.Model != "claude-opus-5-5" || p.Effort != "low" || p.SystemPrompt != "You are Bosun." {
 		t.Errorf("agent pool = %+v", p)
 	}
-	for name, want := range map[string]string{"agent": "bosun-r2", "homelab": "homelab"} {
+	for name, want := range map[string]string{"agent": "bosun-r3", "homelab": "homelab"} {
 		if got := (&DirectATERunner{Pool: cfg.DirectAte.Pools[name]}).templateName(); got != want {
 			t.Errorf("template of pool %s = %q, want %q", name, got, want)
 		}

@@ -920,7 +920,7 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
     off_cfg = _one(off, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
     assert yaml.safe_load(off_cfg)["reviewQuotaPauseEnabled"] is False
     assert cfg["reviewCheckName"] == "factory review"
-    assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r11"
+    assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r12"
     assert cfg["reviewerAtespace"] == "factory-r-homelab-review"
     assert cfg["reviewerPool"] == "reviewer-v2"
     assert cfg["reviewerModel"] == "claude-sonnet-5-5"

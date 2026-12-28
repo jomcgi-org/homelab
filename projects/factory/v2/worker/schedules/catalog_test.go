@@ -51,8 +51,8 @@ func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
 	if !strings.Contains(dm.StaticPrompt, "factory_mandoline_calls_total") {
 		t.Fatalf("delivery-metrics static prompt missing folded tool-guidance text")
 	}
-	if !strings.Contains(dm.StaticPrompt, "session_mesh") || dm.ActorTemplate != "planner-v2-r2" {
-		t.Fatalf("delivery-metrics missing session-mesh guidance or planner-v2-r2 template: template=%q", dm.ActorTemplate)
+	if !strings.Contains(dm.StaticPrompt, "session_mesh") || dm.ActorTemplate != "planner-v2-r3" {
+		t.Fatalf("delivery-metrics missing session-mesh guidance or planner-v2-r3 template: template=%q", dm.ActorTemplate)
 	}
 	for _, prompt := range []string{schedules.SessionMeshPlannerPrompt, schedules.SessionMeshIntsecPrompt} {
 		for _, topic := range []string{`{"kind":"task","key":"<HOME-N>"}`, `{"kind":"pr","key":"<owner>/<repo>#<number>"}`, `{"kind":"area","key":"<area>"}`} {
