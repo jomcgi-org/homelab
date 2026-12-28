@@ -88,12 +88,14 @@ type GateEvalResult struct {
 	JoeExactHeadApproved bool
 	Approver             string
 	ClearedByAuthorship  bool
+	AuthorshipReason     string // the evidence behind ClearedByAuthorship
 	Cleared              bool
 	HoldReasons          []string
 }
 
 // AuthorApprovedInput supplies the authoritative GitHub evidence required to
-// evaluate the REVIEW.md "Joe decides" authorship waiver (FACT-11).
+// evaluate the REVIEW.md "Joe decides" authorship waiver (FACT-11). Only
+// EvaluateAuthorApproved reads SemgrepRequired.
 type AuthorApprovedInput struct {
 	Repository       string
 	PR               PullRequest
@@ -219,10 +221,16 @@ func EvaluateHumanGates(policy GatePolicy, in GateEvalInput) GateEvalResult {
 	}
 	if !res.ReviewRequired && in.AuthorWaiver && strings.TrimSpace(in.AuthorWaiverWho) != "" {
 		res.ClearedByAuthorship = true
+		res.AuthorshipReason = in.AuthorWaiverWho
 		res.Cleared = true
 		return res
 	}
 	return res
+}
+
+// authorshipCanClear says if a verified authorship of author would clear gate.
+func authorshipCanClear(policy GatePolicy, gate GateEvalResult, author string) bool {
+	return gate.Needed && !gate.Cleared && !gate.ReviewRequired && containsFold(policy.HumanApprovers, author)
 }
 
 // LatestExactHeadApprover returns the configured human approver whose latest
@@ -255,15 +263,26 @@ func LatestExactHeadApprover(approvers []string, reviews []PullRequestReview, he
 	return ""
 }
 
-// EvaluateAuthorApproved checks whether a PR satisfies the REVIEW.md "Joe decides"
-// authorship waiver (FACT-11, exact v1 authorapproved.go / gate.go parity):
-//   - Binding enables AuthorApprovedEnabled
-//   - No Semgrep enforcement active, PR not draft/closed, no shared-head/label/cutoff hold
+// EvaluateAuthorApproved checks whether a PR can skip the model review: the
+// binding enables AuthorApprovedEnabled, no Semgrep evidence is missing, and
+// EvaluateAuthorshipWaiver holds.
+func EvaluateAuthorApproved(policy GatePolicy, in AuthorApprovedInput) (bool, string) {
+	if !policy.AuthorApprovedEnabled || in.SemgrepRequired {
+		return false, ""
+	}
+	return EvaluateAuthorshipWaiver(policy, in)
+}
+
+// EvaluateAuthorshipWaiver checks whether a PR satisfies the REVIEW.md "Joe decides"
+// authorship waiver (FACT-11, exact v1 authorapproved.go / gate.go parity). The
+// waiver clears a human gate, also when AuthorApprovedEnabled is off. It says
+// nothing about the review, Semgrep or CI, which ComputeVerdict checks:
+//   - PR not draft/closed, no shared-head/label/cutoff hold
 //   - Author is in HumanApprovers, HeadRepo == Repository (no fork), HeadRef not renovate/*
 //   - Zero commits authored by Renovate (default, maintenance, or renovate.json gitAuthor)
 //   - Unbroken HeadRefActivity chain from HeadSHA back to branch_creation, every push by HumanApprovers
-func EvaluateAuthorApproved(policy GatePolicy, in AuthorApprovedInput) (bool, string) {
-	if !policy.AuthorApprovedEnabled || in.SemgrepRequired || in.PR.Draft || in.PR.Closed() {
+func EvaluateAuthorshipWaiver(policy GatePolicy, in AuthorApprovedInput) (bool, string) {
+	if in.PR.Draft || in.PR.Closed() {
 		return false, ""
 	}
 	if in.SharedHead || in.HasGateLabel || in.HasApprovalAfter {

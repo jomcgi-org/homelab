@@ -335,6 +335,109 @@ func TestCheckVerdictReadsThePublishedCheck(t *testing.T) {
 	}
 }
 
+// Joe's authorship clears only the human gate. The findings, the models, Semgrep
+// and CI still decide about a PR that the model reviewed (HOME-3476).
+func TestAuthorshipClearsOnlyTheHumanGate(t *testing.T) {
+	const reason = "Joe's approval by authorship: author jomcgi, 1 push, all by jomcgi."
+	verified := review.SemgrepStatus{Configured: true, Verified: true}
+	for name, tc := range map[string]struct {
+		in   review.VerdictInput
+		want string
+	}{
+		"a clean review and green CI": {review.VerdictInput{Semgrep: verified, RequiredChecksGreen: true}, review.VerdictApproved},
+		"a finding": {review.VerdictInput{
+			Semgrep: verified, RequiredChecksGreen: true,
+			Findings: []review.Finding{{ID: "a", Severity: review.SeverityHigh, Kind: review.KindDefect, Title: "b"}},
+		}, review.VerdictChangesRequested},
+		"a model violation": {review.VerdictInput{
+			Semgrep: verified, RequiredChecksGreen: true, ModelViolations: []review.ModelVerifyReceipt{{Config: "a.cfg", Invariant: "I", Trace: "t"}},
+		}, review.VerdictChangesRequested},
+		"no Semgrep evidence": {review.VerdictInput{
+			Semgrep: review.SemgrepStatus{Configured: true}, RequiredChecksGreen: true,
+		}, review.VerdictChangesRequested},
+		"CI is pending": {review.VerdictInput{Semgrep: verified, PendingRequiredChecks: []string{"pr-checks"}}, review.VerdictWaitingCI},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.in.Gate = review.GateEvalResult{Needed: true, Cleared: true, ClearedByAuthorship: true, AuthorshipReason: reason}
+			v := review.ComputeVerdict(tc.in)
+			if v.Verdict != tc.want || v.HumanGatePending || (v.Conclusion == review.ConclusionSuccess) != (tc.want == review.VerdictApproved) {
+				t.Errorf("got %+v, want %s", v, tc.want)
+			}
+			if tc.want == review.VerdictApproved && (v.Title != "Human gate cleared by authorship" || v.Summary != reason) {
+				t.Errorf("the check says %q: %q", v.Title, v.Summary)
+			}
+			if got := review.CheckVerdict(&review.CheckRun{Conclusion: v.Conclusion, Title: v.Title, Summary: v.Summary}); got != tc.want {
+				t.Errorf("read %s from the check, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// A model-reported human-gate finding routes through the human gate rather than
+// acting as an un-clearable code defect (HOME-3476).
+func TestHumanGateFindingsRouteThroughTheGate(t *testing.T) {
+	const reason = "Joe's approval by authorship: author jomcgi, 1 push, all by jomcgi."
+	gateFinding := review.Finding{ID: "AGENTS.md:human-gate:merge-authority", Severity: review.SeverityHigh, Kind: review.KindDefect, Title: "Edits AGENTS.md"}
+	codeDefect := review.Finding{ID: "app.go:correctness", Severity: review.SeverityHigh, Kind: review.KindDefect, Title: "nil deref"}
+
+	cases := map[string]struct {
+		in   review.VerdictInput
+		want string
+	}{
+		"cleared by authorship": {
+			in: review.VerdictInput{
+				Findings:            []review.Finding{gateFinding},
+				Gate:                review.GateEvalResult{Needed: true, Cleared: true, ClearedByAuthorship: true, AuthorshipReason: reason},
+				RequiredChecksGreen: true,
+			},
+			want: review.VerdictApproved,
+		},
+		"cleared by exact-head approval": {
+			in: review.VerdictInput{
+				Findings:            []review.Finding{gateFinding},
+				Gate:                review.GateEvalResult{Needed: true, Cleared: true, JoeExactHeadApproved: true, Approver: "jomcgi"},
+				RequiredChecksGreen: true,
+			},
+			want: review.VerdictApproved,
+		},
+		"unapproved waits for human gate": {
+			in: review.VerdictInput{
+				Findings:            []review.Finding{gateFinding},
+				Gate:                review.GateEvalResult{Needed: true, Cleared: false, HoldReasons: []string{"has unresolved human-gate findings"}},
+				RequiredChecksGreen: true,
+			},
+			want: review.VerdictWaitingHumanGate,
+		},
+		"unfed gate fails closed": {
+			in: review.VerdictInput{
+				Findings:            []review.Finding{gateFinding},
+				Gate:                review.GateEvalResult{Needed: false, Cleared: true},
+				RequiredChecksGreen: true,
+			},
+			want: review.VerdictWaitingHumanGate,
+		},
+		"paired code defect still blocks": {
+			in: review.VerdictInput{
+				Findings:            []review.Finding{gateFinding, codeDefect},
+				Gate:                review.GateEvalResult{Needed: true, Cleared: true, ClearedByAuthorship: true, AuthorshipReason: reason},
+				RequiredChecksGreen: true,
+			},
+			want: review.VerdictChangesRequested,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			v := review.ComputeVerdict(tc.in)
+			if v.Verdict != tc.want {
+				t.Fatalf("got %+v, want %s", v, tc.want)
+			}
+			if tc.want == review.VerdictWaitingHumanGate && (!v.HumanGatePending || v.Summary == "") {
+				t.Fatalf("expected non-empty pending human gate summary, got %+v", v)
+			}
+		})
+	}
+}
+
 // Only a turn that ended because its call got no quota says so (HOME-2778).
 func TestQuotaRefused(t *testing.T) {
 	const shed = `API Error: Request rejected (429) · {"factory_error":"claude_quota_warning"}`

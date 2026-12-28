@@ -1583,3 +1583,236 @@ func TestPrepareReviewNo64FileCap(t *testing.T) {
 		t.Fatalf("len(TargetFiles) = %d, want 80 (no silent 64-file truncation)", len(res.TargetFiles))
 	}
 }
+
+// countsAuthorship counts the reads of the evidence of an authorship.
+type countsAuthorship struct {
+	review.GitHubReader
+	reads int
+}
+
+func (c *countsAuthorship) ListPullRequestCommits(ctx context.Context, owner, repo string, number int, headSHA string) ([]review.Commit, error) {
+	c.reads++
+	return c.GitHubReader.ListPullRequestCommits(ctx, owner, repo, number, headSHA)
+}
+
+func (c *countsAuthorship) ListHeadRefActivity(ctx context.Context, owner, repo, headRef string) ([]review.RefActivity, error) {
+	c.reads++
+	return c.GitHubReader.ListHeadRefActivity(ctx, owner, repo, headRef)
+}
+
+// joesGatedPR is a PR that Joe wrote and pushed. It changes a gated file.
+func joesGatedPR() *fakeGitHubReader {
+	gh := onePR()
+	gh.pr.Author, gh.pr.AuthorApp = "jomcgi", ""
+	gh.files = []review.PullRequestFile{{Path: "REVIEW.md", Status: "modified", SHA: "blob-r"}}
+	gh.commits = []review.Commit{{SHA: "head", AuthorEmail: "noreply@anthropic.com"}}
+	gh.refActivity = []review.RefActivity{{Ref: "refs/heads/factory/home-1", Type: "branch_creation", ActorLogin: "jomcgi", After: "head"}}
+	return gh
+}
+
+// gatedReviewerOf reviews each PR, also one of Joe: authorApproved is off.
+func gatedReviewerOf(gh review.GitHubReader, store review.ArtifactsStore) (*review.ReviewApplyActivities, *recordingGitHubWriter) {
+	acts, writer := reviewerOf(gh, store)
+	acts.Policy.HumanGatePaths = []string{"REVIEW.md"}
+	acts.Policy.HumanGateLabels = []string{"hold"}
+	return acts, writer
+}
+
+// With authorApproved off, Joe's authorship clears a gate and skips no review.
+func TestPrepareReviewWithoutAuthorApproved(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change  func(*fakeGitHubReader)
+		enabled bool
+		reads   int
+		needed  bool
+		cleared bool
+		action  string
+	}{
+		"Joe's gated PR": {reads: 2, needed: true, cleared: true, action: review.ActionReview},
+		"Joe's PR without a gate": {
+			change: func(gh *fakeGitHubReader) { gh.files[0].Path = "a.go" }, action: review.ActionReview,
+		},
+		"Joe approved the head": {
+			change: func(gh *fakeGitHubReader) {
+				gh.reviews = []review.PullRequestReview{{Author: "jomcgi", State: "APPROVED", CommitSHA: "head"}}
+			}, needed: true, cleared: true, action: review.ActionReview,
+		},
+		"a gated PR of the factory": {
+			change: func(gh *fakeGitHubReader) { gh.pr.Author = "jomcgi-factory[bot]" }, needed: true, action: review.ActionReview,
+		},
+		"a hold": {
+			change: func(gh *fakeGitHubReader) { gh.pr.Labels = []string{"hold"} }, needed: true, action: review.ActionReview,
+		},
+		"a push of the factory": {
+			change: func(gh *fakeGitHubReader) { gh.refActivity[0].ActorLogin = "jomcgi-factory[bot]" }, reads: 2, needed: true, action: review.ActionReview,
+		},
+		"authorApproved is on": {enabled: true, reads: 2, needed: true, cleared: true, action: review.ActionAuthorApproved},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pr := joesGatedPR()
+			if tc.change != nil {
+				tc.change(pr)
+			}
+			gh := &countsAuthorship{GitHubReader: pr}
+			acts, _ := gatedReviewerOf(gh, newFakeArtifactsStore())
+			acts.Policy.AuthorApprovedEnabled = tc.enabled
+			prep, err := acts.PrepareReview(context.Background(), review.PrepareReviewInput{Owner: "o", Repo: "r", PRNumber: 7, TurnID: "t"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if prep.Action != tc.action || prep.HumanGateNeeded != tc.needed || prep.HumanGateCleared != tc.cleared {
+				t.Errorf("got %s, gate needed = %t, cleared = %t, want %s, %t, %t",
+					prep.Action, prep.HumanGateNeeded, prep.HumanGateCleared, tc.action, tc.needed, tc.cleared)
+			}
+			if skips := tc.action == review.ActionAuthorApproved; prep.AuthorApproved != skips || (prep.AuthorApprovedReason != "") != skips {
+				t.Errorf("got authorApproved = %t, %q", prep.AuthorApproved, prep.AuthorApprovedReason)
+			}
+			if gh.reads != tc.reads {
+				t.Errorf("read the authorship %d times, want %d", gh.reads, tc.reads)
+			}
+		})
+	}
+}
+
+// The publish reads the authorship of the head again: the turn can take hours.
+func TestPublishReadsTheAuthorshipAgain(t *testing.T) {
+	const (
+		clean    = `{"summary":"clean","findings":[]}`
+		defect   = `{"summary":"a bug","findings":[{"id":"REVIEW.md:bug","severity":"high","path":"REVIEW.md","title":"a bug"}]}`
+		approved = "Human gate cleared by authorship"
+		waits    = "Waiting for human approval on this exact head"
+		outage   = "outage"
+	)
+	for name, tc := range map[string]struct {
+		change func(*fakeGitHubReader)
+		report string
+		read   string // the read that GitHub answers with status
+		status int
+		want   string // a verdict, or outage
+		title  string
+	}{
+		"a clean review": {report: clean, want: review.VerdictApproved, title: approved},
+		"a finding":      {report: defect, want: review.VerdictChangesRequested, title: "1 blocking finding(s)"},
+		"CI is pending": {
+			change: func(gh *fakeGitHubReader) { gh.checks = nil }, report: clean, want: review.VerdictWaitingCI, title: "Waiting for required checks",
+		},
+		"a push of the factory": {
+			change: func(gh *fakeGitHubReader) {
+				gh.refActivity = append([]review.RefActivity{{
+					Ref: "refs/heads/factory/home-1", Type: "push", ActorLogin: "jomcgi-factory[bot]", Before: "old", After: "head",
+				}}, review.RefActivity{Ref: "refs/heads/factory/home-1", Type: "branch_creation", ActorLogin: "jomcgi", After: "old"})
+			}, report: clean, want: review.VerdictWaitingHumanGate, title: waits,
+		},
+		"a commit of Renovate": {
+			change: func(gh *fakeGitHubReader) { gh.commits[0].AuthorEmail = "renovate@whitesourcesoftware.com" },
+			report: clean, want: review.VerdictWaitingHumanGate, title: waits,
+		},
+		"a commit of the configured Renovate": {
+			change: func(gh *fakeGitHubReader) {
+				gh.fileData["main:renovate.json"] = []byte(`{"gitAuthor": "Bot <bot@example.com>"}`)
+				gh.commits[0].AuthorEmail = "bot@example.com"
+			}, report: clean, want: review.VerdictWaitingHumanGate, title: waits,
+		},
+		"a hold": {
+			change: func(gh *fakeGitHubReader) { gh.pr.Labels = []string{"hold"} }, report: clean, want: review.VerdictWaitingHumanGate, title: waits,
+		},
+		"another PR has the head": {
+			change: func(gh *fakeGitHubReader) { gh.openPRs = []int{7, 8} }, report: clean, want: review.VerdictWaitingHumanGate, title: waits,
+		},
+		"a gated PR of the factory": {
+			change: func(gh *fakeGitHubReader) { gh.pr.Author = "jomcgi-factory[bot]" }, report: clean, want: review.VerdictWaitingHumanGate, title: waits,
+		},
+		"a model human-gate finding clears by authorship": {
+			report: `{"summary":"gated edit","findings":[{"id":"REVIEW.md:human-gate","severity":"high","path":"REVIEW.md","line":1,"title":"Changes REVIEW.md"}]}`,
+			want:   review.VerdictApproved, title: "Human gate cleared by authorship",
+		},
+		"a model human-gate finding on a factory PR waits for approval": {
+			change: func(gh *fakeGitHubReader) { gh.pr.Author = "jomcgi-factory[bot]" },
+			report: `{"summary":"gated edit","findings":[{"id":"REVIEW.md:human-gate","severity":"high","path":"REVIEW.md","line":1,"title":"Changes REVIEW.md"}]}`,
+			want:   review.VerdictWaitingHumanGate, title: waits,
+		},
+		"a model human-gate finding plus a defect still blocks": {
+			report: `{"summary":"gated with bug","findings":[{"id":"REVIEW.md:human-gate","severity":"high","path":"REVIEW.md","line":1,"title":"Changes REVIEW.md"},{"id":"REVIEW.md:correctness","severity":"high","path":"REVIEW.md","line":2,"title":"broken"}]}`,
+			want:   review.VerdictChangesRequested, title: "1 blocking finding(s)",
+		},
+		"the pushes have an outage":       {report: clean, read: "activity", status: http.StatusBadGateway, want: outage},
+		"the commits have an outage":      {report: clean, read: "commits", status: http.StatusBadGateway, want: outage},
+		"GitHub does not have the pushes": {report: clean, read: "activity", status: http.StatusNotFound, want: review.VerdictWaitingHumanGate, title: waits},
+		"GitHub refuses the commits":      {report: clean, read: "commits", status: http.StatusUnprocessableEntity, want: review.VerdictWaitingHumanGate, title: waits},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh, store := joesGatedPR(), newFakeArtifactsStore()
+			if tc.change != nil {
+				tc.change(gh)
+			}
+			acts, writer := gatedReviewerOf(failsRead{gh, tc.read, tc.status}, store)
+			pub, err := acts.VerifyAndPublishReview(context.Background(), publishOf("t", seedValidBundle(t, store, "t", readAll("REVIEW.md"), tc.report)))
+			if tc.want == outage {
+				if err == nil || errors.Is(err, conflict.ErrRefused) || len(writer.checkRuns)+len(writer.comments) > 0 {
+					t.Fatalf("got %+v, %v and %d checks, want an error and no check", pub, err, len(writer.checkRuns))
+				}
+				return
+			}
+			if err != nil || len(writer.checkRuns) != 1 {
+				t.Fatalf("got %+v, %v and %d checks, want one check", pub, err, len(writer.checkRuns))
+			}
+			run, conclusion := writer.checkRuns[0], review.ConclusionFailure
+			if tc.want == review.VerdictApproved {
+				conclusion = review.ConclusionSuccess
+				if !strings.Contains(run.Summary, "author jomcgi, 1 push, all by jomcgi") {
+					t.Errorf("the check says %q", run.Summary)
+				}
+			}
+			if pub.Verdict != tc.want || run.Conclusion != conclusion || run.Title != tc.title {
+				t.Errorf("published %s with %s: %q, want %s with %s: %q", pub.Verdict, run.Conclusion, run.Title, tc.want, conclusion, tc.title)
+			}
+		})
+	}
+}
+
+// A check that passes by authorship stays during a new turn, and fails when the
+// authorship does not hold any more.
+func TestGateOnlyReadsTheAuthorship(t *testing.T) {
+	for actor, writes := range map[string]int{"jomcgi": 0, "jomcgi-factory[bot]": 1} {
+		gh := joesGatedPR()
+		gh.refActivity[0].ActorLogin = actor
+		acts, writer := gatedReviewerOf(gh, newFakeArtifactsStore())
+		in := publishOf("", "")
+		in.GateOnly = true
+		pub, err := acts.VerifyAndPublishReview(context.Background(), in)
+		if err != nil || (pub.Verdict == "") != (writes == 0) || len(writer.checkRuns) != writes || len(writer.comments) != writes {
+			t.Errorf("a push of %s: got %+v, %v and %d checks, want %d", actor, pub, err, len(writer.checkRuns), writes)
+		}
+	}
+}
+
+// A stored review is used again with the authorship of the present head.
+func TestReusedReviewReadsTheAuthorship(t *testing.T) {
+	ctx, gh, store := context.Background(), joesGatedPR(), newFakeArtifactsStore()
+	acts, writer := gatedReviewerOf(gh, store)
+	prepare := review.PrepareReviewInput{Owner: "o", Repo: "r", PRNumber: 7, TurnID: "t"}
+	prep, err := acts.PrepareReview(ctx, prepare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := publishOf("t", seedValidBundle(t, store, "t", readAll("REVIEW.md"), `{"summary":"clean","findings":[]}`))
+	in.BasisHash, in.RulesDigest, in.InvariantBaseDigest, in.ReviewerModel = prep.BasisHash, prep.RulesDigest, prep.InvariantBaseDigest, prep.ReviewerModel
+	if pub, err := acts.VerifyAndPublishReview(ctx, in); err != nil || pub.Verdict != review.VerdictApproved || !pub.CandidateSaved {
+		t.Fatalf("got %+v, %v, want a stored review that passes", pub, err)
+	}
+
+	if prep, err = acts.PrepareReview(ctx, prepare); err != nil || prep.Action != review.ActionReuse || prep.AuthorApproved {
+		t.Fatalf("prepared %+v, %v, want the stored review", prep, err)
+	}
+	in.TurnID, in.ManifestSHA256, in.CandidateReused, in.ReusedCandidateID = "t2", "", true, prep.ReusedCandidateID
+	for actor, want := range map[string]string{"jomcgi": review.VerdictApproved, "jomcgi-factory[bot]": review.VerdictWaitingHumanGate} {
+		gh.refActivity[0].ActorLogin = actor
+		pub, err := acts.VerifyAndPublishReview(ctx, in)
+		if err != nil || pub.Verdict != want {
+			t.Errorf("a push of %s: got %+v, %v, want %s", actor, pub, err, want)
+		}
+	}
+	if title := writer.checkRuns[0].Title; title != "Human gate cleared by authorship" {
+		t.Errorf("the check says %q", title)
+	}
+}

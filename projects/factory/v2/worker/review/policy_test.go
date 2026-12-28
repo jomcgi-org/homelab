@@ -72,6 +72,9 @@ func TestFACT11HumanGatesAndJoeExactHeadApproval(t *testing.T) {
 	if !pathOnly.Cleared || !pathOnly.ClearedByAuthorship {
 		t.Fatalf("path-only gate should clear via authorship waiver: %+v", pathOnly)
 	}
+	if pathOnly.AuthorshipReason != "Joe's approval by authorship: author jomcgi, 1 push, all by jomcgi." {
+		t.Fatalf("the cleared gate must keep the reason of the waiver: %+v", pathOnly)
+	}
 
 	labelHeld := review.EvaluateHumanGates(policy, review.GateEvalInput{
 		Repository:      "jomcgi-org/homelab",
@@ -130,19 +133,61 @@ func TestFACT11AuthorApprovedWaiver(t *testing.T) {
 		t.Fatalf("expected valid authorApproved waiver, got (%v, %q)", ok, reason)
 	}
 
+	// The waiver of a human gate does not depend on the switch that skips the
+	// model review, and ComputeVerdict checks Semgrep on its own.
+	waiverOnly := policy
+	waiverOnly.AuthorApprovedEnabled = false
+	noSemgrep := baseIn()
+	noSemgrep.SemgrepRequired = true
+	for name, in := range map[string]review.AuthorApprovedInput{"valid": baseIn(), "semgrep_required": noSemgrep} {
+		if ok, got := review.EvaluateAuthorshipWaiver(waiverOnly, in); !ok || got != reason {
+			t.Errorf("%s: got the waiver (%v, %q), want %q", name, ok, got, reason)
+		}
+	}
+	upper := baseIn()
+	upper.PR.Author, upper.PR.HeadRepo = "JomcGI", "Jomcgi-Org/Homelab"
+	if ok, _ := review.EvaluateAuthorshipWaiver(waiverOnly, upper); !ok {
+		t.Error("the author and the repository must match in any case")
+	}
+	if ok, got := review.EvaluateAuthorApproved(waiverOnly, baseIn()); ok || got != "" {
+		t.Errorf("authorApproved is off, but the review is skipped: %q", got)
+	}
+	if ok, got := review.EvaluateAuthorApproved(policy, noSemgrep); ok || got != "" {
+		t.Errorf("Semgrep evidence is missing, but the review is skipped: %q", got)
+	}
+
 	rejectCases := []struct {
 		name   string
 		mutate func(*review.AuthorApprovedInput)
 	}{
 		{"draft_pr", func(in *review.AuthorApprovedInput) { in.PR.Draft = true }},
+		{"closed_pr", func(in *review.AuthorApprovedInput) { in.PR.State = "closed" }},
+		{"other_author", func(in *review.AuthorApprovedInput) { in.PR.Author = "jomcgi-factory[bot]" }},
+		{"no_author", func(in *review.AuthorApprovedInput) { in.PR.Author = "" }},
+		{"no_head_repo", func(in *review.AuthorApprovedInput) { in.PR.HeadRepo = "" }},
+		{"no_head_ref", func(in *review.AuthorApprovedInput) { in.PR.HeadRef = "" }},
+		{"no_head_sha", func(in *review.AuthorApprovedInput) { in.PR.HeadSHA = "" }},
 		{"fork_repo", func(in *review.AuthorApprovedInput) { in.PR.HeadRepo = "evil/homelab" }},
 		{"renovate_branch", func(in *review.AuthorApprovedInput) { in.PR.HeadRef = "renovate/go-1.24" }},
 		{"renovate_commit_email", func(in *review.AuthorApprovedInput) { in.Commits[1].AuthorEmail = "bot@renovateapp.com" }},
+		{"default_renovate_email", func(in *review.AuthorApprovedInput) {
+			in.RenovateConfig = nil
+			in.Commits[0].AuthorEmail = "renovate@whitesourcesoftware.com"
+		}},
+		{"maintenance_renovate_email", func(in *review.AuthorApprovedInput) {
+			in.RenovateConfig = nil
+			in.Commits[0].AuthorEmail = "renovate[bot]@users.noreply.github.com"
+		}},
+		{"invalid_renovate_config", func(in *review.AuthorApprovedInput) { in.RenovateConfig = []byte("{") }},
+		{"invalid_renovate_author", func(in *review.AuthorApprovedInput) { in.RenovateConfig = []byte(`{"gitAuthor": "nobody"}`) }},
 		{"third_party_push", func(in *review.AuthorApprovedInput) { in.RefActivity[0].ActorLogin = "jomcgi-factory[bot]" }},
 		{"broken_push_chain", func(in *review.AuthorApprovedInput) { in.RefActivity[0].Before = "wrong-sha" }},
+		{"newer_push_than_head", func(in *review.AuthorApprovedInput) { in.PR.HeadSHA = "sha-1" }},
+		{"no_branch_creation", func(in *review.AuthorApprovedInput) { in.RefActivity = in.RefActivity[:1] }},
+		{"no_push_history", func(in *review.AuthorApprovedInput) { in.RefActivity = nil }},
 		{"shared_head", func(in *review.AuthorApprovedInput) { in.SharedHead = true }},
 		{"gate_label", func(in *review.AuthorApprovedInput) { in.HasGateLabel = true }},
-		{"semgrep_required", func(in *review.AuthorApprovedInput) { in.SemgrepRequired = true }},
+		{"approval_after", func(in *review.AuthorApprovedInput) { in.HasApprovalAfter = true }},
 	}
 	for _, tc := range rejectCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -150,6 +195,9 @@ func TestFACT11AuthorApprovedWaiver(t *testing.T) {
 			tc.mutate(&in)
 			if got, _ := review.EvaluateAuthorApproved(policy, in); got {
 				t.Fatalf("expected authorApproved to reject %s", tc.name)
+			}
+			if got, _ := review.EvaluateAuthorshipWaiver(waiverOnly, in); got {
+				t.Fatalf("expected the authorship waiver to reject %s", tc.name)
 			}
 		})
 	}
