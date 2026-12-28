@@ -143,6 +143,9 @@ failed invariant.
   the other head costs money and publishes nothing.
 - The check of an ended merge group. The run does not hear which group ended, so
   each publish reads the commits of the last five (`maxEarlierGroups`).
+- The verified authorship of a maintainer PR. A hold ends it, so the held PR has a
+  new input and costs one more turn. After the release, the earlier review is
+  used again.
 - The authorship pass, shadow mode, Semgrep, two PRs with one head, and the
   order of the admission.
 - Continue-as-new, which the replay covers.

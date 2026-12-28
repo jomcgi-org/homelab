@@ -225,7 +225,7 @@ stateDiagram-v2
 - **Hold:** the merge queue does not wait for a turn. So a check that passes fails before the next turn, or during it, when the PR needs a person.
 - **Failures:** after an outage the same round starts again in 1 to 10 minutes, or at the next signal. After 3 turns in a row without a complete report, the check says "No review report", and the next turn comes after a longer wait.
 - **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The two reviews do not share a result yet, because only the work item sets the binding name that `basis_hash` covers.
-- **`basis_hash`:** covers each input that can change a review: repository, role, model, effort, image, prompts, title, body, trusted comments, base rules, invariants at the merge base, prior findings and scope (`v2/worker/review/basis.go`). No caller fills in the effort, the image or the prior findings yet. The commit, tree, branch, merge base and author App must match too, and the coverage must be complete. Any difference starts a new review.
+- **`basis_hash`:** covers each input that can change a review: repository, role, model, effort, image, prompts, title, body, verified maintainer, trusted comments, base rules, invariants at the merge base, prior findings and scope (`v2/worker/review/basis.go`). No caller fills in the effort, the image or the prior findings yet. The commit, tree, branch, merge base and author App must match too, and the coverage must be complete. Any difference starts a new review.
 
 ### `WorkItemWorkflow`
 

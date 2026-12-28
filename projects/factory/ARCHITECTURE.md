@@ -655,7 +655,7 @@ findings, and the code computes the verdict:
 
 | `factory review` | Title | Condition |
 | --- | --- | --- |
-| Failure | `N blocking finding(s)` | A critical, high or medium finding is open. A low, deferred or advisory finding never blocks |
+| Failure | `N blocking finding(s)` | A critical, high or medium finding is open. On a [verified maintainer PR](#verified-maintainer-prs), only critical and high block. A low, deferred or advisory finding never blocks |
 | Failure | `Waiting for human approval on this exact head` | A human gate applies, and nothing clears it |
 | Failure | `Waiting for required checks` | `pr-checks` did not pass on this head |
 | Failure | `No review report` | Three turns in a row gave no complete report. The check names the reason and the time of the next turn |
@@ -705,6 +705,23 @@ gate](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6878730211)
 scope](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6884458635),
 [authorship](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6891640540),
 [waiver scope](https://github.com/jomcgi-org/homelab/issues/8049).
+
+### Verified maintainer PRs
+
+A PR that holds the authorship waiver is a verified maintainer PR
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-3488#comment-40375)).
+`review-apply` checks the author, the push history and the holds before the
+turn, and again before it publishes. The result has these effects:
+
+- The prompt has the section `## Verified Maintainer Authorship`, which selects
+  the rules in [REVIEW.md](../../REVIEW.md#verified-maintainer-prs).
+- Only critical and high findings block. A check that passes lists the other
+  findings under `Advisory findings (non-blocking)`.
+- `basis_hash` covers the verified author. If a push by another account or a
+  hold ends the authorship, the PR gets a new review under the full rules.
+
+Pending checks, model violations, missing Semgrep evidence and holds block as on
+each other PR.
 
 ### Authorship pass
 

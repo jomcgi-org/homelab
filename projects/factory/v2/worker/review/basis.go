@@ -57,6 +57,9 @@ type BasisInput struct {
 	PriorFindings            []BasisPriorFinding
 	ReviewScope              []BasisScopeFile
 	RegressionEvidence       string
+	// VerifiedAuthor is the maintainer whose authorship the service verified. A
+	// review of a verified PR and one of an unverified PR never share a hash.
+	VerifiedAuthor string
 }
 
 type canonicalBasisPayload struct {
@@ -79,6 +82,7 @@ type canonicalBasisPayload struct {
 	PriorFindings            []BasisPriorFinding `json:"prior_findings"`
 	ReviewScope              []BasisScopeFile    `json:"review_scope"`
 	RegressionEvidence       string              `json:"regression_evidence"`
+	VerifiedAuthor           string              `json:"verified_author,omitempty"`
 }
 
 // ComputeBasisHash computes the canonical SHA-256 hex basis_hash for candidate_review_v1.
@@ -162,6 +166,7 @@ func ComputeBasisHash(in BasisInput) string {
 		PriorFindings:            prior,
 		ReviewScope:              scope,
 		RegressionEvidence:       normalizeLineEndings(in.RegressionEvidence),
+		VerifiedAuthor:           strings.ToLower(strings.TrimSpace(in.VerifiedAuthor)),
 	}
 
 	raw, err := json.Marshal(payload)

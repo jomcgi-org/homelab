@@ -55,9 +55,16 @@ set. Both `renovate@whitesourcesoftware.com` and the maintenance workflow's
 `renovate[bot]@users.noreply.github.com` remain excluded when `gitAuthor` is
 configured. Renovate needs a separate identity without admin permissions;
 this exclusion applies until then. A hold label and a shared head still need an
-APPROVED review. The authorship waiver clears only the human gate; blocking
+APPROVED review. The authorship waiver clears the human gate; blocking
 review findings and required checks still block the PR. Eligible PRs use the
 merge queue through requested auto-merge.
+
+A PR that passes the same authorship check is a verified maintainer PR
+([rules](../../REVIEW.md#verified-maintainer-prs),
+[decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-3488#comment-40375)).
+Its title and description state the intent, so an intentional change needs no
+separate note or decision link. Critical and high findings block. The review
+comment shows medium and low findings as advice.
 
 ## Changing rules
 

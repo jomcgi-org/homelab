@@ -228,11 +228,6 @@ func EvaluateHumanGates(policy GatePolicy, in GateEvalInput) GateEvalResult {
 	return res
 }
 
-// authorshipCanClear says if a verified authorship of author would clear gate.
-func authorshipCanClear(policy GatePolicy, gate GateEvalResult, author string) bool {
-	return gate.Needed && !gate.Cleared && !gate.ReviewRequired && containsFold(policy.HumanApprovers, author)
-}
-
 // LatestExactHeadApprover returns the configured human approver whose latest
 // decision (APPROVED / CHANGES_REQUESTED / DISMISSED) is APPROVED on exact headSHA
 // after approvalAfter (when non-zero), or "".
