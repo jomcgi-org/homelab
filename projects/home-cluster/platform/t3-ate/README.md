@@ -131,6 +131,8 @@ A stop names the turn that its own prompt started, and waits up to 8 s until the
 `t3-ate-acp` exposes the threads of the bridge, and the cluster/factory Substrate actors that the bridge does not own (`actor:<atespace>/<name>`), through ACP `session/list`, `session/load`, and `session/resume`:
 
 - **Cluster-wide discovery & scoped delegated factory session access:** When `discoverAllAgents: true` is enabled on `t3-ate-bridge`, the bridge holds a read-only `ClusterRole` (`get`, `list` on `api.kagent.dev/agents` only) to dynamically discover every cluster `kagent` `Agent` and its native metadata, merging any rich overrides defined in `agents`. When `delegatedIdentities` is configured, the bridge uses namespaced, `resourceNames`-scoped Kubernetes `TokenRequest` RBAC (`create` on `serviceaccounts/token` for specific factory caller ServiceAccounts, keeping `automountServiceAccountToken: false`) to mint short-lived `kagent-invocation` tokens (with `agentIds: ["*"]` covering every discovered agent).
+- **Factory v2 turns:** the bridge finds the turn of an actor on `factory-artifacts`. The thread shows the overview, the prompt and what the agent wrote, also after Factory v2 deleted the actor. `watch` follows the turn until it ends. A turn without `interactive` in its assignment sends no live events, so `watch` shows its transcript at the end. A message in the thread does not reach the agent: use `/steer` with the workflow ID from the overview.
+- **Fork seeds:** a `seed-*` actor runs no turn, so `session/list` and `t3-ate-sync` leave it out. `/ate-factory` still shows it.
 - Opening an interactive factory actor thread replays its live actor overview **and** its `kagent` conversation transcript.
 - Inside an interactive actor thread, type guidance directly to continue or steer mid-run (cancelling an active task cleanly before dispatching your message, or auto-reverting if crashed). `status`, `history [N|all]`, `watch` (read-only live tail), `restart`, `suspend [async|sync]` and `revert` are commands only as the whole message. The slash commands above also work. Actors without a configured delegated identity automatically fall back to monitor/control mode.
 
@@ -150,10 +152,13 @@ t3-ate-sync --project-id <t3-project-id> --interval 15s
 `t3-ate-sync` polls `/v1/actors` and `/v1/threads` over the local bridge socket. Each pass first updates the threads that T3 has and then imports the missing ones over T3 Code's WebSocket RPCs:
 
 - **Import:** each bridge session, each running or crashed factory actor and the newest `--include-suspended` suspended actors get one thread. The actor of a bridge session (`t3-ate-<uuid>`, then the number of the turn) gets no second one. A thread that the user deleted does not come back.
+- **Transcripts** (`--live-history-sync`, default `true`): a thread without a message of its own gets the new messages of its actor. When Factory v2 deleted the actor, the thread gets the committed transcript, and a failed try is repeated.
 - **Titles** (`--sync-titles`, default `true`): a managed title shows the actor's state (🟢 running, ⏸ suspended, 🔴 crashed, ⚫ deleted) and its session name. A manual rename stays.
 - **Active and Settled** (`--sync-settled`, default `true`): a thread is active while its actor runs and after a crash. It is settled when the actor is `SUSPENDED`, `DELETING` or `DELETED`. A manual settle or unsettle stays until the actor starts to run, crashes or enters one of the settled states.
 - **Missing actors:** a thread becomes `DELETED` only when the bridge answers `not_found` for its actor. While an atespace does not answer, its threads stay as they are.
 - **Failures:** the log gets one line when a call starts to fail and one when it did not fail for 5 minutes. A failed import waits 30 seconds, then twice as long after each failure, up to 5 minutes.
+
+If each import fails with `session_resume_unsupported`, enable the provider instance (`acpRegistry_ate`) in the T3 Code settings. T3 Code does not start a disabled instance, so it does not learn that `t3-ate-acp` can load and resume sessions.
 
 The daemon keeps the last applied state of each thread in `~/.local/state/t3-ate-sync/<instance-id>/<project-id>.json` (`$XDG_STATE_HOME` replaces `~/.local/state`). Only one process can use the file, so stop the daemon before a one-shot run for the same project. To import the deleted threads again, stop the daemon, delete the file and start the daemon. A damaged file moves to `<project-id>.json.damaged`, with the same effect. The protocol and its model are in [`syncer/specs`](syncer/specs/README.md).
 
@@ -167,4 +172,4 @@ The daemon keeps the last applied state of each thread in `~/.local/state/t3-ate
 
 A change restarts the bridge: the `checksum/config` pod annotation covers the config.
 
-`--auth-mode` selects the authentication of the HTTP API: `none` for the Unix socket, `bearer` with `--auth-token-file`, or `header` behind a trusted reverse proxy with `--auth-user-header` and `--auth-groups-header`. In `header` mode, the signed-in user is the operator of each `/steer` and `/decide`. `t3-ate-acp` sends its token from `--token-file` or `--token-cmd`.
+`--auth-mode` selects the authentication of the HTTP API: `none` for the Unix socket, `bearer` with `--auth-token-file`, or `header` behind a trusted reverse proxy with `--auth-user-header` and `--auth-groups-header`. In `header` mode, the signed-in user is the operator of each `/steer` and `/decide`. In the other modes the caller has no name, and the operator is `jomcgi` unless the request names another one. The workflow must list the operator. `t3-ate-acp` sends its token from `--token-file` or `--token-cmd`.

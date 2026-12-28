@@ -884,9 +884,10 @@ func (s *Store) PendingDemandByPool(ctx context.Context) (map[PoolKey]int64, err
 	return out, rows.Err()
 }
 
-// ActiveGrantSummary is the compact active/reserved grant record used by
-// SweepOrphanActors to verify live actor ownership without reading Substrate Postgres.
-type ActiveGrantSummary struct {
+// GrantSummary is the compact grant record used by SweepOrphanActors to
+// verify live actor ownership without reading Substrate Postgres, and by
+// t3-ate-bridge to find the turn of an actor.
+type GrantSummary struct {
 	TurnID     string `json:"turn_id"`
 	Atespace   string `json:"atespace"`
 	ActorName  string `json:"actor_name"`
@@ -895,8 +896,10 @@ type ActiveGrantSummary struct {
 	State      string `json:"state"`
 }
 
-// ListActiveGrants returns unexpired, unrevoked reserved/active grants for atespace.
-func (s *Store) ListActiveGrants(ctx context.Context, atespace string) ([]ActiveGrantSummary, error) {
+// ListGrants returns the unexpired, unrevoked reserved/active grants of
+// atespace. With an actorName it returns the grant of that actor in any state,
+// because the actor of a committed turn can be deleted already.
+func (s *Store) ListGrants(ctx context.Context, atespace, actorName string) ([]GrantSummary, error) {
 	atespace = strings.TrimSpace(atespace)
 	if atespace == "" {
 		return nil, fmt.Errorf("%w: atespace is required", ErrInvalidInput)
@@ -905,18 +908,20 @@ func (s *Store) ListActiveGrants(ctx context.Context, atespace string) ([]Active
 		SELECT turn_id, atespace, actor_name, COALESCE(actor_uid, ''), generation, state
 		FROM factory_v2.turn_grant
 		WHERE atespace = $1
-		  AND state IN ('reserved', 'active')
-		  AND revoked_at IS NULL
-		  AND expires_at > now()
+		  AND (actor_name = $2
+		       OR ($2 = ''
+		           AND state IN ('reserved', 'active')
+		           AND revoked_at IS NULL
+		           AND expires_at > now()))
 		ORDER BY created_at DESC
-		LIMIT 500`, atespace)
+		LIMIT 500`, atespace, strings.TrimSpace(actorName))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := make([]ActiveGrantSummary, 0)
+	out := make([]GrantSummary, 0)
 	for rows.Next() {
-		var g ActiveGrantSummary
+		var g GrantSummary
 		if err := rows.Scan(&g.TurnID, &g.Atespace, &g.ActorName, &g.ActorUID, &g.Generation, &g.State); err != nil {
 			return nil, err
 		}

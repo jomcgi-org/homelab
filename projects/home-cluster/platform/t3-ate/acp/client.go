@@ -44,6 +44,8 @@ type BridgeClient interface {
 	DeleteThread(ctx context.Context, sessionID string, force bool) (*protocol.ActionResponse, error)
 	ListActors(ctx context.Context, atespaceFilter string) (*protocol.ActorsResponse, error)
 	GetActor(ctx context.Context, atespace, name string) (*protocol.ActorDetailResponse, error)
+	GetActorHistory(ctx context.Context, atespace, name string) (*protocol.HistoryResponse, error)
+	WatchActor(ctx context.Context, atespace, name string, onEvent func(protocol.TurnEvent) error) error
 	SuspendActor(ctx context.Context, atespace, name, mode string) (*protocol.ActionResponse, error)
 	RevertActor(ctx context.Context, atespace, name string) (*protocol.ActionResponse, error)
 }
@@ -551,23 +553,39 @@ func (c *HTTPClient) ListActors(ctx context.Context, atespaceFilter string) (*pr
 // GetActor fetches full actor metadata and egress policy via GET /v1/actors/{atespace}/{name}.
 func (c *HTTPClient) GetActor(ctx context.Context, atespace, name string) (*protocol.ActorDetailResponse, error) {
 	var out protocol.ActorDetailResponse
-	path := "/v1/actors/" + url.PathEscape(atespace) + "/" + url.PathEscape(name)
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, actorPath(atespace, name), nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
+func actorPath(atespace, name string) string {
+	return "/v1/actors/" + url.PathEscape(atespace) + "/" + url.PathEscape(name)
+}
+
+// GetActorHistory fetches the messages of an actor's turn via GET /v1/actors/{atespace}/{name}/history.
+func (c *HTTPClient) GetActorHistory(ctx context.Context, atespace, name string) (*protocol.HistoryResponse, error) {
+	var out protocol.HistoryResponse
+	if err := c.doJSON(ctx, http.MethodGet, actorPath(atespace, name)+"/history", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// WatchActor streams the turn of an actor from GET /v1/actors/{atespace}/{name}/watch.
+func (c *HTTPClient) WatchActor(ctx context.Context, atespace, name string, onEvent func(protocol.TurnEvent) error) error {
+	return c.stream(ctx, http.MethodGet, actorPath(atespace, name)+"/watch", nil, onEvent)
+}
+
 // SuspendActor suspends an actor via POST /v1/actors/{atespace}/{name}/suspend.
 func (c *HTTPClient) SuspendActor(ctx context.Context, atespace, name, mode string) (*protocol.ActionResponse, error) {
-	return c.suspend(ctx, "/v1/actors/"+url.PathEscape(atespace)+"/"+url.PathEscape(name)+"/suspend", mode)
+	return c.suspend(ctx, actorPath(atespace, name)+"/suspend", mode)
 }
 
 // RevertActor reverts a crashed actor via POST /v1/actors/{atespace}/{name}/revert.
 func (c *HTTPClient) RevertActor(ctx context.Context, atespace, name string) (*protocol.ActionResponse, error) {
 	var out protocol.ActionResponse
-	path := "/v1/actors/" + url.PathEscape(atespace) + "/" + url.PathEscape(name) + "/revert"
-	if err := c.doJSON(ctx, http.MethodPost, path, nil, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, actorPath(atespace, name)+"/revert", nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

@@ -71,6 +71,8 @@ type Syncer struct {
 	metaCache          map[string]SessionMetadata
 	enrichedLinks      map[string]struct{}
 	lastSyncedMsgCount map[string]int
+	turnIDs            map[string]string                // of the actors in the last list, by <atespace>/<name>
+	lastHistory        map[string]protocol.ActorSummary // gone actors whose thread lacks the transcript, by thread
 }
 
 // New creates a Syncer.
@@ -101,6 +103,7 @@ func New(cfg Config) (*Syncer, error) {
 		metaCache:          make(map[string]SessionMetadata),
 		enrichedLinks:      make(map[string]struct{}),
 		lastSyncedMsgCount: make(map[string]int),
+		lastHistory:        make(map[string]protocol.ActorSummary),
 	}, nil
 }
 
@@ -249,8 +252,24 @@ func (s *Syncer) saveState(stats *SyncStats) {
 	s.check(stats, "save state", s.state.save())
 }
 
+// transcriptID names what the agent of an actor writes to: its Factory v2 turn
+// or its session. It is empty for an actor without a transcript.
+func transcriptID(actor protocol.ActorSummary) string {
+	if id := strings.TrimSpace(actor.TurnID); id != "" {
+		return id
+	}
+	return strings.TrimSpace(actor.SessionID)
+}
+
+func (s *Syncer) readHistory(ctx context.Context, actor protocol.ActorSummary) (*protocol.HistoryResponse, error) {
+	if strings.TrimSpace(actor.TurnID) != "" {
+		return s.cfg.Bridge.GetActorHistory(ctx, actor.Atespace, actor.Name)
+	}
+	return s.cfg.Bridge.GetHistory(ctx, strings.TrimSpace(actor.SessionID))
+}
+
 func (s *Syncer) resolveSessionMetadata(ctx context.Context, actor protocol.ActorSummary) (SessionMetadata, int) {
-	sid := strings.TrimSpace(actor.SessionID)
+	sid := transcriptID(actor)
 	if sid != "" {
 		s.mu.Lock()
 		cached, ok := s.metaCache[sid]
@@ -262,7 +281,7 @@ func (s *Syncer) resolveSessionMetadata(ctx context.Context, actor protocol.Acto
 
 	var msgs []protocol.HistoryMessage
 	if sid != "" {
-		hist, err := s.cfg.Bridge.GetHistory(ctx, sid)
+		hist, err := s.readHistory(ctx, actor)
 		if err == nil && hist != nil {
 			msgs = hist.Messages
 		}
@@ -434,6 +453,17 @@ func (s *Syncer) reconcileExistingThreads(
 		if s.cfg.LiveHistorySync && exists && th.LatestRunID == nil && (acp.IsActiveActorState(desiredState) || stateChanged) {
 			s.refreshLiveThreadHistory(ctx, th, atespace, actorName, actor, stats)
 		}
+		// Factory v2 commits a transcript when the turn ends and deletes the actor
+		// soon after, so the thread gets it from an actor that is gone.
+		if s.cfg.LiveHistorySync && !exists && th.LatestRunID == nil {
+			if !wasGone && actor.TurnID != "" {
+				s.lastHistory[th.ID] = actor
+			}
+			if last, ok := s.lastHistory[th.ID]; ok && !s.postponed("live-sync "+th.ID) &&
+				s.refreshLiveThreadHistory(ctx, th, atespace, actorName, last, stats) {
+				delete(s.lastHistory, th.ID)
+			}
+		}
 	}
 	return incomplete, nil
 }
@@ -480,6 +510,8 @@ func (s *Syncer) applyState(ctx context.Context, mgr T3ThreadManager, th ThreadS
 	s.remember(session, state, stats)
 }
 
+// refreshLiveThreadHistory adds the new messages of an actor to its thread. It
+// returns false if a later try can add more.
 func (s *Syncer) refreshLiveThreadHistory(
 	ctx context.Context,
 	th ThreadShell,
@@ -487,27 +519,30 @@ func (s *Syncer) refreshLiveThreadHistory(
 	actorName string,
 	actor protocol.ActorSummary,
 	stats *SyncStats,
-) {
-	sid := strings.TrimSpace(actor.SessionID)
+) bool {
+	sid := transcriptID(actor)
 	call := "live-sync " + th.ID
 	// The refresh after the actor stopped does not wait, because no later pass repeats it.
 	if sid == "" || acp.IsActiveActorState(actor.State) && s.postponed(call) {
-		return
+		return false
 	}
-	hist, err := s.cfg.Bridge.GetHistory(ctx, sid)
+	hist, err := s.readHistory(ctx, actor)
 	if err != nil || hist == nil {
-		return
+		if actor.State == acp.ActorStateDeleted {
+			s.delay(call)
+		}
+		return false
 	}
 	msgCount := len(hist.Messages)
 	if msgCount == 0 {
-		return
+		return true
 	}
 
 	s.mu.Lock()
 	prevCount, seen := s.lastSyncedMsgCount[th.ID]
 	s.mu.Unlock()
 	if seen && msgCount <= prevCount {
-		return
+		return true
 	}
 
 	res, err := s.cfg.Importer.ImportSession(ctx, ImportSessionInput{
@@ -517,7 +552,7 @@ func (s *Syncer) refreshLiveThreadHistory(
 		Refresh:    true,
 	})
 	if !s.check(stats, call, err) {
-		return
+		return false
 	}
 
 	s.mu.Lock()
@@ -529,6 +564,7 @@ func (s *Syncer) refreshLiveThreadHistory(
 		stats.MessagesAppended += res.AppendedCount
 		fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: live-synced +%d messages -> thread %s (%s/%s)\n", res.AppendedCount, th.ID, atespace, actorName)
 	}
+	return true
 }
 
 func (s *Syncer) enrichThread(
@@ -699,15 +735,27 @@ func (s *Syncer) readBridge(ctx context.Context, stats *SyncStats) (*bridgeView,
 	}
 	view.actors = slices.Clone(resp.Actors)
 	acp.SortActorsForSessionList(view.actors)
-	for _, a := range view.actors {
-		view.byRef[a.Atespace+"/"+a.Name] = a
+	turnIDs := make(map[string]string)
+	for i := range view.actors {
+		a := &view.actors[i]
+		ref := a.Atespace + "/" + a.Name
+		// The list names active turns only, and the actor outlives its turn for a while.
+		if a.TurnID == "" {
+			a.TurnID = s.turnIDs[ref]
+		}
+		if a.TurnID != "" {
+			turnIDs[ref] = a.TurnID
+		}
+		view.byRef[ref] = *a
 	}
+	s.turnIDs = turnIDs
 	return view, nil
 }
 
 // findActor returns the actor behind a thread, or exists = false for an actor
-// that is gone. known is false when the bridge cannot tell. wasGone says that
-// the bridge answered not_found in an earlier pass.
+// that is gone. The summary of a gone actor names at most its turn. known is
+// false when the bridge cannot tell. wasGone says that the bridge called the
+// actor gone in an earlier pass.
 func (s *Syncer) findActor(ctx context.Context, view *bridgeView, atespace, name string, wasGone bool, stats *SyncStats) (actor protocol.ActorSummary, exists, known bool) {
 	if a, ok := view.byRef[atespace+"/"+name]; ok {
 		return a, true, true
@@ -720,7 +768,8 @@ func (s *Syncer) findActor(ctx context.Context, view *bridgeView, atespace, name
 	}
 	detail, err := s.cfg.Bridge.GetActor(ctx, atespace, name)
 	if err == nil {
-		return detail.ActorSummary, true, true
+		// The bridge still describes the actor of a Factory v2 turn after it is gone.
+		return detail.ActorSummary, detail.State != acp.ActorStateDeleted, true
 	}
 	var bridgeErr *acp.BridgeError
 	if errors.As(err, &bridgeErr) && bridgeErr.Code == "not_found" {
@@ -774,7 +823,8 @@ func (s *Syncer) collectCandidates(view *bridgeView) []syncCandidate {
 			continue
 		}
 		// A session of the bridge has one thread at most, under its own session ID.
-		if a.OwnedByBridge || strings.HasPrefix(a.Name, bridgeActor) {
+		// A fork seed runs no turn.
+		if protocol.IsSeedActor(a.Name) || a.OwnedByBridge || strings.HasPrefix(a.Name, bridgeActor) {
 			continue
 		}
 

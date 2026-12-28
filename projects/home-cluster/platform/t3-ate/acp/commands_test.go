@@ -444,10 +444,10 @@ func TestWorkflowUpdatesNameRevisionAndHead(t *testing.T) {
 				session := h.newSession()
 				says := "- **Revision:** `4` *(the next update needs `rev=4`)*"
 				wantSteer := protocol.WorkflowSteerRequest{
-					WorkflowID: "wi/1", Operator: "joe", ExpectedRevision: tc.revision, ExpectedHeadSHA: tc.head, Action: "steer", Message: tc.message,
+					WorkflowID: "wi/1", Operator: "jomcgi", ExpectedRevision: tc.revision, ExpectedHeadSHA: tc.head, Action: "steer", Message: tc.message,
 				}
 				wantDecide := protocol.WorkflowDecideRequest{
-					WorkflowID: "wi/1", Operator: "joe", ExpectedRevision: tc.revision, ExpectedHeadSHA: tc.head, Decision: tc.decision, Reason: tc.reason,
+					WorkflowID: "wi/1", Operator: "jomcgi", ExpectedRevision: tc.revision, ExpectedHeadSHA: tc.head, Decision: tc.decision, Reason: tc.reason,
 				}
 				if tc.message == "" {
 					says, wantSteer, wantDecide = "Usage: `/", protocol.WorkflowSteerRequest{}, protocol.WorkflowDecideRequest{}

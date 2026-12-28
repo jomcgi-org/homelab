@@ -51,12 +51,43 @@ type GrantReceipt struct {
 	Status    string `json:"status,omitempty"`
 }
 
-// ArtifactsClient abstracts factory-artifacts's grant and live SSE stream APIs.
+// GrantRef names the turn of one actor.
+type GrantRef struct {
+	TurnID    string `json:"turn_id"`
+	ActorName string `json:"actor_name"`
+	State     string `json:"state"`
+}
+
+// TurnStatus is the part of a grant and its commit that a reader of a turn needs.
+type TurnStatus struct {
+	Grant struct {
+		TurnID     string `json:"turn_id"`
+		WorkflowID string `json:"workflow_id"`
+		Role       string `json:"role"`
+		State      string `json:"state"`
+		Assignment struct {
+			Prompt      string `json:"prompt"`
+			Interactive bool   `json:"interactive"`
+		} `json:"assignment"`
+		ExpiresAt time.Time  `json:"expires_at"`
+		RevokedAt *time.Time `json:"revoked_at"`
+	} `json:"grant"`
+	Committed bool   `json:"committed"`
+	Outcome   string `json:"outcome"`
+}
+
+// ArtifactsClient abstracts factory-artifacts's grant, input, blob and live SSE stream APIs.
 type ArtifactsClient interface {
 	ReserveGrant(ctx context.Context, req ReserveGrantRequest) (*GrantReceipt, error)
 	ActivateGrant(ctx context.Context, turnID, actorName, actorUID string) error
 	RevokeGrant(ctx context.Context, turnID, reason string) error
 	StreamTurn(ctx context.Context, turnID string, lastEventID int64, onEvent func(protocol.TurnEvent) error) error
+	// ListGrants returns the active grants of an atespace, or with an actorName
+	// the grant of that actor in any state.
+	ListGrants(ctx context.Context, atespace, actorName string) ([]GrantRef, error)
+	GetTurn(ctx context.Context, turnID string) (*TurnStatus, error)
+	OpenInput(ctx context.Context, turnID, name string) (io.ReadCloser, error)
+	OpenBlob(ctx context.Context, turnID, name string) (io.ReadCloser, error)
 }
 
 // HTTPArtifactsClient calls factory-artifacts over HTTP with a projected SA token.
@@ -205,6 +236,78 @@ func (c *HTTPArtifactsClient) RevokeGrant(ctx context.Context, turnID, reason st
 		return mapArtifactsStatus(resp.StatusCode, resp.Body)
 	}
 	return nil
+}
+
+// ListGrants calls GET /internal/v1/grants.
+func (c *HTTPArtifactsClient) ListGrants(ctx context.Context, atespace, actorName string) ([]GrantRef, error) {
+	query := url.Values{"atespace": {atespace}}
+	if actorName != "" {
+		query.Set("actor_name", actorName)
+	}
+	var out struct {
+		Grants []GrantRef `json:"grants"`
+	}
+	if err := c.getJSON(ctx, "/internal/v1/grants?"+query.Encode(), &out); err != nil {
+		return nil, err
+	}
+	return out.Grants, nil
+}
+
+// GetTurn calls GET /internal/v1/grants/{turn_id}.
+func (c *HTTPArtifactsClient) GetTurn(ctx context.Context, turnID string) (*TurnStatus, error) {
+	var out TurnStatus
+	if err := c.getJSON(ctx, "/internal/v1/grants/"+url.PathEscape(turnID), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// OpenInput calls GET /internal/v1/grants/{turn_id}/inputs/{name}.
+func (c *HTTPArtifactsClient) OpenInput(ctx context.Context, turnID, name string) (io.ReadCloser, error) {
+	return c.get(ctx, "/internal/v1/grants/"+url.PathEscape(turnID)+"/inputs/"+url.PathEscape(name))
+}
+
+// OpenBlob calls GET /internal/v1/turns/{turn_id}/blobs/{name}.
+func (c *HTTPArtifactsClient) OpenBlob(ctx context.Context, turnID, name string) (io.ReadCloser, error) {
+	return c.get(ctx, "/internal/v1/turns/"+url.PathEscape(turnID)+"/blobs/"+url.PathEscape(name))
+}
+
+func (c *HTTPArtifactsClient) getJSON(ctx context.Context, path string, out any) error {
+	body, err := c.get(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	if err := json.NewDecoder(body).Decode(out); err != nil {
+		return fmt.Errorf("bridge: decode artifacts reply: %w", err)
+	}
+	return nil
+}
+
+func (c *HTTPArtifactsClient) get(ctx context.Context, path string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.applyAuth(req); err != nil {
+		return nil, err
+	}
+	hc := c.ControlHTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%w: read artifacts: %v", ErrUnavailable, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		return nil, mapArtifactsStatus(resp.StatusCode, resp.Body)
+	}
+	return resp.Body, nil
 }
 
 // artifactsSSEEvent matches projects/factory/v2/artifacts/sse.Event.
@@ -369,6 +472,8 @@ func translateArtifactsEvent(src artifactsSSEEvent) protocol.TurnEvent {
 					ev.ToolOutput = out
 				}
 			}
+		} else if src.Text != "" {
+			ev.ToolOutput = src.Text // turn-agent sends its summary of the output as text
 		}
 	case protocol.EventUsage:
 		if len(src.Payload) > 0 {

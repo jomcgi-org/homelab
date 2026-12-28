@@ -688,13 +688,14 @@ func (r *DirectATETurnRunner) CancelTurn(ctx context.Context, _ *ThreadRecord, _
 // authorized direct-ATE agent registry, factory-artifacts SSE, Agent Substrate
 // control API, and Factory v2 Temporal server.
 type Service struct {
-	cfg      Config
-	agents   map[string]protocol.AgentDescriptor
-	threads  ThreadStore
-	runner   TurnRunner
-	ate      AteController
-	temporal TemporalController
-	logger   *slog.Logger
+	cfg       Config
+	agents    map[string]protocol.AgentDescriptor
+	threads   ThreadStore
+	runner    TurnRunner
+	artifacts ArtifactsClient // nil if the runner has none
+	ate       AteController
+	temporal  TemporalController
+	logger    *slog.Logger
 
 	mu          sync.Mutex
 	activeTasks map[string]string             // sessionID -> active turnID
@@ -733,6 +734,11 @@ func NewService(
 	monCopy := make([]string, len(cfg.MonitorAtespaces))
 	copy(monCopy, cfg.MonitorAtespaces)
 
+	var artifacts ArtifactsClient
+	if direct, ok := runner.(*DirectATETurnRunner); ok {
+		artifacts = direct.Artifacts
+	}
+
 	return &Service{
 		cfg: Config{
 			DefaultAgentID:    cfg.DefaultAgentID,
@@ -743,6 +749,7 @@ func NewService(
 		agents:      agentMap,
 		threads:     threads,
 		runner:      runner,
+		artifacts:   artifacts,
 		ate:         ateCtl,
 		temporal:    temporalCtl,
 		logger:      logger,
@@ -1135,9 +1142,11 @@ func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protoc
 			atespaceErrors[ns] = sanitizeClientError(err)
 			continue
 		}
+		first := len(actors)
 		for _, a := range listed {
 			actors = append(actors, summarizeActor(a, threads))
 		}
+		s.addTurns(ctx, ns, actors[first:])
 	}
 
 	resp := protocol.ActorsResponse{Actors: actors}
@@ -1160,7 +1169,8 @@ func summarizeActor(actor protocol.ActorInfo, threads []*ThreadRecord) protocol.
 	return sum
 }
 
-// GetActorDetail fetches full actor metadata and egress policy for one actor.
+// GetActorDetail fetches full actor metadata and egress policy for one actor,
+// and names its Factory v2 turn. The actor of a turn can be gone.
 func (s *Service) GetActorDetail(ctx context.Context, atespace, name string) (protocol.ActorDetailResponse, error) {
 	if s.ate == nil {
 		return protocol.ActorDetailResponse{}, ErrAteUnavailable
@@ -1172,6 +1182,9 @@ func (s *Service) GetActorDetail(ctx context.Context, atespace, name string) (pr
 		return protocol.ActorDetailResponse{}, fmt.Errorf("%w: atespace %s", ErrAgentNotAllowed, atespace)
 	}
 	info, err := s.ate.GetActor(ctx, atespace, name)
+	if isNotFound(err) {
+		return s.deletedActor(ctx, atespace, name, err)
+	}
 	if err != nil {
 		return protocol.ActorDetailResponse{}, err
 	}
@@ -1184,10 +1197,20 @@ func (s *Service) GetActorDetail(ctx context.Context, atespace, name string) (pr
 			Error:     sanitizeClientError(epErr),
 		}
 	}
-	return protocol.ActorDetailResponse{
+	out := protocol.ActorDetailResponse{
 		ActorSummary: summarizeActor(*info, threads),
 		EgressPolicy: ep,
-	}, nil
+	}
+	if !out.OwnedByBridge {
+		turn, err := s.findTurn(ctx, atespace, name)
+		switch {
+		case err == nil:
+			addTurn(&out.ActorSummary, turn)
+		case !isNotFound(err):
+			s.logger.Warn("read turn of actor failed", "atespace", atespace, "actor", name, "error", err)
+		}
+	}
+	return out, nil
 }
 
 // SuspendActorByRef suspends an authorized atespace actor directly.
@@ -1274,12 +1297,16 @@ func (s *Service) DecideWorkflow(ctx context.Context, req protocol.WorkflowDecid
 }
 
 // operator is the name on a workflow update. The factory authorizes the update
-// by this name, so a signed-in user cannot give another one.
+// by this name, so a signed-in user cannot give another one. A caller on the
+// Unix socket or with the shared token has no name of its own.
 func operator(ctx context.Context, requested string) string {
 	if p, _ := PrincipalFromContext(ctx); p.Subject != "" {
 		return p.Subject
 	}
-	return requested
+	if requested = strings.TrimSpace(requested); requested != "" {
+		return requested
+	}
+	return protocol.DefaultOperator
 }
 
 // getAllowedSession validates sessionID, loads the thread record, and enforces

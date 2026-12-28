@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/ate"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
 )
 
@@ -24,6 +26,11 @@ type fakeArtifacts struct {
 	revoked   []string
 	events    []protocol.TurnEvent
 	streamFn  func(ctx context.Context, turnID string, onEvent func(protocol.TurnEvent) error) error
+
+	mu      sync.Mutex
+	turns   map[string]*TurnStatus // by <atespace>/<actor>
+	files   map[string]string      // inputs and blobs, by <turn>/<name>
+	readErr error                  // of ListGrants
 }
 
 func (f *fakeArtifacts) ReserveGrant(_ context.Context, req ReserveGrantRequest) (*GrantReceipt, error) {
@@ -65,6 +72,7 @@ func (f *fakeArtifacts) StreamTurn(ctx context.Context, turnID string, _ int64, 
 
 type fakeAte struct {
 	actors       map[string][]protocol.ActorInfo
+	gone         []string // <atespace>/<name>
 	created      []string
 	egressRules  [][]protocol.ActorEgressRuleSpec
 	resumed      []string
@@ -102,6 +110,9 @@ func (f *fakeAte) DeleteActor(_ context.Context, atespace, name, uid string) err
 }
 
 func (f *fakeAte) GetActor(_ context.Context, atespace, name string) (*protocol.ActorInfo, error) {
+	if slices.Contains(f.gone, atespace+"/"+name) {
+		return nil, ate.ErrNotFound
+	}
 	for _, a := range f.actors[atespace] {
 		if a.Name == name {
 			cp := a
@@ -497,19 +508,25 @@ func TestHTTPTemporalAttachSteerAndDecide(t *testing.T) {
 	}
 }
 
-// The factory accepts a steer or a decision by its operator name.
+// The factory accepts a steer or a decision by its operator name. A caller
+// without a name of its own is the operator that the live workflows authorize.
 func TestSignedInUserIsTheOperator(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(token, []byte("shared"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		mode string
-		want string
+		mode      string
+		requested string
+		want      string
 	}{
-		{AuthModeHeader, "mallory"},
-		{AuthModeBearer, "joe"},
-		{AuthModeNone, "joe"},
+		{AuthModeHeader, "", "mallory"},
+		{AuthModeHeader, "jomcgi", "mallory"},
+		{AuthModeBearer, "", "jomcgi"},
+		{AuthModeBearer, "joe", "joe"},
+		{AuthModeNone, "", "jomcgi"},
+		{AuthModeNone, " ", "jomcgi"},
+		{AuthModeNone, "joe", "joe"},
 	} {
 		temporal := &fakeTemporal{}
 		svc, err := NewService(testConfig(), nil, &DirectATETurnRunner{}, nil, temporal, nil)
@@ -522,8 +539,8 @@ func TestSignedInUserIsTheOperator(t *testing.T) {
 		}
 		handler := HandlerWithAuth(svc, auth)
 		for path, body := range map[string]string{
-			"/v1/workflows/steer":  `{"workflowId":"wi/a","operator":"joe","idempotencyKey":"k","action":"stop"}`,
-			"/v1/workflows/decide": `{"workflowId":"wi/a","operator":"joe","idempotencyKey":"k","decision":"approve"}`,
+			"/v1/workflows/steer":  `{"workflowId":"wi/a","operator":"` + tc.requested + `","idempotencyKey":"k","action":"stop"}`,
+			"/v1/workflows/decide": `{"workflowId":"wi/a","operator":"` + tc.requested + `","idempotencyKey":"k","decision":"approve"}`,
 		} {
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 			req.Header.Set("X-User", "mallory")
@@ -535,7 +552,7 @@ func TestSignedInUserIsTheOperator(t *testing.T) {
 			}
 		}
 		if steer, decide := temporal.steers[0].Operator, temporal.decides[0].Operator; steer != tc.want || decide != tc.want {
-			t.Errorf("mode %s: steer by %q and decide by %q, want %q", tc.mode, steer, decide, tc.want)
+			t.Errorf("mode %s, operator %q: steer by %q and decide by %q, want %q", tc.mode, tc.requested, steer, decide, tc.want)
 		}
 	}
 }

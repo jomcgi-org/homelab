@@ -323,6 +323,19 @@ func (m *mockBridge) GetActor(ctx context.Context, atespace, name string) (*prot
 	}, nil
 }
 
+func (m *mockBridge) GetActorHistory(_ context.Context, atespace, name string) (*protocol.HistoryResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if h, ok := m.histories[atespace+"/"+name]; ok {
+		return h, nil
+	}
+	return nil, &BridgeError{StatusCode: http.StatusServiceUnavailable, Code: "unavailable", Message: "no answer"}
+}
+
+func (m *mockBridge) WatchActor(ctx context.Context, atespace, name string, onEvent func(protocol.TurnEvent) error) error {
+	return m.WatchThread(ctx, atespace+"/"+name, onEvent)
+}
+
 func (m *mockBridge) SuspendActor(ctx context.Context, atespace, name, mode string) (*protocol.ActionResponse, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
