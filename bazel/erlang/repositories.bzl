@@ -84,8 +84,8 @@ def _erlang_impl(_ctx):
     )
     http_archive(
         name = "protoc_linux_x86_64",
-        urls = ["https://github.com/protocolbuffers/protobuf/releases/download/v35.1/protoc-35.1-linux-x86_64.zip"],
-        sha256 = "6930ebf62bd4ea607b98fff052596c6ee564b9835b4ce172c75a3f53ae9d91b7",
+        urls = ["https://github.com/protocolbuffers/protobuf/releases/download/v37.1/protoc-37.1-linux-x86_64.zip"],
+        sha256 = "46f17ec11a31c78aee697c1e588924b8a3c85d72ffbd10690f6b617a331e4bd8",
         build_file_content = _PROTOC_BUILD,
     )
     for name, version, sha in _HEX_DEPS:
