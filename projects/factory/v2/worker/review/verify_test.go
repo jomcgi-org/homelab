@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"go.temporal.io/sdk/testsuite"
 
@@ -560,5 +562,74 @@ func TestQuotaRefused(t *testing.T) {
 				t.Errorf("QuotaRefused(%v) = %t, want %t", err, !tc.want, tc.want)
 			}
 		})
+	}
+}
+
+// Medium findings advise on a verified maintainer PR and block on each other PR
+// (HOME-3488).
+func TestVerifiedMaintainerVerdict(t *testing.T) {
+	finding := func(severity string) review.Finding {
+		return review.Finding{ID: "a.go:" + severity, Severity: severity, Path: "a.go", Line: 4, Title: severity + " title", Detail: severity + " detail"}
+	}
+	low, medium, high, critical := finding(review.SeverityLow), finding(review.SeverityMedium), finding(review.SeverityHigh), finding(review.SeverityCritical)
+	for name, tc := range map[string]struct {
+		in       review.VerdictInput
+		want     string
+		blocking int
+		advises  []string // in this order
+	}{
+		"medium and low advise":        {review.VerdictInput{VerifiedMaintainer: true, Findings: []review.Finding{low, medium}, RequiredChecksGreen: true}, review.VerdictApproved, 0, []string{"[medium]", "[low]"}},
+		"high blocks":                  {review.VerdictInput{VerifiedMaintainer: true, Findings: []review.Finding{medium, high}, RequiredChecksGreen: true}, review.VerdictChangesRequested, 1, nil},
+		"critical blocks":              {review.VerdictInput{VerifiedMaintainer: true, Findings: []review.Finding{critical}, RequiredChecksGreen: true}, review.VerdictChangesRequested, 1, nil},
+		"medium blocks other PRs":      {review.VerdictInput{Findings: []review.Finding{low, medium}, RequiredChecksGreen: true}, review.VerdictChangesRequested, 1, nil},
+		"low advises other PRs":        {review.VerdictInput{Findings: []review.Finding{low}, RequiredChecksGreen: true}, review.VerdictApproved, 0, []string{"[low]"}},
+		"CI is pending":                {review.VerdictInput{VerifiedMaintainer: true, Findings: []review.Finding{medium}, PendingRequiredChecks: []string{"pr-checks"}}, review.VerdictWaitingCI, 0, nil},
+		"no Semgrep evidence":          {review.VerdictInput{VerifiedMaintainer: true, Semgrep: review.SemgrepStatus{Configured: true}, RequiredChecksGreen: true}, review.VerdictChangesRequested, 1, nil},
+		"a model violation":            {review.VerdictInput{VerifiedMaintainer: true, ModelViolations: []review.ModelVerifyReceipt{{Config: "a.cfg", Invariant: "I"}}, RequiredChecksGreen: true}, review.VerdictChangesRequested, 1, nil},
+		"another head in the group":    {review.VerdictInput{VerifiedMaintainer: true, MergeGroupActive: true, RequiredChecksGreen: true}, review.VerdictChangesRequested, 1, nil},
+		"a gate that nothing clears":   {review.VerdictInput{VerifiedMaintainer: true, Gate: review.GateEvalResult{Needed: true}, Findings: []review.Finding{medium}, RequiredChecksGreen: true}, review.VerdictWaitingHumanGate, 1, nil},
+		"a gate cleared by authorship": {review.VerdictInput{VerifiedMaintainer: true, Gate: review.GateEvalResult{Needed: true, Cleared: true, ClearedByAuthorship: true, AuthorshipReason: "why"}, Findings: []review.Finding{medium}, RequiredChecksGreen: true}, review.VerdictApproved, 0, []string{"why", "[medium]"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := review.ComputeVerdict(tc.in)
+			if v.Verdict != tc.want || (v.Conclusion == review.ConclusionSuccess) != (tc.want == review.VerdictApproved) || len(v.BlockingFindings) != tc.blocking {
+				t.Fatalf("got %+v, want %s with %d blocking", v, tc.want, tc.blocking)
+			}
+			if got := review.CheckVerdict(&review.CheckRun{Conclusion: v.Conclusion, Title: v.Title, Summary: v.Summary}); got != tc.want {
+				t.Errorf("read %s from the check, want %s", got, tc.want)
+			}
+			if strings.Contains(v.Summary, "### Advisory findings (non-blocking)") != (tc.advises != nil) {
+				t.Errorf("the summary is %q", v.Summary)
+			}
+			rest := v.Summary
+			for _, want := range tc.advises {
+				_, after, ok := strings.Cut(rest, want)
+				if !ok {
+					t.Fatalf("%q is missing or out of order in %q", want, v.Summary)
+				}
+				rest = after
+			}
+			if slices.Contains(tc.advises, "[medium]") && !strings.Contains(v.Summary, "- [medium] `a.go:medium` (`a.go:4`): medium title\n  medium detail") {
+				t.Errorf("the summary is %q", v.Summary)
+			}
+		})
+	}
+}
+
+// GitHub refuses a summary above 65,535 characters. The text of a finding cannot
+// hide the findings after it.
+func TestAdvisorySummaryIsBounded(t *testing.T) {
+	var findings []review.Finding
+	for i := range 100 {
+		findings = append(findings, review.Finding{
+			ID: fmt.Sprintf("a.go:%03d", i), Severity: review.SeverityMedium, Path: "a.go", Title: "title\n# b", Detail: "<!-- c\n" + strings.Repeat("é", 5000),
+		})
+	}
+	v := review.ComputeVerdict(review.VerdictInput{VerifiedMaintainer: true, Findings: findings, RequiredChecksGreen: true})
+	if len(v.Summary) > 50_000 || !utf8.ValidString(v.Summary) || !strings.Contains(v.Summary, "more advisory finding(s) not shown.") {
+		t.Errorf("the summary has %d bytes: %q", len(v.Summary), v.Summary[len(v.Summary)-200:])
+	}
+	if strings.Contains(v.Summary, "<!--") || strings.Contains(v.Summary, "\n# b") || !strings.Contains(v.Summary, "(`a.go`): title # b") {
+		t.Errorf("the summary is %q", v.Summary[:500])
 	}
 }

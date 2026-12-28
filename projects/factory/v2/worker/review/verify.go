@@ -418,6 +418,9 @@ type VerdictInput struct {
 	MergeGroupHeadMatch   bool
 	AuthorApproved        bool
 	AuthorApprovedReason  string
+	// VerifiedMaintainer says that the service verified the authorship of this
+	// exact head, and no hold applies. Medium findings then advise only.
+	VerifiedMaintainer bool
 }
 
 // VerdictResult is the authoritative review verdict computed by review-apply.
@@ -453,16 +456,18 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 
 	var blocking []Finding
 	var codeBlocking int
-	var gateFindings []Finding
+	var gateFindings, advisory []Finding
 	for _, f := range in.Findings {
 		if IsHumanGateFinding(f) {
 			f.Kind = KindHold
 			gateFindings = append(gateFindings, f)
 			continue
 		}
-		if f.IsBlocking() {
+		if f.IsBlocking() && (!in.VerifiedMaintainer || f.Severity != SeverityMedium) {
 			blocking = append(blocking, f)
 			codeBlocking++
+		} else {
+			advisory = append(advisory, f)
 		}
 	}
 
@@ -518,13 +523,7 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 		blocking = append(blocking, gateFindings...)
 	}
 
-	// Sort blocking findings deterministically by severity then ID.
-	slices.SortFunc(blocking, func(a, b Finding) int {
-		if sa, sb := severityRank(a.Severity), severityRank(b.Severity); sa != sb {
-			return sa - sb
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
+	slices.SortFunc(blocking, compareFindings)
 
 	switch {
 	case codeBlocking > 0 || (len(blocking) > 0 && !humanGatePending):
@@ -568,6 +567,10 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			title = "Human gate cleared by authorship"
 			summary = firstNonEmpty(in.Gate.AuthorshipReason, in.AuthorApprovedReason)
 		}
+		if len(advisory) > 0 {
+			slices.SortStableFunc(advisory, compareFindings)
+			summary += "\n\n" + formatAdvisorySummary(advisory)
+		}
 		return VerdictResult{
 			Verdict:    VerdictApproved,
 			Conclusion: ConclusionSuccess,
@@ -575,6 +578,14 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			Summary:    summary,
 		}
 	}
+}
+
+// compareFindings orders findings by severity, then by ID.
+func compareFindings(a, b Finding) int {
+	if sa, sb := severityRank(a.Severity), severityRank(b.Severity); sa != sb {
+		return sa - sb
+	}
+	return strings.Compare(a.ID, b.ID)
 }
 
 func severityRank(s string) int {
@@ -598,6 +609,51 @@ func formatBlockingSummary(blocking []Finding) string {
 		lines = append(lines, fmt.Sprintf("- [%s] `%s`: %s", f.Severity, f.ID, f.Title))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// Bounds of the advisory section. GitHub refuses the summary of a check above
+// 65,535 characters and a comment above 65,536.
+const (
+	maxAdvisoryBytes       = 40_000
+	maxAdvisoryLabelBytes  = 300
+	maxAdvisoryDetailBytes = 1500
+)
+
+// formatAdvisorySummary shows the findings that do not block a passing check.
+func formatAdvisorySummary(advisory []Finding) string {
+	var b strings.Builder
+	b.WriteString("### Advisory findings (non-blocking)\n")
+	for i, f := range advisory {
+		line := fmt.Sprintf("\n- [%s] `%s`", f.Severity, inlineText(f.ID, maxAdvisoryLabelBytes))
+		if f.Path != "" {
+			location := inlineText(f.Path, maxAdvisoryLabelBytes)
+			if f.Line > 0 {
+				location = fmt.Sprintf("%s:%d", location, f.Line)
+			}
+			line += fmt.Sprintf(" (`%s`)", location)
+		}
+		line += ": " + inlineText(f.Title, maxAdvisoryLabelBytes)
+		if detail := inlineText(f.Detail, maxAdvisoryDetailBytes); detail != "" {
+			line += "\n  " + detail
+		}
+		if b.Len()+len(line) > maxAdvisoryBytes {
+			fmt.Fprintf(&b, "\n- %d more advisory finding(s) not shown.", len(advisory)-i)
+			break
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
+// inlineText puts the text of a model on one line of at most limit bytes and an
+// ellipsis. It opens no HTML comment, which would hide the text after it or look
+// like a marker of the service.
+func inlineText(s string, limit int) string {
+	s = strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "<!--", "&lt;!--")
+	if len(s) <= limit {
+		return s
+	}
+	return strings.ToValidUTF8(s[:limit], "") + "..."
 }
 
 func sha256Hex(data []byte) string {

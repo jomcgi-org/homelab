@@ -165,7 +165,16 @@ func (a *ReviewApplyActivities) sharedHead(ctx context.Context, owner, repo stri
 
 // evalAuthorshipWaiver reads the evidence of the authorship of pr from GitHub and
 // evaluates it for the head of pr (FACT-11). It returns the reason of a waiver.
+// It reads nothing for a PR that the facts of pr already exclude, such as a PR of
+// a bot, a fork, a Renovate branch or a held PR.
 func (a *ReviewApplyActivities) evalAuthorshipWaiver(ctx context.Context, owner, repo string, pr *PullRequest, sharedHead bool) (bool, string, error) {
+	if pr.Draft || pr.Closed() || sharedHead ||
+		len(matchingGateLabels(a.Policy.HumanGateLabels, pr.Labels)) > 0 ||
+		!containsFold(a.Policy.HumanApprovers, pr.Author) ||
+		!strings.EqualFold(pr.HeadRepo, owner+"/"+repo) ||
+		pr.HeadRef == "" || pr.HeadSHA == "" || strings.HasPrefix(strings.ToLower(pr.HeadRef), "renovate/") {
+		return false, "", nil
+	}
 	commits, commitsErr := a.GitHubReader.ListPullRequestCommits(ctx, owner, repo, pr.Number, pr.HeadSHA)
 	refActivity, activityErr := a.GitHubReader.ListHeadRefActivity(ctx, owner, repo, pr.HeadRef)
 	renovateCfg, configErr := a.GitHubReader.GetFileContent(ctx, owner, repo, "renovate.json", pr.BaseRef)
@@ -194,6 +203,15 @@ func (a *ReviewApplyActivities) evalAuthorshipWaiver(ctx context.Context, owner,
 		HasGateLabel:   len(matchingGateLabels(a.Policy.HumanGateLabels, pr.Labels)) > 0,
 	})
 	return ok, reason, nil
+}
+
+// verifiedAuthor names the maintainer of pr for the prompt and the basis hash when
+// the authorship holds.
+func verifiedAuthor(pr *PullRequest, authorWaiver bool) string {
+	if !authorWaiver {
+		return ""
+	}
+	return pr.Author
 }
 
 // PrepareReview rereads authoritative GitHub PR state, computes FACT-9 base
@@ -320,31 +338,31 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		res.MergeGroupHeadSHA = strings.TrimSpace(in.MergeGroupHead)
 	}
 
-	// Evaluate FACT-11 human gates. The authorship costs three more reads, so
-	// read it only when it can skip the review or clear a gate.
-	gateIn := GateEvalInput{
-		Repository:    repoKey,
-		HeadSHA:       pr.HeadSHA,
-		ChangedPaths:  extractChangedPaths(files),
-		Labels:        pr.Labels,
-		WeakenedFiles: weakened,
-		SharedHead:    res.SharedHead,
-		Reviews:       reviews,
+	// The authorship can clear a gate, and it decides which rules the review
+	// follows (HOME-3488).
+	authorWaiver, authorWaiverReason, err := a.evalAuthorshipWaiver(ctx, in.Owner, in.Repo, pr, res.SharedHead)
+	if err != nil {
+		return PrepareReviewResult{}, err
 	}
-	gateRes := EvaluateHumanGates(a.Policy, gateIn)
-	if a.Policy.AuthorApprovedEnabled || authorshipCanClear(a.Policy, gateRes, pr.Author) {
-		gateIn.AuthorWaiver, gateIn.AuthorWaiverWho, err = a.evalAuthorshipWaiver(ctx, in.Owner, in.Repo, pr, res.SharedHead)
-		if err != nil {
-			return PrepareReviewResult{}, err
-		}
-		gateRes = EvaluateHumanGates(a.Policy, gateIn)
-	}
+
+	// Evaluate FACT-11 human gates.
+	gateRes := EvaluateHumanGates(a.Policy, GateEvalInput{
+		Repository:      repoKey,
+		HeadSHA:         pr.HeadSHA,
+		ChangedPaths:    extractChangedPaths(files),
+		Labels:          pr.Labels,
+		WeakenedFiles:   weakened,
+		SharedHead:      res.SharedHead,
+		Reviews:         reviews,
+		AuthorWaiver:    authorWaiver,
+		AuthorWaiverWho: authorWaiverReason,
+	})
 
 	// The authorship skips the model review only when the policy enables that, no
 	// hold needs an APPROVED review, and Semgrep is off or verified.
-	if a.Policy.AuthorApprovedEnabled && gateIn.AuthorWaiver && !gateRes.ReviewRequired && (a.Policy.Semgrep == nil || semgrepSt.Verified) {
+	if a.Policy.AuthorApprovedEnabled && authorWaiver && !gateRes.ReviewRequired && (a.Policy.Semgrep == nil || semgrepSt.Verified) {
 		res.AuthorApproved = true
-		res.AuthorApprovedReason = gateIn.AuthorWaiverWho
+		res.AuthorApprovedReason = authorWaiverReason
 	}
 	res.HumanGateNeeded = gateRes.Needed
 	res.HumanGatePaths = gateRes.Paths
@@ -370,6 +388,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		Model:                    resolvedModel,
 		RulesDigest:              res.RulesDigest,
 		MergeBaseInvariantDigest: res.InvariantBaseDigest,
+		VerifiedAuthor:           verifiedAuthor(pr, authorWaiver),
 	}, pr, files, trusted)
 
 	res.TargetFiles = compactTargetFiles(files)
@@ -524,6 +543,20 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 	rulesDigest := ComputeDigest(rulesMap)
 	trusted := filterTrustedComments(a.Policy, comments)
 
+	// Only a PR of a maintainer needs the read of the shared head.
+	author := ""
+	if containsFold(a.Policy.HumanApprovers, pr.Author) {
+		sharedHead, err := a.sharedHead(ctx, in.Owner, in.Repo, pr)
+		if err != nil {
+			return StageReviewInputsResult{}, err
+		}
+		authorWaiver, _, err := a.evalAuthorshipWaiver(ctx, in.Owner, in.Repo, pr, sharedHead)
+		if err != nil {
+			return StageReviewInputsResult{}, err
+		}
+		author = verifiedAuthor(pr, authorWaiver)
+	}
+
 	promptText := BuildReviewPrompt(PromptInput{
 		Repository:      repoKey,
 		BaseRef:         pr.BaseRef,
@@ -535,6 +568,7 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 		RulesExcerpts:   rulesExcerpts,
 		ChangedFiles:    files,
 		TrustedComments: trusted,
+		VerifiedAuthor:  author,
 	})
 	ref, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(promptText), "text/markdown; charset=utf-8")
 	if err != nil {
@@ -563,6 +597,7 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 			Model:                    in.ReviewerModel,
 			RulesDigest:              rulesDigest,
 			MergeBaseInvariantDigest: in.InvariantBaseDigest,
+			VerifiedAuthor:           author,
 		}, pr, files, trusted),
 		RulesDigest:     rulesDigest,
 		QuotaRetryAt:    a.quotaRetryAt(ctx, firstNonEmpty(in.ReviewerCLI, a.ReviewerCLI), firstNonEmpty(in.ReviewerAtespace, a.ReviewerAtespace)),
@@ -731,6 +766,16 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		return VerifyAndPublishResult{}, err
 	}
 
+	// The turn can take hours, so read the authorship of the head again. A push of
+	// another account or a hold since then gives another basis hash.
+	authorWaiver, authorWaiverReason := in.AuthorApproved, in.AuthorApprovedReason
+	if !in.AuthorApproved {
+		authorWaiver, authorWaiverReason, err = a.evalAuthorshipWaiver(ctx, in.Owner, in.Repo, pr, sharedHead)
+		if err != nil {
+			return VerifyAndPublishResult{}, err
+		}
+	}
+
 	// The PR can change after the reviewer read it. The check speaks about the
 	// PR as it is now.
 	if in.BasisHash != "" && !in.AuthorApproved && in.BasisHash != a.basisHash(BasisInput{
@@ -740,6 +785,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		Model:                    in.ReviewerModel,
 		RulesDigest:              in.RulesDigest,
 		MergeBaseInvariantDigest: in.InvariantBaseDigest,
+		VerifiedAuthor:           verifiedAuthor(pr, authorWaiver),
 	}, pr, files, filterTrustedComments(a.Policy, comments)) {
 		return superseded, nil
 	}
@@ -839,7 +885,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	semgrepSt := EvaluateSemgrep(a.Policy.Semgrep, pr.HeadSHA, checks, comments)
 	reqGreen, pendingChecks := EvaluateRequiredChecks(a.Policy.RequiredChecks, pr.HeadSHA, checks)
 
-	gateIn := GateEvalInput{
+	gateRes := EvaluateHumanGates(a.Policy, GateEvalInput{
 		Repository:      repoKey,
 		HeadSHA:         pr.HeadSHA,
 		ChangedPaths:    extractChangedPaths(files),
@@ -848,20 +894,9 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		SharedHead:      sharedHead,
 		GateFindings:    extractGateFindings(findings),
 		Reviews:         reviews,
-		AuthorWaiver:    in.AuthorApproved,
-		AuthorWaiverWho: in.AuthorApprovedReason,
-	}
-	gateRes := EvaluateHumanGates(a.Policy, gateIn)
-	// The model reviewed this PR, and only the authorship of the head read above
-	// can clear the gate without an APPROVED review. PrepareReview read it before
-	// the turn, which can take hours, so read it again.
-	if !in.AuthorApproved && authorshipCanClear(a.Policy, gateRes, pr.Author) {
-		gateIn.AuthorWaiver, gateIn.AuthorWaiverWho, err = a.evalAuthorshipWaiver(ctx, in.Owner, in.Repo, pr, sharedHead)
-		if err != nil {
-			return VerifyAndPublishResult{}, err
-		}
-		gateRes = EvaluateHumanGates(a.Policy, gateIn)
-	}
+		AuthorWaiver:    authorWaiver,
+		AuthorWaiverWho: authorWaiverReason,
+	})
 
 	mergeGroupHead := strings.TrimSpace(in.MergeGroupHead)
 	mergeGroupActive := mergeGroupHead != ""
@@ -879,6 +914,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		MergeGroupHeadMatch:   mergeGroupHeadMatch,
 		AuthorApproved:        in.AuthorApproved,
 		AuthorApprovedReason:  in.AuthorApprovedReason,
+		VerifiedMaintainer:    authorWaiver && !gateRes.ReviewRequired,
 	})
 	if in.GateOnly {
 		if verdict.Verdict != VerdictWaitingHumanGate || shadowMode {

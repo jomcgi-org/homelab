@@ -1618,7 +1618,8 @@ func gatedReviewerOf(gh review.GitHubReader, store review.ArtifactsStore) (*revi
 	return acts, writer
 }
 
-// With authorApproved off, Joe's authorship clears a gate and skips no review.
+// With authorApproved off, Joe's authorship clears a gate and skips no review. The
+// review reads the authorship of each PR of Joe, and of no other PR.
 func TestPrepareReviewWithoutAuthorApproved(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change  func(*fakeGitHubReader)
@@ -1630,15 +1631,30 @@ func TestPrepareReviewWithoutAuthorApproved(t *testing.T) {
 	}{
 		"Joe's gated PR": {reads: 2, needed: true, cleared: true, action: review.ActionReview},
 		"Joe's PR without a gate": {
-			change: func(gh *fakeGitHubReader) { gh.files[0].Path = "a.go" }, action: review.ActionReview,
+			change: func(gh *fakeGitHubReader) { gh.files[0].Path = "a.go" }, reads: 2, action: review.ActionReview,
 		},
 		"Joe approved the head": {
 			change: func(gh *fakeGitHubReader) {
 				gh.reviews = []review.PullRequestReview{{Author: "jomcgi", State: "APPROVED", CommitSHA: "head"}}
-			}, needed: true, cleared: true, action: review.ActionReview,
+			}, reads: 2, needed: true, cleared: true, action: review.ActionReview,
 		},
 		"a gated PR of the factory": {
 			change: func(gh *fakeGitHubReader) { gh.pr.Author = "jomcgi-factory[bot]" }, needed: true, action: review.ActionReview,
+		},
+		"a PR of the factory without a gate": {
+			change: func(gh *fakeGitHubReader) { gh.pr.Author, gh.files[0].Path = "jomcgi-factory[bot]", "a.go" }, action: review.ActionReview,
+		},
+		"a PR of the factory with authorApproved on": {
+			change: func(gh *fakeGitHubReader) { gh.pr.Author = "jomcgi-factory[bot]" }, enabled: true, needed: true, action: review.ActionReview,
+		},
+		"a Renovate branch": {
+			change: func(gh *fakeGitHubReader) { gh.pr.HeadRef = "renovate/go" }, needed: true, action: review.ActionReview,
+		},
+		"a fork": {
+			change: func(gh *fakeGitHubReader) { gh.pr.HeadRepo = "fork/r" }, needed: true, action: review.ActionReview,
+		},
+		"another PR has the head": {
+			change: func(gh *fakeGitHubReader) { gh.openPRs = []int{7, 8} }, needed: true, action: review.ActionReview,
 		},
 		"a hold": {
 			change: func(gh *fakeGitHubReader) { gh.pr.Labels = []string{"hold"} }, needed: true, action: review.ActionReview,
@@ -1836,7 +1852,7 @@ func TestGateOnlyReadsTheAuthorship(t *testing.T) {
 	}
 }
 
-// A stored review is used again with the authorship of the present head.
+// A stored review is used again only with the authorship that it was made for.
 func TestReusedReviewReadsTheAuthorship(t *testing.T) {
 	ctx, gh, store := context.Background(), joesGatedPR(), newFakeArtifactsStore()
 	acts, writer := gatedReviewerOf(gh, store)
@@ -1855,7 +1871,7 @@ func TestReusedReviewReadsTheAuthorship(t *testing.T) {
 		t.Fatalf("prepared %+v, %v, want the stored review", prep, err)
 	}
 	in.TurnID, in.ManifestSHA256, in.CandidateReused, in.ReusedCandidateID = "t2", "", true, prep.ReusedCandidateID
-	for actor, want := range map[string]string{"jomcgi": review.VerdictApproved, "jomcgi-factory[bot]": review.VerdictWaitingHumanGate} {
+	for actor, want := range map[string]string{"jomcgi": review.VerdictApproved, "jomcgi-factory[bot]": review.VerdictSuperseded} {
 		gh.refActivity[0].ActorLogin = actor
 		pub, err := acts.VerifyAndPublishReview(ctx, in)
 		if err != nil || pub.Verdict != want {
@@ -1864,5 +1880,141 @@ func TestReusedReviewReadsTheAuthorship(t *testing.T) {
 	}
 	if title := writer.checkRuns[0].Title; title != "Human gate cleared by authorship" {
 		t.Errorf("the check says %q", title)
+	}
+}
+
+// notVerified changes Joe's PR so that the full rules apply to it.
+var notVerified = map[string]func(*fakeGitHubReader){
+	"a PR of the factory": func(gh *fakeGitHubReader) {
+		gh.pr.Author, gh.pr.AuthorApp = "jomcgi-factory[bot]", "jomcgi-factory[bot]"
+	},
+	"a Renovate branch": func(gh *fakeGitHubReader) {
+		gh.pr.HeadRef, gh.refActivity[0].Ref = "renovate/go", "refs/heads/renovate/go"
+	},
+	"a commit of Renovate":    func(gh *fakeGitHubReader) { gh.commits[0].AuthorEmail = "renovate@whitesourcesoftware.com" },
+	"a fork":                  func(gh *fakeGitHubReader) { gh.pr.HeadRepo = "fork/r" },
+	"a push of the factory":   func(gh *fakeGitHubReader) { gh.refActivity[0].ActorLogin = "jomcgi-factory[bot]" },
+	"no push history":         func(gh *fakeGitHubReader) { gh.refActivity = nil },
+	"a hold":                  func(gh *fakeGitHubReader) { gh.pr.Labels = []string{"hold"} },
+	"another PR has the head": func(gh *fakeGitHubReader) { gh.openPRs = []int{7, 8} },
+}
+
+// joesPR is a PR of Joe that changes no gated file.
+func joesPR() *fakeGitHubReader {
+	gh := joesGatedPR()
+	gh.files = []review.PullRequestFile{{Path: "a.go", Status: "modified", SHA: "blob-a"}}
+	return gh
+}
+
+func TestStagedPromptNamesTheVerifiedMaintainer(t *testing.T) {
+	const section = "## Verified Maintainer Authorship"
+	run := func(t *testing.T, change func(*fakeGitHubReader)) (prompt, prepared, staged string, reads int) {
+		t.Helper()
+		pr, store := joesPR(), newFakeArtifactsStore()
+		if change != nil {
+			change(pr)
+		}
+		gh := &countsAuthorship{GitHubReader: pr}
+		acts, _ := gatedReviewerOf(gh, store)
+		prep, err := acts.PrepareReview(context.Background(), review.PrepareReviewInput{Owner: "o", Repo: "r", PRNumber: 7, TurnID: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gh.reads = 0
+		res, err := acts.StageReviewInputs(context.Background(), review.StageReviewInputsInput{
+			Owner: "o", Repo: "r", PRNumber: 7, ExpectedHeadSHA: "head", TurnID: "t", InvariantBaseDigest: prep.InvariantBaseDigest,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(store.stagedInputs["t/prompt.md"]), prep.BasisHash, res.BasisHash, gh.reads
+	}
+
+	prompt, prepared, verified, _ := run(t, nil)
+	if strings.Count(prompt, section) != 1 || verified == "" || prepared != verified {
+		t.Fatalf("prepared %q and staged %q with the prompt %s", prepared, verified, prompt)
+	}
+	for name, change := range notVerified {
+		t.Run(name, func(t *testing.T) {
+			prompt, prepared, staged, reads := run(t, change)
+			if strings.Contains(prompt, section) || prepared != staged || staged == verified {
+				t.Errorf("prepared %q and staged %q, verified %q, with the prompt %s", prepared, staged, verified, prompt)
+			}
+			reading := name == "a commit of Renovate" || name == "a push of the factory" || name == "no push history"
+			if want := map[bool]int{true: 2}[reading]; reads != want {
+				t.Errorf("read the authorship %d times, want %d", reads, want)
+			}
+		})
+	}
+}
+
+// On a verified PR of Joe, a medium finding advises (HOME-3488). On each other PR
+// it blocks.
+func TestMediumFindingOnAVerifiedPR(t *testing.T) {
+	const report = `{"summary":"s","findings":[{"id":"a.go:correctness","severity":"%s","path":"a.go","line":3,"title":"Loses a row","detail":"An empty input drops the last row."}]}`
+	publish := func(t *testing.T, gh *fakeGitHubReader, severity string) (review.VerifyAndPublishResult, *recordingGitHubWriter) {
+		t.Helper()
+		store := newFakeArtifactsStore()
+		acts, writer := gatedReviewerOf(gh, store)
+		pub, err := acts.VerifyAndPublishReview(context.Background(), publishOf("t", seedValidBundle(t, store, "t", readAll("a.go"), fmt.Sprintf(report, severity))))
+		if err != nil || len(writer.checkRuns) != 1 || len(writer.comments) != 1 {
+			t.Fatalf("got %+v, %v, %d checks and %d comments", pub, err, len(writer.checkRuns), len(writer.comments))
+		}
+		return pub, writer
+	}
+
+	pub, writer := publish(t, joesPR(), review.SeverityMedium)
+	run := writer.checkRuns[0]
+	if pub.Verdict != review.VerdictApproved || run.Conclusion != review.ConclusionSuccess || pub.BlockingCount != 0 {
+		t.Errorf("a medium finding: got %+v and %+v", pub, run)
+	}
+	for _, text := range []string{run.Summary, writer.comments[0].Body} {
+		for _, want := range []string{"### Advisory findings (non-blocking)", "[medium]", "a.go:3", "Loses a row", "An empty input drops the last row."} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%q is not in %q", want, text)
+			}
+		}
+	}
+	for _, severity := range []string{review.SeverityCritical, review.SeverityHigh} {
+		if pub, writer := publish(t, joesPR(), severity); pub.Verdict != review.VerdictChangesRequested || writer.checkRuns[0].Conclusion != review.ConclusionFailure {
+			t.Errorf("a %s finding: got %+v", severity, pub)
+		}
+	}
+	for name, change := range notVerified {
+		gh := joesPR()
+		change(gh)
+		if pub, writer := publish(t, gh, review.SeverityMedium); pub.Verdict != review.VerdictChangesRequested || writer.checkRuns[0].Conclusion != review.ConclusionFailure {
+			t.Errorf("%s: got %+v, want a medium finding that blocks", name, pub)
+		}
+	}
+}
+
+// The authorship can end while the model reviews. The review was made under other
+// rules then, so it is not published.
+func TestAuthorshipThatEndsDuringTheReview(t *testing.T) {
+	ctx := context.Background()
+	for name, change := range notVerified {
+		t.Run(name, func(t *testing.T) {
+			gh, store := joesPR(), newFakeArtifactsStore()
+			acts, writer := gatedReviewerOf(gh, store)
+			prep, err := acts.PrepareReview(ctx, review.PrepareReviewInput{Owner: "o", Repo: "r", PRNumber: 7, TurnID: "t"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			staged, err := acts.StageReviewInputs(ctx, review.StageReviewInputsInput{
+				Owner: "o", Repo: "r", PRNumber: 7, ExpectedHeadSHA: "head", TurnID: "t", InvariantBaseDigest: prep.InvariantBaseDigest,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := publishOf("t", seedValidBundle(t, store, "t", readAll("a.go"), `{"summary":"s","findings":[{"id":"a.go:bug","severity":"medium","path":"a.go","title":"a bug"}]}`))
+			in.BasisHash, in.RulesDigest, in.InvariantBaseDigest = staged.BasisHash, staged.RulesDigest, prep.InvariantBaseDigest
+
+			change(gh)
+			pub, err := acts.VerifyAndPublishReview(ctx, in)
+			if err != nil || !pub.Superseded || len(writer.checkRuns)+len(writer.comments)+len(store.candidates) > 0 {
+				t.Errorf("got %+v, %v and %d checks, want superseded and no write", pub, err, len(writer.checkRuns))
+			}
+		})
 	}
 }
