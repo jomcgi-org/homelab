@@ -97,6 +97,18 @@ if "$helm" template broker-meter "$chart" >/dev/null 2>&1; then
 fi
 
 if [[ -n ${APPLICATION_YAML:-} ]]; then
+	caller=$("$YQ_BIN" -r '.spec.source.helm.parameters[] | select(.name == "tokenReview.budgetCallers[0]") | .value' "$APPLICATION_YAML")
+	[[ $caller == factory/author-apply ]]
+	live=$("$helm" template broker-meter "$chart" --namespace session-mesh --set-string "image.digest=$digest" \
+		--set-string "tokenReview.budgetCallers[0]=$caller")
+	grep -Fq -- '--budget-callers=factory/author-apply' <<<"$live"
+	"$YQ_BIN" -e '
+		select(.kind == "CiliumNetworkPolicy") |
+		.spec.endpointSelector.matchLabels."app.kubernetes.io/name" == "broker-meter" and
+		.spec.ingress[0].fromEndpoints[0].matchLabels."k8s:io.kubernetes.pod.namespace" == "factory" and
+		.spec.ingress[0].fromEndpoints[0].matchLabels."io.cilium.k8s.policy.serviceaccount" == "author-apply" and
+		.spec.ingress[0].toPorts[0].ports[0].port == "50052"
+	' <<<"$live" >/dev/null
 	"$YQ_BIN" -e '
 		.kind == "Application" and
 		.spec.source.chart == "session-mesh-broker-meter" and

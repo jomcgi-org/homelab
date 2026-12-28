@@ -255,8 +255,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	var meter author.BudgetMeter
+	if cfg.Role == roles.RoleAuthorApply {
+		endpoint, token, ca := os.Getenv("BROKER_METER_ENDPOINT"), os.Getenv("BROKER_METER_TOKEN_FILE"), os.Getenv("BROKER_METER_CA_FILE")
+		if endpoint != "" || token != "" || ca != "" {
+			var closeMeter func() error
+			meter, closeMeter, err = author.NewBudgetMeter(endpoint, token, ca)
+			if err != nil {
+				logger.Error("configure budget meter failed", "err", err)
+				os.Exit(1)
+			}
+			defer closeMeter()
+		}
+	}
+
 	w := worker.New(temporalClient, cfg.TaskQueue, workerOpts)
-	if err := registerRoleHandlersWithClient(w, cfg, ateClient, temporalClient); err != nil {
+	if err := registerRoleHandlersWithClient(w, cfg, ateClient, temporalClient, meter); err != nil {
 		logger.Error("register worker role handlers failed", "role", string(cfg.Role), "err", err)
 		os.Exit(1)
 	}
@@ -291,10 +305,10 @@ func main() {
 }
 
 func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient) error {
-	return registerRoleHandlersWithClient(w, cfg, ateClient, nil)
+	return registerRoleHandlersWithClient(w, cfg, ateClient, nil, nil)
 }
 
-func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient, temporalClient workflowStarter) error {
+func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient, temporalClient workflowStarter, meter author.BudgetMeter) error {
 	runnerActs := &activities.RunnerActivities{
 		ATEClient:              ateClient,
 		ArtifactsURL:           cfg.ArtifactsURL,
@@ -333,8 +347,9 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		if err != nil {
 			return err
 		}
+		authorActs.Meter = meter
 		w.RegisterActivity(authorActs)
-		w.RegisterActivity(buildAuthorApplyPassActivities(cfg, temporalClient))
+		w.RegisterActivity(buildAuthorApplyPassActivities(cfg, temporalClient, meter))
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
 	case roles.RoleReviewApply:
 		reviewActs := buildReviewApplyActivities(cfg)
@@ -502,7 +517,7 @@ func buildAuthorRunnerPassActivities(cfg roles.Config, ateClient ateapi.ControlC
 	}
 }
 
-func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowStarter) *schedules.PassActivities {
+func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowStarter, meter author.BudgetMeter) *schedules.PassActivities {
 	var tokenSrc author.TokenSource
 	var quotaClient *liveBrokerQuotaClient
 	if brokerBase := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); brokerBase != "" {
@@ -548,6 +563,7 @@ func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowSta
 			Repo:     defaultRepoName,
 		},
 		ItsaplanReconciler: &liveItsaplanReconciler{
+			Meter:               meter,
 			Keyed:               keyedTracker,
 			Tracker:             trackerREST,
 			GitHub:              ghREST,

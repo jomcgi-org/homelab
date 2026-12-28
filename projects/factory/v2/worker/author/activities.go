@@ -32,6 +32,7 @@ const maxIssueComments = 10
 // AuthorApplyActivities implements the privileged Temporal activities polled on
 // the dedicated "author-apply" task queue.
 type AuthorApplyActivities struct {
+	Meter        BudgetMeter
 	Artifacts    AuthorArtifactsStore
 	Fencing      WorkItemFencingClient
 	GitHub       AuthorGitHubClient

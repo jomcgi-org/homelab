@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
+	"google.golang.org/grpc"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/intsec"
@@ -440,7 +442,7 @@ func TestBuildPassAndIntsecActivitiesWireAllLiveCollaborators(t *testing.T) {
 		IntsecItsaplanKeyFile:  "/var/run/secrets/itsaplan/apiKey",
 		HomeFixItsaplanKeyFile: "/var/run/secrets/itsaplan-fix/apiKey",
 	}
-	passActs := buildAuthorApplyPassActivities(cfg, &fakeWorkflowStarter{})
+	passActs := buildAuthorApplyPassActivities(cfg, &fakeWorkflowStarter{}, nil)
 	if passActs.GitHubReconciler == nil ||
 		passActs.ItsaplanReconciler == nil ||
 		passActs.SessionMerges == nil ||
@@ -845,5 +847,90 @@ func TestLiveItsaplanReconcilerCapsFailedRuns(t *testing.T) {
 	wf.failedCounts = nil
 	if err := run(); err != nil || len(wf.started) != 1 || wf.started[0] != "wi/homelab/HOME/HOME-43" || len(comments) != 2 {
 		t.Fatalf("after retention: started %v, comments %v, error %v", wf.started, comments, err)
+	}
+}
+
+type poolMeter struct {
+	author.BudgetMeter
+	available uint64
+	err       error
+}
+
+func (m poolMeter) GetBalance(_ context.Context, q *meshv1.GetBalanceRequest, _ ...grpc.CallOption) (*meshv1.GetBalanceResponse, error) {
+	if q.Path != "tenant=homelab/factory-pool" {
+		return nil, errors.New("unexpected pool")
+	}
+	return &meshv1.GetBalanceResponse{Balance: &meshv1.AccountBalance{Path: q.Path, Available: m.available}}, m.err
+}
+
+func TestWorkItemPriorityPressure(t *testing.T) {
+	for _, tc := range []struct {
+		priority                  string
+		pct                       int
+		warning, exhausted, allow bool
+	}{
+		{"urgent", 89, true, false, true},
+		{"urgent", 90, false, false, false},
+		{"urgent", 1, false, true, false},
+		{"high", 79, true, false, true},
+		{"high", 80, false, false, false},
+		{"high", 0, false, true, false},
+		{"medium", 64, false, false, true},
+		{"low", 65, false, false, false},
+		{"medium", 10, true, false, false},
+		{"low", 0, true, false, false},
+		{"", 65, false, false, false},
+	} {
+		st := brokerQuotaStatus{MaxUsedPercent: &tc.pct, Warning: tc.warning, Exhausted: tc.exhausted}
+		if allow, _ := st.allowWorkItem(itsaplanIssueWire{Priority: &tc.priority}, 90); allow != tc.allow {
+			t.Errorf("%+v: allowed = %t", tc, allow)
+		}
+	}
+}
+
+func TestReconcilePressureAndPool(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/HOME":
+			_, _ = w.Write([]byte(`{"columns":[{"id":2,"name":"Todo"}]}`))
+		case "/projects/HOME/issues":
+			_, _ = w.Write([]byte(`[
+				{"id":1,"identifier":"HOME-1","priority":"low","columnId":2,"delegateUserId":"coder"},
+				{"id":2,"identifier":"HOME-2","priority":"urgent","columnId":2,"delegateUserId":"coder"},
+				{"id":3,"identifier":"HOME-3","priority":"urgent","columnId":2,"delegateUserId":"coder"}
+			]`))
+		case "/quota/pressure":
+			_, _ = w.Write([]byte(`{"codex":{"max_used_percent":85,"warning":true},"claude":{"max_used_percent":null}}`))
+		case "/codex/quota":
+			t.Error("read legacy quota despite pressure response")
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+	for _, tc := range []struct {
+		meter poolMeter
+		want  int
+	}{
+		{poolMeter{available: 9_999_999}, 0},
+		{poolMeter{available: 10_000_000}, 1},
+		{poolMeter{available: 30_000_000}, 2},
+		{poolMeter{err: errors.New("unavailable")}, 0},
+	} {
+		wf := &fakeWorkflowStarter{}
+		rec := liveItsaplanReconciler{
+			Tracker: &liveItsaplanREST{BaseURL: srv.URL}, Temporal: wf, Quota: &liveBrokerQuotaClient{BaseURL: srv.URL},
+			Meter: tc.meter, MaxPerTick: 3, CodexMaxUsedPercent: 90,
+		}
+		res, err := rec.ReconcileItsaplan(t.Context(), "tick", "")
+		if !errors.Is(err, tc.meter.err) || len(wf.started) != tc.want || res.ItemsCreated != tc.want {
+			t.Fatalf("available %d: %+v, starts %v, err %v", tc.meter.available, res, wf.started, err)
+		}
+		if tc.want > 0 {
+			in := wf.lastIn.(workflows.WorkItemInput)
+			if !in.BudgetEnabled || in.IssueKey == "HOME-1" {
+				t.Fatalf("unexpected dispatch %+v", in)
+			}
+		}
 	}
 }

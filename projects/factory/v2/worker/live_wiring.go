@@ -500,32 +500,30 @@ type brokerQuotaStatus struct {
 	ShedUntil      string `json:"shed_until,omitempty"`
 }
 
-// liveBrokerQuotaClient reads factory-broker's read-only /codex/quota and
-// /claude/quota endpoints pre-dispatch so Factory v2 skips waking scale-to-zero
-// Systrap pools or launching new work items when subscription ceilings are reached.
+// liveBrokerQuotaClient reads the broker's stored provider observations before dispatch.
 type liveBrokerQuotaClient struct {
 	BaseURL    string
 	TokenFile  string
 	HTTPClient *http.Client
 }
 
-func (q *liveBrokerQuotaClient) fetch(ctx context.Context, relPath string) (brokerQuotaStatus, bool) {
+func (q *liveBrokerQuotaClient) read(ctx context.Context, relPath string, out any) bool {
 	if q == nil {
-		return brokerQuotaStatus{}, false
+		return false
 	}
 	base := strings.TrimRight(strings.TrimSpace(q.BaseURL), "/")
 	if base == "" {
-		return brokerQuotaStatus{}, false
+		return false
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+relPath, nil)
 	if err != nil {
-		return brokerQuotaStatus{}, false
+		return false
 	}
 	req.Header.Set("Accept", "application/json")
 	if strings.TrimSpace(q.TokenFile) != "" {
 		raw, err := os.ReadFile(q.TokenFile)
 		if err != nil {
-			return brokerQuotaStatus{}, false
+			return false
 		}
 		if tok := strings.TrimSpace(string(raw)); tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
@@ -537,24 +535,56 @@ func (q *liveBrokerQuotaClient) fetch(ctx context.Context, relPath string) (brok
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return brokerQuotaStatus{}, false
+		return false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return brokerQuotaStatus{}, false
+		return false
 	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(out) == nil
+}
+
+func (q *liveBrokerQuotaClient) fetch(ctx context.Context, path string) (brokerQuotaStatus, bool) {
 	var st brokerQuotaStatus
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&st); err != nil {
-		return brokerQuotaStatus{}, false
+	ok := q.read(ctx, path, &st)
+	return st, ok
+}
+
+// Work items start with a Codex turn. Older brokers report that window separately.
+func (q *liveBrokerQuotaClient) codexPressure(ctx context.Context) brokerQuotaStatus {
+	var pressure struct {
+		Codex *brokerQuotaStatus `json:"codex"`
 	}
-	return st, true
+	if q.read(ctx, "/quota/pressure", &pressure) && pressure.Codex != nil {
+		return *pressure.Codex
+	}
+	st, _ := q.fetch(ctx, "/codex/quota")
+	return st
+}
+
+func (st brokerQuotaStatus) allowWorkItem(iss itsaplanIssueWire, ceiling int) (bool, string) {
+	limit := 65
+	switch iss.priorityRank() {
+	case 0:
+		limit = 90
+	case 1:
+		limit = 80
+	default:
+		if st.Warning {
+			return false, "codex_quota_warning"
+		}
+	}
+	if ceiling > 0 {
+		limit = min(limit, ceiling)
+	}
+	return st.allowCodex(limit)
 }
 
 func (q *liveBrokerQuotaClient) AllowCodex(ctx context.Context, maxUsedPercent int) (bool, string) {
-	st, ok := q.fetch(ctx, "/codex/quota")
-	if !ok {
-		return true, ""
-	}
+	return q.codexPressure(ctx).allowCodex(maxUsedPercent)
+}
+
+func (st brokerQuotaStatus) allowCodex(maxUsedPercent int) (bool, string) {
 	if st.Exhausted {
 		return false, "codex_quota_exhausted"
 	}
@@ -601,6 +631,7 @@ func (q *liveBrokerQuotaClient) ClaudeShedUntil(ctx context.Context, atespace st
 const maxFailedWorkItemRuns = 3
 
 type liveItsaplanReconciler struct {
+	Meter               author.BudgetMeter
 	Keyed               *author.ItsaplanClient
 	Tracker             *liveItsaplanREST
 	GitHub              *liveGitHubREST
@@ -689,18 +720,8 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 	if r.Temporal == nil {
 		return res, nil
 	}
-	if r.Quota != nil {
-		if allowed, reason := r.Quota.AllowCodex(ctx, r.CodexMaxUsedPercent); !allowed {
-			res.Status = "skipped:" + reason
-			res.ItemsSkipped = len(issues)
-			slog.Info("itsaplan reconcile skipped by quota",
-				"bucket", bucket,
-				"status", res.Status,
-				"processed", res.ItemsProcessed,
-			)
-			return res, nil
-		}
-	}
+	pressure := r.Quota.codexPressure(ctx)
+	var quotaSkip string
 
 	counter, ok := r.Temporal.(workflowCounter)
 	if !ok {
@@ -737,6 +758,20 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		maxDispatch = 1
 	}
 
+	if r.Meter != nil {
+		available, err := author.FactoryPoolAvailable(ctx, r.Meter)
+		if err != nil {
+			return res, fmt.Errorf("read factory pool balance: %w", err)
+		}
+		slots := available / author.WorkItemBudgetMicros
+		if slots == 0 {
+			res.Status = "skipped:factory_pool_insufficient"
+			res.ItemsSkipped = len(issues)
+			return res, nil
+		}
+		maxDispatch = int(min(uint64(maxDispatch), slots))
+	}
+
 	labelNames := proj.labelMap()
 	codingAgents := proj.codingAgentIDs()
 	humanUsers := proj.humanUserIDs()
@@ -771,6 +806,11 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 			res.ItemsSkipped++
 			continue
 		}
+		if allowed, reason := pressure.allowWorkItem(iss, r.CodexMaxUsedPercent); !allowed {
+			res.ItemsSkipped++
+			quotaSkip = reason
+			continue
+		}
 		if r.hasOpenBlocker(ctx, iss.ID, completedColIDs) {
 			res.ItemsSkipped++
 			skippedBlockedBy++
@@ -801,6 +841,7 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 			baseSHA, _ = r.fetchMainSHA(ctx)
 		}
 		in := workflows.WorkItemInput{
+			BudgetEnabled:    r.Meter != nil,
 			Binding:          "homelab",
 			Project:          project,
 			IssueKey:         iss.Identifier,
@@ -840,6 +881,9 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		res.ItemsCreated++
 		dispatched++
 		dispatchedKeys = append(dispatchedKeys, iss.Identifier)
+	}
+	if dispatched == 0 && quotaSkip != "" && res.Status == "completed" {
+		res.Status = "skipped:" + quotaSkip
 	}
 	slog.Info("itsaplan reconcile completed",
 		"bucket", bucket,

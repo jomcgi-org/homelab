@@ -745,3 +745,39 @@ func TestPostgresEnvelopeRaces(t *testing.T) {
 		t.Fatalf("shared request: %+v, %v, before %+v", after, err, before)
 	}
 }
+
+func TestPostgresWorkItemGrantChargesEnvelope(t *testing.T) {
+	const item = testPool + "/wi=HOME-2795"
+	for _, turn := range []string{"wi-HOME-HOME-2795-12345678-t1", "prepush-HOME-HOME-2795-12345678-t1-r1"} {
+		t.Run(turn, func(t *testing.T) {
+			f := newEnvelopeFixture(t)
+			if _, err := f.db.Exec(`UPDATE factory_v2.turn_grant SET turn_id=$1`, turn+".wi.HOME-2795"); err != nil {
+				t.Fatal(err)
+			}
+			b := f.replica()
+			// The broker signs the scope and actor without an envelope.
+			call := appCall{id: "grant", units: 40, subjects: testClaims().Subjects}
+			ctx, q := call.request(t, f.key)
+			_, err := b.Reserve(ctx, q)
+			code(t, err, codes.ResourceExhausted)
+			_, err = b.Allocate(ctx, allocate("open", testPool, item, 40))
+			code(t, err, codes.OK)
+			g, err := b.Reserve(ctx, q)
+			code(t, err, codes.OK)
+			f.want(t, map[string]envelope{testPool: {1000, 0, 40}, item: {40, 40, 0}})
+			register, final := settlement(g, q.Subjects, call.id, 15)
+			_, err = b.Settle(ctx, register)
+			code(t, err, codes.OK)
+			_, err = f.replica().Settle(ctx, final)
+			code(t, err, codes.OK)
+			back, err := b.Reclaim(ctx, reclaim("close", item))
+			code(t, err, codes.OK)
+			if back.ReclaimedUnits != 25 {
+				t.Fatalf("reclaimed %d, want 25", back.ReclaimedUnits)
+			}
+			otherCtx, other := f.call(t, fastItem, "other", 1)
+			_, err = b.Reserve(otherCtx, other)
+			code(t, err, codes.PermissionDenied)
+		})
+	}
+}

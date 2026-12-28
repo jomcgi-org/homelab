@@ -205,7 +205,7 @@ type Config struct {
 	OrphanAtespaces    []string `yaml:"orphanAtespaces"`
 
 	// Optional subscription quota guardrails (checked pre-dispatch on author-apply).
-	// Zero disables the percentage cap while still honoring broker exhaustion.
+	// Zero leaves only the priority limits and provider exhaustion checks.
 	CodexScheduledMaxUsedPercent int  `yaml:"codexScheduledMaxUsedPercent"`
 	CodexCoderMaxUsedPercent     int  `yaml:"codexCoderMaxUsedPercent"`
 	ClaudeShedOnWarning          bool `yaml:"claudeShedOnWarning"`
