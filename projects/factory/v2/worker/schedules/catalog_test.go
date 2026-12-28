@@ -54,6 +54,13 @@ func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
 	if !strings.Contains(dm.StaticPrompt, "session_mesh") || dm.ActorTemplate != "planner-v2-r2" {
 		t.Fatalf("delivery-metrics missing session-mesh guidance or planner-v2-r2 template: template=%q", dm.ActorTemplate)
 	}
+	for _, prompt := range []string{schedules.SessionMeshPlannerPrompt, schedules.SessionMeshIntsecPrompt} {
+		for _, topic := range []string{`{"kind":"task","key":"<HOME-N>"}`, `{"kind":"pr","key":"<owner>/<repo>#<number>"}`, `{"kind":"area","key":"<area>"}`} {
+			if !strings.Contains(prompt, topic) {
+				t.Errorf("session-mesh prompt does not name the topic %s: %s", topic, prompt)
+			}
+		}
+	}
 	if !dm.FixVerdicts {
 		t.Fatal("delivery-metrics must have FixVerdicts enabled")
 	}

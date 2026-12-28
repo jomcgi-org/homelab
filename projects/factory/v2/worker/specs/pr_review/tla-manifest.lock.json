@@ -84,9 +84,9 @@
       "file": "projects/factory/v2/worker/review/activities.go",
       "symbol": "ReviewApplyActivities.StageReviewInputs",
       "body": "sha256:28907476f68db6dfecc3c198de283e18d626be0c6bdc6981d2607ea44c2d2100",
-      "callee_slice": "sha256:d91fc6773e82848f653da9a588765c16994a19be554eee2ec19274d58f16c5b1",
+      "callee_slice": "sha256:0510165716b8d8d2bb6008b409cd665717362867ff114a5af78a2ec6fcdd6e68",
       "callees": {
-        "BuildReviewPrompt": "sha256:c0ef6e8802718cb993399d462f32f6e70ef9cc128b609246294249fa774b39ea",
+        "BuildReviewPrompt": "sha256:82d3c3ccb6a9c279b07a50cd984b7f677c71d426e6729a0c4b7eb8fc0a080dd3",
         "ComputeDigest": "sha256:e3899ba3df390500aef8f3b8c595299d1ca4735ba49e17a96418eb017dd13017",
         "ReviewApplyActivities.basisHash": "sha256:efc62409381a602fa2969d56fb34e455cd28b0e3a9828b6df05f16cccb016132",
         "ReviewApplyActivities.buildReviewWorkspaceArchive": "sha256:7a46368d7096e8a971c1f78497456e19f3f4ff9e5affa881ef44a49c2e6b0970",

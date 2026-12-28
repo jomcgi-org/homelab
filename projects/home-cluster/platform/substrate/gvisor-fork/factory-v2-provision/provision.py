@@ -269,7 +269,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-fable",
-        name="fable-v2",
+        name="fable-v2-r2",
         workload="fable-v2",
         filename="fable-v2",
         fork=False,
@@ -281,7 +281,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-arbiter",
-        name="arbiter-v2",
+        name="arbiter-v2-r2",
         workload="arbiter-v2",
         filename="arbiter-v2",
         fork=False,
@@ -293,7 +293,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-memory-audit",
-        name="memory-audit-v2",
+        name="memory-audit-v2-r2",
         workload="memory-audit-v2",
         filename="memory-audit-v2",
         fork=False,
@@ -305,7 +305,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="storyboard-agent",
-        name="storyboard-agent-v2",
+        name="storyboard-agent-v2-r2",
         workload="storyboard-agent-v2",
         filename="storyboard-agent-v2",
         fork=False,
@@ -329,7 +329,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="t3-operator",
-        name="t3-operator-r2",
+        name="t3-operator-r3",
         workload="t3-operator",
         filename="t3-operator",
         fork=False,
@@ -367,7 +367,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-discord-agent",
-        name="bosun",
+        name="bosun-r2",
         workload="bosun",
         filename="bosun",
         fork=False,
@@ -380,7 +380,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-discord-operator",
-        name="bosun-operator",
+        name="bosun-operator-r2",
         workload="bosun-operator",
         filename="bosun-operator",
         fork=False,
@@ -393,7 +393,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="discord-1501965852042330302",
-        name="homelab",
+        name="homelab-r2",
         workload="homelab",
         filename="homelab",
         fork=False,
@@ -406,7 +406,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="discord-explorer",
-        name="explorer",
+        name="explorer-r2",
         workload="explorer",
         filename="explorer",
         fork=False,
@@ -419,7 +419,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="discord-unsafe",
-        name="unsafe",
+        name="unsafe-r2",
         workload="unsafe",
         filename="unsafe",
         fork=False,
@@ -434,6 +434,8 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
 
 # Superseded v2 templates replaced blue/green by -r11; retired before creating
 # -r11 so old seeds stop consuming pilot worker slots. Never names any v1 template.
+# A template without a seed uses no worker slot, so its old revision stays: runs in
+# flight and the consumers that did not roll out yet still name it.
 RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab", "coder-v2"),
     ("factory-r-homelab", "coder-v2-claude"),

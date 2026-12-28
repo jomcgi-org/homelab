@@ -51,7 +51,7 @@ agents:
     name: t3-operator
     atespace: t3-operator
     pool: t3-operator
-    actorTemplate: t3-operator-r2
+    actorTemplate: t3-operator-r3
     poolClass: systrap
     temporalNamespace: factory
     taskQueue: author-runner
@@ -117,7 +117,7 @@ agents:
     name: explorer
     atespace: discord-explorer
     pool: explorer
-    actorTemplate: explorer
+    actorTemplate: explorer-r2
     poolClass: systrap
     temporalNamespace: factory
     taskQueue: author-runner
@@ -132,7 +132,7 @@ agents:
     name: bosun-operator
     atespace: factory-discord-operator
     pool: bosun-operator
-    actorTemplate: bosun-operator
+    actorTemplate: bosun-operator-r2
     poolClass: systrap
     temporalNamespace: factory
     taskQueue: author-runner

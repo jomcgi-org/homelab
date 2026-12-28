@@ -25,30 +25,15 @@ import yaml
 
 _HERE = Path(__file__).resolve().parent
 _GVISOR_FORK = _HERE.parent
-_CODEX_SEED_IMAGE_R11 = (
+_CODEX_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
     "2026.12.24.15.49.44-c04a27d14"
     "@sha256:8438d7c515249264a4b1fc8953dfe747723431e4312c2baf4c25367efb63cb59"
 )
-_CLAUDE_SEED_IMAGE_R11 = (
+_CLAUDE_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
     "2026.12.24.15.49.44-c04a27d14"
     "@sha256:fe09b17c122f83bd96a4b593abceef498bab65db4168e3e3e5b9e28ea0ff8db8"
-)
-_CLAUDE_SEED_IMAGE_R9 = (
-    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
-    "2026.12.23.05.56.26-6953b0a67"
-    "@sha256:d2bf6c43b4a3a1e956db43778237587dff36929b5a94bf7defcacfa789c4feb4"
-)
-_CODEX_SEED_IMAGE = (
-    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
-    "2026.12.14.23.28.32-4b94ae5b8"
-    "@sha256:ece00382362e70c5b6d50bf5e0827bb95585a447f50793a301c389f6c42e5112"
-)
-_CLAUDE_SEED_IMAGE = (
-    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
-    "2026.12.14.23.28.32-4b94ae5b8"
-    "@sha256:b5bd9e368d3debff3b4159d954d340a3258bb3fb7f6dd177144ec8d984b8ad09"
 )
 _LIVE_APP_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/live-app:"
@@ -59,7 +44,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-24"
+_PROVISION_JOB = "factory-v2-fork-provision-25"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -150,62 +135,68 @@ def _pool(filename: str, pool_name: str) -> dict:
             "factory-r-homelab",
             "coder-v2-r11",
             "coder-v2",
-            _CODEX_SEED_IMAGE_R11,
+            _CODEX_SEED_IMAGE,
         ),
         (
             "coder-v2-claude",
             "factory-r-homelab",
             "coder-v2-claude-r11",
             "coder-v2",
-            _CLAUDE_SEED_IMAGE_R11,
+            _CLAUDE_SEED_IMAGE,
         ),
         (
             "reviewer-v2",
             "factory-r-homelab-review",
             "reviewer-v2-r11",
             "reviewer-v2",
-            _CODEX_SEED_IMAGE_R11,
+            _CODEX_SEED_IMAGE,
         ),
         (
             "reviewer-v2-claude",
             "factory-r-homelab-review",
             "reviewer-v2-claude-r11",
             "reviewer-v2",
-            _CLAUDE_SEED_IMAGE_R11,
+            _CLAUDE_SEED_IMAGE,
         ),
         (
             "pilot-systrap-v2",
             "pilot-systrap",
             "pilot-systrap-v2-r11",
             "pilot-systrap",
-            _CODEX_SEED_IMAGE_R11,
+            _CODEX_SEED_IMAGE,
         ),
         (
             "planner-v2",
             "factory-r-homelab-planner",
             "planner-v2-r2",
             "planner-v2",
-            _CODEX_SEED_IMAGE_R11,
+            _CODEX_SEED_IMAGE,
         ),
-        ("fable-v2", "factory-fable", "fable-v2", "fable-v2", _CODEX_SEED_IMAGE),
+        (
+            "fable-v2",
+            "factory-fable",
+            "fable-v2-r2",
+            "fable-v2",
+            _CODEX_SEED_IMAGE,
+        ),
         (
             "arbiter-v2",
             "factory-arbiter",
-            "arbiter-v2",
+            "arbiter-v2-r2",
             "arbiter-v2",
             _CODEX_SEED_IMAGE,
         ),
         (
             "memory-audit-v2",
             "factory-memory-audit",
-            "memory-audit-v2",
+            "memory-audit-v2-r2",
             "memory-audit-v2",
             _CODEX_SEED_IMAGE,
         ),
         (
             "storyboard-agent-v2",
             "storyboard-agent",
-            "storyboard-agent-v2",
+            "storyboard-agent-v2-r2",
             "storyboard-agent-v2",
             _CODEX_SEED_IMAGE,
         ),
@@ -214,7 +205,7 @@ def _pool(filename: str, pool_name: str) -> dict:
             "factory-intsec",
             "intsec-v2-r2",
             "intsec-v2",
-            _CLAUDE_SEED_IMAGE_R11,
+            _CLAUDE_SEED_IMAGE,
         ),
     ],
 )
@@ -353,7 +344,7 @@ def test_pilot_systrap_v2_template_is_non_fork_direct_mode() -> None:
 def test_t3_operator_template_uses_the_seed_with_working_tools() -> None:
     t = yaml.safe_load((_HERE / "t3-operator.yaml").read_text())
     assert t == json.loads((_HERE / "t3-operator.json").read_text())
-    assert t["metadata"] == {"atespace": "t3-operator", "name": "t3-operator-r2"}
+    assert t["metadata"] == {"atespace": "t3-operator", "name": "t3-operator-r3"}
     assert t["workerSelector"] == {
         "matchLabels": {
             "ate.dev/worker-pool-name": "t3-operator",
@@ -365,7 +356,7 @@ def test_t3_operator_template_uses_the_seed_with_working_tools() -> None:
     # No person answers a permission question in the sandbox. The turn agent of
     # the older seed starts Claude without `--dangerously-skip-permissions`, so
     # Claude refuses each Bash and Write call.
-    assert c["image"] == _CLAUDE_SEED_IMAGE_R9
+    assert c["image"] == _CLAUDE_SEED_IMAGE
     assert c["command"] == ["/usr/local/bin/turn-agent", "--mode=direct"]
 
 
@@ -570,7 +561,7 @@ def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     bare = dataclasses.replace(spec, expected_command=())
     assert mod.template_checks(bare, text)
     # A turn-agent template keeps its checks.
-    cli_spec = next(s for s in mod.TEMPLATES if s.name == "t3-operator-r2")
+    cli_spec = next(s for s in mod.TEMPLATES if s.name == "t3-operator-r3")
     cli_text = (_HERE / "t3-operator.yaml").read_text()
     assert mod.template_checks(cli_spec, cli_text) == []
     for old in ("/usr/local/bin/turn-agent", "--mode=direct", "TURN_AGENT_CLI"):
@@ -1116,7 +1107,7 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
     # Restore coder-v2-r11; adding forkConfig to pilot-systrap-v2-r11 also fails closed.
     state["templates"][("factory-r-homelab", "coder-v2-r11")]["containers"][0][
         "image"
-    ] = _CODEX_SEED_IMAGE_R11
+    ] = _CODEX_SEED_IMAGE
     state["templates"][("pilot-systrap", "pilot-systrap-v2-r11")]["forkConfig"] = {
         "mode": "FORK_MODE_SEED_AND_FORK"
     }

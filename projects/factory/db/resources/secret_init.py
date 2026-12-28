@@ -185,6 +185,13 @@ LOGINS = [
         "session-mesh",
         "session-mesh-routes-db",
     ),
+    # session-mesh shared durable mailbox store (session_mesh_mailboxes).
+    (
+        "factory-db-session-mesh-mailboxes-login",
+        "session_mesh_mailboxes",
+        "session-mesh",
+        "session-mesh-mailboxes-db",
+    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {

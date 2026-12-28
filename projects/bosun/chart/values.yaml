@@ -203,6 +203,9 @@ pools:
     enabled: true
     namespace: factory-discord-agent
     name: bosun
+    # The ActorTemplate of factory-v2-provision. The seed of a template cannot
+    # change, so a new seed gets a new name.
+    actorTemplate: bosun-r2
     class: interactive
     # Each turn is one `claude --print` call with this model, effort and system
     # prompt (projects/factory/discord/direct_ate_turn.go). A pool without them
@@ -335,6 +338,7 @@ pools:
     enabled: true
     namespace: factory-discord-operator
     name: bosun-operator
+    actorTemplate: bosun-operator-r2
     class: interactive
     minReplicas: 0
     maxReplicas: 2
@@ -356,6 +360,7 @@ pools:
     enabled: true
     namespace: discord-1501965852042330302
     name: homelab
+    actorTemplate: homelab-r2
     class: interactive
     hermesCheckpoint: true
     # Cluster MCP servers for turns of the Discord server that `namespace` is
@@ -384,6 +389,7 @@ pools:
     enabled: true
     namespace: discord-explorer
     name: explorer
+    actorTemplate: explorer-r2
     class: explorer
     minReplicas: 0
     maxReplicas: 2
@@ -405,6 +411,7 @@ pools:
     enabled: true
     namespace: discord-unsafe
     name: unsafe
+    actorTemplate: unsafe-r2
     class: unsafe
     minReplicas: 0
     maxReplicas: 1

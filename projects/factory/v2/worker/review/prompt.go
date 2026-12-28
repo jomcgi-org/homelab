@@ -3,7 +3,10 @@ package review
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -130,11 +133,9 @@ func BuildReviewPrompt(in PromptInput) string {
 	}
 
 	b.WriteString("\n## Live Session Mesh Coordination\n\n")
-	if shortHead := strings.TrimSpace(in.HeadSHA); shortHead != "" {
-		if len(shortHead) > 12 {
-			shortHead = shortHead[:12]
-		}
-		fmt.Fprintf(&b, "When the `session-mesh` MCP server is available, call `attach` and `set_topics` with `[{\"kind\":\"commit\",\"key\":%q}]` so active coders or operators can discover this review session.\n", shortHead)
+	if topics := reviewMeshTopics(in); len(topics) > 0 {
+		fmt.Fprintf(&b, "When the `session-mesh` MCP server is available, call `attach` and `set_topics` with `%s` so active coders or operators can discover this review session.\n", MeshTopicsJSON(topics...))
+		b.WriteString("Then call `peers` with each `task` and `area` topic to find the coder of this change. If that coder also lists a `pr` topic, call `set_topics` again with the complete list and that topic, because each call replaces the list.\n")
 	} else {
 		b.WriteString("When the `session-mesh` MCP server is available, call `attach` so active coders or operators can discover this review session.\n")
 	}
@@ -153,6 +154,63 @@ func BuildReviewPrompt(in PromptInput) string {
 	b.WriteString("```json\n{\"summary\": \"...\", \"findings\": [{\"id\": \"<path>:<rule>\", \"severity\": \"critical|high|medium|low\", \"path\": \"...\", \"line\": 1, \"title\": \"...\", \"detail\": \"...\"}], \"previous\": []}\n```\n")
 	b.WriteString("Do not declare an authoritative verdict; review-apply computes the final verdict from findings, coverage, checks, and gates.\n")
 	return b.String()
+}
+
+// MeshTopic is one claimed session-mesh topic. Coders, reviewers and scheduled
+// passes use the same kinds and keys, so that they find each other (RFC 2 §3.5).
+type MeshTopic struct {
+	Kind string `json:"kind"`
+	Key  string `json:"key"`
+}
+
+// MeshTopicsJSON renders the topics argument of the set_topics tool.
+func MeshTopicsJSON(topics ...MeshTopic) string {
+	out, _ := json.Marshal(topics) // Two strings always marshal.
+	return string(out)
+}
+
+const (
+	// MeshAreaRule tells an agent how to make the key of an area topic.
+	MeshAreaRule = "the first two directories of a path, such as `projects/session-mesh`"
+	// maxMeshAreas keeps the topic list of a repository-wide change short.
+	maxMeshAreas = 8
+)
+
+var taskRefPattern = regexp.MustCompile(`\b(?i:closes?|fixes?|resolves?|refs?)\s+([A-Z][A-Z0-9]+-[0-9]+)\b`)
+
+// reviewMeshTopics gives the topics that both reviews of one change share. It
+// has no pr topic, because the prompt leaves out the PR number.
+func reviewMeshTopics(in PromptInput) []MeshTopic {
+	var topics []MeshTopic
+	add := func(kind, key string) {
+		if t := (MeshTopic{Kind: kind, Key: key}); key != "" && !slices.Contains(topics, t) {
+			topics = append(topics, t)
+		}
+	}
+	head := strings.TrimSpace(in.HeadSHA)
+	add("commit", head[:min(len(head), 12)])
+	for _, m := range taskRefPattern.FindAllStringSubmatch(in.Title+"\n"+in.Body, -1) {
+		add("task", m[1])
+	}
+	for _, area := range meshAreas(in.ChangedFiles) {
+		add("area", area)
+	}
+	return topics
+}
+
+// meshAreas applies MeshAreaRule to the changed files. A file in the root of
+// the repository has no area.
+func meshAreas(files []PullRequestFile) []string {
+	var areas []string
+	for _, f := range files {
+		parts := strings.Split(f.Path, "/")
+		if dirs := parts[:len(parts)-1]; len(dirs) > 0 {
+			areas = append(areas, strings.Join(dirs[:min(len(dirs), 2)], "/"))
+		}
+	}
+	slices.Sort(areas)
+	areas = slices.Compact(areas)
+	return areas[:min(len(areas), maxMeshAreas)]
 }
 
 // PromptFingerprint digests BuildReviewPrompt over canonical fixture inputs so

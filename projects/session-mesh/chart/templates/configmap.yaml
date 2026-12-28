@@ -27,6 +27,10 @@
 {{- if not (has $routeBackend (list "runtime_derived" "disk" "postgres")) }}
 {{- fail "adapters.routeStore.backend must be runtime_derived, disk or postgres" }}
 {{- end }}
+{{- $mailboxBackend := (.Values.adapters.mailboxStore | default dict).backend | default "memory" }}
+{{- if not (has $mailboxBackend (list "memory" "postgres")) }}
+{{- fail "adapters.mailboxStore.backend must be memory or postgres" }}
+{{- end }}
 {{- if or (eq $routeIdFormat "words") $named.enabled }}
 {{- if and (or (gt (int .Values.replicaCount) 1) (include "session-mesh.distributed" .)) (ne $routeBackend "postgres") }}
 {{- fail "routeIdFormat=words and namedRoutes.enabled need adapters.routeStore.backend=postgres with more than one replica or with distribution. Without one shared store, two replicas can give one name to two owners" }}
@@ -149,7 +153,7 @@ data:
         charge_handle_admit_zones: {{ toJson . }}
         {{- end }}
     adapters:
-      {{- range $name, $adapter := omit .Values.adapters "routeStore" }}
+      {{- range $name, $adapter := omit .Values.adapters "routeStore" "mailboxStore" }}
       {{ $name }}:
         transport: {{ $adapter.transport | quote }}
         endpoint: {{ if $adapter.endpoint }}{{ $adapter.endpoint | quote }}{{ else }}null{{ end }}
@@ -162,6 +166,11 @@ data:
       route_store:
         backend: "disk"
         data_dir: "/var/lib/mesh/routes"
+      {{- end }}
+      {{- if eq $mailboxBackend "postgres" }}
+      mailbox_store:
+        backend: "postgres"
+        dsn_env: "MESH_MAILBOX_STORE_DSN"
       {{- end }}
     limits:
       {{- range $key, $value := .Values.limits }}

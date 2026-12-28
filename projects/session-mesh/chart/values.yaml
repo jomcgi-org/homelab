@@ -198,6 +198,16 @@ adapters:
     dsnSecretName: ""
     dsnSecretKey: "dsn"
     disk: { size: "1Gi" }
+  # Keeps the inbox, the open asks and the routes of each session.
+  #   memory: they are only in the session, so they go when its replica stops.
+  #   postgres: one database for all replicas. It needs replyKeys, because a
+  #     message outlives the replica that signed its reply handle.
+  # Every replica must run a release with this key before you set "postgres".
+  mailboxStore:
+    backend: "memory"
+    # Secret with the connection string, in the form that routeStore has.
+    dsnSecretName: ""
+    dsnSecretKey: "dsn"
 limits:
   maxPayloadBytes: 65536
   mailboxMaxMsgs: 256
