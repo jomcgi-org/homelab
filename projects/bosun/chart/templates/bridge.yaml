@@ -9,6 +9,29 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- $name := "discord-bridge" }}
 {{- $sa := $b.serviceAccountName | default "factory-discord-bridge" }}
 {{- $pools := dict }}
+{{- $peers := $b.peers | default dict }}
+{{- $peerPools := $peers.pools | default list }}
+{{- $peerAtespaces := list }}
+{{- if $peers.enabled }}
+{{- if not $peerPools }}
+{{- fail "bridge.peers.pools is empty: with bridge.peers.enabled, name each pool whose turns may call the peer tools" }}
+{{- end }}
+{{- /* The HTTP rule below keeps actors away from the other paths of the bridge. */}}
+{{- if not .Values.networkPolicy.cilium }}
+{{- fail "bridge.peers.enabled needs networkPolicy.cilium: only its policy limits an actor to POST /peers/mcp" }}
+{{- end }}
+{{- range $key := $peerPools }}
+{{- $key = toString $key }}
+{{- $pool := index $.Values.pools $key }}
+{{- if not $pool }}
+{{- fail (printf "bridge.peers.pools: %q is no pool of this chart (pools)" $key) }}
+{{- end }}
+{{- if not $pool.enabled }}
+{{- fail (printf "bridge.peers.pools: pool %q is off (pools.%s.enabled)" $key $key) }}
+{{- end }}
+{{- $peerAtespaces = append $peerAtespaces $pool.namespace }}
+{{- end }}
+{{- end }}
 {{- range $key := keys .Values.pools | sortAlpha }}
 {{- $p := index $.Values.pools $key }}
 {{- if $p.enabled }}
@@ -31,6 +54,14 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- end }}
 {{- if not (has $key ($pages.pools | default list)) }}
 {{- fail (printf "pools.%s.mcpServers names bosun-artifacts, but the artifact service refuses pool %q: add it to pages.pools" $key $key) }}
+{{- end }}
+{{- end }}
+{{- if has "bosun-peers" ($p.mcpServers | default list) }}
+{{- if not $peers.enabled }}
+{{- fail (printf "pools.%s.mcpServers names bosun-peers, but the peer tools are off: set bridge.peers.enabled to true" $key) }}
+{{- end }}
+{{- if not (has $key $peerPools) }}
+{{- fail (printf "pools.%s.mcpServers names bosun-peers, but the bridge refuses pool %q: add it to bridge.peers.pools" $key $key) }}
 {{- end }}
 {{- end }}
 {{- $_ := set $pools $key $pool }}
@@ -249,6 +280,16 @@ spec:
               value: {{ join "," $sm.allowedAtespaces | quote }}
             {{- end }}
             {{- end }}
+            {{- if $peers.enabled }}
+            - name: ACTOR_JWT_ISSUER
+              value: {{ .Values.substrate.actorJwtIssuer | quote }}
+            - name: ACTOR_JWT_CA_FILE
+              value: /run/substrate-servicedns/trust-bundle.pem
+            - name: PEER_MCP_AUDIENCE
+              value: bosun-peers
+            - name: PEER_MCP_ATESPACES
+              value: {{ $peerAtespaces | uniq | sortAlpha | join "," | quote }}
+            {{- end }}
             {{- if $b.archive.enabled }}
             - name: ARCHIVE_DATABASE_URL_FILE
               value: /var/run/secrets/discord-archive/database-url
@@ -314,6 +355,11 @@ spec:
             - name: ate-ca
               mountPath: /var/run/secrets/ate-ca
               readOnly: true
+            {{- if $peers.enabled }}
+            - name: substrate-servicedns
+              mountPath: /run/substrate-servicedns
+              readOnly: true
+            {{- end }}
             {{- if $b.archive.enabled }}
             - name: archive
               mountPath: /var/run/secrets/discord-archive
@@ -366,6 +412,19 @@ spec:
                       podcert.ate.dev/canarying: live
                   optional: true
                   path: trust-bundle.pem
+        {{- if $peers.enabled }}
+        # Substrate's service-DNS trust bundle, to verify the certificate of the
+        # actor JWT issuer. Unlike ate-ca, it must exist when the bridge starts.
+        - name: substrate-servicedns
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: {{ .Values.substrate.caSignerName | quote }}
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
+        {{- end }}
         {{- if $b.archive.enabled }}
         - name: archive
           secret:
@@ -389,7 +448,7 @@ spec:
     matchLabels:
       app.kubernetes.io/name: factory-discord-bridge
   {{- $hindsightViewEnabled := and (.Values.hindsightView | default dict).enabled (gt (len ($b.policy.guilds | default dict)) 0) }}
-  {{- if or (and $b.notify.enabled $b.notify.allowedCallers) $hindsightViewEnabled }}
+  {{- if or (and $b.notify.enabled $b.notify.allowedCallers) $hindsightViewEnabled $peers.enabled }}
   ingress:
     {{- if and $b.notify.enabled $b.notify.allowedCallers }}
     - fromEndpoints:
@@ -421,6 +480,21 @@ spec:
               - method: GET
                 path: "^/places$"
     {{- end }}
+    {{- if $peers.enabled }}
+    # The peer tools. The egress gateway injects the actor JWT.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+          rules:
+            http:
+              - method: POST
+                path: "^/peers/mcp$"
+    {{- end }}
   {{- end }}
   egress:
     - toEndpoints:
@@ -439,6 +513,16 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+    {{- if $peers.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: ate-idp-server
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    {{- end }}
     {{- if $b.notify.enabled }}
     - toEntities: [kube-apiserver]
       toPorts:

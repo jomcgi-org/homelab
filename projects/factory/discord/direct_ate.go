@@ -2,6 +2,7 @@ package discord
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -179,7 +180,13 @@ type DirectATERunner struct {
 	// call. wireServerAgents sets it from Pool.MCPServersFor, and the default
 	// runner has Pool.PlaceMCPServers. Only a place-bound one is in the command
 	// of a turn (mcpConfig).
-	MCPServers           []string
+	MCPServers []string
+	// PeerAllowed reports whether the turns of a Discord server may get an
+	// open-only MCP server (bosun-peers); nil admits none.
+	PeerAllowed func(guildID string) bool
+	// MaxSpendMicros caps what a turn's model calls cost, in micro-dollars; 0 is
+	// turnMaxSpend.
+	MaxSpendMicros       int64
 	ATEClient            ateapi.ControlClient
 	Stream               *stream.Client
 	ArtifactsURL         string
@@ -493,7 +500,7 @@ func (r *DirectATERunner) runTurn(ctx context.Context, sessionID, messageID, pro
 		OutputPrefix:     "turns/" + turnID,
 		Assignment:       assignment,
 		ModelAllowlist:   []string{assignment.Model},
-		MaxSpendMicros:   turnMaxSpend,
+		MaxSpendMicros:   cmp.Or(max(r.MaxSpendMicros, 0), turnMaxSpend),
 		ExpiresInSeconds: int64((timeout + grantMargin) / time.Second),
 	}); err != nil {
 		return "", &AgentUnavailable{Step: "turn not reserved", Err: err}

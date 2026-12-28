@@ -20,7 +20,9 @@ type directATEFactory struct {
 	cfg                  *discord.DirectAteConfig
 	sessionMeshActorHost string
 	sessionMeshAtespaces []string
-	log                  *slog.Logger
+	// peerAllowed admits the turns of a server to bosun-peers; nil admits none.
+	peerAllowed func(guildID string) bool
+	log         *slog.Logger
 }
 
 func (f *directATEFactory) pool(name string, fallback discord.DirectAtePool) discord.DirectAtePool {
@@ -72,6 +74,25 @@ func (f *directATEFactory) defaultRunner(pool discord.DirectAtePool) *discord.Di
 	}
 	r := f.runner(pool, "agent", timeout)
 	r.MCPServers = servers
+	r.PeerAllowed = f.peerAllowed
+	return r
+}
+
+// The limits of a turn that another server's Bosun starts.
+const (
+	peerTurnTimeout  = 2 * time.Minute
+	peerTurnMaxSpend = 500_000 // Micro-dollars.
+)
+
+// peerRunner answers the question of another server's Bosun. It has no MCP
+// server and no session mesh, so its turn has one step and cannot ask a further
+// server.
+// invariant: HOME-2791-2
+func (f *directATEFactory) peerRunner(pool discord.DirectAtePool) *discord.DirectATERunner {
+	pool.MCPServers = nil
+	r := f.runner(pool, "peer", peerTurnTimeout)
+	r.SessionMeshAtespaces = nil
+	r.MaxSpendMicros = peerTurnMaxSpend
 	return r
 }
 

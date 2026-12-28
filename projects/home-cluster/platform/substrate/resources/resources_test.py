@@ -1669,6 +1669,24 @@ def test_atenet_egress_allows_factory_artifacts_endpoints() -> None:
         ], app_name
 
 
+def test_atenet_egress_reaches_the_peer_tools_of_the_discord_bridge() -> None:
+    # bosun-peers is the bridge itself (HOME-2791). The bridge's own policy limits
+    # the gateway to POST /peers/mcp.
+    egress = _one(_docs(), "CiliumNetworkPolicy", "atenet-egress")["spec"]["egress"]
+    target = {
+        "matchLabels": {
+            "k8s:io.kubernetes.pod.namespace": "factory-discord",
+            "app.kubernetes.io/name": "factory-discord-bridge",
+        }
+    }
+    assert [rule for rule in egress if target in rule.get("toEndpoints", [])] == [
+        {
+            "toEndpoints": [target],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    ]
+
+
 def test_atenet_egress_reaches_only_the_mcp_port_of_personal_mcp() -> None:
     # personal-mcp admits no other caller (HOME-1936-1), and its admin port 9090
     # stays closed to the gateway.

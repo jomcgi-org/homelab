@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -167,6 +168,71 @@ func TestADefaultTurnWithToolsGetsMoreTime(t *testing.T) {
 		if r.Timeout != c.want {
 			t.Errorf("%q: %s, want %s", c.servers, r.Timeout, c.want)
 		}
+	}
+}
+
+// Only the default runner carries the policy's links. The runner that answers
+// another server has no MCP server and no session mesh, also on a pool that names
+// them, and a lower cap.
+// invariant: HOME-2791-1
+// invariant: HOME-2791-2
+func TestThePeerRunnerHasNoTools(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	pool := discord.DirectAtePool{Atespace: "a", Pool: "p", MCPServers: []string{"bosun-artifacts", "bosun-peers"}}
+	factory := &directATEFactory{
+		log: log, sessionMeshActorHost: "mesh.svc", sessionMeshAtespaces: []string{"a"},
+		peerAllowed: func(guild string) bool { return guild == "1" },
+	}
+	r := factory.peerRunner(pool)
+	if len(r.MCPServers) != 0 || len(r.Pool.MCPServers) != 0 || r.PeerAllowed != nil || len(r.SessionMeshAtespaces) != 0 {
+		t.Errorf("the peer runner has tools: %+v", r)
+	}
+	if r.Timeout != 2*time.Minute || r.MaxSpendMicros != 500_000 || r.SessionPrefix != "peer" {
+		t.Errorf("timeout %s, spend %d, prefix %q", r.Timeout, r.MaxSpendMicros, r.SessionPrefix)
+	}
+	if len(pool.MCPServers) != 2 {
+		t.Error("the default pool lost its servers")
+	}
+
+	d := factory.defaultRunner(pool)
+	if !slices.Equal(d.MCPServers, pool.MCPServers) || d.PeerAllowed == nil || !d.PeerAllowed("1") || d.PeerAllowed("2") || d.MaxSpendMicros != 0 {
+		t.Errorf("default runner: %+v", d)
+	}
+	if factory.runner(pool, "operator", 0).PeerAllowed != nil {
+		t.Error("another runner admits peer turns")
+	}
+	if (&directATEFactory{}).defaultRunner(pool).PeerAllowed != nil {
+		t.Error("peer turns are on while the peer tools are off")
+	}
+}
+
+// A deployment without the PEER_MCP_ variables starts without the tools, and so
+// does one that lacks a part of them.
+func TestThePeerToolsNeedEachVariable(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	all := map[string]string{
+		"PEER_MCP_AUDIENCE": "bosun-peers", "ACTOR_JWT_ISSUER": "https://idp.test",
+		"ACTOR_JWT_CA_FILE": filepath.Join(t.TempDir(), "missing.pem"), "PEER_MCP_ATESPACES": "a, b,",
+	}
+	for missing := range all {
+		for name, value := range all {
+			if name == missing {
+				value = ""
+			}
+			t.Setenv(name, value)
+		}
+		if v, err := newPeerVerifier(log); v != nil || err != nil {
+			t.Errorf("without %s: %v, %v", missing, v, err)
+		}
+	}
+	for name, value := range all {
+		t.Setenv(name, value)
+	}
+	if got := listEnv("PEER_MCP_ATESPACES"); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("atespaces %q", got)
+	}
+	if _, err := newPeerVerifier(log); err == nil {
+		t.Error("a trust bundle that is missing gave no error")
 	}
 }
 

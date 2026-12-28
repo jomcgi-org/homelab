@@ -43,6 +43,9 @@ type Guild struct {
 	History     bool     `json:"history,omitempty"`
 	Ingest      bool     `json:"ingest,omitempty"`
 	IngestSince string   `json:"ingestSince,omitempty"`
+	// PeerInboxChannel is the one channel that the Bosun of a linked server may
+	// post in (HOME-2791); empty takes no posts.
+	PeerInboxChannel string `json:"peerInboxChannel,omitempty"`
 }
 
 // ingestedLive reports whether the ingestor stored the whole of day, a UTC
@@ -90,6 +93,16 @@ type Config struct {
 	// DirectAte holds the direct-ATE pool routing injected by the standalone
 	// Bosun chart (Factory v2 Slice 5); nil when absent.
 	DirectAte *DirectAteConfig `json:"-"`
+	// PeerGroups and PeerLinks name the servers whose Bosuns may reach each
+	// other (HOME-2791); Peers is the lookup that ParsePolicy makes from them.
+	// Without either, no server reaches another.
+	PeerGroups map[string][]string `json:"-"`
+	PeerLinks  []PeerLink          `json:"-"`
+	Peers      PeerPolicy          `json:"-"`
+	// PeerAskLimit bounds the asks of one source server, and PeerPostLimit the
+	// posts from one server to another.
+	PeerAskLimit  Limit `json:"-"`
+	PeerPostLimit Limit `json:"-"`
 }
 
 // DirectAtePool describes one scale-to-zero Substrate WorkerPool from policy.json.
@@ -203,6 +216,9 @@ type Bridge struct {
 	// OfferWriter writes a gloves-off offer's line on the gloves-off Agent,
 	// one stateless turn per offer (offer.go); nil uses canned lines.
 	OfferWriter Agent
+	// PeerAgent answers the question of a linked server's Bosun (peers.go). It
+	// has no tools, so it cannot ask a further server; nil answers none.
+	PeerAgent Agent
 	// Failures keeps each failed turn's reason (failure.go); nil keeps
 	// none. TurnMetrics counts them; nil counts none.
 	Failures    FailureRecorder
@@ -244,6 +260,11 @@ type Bridge struct {
 	// turn decision by message ID (unsafe.go).
 	windows map[string]unsafeWindow
 	decided map[string]unsafeDecision
+	// peerCalls holds the times of recent peer asks and posts by limit key.
+	peerCalls map[string][]time.Time
+	// channelActivity holds recent human message timestamps per guild:channel
+	// so peer_post can default to a server's busiest open channel (HOME-2791).
+	channelActivity map[string][]time.Time
 }
 
 // SessionAgent runs turns in one persistent session per key.
@@ -299,6 +320,7 @@ func (b *Bridge) Handle(ctx context.Context, m Message) {
 	if b.operatorScope(ctx, m) {
 		return // The operator's channels: no ingest and no public turn.
 	}
+	b.recordActivity(m)
 	held := false
 	if !b.UnsafeTurn(m) {
 		held = b.ingest(m) // An unsafe turn is never stored (HOME-938).

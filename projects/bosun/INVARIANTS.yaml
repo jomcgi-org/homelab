@@ -113,10 +113,26 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2683-1
-  statement: Only a default turn that has a place gets an MCP server in its command, with the four artifact tools allowed by name. The server entry comes from a fixed map, never from Discord text.
+  statement: Only a default turn that has a place gets an MCP server in its command, with the tools of that server allowed by name. The server entry and its tools come from a fixed map, never from Discord text.
   mechanism:
   - projects/factory/discord/cmd/discord-bridge/operator.go
   - projects/factory/discord/direct_ate_turn.go
   - projects/factory/discord/mcp_servers.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2791-1
+  statement: Only a turn in an open channel of a Discord server that the policy links to another server gets the peer tools. The bridge takes the source server only from the signed place of the turn's actor JWT, and refuses a target that the policy does not link to it.
+  mechanism:
+  - projects/factory/discord/mcp_servers.go
+  - projects/factory/discord/peers.go
+  - projects/factory/discord/peers_mcp.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2791-2
+  statement: A linked server learns only from memories of channels that every member of the asked server can read, through a turn without tools. A post of a linked server goes only to an open non-operator channel (defaulting to the server's configured inbox or busiest open channel) and pings nobody.
+  mechanism:
+  - projects/factory/discord/cmd/discord-bridge/operator.go
+  - projects/factory/discord/peers.go
+  - projects/factory/discord/places.go
   test: //projects/factory/discord:discord_test
   state: live

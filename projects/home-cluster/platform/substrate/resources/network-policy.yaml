@@ -363,6 +363,17 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+    # Bosun's peer tools (bosun-peers, HOME-2791): POST /peers/mcp on the bridge,
+    # with the actor JWT the gateway injects. The bridge admits only a turn in an
+    # open place (turnplace), and its own policy allows only this path.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-discord
+            app.kubernetes.io/name: factory-discord-bridge
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     # Bosun's history tools, with the actor JWT the gateway injects (the
     # factory chart's discord-history.yaml).
     - toEndpoints:

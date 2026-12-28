@@ -31,8 +31,9 @@ const (
 	// maxTurnPrompt is the longest argument that Linux and gVisor pass to a
 	// new process.
 	maxTurnPrompt = 128<<10 - 1
-	// turnMaxSpend caps what a turn's model calls cost, in micro-dollars.
-	turnMaxSpend = 2_000_000
+	// turnMaxSpend caps what a turn's model calls cost, in micro-dollars, when
+	// its runner sets no cap.
+	turnMaxSpend int64 = 2_000_000
 	// mcpTurnSteps is the step limit of a turn with MCP tools: a page with two
 	// repairs takes five. A turn without them has one step.
 	mcpTurnSteps = "8"
