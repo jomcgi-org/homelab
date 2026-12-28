@@ -179,6 +179,33 @@ func TestPrePushReviewNeedsAReport(t *testing.T) {
 	}
 }
 
+// The next author turn gets the place and the detail of each blocking finding,
+// and the summary of the model is bounded.
+func TestPrePushReviewGivesActionableNotes(t *testing.T) {
+	report, _ := json.Marshal(review.ReviewReport{
+		Summary: "ask @joe " + strings.Repeat("long ", 1000),
+		Findings: []review.Finding{
+			{ID: "style", Severity: review.SeverityLow, Path: "c.go", Line: 1, Title: "Does not block"},
+			{ID: "a:race", Severity: review.SeverityHigh, Path: "a.go", Line: 12, Title: "Lost update", Detail: "Two writers.\nTake the lock."},
+		},
+	})
+	art := newMemArtifacts()
+	art.blobs["r/coverage.json"] = []byte(`{"status":"complete"}`)
+	art.blobs["r/result.json"], _ = json.Marshal(review.TurnResult{TurnID: "r", FinalText: string(report)})
+	acts := &AuthorApplyActivities{Artifacts: art}
+	got, err := acts.EvaluatePrePushReview(context.Background(), EvaluatePrePushReviewInput{ReviewTurnID: "r", BasisHash: "basis"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[high] a:race (a.go:12): Lost update\n  Two writers.\n  Take the lock."
+	if got.Passed || got.BlockingCount != 1 || len(got.BlockingFindingNotes) != 1 || got.BlockingFindingNotes[0] != want {
+		t.Errorf("got %+v, want the note %q", got, want)
+	}
+	if len(got.Summary) > maxReviewSummaryBytes || strings.Contains(got.Summary, "@") || !strings.HasPrefix(got.Summary, "ask ") {
+		t.Errorf("the summary has %d bytes: %.40q", len(got.Summary), got.Summary)
+	}
+}
+
 func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 	ctx := context.Background()
 	fx := newBundleFixture(t)
