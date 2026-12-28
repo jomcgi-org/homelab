@@ -601,8 +601,17 @@ defmodule Mesh.Session do
     save_parked(%{data | suspend_ref: nil, suspend_at: nil})
   end
 
-  def handle_event({:timeout, :idle}, generation, :parked, %{generation: generation} = data),
-    do: retire(data)
+  def handle_event(
+        {:timeout, :idle},
+        generation,
+        :parked,
+        %{generation: generation, idle_deadline: nil, parked_until: until} = data
+      )
+      when is_integer(until),
+      do: retire(data)
+
+  def handle_event({:timeout, :idle}, generation, :parked, %{generation: generation}),
+    do: {:stop, :normal}
 
   def handle_event({:timeout, :expiry}, generation, :attached, %{generation: generation}),
     do: {:stop, :normal}
@@ -761,7 +770,7 @@ defmodule Mesh.Session do
 
     data =
       if data.wake != :attached and snapshot.state == :parked and is_nil(data.parked_until) do
-        %{data | parked_until: snapshot[:parked_until] || deadline, suspend_at: snapshot[:suspend_at]}
+        %{data | parked_until: snapshot[:parked_until], suspend_at: snapshot[:suspend_at]}
       else
         data
       end
@@ -847,8 +856,7 @@ defmodule Mesh.Session do
   end
 
   defp parked(data, actions) do
-    deadline = new_idle_deadline(data)
-    enter_park(%{data | idle_deadline: deadline, parked_until: deadline}, actions)
+    enter_park(%{data | idle_deadline: new_idle_deadline(data), parked_until: nil}, actions)
   end
 
   defp self_park(data, from, args) do
@@ -868,7 +876,9 @@ defmodule Mesh.Session do
         now = System.system_time(:millisecond)
         deadline = now + ttl * 1_000
         result = {:ok, %{state: "parked", parked_until: deadline}}
-        enter_park(%{data | parked_until: deadline, suspend_at: now + grace}, [{:reply, from, result}])
+        enter_park(%{data | idle_deadline: nil, parked_until: deadline, suspend_at: now + grace}, [
+          {:reply, from, result}
+        ])
     end
   end
 
