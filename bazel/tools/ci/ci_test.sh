@@ -507,6 +507,123 @@ cat >"$TMP/green_run" <<'EOF'
 INFO: Analyzed 361 targets
 Executed 3 out of 361 tests: 361 tests pass.
 EOF
+# Keep the hosted runner cases independent of host ports and inherited settings.
+export CI_TEST_BACKEND=bb
+unset CI_NATIVELINK_ENDPOINT
+native_bin="$TMP/native-bin"
+mkdir -p "$native_bin" "$FAKE_ROOT/bazel/sync"
+cat >"$native_bin/uname" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == -s ]]; then echo "${OS:-Linux}"; else echo "${ARCH:-x86_64}"; fi
+EOF
+cat >"$native_bin/timeout" <<'EOF'
+#!/usr/bin/env bash
+exit "${PROBE_STATUS:-1}"
+EOF
+cat >"$native_bin/kubectl" <<'EOF'
+#!/usr/bin/env bash
+echo "$$ $KUBECONFIG $*" >"$TRACE.forward"
+echo 'Forwarding from 127.0.0.1:43210 -> 50051'
+exec sleep 30
+EOF
+cat >"$FAKE_ROOT/bazel/sync/sync-all.sh" <<'EOF'
+#!/usr/bin/env bash
+echo sync >>"$TRACE"
+exit "${SYNC_STATUS:-0}"
+EOF
+cat >"$FAKE_ROOT/bazel/tools/ci/affected-targets.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "query ${BAZEL##*/} $*" >>"$TRACE"
+if [[ "${NO_CHANGES:-0}" == 1 ]]; then
+	echo 'affected-targets: no changes, nothing to test' >&2
+else
+	echo //affected:test
+fi
+exit "${QUERY_STATUS:-0}"
+EOF
+cat >"$native_bin/bazel" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$TRACE"
+for arg in "$@"; do
+	if [[ "$arg" == --target_pattern_file=* ]]; then cat "${arg#*=}" >>"$TRACE"; fi
+done
+cat "$BB_FIXTURE"
+exit "${TEST_STATUS:-0}"
+EOF
+chmod +x "$native_bin"/* "$FAKE_ROOT/bazel/sync/sync-all.sh" "$FAKE_ROOT/bazel/tools/ci/affected-targets.sh"
+
+native_case() {
+	local name="$1" want="$2" backend="$3" endpoint="$4" status=0
+	shift 4
+	TRACE="$TMP/$name.trace"
+	export TRACE
+	: >"$TRACE"
+	HOME="$TMP/native-home" XDG_CACHE_HOME="$TMP/native-cache" PATH="${NATIVE_PATH:-$native_bin:$STUB_BIN:$PATH}" \
+		CI_FAKE_ROOT="$FAKE_ROOT" CI_TEST_BACKEND="$backend" CI_NATIVELINK_ENDPOINT="$endpoint" \
+		KUBECONFIG="$TMP/native-config" BB_LOG="$TRACE.bb" BB_FIXTURE="${FIXTURE:-$TMP/green_run}" \
+		"$CI" test "$@" >"$TRACE.out" 2>&1 || status=$?
+	if [[ "$status" == "$want" ]]; then
+		pass "$name"
+	else
+		cat "$TRACE.out"
+		fail "$name" "expected $want, got $status"
+	fi
+}
+endpoint=grpc://example.invalid:50051
+native_case forced_bb 0 bb "$endpoint" -- //pkg:test
+grep -qx remote "$TRACE.bb"
+native_case invalid_backend 2 invalid ""
+grep -q CI_TEST_BACKEND "$TRACE.out"
+OS=Darwin native_case mac_native 1 nativelink "$endpoint"
+grep -q 'Linux amd64' "$TRACE.out"
+ARCH=arm64 native_case arm_auto 0 auto "$endpoint"
+grep -qx remote "$TRACE.bb"
+native_case auto_closed 0 auto ""
+grep -qx remote "$TRACE.bb"
+PROBE_STATUS=0 native_case auto_open 0 auto "" -- //pkg:test
+grep -qF -- '--remote_executor=grpc://127.0.0.1:50051' "$TRACE"
+flags="test --config=nativelink --remote_executor=$endpoint --remote_cache=$endpoint --build_tests_only --test_output=errors --test_summary=short --test_tag_filters=-no-remote-exec,-manual,-no-nativelink"
+for backend in auto nativelink; do
+	ARCH=amd64 native_case "${backend}_explicit" 0 "$backend" "$endpoint" -- //pkg:a //pkg:b
+	diff -u <(printf '%s\n' sync "$flags //pkg:a //pkg:b") "$TRACE"
+	native_case "${backend}_affected" 0 "$backend" "$endpoint"
+	diff -u <(printf '%s\n' sync "query bazel resolved-merge-base HEAD -- --config=nativelink --remote_cache=$endpoint" \
+		"$flags --target_pattern_file=FILE" //affected:test) <(sed 's|--target_pattern_file=.*|--target_pattern_file=FILE|' "$TRACE")
+done
+# Node-1 can have only the bb wrapper. Exclude host Bazel installations.
+wrapper_bin="$TMP/wrapper-bin"
+mkdir -p "$wrapper_bin"
+for tool in bash cat grep mktemp rm tee wc; do
+	ln -s "$(command -v "$tool")" "$wrapper_bin/$tool"
+done
+ln -s "$native_bin/uname" "$wrapper_bin/uname"
+ln -s "$STUB_BIN/git" "$wrapper_bin/git"
+NATIVE_PATH="$wrapper_bin" native_case native_missing_bazel 1 nativelink "$endpoint"
+grep -q 'bazel or bb' "$TRACE.out"
+ln -s "$native_bin/bazel" "$wrapper_bin/bb"
+NATIVE_PATH="$wrapper_bin" native_case native_bb_wrapper 0 auto "$endpoint"
+grep -qF 'query bb resolved-merge-base HEAD' "$TRACE"
+grep -qF "$flags --target_pattern_file=" "$TRACE"
+NO_CHANGES=1 native_case native_empty 0 nativelink "$endpoint"
+NO_CHANGES=1 CI_CHANGED_FILE=changed.sh native_case native_missed_changes 1 nativelink "$endpoint"
+grep -qF 'nothing was verified' "$TRACE.out"
+SYNC_STATUS=7 native_case native_sync_failure 7 nativelink "$endpoint"
+QUERY_STATUS=8 native_case native_query_failure 8 nativelink "$endpoint"
+TEST_STATUS=9 native_case native_test_failure 9 nativelink "$endpoint"
+FIXTURE=/dev/null native_case native_missing_summary 1 nativelink "$endpoint"
+grep -q '#4118' "$TRACE.out"
+echo 'Executed 0 out of 2 tests: 2 tests pass.' >"$TMP/native-cached"
+FIXTURE="$TMP/native-cached" native_case native_cached 0 nativelink "$endpoint"
+grep -q '#5538' "$TRACE.out"
+native_case missing_config 1 nativelink ""
+grep -qF 'kubectl -n nativelink port-forward svc/nativelink 50051:50051' "$TRACE.out"
+touch "$TMP/native-config"
+TEST_STATUS=7 native_case native_forward 7 nativelink ""
+grep -qF -- '--remote_executor=grpc://127.0.0.1:43210 --remote_cache=grpc://127.0.0.1:43210' "$TRACE"
+read -r pid forward_args <"$TRACE.forward"
+[[ "$forward_args" == "$TMP/native-config -n nativelink port-forward svc/nativelink :50051" ]]
+if kill -0 "$pid" 2>/dev/null; then fail native_forward "kubectl still running"; fi
+
 cat >"$TMP/singular_green_run" <<'EOF'
 INFO: Analyzed 1 target
 Executed 1 out of 1 test: 1 test passes.
