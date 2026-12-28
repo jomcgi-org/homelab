@@ -72,7 +72,7 @@ workflow. The PR that added this model fixed them.
 | A1 | An activity attempt makes no GitHub write after its `StartToClose` deadline. |
 | A2 | An outage of factory-artifacts or GitHub is shorter than 24 hours (`workItemOutageWindow`). After a longer one the run fails with the stop open. |
 | A3 | Temporal refuses to close a run that has an unread signal. The run also waits for its update handlers before it ends or continues as new. |
-| A4 | The dispatcher starts an item again only after a failed run, or when Temporal has deleted the old run (7 days). |
+| A4 | The dispatcher retries a failed item while Temporal retains fewer than three failures. After three it hands the item to Joe. Temporal deletes old runs after 7 days. |
 
 ## Not modelled
 

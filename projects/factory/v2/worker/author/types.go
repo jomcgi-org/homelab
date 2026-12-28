@@ -488,7 +488,7 @@ type IssueDetail struct {
 	Identifier  string
 	Title       string
 	Description string
-	Comments    []IssueComment
+	Comments    []IssueComment // newest first
 	Blockers    []BlockerInfo
 }
 
@@ -502,6 +502,7 @@ type IssueComment struct {
 // IssueReader is optionally implemented by KeyedTrackerClient (such as
 // ItsaplanClient) to fetch live issue details, comments, and blockers.
 type IssueReader interface {
+	GetIssue(ctx context.Context, issueID int64) (*IssueDetail, error)
 	GetIssueDetail(ctx context.Context, issueID int64) (*IssueDetail, error)
 }
 
@@ -542,7 +543,7 @@ type PullRequestRecord struct {
 	RequiredChecksGreen bool   // GitHub accepts the head for the merge queue
 	MergeUnknown        bool   // GitHub did not compute yet whether the head merges
 	Conflict            bool   // the head does not merge with its base branch
-	Held                bool   // only a person can move the PR: nobody approved it, or somebody holds it
+	Held                bool   // only a person can move the PR: it is a draft, or somebody holds it
 	OtherCommits        bool   // the branch has a commit that is not of the factory
 	FailedChecks        string // each required check that failed on the head
 	FeedbackSummary     string // the changes that a writer asked for on the head

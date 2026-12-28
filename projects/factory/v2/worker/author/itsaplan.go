@@ -153,9 +153,49 @@ var (
 	_ IssueCompleter     = (*ItsaplanClient)(nil)
 )
 
-// GetIssueDetail fetches an itsaplan issue's title, description, comments, and
-// active blockers for StageAuthorInputs and live HOME-1741-1 blocker admission.
+// GetIssueDetail adds comments to the issue only for the author turn.
+// Admission polls GetIssue directly so a feed outage cannot hide blockers.
 func (c *ItsaplanClient) GetIssueDetail(ctx context.Context, issueID int64) (*IssueDetail, error) {
+	detail, err := c.GetIssue(ctx, issueID)
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{"filter": {"comments"}, "limit": {"100"}, "order": {"desc"}}
+	for range 100 {
+		var page struct {
+			Items []struct {
+				Body      string `json:"body"`
+				CreatedAt string `json:"createdAt"`
+				Author    struct {
+					Name string `json:"name"`
+				} `json:"author"`
+			} `json:"items"`
+			NextCursor json.RawMessage `json:"nextCursor"`
+		}
+		path := fmt.Sprintf("/issues/%d/feed?%s", issueID, q.Encode())
+		if err := c.doJSON(ctx, http.MethodGet, path, nil, &page); err != nil {
+			return nil, err
+		}
+		for _, item := range page.Items {
+			if body := strings.TrimSpace(item.Body); body != "" {
+				detail.Comments = append(detail.Comments, IssueComment{
+					Author: item.Author.Name, Body: body, CreatedAt: item.CreatedAt,
+				})
+				if len(detail.Comments) == maxIssueComments {
+					return detail, nil
+				}
+			}
+		}
+		cursor := string(page.NextCursor)
+		if cursor == "" || cursor == "null" {
+			return detail, nil
+		}
+		q.Set("cursor", cursor)
+	}
+	return nil, fmt.Errorf("itsaplan: issue %d exceeds 100 comment pages", issueID)
+}
+
+func (c *ItsaplanClient) GetIssue(ctx context.Context, issueID int64) (*IssueDetail, error) {
 	if issueID <= 0 {
 		return nil, errors.New("itsaplan: issueID is required")
 	}
@@ -164,14 +204,7 @@ func (c *ItsaplanClient) GetIssueDetail(ctx context.Context, issueID int64) (*Is
 		Identifier  string `json:"identifier"`
 		Title       string `json:"title"`
 		Description string `json:"description"`
-		Comments    []struct {
-			Body      string `json:"body"`
-			CreatedAt string `json:"createdAt"`
-			Author    *struct {
-				Name string `json:"name"`
-			} `json:"author"`
-		} `json:"comments"`
-		BlockedBy []struct {
+		BlockedBy   []struct {
 			ID         int64  `json:"id"`
 			Identifier string `json:"identifier"`
 			Title      string `json:"title"`
@@ -213,17 +246,6 @@ func (c *ItsaplanClient) GetIssueDetail(ctx context.Context, issueID int64) (*Is
 		Identifier:  wire.Identifier,
 		Title:       wire.Title,
 		Description: wire.Description,
-	}
-	for _, cm := range wire.Comments {
-		authorName := ""
-		if cm.Author != nil {
-			authorName = cm.Author.Name
-		}
-		detail.Comments = append(detail.Comments, IssueComment{
-			Author:    authorName,
-			Body:      cm.Body,
-			CreatedAt: cm.CreatedAt,
-		})
 	}
 	seenBlocker := make(map[int64]bool, len(wire.BlockedBy))
 	for _, b := range wire.BlockedBy {

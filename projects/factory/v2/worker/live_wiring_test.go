@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,10 +32,18 @@ type fakeWorkflowStarter struct {
 	lastIn        any
 	lastStartOpts client.StartWorkflowOptions
 	runningCount  int64
+	failedCounts  map[string]int64
+	countErr      error
 }
 
-func (f *fakeWorkflowStarter) CountWorkflow(_ context.Context, _ *workflowservice.CountWorkflowExecutionsRequest) (*workflowservice.CountWorkflowExecutionsResponse, error) {
-	return &workflowservice.CountWorkflowExecutionsResponse{Count: f.runningCount}, nil
+func (f *fakeWorkflowStarter) CountWorkflow(_ context.Context, req *workflowservice.CountWorkflowExecutionsRequest) (*workflowservice.CountWorkflowExecutionsResponse, error) {
+	if f.countErr != nil {
+		return nil, f.countErr
+	}
+	if req.Query == `WorkflowType = 'WorkItemWorkflow' AND ExecutionStatus = 'Running'` {
+		return &workflowservice.CountWorkflowExecutionsResponse{Count: f.runningCount}, nil
+	}
+	return &workflowservice.CountWorkflowExecutionsResponse{Count: f.failedCounts[req.Query]}, nil
 }
 
 func (f *fakeWorkflowStarter) SignalWithStartWorkflow(_ context.Context, workflowID, _ string, signal any, _ client.StartWorkflowOptions, _ any, _ ...any) (client.WorkflowRun, error) {
@@ -747,5 +757,93 @@ func TestClaudeShedUntil(t *testing.T) {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
 		}
 		srv.Close()
+	}
+}
+
+func TestLiveItsaplanReconcilerCapsFailedRuns(t *testing.T) {
+	const query = `WorkflowId = "wi/homelab/HOME/HOME-42" AND ExecutionStatus IN ('Failed', 'TimedOut', 'Canceled', 'Terminated')`
+	const issue = `{"id":42,"identifier":"HOME-42","columnId":2,"delegateUserId":"coder"}`
+	const next = `{"id":43,"identifier":"HOME-43","columnId":2,"delegateUserId":"coder"}`
+	const assigned = `{"id":42,"identifier":"HOME-42","columnId":2,"delegateUserId":null,"assigneeUserId":"joe-id"}`
+	current := issue
+	var comments []string
+	var patches int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /projects/HOME":
+			_, _ = w.Write([]byte(`{"columns":[{"id":2,"name":"Todo"}],"assignees":[
+				{"userId":"bot-id","kind":"agent","username":"joe"},
+				{"userId":"joe-id","kind":"member","username":"joe"}]}`))
+		case "GET /projects/HOME/issues":
+			_, _ = w.Write([]byte("[" + current + "," + next + "]"))
+		case "GET /issues/42":
+			_, _ = w.Write([]byte(current))
+		case "GET /issues/43":
+			_, _ = w.Write([]byte(next))
+		case "PUT /issues/42/factory-comments/work-item-retry-limit":
+			var req author.CommentRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			comments = append(comments, req.Body)
+			_, _ = w.Write([]byte(`{"id":55,"issueId":42}`))
+		case "PATCH /issues/42":
+			var patch map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+				t.Error(err)
+			}
+			if val, ok := patch["delegateUserId"]; !ok || val != nil || patch["assigneeUserId"] != "joe-id" || len(patch) != 2 {
+				t.Errorf("handover = %v", patch)
+			}
+			patches++
+			if patches == 1 {
+				http.Error(w, "try again", http.StatusServiceUnavailable)
+				return
+			}
+			current = assigned
+			_, _ = w.Write([]byte(current))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	wf := &fakeWorkflowStarter{failedCounts: map[string]int64{query: 2}}
+	rec := &liveItsaplanReconciler{
+		Tracker:  &liveItsaplanREST{BaseURL: srv.URL},
+		Keyed:    &author.ItsaplanClient{BaseURL: srv.URL},
+		Temporal: wf,
+	}
+	var status string
+	run := func() error {
+		t.Helper()
+		wf.started = nil
+		res, err := rec.ReconcileItsaplan(context.Background(), "bucket", "")
+		status = res.Status
+		return err
+	}
+	if err := run(); err != nil || len(wf.started) != 1 || wf.started[0] != "wi/homelab/HOME/HOME-42" || len(comments) != 0 {
+		t.Fatalf("third attempt: started %v, comments %v, error %v", wf.started, comments, err)
+	}
+	wf.countErr = errors.New("visibility unavailable")
+	if err := run(); !errors.Is(err, wf.countErr) || len(wf.started) != 0 {
+		t.Fatalf("unknown count: started %v, error %v", wf.started, err)
+	}
+	wf.countErr = nil
+	wf.failedCounts[query] = 3
+	if err := run(); err != nil || status != "handover_failed" || len(wf.started) != 1 || wf.started[0] != "wi/homelab/HOME/HOME-43" || patches != 1 {
+		t.Fatalf("failed handover: started %v, patches %d, error %v", wf.started, patches, err)
+	}
+	if err := run(); err != nil || len(wf.started) != 1 || wf.started[0] != "wi/homelab/HOME/HOME-43" || current != assigned {
+		t.Fatalf("at cap: started %v, issue %s, error %v", wf.started, current, err)
+	}
+	if len(comments) != 2 || comments[0] != comments[1] || !strings.Contains(comments[0], "3 unsuccessful runs") || !strings.Contains(comments[0], "wi/homelab/HOME/HOME-42") {
+		t.Fatalf("handover must repeat the same keyed comment, got %v", comments)
+	}
+	// Temporal drops old history, but the issue stays with Joe.
+	wf.failedCounts = nil
+	if err := run(); err != nil || len(wf.started) != 1 || wf.started[0] != "wi/homelab/HOME/HOME-43" || len(comments) != 2 {
+		t.Fatalf("after retention: started %v, comments %v, error %v", wf.started, comments, err)
 	}
 }

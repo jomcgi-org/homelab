@@ -747,9 +747,11 @@ human gates
 `author-apply` opens a factory PR as `jomcgi-factory[bot]`, on the branch
 `factory/<issue key>` in the bound repository. The run then follows the PR until
 it merges or closes, or until a person takes it
-([rules](v2-architecture.md#workitemworkflow)). It queues a head only after an
-approval. `main` does not require one, so each factory PR waits for a person
-now (HOME-1374). Other authors queue their own PRs.
+([rules](v2-architecture.md#workitemworkflow)). It queues a green head
+without a separate approval. The required [`factory review` check](#merge-authority)
+holds a gated PR until Joe approves that head
+([decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6882698416)).
+Other authors queue their own PRs.
 
 ## GitHub webhook receiver
 

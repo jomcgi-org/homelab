@@ -45,6 +45,12 @@ file = "projects/factory/v2/worker/author/activities.go"
 symbol = "AuthorApplyActivities.CheckDeliveryStatus"
 
 [[anchor]]
+name = "PersonHolds"
+kind = "action"
+file = "projects/factory/v2/worker/author/delivery.go"
+symbol = "deliveryWire.apply"
+
+[[anchor]]
 name = "CheckFault"
 kind = "action"
 file = "projects/factory/v2/worker/author/delivery.go"
