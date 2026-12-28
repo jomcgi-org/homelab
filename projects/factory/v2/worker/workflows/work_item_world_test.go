@@ -670,6 +670,10 @@ func (w worldGitHub) DeleteRef(context.Context, author.GuardedDeleteRefRequest) 
 
 type worldTracker struct{ *itemWorld }
 
+func (w worldTracker) GetIssue(ctx context.Context, id int64) (*author.IssueDetail, error) {
+	return w.GetIssueDetail(ctx, id)
+}
+
 func (w worldTracker) GetIssueDetail(_ context.Context, id int64) (*author.IssueDetail, error) {
 	detail := &author.IssueDetail{ID: id, Identifier: worldItemKey, Title: "replay"}
 	if w.blocked {

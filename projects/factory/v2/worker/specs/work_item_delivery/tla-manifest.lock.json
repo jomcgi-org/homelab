@@ -9,15 +9,15 @@
       "file": "projects/factory/v2/worker/workflows/work_item.go",
       "symbol": "deliverWorkItem",
       "body": "sha256:64d89b62766278ce5f8552bafd37a2875f58192d6bcb8aaad9ced799288fe5b6",
-      "callee_slice": "sha256:ef92681b8cfefebda0f1dc24b8e20204375ca64af8ace1a13e46bf7f3696aa4f",
+      "callee_slice": "sha256:20c8cf29e0435506bed64495fe90db44b35215f9cb73629b1c0e387a6e97f6b0",
       "callees": {
         "DrainHandlersAndSignals": "sha256:789c117f204cd97b649ea7f5e230b51ebaa63a6632bdd0b0ef930a1bad3c6c8d",
         "ShouldContinueAsNew": "sha256:1505473f85e44d74601746269fe0ec300e5eb602da399559f1c8a89a1b313916",
         "WorkItemAuthorTurnID": "sha256:d04b22c30dc524bbceb1e9ca9f2ddaddd04fc8add1593fc601e055218d7569f5",
         "WorkItemPrePushTurnID": "sha256:0d093664b708cb61fbca8c3604ed616c3f453357b7bd2549517c586485104f0c",
         "WorkItemWorkflowID": "sha256:08cde3fb03b03831539801e636f3209dadf8811c0a29e1884f93ab90557aebe7",
-        "executeAuthorTurn": "sha256:77655b7f6293ebbd3edeb5e9a6f69298b038633586a99bcb77e9792629abd64b",
-        "executePrePushReviewTurn": "sha256:6cefc9c0ec768ab763979598c24ac0068df8617d2b34f7b835a904c815c3e4a3",
+        "executeAuthorTurn": "sha256:fdab25f51329d6a530c85cc5fa960856eb8ec3401f4f913c9dcae8c22ac39a76",
+        "executePrePushReviewTurn": "sha256:6ee66d45b8adbafc7e5da182d3f38823188f0dff72f3440eed2f050504588e30",
         "firstNonEmpty": "sha256:9046c85f900b33541eb38ca4434970cf1e62ca3841dd02e2dca649454c917808",
         "shortHash": "sha256:1a086f9486e0ddba0f6a453b81347eefbd19468c1e4b42384d85a678ccf5151a"
       }
@@ -95,6 +95,19 @@
         "otherBase": "sha256:12f556d3c6949d1157264bc79e2f7ed6f205aa115c911a99da66beac91470c11",
         "shortSHA": "sha256:baa01e3a9f2adf3b7871973202ca63366fcf589bd9ebad516cf682358589403e",
         "splitRepository": "sha256:e7c531b56be80980fff99853cd98cffe935a08d6b4da18e31b21438739faed62"
+      }
+    },
+    {
+      "name": "PersonHolds",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/author/delivery.go",
+      "symbol": "deliveryWire.apply",
+      "body": "sha256:4ba8d609dfc54048f43551a1fe0c2e8b0d0bf47e778e323caf3acc88dd77e258",
+      "callee_slice": "sha256:3d75c47932a4eb073a67597b6241b5cefb3cf34ce20c62493734e61c0c516a69",
+      "callees": {
+        "boundFeedback": "sha256:28c51533d7c05e4cd24a66855b6d845279887964f288864329039ad8eaa7dfe3",
+        "joinNonEmpty": "sha256:1a574319d03a159dd7f77ab52673e64effd96687ae8c4fc5bacce53bb570d4ca",
+        "quoted": "sha256:d6ed140e88b339f20732b49cda9fe00f32419c25333d77322ebf9dc1b463e4d9"
       }
     },
     {

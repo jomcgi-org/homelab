@@ -548,6 +548,7 @@ func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowSta
 			Repo:     defaultRepoName,
 		},
 		ItsaplanReconciler: &liveItsaplanReconciler{
+			Keyed:               keyedTracker,
 			Tracker:             trackerREST,
 			GitHub:              ghREST,
 			Temporal:            temporalClient,

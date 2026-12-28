@@ -598,7 +598,10 @@ func (q *liveBrokerQuotaClient) ClaudeShedUntil(ctx context.Context, atespace st
 	return until
 }
 
+const maxFailedWorkItemRuns = 3
+
 type liveItsaplanReconciler struct {
+	Keyed               *author.ItsaplanClient
 	Tracker             *liveItsaplanREST
 	GitHub              *liveGitHubREST
 	Temporal            workflowStarter
@@ -699,27 +702,33 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		}
 	}
 
+	counter, ok := r.Temporal.(workflowCounter)
+	if !ok {
+		return res, errors.New("itsaplan-reconcile: cannot count workflow runs")
+	}
 	var runningCount int64
-	maxConc := r.MaxConcurrent
-	if maxConc > 0 {
-		if counter, ok := r.Temporal.(workflowCounter); ok {
-			if cnt, err := counter.CountWorkflow(ctx, &workflowservice.CountWorkflowExecutionsRequest{
-				Query: `WorkflowType = 'WorkItemWorkflow' AND ExecutionStatus = 'Running'`,
-			}); err == nil && cnt != nil {
-				runningCount = cnt.GetCount()
-				if int(runningCount) >= maxConc {
-					res.Status = fmt.Sprintf("skipped:max_concurrent_%d", maxConc)
-					res.ItemsSkipped = len(issues)
-					slog.Info("itsaplan reconcile skipped at max concurrency",
-						"bucket", bucket,
-						"status", res.Status,
-						"running", runningCount,
-						"max_concurrent", maxConc,
-						"processed", res.ItemsProcessed,
-					)
-					return res, nil
-				}
-			}
+	if maxConc := r.MaxConcurrent; maxConc > 0 {
+		cnt, err := counter.CountWorkflow(ctx, &workflowservice.CountWorkflowExecutionsRequest{
+			Query: `WorkflowType = 'WorkItemWorkflow' AND ExecutionStatus = 'Running'`,
+		})
+		if err != nil {
+			return res, fmt.Errorf("count running work items: %w", err)
+		}
+		if cnt == nil {
+			return res, errors.New("missing running work item count")
+		}
+		runningCount = cnt.GetCount()
+		if int(runningCount) >= maxConc {
+			res.Status = fmt.Sprintf("skipped:max_concurrent_%d", maxConc)
+			res.ItemsSkipped = len(issues)
+			slog.Info("itsaplan reconcile skipped at max concurrency",
+				"bucket", bucket,
+				"status", res.Status,
+				"running", runningCount,
+				"max_concurrent", maxConc,
+				"processed", res.ItemsProcessed,
+			)
+			return res, nil
 		}
 	}
 
@@ -767,10 +776,30 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 			skippedBlockedBy++
 			continue
 		}
+		wfID := workflows.WorkItemWorkflowID("homelab", project, iss.Identifier)
+		// Count only terminal states for which Temporal allows reuse. A
+		// continue-as-new closes a run without consuming another attempt.
+		failed, err := counter.CountWorkflow(ctx, &workflowservice.CountWorkflowExecutionsRequest{
+			Query: fmt.Sprintf(`WorkflowId = %q AND ExecutionStatus IN ('Failed', 'TimedOut', 'Canceled', 'Terminated')`, wfID),
+		})
+		if err != nil {
+			return res, fmt.Errorf("count failed runs of %s: %w", wfID, err)
+		}
+		if failed == nil {
+			return res, fmt.Errorf("missing failed run count for %s", wfID)
+		}
+		if failed.GetCount() >= maxFailedWorkItemRuns {
+			res.ItemsSkipped++
+			if err := r.handOverFailedItem(ctx, proj, iss, wfID); err != nil {
+				// Retry the handover next pass without blocking other issues.
+				res.Status = "handover_failed"
+				slog.ErrorContext(ctx, "work item handover failed", "workflow_id", wfID, "error", err)
+			}
+			continue
+		}
 		if baseSHA == "" && r.GitHub != nil {
 			baseSHA, _ = r.fetchMainSHA(ctx)
 		}
-		wfID := workflows.WorkItemWorkflowID("homelab", project, iss.Identifier)
 		in := workflows.WorkItemInput{
 			Binding:          "homelab",
 			Project:          project,
@@ -793,7 +822,7 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 			ReviewerModel:    "claude-sonnet-5-5",
 			AllowedOperators: []string{"jomcgi"},
 		}
-		_, err := r.Temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+		_, err = r.Temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 			ID:                                       wfID,
 			TaskQueue:                                string(roles.RoleAuthorRunner),
 			WorkflowIDReusePolicy:                    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY,
@@ -826,6 +855,41 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		"dispatched", dispatchedKeys,
 	)
 	return res, nil
+}
+
+// A keyed comment survives a failed PATCH. Clearing the delegate keeps the
+// issue out of dispatch after Temporal deletes the failed runs.
+func (r *liveItsaplanReconciler) handOverFailedItem(ctx context.Context, proj itsaplanProjectWire, iss itsaplanIssueWire, wfID string) error {
+	if r.Keyed == nil {
+		return errors.New("itsaplan: no keyed tracker for handover")
+	}
+	body := fmt.Sprintf("Joe, automatic dispatch stopped after %d unsuccessful runs of `%s`.\n\n## Choices\n\n"+
+		"1. Check the failed runs in Temporal. Delegate a new issue after the fix. (Recommended)\n"+
+		"2. Close this issue if the work is no longer needed.", maxFailedWorkItemRuns, wfID)
+	if _, err := r.Keyed.PutComment(ctx, iss.ID, "work-item-retry-limit", author.CommentRequest{Body: body}); err != nil {
+		return err
+	}
+
+	// Do not replace a new owner or a delegate that changed since the scan.
+	path := fmt.Sprintf("/issues/%d", iss.ID)
+	var current itsaplanIssueWire
+	if err := r.Tracker.doJSON(ctx, http.MethodGet, path, nil, &current); err != nil {
+		return err
+	}
+	if current.ID != iss.ID || current.ColumnID != iss.ColumnID || current.isArchived() ||
+		current.DelegateUserID == nil || *current.DelegateUserID != *iss.DelegateUserID ||
+		(current.AssigneeUserID != nil && (iss.AssigneeUserID == nil || *current.AssigneeUserID != *iss.AssigneeUserID)) ||
+		hasBlockedLabel(current.resolvedLabels(proj.labelMap())) {
+		return nil
+	}
+	for _, a := range proj.Assignees {
+		if a.Kind == "member" && a.Username == "joe" && a.UserID != "" {
+			return r.Tracker.doJSON(ctx, http.MethodPatch, path, map[string]any{
+				"assigneeUserId": a.UserID, "delegateUserId": nil,
+			}, nil)
+		}
+	}
+	return errors.New("itsaplan: project has no member joe")
 }
 
 type itsaplanIssueLinkWire struct {

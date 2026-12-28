@@ -426,6 +426,10 @@ type fakeIssueTracker struct {
 	err    error
 }
 
+func (f *fakeIssueTracker) GetIssue(ctx context.Context, id int64) (*IssueDetail, error) {
+	return f.GetIssueDetail(ctx, id)
+}
+
 func (f *fakeIssueTracker) GetIssueDetail(context.Context, int64) (*IssueDetail, error) {
 	return f.detail, f.err
 }
