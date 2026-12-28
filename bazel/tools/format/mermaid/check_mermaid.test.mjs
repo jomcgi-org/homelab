@@ -13,12 +13,12 @@ test("accepts valid sequence and flowchart diagrams", async () => {
 
 test("rejects a semicolon in a sequence message", async () => {
   const error = await parseError("sequenceDiagram\n  A->>A: verify; record");
-  assert.match(error, /Parse error/);
+  assert.match(error, /^Error at line 2, column 24: Expected an arrow/);
 });
 
 test("rejects quoted text inside an unquoted node label", async () => {
   const error = await parseError('flowchart LR\n  P{"a" / "b"} --> Q');
-  assert.match(error, /Parse error/);
+  assert.match(error, /^Error at line 2, column 11: Expected label text/);
 });
 
 test("finds indented, quoted and unclosed mermaid fences", () => {
