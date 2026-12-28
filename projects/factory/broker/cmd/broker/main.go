@@ -484,6 +484,7 @@ func (d *deps) adminMux(cfg config.Config, metricsHandler http.Handler) *http.Se
 	}
 	mux.Handle("GET /claude/quota", d.reviewer.Require(quotaSubjects, claude.QuotaHandler()))
 	mux.Handle("GET /codex/quota", d.reviewer.Require(quotaSubjects, d.relay.QuotaHandler()))
+	mux.Handle("GET /quota/pressure", d.reviewer.Require(quotaSubjects, relay.PressureHandler(d.relay, claude)))
 	mux.Handle("/runs/reviewer", d.reviewer.Require(cfg.TokenReview.ReviewerSubjects, d.runStore.ReviewerHandler(cfg.ReviewBindings)))
 	mux.Handle(provenance.BindReviewerTaskPath, d.reviewer.Require(cfg.TokenReview.ReviewerSubjects, d.runStore.ReviewerTaskHandler(cfg.ReviewBindings, true)))
 	mux.Handle(provenance.ReadReviewerPinPath, d.reviewer.Require(cfg.TokenReview.ReviewerSubjects, d.runStore.ReviewerTaskHandler(cfg.ReviewBindings, false)))

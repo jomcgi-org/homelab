@@ -2,17 +2,21 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANT Bug
-MeterBugs == {"no_jti_lock"}
+MeterBugs == {"no_jti_lock", "reclaim_ignores_holds"}
 ASSUME Bug \in {"none"} \cup MeterBugs
 
 Pods == 1..2
-Prefixes == {"tenant", "tenant/customer"}
+\* A call debits both prefixes and one budget envelope. The envelope and its
+\* sibling are children of one pool. The pool counts their funds as allocated.
+Envelope == "pool/envelope"
+Prefixes == {"tenant", "tenant/customer", Envelope}
+Pool == 3
 JtiCap == 2
 Ids == 1..2
 Zero == [k \in Prefixes |-> 0]
 Min(a, b) == IF a < b THEN a ELSE b
 
-VARIABLES funded, used, outstanding, debited, claimUsed, holder, grants, conflict,
+VARIABLES funded, allocated, sibling, used, outstanding, debited, claimUsed, holder, grants, conflict,
           authorized, spent, seq, epoch, closed, drained, unresolved, events,
           recorded, dispatched, finished, down, outageLimit, blocked, regressed
 
@@ -21,19 +25,22 @@ claim == <<holder, grants, conflict>>
 reservation == <<authorized, spent, seq, epoch, closed, drained, unresolved, events>>
 ledger == <<accounts, claim, reservation>>
 outbox == <<recorded, dispatched, finished>>
+budget == <<funded, allocated, sibling>>
 outage == <<down, outageLimit, blocked>>
-vars == <<funded, ledger, outbox, outage, regressed>>
+vars == <<budget, ledger, outbox, outage, regressed>>
 
 Granted == grants[1] + grants[2]
-Allocated == Cardinality(recorded)
+Admitted == Cardinality(recorded)
 Open == recorded \ finished
 
 Init ==
     \* Either prefix can bind first. With four units both competing
     \* requests fit the accounts, but only one fits the signed jti.
-    /\ funded \in {[k \in Prefixes |-> 4],
-                   [k \in Prefixes |-> IF k = "tenant" THEN 1 ELSE 4],
-                   [k \in Prefixes |-> IF k = "tenant" THEN 4 ELSE 1]}
+    /\ \E caps \in {<<4, 4>>, <<1, 4>>, <<4, 1>>} :
+           funded = [k \in Prefixes |-> CASE k = "tenant" -> caps[1]
+                                          [] k = "tenant/customer" -> caps[2]
+                                          [] OTHER -> 0]
+    /\ allocated = 0 /\ sibling = 0
     /\ used = Zero /\ outstanding = Zero /\ debited = Zero /\ claimUsed = 0
     /\ holder = 0 /\ grants = <<0, 0>> /\ conflict = FALSE
     /\ authorized = 0 /\ spent = 0 /\ seq = 0 /\ epoch = 1
@@ -46,8 +53,8 @@ Init ==
 Reserve(p) ==
     LET unlocked == Bug = "no_jti_lock"
         room == IF unlocked THEN JtiCap ELSE JtiCap - claimUsed
-        grant == Min(room, Min(funded["tenant"] - used["tenant"],
-                               funded["tenant/customer"] - used["tenant/customer"]))
+        free(k) == funded[k] - used[k]
+        grant == Min(room, Min(free(Envelope), Min(free("tenant"), free("tenant/customer"))))
     IN /\ ~down /\ ~closed /\ grants[p] = 0
        /\ holder = 0 \/ unlocked
        /\ grant >= 1
@@ -90,10 +97,10 @@ Settle(watermark, final) ==
 \* The broker can batch authorizations by one or two units. With MESH-10
 \* zero fallback only an acknowledged watermark permits offline admission.
 Admit ==
-    /\ ~closed /\ Allocated < Granted
-    /\ IF Allocated < authorized THEN UNCHANGED ledger
-       ELSE \E step \in 1..2 : Settle(Min(Granted, Allocated + step), FALSE)
-    /\ recorded' = recorded \cup {Allocated + 1}
+    /\ ~closed /\ Admitted < Granted
+    /\ IF Admitted < authorized THEN UNCHANGED ledger
+       ELSE \E step \in 1..2 : Settle(Min(Granted, Admitted + step), FALSE)
+    /\ recorded' = recorded \cup {Admitted + 1}
     /\ UNCHANGED <<dispatched, finished, outage>>
 
 Dispatch(id) ==
@@ -141,9 +148,41 @@ ToggleOutage ==
     /\ UNCHANGED <<blocked, ledger, outbox>>
 
 BlockAdmission ==
-    /\ down /\ ~closed /\ 0 < Allocated /\ Allocated = authorized /\ Allocated < Granted
+    /\ down /\ ~closed /\ 0 < Admitted /\ Admitted = authorized /\ Admitted < Granted
     /\ blocked' = TRUE
     /\ UNCHANGED <<down, outageLimit, ledger, outbox>>
+
+\* The budget moves share the ledger transaction lock with Reserve and
+\* Settle, so each one is atomic. A move can come at any point of a lease.
+Allocate(n) ==
+    /\ n <= Pool - allocated
+    /\ allocated' = allocated + n
+    /\ \/ funded' = [funded EXCEPT ![Envelope] = @ + n] /\ UNCHANGED sibling
+       \/ sibling' = sibling + n /\ UNCHANGED funded
+
+Transfer(n) ==
+    /\ \/ /\ n <= funded[Envelope] - used[Envelope]
+          /\ funded' = [funded EXCEPT ![Envelope] = @ - n] /\ sibling' = sibling + n
+       \/ /\ n <= sibling
+          /\ funded' = [funded EXCEPT ![Envelope] = @ + n] /\ sibling' = sibling - n
+    /\ UNCHANGED allocated
+
+\* A reclaim leaves the units that a lease still holds. The broken transaction
+\* keeps only the measured spend, so a later debit has no funds behind it.
+Reclaim ==
+    LET keep == IF Bug = "reclaim_ignores_holds" THEN debited[Envelope] ELSE used[Envelope]
+    IN \/ /\ funded[Envelope] > keep
+          /\ funded' = [funded EXCEPT ![Envelope] = keep]
+          /\ allocated' = allocated - (funded[Envelope] - keep)
+          /\ UNCHANGED sibling
+       \/ /\ sibling > 0
+          /\ sibling' = 0 /\ allocated' = allocated - sibling
+          /\ UNCHANGED funded
+
+MoveBudget ==
+    /\ ~down
+    /\ (\E n \in 1..Pool : Allocate(n) \/ Transfer(n)) \/ Reclaim
+    /\ UNCHANGED <<ledger, outbox, outage, regressed>>
 
 Step ==
     \/ \E p \in Pods : Reserve(p) \/ RejectOtherHolder(p)
@@ -153,14 +192,16 @@ Step ==
     \/ ToggleOutage \/ BlockAdmission
 
 Next ==
-    /\ Step
-    /\ UNCHANGED funded
-    /\ regressed' = (spent' < spent \/ authorized' < authorized \/ seq' < seq)
+    \/ /\ Step
+       /\ UNCHANGED budget
+       /\ regressed' = (spent' < spent \/ authorized' < authorized \/ seq' < seq)
+    \/ MoveBudget
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-    /\ funded \in [Prefixes -> 1..4] /\ used \in [Prefixes -> 0..4]
+    /\ funded \in [Prefixes -> 0..4] /\ allocated \in 0..Pool /\ sibling \in 0..Pool
+    /\ used \in [Prefixes -> 0..4]
     /\ outstanding \in [Prefixes -> 0..4] /\ debited \in [Prefixes -> 0..4]
     /\ holder \in 0..2 /\ grants \in [Pods -> 0..2] /\ claimUsed \in 0..4
     /\ authorized \in 0..2 /\ spent \in 0..2 /\ seq \in 0..5 /\ epoch \in 1..2
@@ -176,13 +217,20 @@ AncestorConservation ==
         /\ used[k] = (IF closed THEN authorized ELSE Granted)
         /\ outstanding[k] = (IF closed THEN 0 ELSE Granted)
 
+\* MESH-10 for the envelopes: no move adds units to the pool, and no move takes
+\* units that a lease holds.
+EnvelopeConservation ==
+    /\ allocated = funded[Envelope] + sibling
+    /\ allocated <= Pool
+    /\ used[Envelope] <= funded[Envelope]
+
 SingleJtiCapRespected ==
     /\ claimUsed <= JtiCap /\ spent <= claimUsed
     /\ claimUsed = (IF closed THEN authorized ELSE Granted)
     /\ \A p \in Pods : grants[p] > 0 => holder = p
 
 MonotonicWatermarks == ~regressed /\ spent <= authorized /\ authorized <= Granted
-ZeroOutageOverspend == down => (Allocated <= outageLimit /\ authorized = outageLimit)
+ZeroOutageOverspend == down => (Admitted <= outageLimit /\ authorized = outageLimit)
 
 NoUnaccountedDispatch ==
     /\ dispatched \subseteq recorded /\ finished \subseteq dispatched

@@ -28,7 +28,7 @@ import (
 type options struct {
 	listen, dsn, keys, jwksFile, atespace, token, holder, authFile, cert, key string
 	tokenReviewURL, kubeCA, kubeBearerFile, tokenAudience, brokerNS, brokerSA string
-	brokerCallers, metricsListen, accountOnlyAtespaces                        string
+	brokerCallers, budgetCallers, metricsListen, accountOnlyAtespaces         string
 	local                                                                     bool
 }
 
@@ -51,6 +51,7 @@ func (o *options) flags(fs *flag.FlagSet) {
 	fs.StringVar(&o.brokerNS, "broker-namespace", "", "expected namespace for projected broker ServiceAccount tokens")
 	fs.StringVar(&o.brokerSA, "broker-service-account", "", "expected ServiceAccount name for projected broker tokens")
 	fs.StringVar(&o.brokerCallers, "broker-callers", "", "additional namespace/serviceaccount pairs for projected broker tokens, comma separated")
+	fs.StringVar(&o.budgetCallers, "budget-callers", "", "namespace/serviceaccount pairs that may move budget between envelopes, comma separated")
 	fs.StringVar(&o.cert, "tls-cert", "", "server certificate chain")
 	fs.StringVar(&o.key, "tls-key", "", "server private key")
 	fs.BoolVar(&o.local, "allow-insecure-local", false, "allow plaintext loopback development RPCs with caller authentication")
@@ -138,6 +139,7 @@ func serve(ctx context.Context, o options) error {
 			namespace:      o.brokerNS,
 			serviceAccount: o.brokerSA,
 			brokerCallers:  o.brokerCallers,
+			budgetCallers:  o.budgetCallers,
 		})
 		if err != nil {
 			return err

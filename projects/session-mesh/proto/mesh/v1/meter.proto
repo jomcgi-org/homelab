@@ -13,6 +13,21 @@ service MeterService {
   rpc Reserve(ReserveRequest) returns (ReserveResponse);
   rpc Settle(SettleRequest) returns (SettleResponse);
   rpc EmitUsage(EmitUsageRequest) returns (EmitUsageResponse);
+
+  // Budget envelopes. Each account can give a part of its funds to child
+  // accounts. The three moves are serialized with Reserve and Settle, write an
+  // audit record and never change the funds of the whole tree. A replay of a
+  // request_id returns the first response. The same request_id with other
+  // arguments fails with ALREADY_EXISTS.
+  //
+  // Allocate opens or credits a direct child from the free units of its parent.
+  rpc Allocate(AllocateRequest) returns (AllocateResponse);
+  // Transfer moves free units between two open accounts of one tree.
+  rpc Transfer(TransferRequest) returns (TransferResponse);
+  // Reclaim returns all free units of a child to its parent. Units that open
+  // reservations hold stay with the child until a later Reclaim.
+  rpc Reclaim(ReclaimRequest) returns (ReclaimResponse);
+  rpc GetBalance(GetBalanceRequest) returns (GetBalanceResponse);
 }
 
 message CostBasis {
@@ -119,3 +134,66 @@ message EmitUsageRequest {
 }
 
 message EmitUsageResponse {}
+
+message AccountBalance {
+  string path = 1;
+  // Cumulative units. A refill, an Allocate or a Transfer can raise it. Only a
+  // Transfer or a Reclaim lowers it.
+  uint64 funded = 2;
+  // Units that this account spent or holds. The spend of a child is not in it.
+  uint64 used = 3;
+  // Units that the open and closed children received and did not return.
+  uint64 allocated = 4;
+  // funded - used - allocated.
+  uint64 available = 5;
+  // Zero means that the account gets no daily refill.
+  uint64 daily_budget = 6;
+  google.protobuf.Timestamp refilled_at = 7;
+}
+
+message AllocateRequest {
+  string request_id = 1;
+  string parent_path = 2;
+  string child_path = 3;
+  uint64 amount_units = 4;
+  string reason = 5;
+}
+
+message AllocateResponse {
+  AccountBalance parent = 1;
+  AccountBalance child = 2;
+}
+
+message TransferRequest {
+  string request_id = 1;
+  string from_path = 2;
+  string to_path = 3;
+  uint64 amount_units = 4;
+  string reason = 5;
+}
+
+message TransferResponse {
+  AccountBalance source = 1;
+  AccountBalance destination = 2;
+}
+
+message ReclaimRequest {
+  string request_id = 1;
+  string child_path = 2;
+  string parent_path = 3;
+  string reason = 4;
+}
+
+message ReclaimResponse {
+  uint64 reclaimed_units = 1;
+  AccountBalance child = 2;
+  AccountBalance parent = 3;
+}
+
+message GetBalanceRequest {
+  string path = 1;
+}
+
+message GetBalanceResponse {
+  AccountBalance balance = 1;
+}

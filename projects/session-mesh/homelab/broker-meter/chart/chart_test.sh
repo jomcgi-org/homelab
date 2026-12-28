@@ -50,6 +50,18 @@ if ! grep -Fq -- '"--broker-callers=one/broker,two/broker"' <<<"$callers"; then
 	exit 1
 fi
 
+# The same holds for the callers that may move budget.
+if grep -Fq -- '--budget-callers' <<<"$rendered"; then
+	echo 'Default render must not pass --budget-callers' >&2
+	exit 1
+fi
+budget=$("$helm" template broker-meter "$chart" --namespace session-mesh --set-string "image.digest=$digest" \
+	--set-json 'tokenReview.budgetCallers=["one/apply","two/apply"]')
+if ! grep -Fq -- '"--budget-callers=one/apply,two/apply"' <<<"$budget"; then
+	echo 'Missing budget callers' >&2
+	exit 1
+fi
+
 # The same holds for the atespaces that need no turn grant.
 if grep -Fq -- '--account-only-atespaces' <<<"$rendered"; then
 	echo 'Default render must not pass --account-only-atespaces' >&2

@@ -46,7 +46,7 @@ func newMeterMetrics() *meterMetrics {
 	}
 	// increase() does not count the first sample of a new series, so an alert
 	// on the first refusal needs each series to start at zero.
-	for _, method := range []string{"Reserve", "Settle", "EmitUsage"} {
+	for _, method := range []string{"Reserve", "Settle", "EmitUsage", "Allocate", "Transfer", "Reclaim", "GetBalance"} {
 		for c := codes.OK; c <= codes.Unauthenticated; c++ {
 			m.rpcs.WithLabelValues(method, c.String())
 		}

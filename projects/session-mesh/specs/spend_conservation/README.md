@@ -28,6 +28,13 @@ the grant above the authorized watermark. On expiry, the journal still
 identifies each attempt. After drain, the ledger also holds unresolved
 IDs. A stale settlement can charge those IDs without clearing them.
 
+The call also debits one budget envelope. A pool funds the envelope and one
+sibling. `Allocate`, `Transfer` and `Reclaim` can run at each point of the
+lease. `EnvelopeConservation` states that the pool allocated exactly what its
+children hold, and that no move takes held units. With
+`reclaim_ignores_holds`, a reclaim keeps only the measured spend and breaks it.
+The standalone adapter does not implement these three RPCs yet.
+
 The model treats each [Postgres transaction](../../adapters/meter/postgres.go)
 as atomic. It represents settlement sequences by their order and assumes
 one event per attempt. It excludes token validation and journal corruption.

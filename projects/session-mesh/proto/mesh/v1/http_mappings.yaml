@@ -29,3 +29,15 @@ http:
     - selector: mesh.v1.MeterService.EmitUsage
       post: /v1/meter:emitUsage
       body: "*"
+    - selector: mesh.v1.MeterService.Allocate
+      post: /v1/meter:allocate
+      body: "*"
+    - selector: mesh.v1.MeterService.Transfer
+      post: /v1/meter:transfer
+      body: "*"
+    - selector: mesh.v1.MeterService.Reclaim
+      post: /v1/meter:reclaim
+      body: "*"
+    - selector: mesh.v1.MeterService.GetBalance
+      post: /v1/meter:getBalance
+      body: "*"

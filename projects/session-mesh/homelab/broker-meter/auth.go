@@ -52,6 +52,8 @@ type tokenReviewConfig struct {
 	serviceAccount string
 	// brokerCallers adds "namespace/serviceaccount" pairs, comma separated.
 	brokerCallers string
+	// budgetCallers lists the pairs that may move budget. None is a broker.
+	budgetCallers string
 	client        *http.Client
 }
 
@@ -60,6 +62,7 @@ type kubeTokenReviewVerifier struct {
 	bearerFile string
 	audience   string
 	users      []string
+	budget     []string
 	client     *http.Client
 }
 
@@ -79,13 +82,35 @@ func (cfg tokenReviewConfig) brokerUsers() ([]string, error) {
 	if len(pairs) == 0 {
 		return nil, errors.New("--broker-callers or --broker-namespace and --broker-service-account are required")
 	}
+	return serviceAccounts(pairs)
+}
+
+func serviceAccounts(pairs []string) ([]string, error) {
 	var users []string
 	for _, pair := range pairs {
 		m := brokerCaller.FindStringSubmatch(pair)
 		if m == nil {
-			return nil, errors.New("invalid broker caller, want namespace/serviceaccount")
+			return nil, errors.New("invalid meter caller, want namespace/serviceaccount")
 		}
 		users = append(users, "system:serviceaccount:"+m[1]+":"+m[3])
+	}
+	return users, nil
+}
+
+// budgetUsers lists the ServiceAccounts that may move budget. A broker must not
+// be one of them, because it could then fund its own calls.
+func (cfg tokenReviewConfig) budgetUsers(brokers []string) ([]string, error) {
+	if cfg.budgetCallers == "" {
+		return nil, nil
+	}
+	users, err := serviceAccounts(strings.Split(cfg.budgetCallers, ","))
+	if err != nil {
+		return nil, err
+	}
+	for _, user := range users {
+		if slices.Contains(brokers, user) {
+			return nil, errors.New("a broker caller cannot also be a budget caller")
+		}
 	}
 	return users, nil
 }
@@ -99,6 +124,10 @@ func newKubeTokenReviewVerifier(cfg tokenReviewConfig) (*kubeTokenReviewVerifier
 		return nil, errors.New("--token-audience is required")
 	}
 	users, err := cfg.brokerUsers()
+	if err != nil {
+		return nil, err
+	}
+	budget, err := cfg.budgetUsers(users)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +159,7 @@ func newKubeTokenReviewVerifier(cfg tokenReviewConfig) (*kubeTokenReviewVerifier
 		bearerFile: cfg.bearerFile,
 		audience:   cfg.audience,
 		users:      users,
+		budget:     budget,
 		client:     client,
 	}, nil
 }
@@ -184,16 +214,22 @@ func (v *kubeTokenReviewVerifier) verifyPodToken(ctx context.Context, raw string
 		return principal{}, status.Error(codes.Unavailable, "token review decode failed")
 	}
 	// Require the configured audience explicitly and reject status errors.
-	if !review.Status.Authenticated || review.Status.Error != "" ||
-		!slices.Contains(v.users, review.Status.User.Username) ||
+	role := ""
+	switch user := review.Status.User.Username; {
+	case slices.Contains(v.users, user):
+		role = "broker"
+	case slices.Contains(v.budget, user):
+		role = "budget"
+	}
+	if !review.Status.Authenticated || review.Status.Error != "" || role == "" ||
 		!slices.Contains(review.Status.Audiences, v.audience) {
 		return principal{}, status.Error(codes.Unauthenticated, "meter service credential required")
 	}
 	pods := review.Status.User.Extra["authentication.kubernetes.io/pod-name"]
 	if len(pods) != 1 || !opaque(pods[0]) {
-		return principal{}, status.Error(codes.Unauthenticated, "pod-bound broker credential required")
+		return principal{}, status.Error(codes.Unauthenticated, "pod-bound meter credential required")
 	}
-	return principal{role: "broker", holder: pods[0]}, nil
+	return principal{role: role, holder: pods[0]}, nil
 }
 
 func (a *callers) configure(creds []credential) error {
@@ -208,7 +244,7 @@ func (a *callers) configure(creds []credential) error {
 			if !opaque(c.Holder) {
 				return errors.New("broker credential requires a holder ID")
 			}
-		case "recovery", "infra", "turn":
+		case "recovery", "infra", "turn", "budget":
 			if c.Holder != "" {
 				return errors.New("only brokers have holder IDs")
 			}

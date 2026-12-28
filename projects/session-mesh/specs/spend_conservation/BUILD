@@ -29,5 +29,13 @@ tla_spec_tests(
             "size": "small",
             "stop_after": 60,
         },
+        {
+            "name": "spend_conservation_bug_reclaim_ignores_holds_test",
+            "cfg": "spend_conservation_bug_reclaim_ignores_holds.cfg",
+            "expect": "fail",
+            "invariant": "EnvelopeConservation",
+            "size": "small",
+            "stop_after": 60,
+        },
     ],
 )

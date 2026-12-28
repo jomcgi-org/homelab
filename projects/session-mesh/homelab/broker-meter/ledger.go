@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"github.com/lib/pq"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -51,11 +52,18 @@ type ledgerTx interface {
 	// refill tops up each budgeted account once per UTC day and returns the
 	// number of accounts that it topped up.
 	refill(now time.Time) (int, error)
+	// move commits one budget move with its audit record, or returns the
+	// receipt of the same request ID.
+	move(m budgetMove) (budgetReceipt, error)
+	// balance reports false for an account that does not exist.
+	balance(path string) (accountBalance, bool, error)
 }
 
 const (
 	retention   = 24 * time.Hour
 	expiryBatch = 64
+	// checkViolation is the SQLSTATE of a failed CHECK constraint.
+	checkViolation = "23514"
 )
 
 type postgresLedger struct{ db *sql.DB }
@@ -116,6 +124,12 @@ func (t postgresTx) write(kind, id string, value any, retain time.Time, lease *t
 func (t postgresTx) adjust(path string, delta int64) error {
 	res, err := t.tx.ExecContext(t.ctx, `UPDATE factory_v2.mesh_meter_accounts SET used=used+$2
  WHERE path=$1 AND $2 BETWEEN -used AND funded-used`, path, delta)
+	// The table refuses a debit of units that the account gave to its children.
+	// The statement does not name the column, so this binary can run before the
+	// migration that adds it.
+	if e := (*pq.Error)(nil); errors.As(err, &e) && e.Code == checkViolation {
+		return exhausted
+	}
 	if err != nil {
 		return err
 	}
@@ -189,6 +203,42 @@ func (t postgresTx) refill(now time.Time) (int, error) {
 	var n int
 	err := t.tx.QueryRowContext(t.ctx, `SELECT factory_v2.mesh_meter_refill_accounts($1)`, now).Scan(&n)
 	return n, err
+}
+
+// The function owns the rules of a move, because the meter role has no UPDATE on
+// funded or allocated.
+func (t postgresTx) move(m budgetMove) (budgetReceipt, error) {
+	var out budgetReceipt
+	var outcome string
+	var body []byte
+	units := sql.NullInt64{Int64: m.units, Valid: m.op != opReclaim}
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT outcome,receipt FROM factory_v2.mesh_meter_move_budget($1,$2,$3,$4,$5,$6,$7)`,
+		m.op, m.requestID, m.from, m.to, units, m.reason, m.caller).Scan(&outcome, &body); err != nil {
+		return out, err
+	}
+	switch outcome {
+	case "ok":
+		return out, json.Unmarshal(body, &out)
+	case "invalid":
+		return out, invalidBudget
+	case "conflict":
+		return out, conflict
+	case "missing":
+		return out, unknownAccount
+	case "insufficient":
+		return out, overdrawn
+	}
+	return out, unavailable
+}
+
+func (t postgresTx) balance(path string) (accountBalance, bool, error) {
+	a := accountBalance{Path: path}
+	err := t.tx.QueryRowContext(t.ctx, `SELECT funded,used,allocated,daily_budget,refilled_at
+ FROM factory_v2.mesh_meter_accounts WHERE path=$1`, path).Scan(&a.Funded, &a.Used, &a.Allocated, &a.DailyBudget, &a.RefilledAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, false, nil
+	}
+	return a, err == nil, err
 }
 
 // An account outside a zone or atespace can name an actor or a person, so the
