@@ -74,7 +74,7 @@ spec:
                 enabled: true
                 claimZones: ["coder"]
               proxyPort: 4001
-              interstitialEnabled: true
+              interstitialEnabled: false
               meshIssuer: "homelab-session-mesh"
               oidcAuthorizeUrl: "https://factory-auth.jomcgi.dev/application/o/authorize/"
               oidcTokenUrl: "https://factory-auth.jomcgi.dev/application/o/token/"
