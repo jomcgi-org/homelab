@@ -255,7 +255,7 @@ func (s *Server) handleSessionList(ctx context.Context, req *Request) {
 			if len(sessions) >= maxListedSessions {
 				break
 			}
-			if a.Atespace == "" || a.Name == "" || a.OwnedByBridge {
+			if a.Atespace == "" || a.Name == "" || a.OwnedByBridge || protocol.IsSeedActor(a.Name) {
 				continue // the session of an actor that the bridge owns is its thread
 			}
 			sessions = append(sessions, SessionInfo{
@@ -300,14 +300,9 @@ func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
 			return
 		}
 		overview := formatActorSessionOverview(detail)
-		history := &protocol.HistoryResponse{}
-		if detail.Interactive && detail.SessionID != "" {
-			loaded, histErr := s.bridge.GetHistory(ctx, detail.SessionID)
-			if histErr != nil {
-				overview += fmt.Sprintf("\n\n**History unavailable** (%v). Use `/ate-history` to try again.", histErr)
-			} else {
-				history = loaded
-			}
+		history, histErr := s.actorHistory(ctx, detail.ActorSummary)
+		if histErr != nil {
+			overview += fmt.Sprintf("\n\n**History unavailable** (%v). Use `/ate-history` to try again.", histErr)
 		}
 		s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
 			SessionUpdate: UpdateAgentMessageChunk,
@@ -342,9 +337,13 @@ func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
 	s.emitAvailableCommands(params.SessionID)
 }
 
-// replayHistory shows the messages of a loaded thread.
+// replayHistory shows the messages of a loaded thread. T3 Code joins chunks of one role that have no
+// message ID, and it appends only whole messages to a thread that it has.
 func (s *Server) replayHistory(ctx context.Context, sessionID string, history *protocol.HistoryResponse) error {
-	for _, msg := range history.Messages {
+	if history == nil {
+		return nil
+	}
+	for i, msg := range history.Messages {
 		if err := s.outbox.waitRoom(ctx); err != nil {
 			return err
 		}
@@ -354,6 +353,7 @@ func (s *Server) replayHistory(ctx context.Context, sessionID string, history *p
 		}
 		s.emitSessionUpdate(sessionID, MessageChunkUpdate{
 			SessionUpdate: chunkType,
+			MessageID:     fmt.Sprintf("history-%d", i),
 			Content:       TextContent{Type: "text", Text: msg.Text},
 			Meta:          map[string]any{"isReplay": true},
 		})
@@ -594,7 +594,11 @@ func (s *Server) runPrompt(turnCtx context.Context, sessionID string, req *Reque
 			})
 			respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
 		case actorActionWatch:
-			s.streamTurnEvents(turnCtx, sessionID, action.kagentSessionID, turnState, true, respondResult, respondFailure, func(onEvent func(protocol.TurnEvent) error) error {
+			watched := fallback(action.kagentSessionID, action.actorAtespace+"/"+action.actorName)
+			s.streamTurnEvents(turnCtx, sessionID, watched, turnState, true, respondResult, respondFailure, func(onEvent func(protocol.TurnEvent) error) error {
+				if action.kagentSessionID == "" {
+					return s.bridge.WatchActor(turnCtx, action.actorAtespace, action.actorName, onEvent)
+				}
 				return s.bridge.WatchThread(turnCtx, action.kagentSessionID, onEvent)
 			})
 		case actorActionSendTurn:

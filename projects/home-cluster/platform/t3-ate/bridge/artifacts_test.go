@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,68 @@ import (
 
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
 )
+
+func TestHTTPArtifactsClientReadsATurn(t *testing.T) {
+	replies := map[string]string{
+		"/internal/v1/grants?atespace=space":                      `{"grants":[{"turn_id":"t-1","actor_name":"turn-1-g1","state":"active"}]}`,
+		"/internal/v1/grants?actor_name=turn-0-g1&atespace=space": `{"grants":[{"turn_id":"t-0","actor_name":"turn-0-g1","state":"committed"}]}`,
+		"/internal/v1/grants/t-0":                                 `{"grant":{"turn_id":"t-0","workflow_id":"wi/b/HOME/HOME-1","role":"coder","state":"committed","assignment":{"cli":"claude","interactive":true,"max_turns":3},"expires_at":"2026-12-28T10:00:00Z"},"blobs":[],"committed":true,"outcome":"succeeded"}`,
+		"/internal/v1/grants/t-0/inputs/prompt.md":                "fix it",
+		"/internal/v1/turns/t-0/blobs/transcript.jsonl.gz":        "zipped",
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply, ok := replies[r.URL.String()]
+		if !ok || r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"factory_error":"grant_not_found"}`)
+			return
+		}
+		fmt.Fprint(w, reply)
+	}))
+	defer srv.Close()
+	client, err := NewHTTPArtifactsClient(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if active, err := client.ListGrants(ctx, "space", ""); err != nil || len(active) != 1 || active[0] != (GrantRef{"t-1", "turn-1-g1", "active"}) {
+		t.Errorf("active grants = %+v, %v", active, err)
+	}
+	if one, err := client.ListGrants(ctx, "space", "turn-0-g1"); err != nil || len(one) != 1 || one[0] != (GrantRef{"t-0", "turn-0-g1", "committed"}) {
+		t.Errorf("grant of an actor = %+v, %v", one, err)
+	}
+	turn, err := client.GetTurn(ctx, "t-0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := turn.Grant; g.TurnID != "t-0" || g.WorkflowID != "wi/b/HOME/HOME-1" || g.Role != "coder" || !g.Assignment.Interactive || !turn.ended() || turn.result() != "succeeded" {
+		t.Errorf("turn = %+v", turn)
+	}
+	for want, open := range map[string]func() (io.ReadCloser, error){
+		"fix it": func() (io.ReadCloser, error) { return client.OpenInput(ctx, "t-0", promptInput) },
+		"zipped": func() (io.ReadCloser, error) { return client.OpenBlob(ctx, "t-0", transcriptBlob) },
+	} {
+		body, err := open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(body)
+		body.Close()
+		if err != nil || string(got) != want {
+			t.Errorf("body = %q, %v, want %q", got, err, want)
+		}
+	}
+	if _, err := client.GetTurn(ctx, "t-9"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown turn: %v", err)
+	}
+}
+
+func TestToolResultWithTextOnlyShowsIt(t *testing.T) {
+	ev := translateArtifactsEvent(artifactsSSEEvent{Type: protocol.EventToolResult, ToolID: "a", Text: "2 files"})
+	if ev.ToolOutput != "2 files" || ev.ToolStatus != protocol.ToolStatusCompleted {
+		t.Errorf("event = %+v", ev)
+	}
+}
 
 func TestHTTPArtifactsClientReserveStreamAndRevoke(t *testing.T) {
 	tokenPath := filepath.Join(t.TempDir(), "token")

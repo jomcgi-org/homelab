@@ -198,6 +198,12 @@ func (s *Server) cmdHistory(ctx context.Context, kagentSessionID, args string) (
 	if kagentSessionID == "" {
 		return "No kagent session exists yet for this thread.", nil
 	}
+	return formatHistory(kagentSessionID, args, func() (*protocol.HistoryResponse, error) {
+		return s.bridge.GetHistory(ctx, kagentSessionID)
+	})
+}
+
+func formatHistory(ref, args string, load func() (*protocol.HistoryResponse, error)) (string, error) {
 	limit := 20
 	showAll := false
 	trimmed := strings.TrimSpace(args)
@@ -216,12 +222,12 @@ func (s *Server) cmdHistory(ctx context.Context, kagentSessionID, args string) (
 		}
 	}
 
-	hist, err := s.bridge.GetHistory(ctx, kagentSessionID)
+	hist, err := load()
 	if err != nil {
 		return "", err
 	}
 	if hist == nil || len(hist.Messages) == 0 {
-		return fmt.Sprintf("### Session History (`%s`)\n\nNo messages recorded in this kagent session yet.", kagentSessionID), nil
+		return fmt.Sprintf("### Session History (`%s`)\n\nNo messages recorded in this session yet.", ref), nil
 	}
 
 	msgs := hist.Messages
@@ -233,7 +239,7 @@ func (s *Server) cmdHistory(ctx context.Context, kagentSessionID, args string) (
 	}
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("### Session History (`%s`)\n\n", kagentSessionID))
+	b.WriteString(fmt.Sprintf("### Session History (`%s`)\n\n", ref))
 	if start > 0 {
 		b.WriteString(fmt.Sprintf("*Showing last %d of %d messages (run `/ate-history all` for full transcript).*\n\n", len(msgs), total))
 	} else {
@@ -837,6 +843,12 @@ func formatActorDetailMarkdown(d *protocol.ActorDetailResponse) string {
 	if d.SessionID != "" {
 		b.WriteString(fmt.Sprintf("- **Session:** `%s`\n", d.SessionID))
 	}
+	if d.TurnID != "" {
+		b.WriteString(fmt.Sprintf("- **Turn:** `%s` (%s)\n", d.TurnID, strings.Join(nonEmpty(d.Role, d.TurnState), ", ")))
+	}
+	if d.WorkflowID != "" {
+		b.WriteString(fmt.Sprintf("- **Workflow:** `%s`\n", d.WorkflowID))
+	}
 	if d.State != "" {
 		b.WriteString(fmt.Sprintf("- **State:** `%s`\n", d.State))
 	}
@@ -1020,7 +1032,7 @@ func (s *Server) cmdTemporalSteer(ctx context.Context, messageID, args string) (
 	}
 	resp, err := tc.SteerWorkflow(ctx, protocol.WorkflowSteerRequest{
 		WorkflowID:       target.id,
-		Operator:         "joe",
+		Operator:         protocol.DefaultOperator,
 		ExpectedHeadSHA:  target.head,
 		ExpectedRevision: max(0, target.revision),
 		IdempotencyKey:   messageID,
@@ -1045,7 +1057,7 @@ func (s *Server) cmdTemporalDecide(ctx context.Context, messageID, args string) 
 	decision, reason := cutWord(rest)
 	resp, err := tc.DecideWorkflow(ctx, protocol.WorkflowDecideRequest{
 		WorkflowID:       target.id,
-		Operator:         "joe",
+		Operator:         protocol.DefaultOperator,
 		ExpectedHeadSHA:  target.head,
 		ExpectedRevision: max(0, target.revision),
 		IdempotencyKey:   messageID,

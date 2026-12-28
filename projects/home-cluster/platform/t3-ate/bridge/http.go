@@ -205,6 +205,26 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 		writeJSON(w, http.StatusOK, resp)
 	})
 
+	mux.HandleFunc("GET /v1/actors/{atespace}/{name}/history", func(w http.ResponseWriter, r *http.Request) {
+		hist, err := svc.GetActorHistory(r.Context(), r.PathValue("atespace"), r.PathValue("name"))
+		if err != nil {
+			writeServiceError(svc.logger, w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, hist)
+	})
+
+	mux.HandleFunc("GET /v1/actors/{atespace}/{name}/watch", func(w http.ResponseWriter, r *http.Request) {
+		turn, err := svc.actorTurn(r.Context(), r.PathValue("atespace"), r.PathValue("name"))
+		if err != nil {
+			writeServiceError(svc.logger, w, err)
+			return
+		}
+		serveSSEStream(w, r, svc.logger, turn.Grant.TurnID, "watch", func(emit func(protocol.TurnEvent) error) error {
+			return svc.watchTurn(r.Context(), turn, emit)
+		})
+	})
+
 	mux.HandleFunc("POST /v1/actors/{atespace}/{name}/suspend", func(w http.ResponseWriter, r *http.Request) {
 		var req protocol.SuspendRequest
 		if err := decodeJSONBody(w, r, maxControlBodyBytes, true, &req); err != nil {

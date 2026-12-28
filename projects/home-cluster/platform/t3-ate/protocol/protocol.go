@@ -115,6 +115,12 @@ type ActorSummary struct {
 	Owner         string `json:"owner,omitempty"`
 	OwnedByBridge bool   `json:"ownedByBridge,omitempty"`
 	Interactive   bool   `json:"interactive,omitempty"`
+
+	// The Factory v2 turn that the actor runs or ran. An actor runs one turn.
+	TurnID     string `json:"turnId,omitempty"`
+	TurnState  string `json:"turnState,omitempty"`
+	WorkflowID string `json:"workflowId,omitempty"` // only in ActorDetailResponse
+	Role       string `json:"role,omitempty"`       // only in ActorDetailResponse
 }
 
 // ActorsResponse is returned by GET /v1/actors.
@@ -192,7 +198,8 @@ type HistoryMessage struct {
 	Timestamp string `json:"timestamp,omitempty"`
 }
 
-// HistoryResponse is returned by GET /v1/threads/{sessionId}/history.
+// HistoryResponse is returned by GET /v1/threads/{sessionId}/history and by
+// GET /v1/actors/{atespace}/{name}/history, where SessionID is the turn ID.
 type HistoryResponse struct {
 	SessionID string           `json:"sessionId"`
 	Messages  []HistoryMessage `json:"messages"`
@@ -334,6 +341,19 @@ var uuidTailRe = regexp.MustCompile(`-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 // "t3-ate-01a238bc-2".
 func ShortActorName(name string) string {
 	return uuidTailRe.ReplaceAllString(strings.TrimSpace(name), "$1")
+}
+
+// ActorStateDeleted is the state of an actor that Agent Substrate no longer has.
+const ActorStateDeleted = "DELETED"
+
+// DefaultOperator is the operator that Factory v2 workflows authorize. It signs
+// a /steer or a /decide of a caller whom the bridge cannot name.
+const DefaultOperator = "jomcgi"
+
+// IsSeedActor reports whether an actor is a KVM fork seed. New factory actors
+// start from its memory. It runs no turn, so it is never a thread.
+func IsSeedActor(name string) bool {
+	return strings.HasPrefix(strings.TrimSpace(name), "seed-")
 }
 
 // AgentID formats a canonical "<namespace>/<name>" agent identifier.

@@ -155,9 +155,10 @@ func New(cfg Config) (*Server, error) {
 	// Internal control-plane API.
 	s.mux.Handle("POST /internal/v1/grants/reserve", internal(s.handleReserveGrant))
 	s.mux.Handle("PUT /internal/v1/grants/{turn_id}/inputs/{name...}", internal(s.handleInternalPutInput))
+	s.mux.Handle("GET /internal/v1/grants/{turn_id}/inputs/{name...}", internal(s.handleInternalGetInput))
 	s.mux.Handle("POST /internal/v1/grants/{turn_id}/activate", internal(s.handleActivateGrant))
 	s.mux.Handle("POST /internal/v1/grants/{turn_id}/revoke", internal(s.handleRevokeGrant))
-	s.mux.Handle("GET /internal/v1/grants", internal(s.handleListActiveGrants))
+	s.mux.Handle("GET /internal/v1/grants", internal(s.handleListGrants))
 	s.mux.Handle("GET /internal/v1/grants/{turn_id}", internal(s.handleGetGrant))
 	s.mux.Handle("GET /internal/v1/turns/{turn_id}/blobs/{name...}", internal(s.handleInternalGetBlob))
 	s.mux.Handle("PUT /internal/v1/turns/{turn_id}/blobs/{name...}", internal(s.handleInternalPutBlob))
@@ -530,7 +531,9 @@ type grantStatusResponse struct {
 	Outcome        string        `json:"outcome,omitempty"`
 }
 
-func (s *Server) handleListActiveGrants(w http.ResponseWriter, r *http.Request) {
+// handleListGrants returns the active grants of an atespace. With actor_name it
+// returns the grant of that actor in any state.
+func (s *Server) handleListGrants(w http.ResponseWriter, r *http.Request) {
 	atespace := strings.TrimSpace(r.URL.Query().Get("atespace"))
 	if atespace == "" {
 		writeJSONError(w, http.StatusBadRequest, "atespace_required")
@@ -540,9 +543,9 @@ func (s *Server) handleListActiveGrants(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusForbidden, "atespace_forbidden")
 		return
 	}
-	grants, err := s.store.ListActiveGrants(r.Context(), atespace)
+	grants, err := s.store.ListGrants(r.Context(), atespace, r.URL.Query().Get("actor_name"))
 	if err != nil {
-		s.logger.Error("list active grants failed", "atespace", atespace, "err", err)
+		s.logger.Error("list grants failed", "atespace", atespace, "err", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
@@ -993,6 +996,28 @@ func (s *Server) handleActorGetInput(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.serveInput(w, r, grant)
+}
+
+// handleInternalGetInput returns a staged input, such as prompt.md, also after
+// the turn ended.
+func (s *Server) handleInternalGetInput(w http.ResponseWriter, r *http.Request) {
+	turnID := r.PathValue("turn_id")
+	grant, _, _, err := s.store.GetGrant(r.Context(), turnID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.logger.Error("get input lookup grant failed", "turn_id", turnID, "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	if err != nil || !s.atespaceAllowed(grant.Atespace) {
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	}
+	s.serveInput(w, r, grant)
+}
+
+// serveInput returns the input of the request path if the grant lists it.
+func (s *Server) serveInput(w http.ResponseWriter, r *http.Request, grant store.Grant) {
 	name := r.PathValue("name")
 	if err := validateRelativePath(name); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_input_name")

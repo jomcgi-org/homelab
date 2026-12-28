@@ -331,6 +331,7 @@ type TextContent struct {
 // MessageChunkUpdate emits agent_message_chunk, agent_thought_chunk, or user_message_chunk.
 type MessageChunkUpdate struct {
 	SessionUpdate string         `json:"sessionUpdate"`
+	MessageID     string         `json:"messageId,omitempty"` // chunks without one join the message before
 	Content       TextContent    `json:"content"`
 	Meta          map[string]any `json:"_meta,omitempty"`
 }

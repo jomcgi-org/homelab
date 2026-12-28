@@ -426,6 +426,35 @@ func TestWriteOnceBlobsCommitAndAssignmentLifecycle(t *testing.T) {
 		t.Fatalf("conflicting commit status = %d, want 409", rec.Code)
 	}
 
+	// A committed turn is no longer active, but the name of its actor still finds it.
+	for query, want := range map[string]string{
+		"":                               `{"grants":[]}`,
+		"&actor_name=coder-turn-100-g1":  `{"grants":[{"turn_id":"turn-100","atespace":"factory-r-homelab","actor_name":"coder-turn-100-g1","actor_uid":"uid-100","generation":1,"state":"committed"}]}`,
+		"&actor_name=coder-turn-100-g10": `{"grants":[]}`,
+	} {
+		rec := h.do(t, http.MethodGet, "/internal/v1/grants?atespace=factory-r-homelab"+query, "runner-tok", nil, nil)
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+			t.Fatalf("list grants %q: status=%d body=%s, want %s", query, rec.Code, got, want)
+		}
+	}
+	// Its staged inputs stay readable for internal callers, and only those that the grant lists.
+	const inputs = "/internal/v1/grants/turn-100/inputs/"
+	if rec := h.do(t, http.MethodGet, inputs+"prompt.md", "runner-tok", nil, nil); rec.Code != http.StatusOK || rec.Body.String() != "fix the bug" {
+		t.Fatalf("internal get input: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if rec := h.do(t, http.MethodGet, inputs+"secret.md", "runner-tok", nil, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("internal get unlisted input: status=%d, want 403", rec.Code)
+	}
+	if rec := h.do(t, http.MethodGet, inputs+"prompt.md", "unknown-tok", nil, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("rogue get input: status=%d, want 403", rec.Code)
+	}
+	if rec := h.do(t, http.MethodGet, "/internal/v1/grants/turn-404/inputs/prompt.md", "runner-tok", nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("get input of an unknown turn: status=%d, want 404", rec.Code)
+	}
+	if rec := h.do(t, http.MethodGet, "/internal/v1/grants?atespace="+IntsecAtespace+"&actor_name=coder-turn-100-g1", "runner-tok", nil, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("list grants of a forbidden atespace: status=%d, want 403", rec.Code)
+	}
+
 	// Internal Apply worker can read committed blob and manifest.json via proxy.
 	blobRec := h.do(t, http.MethodGet, "/internal/v1/turns/turn-100/blobs/result.json", "runner-tok", nil, nil)
 	if blobRec.Code != http.StatusOK || blobRec.Body.String() != string(blobV1) || blobRec.Header().Get("X-Content-SHA256") != blobV1SHA {

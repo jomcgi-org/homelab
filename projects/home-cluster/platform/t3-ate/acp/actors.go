@@ -119,7 +119,7 @@ func formatActorSessionLabel(sessionName string) string {
 
 // ActorStateDeleted represents a previously imported Substrate actor that no
 // longer exists in the cluster.
-const ActorStateDeleted = "DELETED"
+const ActorStateDeleted = protocol.ActorStateDeleted
 
 // ActorShouldBeSettled reports whether an actor state maps to a settled
 // (inactive/done) T3 thread rather than an active thread needing attention.
@@ -194,7 +194,15 @@ func formatActorSessionOverview(d *protocol.ActorDetailResponse) string {
 	var b strings.Builder
 	b.WriteString(formatActorDetailMarkdown(d))
 	b.WriteString("\n\n---\n")
-	if d != nil && d.Interactive && d.SessionID != "" {
+	if d != nil && d.TurnID != "" {
+		b.WriteString("**Factory v2 turn** (send one of these commands as the whole message):\n")
+		b.WriteString("- `watch` (or `/ate-watch`): follow the turn read-only until it ends\n")
+		b.WriteString("- `history [N|all]` (or `/ate-history`): show the prompt and what the agent wrote\n")
+		if hint := steerHint(d.ActorSummary); hint != "" {
+			b.WriteString("- " + hint + "\n")
+		}
+		b.WriteString("- `status` · `suspend [async|sync]` · `revert` · `/ate-egress` · `/ate-factory`")
+	} else if d != nil && d.Interactive && d.SessionID != "" {
 		b.WriteString("**Interactive factory session** (send a message, or one of these commands as the whole message):\n")
 		b.WriteString("- **Any message** — sends guidance to this kagent session (auto-cancels an active task to steer mid-session, or auto-reverts if crashed)\n")
 		b.WriteString("- `history [N|all]` (or `/ate-history`) — show conversation transcript from kagent\n")
@@ -211,6 +219,26 @@ func formatActorSessionOverview(d *protocol.ActorDetailResponse) string {
 	return b.String()
 }
 
+// steerHint names the command that reaches the agent of a work item. A turn takes no message itself.
+func steerHint(a protocol.ActorSummary) string {
+	if !strings.HasPrefix(a.WorkflowID, "wi/") {
+		return ""
+	}
+	return fmt.Sprintf("`/steer %s <message>`: give guidance for the next turn of this work item", a.WorkflowID)
+}
+
+// actorHistory reads what the agent of an actor wrote. It is nil for an actor without a transcript.
+// The bridge names no turn for the actor of one of its own sessions.
+func (s *Server) actorHistory(ctx context.Context, a protocol.ActorSummary) (*protocol.HistoryResponse, error) {
+	switch {
+	case a.TurnID != "":
+		return s.bridge.GetActorHistory(ctx, a.Atespace, a.Name)
+	case a.Interactive && a.SessionID != "":
+		return s.bridge.GetHistory(ctx, a.SessionID)
+	}
+	return nil, nil
+}
+
 type actorActionKind int
 
 const (
@@ -222,7 +250,9 @@ const (
 type actorPromptAction struct {
 	kind            actorActionKind
 	reply           string
-	kagentSessionID string
+	kagentSessionID string // empty for the watch of an actor without a session
+	actorAtespace   string
+	actorName       string
 	turnReq         protocol.TurnRequest
 }
 
@@ -282,9 +312,16 @@ func (s *Server) planActorPrompt(ctx context.Context, acpSessionID, atespace, ac
 	// message directly (auto-steering any active run and auto-reverting if crashed).
 	kagentID, _ := s.sessionSnapshot(acpSessionID)
 	if kagentID == "" {
-		resolvedID, _, err := s.resolveActorInteractiveSession(ctx, acpSessionID, atespace, actorName)
+		resolvedID, detail, err := s.resolveActorInteractiveSession(ctx, acpSessionID, atespace, actorName)
 		if err != nil {
 			return actorPromptAction{}, err
+		}
+		if detail != nil && detail.TurnID != "" {
+			reply := fmt.Sprintf("The agent did not get this message: `%s/%s` runs one Factory v2 turn. Use `watch`, `history [N|all]` or `status`.", atespace, actorName)
+			if hint := steerHint(detail.ActorSummary); hint != "" {
+				reply += "\n\n- " + hint
+			}
+			return actorPromptAction{kind: actorActionReply, reply: reply}, nil
 		}
 		kagentID = resolvedID
 	}
@@ -367,6 +404,16 @@ func (s *Server) planActorCommand(ctx context.Context, acpSessionID, atespace, a
 		return s.planRestart(ctx, kagentID, messageID, args)
 	}
 
+	if detail.TurnID != "" {
+		switch cmd {
+		case cmdAteHistory:
+			return reply(formatHistory(detail.TurnID, args, func() (*protocol.HistoryResponse, error) {
+				return s.bridge.GetActorHistory(ctx, atespace, actorName)
+			}))
+		case cmdAteWatch:
+			return actorPromptAction{kind: actorActionWatch, actorAtespace: atespace, actorName: actorName}, nil
+		}
+	}
 	if kagentID == "" {
 		return reply(fmt.Sprintf("`/%s` is unavailable for `%s`: this actor is currently in monitor/control mode (no delegated kagent identity configured).", cmd, ref), nil)
 	}

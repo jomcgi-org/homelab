@@ -82,7 +82,7 @@ symbol, and `thread_sync_lint_test` checks that the symbols exist.
 | A2 | The user does not act on a thread between T3's list and the last call for that thread in the same pass. T3 has no conditional settle. | `Syncer.reconcileExistingThreads` |
 | A3 | T3 has one thread for each native session. | `importedSessionID` |
 | A4 | The state file survives a crash of the daemon. A power failure can lose the last save. | `stateFile.save` |
-| A5 | `not_found` from the bridge proves that the actor is gone. | `Syncer.findActor` |
+| A5 | `not_found` or the state `DELETED` from the bridge proves that the actor is gone. | `Syncer.findActor` |
 | A6 | The bridge names its sessions `ate-<uuid>`, so the name of an actor tells that it runs one. | `Syncer.collectCandidates` |
 
 ## Code anchors
