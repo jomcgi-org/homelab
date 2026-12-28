@@ -7,6 +7,7 @@ go_library(
     srcs = [
         "auth.go",
         "bridge.go",
+        "budget.go",
         "charge_jwt.go",
         "ledger.go",
         "main.go",
@@ -19,6 +20,7 @@ go_library(
         "//projects/factory/broker/actorjwt",
         "//projects/factory/broker/v2grants",
         "//projects/session-mesh/proto/mesh/v1:meshv1",
+        "@com_github_lib_pq//:pq",
         "@com_github_prometheus_client_golang//prometheus",
         "@com_github_prometheus_client_golang//prometheus/promhttp",
         "@org_golang_google_grpc//:grpc",
@@ -44,6 +46,7 @@ go_test(
         "account_only_test.go",
         "bridge_stateful_test.go",
         "bridge_test.go",
+        "budget_test.go",
         "memory_test.go",
         "metrics_test.go",
         "postgres_test.go",

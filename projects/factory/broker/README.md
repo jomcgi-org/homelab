@@ -52,6 +52,40 @@ background what Postgres did not confirm, for up to one hour. After SIGTERM,
 open calls get 18 seconds to finish. The broker then cuts them, so that they
 settle before it stops. [Settlement](v2grants/settle.go)
 
+### Quota pressure
+
+`GET /quota/pressure` on the admin listener returns the stored quota state of
+both providers in one answer. It admits the callers of `/codex/quota` and
+`/claude/quota`, calls no provider and claims no probe.
+[Handler](relay/pressure.go)
+
+```json
+{
+  "codex": {
+    "max_used_percent": 82,
+    "warning": true,
+    "exhausted": false,
+    "resets_at": "2026-04-18T15:00:00Z",
+    "received_at": "2026-04-18T12:00:00Z"
+  },
+  "claude": {
+    "max_used_percent": null,
+    "warning": false,
+    "exhausted": true,
+    "shed_until": "2026-04-18T12:30:00Z",
+    "received_at": "2026-04-18T12:00:00Z"
+  }
+}
+```
+
+- `max_used_percent` is null when the broker has no percentage. The broker
+  records only a status for Claude, so its value is null until a rejection.
+  Use `warning`, `exhausted` and `shed_until` for Claude.
+- `shed_until` is when a refused call is next worth a try. With
+  `?atespace=<name>` it includes the calls that a Claude warning sheds for that
+  atespace.
+- A provider without `received_at` has no reading yet.
+
 ### Budgets of the session mesh meter
 
 `broker.meshMeter.enabled` (off by default) sends the reservations of v2 calls

@@ -154,6 +154,13 @@ func (t *memoryTx) refill(now time.Time) (int, error) {
 	return t.refilled, nil
 }
 
+// The rules of a move live in SQL, so only the PostgreSQL tests cover them.
+func (t *memoryTx) move(budgetMove) (budgetReceipt, error) { return budgetReceipt{}, unavailable }
+
+func (t *memoryTx) balance(string) (accountBalance, bool, error) {
+	return accountBalance{}, false, unavailable
+}
+
 func (s *memoryLedger) snapshot(context.Context) (ledgerSnapshot, error) {
 	return ledgerSnapshot{}, unavailable
 }

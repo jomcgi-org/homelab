@@ -246,14 +246,26 @@ func validEvent(e *meshv1.UsageEvent, r *reservation) bool {
 // go, so an actor inside a zone or atespace spends that scope's account and
 // needs none of its own. FACT-12 still bounds each actor UID. An actor
 // without a scope keeps its own account and fails closed without one.
+//
+// The subjects feature and wi name a budget envelope and no scope. The call
+// debits only the lowest envelope, because the allocated units of each ancestor
+// already contain it. An envelope that nobody opened refuses the call.
 func prefixes(token *chargeClaims) []string {
 	path := "tenant=" + token.TenantID
 	paths := []string{path}
 	scoped := slices.ContainsFunc(token.Subjects, func(s chargeSubject) bool {
 		return s.Kind == "zone" || s.Kind == "atespace"
 	})
+	envelope := ""
 	for i, s := range token.Subjects {
 		if i == 0 && s.Kind == "tenant" && s.ID == token.TenantID {
+			continue
+		}
+		if s.Kind == "feature" || s.Kind == "wi" {
+			if envelope == "" {
+				envelope = envelopePath(token.TenantID)
+			}
+			envelope += "/" + s.Kind + "=" + s.ID
 			continue
 		}
 		if scoped && (s.Kind == "actor" || s.Kind == "actor_name" || s.Kind == "actor_uid") {
@@ -261,6 +273,9 @@ func prefixes(token *chargeClaims) []string {
 		}
 		path += "/" + s.Kind + "=" + s.ID
 		paths = append(paths, path)
+	}
+	if envelope != "" {
+		paths = append(paths, envelope)
 	}
 	return paths
 }

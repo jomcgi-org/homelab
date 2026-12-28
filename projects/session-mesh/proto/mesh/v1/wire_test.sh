@@ -41,3 +41,25 @@ authorized_through_units: 4
 unresolved_attempt_ids: "a"
 final: true
 EOF_SAMPLE
+
+# A swap of the two paths would move budget the wrong way.
+check_wire AllocateRequest '\x0a\x01r\x12\x01p\x1a\x01c\x20\x05\x2a\x01w' <<'EOF_SAMPLE'
+request_id: "r"
+parent_path: "p"
+child_path: "c"
+amount_units: 5
+reason: "w"
+EOF_SAMPLE
+check_wire TransferRequest '\x0a\x01r\x12\x01f\x1a\x01t\x20\x05\x2a\x01w' <<'EOF_SAMPLE'
+request_id: "r"
+from_path: "f"
+to_path: "t"
+amount_units: 5
+reason: "w"
+EOF_SAMPLE
+check_wire ReclaimRequest '\x0a\x01r\x12\x01c\x1a\x01p\x22\x01w' <<'EOF_SAMPLE'
+request_id: "r"
+child_path: "c"
+parent_path: "p"
+reason: "w"
+EOF_SAMPLE

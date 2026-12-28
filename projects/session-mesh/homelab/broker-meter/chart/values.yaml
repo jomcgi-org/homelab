@@ -30,6 +30,9 @@ tokenReview:
   # Additional callers as "namespace/serviceaccount". Each caller holds leases
   # only under its own pod name.
   brokerCallers: []
+  # Callers as "namespace/serviceaccount" that may move budget between envelopes.
+  # None may also be a broker caller. An empty list refuses each move.
+  budgetCallers: []
   kubeTokenExpirationSeconds: 3600
 defaultAtespace: ""
 # Atespaces whose calls need no turn grant when the charge token names a user.

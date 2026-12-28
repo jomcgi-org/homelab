@@ -71,6 +71,7 @@ func TestHandlerAuthenticatesEveryCredentialRoute(t *testing.T) {
 		{http.MethodGet, "/github/connector-token?repository=o/r", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/codex/quota", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/claude/quota", http.StatusUnauthorized, "unauthenticated"},
+		{http.MethodGet, "/quota/pressure", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/github/reviewer-token?repository=o/r", http.StatusNotFound, ""},
 		{http.MethodGet, "/github/reviewer-comments?repository=o/r&number=1&page=1", http.StatusNotFound, ""},
 		{http.MethodPost, "/v1/responses", http.StatusUnauthorized, "actor_unauthenticated"},
@@ -432,6 +433,7 @@ func TestSplitListenersSeparateRoutes(t *testing.T) {
 		{http.MethodGet, "/github/connector-token?repository=o/r", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/codex/quota", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/claude/quota", http.StatusNotFound, "not_found"},
+		{http.MethodGet, "/quota/pressure", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/github/reviewer-token?repository=o/r", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/github/reviewer-comments?repository=o/r&number=1&page=1", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/metrics", http.StatusNotFound, "not_found"},
@@ -443,6 +445,7 @@ func TestSplitListenersSeparateRoutes(t *testing.T) {
 		{http.MethodGet, "/github/connector-token?repository=o/r", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/codex/quota", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/claude/quota", http.StatusUnauthorized, "unauthenticated"},
+		{http.MethodGet, "/quota/pressure", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/github/reviewer-token?repository=o/r", http.StatusNotFound, ""},
 		{http.MethodGet, "/github/reviewer-comments?repository=o/r&number=1&page=1", http.StatusNotFound, ""},
 		{http.MethodPost, "/v1/responses", http.StatusNotFound, ""},
@@ -515,12 +518,16 @@ func TestReviewerTokenAdmitsOnlyReviewerSubjects(t *testing.T) {
 		// Both dispatchers can read quota; unrelated subjects remain refused.
 		{"/codex/quota", "reviewer-token", http.StatusOK},
 		{"/claude/quota", "reviewer-token", http.StatusOK},
+		{"/quota/pressure", "reviewer-token", http.StatusOK},
 		{"/codex/quota", "unknown-token", http.StatusUnauthorized},
 		{"/claude/quota", "unknown-token", http.StatusUnauthorized},
+		{"/quota/pressure", "unknown-token", http.StatusUnauthorized},
 		{"/codex/quota", "actor-token", http.StatusForbidden},
 		{"/claude/quota", "actor-token", http.StatusForbidden},
+		{"/quota/pressure", "actor-token", http.StatusForbidden},
 		{"/codex/quota", "connector-token", http.StatusOK},
 		{"/claude/quota", "connector-token", http.StatusOK},
+		{"/quota/pressure", "connector-token", http.StatusOK},
 	} {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 		req.Header.Set("Authorization", "Bearer "+tc.token)

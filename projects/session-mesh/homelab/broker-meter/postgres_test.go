@@ -338,10 +338,10 @@ func TestPostgresDailyRefill(t *testing.T) {
 	want(unbudgeted, account{500, 23})
 }
 
-// The meter roles can call the refill. They cannot set a budget themselves.
-func TestPostgresRefillPrivileges(t *testing.T) {
-	_, db, _ := postgresFixture(t)
-	// Production has this role, and pgtest does not create it.
+// openMeterRole connects as the role of broker-meter. Production has this role,
+// and pgtest does not create it.
+func openMeterRole(t *testing.T, db *sql.DB) *sql.DB {
+	t.Helper()
 	if _, err := pgtest.OpenAsRole(t, db, "test").Exec(`DO $$ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='factory_mesh_meter') THEN
   CREATE ROLE factory_mesh_meter LOGIN NOINHERIT NOBYPASSRLS;
@@ -351,6 +351,13 @@ func TestPostgresRefillPrivileges(t *testing.T) {
 	if _, err := db.Exec(`SELECT factory_v2.provision_roles()`); err != nil {
 		t.Fatal(err)
 	}
+	return pgtest.OpenAsRole(t, db, "factory_mesh_meter")
+}
+
+// The meter roles can call the refill. They cannot set a budget themselves.
+func TestPostgresRefillPrivileges(t *testing.T) {
+	_, db, _ := postgresFixture(t)
+	openMeterRole(t, db)
 	denied := func(role, query string) {
 		t.Helper()
 		_, err := pgtest.OpenAsRole(t, db, role).Exec(query)
@@ -362,7 +369,7 @@ func TestPostgresRefillPrivileges(t *testing.T) {
 		if _, err := pgtest.OpenAsRole(t, db, role).Exec(`SELECT factory_v2.mesh_meter_refill_accounts()`); err != nil {
 			t.Errorf("%s cannot refill: %v", role, err)
 		}
-		for _, set := range []string{"funded=funded+1", "daily_budget=daily_budget+1", "default_user_daily_budget=default_user_daily_budget+1", "refilled_at=now()"} {
+		for _, set := range []string{"funded=funded+1", "daily_budget=daily_budget+1", "default_user_daily_budget=default_user_daily_budget+1", "refilled_at=now()", "allocated=0", "parent_path=NULL"} {
 			denied(role, `UPDATE factory_v2.mesh_meter_accounts SET `+set)
 		}
 		denied(role, `INSERT INTO factory_v2.mesh_meter_accounts(path,funded) VALUES('tenant=homelab/atespace=live-apps/user=x',1)`)
@@ -371,6 +378,12 @@ func TestPostgresRefillPrivileges(t *testing.T) {
 			t.Errorf("%s cannot open a user account: %t, %v", role, opened, err)
 		}
 	}
+	const move = `SELECT * FROM factory_v2.mesh_meter_move_budget('allocate','r','tenant=homelab/factory-pool','tenant=homelab/factory-pool/wi=x',1,'why','me')`
+	if _, err := pgtest.OpenAsRole(t, db, "factory_mesh_meter").Exec(move); err != nil {
+		t.Errorf("factory_mesh_meter cannot move budget: %v", err)
+	}
+	denied("factory_broker_accounting", move)
+	denied("factory_v2_artifacts", move)
 	denied("factory_v2_artifacts", `SELECT factory_v2.mesh_meter_refill_accounts()`)
 	denied("factory_v2_artifacts", `SELECT factory_v2.mesh_meter_ensure_user_account('homelab','live-apps','x')`)
 }

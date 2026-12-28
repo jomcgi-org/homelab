@@ -930,19 +930,24 @@ func quotaStatus(view quota.View) QuotaStatus {
 // probe reports whether a request may pass a block whose reading, or last
 // probe, is at least QuotaProbeInterval old. Only one request can claim it.
 func (rl *Relay) probe(now, observed time.Time, claim bool) bool {
+	last := rl.lastProbe.Load()
+	if now.Before(rl.probeDue(last, observed)) {
+		return false
+	}
+	return !claim || rl.lastProbe.CompareAndSwap(last, now.UnixNano())
+}
+
+// probeDue is one QuotaProbeInterval after the last probe or reading.
+func (rl *Relay) probeDue(last int64, observed time.Time) time.Time {
 	interval := rl.QuotaProbeInterval
 	if interval <= 0 {
 		interval = DefaultQuotaProbeInterval
 	}
-	last := rl.lastProbe.Load()
 	since := observed
 	if last != 0 && time.Unix(0, last).After(since) {
 		since = time.Unix(0, last)
 	}
-	if now.Sub(since) < interval {
-		return false
-	}
-	return !claim || rl.lastProbe.CompareAndSwap(last, now.UnixNano())
+	return since.Add(interval)
 }
 
 func isUsageLimit(obs quota.Observation, body []byte) bool {
