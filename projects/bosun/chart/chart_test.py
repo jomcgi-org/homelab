@@ -319,6 +319,22 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
                 }
             ],
         },
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app": "atenet-egress",
+                    }
+                }
+            ],
+            "toPorts": [
+                {
+                    "ports": [{"port": "8080", "protocol": "TCP"}],
+                    "rules": {"http": [{"method": "POST", "path": "^/peers/mcp$"}]},
+                }
+            ],
+        },
     ]
     assert {
         "toEntities": ["kube-apiserver"],
@@ -328,6 +344,8 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
     no_notify_docs = _render(
         "bridge.notify.enabled=false",
         "hindsightView.enabled=false",
+        "bridge.peers.enabled=false",
+        _PAGE_TOOLS,
         use_deploy_values=True,
     )
     no_notify_cnp = _one(
@@ -413,7 +431,10 @@ def test_each_pool_gets_only_its_deployed_mcp_servers() -> None:
     pools = _policy_pools(_render(use_deploy_values=True))
     assert {
         name: pool["mcpServers"] for name, pool in pools.items() if "mcpServers" in pool
-    } == {"agent": ["bosun-artifacts"], "homelab": ["personal-mcp"]}
+    } == {
+        "agent": ["bosun-artifacts", "bosun-peers"],
+        "homelab": ["personal-mcp"],
+    }
     assert len(pools) == len(_EXPECTED_POOLS)
 
     # The chart itself grants nothing: a deployment names each server.
@@ -1211,26 +1232,36 @@ _PEERS_ON = ("bridge.peers.enabled=true", "bridge.peers.pools={agent}")
 _PEER_TOOLS = "pools.agent.mcpServers={bosun-artifacts,bosun-peers}"
 
 
-def test_the_peer_tools_are_off() -> None:
-    for docs in (_render(), _render(use_deploy_values=True)):
-        pod, env = _bridge(docs)
-        assert not any(name.startswith(("PEER_", "ACTOR_JWT_")) for name in env)
-        assert not any(v["name"] == "substrate-servicedns" for v in pod["volumes"])
-        policy = _one(docs, "CiliumNetworkPolicy", "discord-bridge")
-        rendered = yaml.safe_dump(policy)
-        assert "/peers/mcp" not in rendered
-        assert "ate-idp-server" not in rendered
-        assert not any(
-            "bosun-peers" in pool.get("mcpServers", [])
-            for pool in _policy_pools(docs).values()
-        )
+def test_the_peer_tools_are_off_by_chart_default() -> None:
+    docs = _render()
+    pod, env = _bridge(docs)
+    assert not any(name.startswith(("PEER_", "ACTOR_JWT_")) for name in env)
+    assert not any(v["name"] == "substrate-servicedns" for v in pod["volumes"])
+    policy = _one(docs, "CiliumNetworkPolicy", "discord-bridge")
+    rendered = yaml.safe_dump(policy)
+    assert "/peers/mcp" not in rendered
+    assert "ate-idp-server" not in rendered
+    assert not any(
+        "bosun-peers" in pool.get("mcpServers", [])
+        for pool in _policy_pools(docs).values()
+    )
 
 
 def test_the_bridge_serves_the_peer_tools_when_they_are_on() -> None:
-    off = _render(use_deploy_values=True)
-    docs = _render(*_PEERS_ON, _PEER_TOOLS, use_deploy_values=True)
+    off = _render(
+        "bridge.peers.enabled=false",
+        "bridge.peers.pools=null",
+        _PAGE_TOOLS,
+        use_deploy_values=True,
+    )
+    docs = _render(use_deploy_values=True)
     pools = _policy_pools(docs)
     assert pools["agent"]["mcpServers"] == ["bosun-artifacts", "bosun-peers"]
+    cm = _one(docs, "ConfigMap", "discord-bridge-policy", namespace="factory-discord")
+    policy_json = json.loads(cm["data"]["policy.json"])
+    assert policy_json["peerGroups"] == {
+        "friends": ["1290668195249917964", "185442367703220224"]
+    }
 
     pod, env = _bridge(docs)
     _, env_off = _bridge(off)
@@ -1291,12 +1322,12 @@ def test_the_bridge_serves_the_peer_tools_when_they_are_on() -> None:
 def test_wrong_values_of_the_peer_tools_fail_the_render() -> None:
     for sets, message in (
         (
-            (_PEER_TOOLS,),
+            ("bridge.peers.enabled=false", "bridge.peers.pools=null", _PEER_TOOLS),
             "pools.agent.mcpServers names bosun-peers, but the peer tools are off: "
             "set bridge.peers.enabled to true",
         ),
         (
-            (_PEER_TOOLS, "bridge.peers.pools={agent}"),
+            ("bridge.peers.enabled=false", _PEER_TOOLS, "bridge.peers.pools={agent}"),
             "but the peer tools are off",
         ),
         (
@@ -1307,9 +1338,12 @@ def test_wrong_values_of_the_peer_tools_fail_the_render() -> None:
             ),
             'but the bridge refuses pool "agent": add it to bridge.peers.pools',
         ),
-        (("bridge.peers.enabled=true",), "bridge.peers.pools is empty"),
         (
-            ("bridge.peers.enabled=true", "bridge.peers.pools={nope}"),
+            ("bridge.peers.enabled=true", "bridge.peers.pools=null", _PAGE_TOOLS),
+            "bridge.peers.pools is empty",
+        ),
+        (
+            ("bridge.peers.enabled=true", "bridge.peers.pools={nope}", _PAGE_TOOLS),
             'bridge.peers.pools: "nope" is no pool',
         ),
         (
