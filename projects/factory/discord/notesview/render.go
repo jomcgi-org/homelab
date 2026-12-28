@@ -2,18 +2,18 @@ package notesview
 
 import (
 	"bytes"
+	"io"
 	"net/url"
 	"regexp"
 	"strings"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/renderer"
-	"github.com/yuin/goldmark/renderer/html"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/renderer"
+	"github.com/yuin/goldmark/v2/renderer/html"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 )
 
 // Notes are untrusted text: Bosun writes them from prompts that hold other
@@ -36,8 +36,8 @@ type WikiLink struct {
 func (n *WikiLink) Kind() ast.NodeKind { return KindWikiLink }
 
 // Dump implements ast.Node.
-func (n *WikiLink) Dump(source []byte, level int) {
-	ast.DumpHelper(n, source, level, map[string]string{"Target": n.Target, "Label": n.Label}, nil)
+func (n *WikiLink) Dump(_ []byte) *ast.NodeDump {
+	return ast.NewNodeDump(n, map[string]any{"Target": n.Target, "Label": n.Label})
 }
 
 type wikiParser struct{}
@@ -68,7 +68,9 @@ func (wikiParser) Parse(_ ast.Node, block text.Reader, _ parser.Context) ast.Nod
 			label = strings.TrimSpace(t)
 		}
 	}
-	return &WikiLink{Target: target, Label: label}
+	n := &WikiLink{Target: target, Label: label}
+	n.Init(n)
+	return n
 }
 
 // Resolver maps a wikilink target to a note path ("" when no note has it).
@@ -81,26 +83,25 @@ type linkRenderer struct {
 	href    func(path string) string
 }
 
-func (r *linkRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
-	reg.Register(KindWikiLink, func(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering {
-			return ast.WalkContinue, nil
-		}
-		n := node.(*WikiLink)
-		label := util.EscapeHTML([]byte(n.Label))
-		if p := r.resolve(n.Target); p != "" {
-			_, _ = w.WriteString(`<a class="wikilink" href="`)
-			_, _ = w.Write(util.EscapeHTML([]byte(r.href(p))))
-			_, _ = w.WriteString(`">`)
-			_, _ = w.Write(label)
-			_, _ = w.WriteString(`</a>`)
-		} else {
-			_, _ = w.WriteString(`<span class="wikilink unresolved" title="No note with this name">`)
-			_, _ = w.Write(label)
-			_, _ = w.WriteString(`</span>`)
-		}
-		return ast.WalkSkipChildren, nil
-	})
+func (r *linkRenderer) Render(writer io.Writer, _ []byte, node ast.Node, entering bool, _ renderer.Context) (ast.WalkStatus, error) {
+	w := writer.(util.BufWriter)
+	if !entering {
+		return ast.WalkContinue, nil
+	}
+	n := node.(*WikiLink)
+	label := util.EscapeHTML([]byte(n.Label))
+	if p := r.resolve(n.Target); p != "" {
+		_, _ = w.WriteString(`<a class="wikilink" href="`)
+		_, _ = w.Write(util.EscapeHTML([]byte(r.href(p))))
+		_, _ = w.WriteString(`">`)
+		_, _ = w.Write(label)
+		_, _ = w.WriteString(`</a>`)
+	} else {
+		_, _ = w.WriteString(`<span class="wikilink unresolved" title="No note with this name">`)
+		_, _ = w.Write(label)
+		_, _ = w.WriteString(`</span>`)
+	}
+	return ast.WalkSkipChildren, nil
 }
 
 var scheme = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
@@ -108,16 +109,13 @@ var scheme = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
 // safeURL allows relative URLs and http, https and mailto. Browsers drop
 // ASCII tab and newline inside a URL and trim leading control characters
 // and spaces, so the check does the same before it reads the scheme.
-func safeURL(u []byte) bool {
-	// The destination is still raw here: the renderer resolves entities
-	// and backslash escapes later, so the check resolves them first.
-	u = util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(u)))
+func safeURL(u string) bool {
 	s := strings.Map(func(r rune) rune {
 		if r <= ' ' || r == 0x7f {
 			return -1
 		}
 		return r
-	}, strings.ToLower(string(u)))
+	}, strings.ToLower(u))
 	if s == "" {
 		return true
 	}
@@ -146,15 +144,15 @@ func (urlFilter) Transform(doc *ast.Document, reader text.Reader, _ parser.Conte
 		}
 		switch v := n.(type) {
 		case *ast.Link:
-			if !safeURL(v.Destination) {
-				v.Destination = nil
+			if !safeURL(v.Destination.Value(reader.Source())) {
+				v.Destination = text.SingleLineValue{}
 			}
 		case *ast.Image:
-			if !safeURL(v.Destination) {
-				v.Destination = nil
+			if !safeURL(v.Destination.Value(reader.Source())) {
+				v.Destination = text.SingleLineValue{}
 			}
 		case *ast.AutoLink:
-			if !safeURL(v.URL(reader.Source())) {
+			if !safeURL(v.Destination.Value(reader.Source())) {
 				drop = append(drop, v)
 			}
 		}
@@ -162,7 +160,7 @@ func (urlFilter) Transform(doc *ast.Document, reader text.Reader, _ parser.Conte
 	})
 	// Shown as text, not as a link; replaced after the walk.
 	for _, v := range drop {
-		v.Parent().ReplaceChild(v.Parent(), v, ast.NewString(v.Label(reader.Source())))
+		v.Parent().ReplaceChild(v, ast.NewText(v.Label))
 	}
 }
 
@@ -175,19 +173,18 @@ type Rendered struct {
 // Render turns one note's Markdown into safe HTML. resolve maps a wikilink
 // target to a note path; href maps a note path to its URL.
 func Render(src []byte, resolve Resolver, href func(string) string) (Rendered, error) {
-	md := goldmark.New(
-		goldmark.WithExtensions(extension.GFM),
-		goldmark.WithParserOptions(
-			parser.WithInlineParsers(util.Prioritized(wikiParser{}, 199)),
-			parser.WithASTTransformers(util.Prioritized(urlFilter{}, 1000)),
-		),
-		goldmark.WithRendererOptions(
-			// Unsafe stays off: raw HTML is omitted.
-			html.WithHardWraps(),
-			renderer.WithNodeRenderers(util.Prioritized(&linkRenderer{resolve: resolve, href: href}, 100)),
-		),
+	p := parser.New(
+		parser.WithExtensions(extension.NewGFMParser()),
+		parser.WithInlineParsers(util.Prioritized[parser.InlineParser](wikiParser{}, 199)),
+		parser.WithASTTransformers(util.Prioritized[parser.ASTTransformer](urlFilter{}, 1000)),
 	)
-	doc := md.Parser().Parse(text.NewReader(src))
+	links := &linkRenderer{resolve: resolve, href: href}
+	r := html.New(
+		html.WithExtensions(extension.NewGFMHTMLRenderer()),
+		html.WithHardWraps(),
+		html.WithNodeRenderer(KindWikiLink, links),
+	)
+	doc := p.Parse(src)
 	var out Rendered
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if w, ok := n.(*WikiLink); ok && entering {
@@ -196,7 +193,7 @@ func Render(src []byte, resolve Resolver, href func(string) string) (Rendered, e
 		return ast.WalkContinue, nil
 	})
 	var buf bytes.Buffer
-	if err := md.Renderer().Render(&buf, src, doc); err != nil {
+	if err := r.Render(&buf, src, doc); err != nil {
 		return Rendered{}, err
 	}
 	out.HTML = buf.String()
