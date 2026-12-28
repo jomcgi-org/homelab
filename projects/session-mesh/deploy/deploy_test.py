@@ -119,7 +119,7 @@ def test_stage_3_live_applications_and_values():
             "claimZones": ["coder"],
         },
         "proxyPort": 4001,
-        "interstitialEnabled": True,
+        "interstitialEnabled": False,
         "meshIssuer": "homelab-session-mesh",
         "oidcAuthorizeUrl": "https://factory-auth.jomcgi.dev/application/o/authorize/",
         "oidcTokenUrl": "https://factory-auth.jomcgi.dev/application/o/token/",
