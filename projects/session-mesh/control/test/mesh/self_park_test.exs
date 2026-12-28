@@ -151,42 +151,94 @@ defmodule Mesh.SelfParkTest do
     assert Stub.wakes(opts[:stub]) == [{"t", "uid-b", "first"}]
   end
 
-  test "WAKE-5 notify inherits the reply depth even when the caller omits a parent" do
-    %{opts: opts, a: a, b: b} = mesh(__MODULE__, limits: %{max_message_hops: 1})
+  test "WAKE-5 notify inherits inbound message depth even when the caller omits a parent" do
+    %{opts: opts, a: a, b: b} =
+      mesh(__MODULE__, initial_policy: bidirectional_policy(), limits: %{max_message_hops: 1})
     {:ok, owner} = SessionSup.attach(a, opts)
     {:ok, peer} = SessionSup.attach(b, opts)
-    {:ok, _} = Session.ask(owner, a, "b", "question", opts)
-    {:ok, [%{reply_to: token}]} = Session.mesh_inbox(peer)
-    {:ok, :accepted} = Session.reply(b, token, "answer", opts)
-    {:ok, %{messages: [%{hop_count: 1, msg_id: id}]}} = MCP.call(a, "mesh_inbox", %{}, opts)
-    {:ok, 1} = Session.ack(owner, id)
+    {:ok, _} = MCP.call(a, "notify", %{"target" => "b", "payload" => "ping"}, opts)
+    {:ok, %{messages: [%{hop_count: 0, msg_id: id_b}]}} = MCP.call(b, "mesh_inbox", %{}, opts)
+    {:ok, 1} = Session.ack(peer, id_b)
+    {:ok, _} = MCP.call(b, "notify", %{"target" => "a", "payload" => "pong"}, opts)
+    {:ok, %{messages: [%{hop_count: 1, msg_id: id_a}]}} = MCP.call(a, "mesh_inbox", %{}, opts)
+    {:ok, 1} = Session.ack(owner, id_a)
     args = %{"target" => "b", "payload" => "next"}
     assert {:error, :invalid_params} = MCP.call(a, "notify", Map.put(args, "hop_count", 0), opts)
     assert {:error, :overloaded} = MCP.call(a, "notify", args, opts)
   end
 
-  test "WAKE-5 signed replies and post-ack follow-ups cannot exceed four hops" do
-    %{opts: opts, a: a, b: b} = mesh(__MODULE__)
+  test "WAKE-5 transitive ask forwarding and signed replies cannot exceed four hops" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__, initial_policy: bidirectional_policy())
     {:ok, owner} = SessionSup.attach(a, opts)
     {:ok, peer} = SessionSup.attach(b, opts)
 
-    for depth <- [0, 2, 4] do
-      args = %{"target" => "b", "payload" => %{"hop_count" => 0}}
-      assert {:ok, _} = MCP.call(a, "ask", args, opts)
-      {:ok, [%{hop_count: ^depth, reply_to: token, msg_id: id}]} = Session.mesh_inbox(peer)
-      {:ok, 1} = Session.ack(peer, id)
+    # Bounce notify/ask across a and b so each hop is an inbound peer request.
+    assert {:ok, _} = MCP.call(a, "notify", %{"target" => "b", "payload" => "h0"}, opts)
 
-      if depth < 4 do
-        assert {:ok, :accepted} = Session.reply(b, token, "answer", opts)
-        {:ok, %{messages: [%{hop_count: reply_depth, msg_id: reply_id}]}} =
-          MCP.call(a, "mesh_inbox", %{}, opts)
-        assert reply_depth == depth + 1
-        {:ok, 1} = Session.ack(owner, reply_id)
-      else
-        assert {:error, :overloaded} = Session.reply(b, token, "answer", opts)
-        assert {:ok, []} = Session.mesh_inbox(owner)
-      end
+    for {sender, sender_pid, receiver, receiver_pid, expected} <- [
+          {b, peer, a, owner, 0},
+          {a, owner, b, peer, 1},
+          {b, peer, a, owner, 2},
+          {a, owner, b, peer, 3}
+        ] do
+      {:ok, %{messages: [%{hop_count: ^expected, msg_id: id}]}} =
+        MCP.call(sender, "mesh_inbox", %{}, opts)
+
+      {:ok, 1} = Session.ack(sender_pid, id)
+      action = if expected == 3, do: "ask", else: "notify"
+
+      assert {:ok, _} =
+               MCP.call(
+                 sender,
+                 action,
+                 %{"target" => receiver.actor_id, "payload" => %{"hop_count" => 0}},
+                 opts
+               )
+
+      assert {:ok, _} = Session.info(receiver_pid)
     end
+
+    {:ok, %{messages: [%{hop_count: 4, reply_to: token, msg_id: id}]}} =
+      MCP.call(b, "mesh_inbox", %{}, opts)
+
+    {:ok, 1} = Session.ack(peer, id)
+    assert {:error, :overloaded} = MCP.call(b, "reply", %{"reply_token" => token, "payload" => "late"}, opts)
+    assert {:ok, []} = Session.mesh_inbox(owner)
+  end
+
+  test "WAKE-5 unrelated ask/reply rounds on a long-lived actor do not accumulate hop depth" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__, initial_policy: bidirectional_policy())
+    c = principal("c", "reviewer")
+    {:ok, owner} = SessionSup.attach(a, opts)
+    {:ok, peer_b} = SessionSup.attach(b, opts)
+    {:ok, peer_c} = SessionSup.attach(c, opts)
+
+    for {target, target_p, target_pid, round} <- [
+          {"b", b, peer_b, 1},
+          {"c", c, peer_c, 2},
+          {"b", b, peer_b, 3},
+          {"c", c, peer_c, 4},
+          {"b", b, peer_b, 5}
+        ] do
+      assert {:ok, _} = MCP.call(a, "ask", %{"target" => target, "payload" => "q#{round}"}, opts)
+
+      {:ok, %{messages: [%{hop_count: 0, reply_to: token, msg_id: ask_id}]}} =
+        MCP.call(target_p, "mesh_inbox", %{}, opts)
+
+      assert {:ok, %{status: :accepted}} =
+               MCP.call(target_p, "reply", %{"reply_token" => token, "payload" => "a#{round}"}, opts)
+
+      {:ok, 1} = Session.ack(target_pid, ask_id)
+
+      {:ok, %{messages: [%{hop_count: 1, msg_id: reply_id}]}} =
+        MCP.call(a, "mesh_inbox", %{}, opts)
+
+      {:ok, 1} = Session.ack(owner, reply_id)
+    end
+
+    # After replying to inbound asks, a long-lived peer can also initiate a fresh ask at hop 0.
+    assert {:ok, _} = MCP.call(b, "ask", %{"target" => "a", "payload" => "fresh"}, opts)
+    assert {:ok, [%{hop_count: 0}]} = Session.mesh_inbox(owner)
   end
 
   @tag :tmp_dir
@@ -222,6 +274,20 @@ defmodule Mesh.SelfParkTest do
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
       assert :not_found = Mailbox.load("t", "uid-b", opts)
     end
+  end
+
+  defp bidirectional_policy do
+    base = policy()
+    rules = base.tenants["t"].rules
+
+    put_in(base.tenants["t"].rules, [
+      %{
+        from_zone: "reviewer",
+        to_zone: "client",
+        capabilities: [:discover, :notify, :ask]
+      }
+      | rules
+    ])
   end
 
   defp await_wake(pid, tries \\ 100)
