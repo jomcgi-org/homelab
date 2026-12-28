@@ -466,7 +466,7 @@ func TestSafeURL(t *testing.T) {
 		"\\\\evil.example":        false,
 		"/\\evil.example":         false,
 	} {
-		if got := safeURL([]byte(u)); got != want {
+		if got := safeURL(u); got != want {
 			t.Errorf("safeURL(%q) = %v, want %v", u, got, want)
 		}
 	}

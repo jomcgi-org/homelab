@@ -212,6 +212,12 @@ func TestChoiceCounts(t *testing.T) {
 	}
 }
 
+func TestChoicesFormattedHeading(t *testing.T) {
+	if got := parseChoices("## **Choices**\n1. Ship (Recommended)\n2. Hold"); len(got) != 2 {
+		t.Fatalf("formatted heading yielded %v", got)
+	}
+}
+
 func TestChoicesIgnoreCodeAndHTMLBlocks(t *testing.T) {
 	for _, valid := range []string{
 		"## Choices\n1. Ship (Recommended)\n2. Hold",
