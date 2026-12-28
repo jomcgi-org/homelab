@@ -927,7 +927,11 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
     assert cfg["reviewerCli"] == "claude"
     assert cfg["semgrepCheckName"] == "semgrep-cloud-platform/scan"
     assert cfg["semgrepAppId"] == 0
-    assert cfg["authorApproved"] is True
+    assert chart_defaults["v2"]["review"]["authorApproved"] is False
+    assert cfg["authorApproved"] is False
+    on_aa = _render("v2.enabled=true", "v2.review.authorApproved=true")
+    on_aa_cfg = _one(on_aa, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
+    assert yaml.safe_load(on_aa_cfg)["authorApproved"] is True
     assert cfg["humanApprovers"] == ["jomcgi"]
     assert cfg["humanGatePaths"] == []
     assert cfg["humanGateLabels"] == ["human", "needs-human", "hold"]

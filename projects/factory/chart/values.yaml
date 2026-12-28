@@ -456,7 +456,7 @@ v2:
     modelVerifierPort: 8085
     semgrepCheckName: "semgrep-cloud-platform/scan"
     semgrepAppId: 0
-    authorApproved: true
+    authorApproved: false
     humanApprovers: ["jomcgi"]
     humanGatePaths: []
     humanGateLabels: ["human", "needs-human", "hold"]
