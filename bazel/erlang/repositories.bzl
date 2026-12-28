@@ -78,8 +78,8 @@ def _erlang_impl(_ctx):
     )
     http_archive(
         name = "elixir_1_18_4",
-        urls = ["https://github.com/elixir-lang/elixir/releases/download/v1.18.4/elixir-otp-27.zip"],
-        sha256 = "5be18f35e329f7c5914a80dd9f323d7bbb144616df1ed16f6f0862a1900b4bb5",
+        urls = ["https://github.com/elixir-lang/elixir/releases/download/v1.20.5/elixir-otp-27.zip"],
+        sha256 = "d059cfde1f16618d4c651f02dc5c5387f0b8c66e088489849660688ff315e98e",
         build_file_content = _ELIXIR_BUILD,
     )
     http_archive(
@@ -109,8 +109,8 @@ def _erlang_impl(_ctx):
     # Mix uses rebar3 to compile yamerl.
     http_file(
         name = "rebar3",
-        urls = ["https://github.com/erlang/rebar3/releases/download/3.24.0/rebar3"],
-        sha256 = "d2d31cfb98904b8e4917300a75f870de12cb5167cd6214d1043e973a56668a54",
+        urls = ["https://github.com/erlang/rebar3/releases/download/3.28.1/rebar3"],
+        sha256 = "e4946e0906c5116dc2fabf80ea4831adab69137b43c8aa1aed719d2e91093122",
         downloaded_file_path = "rebar3",
         executable = True,
     )

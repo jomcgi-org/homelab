@@ -652,8 +652,8 @@ http_archive(
 
 http_file(
     name = "factory_pi",
-    sha256 = "9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82",
-    urls = ["https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-x64.tar.gz"],
+    sha256 = "993e539ef8b49a0b90e6ea2bf343521af1f340917e4bbeef66c30b71711a0966",
+    urls = ["https://github.com/earendil-works/pi/releases/download/v1.12.0/pi-linux-x64.tar.gz"],
 )
 
 http_file(
