@@ -469,9 +469,17 @@ v2:
   schedules:
     reconcile: false
     paused: true
+  brokerMeter:
+    enabled: false
+    namespace: session-mesh
+    service: broker-meter
+    port: 50052
+    audience: session-mesh-meter
+    trustBundle: session-mesh-bridge-ca
   quota:
     codexScheduledMaxUsedPercent: 60
-    codexCoderMaxUsedPercent: 80
+    # Global ceiling. High priority stops at 80% and routine work at 65%.
+    codexCoderMaxUsedPercent: 90
     claudeShedOnWarning: true
   intsec:
     enabled: true

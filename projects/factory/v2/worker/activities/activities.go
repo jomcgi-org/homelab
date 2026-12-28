@@ -292,6 +292,9 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 	var assignmentCopy *TurnAssignment
 	if in.Assignment != nil {
 		cp := *in.Assignment
+		// Scheduled planners use the pass name as the grant role.
+		cp.Interactive = in.Atespace != "factory-intsec" && role != "intsec" &&
+			(role == "coder" || role == "reviewer" || role == "planner" || in.Atespace == "factory-r-homelab-planner")
 		if len(in.Assignment.Env) > 0 {
 			cp.Env = make(map[string]string, len(in.Assignment.Env))
 			for k, v := range in.Assignment.Env {

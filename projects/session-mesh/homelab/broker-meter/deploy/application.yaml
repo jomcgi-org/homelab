@@ -15,6 +15,9 @@ spec:
     targetRevision: 0.192.0
     helm:
       releaseName: broker-meter
+      parameters:
+        - name: tokenReview.budgetCallers[0]
+          value: factory/author-apply
       valuesObject:
         accountOnlyAtespaces:
           - "live-apps"

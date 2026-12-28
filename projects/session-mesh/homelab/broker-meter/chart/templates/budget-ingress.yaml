@@ -1,0 +1,23 @@
+{{- with .Values.tokenReview.budgetCallers }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-budget
+  namespace: {{ $.Release.Namespace }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "broker-meter.selector" $ | nindent 6 }}
+  ingress:
+    - fromEndpoints:
+        {{- range . }}
+        {{- $caller := splitList "/" . }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ index $caller 0 | quote }}
+            io.cilium.k8s.policy.serviceaccount: {{ index $caller 1 | quote }}
+        {{- end }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.service.port | quote }}
+              protocol: TCP
+{{- end }}

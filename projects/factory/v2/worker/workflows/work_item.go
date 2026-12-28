@@ -103,6 +103,8 @@ type WorkItemDecideAck struct {
 // WorkItemInput is the compact state carried across WorkItemWorkflow runs
 // (including ContinueAsNew boundaries). All fields avoid payloadguard forbidden keys.
 type WorkItemInput struct {
+	BudgetEnabled         bool                     `json:"budget_enabled,omitempty"`
+	BudgetRunID           string                   `json:"budget_run_id,omitempty"`
 	Binding               string                   `json:"binding"`
 	Project               string                   `json:"project"`
 	IssueKey              string                   `json:"issue_key"`
@@ -242,7 +244,7 @@ func deliverWorkItem(
 	ctx workflow.Context,
 	in WorkItemInput,
 	settleStop *func() (bool, WorkItemResult, error),
-) (WorkItemResult, error) {
+) (result WorkItemResult, retErr error) {
 	state := in
 	if state.Repository == "" {
 		state.Repository = "jomcgi-org/homelab"
@@ -607,6 +609,41 @@ func deliverWorkItem(
 		return true, workflow.NewContinueAsNewError(ctx, WorkItemWorkflow, state)
 	}
 
+	// The dispatcher records the meter configuration in the workflow input.
+	// ContinueAsNew keeps the original allocation until the item ends.
+	metered := workflow.GetVersion(ctx, "work-item-budget", workflow.DefaultVersion, 1) >= 1 && state.BudgetEnabled
+	if metered {
+		open := state.BudgetRunID == ""
+		if open {
+			state.BudgetRunID = runID
+		}
+		budget := author.WorkItemBudget{IssueKey: state.IssueKey, RunID: state.BudgetRunID}
+		budgetAO := workflow.ActivityOptions{
+			TaskQueue: AuthorApplyTaskQueue, StartToCloseTimeout: 30 * time.Second,
+			ScheduleToCloseTimeout: 3 * time.Minute, WaitForCancellation: true,
+			RetryPolicy: &temporal.RetryPolicy{InitialInterval: 2 * time.Second, MaximumInterval: time.Minute},
+		}
+		// Register cleanup before Allocate. The meter may commit a request
+		// even if the worker loses its reply.
+		defer func() {
+			if workflow.IsContinueAsNewError(retErr) {
+				return
+			}
+			cleanup, cancel := workflow.NewDisconnectedContext(ctx)
+			defer cancel()
+			budgetAO.ScheduleToCloseTimeout = workItemOutageWindow
+			if err := workflow.ExecuteActivity(workflow.WithActivityOptions(cleanup, budgetAO), authorActs.ReclaimWorkItemBudget, budget).Get(cleanup, nil); err != nil {
+				// A cleanup outage must not restart an already stopped or merged item.
+				workflow.GetLogger(ctx).Error("work item budget reclaim failed", "issue", state.IssueKey, "error", err)
+			}
+		}()
+		if open {
+			if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, budgetAO), authorActs.AllocateWorkItemBudget, budget).Get(ctx, nil); err != nil {
+				return WorkItemResult{}, err
+			}
+		}
+	}
+
 	// 1. Drain initial signals and check immediate stop.
 	for drainStops() {
 	}
@@ -969,6 +1006,10 @@ rounds:
 				authorTurnID = WorkItemAuthorTurnID(state.Project, state.IssueKey, runID, state.TurnSequence)
 			}
 
+			if metered {
+				authorTurnID += ".wi." + state.IssueKey
+			}
+
 			// Run author implementation turn on author-runner, racing against stop signals.
 			turnCtx, cancelTurn := workflow.WithCancel(ctx)
 			doneCh := workflow.NewBufferedChannel(ctx, 1)
@@ -1090,6 +1131,10 @@ rounds:
 			reviewTurnID := fmt.Sprintf("prepush-%s-%s-t%d-r%d", state.Project, state.IssueKey, state.TurnSequence, prePushRound+1)
 			if runScopedV1 {
 				reviewTurnID = WorkItemPrePushTurnID(state.Project, state.IssueKey, runID, state.TurnSequence, prePushRound+1)
+			}
+
+			if metered {
+				reviewTurnID += ".wi." + state.IssueKey
 			}
 
 			revCtx, cancelRev := workflow.WithCancel(ctx)

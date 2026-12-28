@@ -45,7 +45,7 @@ type ledgerTx interface {
 	// ensureUserAccount opens the account of a user below an atespace. It
 	// reports false for an atespace without a default user budget.
 	ensureUserAccount(tenant, atespace, user string) (bool, error)
-	reserve(id string, actor actorjwt.Identity, provider, model string, micros int64) error
+	reserve(id string, actor actorjwt.Identity, provider, model string, micros int64) (string, error)
 	settle(id string, micros int64, uncertain bool) error
 	due(now time.Time) ([]string, error)
 	prune(now time.Time) error
@@ -153,16 +153,17 @@ func (t postgresTx) ensureUserAccount(tenant, atespace, user string) (bool, erro
 
 // Use the same SECURITY DEFINER functions as v2grants.Store. Its standalone
 // methods use separate connections and cannot participate in this transaction.
-func (t postgresTx) reserve(id string, actor actorjwt.Identity, provider, model string, micros int64) error {
+func (t postgresTx) reserve(id string, actor actorjwt.Identity, provider, model string, micros int64) (string, error) {
 	var allowed bool
-	if err := t.tx.QueryRowContext(t.ctx, `SELECT allowed FROM factory_v2.broker_reserve_call($1,$2,$3,$4,$5,$6,$7)`,
-		id, actor.Atespace, actor.ActorUID, actor.ActorName, provider, model, micros).Scan(&allowed); err != nil {
-		return err
+	var turnID string
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT allowed, turn_id FROM factory_v2.broker_reserve_call($1,$2,$3,$4,$5,$6,$7)`,
+		id, actor.Atespace, actor.ActorUID, actor.ActorName, provider, model, micros).Scan(&allowed, &turnID); err != nil {
+		return "", err
 	}
 	if !allowed {
-		return exhausted
+		return "", exhausted
 	}
-	return nil
+	return turnID, nil
 }
 
 func (t postgresTx) settle(id string, micros int64, uncertain bool) error {

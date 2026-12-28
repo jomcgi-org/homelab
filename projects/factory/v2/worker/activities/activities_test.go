@@ -748,3 +748,40 @@ func TestSessionMeshGrantAndEgressPolicyAllowlist(t *testing.T) {
 		t.Fatalf("intsec expected 3 egress rules with session-mesh opt-in, got %d", got)
 	}
 }
+
+func TestReserveGrantLiveEvents(t *testing.T) {
+	for _, tc := range []struct {
+		role, space string
+		stream      bool
+	}{
+		{"coder", "factory-r-homelab", true},
+		{"reviewer", "factory-r-homelab-review", true},
+		{"planner", "factory-r-homelab-planner", true},
+		{"triage", "factory-r-homelab-planner", true},
+		{"intsec", "factory-intsec", false},
+		{"coder", "factory-intsec", false},
+		{"arbiter", "factory-arbiter", false},
+	} {
+		t.Run(tc.role+"/"+tc.space, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var grant activities.ReserveGrantInput
+				if err := json.NewDecoder(r.Body).Decode(&grant); err != nil || grant.Assignment == nil || grant.Assignment.Interactive != tc.stream {
+					t.Errorf("assignment = %+v, err = %v, want interactive %t", grant.Assignment, err, tc.stream)
+				}
+				_, _ = io.WriteString(w, `{"turn_id":"turn-1"}`)
+			}))
+			defer srv.Close()
+			acts := activities.RunnerActivities{ArtifactsURL: srv.URL}
+			in := activities.ReserveGrantInput{
+				TurnID: "turn-1", Atespace: tc.space, Role: tc.role,
+				Assignment: &activities.TurnAssignment{Interactive: !tc.stream},
+			}
+			if _, err := acts.ReserveGrant(t.Context(), in); err != nil {
+				t.Fatal(err)
+			}
+			if in.Assignment.Interactive == tc.stream {
+				t.Fatal("mutated workflow input")
+			}
+		})
+	}
+}

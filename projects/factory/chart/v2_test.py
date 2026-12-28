@@ -1239,6 +1239,72 @@ def test_v2_review_live_cutover_renders_zero_v1_or_kagent_resources() -> None:
     )
 
 
+def test_only_author_apply_can_move_work_item_budget() -> None:
+    for enabled in (False, True):
+        docs = _render(f"v2.brokerMeter.enabled={str(enabled).lower()}")
+        for role in _V2_ROLES:
+            pod = _one(docs, "Deployment", role)["spec"]["template"]["spec"]
+            worker = pod["containers"][0]
+            env = {
+                e["name"]: e["value"]
+                for e in worker.get("env", [])
+                if e["name"].startswith("BROKER_METER_")
+            }
+            volumes = [v for v in pod["volumes"] if v["name"] == "broker-meter"]
+            mounts = [m for m in worker["volumeMounts"] if m["name"] == "broker-meter"]
+            rules = [
+                rule
+                for rule in _one(docs, "CiliumNetworkPolicy", role)["spec"]["egress"]
+                if any(
+                    ep["matchLabels"].get("app.kubernetes.io/name") == "broker-meter"
+                    for ep in rule.get("toEndpoints", [])
+                )
+            ]
+            if not enabled or role != "author-apply":
+                assert not (env or volumes or mounts or rules)
+                continue
+            assert env == {
+                "BROKER_METER_ENDPOINT": "broker-meter.session-mesh.svc:50052",
+                "BROKER_METER_TOKEN_FILE": "/var/run/broker-meter/token",
+                "BROKER_METER_CA_FILE": "/var/run/broker-meter/ca.crt",
+            }
+            assert mounts == [
+                {
+                    "name": "broker-meter",
+                    "mountPath": "/var/run/broker-meter",
+                    "readOnly": True,
+                }
+            ]
+            assert volumes[0]["projected"]["sources"] == [
+                {
+                    "serviceAccountToken": {
+                        "audience": "session-mesh-meter",
+                        "expirationSeconds": 3600,
+                        "path": "token",
+                    }
+                },
+                {
+                    "clusterTrustBundle": {
+                        "name": "session-mesh-bridge-ca",
+                        "path": "ca.crt",
+                    }
+                },
+            ]
+            assert rules == [
+                {
+                    "toEndpoints": [
+                        {
+                            "matchLabels": {
+                                "k8s:io.kubernetes.pod.namespace": "session-mesh",
+                                "app.kubernetes.io/name": "broker-meter",
+                            }
+                        }
+                    ],
+                    "toPorts": [{"ports": [{"port": "50052", "protocol": "TCP"}]}],
+                }
+            ]
+
+
 def test_v2_author_apply_config_mounts_and_egress() -> None:
     docs = _render("v2.enabled=true")
 
@@ -1431,7 +1497,7 @@ def test_v2_subscription_quota_guardrails_wired_in_deploy_values() -> None:
         _one(docs, "ConfigMap", "author-apply-config")["data"]["config.yaml"]
     )
     assert aa_cfg["codexScheduledMaxUsedPercent"] == 60
-    assert aa_cfg["codexCoderMaxUsedPercent"] == 80
+    assert aa_cfg["codexCoderMaxUsedPercent"] == 90
     assert aa_cfg["claudeShedOnWarning"] is True
 
     broker_cfg = yaml.safe_load(

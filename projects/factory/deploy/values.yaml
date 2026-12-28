@@ -206,9 +206,12 @@ v2:
   schedules:
     reconcile: true
     paused: false
+  brokerMeter:
+    enabled: true
   quota:
     codexScheduledMaxUsedPercent: 60
-    codexCoderMaxUsedPercent: 80
+    # Global ceiling. High priority stops at 80% and routine work at 65%.
+    codexCoderMaxUsedPercent: 90
     claudeShedOnWarning: true
   intsec:
     enabled: true

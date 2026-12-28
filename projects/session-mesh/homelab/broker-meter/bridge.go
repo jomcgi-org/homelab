@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
@@ -62,6 +63,8 @@ type claim struct {
 	Hash, Basis      []byte
 	Cap, Used, Spent uint64
 	ExplicitCap      bool
+	// The grant can bind a work item when the signed token names only the actor.
+	WorkItem string `json:",omitempty"`
 }
 
 type reservation struct {
@@ -280,6 +283,28 @@ func prefixes(token *chargeClaims) []string {
 	return paths
 }
 
+// The artifact path alphabet excludes '='. Metered author and pre-push
+// grants end in .wi.HOME-N. Older grants have no envelope.
+func grantWorkItem(turnID string, token *chargeClaims) (string, error) {
+	_, item, marked := strings.Cut(turnID, ".wi.")
+	if !marked {
+		return "", nil
+	}
+	if !opaque(item) || !strings.HasPrefix(item, "HOME-") {
+		return "", denied
+	}
+	for _, subject := range token.Subjects {
+		if subject.Kind == "feature" || subject.Kind == "wi" {
+			// An explicit signed envelope must agree. prefixes already charges it.
+			if paths := prefixes(token); paths[len(paths)-1] != envelopePath(token.TenantID)+"/wi="+item {
+				return "", denied
+			}
+			return "", nil
+		}
+	}
+	return item, nil
+}
+
 // Include outstanding holds in Used. A late debit first consumes its own
 // existing hold. It cannot borrow another reservation's held units.
 func (c *claim) change(tx ledgerTx, release, debit uint64) error {
@@ -288,7 +313,11 @@ func (c *claim) change(tx ledgerTx, release, debit uint64) error {
 	}
 	delta := int64(debit) - int64(release)
 	if delta != 0 {
-		for _, path := range prefixes(c.Token) {
+		paths := prefixes(c.Token)
+		if c.WorkItem != "" {
+			paths = append(paths, envelopePath(c.Token.TenantID)+"/wi="+c.WorkItem)
+		}
+		for _, path := range paths {
 			if err := tx.adjust(path, delta); err != nil {
 				return err
 			}
@@ -405,14 +434,25 @@ func (b *bridge) Reserve(ctx context.Context, req *meshv1.ReserveRequest) (*mesh
 				return exhausted
 			}
 		}
-		if err := c.change(tx, 0, grant); err != nil {
-			return err
-		}
 		rid := rand.Text()
 		if user == "" {
-			if err := tx.reserve(rid, actor, provider, req.CostBasis.Model, int64(grant)); err != nil {
+			turnID, err := tx.reserve(rid, actor, provider, req.CostBasis.Model, int64(grant))
+			if err != nil {
 				return err
 			}
+			// Only a verified FACT-12 grant can add this debit. Keep the signed
+			// subjects intact for replay and usage verification.
+			item, err := grantWorkItem(turnID, token)
+			if err != nil {
+				return err
+			}
+			if found && c.WorkItem != item {
+				return conflict
+			}
+			c.WorkItem = item
+		}
+		if err := c.change(tx, 0, grant); err != nil {
+			return err
 		}
 		if b.invalid(token) {
 			return status.Error(codes.Unauthenticated, "expired or revoked charge token")

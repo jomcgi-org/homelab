@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
@@ -76,6 +77,9 @@ func mockTurnLifecycle(
 
 func TestWorkItemWorkflowHotPrePushLoopAndDelivery(t *testing.T) {
 	env, runnerActs, authorActs := newGuardedWorkItemEnv(t)
+	budget := author.WorkItemBudget{IssueKey: "HOME-3100", RunID: "default-test-run-id"}
+	env.OnActivity(authorActs.AllocateWorkItemBudget, mock.Anything, budget).Return(nil).Once()
+	env.OnActivity(authorActs.ReclaimWorkItemBudget, mock.Anything, budget).Return(nil).Once()
 
 	// Blocker admission passes immediately.
 	env.OnActivity(authorActs.CheckBlockerAdmission, mock.Anything, mock.Anything).Return(
@@ -83,8 +87,8 @@ func TestWorkItemWorkflowHotPrePushLoopAndDelivery(t *testing.T) {
 	).Once()
 
 	// Round 1: author turn 1 -> pre-push review finds 1 blocking defect.
-	t1 := workflows.WorkItemAuthorTurnID("HOME", "HOME-3100", "default-test-run-id", 1)
-	r1 := workflows.WorkItemPrePushTurnID("HOME", "HOME-3100", "default-test-run-id", 1, 1)
+	t1 := workflows.WorkItemAuthorTurnID("HOME", "HOME-3100", "default-test-run-id", 1) + ".wi.HOME-3100"
+	r1 := workflows.WorkItemPrePushTurnID("HOME", "HOME-3100", "default-test-run-id", 1, 1) + ".wi.HOME-3100"
 	mockTurnLifecycle(env, runnerActs, t1, "uid-t1")
 	env.OnActivity(authorActs.StageAuthorInputs, mock.Anything, mock.MatchedBy(func(in author.StageAuthorInputsInput) bool {
 		return in.TurnID == t1 && in.PriorSessionTurnID == "" && len(in.BlockingFindingNotes) == 0
@@ -127,8 +131,8 @@ func TestWorkItemWorkflowHotPrePushLoopAndDelivery(t *testing.T) {
 	}, nil).Once()
 
 	// Round 2: author turn 2 resumes .jsonl session with blocking findings -> pre-push review passes!
-	t2 := workflows.WorkItemAuthorTurnID("HOME", "HOME-3100", "default-test-run-id", 2)
-	r2 := workflows.WorkItemPrePushTurnID("HOME", "HOME-3100", "default-test-run-id", 2, 2)
+	t2 := workflows.WorkItemAuthorTurnID("HOME", "HOME-3100", "default-test-run-id", 2) + ".wi.HOME-3100"
+	r2 := workflows.WorkItemPrePushTurnID("HOME", "HOME-3100", "default-test-run-id", 2, 2) + ".wi.HOME-3100"
 	mockTurnLifecycle(env, runnerActs, t2, "uid-t2")
 	env.OnActivity(authorActs.StageAuthorInputs, mock.Anything, mock.MatchedBy(func(in author.StageAuthorInputsInput) bool {
 		return in.TurnID == t2 && in.PriorSessionTurnID == t1 && len(in.BlockingFindingNotes) == 1
@@ -196,6 +200,7 @@ func TestWorkItemWorkflowHotPrePushLoopAndDelivery(t *testing.T) {
 	})).Return(author.RecordTrackerReceiptResult{ID: 500, Revision: 1, Created: true}, nil).Once()
 
 	env.ExecuteWorkflow(workflows.WorkItemWorkflow, workflows.WorkItemInput{
+		BudgetEnabled:       true,
 		Binding:             "homelab",
 		Project:             "HOME",
 		IssueKey:            "HOME-3100",
@@ -218,12 +223,15 @@ func TestWorkItemWorkflowHotPrePushLoopAndDelivery(t *testing.T) {
 
 func TestWorkItemWorkflowHOME138StopCancelsRunningTurnAndCompensates(t *testing.T) {
 	env, runnerActs, authorActs := newGuardedWorkItemEnv(t)
+	budget := author.WorkItemBudget{IssueKey: "HOME-3101", RunID: "default-test-run-id"}
+	env.OnActivity(authorActs.AllocateWorkItemBudget, mock.Anything, budget).Return(nil).Once()
+	env.OnActivity(authorActs.ReclaimWorkItemBudget, mock.Anything, budget).Return(nil).Once()
 
 	env.OnActivity(authorActs.CheckBlockerAdmission, mock.Anything, mock.Anything).Return(
 		author.BlockerAdmissionDecision{Admitted: true}, nil,
 	).Once()
 
-	t1 := workflows.WorkItemAuthorTurnID("HOME", "HOME-3101", "default-test-run-id", 1)
+	t1 := workflows.WorkItemAuthorTurnID("HOME", "HOME-3101", "default-test-run-id", 1) + ".wi.HOME-3101"
 	env.OnActivity(runnerActs.ReserveGrant, mock.Anything, mock.Anything).Return(
 		activities.ReserveGrantResult{GrantID: t1, ActorName: "actor-" + t1}, nil,
 	).Once()
@@ -282,11 +290,12 @@ func TestWorkItemWorkflowHOME138StopCancelsRunningTurnAndCompensates(t *testing.
 	})).Return(author.StopCompensationResult{CompensatedCount: 1, Summary: "closed late PR"}, nil).Once()
 
 	env.ExecuteWorkflow(workflows.WorkItemWorkflow, workflows.WorkItemInput{
-		Binding:  "homelab",
-		Project:  "HOME",
-		IssueKey: "HOME-3101",
-		IssueID:  3101,
-		BaseSHA:  "base000",
+		BudgetEnabled: true,
+		Binding:       "homelab",
+		Project:       "HOME",
+		IssueKey:      "HOME-3101",
+		IssueID:       3101,
+		BaseSHA:       "base000",
 	})
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatalf("WorkItemWorkflow stop race: %v", err)
@@ -533,6 +542,8 @@ func TestWorkItemWorkflowEmptyPatchAndContinueAsNew(t *testing.T) {
 
 	t.Run("ContinueAsNew drains cleanly and preserves workflow state", func(t *testing.T) {
 		env, _, authorActs := newGuardedWorkItemEnv(t)
+		budget := author.WorkItemBudget{IssueKey: "HOME-3105", RunID: "default-test-run-id"}
+		env.OnActivity(authorActs.AllocateWorkItemBudget, mock.Anything, budget).Return(nil).Once()
 
 		env.OnActivity(authorActs.CheckBlockerAdmission, mock.Anything, mock.Anything).Return(
 			author.BlockerAdmissionDecision{Admitted: true}, nil,
@@ -545,12 +556,29 @@ func TestWorkItemWorkflowEmptyPatchAndContinueAsNew(t *testing.T) {
 			BaseSHA:            "base000",
 			TurnSequence:       4,
 			ForceContinueAsNew: true,
+			BudgetEnabled:      true,
 		})
 		err := env.GetWorkflowError()
 		var canErr *workflow.ContinueAsNewError
 		if !errors.As(err, &canErr) {
 			t.Fatalf("expected ContinueAsNewError, got %v", err)
 		}
+		env.AssertActivityNotCalled(t, "ReclaimWorkItemBudget", mock.Anything, mock.Anything)
+		env.AssertExpectations(t)
+		var next workflows.WorkItemInput
+		if err := converter.GetDefaultDataConverter().FromPayloads(canErr.Input, &next); err != nil || next.BudgetRunID != budget.RunID {
+			t.Fatalf("continued budget = %q, %v", next.BudgetRunID, err)
+		}
+		env, _, authorActs = newGuardedWorkItemEnv(t)
+		env.OnActivity(authorActs.CheckBlockerAdmission, mock.Anything, mock.Anything).Return(
+			author.BlockerAdmissionDecision{}, temporal.NewNonRetryableApplicationError("admission failed", "failure", nil),
+		).Once()
+		env.OnActivity(authorActs.ReclaimWorkItemBudget, mock.Anything, budget).Return(nil).Once()
+		env.ExecuteWorkflow(workflows.WorkItemWorkflow, next)
+		if env.GetWorkflowError() == nil {
+			t.Fatal("lost the admission error")
+		}
+		env.AssertActivityNotCalled(t, "AllocateWorkItemBudget", mock.Anything, mock.Anything)
 		env.AssertExpectations(t)
 	})
 }
@@ -583,4 +611,41 @@ func TestPrePushReviewFreesItsSlot(t *testing.T) {
 		w.broken("the run ended as %q with slots %v: %v", run.result.Status, w.slots, run.err)
 	}
 	w.check(t)
+}
+
+func TestWorkItemBudgetTerminalCleanup(t *testing.T) {
+	for _, end := range []string{"closed", "needs_human", "allocation_error"} {
+		t.Run(end, func(t *testing.T) {
+			env, _, acts := newGuardedWorkItemEnv(t)
+			budget := author.WorkItemBudget{IssueKey: "HOME-2795", RunID: "default-test-run-id"}
+			var allocErr error
+			if end == "allocation_error" {
+				allocErr = temporal.NewNonRetryableApplicationError("reply lost", "failure", nil)
+			} else {
+				delivery := author.CheckDeliveryStatusResult{State: "closed"}
+				if end == "needs_human" {
+					delivery = author.CheckDeliveryStatusResult{State: "changes_requested", OtherCommits: true}
+					env.OnActivity(acts.RecordTrackerReceipt, mock.Anything, mock.Anything).Return(author.RecordTrackerReceiptResult{}, nil).Once()
+				}
+				env.OnActivity(acts.CheckDeliveryStatus, mock.Anything, mock.Anything).Return(delivery, nil).Once()
+			}
+			env.OnActivity(acts.AllocateWorkItemBudget, mock.Anything, budget).Return(allocErr).Once()
+			env.OnActivity(acts.ReclaimWorkItemBudget, mock.Anything, budget).Return(nil).Once()
+			env.ExecuteWorkflow(workflows.WorkItemWorkflow, workflows.WorkItemInput{
+				Binding: "homelab", Project: "HOME", IssueKey: budget.IssueKey, AwaitingDelivery: true, PRNumber: 1, BudgetEnabled: true,
+			})
+			if allocErr != nil {
+				if env.GetWorkflowError() == nil {
+					t.Fatal("lost the allocation error")
+				}
+				env.AssertActivityNotCalled(t, "CheckDeliveryStatus", mock.Anything, mock.Anything)
+			} else {
+				var result workflows.WorkItemResult
+				if err := env.GetWorkflowResult(&result); err != nil || result.Status != end {
+					t.Fatalf("result = %+v, err = %v", result, err)
+				}
+			}
+			env.AssertExpectations(t)
+		})
+	}
 }

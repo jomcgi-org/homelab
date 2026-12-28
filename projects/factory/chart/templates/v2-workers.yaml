@@ -19,6 +19,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $rev := .Values.v2.review }}
 {{- $aut := .Values.v2.author }}
 {{- $sched := .Values.v2.schedules }}
+{{- $meter := .Values.v2.brokerMeter }}
 {{- $quota := .Values.v2.quota | default dict }}
 {{- $intsec := .Values.v2.intsec }}
 {{- $wimg := .Values.v2.worker.image }}
@@ -38,6 +39,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $cfg := index $.Values.v2.workers $spec.key }}
 {{- if $cfg.enabled }}
 {{- $role := $spec.role }}
+{{- $budget := and (eq $role "author-apply") $meter.enabled $.Values.broker.meshMeter.enabled }}
 {{- $artifactsSvc := ternary "factory-artifacts-intsec" "factory-artifacts" $spec.isIntsec }}
 {{- $artifactsPort := ternary (int $ai.port) (int $a.port) $spec.isIntsec }}
 {{- $artifactsAud := ternary $ai.tokenReviewAudience $a.tokenReviewAudience $spec.isIntsec }}
@@ -232,6 +234,15 @@ spec:
           imagePullPolicy: {{ $wimg.pullPolicy | default "IfNotPresent" }}
           args:
             - --config=/etc/factory-v2-worker/config.yaml
+          {{- if $budget }}
+          env:
+            - name: BROKER_METER_ENDPOINT
+              value: {{ printf "%s.%s.svc:%d" $meter.service $meter.namespace (int $meter.port) | quote }}
+            - name: BROKER_METER_TOKEN_FILE
+              value: /var/run/broker-meter/token
+            - name: BROKER_METER_CA_FILE
+              value: /var/run/broker-meter/ca.crt
+          {{- end }}
           ports:
             - name: metrics
               containerPort: {{ $cfg.metricsPort }}
@@ -281,6 +292,11 @@ spec:
               readOnly: true
             {{- end }}
             {{- if eq $role "author-apply" }}
+            {{- if $budget }}
+            - name: broker-meter
+              mountPath: /var/run/broker-meter
+              readOnly: true
+            {{- end }}
             - name: bosun-notify-token
               mountPath: /var/run/bosun-notify
               readOnly: true
@@ -373,6 +389,18 @@ spec:
                   path: token
         {{- end }}
         {{- if eq $role "author-apply" }}
+        {{- if $budget }}
+        - name: broker-meter
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $meter.audience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+              - clusterTrustBundle:
+                  name: {{ $meter.trustBundle | quote }}
+                  path: ca.crt
+        {{- end }}
         - name: bosun-notify-token
           projected:
             sources:
@@ -479,6 +507,16 @@ spec:
       toPorts:
         - ports:
             - port: {{ $.Values.broker.adminPort | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- if $budget }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $meter.namespace }}
+            app.kubernetes.io/name: broker-meter
+      toPorts:
+        - ports:
+            - port: {{ $meter.port | quote }}
               protocol: TCP
     {{- end }}
     {{- if eq $role "author-apply" }}

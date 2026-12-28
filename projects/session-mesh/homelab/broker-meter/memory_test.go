@@ -104,18 +104,18 @@ func (t *memoryTx) ensureUserAccount(tenant, atespace, user string) (bool, error
 	return true, nil
 }
 
-func (t *memoryTx) reserve(_ string, id actorjwt.Identity, provider, model string, micros int64) error {
+func (t *memoryTx) reserve(_ string, id actorjwt.Identity, provider, model string, micros int64) (string, error) {
 	if t.reserveErr != nil {
-		return unavailable
+		return "", unavailable
 	}
 	if t.deny || (t.limit > 0 && t.active >= t.limit) {
-		return exhausted
+		return "", exhausted
 	}
 	t.actor, t.provider, t.model = id, provider, model
 	t.total += micros
 	t.reserves++
 	t.active++
-	return nil
+	return "t", nil
 }
 
 func (t *memoryTx) settle(id string, micros int64, uncertain bool) error {
