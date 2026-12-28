@@ -62,6 +62,10 @@ spec:
               backend: "postgres"
               dsnSecretName: "session-mesh-routes-db"
               dsnSecretKey: "DATABASE_URL"
+            mailboxStore:
+              backend: "postgres"
+              dsnSecretName: "session-mesh-mailboxes-db"
+              dsnSecretKey: "DATABASE_URL"
           wedges:
             ingress:
               enabled: true
@@ -128,6 +132,10 @@ spec:
                 admin_zones: ["human_operator"]
                 reserved_topic_kinds: ["role", "service", "atespace"]
                 rules:
+                  # Coders on the same task or area agree who changes what.
+                  - from_zone: coder
+                    to_zone: coder
+                    capabilities: [discover, ask, notify]
                   - from_zone: coder
                     to_zone: reviewer
                     capabilities: [discover, ask, notify]

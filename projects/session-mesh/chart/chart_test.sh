@@ -328,12 +328,15 @@ if [[ -n ${APPLICATION_YAML:-} ]]; then
 	[[ $rendered_app == *'secretName: "mesh-dist-tls"'* && $rendered_app == *'secretName: "mesh-reply-keys"'* ]]
 	grep -A4 'name: RELEASE_COOKIE' <<<"$rendered_app" | grep -F 'name: "mesh-dist-cookie"' >/dev/null
 	grep -A4 'name: MESH_ROUTE_STORE_DSN' <<<"$rendered_app" | grep -F 'name: "session-mesh-routes-db"' >/dev/null
+	grep -A4 'name: MESH_MAILBOX_STORE_DSN' <<<"$rendered_app" | grep -F 'name: "session-mesh-mailboxes-db"' >/dev/null
 	"$YQ_BIN" -e 'select(.kind == "ConfigMap") | .data."mesh.yaml" | from_yaml | (
 		.wedges.ingress.enabled == true and
 		.wedges.ingress.route_id_format == "words" and
 		.wedges.ingress.named_routes.enabled == true and
 		.adapters.route_store.backend == "postgres" and
 		.adapters.route_store.dsn_env == "MESH_ROUTE_STORE_DSN" and
+		.adapters.mailbox_store.backend == "postgres" and
+		.adapters.mailbox_store.dsn_env == "MESH_MAILBOX_STORE_DSN" and
 		.extensions.meter.enabled == true
 	)' \
 		<<<"$rendered_app" >/dev/null

@@ -106,6 +106,11 @@ def test_stage_3_live_applications_and_values():
             "dsnSecretName": "session-mesh-routes-db",
             "dsnSecretKey": "DATABASE_URL",
         },
+        "mailboxStore": {
+            "backend": "postgres",
+            "dsnSecretName": "session-mesh-mailboxes-db",
+            "dsnSecretKey": "DATABASE_URL",
+        },
     }
     assert values["wedges"]["ingress"] == {
         "enabled": True,
@@ -219,7 +224,7 @@ def test_homelab_grants_only_direct_coordination_edges():
 
     targets = {"coder", "reviewer", "agent_operator", "discord_guild"}
     expected = {
-        "coder": {"reviewer"},
+        "coder": {"coder", "reviewer"},
         "reviewer": {"coder"},
         "agent_operator": {"coder", "reviewer"},
         "human_operator": targets,
