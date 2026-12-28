@@ -603,14 +603,6 @@ func severityRank(s string) int {
 	}
 }
 
-func formatBlockingSummary(blocking []Finding) string {
-	lines := make([]string, 0, len(blocking))
-	for _, f := range blocking {
-		lines = append(lines, fmt.Sprintf("- [%s] `%s`: %s", f.Severity, f.ID, f.Title))
-	}
-	return strings.Join(lines, "\n")
-}
-
 // Bounds of the advisory section. GitHub refuses the summary of a check above
 // 65,535 characters and a comment above 65,536.
 const (

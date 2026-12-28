@@ -29,6 +29,9 @@ const heldPollSeconds = 300
 
 const maxIssueComments = 10
 
+// maxReviewSummaryBytes bounds the summary of a review in a payload.
+const maxReviewSummaryBytes = 1 << 10
+
 // AuthorApplyActivities implements the privileged Temporal activities polled on
 // the dedicated "author-apply" task queue.
 type AuthorApplyActivities struct {
@@ -591,24 +594,24 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 		}, nil
 	}
 
-	var blockingNotes []string
 	unresolvedHold := false
+	blockingCount := 0
 	for _, f := range report.Findings {
 		if f.Kind == review.KindHold || f.Kind == review.KindEvidence || f.ID == "activation:goal" {
 			unresolvedHold = true
 		}
 		if f.IsBlocking() {
-			blockingNotes = append(blockingNotes, fmt.Sprintf("[%s] %s (%s:%d): %s", f.Severity, f.ID, f.Path, f.Line, f.Title))
+			blockingCount++
 		}
 	}
 
 	out := EvaluatePrePushReviewResult{
-		Passed:               coverageComplete && !unresolvedHold && len(blockingNotes) == 0,
+		Passed:               coverageComplete && !unresolvedHold && blockingCount == 0,
 		CoverageComplete:     coverageComplete,
 		UnresolvedHold:       unresolvedHold,
-		BlockingCount:        len(blockingNotes),
-		BlockingFindingNotes: blockingNotes,
-		Summary:              report.Summary,
+		BlockingCount:        blockingCount,
+		BlockingFindingNotes: review.BlockingNotes(report.Findings),
+		Summary:              review.BoundNote(report.Summary, maxReviewSummaryBytes),
 	}
 
 	// Persist candidate_review_v1 findings ONLY when coverage is complete and no
