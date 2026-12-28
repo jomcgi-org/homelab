@@ -235,9 +235,18 @@ defmodule Mesh.DurableStoresTest do
     assert {:ok, _} = RouteSync.revoke_principal("t", "blocked", opts)
     assert {:ok, version} = RouteSync.kill_tenant("other", opts)
 
+    sleeper = principal("sleeper", "reviewer")
+    {:ok, old} = SessionSup.attach(sleeper, opts)
+    {:ok, %{parked_until: deadline}} = Mesh.MCP.call(sleeper, "park", %{}, opts)
+    assert {:ok, [{{"t", "uid-sleeper"}, ^deadline}], nil} = Mailbox.parked_page(nil, opts)
     assert :ok = Mailbox.save("t'\\λ", "uid", %{pending: %{}}, opts)
     assert :not_found = Mailbox.load("other", "uid", opts)
     restart(opts)
+    restored = await_parked(opts, 200)
+    assert restored != old
+    assert {:ok, %{state: :parked, parked_until: ^deadline}} = Session.info(restored)
+    assert {:ok, %{state: "detached"}} = Mesh.MCP.call(sleeper, "detach", %{}, opts)
+    assert :not_found = Mailbox.load("t", "uid-sleeper", opts)
     assert {:ok, %{pending: %{}}} = Mailbox.load("t'\\λ", "uid", opts)
     assert :ok = Mailbox.delete("t'\\λ", "uid", opts)
     assert {:ok, origin} = SessionSup.attach(a, opts)
@@ -490,6 +499,16 @@ defmodule Mesh.DurableStoresTest do
     route = %{tenant_id: tenant, shard: "a", route_id: Hostname.mint_route_id()}
     assert {:ok, saved} = RouteSync.put_route(route, opts)
     saved
+  end
+
+  defp await_parked(opts, tries) do
+    case SessionSup.lookup({:actor, "t", "sleeper"}, opts) do
+      {:ok, pid} -> pid
+      _ when tries > 0 ->
+        Process.sleep(20)
+        await_parked(opts, tries - 1)
+      _ -> flunk("parked actor did not rejoin after restart")
+    end
   end
 
   defp restart(opts) do

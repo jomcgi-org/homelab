@@ -21,6 +21,8 @@ defmodule Mesh.Metrics do
     session_mesh_revocation_cut_ms: {:histogram, [], "Time to cut revoked streams in milliseconds."},
     session_mesh_idp_propagation_lag_ms:
       {:gauge, [], "Last identity provider propagation lag in milliseconds."},
+    session_mesh_empty_wake_trips_total: {:counter, [], "Actors blocked after repeated empty wakes."},
+    session_mesh_suspend_failures_total: {:counter, [], "Failed attempts to suspend a parked actor."},
     session_mesh_wake_calls_total: {:counter, [:result], "Runtime wake calls."},
     session_mesh_wake_circuit_open: {:gauge, [], "One when the wake circuit is open."},
     session_mesh_meter_reserve_total: {:counter, [:unit_kind, :result], "Meter reserve RPCs."},
@@ -43,7 +45,7 @@ defmodule Mesh.Metrics do
   @empty_histogram List.to_tuple([@histogram, 0, 0 | List.duplicate(0, length(@buckets))])
 
   # Only values from this vocabulary can become labels. Never intern request data.
-  @tools ~w(attach detach mesh_inbox ack set_topics peers notify ask reply expose unexpose service_call)
+  @tools ~w(attach park detach mesh_inbox ack set_topics peers notify ask reply expose unexpose service_call)
   @values %{
     tool: @tools ++ ~w(initialize tools/list tools/call notifications/initialized unknown),
     mode: ~w(ext_authz proxy),

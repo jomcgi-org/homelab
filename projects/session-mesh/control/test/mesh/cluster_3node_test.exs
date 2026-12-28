@@ -15,8 +15,16 @@ defmodule Mesh.Cluster3NodeTest do
     %{a: a, b: b, c: c, nodes: [a, b, c]}
   end
 
-  setup %{nodes: nodes, a: a, b: b, c: c} do
+  setup %{nodes: nodes, a: a, b: b, c: c} = ctx do
     config = put_in(Config.default().http.enabled, false)
+    config =
+      if ctx[:tmp_dir] do
+        put_in(config.adapters.mailbox_store, %{config.adapters.mailbox_store | backend: :disk,
+          data_dir: ctx.tmp_dir})
+      else
+        config
+      end
+
     opts = [config: config]
 
     boot =
@@ -43,6 +51,47 @@ defmodule Mesh.Cluster3NodeTest do
       client: principal("client", "client"),
       reviewer: principal("reviewer", "reviewer")
     }
+  end
+
+  @tag :tmp_dir
+  test "WAKE-4 surviving replicas recover parked topics after JWT expiry and owner loss", ctx do
+    %{a: a, b: b, c: c, client: client, reviewer: reviewer, opts: opts} = ctx
+    origin = attach(c, client, 1)
+    wait_owner(ctx.nodes, client, origin)
+    short = %{reviewer | expires_at: DateTime.add(DateTime.utc_now(), 1)}
+    owner = attach(a, short, 1)
+    topic = %{"kind" => "repo", "key" => "src"}
+    assert {200, _} = mcp(a, short, "set_topics", %{topics: [topic]}, opts)
+    assert {200, _} = mcp(a, short, "park", %{grace_ms: 0}, opts)
+    eventually(fn -> match?({:parked, %{suspend_at: nil}}, rpc_call(a, :sys, :get_state, [owner])) end)
+    eventually(fn -> Mesh.Principal.expired?(short) end)
+    assert {404, _} = mcp(a, short, "attach", %{}, opts)
+    assert {200, %{result: %{structuredContent: %{peers: [%{actor_id: "reviewer"}]}}}} =
+             mcp(c, client, "peers", %{topic: topic}, opts)
+
+    # Kill the process before stopping the tree so the normal drain cannot hand it off.
+    true = rpc_call(a, Process, :exit, [owner, :kill])
+    :ok = rpc_call(a, Application, :stop, [:session_mesh])
+    group = {:topic, "t", "repo", "src"}
+    eventually(fn ->
+      case rpc_call(b, :pg, :get_members, [:mesh_pg, group]) do
+        [pid] -> node(pid) in [b.name, c.name]
+        _ -> false
+      end
+    end)
+    [restored] = rpc_call(b, :pg, :get_members, [:mesh_pg, group])
+    wait_owner([b, c], reviewer, restored)
+    assert {:ok, %{state: :parked, principal: ^short}} = rpc_call(c, Session, :info, [restored])
+    assert {200, _} = mcp(c, client, "ask", %{target: "reviewer", payload: "work"}, opts)
+    assert {200, _} = mcp(b, client, "notify", %{target: "reviewer", payload: "more"}, opts)
+    eventually(fn -> match?({:ok, %{wake: :sent}}, rpc_call(c, Session, :info, [restored])) end)
+    assert [{"t", "uid-reviewer", "first"}] ==
+             Enum.flat_map([b, c], &rpc_call(&1, Mesh.Adapter.Stub, :wakes, [Mesh.Adapter.Stub]))
+    fresh = put_in(reviewer.runtime_binding.activation_id, "next")
+    host = Enum.find([b, c], &(&1.name == node(restored)))
+    assert ^restored = attach(host, fresh, 2)
+    assert {:ok, %{state: :attached, principal: ^fresh}} = rpc_call(c, Session, :info, [restored])
+    assert {:ok, [%{payload: "work"}, %{payload: "more"}]} = inbox(c, restored)
   end
 
   test "the default membership policy rejects plaintext distribution", %{a: a} do

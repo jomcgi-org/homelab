@@ -6,7 +6,7 @@ Node 2 can race for ownership. Node 3 can adopt the winner during drain.
 
 ```mermaid
 stateDiagram-v2
-    attached --> parked: Stream closes
+    attached --> parked: Stream closes or actor parks with an empty inbox
     parked --> attached: Same actor reattaches
     attached --> superseded: Peer wins
     parked --> superseded: Peer wins
@@ -22,7 +22,9 @@ Each node has at most one candidate for the actor.
 
 The model checks two epochs and two payload hashes. A caller can keep
 a stale PID across both transfers. It can follow three redirects.
-The zero-hop case represents a caller that spent its budget earlier.
+The zero-hop case represents a caller that spent its redirect budget earlier.
+The model excludes the separate message hop limit and the suspend timers.
+The [self-park tests](../../control/test/mesh/self_park_test.exs) cover both.
 
 For MESH-9, [ReplyToken](../../control/lib/mesh/reply_token.ex) binds
 both durable actor UIDs. The first reply and its exact retry return 200.

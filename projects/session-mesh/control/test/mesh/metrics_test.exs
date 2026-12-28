@@ -9,7 +9,8 @@ defmodule Mesh.MetricsTest do
   @gauges ~w(session_mesh_sessions_active session_mesh_policy_version
              session_mesh_stream_proxy_active_streams session_mesh_idp_propagation_lag_ms
              session_mesh_wake_circuit_open session_mesh_meter_overage_pending)
-  @counters ~w(session_mesh_mcp_requests_total session_mesh_policy_reloads_total
+  @counters ~w(session_mesh_empty_wake_trips_total session_mesh_suspend_failures_total
+               session_mesh_mcp_requests_total session_mesh_policy_reloads_total
                session_mesh_audit_events_total session_mesh_ingress_requests_total
                session_mesh_stream_proxy_revocations_total session_mesh_wake_calls_total
                session_mesh_meter_reserve_total session_mesh_meter_settle_total
@@ -51,7 +52,7 @@ defmodule Mesh.MetricsTest do
              ["text/plain; version=0.0.4; charset=utf-8"]
 
     body = conn.resp_body
-    assert length(Regex.scan(~r/^# TYPE /m, body)) == 21
+    assert length(Regex.scan(~r/^# TYPE /m, body)) == 23
 
     for name <- @gauges ++ @counters ++ [to_string(@cut)] do
       type =

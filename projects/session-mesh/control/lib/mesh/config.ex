@@ -61,6 +61,7 @@ defmodule Mesh.Config do
               mailbox_store: %{backend: :memory, data_dir: nil, dsn: nil, dsn_env: nil},
               route_store: %{backend: :runtime_derived, data_dir: nil, dsn: nil, dsn_env: nil}
             },
+            wake_zones: %{},
             limits: %{
               http_attachment_lease_ms: 10_000,
               max_payload_bytes: 65_536,
@@ -72,6 +73,8 @@ defmodule Mesh.Config do
               cold_wake_timeout_ms: 90_000,
               wake_bulkhead_max: 64,
               wake_failure_budget: 3,
+              wakes_per_hour: 6,
+              max_message_hops: 4,
               wake_breaker_threshold: 5,
               wake_breaker_cooldown_ms: 10_000,
               max_sessions: 1_000
@@ -179,6 +182,27 @@ defmodule Mesh.Config do
       Regex.match?(~r/[a-z]/, List.last(String.split(host, ".")))
   end
 
+  def wake_limits(config, zone) do
+    ttl = if zone in ["orchestrator", "factory_orchestrator"], do: 604_800, else: 86_400
+    defaults = %{parked_ttl_s: ttl, grace_ms: 120_000, wakes_per_hour: config.limits.wakes_per_hour}
+    Map.merge(defaults, Map.get(config.wake_zones, zone, %{}))
+  end
+
+  defp wake_zones(zones, result, errors) do
+    Enum.reduce(zones, {result, errors}, fn {zone, limits}, {acc, errors} ->
+      if is_binary(zone) and zone != "" and is_map(limits) do
+        defaults = wake_limits(default(), zone)
+        {validated, more} = section(limits, defaults, "wake_zones.#{zone}.")
+        supplied = Map.filter(validated, fn {key, _} ->
+          Map.has_key?(limits, key) or Map.has_key?(limits, Atom.to_string(key))
+        end)
+        {put_in(acc.wake_zones[zone], supplied), more ++ errors}
+      else
+        {acc, ["invalid wake zone" | errors]}
+      end
+    end)
+  end
+
   defp section(input, defaults, prefix) do
     keys = Map.keys(defaults)
     allowed = keys ++ Enum.map(keys, &Atom.to_string/1)
@@ -195,6 +219,9 @@ defmodule Mesh.Config do
         Map.has_key?(input, key) and Map.has_key?(input, name) ->
           {result, ["duplicate key #{path}" | errors]}
 
+        path == "wake_zones" and is_map(value) ->
+          wake_zones(value, result, errors)
+
         is_map(fallback) and is_map(value) ->
           {nested, more} = section(value, fallback, path <> ".")
           {Map.put(result, key, nested), more ++ errors}
@@ -206,6 +233,14 @@ defmodule Mesh.Config do
           end
       end
     end)
+  end
+
+  defp field("wake_zones." <> _ = key, value, _) do
+    cond do
+      String.ends_with?(key, ".grace_ms") -> check(value, value in 0..120_000)
+      String.ends_with?(key, ".parked_ttl_s") -> check(value, value in 1..4_294_967)
+      true -> check(value, is_integer(value) and value > 0)
+    end
   end
 
   defp field("wedges.ingress.mode", value, _), do: enum(value, [:ext_authz])

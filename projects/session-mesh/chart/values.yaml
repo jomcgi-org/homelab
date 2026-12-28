@@ -208,7 +208,14 @@ adapters:
     # Secret with the connection string, in the form that routeStore has.
     dsnSecretName: ""
     dsnSecretKey: "dsn"
+# Per-zone ceilings for park and automatic wake. Omitted zones get 24 h.
+# The orchestrator and factory_orchestrator zones get 7 days.
+# Example: {worker: {parkedTtlS: 3600, graceMs: 5000, wakesPerHour: 2}}
+wakeZones: {}
 limits:
+  wakesPerHour: 6
+  wakeFailureBudget: 3
+  maxMessageHops: 4
   maxPayloadBytes: 65536
   mailboxMaxMsgs: 256
   mailboxMaxBytes: 1048576

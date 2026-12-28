@@ -39,6 +39,12 @@ defmodule Mesh.SessionSup do
     end
   end
 
+  @doc false
+  def hydrate(%{state: :parked, principal: principal, session_epoch: epoch} = row, opts) do
+    args = {principal, nil, epoch, Map.put(row, :hydrate, true), nil}
+    start_local(principal, opts, args, fn _ -> :already_present end)
+  end
+
   @spec local_sessions(keyword()) :: [pid()]
   def local_sessions(opts \\ []) do
     for {_, pid, _, _} <- DynamicSupervisor.which_children(opts[:sessions] || __MODULE__),

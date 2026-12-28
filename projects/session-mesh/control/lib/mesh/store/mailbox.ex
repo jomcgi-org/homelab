@@ -167,7 +167,10 @@ defmodule Mesh.Store.Mailbox do
   CREATE TABLE IF NOT EXISTS mesh_mailboxes (
     tenant_id TEXT, actor_uid TEXT, payload_b64 TEXT NOT NULL, updated_at_ms BIGINT NOT NULL,
     PRIMARY KEY (tenant_id, actor_uid)
-  )
+  );
+  ALTER TABLE mesh_mailboxes ADD COLUMN IF NOT EXISTS parked_until BIGINT;
+  CREATE INDEX IF NOT EXISTS mesh_parked_actors ON mesh_mailboxes (tenant_id, actor_uid)
+    WHERE parked_until IS NOT NULL
   """
 
   def child_spec(opts), do: Snapshot.child_spec(__MODULE__, opts)
@@ -183,7 +186,11 @@ defmodule Mesh.Store.Mailbox do
   def load(tenant, uid, opts \\ []), do: call(opts, {tenant, uid}, :load)
 
   @spec delete(String.t(), String.t(), keyword()) :: :ok | {:error, term()}
-  def delete(tenant, uid, opts \\ []), do: call(opts, {tenant, uid}, :delete)
+  def delete(tenant, uid, opts \\ []), do: call(opts, {tenant, uid}, {:delete, opts[:fence]})
+
+  # Keyset pagination bounds both the result size and the work per loader turn.
+  def parked_page(cursor, opts), do: call(opts, :parked, {:page, cursor})
+  @page_size 32
 
   defp call(opts, key, op) do
     server = opts[:mailbox_store] || opts[:server] || opts[:name] || __MODULE__
@@ -217,11 +224,44 @@ defmodule Mesh.Store.Mailbox do
   def format_status(status), do: %{status | state: :redacted}
 
   @impl true
+  def handle_call({:parked, {:page, cursor}}, _, {:postgres, _, _} = state) do
+    after_key =
+      case cursor do
+        nil -> ""
+        {tenant, uid} -> "AND (tenant_id, actor_uid) > (#{quote_literal(tenant)}, #{quote_literal(uid)})"
+      end
+
+    sql = """
+    SELECT tenant_id, actor_uid, parked_until FROM mesh_mailboxes
+    WHERE parked_until IS NOT NULL #{after_key}
+    ORDER BY tenant_id, actor_uid LIMIT #{@page_size}
+    """
+
+    Snapshot.query(state, sql, fn rows ->
+      keys = for [tenant, uid, deadline] <- rows, do: {{tenant, uid}, String.to_integer(deadline)}
+      {:ok, keys, if(length(keys) == @page_size, do: elem(List.last(keys), 0))}
+    end)
+  end
+
+  def handle_call({:parked, {:page, cursor}}, _, {:disk, dir} = state) do
+    files = cursor || Enum.reject(File.ls!(dir), &String.contains?(&1, "."))
+
+    {page, rest} = Enum.split(files, @page_size)
+
+    keys =
+      for name <- page,
+          {:ok, %{principal: p, parked_until: deadline}} <- [Snapshot.read(Path.join(dir, name))],
+          is_integer(deadline),
+          do: {{p.tenant_id, Mesh.Principal.actor_uid(p)}, deadline}
+
+    {:reply, {:ok, keys, if(rest != [], do: rest)}, state}
+  end
+
   def handle_call({key, op}, _, state) when is_map(state) do
     case op do
       {:save, snapshot} -> {:reply, :ok, Map.put(state, key, snapshot)}
       :load -> {:reply, Map.fetch(state, key) |> missing(), state}
-      :delete -> {:reply, :ok, Map.delete(state, key)}
+      {:delete, _} -> {:reply, :ok, Map.delete(state, key)}
     end
   end
 
@@ -241,8 +281,10 @@ defmodule Mesh.Store.Mailbox do
         :load ->
           Snapshot.read(path)
 
-        :delete ->
-          Snapshot.locked(path, fn -> remove(path) end)
+        {:delete, fence} ->
+          Snapshot.locked(path, fn ->
+            with :ok <- matches?(Snapshot.read(path), fence), do: remove(path)
+          end)
       end
 
     {:reply, result, state}
@@ -268,18 +310,20 @@ defmodule Mesh.Store.Mailbox do
               {:ok, next} ->
                 payload = Snapshot.encode(next)
                 now = System.system_time(:millisecond)
+                deadline = if is_integer(next[:parked_until]), do: next.parked_until, else: "NULL"
 
                 sql =
                   case rows do
                     [] ->
                       """
-                      INSERT INTO mesh_mailboxes VALUES (#{tenant}, #{uid}, '#{payload}', #{now})
+                      INSERT INTO mesh_mailboxes (tenant_id, actor_uid, payload_b64, updated_at_ms, parked_until)
+                      VALUES (#{tenant}, #{uid}, '#{payload}', #{now}, #{deadline})
                       ON CONFLICT DO NOTHING RETURNING 1
                       """
 
                     [[encoded]] ->
                       """
-                      UPDATE mesh_mailboxes SET payload_b64 = '#{payload}', updated_at_ms = #{now}
+                      UPDATE mesh_mailboxes SET payload_b64 = '#{payload}', updated_at_ms = #{now}, parked_until = #{deadline}
                       #{where} AND payload_b64 = #{quote_literal(encoded)} RETURNING 1
                       """
                   end
@@ -303,12 +347,35 @@ defmodule Mesh.Store.Mailbox do
           [[payload]] -> Snapshot.decode64(payload)
         end)
 
-      :delete ->
+      {:delete, nil} ->
         Snapshot.query(state, "DELETE FROM mesh_mailboxes #{where}")
+
+      {:delete, fence} ->
+        case Snapshot.query(state, "SELECT payload_b64 FROM mesh_mailboxes #{where}", & &1) do
+          {:reply, [[encoded]], state} ->
+            case matches?(Snapshot.decode64(encoded), fence) do
+              :ok ->
+                sql = "DELETE FROM mesh_mailboxes #{where} AND payload_b64 = #{quote_literal(encoded)} RETURNING 1"
+                Snapshot.query(state, sql, fn
+                  [["1"]] -> :ok
+                  [] -> {:error, :stale_revision}
+                end)
+
+              error -> {:reply, error, state}
+            end
+
+          {:reply, [], state} -> {:reply, :ok, state}
+          error -> error
+        end
     end
   rescue
     ArgumentError -> {:reply, {:error, :invalid_identity}, state}
   end
+
+  defp matches?(_, nil), do: :ok
+  defp matches?(:not_found, _), do: :ok
+  defp matches?({:ok, %{journal_id: id, revision: rev}}, {id, rev}), do: :ok
+  defp matches?(_, _), do: {:error, :stale_revision}
 
   # Writers submit the revision they read. Only a successful commit advances it.
   defp advance(:not_found, snapshot), do: advance({:ok, %{}}, snapshot)
@@ -321,6 +388,9 @@ defmodule Mesh.Store.Mailbox do
     cond do
       not is_integer(epoch) or epoch < Map.get(saved, :session_epoch, 0) ->
         {:error, :stale_epoch}
+
+      saved[:journal_id] != nil and snapshot[:journal_id] != saved.journal_id ->
+        {:error, :stale_revision}
 
       revision != Map.get(saved, :revision, 0) or not is_integer(revision) ->
         {:error, :stale_revision}

@@ -34,6 +34,9 @@ expect_failure() {
 
 defaults=$("$helm" template test "$chart")
 check_manifest "$defaults"
+wake=$("$helm" template test "$chart" --set wakeZones.worker.wakesPerHour=2 --set wakeZones.worker.parkedTtlS=3600)
+[[ $wake == *'wakes_per_hour: 2'* && $wake == *'parked_ttl_s: 3600'* ]]
+[[ $defaults == *'max_message_hops: 4'* && $defaults == *'wakes_per_hour: 6'* ]]
 [[ $defaults != *'kind: Secret'* && $defaults != *'cert-manager.io/'* ]]
 [[ $defaults == *'secretName: "mesh-dist-tls"'* ]]
 [[ $defaults == *'      wake_timeout_ms: 15000'* && $defaults == *'      cold_wake_timeout_ms: 90000'* ]]
