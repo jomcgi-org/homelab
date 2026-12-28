@@ -31,6 +31,20 @@ defmodule Mesh.MCPTest do
              ~w(attach detach mesh_inbox ack set_topics peers notify ask reply expose unexpose)
   end
 
+  test "/mcp answers each other method with 405, with and without a credential", %{url: url} do
+    for method <- [:get, :delete, :put], headers <- [[], [{"x-mesh-authorization", "Bearer a"}]] do
+      assert {:ok, response} =
+               Finch.build(method, url <> "/mcp", [{"accept", "text/event-stream"} | headers])
+               |> Finch.request(__MODULE__.Client)
+
+      assert response.status == 405
+      assert {"allow", "POST"} in response.headers
+      assert Jason.decode!(response.body) == %{"error" => "method_not_allowed"}
+    end
+
+    assert {200, _} = post(url, "a", rpc("attach"))
+  end
+
   @tag http_lease_ms: 600
   test "MCP activity renews a disconnected HTTP attachment before it parks and wakes", ctx do
     %{url: url, opts: opts, b: b} = ctx

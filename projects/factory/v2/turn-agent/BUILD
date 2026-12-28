@@ -10,6 +10,7 @@ go_library(
     srcs = [
         "client.go",
         "main.go",
+        "mesh.go",
         "runner.go",
         "seed.go",
         "session.go",
@@ -32,6 +33,7 @@ go_test(
     name = "turn-agent_test",
     srcs = [
         "client_test.go",
+        "mesh_test.go",
         "turn_agent_test.go",
         "validator_test.go",
     ],

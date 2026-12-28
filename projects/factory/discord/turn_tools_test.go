@@ -171,9 +171,10 @@ func TestTheCommandAndTheEgressRuleAgree(t *testing.T) {
 			Headers map[string]string `json:"headers"`
 		} `json:"mcpServers"`
 	}
-	if err := json.Unmarshal([]byte(value("--mcp-config")), &config); err != nil || len(config.MCPServers) != 1 {
+	if err := json.Unmarshal([]byte(value("--mcp-config")), &config); err != nil || len(config.MCPServers) != 2 {
 		t.Fatalf("%v: %+v", err, config)
 	}
+	checkMeshEntry(t, config.MCPServers["session-mesh"].URL, config.MCPServers["session-mesh"].Headers, a.Env["SESSION_MESH_URL"], ate)
 	server := config.MCPServers["bosun-artifacts"]
 	u, err := url.Parse(server.URL)
 	if err != nil || u.Scheme != "http" || u.Path != "/mcp" {
@@ -212,9 +213,10 @@ func TestTheCommandAndTheEgressRuleAgree(t *testing.T) {
 		tools = append(tools, "mcp__bosun-artifacts__"+tool.Name)
 	}
 	allowed := strings.Split(value("--allowedTools"), ",")
-	if !slices.Equal(allowed, tools) {
-		t.Errorf("allowed tools %q, the service has %q", allowed, tools)
+	if n := len(tools); len(allowed) < n || !slices.Equal(allowed[:n], tools) || !slices.Equal(allowed[n:], meshTools) {
+		t.Fatalf("allowed tools %q, want those of the service %q and %q", allowed, tools, meshTools)
 	}
+	allowed = allowed[:len(tools)]
 
 	bucket, call := artifactService(t)
 	args := map[string]string{"put": `{"path":"a.md","content":"x"}`, "delete": `{"path":"a.md"}`}
@@ -229,6 +231,86 @@ func TestTheCommandAndTheEgressRuleAgree(t *testing.T) {
 		if key := placeGuildA + "/" + openA + "/a.md"; tool == "put" && bucket.files[key] != "x" {
 			t.Errorf("files %v, want %s", bucket.files, key)
 		}
+	}
+}
+
+// meshTools has no tool that starts a message to a peer or opens a route.
+var meshTools = []string{
+	"mcp__session-mesh__attach", "mcp__session-mesh__set_topics", "mcp__session-mesh__mesh_inbox",
+	"mcp__session-mesh__ack", "mcp__session-mesh__reply",
+}
+
+// checkMeshEntry compares the server entry of session-mesh with the egress rule
+// of the last turn. The entry has the one header that the rule replaces, which is
+// never Authorization.
+func checkMeshEntry(t *testing.T, entry string, headers map[string]string, env string, ate *fakeATEControl) {
+	t.Helper()
+	u, err := url.Parse(entry)
+	if err != nil || entry != env || u.Path != "/mcp" {
+		t.Fatalf("mesh URL %q, turn-agent has %q: %v", entry, env, err)
+	}
+	policy := ate.createdPolicies[len(ate.createdPolicies)-1]
+	for _, rule := range policy.GetEgressPolicy().GetRules() {
+		h := rule.GetHttp()
+		if !slices.Contains(h.GetHostnames(), u.Hostname()) {
+			continue
+		}
+		if ports := h.GetPorts().GetNumbers(); len(ports) != 1 || strconv.Itoa(int(ports[0])) != u.Port() {
+			t.Errorf("mesh port %s, rule %v", u.Port(), ports)
+		}
+		replaced := h.GetEffects().GetReplaceHeaders()
+		if len(replaced) != 1 || replaced[0].GetHeader() != "x-mesh-authorization" ||
+			!maps.Equal(headers, map[string]string{"x-mesh-authorization": replaced[0].GetPrefix() + "actor-jwt"}) {
+			t.Errorf("mesh headers %q, rule %v", headers, replaced)
+		}
+		return
+	}
+	t.Errorf("no egress rule for %s", u.Hostname())
+}
+
+// The mesh adds its server only beside a place-bound one, on a pool that may
+// reach it. Each other turn keeps its command, also with the mesh on.
+// invariant: HOME-2683-1
+func TestOnlyATurnWithAPlaceBoundServerGetsTheMeshTools(t *testing.T) {
+	const meshURL = "http://session-mesh.factory.svc.cluster.test:4000/mcp"
+	meshCommand := slices.Clone(toolCommand)
+	config := slices.Index(meshCommand, "--mcp-config") + 1
+	meshCommand[config] = strings.TrimSuffix(meshCommand[config], "}}") + `,"session-mesh":{"type":"http","url":"` + meshURL +
+		`","headers":{"x-mesh-authorization":"Bearer actor-jwt"},"alwaysLoad":true,"timeout":60000}}}`
+	meshCommand[slices.Index(meshCommand, "--allowedTools")+1] += "," + strings.Join(meshTools, ",")
+
+	const agent = "factory-discord-agent"
+	for _, c := range []struct {
+		name, atespace string
+		allowed        []string
+		servers        []string
+		place          bool
+		command        []string
+		env            string
+	}{
+		{"with a place", agent, []string{agent}, []string{"bosun-artifacts"}, true, meshCommand, meshURL},
+		{"without a known place", agent, []string{agent}, []string{"bosun-artifacts"}, false, plainCommand, meshURL},
+		{"without a place-bound server", agent, []string{agent}, nil, true, plainCommand, meshURL},
+		{"operator", "factory-discord-operator", []string{"factory-discord-operator"}, nil, true, plainCommand, meshURL},
+		{"another pool has the mesh", agent, []string{"discord-explorer"}, []string{"bosun-artifacts"}, true, toolCommand, ""},
+		{"unsafe, also when listed", "discord-unsafe", []string{"discord-unsafe"}, []string{"bosun-artifacts"}, true, toolCommand, ""},
+		{"intsec, also when listed", "factory-intsec", []string{"factory-intsec"}, []string{"bosun-artifacts"}, true, toolCommand, ""},
+	} {
+		r, fake, _, ctx := toolRunner(t)
+		r.Pool.Atespace, r.MCPServers = c.atespace, c.servers
+		r.SessionMeshActorHost, r.SessionMeshAtespaces = "session-mesh.factory.svc", c.allowed
+		if !c.place {
+			ctx = withTurnPlace(t.Context(), turnplace.Place{})
+		}
+		if _, err := r.Stateless().Turn(ctx, "99", "hi"); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		a := fake.reserved.Assignment
+		if got := a.Env["SESSION_MESH_URL"]; got != c.env {
+			t.Errorf("%s: SESSION_MESH_URL %q, want %q", c.name, got, c.env)
+		}
+		delete(a.Env, "SESSION_MESH_URL")
+		checkAssignment(t, c.name, fake, c.command, slices.Contains(c.command, "--mcp-config"))
 	}
 }
 

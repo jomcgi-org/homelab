@@ -616,6 +616,17 @@ defmodule Mesh.NamedRoutesIngressTest do
       assert %{"method" => "PUT", "body" => ^body} = Jason.decode!(echo)
       assert owner(ctx, "second") == nil
     end
+
+    test "/mcp of the mesh does not hide the same path of an application", ctx do
+      {200, _} = expose(ctx, "b", %{alias: "preview"})
+      headers = [{"host", "preview." <> @domain}, bearer("a")]
+
+      for method <- [:get, :delete] do
+        assert {200, echo} = http(ctx, method, "/mcp", headers)
+        assert Jason.decode!(echo)["method"] == method |> to_string() |> String.upcase()
+        assert {405, _} = http(ctx, method, "/mcp", [bearer("a")])
+      end
+    end
   end
 
   describe "with the defaults" do
