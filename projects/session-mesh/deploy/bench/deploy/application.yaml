@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: session-mesh-bench
-    targetRevision: 0.66.9
+    targetRevision: 0.66.15
     helm:
       releaseName: run
       valuesObject:
