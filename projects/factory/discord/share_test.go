@@ -51,7 +51,7 @@ func openPlaces(guild, channel string) *Places {
 
 func shareTurn(id string) Message {
 	m := tagged(id, "share the report")
-	m.GuildID, m.ChannelID = shareGuild, shareChannel
+	m.GuildID, m.ChannelID, m.Author.ID = shareGuild, shareChannel, shareJoe
 	return m
 }
 

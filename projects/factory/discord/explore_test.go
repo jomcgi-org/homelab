@@ -212,6 +212,7 @@ var explorerRef = kagent.AgentRef{Namespace: "discord-explorer", Name: "explorer
 
 func newExploreBridge(answer string) (*Bridge, *lockedReplies, *fakeOperator, *exploreSessions) {
 	b, _, _ := newBridge(&fakeAgent{answer: answer})
+	b.Config.Operator.UserID = "u1" // Joe wrote the message.
 	rep := &lockedReplies{}
 	b.Replies = rep
 	b.Config.Explore = ExploreConfig{

@@ -1,9 +1,11 @@
 package discord
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -161,6 +163,7 @@ const allActions = "Sure, a thread for it.\n```thread\n{\"name\":\"Saturday plan
 
 func TestATurnRepliesInTheThreadThenReactsAndPins(t *testing.T) {
 	b, mem, _ := newBridge(&fakeAgent{answer: allActions})
+	b.Config.Operator.UserID = "u1" // Joe wrote the message.
 	rep := &actingReplies{}
 	b.Replies = rep
 	b.Turn(context.Background(), tagged("1", "plan Saturday"))
@@ -179,6 +182,7 @@ func TestATurnRepliesInTheThreadThenReactsAndPins(t *testing.T) {
 
 func TestRefusedActionsFailSoftly(t *testing.T) {
 	b, mem, _ := newBridge(&fakeAgent{answer: allActions})
+	b.Config.Operator.UserID = "u1" // Joe wrote the message.
 	rep := &actingReplies{fail: map[string]bool{"thread": true, "react:🎉": true, "pin": true}}
 	b.Replies = rep
 	b.Turn(context.Background(), tagged("1", "plan Saturday"))
@@ -223,5 +227,105 @@ func TestWithoutAnActorBlocksStayText(t *testing.T) {
 	b.Turn(context.Background(), tagged("1", "pin it"))
 	if len(rep.sent) != 1 || !strings.Contains(rep.sent[0].Components[0].Content, "```pin") {
 		t.Errorf("sent %+v", rep.sent)
+	}
+}
+
+// memberActions asks for each action of a normal turn, with a poll.
+const memberActions = "Here you go.\n```reply\n{\"target\":\"replied\"}\n```\n```react\n{\"emoji\":[\"👍\"]}\n```\n" +
+	"```poll\n{\"question\":\"Pub?\",\"answers\":[\"yes\",\"no\"]}\n```\n" +
+	"```pin\n{\"target\":\"replied\"}\n```\n```thread\n{\"name\":\"Plans\",\"target\":\"replied\"}\n```\n" +
+	"```event\n{\"name\":\"Quiz\",\"start\":\"2026-11-20T19:30:00Z\",\"location\":\"The Crown\"}\n```"
+
+// invariant: HOME-2799-3
+func TestOnlyTheOperatorPinsStartsThreadsAndCreatesEvents(t *testing.T) {
+	const joe = "u1"
+	forward := tagged("60", "do it all")
+	forward.Snapshots = []struct{}{{}}
+	hook := tagged("60", "do it all")
+	hook.WebhookID = "w"
+	member := tagged("60", "do it all")
+	member.Author.ID = "u2"
+	for name, c := range map[string]struct {
+		m        Message
+		operator string
+		all      bool
+	}{
+		"operator":                {tagged("60", "do it all"), joe, true},
+		"member":                  {member, joe, false},
+		"no operator is known":    {tagged("60", "do it all"), "", false},
+		"forward by the operator": {forward, joe, false},
+		"webhook as the operator": {hook, joe, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, mem, _ := newBridge(&fakeAgent{answer: memberActions})
+			b.Config.Operator.UserID = c.operator
+			var out bytes.Buffer
+			b.Log = slog.New(slog.NewTextHandler(&out, nil))
+			rep := &eventReplies{}
+			b.Replies = rep
+			c.m.Type, c.m.Referenced = 19, &Referenced{ID: "40", Author: User{ID: "9", Username: "dave"}, Content: "when is the pub?"}
+			b.Turn(context.Background(), c.m)
+
+			want, events, where := "react "+channel+"/60 👍", 0, channel
+			if c.all {
+				want, events, where = "thread "+channel+"/40 Plans,"+want+",pin "+channel+"/40", 1, "thread-1"
+			}
+			if got := strings.Join(rep.actions, ","); got != want {
+				t.Errorf("actions = %s\nwant      %s", got, want)
+			}
+			if len(rep.events) != events {
+				t.Errorf("events = %+v, want %d", rep.events, events)
+			}
+			if len(rep.sent) != 2 || rep.sent[1].Poll == nil || rep.channels[0] != where || rep.channels[1] != where {
+				t.Fatalf("sent %+v in %v, want the answer and the poll in %s", rep.sent, rep.channels, where)
+			}
+			if !c.all && (rep.sent[0].MessageReference == nil || rep.sent[0].MessageReference.MessageID != "40" || replyText(rep.sent[0]) != "Here you go.") {
+				t.Errorf("answer = %+v, want a reply to the chosen message", rep.sent[0])
+			}
+			if logged := strings.Contains(out.String(), `level=INFO msg="action blocks ignored`) && strings.Contains(out.String(), `actions="[pin thread event]"`); logged == c.all {
+				t.Errorf("logged = %t:\n%s", logged, out.String())
+			}
+			// Memory names only what Discord did.
+			for _, tag := range []string{"[pinned", "[thread:", "[event:"} {
+				if strings.Contains(mem.retained[0], tag) != c.all {
+					t.Errorf("retained %q, tag %s", mem.retained[0], tag)
+				}
+			}
+		})
+	}
+}
+
+// invariant: HOME-2799-3
+func TestAMemberStartsNoResearchAndAsksForNoShareLink(t *testing.T) {
+	b, rep, op, _ := newExploreBridge(exploreNew)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() { cancel(); b.Wait() }()
+	b.start(ctx)
+	m := tagged("60", "look into homelab")
+	m.Author.ID = "u2"
+	b.Turn(ctx, m)
+	op.mu.Lock()
+	turns := len(op.contexts)
+	op.mu.Unlock()
+	if posts := rep.all(); len(posts) != 1 || posts[0] != channel+": On it." || turns != 0 {
+		t.Errorf("posts = %q, explorer turns = %d", posts, turns)
+	}
+
+	b, shared, _, _ := shareBridge(t, shareAnswer)
+	m = shareTurn("1")
+	m.Author.ID = "u2"
+	b.Turn(ctx, m)
+	if len(shared.sent) != 1 || text(shared.sent[0]) != "Here it is." || len(shared.actions) != 0 {
+		t.Errorf("sent %+v, actions %v", shared.sent, shared.actions)
+	}
+}
+
+func TestAnAnswerOfOnlyOperatorActionsSaysWhy(t *testing.T) {
+	b, _, _ := newBridge(&fakeAgent{answer: "```pin\n{}\n```"})
+	rep := &actingReplies{}
+	b.Replies = rep
+	b.Turn(context.Background(), tagged("1", "pin this"))
+	if len(rep.sent) != 1 || replyText(rep.sent[0]) != ReplyOperatorAction || len(rep.actions) != 0 {
+		t.Errorf("sent %+v, actions %v", rep.sent, rep.actions)
 	}
 }

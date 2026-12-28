@@ -104,6 +104,22 @@ func (l *lazyStore) RecordFailure(ctx context.Context, f archive.Failure) error 
 	return s.RecordFailure(ctx, f)
 }
 
+func (l *lazyStore) RecordTurnUsage(ctx context.Context, u archive.TurnUsage) error {
+	s, err := l.store()
+	if err != nil {
+		return err
+	}
+	return s.RecordTurnUsage(ctx, u)
+}
+
+func (l *lazyStore) SpendSince(ctx context.Context, userID string, since time.Time) ([]archive.Spend, error) {
+	s, err := l.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.SpendSince(ctx, userID, since)
+}
+
 // newArchive builds the verbatim message archive (HOME-909), or returns nil
 // when ARCHIVE_DATABASE_URL_FILE is not set. The file is a mounted Secret
 // key that factory-db-setup fills; runArchive waits for it.

@@ -101,6 +101,8 @@ func TestRunStartsWithBosunBridgeEnvAndServesHealthzReadyz(t *testing.T) {
 		"userLimit": {"count": 60, "window": "1h"},
 		"guildLimit": {"count": 60, "window": "1h"},
 		"globalLimit": {"count": 300, "window": "24h"},
+		"userCostLimit": {"micros": 100000, "window": "24h"},
+		"globalCostLimit": {"micros": 1000000, "window": "24h"},
 		"queueDepth": 3,
 		"users": "operator"
 	}`
@@ -162,11 +164,12 @@ func TestRunStartsWithBosunBridgeEnvAndServesHealthzReadyz(t *testing.T) {
 	warnings := &warningLog{}
 	log := slog.New(slog.NewTextHandler(warnings, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	var defaultServers []string
+	var costs *discord.CostLimiter
 	go func() {
 		errCh <- runContext(ctx, log, runOptions{
 			restBase: fakeDiscord.URL,
 			onListen: func(addr string) { addrCh <- addr },
-			onBridge: func(b *discord.Bridge) { defaultServers = mcpServersOf(t, b.Agent) },
+			onBridge: func(b *discord.Bridge) { defaultServers, costs = mcpServersOf(t, b.Agent), b.Costs },
 		})
 	}()
 
@@ -181,6 +184,10 @@ func TestRunStartsWithBosunBridgeEnvAndServesHealthzReadyz(t *testing.T) {
 
 	if !slices.Equal(defaultServers, []string{"bosun-artifacts"}) {
 		t.Errorf("the default agent has MCP servers %q", defaultServers)
+	}
+	if costs == nil || costs.User != (discord.CostLimit{Micros: 100_000, Window: 24 * time.Hour}) ||
+		costs.Global != (discord.CostLimit{Micros: 1_000_000, Window: 24 * time.Hour}) || costs.Store != nil {
+		t.Errorf("cost limiter = %+v, want the policy's limits and no store without an archive", costs)
 	}
 	if got := warnings.String(); strings.Count(got, "place-bound") != 1 || !strings.Contains(got, "pool=unsafe server=bosun-artifacts") {
 		t.Errorf("log %s", got)

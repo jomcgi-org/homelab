@@ -75,8 +75,7 @@ type Message struct {
 	Reference *Reference `json:"message_reference,omitempty"`
 	Snapshots []struct{} `json:"message_snapshots,omitempty"`
 	// Referenced is the message a reply (type 19) answers. Only a public
-	// turn reads it, under the users: operator gate (HOME-909); the
-	// operator session never does.
+	// turn reads it; the operator session never does.
 	Referenced *Referenced `json:"referenced_message,omitempty"`
 	// Member is the author's server member; it holds the author's nick.
 	Member *Member `json:"member,omitempty"`

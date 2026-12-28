@@ -32,6 +32,7 @@ func targetBridge(t *testing.T, answer string) (*actingReplies, *fakeAgent) {
 	t.Helper()
 	agent := &fakeAgent{answer: answer}
 	b, _, _ := ingestBridge(agent)
+	b.Config.Operator.UserID = "u1" // Joe wrote the message.
 	b.History = &channelHistory{msgs: []HistoryMessage{said("50", "dave", "I'm moving to Leith", 1)}}
 	rep := &actingReplies{}
 	b.Replies = rep
@@ -44,7 +45,7 @@ func targetBridge(t *testing.T, answer string) (*actingReplies, *fakeAgent) {
 
 func TestContextMessagesCarryIDs(t *testing.T) {
 	_, agent := targetBridge(t, "ok")
-	p := lastPrompt(agent)
+	p := strings.Replace(lastPrompt(agent), JoeNote+"\n\n", "", 1)
 	if lines := sinceLines(t, p); len(lines) != 1 || lines[0].ID != "m1" {
 		t.Errorf("lines = %+v", lines)
 	}
@@ -86,6 +87,7 @@ func TestAnAnswerWithAMarkRepliesToTheTaggedMessage(t *testing.T) {
 	}
 	// Discord refuses the thread's message, so the answer goes to the channel.
 	b, _, _ := newBridge(&fakeAgent{answer: ReplyBlocked + "\n```thread\n{\"name\":\"plans\"}\n```\n```reply\n{\"target\":\"replied\"}\n```"})
+	b.Config.Operator.UserID = "u1" // Joe wrote the message.
 	rep = &actingReplies{fail: map[string]bool{"post:thread-1": true}}
 	b.Replies = rep
 	m := tagged("60", "what do you think?")
@@ -98,6 +100,7 @@ func TestAnAnswerWithAMarkRepliesToTheTaggedMessage(t *testing.T) {
 
 func TestAnActionCanTargetBosunsOwnMessage(t *testing.T) {
 	b, _, _ := ingestBridge(&fakeAgent{answer: "Done.\n```pin\n{\"target\":\"m1\"}\n```"})
+	b.Config.Operator.UserID = "u1" // Joe wrote the message.
 	b.History = &channelHistory{msgs: []HistoryMessage{bosunSaid("50", 1)}}
 	rep := &actingReplies{}
 	b.Replies = rep

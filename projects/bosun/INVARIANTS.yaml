@@ -136,3 +136,24 @@ invariants:
   - projects/factory/discord/places.go
   test: //projects/factory/discord:discord_test
   state: live
+- id: HOME-2799-1
+  statement: Each model request that the bridge sends to OpenRouter denies data collection by the provider, whatever the policy says.
+  mechanism:
+  - projects/factory/discord/openrouter.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2799-2
+  statement: A public turn starts only when the cost that the bridge knows for the window, a fixed hold for each turn in flight and the hold of the new turn fit into the global cost limit and, except for Joe, into the limit of its user. The bridge reads the cost of earlier turns back after a restart, and starts no turn that has a cost limit before that.
+  mechanism:
+  - projects/factory/discord/archive/usage.go
+  - projects/factory/discord/bridge.go
+  - projects/factory/discord/cost_quota.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2799-3
+  statement: Only an answer to a message that Joe wrote can pin a message, start a thread, create a server event, start research or ask for a share link. In an answer to anyone else, the bridge drops these actions and keeps the poll, the reactions and the reply target.
+  mechanism:
+  - projects/factory/discord/actions.go
+  - projects/factory/discord/bridge.go
+  test: //projects/factory/discord:discord_test
+  state: live

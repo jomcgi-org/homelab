@@ -74,6 +74,20 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
     "pools" $pools
   )
 ) (deepCopy $b.policy) }}
+{{- /* One switch: without it, the bridge gets neither the key nor the model. */}}
+{{- $or := $b.openrouter | default dict }}
+{{- if $or.enabled }}
+{{- $model := $policy.openrouter | default dict }}
+{{- if not $model.model }}
+{{- fail "bridge.openrouter.enabled needs bridge.policy.openrouter.model" }}
+{{- end }}
+{{- if not (trim ($model.systemPrompt | default "")) }}
+{{- $_ := set $model "systemPrompt" (required "bridge.openrouter.enabled needs a system prompt: set pools.agent.systemPrompt" (index .Values.pools "agent").systemPrompt) }}
+{{- end }}
+{{- $_ := set $policy "openrouter" $model }}
+{{- else }}
+{{- $_ := unset $policy "openrouter" }}
+{{- end }}
 {{- if $b.createNamespace }}
 ---
 apiVersion: v1
@@ -139,6 +153,20 @@ metadata:
     argocd.argoproj.io/sync-wave: "-2"
 spec:
   itemPath: {{ include "bosun.vaultItemPath" $b.tokenSecret | quote }}
+{{- if $or.enabled }}
+---
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ $or.secret.name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ include "bosun.vaultItemPath" $or.secret | quote }}
+{{- end }}
 {{- if .Values.imagePullSecret.enabled }}
 ---
 apiVersion: onepassword.com/v1
@@ -262,6 +290,12 @@ spec:
             - name: DISCORD_RENDER_URL
               value: {{ printf "http://factory-discord-render.%s.svc:8080" $ns | quote }}
             {{- end }}
+            {{- if $or.enabled }}
+            - name: OPENROUTER_API_KEY_FILE
+              value: /var/run/secrets/openrouter/api-key
+            - name: OPENROUTER_BASE_URL
+              value: {{ $or.baseUrl | quote }}
+            {{- end }}
             {{- if $b.backfill.enabled }}
             - name: BACKFILL_ENABLED
               value: "true"
@@ -360,6 +394,11 @@ spec:
               mountPath: /run/substrate-servicedns
               readOnly: true
             {{- end }}
+            {{- if $or.enabled }}
+            - name: openrouter
+              mountPath: /var/run/secrets/openrouter
+              readOnly: true
+            {{- end }}
             {{- if $b.archive.enabled }}
             - name: archive
               mountPath: /var/run/secrets/discord-archive
@@ -424,6 +463,14 @@ spec:
                     matchLabels:
                       podcert.ate.dev/canarying: live
                   path: trust-bundle.pem
+        {{- end }}
+        {{- if $or.enabled }}
+        - name: openrouter
+          secret:
+            secretName: {{ $or.secret.name }}
+            items:
+              - key: {{ $or.secret.key }}
+                path: api-key
         {{- end }}
         {{- if $b.archive.enabled }}
         - name: archive
@@ -573,12 +620,18 @@ spec:
               - matchName: cdn.discordapp.com
               - matchName: media.discordapp.net
               - matchName: api.github.com
+              {{- if $or.enabled }}
+              - matchName: openrouter.ai
+              {{- end }}
     - toFQDNs:
         - matchName: discord.com
         - matchPattern: "*.discord.gg"
         - matchName: cdn.discordapp.com
         - matchName: media.discordapp.net
         - matchName: api.github.com
+        {{- if $or.enabled }}
+        - matchName: openrouter.ai
+        {{- end }}
       toPorts:
         - ports:
             - port: "443"

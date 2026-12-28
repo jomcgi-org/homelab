@@ -96,6 +96,25 @@ func (f *directATEFactory) peerRunner(pool discord.DirectAtePool) *discord.Direc
 	return r
 }
 
+// wireOpenRouter sends the default agent's turns straight to the policy's model
+// (HOME-2799). Without `openrouter` in the policy, the default pool keeps them.
+func wireOpenRouter(log *slog.Logger, b *discord.Bridge) error {
+	cfg := b.Config.OpenRouter
+	if cfg == nil {
+		if b.Config.UserCostLimit.Micros > 0 || b.Config.GlobalCostLimit.Micros > 0 {
+			log.Warn("the cost limits count no direct-ATE turn: only an OpenRouter turn reports its cost")
+		}
+		return nil
+	}
+	key, err := env("OPENROUTER_API_KEY_FILE")
+	if err != nil {
+		return fmt.Errorf("the policy sets openrouter: %w", err)
+	}
+	b.Agent = &discord.OpenRouterAgent{Config: *cfg, BaseURL: firstEnv("OPENROUTER_BASE_URL"), KeyFile: key}
+	log.Info("default turns call OpenRouter", "model", cfg.Model, "providers", cfg.Provider.Only)
+	return nil
+}
+
 // defaultPoolName is the policy's pool of the default runner.
 const defaultPoolName = "agent"
 
