@@ -120,8 +120,8 @@ defmodule Mesh.Session do
            SessionSup.lookup({:actor_uid, sender.tenant_id, claims.origin_actor_uid}, opts) do
       result = unary(pid, {:reply, sender, claims, payload}, opts)
 
-      if result == {:ok, :accepted} and substantive?(payload) and opts[:sender_session] != nil do
-        unary(opts[:sender_session], {:replied, sender}, opts)
+      if result == {:ok, :accepted} and opts[:sender_session] != nil do
+        unary(opts[:sender_session], {:replied, sender, token, substantive?(payload)}, opts)
       end
 
       result
@@ -993,10 +993,23 @@ defmodule Mesh.Session do
       else: respond(from, {:error, :not_found})
   end
 
-  defp dispatch({:replied, principal}, from, data) do
-    if current_owner?(data, principal) and (data.woke or data.empty_wakes > 0),
-      do: commit(from, :ok, %{data | woke: false, empty_wakes: 0}),
-      else: respond(from, :ok)
+  defp dispatch({:replied, principal}, from, data),
+    do: dispatch({:replied, principal, nil, true}, from, data)
+
+  defp dispatch({:replied, principal, token, substantive?}, from, data) do
+    if current_owner?(data, principal) do
+      next_hops = remaining_inbound_hops(data, token)
+      woke = if substantive?, do: false, else: data.woke
+      empty = if substantive?, do: 0, else: data.empty_wakes
+
+      if data.woke != woke or data.empty_wakes != empty or data.followup_hops != next_hops do
+        commit(from, :ok, %{data | woke: woke, empty_wakes: empty, followup_hops: next_hops})
+      else
+        respond(from, :ok)
+      end
+    else
+      respond(from, :ok)
+    end
   end
 
   defp dispatch({:discover}, from, data),
@@ -1007,13 +1020,16 @@ defmodule Mesh.Session do
   defp dispatch({:inbox, limit, actor_read}, from, data) do
     messages = for {message, _} <- :queue.to_list(data.inbox), do: message
     batch = if limit == :all, do: messages, else: Enum.take(messages, limit)
-    # MCP follow-ups inherit the deepest message in the batch, even after ack.
-    # Internal mailbox inspections do not start an actor turn.
-    hops = Enum.reduce(batch, 0, fn msg, acc -> max(acc, (msg[:hop_count] || 0) + 1) end)
-    if actor_read and batch != [] and data.followup_hops != hops do
-      commit(from, {:ok, batch}, %{data | followup_hops: hops})
+    public_batch = Enum.map(batch, &Map.delete(&1, :_reply))
+    # Only inbound asks and notifications advance outgoing follow-up depth.
+    # Replies to this actor's own asks must not carry hop depth into unrelated asks.
+    inbound = Enum.reject(batch, &Map.get(&1, :_reply, false))
+    hops = Enum.reduce(inbound, 0, fn msg, acc -> max(acc, (msg[:hop_count] || 0) + 1) end)
+
+    if actor_read and inbound != [] and data.followup_hops != hops do
+      commit(from, {:ok, public_batch}, %{data | followup_hops: hops})
     else
-      respond(from, {:ok, batch})
+      respond(from, {:ok, public_batch})
     end
   end
 
@@ -1134,6 +1150,16 @@ defmodule Mesh.Session do
   end
 
   defp dispatch(_, from, _), do: respond(from, {:error, :not_found})
+
+  defp remaining_inbound_hops(data, replied_token) do
+    Enum.reduce(entries(data), 0, fn {msg, _}, acc ->
+      if Map.get(msg, :_reply, false) or (replied_token != nil and msg[:reply_to] == replied_token) do
+        acc
+      else
+        max(acc, (msg[:hop_count] || 0) + 1)
+      end
+    end)
+  end
 
   defp publish(%{alias: name} = route, data) when not is_nil(name) do
     ingress = data.opts[:config].wedges.ingress
@@ -1418,7 +1444,7 @@ defmodule Mesh.Session do
   defp consume(data, from, id, hash, sender, payload, hops) do
     case {Map.has_key?(data.pending, id), Map.get(data.consumed, id)} do
       {true, nil} ->
-        case enqueue(data, sender, payload, nil, nil, hops, id) do
+        case enqueue(data, sender, payload, nil, nil, hops, id, true) do
           {:ok, next, _} ->
             consumed = Map.put(next.consumed, id, {hash, System.system_time(:millisecond)})
 
@@ -1466,7 +1492,7 @@ defmodule Mesh.Session do
     }
   end
 
-  defp enqueue(data, sender, payload, topic, token, hops, msg_id) do
+  defp enqueue(data, sender, payload, topic, token, hops, msg_id, reply? \\ false) do
     limits = data.opts[:config].limits
     payload_bytes = payload_size(payload)
     size = payload_bytes + if(topic, do: payload_size(topic), else: 0)
@@ -1489,6 +1515,8 @@ defmodule Mesh.Session do
         payload: payload,
         received_at: System.system_time(:millisecond)
       }
+
+      message = if reply?, do: Map.put(message, :_reply, true), else: message
 
       next = %{data | inbox: :queue.in({message, size}, data.inbox), bytes: data.bytes + size}
       with {:ok, next} <- maybe_wake(next), do: {:ok, next, msg_id}
