@@ -713,7 +713,7 @@ A PR that holds the authorship waiver is a verified maintainer PR
 `review-apply` checks the author, the push history and the holds before the
 turn, and again before it publishes. The result has these effects:
 
-- The prompt has the section `## Verified Maintainer Authorship`, which selects
+- The prompt header carries `Verified maintainer author: <login>`, which selects
   the rules in [REVIEW.md](../../REVIEW.md#verified-maintainer-prs).
 - Only critical and high findings block. A check that passes lists the other
   findings under `Advisory findings (non-blocking)`.

@@ -1907,7 +1907,7 @@ func joesPR() *fakeGitHubReader {
 }
 
 func TestStagedPromptNamesTheVerifiedMaintainer(t *testing.T) {
-	const section = "## Verified Maintainer Authorship"
+	const header = "Verified maintainer author: jomcgi\n"
 	run := func(t *testing.T, change func(*fakeGitHubReader)) (prompt, prepared, staged string, reads int) {
 		t.Helper()
 		pr, store := joesPR(), newFakeArtifactsStore()
@@ -1931,13 +1931,13 @@ func TestStagedPromptNamesTheVerifiedMaintainer(t *testing.T) {
 	}
 
 	prompt, prepared, verified, _ := run(t, nil)
-	if strings.Count(prompt, section) != 1 || verified == "" || prepared != verified {
+	if strings.Count(prompt, header) != 1 || verified == "" || prepared != verified {
 		t.Fatalf("prepared %q and staged %q with the prompt %s", prepared, verified, prompt)
 	}
 	for name, change := range notVerified {
 		t.Run(name, func(t *testing.T) {
 			prompt, prepared, staged, reads := run(t, change)
-			if strings.Contains(prompt, section) || prepared != staged || staged == verified {
+			if strings.Contains(prompt, header) || prepared != staged || staged == verified {
 				t.Errorf("prepared %q and staged %q, verified %q, with the prompt %s", prepared, staged, verified, prompt)
 			}
 			reading := name == "a commit of Renovate" || name == "a push of the factory" || name == "no push history"
