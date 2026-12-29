@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ci: local affected-target feedback with NativeLink or BuildBuddy.
+# ci: local affected-target feedback with NativeLink, ATE or BuildBuddy.
 #
 # Steps:
 #   1. lint     format only files changed vs origin/main
@@ -20,7 +20,12 @@
 #
 # Env:
 #   CI_BASE_REF     git ref to diff against (default: origin/main)
-#   CI_TEST_BACKEND  auto (default), nativelink or bb
+#   CI_TEST_BACKEND  auto (default), nativelink, ate or bb
+#   CI_ATE_REMOTE_SERVER  ATE URL (default: ATE_REMOTE_SERVER or a temporary port forward)
+#   CI_ATE_REMOTE_TOKEN   ATE bearer token (default: ATE_REMOTE_TOKEN)
+#   CI_ATE_REMOTE_SESSION  reuse a named session (default: CLI worktree session)
+#   CI_ATE_REMOTE_REFRESH=1  start from the latest warm snapshot
+#   ATE_CI_RUNNER_BIN  path to ate-ci-runner (default: search PATH)
 #   CI_NATIVELINK_ENDPOINT  NativeLink URL (default: grpc://127.0.0.1:50051)
 #   SKIP_REMOTE=1   skip the remote test step when running full `ci`
 #
@@ -355,6 +360,10 @@ cmd_test() {
 	local kubeconfig="${KUBECONFIG:-$HOME/.kube/factory-sessions.yaml}"
 	case "$backend" in
 	bb) ;;
+	ate)
+		test_ate "${targets[@]}"
+		return
+		;;
 	auto | nativelink)
 		if [[ "$(uname -s)" == Linux && "$(uname -m)" =~ ^(x86_64|amd64)$ ]] &&
 			bazel_bin="$(command -v bazel || command -v bb)"; then
@@ -372,7 +381,7 @@ cmd_test() {
 		fi
 		;;
 	*)
-		err "ci test: invalid CI_TEST_BACKEND '$backend' (use auto, nativelink or bb)"
+		err "ci test: invalid CI_TEST_BACKEND '$backend' (use auto, nativelink, ate or bb)"
 		return 2
 		;;
 	esac
@@ -504,46 +513,101 @@ EOF
 	verify_test_output "$out" "$bb_status"
 }
 
-cleanup_nativelink() {
+# Both backends own the forward until the test returns. Keep the PID in the
+# caller's scope so a failed connection or an interrupt also reaps kubectl.
+start_test_forward() {
+	local namespace="$1" pod="$2" remote_port="$3" i
+	local config="${KUBECONFIG:-$HOME/.kube/factory-sessions.yaml}"
+	command -v kubectl >/dev/null && [[ -f "$config" ]] || return 1
+	# Let kubectl bind a free port atomically. It reports the port after listen().
+	: >"$run_dir/forward"
+	KUBECONFIG="$config" kubectl -n "$namespace" port-forward "pod/$pod" ":$remote_port" >"$run_dir/forward" 2>&1 &
+	forward_pid=$!
+	for ((i = 0; i < 50; i++)); do
+		kill -0 "$forward_pid" 2>/dev/null || break
+		forward_port="$(sed -nE 's/^Forwarding from 127[.]0[.]0[.]1:([0-9]+) -> .*/\1/p' "$run_dir/forward")"
+		[[ -z "$forward_port" ]] || return 0
+		sleep 0.1
+	done
+	cat "$run_dir/forward" >&2
+	return 1
+}
+
+cleanup_test_run() {
 	trap - INT TERM
-	if [[ -n "$forward_pid" ]]; then
-		kill "$forward_pid" 2>/dev/null || true
-		wait "$forward_pid" 2>/dev/null || true
-	fi
+	local pid
+	for pid in "$@" "$forward_pid"; do
+		[[ -n "$pid" ]] || continue
+		kill "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+	done
 	rm -rf "$run_dir"
+}
+
+test_ate() {
+	local ate_bin merge_base
+	if ! ate_bin="$(command -v "${ATE_CI_RUNNER_BIN:-ate-ci-runner}")" || [[ ! -x "$ate_bin" ]]; then
+		err "ci test: ate-ci-runner not found. Set ATE_CI_RUNNER_BIN or run go install github.com/jomcgi-org/ate-ci-runner/cmd/ate-ci-runner@v0.8.0"
+		return 1
+	fi
+	if ! merge_base="$(git merge-base "$BASE_REF" HEAD)"; then
+		err "ci test: cannot find the merge base of $BASE_REF and HEAD"
+		return 1
+	fi
+
+	local server="${CI_ATE_REMOTE_SERVER:-${ATE_REMOTE_SERVER:-}}" token="${CI_ATE_REMOTE_TOKEN-}"
+	[[ -n "$token" ]] || token="${ATE_REMOTE_TOKEN-}"
+	local run_dir forward_pid="" forward_port client_pid="" tee_pid=""
+	run_dir="$(mktemp -d)"
+	trap 'trap - RETURN; cleanup_test_run' RETURN
+	trap 'cleanup_test_run "$client_pid" "$tee_pid"; exit 130' INT
+	trap 'cleanup_test_run "$client_pid" "$tee_pid"; exit 143' TERM
+	if [[ -z "$server" ]]; then
+		if ! start_test_forward ate-system bazel-remote-session-forward-0 8080; then
+			err "ci test: cannot reach ATE. Set CI_ATE_REMOTE_SERVER, check kubectl and the session kubeconfig, or set CI_TEST_BACKEND=nativelink or bb"
+			return 1
+		fi
+		server="http://127.0.0.1:$forward_port"
+	fi
+
+	local -a args=(exec --server "$server" --base "$BASE_REF")
+	[[ -z "$token" ]] || args+=(--token "$token")
+	[[ -z "${CI_ATE_REMOTE_SESSION:-}" ]] || args+=(--session "$CI_ATE_REMOTE_SESSION")
+	[[ "${CI_ATE_REMOTE_REFRESH:-}" != 1 ]] || args+=(--refresh)
+	log "test: ATE remote session"
+	# wait lets Bash handle signals immediately. exec returns the remote status,
+	# including a distinct timeout (124) or session failure (125).
+	# A separate tee keeps the client PID available for cancellation. Drain
+	# its output before checking a successful run for a missing test summary.
+	mkfifo "$run_dir/stream" || return $?
+	tee "$run_dir/output" <"$run_dir/stream" &
+	tee_pid=$!
+	"$ate_bin" "${args[@]}" -- ./bazel/tools/ci/ate-remote-test.sh "$merge_base" "$@" >"$run_dir/stream" 2>&1 &
+	client_pid=$!
+	local status=0
+	wait "$client_pid" || status=$?
+	client_pid=""
+	wait "$tee_pid" || return $?
+	tee_pid=""
+	[[ "$status" == 0 ]] || return "$status"
+	verify_test_output "$run_dir/output" 0 || return $?
 }
 
 test_nativelink() {
 	local bazel_bin="$1" endpoint="$2"
 	shift 2
-	local run_dir forward_pid="" config="${KUBECONFIG:-$HOME/.kube/factory-sessions.yaml}"
+	local run_dir forward_pid="" forward_port
 	run_dir="$(mktemp -d)"
-	trap 'trap - RETURN; cleanup_nativelink' RETURN
-	trap 'cleanup_nativelink; exit 130' INT
-	trap 'cleanup_nativelink; exit 143' TERM
+	trap 'trap - RETURN; cleanup_test_run' RETURN
+	trap 'cleanup_test_run; exit 130' INT
+	trap 'cleanup_test_run; exit 143' TERM
 
 	if [[ -z "$endpoint" ]]; then
-		# Let kubectl bind a free port atomically. It reports the port after listen().
-		if command -v kubectl >/dev/null && [[ -f "$config" ]]; then
-			: >"$run_dir/forward"
-			KUBECONFIG="$config" kubectl -n nativelink port-forward pod/nativelink-session-forward-0 :50051 >"$run_dir/forward" 2>&1 &
-			forward_pid=$!
-			local i port
-			for ((i = 0; i < 50; i++)); do
-				kill -0 "$forward_pid" 2>/dev/null || break
-				port="$(sed -nE 's/^Forwarding from 127[.]0[.]0[.]1:([0-9]+) -> .*/\1/p' "$run_dir/forward")"
-				if [[ -n "$port" ]]; then
-					endpoint="grpc://127.0.0.1:$port"
-					break
-				fi
-				sleep 0.1
-			done
-		fi
-		if [[ -z "$endpoint" ]]; then
-			[[ ! -f "$run_dir/forward" ]] || cat "$run_dir/forward" >&2
+		if ! start_test_forward nativelink nativelink-session-forward-0 50051; then
 			err "ci test: cannot reach NativeLink. Set CI_NATIVELINK_ENDPOINT, run kubectl -n nativelink port-forward pod/nativelink-session-forward-0 50051:50051, or set CI_TEST_BACKEND=bb"
 			return 1
 		fi
+		endpoint="grpc://127.0.0.1:$forward_port"
 	fi
 
 	log "test: NativeLink (linux/amd64)"
