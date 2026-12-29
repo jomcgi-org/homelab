@@ -127,7 +127,13 @@ func (s *strictZeroWriteSpy) UpsertReviewComment(_ context.Context, _, _ string,
 	return 0, nil
 }
 
+func (s *strictZeroWriteSpy) PublishLineComments(_ context.Context, _, _ string, prNumber int, _ string, comments []review.LineComment) ([]review.LineCommentResult, error) {
+	s.t.Fatalf("FORBIDDEN: PublishLineComments called in zero-write mode for PR #%d: %+v", prNumber, comments)
+	return nil, nil
+}
+
 type recordingGitHubWriter struct {
+	lineBroker
 	checkRuns []review.CheckRunWrite
 	comments  []review.CommentWrite
 }

@@ -124,6 +124,9 @@ func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 	if ghClient.CommentProxyURL != wantProxyURL {
 		t.Fatalf("CommentProxyURL = %q, want %q", ghClient.CommentProxyURL, wantProxyURL)
 	}
+	if want := "https://review-broker.example.test/github/reviewer-review-comments"; ghClient.LineCommentURL != want {
+		t.Fatalf("LineCommentURL = %q, want %q", ghClient.LineCommentURL, want)
+	}
 	if src, ok := acts.Tokens.(*review.BrokerTokenSource); !ok || src.BaseURL != "https://review-broker.example.test" {
 		t.Fatalf("Tokens = %+v, want the review broker: the reviewer gets the repository with its token", acts.Tokens)
 	}

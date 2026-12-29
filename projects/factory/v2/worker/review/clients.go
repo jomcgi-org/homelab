@@ -134,9 +134,11 @@ func (s *BrokerTokenSource) Token(ctx context.Context, repository string) (strin
 // updates through factory-review-broker's CommentProxy (/github/reviewer-comments)
 // so the comment write token never leaves the broker (HOME-294-1).
 type HTTPGitHubClient struct {
-	BaseURL                string
-	Tokens                 TokenSource
-	CommentProxyURL        string
+	BaseURL         string
+	Tokens          TokenSource
+	CommentProxyURL string
+	// LineCommentURL is /github/reviewer-review-comments of the same broker.
+	LineCommentURL         string
 	CommentProxyBearerFile string
 	HTTPClient             *http.Client
 }
@@ -778,8 +780,37 @@ func (c *HTTPGitHubClient) UpsertReviewComment(ctx context.Context, owner, repo 
 	return created.ID, nil
 }
 
+// lineCommentTimeout covers one GitHub write for each comment.
+const lineCommentTimeout = 75 * time.Second
+
+// PublishLineComments sends the comments to factory-review-broker, which holds the
+// write token. There is no direct call to GitHub.
+func (c *HTTPGitHubClient) PublishLineComments(ctx context.Context, owner, repo string, prNumber int, commitID string, comments []LineComment) ([]LineCommentResult, error) {
+	payload := struct {
+		Repository string        `json:"repository"`
+		Number     int           `json:"number"`
+		CommitID   string        `json:"commit_id"`
+		Comments   []LineComment `json:"comments"`
+	}{owner + "/" + repo, prNumber, commitID, comments}
+	var out struct {
+		Comments []LineCommentResult `json:"comments"`
+	}
+	client := c.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: lineCommentTimeout}
+	}
+	if err := c.doBroker(ctx, client, c.LineCommentURL, http.MethodPost, "", payload, &out); err != nil {
+		return nil, err
+	}
+	return out.Comments, nil
+}
+
 func (c *HTTPGitHubClient) doCommentProxy(ctx context.Context, method, query string, reqBody any, respOut any) error {
-	endpoint := strings.TrimRight(strings.TrimSpace(c.CommentProxyURL), "/")
+	return c.doBroker(ctx, c.client(), c.CommentProxyURL, method, query, reqBody, respOut)
+}
+
+func (c *HTTPGitHubClient) doBroker(ctx context.Context, client *http.Client, endpoint, method, query string, reqBody any, respOut any) error {
+	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
 	if endpoint == "" {
 		return errors.New("comment proxy URL not configured")
 	}
@@ -807,7 +838,7 @@ func (c *HTTPGitHubClient) doCommentProxy(ctx context.Context, method, query str
 			req.Header.Set("Authorization", "Bearer "+tok)
 		}
 	}
-	resp, err := c.client().Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -816,6 +847,9 @@ func (c *HTTPGitHubClient) doCommentProxy(ctx context.Context, method, query str
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBodyBytes))
 	if err != nil {
 		return err
+	}
+	if resp.StatusCode == http.StatusConflict {
+		return fmt.Errorf("comment proxy %s: HTTP 409: %w", method, ErrHeadChanged)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("comment proxy %s: HTTP %d: %s", method, resp.StatusCode, strings.TrimSpace(string(raw)))

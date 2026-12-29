@@ -34,6 +34,10 @@ type GitHubReader interface {
 // to any method on GitHubWriter.
 type GitHubWriter interface {
 	CreateCheckRun(ctx context.Context, owner, repo string, req CheckRunWrite) (*CheckRun, error)
+	// PublishLineComments writes findings on lines of the diff of commitID. A second
+	// call with the same comments writes nothing. ErrHeadChanged says that commitID
+	// is not the head of the PR, and then nothing was written.
+	PublishLineComments(ctx context.Context, owner, repo string, prNumber int, commitID string, comments []LineComment) ([]LineCommentResult, error)
 	UpsertReviewComment(ctx context.Context, owner, repo string, prNumber int, req CommentWrite) (int64, error)
 }
 

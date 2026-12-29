@@ -31,17 +31,20 @@ const (
 // formatBlockingSummary lists the findings for GitHub, with the place and the
 // detail of each.
 func formatBlockingSummary(blocking []Finding) string {
-	lines := boundFindings(blocking, maxSummaryBytes, maxSummaryDetailBytes, "\n  > ", func(f Finding) string {
-		where := ""
-		if at := location(f); at != "" {
-			where = " `" + at + "`"
-		}
-		return fmt.Sprintf("[%s] `%s`%s: %s", f.Severity, codeSpan(f.ID, maxFindingIDBytes), where, oneLine(f.Title, maxTitleBytes))
-	})
+	lines := boundFindings(blocking, maxSummaryBytes, maxSummaryDetailBytes, "\n  > ", summaryHeadline)
 	if len(lines) == 0 {
 		return ""
 	}
 	return "- " + strings.Join(lines, "\n- ")
+}
+
+// summaryHeadline is one line for GitHub with the place of a finding.
+func summaryHeadline(f Finding) string {
+	where := ""
+	if at := location(f); at != "" {
+		where = " `" + at + "`"
+	}
+	return fmt.Sprintf("[%s] `%s`%s: %s", f.Severity, codeSpan(f.ID, maxFindingIDBytes), where, oneLine(f.Title, maxTitleBytes))
 }
 
 // BlockingNotes lists the findings that block for the next author turn. The
@@ -90,7 +93,7 @@ func boundFindings(findings []Finding, total, maxDetail int, indent string, head
 		left -= jsonLen(text)
 	}
 	if more := len(findings) - shown; more > 0 {
-		out = append(out, fmt.Sprintf("%d more blocking finding(s) did not fit here.", more))
+		out = append(out, fmt.Sprintf("%d more finding(s) did not fit here.", more))
 	}
 	return out
 }
