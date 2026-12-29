@@ -1,9 +1,22 @@
 # CloudNativePG operator
 
-The `cloudnative-pg` Application applies `resources/` from Git: the vendored
-render of the upstream 0.30.0 chart and this cluster's network policy.
+The `cloudnative-pg` Application applies [`resources/`](resources/kustomization.yaml)
+from Git. Kustomize adds the network policy and requires two operator pods
+on different nodes. The [render test](tests/operator_render_test.py) checks
+the replica count, hostname anti-affinity and leader election flag.
 
-Run this command from the repository root with Helm 3.16.4 to reproduce the render.
+After sync, check that both pods are Ready on different nodes.
+Check that one pod holds the operator lease and renews it.
+
+```sh
+kubectl -n cnpg-system get pods -l app.kubernetes.io/name=cloudnative-pg,app.kubernetes.io/instance=cnpg -o wide
+kubectl -n cnpg-system get leases --watch -o custom-columns=LEASE:.metadata.name,HOLDER:.spec.holderIdentity,RENEWED:.spec.renewTime
+```
+
+## Reproduce the upstream render
+
+The upstream chart renders one replica before Kustomize applies the overlay.
+Run this command from the repository root with Helm 3.16.4 to reproduce the chart render.
 
 ```sh
 projects/home-cluster/platform/cloudnative-pg/render.sh > /tmp/cloudnative-pg-0.30.0.yaml

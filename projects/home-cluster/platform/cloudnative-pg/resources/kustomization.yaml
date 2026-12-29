@@ -19,13 +19,27 @@ patches:
       - op: add
         path: /metadata/annotations/argocd.argoproj.io~1sync-options
         value: Prune=false,Delete=false
+  # If the leader's node fails, the other operator can take the lease.
   - target:
       kind: Deployment
       name: cnpg-cloudnative-pg
     patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
       - op: add
         path: /spec/template/spec/priorityClassName
         value: factory-platform
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          podAntiAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: cloudnative-pg
+                    app.kubernetes.io/instance: cnpg
+                topologyKey: kubernetes.io/hostname
 
 # Prepend the factory query to the upstream monitoring queries.
 replacements:

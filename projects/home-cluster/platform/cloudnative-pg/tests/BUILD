@@ -36,3 +36,17 @@ py_test(
     ],
     deps = ["@pip//pytest"],
 )
+
+py_test(
+    name = "operator_render_test",
+    srcs = ["operator_render_test.py"],
+    data = [
+        "//projects/home-cluster/platform/cloudnative-pg/resources:vendored_resources",
+        "@multitool//tools/kustomize",
+    ],
+    env = {"KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)"},
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
