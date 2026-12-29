@@ -931,6 +931,17 @@ func FeatureTurnID(project, issueKey, runID string, turnSeq int) string {
 	return fmt.Sprintf("feature-%s-%s-%s-t%d", project, issueKey, shortRunToken(runID), turnSeq)
 }
 
+// orchestratorCLI gives the CLI and the model of an orchestrator turn. The
+// default templates run the Codex seed, and factory-broker refuses a Claude call
+// of a grant that names no model.
+func orchestratorCLI(cli, model string) (string, string) {
+	cli = firstNonEmpty(cli, "codex")
+	if cli == "codex" {
+		model = firstNonEmpty(model, "gpt-6.3-astra")
+	}
+	return cli, model
+}
+
 // runTurn runs the actor of one turn against a stop.
 func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (activities.AwaitTurnCommitResult, error) {
 	s := &f.state
@@ -953,6 +964,7 @@ func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (activities.AwaitTu
 		in.Balance = &balance
 	}
 
+	cli, model := orchestratorCLI(s.OrchestratorCLI, s.OrchestratorModel)
 	pool := firstNonEmpty(s.OrchestratorPool, "orchestrator-v2")
 	return stoppableActorTurn(f.ctx, f.runner, activities.ReserveGrantInput{
 		TurnID:         ref.TurnID,
@@ -960,14 +972,14 @@ func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (activities.AwaitTu
 		TurnSeq:        s.TurnSequence,
 		Generation:     s.TurnSequence,
 		Atespace:       firstNonEmpty(s.OrchestratorAtespace, "factory-r-homelab-orchestrator"),
-		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r1"),
+		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r2"),
 		Pool:           pool,
 		PoolName:       pool,
 		Role:           author.OrchestratorRole,
-		ModelAllowlist: modelAllowlist(s.OrchestratorModel),
+		ModelAllowlist: modelAllowlist(model),
 		Assignment: &activities.TurnAssignment{
-			CLI:                firstNonEmpty(s.OrchestratorCLI, "claude"),
-			Model:              s.OrchestratorModel,
+			CLI:                cli,
+			Model:              model,
 			MaxLifetimeSeconds: s.MaxTurnSeconds,
 			Interactive:        true,
 		},

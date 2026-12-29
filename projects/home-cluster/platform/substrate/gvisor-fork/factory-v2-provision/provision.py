@@ -347,7 +347,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-systrap-r1",
+        name="coder-v2-systrap-r2",
         workload="coder-v2-systrap",
         filename="coder-v2-systrap",
         fork=False,
@@ -359,7 +359,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-systrap-claude-r1",
+        name="coder-v2-systrap-claude-r2",
         workload="coder-v2-systrap",
         filename="coder-v2-systrap-claude",
         fork=False,
@@ -371,7 +371,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2-systrap-r1",
+        name="reviewer-v2-systrap-r2",
         workload="reviewer-v2-systrap",
         filename="reviewer-v2-systrap",
         fork=False,
@@ -383,7 +383,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2-systrap-claude-r1",
+        name="reviewer-v2-systrap-claude-r2",
         workload="reviewer-v2-systrap",
         filename="reviewer-v2-systrap-claude",
         fork=False,
@@ -395,7 +395,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-orchestrator",
-        name="orchestrator-v2-r1",
+        name="orchestrator-v2-r2",
         workload="orchestrator-v2",
         filename="orchestrator-v2",
         fork=False,
@@ -407,7 +407,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-factory-orchestrator",
-        name="factory-orchestrator-v2-r1",
+        name="factory-orchestrator-v2-r2",
         workload="orchestrator-v2",
         filename="factory-orchestrator-v2",
         fork=False,

@@ -40,6 +40,17 @@ _REVIEWER_CLAUDE_SEED_IMAGE = (
     "2026.12.29.01.49.01-bd26542fe"
     "@sha256:8807e2ffc8eeac7e509c5e8961971f22c2c115efd59fcec4e6ea17f2d989321d"
 )
+# The Systrap and orchestrator templates use the seeds with the resident mode.
+_CODEX_RESIDENT_SEED_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
+    "2026.12.29.01.49.01-bd26542fe"
+    "@sha256:0528d5f51d1c00dc1fd364ac44603593a6d471901bf07a344774852ec8c7c894"
+)
+_CLAUDE_RESIDENT_SEED_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
+    "2026.12.29.01.49.01-bd26542fe"
+    "@sha256:8807e2ffc8eeac7e509c5e8961971f22c2c115efd59fcec4e6ea17f2d989321d"
+)
 _LIVE_APP_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/live-app:"
     "2026.12.27.21.21.34-5cb4aedce"
@@ -49,7 +60,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-28"
+_PROVISION_JOB = "factory-v2-fork-provision-29"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -221,44 +232,44 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "coder-v2-systrap",
             "factory-r-homelab",
-            "coder-v2-systrap-r1",
+            "coder-v2-systrap-r2",
             "coder-v2-systrap",
-            _CODEX_SEED_IMAGE,
+            _CODEX_RESIDENT_SEED_IMAGE,
         ),
         (
             "coder-v2-systrap-claude",
             "factory-r-homelab",
-            "coder-v2-systrap-claude-r1",
+            "coder-v2-systrap-claude-r2",
             "coder-v2-systrap",
-            _CLAUDE_SEED_IMAGE,
+            _CLAUDE_RESIDENT_SEED_IMAGE,
         ),
         (
             "reviewer-v2-systrap",
             "factory-r-homelab-review",
-            "reviewer-v2-systrap-r1",
+            "reviewer-v2-systrap-r2",
             "reviewer-v2-systrap",
-            _CODEX_SEED_IMAGE,
+            _CODEX_RESIDENT_SEED_IMAGE,
         ),
         (
             "reviewer-v2-systrap-claude",
             "factory-r-homelab-review",
-            "reviewer-v2-systrap-claude-r1",
+            "reviewer-v2-systrap-claude-r2",
             "reviewer-v2-systrap",
-            _CLAUDE_SEED_IMAGE,
+            _CLAUDE_RESIDENT_SEED_IMAGE,
         ),
         (
             "orchestrator-v2",
             "factory-r-homelab-orchestrator",
-            "orchestrator-v2-r1",
+            "orchestrator-v2-r2",
             "orchestrator-v2",
-            _CODEX_SEED_IMAGE,
+            _CODEX_RESIDENT_SEED_IMAGE,
         ),
         (
             "factory-orchestrator-v2",
             "factory-r-homelab-factory-orchestrator",
-            "factory-orchestrator-v2-r1",
+            "factory-orchestrator-v2-r2",
             "orchestrator-v2",
-            _CODEX_SEED_IMAGE,
+            _CODEX_RESIDENT_SEED_IMAGE,
         ),
     ],
 )

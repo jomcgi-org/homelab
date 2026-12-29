@@ -223,6 +223,8 @@ v2:
     paused: false
   brokerMeter:
     enabled: true
+  factoryOrchestrator:
+    enabled: true
   quota:
     codexScheduledMaxUsedPercent: 60
     # Global ceiling. High priority stops at 80% and routine work at 65%.

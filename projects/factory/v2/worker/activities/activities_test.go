@@ -500,6 +500,89 @@ func TestAwaitTurnCommitKeepsPaidTurnThroughOutage(t *testing.T) {
 	}
 }
 
+// A resident turn-agent commits a wake as a blob, and its grant stays active.
+func TestAwaitTurnCommitTakesTheLatestWakeOfAResidentTurn(t *testing.T) {
+	blob := func(name, sum string) map[string]any { return map[string]any{"name": name, "sha256": sum} }
+	wakes := []map[string]any{
+		blob("wakes/0001/manifest.json", "sha-1"), blob("wakes/0002/manifest.json", "sha-2"),
+		blob("wakes/0003/result.json", "sha-3"), blob("x/wakes/0004/manifest.json", "sha-4"),
+	}
+	for name, tc := range map[string]struct {
+		resident, state string
+		blobs           []map[string]any
+		want            string
+	}{
+		"resident":                     {"true", "active", wakes, "sha-2"},
+		"the grant ended after a wake": {"true", "expired", wakes, "sha-2"},
+		"a wake without its manifest":  {"true", "active", wakes[2:], ""},
+		"not resident":                 {"", "active", wakes, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"committed": false, "blobs": tc.blobs, "grant": map[string]any{
+					"turn_id": "t", "state": tc.state, "output_prefix": "turns/t",
+					"assignment": map[string]any{"env": map[string]string{"TURN_AGENT_RESIDENT": tc.resident}},
+				}})
+			}))
+			defer srv.Close()
+			ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+			if tc.want == "" {
+				stop()
+				ctx, stop = context.WithTimeout(t.Context(), 100*time.Millisecond)
+			}
+			defer stop()
+			acts := &activities.RunnerActivities{ArtifactsURL: srv.URL, HTTPClient: srv.Client()}
+			res, err := acts.AwaitTurnCommit(ctx, activities.AwaitTurnCommitInput{TurnID: "t", PollInterval: 5 * time.Millisecond})
+			if tc.want == "" {
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("AwaitTurnCommit = %+v, %v, want no commit", res, err)
+				}
+				return
+			}
+			if err != nil || !res.Committed || res.ManifestSHA256 != tc.want || res.ManifestKey != "turns/t/wakes/0002/manifest.json" {
+				t.Fatalf("AwaitTurnCommit = %+v, %v", res, err)
+			}
+		})
+	}
+}
+
+// Only an orchestrator with a session-mesh runs in the resident mode.
+func TestReserveGrantTurnsOnTheResidentMode(t *testing.T) {
+	var env map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Assignment activities.TurnAssignment `json:"assignment"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		env = req.Assignment.Env
+		_, _ = w.Write([]byte(`{"turn_id": "t"}`))
+	}))
+	defer srv.Close()
+	for name, tc := range map[string]struct {
+		role, atespace, set, want string
+	}{
+		"feature orchestrator":     {"orchestrator", "mesh", "", "true"},
+		"factory orchestrator":     {"factory_orchestrator", "mesh", "", "true"},
+		"the assignment turns off": {"orchestrator", "mesh", "false", "false"},
+		"no mesh":                  {"orchestrator", "other", "", ""},
+		"coder":                    {"coder", "mesh", "", ""},
+		"reviewer":                 {"reviewer", "mesh", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := activities.ReserveGrantInput{TurnID: "t", Atespace: tc.atespace, Role: tc.role, Assignment: &activities.TurnAssignment{CLI: "codex"}}
+			if tc.set != "" {
+				in.Assignment.Env = map[string]string{"TURN_AGENT_RESIDENT": tc.set}
+			}
+			acts := &activities.RunnerActivities{
+				ArtifactsURL: srv.URL, HTTPClient: srv.Client(), SessionMeshActorHost: "mesh.example", SessionMeshAtespaces: []string{"mesh"},
+			}
+			if _, err := acts.ReserveGrant(t.Context(), in); err != nil || env["TURN_AGENT_RESIDENT"] != tc.want {
+				t.Fatalf("TURN_AGENT_RESIDENT = %q, %v, want %q", env["TURN_AGENT_RESIDENT"], err, tc.want)
+			}
+		})
+	}
+}
+
 // Agent Substrate refuses each later start of an actor that crashed at its start.
 func TestResumeActorNonRetryableOnCrashedActor(t *testing.T) {
 	for name, tc := range map[string]struct {

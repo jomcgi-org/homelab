@@ -13,6 +13,7 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
@@ -410,6 +411,8 @@ func (a *AuthorApplyActivities) ReadOrchestratorIntents(ctx context.Context, ref
 type TurnGrant struct {
 	Role     string `json:"role"`
 	Atespace string `json:"atespace"`
+	// Blobs are the blobs of the turn, which the actor uploads.
+	Blobs []activities.TurnBlob `json:"-"`
 }
 
 // GrantReader is an artifacts store that can read the grant of a turn.
@@ -444,6 +447,7 @@ func (a *AuthorApplyActivities) committedText(ctx context.Context, turnID, manif
 	if turnID == "" || manifestSHA256 == "" {
 		return "", refuse(RefusedTurn, "the turn and its manifest digest are required")
 	}
+	dir := "" // of the commit: a resident turn has one directory for each wake
 	if reader, ok := a.Artifacts.(GrantReader); ok {
 		grant, err := reader.TurnGrant(ctx, turnID)
 		switch {
@@ -454,8 +458,13 @@ func (a *AuthorApplyActivities) committedText(ctx context.Context, turnID, manif
 		case grant.Role != role:
 			return "", refuse(RefusedTurn, "the grant has the zone %q, and these intents need %q", CutText(grant.Role, 64), role)
 		}
+		for _, b := range grant.Blobs {
+			if wake, ok := activities.WakePrefix(b.Name); ok && strings.EqualFold(b.SHA256, manifestSHA256) {
+				dir = wake
+			}
+		}
 	}
-	raw, sum, err := a.blob(ctx, turnID, "manifest.json")
+	raw, sum, err := a.blob(ctx, turnID, dir+"manifest.json")
 	if err != nil {
 		return "", err
 	}
@@ -474,11 +483,11 @@ func (a *AuthorApplyActivities) committedText(ctx context.Context, turnID, manif
 	case manifest.TimedOut || manifest.ExitCode != 0:
 		return "", refuse(RefusedTurn, "the turn ended with exit code %d (timed out: %t)", manifest.ExitCode, manifest.TimedOut)
 	}
-	i := slices.IndexFunc(manifest.Artifacts, func(e review.ArtifactEntry) bool { return e.Name == "result.json" })
+	i := slices.IndexFunc(manifest.Artifacts, func(e review.ArtifactEntry) bool { return e.Name == dir+"result.json" })
 	if i < 0 {
 		return "", refuse(RefusedTurn, "manifest.json has no result.json")
 	}
-	raw, sum, err = a.blob(ctx, turnID, "result.json")
+	raw, sum, err = a.blob(ctx, turnID, dir+"result.json")
 	if err != nil {
 		return "", err
 	}

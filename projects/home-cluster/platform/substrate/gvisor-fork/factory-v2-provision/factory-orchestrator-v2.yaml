@@ -7,13 +7,13 @@
 # resident mode of the turn-agent with TURN_AGENT_RESIDENT.
 metadata:
   atespace: factory-r-homelab-factory-orchestrator
-  name: factory-orchestrator-v2-r1
+  name: factory-orchestrator-v2-r2
 workerSelector:
   matchLabels:
     workload: orchestrator-v2
 containers:
   - name: orchestrator
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.28.22.50.53-fdf38516d@sha256:89ebaae47bdfd4dfd7191572b4c84dbf8f95ded954d681cb5602945abbf89caf # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.29.01.49.01-bd26542fe@sha256:0528d5f51d1c00dc1fd364ac44603593a6d471901bf07a344774852ec8c7c894 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=direct

@@ -15,7 +15,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -315,6 +317,11 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 				cp.Env = make(map[string]string, 1)
 			}
 			cp.Env["SESSION_MESH_URL"] = "http://" + strings.TrimSpace(a.SessionMeshActorHost) + ":4000/mcp"
+		}
+		// An orchestrator reads its inbox during the turn, and it cannot park
+		// without the mesh. Set here, the mode is not in a workflow history.
+		if a.sessionMeshEnabledFor(in.Atespace) && (role == "orchestrator" || role == "factory_orchestrator") && cp.Env[residentEnv] == "" {
+			cp.Env[residentEnv] = "true"
 		}
 		assignmentCopy = &cp
 	}
@@ -617,18 +624,61 @@ func (a *RunnerActivities) ResumeActor(ctx context.Context, in ResumeActorInput)
 
 type grantStatusWireResponse struct {
 	Grant struct {
-		TurnID string `json:"turn_id"`
-		State  string `json:"state"`
+		TurnID       string `json:"turn_id"`
+		State        string `json:"state"`
+		OutputPrefix string `json:"output_prefix"`
+		Assignment   struct {
+			Env map[string]string `json:"env"`
+		} `json:"assignment"`
 	} `json:"grant"`
-	Committed      bool   `json:"committed"`
-	ManifestKey    string `json:"manifest_key"`
-	ManifestSHA256 string `json:"manifest_sha256"`
-	Outcome        string `json:"outcome"`
+	Blobs          []TurnBlob `json:"blobs"`
+	Committed      bool       `json:"committed"`
+	ManifestKey    string     `json:"manifest_key"`
+	ManifestSHA256 string     `json:"manifest_sha256"`
+	Outcome        string     `json:"outcome"`
+}
+
+// residentEnv turns on the resident mode of turn-agent (RFC 2 section 3.4).
+const residentEnv = "TURN_AGENT_RESIDENT"
+
+// TurnBlob is one blob that factory-artifacts recorded for a turn.
+type TurnBlob struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
+}
+
+var wakeManifest = regexp.MustCompile(`^(wakes/[0-9]{4,}/)manifest\.json$`)
+
+// WakePrefix returns the directory of a wake, such as wakes/0001/, when name is
+// the manifest of that wake. A resident turn-agent uploads this manifest as the
+// last blob of the wake. It makes no POST /v1/commit, which would end the grant.
+func WakePrefix(name string) (string, bool) {
+	m := wakeManifest.FindStringSubmatch(name)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// latestWake returns the manifest of the last committed wake of a resident turn.
+func (g *grantStatusWireResponse) latestWake() (TurnBlob, bool) {
+	var last TurnBlob
+	if on, _ := strconv.ParseBool(g.Grant.Assignment.Env[residentEnv]); !on {
+		return last, false
+	}
+	for _, b := range g.Blobs {
+		// A number with more digits is a later wake.
+		if _, ok := WakePrefix(b.Name); ok && b.SHA256 != "" &&
+			(len(b.Name) > len(last.Name) || len(b.Name) == len(last.Name) && b.Name > last.Name) {
+			last = b
+		}
+	}
+	return last, last.Name != ""
 }
 
 // AwaitTurnCommit polls GET /internal/v1/grants/{turn_id} on factory-artifacts
-// until the turn's single-winner manifest commits, the grant terminates, or the
-// actor crashes without committing.
+// until the turn's single-winner manifest commits, a resident turn commits a
+// wake, the grant terminates, or the actor crashes without committing.
 func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnCommitInput) (AwaitTurnCommitResult, error) {
 	if strings.TrimSpace(in.TurnID) == "" {
 		return AwaitTurnCommitResult{}, errors.New("await turn commit: turn_id is required")
@@ -657,6 +707,15 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 				ManifestKey:    statusResp.ManifestKey,
 				ManifestSHA256: statusResp.ManifestSHA256,
 				Outcome:        statusResp.Outcome,
+			}, true, nil
+		}
+		if wake, ok := statusResp.latestWake(); ok {
+			// author-apply reads the exit code of the CLI from the manifest.
+			return AwaitTurnCommitResult{
+				TurnID:         in.TurnID,
+				Committed:      true,
+				ManifestKey:    strings.TrimRight(statusResp.Grant.OutputPrefix, "/") + "/" + wake.Name,
+				ManifestSHA256: wake.SHA256,
 			}, true, nil
 		}
 		if statusResp.Grant.State == "revoked" || statusResp.Grant.State == "expired" {
