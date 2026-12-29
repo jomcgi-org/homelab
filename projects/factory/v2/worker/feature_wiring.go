@@ -14,7 +14,6 @@ import (
 	"go.temporal.io/sdk/converter"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
-	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
@@ -45,7 +44,7 @@ func homelabWorkItem(project, issueKey string, issueID int64, title string) work
 		ReviewerTemplate: "reviewer-v2-claude-r13",
 		ReviewerPool:     "reviewer-v2",
 		ReviewerCLI:      "claude",
-		ReviewerModel:    review.CodeReviewModel,
+		ReviewerModel:    "claude-sonnet-5-6",
 		AllowedOperators: []string{"jomcgi"},
 	}
 }

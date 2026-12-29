@@ -800,7 +800,7 @@ func runIntsecPass(ctx workflow.Context, in ScheduledPassInput, cancel *passCanc
 
 	poolNamespace := firstNonEmptyStr(state.PoolNamespace, intsec.PoolNamespace)
 	cliName := firstNonEmptyStr(state.CLI, "claude")
-	modelName := firstNonEmptyStr(state.Model, "claude-sonnet-5-5")
+	modelName := firstNonEmptyStr(state.Model, "claude-sonnet-5-6")
 	modelAllow := state.ModelAllowlist
 	if len(modelAllow) == 0 && modelName != "" {
 		modelAllow = []string{modelName}

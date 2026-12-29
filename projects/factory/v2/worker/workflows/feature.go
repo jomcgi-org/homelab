@@ -938,12 +938,13 @@ func FeatureTurnID(project, issueKey, runID string, turnSeq int) string {
 	return fmt.Sprintf("feature-%s-%s-%s-t%d", project, issueKey, shortRunToken(runID), turnSeq)
 }
 
-// orchestratorCLI gives the CLI and the model of an orchestrator turn. The
-// default templates run the Codex seed, and factory-broker refuses a Claude call
-// of a grant that names no model.
+// orchestratorCLI selects the model for the turn and its broker grant.
 func orchestratorCLI(cli, model string) (string, string) {
-	cli = firstNonEmpty(cli, "codex")
-	if cli == "codex" {
+	cli = firstNonEmpty(cli, "claude")
+	switch cli {
+	case "claude":
+		model = firstNonEmpty(model, "claude-opus-5-6")
+	case "codex":
 		model = firstNonEmpty(model, "gpt-6.3-astra")
 	}
 	return cli, model
@@ -979,7 +980,7 @@ func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (residentTurn, erro
 		TurnSeq:        s.TurnSequence,
 		Generation:     s.TurnSequence,
 		Atespace:       firstNonEmpty(s.OrchestratorAtespace, "factory-r-homelab-orchestrator"),
-		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r3"),
+		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r4"),
 		Pool:           pool,
 		PoolName:       pool,
 		Role:           author.OrchestratorRole,

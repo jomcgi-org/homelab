@@ -117,8 +117,8 @@ func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 	if f := acts.CodexFallback; f == nil || f.Template != "reviewer-v2-r12" || f.Model != "gpt-6.3-astra" || f.Quota != review.CodexQuota(quota) {
 		t.Fatalf("CodexFallback = %+v, want the warm Codex seed", f)
 	}
-	cfg.ReviewerCLI, cfg.ReviewerModel = "claude", "claude-sonnet-5-5"
-	if tiers := buildReviewApplyActivities(cfg); tiers.CodeReviewerModel != "claude-opus-5-6" || tiers.ReviewerModel != "claude-sonnet-5-5" {
+	cfg.ReviewerCLI, cfg.ReviewerModel = "claude", "claude-sonnet-5-6"
+	if tiers := buildReviewApplyActivities(cfg); tiers.CodeReviewerModel != "claude-opus-5-6" || tiers.ReviewerModel != "claude-sonnet-5-6" {
 		t.Fatalf("the models are %q for code and %q for Renovate", tiers.CodeReviewerModel, tiers.ReviewerModel)
 	}
 	cfg.ReviewQuotaPause = false

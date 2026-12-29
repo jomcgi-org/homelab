@@ -70,7 +70,7 @@ func newPortfolioWorld(t *testing.T) *portfolioWorld {
 		if in.Role != author.FactoryOrchestratorRole || !in.Assignment.Interactive || in.Atespace != "factory-r-homelab-factory-orchestrator" || in.Pool != "orchestrator-v2" {
 			p.broken("the grant is %+v", in)
 		}
-		if in.ActorTemplate != "factory-orchestrator-v2-r3" || in.Assignment.CLI != "codex" || !slices.Equal(in.ModelAllowlist, []string{in.Assignment.Model}) || in.Assignment.Model == "" {
+		if in.ActorTemplate != "factory-orchestrator-v2-r4" || in.Assignment.CLI != "claude" || !slices.Equal(in.ModelAllowlist, []string{in.Assignment.Model}) || in.Assignment.Model != "claude-opus-5-6" {
 			p.broken("the grant has the template %q, the CLI %q and the models %q", in.ActorTemplate, in.Assignment.CLI, in.ModelAllowlist)
 		}
 	}

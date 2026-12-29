@@ -526,7 +526,7 @@ func TestLiveBrokerQuotaGuardrailsSkipBeforeDispatch(t *testing.T) {
 	}
 
 	// Claude pass skips on warning when ClaudeShedOnWarning is enabled.
-	claudeSpec := schedules.PassSpec{Name: "claude-test", CLI: "claude", Model: "claude-sonnet-5-5"}
+	claudeSpec := schedules.PassSpec{Name: "claude-test", CLI: "claude", Model: "claude-sonnet-5-6"}
 	prep, err = backend.Prepare(context.Background(), claudeSpec, schedules.PrepareAgentPassInput{})
 	if err != nil {
 		t.Fatalf("Prepare(claude): %v", err)

@@ -90,7 +90,7 @@ func newFeatureWorld(t *testing.T) *featureWorld {
 		if in.Role != author.OrchestratorRole || !in.Assignment.Interactive {
 			f.broken("the grant of %s has the role %q (interactive: %t)", in.TurnID, in.Role, in.Assignment.Interactive)
 		}
-		if in.ActorTemplate != "orchestrator-v2-r3" || in.Assignment.CLI != "codex" || !slices.Equal(in.ModelAllowlist, []string{in.Assignment.Model}) || in.Assignment.Model == "" {
+		if in.ActorTemplate != "orchestrator-v2-r4" || in.Assignment.CLI != "claude" || !slices.Equal(in.ModelAllowlist, []string{in.Assignment.Model}) || in.Assignment.Model != "claude-opus-5-6" {
 			f.broken("the grant of %s has the template %q, the CLI %q and the models %q", in.TurnID, in.ActorTemplate, in.Assignment.CLI, in.ModelAllowlist)
 		}
 	}
@@ -275,6 +275,26 @@ func (f *featureWorld) update(name, id string, in any) *updateAnswer {
 }
 
 // --- The tests. --------------------------------------------------------------
+
+func TestFeatureOrchestratorOverrides(t *testing.T) {
+	for _, tc := range []struct{ cli, model, template, wantModel string }{
+		{"claude", "", "orchestrator-v2-r4", "claude-opus-5-6"},
+		{"claude", "claude-sonnet-5-6", "orchestrator-v2-r4", "claude-sonnet-5-6"},
+		{"codex", "", "orchestrator-v2-r3", "gpt-6.3-astra"},
+	} {
+		t.Run(tc.wantModel, func(t *testing.T) {
+			f := newFeatureWorld(t)
+			in := featureInput()
+			in.OrchestratorCLI, in.OrchestratorModel, in.OrchestratorTemplate = tc.cli, tc.model, tc.template
+			f.begin = func(grant activities.ReserveGrantInput) {
+				if grant.ActorTemplate != tc.template || grant.Assignment.CLI != tc.cli || grant.Assignment.Model != tc.wantModel || !slices.Equal(grant.ModelAllowlist, []string{tc.wantModel}) {
+					f.broken("unexpected orchestrator grant for %s: %s %s %s %v", grant.TurnID, grant.ActorTemplate, grant.Assignment.CLI, grant.Assignment.Model, grant.ModelAllowlist)
+				}
+			}
+			f.finish(t, in, workflows.FeatureDone)
+		})
+	}
+}
 
 func TestFeaturePlansDispatchesVerifiesAndCloses(t *testing.T) {
 	f := newFeatureWorld(t)

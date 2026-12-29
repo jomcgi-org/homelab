@@ -31,7 +31,7 @@ func tieredReviewer(gh *fakeGitHubReader, store review.ArtifactsStore, shed time
 	acts, _ := reviewerOf(gh, store)
 	acts.Now = func() time.Time { return now }
 	acts.ReviewerAtespace, acts.ReviewerTemplate, acts.ReviewerCLI = reviewAtespace, "reviewer-v2-claude-r13", "claude"
-	acts.ReviewerModel, acts.CodeReviewerModel = "claude-sonnet-5-5", review.CodeReviewModel
+	acts.ReviewerModel, acts.CodeReviewerModel = "claude-sonnet-5-6", review.CodeReviewModel
 	acts.ClaudeQuota = shedFor{reviewAtespace, now.Add(shed)}
 	acts.CodexFallback = &review.CodexFallback{Template: review.CodexFallbackTemplate, Model: review.CodexFallbackModel, Quota: codexQuota(codexUsed)}
 	return acts
@@ -43,7 +43,7 @@ func prepareOf(turnBasis string) review.PrepareReviewInput {
 
 func TestReviewerChoice(t *testing.T) {
 	const claudeSeed, codexSeed = "reviewer-v2-claude-r13", "reviewer-v2-r12"
-	const opus, sonnet, codex = "claude-opus-5-6", "claude-sonnet-5-5", "gpt-6.3-astra"
+	const opus, sonnet, codex = "claude-opus-5-6", "claude-sonnet-5-6", "gpt-6.3-astra"
 	for name, tc := range map[string]struct {
 		author         string
 		file, previous string
@@ -141,7 +141,7 @@ func TestReviewOfOneModelIsNotReusedForAnother(t *testing.T) {
 			t.Errorf("%s: got %+v, %v, want the review of Codex", name, prep, err)
 		}
 	}
-	if prep, err := oneModel.PrepareReview(ctx, review.PrepareReviewInput{Owner: "o", Repo: "r", PRNumber: 7, TurnID: "t", ReviewerModel: "claude-sonnet-5-5"}); err != nil || prep.Action != review.ActionReview {
+	if prep, err := oneModel.PrepareReview(ctx, review.PrepareReviewInput{Owner: "o", Repo: "r", PRNumber: 7, TurnID: "t", ReviewerModel: "claude-sonnet-5-6"}); err != nil || prep.Action != review.ActionReview {
 		t.Errorf("another model: got %+v, %v, want a new review", prep, err)
 	}
 }

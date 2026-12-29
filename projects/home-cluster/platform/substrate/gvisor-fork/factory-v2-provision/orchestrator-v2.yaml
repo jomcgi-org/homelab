@@ -7,13 +7,13 @@
 # resident mode of the turn-agent with TURN_AGENT_RESIDENT.
 metadata:
   atespace: factory-r-homelab-orchestrator
-  name: orchestrator-v2-r3
+  name: orchestrator-v2-r4
 workerSelector:
   matchLabels:
     workload: orchestrator-v2
 containers:
   - name: orchestrator
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.29.08.55.33-75592fc0f@sha256:398d32f66fd58219756b91f5d79ecf9b99ce0d8275d642eb41e54edad5dface8 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.29.08.55.33-75592fc0f@sha256:f5a6d2764d82433e3390ad82c831774365783acc7dc32b2b6fc9bae4a9ff2b00 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=direct
@@ -23,11 +23,11 @@ containers:
       - name: TURN_AGENT_WORK
         value: /work
       - name: TURN_AGENT_CLI
-        value: codex
+        value: claude
       - name: FACTORY_ARTIFACTS_URL
         value: http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080
-      - name: OPENAI_BASE_URL
-        value: http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/v1
+      - name: ANTHROPIC_BASE_URL
+        value: http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic
       - name: NODE_EXTRA_CA_CERTS
         value: /etc/substrate/ca/egress-mitm.crt
     volumeMounts:
