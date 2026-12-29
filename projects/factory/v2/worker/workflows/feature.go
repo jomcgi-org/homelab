@@ -979,7 +979,7 @@ func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (residentTurn, erro
 		TurnSeq:        s.TurnSequence,
 		Generation:     s.TurnSequence,
 		Atespace:       firstNonEmpty(s.OrchestratorAtespace, "factory-r-homelab-orchestrator"),
-		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r2"),
+		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r3"),
 		Pool:           pool,
 		PoolName:       pool,
 		Role:           author.OrchestratorRole,
