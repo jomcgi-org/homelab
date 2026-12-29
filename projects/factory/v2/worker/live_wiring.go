@@ -840,29 +840,8 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		if baseSHA == "" && r.GitHub != nil {
 			baseSHA, _ = r.fetchMainSHA(ctx)
 		}
-		in := workflows.WorkItemInput{
-			BudgetEnabled:    r.Meter != nil,
-			Binding:          "homelab",
-			Project:          project,
-			IssueKey:         iss.Identifier,
-			IssueID:          iss.ID,
-			Repository:       defaultRepoFull,
-			BaseRef:          defaultBaseBranch,
-			BaseSHA:          baseSHA,
-			Branch:           "factory/" + strings.ToLower(iss.Identifier),
-			ExpectedTitle:    iss.Title,
-			AuthorAtespace:   "factory-r-homelab",
-			AuthorTemplate:   "coder-v2-r12",
-			AuthorPool:       "coder-v2",
-			AuthorCLI:        "codex",
-			AuthorModel:      "gpt-6.3-astra",
-			ReviewerAtespace: "factory-r-homelab-review",
-			ReviewerTemplate: "reviewer-v2-claude-r12",
-			ReviewerPool:     "reviewer-v2",
-			ReviewerCLI:      "claude",
-			ReviewerModel:    "claude-sonnet-5-5",
-			AllowedOperators: []string{"jomcgi"},
-		}
+		in := homelabWorkItem(project, iss.Identifier, iss.ID, iss.Title)
+		in.BudgetEnabled, in.BaseSHA = r.Meter != nil, baseSHA
 		_, err = r.Temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 			ID:                                       wfID,
 			TaskQueue:                                string(roles.RoleAuthorRunner),

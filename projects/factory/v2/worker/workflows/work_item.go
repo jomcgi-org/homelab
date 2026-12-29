@@ -109,6 +109,8 @@ type WorkItemInput struct {
 	Project               string                   `json:"project"`
 	IssueKey              string                   `json:"issue_key"`
 	IssueID               int64                    `json:"issue_id,omitempty"`
+	FeatureKey            string                   `json:"feature_key,omitempty"`         // the parent feature, which funds the item
+	FeatureWorkflowID     string                   `json:"feature_workflow_id,omitempty"` // the run that gets the end of the item
 	Repository            string                   `json:"repository,omitempty"`
 	BaseRef               string                   `json:"base_ref,omitempty"`
 	BaseSHA               string                   `json:"base_sha,omitempty"`
@@ -230,13 +232,48 @@ func shortRunToken(runID string) string {
 func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, error) {
 	var settleStop func() (settled bool, res WorkItemResult, err error)
 	res, err := deliverWorkItem(ctx, in, &settleStop)
-	if settleStop == nil || workflow.IsContinueAsNewError(err) {
+	if workflow.IsContinueAsNewError(err) {
 		return res, err
 	}
-	if settled, stopRes, stopErr := settleStop(); settled {
-		return stopRes, stopErr
+	if settleStop != nil {
+		if settled, stopRes, stopErr := settleStop(); settled {
+			res, err = stopRes, stopErr
+		}
 	}
+	tellFeature(ctx, in, res, err)
 	return res, err
+}
+
+// tellFeature sends the end of the item to its FeatureWorkflow. The feature
+// also polls, so a lost signal delays it and does not block it.
+func tellFeature(ctx workflow.Context, in WorkItemInput, res WorkItemResult, err error) {
+	if in.FeatureWorkflowID == "" {
+		return
+	}
+	event := FeatureChildEvent{
+		IssueKey: in.IssueKey, BudgetRunID: in.BudgetRunID, Kind: FeatureChildFailed,
+		Status: res.Status, PRNumber: res.PRNumber, Reason: author.CutText(res.Reason, maxFeatureNote),
+	}
+	switch {
+	case err != nil:
+		event.Status, event.Reason = "failed", author.CutText(err.Error(), maxFeatureNote)
+	case res.Status == "completed":
+		event.Kind = FeatureChildMerged
+	}
+	cleanup, cancel := workflow.NewDisconnectedContext(ctx)
+	defer cancel()
+	if err := workflow.SignalExternalWorkflow(cleanup, in.FeatureWorkflowID, "", SignalFeatureChildEvent, event).Get(cleanup, nil); err != nil {
+		workflow.GetLogger(ctx).Warn("the feature did not get the end of the item", "issue", in.IssueKey, "error", err)
+	}
+}
+
+// budgetTurnSuffix names the envelope of a metered turn. broker-meter reads it
+// from the turn ID of the grant.
+func budgetTurnSuffix(state WorkItemInput) string {
+	if state.FeatureKey != "" {
+		return ".feature." + state.FeatureKey + ".wi." + state.IssueKey
+	}
+	return ".wi." + state.IssueKey
 }
 
 // deliverWorkItem sets *settleStop when its handlers can accept a stop.
@@ -617,7 +654,7 @@ func deliverWorkItem(
 		if open {
 			state.BudgetRunID = runID
 		}
-		budget := author.WorkItemBudget{IssueKey: state.IssueKey, RunID: state.BudgetRunID}
+		budget := author.WorkItemBudget{IssueKey: state.IssueKey, RunID: state.BudgetRunID, FeatureKey: state.FeatureKey}
 		budgetAO := workflow.ActivityOptions{
 			TaskQueue: AuthorApplyTaskQueue, StartToCloseTimeout: 30 * time.Second,
 			ScheduleToCloseTimeout: 3 * time.Minute, WaitForCancellation: true,
@@ -1007,7 +1044,7 @@ rounds:
 			}
 
 			if metered {
-				authorTurnID += ".wi." + state.IssueKey
+				authorTurnID += budgetTurnSuffix(state)
 			}
 
 			// Run author implementation turn on author-runner, racing against stop signals.
@@ -1134,7 +1171,7 @@ rounds:
 			}
 
 			if metered {
-				reviewTurnID += ".wi." + state.IssueKey
+				reviewTurnID += budgetTurnSuffix(state)
 			}
 
 			revCtx, cancelRev := workflow.WithCancel(ctx)
@@ -1295,6 +1332,71 @@ func executeAuthorTurn(
 	workItemKey string,
 	turnID string,
 	blockingNotes []string,
+) (activities.AwaitTurnCommitResult, error) {
+	model := state.AuthorModel
+	maxTurnSec := state.MaxTurnSeconds
+	if maxTurnSec <= 0 {
+		maxTurnSec = int(defaultWorkItemMaxTurnDuration / time.Second)
+	}
+	pool := firstNonEmpty(state.AuthorPool, "coder-v2")
+	return executeActorTurn(ctx, runnerActs, activities.ReserveGrantInput{
+		TurnID:         turnID,
+		WorkflowID:     workItemKey,
+		TurnSeq:        state.TurnSequence,
+		Generation:     state.TurnSequence,
+		Atespace:       firstNonEmpty(state.AuthorAtespace, "factory-r-homelab"),
+		ActorTemplate:  firstNonEmpty(state.AuthorTemplate, "coder-v2-r12"),
+		Pool:           pool,
+		PoolName:       pool,
+		Role:           "coder",
+		ModelAllowlist: modelAllowlist(model),
+		Assignment: &activities.TurnAssignment{
+			CLI:                firstNonEmpty(state.AuthorCLI, "codex"),
+			Model:              model,
+			BaseSHA:            state.BaseSHA,
+			SessionID:          state.LastSessionID,
+			Resume:             state.LastSessionTurnID != "" && state.LastSessionID != "",
+			MaxLifetimeSeconds: maxTurnSec,
+		},
+	}, func() error {
+		applyCtx := workflow.WithActivityOptions(ctx, applyAO)
+		return workflow.ExecuteActivity(applyCtx, authorActs.StageAuthorInputs, author.StageAuthorInputsInput{
+			WorkItemKey:          workItemKey,
+			TurnID:               turnID,
+			IssueID:              state.IssueID,
+			IssueKey:             state.IssueKey,
+			FeatureKey:           state.FeatureKey,
+			Repository:           state.Repository,
+			BaseRef:              state.BaseRef,
+			BaseSHA:              state.BaseSHA,
+			Branch:               state.Branch,
+			PRNumber:             state.PRNumber,
+			PriorAuthorTurnID:    state.LastAuthorTurnID,
+			PriorSessionTurnID:   state.LastSessionTurnID,
+			PriorSessionBlobKey:  state.LastSessionBlobKey,
+			FeedbackSummary:      state.FeedbackSummary,
+			SteerInstructions:    state.PendingSteerNotes,
+			BlockingFindingNotes: blockingNotes,
+			RebaseRequired:       state.RebaseRequired,
+		}).Get(ctx, nil)
+	})
+}
+
+func modelAllowlist(model string) []string {
+	if model == "" {
+		return nil
+	}
+	return []string{model}
+}
+
+// executeActorTurn runs one actor for one turn: it reserves the grant, stages
+// the inputs, starts the actor and waits for its commit. It always revokes the
+// grant and deletes the actor, also after a cancel of ctx.
+func executeActorTurn(
+	ctx workflow.Context,
+	runnerActs *activities.RunnerActivities,
+	grant activities.ReserveGrantInput,
+	stage func() error,
 ) (res activities.AwaitTurnCommitResult, retErr error) {
 	shortAO := workflow.ActivityOptions{
 		StartToCloseTimeout: 30 * time.Second,
@@ -1307,46 +1409,13 @@ func executeAuthorTurn(
 	}
 	shortCtx := workflow.WithActivityOptions(ctx, shortAO)
 
-	atespace := firstNonEmpty(state.AuthorAtespace, "factory-r-homelab")
-	template := firstNonEmpty(state.AuthorTemplate, "coder-v2-r12")
-	pool := firstNonEmpty(state.AuthorPool, "coder-v2")
-	cli := firstNonEmpty(state.AuthorCLI, "codex")
-	model := state.AuthorModel
-	actorName := activities.DeterministicActorName(turnID, state.TurnSequence)
-	maxTurnSec := state.MaxTurnSeconds
-	if maxTurnSec <= 0 {
-		maxTurnSec = int(defaultWorkItemMaxTurnDuration / time.Second)
-	}
-	if maxTurnSec > 3600 {
-		maxTurnSec = 3600
-	}
+	turnID, atespace := grant.TurnID, grant.Atespace
+	grant.ActorName = activities.DeterministicActorName(turnID, grant.Generation)
+	grant.Assignment.MaxLifetimeSeconds = min(grant.Assignment.MaxLifetimeSeconds, 3600)
+	maxWait := time.Duration(grant.Assignment.MaxLifetimeSeconds) * time.Second
 
-	var modelAllowlist []string
-	if model != "" {
-		modelAllowlist = []string{model}
-	}
 	var reserved activities.ReserveGrantResult
-	if err := workflow.ExecuteActivity(shortCtx, runnerActs.ReserveGrant, activities.ReserveGrantInput{
-		TurnID:         turnID,
-		WorkflowID:     workItemKey,
-		TurnSeq:        state.TurnSequence,
-		Generation:     state.TurnSequence,
-		Atespace:       atespace,
-		ActorTemplate:  template,
-		ActorName:      actorName,
-		Pool:           pool,
-		PoolName:       pool,
-		Role:           "coder",
-		ModelAllowlist: modelAllowlist,
-		Assignment: &activities.TurnAssignment{
-			CLI:                cli,
-			Model:              model,
-			BaseSHA:            state.BaseSHA,
-			SessionID:          state.LastSessionID,
-			Resume:             state.LastSessionTurnID != "" && state.LastSessionID != "",
-			MaxLifetimeSeconds: maxTurnSec,
-		},
-	}).Get(ctx, &reserved); err != nil {
+	if err := workflow.ExecuteActivity(shortCtx, runnerActs.ReserveGrant, grant).Get(ctx, &reserved); err != nil {
 		return activities.AwaitTurnCommitResult{}, err
 	}
 
@@ -1376,25 +1445,7 @@ func executeAuthorTurn(
 		}
 	}()
 
-	applyCtx := workflow.WithActivityOptions(ctx, applyAO)
-	if err := workflow.ExecuteActivity(applyCtx, authorActs.StageAuthorInputs, author.StageAuthorInputsInput{
-		WorkItemKey:          workItemKey,
-		TurnID:               turnID,
-		IssueID:              state.IssueID,
-		IssueKey:             state.IssueKey,
-		Repository:           state.Repository,
-		BaseRef:              state.BaseRef,
-		BaseSHA:              state.BaseSHA,
-		Branch:               state.Branch,
-		PRNumber:             state.PRNumber,
-		PriorAuthorTurnID:    state.LastAuthorTurnID,
-		PriorSessionTurnID:   state.LastSessionTurnID,
-		PriorSessionBlobKey:  state.LastSessionBlobKey,
-		FeedbackSummary:      state.FeedbackSummary,
-		SteerInstructions:    state.PendingSteerNotes,
-		BlockingFindingNotes: blockingNotes,
-		RebaseRequired:       state.RebaseRequired,
-	}).Get(ctx, nil); err != nil {
+	if err := stage(); err != nil {
 		return activities.AwaitTurnCommitResult{}, err
 	}
 
@@ -1402,7 +1453,7 @@ func executeAuthorTurn(
 	var created activities.CreateActorResult
 	if err := workflow.ExecuteActivity(shortCtx, runnerActs.CreateActor, activities.CreateActorInput{
 		Atespace:      atespace,
-		ActorTemplate: template,
+		ActorTemplate: grant.ActorTemplate,
 		ActorName:     reserved.ActorName,
 	}).Get(ctx, &created); err != nil {
 		return activities.AwaitTurnCommitResult{}, err
@@ -1442,13 +1493,6 @@ func executeAuthorTurn(
 		return activities.AwaitTurnCommitResult{}, err
 	}
 
-	maxWait := defaultWorkItemMaxTurnDuration
-	if state.MaxTurnSeconds > 0 {
-		maxWait = time.Duration(state.MaxTurnSeconds) * time.Second
-	}
-	if maxWait > time.Hour {
-		maxWait = time.Hour
-	}
 	commitCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		ScheduleToCloseTimeout: maxWait,
 		StartToCloseTimeout:    maxWait,

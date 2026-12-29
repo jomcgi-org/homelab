@@ -1,0 +1,597 @@
+package workflows_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author/featuretest"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
+)
+
+const (
+	featID    = 100
+	featKey   = "HOME-100"
+	featPath  = featuretest.Pool + "/feature=" + featKey
+	featUnit  = 1_000_000 // $1
+	poolUnits = 100 * featUnit
+	factoryID = "factory/homelab/HOME"
+)
+
+// featureWorld is what FeatureWorkflow meets outside a run. The real
+// author-apply activities run against an itsaplan API, a budget ledger and
+// factory-artifacts in memory. brain is the model of the orchestrator, and work
+// is what the coders do.
+type featureWorld struct {
+	*world
+	tracker   *featuretest.Tracker
+	meter     *featuretest.Meter
+	artifacts *featuretest.Artifacts
+
+	brain func(purpose, prompt string) string
+	work  func(child author.WorkItemStart, nth int)
+	mocks func() // sets the mocks of the environment before the run
+
+	purposes []string
+	open     map[string]author.WorkItemStart
+	starts   map[string]int
+	stopped  []string
+	order    []string // "start HOME-N" and "end HOME-N"
+	most     int      // the most runs that were open at one time
+}
+
+type featureRunner struct {
+	worldRunner
+	f *featureWorld
+}
+
+var turnPurpose = regexp.MustCompile(`(?m)^## Task \((\w+)\)$`)
+
+func (r *featureRunner) AwaitTurnCommit(ctx context.Context, in activities.AwaitTurnCommitInput) (activities.AwaitTurnCommitResult, error) {
+	res, err := r.worldRunner.AwaitTurnCommit(ctx, in)
+	if err != nil {
+		return res, err
+	}
+	prompt := string(r.f.artifacts.Inputs[in.TurnID+"/prompt.md"])
+	purpose := turnPurpose.FindStringSubmatch(prompt)[1]
+	r.f.purposes = append(r.f.purposes, purpose)
+	res.ManifestSHA256 = r.f.artifacts.Commit(in.TurnID, author.OrchestratorRole,
+		fmt.Sprintf(`{"schema": %q, "feature_key": %q, "summary": "s", "intents": [%s]}`, author.OrchestratorIntentsSchema, featKey, r.f.brain(purpose, prompt)))
+	return res, nil
+}
+
+func newFeatureWorld(t *testing.T) *featureWorld {
+	f := &featureWorld{
+		world: newWorld(t), meter: featuretest.NewMeter(poolUnits), artifacts: featuretest.NewArtifacts(),
+		open: map[string]author.WorkItemStart{}, starts: map[string]int{},
+		tracker: featuretest.NewTracker(t, featuretest.Issue{ID: featID, Title: "A feature", Description: "Do it.\n\n## Done when\n\n- It works.\n"}),
+	}
+	f.commit = func(string) error { return nil }
+	f.begin = func(in activities.ReserveGrantInput) {
+		if in.Role != author.OrchestratorRole || !in.Assignment.Interactive {
+			f.broken("the grant of %s has the role %q (interactive: %t)", in.TurnID, in.Role, in.Assignment.Interactive)
+		}
+	}
+	f.runner = &featureRunner{worldRunner{f.world}, f}
+	f.brain = func(purpose, prompt string) string {
+		switch purpose {
+		case author.PurposePlan:
+			return planOf("a", "b", "c>a")
+		case author.PurposeVerify:
+			return accept(prompt)
+		}
+		t.Errorf("a %s turn was not expected", purpose)
+		return ""
+	}
+	f.work = func(child author.WorkItemStart, _ int) { f.after(10*time.Minute, func() { f.merge(child) }) }
+	return f
+}
+
+// planOf is a sync_subtasks intent. "c>a" is the subtask c, blocked by a.
+func planOf(subtasks ...string) string {
+	var out []string
+	for _, s := range subtasks {
+		slug, blocker, _ := strings.Cut(s, ">")
+		blocked := "[]"
+		if blocker != "" {
+			blocked = fmt.Sprintf("[%q]", blocker)
+		}
+		out = append(out, fmt.Sprintf(`{"slug": %q, "title": "Subtask %s", "description": "d", "areas": ["projects/%s"], "blocked_by": %s}`, slug, slug, slug, blocked))
+	}
+	return `{"kind": "sync_subtasks", "subtasks": [` + strings.Join(out, ",") + `]}`
+}
+
+var doneWhenDigest = regexp.MustCompile(`"done_when_digest": "([0-9a-f]+)"`)
+
+func accept(prompt string) string {
+	return fmt.Sprintf(`{"kind": "close_feature", "summary": "It works.", "done_when_digest": %q, "report": [{"item": 1, "verdict": "pass", "evidence": "a test"}]}`,
+		doneWhenDigest.FindStringSubmatch(prompt)[1])
+}
+
+const askJoe = `{"kind": "request_human_choice", "question": "Which one?", "options": [
+	{"label": "First", "detail": "d", "recommended": true}, {"label": "Second", "detail": "d"}]}`
+
+// --- author.WorkItemRunner. --------------------------------------------------
+
+func (f *featureWorld) StartWorkItem(_ context.Context, in author.WorkItemStart) (bool, error) {
+	if run, ok := f.open[in.IssueKey]; ok {
+		return run.BudgetRunID == in.BudgetRunID, nil
+	}
+	f.open[in.IssueKey] = in
+	f.starts[in.IssueKey]++
+	f.order = append(f.order, "start "+in.IssueKey)
+	f.most = max(f.most, len(f.open))
+	f.note("coder: start %s", in.IssueKey)
+	f.work(in, f.starts[in.IssueKey])
+	return true, nil
+}
+
+func (f *featureWorld) StopWorkItem(_ context.Context, _, _, issueKey, _, _ string) error {
+	f.stopped = append(f.stopped, issueKey)
+	delete(f.open, issueKey)
+	return nil
+}
+
+func (f *featureWorld) WorkItemRunning(_ context.Context, _, _, issueKey string) (bool, error) {
+	_, ok := f.open[issueKey]
+	return ok, nil
+}
+
+func (f *featureWorld) childPath(key string) string { return featPath + "/wi=" + key }
+
+func (f *featureWorld) tell(child author.WorkItemStart, kind, reason string) {
+	f.env.SignalWorkflow(workflows.SignalFeatureChildEvent, workflows.FeatureChildEvent{
+		IssueKey: child.IssueKey, BudgetRunID: child.BudgetRunID, Kind: kind, Reason: reason,
+	})
+}
+
+// ends ends the run of a sub-issue, which spent $2.
+func (f *featureWorld) endsRun(child author.WorkItemStart, kind, reason string) {
+	if _, ok := f.open[child.IssueKey]; !ok {
+		return
+	}
+	delete(f.open, child.IssueKey)
+	f.order = append(f.order, "end "+child.IssueKey)
+	if child.BudgetEnabled {
+		f.meter.Spend(f.childPath(child.IssueKey), 2*featUnit)
+	}
+	f.tell(child, kind, reason)
+}
+
+func (f *featureWorld) merge(child author.WorkItemStart) {
+	if _, ok := f.open[child.IssueKey]; ok {
+		f.tracker.Edit(child.IssueID, func(i *featuretest.Issue) { i.Column = featuretest.Done })
+	}
+	f.endsRun(child, workflows.FeatureChildMerged, "")
+}
+
+// --- The run. ----------------------------------------------------------------
+
+func featureInput() workflows.FeatureInput {
+	return workflows.FeatureInput{
+		Binding: "homelab", Project: "HOME", IssueKey: featKey, IssueID: featID, BudgetEnabled: true, AllowedOperators: []string{"jomcgi"},
+	}
+}
+
+func (f *featureWorld) start(in workflows.FeatureInput) error {
+	env := f.newEnv(func(string, int) {})
+	env.RegisterWorkflow(workflows.FeatureWorkflow)
+	env.RegisterActivity(&author.AuthorApplyActivities{
+		Meter: f.meter, Artifacts: f.artifacts, WorkItems: f, Tracker: &author.ItsaplanClient{BaseURL: f.tracker.URL, APIKey: "key"},
+	})
+	if f.mocks != nil {
+		f.mocks()
+	}
+	return f.runs(workflows.FeatureWorkflow, in)
+}
+
+// finish plays the feature to its end, and checks what each end must leave: no
+// open sub-issue, no actor, and no free unit outside the pool.
+func (f *featureWorld) finish(t *testing.T, in workflows.FeatureInput, state string) workflows.FeatureResult {
+	t.Helper()
+	defer f.check(t)
+	if err := f.start(in); err != nil {
+		t.Fatalf("the feature failed: %v\n%s", err, strings.Join(f.trace, "\n"))
+	}
+	var res workflows.FeatureResult
+	if err := f.env.GetWorkflowResult(&res); err != nil || res.State != state {
+		t.Fatalf("result = %+v, %v, want %s\n%s", res, err, state, strings.Join(f.trace, "\n"))
+	}
+	if len(f.open) != 0 || len(f.actors) != 0 {
+		t.Errorf("open runs = %v, actors = %v", f.open, f.actors)
+	}
+	if _, _, allocated, free := f.meter.Balance(featPath); allocated != f.spent() || free != 0 {
+		t.Errorf("the feature still has %d allocated and %d free units", allocated, free)
+	}
+	if _, _, _, free := f.meter.Balance(featuretest.Pool); free != poolUnits-f.spent() {
+		t.Errorf("the pool has %d free units, and the sub-issues used %d", free, f.spent())
+	}
+	return res
+}
+
+func (f *featureWorld) spent() uint64 {
+	total := uint64(0)
+	for _, c := range f.tracker.Children(featID) {
+		_, used, _, _ := f.meter.Balance(f.childPath(c.Key()))
+		total += used
+	}
+	return total
+}
+
+func (f *featureWorld) status() workflows.FeatureStatus {
+	var out workflows.FeatureStatus
+	value, err := f.env.QueryWorkflow(workflows.QueryFeatureStatus)
+	if err == nil {
+		err = value.Get(&out)
+	}
+	if err != nil {
+		f.broken("feature-status: %v", err)
+	}
+	return out
+}
+
+// at runs step outside the lock of the world, because an update and a query
+// need the main loop.
+func (f *featureWorld) at(d time.Duration, step func()) {
+	f.env.RegisterDelayedCallback(step, d+500*time.Millisecond)
+}
+
+type updateAnswer struct {
+	refused error
+	ack     any
+	err     error
+}
+
+func (u *updateAnswer) Accept()                 {}
+func (u *updateAnswer) Reject(err error)        { u.refused = err }
+func (u *updateAnswer) Complete(v any, e error) { u.ack, u.err = v, e }
+
+func (f *featureWorld) update(name, id string, in any) *updateAnswer {
+	u := &updateAnswer{}
+	f.env.UpdateWorkflow(name, id, u, in)
+	return u
+}
+
+// --- The tests. --------------------------------------------------------------
+
+func TestFeaturePlansDispatchesVerifiesAndCloses(t *testing.T) {
+	f := newFeatureWorld(t)
+	res := f.finish(t, featureInput(), workflows.FeatureDone)
+	if res.ChildrenDone != 3 || !slices.Equal(f.purposes, []string{"plan", "verify"}) {
+		t.Fatalf("result = %+v, turns = %v", res, f.purposes)
+	}
+	// a and b run at the same time, and c waits for a.
+	if !slices.Equal(f.order[:2], []string{"start HOME-101", "start HOME-102"}) || f.most != 2 ||
+		slices.Index(f.order, "start HOME-103") < slices.Index(f.order, "end HOME-101") {
+		t.Fatalf("order = %v", f.order)
+	}
+	if issue := f.tracker.Get(featID); issue.Column != featuretest.Done || len(issue.Comments) != 1 {
+		t.Fatalf("feature = %+v", issue)
+	}
+}
+
+func TestFeatureAdoptsItsSubIssues(t *testing.T) {
+	f := newFeatureWorld(t)
+	done := f.tracker.Add(featuretest.Issue{Title: "Already done", Parent: featID, Column: featuretest.Done})
+	todo := f.tracker.Add(featuretest.Issue{Title: "Still to do", Parent: featID})
+	f.finish(t, featureInput(), workflows.FeatureDone)
+	if n := len(f.tracker.Children(featID)); n != 2 || !slices.Equal(f.purposes, []string{"verify"}) {
+		t.Fatalf("%d sub-issues, turns = %v", n, f.purposes)
+	}
+	if f.starts[done.Key()] != 0 || f.starts[todo.Key()] != 1 {
+		t.Fatalf("starts = %v", f.starts)
+	}
+}
+
+func TestFeatureRunsOverlappingAreasOneAtATime(t *testing.T) {
+	f := newFeatureWorld(t)
+	f.tracker.Add(featuretest.Issue{Title: "One", Parent: featID, Description: "area:projects/x"})
+	f.tracker.Add(featuretest.Issue{Title: "Two", Parent: featID, Description: "area:projects/x/y"})
+	f.finish(t, featureInput(), workflows.FeatureDone)
+	if f.most != 1 {
+		t.Fatalf("order = %v", f.order)
+	}
+}
+
+func TestFeatureWaitsForTheChoiceBeforeItSpends(t *testing.T) {
+	f := newFeatureWorld(t)
+	plan := f.brain
+	f.brain = func(purpose, prompt string) string {
+		if purpose == author.PurposePlan && !strings.Contains(prompt, "Choice: Second") {
+			return askJoe
+		}
+		return plan(purpose, prompt)
+	}
+	var stranger *updateAnswer
+	f.onStart = func(name string, nth, attempt int) {
+		if name != "RequestFeatureChoice" || nth != 1 || attempt != 1 {
+			return
+		}
+		f.at(3*time.Hour, func() {
+			if s := f.status(); s.State != workflows.FeatureAwaitChoice || len(f.starts) != 0 {
+				f.broken("state = %+v, starts = %v", s, f.starts)
+			}
+			if issue := f.tracker.Get(featID); issue.Assignee != featuretest.Joe || len(issue.Labels) != 1 {
+				f.broken("feature = %+v", issue)
+			}
+			decide := workflows.FeatureDecideUpdate{Operator: "mallory", IdempotencyKey: "k1", Decision: "approve", Choice: "Second"}
+			stranger = f.update(workflows.UpdateFeatureDecide, "u1", decide)
+			decide.Operator = "jomcgi"
+			f.update(workflows.UpdateFeatureDecide, "u2", decide)
+			f.update(workflows.UpdateFeatureDecide, "u3", decide) // the same key
+		})
+		f.at(3*time.Hour+time.Second, func() {
+			if stranger.refused == nil {
+				f.broken("a stranger decided")
+			}
+			if s := f.status(); s.Revision != 1 {
+				f.broken("revision = %d after one decision and its replay", s.Revision)
+			}
+		})
+	}
+	f.finish(t, featureInput(), workflows.FeatureDone)
+	if !slices.Equal(f.purposes, []string{"plan", "plan", "verify"}) {
+		t.Fatalf("turns = %v", f.purposes)
+	}
+	if issue := f.tracker.Get(featID); issue.Assignee != "" || len(issue.Labels) != 0 {
+		t.Fatalf("feature = %+v", issue)
+	}
+}
+
+func transfer(key string, units int) string {
+	return fmt.Sprintf(`{"kind": "transfer_budget", "issue_key": %q, "amount_units": %s, "reason": "a large migration"}`, key, strconv.Itoa(units))
+}
+
+func TestFeatureTopsUpAChildAndEscalatesAboveTheCap(t *testing.T) {
+	f := newFeatureWorld(t)
+	child := f.tracker.Add(featuretest.Issue{Title: "Large", Parent: featID})
+	var run author.WorkItemStart
+	f.work = func(c author.WorkItemStart, _ int) {
+		run = c
+		f.after(time.Minute, func() { f.tell(c, workflows.FeatureChildBudget, "") })
+	}
+	coordinations := 0
+	plan := f.brain
+	f.brain = func(purpose, prompt string) string {
+		if purpose != author.PurposeCoordinate {
+			return plan(purpose, prompt)
+		}
+		coordinations++
+		switch coordinations {
+		case 1:
+			f.after(time.Hour, func() {
+				if funded, _, _, _ := f.meter.Balance(f.childPath(child.Key())); funded != 15*featUnit {
+					f.broken("the child has %d units after its top-up", funded)
+				}
+				f.tell(run, workflows.FeatureChildBudget, "")
+			})
+			return transfer(child.Key(), 5*featUnit)
+		case 2:
+			return transfer(child.Key(), 6*featUnit) // $21 of the $20
+		}
+		if !strings.Contains(prompt, "granted 6000000 units") {
+			f.broken("the turn after the grant does not know it")
+		}
+		f.after(time.Minute, func() { f.merge(run) })
+		return fmt.Sprintf(`{"kind": "start_work_item", "issue_key": %q}`, child.Key())
+	}
+	in := featureInput()
+	in.FactoryWorkflowID = factoryID
+	var asked workflows.FeatureEscalation
+	f.mocks = func() {
+		f.env.OnSignalExternalWorkflow(mock.Anything, factoryID, "", workflows.SignalFeatureEscalation, mock.Anything).Return(
+			func(_, _, _, _ string, arg any) error {
+				asked = arg.(workflows.FeatureEscalation)
+				f.at(time.Hour, func() {
+					if s := f.status(); s.State != workflows.FeatureAwaitChoice || s.Escalation == nil {
+						f.broken("status = %+v", s)
+					}
+					if funded, _, _, _ := f.meter.Balance(f.childPath(child.Key())); funded != 15*featUnit {
+						f.broken("the refused top-up moved units: the child has %d", funded)
+					}
+					f.env.SignalWorkflow(workflows.SignalFeatureBudgetGranted, workflows.FeatureBudgetGrant{RequestKey: asked.RequestKey, AmountUnits: 6 * featUnit})
+				})
+				return nil
+			})
+	}
+	f.finish(t, in, workflows.FeatureDone)
+	if asked.Kind != workflows.EscalateChildCap || asked.IssueKey != child.Key() || asked.AmountUnits != 6*featUnit {
+		t.Fatalf("escalation = %+v", asked)
+	}
+	if len(f.tracker.Get(featID).Labels) != 0 || f.started["RequestFeatureChoice"] != 0 {
+		t.Fatal("a person got a question that the factory orchestrator answers")
+	}
+}
+
+func TestFeatureAsksAPersonWithoutAFactoryOrchestrator(t *testing.T) {
+	f := newFeatureWorld(t)
+	f.tracker.Add(featuretest.Issue{Title: "Child", Parent: featID})
+	in := featureInput()
+	in.BudgetUnits = 5 * featUnit // less than one child needs
+	f.onStart = func(name string, nth, attempt int) {
+		if name == "RequestFeatureChoice" && nth == 1 && attempt == 1 {
+			f.at(time.Hour, func() {
+				f.update(workflows.UpdateFeatureDecide, "u", workflows.FeatureDecideUpdate{Operator: "jomcgi", IdempotencyKey: "k", Decision: "stop"})
+			})
+		}
+	}
+	f.finish(t, in, workflows.FeatureStopped)
+	if issue := f.tracker.Get(featID); len(f.starts) != 0 || len(issue.Comments) != 1 || !strings.Contains(issue.Comments[0], "## Choices") {
+		t.Fatalf("starts = %v, feature = %+v", f.starts, issue)
+	}
+}
+
+func TestFeatureStartsAFailedChildAgainInsideItsCap(t *testing.T) {
+	f := newFeatureWorld(t)
+	child := f.tracker.Add(featuretest.Issue{Title: "Flaky", Parent: featID})
+	f.work = func(c author.WorkItemStart, nth int) {
+		f.after(time.Minute, func() {
+			if nth < 3 {
+				f.endsRun(c, workflows.FeatureChildFailed, "the tests failed")
+			} else {
+				f.merge(c)
+			}
+		})
+	}
+	plan := f.brain
+	f.brain = func(purpose, prompt string) string {
+		if purpose != author.PurposeCoordinate {
+			return plan(purpose, prompt)
+		}
+		if !strings.Contains(prompt, "the tests failed") {
+			f.broken("the turn does not have the reason")
+		}
+		return fmt.Sprintf(`{"kind": "start_work_item", "issue_key": %q}`, child.Key())
+	}
+	f.finish(t, featureInput(), workflows.FeatureDone)
+	if f.starts[child.Key()] != 3 || f.spent() != 6*featUnit {
+		t.Fatalf("starts = %v, spent = %d", f.starts, f.spent())
+	}
+}
+
+func TestFeatureDoesNotCloseWithoutItsReport(t *testing.T) {
+	f := newFeatureWorld(t)
+	f.tracker.Add(featuretest.Issue{Title: "Child", Parent: featID})
+	verifies := 0
+	f.brain = func(purpose, prompt string) string {
+		if purpose != author.PurposeVerify {
+			t.Errorf("a %s turn was not expected", purpose)
+		}
+		verifies++
+		switch verifies {
+		case 1: // no evidence
+			return strings.Replace(accept(prompt), "a test", "", 1)
+		case 2: // a gap
+			if !strings.Contains(prompt, "has no evidence") {
+				f.broken("the turn does not have the refusal")
+			}
+			return planOf("gap")
+		}
+		if f.tracker.Get(featID).Column == featuretest.Done {
+			f.broken("the feature is Done before its acceptance")
+		}
+		return accept(prompt)
+	}
+	f.finish(t, featureInput(), workflows.FeatureDone)
+	if n := len(f.tracker.Children(featID)); n != 2 || verifies != 3 {
+		t.Fatalf("%d sub-issues after %d checks", n, verifies)
+	}
+}
+
+func TestFeatureStopEndsTheChildrenAndReturnsTheBudget(t *testing.T) {
+	stop := workflows.FeatureStopSignal{StopGeneration: 4, RequestedBy: "jomcgi", Reason: "wrong goal"}
+	t.Run("while the sub-issues run", func(t *testing.T) {
+		f := newFeatureWorld(t)
+		f.work = func(c author.WorkItemStart, _ int) {
+			if c.IssueKey == "HOME-102" {
+				f.after(time.Minute, func() { f.env.SignalWorkflow(workflows.SignalFeatureStop, stop) })
+			}
+		}
+		res := f.finish(t, featureInput(), workflows.FeatureStopped)
+		if !slices.Equal(f.stopped, []string{"HOME-101", "HOME-102"}) || res.StopGeneration != 4 || res.Reason != "wrong goal" {
+			t.Fatalf("stopped = %v, result = %+v", f.stopped, res)
+		}
+		if f.tracker.Get(featID).Column != featuretest.Todo {
+			t.Fatal("a stop moved the feature")
+		}
+	})
+	t.Run("while the start of a sub-issue loses its reply", func(t *testing.T) {
+		f := newFeatureWorld(t)
+		f.work = func(c author.WorkItemStart, _ int) {
+			f.env.SignalWorkflow(workflows.SignalFeatureStop, stop)
+		}
+		f.finish(t, featureInput(), workflows.FeatureStopped)
+		if len(f.stopped) == 0 {
+			t.Fatal("the run stayed open")
+		}
+	})
+	t.Run("before the first step", func(t *testing.T) {
+		f := newFeatureWorld(t)
+		f.onStart = func(name string, _, _ int) {
+			if name == "AllocateFeatureBudget" {
+				f.env.SignalWorkflow(workflows.SignalFeatureStop, stop)
+			}
+		}
+		f.finish(t, featureInput(), workflows.FeatureStopped)
+		if len(f.purposes) != 0 || len(f.starts) != 0 {
+			t.Fatalf("turns = %v, starts = %v", f.purposes, f.starts)
+		}
+	})
+}
+
+func TestFeatureContinuesAsNewWithItsEnvelope(t *testing.T) {
+	f := newFeatureWorld(t)
+	f.work = func(author.WorkItemStart, int) {
+		f.after(time.Minute, func() { f.env.SetCurrentHistoryLength(1 << 20) })
+	}
+	err := f.start(featureInput())
+	if !workflow.IsContinueAsNewError(err) {
+		t.Fatalf("error = %v", err)
+	}
+	if funded, _, _, _ := f.meter.Balance(featPath); funded != 30*featUnit || len(f.open) != 2 || f.started["ReclaimFeatureBudget"] != 0 {
+		t.Fatalf("funded = %d, open = %v", funded, f.open)
+	}
+
+	// The next run knows its sub-issues and its envelope, and ends the feature.
+	var next *workflow.ContinueAsNewError
+	var in workflows.FeatureInput
+	if !errors.As(err, &next) {
+		t.Fatal(err)
+	}
+	if err := converter.GetDefaultDataConverter().FromPayloads(next.Input, &in); err != nil {
+		t.Fatal(err)
+	}
+	f.work = func(child author.WorkItemStart, _ int) { f.after(time.Minute, func() { f.merge(child) }) }
+	f.mocks = func() {
+		for _, child := range f.open {
+			f.after(time.Minute, func() { f.merge(child) })
+		}
+	}
+	f.finish(t, in, workflows.FeatureDone)
+	if f.started["AllocateFeatureBudget"] != 1 || f.starts["HOME-101"] != 1 {
+		t.Fatalf("starts = %v", f.starts)
+	}
+}
+
+// The run of a sub-issue uses the envelope that its feature opened, and tells
+// the feature how it ended. A feature that is gone does not fail the run.
+func TestWorkItemOfAFeatureReportsItsEnd(t *testing.T) {
+	const parent = "feature/homelab/HOME/HOME-100"
+	for state, kind := range map[string]string{"merged": workflows.FeatureChildMerged, "closed": workflows.FeatureChildFailed} {
+		for _, lost := range []error{nil, errors.New("no such workflow")} {
+			t.Run(fmt.Sprintf("%s/%v", state, lost), func(t *testing.T) {
+				env, _, acts := newGuardedWorkItemEnv(t)
+				env.OnActivity(acts.CheckDeliveryStatus, mock.Anything, mock.Anything).
+					Return(author.CheckDeliveryStatusResult{State: state, Merged: state == "merged"}, nil).Once()
+				env.OnActivity(acts.RecordTrackerReceipt, mock.Anything, mock.Anything).Return(author.RecordTrackerReceiptResult{}, nil).Maybe()
+				env.OnActivity(acts.ReclaimWorkItemBudget, mock.Anything, author.WorkItemBudget{
+					IssueKey: "HOME-101", RunID: "run-1", FeatureKey: featKey,
+				}).Return(nil).Once()
+				env.OnSignalExternalWorkflow(mock.Anything, parent, "", workflows.SignalFeatureChildEvent, mock.MatchedBy(func(e workflows.FeatureChildEvent) bool {
+					return e.IssueKey == "HOME-101" && e.BudgetRunID == "run-1" && e.Kind == kind && e.PRNumber == 1
+				})).Return(lost).Once()
+				env.ExecuteWorkflow(workflows.WorkItemWorkflow, workflows.WorkItemInput{
+					Binding: "homelab", Project: "HOME", IssueKey: "HOME-101", AwaitingDelivery: true, PRNumber: 1,
+					BudgetEnabled: true, BudgetRunID: "run-1", FeatureKey: featKey, FeatureWorkflowID: parent,
+				})
+				if err := env.GetWorkflowError(); err != nil {
+					t.Fatal(err)
+				}
+				env.AssertActivityNotCalled(t, "AllocateWorkItemBudget", mock.Anything, mock.Anything)
+				env.AssertExpectations(t)
+			})
+		}
+	}
+}

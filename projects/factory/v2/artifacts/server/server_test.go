@@ -687,3 +687,66 @@ func TestIntsecModeRefusesOTLPAndIsolatesAtespace(t *testing.T) {
 		t.Fatalf("relayed body not valid JSON: %v", err)
 	}
 }
+
+func TestActorReadsOnlyBlobsOfItsOwnTurn(t *testing.T) {
+	h := newHarness(t, ModeStandard, "", nil)
+	token := map[string]string{}
+	for _, id := range []string{"turn-a", "turn-b"} {
+		reserve := []byte(`{"turn_id":"` + id + `","workflow_id":"wi/homelab/HOME/` + id + `","turn_seq":1,
+			"atespace":"factory-r-homelab","pool_namespace":"factory-r-homelab","pool_name":"coder-v2",
+			"actor_name":"coder-` + id + `","generation":1,"role":"coder","output_prefix":"v2/runs/` + id + `",
+			"max_concurrency":1,"ttl_seconds":3600}`)
+		if rec := h.do(t, http.MethodPost, "/internal/v1/grants/reserve", "runner-tok", reserve, nil); rec.Code != http.StatusCreated {
+			t.Fatalf("reserve %s = %d %s", id, rec.Code, rec.Body.String())
+		}
+		if rec := h.do(t, http.MethodPost, "/internal/v1/grants/"+id+"/activate", "runner-tok", []byte(`{"actor_uid":"uid-`+id+`"}`), nil); rec.Code != http.StatusOK {
+			t.Fatalf("activate %s = %d %s", id, rec.Code, rec.Body.String())
+		}
+		token[id] = h.actorToken(t, "factory-r-homelab", "coder-"+id, "uid-"+id)
+		blob := []byte("blob of " + id)
+		if rec := h.do(t, http.MethodPut, "/v1/blobs/session/cli_state.jsonl.gz", token[id], blob, map[string]string{"X-Content-SHA256": shaHex(blob)}); rec.Code != http.StatusCreated {
+			t.Fatalf("put %s = %d %s", id, rec.Code, rec.Body.String())
+		}
+	}
+	get := func(turn, name, tok string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := h.do(t, http.MethodGet, "/v1/turns/"+turn+"/blobs/"+name, tok, nil, nil)
+		if rec.Code != want {
+			t.Fatalf("GET %s of %s = %d %s, want %d", name, turn, rec.Code, rec.Body.String(), want)
+		}
+		return rec
+	}
+	const name = "session/cli_state.jsonl.gz"
+	own := func() {
+		t.Helper()
+		rec := get("turn-a", name, token["turn-a"], http.StatusOK)
+		if rec.Body.String() != "blob of turn-a" || rec.Header().Get("X-Content-SHA256") != shaHex([]byte("blob of turn-a")) {
+			t.Fatalf("own blob = %q, headers %v", rec.Body.String(), rec.Header())
+		}
+	}
+	own()
+	get("turn-a", "missing.json", token["turn-a"], http.StatusNotFound)
+
+	// Another turn is forbidden, and the answer does not tell if it exists.
+	other := get("turn-b", name, token["turn-a"], http.StatusForbidden)
+	absent := get("turn-none", name, token["turn-a"], http.StatusForbidden)
+	if other.Body.String() != absent.Body.String() {
+		t.Fatalf("answers differ: %q and %q", other.Body.String(), absent.Body.String())
+	}
+	get("turn-a", name, "", http.StatusUnauthorized)
+	get("turn-a", name, "runner-tok", http.StatusUnauthorized)
+
+	// The actor can read its blobs after its commit, but not after a revoke.
+	manifest := []byte(`{"turn_id":"turn-a","blobs":[{"name":"` + name + `","sha256":"` + shaHex([]byte("blob of turn-a")) + `","size_bytes":14}]}`)
+	if rec := h.do(t, http.MethodPost, "/v1/commit", token["turn-a"], manifest, nil); rec.Code != http.StatusOK {
+		t.Fatalf("commit = %d %s", rec.Code, rec.Body.String())
+	}
+	own()
+	if rec := get("turn-a", "manifest.json", token["turn-a"], http.StatusOK); !bytes.Equal(rec.Body.Bytes(), manifest) {
+		t.Fatalf("manifest = %q", rec.Body.String())
+	}
+	if rec := h.do(t, http.MethodPost, "/internal/v1/grants/turn-b/revoke", "runner-tok", []byte(`{"reason":"test"}`), nil); rec.Code != http.StatusOK {
+		t.Fatalf("revoke = %d %s", rec.Code, rec.Body.String())
+	}
+	get("turn-b", name, token["turn-b"], http.StatusForbidden)
+}

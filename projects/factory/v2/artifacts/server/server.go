@@ -187,6 +187,7 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("POST /v1/progress", s.handleActorProgress)
 	s.mux.HandleFunc("POST /v1/events", s.handleActorEvents)
 	s.mux.HandleFunc("PUT /v1/blobs/{name...}", s.handleActorPutBlob)
+	s.mux.HandleFunc("GET /v1/turns/{turn_id}/blobs/{name...}", s.handleActorGetBlob)
 	s.mux.HandleFunc("POST /v1/commit", s.handleActorCommit)
 
 	// Allowlisted OTLP relay: strictly standard mode only.
@@ -684,7 +685,28 @@ func (s *Server) handleInternalPutBlob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInternalGetBlob(w http.ResponseWriter, r *http.Request) {
-	turnID := r.PathValue("turn_id")
+	s.serveBlob(w, r, r.PathValue("turn_id"))
+}
+
+// handleActorGetBlob returns a blob of the actor's own turn, also after its
+// commit, so that the actor can verify what it uploaded. The grant selects the
+// turn. The path must name the same turn.
+func (s *Server) handleActorGetBlob(w http.ResponseWriter, r *http.Request) {
+	_, grant, ok := s.authenticateActor(w, r, true)
+	if !ok {
+		return
+	}
+	if r.PathValue("turn_id") != grant.TurnID {
+		s.metrics.ActorRejections.WithLabelValues(s.mode, "turn_forbidden").Inc()
+		writeJSONError(w, http.StatusForbidden, "turn_forbidden")
+		return
+	}
+	s.serveBlob(w, r, grant.TurnID)
+}
+
+// serveBlob returns the blob of the request path from a turn that the caller
+// may read.
+func (s *Server) serveBlob(w http.ResponseWriter, r *http.Request, turnID string) {
 	name := r.PathValue("name")
 	if err := validateRelativePath(name); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_blob_name")

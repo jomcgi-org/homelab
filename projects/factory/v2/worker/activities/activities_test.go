@@ -758,6 +758,7 @@ func TestReserveGrantLiveEvents(t *testing.T) {
 		{"reviewer", "factory-r-homelab-review", true},
 		{"planner", "factory-r-homelab-planner", true},
 		{"triage", "factory-r-homelab-planner", true},
+		{"orchestrator", "factory-r-homelab-orchestrator", true},
 		{"intsec", "factory-intsec", false},
 		{"coder", "factory-intsec", false},
 		{"arbiter", "factory-arbiter", false},
