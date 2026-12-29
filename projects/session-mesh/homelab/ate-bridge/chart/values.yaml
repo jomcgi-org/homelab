@@ -39,6 +39,7 @@ zoneMap:
   discord-explorer: discord_guild
   factory-intsec: intsec
   live-apps: coder
+  t3-operator: t3_operator
 # The WorkerPool of each atespace whose wakes raise the pool's demand
 # (factory_worker_pool_demand{source="pending"}), so it can scale from zero.
 # A factory actor that can suspend runs on a Systrap pool: a KVM fork child in

@@ -31,7 +31,10 @@ const (
 	flushLimit = time.Second
 )
 
-var errFrameTooLong = errors.New("the message is too long")
+var (
+	errFrameTooLong = errors.New("the message is too long")
+	errClientGone   = errors.New("the client closed the connection")
+)
 
 // Serve reads newline-delimited JSON-RPC 2.0 messages until EOF, the end of ctx or a stdout that
 // fails. It then ends each call and returns within exitGrace and flushLimit, even if neither the
@@ -49,6 +52,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	}()
 
 	err := s.readFrames(ctx, maxFrameBytes)
+	s.clientCalls.close()
 	if ctx.Err() == nil {
 		s.stopPrompts(ctx, func(string) bool { return true })
 	}
@@ -65,6 +69,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	flush, stopFlush := context.WithTimeout(context.WithoutCancel(ctx), flushLimit)
 	defer stopFlush()
 	waitFor(flush, ended)
+	s.disconnectAllMCP()
 	s.outbox.close()
 	waitFor(flush, written)
 	return err
@@ -155,7 +160,9 @@ func (s *Server) handleLine(ctx context.Context, raw []byte) {
 
 	switch req.Method {
 	case "":
-		s.writeError(req.ID, ErrCodeInvalidRequest, "missing method")
+		if !s.clientCalls.answer(req.ID, raw) {
+			s.writeError(req.ID, ErrCodeInvalidRequest, "missing method")
+		}
 	case MethodInitialize:
 		s.handleInitialize(req)
 	case MethodAuthenticate:
@@ -171,6 +178,120 @@ func (s *Server) handleLine(ctx context.Context, raw []byte) {
 		s.queueCall(ctx, req)
 	default:
 		s.writeError(req.ID, ErrCodeMethodNotFound, fmt.Sprintf("method not found: %s", req.Method))
+	}
+}
+
+// clientCalls holds the requests from the server to the client that have no response yet.
+type clientCalls struct {
+	mu      sync.Mutex
+	last    int
+	waiting map[string]chan clientReply
+	closed  bool
+}
+
+type clientReply struct {
+	result json.RawMessage
+	err    error
+}
+
+// callClient sends a request to the client and waits for the response, the end of ctx or the end of
+// stdin. It sends nothing if ctx has ended. If ctx ends later, the client can still run the request.
+func (s *Server) callClient(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
+	id, reply := s.clientCalls.open()
+	defer s.clientCalls.forget(id)
+	select {
+	case r := <-reply: // stdin is closed, so no response can come
+		return nil, r.err
+	default:
+	}
+	s.writeJSON(ClientRequest{JSONRPC: JSONRPCVersion, ID: id, Method: method, Params: params})
+	select {
+	case r := <-reply:
+		return r.result, r.err
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+}
+
+func (c *clientCalls) nextID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nextIDLocked()
+}
+
+func (c *clientCalls) nextIDLocked() string {
+	c.last++
+	return fmt.Sprintf("acp-mcp-%d", c.last)
+}
+
+func (c *clientCalls) open() (string, <-chan clientReply) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	id, reply := c.nextIDLocked(), make(chan clientReply, 1)
+	if c.closed {
+		reply <- clientReply{err: errClientGone}
+		return id, reply
+	}
+	if c.waiting == nil {
+		c.waiting = make(map[string]chan clientReply)
+	}
+	c.waiting[id] = reply
+	return id, reply
+}
+
+func (c *clientCalls) forget(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.waiting, id)
+}
+
+// answer takes a frame with an ID and no method. It never waits, and it reports false if the frame is
+// not a response. A response that no call waits for is dropped: its call can have ended.
+func (c *clientCalls) answer(rawID, frame json.RawMessage) bool {
+	var resp struct {
+		Result json.RawMessage `json:"result"`
+		Error  json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(frame, &resp) != nil {
+		return false
+	}
+	failed := len(resp.Error) > 0 && string(resp.Error) != "null"
+	if !failed && len(resp.Result) == 0 {
+		return false
+	}
+	reply := clientReply{result: resp.Result}
+	if failed {
+		rpcErr := new(RPCError)
+		if err := json.Unmarshal(resp.Error, rpcErr); err != nil {
+			rpcErr = &RPCError{Code: ErrCodeInternalError, Message: "the client sent an error that is not valid"}
+		}
+		reply = clientReply{err: rpcErr}
+	}
+
+	var id string
+	if json.Unmarshal(rawID, &id) != nil {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if waiting, ok := c.waiting[id]; ok {
+		delete(c.waiting, id) // so that a second response cannot fill the channel
+		waiting <- reply
+	}
+	return true
+}
+
+// close fails the calls that wait and each later call.
+func (c *clientCalls) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	for id, waiting := range c.waiting {
+		delete(c.waiting, id)
+		waiting <- clientReply{err: errClientGone}
 	}
 }
 

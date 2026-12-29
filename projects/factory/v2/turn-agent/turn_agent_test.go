@@ -15,12 +15,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // TestMain stops the background maintenance of Git. It still writes packs when a
@@ -29,6 +31,13 @@ func TestMain(m *testing.M) {
 	// A test of the resident mode installs this binary as the inbox hook.
 	if len(os.Args) == 3 && os.Args[1] == inboxHookCommand {
 		if err := runInboxHook(os.Args[2], os.Stdout); err != nil {
+			panic(err)
+		}
+		os.Exit(0)
+	}
+	// The fake claude of TestRunTurnServesT3MCP runs this binary as its MCP client.
+	if len(os.Args) == 3 && os.Args[1] == t3MCPClientCommand {
+		if err := runT3MCPClient(os.Args[2], os.Stdout); err != nil {
 			panic(err)
 		}
 		os.Exit(0)
@@ -322,6 +331,7 @@ type mockArtifactsServer struct {
 	conflictBlob string
 	revoked      atomic.Bool // The workflow revoked the grant.
 	noBlobReads  bool        // The server has no route to read a blob back.
+	mcpCall      http.HandlerFunc
 }
 
 func newMockArtifactsServer(a Assignment, inputs map[string][]byte) (*mockArtifactsServer, *httptest.Server) {
@@ -348,6 +358,9 @@ func newMockArtifactsServer(a Assignment, inputs map[string][]byte) (*mockArtifa
 
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/blobs/"):
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/mcp/call" && m.mcpCall != nil:
+			m.mcpCall(w, r)
 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/assignment":
 			w.Header().Set("Content-Type", "application/json")
@@ -1082,6 +1095,120 @@ func TestStreamAccumulatorDoesNotDoubleCountClaudeResultUsage(t *testing.T) {
 	if acc.usage.InputTokens != 4 || acc.usage.OutputTokens != 12 ||
 		acc.usage.CacheReadInputTokens != 27194 || acc.usage.CacheCreationInputTokens != 3321 {
 		t.Fatalf("claude usage double-counted or wrong: %+v", acc.usage)
+	}
+}
+
+func consumeLines(cli string, lines ...string) []StreamEvent {
+	acc := newStreamAccumulator(&Assignment{CLI: cli})
+	var events []StreamEvent
+	for _, line := range lines {
+		events = append(events, acc.ConsumeLine([]byte(line))...)
+	}
+	return events
+}
+
+func TestStreamAccumulatorEmitsTheFinalTextOnce(t *testing.T) {
+	const assistant = `{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}`
+	for name, tc := range map[string]struct {
+		lines []string
+		want  []string
+	}{
+		"repeated result":  {[]string{assistant, `{"type":"result","result":"hello"}`}, []string{"hello"}},
+		"different result": {[]string{assistant, `{"type":"result","result":"stopped"}`}, []string{"hello", "stopped"}},
+		"result only":      {[]string{`{"type":"result","result":"hello"}`}, []string{"hello"}},
+	} {
+		acc := newStreamAccumulator(&Assignment{CLI: "claude"})
+		var got []string
+		for _, line := range tc.lines {
+			for _, evt := range acc.ConsumeLine([]byte(line)) {
+				if evt.Type == "text" {
+					got = append(got, evt.Text)
+				}
+			}
+		}
+		if !slices.Equal(got, tc.want) || acc.finalText != tc.want[len(tc.want)-1] {
+			t.Errorf("%s: text events = %q and final text = %q, want %q", name, got, acc.finalText, tc.want)
+		}
+	}
+}
+
+func TestStreamAccumulatorForwardsToolInputAndStatus(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cli, line string
+		want      StreamEvent
+	}{
+		"claude call": {
+			"claude", `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"ls","timeout":5}}]}}`,
+			StreamEvent{Type: "tool_call", ToolID: "a", ToolName: "Bash", Payload: map[string]any{"command": "ls", "timeout": 5.0}},
+		},
+		"call without input": {
+			"claude", `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{}}]}}`,
+			StreamEvent{Type: "tool_call", ToolID: "a", ToolName: "Bash"},
+		},
+		"claude result": {
+			"claude", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"x.go"}]}}`,
+			StreamEvent{Type: "tool_result", ToolID: "a", Text: "[a] x.go", Payload: map[string]any{"status": "completed", "output": "[a] x.go"}},
+		},
+		"claude error": {
+			"claude", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"denied"}]}}`,
+			StreamEvent{Type: "tool_result", ToolID: "a", Text: "[a] denied", Payload: map[string]any{"status": "failed", "output": "[a] denied"}},
+		},
+		"function call": {
+			"codex", `{"type":"function_call","call_id":"c","name":"read_file","arguments":"{\"path\":\"a.go\"}"}`,
+			StreamEvent{Type: "tool_call", ToolID: "c", ToolName: "read_file", Payload: map[string]any{"path": "a.go"}},
+		},
+		"function call with other arguments": {
+			"codex", `{"type":"function_call","call_id":"c","name":"apply","arguments":"*** Begin"}`,
+			StreamEvent{Type: "tool_call", ToolID: "c", ToolName: "apply", Payload: map[string]any{"arguments": "*** Begin"}},
+		},
+		"codex command": {
+			"codex", `{"type":"item.started","item":{"id":"i","type":"command_execution","command":"ls","aggregated_output":"","status":"in_progress"}}`,
+			StreamEvent{Type: "tool_call", ToolID: "i", ToolName: "command_execution", Payload: map[string]any{"command": "ls"}},
+		},
+		"codex mcp call": {
+			"codex", `{"type":"item.started","item":{"id":"i","type":"mcp_tool_call","server":"mesh","tool":"ask","arguments":{"to":"x"}}}`,
+			StreamEvent{Type: "tool_call", ToolID: "i", ToolName: "mcp_tool_call", Payload: map[string]any{"server": "mesh", "tool": "ask", "arguments": map[string]any{"to": "x"}}},
+		},
+		"codex failure": {
+			"codex", `{"type":"item.completed","item":{"id":"i","type":"command_execution","command":"ls","aggregated_output":"no such file","exit_code":2,"status":"failed"}}`,
+			StreamEvent{Type: "tool_result", ToolID: "i", ToolName: "command_execution", Text: "no such file", Payload: map[string]any{"status": "failed", "output": "no such file"}},
+		},
+		"codex result without output": {
+			"codex", `{"type":"item.completed","item":{"id":"i","type":"command_execution","command":"true","aggregated_output":"","exit_code":0,"status":"completed"}}`,
+			StreamEvent{Type: "tool_result", ToolID: "i", ToolName: "command_execution", Payload: map[string]any{"status": "completed"}},
+		},
+	} {
+		if got := consumeLines(tc.cli, tc.line); !reflect.DeepEqual(got, []StreamEvent{tc.want}) {
+			t.Errorf("%s: events = %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
+func TestToolInputInLiveEventIsBounded(t *testing.T) {
+	long := strings.Repeat("é", 10_000)
+	edits := make([]any, 2_000)
+	for i := range edits {
+		edits[i] = map[string]any{"old": "a", "new": "\x01"}
+	}
+	for name, input := range map[string]map[string]any{
+		"one long string": {"file_path": "/workspace/a.go", "content": long},
+		"nested strings":  {"file_path": "/workspace/a.go", "edits": []any{map[string]any{"old": long, "new": long}, map[string]any{"old": long, "new": long}}},
+		"many values":     {"edits": edits},
+	} {
+		got := boundedToolInput(input)
+		raw, err := json.Marshal(got)
+		if err != nil || len(raw) > maxToolInputBytes || !utf8.Valid(raw) || strings.Contains(string(raw), `\ufffd`) {
+			t.Errorf("%s: %d bytes, error %v", name, len(raw), err)
+		}
+		if path, ok := input["file_path"]; ok && got["file_path"] != path {
+			t.Errorf("%s: file_path = %v, want %v", name, got["file_path"], path)
+		}
+		if _, ok := input["file_path"]; !ok && got["truncated"] != true {
+			t.Errorf("%s: got %v, want an excerpt", name, got)
+		}
+	}
+	if input := (map[string]any{"content": long}); len(boundedToolInput(input)) == 0 || input["content"] != long {
+		t.Error("the input of the caller changed")
 	}
 }
 

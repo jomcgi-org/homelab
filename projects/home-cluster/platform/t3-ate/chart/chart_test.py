@@ -421,9 +421,33 @@ def test_session_mesh_flags_opt_in_and_enabled_in_deploy_values() -> None:
     )
     assert (
         "--session-mesh-atespaces=factory-r-homelab,factory-r-homelab-review,factory-r-homelab-planner,"
-        "factory-r-homelab-orchestrator,factory-r-homelab-factory-orchestrator"
+        "factory-r-homelab-orchestrator,factory-r-homelab-factory-orchestrator,t3-operator"
         in on_args
     )
+
+
+def test_t3_mcp_atespaces_reach_the_bridge_without_new_egress() -> None:
+    def args(*sets: str, deploy: bool = True) -> list[str]:
+        docs = _render(*sets, use_deploy_values=deploy)
+        pod = _one(docs, "Deployment", "t3-ate-bridge")["spec"]["template"]["spec"]
+        return pod["containers"][0]["args"]
+
+    # The chart gives no atespace the tools. The homelab opts in.
+    assert "--t3-mcp-atespaces=" in args(deploy=False)
+    assert "--t3-mcp-atespaces=t3-operator" in args(deploy=True)
+    assert "--t3-mcp-atespaces=t3-operator,other" in args(
+        "t3Mcp.allowedAtespaces={t3-operator,other}"
+    )
+    assert "--t3-mcp-atespaces=" in args("t3Mcp.allowedAtespaces=null")
+    with pytest.raises(AssertionError, match="forbids factory-intsec"):
+        _render("t3Mcp.allowedAtespaces={t3-operator,factory-intsec}")
+
+    # The relay uses the turn stream, so the network policy stays the same.
+    policies = [
+        [d for d in docs if d["kind"] == "CiliumNetworkPolicy"]
+        for docs in (_render("t3Mcp.allowedAtespaces={t3-operator}"), _render())
+    ]
+    assert policies[0] == policies[1]
 
 
 def test_operator_mesh_is_opt_in_and_uses_a_separate_credential() -> None:

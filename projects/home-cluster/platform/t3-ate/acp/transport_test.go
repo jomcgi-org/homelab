@@ -452,6 +452,9 @@ func TestFrameReplies(t *testing.T) {
 		{"wrong type", `{"jsonrpc":"2.0","id":7,"method":5}`, "7", "-32600"},
 		{"batch", `[{"jsonrpc":"2.0","id":7,"method":"initialize"}]`, "null", "-32600"},
 		{"no method", `{"jsonrpc":"2.0","id":7}`, "7", "-32600"},
+		{"a result that nobody waits for", `{"jsonrpc":"2.0","id":"acp-mcp-9","result":{}}`, "", ""},
+		{"an error that nobody waits for", `{"jsonrpc":"2.0","id":7,"error":{"code":1,"message":"x"}}`, "", ""},
+		{"an error without a known ID", `{"jsonrpc":"2.0","id":null,"error":{"code":1,"message":"x"}}`, "", ""},
 		{"unknown method", `{"jsonrpc":"2.0","id":7,"method":"session/fork"}`, "7", "-32601"},
 		{"no session", `{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"prompt":[]}}`, "7", "-32602"},
 		{"wrong parameters", `{"jsonrpc":"2.0","id":7,"method":"session/load","params":[]}`, "7", "-32602"},
@@ -512,7 +515,7 @@ func FuzzServe(f *testing.F) {
 	}
 	const stop = `{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"bound"}}`
 	for _, lines := range [][]string{
-		{`{`, `[]`, `5`, ``, `{"jsonrpc":"1.0","id":1}`, `{"jsonrpc":"2.0","method":5}`, `{"jsonrpc":"2.0","id":1}`, stop},
+		{`{`, `[]`, `5`, ``, `{"jsonrpc":"1.0","id":1}`, `{"jsonrpc":"2.0","method":5}`, `{"jsonrpc":"2.0","id":1}`, `{"jsonrpc":"2.0","id":"acp-mcp-1","result":{}}`, stop},
 		{call(MethodInitialize, `{"protocolVersion":1}`), call(MethodAuthenticate, `{}`), call(MethodSessionNew, `{"cwd":"/repo"}`), call(MethodSessionList, `{}`)},
 		{on(MethodSessionLoad, bound, ""), on(MethodSessionResume, fresh, ""), on(MethodSessionLoad, "gone", ""), on(MethodSessionLoad, actorSession, "")},
 		{on(MethodSessionSetMode, fresh, `,"modeId":"ate-sandbox"`), on(MethodSessionSetModel, fresh, `,"modelId":"ops/sre"`), on(MethodSessionSetConfigOption, fresh, `,"configId":"model","value":"ops/sre"`)},
@@ -534,7 +537,9 @@ func FuzzServe(f *testing.F) {
 			if line = strings.TrimSpace(line); line == "" {
 				continue
 			}
-			if json.Unmarshal([]byte(line), &req) != nil || req.JSONRPC != JSONRPCVersion || !req.IsNotification() {
+			if json.Unmarshal([]byte(line), &req) != nil || req.JSONRPC != JSONRPCVersion {
+				want++
+			} else if response := req.Method == "" && new(clientCalls).answer(req.ID, []byte(line)); !req.IsNotification() && !response {
 				want++
 			}
 		}

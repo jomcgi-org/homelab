@@ -88,6 +88,7 @@ In T3 Code, add a **Local ACP command**:
   - `--agent` / `T3_ATE_AGENT` (default agent override)
   - `--token-file` / `T3_ATE_TOKEN_FILE` (bearer token file when using `--bridge-url`)
   - `--token-cmd` / `T3_ATE_TOKEN_CMD` (shell command printing a short-lived bearer token to stdout, cached 60s)
+  - `--t3-mcp-allow-tools` / `T3_ATE_T3_MCP_ALLOW_TOOLS` (comma-separated T3 Code tools that a sandboxed agent can use besides the [default list](#t3-code-tools-in-an-actor))
   - `--no-git-context` / `T3_ATE_NO_GIT_CONTEXT` (disable automatic local git repo/branch/HEAD propagation on the first turn)
 
 One process serves many threads. A slow bridge call holds back only its own thread. The process stops its turns and exits within 3 s after stdin closes, and within 1 s after SIGTERM. A turn stops when the bridge sends nothing for 45 s. [`acp/specs/`](acp/specs/README.md) models this.
@@ -121,6 +122,40 @@ When a T3 thread starts inside a local git repository (unless `--no-git-context`
 2. If an allowlisted agent defines `repoPatterns` matching the normalized repo slug (for example `github.com/jomcgi-org/homelab`), `t3-ate-acp` pre-selects that agent for the new thread (unless `--agent` was explicitly passed).
 3. On the first turn of a newly materialized thread, `t3-ate-acp` prepends a compact `<t3_workspace_git_context>` preamble so the remote sandbox knows which repo/branch/commit you are working from and that local uncommitted edits are not synced to the gVisor filesystem.
 
+## T3 Code Tools in an Actor
+
+An agent in an actor can use the MCP tools of T3 Code on the workstation. The calls use the connections that a turn has already, so the actor gets no new egress and no credential of the host:
+
+```mermaid
+sequenceDiagram
+  participant CLI as Claude Code or Codex (actor)
+  participant TA as turn-agent (loopback MCP server)
+  participant ART as factory-artifacts
+  participant BR as t3-ate-bridge
+  participant ACP as t3-ate-acp (tool policy)
+  participant T3 as T3 Code
+  CLI->>TA: POST http://127.0.0.1:<port>/mcp
+  TA->>ART: POST /v1/mcp/call (actor JWT)
+  ART-->>BR: SSE mcp_request
+  BR-->>ACP: SSE mcp_request
+  ACP->>T3: mcp/connect, mcp/message (ACP over stdio)
+  T3-->>ACP: result
+  ACP->>BR: POST /v1/threads/{id}/turns/{turnId}/mcp/responses/{callId}
+  BR->>ART: POST /internal/v1/turns/{turn_id}/mcp/responses/{call_id}
+  ART-->>TA: result
+  TA-->>CLI: JSON-RPC response
+```
+
+- **When it is on:** T3 Code offers its `t3-code` server to the ACP session, and the atespace of the agent is in `t3Mcp.allowedAtespaces` (`--t3-mcp-atespaces`, `T3_ATE_T3_MCP_ATESPACES`). The list is empty by default, and the homelab sets `t3-operator` in `deploy/values.yaml`. The bridge refuses to start with `factory-intsec` in the list. It advertises the tools as `t3Mcp` on the agent, and `t3-ate-acp` asks for them only then.
+- **Tool policy:** `t3-ate-acp` lets only the tools of an allowlist through, in the tool list and in each call, also behind the `tool_call` proxy. A new T3 Code tool stays off until someone adds it.
+  - Find tools: `tool_search`, `tool_call`, `orchestrator_capabilities`.
+  - Read: `t3_environment_links`, `t3_thread_read`, `t3_thread_list`, `t3_thread_search`, `t3_project_list`, `t3_project_read`, `t3_worktree_list`, `t3_worktree_status`, `task_status`, `list_scheduled_tasks`, `pull_request_read`, `pull_request_list`, `list_thread_pull_requests`, `read_pull_request_guide`, `ci_logs`, `read_issue`, `list_issues`, `list_thread_issues`.
+  - More: `--t3-mcp-allow-tools` of `t3-ate-acp` adds exact names (for example `html_preview,html_render` if you want workstation HTML rendering). It never allows `request_secret`, `t3_mcp_server_update`, `t3_environment_link`, `t3_environment_unlink` or a `device_` tool: `t3-ate-acp` does not start with one of them.
+- **Limits:** 8 calls at a time for each turn, 256 KiB for a request, 2 MiB for a response and 90 s for a call. A call over the 8 gets an error at once. `factory-artifacts` keeps open calls in memory, so a restart loses them.
+- **Cancel:** the end of a turn ends the wait for its open calls, and a call that did not leave yet stays off T3 Code. ACP cannot cancel one MCP request, so T3 Code can finish a tool call that it already runs. `t3-ate-acp` closes the MCP connection of a session when it exits or when T3 Code withdraws the offer. That does not stop a running call either.
+- **Watch:** only the ACP session that started the turn answers its calls. `/ate-watch` does not.
+- **Rollout:** `factory-artifacts`, the bridge and the `t3-ate-acp` binary can change in any order, also back. Until all three have the relay, turns run without the tools. The seed needs a `turn-agent` with the MCP server.
+
 ## Slash Commands
 
 Inside any T3 thread backed by `t3-ate-acp`, use these slash commands to inspect and control the backing kagent session and cluster Substrate actors:
@@ -146,7 +181,7 @@ A slash command is the first word of a message that has no image. A workflow ref
 
 The agent reads only text. The bridge does not pass an image on yet, and T3 Code sends any other file as a path on the workstation, which the agent cannot open.
 
-A stop names the turn that its own prompt started, and waits up to 8 s until the bridge confirms it. The bridge keeps sessions in memory. After a bridge restart, the first message on an older thread fails with a notice, and the next one starts a new session without the old history.
+A stop names the turn that its own prompt started, and waits up to 8 s until the bridge confirms it. Each turn runs in a new actor, and a thread runs one turn at a time. After the done event the bridge waits up to 15 s for the commit of the turn, and the next turn resumes its CLI session. A prompt in that time waits. The files of the workspace are lost, because the bridge gives a turn no base commit. If the commit does not come in time, or if `turn-agent` archives no valid session, for example one with more than 20 assistant records, the next turn starts a new session without the old history. The bridge keeps sessions in memory. After a bridge restart, the first message on an older thread fails with a notice, and the next one starts a new session without the old history.
 
 ## Factory Project & Live Thread Sync (`t3-ate-sync`)
 
@@ -160,7 +195,8 @@ A stop names the turn that its own prompt started, and waits up to 8 s until the
 The homelab enables `sessionMesh.serviceCaller` for chat and discovery.
 The bridge reads a projected ServiceAccount token on each MCP request.
 Session-mesh verifies the `session-mesh-service` audience and assigns the
-`t3_operator` zone. Actor egress uses a separate actor JWT.
+`t3_operator` zone. Actor egress uses a separate actor JWT. The actors of
+`t3-operator` have the same zone, so their agent can ask the same peers.
 
 For an HTTPS listener, set `sessionMesh.operatorHost` and `operatorPort`.
 Set `sessionMesh.operatorSecret` to a Secret with `token` and `ca.crt`.

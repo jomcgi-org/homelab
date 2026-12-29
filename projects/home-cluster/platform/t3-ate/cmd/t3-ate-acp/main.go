@@ -26,6 +26,7 @@ func main() {
 		agentFlag        string
 		tokenFileFlag    string
 		tokenCmdFlag     string
+		allowToolsFlag   string
 		noGitContextFlag bool
 		showVersion      bool
 	)
@@ -37,6 +38,7 @@ func main() {
 	fs.StringVar(&agentFlag, "agent", "", "Default kagent Agent ID override (env: T3_ATE_AGENT)")
 	fs.StringVar(&tokenFileFlag, "token-file", "", "Path to bearer token file for HTTP(S) bridge auth (env: T3_ATE_TOKEN_FILE)")
 	fs.StringVar(&tokenCmdFlag, "token-cmd", "", "Shell command printing a bearer token to stdout for HTTP(S) bridge auth (env: T3_ATE_TOKEN_CMD)")
+	fs.StringVar(&allowToolsFlag, "t3-mcp-allow-tools", "", "Comma-separated T3 Code tools that a sandboxed agent can use besides the default list (env: T3_ATE_T3_MCP_ALLOW_TOOLS)")
 	fs.BoolVar(&noGitContextFlag, "no-git-context", false, "Disable automatic local git workspace context propagation on first turn (env: T3_ATE_NO_GIT_CONTEXT)")
 	fs.BoolVar(&showVersion, "version", false, "Print version and exit")
 
@@ -79,6 +81,11 @@ func main() {
 		tokenCmd = strings.TrimSpace(os.Getenv("T3_ATE_TOKEN_CMD"))
 	}
 
+	allowTools := strings.TrimSpace(allowToolsFlag)
+	if allowTools == "" {
+		allowTools = os.Getenv("T3_ATE_T3_MCP_ALLOW_TOOLS")
+	}
+
 	disableGitContext := noGitContextFlag
 	if !disableGitContext {
 		if raw := strings.TrimSpace(os.Getenv("T3_ATE_NO_GIT_CONTEXT")); raw != "" {
@@ -107,6 +114,7 @@ func main() {
 		Version:           version,
 		DefaultAgent:      defaultAgent,
 		DisableGitContext: disableGitContext,
+		T3MCPAllowedTools: strings.Split(allowTools, ","),
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "t3-ate-acp: initialize server: %v\n", err)

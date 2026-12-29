@@ -740,7 +740,7 @@ lib_testonly = true
 test_data = ["//projects/home-cluster/platform/t3-ate/specs:model_inputs"]
 
 [go.packages."projects/home-cluster/platform/t3-ate/acp"]
-exports_files = ["client.go", "commands.go", "server.go", "transport.go", "turn.go"]
+exports_files = ["client.go", "commands.go", "mcp_relay.go", "server.go", "transport.go", "turn.go"]
 exports_files_visibility = ["//projects/home-cluster/platform/t3-ate/acp/specs:__pkg__", "//projects/home-cluster/platform/t3-ate/specs:__pkg__"]
 
 [go.packages."projects/home-cluster/platform/t3-ate/bridge"]

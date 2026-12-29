@@ -131,17 +131,15 @@ func PrepareEphemeralConfigDir(workDir, workspaceDir, cli, staticConfigPath, ses
 }
 
 // WriteClaudeMCPConfig writes an ephemeral Claude CLI --mcp-config JSON file
-// registering the cluster-internal session-mesh MCP server inside configDir.
+// inside configDir. It registers the cluster-internal session-mesh MCP server
+// and the loopback T3 Code MCP server, each only when its URL is not empty.
 // Substrate's atenet-egress replaces existing headers via replace_headers, so
-// the config sends the x-mesh-authorization placeholder (never Authorization)
-// and holds zero real credentials. alwaysLoad shows the tools from the first
-// step: without it Claude Code hides them behind its ToolSearch tool.
-func WriteClaudeMCPConfig(configDir, meshURL string) (string, error) {
+// session-mesh gets the x-mesh-authorization placeholder (never Authorization)
+// and the config holds zero real credentials. alwaysLoad shows the tools from
+// the first step: without it Claude Code hides them behind its ToolSearch tool.
+func WriteClaudeMCPConfig(configDir, meshURL, t3MCPURL string) (string, error) {
 	if strings.TrimSpace(configDir) == "" {
 		return "", errors.New("claude mcp config: empty config dir")
-	}
-	if strings.TrimSpace(meshURL) == "" {
-		return "", errors.New("claude mcp config: empty session-mesh URL")
 	}
 	type server struct {
 		Type       string            `json:"type"`
@@ -149,20 +147,24 @@ func WriteClaudeMCPConfig(configDir, meshURL string) (string, error) {
 		Headers    map[string]string `json:"headers,omitempty"`
 		AlwaysLoad bool              `json:"alwaysLoad"`
 	}
+	servers := make(map[string]server, 2)
+	if meshURL = strings.TrimSpace(meshURL); meshURL != "" {
+		servers["session-mesh"] = server{
+			Type:       "http",
+			URL:        meshURL,
+			Headers:    map[string]string{"x-mesh-authorization": actorJWTPlaceholder},
+			AlwaysLoad: true,
+		}
+	}
+	if t3MCPURL = strings.TrimSpace(t3MCPURL); t3MCPURL != "" {
+		servers["t3-code"] = server{Type: "http", URL: t3MCPURL, AlwaysLoad: true}
+	}
+	if len(servers) == 0 {
+		return "", errors.New("claude mcp config: no MCP server URL")
+	}
 	payload := struct {
 		MCPServers map[string]server `json:"mcpServers"`
-	}{
-		MCPServers: map[string]server{
-			"session-mesh": {
-				Type: "http",
-				URL:  meshURL,
-				Headers: map[string]string{
-					"x-mesh-authorization": actorJWTPlaceholder,
-				},
-				AlwaysLoad: true,
-			},
-		},
-	}
+	}{MCPServers: servers}
 	raw, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("marshal claude mcp config: %w", err)

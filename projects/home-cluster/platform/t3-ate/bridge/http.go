@@ -21,6 +21,7 @@ var _ AteController = (*ate.Client)(nil)
 const (
 	maxControlBodyBytes = 64 << 10 // 64 KiB for JSON control requests
 	maxTurnBodyBytes    = 10 << 20 // 10 MiB for turn requests with inline images
+	maxMCPBodyBytes     = protocol.MaxMCPResponseBytes
 )
 
 // sseKeepaliveInterval controls how often SSE comment keepalives are flushed.
@@ -136,6 +137,19 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 		serveSSEStream(w, r, svc.logger, prepared.thread.ID, "turn", func(emit func(protocol.TurnEvent) error) error {
 			return svc.executeTurn(r.Context(), prepared, emit)
 		})
+	})
+
+	mux.HandleFunc("POST /v1/threads/{id}/turns/{turnId}/mcp/responses/{callId}", func(w http.ResponseWriter, r *http.Request) {
+		var resp protocol.MCPCallResponse
+		if err := decodeJSONBody(w, r, maxMCPBodyBytes, false, &resp); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+		if err := svc.RespondMCP(r.Context(), r.PathValue("id"), r.PathValue("turnId"), r.PathValue("callId"), resp); err != nil {
+			writeServiceError(svc.logger, w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"callId": r.PathValue("callId"), "status": "delivered"})
 	})
 
 	mux.HandleFunc("POST /v1/threads/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {

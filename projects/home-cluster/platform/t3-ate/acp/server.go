@@ -29,6 +29,8 @@ type ServerConfig struct {
 	DefaultAgent      string
 	DisableGitContext bool
 	GitDetector       GitDetector
+	// T3MCPAllowedTools adds T3 Code tools to those that a sandboxed agent can use by default.
+	T3MCPAllowedTools []string
 }
 
 type sessionState struct {
@@ -43,6 +45,8 @@ type sessionState struct {
 	gitContextSent  bool
 	notes           string // of T3 Code, not in a turn yet
 	activeTurn      *activeTurnState
+	t3MCPServerID   string // empty if T3 Code offers no tools
+	mcp             *mcpRelay
 }
 
 func (st *sessionState) isActorSession() bool {
@@ -59,9 +63,11 @@ type Server struct {
 	defaultAgent      string
 	disableGitContext bool
 	gitDetector       GitDetector
+	t3MCPTools        toolPolicy
 
-	outbox *outbox
-	end    context.CancelCauseFunc // ends Serve
+	outbox      *outbox
+	clientCalls clientCalls
+	end         context.CancelCauseFunc // ends Serve
 
 	mu       sync.Mutex
 	sessions map[string]*sessionState
@@ -91,6 +97,10 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if detector == nil {
 		detector = DetectGitContext
 	}
+	tools, err := newToolPolicy(cfg.T3MCPAllowedTools)
+	if err != nil {
+		return nil, err
+	}
 	return &Server{
 		bridge:            cfg.Bridge,
 		in:                cfg.In,
@@ -100,6 +110,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		defaultAgent:      strings.TrimSpace(cfg.DefaultAgent),
 		disableGitContext: cfg.DisableGitContext,
 		gitDetector:       detector,
+		t3MCPTools:        tools,
 		outbox:            newOutbox(),
 		sessions:          make(map[string]*sessionState),
 		calls:             make(map[string]*callQueue),
@@ -133,6 +144,7 @@ func (s *Server) handleInitialize(req *Request) {
 				Image:           true,
 				EmbeddedContext: true,
 			},
+			MCPCapabilities: &MCPCapabilities{ACP: true},
 		},
 		AuthMethods: []AuthMethod{},
 	}
@@ -158,8 +170,6 @@ func (s *Server) handleSessionNew(ctx context.Context, req *Request) {
 			return
 		}
 	}
-	// params.MCPServers is intentionally accepted and ignored: kagent sandboxes
-	// use ate-controlled MCPs rather than host-local T3 stdio MCP servers.
 
 	agentsResp, err := s.bridge.Agents(ctx)
 	if err != nil {
@@ -189,6 +199,7 @@ func (s *Server) handleSessionNew(ctx context.Context, req *Request) {
 		agentID:         selectedAgent,
 		cwd:             params.Cwd,
 		gitCtx:          gitCtx,
+		t3MCPServerID:   t3MCPServer(params.MCPServers),
 	}
 	s.toolIDs[acpSessionID] = make(map[string]bool)
 	s.mu.Unlock()
@@ -286,6 +297,7 @@ func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
 		s.writeFailure(req.ID, err)
 		return
 	}
+	s.setT3MCPServer(params.SessionID, params.MCPServers)
 
 	agentsResp, err := s.bridge.Agents(ctx)
 	if err != nil {
@@ -373,6 +385,7 @@ func (s *Server) handleSessionResume(ctx context.Context, req *Request) {
 		s.writeFailure(req.ID, err)
 		return
 	}
+	s.setT3MCPServer(params.SessionID, params.MCPServers)
 
 	agentsResp, err := s.bridge.Agents(ctx)
 	if err != nil {
@@ -574,6 +587,7 @@ func (s *Server) runPrompt(turnCtx context.Context, sessionID string, req *Reque
 	sendTurn := func(kagentSessionID string, turnReq protocol.TurnRequest) {
 		notes := s.keptNotes(sessionID)
 		turnReq.Text = strings.Join(nonEmpty(notes, turnReq.Text), "\n\n")
+		turnReq.T3MCP = s.offersT3MCP(turnCtx, sessionID)
 		turnState.begin(kagentSessionID, turnReq.MessageID)
 		s.streamTurnEvents(turnCtx, sessionID, kagentSessionID, turnState, false, func(res SessionPromptResult) {
 			if notes != "" && res.StopReason == protocol.StopEndTurn {
@@ -709,7 +723,11 @@ func (s *Server) streamTurnEvents(
 		stopReason string
 		doneErr    string
 		sawDone    bool
+		calls      *mcpTurn
 	)
+	if !isWatch { // the client that started the turn answers its MCP calls
+		calls = s.newMCPTurn(ctx, acpSessionID, kagentSessionID)
+	}
 
 	runErr := streamFn(func(ev protocol.TurnEvent) error {
 		if err := s.outbox.waitRoom(ctx); err != nil {
@@ -779,6 +797,8 @@ func (s *Server) streamTurnEvents(
 				Content:       formatToolOutputContent(ev.ToolOutput),
 			}
 			s.emitSessionUpdate(acpSessionID, update)
+		case protocol.EventMCPRequest:
+			calls.start(ev)
 		case protocol.EventUsage:
 			s.emitSessionUpdate(acpSessionID, UsageUpdate{
 				SessionUpdate: UpdateUsageUpdate,
@@ -799,6 +819,7 @@ func (s *Server) streamTurnEvents(
 		}
 		return nil
 	})
+	calls.stop()
 	if sawDone {
 		runErr = nil
 	}
@@ -1496,6 +1517,8 @@ func isTerminalToolStatus(status string) bool {
 func inferToolKind(toolName string) string {
 	lower := strings.ToLower(toolName)
 	switch {
+	case strings.Contains(lower, "toolsearch"), strings.Contains(lower, "tool_search"):
+		return "other" // it loads tool definitions, and T3 Code shows "search" as a search of files
 	case strings.Contains(lower, "bash"), strings.Contains(lower, "exec"), strings.Contains(lower, "shell"), strings.Contains(lower, "run"), strings.Contains(lower, "command"):
 		return "execute"
 	case strings.Contains(lower, "read"), strings.Contains(lower, "view"), strings.Contains(lower, "cat"), strings.Contains(lower, "get"):

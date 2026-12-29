@@ -31,6 +31,18 @@ file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
 symbol = "Server.stopPrompts"
 
 [[anchor]]
+name = "ReadAnswer"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.handleLine"
+
+[[anchor]]
+name = "ReadAnswer"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "clientCalls.answer"
+
+[[anchor]]
 name = "ReadEOF"
 kind = "action"
 file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
@@ -67,6 +79,18 @@ file = "projects/home-cluster/platform/t3-ate/acp/server.go"
 symbol = "Server.streamTurnEvents"
 
 [[anchor]]
+name = "AskClient"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.callClient"
+
+[[anchor]]
+name = "AskClient"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/mcp_relay.go"
+symbol = "mcpTurn.start"
+
+[[anchor]]
 name = "BridgeAnswers"
 kind = "action"
 file = "projects/home-cluster/platform/t3-ate/acp/server.go"
@@ -83,6 +107,12 @@ name = "EndStoppedPrompt"
 kind = "action"
 file = "projects/home-cluster/platform/t3-ate/acp/turn.go"
 symbol = "Server.cancelTurn"
+
+[[anchor]]
+name = "EndStoppedPrompt"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/mcp_relay.go"
+symbol = "mcpTurn.stop"
 
 [[anchor]]
 name = "AbortCall"

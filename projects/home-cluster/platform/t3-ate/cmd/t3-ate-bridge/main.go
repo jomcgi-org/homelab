@@ -41,6 +41,7 @@ type options struct {
 	sessionMeshActorHost               string
 	meshURL, meshTokenFile, meshCAFile string
 	sessionMeshAtespaces               string
+	t3MCPAtespaces                     string
 	unixSocket                         string
 	unixSocketMode                     string
 	listen                             string
@@ -139,12 +140,18 @@ func run(args []string, logger *slog.Logger) error {
 		}
 	}
 
+	t3MCPAtespaces, err := bridge.ParseT3MCPAtespaces(opts.t3MCPAtespaces)
+	if err != nil {
+		return err
+	}
+
 	runner := &bridge.DirectATETurnRunner{
 		Artifacts:            artifactsClient,
 		Ate:                  ateCtl,
 		ArtifactsURL:         opts.artifactsURL,
 		SessionMeshActorHost: opts.sessionMeshActorHost,
 		SessionMeshAtespaces: meshAtespaces,
+		T3MCPAtespaces:       t3MCPAtespaces,
 		Logger:               logger,
 	}
 	svc, err := bridge.NewService(*cfg, bridge.NewMemoryThreadStore(), runner, ateCtl, temporalCtl, logger)
@@ -309,6 +316,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&opts.meshCAFile, "mesh-ca-file", "", "Operator mesh TLS CA bundle")
 	fs.StringVar(&opts.sessionMeshActorHost, "session-mesh-actor-host", firstEnv("T3_ATE_SESSION_MESH_ACTOR_HOST"), "Actor-facing host for session-mesh MCP egress policy (env: T3_ATE_SESSION_MESH_ACTOR_HOST)")
 	fs.StringVar(&opts.sessionMeshAtespaces, "session-mesh-atespaces", firstEnv("T3_ATE_SESSION_MESH_ATESPACES"), "Comma-separated atespaces allowed to access session-mesh (env: T3_ATE_SESSION_MESH_ATESPACES)")
+	fs.StringVar(&opts.t3MCPAtespaces, "t3-mcp-atespaces", envOrDefault("T3_ATE_T3_MCP_ATESPACES", ""), "Comma-separated atespaces whose actors can call T3 Code tools, none by default (env: T3_ATE_T3_MCP_ATESPACES)")
 	fs.StringVar(&opts.unixSocket, "unix-socket", firstEnv("T3_ATE_UNIX_SOCKET"), "Unix domain socket path to serve the bridge API (env: T3_ATE_UNIX_SOCKET)")
 	fs.StringVar(&opts.unixSocketMode, "unix-socket-mode", envOrDefault("T3_ATE_UNIX_SOCKET_MODE", "0660"), "Octal file permissions for the Unix socket (env: T3_ATE_UNIX_SOCKET_MODE)")
 	fs.StringVar(&opts.listen, "listen", envOrDefault("T3_ATE_LISTEN", ":8080"), "TCP address to listen on (env: T3_ATE_LISTEN)")

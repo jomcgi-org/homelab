@@ -259,7 +259,7 @@ func (r *resident) turn(ctx context.Context, messages []meshMessage) error {
 		return fmt.Errorf("prepare ephemeral config dir: %w", err)
 	}
 	if strings.EqualFold(strings.TrimSpace(a.CLI), "claude") {
-		if a.MCPConfigPath, err = WriteClaudeMCPConfig(ephCfg.ConfigDir, r.opts.meshURL); err != nil {
+		if a.MCPConfigPath, err = WriteClaudeMCPConfig(ephCfg.ConfigDir, r.opts.meshURL, a.T3MCPURL); err != nil {
 			return err
 		}
 	}

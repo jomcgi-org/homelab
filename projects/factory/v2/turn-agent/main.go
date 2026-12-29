@@ -177,6 +177,11 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 	if err != nil {
 		return err
 	}
+	stopT3MCP, err := startT3MCP(client, assignment)
+	if err != nil {
+		return err
+	}
+	defer stopT3MCP()
 	if opts, ok := residentOptionsFor(cfg, assignment); ok {
 		return newResident(cfg, client, assignment, opts).run(ctx)
 	}
@@ -208,8 +213,8 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 	if err != nil {
 		return err
 	}
-	if meshURL != "" && strings.EqualFold(strings.TrimSpace(assignment.CLI), "claude") {
-		mcpPath, err := WriteClaudeMCPConfig(ephCfg.ConfigDir, meshURL)
+	if (meshURL != "" || assignment.T3MCPURL != "") && strings.EqualFold(strings.TrimSpace(assignment.CLI), "claude") {
+		mcpPath, err := WriteClaudeMCPConfig(ephCfg.ConfigDir, meshURL, assignment.T3MCPURL)
 		if err != nil {
 			return fmt.Errorf("write claude mcp config: %w", err)
 		}

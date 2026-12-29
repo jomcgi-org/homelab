@@ -3,6 +3,7 @@ load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
 _ANCHORED_SRCS = [
     "//projects/home-cluster/platform/t3-ate/acp:client.go",
+    "//projects/home-cluster/platform/t3-ate/acp:mcp_relay.go",
     "//projects/home-cluster/platform/t3-ate/acp:server.go",
     "//projects/home-cluster/platform/t3-ate/acp:transport.go",
     "//projects/home-cluster/platform/t3-ate/acp:turn.go",
@@ -45,6 +46,8 @@ tla_spec_tests(
             ("bridge_call_on_reader", "ReaderNeverWaits"),
             ("reader_writes", "ReaderNeverWaits"),
             ("reply_to_notification", "OneReply"),
+            ("reply_to_answer", "OneReply"),
+            ("prompt_waits_for_client", "StopEndsPrompt"),
             ("cancel_misses_waiting_prompt", "StopEndsPrompt"),
             ("replies_overtake_updates", "NoLateUpdate"),
             ("eof_waits_for_turn", "ExitNeverWaits"),

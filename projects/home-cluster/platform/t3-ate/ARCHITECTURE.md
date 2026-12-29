@@ -61,6 +61,14 @@ flowchart TB
 - The `CiliumNetworkPolicy` (`t3-ate-bridge`) sets `enableDefaultDeny: {ingress: true, egress: true}` and `ingressDeny: [{fromEntities: [all]}]`, denying all cluster and external ingress.
 - On the operator node, `t3-ate-bridge.socket` exposes `/run/t3-ate-client/bridge.sock` (`0600 jomcgi:jomcgi` inside `/run/t3-ate-client` `0700`). `t3-ate-bridge.service` runs `systemd-socket-proxyd` with `DynamicUser=yes`, `SupplementaryGroups=t3-relay` (GID `65532`), `RestrictAddressFamilies=AF_UNIX`, and `IPAddressDeny=any`.
 
+### T3 Code tools for an actor
+
+- An actor in `t3Mcp.allowedAtespaces` (empty in the chart, `t3-operator` in the homelab, never `factory-intsec`) can call MCP tools of T3 Code ([flow](README.md#t3-code-tools-in-an-actor)). Its content is not trusted, and the tools act with the rights of `jomcgi` on the operator node.
+- `t3-ate-acp` is the policy point, because it runs outside the cluster. Its allowlist (`acp/mcp_relay.go`) has only tools that find tools or read the state of T3 Code. It refuses each other name, also behind `tool_call`. The operator can add names with `--t3-mcp-allow-tools`, but never `request_secret`, `t3_mcp_server_update`, `t3_environment_link`, `t3_environment_unlink` or `device_*`.
+- The allowlist still gives the actor read-only host data: other threads, pull requests, issues and CI logs ([detail](README.md#t3-code-tools-in-an-actor)).
+- The end of a turn stops the wait for a call, not the call: ACP has no cancel for one MCP request. The host can finish a tool call after a stop.
+- `factory-artifacts` takes a call only on a grant whose assignment has `t3_mcp`, and only for listed MCP methods. An actor cannot post an `mcp_request` event itself.
+
 ### Admission guards
 
 - `factory-t3-ate-socket` (`edge-admission`) reserves `/`, `/var`, `/run`, `/var/run`, `/run/t3-ate-bridge`, `/run/t3-ate-client`, and `..` paths. Only `replicaset-controller` admitting a pod in `t3-ate` owned by ReplicaSet `t3-ate-bridge-*` with `serviceAccountName: t3-ate-bridge` may mount `/run/t3-ate-bridge` (`type: Directory`).

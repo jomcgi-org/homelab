@@ -60,7 +60,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-29"
+_PROVISION_JOB = "factory-v2-fork-provision-30"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -945,6 +945,7 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
             "viewer",
             "user:system:serviceaccount:session-mesh:ate-bridge",
         ),
+        ("t3-operator", "viewer", "user:system:serviceaccount:session-mesh:ate-bridge"),
     )
     assert mod.KVM_POOLS == ("coder-v2", "reviewer-v2")
 

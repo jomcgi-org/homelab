@@ -208,6 +208,46 @@ func TestHTTPArtifactsClientReserveStreamAndRevoke(t *testing.T) {
 	}
 }
 
+// The names match reserveGrantRequest and grantStatusResponse of
+// factory-artifacts, which refuses an unknown field.
+func TestResumeFieldsOnTheWire(t *testing.T) {
+	var reserved map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			_ = json.NewDecoder(r.Body).Decode(&reserved)
+			fmt.Fprint(w, `{"turn_id":"turn-2"}`)
+			return
+		}
+		fmt.Fprint(w, `{"grant":{"turn_id":"turn-1","state":"committed"},"committed":true,"outcome":"succeeded",
+			"blobs":[{"turn_id":"turn-1","name":"session/cli_state.jsonl.gz","s3_key":"turns/turn-1/session/cli_state.jsonl.gz","sha256":"abc","size_bytes":3,"created_at":"2026-12-29T00:00:00Z"}],
+			"commit":{"turn_id":"turn-1","manifest_sha256":"def","manifest_json":{"turn_id":"turn-1","session_id":"cli-1","session_archived":true},"committed_at":"2026-12-29T00:00:00Z"}}`)
+	}))
+	defer srv.Close()
+	client, err := NewHTTPArtifactsClient(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, err := client.GetTurn(t.Context(), "turn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliSessionID, inputs := turn.resumeState()
+	if cliSessionID != "cli-1" || len(inputs) != 1 {
+		t.Fatalf("resumeState() = %q, %+v", cliSessionID, inputs)
+	}
+	if _, err := client.ReserveGrant(t.Context(), ReserveGrantRequest{
+		TurnID: "turn-2", TurnSeq: 2, InputKeys: inputs,
+		Assignment: &TurnAssignmentSpec{SessionID: cliSessionID, Resume: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(map[string]any{"turn_seq": reserved["turn_seq"], "input_keys": reserved["input_keys"], "assignment": reserved["assignment"]})
+	const want = `{"assignment":{"resume":true,"session_id":"cli-1"},"input_keys":[{"name":"session/cli_state.jsonl.gz","s3_key":"turns/turn-1/session/cli_state.jsonl.gz","sha256":"abc"}],"turn_seq":2}`
+	if string(got) != want {
+		t.Errorf("reserve request = %s, want %s", got, want)
+	}
+}
+
 func TestArtifactsRefusalKeepsOnlyTheCode(t *testing.T) {
 	const internal = `password authentication failed for user "factory_v2_artifacts"`
 	for _, tc := range []struct {

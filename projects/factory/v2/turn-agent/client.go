@@ -160,6 +160,62 @@ func (c *ArtifactsClient) PostEvent(ctx context.Context, evt StreamEvent) error 
 	return fmt.Errorf("POST /v1/events status %d", resp.StatusCode)
 }
 
+// t3MCPCallTimeout is longer than the wait of factory-artifacts for T3 Code, so
+// that the reason of a timeout comes from there.
+const t3MCPCallTimeout = 100 * time.Second
+
+// maxT3MCPResponseBytes is above the 2 MiB that factory-artifacts takes from T3
+// Code, because its JSON encoder escapes some characters.
+const maxT3MCPResponseBytes = 16 << 20
+
+// CallT3MCP relays one MCP call to T3 Code through POST /v1/mcp/call. It returns
+// the result or the MCP error. It does not try again: a tool call can have an
+// effect.
+func (c *ArtifactsClient) CallT3MCP(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *MCPError, error) {
+	payload, err := marshalUnescaped(struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params,omitempty"`
+	}{method, params})
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, t3MCPCallTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/mcp/call", bytes.NewReader(payload))
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Authorization", actorJWTPlaceholder)
+	req.Header.Set("Content-Type", "application/json")
+	httpClient := *c.httpClient
+	httpClient.Timeout = 0 // The context has the longer limit.
+
+	var out struct {
+		Result json.RawMessage `json:"result"`
+		Error  *MCPError       `json:"error"`
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("POST /v1/mcp/call: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, nil, fmt.Errorf("POST /v1/mcp/call status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxT3MCPResponseBytes+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read /v1/mcp/call: %w", err)
+	}
+	if len(raw) > maxT3MCPResponseBytes {
+		return nil, nil, errors.New("the response of /v1/mcp/call is too large")
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, nil, fmt.Errorf("decode /v1/mcp/call: %w", err)
+	}
+	return out.Result, out.Error, nil
+}
+
 // PostProgress sends a liveness heartbeat to POST /v1/progress.
 func (c *ArtifactsClient) PostProgress(ctx context.Context, report ProgressReport) error {
 	payload, err := json.Marshal(report)

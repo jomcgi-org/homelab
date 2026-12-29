@@ -27,6 +27,12 @@ type TemporalBridgeClient interface {
 	DecideWorkflow(ctx context.Context, req protocol.WorkflowDecideRequest) (*protocol.WorkflowUpdateResponse, error)
 }
 
+// MCPResponderBridgeClient is an optional extension of BridgeClient that answers the MCP calls of an
+// actor. Without it, a turn gets no T3 Code tools.
+type MCPResponderBridgeClient interface {
+	RespondMCP(ctx context.Context, sessionID, turnID, callID string, resp protocol.MCPCallResponse) error
+}
+
 // BridgeClient defines the transport contract used by Server to communicate
 // with t3-ate-bridge. Implementations can use HTTP/SSE (over Unix domain socket
 // or TCP/TLS) or an in-memory test double.
@@ -244,12 +250,18 @@ func (c *HTTPClient) execTokenCmd(ctx context.Context) (string, error) {
 	return tok, nil
 }
 
+// encodedBody is a request body that is JSON already.
+type encodedBody []byte
+
 func (c *HTTPClient) newRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
 	var bodyReader io.Reader
 	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return nil, fmt.Errorf("marshal request body: %w", err)
+		raw, encoded := body.(encodedBody)
+		if !encoded {
+			var err error
+			if raw, err = json.Marshal(body); err != nil {
+				return nil, fmt.Errorf("marshal request body: %w", err)
+			}
 		}
 		bodyReader = bytes.NewReader(raw)
 	}
@@ -496,6 +508,17 @@ func (c *HTTPClient) CancelTurn(ctx context.Context, sessionID, taskID string) (
 		return nil, err
 	}
 	return &out, nil
+}
+
+// RespondMCP answers an MCP call of an actor via
+// POST /v1/threads/{sessionId}/turns/{turnId}/mcp/responses/{callId}.
+func (c *HTTPClient) RespondMCP(ctx context.Context, sessionID, turnID, callID string, resp protocol.MCPCallResponse) error {
+	body, err := resp.Encode()
+	if err != nil {
+		return fmt.Errorf("marshal mcp response: %w", err)
+	}
+	path := "/v1/threads/" + url.PathEscape(sessionID) + "/turns/" + url.PathEscape(turnID) + "/mcp/responses/" + url.PathEscape(callID)
+	return c.doJSON(ctx, http.MethodPost, path, encodedBody(body), nil)
 }
 
 // SuspendThread suspends the backing Substrate actor via POST /v1/threads/{sessionId}/suspend.

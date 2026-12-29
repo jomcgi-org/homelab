@@ -11,10 +11,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -182,6 +184,8 @@ type e2eRPCClient struct {
 	enc    *json.Encoder
 	reader *bufio.Reader
 	nextID int
+	// serve answers a request of the server. A notification has no reply.
+	serve func(method string, params json.RawMessage) (result any)
 }
 
 func (c *e2eRPCClient) call(method string, params any) (json.RawMessage, []json.RawMessage) {
@@ -199,16 +203,31 @@ func (c *e2eRPCClient) call(method string, params any) (json.RawMessage, []json.
 			c.t.Fatalf("read response for %s: %v", method, err)
 		}
 		var msg struct {
-			ID     *int            `json:"id"`
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
 			Result json.RawMessage `json:"result"`
 			Error  *acp.RPCError   `json:"error"`
 		}
 		if err := json.Unmarshal(line, &msg); err != nil {
 			c.t.Fatalf("unmarshal %s frame: %v", method, err)
 		}
+		if c.serve != nil && strings.HasPrefix(msg.Method, "mcp/") {
+			result := c.serve(msg.Method, msg.Params)
+			if msg.ID == nil {
+				continue
+			}
+			if err := c.enc.Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": result}); err != nil {
+				c.t.Fatalf("answer %s: %v", msg.Method, err)
+			}
+			continue
+		}
 		if msg.ID == nil {
 			notes = append(notes, append(json.RawMessage(nil), line...))
 			continue
+		}
+		if string(msg.ID) != strconv.Itoa(id) {
+			c.t.Fatalf("%s got a frame with ID %s: %s", method, msg.ID, line)
 		}
 		if msg.Error != nil {
 			c.t.Fatalf("RPC %s failed: %+v", method, msg.Error)
@@ -217,14 +236,14 @@ func (c *e2eRPCClient) call(method string, params any) (json.RawMessage, []json.
 	}
 }
 
-func TestE2EDirectATESSESocketAndTemporalCommands(t *testing.T) {
-	artSrv := startFakeArtifactsSSE(t)
+// startE2E runs the bridge on a Unix socket and the ACP server on pipes.
+func startE2E(t *testing.T, artSrv *httptest.Server, tempCtl *e2eFakeTemporal) *e2eRPCClient {
+	t.Helper()
 	artClient, err := bridge.NewHTTPArtifactsClient(artSrv.URL, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ateCtl := startFakeAteGRPC(t)
-	tempCtl := &e2eFakeTemporal{}
 
 	cfg := bridge.Config{
 		DefaultAgentID:    "t3-operator/t3-operator",
@@ -246,9 +265,10 @@ func TestE2EDirectATESSESocketAndTemporalCommands(t *testing.T) {
 	}
 
 	svc, err := bridge.NewService(cfg, bridge.NewMemoryThreadStore(), &bridge.DirectATETurnRunner{
-		Artifacts:    artClient,
-		Ate:          ateCtl,
-		ArtifactsURL: artSrv.URL,
+		Artifacts:      artClient,
+		Ate:            ateCtl,
+		ArtifactsURL:   artSrv.URL,
+		T3MCPAtespaces: []string{"t3-operator"},
 	}, ateCtl, tempCtl, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -287,10 +307,23 @@ func TestE2EDirectATESSESocketAndTemporalCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go func() { _ = acpSrv.Serve(ctx) }()
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = acpSrv.Serve(ctx)
+	}()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		cancel()
+		<-served
+	})
+	return &e2eRPCClient{t: t, enc: json.NewEncoder(inW), reader: bufio.NewReader(outR)}
+}
 
-	rpc := &e2eRPCClient{t: t, enc: json.NewEncoder(inW), reader: bufio.NewReader(outR)}
+func TestE2EDirectATESSESocketAndTemporalCommands(t *testing.T) {
+	tempCtl := &e2eFakeTemporal{}
+	rpc := startE2E(t, startFakeArtifactsSSE(t), tempCtl)
 
 	rpc.call("initialize", map[string]any{"protocolVersion": 1})
 	rawNew, _ := rpc.call("session/new", map[string]any{"cwd": t.TempDir()})
@@ -343,8 +376,142 @@ func TestE2EDirectATESSESocketAndTemporalCommands(t *testing.T) {
 	if len(tempCtl.decides) != 1 || tempCtl.decides[0].Decision != "approve" {
 		t.Fatalf("unexpected decides: %+v", tempCtl.decides)
 	}
+}
 
-	_ = inW.Close()
-	_ = outR.Close()
-	time.Sleep(10 * time.Millisecond)
+// startFakeArtifactsMCP is factory-artifacts with an actor that makes the calls ("<method> <params>")
+// in its turn. The turn ends when each call has a response.
+func startFakeArtifactsMCP(t *testing.T, calls map[string]string, assigned *atomic.Bool, responses *sync.Map) *httptest.Server {
+	t.Helper()
+	arrived := make(chan struct{}, len(calls))
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /internal/v1/grants/reserve", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			TurnID     string `json:"turn_id"`
+			Atespace   string `json:"atespace"`
+			ActorName  string `json:"actor_name"`
+			Assignment struct {
+				T3MCP bool `json:"t3_mcp"`
+			} `json:"assignment"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		assigned.Store(req.Assignment.T3MCP)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(bridge.GrantReceipt{TurnID: req.TurnID, Atespace: req.Atespace, ActorName: req.ActorName, Status: "reserved"})
+	})
+	mux.HandleFunc("GET /v1/turns/{turn}/stream", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		send := func(id int, event map[string]any) {
+			event["id"], event["turn_id"] = id, r.PathValue("turn")
+			raw, _ := json.Marshal(event)
+			fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", id, event["type"], raw)
+			w.(http.Flusher).Flush()
+		}
+		id := 0
+		for callID, call := range calls {
+			id++
+			method, _, _ := strings.Cut(call, " ")
+			payload := fmt.Sprintf(`{"call_id":%q,"method":%q,"params":%s}`, callID, method, strings.TrimPrefix(call, method))
+			send(id, map[string]any{"type": "mcp_request", "tool_id": callID, "tool_name": method, "payload": json.RawMessage(payload)})
+		}
+		for range calls {
+			select {
+			case <-arrived:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		send(id+1, map[string]any{"type": "done"})
+	})
+	mux.HandleFunc("POST /internal/v1/turns/{turn}/mcp/responses/{call}", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		responses.Store(r.PathValue("call"), string(raw))
+		fmt.Fprint(w, `{}`)
+		arrived <- struct{}{}
+	})
+	mux.HandleFunc("POST /", func(http.ResponseWriter, *http.Request) {}) // activate and revoke
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestE2EActorUsesT3CodeTools carries the MCP calls of an actor from the event stream of
+// factory-artifacts to T3 Code on stdio, and the responses back.
+func TestE2EActorUsesT3CodeTools(t *testing.T) {
+	var assigned atomic.Bool
+	var responses sync.Map
+	rpc := startE2E(t, startFakeArtifactsMCP(t, map[string]string{
+		"list":   `tools/list {}`,
+		"call":   `tools/call {"name":"t3_thread_list","arguments":{"limit":1}}`,
+		"denied": `tools/call {"name":"tool_call","arguments":{"name":"request_secret","arguments":{}}}`,
+	}, &assigned, &responses), &e2eFakeTemporal{})
+
+	var called []string // the tools that T3 Code ran
+	rpc.serve = func(method string, params json.RawMessage) any {
+		var msg struct {
+			ServerID     string `json:"serverId"`
+			ConnectionID string `json:"connectionId"`
+			Method       string `json:"method"`
+			Params       struct {
+				Name string `json:"name"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal(params, &msg); err != nil {
+			t.Errorf("%s params: %v", method, err)
+		}
+		switch {
+		case method == "mcp/connect" && msg.ServerID == "t3-code":
+			return map[string]any{"connectionId": "conn-1"}
+		case msg.ConnectionID != "conn-1":
+			t.Errorf("%s has no connection: %s", method, params)
+		case msg.Method == "tools/list":
+			return map[string]any{"tools": []map[string]any{{"name": "t3_thread_list"}, {"name": "request_secret"}, {"name": "device_open"}}}
+		case msg.Method == "tools/call":
+			called = append(called, msg.Params.Name)
+			return map[string]any{"content": []map[string]any{{"type": "text", "text": "two threads"}}}
+		}
+		return map[string]any{}
+	}
+
+	rawInit, _ := rpc.call("initialize", map[string]any{"protocolVersion": 1})
+	if !strings.Contains(string(rawInit), `"mcpCapabilities":{"acp":true}`) {
+		t.Fatalf("initialize does not offer MCP over ACP: %s", rawInit)
+	}
+	rawNew, _ := rpc.call("session/new", map[string]any{
+		"cwd":        t.TempDir(),
+		"mcpServers": []map[string]any{{"type": "acp", "name": "t3-code", "serverId": "t3-code"}},
+	})
+	var newRes struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(rawNew, &newRes); err != nil {
+		t.Fatal(err)
+	}
+	rawPrompt, _ := rpc.call("session/prompt", map[string]any{
+		"sessionId": newRes.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "list the threads"}},
+	})
+	if !strings.Contains(string(rawPrompt), "end_turn") {
+		t.Fatalf("prompt = %s, want end_turn", rawPrompt)
+	}
+
+	if !assigned.Load() {
+		t.Error("the assignment has no t3_mcp")
+	}
+	if !slices.Equal(called, []string{"t3_thread_list"}) {
+		t.Errorf("T3 Code ran %q, want only t3_thread_list", called)
+	}
+	response := func(callID string) string {
+		raw, _ := responses.Load(callID)
+		s, _ := raw.(string)
+		return strings.TrimSpace(s)
+	}
+	if got := response("list"); got != `{"result":{"tools":[{"name":"t3_thread_list"}]}}` {
+		t.Errorf("tools/list = %s", got)
+	}
+	if got := response("call"); !strings.Contains(got, `"text":"two threads"`) || strings.Contains(got, `"error"`) {
+		t.Errorf("tools/call = %s", got)
+	}
+	if got := response("denied"); !strings.Contains(got, `"isError":true`) || !strings.Contains(got, "request_secret") {
+		t.Errorf("denied call = %s", got)
+	}
 }

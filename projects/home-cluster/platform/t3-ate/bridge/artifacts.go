@@ -24,14 +24,25 @@ type TurnAssignmentSpec struct {
 	Model       string            `json:"model,omitempty"`
 	Prompt      string            `json:"prompt,omitempty"`
 	SessionID   string            `json:"session_id,omitempty"`
+	Resume      bool              `json:"resume,omitempty"`
 	Interactive bool              `json:"interactive,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
+	T3MCP       bool              `json:"t3_mcp,omitempty"`
+}
+
+// InputRef names a stored object that a turn gets as an input. factory-artifacts
+// describes the blobs of a turn with the same fields.
+type InputRef struct {
+	Name   string `json:"name"`
+	S3Key  string `json:"s3_key"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // ReserveGrantRequest reserves a direct-ATE turn grant on factory-artifacts.
 type ReserveGrantRequest struct {
 	TurnID         string              `json:"turn_id"`
 	WorkflowID     string              `json:"workflow_id"`
+	TurnSeq        int                 `json:"turn_seq,omitempty"`
 	Atespace       string              `json:"atespace"`
 	PoolNamespace  string              `json:"pool_namespace"`
 	PoolName       string              `json:"pool_name"`
@@ -39,6 +50,7 @@ type ReserveGrantRequest struct {
 	Generation     int64               `json:"generation"`
 	Role           string              `json:"role"`
 	ModelAllowlist []string            `json:"model_allowlist"`
+	InputKeys      []InputRef          `json:"input_keys,omitempty"`
 	Assignment     *TurnAssignmentSpec `json:"assignment,omitempty"`
 }
 
@@ -72,6 +84,10 @@ type TurnStatus struct {
 		ExpiresAt time.Time  `json:"expires_at"`
 		RevokedAt *time.Time `json:"revoked_at"`
 	} `json:"grant"`
+	Blobs  []InputRef `json:"blobs"`
+	Commit *struct {
+		Manifest json.RawMessage `json:"manifest_json"`
+	} `json:"commit"`
 	Committed bool   `json:"committed"`
 	Outcome   string `json:"outcome"`
 }
@@ -88,6 +104,8 @@ type ArtifactsClient interface {
 	GetTurn(ctx context.Context, turnID string) (*TurnStatus, error)
 	OpenInput(ctx context.Context, turnID, name string) (io.ReadCloser, error)
 	OpenBlob(ctx context.Context, turnID, name string) (io.ReadCloser, error)
+	// RespondMCP answers a pending MCP call of the actor of a turn.
+	RespondMCP(ctx context.Context, turnID, callID string, resp protocol.MCPCallResponse) error
 }
 
 // HTTPArtifactsClient calls factory-artifacts over HTTP with a projected SA token.
@@ -234,6 +252,41 @@ func (c *HTTPArtifactsClient) RevokeGrant(ctx context.Context, turnID, reason st
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
 		return mapArtifactsStatus(resp.StatusCode, resp.Body)
+	}
+	return nil
+}
+
+// RespondMCP calls POST /internal/v1/turns/{turn_id}/mcp/responses/{call_id}.
+func (c *HTTPArtifactsClient) RespondMCP(ctx context.Context, turnID, callID string, resp protocol.MCPCallResponse) error {
+	for _, id := range []string{turnID, callID} {
+		if err := protocol.ValidateSessionID(id); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		}
+	}
+	body, err := resp.Encode()
+	if err != nil {
+		return fmt.Errorf("%w: encode mcp response: %v", ErrInvalidInput, err)
+	}
+	endpoint := c.BaseURL + "/internal/v1/turns/" + url.PathEscape(turnID) + "/mcp/responses/" + url.PathEscape(callID)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if err := c.applyAuth(httpReq); err != nil {
+		return err
+	}
+	hc := c.ControlHTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	httpResp, err := hc.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("%w: respond mcp: %v", ErrUnavailable, err)
+	}
+	defer httpResp.Body.Close()
+	if httpResp.StatusCode != http.StatusOK {
+		return mapArtifactsStatus(httpResp.StatusCode, httpResp.Body)
 	}
 	return nil
 }
@@ -474,6 +527,14 @@ func translateArtifactsEvent(src artifactsSSEEvent) protocol.TurnEvent {
 			}
 		} else if src.Text != "" {
 			ev.ToolOutput = src.Text // turn-agent sends its summary of the output as text
+		}
+	case protocol.EventMCPRequest:
+		ev.MCPCallID, ev.MCPMethod = src.ToolID, src.ToolName
+		var call struct {
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal(src.Payload, &call) == nil {
+			ev.MCPParams = call.Params
 		}
 	case protocol.EventUsage:
 		if len(src.Payload) > 0 {

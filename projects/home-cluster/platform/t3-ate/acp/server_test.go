@@ -563,7 +563,9 @@ func TestInitializeAuthenticateAndLazySessionNew(t *testing.T) {
 		initRes.AgentCapabilities.SessionCapabilities.Resume == nil ||
 		initRes.AgentCapabilities.PromptCapabilities == nil ||
 		!initRes.AgentCapabilities.PromptCapabilities.Image ||
-		!initRes.AgentCapabilities.PromptCapabilities.EmbeddedContext {
+		!initRes.AgentCapabilities.PromptCapabilities.EmbeddedContext ||
+		initRes.AgentCapabilities.MCPCapabilities == nil ||
+		!initRes.AgentCapabilities.MCPCapabilities.ACP {
 		t.Errorf("unexpected agentCapabilities: %+v", initRes.AgentCapabilities)
 	}
 
@@ -574,7 +576,7 @@ func TestInitializeAuthenticateAndLazySessionNew(t *testing.T) {
 		t.Fatalf("authenticate error: %+v", resp.Error)
 	}
 
-	// 3. session/new with non-empty mcpServers (must be gracefully ignored)
+	// 3. session/new with a stdio server of the host, which must be ignored
 	h.sendRequest(3, MethodSessionNew, map[string]any{
 		"cwd": "/workspace",
 		"mcpServers": []map[string]any{
@@ -865,6 +867,21 @@ func TestPromptStreamingAndTerminalToolSettlement(t *testing.T) {
 	}
 	if !failedSettled {
 		t.Errorf("expected tc-err to be terminally settled to failed on turn error")
+	}
+}
+
+func TestInferToolKind(t *testing.T) {
+	for name, want := range map[string]string{
+		"ToolSearch":  "other",
+		"tool_search": "other",
+		"WebSearch":   "search",
+		"Grep":        "search",
+		"Bash":        "execute",
+		"Read":        "read",
+	} {
+		if got := inferToolKind(name); got != want {
+			t.Errorf("inferToolKind(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
 

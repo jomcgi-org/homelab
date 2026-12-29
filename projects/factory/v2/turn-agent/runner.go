@@ -200,6 +200,9 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 				"-c", fmt.Sprintf("mcp_servers.session_mesh.http_headers.x-mesh-authorization=%q", actorJWTPlaceholder),
 			)
 		}
+		if t3URL := strings.TrimSpace(a.T3MCPURL); t3URL != "" {
+			args = append(args, "-c", fmt.Sprintf("mcp_servers.t3_code.url=%q", t3URL))
+		}
 		if a.Model != "" {
 			args = append(args, "--model", a.Model)
 		}
@@ -494,7 +497,8 @@ func (s *streamAccumulator) ConsumeLine(raw []byte) []StreamEvent {
 		}
 
 	case "result":
-		if text, ok := obj["result"].(string); ok && text != "" {
+		// Claude repeats its last assistant text here.
+		if text, ok := obj["result"].(string); ok && text != "" && text != s.finalText {
 			s.finalText = text
 			events = append(events, StreamEvent{Type: "text", Text: text})
 		}
@@ -530,13 +534,23 @@ func (s *streamAccumulator) ConsumeLine(raw []byte) []StreamEvent {
 				}
 				s.toolsExecuted[name] = struct{}{}
 				if typ == "item.started" {
-					events = append(events, StreamEvent{Type: "tool_call", ToolID: id, ToolName: name})
+					input := make(map[string]any)
+					for _, key := range []string{"command", "server", "tool", "arguments"} {
+						if v, ok := item[key]; ok && v != nil && v != "" {
+							input[key] = v
+						}
+					}
+					events = append(events, StreamEvent{Type: "tool_call", ToolID: id, ToolName: name, Payload: boundedToolInput(input)})
 				} else {
 					out, _ := item["aggregated_output"].(string)
 					if out != "" {
 						s.recordToolOutput(summarizeToolOutput(id, out))
 					}
-					events = append(events, StreamEvent{Type: "tool_result", ToolID: id, ToolName: name, Text: truncateUTF8(out, 512)})
+					out = truncateUTF8(out, 512)
+					events = append(events, StreamEvent{
+						Type: "tool_result", ToolID: id, ToolName: name, Text: out,
+						Payload: toolResultPayload(item["status"] == "failed", out),
+					})
 				}
 			}
 		}
@@ -596,15 +610,14 @@ func (s *streamAccumulator) consumeContentBlock(m map[string]any) []StreamEvent 
 				}
 			}
 		}
-		if input, ok := m["input"].(map[string]any); ok {
-			recordToolInputPaths(input)
-		} else if argsStr, ok := m["arguments"].(string); ok && strings.TrimSpace(argsStr) != "" {
-			var parsed map[string]any
-			if err := json.Unmarshal([]byte(argsStr), &parsed); err == nil {
-				recordToolInputPaths(parsed)
+		input, _ := m["input"].(map[string]any)
+		if argsStr, ok := m["arguments"].(string); input == nil && ok && strings.TrimSpace(argsStr) != "" {
+			if err := json.Unmarshal([]byte(argsStr), &input); err != nil {
+				input = map[string]any{"arguments": argsStr}
 			}
 		}
-		return []StreamEvent{{Type: "tool_call", ToolID: id, ToolName: name}}
+		recordToolInputPaths(input)
+		return []StreamEvent{{Type: "tool_call", ToolID: id, ToolName: name, Payload: boundedToolInput(input)}}
 	case "tool_result", "function_call_output":
 		id, _ := m["tool_use_id"].(string)
 		if id == "" {
@@ -615,9 +628,73 @@ func (s *streamAccumulator) consumeContentBlock(m map[string]any) []StreamEvent 
 			summary = summarizeToolOutput(id, m["output"])
 		}
 		s.recordToolOutput(summary)
-		return []StreamEvent{{Type: "tool_result", ToolID: id, Text: summary}}
+		failed, _ := m["is_error"].(bool)
+		return []StreamEvent{{Type: "tool_result", ToolID: id, Text: summary, Payload: toolResultPayload(failed, summary)}}
 	}
 	return nil
+}
+
+// maxToolInputBytes limits the JSON of a tool input in a live event. The
+// transcript keeps the full input.
+const maxToolInputBytes = 4 << 10
+
+// boundedToolInput returns input with its long strings cut, so that a viewer
+// still gets each key. An input that stays too large becomes one JSON excerpt.
+func boundedToolInput(input map[string]any) map[string]any {
+	if len(input) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return nil
+	}
+	if len(raw) <= maxToolInputBytes {
+		return input
+	}
+	for _, limit := range []int{1024, 256} {
+		cut, _ := cutStrings(input, limit).(map[string]any)
+		if short, err := json.Marshal(cut); err == nil && len(short) <= maxToolInputBytes {
+			return cut
+		}
+	}
+	return map[string]any{"truncated": true, "input": truncateUTF8(string(raw), 512) + "…"}
+}
+
+// cutStrings copies a JSON value and cuts each string in it to limit bytes.
+func cutStrings(v any, limit int) any {
+	switch v := v.(type) {
+	case string:
+		if len(v) > limit {
+			return truncateUTF8(v, limit) + "…"
+		}
+		return v
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = cutStrings(item, limit)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = cutStrings(item, limit)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// toolResultPayload is the form that t3-ate-bridge reads the end of a tool call from.
+func toolResultPayload(failed bool, output string) map[string]any {
+	payload := map[string]any{"status": "completed"}
+	if failed {
+		payload["status"] = "failed"
+	}
+	if output != "" {
+		payload["output"] = output
+	}
+	return payload
 }
 
 func (s *streamAccumulator) recordUsage(u map[string]any) {

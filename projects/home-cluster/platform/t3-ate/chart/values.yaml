@@ -50,6 +50,12 @@ ate:
   tokenAudience: api.ate-system.svc
   caSignerName: servicedns.podcert.ate.dev/identity
 
+# Actors of these atespaces can call T3 Code tools through the turn stream. The
+# relay needs no egress rule. The tools act on the workstation of the operator, so
+# the list is empty by default. factory-intsec is never allowed.
+t3Mcp:
+  allowedAtespaces: []
+
 sessionMesh:
   enabled: false
   host: session-mesh-session-mesh.session-mesh.svc
@@ -71,6 +77,7 @@ sessionMesh:
     - factory-r-homelab-planner
     - factory-r-homelab-orchestrator
     - factory-r-homelab-factory-orchestrator
+    - t3-operator
 
 unixSocket:
   enabled: true
@@ -110,7 +117,7 @@ agents:
     description: Interactive scale-to-zero Systrap direct-ATE operator sandbox.
     harness: claude
     model: claude-sonnet-5-5
-    egressSummary: factory-artifacts SSE + broker Claude relay
+    egressSummary: factory-artifacts SSE + broker Claude relay + session-mesh MCP
 # Extra Substrate atespaces (beyond authorized agents) visible in /ate-factory.
 monitorAtespaces: []
 
