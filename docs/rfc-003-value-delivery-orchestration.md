@@ -1,6 +1,6 @@
 # RFC 3: Value Delivery Orchestration on ate-mesh and Temporal
 
-Status: Draft v1.1 (decisions locked in [HOME-2793](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40513) and [comment-40548](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40548))
+Status: Draft v1.2 (decisions locked in [HOME-2793](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40513), [comment-40548](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40548), and [comment-40972](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40972))
 Builds on: [RFC 1: Live Session Mesh](rfc-001-live-session-mesh.md), [RFC 1.1: Elixir/OTP and Envoy Implementation](rfc-001.1-elixir-envoy-implementation.md), [RFC 2: Wakeable Self-Parking Agents](rfc-002-wakeable-agents.md)
 
 ## 1. Problem and goals
@@ -32,7 +32,7 @@ This RFC defines a value-delivery system where top-level `HOME` Todo issues repr
 
 ## 2. Invariants
 
-Every implementation and deployment must uphold `MESH-1` through `MESH-12`, `FACT-1` through `FACT-12`, `WAKE-1` through `WAKE-6`, and the six rules below.
+Every implementation and deployment must uphold `MESH-1` through `MESH-12`, `FACT-1` through `FACT-12`, `WAKE-1` through `WAKE-6`, and the seven rules below.
 
 | ID | Rule |
 | --- | --- |
@@ -42,6 +42,7 @@ Every implementation and deployment must uphold `MESH-1` through `MESH-12`, `FAC
 | `VAL-4` | **Dual-gate pacing:** `broker-meter` enforces hard microdollar envelopes per feature and work item. `factory-broker` exposes provider quota-window pressure as a soft throttle so non-urgent work yields before urgent fixes or review probes. |
 | `VAL-5` | **Outcome verification before feature closure:** `FeatureWorkflow` moves its parent `HOME` issue to `Done` only after all required child tasks merge and a bounded Feature Acceptance Check verifies every item in the parent `Done when` checklist. |
 | `VAL-6` | **Independent merge verdict:** Live `ask` and `reply` messages between `reviewer` and `coder` on `pr:` or `task:` topics are logged as untrusted context. `review-apply` computes `factory review` solely from the verified diff, required checks, and `Done when` criteria (`FACT-11`). |
+| `VAL-7` | **Asymmetric peer and parent control:** Same-level peers exchange only advisory `notify` and `ask` messages on shared topics and hold no authority to cancel each other. Only a parent orchestrator may emit `cancel_work_item`, and `author-apply` verifies `parentId` ownership and refuses to cancel a human-assigned issue or another feature's child. |
 
 ## 3. System ownership and board model
 
@@ -188,6 +189,7 @@ Actors never hold external credentials (`VAL-2`).
 | `sync_subtasks` | `orchestrator` | Creates or updates `parentId` sub-issues and `blocks` links under its own feature only; idempotent via keyed upsert; never touches human-assigned issues. |
 | `start_feature` | `factory_orchestrator` | Verifies target is top-level (`parentId == null`), in `Todo`, unlabelled with hold/human/security/deferred, and passes dual-gate budget and quota checks. |
 | `start_work_item` | `factory_orchestrator`, `orchestrator` | Allocates child envelope (`Allocate`) and starts `WorkItemWorkflow`; `orchestrator` may start only its own `parentId` sub-issues. |
+| `cancel_work_item` | `factory_orchestrator`, `orchestrator` | Verifies child ownership (`parentId` for `orchestrator`, portfolio for `factory_orchestrator`) and no human assignee (`VAL-7`). In `hard_stop` mode, raises the child stop generation, revokes its `turn_grant`, deletes the actor, and calls `broker-meter` `Reclaim`. In `abort_turn` mode, aborts only the active CLI turn on a resident actor so it can rebase and replan without a cold boot. |
 | `transfer_budget` | `factory_orchestrator`, `orchestrator` | Calls `broker-meter` `Transfer`; caps `orchestrator` at 2x child initial funding inside its feature; caps `factory_orchestrator` at `factory-pool`. |
 | `request_human_choice` | `factory_orchestrator`, `orchestrator` | Posts `## Choices` comment or update on the parent issue, applies `needs-human`, and assigns Joe. |
 | `close_feature` | `orchestrator` | Requires all required child sub-issues to be `Done` and a verified acceptance report; moves parent to `Done` and calls `Reclaim`. |
@@ -196,8 +198,23 @@ Actors never hold external credentials (`VAL-2`).
 
 ### Agent-to-agent coordination flows
 
+```mermaid
+flowchart TB
+  P["Parent Orchestrator (PurposeCoordinate)"]
+  AA["author-apply and Temporal (VAL-2)"]
+  C1["Child A (same level)"]
+  C2["Child B (same level)"]
+
+  C1 <-->|soft inform via ate-mesh PostToolUse| C2
+  C1 -->|failure or invalidation notify| P
+  P -->|soft pivot via ate-mesh notify| C2
+  P -->|cancel_work_item intent| AA
+  AA -->|verify parentId, revoke grant, stop, reclaim| C2
+```
+
 - **Area conflict avoidance:** Before starting a second feature or child task, orchestrators query `peers(topic: {kind: "area", key: "<prefix>"})` and defer overlapping work until the active peer clears that area.
-- **Parallel coder sync:** Sibling coders under one feature share `feature:<HOME-N>` and exchange interface details over `ask` and `notify` instead of colliding in the merge queue.
+- **Horizontal soft informs (parallel coder sync):** Sibling coders under one feature share `feature:<HOME-N>` and exchange interface details, discoveries, or dead ends over `ask` and `notify`. Resident `turn-agent` surfaces each message mid-turn through its `PostToolUse` hook (`projects/factory/v2/turn-agent/inbox.go`) so peers change direction while keeping warm prompt caches. Same-level peers cannot cancel each other (`VAL-7`).
+- **Vertical failure escalation and eager cancellation:** When a child hits a broken shared assumption, an invariant blocker, or a failure that invalidates sibling work, it sends a structured failure `notify` to its parent `orchestrator`. The parent wakes into a `PurposeCoordinate` turn, inspects sibling state, and either sends soft `notify` pivots or emits `cancel_work_item` so `author-apply` and Temporal eagerly stop invalidated children, revoke their `turn_grant`, and reclaim unspent funds (`VAL-3`, `VAL-7`).
 - **Live review dialogue:** A reviewer on `pr:<num>` wakes the parked coder directly to clarify intent or request a targeted fix, while `review-apply` computes the merge verdict independently (`VAL-6`).
 - **Early security advisories:** `intsec` queries `peers(topic: {kind: "area", ...})` on confirmed findings and sends neutral `security-audit` notifications directly to active or parked coders and orchestrators (`WAKE-6`).
 - **Direct human steering:** Joe (`human_operator`) messages a parked Feature Orchestrator or coder from T3 or Discord to pivot scope, pause a slice, or override priority without closing and restarting PRs (`HOME-2519`).
@@ -279,7 +296,7 @@ Slice 6 depends on Slice 5, Slice 3 (`HOME-2796`), and RFC 2 Slice 3 (`HOME-2784
 | --- | --- | --- | --- |
 | **1. Unblock autonomous single-item landing** | [HOME-2794](https://factory-plan.jomcgi.dev/factory/issue/HOME-2794) | Auto-queue green non-gated PRs (`HOME-1374`, `HOME-2522`), read issue comments from `/feed` (`HOME-2530`), and cap failed-run retries (`HOME-2548`). | A delegated non-gated `Todo` item opens a PR, sees issue comments, enters the merge queue without manual approval, and moves to `Done` on merge; a forced failure stops at the retry cap. |
 | **2. Conserved hierarchical budgets** | [HOME-2795](https://factory-plan.jomcgi.dev/factory/issue/HOME-2795) | Add `allocated` column, `Allocate`, `Transfer`, `Reclaim`, and `GetBalance` to `mesh.v1.MeterService` and `broker-meter`, add `GET /quota/pressure` to `factory-broker`, and bind `WorkItemWorkflow` to `wi=<HOME-N>` accounts. | Postgres and TLA+ conservation tests prove concurrent `Allocate`, `Transfer`, `Reserve`, and `Reclaim` never exceed parent funding (`VAL-3`); live `WorkItemWorkflow` settles spend and reclaims unspent funds on exit. |
-| **3. `FeatureWorkflow` and Feature Orchestrator** | [HOME-2796](https://factory-plan.jomcgi.dev/factory/issue/HOME-2796) | Implement `FeatureWorkflow`, the `author-apply` orchestrator intent bridge, Spec-to-Plan decomposition (and adoption), `<= 2x` child top-ups, and Feature Acceptance Checks (`VAL-5`). | Live pilot feature with two parallel sub-issues decomposes or adopts tasks, coordinates coders on `feature:`, verifies `Done when` after both PRs merge, closes the parent `Done`, and reclaims unspent budget. |
+| **3. `FeatureWorkflow` and Feature Orchestrator** | [HOME-2796](https://factory-plan.jomcgi.dev/factory/issue/HOME-2796) | Implement `FeatureWorkflow`, the `author-apply` orchestrator intent bridge (including `cancel_work_item` per `VAL-7`), Spec-to-Plan decomposition (and adoption), `<= 2x` child top-ups, and Feature Acceptance Checks (`VAL-5`). | Live pilot feature with two parallel sub-issues decomposes or adopts tasks, coordinates coders on `feature:`, supports parent-authorized child cancellation on shared-assumption failure, verifies `Done when` after required PRs merge, closes the parent `Done`, and reclaims unspent budget. |
 | **4. Factory Orchestrator portfolio loop** | [HOME-2797](https://factory-plan.jomcgi.dev/factory/issue/HOME-2797) | Deploy `FactoryOrchestratorWorkflow` on `factory_orchestrator`, pull top-level `Todo` items (`VAL-1`) with `area:` peer conflict checks and dual-gate pacing (`VAL-4`), wire cross-feature reallocation, export cost-per-outcome metrics, and retire stubbed `triage` (`HOME-2509`). | Moving a top-level spec into `Todo` triggers automatic sizing, area-safe dispatch (fast path for `S`, `FeatureWorkflow` for multi-PR), audited cross-feature reallocation under load, and fail-closed human escalation at the global cap. |
 | **5. Restore `t3-ate` v2 live sync and `/steer`** | [HOME-2800](https://factory-plan.jomcgi.dev/factory/issue/HOME-2800) | Fix `t3-ate-acp` `session/load` and `session/resume`, skip `seed-*` actors in `t3-ate-sync`, stream `factory-artifacts` SSE and transcripts for Factory v2 turns, fix `/steer` operator identity (`HOME-2519`), and reinstall host binaries on the operator workstation node. | `t3-ate-sync.service` imports live Factory v2 turns into T3 Code with zero `session_resume_unsupported` errors, shows live transcripts, and executes `/steer` and `/decide` cleanly. |
 | **6. Per-feature T3 folders and `human_operator` mesh chat** | [HOME-2801](https://factory-plan.jomcgi.dev/factory/issue/HOME-2801) | Connect `t3-ate-bridge` to `session-mesh` as `human_operator` for wake-on-message `ask` and `notify`, and group `t3-ate-sync` threads dynamically by `feature:<HOME-N>` under the `Factory` project. | T3 `Factory` project displays `Factory Orchestrator` at top level and one collapsible folder per active feature containing its orchestrator and child executors; sending a message wakes a parked actor and streams its reply back into the thread. |
@@ -291,3 +308,7 @@ Recorded on [HOME-2793](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#
 1. **Feature-level `Todo` queue:** Top-level `HOME` issues (`parentId == null`) in `Todo` represent approved Features or Specs. Moving a top-level issue into `Todo` authorizes Factory Orchestrator pickup without a separate `task-agent` delegation click. `Backlog` remains human-curated. Sub-issues (`parentId != null`) belong to their parent Feature Orchestrator, and single-PR fixes take a direct `WorkItemWorkflow` fast path.
 2. **Dual-gate budgeting:** `broker-meter` enforces hard hierarchical microdollar envelopes (`factory-pool`, `feature`, `wi`) with conserved `Allocate`, `Transfer`, and `Reclaim` operations. `factory-broker` exposes provider quota-window pressure as a soft throttle so Factory Orchestrator paces non-urgent work when rolling windows tighten.
 3. **T3 Code Factory control plane:** T3 Code serves as the operator control surface under the top-level `Factory` project, with `Factory Orchestrator` at the top level and one collapsible `ThreadGroup` folder per active feature containing its Feature Orchestrator and child executors. Live v2 turn streaming and `/steer` land first (`HOME-2800`), followed by `human_operator` `ate-mesh` chat and dynamic per-feature folder grouping (`HOME-2801`).
+
+Recorded on [HOME-2793](https://factory-plan.jomcgi.dev/factory/issue/HOME-2793#comment-40972) on 2026-12-29:
+
+4. **Asymmetric peer and parent control (`VAL-7`):** Same-level peers exchange soft `notify` and `ask` messages on shared `ate-mesh` topics only. Children escalate shared-assumption failures or invalidations to their parent orchestrator, and only the parent orchestrator may emit `cancel_work_item` (`hard_stop` or `abort_turn`) through `author-apply` with `parentId` ownership checks, `turn_grant` revocation, and `broker-meter` `Reclaim`.

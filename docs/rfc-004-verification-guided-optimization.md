@@ -1,0 +1,238 @@
+# RFC 4: Verification-Guided Optimization Loops on Temporal and ate-mesh
+
+Status: Draft v1.1 (decisions locked in [HOME-2806](https://factory-plan.jomcgi.dev/factory/issue/HOME-2806#comment-40974))
+Builds on: [RFC 1: Live Session Mesh](rfc-001-live-session-mesh.md), [RFC 2: Wakeable Self-Parking Agents](rfc-002-wakeable-agents.md), [RFC 3: Value Delivery Orchestration](rfc-003-value-delivery-orchestration.md), [Factory evolution](agents/evolution.md)
+
+## 1. Problem and goals
+
+Factory v2 delivers single-PR work items (`WorkItemWorkflow`) and multi-PR features (`FeatureWorkflow`).
+Neither workflow runs open-ended optimization against a measurable objective.
+
+Single-metric optimization loops (the Karpathy `autoresearch` pattern) hill-climb fast through a fixed-budget edit, measure, and Git ratchet cycle.
+On infrastructure code, a single performance metric carries a hazard: an agent can beat the benchmark while breaking concurrency, auth, or protocol invariants on edge cases.
+
+Verification-guided optimization (the AWS Doppio pattern) removes that trade-off by putting a binary correctness oracle in front of the performance ratchet.
+This repository already maintains both sides of that oracle: TLA+ specs (`projects/session-mesh/specs/`, `projects/factory/v2/worker/specs/`), `INVARIANTS.yaml`, shared conformance suites, and isolated benchmark harnesses.
+
+This RFC defines `ExperimentWorkflow`, a Temporal and `ate-mesh` loop that coordinates parallel untrusted explorers under a parent orchestrator, grades every candidate through an isolated two-stage oracle, and hands only verified winning branches to `PRReviewWorkflow`.
+
+### Goals
+
+- Combine a binary correctness gate (formal specs, invariants, conformance, unit tests) with a continuous benchmark ratchet under one Temporal workflow (`ExperimentWorkflow`).
+- Run parallel explorer actors on shared `exp:<HOME-N>` topics so peers exchange soft informs mid-turn without repeating dead ends.
+- Route failure escalations and breakthroughs to a parent orchestrator that can softly steer siblings or emit `cancel_work_item` to stop obsolete explorers and reclaim budget (`VAL-7`).
+- Cap total experiment spend in `broker-meter` under `tenant=homelab/factory-pool/exp=<HOME-N>` (`VAL-3`).
+- Isolate the evaluator from the proposer so an explorer can never edit benchmarks, specs, or conformance fixtures, and never grades its own patch.
+- Pilot on `projects/session-mesh/envoy-module` (`libmesh_envoy.so`), where both the correctness oracle and latency benchmarks exist today.
+
+### Non-goals
+
+- Allowing an optimization loop to push directly to `main` or bypass `PRReviewWorkflow` (`FACT-11`).
+- Granting GitHub, tracker, push, or meter mutation credentials to explorer or evaluator actors (`FACT-1`, `FACT-2`, `VAL-2`).
+- Replacing `WorkItemWorkflow` or `FeatureWorkflow` for convergent feature delivery.
+- Running noisy multi-node cluster soaks inside the tight inner iteration loop (those stay post-merge or scheduled acceptance runs).
+
+## 2. Invariants
+
+Every implementation and deployment must uphold `MESH-1` through `MESH-12`, `FACT-1` through `FACT-12`, `WAKE-1` through `WAKE-6`, `VAL-1` through `VAL-7`, and the six rules below.
+
+| ID | Rule |
+| --- | --- |
+| `OPT-1` | **Zero credentials in explorers and evaluators:** Explorer, orchestrator, and evaluator actors hold no GitHub, tracker, push, or meter mutation credentials (`FACT-1`, `FACT-2`, `VAL-2`). |
+| `OPT-2` | **Immutable oracle boundary:** The evaluator runs in a separate actor from the explorer. `author-apply` checks every candidate `patch.bundle` against the contract's `editable_paths` and rejects any diff touching evaluator code, TLA+ specs, invariants, or conformance fixtures before evaluation starts. |
+| `OPT-3` | **Correctness before performance:** Gate 1 (formal verification, invariants, conformance, unit tests) must finish with complete coverage and zero failures before Gate 2 (benchmark measurement) runs. A candidate that fails Gate 1 is discarded and logged. |
+| `OPT-4` | **Controller-owned ratchet:** `ExperimentWorkflow` owns `best_sha`, `best_metric`, `baseline_metric`, and the append-only `experiment_log.jsonl` in `factory-artifacts`. Explorers never grade themselves or advance `best_sha`. |
+| `OPT-5` | **Asymmetric coordination and eager cancel (`VAL-7`):** Explorers on `exp:<HOME-N>` send only soft `notify` and `ask` messages to peers. Only the parent `ExperimentOrchestrator` may emit `cancel_work_item` (`abort_turn` or `hard_stop`), and `author-apply` verifies experiment ownership before stopping any child or calling `Reclaim`. |
+| `OPT-6` | **Standard landing path:** When an experiment finishes with a verified improvement above `min_delta_pct`, `ExperimentWorkflow` hands the single winning commit to the standard PR creation, `PRReviewWorkflow`, `pr-checks`, and merge queue path (`FACT-11`). |
+
+## 3. Architecture and ownership
+
+```mermaid
+flowchart LR
+  FO["FactoryOrchestrator (budget)"] -->|allocate exp| EW["ExperimentWorkflow (best SHA and ratchet)"]
+  EW -->|fan out K| P1["Explorer 1 (0 creds)"]
+  EW -->|fan out K| P2["Explorer 2 (0 creds)"]
+  P1 <-->|soft inform via ate-mesh exp topic| P2
+  P1 -->|patch bundle| GATE["1. Correctness Gate (TLA+ and conformance)"]
+  P2 -->|patch bundle| GATE
+  GATE -->|fail - discard and log| EW
+  GATE -->|pass| BENCH["2. Benchmark Eval (fixed budget)"]
+  BENCH -->|metric delta| EW
+  EW -->|wake on failure or jump| EO["ExperimentOrchestrator (PurposeCoordinate)"]
+  EO -->|cancel_work_item or soft pivot| EW
+  EW -->|winning branch only| PR["PRReview and Merge Queue"]
+```
+
+Each layer owns one responsibility:
+
+| Layer | Owns | Credentials held |
+| --- | --- | --- |
+| **itsaplan (`HOME`)** | Experiment issue, `experiment.yaml` link, goal, stop bounds, and operator choices | Tracker DB, S3, OIDC |
+| **`ExperimentWorkflow` (Temporal)** | Durable loop state (`best_sha`, `best_metric`, trial counter, plateau breaker), child dispatch, and final PR handoff | Temporal pod certificate |
+| **`ExperimentOrchestrator` (`orchestrator` zone)** | Parked manager on `exp:<HOME-N>` that allocates hypotheses, reacts to child failure escalations or breakthroughs, sends soft pivots, and emits `cancel_work_item` or `transfer_budget` intents | None (`VAL-2`, `OPT-1`) |
+| **`Explorer` actors (`coder` zone, resident)** | Untrusted Systrap actors (`TURN_AGENT_RESIDENT=true`) that profile, edit `editable_paths`, and submit candidate `patch.bundle` commits | None (`FACT-1`, `OPT-1`) |
+| **Immutable Evaluator (isolated actor)** | Runs Gate 1 and Gate 2 against `base.bundle` plus verified `patch.bundle`, emitting `coverage.json` and `metric.json` | None (`OPT-1`, `OPT-2`) |
+| **`ate-mesh` and `broker-meter`** | Live peer discovery on `exp:<HOME-N>`, mid-turn `PostToolUse` inbox delivery, wake/park (`RFC 2`), and conserved `exp=` microdollar envelopes (`VAL-3`) | Mesh signing keys, `factory_mesh_meter` DB role |
+| **`author-apply`** | Validates `editable_paths`, manifest digests (`FACT-10`), `cancel_work_item` ownership (`VAL-7`), `broker-meter` RPCs, and final push through `factory-push-guard` | Author App token, `factory-coordinator` key, pod certificate |
+
+## 4. Experiment contract
+
+Each optimization run binds a versioned contract file checked into `main` (referenced by path and commit SHA in the parent `HOME` issue).
+The explorer reads the contract as read-only input and cannot modify it (`OPT-2`).
+
+```yaml
+schema: experiment_contract_v1
+issue_key: HOME-XXXX
+target_area: projects/session-mesh/envoy-module
+
+editable_paths:
+  - projects/session-mesh/envoy-module/src/**
+immutable_paths:
+  - projects/session-mesh/envoy-module/src/conformance_test.rs
+  - projects/session-mesh/control/test/support/fast_path_conformance.json
+  - projects/session-mesh/specs/**
+  - projects/session-mesh/benchmarks/**
+
+correctness_gate:
+  timeout_s: 300
+  checks:
+    - name: rust_unit_and_conformance
+      cmd: "ci test -- //projects/session-mesh/envoy-module/..."
+    - name: tla_stream_cut
+      cmd: "factory-model check projects/session-mesh/specs/stream_cut"
+
+benchmark_gate:
+  timeout_s: 180
+  cmd: "bazel test --test_output=all //projects/session-mesh/benchmarks:loopback_test"
+  metric: warm_fast_path_p99_us
+  direction: min
+  min_delta_pct: 5.0
+  confirm_runs: 3
+  guard_metrics:
+    - metric: revocation_cut_p99_ms
+      max_regression_pct: 5.0
+
+execution:
+  max_parallel_explorers: 3
+  max_trials: 24
+  plateau_limit: 6
+  max_wall_clock_h: 8
+  explorer_inbox_poll_s: 5
+  budget_microdollars: 25000000
+```
+
+### Contract enforcement rules
+
+- **Path allowlist (`OPT-2`):** Before starting Gate 1, `author-apply` inspects `patch.bundle` in a hook-free bare repository. Any path outside `editable_paths` or matching `immutable_paths` fails immediately with `RejectedImmutableEdit` and never starts an evaluator actor.
+- **No self-grading (`OPT-3`, `OPT-4`):** The evaluator stages `base.bundle` at `best_sha`, applies the verified diff, runs `correctness_gate` first, and runs `benchmark_gate` only when every Gate 1 check exits 0 with complete `coverage.json`.
+- **Statistical hygiene:** Gate 2 runs on a dedicated pinned agent-node evaluator pool with one active benchmark per node to eliminate noisy-neighbor variance. Any candidate that beats `best_metric` by at least `min_delta_pct` on its initial run triggers `confirm_runs` paired A/B checks (alternating baseline and candidate on the same runner) before `ExperimentWorkflow` advances `best_sha`. A candidate that violates any `guard_metrics` bound is discarded.
+
+## 5. Dual-plane coordination and eager cancellation
+
+Parallel explorers waste budget if they chase the same dead end or keep working on a stale baseline after a peer lands a breakthrough or discovers a blocking invariant.
+`ExperimentWorkflow` reuses RFC 2 resident actors and RFC 3 `VAL-7` asymmetric control to solve both without giving peers kill power over each other.
+
+```mermaid
+sequenceDiagram
+  participant E1 as Explorer 1 (coder)
+  participant SM as ate-mesh (exp topic)
+  participant E2 as Explorer 2 (coder)
+  participant EO as ExperimentOrchestrator
+  participant AA as author-apply and Temporal
+
+  E1->>SM: notify exp topic (dead end or profile clue)
+  SM->>E2: PostToolUse inbox hook (within 5 s)
+  Note over E2: Soft pivot mid-turn, prompt cache stays warm
+
+  E1->>SM: notify parent (invariant blocker or 30% speedup)
+  SM->>EO: Wake into PurposeCoordinate turn
+  EO->>AA: commit cancel_work_item (E2, mode=abort_turn, best_sha)
+  AA->>AA: verify experiment ownership (VAL-7)
+  AA->>E2: abort active CLI turn and stage new best_sha
+  Note over E2: Warm resident actor resets cleanly in seconds
+```
+
+### Horizontal plane (Explorer to Explorer): soft informs only
+
+- Explorers join `{kind: "exp", key: "<HOME-N>"}` alongside `{kind: "area", key: "<target_area>"}`.
+- Setting `TURN_AGENT_INBOX_POLL_SEC=5` in the experiment assignment delivers peer `notify` messages through `turn-agent`'s `PostToolUse` hook (`projects/factory/v2/turn-agent/inbox.go`) before the peer's next tool call.
+- Peer messages use compact JSON payloads (`kind: "dead_end" | "profile_hint" | "invariant_failure" | "hypothesis_claim"`).
+- `inbox.go` treats peer messages as untrusted data (`messageRules`). A peer can inform another peer to pivot, and can never force a stop or alter its task limits (`VAL-7`, `OPT-5`).
+
+### Vertical plane (Child to Parent to Temporal): informed eager cancellation
+
+- **Wake triggers:** `ExperimentWorkflow` wakes the parked `ExperimentOrchestrator` on three events:
+  1. A child sends a structured failure `notify` naming a shared-assumption failure or Gate 1 invariant contradiction.
+  2. `ExperimentWorkflow` confirms a new `best_sha` whose improvement exceeds a configurable step threshold (default `2 * min_delta_pct`).
+  3. A child exhausts its trial budget or hits consecutive Gate 1 failures (`plateau_limit / 2`).
+- **Parent choices in `PurposeCoordinate`:**
+  - **Soft steer:** Send an `ate-mesh` `notify` to siblings with the updated `best_sha` or narrowed search guidance.
+  - **Fast turn reset (`cancel_work_item`, `mode: "abort_turn"`):** Abort the obsolete CLI turn on a resident Systrap explorer while keeping the actor alive. `author-apply` increments `abort_generation` on the active grant in `factory_v2`. `turn-agent`'s heartbeat loop detects the generation bump against its active turn, cancels the child CLI context, runs `stopLeftovers`, re-hydrates `best_sha` plus the latest `experiment_log.jsonl`, and starts a fresh hypothesis in seconds. `ate-mesh` remains 100% untrusted data with zero control privilege in mesh message headers.
+  - **Hard stop (`cancel_work_item`, `mode: "hard_stop"`):** Raise the child's stop generation, revoke its `turn_grant` (`factory-broker` immediately returns `403 v2_grant_denied`), delete the actor, and call `broker-meter` `Reclaim` so freed microdollars return to `exp=<HOME-N>` for reallocation (`VAL-3`).
+
+## 6. Durable experiment ledger and stop conditions
+
+Conversation transcripts never carry experiment history across iterations.
+`ExperimentWorkflow` stores a compact, append-only `experiment_log.jsonl` in `factory-artifacts` under `experiments/{exp_id}/log.jsonl`.
+
+Each trial appends one JSON line:
+
+```json
+{
+  "trial": 7,
+  "explorer": "exp-HOME-2900-e2",
+  "base_sha": "a1b2c3d",
+  "candidate_sha": "f4e5d6c",
+  "hypothesis": "pack active stream lock shard by route hash",
+  "gate1_status": "pass",
+  "gate1_failed_check": null,
+  "gate2_metric": 142.8,
+  "baseline_metric": 188.4,
+  "delta_pct": -24.2,
+  "decision": "kept",
+  "microdollars": 1840000
+}
+```
+
+- Every new explorer turn receives the contract, the current `best_sha`, and the full `experiment_log.jsonl` summary (bounded to 32 KiB) so explorers build on winners and skip failed ideas.
+- `ExperimentWorkflow` ends cleanly under four deterministic stop conditions:
+  1. **Target met:** `best_metric` reaches an explicit `target_value` in the contract.
+  2. **Plateau:** `plateau_limit` consecutive trials produce no kept improvement.
+  3. **Budget or trial cap:** `max_trials` reached or `broker-meter` balance for `exp=<HOME-N>` falls below one minimum trial cost.
+  4. **Operator stop:** Joe sends a stop signal through T3 Code or Temporal.
+- On exit, `ExperimentWorkflow` stops remaining explorers, calls `broker-meter` `Reclaim` for unspent funds, and opens one PR from `best_sha` (if `best_sha != baseline_sha`) with the full `experiment_log.jsonl` summary attached to the PR body for `PRReviewWorkflow` (`OPT-6`).
+
+## 7. First pilot: `projects/session-mesh/envoy-module`
+
+The Rust Envoy dynamic module (`libmesh_envoy.so`) is the first pilot target because both gates already exist in this repository:
+
+| Part | Existing repository asset | Role in pilot |
+| --- | --- | --- |
+| Editable surface | `projects/session-mesh/envoy-module/src/{fast_path,state,headers,grant,control,protocol,lib}.rs` | Bounded optimization target |
+| Gate 1 (correctness) | `projects/session-mesh/control/test/support/fast_path_conformance.json`, `src/conformance_test.rs`, `projects/session-mesh/specs/stream_cut/` | Hard binary oracle; any mismatch or spec violation discards the patch |
+| Gate 2 (benchmark) | `//projects/session-mesh/benchmarks:loopback_test` (`projects/session-mesh/benchmarks/README.md`) | Measures warm fast-path GET latency and `session_mesh_revocation_cut_ms` on loopback |
+| Cost envelope | `tenant=homelab/factory-pool/exp=<HOME-N>` in `broker-meter` | Hard microdollar ceiling |
+
+### Follow-on targets after the pilot
+
+1. **Factory review and coder replay eval suite (`docs/agents/evolution.md`):** Pin 20 historical merged and rejected PRs as an immutable Gate 1/Gate 2 harness. Optimize reviewer prompts, context staging, and model routing against false-accept rate (Gate 1 hard bound = 0) and microdollars per merged PR (Gate 2 ratchet).
+2. **gVisor fork seed footprint (`docs/forks.md`):** Gate 1 runs the live isolation and `kcmp` checks; Gate 2 minimizes child private PSS and `Fork()` latency.
+3. **Forecast services (`projects/capacity-forecast`, `projects/stars-forecast`):** Gate 1 runs schema and contract tests; Gate 2 minimizes holdout forecast error.
+
+## 8. Phased rollout
+
+Slice 1 delivers value directly to RFC 3 (`FeatureWorkflow`) before any experiment code ships.
+
+| Slice | Depends on | Scope | Exit gate |
+| --- | --- | --- | --- |
+| **1. Eager child cancellation (`VAL-7`)** | RFC 3 Slice 3 (`HOME-2796`), RFC 2 Slice 3 (`HOME-2784`) | Add `cancel_work_item` (`hard_stop` and `abort_turn`) to `projects/factory/v2/worker/author/intents.go` and `FeatureWorkflow`; add `abort_generation` to `factory_v2.turn_grant` and detect it in resident `turn-agent`'s heartbeat loop (`resident.go`) without widening `ate-mesh` trust. | Tests and live pilot prove a parent orchestrator cancels an invalidated child, `factory-broker` denies further calls with `403` on `hard_stop`, `abort_turn` resets a resident actor via `abort_generation`, `broker-meter` reclaims unspent funds, and same-level peers cannot trigger cancellation. |
+| **2. Two-stage immutable evaluator** | Slice 1 | Implement `editable_paths` / `immutable_paths` diff validation in `author-apply`, a dedicated pinned single-benchmark evaluator pool on agent nodes, isolated Gate 1 then Gate 2 runner, `metric.json` schema, and paired A/B `confirm_runs`. | Unit and integration tests prove edits to `immutable_paths` fail before evaluation, Gate 1 failure skips Gate 2, and noisy single-run spikes fail confirmation on the pinned pool. |
+| **3. `ExperimentWorkflow` and `exp:` mesh wiring** | Slice 2, RFC 3 Slice 4 (`HOME-2797`) | Add `ExperimentWorkflow` in Temporal, `exp:<HOME-N>` topic wiring, `exp=` accounts in `broker-meter`, `experiment_log.jsonl` persistence in `factory-artifacts`, and `ExperimentOrchestrator` wake triggers. | Replay test runs a synthetic optimization fixture with 2 parallel explorers, demonstrates a mid-turn soft pivot, a parent-authorized `abort_turn`, plateau termination, budget `Reclaim`, and PR creation from `best_sha`. |
+| **4. `envoy-module` pilot and replay eval suite** | Slice 3 | Run the first live experiment on `projects/session-mesh/envoy-module`, then add the Factory PR replay suite contract. | Pilot completes within its microdollar cap, passes `PRReviewWorkflow` and `pr-checks` if a winner emerges, and publishes a full `experiment_log.jsonl` audit trail. |
+
+## 9. Decisions
+
+Recorded on [HOME-2806](https://factory-plan.jomcgi.dev/factory/issue/HOME-2806#comment-40974) on 2026-12-29:
+
+1. **`abort_generation` grant signal for `abort_turn`:** `author-apply` increments `abort_generation` on the active grant in `factory_v2`, and resident `turn-agent`'s heartbeat loop detects the mismatch, cancels the active CLI context, and runs `stopLeftovers`. `ate-mesh` stays 100% untrusted data with zero privilege in mesh message headers.
+2. **Dedicated pinned evaluator pool for Gate 2:** Gate 2 benchmarks run on a dedicated pinned agent-node evaluator pool (one active benchmark per node) with paired A/B alternation against the baseline to suppress noisy-neighbor variance on microsecond loopback benchmarks.
