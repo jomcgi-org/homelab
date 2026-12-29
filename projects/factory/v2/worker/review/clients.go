@@ -1045,13 +1045,48 @@ func (s *HTTPArtifactsStore) PutBlob(ctx context.Context, turnID, name string, d
 
 // GetGrant reads the record of a turn grant via GET /internal/v1/grants/{turn_id}.
 func (s *HTTPArtifactsStore) GetGrant(ctx context.Context, turnID string, out any) error {
+	return s.grants(ctx, http.MethodGet, "/"+url.PathEscape(turnID), nil, out)
+}
+
+// WorkflowGrant is one grant in the list of a workflow.
+type WorkflowGrant struct {
+	TurnID     string `json:"turn_id"`
+	WorkflowID string `json:"workflow_id"`
+	State      string `json:"state"`
+}
+
+// ListWorkflowGrants reads the reserved and active grants of a workflow, the
+// newest first.
+func (s *HTTPArtifactsStore) ListWorkflowGrants(ctx context.Context, atespace, workflowID string) ([]WorkflowGrant, error) {
+	var out struct {
+		Grants []WorkflowGrant `json:"grants"`
+	}
+	query := url.Values{"atespace": {atespace}, "workflow_id": {workflowID}}
+	err := s.grants(ctx, http.MethodGet, "?"+query.Encode(), nil, &out)
+	return out.Grants, err
+}
+
+// AbortGrantTurn raises the abort generation of an active grant to generation.
+func (s *HTTPArtifactsStore) AbortGrantTurn(ctx context.Context, turnID string, generation int64) error {
+	body, err := json.Marshal(map[string]int64{"abort_generation": generation})
+	if err != nil {
+		return err
+	}
+	return s.grants(ctx, http.MethodPost, "/"+url.PathEscape(turnID)+"/abort", body, &struct{}{})
+}
+
+// grants calls the grant API of factory-artifacts.
+func (s *HTTPArtifactsStore) grants(ctx context.Context, method, path string, in []byte, out any) error {
 	base := strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
 	if base == "" {
 		return errors.New("factory-artifacts URL not configured")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/internal/v1/grants/"+url.PathEscape(turnID), nil)
+	req, err := http.NewRequestWithContext(ctx, method, base+"/internal/v1/grants"+path, bytes.NewReader(in))
 	if err != nil {
 		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if err := s.attachBearer(req); err != nil {
 		return err

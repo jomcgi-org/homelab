@@ -166,6 +166,7 @@ func New(cfg Config) (*Server, error) {
 	s.mux.Handle("GET /internal/v1/grants/{turn_id}/inputs/{name...}", internal(s.handleInternalGetInput))
 	s.mux.Handle("POST /internal/v1/grants/{turn_id}/activate", internal(s.handleActivateGrant))
 	s.mux.Handle("POST /internal/v1/grants/{turn_id}/revoke", internal(s.handleRevokeGrant))
+	s.mux.Handle("POST /internal/v1/grants/{turn_id}/abort", internal(s.handleAbortGrantTurn))
 	s.mux.Handle("GET /internal/v1/grants", internal(s.handleListGrants))
 	s.mux.Handle("GET /internal/v1/grants/{turn_id}", internal(s.handleGetGrant))
 	s.mux.Handle("GET /internal/v1/turns/{turn_id}/blobs/{name...}", internal(s.handleInternalGetBlob))
@@ -547,6 +548,37 @@ func (s *Server) handleRevokeGrant(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, grant)
 }
 
+type abortGrantTurnRequest struct {
+	AbortGeneration int64 `json:"abort_generation"`
+}
+
+// handleAbortGrantTurn asks the resident actor of a grant to stop its current
+// turn. The grant stays active, so the actor can take its next request.
+func (s *Server) handleAbortGrantTurn(w http.ResponseWriter, r *http.Request) {
+	turnID := r.PathValue("turn_id")
+	var req abortGrantTurnRequest
+	if err := decodeStrictJSON(w, r, MaxProgressBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	grant, err := s.store.AbortGrantTurn(r.Context(), turnID, req.AbortGeneration)
+	switch {
+	case errors.Is(err, store.ErrInvalidInput):
+		writeJSONError(w, http.StatusBadRequest, "invalid_request")
+	case errors.Is(err, store.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+	case errors.Is(err, store.ErrGrantInactive):
+		writeJSONError(w, http.StatusConflict, "grant_inactive")
+	case errors.Is(err, store.ErrConflict):
+		writeJSONError(w, http.StatusConflict, "abort_generation_conflict")
+	case err != nil:
+		s.logger.Error("abort grant turn failed", "turn_id", turnID, "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+	default:
+		writeJSON(w, http.StatusOK, grant)
+	}
+}
+
 type grantStatusResponse struct {
 	Grant          store.Grant   `json:"grant"`
 	Blobs          []store.Blob  `json:"blobs"`
@@ -558,7 +590,8 @@ type grantStatusResponse struct {
 }
 
 // handleListGrants returns the active grants of an atespace. With actor_name it
-// returns the grant of that actor in any state.
+// returns the grant of that actor in any state, and with workflow_id only the
+// grants of that workflow.
 func (s *Server) handleListGrants(w http.ResponseWriter, r *http.Request) {
 	atespace := strings.TrimSpace(r.URL.Query().Get("atespace"))
 	if atespace == "" {
@@ -569,7 +602,7 @@ func (s *Server) handleListGrants(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "atespace_forbidden")
 		return
 	}
-	grants, err := s.store.ListGrants(r.Context(), atespace, r.URL.Query().Get("actor_name"))
+	grants, err := s.store.ListGrants(r.Context(), atespace, r.URL.Query().Get("actor_name"), r.URL.Query().Get("workflow_id"))
 	if err != nil {
 		s.logger.Error("list grants failed", "atespace", atespace, "err", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal_error")
@@ -984,6 +1017,7 @@ type assignmentResponse struct {
 	Env                map[string]string `json:"env,omitempty"`
 	TargetFiles        []string          `json:"target_files,omitempty"`
 	T3MCP              bool              `json:"t3_mcp,omitempty"`
+	AbortGeneration    int64             `json:"abort_generation,omitempty"`
 }
 
 func (s *Server) handleActorAssignment(w http.ResponseWriter, r *http.Request) {
@@ -1037,6 +1071,7 @@ func (s *Server) handleActorAssignment(w http.ResponseWriter, r *http.Request) {
 		Env:                spec.Env,
 		TargetFiles:        spec.TargetFiles,
 		T3MCP:              spec.T3MCP,
+		AbortGeneration:    grant.AbortGeneration,
 	})
 }
 
@@ -1111,6 +1146,13 @@ type progressRequest struct {
 	Timestamp string `json:"timestamp,omitempty"`
 }
 
+// progressResponse carries the abort generation of the grant of the caller, so
+// that a resident turn-agent stops a turn that the control plane aborted.
+type progressResponse struct {
+	Status          string `json:"status"`
+	AbortGeneration int64  `json:"abort_generation"`
+}
+
 func (s *Server) handleActorProgress(w http.ResponseWriter, r *http.Request) {
 	_, grant, ok := s.authenticateActor(w, r, false)
 	if !ok {
@@ -1135,7 +1177,7 @@ func (s *Server) handleActorProgress(w http.ResponseWriter, r *http.Request) {
 	if len(status) > maxProgressStatusLen {
 		status = status[:maxProgressStatusLen]
 	}
-	err := s.store.RecordProgress(r.Context(), grant.TurnID, status)
+	abortGeneration, err := s.store.RecordProgress(r.Context(), grant.TurnID, status)
 	if errors.Is(err, store.ErrGrantInactive) {
 		writeJSONError(w, http.StatusForbidden, "grant_inactive")
 		return
@@ -1145,7 +1187,7 @@ func (s *Server) handleActorProgress(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, progressResponse{Status: "ok", AbortGeneration: abortGeneration})
 }
 
 type eventRequest struct {

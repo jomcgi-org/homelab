@@ -429,7 +429,7 @@ func TestWriteOnceBlobsCommitAndAssignmentLifecycle(t *testing.T) {
 	// A committed turn is no longer active, but the name of its actor still finds it.
 	for query, want := range map[string]string{
 		"":                               `{"grants":[]}`,
-		"&actor_name=coder-turn-100-g1":  `{"grants":[{"turn_id":"turn-100","atespace":"factory-r-homelab","actor_name":"coder-turn-100-g1","actor_uid":"uid-100","generation":1,"state":"committed"}]}`,
+		"&actor_name=coder-turn-100-g1":  `{"grants":[{"turn_id":"turn-100","workflow_id":"wi/homelab/HOME/100","atespace":"factory-r-homelab","actor_name":"coder-turn-100-g1","actor_uid":"uid-100","generation":1,"state":"committed"}]}`,
 		"&actor_name=coder-turn-100-g10": `{"grants":[]}`,
 	} {
 		rec := h.do(t, http.MethodGet, "/internal/v1/grants?atespace=factory-r-homelab"+query, "runner-tok", nil, nil)
@@ -749,4 +749,62 @@ func TestActorReadsOnlyBlobsOfItsOwnTurn(t *testing.T) {
 		t.Fatalf("revoke = %d %s", rec.Code, rec.Body.String())
 	}
 	get("turn-b", name, token["turn-b"], http.StatusForbidden)
+}
+
+// The control plane raises the abort generation, and only the actor of that
+// grant reads it, in its assignment and with each heartbeat.
+func TestAbortGenerationReachesOnlyTheActorOfTheGrant(t *testing.T) {
+	h := newHarness(t, ModeStandard, "", nil)
+	for _, name := range []string{"a", "b"} {
+		body := `{"turn_id":"turn-` + name + `","workflow_id":"wf-` + name + `","turn_seq":1,"atespace":"factory-r-homelab",
+			"pool_namespace":"factory-r-homelab","pool_name":"coder-v2","actor_name":"actor-` + name + `","role":"coder",
+			"output_prefix":"v2/runs/` + name + `","ttl_seconds":600}`
+		if rec := h.do(t, http.MethodPost, "/internal/v1/grants/reserve", "runner-tok", []byte(body), nil); rec.Code != http.StatusCreated {
+			t.Fatalf("reserve = %d %s", rec.Code, rec.Body)
+		}
+	}
+	const path = "/internal/v1/grants/turn-a/abort"
+	post := func(path, token, body string, want int) {
+		t.Helper()
+		if rec := h.do(t, http.MethodPost, path, token, []byte(body), nil); rec.Code != want {
+			t.Fatalf("POST %s %s = %d %s, want %d", path, body, rec.Code, rec.Body, want)
+		}
+	}
+	post(path, "runner-tok", `{"abort_generation":1}`, http.StatusConflict) // not active yet
+	for _, name := range []string{"a", "b"} {
+		post("/internal/v1/grants/turn-"+name+"/activate", "runner-tok", `{"actor_uid":"uid-`+name+`"}`, http.StatusOK)
+	}
+	actorA := h.actorToken(t, "factory-r-homelab", "actor-a", "uid-a")
+	actorB := h.actorToken(t, "factory-r-homelab", "actor-b", "uid-b")
+
+	post(path, "unknown-tok", `{"abort_generation":1}`, http.StatusForbidden)
+	if rec := h.do(t, http.MethodPost, path, actorA, []byte(`{"abort_generation":1}`), nil); rec.Code < 400 {
+		t.Fatalf("an actor aborted a turn: %d", rec.Code)
+	}
+	post(path, "runner-tok", `{}`, http.StatusBadRequest)
+	post(path, "runner-tok", `{"abort_generation":1,"actor":"x"}`, http.StatusBadRequest)
+	post(path, "runner-tok", `{"abort_generation":5}`, http.StatusConflict)
+	post("/internal/v1/grants/turn-x/abort", "runner-tok", `{"abort_generation":1}`, http.StatusNotFound)
+	post(path, "runner-tok", `{"abort_generation":1}`, http.StatusOK)
+	post(path, "runner-tok", `{"abort_generation":1}`, http.StatusOK)
+
+	for token, want := range map[string]int64{actorA: 1, actorB: 0} {
+		// A mesh header names no grant and changes nothing.
+		headers := map[string]string{"X-Ate-Mesh-Abort-Generation": "9"}
+		for _, rec := range []*httptest.ResponseRecorder{
+			h.do(t, http.MethodPost, "/v1/progress", token, []byte(`{"phase":"running"}`), headers),
+			h.do(t, http.MethodGet, "/v1/assignment", token, nil, headers),
+		} {
+			var got struct {
+				AbortGeneration int64 `json:"abort_generation"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK || got.AbortGeneration != want {
+				t.Fatalf("abort generation = %d (%d %s), want %d", got.AbortGeneration, rec.Code, rec.Body, want)
+			}
+		}
+	}
+	rec := h.do(t, http.MethodGet, "/internal/v1/grants?atespace=factory-r-homelab&workflow_id=wf-b", "runner-tok", nil, nil)
+	if !strings.Contains(rec.Body.String(), "turn-b") || strings.Contains(rec.Body.String(), "turn-a") {
+		t.Fatalf("grants of wf-b = %s", rec.Body)
+	}
 }

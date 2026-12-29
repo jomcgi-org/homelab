@@ -247,7 +247,7 @@ func (r *resident) turn(ctx context.Context, messages []meshMessage) error {
 	a.Env = maps.Clone(r.base.Env)
 	a.SessionID, a.Resume = r.sessionID, r.sessionID != ""
 	a.Prompt = r.prompt(messages)
-	a.TrustHooks = true
+	a.TrustHooks, a.StopOnAbort = true, true
 
 	cliStateGz, err := os.ReadFile(r.sessionPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -295,7 +295,10 @@ func (r *resident) turn(ctx context.Context, messages []meshMessage) error {
 		return err
 	}
 	inbox.stop() // It reads what settle changes.
-	r.settle(delivered, execRes.ExitCode != 0 || execRes.TimedOut)
+	if execRes.Aborted {
+		log.Printf("turn-agent: the control plane aborted wake %d, and the session stays", r.wake)
+	}
+	r.settle(delivered, execRes.ExitCode != 0 || execRes.TimedOut, execRes.Aborted)
 	r.acknowledge(ctx)
 
 	r.idleSince = r.now()
@@ -336,9 +339,11 @@ func (r *resident) commit(ctx context.Context, captured *capturedTurn) error {
 	return r.keepSession(captured.blobs["session/cli_state.jsonl.gz"])
 }
 
-// settle decides which messages of a committed wake need no other turn.
-func (r *resident) settle(delivered []string, failed bool) {
-	if !failed {
+// settle decides which messages of a committed wake need no other turn. An
+// aborted turn did not finish its messages, so they come again, and the next
+// turn needs no pause: the parent aborts a turn to get another one soon.
+func (r *resident) settle(delivered []string, failed, aborted bool) {
+	if !failed || aborted {
 		r.failedTurns = 0
 	} else {
 		r.failedTurns++
@@ -496,6 +501,8 @@ func (r *resident) parkUntilWork(ctx context.Context) ([]meshMessage, error) {
 		}
 		r.request = 0
 		if err == nil {
+			// An abort before this point is not for the next turn.
+			r.base.AbortGeneration = a.AbortGeneration
 			if n := newestRequest(a.Inputs); n > r.taken {
 				r.request, r.taken, r.base.Inputs = n, n, a.Inputs
 			}

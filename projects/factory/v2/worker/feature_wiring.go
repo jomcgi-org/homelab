@@ -135,12 +135,17 @@ func startOnce(ctx context.Context, temporal workflowStarter, id, request string
 }
 
 func (r *liveWorkItemRunner) StopWorkItem(ctx context.Context, binding, project, issueKey, requestedBy, reason string) error {
-	describer, can := r.Temporal.(workflowDescriber)
+	return signalOpen(ctx, r.Temporal, workflows.WorkItemWorkflowID(binding, project, issueKey),
+		workflows.SignalWorkItemStop, workflows.WorkItemStopSignal{RequestedBy: requestedBy, Reason: reason})
+}
+
+// signalOpen signals the open run of a workflow. Without one it does nothing.
+func signalOpen(ctx context.Context, temporal workflowStarter, id, signal string, arg any) error {
+	describer, can := temporal.(workflowDescriber)
 	if !can {
 		return errors.New("the Temporal client cannot signal a workflow")
 	}
-	id := workflows.WorkItemWorkflowID(binding, project, issueKey)
-	err := describer.SignalWorkflow(ctx, id, "", workflows.SignalWorkItemStop, workflows.WorkItemStopSignal{RequestedBy: requestedBy, Reason: reason})
+	err := describer.SignalWorkflow(ctx, id, "", signal, arg)
 	var notFound *serviceerror.NotFound
 	if errors.As(err, &notFound) {
 		return nil
@@ -166,6 +171,11 @@ func (r *liveFeatureRunner) StartFeature(ctx context.Context, in author.FeatureS
 		Binding: in.Binding, Project: in.Project, IssueKey: in.IssueKey, IssueID: in.IssueID, Repository: in.Repository, BaseRef: in.BaseRef,
 		FactoryWorkflowID: in.FactoryWorkflowID, AllowedOperators: in.AllowedOperators, BudgetEnabled: in.BudgetEnabled, BudgetUnits: in.BudgetUnits,
 	})
+}
+
+func (r *liveFeatureRunner) StopFeature(ctx context.Context, binding, project, issueKey, requestedBy, reason string) error {
+	return signalOpen(ctx, r.Temporal, workflows.FeatureWorkflowID(binding, project, issueKey),
+		workflows.SignalFeatureStop, workflows.FeatureStopSignal{RequestedBy: requestedBy, Reason: reason})
 }
 
 func (r *liveFeatureRunner) FeatureRunning(ctx context.Context, binding, project, issueKey string) (bool, error) {
@@ -205,16 +215,7 @@ func reconcileFactoryOrchestrator(ctx context.Context, temporal workflowStarter,
 		})
 		return err
 	}
-	describer, can := temporal.(workflowDescriber)
-	if !can {
-		return errors.New("the Temporal client cannot signal a workflow")
-	}
-	err := describer.SignalWorkflow(ctx, id, "", workflows.SignalFactoryStop, workflows.FactoryStopSignal{
+	return signalOpen(ctx, temporal, id, workflows.SignalFactoryStop, workflows.FactoryStopSignal{
 		RequestedBy: "author-runner", Reason: "factoryOrchestratorEnabled is off",
 	})
-	var notFound *serviceerror.NotFound
-	if errors.As(err, &notFound) {
-		return nil
-	}
-	return err
 }

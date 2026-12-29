@@ -24,6 +24,7 @@ import (
 type ExecResult struct {
 	ExitCode         int
 	TimedOut         bool
+	Aborted          bool // The control plane aborted the turn.
 	Duration         time.Duration
 	TranscriptGz     []byte
 	Usage            UsageSummary
@@ -35,6 +36,18 @@ type ExecResult struct {
 	StderrExcerpt    string
 	GracefulShutdown bool
 }
+
+// stopGrace is the time from SIGTERM to SIGKILL, and drainGrace the time from
+// there to the close of the output, which an orphan of the CLI can hold open.
+// They are variables for the tests.
+var (
+	stopGrace  = 10 * time.Second
+	drainGrace = 2 * time.Second
+)
+
+// abortedExitCode is the exit code of an aborted turn whose CLI ended with 0, so
+// that no reader takes its output as a result. It is 128 + SIGTERM.
+const abortedExitCode = 143
 
 // defaultLifetimeSeconds is the lifetime of a turn without a limit of its own.
 const defaultLifetimeSeconds = 300
@@ -227,7 +240,9 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 // ExecuteTurnCommand runs the configured CLI/command in workspaceDir, tees
 // stdout to gzipped transcript.jsonl.gz, posts incremental stream events
 // non-blockingly to POST /v1/events, and emits periodic POST /v1/progress
-// heartbeats until the process exits or hits the graceful deadline.
+// heartbeats until the process exits or hits the graceful deadline. With
+// assignment.StopOnAbort it also stops the process when a heartbeat shows that
+// the control plane aborted the turn.
 func ExecuteTurnCommand(
 	ctx context.Context,
 	assignment *Assignment,
@@ -300,20 +315,25 @@ func ExecuteTurnCommand(
 	// Emit an initial progress heartbeat immediately once the actor process
 	// starts so factory-artifacts clears source="pending" demand as soon as
 	// the actor is placed, then continue periodic heartbeats while running.
+	abortCh := make(chan struct{})
 	hbCtx, hbCancel := context.WithCancel(ctx)
 	var hbWG sync.WaitGroup
 	if client != nil {
 		hbWG.Add(1)
 		go func() {
 			defer hbWG.Done()
+			var abort sync.Once
 			sendProgress := func() {
 				pCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_ = client.PostProgress(pCtx, ProgressReport{
+				generation, err := client.PostProgress(pCtx, ProgressReport{
 					TurnID:    assignment.TurnID,
 					Phase:     "running",
 					Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 				})
 				cancel()
+				if err == nil && assignment.StopOnAbort && generation > assignment.AbortGeneration {
+					abort.Do(func() { close(abortCh) })
+				}
 			}
 			sendProgress()
 			ticker := time.NewTicker(heartbeatInterval)
@@ -329,8 +349,8 @@ func ExecuteTurnCommand(
 		}()
 	}
 
-	// Graceful deadline watchdog: SIGTERM first, then SIGKILL after 10s grace.
-	var timedOut atomic.Bool
+	// Watchdog of the deadline and of an abort: SIGTERM first, then SIGKILL.
+	var timedOut, aborted, stopping atomic.Bool
 	doneCh := make(chan struct{})
 	var watchdogWG sync.WaitGroup
 	watchdogWG.Add(1)
@@ -344,17 +364,21 @@ func ExecuteTurnCommand(
 		case <-ctx.Done():
 		case <-timer.C:
 			timedOut.Store(true)
+		case <-abortCh:
+			aborted.Store(true)
 		}
-		if cmd.Process != nil {
-			_ = cmd.Process.Signal(syscall.SIGTERM)
-			grace := time.NewTimer(10 * time.Second)
-			defer grace.Stop()
-			select {
-			case <-doneCh:
-				return
-			case <-grace.C:
-				_ = cmd.Process.Kill()
-			}
+		stopping.Store(true)
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-doneCh:
+			return
+		case <-time.After(stopGrace):
+			_ = cmd.Process.Kill()
+		}
+		select {
+		case <-doneCh:
+		case <-time.After(drainGrace):
+			_ = stdoutPipe.Close()
 		}
 	}()
 
@@ -375,6 +399,9 @@ func ExecuteTurnCommand(
 	}
 	_ = gw.Close()
 
+	if stopping.Load() {
+		cmd.WaitDelay = drainGrace // An orphan can hold stderr open too.
+	}
 	waitErr := cmd.Wait()
 	close(doneCh)
 	watchdogWG.Wait()
@@ -391,6 +418,10 @@ func ExecuteTurnCommand(
 		}
 	}
 
+	if aborted.Load() && exitCode == 0 {
+		exitCode = abortedExitCode
+	}
+
 	duration := time.Since(start)
 	acc.usage.DurationMS = duration.Milliseconds()
 	emitEvent(StreamEvent{
@@ -398,6 +429,7 @@ func ExecuteTurnCommand(
 		Payload: map[string]any{
 			"exit_code":   exitCode,
 			"timed_out":   timedOut.Load(),
+			"aborted":     aborted.Load(),
 			"duration_ms": duration.Milliseconds(),
 		},
 	})
@@ -407,6 +439,7 @@ func ExecuteTurnCommand(
 	return &ExecResult{
 		ExitCode:         exitCode,
 		TimedOut:         timedOut.Load(),
+		Aborted:          aborted.Load(),
 		Duration:         duration,
 		TranscriptGz:     transcriptBuf.Bytes(),
 		Usage:            acc.usage,
@@ -416,7 +449,7 @@ func ExecuteTurnCommand(
 		ToolsExecuted:    acc.SortedToolsExecuted(),
 		LastToolOutputs:  acc.LastToolOutputs(),
 		StderrExcerpt:    strings.TrimSpace(stderrBuf.String()),
-		GracefulShutdown: timedOut.Load(),
+		GracefulShutdown: timedOut.Load() || aborted.Load(),
 	}, nil
 }
 

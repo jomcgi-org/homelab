@@ -582,6 +582,111 @@ func TestFeatureTopsUpAChildAndEscalatesAboveTheCap(t *testing.T) {
 	}
 }
 
+func cancel(key, mode string) string {
+	return fmt.Sprintf(`{"kind": "cancel_work_item", "issue_key": %q, "mode": %q, "reason": "a sibling has the answer"}`, key, mode)
+}
+
+// The actor of a coder does not stay between turns yet, so the abort is refused.
+// The hard stop returns the units, and the next turn starts the sub-issue again.
+func TestFeatureCancelsAChildAndReusesItsBudget(t *testing.T) {
+	f := newFeatureWorld(t)
+	child := f.tracker.Add(featuretest.Issue{Title: "Obsolete", Parent: featID})
+	f.artifacts.OneShot = true
+	f.artifacts.Turns[workflows.WorkItemWorkflowID("homelab", "HOME", child.Key())] = author.ChildTurn{TurnID: "turn"}
+	f.work = func(c author.WorkItemStart, nth int) {
+		f.after(time.Minute, func() {
+			if nth == 1 {
+				f.tell(c, workflows.FeatureChildBudget, "")
+			} else {
+				f.merge(c)
+			}
+		})
+	}
+	plan, coordinations := f.brain, 0
+	f.brain = func(purpose, prompt string) string {
+		if purpose != author.PurposeCoordinate {
+			return plan(purpose, prompt)
+		}
+		coordinations++
+		switch coordinations {
+		case 1:
+			return cancel(child.Key(), "abort_turn")
+		case 2:
+			if !strings.Contains(prompt, "use hard_stop") || len(f.stopped) != 0 {
+				f.broken("the turn does not know the refusal, or the run stopped: %v", f.stopped)
+			}
+			return cancel(child.Key(), "hard_stop")
+		}
+		if !strings.Contains(prompt, "you cancelled the run: a sibling has the answer") {
+			f.broken("the turn after the cancel does not know it")
+		}
+		if _, _, _, free := f.meter.Balance(f.childPath(child.Key())); free != 0 {
+			f.broken("the cancelled run keeps %d units", free)
+		}
+		return fmt.Sprintf(`{"kind": "start_work_item", "issue_key": %q}`, child.Key())
+	}
+	f.finish(t, featureInput(), workflows.FeatureDone)
+	if coordinations != 3 || !slices.Equal(f.stopped, []string{child.Key()}) || f.starts[child.Key()] != 2 {
+		t.Fatalf("%d turns, stopped = %v, starts = %v", coordinations, f.stopped, f.starts)
+	}
+}
+
+// A lost reply does not abort twice, and the run of the child goes on.
+func TestFeatureAbortsOneTurnOfAChild(t *testing.T) {
+	f := newFeatureWorld(t)
+	child := f.tracker.Add(featuretest.Issue{Title: "Warm", Parent: featID})
+	id := workflows.WorkItemWorkflowID("homelab", "HOME", child.Key())
+	f.artifacts.Turns[id], f.artifacts.LostAcks = author.ChildTurn{TurnID: "turn", AbortGeneration: 3}, 1
+	var run author.WorkItemStart
+	f.work = func(c author.WorkItemStart, _ int) {
+		run = c
+		f.after(time.Minute, func() { f.tell(c, workflows.FeatureChildBudget, "") })
+	}
+	plan := f.brain
+	f.brain = func(purpose, prompt string) string {
+		if purpose != author.PurposeCoordinate {
+			return plan(purpose, prompt)
+		}
+		f.after(time.Hour, func() { f.merge(run) })
+		return cancel(child.Key(), "abort_turn")
+	}
+	f.finish(t, featureInput(), workflows.FeatureDone)
+	if got := f.artifacts.Turns[id].AbortGeneration; got != 4 || len(f.stopped) != 0 || f.starts[child.Key()] != 1 {
+		t.Fatalf("abort generation = %d, stopped = %v, starts = %v", got, f.stopped, f.starts)
+	}
+}
+
+func TestFeatureDoesNotCancelAnIssueOfAnotherParent(t *testing.T) {
+	f := newFeatureWorld(t)
+	child := f.tracker.Add(featuretest.Issue{Title: "Mine", Parent: featID})
+	other := f.tracker.Add(featuretest.Issue{Title: "Not mine"})
+	f.open[other.Key()] = author.WorkItemStart{IssueKey: other.Key()}
+	var run author.WorkItemStart
+	f.work = func(c author.WorkItemStart, _ int) {
+		run = c
+		f.after(time.Minute, func() { f.tell(c, workflows.FeatureChildBudget, "") })
+	}
+	plan, coordinations := f.brain, 0
+	f.brain = func(purpose, prompt string) string {
+		if purpose != author.PurposeCoordinate {
+			return plan(purpose, prompt)
+		}
+		if coordinations++; coordinations == 1 {
+			return cancel(other.Key(), "hard_stop")
+		}
+		if !strings.Contains(prompt, other.Key()+" is not a child of "+featKey) || len(f.stopped) != 0 {
+			f.broken("the turn does not know the refusal, or a run stopped: %v", f.stopped)
+		}
+		delete(f.open, other.Key())
+		f.after(time.Minute, func() { f.merge(run) })
+		return transfer(child.Key(), featUnit)
+	}
+	f.finish(t, featureInput(), workflows.FeatureDone)
+	if coordinations != 2 {
+		t.Fatalf("%d turns", coordinations)
+	}
+}
+
 func TestFeatureAsksAPersonWithoutAFactoryOrchestrator(t *testing.T) {
 	f := newFeatureWorld(t)
 	f.tracker.Add(featuretest.Issue{Title: "Child", Parent: featID})

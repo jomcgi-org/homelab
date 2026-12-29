@@ -395,7 +395,14 @@ func newMockArtifactsServer(a Assignment, inputs map[string][]byte) (*mockArtifa
 				m.progress = append(m.progress, rep)
 				m.mu.Unlock()
 			}
-			w.WriteHeader(http.StatusAccepted)
+			m.mu.Lock()
+			generation := m.assignment.AbortGeneration
+			m.mu.Unlock()
+			if generation == 0 { // As a server from before the abort.
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "abort_generation": generation})
 
 		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/blobs/"):
 			name := strings.TrimPrefix(r.URL.Path, "/v1/blobs/")
@@ -865,7 +872,7 @@ func TestArtifactsClientSendsPlaceholderActorJWT(t *testing.T) {
 	if _, err := c.GetInput(ctx, "base.bundle", &buf); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PostProgress(ctx, ProgressReport{TurnID: "t-auth", Phase: "running"}); err != nil {
+	if _, err := c.PostProgress(ctx, ProgressReport{TurnID: "t-auth", Phase: "running"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.PostEvent(ctx, StreamEvent{TurnID: "t-auth", Type: "text", Text: "hi"}); err != nil {

@@ -62,6 +62,7 @@ type Grant struct {
 	RevokedAt           *time.Time      `json:"revoked_at,omitempty"`
 	LastProgressAt      *time.Time      `json:"last_progress_at,omitempty"`
 	LastProgressStatus  string          `json:"last_progress_status,omitempty"`
+	AbortGeneration     int64           `json:"abort_generation"`
 }
 
 // ReserveGrantParams describes a new turn grant reservation.
@@ -127,7 +128,7 @@ const grantColumns = `
 	input_keys, assignment, output_prefix, max_concurrency, active_calls,
 	max_spend_micros, reserved_spend_micros, settled_spend_micros,
 	created_at, activated_at, expires_at, revoked_at,
-	last_progress_at, last_progress_status`
+	last_progress_at, last_progress_status, abort_generation`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -143,7 +144,7 @@ func scanGrant(r rowScanner) (Grant, error) {
 		&inputJSON, &assignmentJSON, &g.OutputPrefix, &g.MaxConcurrency, &g.ActiveCalls,
 		&g.MaxSpendMicros, &g.ReservedSpendMicros, &g.SettledSpendMicros,
 		&g.CreatedAt, &activatedAt, &g.ExpiresAt, &revokedAt,
-		&lastProgressAt, &g.LastProgressStatus,
+		&lastProgressAt, &g.LastProgressStatus, &g.AbortGeneration,
 	)
 	if err != nil {
 		return Grant{}, err
@@ -486,6 +487,36 @@ func (s *Store) RevokeGrant(ctx context.Context, turnID string) (Grant, error) {
 	return updated, nil
 }
 
+// AbortGrantTurn raises the abort generation of an active grant to generation.
+// The caller read generation-1 before, so a retry after a lost answer changes
+// nothing and never aborts the next turn of the actor. Another value returns
+// ErrConflict, and a grant that is not active returns ErrGrantInactive.
+func (s *Store) AbortGrantTurn(ctx context.Context, turnID string, generation int64) (Grant, error) {
+	if turnID == "" || generation < 1 {
+		return Grant{}, ErrInvalidInput
+	}
+	updated, err := scanGrant(s.DB.QueryRowContext(ctx, `
+		UPDATE factory_v2.turn_grant
+		SET abort_generation = $2::bigint
+		WHERE turn_id = $1
+		  AND state = 'active'
+		  AND revoked_at IS NULL
+		  AND expires_at > now()
+		  AND abort_generation IN ($2::bigint, $2::bigint - 1)
+		RETURNING `+grantColumns, turnID, generation))
+	if !errors.Is(err, sql.ErrNoRows) {
+		return updated, err
+	}
+	g, _, _, err := s.GetGrant(ctx, turnID)
+	if err != nil {
+		return Grant{}, err
+	}
+	if g.State != "active" || g.RevokedAt != nil || !g.ExpiresAt.After(time.Now()) {
+		return Grant{}, ErrGrantInactive
+	}
+	return Grant{}, ErrConflict
+}
+
 // GetGrant returns the grant, its recorded blobs, and its commit receipt if any.
 func (s *Store) GetGrant(ctx context.Context, turnID string) (Grant, []Blob, *Commit, error) {
 	g, err := scanGrant(s.DB.QueryRowContext(ctx,
@@ -550,27 +581,23 @@ func (s *Store) LookupActorGrant(ctx context.Context, atespace, actorUID, actorN
 	return g, err
 }
 
-// RecordProgress records a heartbeat/status update for an active grant.
-func (s *Store) RecordProgress(ctx context.Context, turnID, status string) error {
-	res, err := s.DB.ExecContext(ctx, `
+// RecordProgress records a heartbeat/status update for an active grant and
+// returns its abort generation.
+func (s *Store) RecordProgress(ctx context.Context, turnID, status string) (int64, error) {
+	var abortGeneration int64
+	err := s.DB.QueryRowContext(ctx, `
 		UPDATE factory_v2.turn_grant
 		SET last_progress_at = now(),
 		    last_progress_status = $2
 		WHERE turn_id = $1
 		  AND state = 'active'
 		  AND revoked_at IS NULL
-		  AND expires_at > now()`, turnID, status)
-	if err != nil {
-		return err
+		  AND expires_at > now()
+		RETURNING abort_generation`, turnID, status).Scan(&abortGeneration)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrGrantInactive
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrGrantInactive
-	}
-	return nil
+	return abortGeneration, err
 }
 
 // GetBlob returns one recorded blob for (turnID, name).
@@ -902,10 +929,12 @@ func (s *Store) PendingDemandByPool(ctx context.Context) (map[PoolKey]int64, err
 }
 
 // GrantSummary is the compact grant record used by SweepOrphanActors to
-// verify live actor ownership without reading Substrate Postgres, and by
-// t3-ate-bridge to find the turn of an actor.
+// verify live actor ownership without reading Substrate Postgres, by
+// t3-ate-bridge to find the turn of an actor, and by author-apply to find the
+// active turn of a workflow.
 type GrantSummary struct {
 	TurnID     string `json:"turn_id"`
+	WorkflowID string `json:"workflow_id"`
 	Atespace   string `json:"atespace"`
 	ActorName  string `json:"actor_name"`
 	ActorUID   string `json:"actor_uid,omitempty"`
@@ -915,14 +944,15 @@ type GrantSummary struct {
 
 // ListGrants returns the unexpired, unrevoked reserved/active grants of
 // atespace. With an actorName it returns the grant of that actor in any state,
-// because the actor of a committed turn can be deleted already.
-func (s *Store) ListGrants(ctx context.Context, atespace, actorName string) ([]GrantSummary, error) {
+// because the actor of a committed turn can be deleted already. With a
+// workflowID it returns only the grants of that workflow.
+func (s *Store) ListGrants(ctx context.Context, atespace, actorName, workflowID string) ([]GrantSummary, error) {
 	atespace = strings.TrimSpace(atespace)
 	if atespace == "" {
 		return nil, fmt.Errorf("%w: atespace is required", ErrInvalidInput)
 	}
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT turn_id, atespace, actor_name, COALESCE(actor_uid, ''), generation, state
+		SELECT turn_id, workflow_id, atespace, actor_name, COALESCE(actor_uid, ''), generation, state
 		FROM factory_v2.turn_grant
 		WHERE atespace = $1
 		  AND (actor_name = $2
@@ -930,8 +960,9 @@ func (s *Store) ListGrants(ctx context.Context, atespace, actorName string) ([]G
 		           AND state IN ('reserved', 'active')
 		           AND revoked_at IS NULL
 		           AND expires_at > now()))
+		  AND ($3 = '' OR workflow_id = $3)
 		ORDER BY created_at DESC
-		LIMIT 500`, atespace, strings.TrimSpace(actorName))
+		LIMIT 500`, atespace, strings.TrimSpace(actorName), strings.TrimSpace(workflowID))
 	if err != nil {
 		return nil, err
 	}
@@ -939,7 +970,7 @@ func (s *Store) ListGrants(ctx context.Context, atespace, actorName string) ([]G
 	out := make([]GrantSummary, 0)
 	for rows.Next() {
 		var g GrantSummary
-		if err := rows.Scan(&g.TurnID, &g.Atespace, &g.ActorName, &g.ActorUID, &g.Generation, &g.State); err != nil {
+		if err := rows.Scan(&g.TurnID, &g.WorkflowID, &g.Atespace, &g.ActorName, &g.ActorUID, &g.Generation, &g.State); err != nil {
 			return nil, err
 		}
 		out = append(out, g)

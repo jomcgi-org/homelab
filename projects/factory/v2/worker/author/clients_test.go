@@ -3,12 +3,15 @@ package author_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
 
@@ -120,5 +123,46 @@ func TestHTTPArtifactsAdapter(t *testing.T) {
 	data, sha, err := adapter.GetBlob(context.Background(), "t1", "manifest.json")
 	if err != nil || string(data) != "blob-bytes" || len(sha) != 64 {
 		t.Fatalf("GetBlob = (%q, %q, %v)", string(data), sha, err)
+	}
+}
+
+func TestHTTPArtifactsAdapterAbortsATurn(t *testing.T) {
+	var aborted []string
+	resident, status := "true", http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /internal/v1/grants":
+			if q := r.URL.Query(); q.Get("atespace") != "space" || q.Get("workflow_id") != "wf" {
+				t.Errorf("query = %v", q)
+			}
+			// A server from before the filter returns the grants of all workflows.
+			_, _ = w.Write([]byte(`{"grants": [{"turn_id": "t9", "workflow_id": "other", "state": "active"},
+				{"turn_id": "t2", "workflow_id": "wf", "state": "reserved"}, {"turn_id": "t1", "workflow_id": "wf", "state": "active"}]}`))
+		case "GET /internal/v1/grants/t1":
+			_, _ = w.Write([]byte(`{"grant": {"abort_generation": 3, "assignment": {"env": {"TURN_AGENT_RESIDENT": "` + resident + `"}}}}`))
+		case "POST /internal/v1/grants/t1/abort":
+			body, _ := io.ReadAll(r.Body)
+			aborted = append(aborted, string(body))
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	adapter := &author.HTTPArtifactsAdapter{Store: &review.HTTPArtifactsStore{BaseURL: srv.URL, HTTPClient: srv.Client()}}
+	for _, want := range []bool{true, false} {
+		resident = strconv.FormatBool(want)
+		turn, stays, err := adapter.ActiveTurn(t.Context(), "space", "wf")
+		if err != nil || turn == nil || *turn != (author.ChildTurn{TurnID: "t1", AbortGeneration: 3}) || stays != want {
+			t.Fatalf("turn = %+v, %t, %v", turn, stays, err)
+		}
+	}
+	if err := adapter.AbortTurn(t.Context(), "t1", 4); err != nil || len(aborted) != 1 || aborted[0] != `{"abort_generation":4}` {
+		t.Fatalf("abort = %v, %q", err, aborted)
+	}
+	status = http.StatusConflict
+	if err := adapter.AbortTurn(t.Context(), "t1", 4); !conflict.IsConflict(err) {
+		t.Fatalf("conflict = %v", err)
 	}
 }

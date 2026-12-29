@@ -69,6 +69,13 @@ func TestLiveFeatureRunner(t *testing.T) {
 	if open, err := runner.FeatureRunning(t.Context(), "homelab", "HOME", "HOME-7"); err != nil || !open {
 		t.Fatalf("open = %t, %v", open, err)
 	}
+	if err := runner.StopFeature(t.Context(), "homelab", "HOME", "HOME-7", "factory orchestrator", "r"); err != nil || len(temporal.stops) != 2 || temporal.stops[0] != workflows.SignalFeatureStop {
+		t.Fatalf("stops = %v, %v", temporal.stops, err)
+	}
+	temporal.info = nil
+	if err := runner.StopFeature(t.Context(), "homelab", "HOME", "HOME-7", "factory orchestrator", "r"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestReconcileFactoryOrchestrator(t *testing.T) {

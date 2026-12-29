@@ -37,6 +37,13 @@ const (
 	IntentTransferBudget     = "transfer_budget"
 	IntentRequestHumanChoice = "request_human_choice"
 	IntentCloseFeature       = "close_feature"
+	IntentCancelWorkItem     = "cancel_work_item"
+
+	// The modes of cancel_work_item (VAL-7). A hard stop ends the run of the
+	// child and returns its budget. An abort ends only the turn that runs now, and
+	// the resident actor of the child stays for its next one.
+	CancelHardStop  = "hard_stop"
+	CancelAbortTurn = "abort_turn"
 
 	// The types of a refusal. The same request always gets the same answer, so
 	// Temporal does not retry it.
@@ -55,6 +62,7 @@ const (
 	maxAreaBytes       = 80
 	maxSubtaskBytes    = 8000
 	maxRefusalBytes    = 1000
+	maxCancelReason    = 500
 )
 
 // refuse is an error that the same request always gets.
@@ -115,6 +123,13 @@ type transferBudgetIntent struct {
 	Reason      string `json:"reason"`
 }
 
+type cancelWorkItemIntent struct {
+	Kind     string `json:"kind"`
+	IssueKey string `json:"issue_key"`
+	Mode     string `json:"mode"`
+	Reason   string `json:"reason"`
+}
+
 // ChoiceOption is one answer that a person can pick.
 type ChoiceOption struct {
 	Label       string `json:"label"`
@@ -144,7 +159,7 @@ type closeFeatureIntent struct {
 
 // orchestratorIntents are the intents of one turn, each decoded into its own
 // type: *syncSubtasksIntent, *startWorkItemIntent, *transferBudgetIntent,
-// *humanChoiceIntent or *closeFeatureIntent.
+// *cancelWorkItemIntent, *humanChoiceIntent or *closeFeatureIntent.
 type orchestratorIntents struct {
 	Summary string
 	Intents []any
@@ -157,7 +172,7 @@ var (
 
 	purposeIntents = map[string][]string{
 		PurposePlan:       {IntentSyncSubtasks, IntentRequestHumanChoice},
-		PurposeCoordinate: {IntentSyncSubtasks, IntentStartWorkItem, IntentTransferBudget, IntentRequestHumanChoice},
+		PurposeCoordinate: {IntentSyncSubtasks, IntentStartWorkItem, IntentTransferBudget, IntentCancelWorkItem, IntentRequestHumanChoice},
 		PurposeVerify:     {IntentSyncSubtasks, IntentCloseFeature, IntentRequestHumanChoice},
 	}
 )
@@ -224,7 +239,7 @@ func parseIntents(text, featureKey, purpose string) (orchestratorIntents, error)
 		return out, fmt.Errorf("the turn has %d intents, want 1 to %d", len(doc.Intents), maxIntents)
 	}
 	out.Summary = doc.Summary
-	syncs := 0
+	syncs, cancels := 0, map[string]bool{}
 	for i, raw := range doc.Intents {
 		var head struct {
 			Kind string `json:"kind"`
@@ -244,6 +259,8 @@ func parseIntents(text, featureKey, purpose string) (orchestratorIntents, error)
 			intent = &startWorkItemIntent{}
 		case IntentTransferBudget:
 			intent = &transferBudgetIntent{}
+		case IntentCancelWorkItem:
+			intent = &cancelWorkItemIntent{}
 		case IntentRequestHumanChoice:
 			intent = &humanChoiceIntent{}
 		case IntentCloseFeature:
@@ -254,6 +271,12 @@ func parseIntents(text, featureKey, purpose string) (orchestratorIntents, error)
 		}
 		if err := intent.validate(); err != nil {
 			return out, fmt.Errorf("intent %d (%s): %w", i, head.Kind, err)
+		}
+		if in, ok := intent.(*cancelWorkItemIntent); ok {
+			if cancels[in.IssueKey] {
+				return out, fmt.Errorf("two intents cancel %s", in.IssueKey)
+			}
+			cancels[in.IssueKey] = true
 		}
 		if (head.Kind == IntentRequestHumanChoice || head.Kind == IntentCloseFeature) && len(doc.Intents) > 1 {
 			return out, fmt.Errorf("%s must be the only intent of a turn", head.Kind)
@@ -318,6 +341,19 @@ func (in *transferBudgetIntent) validate() error {
 	return nil
 }
 
+func (in *cancelWorkItemIntent) validate() error {
+	reason := strings.TrimSpace(in.Reason)
+	switch {
+	case !homeIssue.MatchString(in.IssueKey):
+		return errors.New("needs a HOME key")
+	case in.Mode != CancelHardStop && in.Mode != CancelAbortTurn:
+		return fmt.Errorf("the mode is %q, want %q or %q", CutText(in.Mode, 64), CancelHardStop, CancelAbortTurn)
+	case reason == "" || len(reason) > maxCancelReason:
+		return fmt.Errorf("needs a reason of at most %d bytes", maxCancelReason)
+	}
+	return nil
+}
+
 func (in *humanChoiceIntent) validate() error {
 	if q := strings.TrimSpace(in.Question); q == "" || len(q) > 2000 {
 		return errors.New("needs a question of at most 2000 bytes")
@@ -371,6 +407,7 @@ type OrchestratorIntentSummary struct {
 	Kind        string `json:"kind"`
 	IssueKey    string `json:"issue_key,omitempty"`
 	AmountUnits uint64 `json:"amount_units,omitempty"`
+	Mode        string `json:"mode,omitempty"`
 	Reason      string `json:"reason,omitempty"`
 }
 
@@ -396,6 +433,8 @@ func (a *AuthorApplyActivities) ReadOrchestratorIntents(ctx context.Context, ref
 			s = OrchestratorIntentSummary{Kind: in.Kind, IssueKey: in.IssueKey, Reason: in.Reason}
 		case *transferBudgetIntent:
 			s = OrchestratorIntentSummary{Kind: in.Kind, IssueKey: in.IssueKey, AmountUnits: in.AmountUnits, Reason: in.Reason}
+		case *cancelWorkItemIntent:
+			s = OrchestratorIntentSummary{Kind: in.Kind, IssueKey: in.IssueKey, Mode: in.Mode, Reason: in.Reason}
 		case *humanChoiceIntent:
 			s = OrchestratorIntentSummary{Kind: in.Kind, Reason: in.Question}
 		case *closeFeatureIntent:

@@ -216,28 +216,38 @@ func (c *ArtifactsClient) CallT3MCP(ctx context.Context, method string, params j
 	return out.Result, out.Error, nil
 }
 
-// PostProgress sends a liveness heartbeat to POST /v1/progress.
-func (c *ArtifactsClient) PostProgress(ctx context.Context, report ProgressReport) error {
+// PostProgress sends a liveness heartbeat to POST /v1/progress. It returns the
+// abort generation of the grant, or 0 from a server that does not send one.
+func (c *ArtifactsClient) PostProgress(ctx context.Context, report ProgressReport) (int64, error) {
 	payload, err := json.Marshal(report)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/progress", bytes.NewReader(payload))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Authorization", actorJWTPlaceholder)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return nil
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return 0, fmt.Errorf("POST /v1/progress status %d", resp.StatusCode)
 	}
-	return fmt.Errorf("POST /v1/progress status %d", resp.StatusCode)
+	if err != nil || len(bytes.TrimSpace(body)) == 0 {
+		return 0, err
+	}
+	var answer struct {
+		AbortGeneration int64 `json:"abort_generation"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return 0, fmt.Errorf("POST /v1/progress answer: %w", err)
+	}
+	return answer.AbortGeneration, nil
 }
 
 // PutBlob uploads data to PUT /v1/blobs/{name} with X-Content-SHA256. It waits
