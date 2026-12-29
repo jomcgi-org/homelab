@@ -2,11 +2,11 @@ groups:
   - name: edge-sign-in
     rules:
       # A proxy reads the keys about every five minutes, and once a second
-      # after a failed read. The expression stays true for about a minute after
-      # the last failed read, so 7m is about six minutes of failed reads.
+      # after a failed read. Allow five minutes of retries from the first
+      # observed increase. A short restart must not page the operator.
       - alert: EdgeKeyReadsFailing
         expr: count(sum by (pod) (increase(envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy"}[2m])) > 0)
-        for: 7m
+        for: 5m
         labels:
           severity: warning
         annotations:
@@ -57,9 +57,9 @@ groups:
         annotations:
           summary: "No sign-in of edge policy {{ $labels.policy }} has succeeded for {{ humanizeDuration $value }}, since Authentik refused one (threshold 5m)"
           action: >-
-            Read the reason: `kubectl -n edge logs -l gateway.envoyproxy.io/owning-gateway-name=edge -c envoy --since=1h --tail=-1 | grep 'access token'`.
-            For invalid_client, sync Authentik. Its Job copies the client secret to the edge again:
-            `KUBECONFIG=~/.kube/factory.yaml kubectl -n argocd patch app authentik --type merge -p '{"operation":{"sync":{"syncOptions":["CreateNamespace=true","ServerSideApply=true","RespectIgnoreDifferences=true"]}}}'`
+            Check the proxy log with `kubectl -n edge logs -l gateway.envoyproxy.io/owning-gateway-name=edge -c envoy --since=1h --tail=-1 | grep 'access token'`.
+            For invalid_client, check `kubectl -n authentik get jobs --sort-by=.metadata.creationTimestamp | grep authentik-secret-copy`.
+            The Job corrects the copy every ten minutes. Try signing in again after it succeeds.
           description: "The runbook page needs a sign-in too. Its steps are also at https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/edge-sign-in.md"
           graph: 'policy_class:edge_token_requests:increase2m{policy={{ printf "%q" $labels.policy }},envoy_response_code_class="4"}'
           threshold: "0"

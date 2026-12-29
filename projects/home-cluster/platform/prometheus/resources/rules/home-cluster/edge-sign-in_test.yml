@@ -36,9 +36,9 @@ tests:
             exp_annotations: &refused
               summary: "No sign-in of edge policy demo has succeeded for 5m 0s, since Authentik refused one (threshold 5m)"
               action: &refused_action >-
-                Read the reason: `kubectl -n edge logs -l gateway.envoyproxy.io/owning-gateway-name=edge -c envoy --since=1h --tail=-1 | grep 'access token'`.
-                For invalid_client, sync Authentik. Its Job copies the client secret to the edge again:
-                `KUBECONFIG=~/.kube/factory.yaml kubectl -n argocd patch app authentik --type merge -p '{"operation":{"sync":{"syncOptions":["CreateNamespace=true","ServerSideApply=true","RespectIgnoreDifferences=true"]}}}'`
+                Check the proxy log with `kubectl -n edge logs -l gateway.envoyproxy.io/owning-gateway-name=edge -c envoy --since=1h --tail=-1 | grep 'access token'`.
+                For invalid_client, check `kubectl -n authentik get jobs --sort-by=.metadata.creationTimestamp | grep authentik-secret-copy`.
+                The Job corrects the copy every ten minutes. Try signing in again after it succeeds.
               description: &steps "The runbook page needs a sign-in too. Its steps are also at https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/edge-sign-in.md"
               graph: &refused_graph 'policy_class:edge_token_requests:increase2m{policy="demo",envoy_response_code_class="4"}'
               threshold: "0"
@@ -187,10 +187,10 @@ tests:
       - series: 'envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy",pod="edge-c",envoy_http_conn_manager_prefix="a"}'
         values: "7x70"
     alert_rule_test:
-      - eval_time: 17m
+      - eval_time: 15m
         alertname: EdgeKeyReadsFailing
         exp_alerts: []
-      - eval_time: 18m
+      - eval_time: 16m
         alertname: EdgeKeyReadsFailing
         exp_alerts:
           - exp_labels: { severity: warning }

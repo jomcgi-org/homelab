@@ -107,8 +107,10 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=issuer.edge.svc.clu
 	-addext 'subjectAltName=DNS:issuer.edge.svc.cluster.local' -keyout "$tmp/key.pem" -out "$tmp/ca.pem" 2>/dev/null
 kubectl -n edge create secret tls factory-auth-internal-tls --cert="$tmp/ca.pem" --key="$tmp/key.pem"
 kubectl -n edge create configmap factory-auth-internal-ca --from-file=ca.crt="$tmp/ca.pem"
+openssl rand -hex 32 >"$tmp/client-secret"
 for ns in "${fixture_namespaces[@]}"; do
-	kubectl -n "$ns" create secret generic fixture --from-file=issuer.py --from-file="$tmp/key.pem" --from-file="$tmp/ca.pem"
+	kubectl -n "$ns" create secret generic fixture --from-file=issuer.py --from-file="$tmp/key.pem" \
+		--from-file="$tmp/ca.pem" --from-file="$tmp/client-secret"
 	kubectl -n "$ns" apply -f fixture.yaml
 	kubectl -n "$ns" rollout status deploy/fixture
 done
@@ -190,7 +192,9 @@ helm template edge "$chart" -n edge --set authentik.hostname=issuer.edge.svc.clu
 kubectl apply -f "$tmp/edge.yaml"
 kubectl -n edge wait gateway/edge --for=condition=Programmed --timeout=180s
 kubectl -n edge rollout status deployment -l gateway.envoyproxy.io/owning-gateway-name=edge
-kubectl -n edge port-forward svc/edge-proxy 18080:80 >"$tmp/forward.log" 2>&1 &
+# Read the token counter from the same proxy that handles the callback.
+proxy=$(kubectl -n edge get deployment -l gateway.envoyproxy.io/owning-gateway-name=edge -o name)
+kubectl -n edge port-forward "$proxy" 18080:10080 19001:19001 >"$tmp/forward.log" 2>&1 &
 kubectl -n garage port-forward svc/garage 13900:3900 >"$tmp/garage-forward.log" 2>&1 &
 for _ in {1..30}; do
 	if curl -fsS -o /dev/null --aws-sigv4 aws:amz:garage:s3 --user "$SHARE_RW_ID:$SHARE_RW_SECRET" \
@@ -200,7 +204,7 @@ for _ in {1..30}; do
 	fi
 	sleep 1
 done
-python3 session.py
+python3 session.py "$tmp/client-secret"
 
 # Admission evaluates the production socket guards against the API server.
 kubectl -n t3 create serviceaccount t3-relay

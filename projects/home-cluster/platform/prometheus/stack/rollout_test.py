@@ -692,6 +692,7 @@ def test_edge_proxy_scrape():
         (answers, f"{policy}/oidc/0", True),
         (answers, f"{policy}/jwt/0", False),
         (answers, "httproute/edge/tunnel/rule/0", False),
+        ("envoy_http_oauth_failure", "", False),
         ("envoy_http_downstream_rq_xx", "", False),
     ):
         labels = {"__name__": metric, "envoy_cluster_name": cluster}
