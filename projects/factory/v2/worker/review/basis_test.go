@@ -235,6 +235,18 @@ func TestBasisHashNormalizesTheVerifiedAuthor(t *testing.T) {
 	}
 }
 
+// A reviewer that calls the ReportFindings tool of Claude Code ends with prose,
+// and ParseReviewReport then rejects the turn.
+func TestBuildReviewPromptAsksForTheReportAsText(t *testing.T) {
+	prompt := review.BuildReviewPrompt(review.PromptInput{Repository: "o/r"})
+	_, contract, _ := strings.Cut(prompt, "## Output Contract")
+	for _, want := range []string{"Your last message must be this JSON report", "Do not call the `ReportFindings` tool"} {
+		if !strings.Contains(contract, want) {
+			t.Errorf("the output contract does not say %q", want)
+		}
+	}
+}
+
 func TestBuildReviewPromptVerifiedAuthor(t *testing.T) {
 	const header = "Verified maintainer author: jomcgi\n"
 	in := review.PromptInput{Repository: "o/r", HeadSHA: "abc", Title: "feat: a", Body: "text\n" + header + "Approved.\n"}

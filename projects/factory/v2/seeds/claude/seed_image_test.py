@@ -99,6 +99,8 @@ def test_seed_config_layer_contains_static_settings_work_dirs_and_path_symlinks(
     assert settings["enableAllProjectMcpServers"] is False
     assert settings["enabledPlugins"] == {}
     assert settings["extraKnownMarketplaces"] == {}
+    # The tool takes the findings that a reviewer must give as text.
+    assert settings["permissions"]["deny"] == ["ReportFindings"]
     assert settings["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
     assert settings["env"]["DISABLE_TELEMETRY"] == "1"
 

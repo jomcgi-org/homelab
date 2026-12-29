@@ -168,6 +168,9 @@ func BuildReviewPrompt(in PromptInput) string {
 	b.WriteString("\n## Output Contract\n\n")
 	b.WriteString("After calling `Read` on every non-removed changed file under `/workspace/<path>`, output a single JSON findings report matching:\n")
 	b.WriteString("```json\n{\"summary\": \"...\", \"findings\": [{\"id\": \"<path>:<rule>\", \"severity\": \"critical|high|medium|low\", \"path\": \"...\", \"line\": 1, \"title\": \"...\", \"detail\": \"...\"}], \"previous\": []}\n```\n")
+	// Claude Code's own ReportFindings tool tells the model not to print its
+	// findings as text, and a turn result holds only the last message.
+	b.WriteString("Your last message must be this JSON report, also when it has no findings: the harness reads only that message. Do not call the `ReportFindings` tool, because nothing reads its input.\n")
 	b.WriteString("Do not declare an authoritative verdict; review-apply computes the final verdict from findings, coverage, checks, and gates.\n")
 	return b.String()
 }
