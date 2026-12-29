@@ -482,6 +482,34 @@ the factory inventory. Keep this shell open for the commands below.
    - The Substrate database (`ate-system/data-postgres-0`) and both Garage
      stores have one copy. No page has the steps for their loss.
 
+## Session memory on the first server
+
+Once installed, [`nodes/factory-session-memory.conf`](nodes/factory-session-memory.conf)
+limits `user-1000.slice` to 36 GiB of memory and 8 GiB of swap.
+The node stores swap in RAM with zram.
+Counting all 8 GiB against the node's 62.5 GiB leaves 18.5 GiB for k3s, pods
+and other host services before overhead.
+
+All `jomcgi` sessions share these limits. If the kernel kills the shared T3
+service, all sessions can disconnect. Reduce usage below both limits before
+installation.
+
+Run these commands only on the first server, the operator workstation.
+Check that `id -u jomcgi` prints `1000`. Install the drop-in from the repository root.
+
+```bash
+sudo install -D -m 0644 projects/home-cluster/nodes/factory-session-memory.conf \
+  /etc/systemd/system/user-1000.slice.d/factory-session-memory.conf &&
+  sudo systemctl daemon-reload
+```
+
+To roll back, remove only this drop-in.
+
+```bash
+sudo rm -f /etc/systemd/system/user-1000.slice.d/factory-session-memory.conf &&
+  sudo systemctl daemon-reload
+```
+
 ## Node disk cleanup
 
 Build and test leftovers on the node-1 workstation filled its root filesystem
