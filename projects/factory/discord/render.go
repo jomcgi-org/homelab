@@ -96,15 +96,17 @@ func markSVGs(answer string) string {
 		quoted := strings.HasPrefix(line, ">")
 		body := end
 		at = len(answer)
+		tag, _, _ := strings.Cut(strings.ReplaceAll(info, "\t", " "), " ")
 		for next := end; next < len(answer); {
 			lineStart := next
 			next = lineEnd(answer, lineStart)
-			if closesFence(answer[lineStart:next], fence, quoted) {
-				at = next
+			isSVG := strings.EqualFold(tag, "svg") || svgBody.MatchString(info) ||
+				(body < next && svgBody.MatchString(answer[body:next]))
+			if off := closeFence(answer[lineStart:next], fence, quoted, isSVG); off >= 0 {
+				at = lineStart + off
 				break
 			}
 		}
-		tag, _, _ := strings.Cut(strings.ReplaceAll(info, "\t", " "), " ")
 		out.WriteString(markBareSVGs(answer[bare:start]))
 		if strings.EqualFold(tag, "svg") || svgBody.MatchString(info) || (body < at && svgBody.MatchString(answer[body:at])) {
 			out.WriteString(svgMark)
@@ -128,29 +130,153 @@ func lineEnd(s string, at int) int {
 	return len(s)
 }
 
-// closesFence reports whether line closes a code block that fence opened:
-// at least as many of its marks and nothing else. Marks directly after
-// </svg> close it too, because Discord ends the block there.
-func closesFence(line, fence string, quoted bool) bool {
-	line = strings.TrimSpace(line)
-	if quoted {
-		line = strings.TrimLeft(line, "> ")
+// closeFence returns the byte offset inside line after a closing fence for
+// fence, or -1 if line does not close it. For an SVG block, Discord ends the
+// fence at marks starting a line or following </svg> even when prose follows
+// on the same line; returning the offset right after the marks preserves that
+// prose.
+func closeFence(line, fence string, quoted, allowTrailing bool) int {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
 	}
-	rest := strings.TrimRight(line, fence[:1])
-	return len(line)-len(rest) >= len(fence) &&
-		(rest == "" || strings.HasSuffix(strings.ToLower(strings.TrimSpace(rest)), "</svg>"))
+	if quoted {
+		for i < len(line) && (line[i] == '>' || line[i] == ' ' || line[i] == '\t') {
+			i++
+		}
+	}
+	mark := fence[0]
+	closeAt := func(pos int) int {
+		end := pos
+		for end < len(line) && line[end] == mark {
+			end++
+		}
+		if end-pos < len(fence) {
+			return -1
+		}
+		if strings.TrimSpace(line[end:]) == "" {
+			return len(line)
+		}
+		if allowTrailing {
+			return end
+		}
+		return -1
+	}
+	if off := closeAt(i); off >= 0 {
+		return off
+	}
+	if allowTrailing {
+		lower := strings.ToLower(line[i:])
+		for from := 0; ; {
+			idx := strings.Index(lower[from:], "</svg>")
+			if idx < 0 {
+				break
+			}
+			pos := i + from + idx + len("</svg>")
+			for pos < len(line) && (line[pos] == ' ' || line[pos] == '\t') {
+				pos++
+			}
+			if off := closeAt(pos); off >= 0 {
+				return off
+			}
+			from += idx + len("</svg>")
+		}
+	}
+	return -1
 }
 
-// markBareSVGs replaces each SVG in text, which has no code block. One with
-// no end goes up to the end of text when it looks like a drawing. A tag that
-// prose names stays.
+// markBareSVGs replaces each SVG in text, which has no fenced code block.
+// Inline code spans are scanned first so an unclosed <svg tag inside backticks
+// cannot match past its closing backtick, and a span that only names <svg>
+// tags in prose stays.
 func markBareSVGs(text string) string {
+	var out strings.Builder
+	plain := 0
+	for i := 0; i < len(text); {
+		if text[i] != '`' {
+			i++
+			continue
+		}
+		runEnd := i
+		for runEnd < len(text) && text[runEnd] == '`' {
+			runEnd++
+		}
+		n := runEnd - i
+		closeStart := findCodeSpanEnd(text, runEnd, n)
+		if closeStart < 0 {
+			i = runEnd
+			continue
+		}
+		out.WriteString(markPlainSVGs(text[plain:i]))
+		inner := text[runEnd:closeStart]
+		if codeSpanIsSVGDrawing(inner) {
+			out.WriteString(svgMark)
+		} else {
+			out.WriteString(text[i : closeStart+n])
+		}
+		i = closeStart + n
+		plain = i
+	}
+	out.WriteString(markPlainSVGs(text[plain:]))
+	return out.String()
+}
+
+// findCodeSpanEnd returns the start of the matching run of exactly n backticks
+// at or after from, or -1 if none exists.
+func findCodeSpanEnd(text string, from, n int) int {
+	for i := from; i < len(text); {
+		if text[i] != '`' {
+			i++
+			continue
+		}
+		end := i
+		for end < len(text) && text[end] == '`' {
+			end++
+		}
+		if end-i == n {
+			return i
+		}
+		i = end
+	}
+	return -1
+}
+
+// codeSpanIsSVGDrawing reports whether an inline code span holds a complete
+// SVG drawing rather than prose naming an SVG tag.
+func codeSpanIsSVGDrawing(inner string) bool {
+	s := strings.TrimSpace(inner)
+	if !svgBody.MatchString(s) {
+		return false
+	}
+	open := svgTag.FindStringIndex(s)
+	if open == nil {
+		return false
+	}
+	tag := s[open[0]:open[1]]
+	if strings.HasSuffix(tag, "/>") {
+		return svgDocument.MatchString(tag)
+	}
+	if !strings.HasSuffix(tag, ">") {
+		return false
+	}
+	lower := strings.ToLower(s)
+	if !strings.HasSuffix(lower, "</svg>") {
+		return false
+	}
+	body := s[open[1] : len(s)-len("</svg>")]
+	return svgDocument.MatchString(tag) || markupTag.MatchString(body)
+}
+
+// markPlainSVGs replaces each bare SVG in text, which contains neither fenced
+// code blocks nor inline code spans. One with no end goes up to the end of
+// text when it looks like a drawing. A tag that prose names stays.
+func markPlainSVGs(text string) string {
 	tags := svgTag.FindAllStringIndex(text, -1)
 	var out strings.Builder
 	last := 0
 	for i, t := range tags {
 		tag := text[t[0]:t[1]]
-		if t[0] < last || tag[1] == '/' || quotedTag(text, t) {
+		if t[0] < last || tag[1] == '/' {
 			continue
 		}
 		start, end := t[0], -1
@@ -160,7 +286,7 @@ func markBareSVGs(text string) string {
 			depth := 0
 			for _, u := range tags[i:] {
 				switch inner := text[u[0]:u[1]]; {
-				case quotedTag(text, u) || strings.HasSuffix(inner, "/>"):
+				case strings.HasSuffix(inner, "/>"):
 				case inner[1] == '/':
 					depth--
 				default:
@@ -181,22 +307,12 @@ func markBareSVGs(text string) string {
 			}
 			end = len(strings.TrimRight(text, " \t\r\n"))
 		}
-		// The marks of a code span around the drawing go with it.
-		for start > last && text[start-1] == '`' && (end == len(text) || text[end] == '`') {
-			start--
-			end = min(end+1, len(text))
-		}
 		out.WriteString(text[last:start])
 		out.WriteString(svgMark)
 		last = end
 	}
 	out.WriteString(text[last:])
 	return out.String()
-}
-
-// quotedTag reports whether the tag at t is a code span of its own.
-func quotedTag(text string, t []int) bool {
-	return t[0] > 0 && text[t[0]-1] == '`' && t[1] < len(text) && text[t[1]] == '`'
 }
 
 // dropSVGMarks removes the marks from marked and closes the gaps.
