@@ -1265,14 +1265,14 @@ func (s *Service) RevertActorByRef(ctx context.Context, atespace, name string) (
 }
 
 // DescribeWorkflow inspects a Factory v2 Temporal workflow execution for attach/status.
-func (s *Service) DescribeWorkflow(ctx context.Context, workflowID string) (*protocol.WorkflowStatusResponse, error) {
+func (s *Service) DescribeWorkflow(ctx context.Context, workflowID, runID string) (*protocol.WorkflowStatusResponse, error) {
 	if s.temporal == nil {
 		return nil, ErrTemporalUnavailable
 	}
 	if _, err := validateWorkflowID(workflowID); err != nil {
 		return nil, err
 	}
-	return s.temporal.DescribeWorkflow(ctx, workflowID)
+	return s.temporal.DescribeWorkflow(ctx, workflowID, runID)
 }
 
 // SteerWorkflow delivers a validated /steer Temporal UpdateWorkflow.

@@ -256,7 +256,7 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 		if workflowID == "" {
 			workflowID = r.URL.Query().Get("workflowId")
 		}
-		resp, err := svc.DescribeWorkflow(r.Context(), workflowID)
+		resp, err := svc.DescribeWorkflow(r.Context(), workflowID, r.URL.Query().Get("runId"))
 		if err != nil {
 			writeServiceError(svc.logger, w, err)
 			return

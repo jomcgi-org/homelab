@@ -32,7 +32,7 @@ type e2eFakeTemporal struct {
 	decides []protocol.WorkflowDecideRequest
 }
 
-func (f *e2eFakeTemporal) DescribeWorkflow(_ context.Context, workflowID string) (*protocol.WorkflowStatusResponse, error) {
+func (f *e2eFakeTemporal) DescribeWorkflow(_ context.Context, workflowID, runID string) (*protocol.WorkflowStatusResponse, error) {
 	return &protocol.WorkflowStatusResponse{
 		WorkflowID:   workflowID,
 		RunID:        "run-e2e-1",

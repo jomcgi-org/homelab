@@ -150,11 +150,11 @@ type fakeTemporal struct {
 	decides   []protocol.WorkflowDecideRequest
 }
 
-func (f *fakeTemporal) DescribeWorkflow(_ context.Context, workflowID string) (*protocol.WorkflowStatusResponse, error) {
+func (f *fakeTemporal) DescribeWorkflow(_ context.Context, workflowID, runID string) (*protocol.WorkflowStatusResponse, error) {
 	f.described = append(f.described, workflowID)
 	return &protocol.WorkflowStatusResponse{
 		WorkflowID:   workflowID,
-		RunID:        "run-1",
+		RunID:        runID,
 		Namespace:    "factory",
 		WorkflowType: "WorkItemWorkflow",
 		Status:       "RUNNING",
@@ -466,7 +466,7 @@ func TestHTTPTemporalAttachSteerAndDecide(t *testing.T) {
 
 	// GET /v1/workflows/status
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/workflows/status?id=wi/homelab/HOME/HOME-1728", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/workflows/status?id=wi/homelab/HOME/HOME-1728&runId=run-2", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status endpoint returned %d: %s", rec.Code, rec.Body.String())
 	}
@@ -474,7 +474,7 @@ func TestHTTPTemporalAttachSteerAndDecide(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &statusResp); err != nil {
 		t.Fatal(err)
 	}
-	if statusResp.WorkflowID != "wi/homelab/HOME/HOME-1728" || statusResp.Status != "RUNNING" {
+	if statusResp.RunID != "run-2" || statusResp.WorkflowID != "wi/homelab/HOME/HOME-1728" || statusResp.Status != "RUNNING" {
 		t.Fatalf("unexpected status response: %+v", statusResp)
 	}
 
