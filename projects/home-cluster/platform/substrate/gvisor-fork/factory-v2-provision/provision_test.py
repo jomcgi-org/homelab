@@ -65,7 +65,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-31"
+_PROVISION_JOB = "factory-v2-fork-provision-32"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
