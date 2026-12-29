@@ -180,6 +180,8 @@ func TestVisualsStripsInlineSVGs(t *testing.T) {
 		{"text after same-line close", "```svg\n" + open + "</svg>``` That is the logo.\nMore text", "That is the logo.\nMore text" + note, "[svg omitted] That is the logo.\nMore text"},
 		{"single-line svg fence", "a ```svg <svg viewBox=\"0 0 9 9\"><g/></svg>``` b", "a b" + note, "a [svg omitted] b"},
 		{"single-line xml fence", "a ```xml <svg viewBox=\"0 0 9 9\"><g/></svg>``` b", "a b" + note, "a [svg omitted] b"},
+		{"unicode close line", "```svg\n<svg viewBox=\"0 0 9 9\"><text>İstanbul</text></svg>``` Keep this.\nMore", "Keep this.\nMore" + note, "[svg omitted] Keep this.\nMore"},
+		{"unicode code span", "a `<svg viewBox=\"0 0 9 9\">ȺȺȺȺȺȺȺ</svg>` b", "a b" + note, "a [svg omitted] b"},
 		{"quoted fence", "> ```svg\n> " + open + "</svg>\n> ```\nend", ">\nend" + note, "> [svg omitted]\nend"},
 		{"bare", "a\n" + svg + "\nb", "a\n\nb" + note, "a\n[svg omitted]\nb"},
 		{"bare in a sentence", "a " + svg + " b", "a b" + note, "a [svg omitted] b"},

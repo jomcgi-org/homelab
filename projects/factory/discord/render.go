@@ -57,6 +57,7 @@ var (
 	// a list item. Discord opens a code block there too.
 	midLineFence = regexp.MustCompile("`{3,}[ \\t]*[A-Za-z][\\w+-]*[ \\t]*$")
 	svgTag       = regexp.MustCompile(`(?i)<svg(?:\s[^>]*)?>|</svg\s*>|<svg\s[^>]*$`)
+	svgClose     = regexp.MustCompile(`(?i)</svg\s*>`)
 	// svgDocument and svgAttribute tell the opening tag of a drawing from
 	// one that prose names.
 	svgDocument  = regexp.MustCompile(`(?i)\s(?:xmlns|viewbox)\s*=`)
@@ -166,20 +167,14 @@ func closeFence(line, fence string, quoted, allowTrailing bool) int {
 		return off
 	}
 	if allowTrailing {
-		lower := strings.ToLower(line[i:])
-		for from := 0; ; {
-			idx := strings.Index(lower[from:], "</svg>")
-			if idx < 0 {
-				break
-			}
-			pos := i + from + idx + len("</svg>")
+		for _, loc := range svgClose.FindAllStringIndex(line[i:], -1) {
+			pos := i + loc[1]
 			for pos < len(line) && (line[pos] == ' ' || line[pos] == '\t') {
 				pos++
 			}
 			if off := closeAt(pos); off >= 0 {
 				return off
 			}
-			from += idx + len("</svg>")
 		}
 	}
 	return -1
@@ -271,15 +266,15 @@ func codeSpanIsSVGDrawing(inner string, ticks int) bool {
 	if !strings.HasSuffix(tag, ">") {
 		return false
 	}
-	lower := strings.ToLower(s)
-	closeIdx := strings.LastIndex(lower, "</svg")
-	if closeIdx < open[1] || !strings.HasSuffix(lower, ">") {
+	closes := svgClose.FindAllStringIndex(s, -1)
+	if len(closes) == 0 {
 		return false
 	}
-	if strings.TrimSpace(lower[closeIdx+len("</svg"):len(lower)-1]) != "" {
+	lastClose := closes[len(closes)-1]
+	if lastClose[0] < open[1] || lastClose[1] != len(s) {
 		return false
 	}
-	body := s[open[1]:closeIdx]
+	body := s[open[1]:lastClose[0]]
 	return svgDocument.MatchString(tag) || markupTag.MatchString(body)
 }
 
