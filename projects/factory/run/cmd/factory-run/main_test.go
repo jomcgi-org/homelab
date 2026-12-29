@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -107,6 +109,69 @@ func TestParseFlagsEnvironmentAndOverrides(t *testing.T) {
 	}
 	if cfg.RunTimeout != time.Nanosecond || cfg.CallTimeout != 0 || cfg.DiscoverTTL != 90*time.Second {
 		t.Errorf("run timeout = %v, call timeout = %v, discovery TTL = %v", cfg.RunTimeout, cfg.CallTimeout, cfg.DiscoverTTL)
+	}
+}
+
+func TestParseFlagsEval(t *testing.T) {
+	setRequiredEnv(t)
+	cfg, err := parseFlags(nil)
+	if err != nil || cfg.EvalEnabled || cfg.EvalMaxConcurrent != 2 || cfg.EvalTimeout != 20*time.Second {
+		t.Fatalf("defaults = %+v, %v", cfg, err)
+	}
+	const audience, subjects = "--eval-audience=factory-run-eval", "--eval-allowed-subjects= system:serviceaccount:a:b ,,system:serviceaccount:c:d"
+	cfg, err = parseFlags([]string{"--eval-enabled", audience, subjects})
+	if err != nil || !cfg.EvalEnabled || cfg.EvalAudience != "factory-run-eval" ||
+		!slices.Equal(cfg.EvalAllowedSubjects, []string{"system:serviceaccount:a:b", "system:serviceaccount:c:d"}) {
+		t.Fatalf("eval = %+v, %v", cfg, err)
+	}
+	for name, args := range map[string][]string{
+		"no audience":     {subjects},
+		"blank audience":  {"--eval-audience= ", subjects},
+		"no subject":      {audience},
+		"blank subjects":  {audience, "--eval-allowed-subjects= , "},
+		"no concurrency":  {audience, subjects, "--eval-max-concurrent=0"},
+		"no timeout":      {audience, subjects, "--eval-timeout=0s"},
+		"negative values": {audience, subjects, "--eval-timeout=-1s"},
+	} {
+		if _, err := parseFlags(append([]string{"--eval-enabled"}, args...)); err == nil || !strings.Contains(err.Error(), "--eval-") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := parseFlags(args); err != nil {
+			t.Errorf("%s with /eval off: %v", name, err)
+		}
+	}
+}
+
+func TestEvalIsServedOnlyWhenItIsOn(t *testing.T) {
+	answer := func(status int) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+	}
+	for name, c := range map[string]struct {
+		eval http.Handler
+		want int
+	}{
+		"off": {nil, http.StatusNotFound},
+		"on":  {answer(http.StatusTeapot), http.StatusTeapot},
+	} {
+		mux := newMux(answer(http.StatusAccepted), c.eval)
+		for path, want := range map[string]int{"/eval": c.want, "/eval/x": http.StatusNotFound, "/mcp": http.StatusAccepted, "/healthz": http.StatusNoContent} {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
+			if rec.Code != want {
+				t.Errorf("%s: %s = %d, want %d", name, path, rec.Code, want)
+			}
+		}
+	}
+}
+
+func TestTheWriteTimeoutCoversTheSlowestRequest(t *testing.T) {
+	cfg := config{RunTimeout: 60 * time.Second, EvalTimeout: 90 * time.Second}
+	if got := writeTimeout(cfg); got != 75*time.Second {
+		t.Errorf("eval off: %s", got)
+	}
+	cfg.EvalEnabled = true
+	if got := writeTimeout(cfg); got != 105*time.Second {
+		t.Errorf("eval on: %s", got)
 	}
 }
 
@@ -210,6 +275,8 @@ type endlessChild struct {
 }
 
 func (*endlessChild) Create(context.Context, string, actorjwt.Identity, string) error { return nil }
+func (*endlessChild) CreateIsolated(context.Context, string) error                    { return nil }
+func (*endlessChild) SetDenyAllEgress(context.Context, string) error                  { return nil }
 func (*endlessChild) Resume(context.Context, string) error                            { return nil }
 
 func (c *endlessChild) Run(ctx context.Context, _ string, _ factoryrun.RunPayload) (string, error) {

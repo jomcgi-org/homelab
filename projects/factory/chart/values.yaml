@@ -324,6 +324,16 @@ factoryRun:
     zeroMCPAtespaces: []
   catalog: {}
   excludeStaticSecretEndpoints: false
+  # POST /eval runs one script in a code-runner child that has no parent and no
+  # egress. Only the ServiceAccounts of allowedCallers (`namespace` and
+  # `serviceAccount`) may call it, with a token for `audience`. A request over
+  # maxConcurrent gets 429 at once, so the pool keeps room for run(script).
+  eval:
+    enabled: false
+    audience: factory-run-eval
+    maxConcurrent: 2
+    timeout: 20s
+    allowedCallers: []
 
 paused: false
 

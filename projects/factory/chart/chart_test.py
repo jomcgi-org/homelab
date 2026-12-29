@@ -363,7 +363,6 @@ def test_factory_run_isolation_and_security() -> None:
     docs = _render()
     deploy = _one(docs, "Deployment", "factory-run", "factory")
     pod = deploy["spec"]["template"]["spec"]
-    assert pod["automountServiceAccountToken"] is False
     env = {e["name"]: e.get("value") for e in pod["containers"][0]["env"]}
     assert env["ACTOR_JWT_ISSUER"] == "https://idp.ate-system.svc"
     catalog = yaml.safe_load(
@@ -391,6 +390,151 @@ def test_factory_run_isolation_and_security() -> None:
     )
     assert res.returncode != 0
     assert "legacy bosun" in res.stderr
+
+
+def _factory_run_eval(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Each place where a render turns on POST /eval of factory-run."""
+    pod = _one(docs, "Deployment", "factory-run", "factory")["spec"]["template"]["spec"]
+    account = _one(docs, "ServiceAccount", "factory-run", "factory")
+    policy = _one(docs, "CiliumNetworkPolicy", "factory-run", "factory")["spec"]
+    return {
+        "mounts": [
+            account["automountServiceAccountToken"],
+            pod["automountServiceAccountToken"],
+        ],
+        "args": [a for a in pod["containers"][0]["args"] if a.startswith("--eval")],
+        "rbac": [
+            (d["kind"], d.get("rules") or [d["roleRef"]["name"], d["subjects"]])
+            for d in docs
+            if d["metadata"]["name"] == "factory-run-tokenreview"
+        ],
+        # The gateway and Prometheus are the other two peers.
+        "ingress": policy["ingress"][2:],
+        "egress": [r for r in policy["egress"] if "toEntities" in r],
+    }
+
+
+_EVAL_OFF = {
+    "mounts": [False, False],
+    "args": [],
+    "rbac": [],
+    "ingress": [],
+    "egress": [],
+}
+
+
+def test_factory_run_eval_is_off_by_chart_default() -> None:
+    docs = _render(
+        "broker.enabled=true",
+        "factoryRun.enabled=true",
+        "factoryRun.callers.zeroMCPAtespaces={factory-fable}",
+        "networkPolicy.cilium=true",
+        use_deploy=False,
+    )
+    assert _factory_run_eval(docs) == _EVAL_OFF
+    assert _factory_run_eval(_render("factoryRun.eval.enabled=false")) == _EVAL_OFF
+
+
+# invariant: HOME-928-2
+def test_only_the_discord_bridge_reaches_factory_run_eval() -> None:
+    docs = _render()
+    assert _factory_run_eval(docs) == {
+        "mounts": [True, True],
+        "args": [
+            "--eval-enabled",
+            "--eval-audience=factory-run-eval",
+            "--eval-allowed-subjects=system:serviceaccount:factory-discord:factory-discord-bridge",
+            "--eval-max-concurrent=2",
+            "--eval-timeout=20s",
+        ],
+        "rbac": [
+            (
+                "ClusterRole",
+                [
+                    {
+                        "apiGroups": ["authentication.k8s.io"],
+                        "resources": ["tokenreviews"],
+                        "verbs": ["create"],
+                    }
+                ],
+            ),
+            (
+                "ClusterRoleBinding",
+                [
+                    "factory-run-tokenreview",
+                    [
+                        {
+                            "kind": "ServiceAccount",
+                            "name": "factory-run",
+                            "namespace": "factory",
+                        }
+                    ],
+                ],
+            ),
+        ],
+        "ingress": [
+            {
+                "fromEndpoints": [
+                    {
+                        "matchLabels": {
+                            "k8s:io.kubernetes.pod.namespace": "factory-discord",
+                            "io.cilium.k8s.policy.serviceaccount": "factory-discord-bridge",
+                        }
+                    }
+                ],
+                "toPorts": [
+                    {
+                        "ports": [{"port": "8080", "protocol": "TCP"}],
+                        "rules": {"http": [{"method": "POST", "path": "^/eval$"}]},
+                    }
+                ],
+            }
+        ],
+        "egress": [
+            {
+                "toEntities": ["kube-apiserver"],
+                "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
+            }
+        ],
+    }
+    ingress = _one(docs, "CiliumNetworkPolicy", "factory-run", "factory")["spec"][
+        "ingress"
+    ]
+    assert [
+        r["fromEndpoints"][0]["matchLabels"]["k8s:io.kubernetes.pod.namespace"]
+        for r in ingress
+    ] == ["ate-system", "prometheus", "factory-discord"]
+    # The gateway reaches /mcp only, and the bridge reaches /eval only.
+    assert ingress[0]["toPorts"] == [
+        {
+            "ports": [{"port": "8080", "protocol": "TCP"}],
+            "rules": {"http": [{"method": "POST", "path": "^/mcp$"}]},
+        }
+    ]
+    assert ingress[2]["toPorts"] == [
+        {
+            "ports": [{"port": "8080", "protocol": "TCP"}],
+            "rules": {"http": [{"method": "POST", "path": "^/eval$"}]},
+        }
+    ]
+
+
+def test_wrong_values_of_factory_run_eval_fail_the_render() -> None:
+    for arg, message in (
+        ("factoryRun.eval.audience=", "factoryRun.eval.audience is empty"),
+        ("factoryRun.eval.allowedCallers=null", "eval.allowedCallers is empty"),
+        (
+            "factoryRun.eval.allowedCallers[0].namespace=",
+            "each caller needs namespace and serviceAccount",
+        ),
+        (
+            "factoryRun.eval.allowedCallers[0].serviceAccount=",
+            "each caller needs namespace and serviceAccount",
+        ),
+    ):
+        res = _render_raw("-f", str(_DEPLOY), "--set", arg)
+        assert res.returncode != 0, arg
+        assert message in res.stderr, res.stderr
 
 
 def test_push_guard_admits_only_author_apply() -> None:

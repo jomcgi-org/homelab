@@ -23,11 +23,11 @@ func NewMetrics() *Metrics {
 		Reg: reg,
 		Requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_run_requests_total",
-			Help: "factory-run MCP tool calls by tool name and outcome.",
+			Help: "factory-run MCP tool calls and /eval requests (tool eval) by tool name and outcome.",
 		}, []string{"tool", "outcome"}),
 		Duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "factory_run_duration_seconds",
-			Help:    "Latency of factory-run MCP tool calls in seconds.",
+			Help:    "Latency of factory-run MCP tool calls and /eval requests in seconds.",
 			Buckets: []float64{.01, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60},
 		}, []string{"tool"}),
 		ChildrenActive: prometheus.NewGauge(prometheus.GaugeOpts{
@@ -36,7 +36,7 @@ func NewMetrics() *Metrics {
 		}),
 		ATEErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_run_ate_errors_total",
-			Help: "Substrate Control API failures by operation (create, resume, delete).",
+			Help: "Substrate Control API failures by operation (create, egress_policy, resume, delete).",
 		}, []string{"op"}),
 	}
 	reg.MustRegister(
@@ -53,7 +53,14 @@ func NewMetrics() *Metrics {
 		}
 		m.Duration.WithLabelValues(tool)
 	}
-	for _, op := range []string{"create", "resume", "delete"} {
+	for _, outcome := range []string{
+		evalOK, evalInvalid, evalUnauthenticated, evalForbidden, evalReviewError, evalBusy, evalCreateError,
+		evalEgressError, evalResumeError, evalScriptError, evalTimeout, evalRouterError, evalCanceled,
+	} {
+		m.Requests.WithLabelValues("eval", outcome)
+	}
+	m.Duration.WithLabelValues("eval")
+	for _, op := range []string{"create", "egress_policy", "resume", "delete"} {
 		m.ATEErrors.WithLabelValues(op)
 	}
 	return m

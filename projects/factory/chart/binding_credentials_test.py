@@ -92,7 +92,19 @@ def test_factory_run_uses_actor_jwt_p384_cert_and_no_secret_env(rendered):
         if d["kind"] == "Deployment" and d["metadata"]["name"] == "factory-run"
     ]
     spec = dep["spec"]["template"]["spec"]
-    assert spec["automountServiceAccountToken"] is False
+    # The API token is for the TokenReview of /eval callers, and grants nothing else.
+    assert spec["automountServiceAccountToken"] is True
+    subject = {
+        "kind": "ServiceAccount",
+        "name": "factory-run",
+        "namespace": dep["metadata"]["namespace"],
+    }
+    assert [
+        (d["kind"], d["roleRef"]["kind"], d["roleRef"]["name"])
+        for d in rendered
+        if d["kind"] in ("RoleBinding", "ClusterRoleBinding")
+        and subject in d.get("subjects", [])
+    ] == [("ClusterRoleBinding", "ClusterRole", "factory-run-tokenreview")]
     (container,) = spec["containers"]
     assert "envFrom" not in container
     assert all("secretKeyRef" not in e.get("valueFrom", {}) for e in container["env"])

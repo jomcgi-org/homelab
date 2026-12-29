@@ -6,8 +6,11 @@ with the caller's MCP egress rights (HOME-925, HOME-927).
 
 Runs in broker.namespace (factory). Admits only verified Substrate actor JWTs
 for factoryRun.audience from enabled callers' atespaces (ACTOR_JWT_ATESPACES).
-Holds no Kubernetes API token (automountServiceAccountToken: false) and no
-Secret in env; uses a projected ServiceAccountToken for ate-api-server, a P-384
+With factoryRun.eval, it also serves POST /eval for allowlisted ServiceAccounts:
+one script in a child without a parent and without egress. That needs a
+Kubernetes API token, which may only create TokenReviews. Without it, the pod
+holds no API token (automountServiceAccountToken: false).
+Holds no Secret in env; uses a projected ServiceAccountToken for ate-api-server, a P-384
 podCertificate for mTLS to atenet-router, and the servicedns ClusterTrustBundle.
 */}}
 {{- $fr := .Values.factoryRun }}
@@ -21,6 +24,22 @@ podCertificate for mTLS to atenet-router, and the servicedns ClusterTrustBundle.
 {{- $atespaces := keys ($catalog.callers | default dict) | sortAlpha }}
 {{- if empty $atespaces }}
 {{- fail "factoryRun.enabled requires at least one opted-in caller under factoryRun.callers (FACT-5: ACTOR_JWT_ATESPACES must be non-empty)" }}
+{{- end }}
+{{- $eval := $fr.eval | default dict }}
+{{- $evalSubjects := list }}
+{{- if $eval.enabled }}
+{{- if empty $eval.audience }}
+{{- fail "factoryRun.eval.audience is empty: with factoryRun.eval.enabled, name the token audience" }}
+{{- end }}
+{{- if empty $eval.allowedCallers }}
+{{- fail "factoryRun.eval.allowedCallers is empty: with factoryRun.eval.enabled, name each ServiceAccount that may call /eval" }}
+{{- end }}
+{{- range $caller := $eval.allowedCallers }}
+{{- if or (empty $caller.namespace) (empty $caller.serviceAccount) }}
+{{- fail "factoryRun.eval.allowedCallers: each caller needs namespace and serviceAccount" }}
+{{- end }}
+{{- $evalSubjects = append $evalSubjects (printf "system:serviceaccount:%s:%s" $caller.namespace $caller.serviceAccount) }}
+{{- end }}
 {{- end }}
 {{- $catalogYAML := toYaml $catalog }}
 {{- $runnerNs := $fr.atespace }}
@@ -100,7 +119,36 @@ metadata:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
-automountServiceAccountToken: false
+automountServiceAccountToken: {{ ternary true false (not (empty $eval.enabled)) }}
+{{- if $eval.enabled }}
+---
+# TokenReview for the callers of /eval, and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-tokenreview
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-tokenreview
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-tokenreview
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $ns }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -152,7 +200,7 @@ spec:
         checksum/catalog: {{ $catalogYAML | sha256sum }}
     spec:
       serviceAccountName: {{ $name }}
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ ternary true false (not (empty $eval.enabled)) }}
       enableServiceLinks: false
       {{- include "factory.imagePullSecrets" . | nindent 6 }}
       securityContext:
@@ -182,6 +230,13 @@ spec:
             - {{ printf "--run-timeout=%s" $fr.runTimeout | quote }}
             - {{ printf "--call-timeout=%s" $fr.callTimeout | quote }}
             - {{ printf "--discover-ttl=%s" $fr.discoverTTL | quote }}
+            {{- if $eval.enabled }}
+            - --eval-enabled
+            - {{ printf "--eval-audience=%s" $eval.audience | quote }}
+            - {{ printf "--eval-allowed-subjects=%s" (join "," $evalSubjects) | quote }}
+            - {{ printf "--eval-max-concurrent=%d" (int $eval.maxConcurrent) | quote }}
+            - {{ printf "--eval-timeout=%s" $eval.timeout | quote }}
+            {{- end }}
           env:
             - name: POD_NAME
               valueFrom:
@@ -291,8 +346,10 @@ spec:
 {{- end }}
 {{- end }}
 ---
-# In: only Substrate's egress gateway on 8080 and Prometheus on 9090.
+# In: only Substrate's egress gateway on 8080 and Prometheus on 9090, and with
+# factoryRun.eval its callers for POST /eval on 8080.
 # Out: Substrate control plane (ate-idp-server, ate-api-server, atenet-router),
+# with factoryRun.eval the Kubernetes API for TokenReview,
 # optional OTLP collector, and only the upstream MCP servers referenced by the
 # rendered caller catalog.
 apiVersion: cilium.io/v2
@@ -317,6 +374,12 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+          {{- if $eval.enabled }}
+          rules:
+            http:
+              - method: POST
+                path: "^/mcp$"
+          {{- end }}
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $fr.prometheusNamespace }}
@@ -325,7 +388,31 @@ spec:
         - ports:
             - port: "9090"
               protocol: TCP
+    {{- if $eval.enabled }}
+    # invariant: HOME-928-2
+    - fromEndpoints:
+        {{- range $caller := $eval.allowedCallers }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $caller.namespace }}
+            io.cilium.k8s.policy.serviceaccount: {{ $caller.serviceAccount }}
+        {{- end }}
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+          rules:
+            http:
+              - method: POST
+                path: "^/eval$"
+    {{- end }}
   egress:
+    {{- if $eval.enabled }}
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+    {{- end }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}

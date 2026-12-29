@@ -20,6 +20,9 @@ import (
 // previewHeader opts gRPC calls into Substrate fork preview features.
 const previewHeader = "ate-preview-allowed"
 
+// egressPolicyName is the one egress policy that Substrate reads for an actor.
+const egressPolicyName = "default"
+
 // ErrActorNotFound indicates the target actor does not exist in ateapi.
 var ErrActorNotFound = errors.New("actor not found")
 
@@ -37,6 +40,13 @@ type ActorAPI interface {
 	// ErrActorExists is returned if the name is taken. After any other error
 	// the child may exist.
 	Create(ctx context.Context, childName string, parent actorjwt.Identity, parentJWT string) error
+	// CreateIsolated creates a single-use fork child without a parent actor, so
+	// it inherits no egress rights. Its errors are those of Create.
+	CreateIsolated(ctx context.Context, childName string) error
+	// SetDenyAllEgress gives the child an egress policy without rules, which
+	// denies all egress. After any error, ErrActorExists included, the child
+	// can have another policy, so the caller must not resume it.
+	SetDenyAllEgress(ctx context.Context, childName string) error
 	// Resume forks the child from its template's warm seed and waits until it
 	// is RUNNING.
 	Resume(ctx context.Context, childName string) error
@@ -78,6 +88,38 @@ func (a *GRPCActorAPI) Create(ctx context.Context, childName string, parent acto
 		ParentActorJwt: parentJWT,
 	})
 	return mapATEErr(err)
+}
+
+// CreateIsolated creates a child of no actor.
+// invariant: HOME-928-2
+func (a *GRPCActorAPI) CreateIsolated(ctx context.Context, childName string) error {
+	_, err := a.client.CreateActor(ctx, &ateapi.CreateActorRequest{
+		Actor: &ateapi.Actor{
+			Metadata:      &ateapi.ResourceMetadata{Atespace: a.atespace, Name: childName},
+			ActorTemplate: &ateapi.ObjectRef{Atespace: a.atespace, Name: a.template},
+		},
+	})
+	return mapATEErr(err)
+}
+
+// SetDenyAllEgress never treats AlreadyExists as success: the policy that
+// exists can have rules.
+// invariant: HOME-928-2
+func (a *GRPCActorAPI) SetDenyAllEgress(ctx context.Context, childName string) error {
+	stored, err := a.client.CreateActorEgressPolicy(ctx, &ateapi.CreateActorEgressPolicyRequest{
+		Actor: a.ref(childName),
+		EgressPolicy: &ateapi.EgressPolicy{
+			Metadata: &ateapi.ResourceMetadata{Atespace: a.atespace, Name: egressPolicyName},
+			Rules:    nil,
+		},
+	})
+	if err != nil {
+		return mapATEErr(err)
+	}
+	if len(stored.GetRules()) != 0 {
+		return errors.New("ate API: the stored egress policy has rules")
+	}
+	return nil
 }
 
 func (a *GRPCActorAPI) Resume(ctx context.Context, childName string) error {
