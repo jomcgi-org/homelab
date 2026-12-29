@@ -112,11 +112,14 @@ func (a *ReviewApplyActivities) checkName() string {
 	return DefaultCheckName
 }
 
+// defaultRulesFiles are the root files that apply to every change.
+var defaultRulesFiles = []string{"AGENTS.md", rulesFile}
+
 func (a *ReviewApplyActivities) rulesFilePaths() []string {
 	if len(a.RulesFiles) > 0 {
 		return a.RulesFiles
 	}
-	return []string{"AGENTS.md", "REVIEW.md"}
+	return defaultRulesFiles
 }
 
 // basisHash names the input of a review. PrepareReview, StageReviewInputs and
@@ -311,7 +314,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	}
 
 	// Read authoritative base-branch rules & merge-base invariant files (FACT-9).
-	rulesMap, _, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef)
+	rulesMap, _, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef, files)
 	if err != nil {
 		return PrepareReviewResult{}, fmt.Errorf("read base rules: %w", err)
 	}
@@ -536,7 +539,7 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 		mergeBase = pr.BaseSHA
 	}
 
-	rulesMap, rulesExcerpts, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef)
+	rulesMap, rulesExcerpts, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef, files)
 	if err != nil {
 		return StageReviewInputsResult{}, fmt.Errorf("read base rules: %w", err)
 	}
@@ -776,18 +779,32 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		}
 	}
 
-	// The PR can change after the reviewer read it. The check speaks about the
-	// PR as it is now.
-	if in.BasisHash != "" && !in.AuthorApproved && in.BasisHash != a.basisHash(BasisInput{
-		Binding:                  in.Binding,
-		Repository:               repoKey,
-		ReviewerRole:             in.ReviewerRole,
-		Model:                    in.ReviewerModel,
-		RulesDigest:              in.RulesDigest,
-		MergeBaseInvariantDigest: in.InvariantBaseDigest,
-		VerifiedAuthor:           verifiedAuthor(pr, authorWaiver),
-	}, pr, files, filterTrustedComments(a.Policy, comments)) {
-		return superseded, nil
+	invariants, weakened, err := a.evaluateInvariants(ctx, in.Owner, in.Repo, mergeBase, pr.HeadSHA, files)
+	if err != nil {
+		return VerifyAndPublishResult{}, err
+	}
+
+	// The PR, and its rules on the base branch (FACT-9), can change after the
+	// reviewer read them. The check speaks about both as they are now, so this
+	// reads them again and does not use the digests of the input.
+	var rulesDigest, invariantDigest string
+	if in.BasisHash != "" && !in.AuthorApproved {
+		rules, _, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef, files)
+		if err != nil {
+			return VerifyAndPublishResult{}, fmt.Errorf("read base rules: %w", err)
+		}
+		rulesDigest, invariantDigest = ComputeDigest(rules), ComputeDigest(invariants)
+		if in.BasisHash != a.basisHash(BasisInput{
+			Binding:                  in.Binding,
+			Repository:               repoKey,
+			ReviewerRole:             in.ReviewerRole,
+			Model:                    in.ReviewerModel,
+			RulesDigest:              rulesDigest,
+			MergeBaseInvariantDigest: invariantDigest,
+			VerifiedAuthor:           verifiedAuthor(pr, authorWaiver),
+		}, pr, files, filterTrustedComments(a.Policy, comments)) {
+			return superseded, nil
+		}
 	}
 
 	// Obtain findings either from authorApproved skip, validated candidate reuse,
@@ -824,8 +841,8 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			CommitSHA:       pr.HeadSHA,
 			TreeSHA:         treeSHA,
 			MergeBase:       mergeBase,
-			RulesDigest:     in.RulesDigest,
-			InvariantDigest: in.InvariantBaseDigest,
+			RulesDigest:     rulesDigest,
+			InvariantDigest: invariantDigest,
 		})
 		if !found || !ok {
 			return superseded, nil // the stored review expired
@@ -876,12 +893,8 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		}
 	}
 
-	// Fresh evaluation of invariant policy, human gates, Joe exact-head approval,
-	// Semgrep, required CI, and merge-group on the exact pushed head_sha.
-	_, weakened, err := a.evaluateInvariants(ctx, in.Owner, in.Repo, mergeBase, pr.HeadSHA, files)
-	if err != nil {
-		return VerifyAndPublishResult{}, err
-	}
+	// Fresh evaluation of human gates, Joe exact-head approval, Semgrep, required
+	// CI, and merge-group on the exact pushed head_sha.
 	semgrepSt := EvaluateSemgrep(a.Policy.Semgrep, pr.HeadSHA, checks, comments)
 	reqGreen, pendingChecks := EvaluateRequiredChecks(a.Policy.RequiredChecks, pr.HeadSHA, checks)
 
@@ -983,8 +996,8 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			CommitSHA:        pr.HeadSHA,
 			TreeSHA:          treeSHA,
 			MergeBase:        mergeBase,
-			RulesDigest:      in.RulesDigest,
-			InvariantDigest:  in.InvariantBaseDigest,
+			RulesDigest:      rulesDigest,
+			InvariantDigest:  invariantDigest,
 			CoverageStatus:   "complete",
 			CoverageComplete: true,
 			FindingsBlobKey:  findingsBlobKey,
@@ -1210,43 +1223,16 @@ func (a *ReviewApplyActivities) fetchModelBlobs(ctx context.Context, owner, repo
 	return blobs, nil
 }
 
-func (a *ReviewApplyActivities) readBaseRules(ctx context.Context, owner, repo, baseRef string) (map[string][]byte, []RuleExcerpt, error) {
-	rulesMap := map[string][]byte{}
-	var excerpts []RuleExcerpt
-	for _, p := range a.rulesFilePaths() {
-		data, err := a.GitHubReader.GetFileContent(ctx, owner, repo, p, baseRef)
-		if err != nil {
-			if isNotFoundErr(err) {
-				continue
-			}
-			return nil, nil, fmt.Errorf("fetch %s at %s: %w", p, baseRef, err)
-		}
-		rulesMap[p] = data
-		excerpts = append(excerpts, RuleExcerpt{Path: p, Content: string(data)})
-	}
-	return rulesMap, excerpts, nil
+func (a *ReviewApplyActivities) readBaseRules(ctx context.Context, owner, repo, baseRef string, files []PullRequestFile) (map[string][]byte, []RuleExcerpt, error) {
+	return loadRules(ctx, a.GitHubReader, owner, repo, baseRef, a.rulesFilePaths(), extractChangedPaths(files))
 }
 
 // evaluateInvariants reads the invariant files of the merge base, and names
 // those that the head removes or weakens.
 func (a *ReviewApplyActivities) evaluateInvariants(ctx context.Context, owner, repo, mergeBase, headSHA string, files []PullRequestFile) (map[string][]byte, []string, error) {
-	read := func(name, ref string) ([]byte, error) {
-		data, err := a.GitHubReader.GetFileContent(ctx, owner, repo, name, ref)
-		if isNotFoundErr(err) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("fetch %s at %s: %w", name, ref, err)
-		}
-		return data, nil
-	}
-	invMap := map[string][]byte{}
-	rootInv, err := read("INVARIANTS.yaml", mergeBase)
+	invMap, err := loadInvariants(ctx, a.GitHubReader, owner, repo, mergeBase, files)
 	if err != nil {
 		return nil, nil, err
-	}
-	if rootInv != nil {
-		invMap["INVARIANTS.yaml"] = rootInv
 	}
 	var weakened []string
 	renamed := map[string]string{}
@@ -1258,27 +1244,19 @@ func (a *ReviewApplyActivities) evaluateInvariants(ctx context.Context, owner, r
 	seen := map[string]bool{}
 	for _, f := range files {
 		for _, name := range []string{f.Path, f.PreviousPath} {
-			if path.Base(name) != "INVARIANTS.yaml" || seen[name] {
+			if path.Base(name) != invariantsFile || seen[name] {
 				continue
 			}
 			seen[name] = true
-			oldData, ok := invMap[name]
-			if !ok {
-				if oldData, err = read(name, mergeBase); err != nil {
-					return nil, nil, err
-				}
-				if oldData != nil {
-					invMap[name] = oldData
-				}
-			}
 			var newData []byte
 			present := name == f.Path && f.Status != "removed"
 			if present {
-				if newData, err = read(name, headSHA); err != nil {
-					return nil, nil, err
+				newData, err = a.GitHubReader.GetFileContent(ctx, owner, repo, name, headSHA)
+				if err != nil && !isNotFoundErr(err) {
+					return nil, nil, fmt.Errorf("fetch %s at %s: %w", name, headSHA, err)
 				}
 			}
-			if WeakensInvariants(name, oldData, newData, present, renamed) || (present && (f.Status == "renamed" || f.Status == "copied")) {
+			if WeakensInvariants(name, invMap[name], newData, present, renamed) || (present && (f.Status == "renamed" || f.Status == "copied")) {
 				weakened = append(weakened, name)
 			}
 		}

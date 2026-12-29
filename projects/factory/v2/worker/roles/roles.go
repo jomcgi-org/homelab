@@ -63,6 +63,7 @@ var (
 		"projects/factory/v2/worker/review/policy.go",
 		"projects/factory/v2/worker/review/verify.go",
 		"projects/factory/v2/worker/review/activities.go",
+		"projects/factory/v2/worker/review/rules.go",
 		"projects/factory/v2/worker/roles/**",
 	}
 	DefaultHumanGateLabels = []string{"human", "needs-human"}

@@ -51,6 +51,10 @@ func publishOf(turnID, manifest string) review.VerifyAndPublishInput {
 	return review.VerifyAndPublishInput{Owner: "o", Repo: "r", PRNumber: 7, ExpectedHeadSHA: "head", TurnID: turnID, ManifestSHA256: manifest}
 }
 
+func stageOf(head string) review.StageReviewInputsInput {
+	return review.StageReviewInputsInput{Owner: "o", Repo: "r", PRNumber: 7, ExpectedHeadSHA: head, TurnID: "t", ReviewerModel: "m"}
+}
+
 func readAll(files ...string) review.CoverageReport {
 	return review.CoverageReport{Status: "complete", TargetFiles: files, InspectedFiles: files}
 }
@@ -69,6 +73,9 @@ func TestEachActivityNamesTheSameInput(t *testing.T) {
 		"a trusted comment": {func(gh *fakeGitHubReader) {
 			gh.comments = []review.Comment{{ID: 1, Author: "jomcgi", Body: "Use a lock."}}
 		}, true},
+		"other rules on the base":      {func(gh *fakeGitHubReader) { gh.fileData["REVIEW.md"] = []byte("new rule") }, true},
+		"other invariants on the base": {func(gh *fakeGitHubReader) { gh.fileData["INVARIANTS.yaml"] = []byte("- id: Z\n") }, true},
+		"rules of another directory":   {func(gh *fakeGitHubReader) { gh.fileData["other/REVIEW.md"] = []byte("new rule") }, false},
 		"the comment of CI from a person's account": {func(gh *fakeGitHubReader) {
 			gh.comments = []review.Comment{{ID: 1, Author: "jomcgi", Body: "<!-- helm-manifest-diff -->\n+ replicas: 2"}}
 		}, false},
@@ -78,7 +85,7 @@ func TestEachActivityNamesTheSameInput(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			gh, store := onePR(), newFakeArtifactsStore()
-			acts, _ := reviewerOf(gh, store)
+			acts, writer := reviewerOf(gh, store)
 			prep, err := acts.PrepareReview(ctx, review.PrepareReviewInput{Owner: "o", Repo: "r", PRNumber: 7, ExpectedHeadSHA: "head", TurnID: "t", Binding: "b"})
 			if err != nil {
 				t.Fatal(err)
@@ -103,6 +110,15 @@ func TestEachActivityNamesTheSameInput(t *testing.T) {
 			if err != nil || pub.Superseded != tc.stale {
 				t.Errorf("published %+v, %v, want superseded = %t", pub, err, tc.stale)
 			}
+			if tc.stale && (len(writer.checkRuns) != 0 || len(store.candidates) != 0) {
+				t.Errorf("wrote %d checks and stored %d reviews of another input", len(writer.checkRuns), len(store.candidates))
+			}
+			// StageReviewInputs takes the invariants from PrepareReview.
+			again, err := acts.PrepareReview(ctx, review.PrepareReviewInput{Owner: "o", Repo: "r", PRNumber: 7, ExpectedHeadSHA: "head", TurnID: "t", Binding: "b"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stage.InvariantBaseDigest = again.InvariantBaseDigest
 			if staged, err = acts.StageReviewInputs(ctx, stage); err != nil || (staged.BasisHash != prep.BasisHash) != tc.stale {
 				t.Errorf("staged %+v, %v, want another input = %t", staged, err, tc.stale)
 			}

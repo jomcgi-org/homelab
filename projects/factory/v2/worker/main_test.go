@@ -144,6 +144,9 @@ func TestBuildAuthorApplyActivitiesWiring(t *testing.T) {
 	if acts.Artifacts == nil || acts.Fencing == nil || acts.PushGuard == nil || acts.Tracker == nil || acts.GitHub == nil {
 		t.Fatalf("expected all author-apply collaborators wired: %+v", acts)
 	}
+	if acts.RulesLoader == nil {
+		t.Fatal("no RulesLoader, so the review before the push has no rules")
+	}
 	if acts.BaseRepoDir != "/var/lib/factory-author/homelab.git" {
 		t.Fatalf("BaseRepoDir = %q", acts.BaseRepoDir)
 	}

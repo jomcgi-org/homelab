@@ -21,10 +21,8 @@ In factory v2, a Claude turn reviews each ready head, including `jomcgi` PRs
 [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-3476#comment-39259)).
 The optional `authorApproved` pass (`Review skipped: author approves`) is off
 ([rule](../../projects/factory/ARCHITECTURE.md#authorship-pass)). A review
-reads the root `AGENTS.md` and `REVIEW.md` of the base branch only. The scoped
-`REVIEW.md` files
-([HOME-2517](https://factory-plan.jomcgi.dev/factory/issue/HOME-2517)), the
-rules for later heads
+reads the root `AGENTS.md` and `REVIEW.md` and the scoped `REVIEW.md` files, all
+from the base branch. The rules for later heads
 ([HOME-2529](https://factory-plan.jomcgi.dev/factory/issue/HOME-2529)) and the
 goal check
 ([HOME-2511](https://factory-plan.jomcgi.dev/factory/issue/HOME-2511)) have no
