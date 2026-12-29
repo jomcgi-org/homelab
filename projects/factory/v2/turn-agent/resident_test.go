@@ -682,7 +682,7 @@ func TestExecuteTurnCommandAbort(t *testing.T) {
 	oldStop, oldDrain := stopGrace, drainGrace
 	stopGrace, drainGrace = 200*time.Millisecond, 100*time.Millisecond
 	t.Cleanup(func() { stopGrace, drainGrace = oldStop, oldDrain; stopLeftovers("/proc") })
-	_, srv := newMockArtifactsServer(Assignment{TurnID: "t", AbortGeneration: 1}, nil)
+	store, srv := newMockArtifactsServer(Assignment{TurnID: "t", AbortGeneration: 1}, nil)
 	defer srv.Close()
 	client, err := NewArtifactsClient(srv.URL, srv.Client())
 	if err != nil {
@@ -702,7 +702,31 @@ func TestExecuteTurnCommandAbort(t *testing.T) {
 	if !res.Aborted || res.TimedOut || res.ExitCode == 0 || res.Duration > 20*time.Second {
 		t.Errorf("aborted turn: %+v", res)
 	}
-	res = run(Assignment{StopOnAbort: true, Command: []string{"sh", "-c", "trap 'exit 0' TERM; while :; do sleep 0.01; done"}})
+
+	// Wait until the shell installs its TERM trap before bumping abort_generation,
+	// so SIGTERM cannot arrive before the trap is active.
+	ready := filepath.Join(t.TempDir(), "trap-ready")
+	store.mu.Lock()
+	store.assignment.AbortGeneration = 0
+	store.mu.Unlock()
+	doneWaiting := make(chan struct{})
+	go func() {
+		defer close(doneWaiting)
+		for range 500 {
+			if _, err := os.Stat(ready); err == nil {
+				store.mu.Lock()
+				store.assignment.AbortGeneration = 1
+				store.mu.Unlock()
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	res = run(Assignment{
+		StopOnAbort: true,
+		Command:     []string{"sh", "-c", `trap 'exit 0' TERM; : > "$1"; while :; do sleep 0.01; done`, "_", ready},
+	})
+	<-doneWaiting
 	if !res.Aborted || res.ExitCode != abortedExitCode {
 		t.Errorf("a CLI that ends with 0 on an abort: %+v", res)
 	}
