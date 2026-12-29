@@ -158,11 +158,11 @@ spec:
             periodSeconds: 20
           resources:
             requests:
-              cpu: 500m
-              memory: 4Gi
+              cpu: "1"
+              memory: 6Gi
             limits:
-              cpu: "6"
-              memory: 12Gi
+              cpu: "10"
+              memory: 18Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -193,7 +193,7 @@ spec:
         - name: work
           emptyDir:
             medium: Memory
-            sizeLimit: 8Gi
+            sizeLimit: 14Gi
         - name: tmp
           emptyDir:
             medium: Memory
@@ -210,24 +210,24 @@ spec:
     kind: Deployment
     name: nativelink-worker
   minReplicas: 2
-  maxReplicas: 10
+  maxReplicas: 4
   metrics:
     - type: Resource
       resource:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 80
+          averageUtilization: 150
   behavior:
     scaleUp:
       stabilizationWindowSeconds: 0
       policies:
         - type: Pods
-          value: 4
+          value: 2
           periodSeconds: 15
     scaleDown:
       stabilizationWindowSeconds: 600
       policies:
         - type: Pods
-          value: 2
+          value: 1
           periodSeconds: 60

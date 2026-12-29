@@ -95,7 +95,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     }
 
     assert values["tagRefresh"]["enabled"] is True
-    assert values["tagRefresh"]["schedule"] == "*/15 * * * *"
+    assert values["tagRefresh"]["schedule"] == "*/10 * * * *"
     assert values["tagRefresh"]["serviceAccountName"] == "ate-client"
     assert values["tagRefresh"]["tagPrefix"] == "bazel-rbe-t-"
     assert values["tagRefresh"]["keepTags"] == 1
@@ -106,7 +106,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["tagRefresh"]["coldQueue"] == {
         "enabled": True,
         "maxIdleRunners": 4,
-        "maxTagAge": "45m",
+        "maxTagAge": "15m",
     }
     preflight = values["tagRefresh"]["preflight"]
     assert preflight["prometheusUrl"] == "http://prometheus.prometheus.svc:9090"
