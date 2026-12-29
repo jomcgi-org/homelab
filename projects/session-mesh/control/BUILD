@@ -56,6 +56,7 @@ _SERIAL_TESTS = [
     "test/mesh/meter_budget_race_test.exs",
     "test/mesh/meter_stateful_fuzz_test.exs",
     "test/mesh/review_core_regression_test.exs",
+    "test/mesh/runtime_pool_test.exs",
 ]
 
 # A new test file goes to the "async" shard. mix_exunit_test checks the split.
