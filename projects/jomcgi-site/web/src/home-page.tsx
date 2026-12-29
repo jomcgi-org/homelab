@@ -287,11 +287,6 @@ export function HomePage() {
   return (
     <Shell header={false}>
       <div className="home">
-        <div className="home-margin">
-          <span className="home-brand">jomcgi.dev</span>
-          <Clock />
-          <HomeScheme />
-        </div>
         <div className="home-title">
           <div className="home-words">
             <div className={`home-own${words}`}>
@@ -326,29 +321,35 @@ export function HomePage() {
               </div>
             )}
           </div>
-          <ul className="home-contact">
-            <li>
-              <a href="mailto:joe@jomcgi.dev">Mail</a>
-            </li>
-            <li>
-              <a
-                href="https://github.com/jomcgi"
-                target="_blank"
-                rel="noreferrer"
-              >
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a
-                href="https://linkedin.com/in/jomcgi"
-                target="_blank"
-                rel="noreferrer"
-              >
-                LinkedIn
-              </a>
-            </li>
-          </ul>
+          <div className="home-aside">
+            <ul className="home-contact">
+              <li>
+                <a href="mailto:joe@jomcgi.dev">Mail</a>
+              </li>
+              <li>
+                <a
+                  href="https://github.com/jomcgi"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  GitHub
+                </a>
+              </li>
+              <li>
+                <a
+                  href="https://linkedin.com/in/jomcgi"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  LinkedIn
+                </a>
+              </li>
+            </ul>
+            <div className="home-tools">
+              <Clock />
+              <HomeScheme />
+            </div>
+          </div>
         </div>
         <div className="home-plate">
           <div

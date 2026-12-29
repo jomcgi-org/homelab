@@ -201,13 +201,48 @@ async function oneEdge(page) {
   assert.equal(new Set(edges).size, 1, `one left edge: ${edges}`);
 }
 
+/** A small laptop shows the whole page with no scroll. */
+async function noScroll() {
+  for (const [width, height] of [
+    [1280, 720],
+    [1360, 768],
+  ]) {
+    const page = await device({ viewport: { width, height } });
+    await settled(page);
+    const seen = await page.evaluate(() => {
+      const box = (part) =>
+        document.querySelector(part).getBoundingClientRect();
+      const [plate, lists] = [box(".home-plate"), box(".home-lists")];
+      const [title, words] = [box(".home-title"), box(".home-words")];
+      const style = getComputedStyle(document.querySelector(".home-words"));
+      return {
+        page: document.documentElement.scrollHeight,
+        window: innerHeight,
+        flush: [plate.top - lists.top, plate.bottom - lists.bottom],
+        // What the title block has over its words, their margins and its border.
+        extra:
+          title.height -
+          words.height -
+          parseFloat(style.marginTop) -
+          parseFloat(style.marginBottom) -
+          4,
+      };
+    });
+    console.log(`${width}x${height}: the page is ${seen.page} px high`);
+    assert.ok(seen.page <= seen.window, `no scroll: ${JSON.stringify(seen)}`);
+    for (const gap of [...seen.flush, seen.extra])
+      assert.ok(Math.abs(gap) < 1, `on one edge: ${JSON.stringify(seen)}`);
+    await page.context().close();
+  }
+}
+
 /** The device that can hover: the title block answers a row. */
 async function mouseAndKeys() {
   const page = await device({ viewport: { width: 1360, height: 900 } });
   const arrived = await page.evaluate(() => window.arrival);
   assert.deepEqual(
     arrived.filter(([, name]) => name === "home-arrive").map(([part]) => part),
-    ["home-margin", "home-title", "home-plate", "home-key", "home-writing"],
+    ["home-title", "home-plate", "home-key", "home-writing"],
   );
   assert.ok(
     arrived.every(([, , end]) => end <= 350),
@@ -218,6 +253,7 @@ async function mouseAndKeys() {
   const box = () => page.locator(".home-title").boundingBox();
   const contact = await page.locator(".home-contact").innerHTML();
   const before = await box();
+  const aside = await page.locator(".home-aside").boundingBox();
   assert.deepEqual(await page.locator(".home-contact a").allTextContents(), [
     "Mail",
     "GitHub",
@@ -279,6 +315,7 @@ async function mouseAndKeys() {
     );
   }
   assert.equal(await page.locator(".home-contact").innerHTML(), contact);
+  assert.deepEqual(await page.locator(".home-aside").boundingBox(), aside);
   await page.mouse.move(5, 5);
   assert.equal((await shown(page)).name, HOME_NAME, "the pointer left");
   assert.ok((await shown(page)).own);
@@ -382,6 +419,20 @@ async function touch() {
     const title = await row(page, name).locator(".home-name").boundingBox();
     assert.ok(note.height >= 14 && note.width > 100, "the note is in the row");
     assert.ok(note.y >= title.y + title.height - 1, "under the name");
+  }
+  // The links, the time and the switch are on one row, and none is cut.
+  const cell = await page.locator(".home-aside").boundingBox();
+  let end = cell.x;
+  for (const part of await page
+    .locator(".home-aside :is(a, .home-clock, button)")
+    .all()) {
+    const { x, y, width, height } = await part.boundingBox();
+    assert.ok(x > end && x + width < cell.x + cell.width, "in its place");
+    assert.ok(
+      Math.abs(y + height / 2 - cell.y - cell.height / 2) <= 1,
+      "on one row",
+    );
+    end = x + width;
   }
   // Each row, link and button takes a tap in 44px around its middle.
   assert.deepEqual(
@@ -749,7 +800,13 @@ try {
       }
     }
   }
-  for (const check of [mouseAndKeys, touch, scrollToTheTop, lessMotion]) {
+  for (const check of [
+    noScroll,
+    mouseAndKeys,
+    touch,
+    scrollToTheTop,
+    lessMotion,
+  ]) {
     await check();
     console.log(`ok ${check.name}`);
   }
