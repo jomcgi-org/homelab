@@ -32,6 +32,9 @@ defmodule Mesh.RouteSync do
   # take an incremental answer. Owners are strings, and the previous release
   # reads only its own owner from the vector, so it ignores this key.
   @incremental {__MODULE__, :incremental}
+  # Another such key. It tells that the sender takes :endpoint_verified. The
+  # previous release has no clause for that message and would stop on it.
+  @endpoint_freshness {__MODULE__, :endpoint_freshness}
   # A final answer of the store: the name has another binding. No retry helps.
   @superseded [:not_found, :route_id_reused, :stale_route_epoch]
   @settled [:stale_version, :not_found, :route_id_reused, :stale_route_epoch]
@@ -712,6 +715,8 @@ defmodule Mesh.RouteSync do
       peers: %{},
       # Peer PID => stamp of the last answer that it got while it was a member.
       answered: %{},
+      # The members that take :endpoint_verified.
+      freshness_peers: MapSet.new(),
       # Owner => time when its vector may have passed grants that never arrived.
       gaps: %{},
       down: %{},
@@ -1010,10 +1015,14 @@ defmodule Mesh.RouteSync do
           same_grant?(current, resolved) ->
         # Reverification alone must not change ownership, cut live streams
         # or invalidate concurrent single-use handoffs.
-        time = max(current.endpoint_verified_at_ms || 0, resolved.endpoint_verified_at_ms)
+        known = current.endpoint_verified_at_ms || 0
+        time = max(known, resolved.endpoint_verified_at_ms)
         updated = %{current | endpoint_verified_at_ms: time}
         :ets.insert(state.table, {updated.route_id, updated})
         verified(state, updated.route_id)
+        # An older check changes nothing here. The time can then be that of a
+        # peer, which this node must not send on.
+        if is_integer(time) and time > known, do: share_verification(state, updated)
         {{:ok, updated}, state}
 
       not is_nil(current) and same_grant?(current, previous) and
@@ -1033,6 +1042,25 @@ defmodule Mesh.RouteSync do
         {{:error, :stale_route_epoch}, state}
     end
   end
+
+  # Send an age, not a time, because the clocks of two nodes can differ. A peer
+  # can do without this message, so do not wait for a busy or lost connection.
+  defp share_verification(state, %{parked: false} = route) do
+    if state.endpoint_ttl_ms > 0 and MapSet.size(state.freshness_peers) > 0 and
+         http_url?(route.upstream_url) do
+      message =
+        {:endpoint_verified, route.route_id, route.route_epoch, route.activation_id,
+         route.runtime_ref, route.upstream_url, max(0, now() - route.endpoint_verified_at_ms)}
+
+      Enum.each(state.freshness_peers, &:erlang.send(&1, message, [:nosuspend, :noconnect]))
+    end
+  end
+
+  defp share_verification(_, _), do: :ok
+
+  # A check by this node that still runs is newer evidence than the message of a
+  # peer. A later time here would hide its failure.
+  defp checking?(state, id), do: match?({_, _, _, false}, state.refreshing[id])
 
   defp named?(route), do: Map.get(route, :route_kind) == :named
 
@@ -2000,7 +2028,8 @@ defmodule Mesh.RouteSync do
           )
 
         ref = make_ref()
-        send(peer, {:pull, self(), Map.put(known, @incremental, true), ref})
+        known = Map.merge(known, %{@incremental => true, @endpoint_freshness => true})
+        send(peer, {:pull, self(), known, ref})
         put_in(state.pulls[peer], {ref, started})
     end
   end
@@ -2113,7 +2142,8 @@ defmodule Mesh.RouteSync do
         state = %{
           state
           | pulls: Map.delete(state.pulls, peer),
-            answered: Map.delete(state.answered, peer)
+            answered: Map.delete(state.answered, peer),
+            freshness_peers: MapSet.delete(state.freshness_peers, peer)
         }
 
         if owner, do: hold(state, owner), else: state
@@ -2138,6 +2168,7 @@ defmodule Mesh.RouteSync do
       | peers: peers,
         pulls: Map.delete(state.pulls, peer),
         answered: Map.delete(state.answered, peer),
+        freshness_peers: MapSet.delete(state.freshness_peers, peer),
         gaps: Map.delete(state.gaps, owner),
         peer_contacts: contacts,
         clustered: contacts != %{},
@@ -2178,7 +2209,38 @@ defmodule Mesh.RouteSync do
         do: Map.put(state.answered, peer, stamp),
         else: state.answered
 
-    {:noreply, %{state | answered: answered}}
+    freshness_peers =
+      if is_map_key(known, @endpoint_freshness) and is_map_key(state.peers, peer),
+        do: MapSet.put(state.freshness_peers, peer),
+        else: state.freshness_peers
+
+    {:noreply, %{state | answered: answered, freshness_peers: freshness_peers}}
+  end
+
+  # A peer checked the endpoint of a grant. Use its result only for the same
+  # grant, and only after this node made its own first check. Never send it on.
+  def handle_info({:endpoint_verified, id, epoch, activation, runtime_ref, url, age_ms}, state) do
+    with true <- state.endpoint_ttl_ms > 0 and is_binary(id),
+         true <- is_integer(age_ms) and age_ms >= 0,
+         true <- age_ms < state.endpoint_ttl_ms + state.swr_ms,
+         %{
+           parked: false,
+           route_epoch: ^epoch,
+           activation_id: ^activation,
+           runtime_ref: ^runtime_ref,
+           upstream_url: ^url,
+           endpoint_verified_at_ms: known
+         } = current
+         when is_integer(known) and known > 0 <- get(state.table, id),
+         true <- http_url?(url),
+         false <- denied?(state.denies, current.tenant_id, id, nil, current),
+         false <- checking?(state, id),
+         time when time > known <- now() - age_ms do
+      :ets.insert(state.table, {id, %{current | endpoint_verified_at_ms: time}})
+      verified(state, id)
+    end
+
+    {:noreply, state}
   end
 
   def handle_info({:owner, peer, owner, seq, denies}, state)

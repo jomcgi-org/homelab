@@ -800,4 +800,28 @@ defmodule Mesh.Ingress.EnvoyControlTest do
     assert next > expiry + 3_000
     refute_receive {:control, _, _}, 50
   end
+
+  test "the module gets the new time of an endpoint that a peer checked", context do
+    ctx = warm(context, %{endpoint_ttl_ms: 1_000, endpoint_stale_while_revalidate_ms: 20_000})
+    verified = System.system_time(:millisecond) - 5_000
+    route = put(ctx, %{endpoint_name: "web", endpoint_verified_at_ms: verified})
+    id = route.route_id
+    expiry = verified + 1_000
+    assert %{"route" => %{"route_id" => ^id, "endpoint_expires_at_ms" => ^expiry}} = next(ctx.fake)
+
+    hint = fn epoch, age ->
+      send(
+        ctx.opts[:route_sync],
+        {:endpoint_verified, id, epoch, route.activation_id, route.runtime_ref, route.upstream_url, age}
+      )
+    end
+
+    hint.(route.route_epoch + 1, 100)
+    refute_receive {:control, _, _}, 50
+    hint.(route.route_epoch, 100)
+    # The grant is the same, so no stream ends.
+    assert %{"type" => "route_upsert", "route" => %{"route_id" => ^id, "endpoint_expires_at_ms" => next}} = next(ctx.fake)
+    assert next > expiry + 3_000 and next <= System.system_time(:millisecond) + 900
+    refute_receive {:control, _, _}, 50
+  end
 end
