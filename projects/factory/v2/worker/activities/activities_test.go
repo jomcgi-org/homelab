@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -541,6 +542,113 @@ func TestAwaitTurnCommitTakesTheLatestWakeOfAResidentTurn(t *testing.T) {
 			}
 			if err != nil || !res.Committed || res.ManifestSHA256 != tc.want || res.ManifestKey != "turns/t/wakes/0002/manifest.json" {
 				t.Fatalf("AwaitTurnCommit = %+v, %v", res, err)
+			}
+		})
+	}
+}
+
+// parkedATE is an actor that suspends again after its first wake call fails.
+type parkedATE struct {
+	fakeATE
+	wakes atomic.Int32
+}
+
+func (f *parkedATE) ResumeActor(ctx context.Context, req *ateapi.ResumeActorRequest) (*ateapi.ResumeActorResponse, error) {
+	if f.wakes.Add(1) == 1 {
+		return nil, status.Error(codes.ResourceExhausted, "no worker")
+	}
+	f.mu.Lock()
+	f.actorState = ateapi.ActorState_ACTOR_STATE_RUNNING
+	f.mu.Unlock()
+	return f.fakeATE.ResumeActor(ctx, req)
+}
+
+// The wait for a later request wakes the parked actor, and takes only the wake
+// that carried this request.
+func TestAwaitTurnCommitWakesAParkedActorForItsRequest(t *testing.T) {
+	ate := &parkedATE{}
+	ate.actorState = ateapi.ActorState_ACTOR_STATE_SUSPENDED
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grpcSrv := grpc.NewServer()
+	ateapi.RegisterControlServer(grpcSrv, ate)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	defer grpcSrv.Stop()
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	var blobs []map[string]any
+	for _, name := range []string{
+		"wakes/0001/request-0001", "wakes/0001/manifest.json",
+		"wakes/0002/manifest.json", // for a mesh message
+		"wakes/0003/request-0002",  // its manifest comes after the wake
+	} {
+		blobs = append(blobs, map[string]any{"name": name, "sha256": "sha-" + name})
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		seen := blobs
+		if ate.wakes.Load() > 1 {
+			seen = append(slices.Clone(blobs), map[string]any{"name": "wakes/0003/manifest.json", "sha256": "sha-3"},
+				map[string]any{"name": "wakes/0004/manifest.json", "sha256": "sha-4"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"committed": false, "blobs": seen, "grant": map[string]any{
+			"turn_id": "t", "state": "active", "output_prefix": "turns/t",
+			"assignment": map[string]any{"env": map[string]string{"TURN_AGENT_RESIDENT": "true"}},
+		}})
+	}))
+	defer srv.Close()
+	acts := &activities.RunnerActivities{ArtifactsURL: srv.URL, HTTPClient: srv.Client(), ATEClient: ateapi.NewControlClient(conn)}
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	res, err := acts.AwaitTurnCommit(ctx, activities.AwaitTurnCommitInput{
+		TurnID: "t", Atespace: "a", ActorName: "n", PollInterval: 5 * time.Millisecond, Request: 2,
+	})
+	if err != nil || !res.Resident || res.ManifestSHA256 != "sha-3" || res.ManifestKey != "turns/t/wakes/0003/manifest.json" {
+		t.Fatalf("AwaitTurnCommit = %+v, %v", res, err)
+	}
+	if n := ate.wakes.Load(); n != 2 {
+		t.Errorf("%d wake calls, want one that fails and one that works", n)
+	}
+}
+
+// The first request also gets an answer from a turn-agent without markers, and
+// its actor then takes no other request.
+func TestAwaitTurnCommitKnowsWhichActorStaysResident(t *testing.T) {
+	for name, tc := range map[string]struct {
+		blobs     []string
+		committed bool
+		resident  bool
+	}{
+		"with a marker":    {blobs: []string{"wakes/0001/request-0001", "wakes/0001/manifest.json", "wakes/0002/manifest.json"}, resident: true},
+		"without a marker": {blobs: []string{"wakes/0001/manifest.json"}},
+		"one turn only":    {committed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var blobs []map[string]any
+			for _, b := range tc.blobs {
+				blobs = append(blobs, map[string]any{"name": b, "sha256": "sha"})
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"committed": tc.committed, "blobs": blobs, "grant": map[string]any{
+					"turn_id": "t", "state": "active", "output_prefix": "turns/t",
+					"assignment": map[string]any{"env": map[string]string{"TURN_AGENT_RESIDENT": "true"}},
+				}})
+			}))
+			defer srv.Close()
+			ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+			defer stop()
+			acts := &activities.RunnerActivities{ArtifactsURL: srv.URL, HTTPClient: srv.Client()}
+			res, err := acts.AwaitTurnCommit(ctx, activities.AwaitTurnCommitInput{TurnID: "t", PollInterval: 5 * time.Millisecond, Request: 1})
+			if err != nil || !res.Committed || res.Resident != tc.resident {
+				t.Fatalf("AwaitTurnCommit = %+v, %v", res, err)
+			}
+			if tc.resident && res.ManifestKey != "turns/t/wakes/0001/manifest.json" {
+				t.Errorf("the answer is %s", res.ManifestKey)
 			}
 		})
 	}

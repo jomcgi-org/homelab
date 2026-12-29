@@ -403,6 +403,11 @@ func TestCloseFeatureNeedsDoneChildrenAndAFullReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := string(f.artifacts.Inputs["verify/prompt.md"])
+	if _, err := f.StageOrchestratorInputs(t.Context(), author.StageOrchestratorInputsInput{
+		TurnID: "verify", Request: 2, Purpose: author.PurposeVerify, Project: "HOME", FeatureKey: featureKey, FeatureIssueID: featureID,
+	}); err != nil || string(f.artifacts.Inputs["verify/requests/0002/prompt.md"]) != prompt {
+		t.Fatalf("a later request has other instructions: %v", err)
+	}
 	if !strings.Contains(prompt, "2. The docs name it.") {
 		t.Fatalf("the instructions do not have the list:\n%s", prompt)
 	}

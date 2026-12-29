@@ -1022,7 +1022,8 @@ func (s *HTTPArtifactsStore) GetGrant(ctx context.Context, turnID string, out an
 		return err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	// The record of a resident grant lists the blobs of each wake.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return err
 	}

@@ -362,6 +362,7 @@ type OrchestratorTurnRef struct {
 	ManifestSHA256 string `json:"manifest_sha256"`
 	FeatureKey     string `json:"feature_key"`
 	Purpose        string `json:"purpose"`
+	Request        int    `json:"request,omitempty"` // of a resident actor, from 1
 }
 
 // OrchestratorIntentSummary is the part of an intent that the workflow uses.

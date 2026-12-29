@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -369,5 +370,33 @@ func TestReserveGrantAcceptsReasoningEffortWireContract(t *testing.T) {
 	wantURL := "http://factory-broker.factory.example.test/v1/effort/high"
 	if got.Env["OPENAI_BASE_URL"] != wantURL {
 		t.Fatalf("OPENAI_BASE_URL = %q, want %q", got.Env["OPENAI_BASE_URL"], wantURL)
+	}
+}
+
+// Only the roles that stay parked between turns get a grant of more than a day.
+func TestReserveGrantLimitsTheLifeOfAGrantByRole(t *testing.T) {
+	h := newHarness(t, ModeStandard, "", nil)
+	const day = 24 * 3600
+	for i, tc := range []struct {
+		role string
+		ttl  int64
+		want int
+	}{
+		{"orchestrator", 7 * day, http.StatusCreated},
+		{"factory_orchestrator", 7 * day, http.StatusCreated},
+		{"orchestrator", 7*day + 1, http.StatusBadRequest},
+		{"coder", day, http.StatusCreated},
+		{"coder", day + 1, http.StatusBadRequest},
+	} {
+		body, err := json.Marshal(map[string]any{
+			"turn_id": fmt.Sprintf("ttl-%d", i), "turn_seq": 1, "atespace": "factory-r-homelab-orchestrator", "pool_namespace": "p", "pool_name": "p",
+			"actor_name": fmt.Sprintf("ttl-%d-g1", i), "role": tc.role, "expires_in_seconds": tc.ttl,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec := h.do(t, http.MethodPost, "/internal/v1/grants/reserve", "runner-tok", body, nil); rec.Code != tc.want {
+			t.Errorf("%s with %d seconds: HTTP %d, want %d: %s", tc.role, tc.ttl, rec.Code, tc.want, rec.Body)
+		}
 	}
 }

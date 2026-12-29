@@ -36,11 +36,14 @@ const (
 	MaxProgressBytes       int64 = 16 << 10
 	MaxReserveBytes        int64 = 256 << 10
 	MaxGrantTTLSeconds     int64 = 24 * 3600
-	DefaultGrantTTLSeconds int64 = 3600
-	DefaultMaxConcurrency        = 1
-	sseKeepaliveInterval         = 15 * time.Second
-	maxRelativePathLen           = 256
-	maxProgressStatusLen         = 512
+	// MaxResidentGrantTTLSeconds is the parked TTL of the orchestrator zones in
+	// session-mesh. A parked orchestrator keeps its grant for its work item.
+	MaxResidentGrantTTLSeconds int64 = 7 * 24 * 3600
+	DefaultGrantTTLSeconds     int64 = 3600
+	DefaultMaxConcurrency            = 1
+	sseKeepaliveInterval             = 15 * time.Second
+	maxRelativePathLen               = 256
+	maxProgressStatusLen             = 512
 )
 
 // Config configures a Server instance.
@@ -271,6 +274,15 @@ type reserveGrantRequest struct {
 	ExpiresInSeconds int64               `json:"expires_in_seconds"`
 }
 
+// maxGrantTTL is the longest life of a grant. Only the roles that stay parked
+// between turns get more than a day.
+func maxGrantTTL(role string) int64 {
+	if role == "orchestrator" || role == "factory_orchestrator" {
+		return MaxResidentGrantTTLSeconds
+	}
+	return MaxGrantTTLSeconds
+}
+
 func (s *Server) handleReserveGrant(w http.ResponseWriter, r *http.Request) {
 	var req reserveGrantRequest
 	if err := decodeStrictJSON(w, r, MaxReserveBytes, &req); err != nil {
@@ -313,7 +325,7 @@ func (s *Server) handleReserveGrant(w http.ResponseWriter, r *http.Request) {
 	if ttl == 0 {
 		ttl = DefaultGrantTTLSeconds
 	}
-	if ttl < 0 || ttl > MaxGrantTTLSeconds {
+	if ttl < 0 || ttl > maxGrantTTL(req.Role) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_ttl")
 		return
 	}

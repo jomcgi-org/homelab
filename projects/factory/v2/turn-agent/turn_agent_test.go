@@ -267,6 +267,11 @@ func TestUntrackedTarGz_PathTraversalAndSizeCap(t *testing.T) {
 
 func createBaseGitBundle(t *testing.T) (bundleBytes []byte, baseSHA string) {
 	t.Helper()
+	return createGitBundle(t, "hello v2\n")
+}
+
+func createGitBundle(t *testing.T, readme string) (bundleBytes []byte, baseSHA string) {
+	t.Helper()
 	ctx := context.Background()
 	repo := t.TempDir()
 	if _, err := runGit(ctx, repo, "init", "--quiet"); err != nil {
@@ -278,7 +283,7 @@ func createBaseGitBundle(t *testing.T) (bundleBytes []byte, baseSHA string) {
 	if _, err := runGit(ctx, repo, "config", "user.email", "test@local"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hello v2\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte(readme), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runGit(ctx, repo, "add", "README.md"); err != nil {
@@ -346,6 +351,8 @@ func newMockArtifactsServer(a Assignment, inputs map[string][]byte) (*mockArtifa
 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/assignment":
 			w.Header().Set("Content-Type", "application/json")
+			m.mu.Lock()
+			defer m.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(m.assignment)
 
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/inputs/"):

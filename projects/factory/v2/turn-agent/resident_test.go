@@ -383,6 +383,98 @@ func TestResidentLifecycle(t *testing.T) {
 	}
 }
 
+// request adds a request of the workflow to the inputs of the grant.
+func (rig *residentRig) request(n int, prompt string, bundle []byte) {
+	rig.store.mu.Lock()
+	defer rig.store.mu.Unlock()
+	dir := fmt.Sprintf("requests/%04d/", n)
+	for name, data := range map[string][]byte{"base.bundle": bundle, "prompt.md": []byte(prompt)} {
+		if data != nil {
+			rig.store.inputs[dir+name] = data
+			rig.store.assignment.Inputs = append(slices.Clone(rig.store.assignment.Inputs), dir+name)
+		}
+	}
+}
+
+// The workflow and a mesh message wake the same process. A request brings its
+// task and its base, and the wake that carries it has a marker.
+func TestResidentTakesTheNextRequest(t *testing.T) {
+	rig := newResidentRig(t, nil)
+	newer, _ := createGitBundle(t, "newer base\n")
+	rig.simulate(4, func(n int) {
+		switch n {
+		case 1:
+			rig.mesh.send("m-peer", "coder", "the test fails")
+		case 2:
+			rig.request(2, "THE SECOND TASK", newer)
+		case 3: // Both in one turn, and only the newest request.
+			rig.mesh.send("m-operator", "t3_operator", "be quick")
+			rig.request(3, "AN ABANDONED TASK", nil)
+			rig.request(4, "THE FOURTH TASK", nil)
+		case 4: // A wake without work.
+		}
+	})
+	if got := rig.turns(); got != 4 {
+		t.Fatalf("%d turns, want 4", got)
+	}
+	for n, want := range map[int][]string{
+		1: {"THE TASK"}, 2: {"m-peer", messageTurnRules}, 3: {"THE SECOND TASK", requestRules}, 4: {"THE FOURTH TASK", "m-operator"},
+	} {
+		contains(t, "prompt", rig.file("prompt", n), want...)
+		if n > 1 {
+			contains(t, "arguments", rig.file("args", n), "--resume sess-res")
+			contains(t, "session", rig.file("session", n), fmt.Sprintf("done %d", n-1))
+		}
+	}
+	for n, text := range map[int]string{1: messageTurnRules, 2: "THE TASK", 3: "THE TASK", 4: "ABANDONED"} {
+		if strings.Contains(rig.file("prompt", n), text) {
+			t.Errorf("prompt %d has %q", n, text)
+		}
+	}
+	if got := rig.file("readme", 3); got != "newer base\n" {
+		t.Errorf("the second task has the workspace %q", got)
+	}
+	if got := rig.file("files", 3); got != "README.md\n" {
+		t.Errorf("the second task has the files %q", got)
+	}
+	contains(t, "README", rig.file("readme", 4), "newer base", "commit 3")
+
+	var markers []string
+	for i, name := range rig.store.commitOrder {
+		if !strings.Contains(name, "/request-") {
+			continue
+		}
+		markers = append(markers, strings.TrimPrefix(name, "blob:"))
+		if next := rig.store.commitOrder[i+1]; next != name[:len("blob:wakes/0001/")]+"manifest.json" {
+			t.Errorf("%s comes after the marker %s", next, name)
+		}
+	}
+	if want := []string{"wakes/0001/request-0001", "wakes/0003/request-0002", "wakes/0004/request-0004"}; !slices.Equal(markers, want) {
+		t.Errorf("markers = %v, want %v", markers, want)
+	}
+}
+
+// A request also finds its session after an idle strip.
+func TestResidentTakesARequestAfterAStrip(t *testing.T) {
+	rig := newResidentRig(t, nil)
+	newer, _ := createGitBundle(t, "newer base\n")
+	rig.simulate(2, func(n int) {
+		switch n {
+		case 1:
+			rig.clock = rig.clock.Add(2 * time.Hour)
+		case 2:
+			if !rig.stripped {
+				t.Error("the workspace stays")
+			}
+			rig.request(2, "THE SECOND TASK", newer)
+		}
+	})
+	if got := rig.file("readme", 2); got != "newer base\n" || rig.turns() != 2 {
+		t.Errorf("%d turns, the workspace is %q", rig.turns(), got)
+	}
+	contains(t, "session", rig.file("session", 2), "done 1")
+}
+
 func TestResidentKeepsAWorkspaceThatItCannotRestore(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(*residentRig)

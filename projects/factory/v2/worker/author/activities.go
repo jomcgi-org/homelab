@@ -123,11 +123,13 @@ func (a *AuthorApplyActivities) CheckBlockerAdmission(ctx context.Context, in Ch
 // factory-artifacts refuses other bytes under a name that it has. A second
 // bundle has other bytes, because main moves and git packs it again. So the
 // blob comes first, and a retry stages the blob of the attempt before it.
-func (a *AuthorApplyActivities) stageBaseBundle(ctx context.Context, turnID, repository, baseRef, baseSHA string) (*activities.InputRef, string, error) {
+// dir is empty, or the directory of a request to a resident actor.
+func (a *AuthorApplyActivities) stageBaseBundle(ctx context.Context, turnID, dir, repository, baseRef, baseSHA string) (*activities.InputRef, string, error) {
 	if strings.TrimSpace(a.BaseRepoDir) == "" && a.Tokens == nil {
 		return nil, "", nil
 	}
-	baseBundle, _, err := a.blob(ctx, turnID, "base.bundle")
+	name := dir + "base.bundle"
+	baseBundle, _, err := a.blob(ctx, turnID, name)
 	if err != nil {
 		return nil, "", err
 	}
@@ -140,11 +142,11 @@ func (a *AuthorApplyActivities) stageBaseBundle(ctx context.Context, turnID, rep
 		if baseBundle, resolved, err = BuildBaseBundle(ctx, a.BaseRepoDir, repository, baseRef, baseSHA, a.Tokens); err != nil {
 			return nil, "", fmt.Errorf("stage base.bundle: %w", err)
 		}
-		if _, err := a.Artifacts.PutBlob(ctx, turnID, "base.bundle", baseBundle, "application/octet-stream"); err != nil {
+		if _, err := a.Artifacts.PutBlob(ctx, turnID, name, baseBundle, "application/octet-stream"); err != nil {
 			return nil, "", fmt.Errorf("persist base.bundle blob: %w", err)
 		}
 	}
-	ref, err := a.Artifacts.PutInput(ctx, turnID, "base.bundle", baseBundle, "application/octet-stream")
+	ref, err := a.Artifacts.PutInput(ctx, turnID, name, baseBundle, "application/octet-stream")
 	if err != nil {
 		return nil, "", fmt.Errorf("upload base.bundle input: %w", err)
 	}
@@ -178,7 +180,7 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 		ResolvedBase: strings.TrimSpace(in.BaseSHA),
 	}
 
-	baseRef, resolvedBase, err := a.stageBaseBundle(ctx, in.TurnID, in.Repository, in.BaseRef, in.BaseSHA)
+	baseRef, resolvedBase, err := a.stageBaseBundle(ctx, in.TurnID, "", in.Repository, in.BaseRef, in.BaseSHA)
 	if err != nil {
 		return StageAuthorInputsResult{}, err
 	}

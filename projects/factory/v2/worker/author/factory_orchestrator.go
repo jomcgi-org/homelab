@@ -353,6 +353,7 @@ type PortfolioEscalation struct {
 // PortfolioInput asks for a snapshot. The workflow gives what only it knows.
 type PortfolioInput struct {
 	TurnID      string                `json:"turn_id,omitempty"` // only for StagePortfolio
+	Request     int                   `json:"request,omitempty"` // of a resident actor, from 1
 	Binding     string                `json:"binding"`
 	Project     string                `json:"project"`
 	Repository  string                `json:"repository"`
@@ -736,7 +737,8 @@ func (a *AuthorApplyActivities) StagePortfolio(ctx context.Context, in Portfolio
 	// factory-artifacts refuses other bytes under a name that it has, and the
 	// portfolio changes between two attempts. So the blob comes first, and a
 	// retry stages the snapshot of the attempt before it.
-	name := "portfolio.json"
+	dir := activities.RequestDir(in.Request)
+	name := dir + "portfolio.json"
 	p, err := a.portfolio(ctx, in)
 	if err != nil {
 		return none, err
@@ -752,7 +754,7 @@ func (a *AuthorApplyActivities) StagePortfolio(ctx context.Context, in Portfolio
 	}
 	text := a.portfolioText(in, p)
 	if old == nil {
-		if _, err := a.Artifacts.PutBlob(ctx, in.TurnID, "instructions.md", []byte(text), "text/markdown"); err != nil {
+		if _, err := a.Artifacts.PutBlob(ctx, in.TurnID, dir+"instructions.md", []byte(text), "text/markdown"); err != nil {
 			return none, fmt.Errorf("keep the instructions: %w", err)
 		}
 		if _, err := a.Artifacts.PutBlob(ctx, in.TurnID, name, raw, "application/json"); err != nil {
@@ -760,7 +762,7 @@ func (a *AuthorApplyActivities) StagePortfolio(ctx context.Context, in Portfolio
 		}
 	} else {
 		raw = old
-		kept, _, err := a.blob(ctx, in.TurnID, "instructions.md")
+		kept, _, err := a.blob(ctx, in.TurnID, dir+"instructions.md")
 		if err != nil {
 			return none, err
 		}
@@ -769,11 +771,11 @@ func (a *AuthorApplyActivities) StagePortfolio(ctx context.Context, in Portfolio
 	if res.Snapshot, err = a.Artifacts.PutInput(ctx, in.TurnID, name, raw, "application/json"); err != nil {
 		return none, fmt.Errorf("stage the portfolio: %w", err)
 	}
-	if _, _, err := a.stageBaseBundle(ctx, in.TurnID, in.Repository, in.BaseRef, ""); err != nil {
+	if _, _, err := a.stageBaseBundle(ctx, in.TurnID, dir, in.Repository, in.BaseRef, ""); err != nil {
 		return none, err
 	}
 	// The prompt is last, as in StageAuthorInputs.
-	if _, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(text), "text/markdown"); err != nil {
+	if _, err := a.Artifacts.PutInput(ctx, in.TurnID, dir+"prompt.md", []byte(text), "text/markdown"); err != nil {
 		return none, fmt.Errorf("stage the instructions: %w", err)
 	}
 	return res, nil

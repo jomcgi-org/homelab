@@ -48,8 +48,13 @@ func (r *portfolioRunner) AwaitTurnCommit(ctx context.Context, in activities.Awa
 		return res, err
 	}
 	r.p.turns++
-	res.ManifestSHA256 = r.p.artifacts.Commit(in.TurnID, author.FactoryOrchestratorRole, fmt.Sprintf(`{"schema": %q, "summary": "s", "intents": [%s]}`,
-		author.FactoryIntentsSchema, r.p.brain(r.p.turns, string(r.p.artifacts.Inputs[in.TurnID+"/prompt.md"]))))
+	prompt := string(r.p.artifacts.Inputs[in.TurnID+"/"+activities.RequestDir(in.Request)+"prompt.md"])
+	text := fmt.Sprintf(`{"schema": %q, "summary": "s", "intents": [%s]}`, author.FactoryIntentsSchema, r.p.brain(r.p.turns, prompt))
+	if res.Resident {
+		res.ManifestSHA256 = r.p.artifacts.CommitWake(in.Request, in.TurnID, author.FactoryOrchestratorRole, text)
+	} else {
+		res.ManifestSHA256 = r.p.artifacts.Commit(in.TurnID, author.FactoryOrchestratorRole, text)
+	}
 	return res, nil
 }
 
@@ -59,6 +64,7 @@ func newPortfolioWorld(t *testing.T) *portfolioWorld {
 		features: map[string]author.FeatureStart{}, items: map[string]author.WorkItemStart{},
 		tracker: featuretest.NewTracker(t, featuretest.Issue{ID: featID, Title: "Top", Priority: "medium"}),
 	}
+	p.resident = true
 	p.commit = func(string) error { return nil }
 	p.begin = func(in activities.ReserveGrantInput) {
 		if in.Role != author.FactoryOrchestratorRole || !in.Assignment.Interactive || in.Atespace != "factory-r-homelab-factory-orchestrator" || in.Pool != "orchestrator-v2" {
@@ -465,4 +471,77 @@ func TestFactoryContinuesAsNewWithItsState(t *testing.T) {
 		t.Fatalf("state = %+v", out)
 	}
 	p.check(t)
+}
+
+// The actor of the singleton stays parked between heartbeats and through
+// ContinueAsNew. Only the stop ends it.
+func TestFactoryParksItsActorAcrossRuns(t *testing.T) {
+	p := newPortfolioWorld(t)
+	defer p.check(t)
+	var actor []string
+	p.brain = func(turn int, prompt string) string {
+		if !strings.Contains(prompt, "# Factory Orchestrator") {
+			p.broken("turn %d has no task", turn)
+		}
+		p.after(10*time.Minute, func() { // between two heartbeats
+			if now := p.parked(); len(now) != 1 || (actor != nil && now[0] != actor[0]) {
+				p.broken("the actors after turn %d are %v, want %v", turn, now, actor)
+			}
+			actor = p.parked()
+			switch turn {
+			case 2, 3:
+				p.env.SetCurrentHistoryLength(1 << 20)
+			case 4:
+				p.env.SignalWorkflow(workflows.SignalFactoryStop, workflows.FactoryStopSignal{RequestedBy: "jomcgi", Reason: "end"})
+			}
+		})
+		return ""
+	}
+	in := workflows.FactoryOrchestratorInput{}
+	for run := 1; run <= 2; run++ {
+		err := p.start(in)
+		var next *workflow.ContinueAsNewError
+		if !errors.As(err, &next) {
+			t.Fatalf("run %d: error = %v, want ContinueAsNew", run, err)
+		}
+		in = workflows.FactoryOrchestratorInput{}
+		if err := json.Unmarshal(next.Input.Payloads[0].Data, &in); err != nil {
+			t.Fatal(err)
+		}
+		if in.Resident == nil || in.Resident.ActorName != actor[0] || in.Resident.ActorUID != "uid-"+actor[0] ||
+			in.Resident.Request != run+1 || p.world.grants[in.Resident.TurnID] != "active" {
+			t.Fatalf("run %d carries %+v, and the actor is %v", run, in.Resident, actor)
+		}
+		if p.started["DeleteActor"]+p.started["RevokeGrant"] != 0 {
+			t.Fatalf("run %d: %s", run, p.lifecycle())
+		}
+	}
+	if err := p.start(in); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.lifecycle(); got != oneActor || len(p.requests) != 4 || p.requests[3] != actor[0]+"#4" || len(p.actors) != 0 {
+		t.Fatalf("%s, requests = %v, actors = %v", got, p.requests, p.actors)
+	}
+}
+
+// A grant that ends soon gets no other request.
+func TestFactoryReplacesAnActorBeforeItsGrantEnds(t *testing.T) {
+	p := newPortfolioWorld(t)
+	in := workflows.FactoryOrchestratorInput{Resident: &workflows.ResidentActor{
+		TurnID: "old", Atespace: "factory-r-homelab-factory-orchestrator", ActorName: "old-actor", ActorUID: "u", Request: 4, ExpiresAt: p.clock.Add(30 * time.Minute),
+	}}
+	p.world.grants["old"], p.actors["old-actor"] = "active", "parked"
+	p.brain = func(int, string) string {
+		p.after(time.Minute, func() {
+			p.env.SignalWorkflow(workflows.SignalFactoryStop, workflows.FactoryStopSignal{RequestedBy: "jomcgi", Reason: "end"})
+		})
+		return ""
+	}
+	if err := p.start(in); err != nil {
+		t.Fatal(err)
+	}
+	p.check(t)
+	if p.world.grants["old"] != "revoked" || len(p.actors) != 0 || len(p.requests) != 1 || strings.HasPrefix(p.requests[0], "old-actor") {
+		t.Fatalf("grants = %v, actors = %v, requests = %v", p.world.grants, p.actors, p.requests)
+	}
 }

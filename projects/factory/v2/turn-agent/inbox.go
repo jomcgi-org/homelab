@@ -69,6 +69,10 @@ const messageRules = `Each line in the block is one private message from another
 const residentRules = `This session is resident. When you must wait for another agent, end your turn: a new message starts your next turn in this session.
 Do not call the session-mesh tools "attach", "ack" or "park". The harness does that.`
 
+const requestRules = `The factory gives you your next task. It replaces the last one, and /workspace can have a newer base.`
+
+const messageTurnRules = `No factory task waits for this turn, so the factory does not read your last message. Keep in this session what your next task needs.`
+
 func messageBlock(lines []string) string {
 	return messageRules + "\n<session_mesh_messages>\n" + strings.Join(lines, "\n") + "\n</session_mesh_messages>"
 }
@@ -86,16 +90,23 @@ func promptMessages(messages []meshMessage) []meshMessage {
 	return messages
 }
 
-// prompt has the task when the CLI has no session that knows it.
+// prompt has the task when it is new, or when the CLI has no session that knows it.
 func (r *resident) prompt(messages []meshMessage) string {
 	var parts []string
-	if r.sessionID == "" || r.last == nil {
+	fresh := r.sessionID == "" || r.last == nil
+	if r.request > 1 {
+		parts = append(parts, requestRules)
+	}
+	if r.request > 1 || fresh {
 		parts = append(parts, r.base.Prompt)
-		if len(r.brief) > 0 {
+		if fresh && len(r.brief) > 0 {
 			parts = append(parts, "Your earlier session cannot resume. This brief describes its state:\n\n"+string(r.brief))
 		}
 	}
 	parts = append(parts, residentRules)
+	if r.request == 0 {
+		parts = append(parts, messageTurnRules)
+	}
 	if len(messages) > 0 {
 		lines := make([]string, 0, len(messages))
 		for _, m := range messages {

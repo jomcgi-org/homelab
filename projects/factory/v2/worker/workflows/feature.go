@@ -114,6 +114,7 @@ type FeatureInput struct {
 	Reworks        int                       `json:"reworks,omitempty"`        // all acceptance checks that found missing work
 	BaselineUnits  uint64                    `json:"baseline_units,omitempty"` // what older runs of the feature spent
 	Children       []FeatureChildState       `json:"children,omitempty"`
+	Resident       *ResidentActor            `json:"resident,omitempty"` // the orchestrator, parked between turns
 }
 
 // FeatureChildState is what the feature knows about the runs of a sub-issue.
@@ -226,8 +227,9 @@ type FeatureResult struct {
 //
 // The orchestrator actor only commits intents, and author-apply checks and
 // applies them (VAL-2). This workflow keeps the order of the steps, the limits
-// and the envelope: each end except ContinueAsNew stops the open sub-issues and
-// returns the unspent units to the factory pool.
+// and the envelope: each end except ContinueAsNew deletes the orchestrator actor,
+// stops the open sub-issues and returns the unspent units to the factory pool.
+// Between two turns the actor stays parked.
 func FeatureWorkflow(ctx workflow.Context, in FeatureInput) (res FeatureResult, retErr error) {
 	f := &featureRun{ctx: ctx, state: in, workflowID: FeatureWorkflowID(in.Binding, in.Project, in.IssueKey)}
 	f.defaults()
@@ -236,6 +238,7 @@ func FeatureWorkflow(ctx workflow.Context, in FeatureInput) (res FeatureResult, 
 	}
 	defer func() {
 		if !workflow.IsContinueAsNewError(retErr) {
+			releaseResidentActor(ctx, f.runner, &f.state.Resident, "completed")
 			f.cleanup()
 			f.settle(res, retErr)
 		}
@@ -887,9 +890,13 @@ func (f *featureRun) turn(purpose string, children []author.FeatureChild) error 
 		ref.TurnID += ".feature." + s.IssueKey
 	}
 	var intents author.ReadOrchestratorIntentsResult
+	if s.TurnFailures > 1 {
+		// The session of the actor can be the cause, so the last try gets a new one.
+		releaseResidentActor(f.ctx, f.runner, &s.Resident, "failed")
+	}
 	commit, err := f.runTurn(ref)
 	if err == nil {
-		ref.ManifestSHA256 = commit.ManifestSHA256
+		ref.TurnID, ref.Request, ref.ManifestSHA256 = commit.TurnID, commit.Request, commit.ManifestSHA256
 		err = f.do(f.apply.ReadOrchestratorIntents, ref, &intents)
 	}
 	if f.stopped || f.ctx.Err() != nil {
@@ -943,10 +950,10 @@ func orchestratorCLI(cli, model string) (string, string) {
 }
 
 // runTurn runs the actor of one turn against a stop.
-func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (activities.AwaitTurnCommitResult, error) {
+func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (residentTurn, error) {
 	s := &f.state
 	in := author.StageOrchestratorInputsInput{
-		TurnID: ref.TurnID, Purpose: ref.Purpose, Project: s.Project, FeatureKey: s.IssueKey, FeatureIssueID: s.IssueID,
+		Purpose: ref.Purpose, Project: s.Project, FeatureKey: s.IssueKey, FeatureIssueID: s.IssueID,
 		Repository: s.Repository, BaseRef: s.BaseRef, Notes: s.Notes, ChildInitialUnits: s.ChildBudgetUnits,
 	}
 	for _, c := range s.Children {
@@ -959,14 +966,14 @@ func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (activities.AwaitTu
 	if s.BudgetEnabled {
 		var balance author.BudgetBalance
 		if err := f.do(f.apply.GetFeatureBudgetBalance, s.IssueKey, &balance); err != nil {
-			return activities.AwaitTurnCommitResult{}, err
+			return residentTurn{}, err
 		}
 		in.Balance = &balance
 	}
 
 	cli, model := orchestratorCLI(s.OrchestratorCLI, s.OrchestratorModel)
 	pool := firstNonEmpty(s.OrchestratorPool, "orchestrator-v2")
-	return stoppableActorTurn(f.ctx, f.runner, activities.ReserveGrantInput{
+	return orchestratorTurn(f.ctx, f.runner, &s.Resident, activities.ReserveGrantInput{
 		TurnID:         ref.TurnID,
 		WorkflowID:     f.workflowID,
 		TurnSeq:        s.TurnSequence,
@@ -983,7 +990,8 @@ func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (activities.AwaitTu
 			MaxLifetimeSeconds: s.MaxTurnSeconds,
 			Interactive:        true,
 		},
-	}, func(ctx workflow.Context) error {
+	}, func(ctx workflow.Context, turnID string, request int) error {
+		in.TurnID, in.Request = turnID, request
 		return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, featureApplyOptions), f.apply.StageOrchestratorInputs, in).Get(ctx, nil)
 	}, stopWatch{
 		stopped: func() bool { return f.stopped },
@@ -999,21 +1007,19 @@ type stopWatch struct {
 	drain   func()
 }
 
-// stoppableActorTurn runs one actor turn, and cancels it when its workflow
-// stops. It returns after the actor and its grant are gone.
-func stoppableActorTurn(
+// stoppable runs an actor turn, and cancels it when its workflow stops. It
+// returns after the turn, with its own cleanup, ended.
+func stoppable(
 	parent workflow.Context,
-	runner *activities.RunnerActivities,
-	grant activities.ReserveGrantInput,
-	stage func(workflow.Context) error,
 	watch stopWatch,
+	turn func(workflow.Context) (activities.AwaitTurnCommitResult, error),
 ) (res activities.AwaitTurnCommitResult, err error) {
 	ctx, cancel := workflow.WithCancel(parent)
 	defer cancel()
 	done := false
 	workflow.Go(ctx, func(ctx workflow.Context) {
 		defer func() { done = true }()
-		res, err = executeActorTurn(ctx, runner, grant, func() error { return stage(ctx) })
+		res, err = turn(ctx)
 	})
 	for !done && !watch.stopped() {
 		if err := workflow.Await(parent, func() bool { return done || watch.stopped() || watch.pending() }); err != nil {
@@ -1022,7 +1028,7 @@ func stoppableActorTurn(
 		watch.drain()
 	}
 	if !done {
-		// The actor and its grant must be gone before the workflow ends.
+		// The turn must end its actor before the workflow ends.
 		cancel()
 		clean, stopClean := workflow.NewDisconnectedContext(parent)
 		defer stopClean()

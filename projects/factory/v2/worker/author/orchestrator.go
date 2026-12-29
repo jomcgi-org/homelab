@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
@@ -331,6 +332,7 @@ type FeatureChildNote struct {
 // StageOrchestratorInputsInput describes one bounded turn of an orchestrator.
 type StageOrchestratorInputsInput struct {
 	TurnID            string             `json:"turn_id"`
+	Request           int                `json:"request,omitempty"` // of a resident actor, from 1
 	Purpose           string             `json:"purpose"`
 	Project           string             `json:"project"`
 	FeatureKey        string             `json:"feature_key"`
@@ -385,7 +387,8 @@ func (a *AuthorApplyActivities) StageOrchestratorInputs(ctx context.Context, in 
 	if err != nil {
 		return none, err
 	}
-	baseRef, base, err := a.stageBaseBundle(ctx, in.TurnID, in.Repository, in.BaseRef, "")
+	dir := activities.RequestDir(in.Request)
+	baseRef, base, err := a.stageBaseBundle(ctx, in.TurnID, dir, in.Repository, in.BaseRef, "")
 	if err != nil {
 		return none, err
 	}
@@ -466,7 +469,7 @@ func (a *AuthorApplyActivities) StageOrchestratorInputs(ctx context.Context, in 
 	}
 
 	// The prompt is last, as in StageAuthorInputs.
-	ref, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(b.String()), "text/markdown")
+	ref, err := a.Artifacts.PutInput(ctx, in.TurnID, dir+"prompt.md", []byte(b.String()), "text/markdown")
 	if err != nil {
 		return none, fmt.Errorf("stage orchestrator prompt: %w", err)
 	}
@@ -1113,7 +1116,11 @@ func (a *AuthorApplyActivities) CloseFeature(ctx context.Context, in CloseFeatur
 	for i, item := range items {
 		fmt.Fprintf(&b, "%d. %s\n   Evidence: %s\n", i+1, item, evidence[i])
 	}
-	if _, err := f.tracker.PutComment(ctx, in.FeatureIssueID, "feature-accepted-"+in.Turn.TurnID, CommentRequest{Body: b.String()}); err != nil {
+	key := "feature-accepted-" + in.Turn.TurnID
+	if in.Turn.Request > 1 {
+		key = fmt.Sprintf("%s-r%d", key, in.Turn.Request)
+	}
+	if _, err := f.tracker.PutComment(ctx, in.FeatureIssueID, key, CommentRequest{Body: b.String()}); err != nil {
 		return err
 	}
 	if err := f.tracker.CompleteIssue(ctx, in.Project, in.FeatureIssueID); err != nil {

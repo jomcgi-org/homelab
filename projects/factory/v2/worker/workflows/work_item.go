@@ -1421,6 +1421,19 @@ func executeActorTurn(
 	runnerActs *activities.RunnerActivities,
 	grant activities.ReserveGrantInput,
 	stage func() error,
+) (activities.AwaitTurnCommitResult, error) {
+	return runActorTurn(ctx, runnerActs, grant, stage, nil)
+}
+
+// runActorTurn is executeActorTurn with keep, which can be nil. It gets an actor
+// that committed its turn and stays for a later request. The caller then owns
+// the actor and its grant.
+func runActorTurn(
+	ctx workflow.Context,
+	runnerActs *activities.RunnerActivities,
+	grant activities.ReserveGrantInput,
+	stage func() error,
+	keep func(activities.CreateActorResult),
 ) (res activities.AwaitTurnCommitResult, retErr error) {
 	shortAO := workflow.ActivityOptions{
 		StartToCloseTimeout: 30 * time.Second,
@@ -1446,6 +1459,10 @@ func executeActorTurn(
 	var actorUID string
 	actorCreateAttempted := false
 	defer func() {
+		if keep != nil && retErr == nil && res.Resident {
+			keep(activities.CreateActorResult{ActorName: reserved.ActorName, ActorUID: actorUID})
+			return
+		}
 		cleanupCtx, cancel := workflow.NewDisconnectedContext(ctx)
 		defer cancel()
 		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, shortAO)
@@ -1517,7 +1534,24 @@ func executeActorTurn(
 		return activities.AwaitTurnCommitResult{}, err
 	}
 
-	commitCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+	await := activities.AwaitTurnCommitInput{
+		TurnID:    turnID,
+		Atespace:  atespace,
+		ActorName: reserved.ActorName,
+	}
+	if keep != nil {
+		await.Request = 1
+	}
+	commitCtx := workflow.WithActivityOptions(ctx, awaitCommitOptions(maxWait))
+	var committed activities.AwaitTurnCommitResult
+	if err := workflow.ExecuteActivity(commitCtx, runnerActs.AwaitTurnCommit, await).Get(ctx, &committed); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+	return committed, nil
+}
+
+func awaitCommitOptions(maxWait time.Duration) workflow.ActivityOptions {
+	return workflow.ActivityOptions{
 		ScheduleToCloseTimeout: maxWait,
 		StartToCloseTimeout:    maxWait,
 		HeartbeatTimeout:       30 * time.Second,
@@ -1527,16 +1561,7 @@ func executeActorTurn(
 			BackoffCoefficient: 1.5,
 			MaximumInterval:    10 * time.Second,
 		},
-	})
-	var committed activities.AwaitTurnCommitResult
-	if err := workflow.ExecuteActivity(commitCtx, runnerActs.AwaitTurnCommit, activities.AwaitTurnCommitInput{
-		TurnID:    turnID,
-		Atespace:  atespace,
-		ActorName: reserved.ActorName,
-	}).Get(ctx, &committed); err != nil {
-		return activities.AwaitTurnCommitResult{}, err
 	}
-	return committed, nil
 }
 
 func executePrePushReviewTurn(

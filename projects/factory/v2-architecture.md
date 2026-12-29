@@ -138,9 +138,34 @@ sequenceDiagram
 3. **Actor UID required (`FACT-5`):** `factory-artifacts` and the broker reject an actor JWT without an actor UID. `factory-artifacts` compares the atespace, UID and name with the active grant.
 4. **Seed boot rules (KVM pools):** a seed boots offline and holds no credential. Before the checkpoint it checks its open files: descriptors 0 to 3 and those of the Go runtime, and no TCP or UDP socket. It then waits on `/proc/gvisor/checkpoint`. The child serves `/healthz` on port 80 after the restore.
 5. **Live streams:** in an interactive turn, `turn-agent` sends text, thought, tool and usage events to `POST /v1/events`. `t3-ate-bridge` and `discord-bridge` read them from `GET /v1/turns/{turn_id}/stream`.
-6. **One actor and one commit for each turn:** a grant binds one actor UID, and the first `POST /v1/commit` wins. The same commit again returns the first receipt, and another content gets HTTP 409.
-7. **Orphan sweep:** the `orphan-sweep` pass deletes each actor that no open grant owns. It skips seeds and actors younger than 90 seconds, and reads the grants a second time before it deletes. It covers the Systrap atespaces that `author-runner` can edit. The lifetime limit ends a lost coder or reviewer child. An INTSEC pass deletes the lost actors of its own atespace before it starts.
+6. **One actor and one commit for each turn:** a grant binds one actor UID, and the first `POST /v1/commit` wins. The same commit again returns the first receipt, and another content gets HTTP 409. An orchestrator is different: its actor takes many requests on one grant ([Resident orchestrators](#resident-orchestrators)).
+7. **Orphan sweep:** the `orphan-sweep` pass deletes each actor that no open grant owns. It skips seeds and actors younger than 90 seconds, and reads the grants a second time before it deletes. The state of an actor does not count, so a parked orchestrator stays while its grant is open. The pass covers the Systrap atespaces that `author-runner` can edit, with the two orchestrator atespaces. The lifetime limit ends a lost coder or reviewer child. An INTSEC pass deletes the lost actors of its own atespace before it starts.
 8. **Outage of `factory-artifacts`:** `turn-agent` tries each input, upload and commit again until `factory-artifacts` takes or refuses it. It stops five minutes after its start if the model did not run yet, or ten minutes after the time of the turn. The workflow waits 30 minutes for the commit of an author turn, and 15 minutes for the commit of a review. A pass waits 10 minutes longer than the time of its turn. A run loses a turn whose commit comes later.
+
+## Resident orchestrators
+
+`FeatureWorkflow` and `FactoryOrchestratorWorkflow` keep one actor between their turns.
+The actor parks in session-mesh, and Agent Substrate suspends it.
+`ContinueAsNew` carries its name, UID, grant and request number.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Turn: first turn, new grant and actor
+  Turn --> Parked: wake committed, actor suspended
+  Parked --> Turn: request of the workflow
+  Parked --> Turn: session-mesh message
+  Parked --> [*]: Done or Stopped, revoke and delete
+  Parked --> Replaced: actor or grant is lost
+  Replaced --> Turn: new grant and actor, same turn
+```
+
+- **Request:** the workflow stages `requests/NNNN/base.bundle` and then `requests/NNNN/prompt.md` on the open grant. The files of the first turn are request 1.
+- **Wake:** `AwaitTurnCommit` reads the state of the actor at each poll, and calls `ResumeActor` while it is suspended. A call before the suspend has no effect, so one call is not enough.
+- **Answer:** each wake commits `wakes/NNNN/manifest.json`. The wake that carries a request also has the marker `wakes/NNNN/request-MMMM`, and the workflow takes only that wake. A wake for a mesh message changes no feature or portfolio state, and it charges the same grant.
+- **Grant:** `factory-artifacts` gives the roles `orchestrator` and `factory_orchestrator` a grant of up to 7 days, the parked time of their mesh zones. Other roles get at most 24 hours. A new request makes the grant pending demand again, so a pool at zero gets a worker.
+- **New actor:** a turn gets a new grant and actor when the actor is gone or crashed, when the grant ends before the turn can, after 50 requests, or after two failed turns in a row.
+- **Without a mesh:** an actor that cannot park, or a seed without the marker, ends after its turn. The next turn starts another one.
+- **Lost workflow:** Temporal can terminate a run without its cleanup. The actor then stays until its grant expires, and `orphan-sweep` deletes it.
 
 ## Bundles and native session resume
 
@@ -346,7 +371,7 @@ Delete a row when its work is live.
 | Model re-run | The prompt does not ask a reviewer to name TLA+ models, so `model-verifier` never runs. Its list of models ([`factory-model`](harness/codex/factory-model)) names no model of v2. `pr-checks` still checks each accepted config | HOME-2504 |
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Factory orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
-| Resident orchestrators | An orchestrator turn reads its inbox while it runs, and commits `wakes/NNNN/manifest.json`. The workflow then deletes the actor, so no orchestrator stays parked between turns | HOME-2784 |
+| Resident orchestrators | The code keeps an orchestrator parked between turns, but no live park, suspend and wake was verified. The seeds of the orchestrator templates have an older `turn-agent` without request markers, so an actor still ends after its turn until a new seed rolls out | HOME-2784 |
 | Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
 | Control-plane passes | Three passes have no effect | HOME-2508 |
