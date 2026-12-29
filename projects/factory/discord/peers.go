@@ -331,8 +331,10 @@ func (b *Bridge) PeerAsk(ctx context.Context, fromGuild, targetGuild, question s
 		return PeerAnswer{}, errPeerLimit
 	}
 	defer func() {
+		// No ChannelID: the user is of the other server, so no channel of this one
+		// may show the row (archive.Store.BosunUsage).
 		b.Costs.Settle(ctx, archive.TurnUsage{
-			At: b.now(), UserID: userID, GuildID: targetGuild, MessageID: holdID, Model: record.model,
+			At: b.now(), UserID: userID, GuildID: targetGuild, MessageID: holdID, Kind: archive.UsagePeerAsk, Model: record.model,
 			InputTokens: record.inputTokens, OutputTokens: record.outputTokens, CostMicros: record.costMicros,
 		})
 	}()

@@ -20,6 +20,8 @@ import (
 //
 //	memory_recall              Hindsight, the turn's RecallScope
 //	history_search/around/day  the message archive, the same scope
+//	server_activity            counts of the archive's messages (stats.go)
+//	bosun_usage                turns, tokens and cost of Bosun (stats.go)
 //	remind_create/list/cancel  the author's reminders (reminders.go)
 //	web_search                 one search of the web (web_search.go)
 //	research_start             a report that comes later (research.go)
@@ -164,6 +166,7 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	if turn.guildID != "" && len(turn.scope.allowedChannels()) > 0 {
 		b.addMemoryTool(&t, turn)
 		b.addHistoryTools(&t, turn)
+		b.addStatsTools(&t, turn)
 		b.addReminderTools(&t, turn)
 	}
 	if c := b.Config.OpenRouter; c != nil && c.WebSearch && b.WebSearch != nil {

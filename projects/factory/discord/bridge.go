@@ -235,6 +235,9 @@ type Bridge struct {
 	// sets (reminders.go). Without one, a turn does not get its tools.
 	HistoryReader HistoryReader
 	Reminders     ReminderStore
+	// Stats answers server_activity and bosun_usage of an OpenRouter turn
+	// (stats.go); nil gives a turn no such tool.
+	Stats StatsReader
 	// WebSearch answers web_search, and Researcher runs what research_start
 	// starts (research.go); nil gives a turn no such tool.
 	WebSearch  WebSearcher
@@ -664,7 +667,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	defer record.log(ctx, b, m)
 	defer func() {
 		b.Costs.Settle(ctx, archive.TurnUsage{
-			At: b.now(), UserID: m.Author.ID, GuildID: m.GuildID, MessageID: m.ID, Model: record.model,
+			At: b.now(), UserID: m.Author.ID, GuildID: m.GuildID, ChannelID: m.ChannelID, MessageID: m.ID, Kind: archive.UsageTurn, Model: record.model,
 			InputTokens: record.inputTokens, OutputTokens: record.outputTokens, CostMicros: record.costMicros,
 		})
 	}()

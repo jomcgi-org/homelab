@@ -157,6 +157,22 @@ func (l *lazyStore) Day(ctx context.Context, a archive.DayArgs) (archive.Result,
 	return r.Day(ctx, a)
 }
 
+func (l *lazyStore) ServerActivity(ctx context.Context, a archive.ActivityArgs) (archive.ActivityResult, error) {
+	s, err := l.store()
+	if err != nil {
+		return archive.ActivityResult{}, err
+	}
+	return s.ServerActivity(ctx, a)
+}
+
+func (l *lazyStore) BosunUsage(ctx context.Context, a archive.UsageStatsArgs) (archive.UsageStatsResult, error) {
+	s, err := l.store()
+	if err != nil {
+		return archive.UsageStatsResult{}, err
+	}
+	return s.BosunUsage(ctx, a)
+}
+
 func (l *lazyStore) CreateReminder(ctx context.Context, r archive.Reminder, maxActive int) (archive.Reminder, error) {
 	s, err := l.store()
 	if err != nil {

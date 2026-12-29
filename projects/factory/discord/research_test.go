@@ -545,7 +545,7 @@ func TestARunHasItsOwnHoldAndCost(t *testing.T) {
 	if len(rows) != 1 || len(costs.held) != 0 || asker.costMicros != 0 {
 		t.Fatalf("rows %+v, held %+v, cost of the turn %d", rows, costs.held, asker.costMicros)
 	}
-	if u := rows[0]; u.MessageID != "research:"+askID || u.UserID != "u1" || u.GuildID != placeGuildA || u.Model != "m" || u.CostMicros != 48_000 || u.InputTokens != 9 || u.OutputTokens != 3 {
+	if u := rows[0]; u.MessageID != "research:"+askID || u.UserID != "u1" || u.GuildID != placeGuildA || u.ChannelID != openA || u.Kind != "research" || u.Model != "m" || u.CostMicros != 48_000 || u.InputTokens != 9 || u.OutputTokens != 3 {
 		t.Errorf("row %+v", u)
 	}
 

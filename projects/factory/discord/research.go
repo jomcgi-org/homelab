@@ -201,7 +201,8 @@ func (b *Bridge) runResearch(ctx context.Context, job researchJob) {
 	settle := func() {
 		settleOnce.Do(func() {
 			b.Costs.Settle(ctx, archive.TurnUsage{
-				At: b.now(), UserID: job.turn.authorID, GuildID: job.turn.guildID, MessageID: researchHold + job.turn.messageID, Model: record.model,
+				At: b.now(), UserID: job.turn.authorID, GuildID: job.turn.guildID, ChannelID: job.turn.channelID,
+				MessageID: researchHold + job.turn.messageID, Kind: archive.UsageResearch, Model: record.model,
 				InputTokens: record.inputTokens, OutputTokens: record.outputTokens, CostMicros: record.costMicros,
 			})
 		})

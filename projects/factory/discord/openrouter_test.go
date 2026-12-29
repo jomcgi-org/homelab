@@ -545,13 +545,13 @@ func TestAnOpenRouterTurnAsksALinkedServer(t *testing.T) {
 		t.Errorf("the ask has message %q", rows[0].MessageID)
 	}
 	if want := (archive.TurnUsage{
-		At: f.b.now(), UserID: "u1", GuildID: placeGuildB, MessageID: rows[0].MessageID, Model: deployedModel.Model,
+		At: f.b.now(), UserID: "u1", GuildID: placeGuildB, MessageID: rows[0].MessageID, Kind: "peer_ask", Model: deployedModel.Model,
 		InputTokens: 300, OutputTokens: 20, CostMicros: 20,
 	}); rows[0] != want {
 		t.Errorf("the ask cost %+v, want %+v", rows[0], want)
 	}
 	if want := (archive.TurnUsage{
-		At: f.b.now(), UserID: "u1", GuildID: placeGuildA, MessageID: "1", Model: deployedModel.Model,
+		At: f.b.now(), UserID: "u1", GuildID: placeGuildA, ChannelID: openA, MessageID: "1", Kind: "turn", Model: deployedModel.Model,
 		InputTokens: 500, OutputTokens: 40, CostMicros: 40,
 	}); rows[1] != want {
 		t.Errorf("the turn cost %+v, want %+v", rows[1], want)

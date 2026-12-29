@@ -389,7 +389,7 @@ func TestABridgeTurnSettlesItsCostAlsoWhenItFails(t *testing.T) {
 			if err := b.Costs.sync(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			want := archive.TurnUsage{At: b.now(), UserID: "u1", GuildID: guild, MessageID: "1", Model: "m", InputTokens: 11, OutputTokens: 7, CostMicros: 42}
+			want := archive.TurnUsage{At: b.now(), UserID: "u1", GuildID: guild, ChannelID: channel, MessageID: "1", Kind: "turn", Model: "m", InputTokens: 11, OutputTokens: 7, CostMicros: 42}
 			rows := store.saved()
 			if len(rows) == 1 {
 				want.AttemptID = rows[0].AttemptID
