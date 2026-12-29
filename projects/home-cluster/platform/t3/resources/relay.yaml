@@ -20,14 +20,17 @@ spec:
     spec:
       serviceAccountName: t3-relay
       automountServiceAccountToken: false
-      # Rank above agent work for kubelet eviction and preemption. The
-      # kubelet evicted the relay at 2026-12-01 19:05Z disk pressure (HOME-141).
-      priorityClassName: factory-platform
+      # Keep the relay up while its node has disk pressure. The kubelet neither
+      # evicts nor refuses a pod of this class (HOME-141).
+      priorityClassName: system-cluster-critical
       nodeSelector:
         kubernetes.io/hostname: node-1
-      # Do not tolerate the disk-pressure taint. The kubelet refuses every pod
-      # below system-critical priority while the pressure lasts, so the
-      # Deployment would replace an evicted relay pod again and again.
+      # Safe only with the critical class above. Under a lower class the kubelet
+      # refuses each replacement pod, and the Deployment creates them without end.
+      tolerations:
+        - key: node.kubernetes.io/disk-pressure
+          operator: Exists
+          effect: NoSchedule
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
