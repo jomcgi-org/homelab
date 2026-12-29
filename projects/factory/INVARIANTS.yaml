@@ -527,6 +527,13 @@ invariants:
   - projects/factory/v2/worker/workflows/experiment.go
   test: //projects/factory/v2/worker/workflows:workflows_test
   state: live
+- id: HOME-2806-7
+  statement: A command of an experiment gate runs without a capability in namespaces of its own, where it reaches neither the network of the actor, the runner that grades it nor the report. Without them it does not run, and the turn gives no report.
+  mechanism:
+  - projects/factory/v2/turn-agent/isolate.go
+  - projects/factory/v2/turn-agent/evaluate.go
+  test: //projects/factory/v2/turn-agent:turn-agent_test
+  state: live
 - id: KAGENT-PG-1
   statement: kagent-pg disables superuser access and provisions application roles through CNPG.
   mechanism: []
