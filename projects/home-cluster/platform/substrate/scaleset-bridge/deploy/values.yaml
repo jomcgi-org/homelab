@@ -148,6 +148,12 @@ seedRefresh:
   durableDirs:
     bazel-out: /bazel-out
     workspace: /ws
+  # Mount the read-only external repository image once per node so those ~9 GiB
+  # stay out of /bazel-out DurableDir snapshots (HOME-2496).
+  imageVolumes:
+    - name: bazel-deps
+      mountPath: /bazel-deps
+      reference: ghcr.io/jomcgi-org/homelab/bazel-deps:main
 
 # Incremental same-template Substrate Tag chain tracking `main`.
 # Evaluates Prometheus disk-headroom pre-flight guards before creating any

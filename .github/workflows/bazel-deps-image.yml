@@ -104,11 +104,28 @@ jobs:
           size="$(du -sh "${vendor_dir}" | awk '{print $1}')"
           repos="$(find "${vendor_dir}" -maxdepth 1 -name '@*.marker' | wc -l)"
 
-          published="$(
-            docker buildx imagetools inspect "${IMAGE}" --format '{{json .Image}}' 2>/dev/null |
-              jq -r --arg label "${MARKERS_LABEL}" '.config.Labels[$label] // ""' || true
-          )"
-          if [[ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" && "${published}" == "${markers}" ]]; then
+          published=""
+          if [[ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]]; then
+            inspect_json=""
+            inspect_err=""
+            for attempt in 1 2 3; do
+              if inspect_json="$(docker buildx imagetools inspect "${IMAGE}" --format '{{json .Image}}' 2>"${RUNNER_TEMP}/inspect.err")"; then
+                published="$(jq -r --arg label "${MARKERS_LABEL}" '.config.Labels[$label] // ""' <<< "${inspect_json}")"
+                break
+              fi
+              inspect_err="$(cat "${RUNNER_TEMP}/inspect.err")"
+              echo "imagetools inspect attempt ${attempt} failed: ${inspect_err}" >&2
+              if grep -Eiq 'not found|manifest unknown' <<< "${inspect_err}"; then
+                published=""
+                break
+              fi
+              if [[ "${attempt}" -eq 3 ]]; then
+                exit 1
+              fi
+              sleep 3
+            done
+          fi
+          if [[ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" && -n "${published}" && "${published}" == "${markers}" ]]; then
             echo "The repositories are the same as in \`${IMAGE}\`. No push." >> "${GITHUB_STEP_SUMMARY}"
             exit 0
           fi
