@@ -7,8 +7,8 @@ import type { Feature, Scenario, Step } from "../wasm/types";
 const NAMES: Record<string, string> = {
   local_anaesthetic_single: "Single agent",
   local_anaesthetic_cumulative: "Cumulative",
-  local_anaesthetic_safety_boundaries: "Safety boundaries",
-  local_anaesthetic_regression_fixes: "Regression fixes",
+  local_anaesthetic_safety_boundaries: "Boundaries",
+  local_anaesthetic_regression_fixes: "Regression",
 };
 const ORDER = Object.keys(NAMES);
 const features = [
@@ -60,13 +60,8 @@ export function Explorer({
   return (
     <section id="bdd-specs" tabIndex={-1} aria-labelledby="scenarios-title">
       <h2 id="scenarios-title">Scenarios</h2>
-      <p className="prose">
-        "Given" is the patient, "When" is the calculation, and "Then" is the
-        answer that a clinician expects. Select "Try in calculator" to see the
-        same values in the live calculator.
-      </p>
       <fieldset className="field">
-        <legend>Specification</legend>
+        <legend>Filter</legend>
         <div className="segments">
           {[
             ["", "All"],
@@ -86,7 +81,7 @@ export function Explorer({
       </fieldset>
       <div className="search">
         <div className="field">
-          <label htmlFor="search">Search the scenarios</label>
+          <label htmlFor="search">Search scenarios</label>
           <input
             id="search"
             type="search"
@@ -100,7 +95,7 @@ export function Explorer({
             setAll(({ open, round }) => ({ open: !open, round: round + 1 }))
           }
         >
-          {all.open ? "Close all steps" : "Open all steps"}
+          {all.open ? "Collapse all" : "Expand all"}
         </button>
       </div>
       <p className="note" role="status">
@@ -114,11 +109,7 @@ export function Explorer({
           <h3 id={`feature-${feature.id}`} className="feature">
             {feature.title}
           </h3>
-          {feature.description.split(/\n\s*\n/).map((text) => (
-            <p key={text} className="prose">
-              {text}
-            </p>
-          ))}
+          {feature.description && <p className="note">{feature.description}</p>}
           <ul className="rows">
             {scenarios.map((scenario) => (
               <li
@@ -128,45 +119,40 @@ export function Explorer({
                 className="scenario"
                 data-scenario={scenario.id}
               >
-                <div className="section-head">
-                  <h4 id={`${scenario.id}-title`}>{scenario.title}</h4>
-                  <div className="section-head">
-                    {" "}
-                    <Passed passed={scenario.passed} />
-                    <button
-                      type="button"
-                      aria-describedby={`${scenario.id}-title`}
-                      onClick={() => onTry(feature, scenario)}
-                    >
-                      Try in calculator
-                    </button>
-                  </div>{" "}
-                </div>
-                {scenario.example.length > 0 && (
-                  <p className="note">
-                    Example:{" "}
-                    {scenario.example
-                      .map(({ name, value }) => `${name} ${value}`)
-                      .join(", ")}
-                  </p>
-                )}
-                {scenario.description && (
-                  <p className="prose">{scenario.description}</p>
-                )}
                 <details
                   key={all.round}
                   open={all.open || scenario.id === section}
                 >
                   <summary>
-                    Steps
-                    <span className="visually-hidden">: {scenario.title}</span>
+                    <h4 id={`${scenario.id}-title`}>{scenario.title}</h4>
+                    {scenario.example.length > 0 && (
+                      <span className="example">
+                        {" "}
+                        {scenario.example
+                          .map(({ name, value }) => `${name} ${value}`)
+                          .join(", ")}
+                      </span>
+                    )}
                   </summary>
+                  {scenario.description && (
+                    <p className="note">{scenario.description}</p>
+                  )}
                   <ol className="gherkin">
                     {scenario.steps.map((step) => (
                       <StepRow key={step.line} step={step} />
                     ))}
                   </ol>
                 </details>
+                <div className="actions">
+                  <Passed passed={scenario.passed} />
+                  <button
+                    type="button"
+                    aria-describedby={`${scenario.id}-title`}
+                    onClick={() => onTry(feature, scenario)}
+                  >
+                    Try in calculator
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -212,9 +198,7 @@ function StepRow({ step }: { step: Step }) {
         <div className="check">
           {step.actual === step.expected && step.expected.length > 80 ? (
             // A list of volumes, or a whole answer, is too long to read twice.
-            <span>
-              Expected and calculated values are the same for the whole answer.
-            </span>
+            <span>Exact match</span>
           ) : (
             <>
               <span>

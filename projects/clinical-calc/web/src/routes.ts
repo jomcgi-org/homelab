@@ -11,15 +11,16 @@ export const PATHS: Record<View, string> = {
 
 /** The same titles as in the HTML files. */
 const TITLES: Record<View, string> = {
-  calculator: "Local Anaesthetic Calculator - lacalc",
-  verification: "Verification & BDD Docs - Clinical calculators",
-  api: "Rust API & Architecture - Clinical calculators",
+  calculator: "Local anaesthetic calculator",
+  verification: "Scenarios & formulas - Local anaesthetic calculator",
+  api: "Rust API - Local anaesthetic calculator",
 };
 
 /** Parts that had another id when the address was `#/verification/<id>`. */
 const OLD_SECTIONS: Record<string, string> = {
   how: "how-it-works",
   scenarios: "bdd-specs",
+  fixes: "bdd-specs",
   wasm: "wasm-abi",
 };
 
@@ -116,6 +117,7 @@ export function useArrival(route: Route) {
     document.title = TITLES[route.view];
     const part = route.section && document.getElementById(route.section);
     if (part) {
+      if (part instanceof HTMLDetailsElement) part.open = true;
       part.focus({ preventScroll: true });
       part.scrollIntoView();
     } else if (route.moves > 0) {

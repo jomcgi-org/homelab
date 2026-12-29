@@ -41,10 +41,11 @@ assert.ok(
     ),
   ),
 );
+// The address, the link to it, the part of the page with that link, the title.
 const VIEWS = [
-  ["/", "Calculator", "Local Anaesthetic Dosing Calculator"],
-  ["/docs/", "Docs & Verification", "How this calculator is verified"],
-  ["/docs/api/", "Rust API", "Rust API and architecture"],
+  ["/", "Calculator", "Views", "Local anaesthetic calculator"],
+  ["/docs/", "Scenarios & formulas", "Views", "Scenarios & formulas"],
+  ["/docs/api/", "Rust API", "On this page", "Rust API and architecture"],
 ];
 /** The HTML file that a static host serves for an address. */
 const fileOf = (path) =>
@@ -120,9 +121,9 @@ async function close(page) {
 }
 /** The part of the address after the origin. */
 const address = (page) => page.url().slice(origin.length);
-async function go(page, [path, name, title]) {
+async function go(page, [path, name, place, title]) {
   await page
-    .getByRole("navigation", { name: "Views" })
+    .getByRole("navigation", { name: place })
     .getByRole("link", { name, exact: true })
     .click();
   await page.getByRole("heading", { level: 1, name: title }).waitFor();
@@ -178,10 +179,10 @@ const volume = (page, drug, strength) =>
     .innerText();
 const volumes = (page) => page.locator(".remaining").allInnerTexts();
 const answer = (page, name) => page.getByRole("radio", { name }).check();
-const weight = (page) => page.getByLabel("Patient weight (kg)");
+const weight = (page) => page.getByLabel("Weight (kg)");
 async function addDose(page, drug, strength, ml) {
   await page.getByLabel("Drug", { exact: true }).selectOption({ label: drug });
-  await page.getByLabel("Concentration (% w/v)").selectOption(strength);
+  await page.getByLabel("Strength (% w/v)").selectOption(strength);
   await page.getByLabel("Volume (ml)").fill(ml);
   await page.getByRole("button", { name: "Add dose" }).click();
 }
@@ -192,9 +193,9 @@ async function calculator(options, label) {
 
   await weight(page).fill("70");
   await answer(page, "No");
-  assert.equal(await volume(page, "lidocaine", "1"), "21.00 ml");
-  assert.equal(await volume(page, "levobupivacaine", "0.25"), "56.00 ml");
-  assert.equal(await volume(page, "ropivacaine", "0.2"), "105.00 ml");
+  assert.equal(await volume(page, "lidocaine", "1"), "21.00");
+  assert.equal(await volume(page, "levobupivacaine", "0.25"), "56.00");
+  assert.equal(await volume(page, "ropivacaine", "0.2"), "105.00");
   await soundInBoth(page, `${label}, no earlier dose`);
 
   await answer(page, "Yes");
@@ -205,24 +206,25 @@ async function calculator(options, label) {
 
   await addDose(page, "Lidocaine", "1", "7");
   await page.getByText("33.34% used", { exact: false }).first().waitFor();
-  assert.equal(await volume(page, "lidocaine", "1"), "14.00 ml");
-  assert.equal(
-    await volume(page, "lidocaine_with_adrenaline", "1"),
-    "32.66 ml",
-  );
-  assert.equal(await volume(page, "levobupivacaine", "0.25"), "37.33 ml");
-  assert.equal(await volume(page, "ropivacaine", "0.2"), "70.00 ml");
+  assert.equal(await volume(page, "lidocaine", "1"), "14.00");
+  assert.equal(await volume(page, "lidocaine_with_adrenaline", "1"), "32.66");
+  assert.equal(await volume(page, "levobupivacaine", "0.25"), "37.33");
+  assert.equal(await volume(page, "ropivacaine", "0.2"), "70.00");
   const [bar, used] = await page.evaluate(() =>
     [".bar-all", ".bar-used"].map(
       (part) => document.querySelector(part).getBoundingClientRect().width,
     ),
   );
   assert.ok(Math.abs(used / bar - 0.3334) < 0.005, "the bar shows the share");
+  await page.getByText("Calculation details").click();
+  assert.ok(await page.getByText("98/3").first().isVisible());
+  await soundInBoth(page, `${label}, calculation details`);
+  await page.getByText("Calculation details").click();
 
   // A second dose that is typed or refused, and not added, hides the volumes.
   const committed = await volumes(page);
   assert.equal(committed.length, 9);
-  const paused = page.getByText("Results are paused");
+  const paused = page.getByText("Results paused — unadded dose");
   const discard = async () => {
     await paused.waitFor();
     assert.deepEqual(await volumes(page), []);
@@ -241,16 +243,16 @@ async function calculator(options, label) {
 
   // Exactly the maximum: 7 ml and 14 ml of 1% Lidocaine for 70 kg.
   await addDose(page, "Lidocaine", "1", "14");
-  await page.getByRole("alert").getByText("MAXIMUM DOSE REACHED").waitFor();
-  assert.equal(await page.getByText("MAX DOSE EXCEEDED").count(), 0);
+  await page.getByRole("alert").getByText("Limit reached").waitFor();
+  assert.equal(await page.getByText("Limit exceeded").count(), 0);
   await soundInBoth(page, `${label}, maximum reached`);
   await page.getByRole("button", { name: /^Remove dose 2/ }).click();
 
   await addDose(page, "Levobupivacaine", "0.5", "30");
-  await page.getByRole("alert").getByText("MAX DOSE EXCEEDED").waitFor();
+  await page.getByRole("alert").getByText("Limit exceeded").waitFor();
   const zero = await volumes(page);
   assert.equal(zero.length, 9);
-  for (const text of zero) assert.match(text, /^0\.00 ml\s+MAX DOSE EXCEEDED$/);
+  for (const text of zero) assert.match(text, /^Limit exceeded\s+0\.00$/);
   assert.doesNotMatch(
     await page.locator("main").innerText(),
     /[-−]\d+(\.\d+)? ml/,
@@ -259,7 +261,7 @@ async function calculator(options, label) {
 
   await page.getByRole("button", { name: /^Remove dose 2/ }).click();
   assert.equal(await page.getByRole("alert").count(), 0);
-  assert.equal(await volume(page, "lidocaine", "1"), "14.00 ml");
+  assert.equal(await volume(page, "lidocaine", "1"), "14.00");
 
   await weight(page).fill("121");
   await page
@@ -276,39 +278,40 @@ async function verification(options, label) {
   await go(page, VIEWS[1]);
   const scenarios = page.locator("[data-scenario]");
   assert.equal(await scenarios.count(), 65);
-  for (const row of [
-    ...(await scenarios.all()),
-    ...(await page.locator("[data-invariant]").all()),
-  ])
-    assert.ok(await row.isVisible());
+  for (const row of await scenarios.all()) assert.ok(await row.isVisible());
   assert.equal(await page.locator("[data-invariant]").count(), 8);
-  await page.getByText("65 scenarios (318 steps)").waitFor();
-  await page.getByText("8 systematic safety checks (202,711 cases)").waitFor();
+  assert.equal(
+    (await page.locator(".summary").innerText()).replace(/\s+/g, " ").trim(),
+    "65 scenarios passed · 318 steps · 8 safety checks · 202,711 cases",
+  );
   assert.equal(await page.getByRole("alert").count(), 0, "the engine matches");
   await soundInBoth(page, label);
-  await page.getByRole("button", { name: "Open all steps" }).click();
+  await page.getByRole("button", { name: "Expand all" }).click();
+  await page.locator("#safety > summary").click();
+  for (const row of await page.locator("[data-invariant]").all())
+    assert.ok(await row.isVisible());
   assert.ok(await page.getByText("Expected").first().isVisible());
   await soundInBoth(page, `${label}, open`);
 
-  await page.getByRole("radio", { name: "Regression fixes" }).check();
+  await page.getByRole("radio", { name: "Regression" }).check();
   assert.equal(await scenarios.count(), 14);
-  await page.getByLabel("Search the scenarios").fill("negative 142.86%");
+  await page.getByLabel("Search scenarios").fill("negative 142.86%");
   assert.equal(await scenarios.count(), 1);
   const id = await scenarios.getAttribute("data-scenario");
   await scenarios.getByRole("button", { name: "Try in calculator" }).click();
-  await page.getByText("Example loaded:").waitFor();
+  await page.getByText("Test scenario").waitFor();
   assert.equal(address(page), "/");
   assert.equal(await weight(page).inputValue(), "70");
   await page.getByRole("alert").getByText("142.86%").waitFor();
   assert.equal((await volumes(page)).length, 9);
   await soundInBoth(page, `${label}, loaded scenario`);
 
-  await page.getByRole("link", { name: "Back to the scenario" }).click();
+  await page.getByRole("link", { name: "Back to scenario" }).click();
   await focused(page, id);
   assert.equal(address(page), `/docs/#${id}`);
   assert.ok(await page.locator(`#${id} details`).evaluate((item) => item.open));
   await page.goBack();
-  await page.getByText("Example loaded:").waitFor();
+  await page.getByText("Test scenario").waitFor();
   await close(page);
 }
 
@@ -316,6 +319,11 @@ async function reference(options, label) {
   const page = await open(options, "/docs/api/");
   const trait = page.locator('[data-item="engine::ClinicalCalculator"]');
   await trait.getByText("fn evaluate_json(&self, input_json: &str)").waitFor();
+  for (const part of await page.locator(".part:not([open]) > summary").all())
+    assert.ok(await part.isVisible());
+  await page
+    .locator(".part > summary")
+    .evaluateAll((all) => all.forEach((summary) => summary.click()));
   for (const { name } of bundle.api_reference.wasm_abi.exports)
     assert.ok(
       await page.locator("#wasm-abi").getByText(`fn ${name}(`).isVisible(),
@@ -333,7 +341,7 @@ async function reference(options, label) {
 
 /** Each address on its own, as from a bookmark, and again after a reload. */
 async function direct(options, label) {
-  for (const [path, , title] of VIEWS) {
+  for (const [path, , , title] of VIEWS) {
     const page = await open(options, path);
     const heading = page.getByRole("heading", { level: 1, name: title });
     await heading.waitFor();
@@ -347,6 +355,7 @@ async function direct(options, label) {
   for (const [from, to] of [
     ["/docs/#how-it-works", "/docs/#how-it-works"],
     ["/docs/#bdd-specs", "/docs/#bdd-specs"],
+    ["/docs/#safety", "/docs/#safety"],
     ["/docs/api/#wasm-abi", "/docs/api/#wasm-abi"],
     ["/#/verification", "/docs/"],
     ["/#/verification/how", "/docs/#how-it-works"],
@@ -357,9 +366,14 @@ async function direct(options, label) {
     if (id) {
       await focused(page, id);
       assert.ok(
-        await page
-          .locator(`#${id}`)
-          .evaluate((part) => Math.abs(part.getBoundingClientRect().top) < 80),
+        await page.locator(`#${id}`).evaluate(
+          (part) =>
+            part.open !== false &&
+            // The last parts of a page cannot reach the top of the screen.
+            (Math.abs(part.getBoundingClientRect().top) < 80 ||
+              Math.ceil(scrollY + innerHeight) >=
+                document.documentElement.scrollHeight),
+        ),
         `${from} scrolls to its part`,
       );
     }
@@ -380,7 +394,7 @@ async function clientSide(options) {
   await go(page, VIEWS[1]);
   await page
     .getByRole("navigation", { name: "On this page" })
-    .getByRole("link", { name: "Systematic safety checks" })
+    .getByRole("link", { name: "Safety checks" })
     .click();
   await focused(page, "safety");
   assert.equal(address(page), "/docs/#safety");
@@ -390,8 +404,6 @@ async function clientSide(options) {
   assert.equal(address(page), "/docs/#safety");
   await go(page, VIEWS[0]);
   assert.equal(await weight(page).inputValue(), "70");
-  await page.getByRole("link", { name: "How is this verified?" }).click();
-  await page.getByRole("heading", { level: 1, name: VIEWS[1][2] }).waitFor();
   assert.deepEqual(loads, [], "no page load and no second engine");
   await close(page);
 }
@@ -407,17 +419,19 @@ async function notFound(options, label) {
     await page.getByRole("heading", { name: "Page not found" }).waitFor();
     await sound(page, `${label}, ${colorScheme}`);
     for (const [name, path] of [
-      ["Open the calculator", "/"],
-      ["Read the docs and verification", "/docs/"],
+      ["Calculator", "/"],
+      ["Scenarios & formulas", "/docs/"],
     ]) {
       await page.getByRole("link", { name }).click();
       await page
         .getByRole("heading", {
           level: 1,
-          name: VIEWS.find(([view]) => view === path)[2],
+          name: VIEWS.find(([view]) => view === path)[3],
         })
         .waitFor();
       assert.equal(address(page), path);
+      // A font that still loads would fail when the page closes.
+      await page.evaluate(() => document.fonts.ready);
       await page.goto(`${origin}/404.html`);
     }
     await close(page);
@@ -440,7 +454,7 @@ async function keyboardAndSystemTheme() {
   await page.keyboard.press("Tab");
   await page.keyboard.press("Space");
   await page.locator(".remaining").first().waitFor();
-  assert.equal(await volume(page, "lidocaine", "1"), "6.00 ml");
+  assert.equal(await volume(page, "lidocaine", "1"), "6.00");
   await close(page);
 }
 
@@ -448,7 +462,7 @@ async function keyboardAndSystemTheme() {
 async function house() {
   const faults = [];
   const states = [
-    ...VIEWS.map(([path, , title]) => [
+    ...VIEWS.map(([path, , , title]) => [
       path,
       (page) => page.getByRole("heading", { level: 1, name: title }).waitFor(),
       path,

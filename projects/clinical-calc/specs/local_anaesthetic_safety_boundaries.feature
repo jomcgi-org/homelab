@@ -1,7 +1,6 @@
 @calculator:local_anaesthetic @safety
 Feature: Limits and refusals
-  The calculator gives a complete answer or a clear refusal. It never guesses
-  what the clinician meant. At the maximum dose, it shows zero for every drug.
+  Input validation, exact limit states and display rounding.
 
   Scenario Outline: A weight outside 5 to 120 kg is refused (<weight> kg)
     Given the patient weighs <weight> kg
@@ -62,16 +61,12 @@ Feature: Limits and refusals
     Then the calculator refuses and says "Dose 1: Bupivacaine is not a drug in this calculator."
 
   Scenario: Earlier doses without details are refused
-    The clinician says that the patient had local anaesthetic, but records no
-    dose. The full maximum would be wrong, so the calculator waits.
     Given the patient weighs 70 kg
     And local anaesthetic was given in the last 4 hours, but no dose is recorded
     When the calculator works out the volumes
     Then the calculator refuses and says "Please enter each local anaesthetic dose given in the last 4 hours"
 
   Scenario: The answer "No" with a recorded dose is refused
-    The answer and the list of doses disagree. The calculator does not choose
-    one of them.
     Given the patient weighs 70 kg
     And no local anaesthetic was given in the last 4 hours
     And 10 ml of 1% Lidocaine was given in the last 4 hours
@@ -90,9 +85,7 @@ Feature: Limits and refusals
 
   @boundary
   Scenario: One thousandth of a millilitre below the maximum
-    The used percentage is rounded up, so the screen shows 100.00%. The exact
-    share is below 1, so the maximum is not reached. Each volume that is left is
-    less than 0.01 ml and shows as 0.00 ml.
+    The used percentage rounds up to 100.00%. The exact fraction is below 1.
     Given the patient weighs 70 kg
     And 20.999 ml of 1% Lidocaine was given in the last 4 hours
     When the calculator works out the volumes
@@ -120,10 +113,7 @@ Feature: Limits and refusals
     And every drug at every strength shows 0.00 ml remaining
 
   Scenario: A volume that never ends is cut and not rounded up
-    One third of the maximum is used. The exact remaining volume of 1% Lidocaine
-    with Adrenaline is 98/3 ml, which is 32.6666... ml. Normal rounding would
-    show 32.67 ml, and that is slightly more than the maximum. The percentage
-    is rounded the other way, up from 33.3333...%, for the same reason.
+    98/3 ml rounds down to 32.66 ml.
     Given the patient weighs 70 kg
     And 7 ml of 1% Lidocaine was given in the last 4 hours
     When the calculator works out the volumes
@@ -133,8 +123,6 @@ Feature: Limits and refusals
     And the remaining weight-based volume of 1% Lidocaine with Adrenaline is 32.66 ml
 
   Scenario Outline: The whole remaining volume of <strength> <drug> stays within the maximum
-    If a clinician gives the volume on the screen in full, the total stays at or
-    below 100% of the weight-based maximum.
     Given the patient weighs 70.55 kg
     And 7 ml of 1% Lidocaine was given in the last 4 hours
     When the calculator works out the volumes

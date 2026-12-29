@@ -1,19 +1,20 @@
 import { useState } from "react";
 import { bundle } from "../bundle";
 import { Contents } from "../parts/Contents";
+import { Disclosure } from "../parts/Disclosure";
 import { Inline, Prose } from "../parts/Prose";
-import { useArrival, type Route } from "../routes";
+import { PATHS, useArrival, type Route } from "../routes";
 import type { ClinicalCalcEngine } from "../wasm/bridge";
 import type { Calculator, RustItem } from "../wasm/types";
 import { Architecture } from "./Architecture";
 
 const PARTS = [
-  ["architecture", "Architecture"],
-  ["pipeline", "Verification pipeline"],
-  ["wasm-abi", "WebAssembly interface"],
-  ["rust", "Rust interface"],
-  ["schema", "JSON Schemas"],
-  ["new", "Add a calculator"],
+  [`${PATHS.api}#rust`, "Rust interface"],
+  [`${PATHS.api}#architecture`, "Architecture"],
+  [`${PATHS.api}#pipeline`, "Verification pipeline"],
+  [`${PATHS.api}#wasm-abi`, "WebAssembly interface"],
+  [`${PATHS.api}#schema`, "JSON Schemas"],
+  [`${PATHS.api}#new`, "Add a calculator"],
 ] as const;
 
 const reference = bundle.api_reference;
@@ -48,21 +49,16 @@ export default function ReferenceView({
         <h1 ref={heading} tabIndex={-1}>
           Rust API and architecture
         </h1>
-        <p className="lede">
-          The build reads this reference from the Rust source, so it names only
-          items that exist.
-        </p>
+        <Contents parts={PARTS} />
       </header>
-      <Contents view="api" parts={PARTS} />
+      <RustReference />
 
-      <section id="architecture" tabIndex={-1} aria-labelledby="architecture-h">
-        <h2 id="architecture-h">Architecture</h2>
+      <Disclosure id="architecture" title="Architecture">
         <Architecture />
-      </section>
+      </Disclosure>
 
-      <section id="pipeline" tabIndex={-1} aria-labelledby="pipeline-h">
-        <h2 id="pipeline-h">Verification pipeline</h2>
-        <table className="stack" aria-labelledby="pipeline-h">
+      <Disclosure id="pipeline" title="Verification pipeline">
+        <table className="stack" aria-labelledby="pipeline-title">
           <thead>
             <tr>
               <th scope="col">Stage</th>
@@ -82,10 +78,9 @@ export default function ReferenceView({
             ))}
           </tbody>
         </table>
-      </section>
+      </Disclosure>
 
-      <section id="wasm-abi" tabIndex={-1} aria-labelledby="wasm-h">
-        <h2 id="wasm-h">WebAssembly interface</h2>
+      <Disclosure id="wasm-abi" title="WebAssembly interface">
         <p className="prose">
           Interface version <span className="number">{abi.api_version}</span>. A
           request has at most{" "}
@@ -104,12 +99,9 @@ export default function ReferenceView({
         </ol>
         <h3 id="exports-h">Exported functions</h3>
         <Members label="exports-h" items={abi.exports} />
-      </section>
+      </Disclosure>
 
-      <RustReference />
-
-      <section id="schema" tabIndex={-1} aria-labelledby="schema-h">
-        <h2 id="schema-h">JSON Schemas</h2>
+      <Disclosure id="schema" title="JSON Schemas">
         <p className="prose">
           The schemas come from the running WebAssembly file, in JSON Schema
           2020-12.
@@ -117,10 +109,9 @@ export default function ReferenceView({
         {engine.catalog.calculators.map((calculator) => (
           <Schemas key={calculator.id} calculator={calculator} />
         ))}
-      </section>
+      </Disclosure>
 
-      <section id="new" tabIndex={-1} aria-labelledby="new-h">
-        <h2 id="new-h">Add a calculator</h2>
+      <Disclosure id="new" title="Add a calculator">
         <ol className="steps">
           {steps.steps.map(({ title, instruction }) => (
             <li key={title}>
@@ -137,7 +128,7 @@ export default function ReferenceView({
           compiles it and runs its tests.
         </p>
         <Code label="example-h" text={steps.example_code} />
-      </section>
+      </Disclosure>
     </>
   );
 }

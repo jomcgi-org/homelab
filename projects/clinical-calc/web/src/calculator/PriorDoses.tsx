@@ -33,7 +33,14 @@ export function PriorDoses({
   const { formulary } = calculator.reference_data;
   const { doses, draft, addError } = entry;
   const list = useRef<HTMLHeadingElement>(null);
+  const drugBox = useRef<HTMLSelectElement>(null);
   const volume = useRef<HTMLInputElement>(null);
+  // The last dose takes the list and its title away, so the focus moves on.
+  const settle = (left: number) =>
+    (left > 0
+      ? list.current
+      : (drugBox.current ?? document.getElementById("volumes"))
+    )?.focus();
   const nameOf = (id: string) =>
     formulary.find((drug) => drug.id === id)?.name ?? id;
 
@@ -74,18 +81,18 @@ export function PriorDoses({
   return (
     <>
       {entry.answer === "yes" && (
-        <form className="add-dose" onSubmit={add} aria-labelledby="add-dose">
-          <h3 id="add-dose">Add prior dose</h3>
+        <form className="add-dose" onSubmit={add} aria-label="Previous dose">
           <div className="field">
             <label htmlFor="drug">Drug</label>
             <select
               id="drug"
+              ref={drugBox}
               value={draft.drug}
               aria-invalid={invalid("drug")}
               aria-describedby="dose-note"
               onChange={(event) => chooseDrug(event.target.value)}
             >
-              <option value="">Choose a drug</option>
+              <option value="">Select drug</option>
               {formulary.map((drug) => (
                 <option key={drug.id} value={drug.id}>
                   {drug.name}
@@ -93,40 +100,42 @@ export function PriorDoses({
               ))}
             </select>
           </div>
-          <div className="field">
-            <label htmlFor="strength">Concentration (% w/v)</label>
-            <select
-              id="strength"
-              className="number"
-              value={draft.concentration_percent}
-              disabled={draft.drug === ""}
-              aria-invalid={invalid("concentration_percent")}
-              aria-describedby="dose-note"
-              onChange={(event) =>
-                change({ concentration_percent: event.target.value })
-              }
-            >
-              <option value="">Choose a strength</option>
-              {strengths.map((strength) => (
-                <option key={strength} value={strength}>
-                  {strength}%
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="volume">Volume (ml)</label>
-            <input
-              id="volume"
-              ref={volume}
-              className="number"
-              inputMode="decimal"
-              autoComplete="off"
-              value={draft.volume_ml}
-              aria-invalid={invalid("volume_ml")}
-              aria-describedby="dose-note"
-              onChange={(event) => change({ volume_ml: event.target.value })}
-            />
+          <div className="pair">
+            <div className="field">
+              <label htmlFor="strength">Strength (% w/v)</label>
+              <select
+                id="strength"
+                className="number"
+                value={draft.concentration_percent}
+                disabled={draft.drug === ""}
+                aria-invalid={invalid("concentration_percent")}
+                aria-describedby="dose-note"
+                onChange={(event) =>
+                  change({ concentration_percent: event.target.value })
+                }
+              >
+                <option value="">Select strength</option>
+                {strengths.map((strength) => (
+                  <option key={strength} value={strength}>
+                    {strength}%
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="volume">Volume (ml)</label>
+              <input
+                id="volume"
+                ref={volume}
+                className="number"
+                inputMode="decimal"
+                autoComplete="off"
+                value={draft.volume_ml}
+                aria-invalid={invalid("volume_ml")}
+                aria-describedby="dose-note"
+                onChange={(event) => change({ volume_ml: event.target.value })}
+              />
+            </div>
           </div>
           <button type="submit" className="primary">
             Add dose
@@ -135,81 +144,78 @@ export function PriorDoses({
             {addError ? (
               <Status kind="bad">{addError.message}</Status>
             ) : isPending(entry) ? (
-              <Status kind="warn">
-                This dose does not count yet, and no remaining volume is shown.
-                Add the dose or discard the draft.
-              </Status>
+              <Status kind="warn">Dose not added</Status>
             ) : null}
           </p>
         </form>
       )}
 
-      <div className="section-head">
-        <h3 ref={list} tabIndex={-1}>
-          Doses given
-        </h3>
-        {doses.length > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              dispatch({ type: "clear" });
-              list.current?.focus();
-            }}
-          >
-            Clear doses
-          </button>
-        )}
-      </div>
-      {/* On a phone, the answer is below the list and out of sight. */}
-      {limit && (
-        <p>
-          <Status kind="bad">{limit}</Status>
-        </p>
-      )}
-      {doses.length === 0 ? (
-        <p className="note">No dose is recorded.</p>
-      ) : (
-        <ol className="doses">
-          {doses.map((dose, index) => {
-            const use = evaluation.ok
-              ? evaluation.result.prior_doses[index]
-              : undefined;
-            const name = `${nameOf(dose.drug)} ${dose.concentration_percent}%`;
-            return (
-              <li key={index}>
-                <div>
-                  <p>
-                    <strong>{name}</strong>,{" "}
-                    <span className="number">{dose.volume_ml || "no"} ml</span>
-                  </p>
-                  <p className="note">
-                    {use ? (
-                      <>
-                        <span className="number">{use.dose_mg} mg</span>,{" "}
-                        <span className="number">{use.percent_of_max}%</span> of
-                        max
-                      </>
-                    ) : listFault?.index === String(index) ? (
-                      <Status kind="bad">Correct or remove this dose</Status>
-                    ) : (
-                      "Not calculated"
-                    )}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  aria-label={`Remove dose ${index + 1}, ${name}, ${dose.volume_ml} ml`}
-                  onClick={() => {
-                    dispatch({ type: "remove", index });
-                    list.current?.focus();
-                  }}
-                >
-                  Remove
-                </button>
-              </li>
-            );
-          })}
-        </ol>
+      {doses.length > 0 && (
+        <>
+          <div className="section-head">
+            <h3 ref={list} tabIndex={-1}>
+              Previous doses
+            </h3>
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({ type: "clear" });
+                settle(0);
+              }}
+            >
+              Clear doses
+            </button>
+          </div>
+          {/* On a phone, the answer is below the list and out of sight. */}
+          {limit && (
+            <p>
+              <Status kind="bad">{limit}</Status>
+            </p>
+          )}
+          <ol className="doses">
+            {doses.map((dose, index) => {
+              const use = evaluation.ok
+                ? evaluation.result.prior_doses[index]
+                : undefined;
+              const name = `${nameOf(dose.drug)} ${dose.concentration_percent}%`;
+              return (
+                <li key={index}>
+                  <div>
+                    <p>
+                      <strong>{name}</strong>,{" "}
+                      <span className="number">
+                        {dose.volume_ml || "no"} ml
+                      </span>
+                    </p>
+                    <p className="note">
+                      {use ? (
+                        <>
+                          <span className="number">{use.dose_mg} mg</span>,{" "}
+                          <span className="number">{use.percent_of_max}%</span>{" "}
+                          of max
+                        </>
+                      ) : listFault?.index === String(index) ? (
+                        <Status kind="bad">Correct or remove this dose</Status>
+                      ) : (
+                        "Not calculated"
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Remove dose ${index + 1}, ${name}, ${dose.volume_ml} ml`}
+                    onClick={() => {
+                      dispatch({ type: "remove", index });
+                      settle(doses.length - 1);
+                    }}
+                  >
+                    Remove
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </>
       )}
     </>
   );

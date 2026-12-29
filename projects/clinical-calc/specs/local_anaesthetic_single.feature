@@ -1,17 +1,9 @@
 @calculator:local_anaesthetic
 Feature: Largest weight-based volume of one local anaesthetic
-  A clinician enters the weight of the patient. The patient had no local
-  anaesthetic in the last 4 hours. The calculator shows the largest volume that
-  the mg/kg limit allows, for every drug at every strength. It does not apply
-  the fixed maximum dose that product information can set for an adult.
-
-  Each drug has a maximum dose in milligrams for each kilogram of weight. A
-  strength of 1% has 10 mg of drug in each ml. So for a 70 kg patient, the
-  maximum dose of Lidocaine is 70 x 3 = 210 mg, which is 21 ml of 1% Lidocaine.
+  Weight-based volumes with no previous dose in the last 4 hours.
 
   Scenario: The drugs, limits and strengths in the calculator
-    This table is the whole formulary. A change to any limit or strength must
-    change this table too.
+    The whole formulary.
     Given the patient weighs 70 kg
     When the calculator works out the volumes
     Then the calculator offers exactly these drugs:
@@ -76,9 +68,6 @@ Feature: Largest weight-based volume of one local anaesthetic
 
   @boundary
   Scenario: The heaviest patient, a 120 kg adult
-    The calculator uses mg/kg limits only. Product information can also set a
-    fixed maximum dose for an adult, which is lower for a heavy patient. These
-    volumes are above such limits, so a clinician must check them.
     Given the patient weighs 120 kg
     And no local anaesthetic was given in the last 4 hours
     When the calculator works out the volumes
@@ -95,9 +84,7 @@ Feature: Largest weight-based volume of one local anaesthetic
       | Ropivacaine               | 0.2%     | 180.00 ml |
 
   Scenario Outline: A weight with decimals, <weight> kg
-    The volume on the screen is cut to two decimal places. It is never rounded
-    up. For 12.7 kg, the exact volume of 2% Lidocaine is 1.905 ml, so the
-    screen shows 1.90 ml and not 1.91 ml.
+    Volumes round down to two decimal places.
     Given the patient weighs <weight> kg
     And no local anaesthetic was given in the last 4 hours
     When the calculator works out the volumes

@@ -2,7 +2,6 @@
 // engine reads it, checks it and refuses it.
 import type {
   EngineError,
-  Feature,
   LocalAnaestheticRequest,
   PriorDose,
   Scenario,
@@ -14,7 +13,6 @@ export type Answer = "no" | "yes" | null;
 export interface LoadedScenario {
   id: string;
   title: string;
-  feature: string;
   /** True after a change to the values of the scenario. */
   changed: boolean;
 }
@@ -49,8 +47,7 @@ export type Action =
   | { type: "remove"; index: number }
   | { type: "clear" }
   | { type: "reset" }
-  | { type: "load"; feature: Feature; scenario: Scenario }
-  | { type: "dismiss" };
+  | { type: "load"; scenario: Scenario };
 
 const NO_DOSE: PriorDose = {
   drug: "",
@@ -107,8 +104,6 @@ export function reduce(entry: Entry, action: Action): Entry {
       return { ...changed, doses: [], draft: NO_DOSE, addFailed: false };
     case "reset":
       return EMPTY;
-    case "dismiss":
-      return { ...entry, scenario: null };
     case "load": {
       const { id, title, try_in_calculator: request } = action.scenario;
       const doses = request.prior_doses ?? [];
@@ -121,7 +116,7 @@ export function reduce(entry: Entry, action: Action): Entry {
         draft: NO_DOSE,
         addFailed: false,
         addError: null,
-        scenario: { id, title, feature: action.feature.title, changed: false },
+        scenario: { id, title, changed: false },
       };
     }
   }

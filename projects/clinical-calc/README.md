@@ -9,7 +9,7 @@ to Cloudflare: see [Hosting](#hosting). Design and reasons:
 | Address | Page |
 | --- | --- |
 | `https://lacalc.jomcgi.app/` | The calculator |
-| `https://lacalc.jomcgi.app/docs/` | How it works, the scenarios and the safety checks |
+| `https://lacalc.jomcgi.app/docs/` | The scenarios, the formulary, the equations and the safety checks |
 | `https://lacalc.jomcgi.app/docs/api/` | The Rust API and the architecture |
 
 ```mermaid
@@ -45,7 +45,7 @@ flowchart LR
 - A volume is rounded down and the used percentage is rounded up, both to two
   decimal places.
 - The limits are weight-based (mg/kg) only. The engine does not enforce a fixed
-  adult limit of the product information, and the page says so beside the volumes.
+  adult limit of the product information, and the page says so above the volumes.
 - At 100% or more of the maximum dose, every drug at every strength shows
   `0.00`. The result compares the exact share, not the rounded percentage:
 

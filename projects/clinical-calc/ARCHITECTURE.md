@@ -50,21 +50,27 @@ and the engine stay.
 | View | Address | Content |
 | --- | --- | --- |
 | Calculator | `/` | The form and the remaining volumes |
-| Docs & Verification | `/docs/` | The scenarios, the safety rules and the fixes |
-| Rust API | `/docs/api/` | The architecture, the interfaces, the schemas and a worked example |
+| Scenarios & formulas | `/docs/` | The scenarios, the formulary, the equations, the safety checks and the sources |
+| Rust API | `/docs/api/` | The interfaces, the architecture, the schemas and a worked example. `/docs/` links to it |
 
-The part after `#` names a part of a view, such as `/docs/#bdd-specs`. The page
+The part after `#` names a part of a view, such as `/docs/#bdd-specs`. A link to
+a closed part opens it. The page
 replaces an old address, such as `#/verification/how`, with the new one.
 `web/404.html` is a page without a script for each unknown address.
 
 - **No clinical arithmetic in JavaScript.** `web/src/wasm/bridge.ts` sends the
   text of the form and gets text back. The page prints each number as the engine
   wrote it.
+- **The page gives results, not guidance.** It shows the inputs, the results and
+  the limits of the model. Anna owns the clinical guidance, so the page has no
+  treatment instruction.
+- **Test values keep their name.** A strip names a scenario that "Try in
+  calculator" loaded, and says when a value changed. Only "Reset" removes it.
 - **The page shows each doubt.** It shows no volume before the 4-hour question
   has an answer. While a dose is still in the form, or an add failed, a notice
   takes the place of the volumes until the clinician adds or discards the dose.
   When recorded doses disagree with the answer "No", the engine refuses.
-- **The limits are weight-based only.** The page says beside the volumes that no
+- **The limits are weight-based only.** The page says above the volumes that no
   fixed adult product limit is applied. Such a limit needs a clinical decision
   first.
 - **A failure removes the volumes.** When the engine stops, an error takes the
@@ -108,14 +114,10 @@ Both use one image, which has the base and the wrangler CLI of jomcgi-site.
 
 ## Add a calculator
 
-The Rust registry fills the catalogue, and the page offers each calculator of
-the catalogue in its selector. A new calculator also needs a form in `FORMS` of
-`web/src/App.tsx`. The address `/docs/api/#new` has the Rust steps.
+The Rust registry fills the catalogue. The page shows a selector when the
+catalogue has more than one calculator. A new calculator also needs a form in
+`FORMS` of `web/src/App.tsx`. The address `/docs/api/#new` has the Rust steps.
 
 ## Direction
 
-Decided and not yet done. A row leaves when the work ships or its issue closes.
-
-| Direction | Tracks | State |
-| --- | --- | --- |
-| Create the 1Password item, verify the first deployment, then set the status to live in `projects/jomcgi-site/web/src/homelab-data.ts` | No issue yet | `designed` |
+No work is decided and open. The first deployment is live.
