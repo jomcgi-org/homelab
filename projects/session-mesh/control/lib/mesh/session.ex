@@ -343,7 +343,9 @@ defmodule Mesh.Session do
     end
   end
 
-  defp cancel_grace(%{wake: :awake}, actions), do: [{{:timeout, :suspend}, :cancel} | actions]
+  defp cancel_grace(%{wake: :awake} = data, actions),
+    do: [{{:timeout, :suspend}, :cancel} | wake_timer(data) ++ actions]
+
   defp cancel_grace(_, actions), do: actions
 
   defp unavailable(from), do: {:stop_and_reply, :normal, [{:reply, from, {:error, :unavailable}}]}
@@ -623,6 +625,9 @@ defmodule Mesh.Session do
     save_parked(%{data | suspend_ref: nil, suspend_at: nil, suspended_at: now_ms()})
   end
 
+  def handle_event({:timeout, :wake}, :attach, :parked, %{wake: :awake} = data),
+    do: save_parked(%{data | wake: :idle, suspend_at: nil, attach_until: nil, retry_at: now_ms()})
+
   def handle_event({:timeout, :wake}, :attach, :parked, %{wake: :sent} = data),
     do: wake_failed(data)
 
@@ -835,7 +840,11 @@ defmodule Mesh.Session do
           else: data
 
       snapshot[:wake] == :awake and data.wake == :idle ->
-        %{data | wake: :awake, suspend_at: nil}
+        await_grace_attach(data, snapshot[:attach_until])
+
+      snapshot[:wake] == :idle and data.wake == :idle and not is_nil(target) and
+          target == wake_key(data.principal) and is_nil(data.wake_target) ->
+        %{data | wake_target: target, retry_at: snapshot[:retry_at] || now_ms()}
 
       snapshot[:wake] == :sent and snapshot.session_epoch >= data.session_epoch and
           not is_nil(target) and target == wake_key(data.principal) ->
@@ -985,7 +994,7 @@ defmodule Mesh.Session do
     {:stop, :normal}
   end
 
-  defp wake_timer(%{wake: :sent, attach_until: at}),
+  defp wake_timer(%{wake: wake, attach_until: at}) when wake in [:sent, :awake],
     do: [{{:timeout, :wake}, max(0, at - now_ms()), :attach}]
 
   defp wake_timer(%{wake: :idle, retry_at: at}) when is_integer(at),
@@ -1638,10 +1647,15 @@ defmodule Mesh.Session do
   defp wake_key(%{runtime_binding: binding} = principal),
     do: {principal.tenant_id, binding.actor_uid, binding.activation_id}
 
+  defp await_grace_attach(data, deadline) do
+    until = deadline || now_ms() + data.opts[:config].limits.wake_attach_timeout_ms
+    %{data | suspend_at: nil, wake: :awake, attach_until: until, wake_target: nil, retry_at: nil}
+  end
+
   # An arrival before suspend leaves the resident harness running. Invalidate
   # the timer by deadline, including a timeout already in the event queue.
   defp maybe_wake(%{suspend_at: at, suspend_ref: nil} = data) when is_integer(at),
-    do: {:ok, %{data | suspend_at: nil, wake: :awake}}
+    do: {:ok, await_grace_attach(data, nil)}
 
   defp maybe_wake(%{wake: :idle, principal: %{runtime_binding: binding} = p} = data)
        when not is_nil(binding) do
@@ -1652,6 +1666,14 @@ defmodule Mesh.Session do
     cond do
       is_integer(data.empty_until) and data.empty_until > now ->
         {:error, :overloaded}
+
+      # An idle session retains the target only while retrying a reserved wake.
+      # Additional deliveries join that attempt without shortening its backoff.
+      data.wake_target == key and is_integer(data.retry_at) and data.retry_at > now ->
+        {:ok, data}
+
+      data.wake_target == key ->
+        {:ok, %{data | wake: :pending, retry_at: nil}}
 
       data.wake_failures >= limits.wake_failure_budget and is_integer(data.retry_at) and
           data.retry_at > now ->
@@ -1700,7 +1722,7 @@ defmodule Mesh.Session do
          ^tenant <- Map.get(binding, :tenant_id, tenant),
          true <- valid_transition?(data, binding, response) do
       until = now_ms() + data.opts[:config].limits.wake_attach_timeout_ms
-      save_parked(%{data | wake: :sent, wake_ref: nil, wake_failures: 0, attach_until: until})
+      save_parked(%{data | wake: :sent, wake_ref: nil, wake_failures: 0, retry_at: nil, attach_until: until})
     else
       _ -> wake_result({:error, :invalid_wake_response}, data)
     end
@@ -1744,14 +1766,20 @@ defmodule Mesh.Session do
        else: retire(data)
   end
 
+  defp wake_result({:resolved, {:error, reason}}, data), do: wake_result({:error, reason}, data)
+
+  defp wake_result({:error, reason}, data)
+       when reason in [:unavailable, :timeout, :circuit_open, :overloaded],
+       do: wake_failed(data, data.wake_target)
+
   defp wake_result(_, data), do: wake_failed(data)
 
-  defp wake_failed(data) do
+  defp wake_failed(data, reservation \\ nil) do
     failures = data.wake_failures + 1
     limits = data.opts[:config].limits
 
     delay =
-      if failures >= limits.wake_failure_budget do
+      if is_nil(reservation) and failures >= limits.wake_failure_budget do
         limits.wake_failure_cooldown_ms
       else
         min(
@@ -1764,7 +1792,7 @@ defmodule Mesh.Session do
       data
       | wake: :idle,
         wake_ref: nil,
-        wake_target: nil,
+        wake_target: reservation,
         wake_failures: failures,
         retry_at: now_ms() + delay,
         attach_until: nil

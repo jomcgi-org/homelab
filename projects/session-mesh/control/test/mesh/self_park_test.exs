@@ -404,8 +404,83 @@ defmodule Mesh.SelfParkTest do
     send(task, {:result, result})
   end
 
+  defp suspend_actor(pid, b, opts) do
+    {:ok, %{state: "parked"}} = MCP.call(b, "park", %{"grace_ms" => 0}, opts)
+    assert_receive {:suspend, _, _, _, task}, 1_000
+    send(task, :finish)
+    eventually(fn -> match?({:parked, %{suspend_at: nil}}, :sys.get_state(pid)) end)
+  end
+
   @tag :tmp_dir
-  test "three runtime failures retry a durable inbox after cooldown without another delivery", %{
+  test "default limits recover from a five second outage with one reservation", %{tmp_dir: dir} do
+    {pid, a, b, opts} = durable(dir, %{})
+    suspend_actor(pid, b, opts)
+    started = System.monotonic_time(:millisecond)
+    {:ok, _} = Session.notify(a, "b", "keep", opts)
+
+    for timeout <- [1_000, 2_000, 3_000] do
+      assert_receive {{:wake, "first"}, task}, timeout
+      send(task, {:result, {:error, :unavailable}})
+    end
+
+    eventually(fn -> match?({:ok, %{wake_failures: 3}}, Session.info(pid)) end)
+    assert {:ok, _} = Session.notify(a, "b", "more", opts)
+    elapsed = System.monotonic_time(:millisecond) - started
+    refute_receive {{:wake, _}, _}, max(0, 5_000 - elapsed)
+    assert_receive {{:wake, "first"}, task}, 25_000
+    send(task, {:result, {:ok, %{runtime_binding: b.runtime_binding}}})
+    await_wake(pid)
+    assert System.monotonic_time(:millisecond) - started < 30_000
+    assert {:parked, %{wake: :sent, wake_failures: 0, retry_at: nil, wake_history: [_]}} =
+             :sys.get_state(pid)
+  end
+
+  @tag :tmp_dir
+  test "transient retries keep their reservation across restart until a successful wake", %{tmp_dir: dir} do
+    {pid, a, b, opts} =
+      durable(dir, %{
+        wakes_per_hour: 2,
+        wake_retry_base_ms: 50,
+        wake_retry_max_ms: 100,
+        wake_attach_timeout_ms: 150
+      })
+
+    suspend_actor(pid, b, opts)
+    {:ok, _} = Session.notify(a, "b", "keep", opts)
+
+    for reason <- [:unavailable, :timeout, :circuit_open, :overloaded] do
+      answer({:wake, "first"}, {:error, reason})
+    end
+
+    eventually(fn -> match?({:ok, %{wake_failures: 4}}, Session.info(pid)) end)
+    :ok = :gen_statem.stop(pid)
+    eventually(fn -> :pg.get_members(opts[:pg], {:actor, "t", "b"}) == [] end)
+    {:ok, saved} = Mailbox.load("t", "uid-b", opts)
+    {:ok, pid} = SessionSup.hydrate(saved, opts)
+    answer({:wake, "first"}, {:ok, %{runtime_binding: b.runtime_binding}})
+    await_wake(pid)
+    assert {:parked, %{wake_history: [_]}} = :sys.get_state(pid)
+    answer({:wake, "first"}, {:ok, %{runtime_binding: b.runtime_binding}})
+    await_wake(pid)
+    assert {:parked, %{wake_history: [_, _]}} = :sys.get_state(pid)
+  end
+
+  test "a grace arrival wakes the actor if the resident harness never attaches" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__, limits: %{wake_attach_timeout_ms: 200})
+    {:ok, pid} = SessionSup.attach(b, opts)
+    {:ok, %{state: "parked"}} = MCP.call(b, "park", %{"grace_ms" => 500}, opts)
+    {:ok, _} = Session.notify(a, "b", "in grace", opts)
+    assert {:parked, %{wake: :awake, suspend_at: nil, attach_until: deadline}} = :sys.get_state(pid)
+    assert is_integer(deadline)
+    assert Stub.wakes(opts[:stub]) == []
+    await_wake(pid)
+    assert [_] = Stub.wakes(opts[:stub])
+    {:ok, ^pid} = SessionSup.attach(b, opts)
+    assert {:ok, [%{payload: "in grace"}]} = Session.mesh_inbox(pid)
+  end
+
+  @tag :tmp_dir
+  test "three invalid responses retry a durable inbox after cooldown without another delivery", %{
     tmp_dir: dir
   } do
     {pid, a, b, opts} =
@@ -415,7 +490,7 @@ defmodule Mesh.SelfParkTest do
     assert_receive {:suspend, _, _, _, task}, 1_000
     {:ok, _} = Session.notify(a, "b", "keep", opts)
     send(task, :finish)
-    for _ <- 1..3, do: answer({:wake, "first"}, {:error, :unavailable})
+    for _ <- 1..3, do: answer({:wake, "first"}, {:error, :invalid_wake_response})
     eventually(fn -> match?({:ok, %{wake_failures: 3}}, Session.info(pid)) end)
     assert {:error, :overloaded} = Session.notify(a, "b", "blocked", opts)
     :ok = :gen_statem.stop(pid)
