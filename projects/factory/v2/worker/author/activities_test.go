@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.temporal.io/sdk/temporal"
+
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
@@ -206,6 +208,86 @@ func TestPrePushReviewGivesActionableNotes(t *testing.T) {
 	}
 }
 
+// The review before the push reads the rules above each changed path, also above
+// a removed file and the old path of a rename. It ends when the rules moved after
+// InspectAuthorTurn.
+func TestPrePushReviewReadsTheInspectedRules(t *testing.T) {
+	ctx := context.Background()
+	fx := newBundleFixture(t)
+	runTestGit(t, fx.workDir, "checkout", "-q", "-b", "factory/home-3001")
+	if err := os.WriteFile(filepath.Join(fx.workDir, "gone.txt"), []byte("a file that goes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, fx.workDir, "add", "gone.txt")
+	runTestGit(t, fx.workDir, "commit", "-qm", "chore: add a file")
+	base := runTestGit(t, fx.workDir, "rev-parse", "HEAD")
+	runTestGit(t, fx.workDir, "push", "-q", fx.baseRepo, "HEAD:refs/heads/main")
+	runTestGit(t, fx.workDir, "rm", "-q", "gone.txt")
+	if err := os.Mkdir(filepath.Join(fx.workDir, "b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, fx.workDir, "mv", "hello.txt", "b/hello.txt")
+	runTestGit(t, fx.workDir, "commit", "-qm", "feat: move a file")
+	bPath := filepath.Join(t.TempDir(), "patch.bundle")
+	runTestGit(t, fx.workDir, "bundle", "create", bPath, base+"..HEAD")
+	patch, err := os.ReadFile(bPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := runTestGit(t, fx.workDir, "rev-parse", "HEAD")
+	art := newMemArtifacts()
+	art.blobs["a/patch.bundle"] = patch
+	art.blobs["a/manifest.json"], _ = json.Marshal(review.TurnManifest{
+		TurnID: "a", Role: "coder", BaseSHA: base, HeadSHA: head, TreeSHA: runTestGit(t, fx.workDir, "rev-parse", "HEAD^{tree}"),
+	})
+	tip := "v1"
+	var requests []review.RulesRequest
+	acts := &AuthorApplyActivities{
+		Artifacts: art, BaseRepoDir: fx.baseRepo,
+		// The digest covers the changed paths, as the scoped rules do.
+		RulesLoader: func(_ context.Context, req review.RulesRequest) (review.BaseRules, error) {
+			requests = append(requests, req)
+			key := tip
+			for _, f := range req.Files {
+				key += "|" + f.PreviousPath + ">" + f.Path
+			}
+			return review.BaseRules{RulesDigest: key, InvariantDigest: "inv"}, nil
+		},
+	}
+	insp, err := acts.InspectAuthorTurn(ctx, InspectAuthorTurnInput{
+		TurnID: "a", Binding: "homelab", Repository: "o/r", BaseRef: "main", BaseSHA: base,
+		Branch: "factory/home-3001", ExpectedTitle: "feat: move a file", IssueKey: "HOME-3001",
+	})
+	if err != nil || insp.ArtifactOutcome != TurnOutcomeChanges {
+		t.Fatalf("InspectAuthorTurn = %+v, %v", insp, err)
+	}
+	stage := StagePrePushReviewInputsInput{
+		AuthorTurnID: "a", ReviewTurnID: "r", Repository: "o/r", BaseRef: "main", BaseSHA: base, HeadSHA: head,
+		FrozenTitle: insp.FrozenTitle, FrozenBodyKey: insp.FrozenBodyKey, RulesDigest: insp.RulesDigest, TargetFiles: insp.TargetFiles,
+	}
+	if _, err := acts.StagePrePushReviewInputs(ctx, stage); err != nil {
+		t.Fatalf("StagePrePushReviewInputs with the same rules: %v", err)
+	}
+	if want := "v1|hello.txt>b/hello.txt|>gone.txt"; insp.RulesDigest != want {
+		t.Errorf("the rules are for %q, want %q", insp.RulesDigest, want)
+	}
+	for _, req := range requests {
+		if req.BaseRef != "main" || req.MergeBase != base {
+			t.Errorf("read the rules of %s and the invariants of %s", req.BaseRef, req.MergeBase)
+		}
+	}
+
+	tip, stage.ReviewTurnID = "v2", "r2"
+	_, err = acts.StagePrePushReviewInputs(ctx, stage)
+	var app *temporal.ApplicationError
+	if !errors.As(err, &app) || app.Type() != "BaseRulesMoved" || !app.NonRetryable() {
+		t.Errorf("other rules on main give %v, want an error without a retry", err)
+	}
+	if _, ok := art.inputs["r2/prompt.md"]; ok {
+		t.Error("staged a prompt with other rules")
+	}
+}
+
 func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 	ctx := context.Background()
 	fx := newBundleFixture(t)
@@ -221,7 +303,7 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 	treeSHA := runTestGit(t, fx.workDir, "rev-parse", "HEAD^{tree}")
 
 	bPath := filepath.Join(t.TempDir(), "patch.bundle")
-	runTestGit(t, fx.workDir, "bundle", "create", bPath, fx.baseSHA+"..refs/heads/factory/home-3000")
+	runTestGit(t, fx.workDir, "bundle", "create", bPath, fx.baseSHA+"..HEAD")
 	patchBytes, _ := os.ReadFile(bPath)
 
 	art := newMemArtifacts()
@@ -247,13 +329,16 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 		GitHub:      gh,
 		PushGuard:   pusher,
 		BaseRepoDir: fx.baseRepo,
-		RulesLoader: func(context.Context, string, string) (string, string, []review.RuleExcerpt, error) {
-			return "rules-v1", "inv-v1", []review.RuleExcerpt{{Path: "REVIEW.md", Content: "be thorough"}}, nil
+		RulesLoader: func(context.Context, review.RulesRequest) (review.BaseRules, error) {
+			return review.BaseRules{
+				RulesDigest: "rules-v1", InvariantDigest: "inv-v1",
+				Excerpts: []review.RuleExcerpt{{Path: "REVIEW.md", Content: "be thorough"}},
+			}, nil
 		},
 	}
 
 	// 1. InspectAuthorTurn verifies bundle and freezes PR title/body + basis_hash.
-	insp, err := acts.InspectAuthorTurn(ctx, InspectAuthorTurnInput{
+	inspect := InspectAuthorTurnInput{
 		WorkItemKey:   "wi/homelab/HOME/HOME-3000",
 		TurnID:        "author-t1",
 		Binding:       "homelab",
@@ -265,9 +350,18 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 		ExpectedTitle: "feat: implement HOME-3000",
 		IssueKey:      "HOME-3000",
 		ReviewerModel: "gpt-5.4",
-	})
+	}
+	insp, err := acts.InspectAuthorTurn(ctx, inspect)
 	if err != nil {
 		t.Fatalf("InspectAuthorTurn: %v", err)
+	}
+	// A retry gives the same path again, so the author must change it.
+	badPath := *acts
+	badPath.RulesLoader = func(context.Context, review.RulesRequest) (review.BaseRules, error) {
+		return review.BaseRules{}, fmt.Errorf("read base rules: %w", review.ErrChangedPath)
+	}
+	if got, err := badPath.InspectAuthorTurn(ctx, inspect); err != nil || got.ArtifactOutcome != TurnOutcomeFailedManifest {
+		t.Fatalf("InspectAuthorTurn of an invalid path = %+v, %v, want a failed turn", got, err)
 	}
 	if insp.ArtifactOutcome != TurnOutcomeChanges || insp.HeadSHA != headSHA || insp.TreeSHA != treeSHA || insp.BasisHash == "" || insp.SessionID != "sess-123" {
 		t.Fatalf("unexpected InspectAuthorTurn: %+v", insp)

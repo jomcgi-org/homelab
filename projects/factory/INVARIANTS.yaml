@@ -68,6 +68,8 @@ invariants:
   mechanism:
   - projects/factory/v2/worker/review/activities.go
   - projects/factory/v2/worker/review/policy.go
+  - projects/factory/v2/worker/review/rules.go
+  - projects/factory/v2/worker/review/rules_test.go
   - projects/factory/reviewer/review/rules_test.go
   state: unproven
 - id: HOME-644-1

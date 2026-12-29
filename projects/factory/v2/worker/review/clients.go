@@ -616,8 +616,15 @@ func (c *HTTPGitHubClient) GetFileContent(ctx context.Context, owner, repo, file
 		Encoding string `json:"encoding"`
 	}
 	p := fmt.Sprintf("/repos/%s/%s/contents/%s?ref=%s", url.PathEscape(owner), url.PathEscape(repo), escapePathSegments(filePath), url.QueryEscape(ref))
-	if err := c.do(ctx, owner, repo, http.MethodGet, p, nil, &wire); err != nil {
+	var raw json.RawMessage
+	if err := c.do(ctx, owner, repo, http.MethodGet, p, nil, &raw); err != nil {
 		return nil, err
+	}
+	if bytes.HasPrefix(raw, []byte("[")) { // GitHub lists a directory
+		return nil, fmt.Errorf("%s is a directory: %w", filePath, conflict.ErrNotFound)
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", filePath, err)
 	}
 	if strings.EqualFold(wire.Encoding, "base64") {
 		cleaned := strings.ReplaceAll(wire.Content, "\n", "")

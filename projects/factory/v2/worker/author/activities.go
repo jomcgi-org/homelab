@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
@@ -28,6 +29,9 @@ import (
 const heldPollSeconds = 300
 
 const maxIssueComments = 10
+
+// defaultRulesDigest names the rules of a worker without a RulesLoader.
+const defaultRulesDigest = "default-rules"
 
 // maxReviewSummaryBytes bounds the summary of a review in a payload.
 const maxReviewSummaryBytes = 1 << 10
@@ -45,7 +49,8 @@ type AuthorApplyActivities struct {
 	Tokens       TokenSource
 	BaseRepoDir  string
 	SystemPrompt string
-	RulesLoader  func(ctx context.Context, repository, baseRef string) (rulesDigest, invariantDigest string, excerpts []review.RuleExcerpt, err error)
+	// RulesLoader is review.LoadBaseRules.
+	RulesLoader func(ctx context.Context, req review.RulesRequest) (review.BaseRules, error)
 	// VerifyPatch replaces VerifyBundle in the workflow replay tests, which
 	// have no Git repository.
 	VerifyPatch func(ctx context.Context, req BundleVerifyRequest) (*VerifiedBundle, error)
@@ -395,19 +400,22 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 		return InspectAuthorTurnResult{}, fmt.Errorf("persist frozen PR body: %w", err)
 	}
 
-	rulesDigest := "default-rules"
+	rulesDigest := defaultRulesDigest
 	invDigest := "default-invariants"
 	if a.RulesLoader != nil {
-		rd, id, _, err := a.RulesLoader(ctx, in.Repository, in.BaseRef)
+		rules, err := a.RulesLoader(ctx, review.RulesRequest{
+			Repository: in.Repository, BaseRef: in.BaseRef, MergeBase: in.BaseSHA, Files: verified.ChangedFiles,
+		})
+		if errors.Is(err, review.ErrChangedPath) {
+			res.ArtifactOutcome = TurnOutcomeFailedManifest
+			res.FailureReason = err.Error()
+			return res, nil
+		}
 		if err != nil {
 			return InspectAuthorTurnResult{}, fmt.Errorf("load base rules for basis_hash: %w", err)
 		}
-		if strings.TrimSpace(rd) != "" {
-			rulesDigest = rd
-		}
-		if strings.TrimSpace(id) != "" {
-			invDigest = id
-		}
+		rulesDigest = cmp.Or(rules.RulesDigest, rulesDigest)
+		invDigest = cmp.Or(rules.InvariantDigest, invDigest)
 	}
 
 	scope := make([]review.BasisScopeFile, 0, len(verified.ChangedFiles))
@@ -484,19 +492,29 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		return StagePrePushReviewInputsResult{}, fmt.Errorf("fetch author patch.bundle: %w", err)
 	}
 
-	var excerpts []review.RuleExcerpt
+	baseBytes, _, err := a.blob(ctx, in.AuthorTurnID, "base.bundle")
+	if err != nil {
+		return StagePrePushReviewInputsResult{}, err
+	}
+	changedFiles, err := a.reviewedChange(ctx, in, baseBytes, patchBytes)
+	if err != nil {
+		return StagePrePushReviewInputsResult{}, err
+	}
+
+	// The BasisHash of InspectAuthorTurn names the rules that it read. A turn with
+	// newer rules from main would be stored under the wrong hash, and a retry reads
+	// the newer ones again. So this review ends, and the one after the push decides.
+	rules := review.BaseRules{RulesDigest: in.RulesDigest}
 	if a.RulesLoader != nil {
-		_, _, ex, err := a.RulesLoader(ctx, in.Repository, in.BaseRef)
+		rules, err = a.RulesLoader(ctx, review.RulesRequest{
+			Repository: in.Repository, BaseRef: in.BaseRef, MergeBase: in.BaseSHA, Files: changedFiles,
+		})
 		if err != nil {
 			return StagePrePushReviewInputsResult{}, fmt.Errorf("load base rules for pre-push review: %w", err)
 		}
-		excerpts = ex
-	}
-
-	changedFiles := make([]review.PullRequestFile, 0, len(in.TargetFiles))
-	for _, p := range in.TargetFiles {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			changedFiles = append(changedFiles, review.PullRequestFile{Path: trimmed, Status: "modified"})
+		if in.RulesDigest != "" && in.RulesDigest != defaultRulesDigest && rules.RulesDigest != in.RulesDigest {
+			return StagePrePushReviewInputsResult{}, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("the rules on %s moved from %s to %s before the pre-push review", in.BaseRef, in.RulesDigest, rules.RulesDigest), "BaseRulesMoved", nil)
 		}
 	}
 
@@ -509,8 +527,8 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		Title:         in.FrozenTitle,
 		Body:          string(bodyBytes),
 		ChangedFiles:  changedFiles,
-		RulesDigest:   in.RulesDigest,
-		RulesExcerpts: excerpts,
+		RulesDigest:   rules.RulesDigest,
+		RulesExcerpts: rules.Excerpts,
 	})
 
 	pRef, err := a.Artifacts.PutInput(ctx, in.ReviewTurnID, "prompt.md", []byte(promptText), "text/markdown")
@@ -518,10 +536,6 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		return StagePrePushReviewInputsResult{}, fmt.Errorf("stage pre-push review prompt: %w", err)
 	}
 	staged := []activities.InputRef{pRef}
-	baseBytes, _, err := a.blob(ctx, in.AuthorTurnID, "base.bundle")
-	if err != nil {
-		return StagePrePushReviewInputsResult{}, err
-	}
 	if len(baseBytes) > 0 {
 		baseRef, putErr := a.Artifacts.PutInput(ctx, in.ReviewTurnID, "base.bundle", baseBytes, "application/octet-stream")
 		if putErr != nil {
@@ -539,6 +553,34 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		PromptInputName: "prompt.md",
 		TargetFiles:     in.TargetFiles,
 	}, nil
+}
+
+// reviewedChange lists the files of the verified patch. TargetFiles has no
+// removed file and no old path of a rename, and the rules above those apply too.
+func (a *AuthorApplyActivities) reviewedChange(ctx context.Context, in StagePrePushReviewInputsInput, base, patch []byte) ([]review.PullRequestFile, error) {
+	raw, _, err := a.Artifacts.GetBlob(ctx, in.AuthorTurnID, "manifest.json")
+	if err != nil {
+		return nil, fmt.Errorf("fetch author manifest.json: %w", err)
+	}
+	var manifest review.TurnManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return nil, fmt.Errorf("parse author manifest.json: %w", err)
+	}
+	verified, err := a.verifyPatch(ctx, BundleVerifyRequest{
+		BaseBundle:      base,
+		BaseRepoDir:     a.BaseRepoDir,
+		PatchBundle:     patch,
+		Manifest:        manifest,
+		ExpectedBaseSHA: in.BaseSHA,
+		// turn-agent names only HEAD in the bundle, so this ref is of no branch.
+		ExpectedRef:            "refs/heads/pre-push-review",
+		PrePushReviewedHeadSHA: in.HeadSHA,
+		AllowMergeCommits:      true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the change of turn %s: %w", in.AuthorTurnID, err)
+	}
+	return verified.ChangedFiles, nil
 }
 
 // EvaluatePrePushReview verifies FACT-10 coverage and parses blocking findings

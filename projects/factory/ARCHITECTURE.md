@@ -675,10 +675,9 @@ page describes [the reuse of
 findings](v2-architecture.md#prreviewworkflow-and-candidate_review_v1).
 
 These parts of the v1 review have no effect in v2 yet: the goal check
-(HOME-2511), the rerun of changed TLA+ models (HOME-2504) and the scoped
-`REVIEW.md` files (HOME-2517). The rules for later heads and the deferral of
-medium findings at the round cap also have none (HOME-2529). The [last version
-of this
+(HOME-2511) and the rerun of changed TLA+ models (HOME-2504). The rules for
+later heads and the deferral of medium findings at the round cap also have none
+(HOME-2529). The [last version of this
 page](https://github.com/jomcgi-org/homelab/blob/2d5803b6828ac7a87d2b44bc8904cd3e4e9589c6/projects/factory/ARCHITECTURE.md#merge-authority)
 has Joe's decisions on the goal check. Semgrep evidence is `staged off`
 (HOME-121).

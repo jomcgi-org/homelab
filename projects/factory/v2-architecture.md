@@ -221,10 +221,11 @@ stateDiagram-v2
 
 - **Signals are only wakeups:** `review-apply` reads the PR from GitHub again before it reviews and before it publishes. If Temporal refuses a signal, the receiver sends it again for up to one hour, and `github-reconcile` finds a PR that changed by its `updated_at` ([repair of a lost signal](ARCHITECTURE.md#state-and-wakeups)).
 - **Shared admission:** reviews before and after the push take the one slot of `reviewer-v2` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
-- **Fresh at each publish:** required checks, human gates, approval of the exact head (`FACT-11`), merge-group checks and the model runs that the review names. A PR that changed after the review read it gets no check, and the run reads it again.
+- **Fresh at each publish:** the rules and the invariants on the base branch, required checks, human gates, approval of the exact head (`FACT-11`), merge-group checks and the model runs that the review names. When the PR, its rules or its invariants changed after the review read them, there is no check, and the run reads the PR again.
 - **Hold:** the merge queue does not wait for a turn. So a check that passes fails before the next turn, or during it, when the PR needs a person.
 - **Failures:** after an outage the same round starts again in 1 to 10 minutes, or at the next signal. After 3 turns in a row without a complete report, the check says "No review report", and the next turn comes after a longer wait.
 - **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The two reviews do not share a result yet, because only the work item sets the binding name that `basis_hash` covers.
+- **Rules (`FACT-9`):** the root `AGENTS.md` and `REVIEW.md`, and the `REVIEW.md` of each directory above a changed path, also above the old path of a rename. An `Includes:` line adds more files, 10 for each file and five levels deep. All are from the base branch. A failed read stops the review, and so does a changed path with `..` or a control character.
 - **`basis_hash`:** covers each input that can change a review: repository, role, model, effort, image, prompts, title, body, verified maintainer, trusted comments, base rules, invariants at the merge base, prior findings and scope (`v2/worker/review/basis.go`). No caller fills in the effort, the image or the prior findings yet. The commit, tree, branch, merge base and author App must match too, and the coverage must be complete. Any difference starts a new review.
 
 ### `WorkItemWorkflow`
@@ -313,7 +314,6 @@ Delete a row when its work is live.
 | Stop and steer | The T3 commands send another operator name than the dispatcher allows, so nobody can stop or steer a run. To take work back, remove the delegate and close the PR | HOME-2519 |
 | Work that waits for Joe | A PR with a human gate gets no issue. A handover during PR delivery files an unassigned issue in Backlog, outside the Needs Joe view. A completed run without a merge can start again after 7 days | HOME-1374, HOME-2522 |
 | Goal check | No review compares a PR with the Done-when list of its issue | HOME-2511 |
-| Scoped review rules | A review reads only the root `AGENTS.md` and `REVIEW.md`, so the 19 scoped `REVIEW.md` files do not apply | HOME-2517 |
 | Model re-run | The prompt does not ask a reviewer to name TLA+ models, so `model-verifier` never runs. Its list of models ([`factory-model`](harness/codex/factory-model)) names no model of v2. `pr-checks` still checks each accepted config | HOME-2504 |
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Agent passes | Eleven passes have no effect, so no triage, daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
