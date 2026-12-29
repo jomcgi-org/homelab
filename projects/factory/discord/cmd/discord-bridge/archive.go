@@ -205,6 +205,54 @@ func (l *lazyStore) ClaimDueReminders(ctx context.Context, now time.Time, limit 
 	return s.ClaimDueReminders(ctx, now, limit)
 }
 
+func (l *lazyStore) CountActiveApps(ctx context.Context, guildID string) (int, error) {
+	s, err := l.store()
+	if err != nil {
+		return 0, err
+	}
+	return s.CountActiveApps(ctx, guildID)
+}
+
+func (l *lazyStore) CreateApp(ctx context.Context, a archive.AppRecord, maxPerGuild int) (archive.AppRecord, error) {
+	s, err := l.store()
+	if err != nil {
+		return archive.AppRecord{}, err
+	}
+	return s.CreateApp(ctx, a, maxPerGuild)
+}
+
+func (l *lazyStore) GetActiveApp(ctx context.Context, guildID, routeID string) (archive.AppRecord, error) {
+	s, err := l.store()
+	if err != nil {
+		return archive.AppRecord{}, err
+	}
+	return s.GetActiveApp(ctx, guildID, routeID)
+}
+
+func (l *lazyStore) ListActiveApps(ctx context.Context, guildID string, allowedChannels []string) ([]archive.AppRecord, error) {
+	s, err := l.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.ListActiveApps(ctx, guildID, allowedChannels)
+}
+
+func (l *lazyStore) TouchApp(ctx context.Context, guildID, routeID, title string) (archive.AppRecord, error) {
+	s, err := l.store()
+	if err != nil {
+		return archive.AppRecord{}, err
+	}
+	return s.TouchApp(ctx, guildID, routeID, title)
+}
+
+func (l *lazyStore) MarkAppDeleted(ctx context.Context, guildID, routeID string) error {
+	s, err := l.store()
+	if err != nil {
+		return err
+	}
+	return s.MarkAppDeleted(ctx, guildID, routeID)
+}
+
 // newArchive builds the verbatim message archive (HOME-909), or returns nil
 // when ARCHIVE_DATABASE_URL_FILE is not set. The file is a mounted Secret
 // key that factory-db-setup fills; runArchive waits for it.
@@ -246,7 +294,7 @@ func connectArchive(ctx context.Context) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Live events, the backfill, turn usage, history reads and reminders share
+	// Live events, the backfill, turn usage, history reads, reminders and apps share
 	// the factory_discord_archive role, which allows at most 4 connections
 	// (projects/factory/db/resources/cluster.yaml).
 	db.SetMaxOpenConns(4)

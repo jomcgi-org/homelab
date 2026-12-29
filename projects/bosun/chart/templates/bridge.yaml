@@ -13,6 +13,20 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- $peerPools := $peers.pools | default list }}
 {{- $peerAtespaces := list }}
 {{- $or := $b.openrouter | default dict }}
+{{- $apps := $b.apps | default dict }}
+{{- range $guild, $settings := ($b.policy.guilds | default dict) }}
+{{- if ($settings | default dict).apps }}
+{{- if not $apps.enabled }}
+{{- fail (printf "bridge.policy.guilds: server %s has apps, but the live apps are off: set bridge.apps.enabled to true" $guild) }}
+{{- end }}
+{{- if not $b.archive.enabled }}
+{{- fail (printf "bridge.policy.guilds: server %s has apps, which need bridge.archive.enabled: the archive keeps the apps" $guild) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and $apps.enabled (not $b.archive.enabled) }}
+{{- fail "bridge.apps.enabled needs bridge.archive.enabled: the archive keeps the apps" }}
+{{- end }}
 {{- /* An OpenRouter turn calls the peer tools inside the bridge. Only a direct-ATE
 pool needs the MCP path, its token check and its network rules. */}}
 {{- $mcpPeers := and $peers.enabled (gt (len $peerPools) 0) }}
@@ -333,6 +347,14 @@ spec:
             - name: PEER_MCP_ATESPACES
               value: {{ $peerAtespaces | uniq | sortAlpha | join "," | quote }}
             {{- end }}
+            {{- if $apps.enabled }}
+            - name: SESSION_MESH_CONTROL_URL
+              value: {{ required "bridge.apps.controlUrl is empty" $apps.controlUrl | quote }}
+            - name: SESSION_MESH_INGRESS_URL
+              value: {{ required "bridge.apps.ingressUrl is empty" $apps.ingressUrl | quote }}
+            - name: SESSION_MESH_TOKEN_FILE
+              value: /var/run/secrets/session-mesh/token
+            {{- end }}
             {{- if $b.archive.enabled }}
             - name: ARCHIVE_DATABASE_URL_FILE
               value: /var/run/secrets/discord-archive/database-url
@@ -408,6 +430,11 @@ spec:
               mountPath: /var/run/secrets/openrouter
               readOnly: true
             {{- end }}
+            {{- if $apps.enabled }}
+            - name: session-mesh-token
+              mountPath: /var/run/secrets/session-mesh
+              readOnly: true
+            {{- end }}
             {{- if $b.archive.enabled }}
             - name: archive
               mountPath: /var/run/secrets/discord-archive
@@ -480,6 +507,16 @@ spec:
             items:
               - key: {{ $or.secret.key }}
                 path: api-key
+        {{- end }}
+        {{- if $apps.enabled }}
+        # The ServiceAccount token that session-mesh reads as the zone bosun_bridge.
+        - name: session-mesh-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $apps.tokenAudience | default "session-mesh-service" | quote }}
+                  expirationSeconds: 3600
+                  path: token
         {{- end }}
         {{- if $b.archive.enabled }}
         - name: archive
@@ -604,6 +641,19 @@ spec:
         - ports:
             - port: "8888"
               protocol: TCP
+    {{- if $apps.enabled }}
+    # Live apps: the control API of session-mesh, and its Envoy to the apps.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $apps.sessionMeshNamespace | default "session-mesh" }}
+            app.kubernetes.io/name: session-mesh
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+            - port: "8080"
+              protocol: TCP
+    {{- end }}
     {{- if $b.archive.enabled }}
     - toEndpoints:
         - matchLabels:

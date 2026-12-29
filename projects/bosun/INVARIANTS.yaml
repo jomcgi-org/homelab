@@ -153,6 +153,21 @@ invariants:
   - projects/factory/discord/places.go
   test: //projects/factory/discord:discord_test
   state: live
+- id: HOME-2798-1
+  statement: Only an OpenRouter turn in a known place of a Discord server with `apps` in the policy gets the live app tools. The server, the audience and the actor name of an app come from the turn and its place, never from the model. An app of an open channel opens for the members of its server, and an app of a private channel for admins only. No update changes that audience. The bridge's token for session-mesh follows no redirect.
+  mechanism:
+  - projects/bosun/deploy/values.yaml
+  - projects/factory/discord/apps.go
+  - projects/factory/discord/openrouter_tools.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2798-2
+  statement: A turn lists, changes and deletes only live apps of its own server that were made in a channel that the turn can read. A turn in a private channel never changes an app that the whole server can open. Only the creator or Joe deletes an app. A server has at most 15 active apps, also when two calls create one at the same time.
+  mechanism:
+  - projects/factory/discord/apps.go
+  - projects/factory/discord/archive/apps.go
+  test: //projects/factory/discord:discord_test
+  state: live
 - id: HOME-2799-1
   statement: Each model request that the bridge sends to OpenRouter, web searches and research included, denies data collection by the model provider, whatever the policy says.
   mechanism:

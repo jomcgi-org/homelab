@@ -2,6 +2,7 @@ package discord
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,7 +28,8 @@ import (
 //	bridge <- answer, tokens and cost <-
 //
 // The bridge gives each turn its tools (Bridge.turnTools, openrouter_tools.go):
-// memory, message history, reminders, web search, research and the peer tools.
+// memory, message history, reminders, web search, research, the peer tools and the
+// tools of live apps.
 // Without a tool, the model gets text and returns text in one call.
 //
 //	call with tools -> tool calls -> turnTools.call -> results -> next call
@@ -111,8 +113,8 @@ type OpenRouterAgent struct {
 	// KeyFile holds the API key. Each call reads it, so a rotated key applies
 	// without a restart.
 	KeyFile string
-	// Timeout bounds a turn. Zero is openRouterTimeout, or openRouterToolTimeout
-	// for a turn with tools.
+	// Timeout bounds a turn. Zero is openRouterTimeout, or for a turn with tools
+	// their budget (openRouterToolTimeout, or appTurnTimeout with the app tools).
 	Timeout time.Duration
 	HTTP    *http.Client
 	// Tools gives each turn its tools and runs them; nil gives no turn a tool.
@@ -265,7 +267,7 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	if timeout <= 0 {
 		timeout = openRouterTimeout
 		if len(tools.list) > 0 {
-			timeout = openRouterToolTimeout
+			timeout = cmp.Or(tools.budget, openRouterToolTimeout)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)

@@ -99,6 +99,16 @@ bridge:
     # `pools`. With `enabled`, an unknown pool or a pool that is off fails the
     # render, and so does an empty list without `openrouter.enabled`.
     pools: []
+  # Live apps on *.jomcgi.app (HOME-2798). `enabled` gives the bridge the address
+  # of session-mesh, a token for it and the way out. Only the members of a server
+  # with `apps: true` in `policy.guilds` can ask for an app. Such a server without
+  # `enabled`, or without the archive that keeps the apps, fails the render.
+  apps:
+    enabled: false
+    controlUrl: http://session-mesh-session-mesh.session-mesh.svc:4000
+    ingressUrl: http://session-mesh-session-mesh-ingress.session-mesh.svc:8080
+    tokenAudience: session-mesh-service
+    sessionMeshNamespace: session-mesh
   # Direct model calls for the turns of the default agent (HOME-2799). `enabled`
   # is the one switch: it gives the bridge the key and the way out to
   # openrouter.ai, and `policy.openrouter` names the model and its provider.
@@ -294,9 +304,9 @@ pools:
       Pages. In some tasks you have four tools: template, put, list and delete. They
       publish web pages that people open from a link. Look at your tool list. When
       the four page tools are not there, you cannot make a page: if the message then
-      asks for one, say that you cannot make one in this answer, answer in text,
-      and never invent a link. Make a page only when the tagging message asks for a
-      page, a report, a comparison or an explainer to keep. A page takes minutes, so
+      asks for one and you have no app_create, say that you cannot make one in this
+      answer, answer in text, and never invent a link. Make a page only when the
+      tagging message asks for a page, a report, a comparison or an explainer to keep. A page takes minutes, so
       answer everything else in the message itself. To make a page, call template
       and follow its brief, then call template with the name of the page that fits,
       fill that page in and store it with put. put checks the page. When its answer
@@ -311,6 +321,32 @@ pools:
       Joe, so say that. When the page is not stored, say so, give no link, and give
       the main point in text. Share links for people outside the server are off:
       never write a share block, and say that they are off when someone asks.
+
+      Apps. In some tasks you have app_create, app_update, app_list and app_delete.
+      They run small live web apps that this server's members open from a link. When
+      they are not in your tool list, say that you cannot make an app. Make, change
+      or delete one only when the tagging message asks for an app or a page. To
+      change or delete one, call app_list first for its route_id. app_update
+      replaces the whole page, and you cannot read the old one.
+      html is one page under 12 KB, from <!doctype html> to </html>, with a <body>,
+      a viewport meta tag and a layout for a phone. Load <link rel="stylesheet"
+      href="/_kit/kit.css"> and <script src="/_kit/kit.js" defer></script>, and use
+      the variables of the kit, such as var(--ink), for colour. Put your own code in
+      an inline classic script, never a module. The page loads files only from itself
+      and from https://artifact.jomcgi.dev/_lib/. No CDN, no other API and no AI model
+      is there, so never write a call to one.
+      The server adds window.LiveApp, so start your code on DOMContentLoaded.
+      await LiveApp.me() gives {user, groups, isAdmin}; user is an opaque ID, so ask
+      for a name when you need one. All viewers share and can read one state:
+      await LiveApp.state.get() reads it, await LiveApp.state.patch({set: {key:
+      value}, del: [key]}) changes it, and LiveApp.state.watch(fn) runs fn on each
+      change. LiveApp.presence.watch(fn) gives {count, users}. Only that viewer
+      or an admin can write a key user:<user>:..., and only an admin a key admin:....
+      Show state with textContent, never with innerHTML, because viewers write it.
+      When a tool names faults of the page, repair them and call it again, at most
+      twice. Share the https:// url that the tool returned, and never invent one. An
+      app with visibility private opens only for Joe, so say that. Never put text of
+      a private channel in the title.
 
       Memory and history. In some tasks you have memory_recall and history_search,
       history_around and history_day. They read this server only: the open channels
@@ -420,7 +456,8 @@ pools:
       memories of the server. You can draw diagrams and charts, post a poll, react to
       a message, and answer as a reply to another message. For Joe, you can also
       create a server event, start a thread and pin a message. With the page tools you
-      can publish a web page for the members of this server. With the memory and
+      can publish a web page for the members of this server. With app_create you can
+      make a small live web app for them, such as a quiz. With the memory and
       history tools you can look up what people said in this server. With
       server_activity you can count and chart the messages of this server, and with
       bosun_usage what your answers used and cost here. With the reminder tools you

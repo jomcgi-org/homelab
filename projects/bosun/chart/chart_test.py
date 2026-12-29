@@ -1559,6 +1559,137 @@ def test_wrong_values_of_the_peer_tools_fail_the_render() -> None:
         assert message in res.stderr, res.stderr
 
 
+_NO_ARCHIVE = ("bridge.archive.enabled=false", "bridge.backfill.enabled=false")
+
+
+def _apps_wiring(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Each place where a render lets the bridge reach session-mesh for live apps."""
+    pod, env = _bridge(docs)
+    (container,) = pod["containers"]
+    egress = _one(docs, "CiliumNetworkPolicy", "discord-bridge")["spec"]["egress"]
+    names = ("CONTROL_URL", "INGRESS_URL", "TOKEN_FILE")
+    return {
+        "env": {
+            n: env[f"SESSION_MESH_{n}"] for n in names if f"SESSION_MESH_{n}" in env
+        },
+        "mounts": [
+            m for m in container["volumeMounts"] if m["name"] == "session-mesh-token"
+        ],
+        "volumes": [v for v in pod["volumes"] if v["name"] == "session-mesh-token"],
+        "egress": [
+            rule
+            for rule in egress
+            if "session-mesh" in yaml.safe_dump(rule.get("toEndpoints", []))
+        ],
+    }
+
+
+def test_the_live_apps_are_off_by_chart_default() -> None:
+    docs = _render()
+    assert _apps_wiring(docs) == {"env": {}, "mounts": [], "volumes": [], "egress": []}
+    assert not any(g.get("apps") for g in _policy(docs)["guilds"].values())
+
+
+# invariant: HOME-2798-1
+def test_the_deployed_bridge_reaches_session_mesh_for_live_apps() -> None:
+    docs = _render(use_deploy_values=True)
+    assert _apps_wiring(docs) == {
+        "env": {
+            "CONTROL_URL": "http://session-mesh-session-mesh.session-mesh.svc:4000",
+            "INGRESS_URL": "http://session-mesh-session-mesh-ingress.session-mesh.svc:8080",
+            "TOKEN_FILE": "/var/run/secrets/session-mesh/token",
+        },
+        "mounts": [
+            {
+                "name": "session-mesh-token",
+                "mountPath": "/var/run/secrets/session-mesh",
+                "readOnly": True,
+            }
+        ],
+        "volumes": [
+            {
+                "name": "session-mesh-token",
+                "projected": {
+                    "sources": [
+                        {
+                            "serviceAccountToken": {
+                                "audience": "session-mesh-service",
+                                "expirationSeconds": 3600,
+                                "path": "token",
+                            }
+                        }
+                    ]
+                },
+            }
+        ],
+        "egress": [
+            {
+                "toEndpoints": _peer(
+                    "session-mesh", "app.kubernetes.io/name", "session-mesh"
+                ),
+                "toPorts": [
+                    {
+                        "ports": [
+                            {"port": "4000", "protocol": "TCP"},
+                            {"port": "8080", "protocol": "TCP"},
+                        ]
+                    }
+                ],
+            }
+        ],
+    }
+    # Authentik binds the groups of these servers to session-mesh.
+    guilds = _policy(docs)["guilds"]
+    assert {
+        guild: settings.get("apps", False) for guild, settings in guilds.items()
+    } == {
+        "1501965852042330302": True,
+        "185442367703220224": True,
+        "1290668195249917964": True,
+        "1512814732392927463": True,
+        "1579434484175208529": False,
+    }
+
+
+def test_wrong_values_of_the_live_apps_fail_the_render() -> None:
+    for sets, message in (
+        (("bridge.apps.enabled=false",), "has apps, but the live apps are off"),
+        (_NO_ARCHIVE, "has apps, which need bridge.archive.enabled"),
+        (
+            (*_NO_ARCHIVE, "bridge.policy.guilds=null"),
+            "bridge.apps.enabled needs bridge.archive.enabled",
+        ),
+        (("bridge.apps.controlUrl=",), "bridge.apps.controlUrl is empty"),
+        (("bridge.apps.ingressUrl=",), "bridge.apps.ingressUrl is empty"),
+    ):
+        args = [arg for item in sets for arg in ("--set", item)]
+        res = _helm("--values", str(_DEPLOY_VALUES), *args)
+        assert res.returncode != 0, sets
+        assert message in res.stderr, res.stderr
+
+
+def test_the_prompt_explains_the_live_apps() -> None:
+    prompt = " ".join(_policy_pools(_render())["agent"]["systemPrompt"].split())
+    for phrase in (
+        "app_create, app_update, app_list and app_delete",
+        # A turn can lack these tools, as with the peer tools.
+        "When they are not in your tool list, say that you cannot make an app",
+        "only when the tagging message asks for an app or a page",
+        '<link rel="stylesheet" href="/_kit/kit.css">',
+        '<script src="/_kit/kit.js" defer></script>',
+        "https://artifact.jomcgi.dev/_lib/",
+        "No CDN, no other API and no AI model is there",
+        "LiveApp.me()",
+        "LiveApp.state.get()",
+        "LiveApp.state.patch(",
+        "LiveApp.state.watch(fn)",
+        "LiveApp.presence.watch(fn)",
+        "Share the https:// url that the tool returned, and never invent one",
+        "Show state with textContent, never with innerHTML",
+    ):
+        assert phrase in prompt, phrase
+
+
 def test_the_prompt_limits_the_peer_tools() -> None:
     prompt = " ".join(_policy_pools(_render())["agent"]["systemPrompt"].split())
     for phrase in (

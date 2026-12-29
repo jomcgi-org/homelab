@@ -47,6 +47,9 @@ type Guild struct {
 	// PeerInboxChannel is the one channel that the Bosun of a linked server may
 	// post in (HOME-2791); empty takes no posts.
 	PeerInboxChannel string `json:"peerInboxChannel,omitempty"`
+	// Apps lets the members ask Bosun for a live app (HOME-2798, apps.go). The
+	// server's group must also be bound to session-mesh in Authentik.
+	Apps bool `json:"apps,omitempty"`
 }
 
 // ingestedLive reports whether the ingestor stored the whole of day, a UTC
@@ -242,6 +245,9 @@ type Bridge struct {
 	// starts (research.go); nil gives a turn no such tool.
 	WebSearch  WebSearcher
 	Researcher Researcher
+	// Apps makes and changes the live apps of OpenRouter turns (apps.go); nil
+	// gives a turn no such tool.
+	Apps *Apps
 	// Failures keeps each failed turn's reason (failure.go); nil keeps
 	// none. TurnMetrics counts them; nil counts none.
 	Failures    FailureRecorder

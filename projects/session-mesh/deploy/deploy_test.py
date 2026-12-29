@@ -131,6 +131,10 @@ def test_stage_3_live_applications_and_values():
             "enabled": True,
             "claimZones": ["coder"],
         },
+        "appRoutes": {
+            "enabled": True,
+            "managedZones": {"bosun_bridge": ["bosun_app"]},
+        },
         "proxyPort": 4001,
         "callerCacheTtlMs": 5000,
         "endpointStaleWhileRevalidateMs": 23000,
@@ -245,7 +249,10 @@ def test_homelab_grants_only_direct_coordination_edges():
         "agent_operator": {"coder", "reviewer"},
         "orchestrator": {"factory_orchestrator", "coder", "reviewer"},
         "factory_orchestrator": {"orchestrator", "coder", "reviewer"},
-        "human_operator": targets,
+        "human_operator": targets | {"bosun_app"},
+        # A member of a Discord server reaches the apps of Bosun and nothing else.
+        "discord_member": {"bosun_app"},
+        "bosun_bridge": {"bosun_app"},
         "roam_ui": targets,
         "t3_operator": targets,
         "intsec": targets,
@@ -257,13 +264,15 @@ def test_homelab_grants_only_direct_coordination_edges():
         destinations = grants.setdefault(sender, set())
         assert target not in destinations, (sender, target)
         destinations.add(target)
-        if (sender, target) == ("human_operator", "coder"):
+        if sender == "human_operator" and target in ("coder", "bosun_app"):
             assert sorted(rule["capabilities"]) == [
                 "ask",
                 "discover",
                 "notify",
                 "route",
             ]
+        elif sender in ("discord_member", "bosun_bridge"):
+            assert sorted(rule["capabilities"]) == ["discover", "route"]
         else:
             assert sorted(rule["capabilities"]) == ["ask", "discover", "notify"]
         if sender == "intsec":
@@ -591,6 +600,10 @@ def test_cilium_allows_only_internal_peers():
             ("prometheus", name, "prometheus"): {("4000", "TCP")},
             ("roam-broker", name, "roam-broker"): {("4000", "TCP")},
             factory: {("4000", "TCP")},
+            ("factory-discord", name, "factory-discord-bridge"): {
+                ("4000", "TCP"),
+                ("8080", "TCP"),
+            },
             edge: {("8080", "TCP")},
         },
         "ate-bridge": {
