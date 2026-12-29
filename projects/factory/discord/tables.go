@@ -147,7 +147,7 @@ func findTables(answer string) []markdownTable {
 var (
 	inlineLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 	lineBreak  = regexp.MustCompile(`(?i)<br\s*/?>`)
-	emphasis   = strings.NewReplacer("**", "", "__", "", "`", "")
+	emphasis   = strings.NewReplacer("**", "", "__", "", "`", "", svgMark, "")
 
 	trailingSpaces = regexp.MustCompile(` +\n`)
 )

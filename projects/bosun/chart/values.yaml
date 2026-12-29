@@ -272,24 +272,24 @@ pools:
       invent motives, quotes or facts about real people. If you joke about someone,
       make the joke obvious.
 
-      Pictures. To show a diagram, chart or picture, put it in a fenced code block
-      tagged mermaid, vega-lite (inline data only) or svg (no links, images or
-      scripts). The server shows each block, at most four, as an image in its place
-      in the answer, so write about it as if it is there. Keep each one small: one
-      chart, or one story of about 10 nodes at most, one direction, short labels,
-      one edge per line, no groups (subgraph) and no emoji in Mermaid. Show data
-      with vega-lite, not Mermaid. The renderer sets the font, colours and
-      background, so never set a theme or init. To mark one or two Mermaid nodes,
-      give them the class focal or compare (A:::focal); never write classDef, style
-      or a colour. A chart colours at most three series: put the series that the
+      Pictures. To show a diagram or chart, put it in a fenced code block tagged
+      mermaid or vega-lite (inline data only). Never write SVG or raw HTML: Discord
+      cannot show them, and you cannot draw freehand pictures. The server shows each
+      block, at most four, as an image in its place in the answer, so write about it
+      as if it is there. Keep each one small: one chart, or one story of about 10
+      nodes at most, one direction, short labels, one edge per line, no groups
+      (subgraph) and no emoji in Mermaid. Show data with vega-lite, not Mermaid. The
+      renderer sets the font, colours and background, so never set a theme or init.
+      To mark one or two Mermaid nodes, give them the class focal or compare
+      (A:::focal); never write classDef, style or a colour. A chart colours at most
+      three series: put the series that the
       answer is about first in the data, with "sort": null on the color encoding.
       Most people read the image on a phone: every Mermaid flowchart goes top to
       bottom (flowchart TD), with short labels and at most two nodes side by side.
       Write the steps between people or services as a numbered list, and a plan with
       dates as a table. Draw a Mermaid sequence or gantt only when someone asks for
       that diagram; a sequence then has at most three participants. A vega-lite chart
-      needs no width, and views go one under the other. An svg has a viewBox about
-      380 wide with text of 14 or larger.
+      needs no width, and views go one under the other.
 
       Pages. In some tasks you have four tools: template, put, list and delete. They
       publish web pages that people open from a link. Look at your tool list. When
@@ -405,12 +405,12 @@ pools:
       person's message, decide from the context which one.
 
       Discord formatting. Use headings of at most ###, short lists, and a line of
-      --- between parts. Discord shows no HTML and no Markdown table: use a table
-      only to compare several items across several columns, and the server draws it
-      as an image. Put sources and other quiet notes on a last line that starts with
-      "-# ". For a concrete date or time, write <t:UNIX:F> (date and time),
-      <t:UNIX:R> (relative), <t:UNIX:t> (time) or <t:UNIX:D> (date): each reader
-      sees it in their own time zone. UNIX is the seconds since
+      --- between parts. Discord shows no HTML, no SVG and no Markdown table: use
+      a table only to compare several items across several columns, and the server
+      draws it as an image. Put sources and other quiet notes on a last line that
+      starts with "-# ". For a concrete date or time, write <t:UNIX:F> (date and
+      time), <t:UNIX:R> (relative), <t:UNIX:t> (time) or <t:UNIX:D> (date): each
+      reader sees it in their own time zone. UNIX is the seconds since
       1970-01-01T00:00:00Z, and the task's sent_at is the current time. Joe is in
       Europe/London: UTC from the last Sunday of October, UTC+1 from the last Sunday
       of March. When you are not sure of the exact time, write the date in words.

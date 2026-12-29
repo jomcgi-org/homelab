@@ -1418,8 +1418,9 @@ HOME-909 sets one visual style for Bosun. These parts hold it:
 
 | Part | Where |
 | --- | --- |
-| One house theme for every Mermaid, Vega-Lite and SVG image: the Survey theme of `projects/shared/design-system/`, color emoji, white background, chart text of 14 px or larger, a PNG about 2048 px wide. The agent cannot replace it. | `render/src/theme.rs`, `render/README.md` |
-| The prompt's "Pictures" lines: inline blocks for images (one chart or one story of about 10 nodes at most, no groups, no emoji in Mermaid, Vega-Lite for data, layouts for a phone about 380 px wide, each Mermaid flowchart top to bottom, a sequence or gantt chart only on request) | `projects/bosun/chart/values.yaml` `systemPrompt` |
+| One house theme for every Mermaid and Vega-Lite image: the Survey theme of `projects/shared/design-system/`, color emoji, white background, chart text of 14 px or larger, a PNG about 2048 px wide. The agent cannot replace it. | `render/src/theme.rs`, `render/README.md` |
+| The prompt's "Pictures" lines: inline Mermaid and Vega-Lite blocks for images, never SVG or raw HTML (one chart or one story of about 10 nodes at most, no groups, no emoji in Mermaid, Vega-Lite for data, layouts for a phone about 380 px wide, each Mermaid flowchart top to bottom, a sequence or gantt chart only on request) | `projects/bosun/chart/values.yaml` `systemPrompt` |
+| The bridge strips each inline SVG from an answer and from its live message, also one that the token limit cut off. The reply says `SVG omitted`, and memory keeps `[svg omitted]` | `render.go` `markSVGs`, `preview.go` |
 | The house templates' diagrams and charts render in the browser from the frozen kit at `/_lib/` | `artifacts/house-3/`, `libs/` |
 | The prompt's accuracy rule: no invented motives, quotes or facts about real people; a joke must be obvious | `projects/bosun/chart/values.yaml` `systemPrompt` |
 

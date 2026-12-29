@@ -190,7 +190,7 @@ type Bridge struct {
 	Operator OperatorAgent
 	Channels ChannelReader
 	History  ThreadHistory
-	// Render draws the diagram, chart and SVG blocks of an answer as
+	// Render draws the diagram and chart blocks and the tables of an answer as
 	// images; nil sends every answer as text.
 	Render Renderer
 	// Servers runs the turns of each server in Config.ServerAgents on its

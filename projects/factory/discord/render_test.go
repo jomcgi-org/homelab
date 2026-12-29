@@ -25,25 +25,25 @@ func (f *fakeRenderer) Render(_ context.Context, kind string, spec []byte) ([]by
 
 func TestVisualsRendersBlocksAndKeepsRefusedOnesAsText(t *testing.T) {
 	r := &fakeRenderer{}
-	answer := "Here:\n```mermaid\nflowchart LR\nA-->B\n```\nand\n```svg\n<svg/>\n```\n" +
+	answer := "Here:\n```mermaid\nflowchart LR\nA-->B\n```\nand\n```mermaid\nflowchart TD\n```\n" +
 		"```vega-lite\n{\"bad\":1}\n```\nend"
 	text, memo, files := Visuals(context.Background(), r, answer)
 	if len(files) != 2 || string(files[0].Data) != "png:mermaid" || files[1].Name != "image-2.png" {
 		t.Fatalf("files = %+v", files)
 	}
-	if strings.Contains(text, "flowchart") || strings.Contains(text, "<svg") || !strings.Contains(text, "{\"bad\":1}") {
+	if strings.Contains(text, "flowchart") || !strings.Contains(text, "{\"bad\":1}") {
 		t.Errorf("text = %q", text)
 	}
-	if !strings.Contains(memo, "[image 1: mermaid]") || !strings.Contains(memo, "[image 2: svg]") || strings.Contains(memo, "flowchart") {
+	if !strings.Contains(memo, "[image 1: mermaid]") || !strings.Contains(memo, "[image 2: mermaid]") || strings.Contains(memo, "flowchart") {
 		t.Errorf("memo = %q", memo)
 	}
-	if strings.Join(r.kinds, ",") != "mermaid,svg,vega-lite" {
+	if strings.Join(r.kinds, ",") != "mermaid,mermaid,vega-lite" {
 		t.Errorf("routes = %v", r.kinds)
 	}
 }
 
 func TestVisualsStopsAtTheImageLimitAndWithoutARenderer(t *testing.T) {
-	answer := strings.Repeat("```svg\n<svg/>\n```\n", maxImages+1)
+	answer := strings.Repeat("```mermaid\nflowchart TD\n```\n", maxImages+1)
 	_, _, files := Visuals(context.Background(), &fakeRenderer{}, answer)
 	if len(files) != maxImages {
 		t.Errorf("rendered %d images, want %d", len(files), maxImages)
@@ -55,7 +55,7 @@ func TestVisualsStopsAtTheImageLimitAndWithoutARenderer(t *testing.T) {
 
 func TestWithImagesPlacesImagesWhereTheyWereDrawn(t *testing.T) {
 	r := &fakeRenderer{}
-	answer := "Polished:\n```svg\n<svg/>\n```\n\nWant a storm version?\n```svg\n<svg/>\n```\n```svg\n<svg/>\n```"
+	answer := "Polished:\n```mermaid\nflowchart TD\n```\n\nWant a storm version?\n```mermaid\nflowchart TD\n```\n```mermaid\nflowchart TD\n```"
 	text, _, files := Visuals(context.Background(), r, answer)
 	got := WithImages(NewReply(text, "9"), text, files).Components
 	if len(got) != 4 || got[0].Content != "Polished:" || len(got[1].Items) != 1 ||
@@ -146,14 +146,87 @@ func TestHTTPRendererAcceptsOnlyAPNG(t *testing.T) {
 }
 
 func TestATurnRepliesWithImagesAndStoresTheirNames(t *testing.T) {
-	agent := &fakeAgent{answer: "A pelican:\n```svg\n<svg/>\n```"}
+	agent := &fakeAgent{answer: "A pelican:\n```mermaid\nflowchart TD\n```"}
 	b, mem, rep := newBridge(agent)
 	b.Render = &fakeRenderer{}
 	b.Turn(context.Background(), tagged("1", "draw a pelican"))
 	if len(rep.sent) != 1 || len(rep.sent[0].Files) != 1 || rep.sent[0].Components[0].Content != "A pelican:" {
 		t.Fatalf("sent = %+v", rep.sent)
 	}
-	if len(mem.retained) != 1 || !strings.Contains(mem.retained[0], "A pelican:\n  [image 1: svg]") || strings.Contains(mem.retained[0], "<svg") {
+	if len(mem.retained) != 1 || !strings.Contains(mem.retained[0], "A pelican:\n  [image 1: mermaid]") || strings.Contains(mem.retained[0], "flowchart") {
 		t.Errorf("retained = %v", mem.retained)
+	}
+}
+
+func TestVisualsStripsInlineSVGs(t *testing.T) {
+	const (
+		open = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 570" width="400" height="570">`
+		cut  = open + "\n<rect width=\"400\" hei"
+		svg  = open + "\n\n<rect/>\n</svg>"
+		note = "\n\n" + svgNote
+	)
+	for _, c := range []struct{ name, answer, text, memo string }{
+		{"closed block", "Here:\n\n```svg\n" + svg + "\n```\n\nend", "Here:\n\nend" + note, "Here:\n\n[svg omitted]\n\nend"},
+		{"cut-off block", "Here:\n```svg\n" + cut, "Here:" + note, "Here:\n[svg omitted]"},
+		{"upper case and more marks", "a\n````SVG title\n```\n" + svg + "\n````\nb", "a\n\nb" + note, "a\n[svg omitted]\nb"},
+		{"tildes", "a\n~~~svg\n" + svg + "\n~~~\nb", "a\n\nb" + note, "a\n[svg omitted]\nb"},
+		{"xml", "a\n```xml\n<?xml version=\"1.0\"?>\n" + svg + "\n```\nb", "a\n\nb" + note, "a\n[svg omitted]\nb"},
+		{"html cut off", "a\n```html\n" + cut, "a" + note, "a\n[svg omitted]"},
+		{"no tag", "a\n```\n<SVG/>\n```\nb", "a\n\nb" + note, "a\n[svg omitted]\nb"},
+		{"no tag same-line close", "a\n```\n" + open + "</svg>```\nb", "a\n\nb" + note, "a\n[svg omitted]\nb"},
+		{"no tag cut off", "a\n```\n" + cut, "a" + note, "a\n[svg omitted]"},
+		{"fence after text", "Here: ```svg\n" + svg + "```\nend", "Here:\nend" + note, "Here: [svg omitted]\nend"},
+		{"quoted fence", "> ```svg\n> " + open + "</svg>\n> ```\nend", ">\nend" + note, "> [svg omitted]\nend"},
+		{"bare", "a\n" + svg + "\nb", "a\n\nb" + note, "a\n[svg omitted]\nb"},
+		{"bare in a sentence", "a " + svg + " b", "a b" + note, "a [svg omitted] b"},
+		{"bare in a code span", "a `" + open + "</svg>` b", "a b" + note, "a [svg omitted] b"},
+		{"bare nested", "a\n<svg><svg x=\"1\"></svg><g/></svg>\nb", "a\n\nb" + note, "a\n[svg omitted]\nb"},
+		{"bare cut off", "a\n" + cut, "a" + note, "a\n[svg omitted]"},
+		{"bare cut off in its tag", "a\n<svg width=\"40", "a" + note, "a\n[svg omitted]"},
+		{"bare with no attributes cut off", "a\n<svg>\n<rect/>", "a" + note, "a\n[svg omitted]"},
+		{"bare before code", "a\n" + cut + "\n```go\nx\n```", "a\n\n```go\nx\n```" + note, "a\n[svg omitted]\n```go\nx\n```"},
+		{"prose before a drawing", "No <svg> tags.\n" + svg, "No <svg> tags." + note, "No <svg> tags.\n[svg omitted]"},
+		{"two", "a\n```svg\n<svg/>\n```\n\n" + svg + "\n\n  b", "a\n\n  b" + note, "a\n[svg omitted]\n\n[svg omitted]\n\n  b"},
+		{"only an SVG", "```svg\n" + cut, svgOnly, "[svg omitted]"},
+	} {
+		// The nil renderer strips the same.
+		for _, r := range []Renderer{nil, &fakeRenderer{}} {
+			text, memo, files := Visuals(context.Background(), r, c.answer)
+			if text != c.text || memo != c.memo || files != nil {
+				t.Errorf("%s:\ntext %q\nwant %q\nmemo %q\nwant %q\nfiles %v", c.name, text, c.text, memo, c.memo, files)
+			}
+			if f, ok := r.(*fakeRenderer); ok && len(f.kinds) != 0 {
+				t.Errorf("%s: the renderer got %v", c.name, f.kinds)
+			}
+		}
+	}
+}
+
+func TestVisualsKeepsTextThatOnlyNamesSVG(t *testing.T) {
+	for _, answer := range []string{
+		"Discord shows no `<svg>` tags, and `</svg>` ends one. Use <b>.",
+		"Discord shows no <svg> tags or <b> tags.",
+		"The <svg element.",
+		"```xml\n<note>\n\n\n\n<svg/></note>\n```",
+		"```html\n<p>hi</p>\n```",
+		"```html\n<div><svg viewBox=\"0 0 1 1\">",
+		"```go\ns := \"<svg xmlns=\"\n```\nsvg",
+	} {
+		if text, memo, files := Visuals(context.Background(), &fakeRenderer{}, answer); text != answer || memo != answer || files != nil {
+			t.Errorf("answer %q\ntext %q\nmemo %q", answer, text, memo)
+		}
+	}
+}
+
+func TestVisualsDrawsBlocksBesideAStrippedSVG(t *testing.T) {
+	answer := "```svg\n<svg/>\n```\n```mermaid\nflowchart TD\n```"
+	text, memo, files := Visuals(context.Background(), &fakeRenderer{}, answer)
+	if text != imageMark+"\n\n"+svgNote || memo != "[svg omitted]\n[image 1: mermaid]" || len(files) != 1 {
+		t.Errorf("text %q, memo %q, files %v", text, memo, files)
+	}
+	r := &tableRenderer{}
+	_, memo, _ = Visuals(context.Background(), r, "| a |\n|---|\n| <svg x=\"1\"></svg>b |\n")
+	if len(r.specs) != 1 || !strings.Contains(string(r.specs[0]), `[["b"]]`) || !strings.Contains(memo, "[svg omitted]b") {
+		t.Errorf("specs %s, memo %q", r.specs, memo)
 	}
 }

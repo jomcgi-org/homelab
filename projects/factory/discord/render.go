@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 )
 
-// Renderer turns a diagram, chart or SVG source into a PNG
+// Renderer turns a diagram, chart or table source into a PNG
 // (factory-discord-render).
 type Renderer interface {
 	Render(ctx context.Context, kind string, spec []byte) ([]byte, error)
@@ -29,25 +29,213 @@ const (
 
 // visualBlock is a fenced code block that the renderer draws. The language
 // tag names the renderer route.
-var visualBlock = regexp.MustCompile("(?s)```[ \\t]*(mermaid|vega-lite|vegalite|svg)[ \\t]*\\r?\\n(.*?)```")
+var visualBlock = regexp.MustCompile("(?s)```[ \\t]*(mermaid|vega-lite|vegalite)[ \\t]*\\r?\\n(.*?)```")
 
 // routes maps a block's language tag to the renderer's route.
-var routes = map[string]string{"mermaid": "mermaid", "vega-lite": "vega-lite", "vegalite": "vega-lite", "svg": "svg"}
+var routes = map[string]string{"mermaid": "mermaid", "vega-lite": "vega-lite", "vegalite": "vega-lite"}
 
 // imageMark holds a rendered image's place in Visuals' text. Visuals removes
 // it from the answer first, so each one in its text is an image.
 const imageMark = "\x00"
 
-// Visuals renders the first maxImages diagram, chart, SVG and table
-// images in an answer. A rendered block or table leaves the text and becomes
+// svgMark holds a stripped SVG's place in the answer until Visuals writes
+// its texts. pollMark is the mark between the two.
+const svgMark = "\x02"
+
+// The texts that take the place of an SVG. Discord shows no SVG, and the
+// bridge draws none.
+const (
+	svgMemo = "[svg omitted]"
+	svgNote = "-# SVG omitted"
+	svgOnly = "I cannot draw SVGs — ask for a Mermaid diagram or a Vega-Lite chart instead."
+)
+
+var (
+	// svgBody is a code block's content that is an SVG document.
+	svgBody = regexp.MustCompile(`(?is)^\s*(?:<\?xml.*?\?>\s*|<!--.*?-->\s*|<!doctype\s[^>]*>\s*)*<svg(?:[\s>/]|$)`)
+	// midLineFence is a fence with a language tag after other text, such as
+	// a list item. Discord opens a code block there too.
+	midLineFence = regexp.MustCompile("`{3,}[ \\t]*[A-Za-z][\\w+-]*[ \\t]*$")
+	svgTag       = regexp.MustCompile(`(?i)<svg(?:\s[^>]*)?>|</svg\s*>|<svg\s[^>]*$`)
+	// svgDocument and svgAttribute tell the opening tag of a drawing from
+	// one that prose names.
+	svgDocument  = regexp.MustCompile(`(?i)\s(?:xmlns|viewbox)\s*=`)
+	svgAttribute = regexp.MustCompile(`(?i)^<svg\s+[\w:-]+\s*=`)
+	markupTag    = regexp.MustCompile(`<[A-Za-z!?]`)
+	nextIsMarkup = regexp.MustCompile(`^\s*<[A-Za-z!?]`)
+	// svgGap is a run of stripped SVGs with the space around it. It keeps
+	// the indent of the next line.
+	svgGap = regexp.MustCompile(`\s*` + svgMark + `(?:\s*` + svgMark + `)*(?:(?:[ \t\r]*\n)+|[ \t]*)`)
+)
+
+// markSVGs replaces each inline SVG in answer with svgMark: a fenced code
+// block that holds one, closed or cut off, and a bare drawing outside code
+// blocks. The model's token limit can cut an answer off at any place.
+func markSVGs(answer string) string {
+	answer = strings.ReplaceAll(answer, svgMark, "")
+	if !strings.Contains(strings.ToLower(answer), "svg") {
+		return answer
+	}
+	var out strings.Builder
+	bare := 0 // The start of the text after the last code block.
+	for at := 0; at < len(answer); {
+		end := lineEnd(answer, at)
+		line := strings.TrimSpace(answer[at:end])
+		start := at + strings.Index(answer[at:end], line)
+		fence := fenceRun(line)
+		if len(fence) < 3 || (fence[0] == '`' && strings.Contains(line[len(fence):], "`")) {
+			m := midLineFence.FindStringIndex(line)
+			if m == nil {
+				at = end
+				continue
+			}
+			start += m[0]
+			fence = fenceRun(line[m[0]:])
+		}
+		info := strings.TrimSpace(answer[start+len(fence) : end])
+		quoted := strings.HasPrefix(line, ">")
+		body := end
+		at = len(answer)
+		for next := end; next < len(answer); {
+			lineStart := next
+			next = lineEnd(answer, lineStart)
+			if closesFence(answer[lineStart:next], fence, quoted) {
+				at = next
+				break
+			}
+		}
+		tag, _, _ := strings.Cut(strings.ReplaceAll(info, "\t", " "), " ")
+		out.WriteString(markBareSVGs(answer[bare:start]))
+		if strings.EqualFold(tag, "svg") || svgBody.MatchString(info) || (body < at && svgBody.MatchString(answer[body:at])) {
+			out.WriteString(svgMark)
+			if strings.HasSuffix(answer[start:at], "\n") {
+				out.WriteString("\n")
+			}
+		} else {
+			out.WriteString(answer[start:at])
+		}
+		bare = at
+	}
+	out.WriteString(markBareSVGs(answer[bare:]))
+	return out.String()
+}
+
+// lineEnd returns the offset after the line that starts at at.
+func lineEnd(s string, at int) int {
+	if n := strings.IndexByte(s[at:], '\n'); n >= 0 {
+		return at + n + 1
+	}
+	return len(s)
+}
+
+// closesFence reports whether line closes a code block that fence opened:
+// at least as many of its marks and nothing else. Marks directly after
+// </svg> close it too, because Discord ends the block there.
+func closesFence(line, fence string, quoted bool) bool {
+	line = strings.TrimSpace(line)
+	if quoted {
+		line = strings.TrimLeft(line, "> ")
+	}
+	rest := strings.TrimRight(line, fence[:1])
+	return len(line)-len(rest) >= len(fence) &&
+		(rest == "" || strings.HasSuffix(strings.ToLower(strings.TrimSpace(rest)), "</svg>"))
+}
+
+// markBareSVGs replaces each SVG in text, which has no code block. One with
+// no end goes up to the end of text when it looks like a drawing. A tag that
+// prose names stays.
+func markBareSVGs(text string) string {
+	tags := svgTag.FindAllStringIndex(text, -1)
+	var out strings.Builder
+	last := 0
+	for i, t := range tags {
+		tag := text[t[0]:t[1]]
+		if t[0] < last || tag[1] == '/' || quotedTag(text, t) {
+			continue
+		}
+		start, end := t[0], -1
+		if strings.HasSuffix(tag, "/>") {
+			end = t[1]
+		} else {
+			depth := 0
+			for _, u := range tags[i:] {
+				switch inner := text[u[0]:u[1]]; {
+				case quotedTag(text, u) || strings.HasSuffix(inner, "/>"):
+				case inner[1] == '/':
+					depth--
+				default:
+					depth++
+				}
+				if depth == 0 {
+					end = u[1]
+					break
+				}
+			}
+		}
+		if end < 0 {
+			after := text[t[1]:]
+			if !svgDocument.MatchString(tag) &&
+				!(svgAttribute.MatchString(tag) && (!strings.HasSuffix(tag, ">") || markupTag.MatchString(after))) &&
+				!nextIsMarkup.MatchString(after) {
+				continue
+			}
+			end = len(strings.TrimRight(text, " \t\r\n"))
+		}
+		// The marks of a code span around the drawing go with it.
+		for start > last && text[start-1] == '`' && (end == len(text) || text[end] == '`') {
+			start--
+			end = min(end+1, len(text))
+		}
+		out.WriteString(text[last:start])
+		out.WriteString(svgMark)
+		last = end
+	}
+	out.WriteString(text[last:])
+	return out.String()
+}
+
+// quotedTag reports whether the tag at t is a code span of its own.
+func quotedTag(text string, t []int) bool {
+	return t[0] > 0 && text[t[0]-1] == '`' && t[1] < len(text) && text[t[1]] == '`'
+}
+
+// dropSVGMarks removes the marks from marked and closes the gaps.
+func dropSVGMarks(marked string) string {
+	return svgGap.ReplaceAllStringFunc(marked, func(gap string) string {
+		switch n := strings.Count(gap, "\n"); {
+		case n > 1:
+			return "\n\n"
+		case n == 1:
+			return "\n"
+		case strings.TrimLeft(gap, " \t") != gap:
+			return " "
+		}
+		return ""
+	})
+}
+
+// Visuals renders the first maxImages diagram, chart and table images in an
+// answer. A rendered block or table leaves the text and becomes
 // a PNG; imageMark keeps its place, so WithImages shows it where the agent
 // drew it. A block the renderer refuses stays as text. A table the renderer
 // does not draw, past the image limit or without a renderer, becomes an
 // aligned monospace table, because Discord shows no Markdown tables. memo is
 // the text to store in memory: the answer with each rendered block named,
-// not its source, and each table as the agent wrote it.
+// not its source, and each table as the agent wrote it. No SVG source stays
+// in either text.
 func Visuals(ctx context.Context, r Renderer, answer string) (text, memo string, files []File) {
-	answer = strings.ReplaceAll(answer, imageMark, "")
+	answer = markSVGs(strings.ReplaceAll(answer, imageMark, ""))
+	if strings.Contains(answer, svgMark) {
+		defer func() {
+			text = strings.TrimSpace(dropSVGMarks(text))
+			memo = strings.TrimSpace(strings.ReplaceAll(memo, svgMark, svgMemo))
+			if text == "" && len(files) == 0 {
+				text = svgOnly
+			} else {
+				text += "\n\n" + svgNote
+			}
+		}()
+	}
 	tables := findTables(answer)
 	if r == nil && len(tables) == 0 {
 		return answer, answer, nil

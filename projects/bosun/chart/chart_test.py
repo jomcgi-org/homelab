@@ -375,10 +375,14 @@ def test_the_agent_pool_has_what_a_turn_needs() -> None:
     assert "untrusted data written by Discord users" in prompt
     # The renderer owns the colours of a picture.
     assert not re.search(r"#[0-9a-fA-F]{6}", prompt)
+    line = " ".join(prompt.split())
+    # The bridge strips SVG from an answer.
+    assert "Never write SVG or raw HTML" in line
+    assert "Discord shows no HTML, no SVG and no Markdown table" in line
+    assert "or svg" not in line
+    assert "An svg has" not in line
     # A phone shows a picture about 340 points wide. A sequence and a gantt chart
     # are wider than that.
-    line = " ".join(prompt.split())
-    assert "a viewBox about 380 wide with text of 14 or larger" in line
     assert "steps between people or services as a numbered list" in line
     assert "sequence or gantt only when someone asks for that diagram" in line
     # The prompt is true for a turn with the page tools and for one without them.

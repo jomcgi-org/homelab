@@ -26,6 +26,14 @@ func TestPreviewTextHidesBlocksTheBridgeActsOn(t *testing.T) {
 		"Hi\n``":                                                      "Hi",
 		"Inline `x` and ```y``` stay.":                                "Inline `x` and ```y``` stay.",
 		"```explore\n{\"question\":\"why\"}\n```":                     "",
+		"See:\n```svg\n<svg viewBox=\"0 0 9 9\"></svg>\n```\nok":      "See:\n\nok",
+		"See:\n```svg\n<svg viewBox=\"0 0 9 9\">\n<rect":              "See:",
+		"See:\n~~~SVG\n<svg><rect":                                    "See:",
+		"See:\n<svg viewBox=\"0 0 9 9\"><g/></svg>\nok":               "See:\n\nok",
+		"See:\n<svg viewBox=\"0 0 9 9\"><g/>":                         "See:",
+		"See:\n<svg wid":                                              "See:",
+		"See:\n<sv":                                                   "See:",
+		"Discord shows no `<svg>` tags.":                              "Discord shows no `<svg>` tags.",
 		"Done.\n```event\n{\"name\":\"Walk\"}\n```\n```share\n{\"x\"": "Done.",
 	} {
 		if got := PreviewText(in); got != want {
