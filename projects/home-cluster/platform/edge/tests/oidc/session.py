@@ -7,22 +7,15 @@ from http.client import HTTPConnection
 import os
 from http.cookies import SimpleCookie
 import json
+from pathlib import Path
 import subprocess
+import sys
 import time
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
+from urllib.request import urlopen
 
 
-def session(
-    host,
-    subject,
-    expected=200,
-    path="/",
-    cookies=None,
-    id_cookie="factory-edge-id-token",
-    authorization=None,
-):
-    cookies = SimpleCookie() if cookies is None else cookies
-
+def begin_sign_in(host, subject, path, cookies):
     def get(path, extra_headers=None):
         conn = HTTPConnection("localhost", 18080, timeout=10)
         headers = {
@@ -62,9 +55,22 @@ def session(
     query = parse_qs(auth.query)
     callback = urlsplit(query["redirect_uri"][0])
     assert callback.hostname == host
-    status, _, _ = get(
-        callback.path + "?" + urlencode({"code": subject, "state": query["state"][0]})
-    )
+    params = urlencode({"code": subject, "state": query["state"][0]})
+    return get, callback.path + "?" + params
+
+
+def session(
+    host,
+    subject,
+    expected=200,
+    path="/",
+    cookies=None,
+    id_cookie="factory-edge-id-token",
+    authorization=None,
+):
+    cookies = SimpleCookie() if cookies is None else cookies
+    get, callback = begin_sign_in(host, subject, path, cookies)
+    status, _, _ = get(callback)
     assert status == 302 and cookies[id_cookie].value
     status, _, body = get(path)
     if subject == "applicant" or expected == 403:
@@ -78,6 +84,72 @@ def session(
     return get
 
 
+def token_responses(code_class):
+    # Envoy first exports a class when it receives a response in that class.
+    cluster = 'envoy_cluster_name="securitypolicy/edge/edge-authentik-oidc/oidc/'
+    with urlopen("http://127.0.0.1:19001/stats/prometheus", timeout=10) as response:
+        return sum(
+            float(line.rsplit("}", 1)[1].split()[0])
+            for line in response.read().decode().splitlines()
+            if line.startswith("envoy_cluster_upstream_rq_xx{")
+            and cluster in line
+            and f'envoy_response_code_class="{code_class}"' in line
+        )
+
+
+def expect_token_response(code_class, before):
+    deadline = time.monotonic() + 10
+    while (after := token_responses(code_class)) <= before:
+        if time.monotonic() >= deadline:
+            raise AssertionError(("no new token response", code_class, before, after))
+        time.sleep(1)
+    print(f"edge-authentik-oidc token {code_class}xx", before, after)
+
+
+def check_client_secret(secret):
+    # The chart starts with a nonempty placeholder. The policy is valid, but
+    # the issuer must refuse the token request and Envoy must count the 4xx.
+    host = "factory.jomcgi.dev"
+    cookies = SimpleCookie()
+    get, callback = begin_sign_in(host, "operator", "/", cookies)
+    before = token_responses(4)
+    status, _, _ = get(callback)
+    assert status == 401 and "factory-edge-id-token" not in cookies, status
+    expect_token_response(4, before)
+
+    # Stand in for authentik-secret-copy in this disposable cluster. Start a
+    # new sign-in for each attempt while the proxy picks up the new value.
+    before = token_responses(2)
+    subprocess.run(
+        [
+            "kubectl",
+            "--context",
+            "kind-edge-oidc",
+            "-n",
+            "edge",
+            "patch",
+            "secret",
+            "edge-oidc-client",
+            "--type=merge",
+            "--patch-file=/dev/stdin",
+        ],
+        input=json.dumps({"stringData": {"client-secret": secret}}),
+        text=True,
+        check=True,
+    )
+    deadline = time.monotonic() + 60
+    while True:
+        cookies = SimpleCookie()
+        get, callback = begin_sign_in(host, "operator", "/", cookies)
+        status, _, _ = get(callback)
+        if status != 401 or time.monotonic() >= deadline:
+            break
+        time.sleep(1)
+    assert status == 302 and cookies["factory-edge-id-token"].value, status
+    expect_token_response(2, before)
+
+
+check_client_secret(Path(sys.argv[1]).read_text().strip())
 for hostname in [
     "factory.jomcgi.dev",
     "factory-argocd.jomcgi.dev",

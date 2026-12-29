@@ -3,31 +3,67 @@ rule_files: [edge-sign-in.yml]
 evaluation_interval: 30s
 tests:
   # A restart of Authentik takes a few minutes.
-  - name: failed key reads for five minutes do not alert
+  - name: four minutes of failed key reads during a restart do not alert
+    interval: 30s
+    input_series:
+      - series: 'envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy",pod="edge-a"}'
+        values: "0x20 30+30x7 240x61"
+    promql_expr_test:
+      - expr: 'count_over_time(ALERTS{alertstate="firing"}[1h])'
+        eval_time: 45m
+        exp_samples: []
+  - name: failed key reads alert five minutes after the first increase
     interval: 30s
     input_series:
       - series: 'envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy",pod="edge-a"}'
         values: "0x20 30+30x9 300x60"
     promql_expr_test:
-      - expr: 'count_over_time(ALERTS{alertstate="firing"}[1h])'
-        eval_time: 45m
-        exp_samples: []
-  - name: failed key reads for seven minutes alert
-    interval: 30s
-    input_series:
-      - series: 'envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy",pod="edge-a"}'
-        values: "0x20 30+30x13 420x60"
-    promql_expr_test:
       - expr: 'ALERTS{alertstate="firing"}'
-        eval_time: 17m
+        eval_time: 15m
         exp_samples: []
       - expr: 'ALERTS{alertstate="firing"}'
-        eval_time: 17m30s
+        eval_time: 15m30s
         exp_samples:
           - labels: 'ALERTS{alertname="EdgeKeyReadsFailing",alertstate="firing",severity="warning"}'
             value: 1
       - expr: 'ALERTS{alertstate="firing"}'
-        eval_time: 18m30s
+        eval_time: 16m30s
+        exp_samples: []
+  - name: one old browser tab fails locally without a token request
+    interval: 30s
+    input_series:
+      - series: 'up{job="edge-proxy",pod="edge-a"}'
+        values: "1x60"
+      - series: 'envoy_http_oauth_failure{job="edge-proxy",pod="edge-a"}'
+        values: "0x20 1x39"
+      # An earlier refusal is still in the counter. No sign-in succeeds.
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="4"}'
+        values: "3x60"
+    promql_expr_test:
+      - expr: 'count_over_time(ALERTS[30m])'
+        eval_time: 30m
+        exp_samples: []
+  - name: repeated refusals keep the first deadline until the client secret works again
+    interval: 30s
+    input_series:
+      - series: 'up{job="edge-proxy",pod="edge-a"}'
+        values: "1x50"
+      # The first 4xx arrives at 10m. A 2xx at 20m confirms the repair.
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/edge-authentik-oidc/oidc/0",envoy_response_code_class="4"}'
+        values: "_x20 1+1x12 13x17"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/edge-authentik-oidc/oidc/0",envoy_response_code_class="2"}'
+        values: "_x40 1x10"
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 14m30s
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="EdgeSignInRefused",alertstate="firing",policy="edge-authentik-oidc",severity="warning"}'
+            value: 1
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 20m
         exp_samples: []
   - name: a good sign-in hides the refusals of the next two minutes only
     interval: 30s

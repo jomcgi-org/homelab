@@ -2,7 +2,7 @@
 
 | Alert | Fires when |
 | --- | --- |
-| `EdgeKeyReadsFailing` | An edge proxy cannot read Authentik's signing keys for about six minutes (warning). |
+| `EdgeKeyReadsFailing` | Prometheus sees failed reads of Authentik's signing keys for five minutes (warning). |
 | `EdgeSignInRefused` | Authentik refused a token request, and no sign-in of the same policy succeeded in the next five minutes (warning). |
 
 Grafana and the runbook pages need the same sign-in. While it is broken, use
@@ -45,16 +45,19 @@ kubectl -n edge logs -l gateway.envoyproxy.io/owning-gateway-name=edge -c envoy 
 
 | Reason | Cause | Repair |
 | --- | --- | --- |
-| `invalid_client` | The client secret at the edge differs from the one in Authentik. | Sync Authentik. Its Job `authentik-secret-init` copies the secret to the edge. |
+| `invalid_client` | The client secret at the edge can differ from the one in Authentik. | Check the latest `authentik-secret-copy` Job. Try signing in again after it succeeds. |
 | `invalid_grant` | The sign-in link was old, used before or made up. | Sign in again. If that works, nothing is broken. |
 
+Every ten minutes, `authentik-secret-copy` corrects copies that differ from
+`authentik-secrets`. If the latest Job failed, read its log.
+
 ```bash
-KUBECONFIG=~/.kube/factory.yaml kubectl -n argocd patch app authentik --type merge \
-  -p '{"operation":{"sync":{"syncOptions":["CreateNamespace=true","ServerSideApply=true","RespectIgnoreDifferences=true"]}}}'
+kubectl -n authentik get jobs --sort-by=.metadata.creationTimestamp | grep authentik-secret-copy
+kubectl -n authentik logs job/JOB_NAME
 ```
 
-Keep the `syncOptions`. Without them a sync can overwrite the Secrets that the
-Job fills.
+If the source lacks a key, restore it before a full sync. A full sync runs
+`authentik-secret-init`, which generates a new value for each missing key.
 
 The policy `edge-authentik-oidc` covers each hostname that has no policy of its
 own. For another policy, this command names the route:

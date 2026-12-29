@@ -3,6 +3,7 @@
 import base64
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+from pathlib import Path
 import ssl
 import subprocess
 import threading
@@ -10,6 +11,7 @@ import time
 from urllib.parse import parse_qs
 
 ISSUER = "https://issuer.edge.svc.cluster.local/application/o/factory-edge/"
+CLIENT_ID = "factory-edge"
 
 
 def encode(data):
@@ -27,7 +29,7 @@ def signed_token(subject):
     }[subject]
     claims = {
         "iss": ISSUER,
-        "aud": "factory-edge",
+        "aud": CLIENT_ID,
         "sub": subject,
         "iat": now,
         "exp": now + 600,
@@ -43,9 +45,9 @@ def signed_token(subject):
 
 
 class Fixture(BaseHTTPRequestHandler):
-    def reply(self, obj):
+    def reply(self, obj, status=200):
         body = json.dumps(obj).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -83,6 +85,21 @@ class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         assert self.path == "/application/o/token/"
         data = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        secret = Path("/test/client-secret").read_text().strip()
+        if "Authorization" in self.headers:
+            pair = base64.b64encode(f"{CLIENT_ID}:{secret}".encode()).decode()
+            valid = (
+                self.headers["Authorization"] == f"Basic {pair}"
+                and "client_secret" not in data
+            )
+        else:
+            valid = (
+                data.get("client_id") == [CLIENT_ID]
+                and data.get("client_secret") == [secret]
+            )
+        if not valid:
+            self.reply({"error": "invalid_client"}, status=401)
+            return
         subject = data["code"][0]
         assert subject in ("operator", "factory-operator", "applicant", "member")
         self.reply(
@@ -95,9 +112,10 @@ class Fixture(BaseHTTPRequestHandler):
         )
 
 
-server = HTTPServer(("", 8443), Fixture)
-tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-tls.load_cert_chain("/test/ca.pem", "/test/key.pem")
-server.socket = tls.wrap_socket(server.socket, server_side=True)
-threading.Thread(target=server.serve_forever, daemon=True).start()
-HTTPServer(("", 8080), Fixture).serve_forever()
+if __name__ == "__main__":
+    server = HTTPServer(("", 8443), Fixture)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain("/test/ca.pem", "/test/key.pem")
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    HTTPServer(("", 8080), Fixture).serve_forever()
