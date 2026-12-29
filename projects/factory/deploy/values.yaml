@@ -142,6 +142,13 @@ factoryRun:
   enabled: true
   template: code-runner-v3
   excludeStaticSecretEndpoints: true
+  # code_run of Bosun's OpenRouter turns (bridge.codeRun in projects/bosun).
+  # invariant: HOME-928-2
+  eval:
+    enabled: true
+    allowedCallers:
+      - namespace: factory-discord
+        serviceAccount: factory-discord-bridge
   callers:
     coders:
       - homelab

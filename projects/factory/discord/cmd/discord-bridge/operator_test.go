@@ -333,7 +333,7 @@ func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 		}
 	}
 
-	b := &discord.Bridge{PeerAgent: pool, Config: discord.Config{OpenRouter: &discord.OpenRouterConfig{Model: "m", SystemPrompt: "s", MaxTokens: 7, Peers: true, WebSearch: true}}}
+	b := &discord.Bridge{PeerAgent: pool, Config: discord.Config{OpenRouter: &discord.OpenRouterConfig{Model: "m", SystemPrompt: "s", MaxTokens: 7, Peers: true, WebSearch: true, CodeRun: &discord.FactoryRunEvalClient{}}}}
 	if err := wireOpenRouter(log, b); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,10 @@ func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 	if b.WebSearch != discord.WebSearcher(agent) || b.Researcher != discord.Researcher(agent) {
 		t.Errorf("web search on: %T, %T", b.WebSearch, b.Researcher)
 	}
-	// The agent for other servers has no tools and no web search.
+	if agent.Config.CodeRun == nil {
+		t.Error("the default agent has no code_run")
+	}
+	// The agent for other servers has no tools, no web search and no code_run.
 	want := &discord.OpenRouterAgent{
 		Config:  discord.OpenRouterConfig{Model: "m", SystemPrompt: peerOpenRouterSystemPrompt, MaxTokens: 7},
 		BaseURL: "https://example.test/v1", KeyFile: "/key", Timeout: 2 * time.Minute,

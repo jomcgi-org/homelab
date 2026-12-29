@@ -221,6 +221,10 @@ Bosun. The chart admits these callers by the atespace in their actor JWT:
 | Two Discord atespaces | `factory-observe`, `/mcp` | The tools above and `triage`. `factory_sql` uses the login `bosun_reader` or `bosun_gloves_reader` |
 | Coder, planner, two Discord atespaces and four pass atespaces | `factory-run` | `find_tools`, `run` and `call`. A script gets the MCP rights of its caller, and the last six callers have none |
 
+- **`/eval` of `factory-run`.** Bosun's bridge sends the scripts of `code_run`
+  to `POST /eval` with a ServiceAccount token. Each script runs in a
+  `code-runner` child without a parent and without egress (`HOME-928-2`,
+  [README](run/README.md#post-eval)).
 - **`factory_sql` rules.** The login `factory_reader` reads a reviewed list
   of tables under row policies that hide unpublished security work. One rule,
   `factory_reader_work_item_visible`, decides which work items a caller sees.

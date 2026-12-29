@@ -205,3 +205,14 @@ invariants:
   - projects/factory/discord/web_search.go
   test: //projects/factory/discord:discord_test
   state: live
+- id: HOME-2799-5
+  statement: Only an OpenRouter turn of the bridge itself gets `code_run`, and the turn that answers a peer ask never does. A script goes only to the `/eval` endpoint of factory-run, which admits the ServiceAccount of the bridge and runs the script without egress (HOME-928-2). The token of the bridge follows no redirect and stays out of errors and logs, and no log line holds a script or its output. A turn runs at most 3 scripts of at most 16 KiB each, and the model reads at most 16 KiB of each output, marked as untrusted data.
+  mechanism:
+  - projects/bosun/chart/templates/bridge.yaml
+  - projects/bosun/deploy/values.yaml
+  - projects/factory/discord/cmd/discord-bridge/operator.go
+  - projects/factory/discord/code_run.go
+  - projects/factory/discord/openrouter.go
+  - projects/factory/discord/openrouter_tools.go
+  test: //projects/factory/discord:discord_test
+  state: live

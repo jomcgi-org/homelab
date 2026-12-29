@@ -299,7 +299,7 @@ func (s *fakeControlServer) DeleteActor(_ context.Context, req *ateapi.DeleteAct
 	return &ateapi.Actor{}, nil
 }
 
-func startFakeATEAPI(t *testing.T, srv *fakeControlServer) *GRPCActorAPI {
+func startFakeATEAPI(t *testing.T, srv ateapi.ControlServer) *GRPCActorAPI {
 	t.Helper()
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

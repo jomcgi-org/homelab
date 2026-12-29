@@ -27,6 +27,14 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- if and $apps.enabled (not $b.archive.enabled) }}
 {{- fail "bridge.apps.enabled needs bridge.archive.enabled: the archive keeps the apps" }}
 {{- end }}
+{{- $code := $b.codeRun | default dict }}
+{{- if $code.enabled }}
+{{- range $field := list "url" "tokenAudience" "factoryNamespace" }}
+{{- if empty (index $code $field) }}
+{{- fail (printf "bridge.codeRun.%s is empty: bridge.codeRun.enabled needs it" $field) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- /* An OpenRouter turn calls the peer tools inside the bridge. Only a direct-ATE
 pool needs the MCP path, its token check and its network rules. */}}
 {{- $mcpPeers := and $peers.enabled (gt (len $peerPools) 0) }}
@@ -355,6 +363,12 @@ spec:
             - name: SESSION_MESH_TOKEN_FILE
               value: /var/run/secrets/session-mesh/token
             {{- end }}
+            {{- if $code.enabled }}
+            - name: FACTORY_RUN_EVAL_URL
+              value: {{ $code.url | quote }}
+            - name: FACTORY_RUN_EVAL_TOKEN_FILE
+              value: /var/run/factory-run-eval/token
+            {{- end }}
             {{- if $b.archive.enabled }}
             - name: ARCHIVE_DATABASE_URL_FILE
               value: /var/run/secrets/discord-archive/database-url
@@ -433,6 +447,11 @@ spec:
             {{- if $apps.enabled }}
             - name: session-mesh-token
               mountPath: /var/run/secrets/session-mesh
+              readOnly: true
+            {{- end }}
+            {{- if $code.enabled }}
+            - name: factory-run-eval-token
+              mountPath: /var/run/factory-run-eval
               readOnly: true
             {{- end }}
             {{- if $b.archive.enabled }}
@@ -515,6 +534,16 @@ spec:
             sources:
               - serviceAccountToken:
                   audience: {{ $apps.tokenAudience | default "session-mesh-service" | quote }}
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
+        {{- if $code.enabled }}
+        # The ServiceAccount token that factory-run reviews for POST /eval.
+        - name: factory-run-eval-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $code.tokenAudience | quote }}
                   expirationSeconds: 3600
                   path: token
         {{- end }}
@@ -651,6 +680,18 @@ spec:
         - ports:
             - port: "4000"
               protocol: TCP
+            - port: "8080"
+              protocol: TCP
+    {{- end }}
+    {{- if $code.enabled }}
+    # code_run: POST /eval of factory-run.
+    # invariant: HOME-2799-5
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $code.factoryNamespace }}
+            app.kubernetes.io/name: factory-run
+      toPorts:
+        - ports:
             - port: "8080"
               protocol: TCP
     {{- end }}

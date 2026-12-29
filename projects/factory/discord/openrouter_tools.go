@@ -25,6 +25,7 @@ import (
 //	remind_create/list/cancel  the author's reminders (reminders.go)
 //	web_search                 one search of the web (web_search.go)
 //	research_start             a report that comes later (research.go)
+//	code_run                   a script in a sandbox without network (code_run.go)
 //	peers_list, peer_ask/post  linked servers (peers.go)
 //	app_create/update/...      live apps of the server (apps.go)
 //
@@ -164,6 +165,7 @@ func (t *turnTools) addWithin(limit time.Duration, name, description string, sch
 // invariant: HOME-2681-1
 // invariant: HOME-2798-1
 // invariant: HOME-2799-4
+// invariant: HOME-2799-5
 func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	turn, _ := ctx.Value(toolTurnKey{}).(toolTurn)
 	t := turnTools{log: b.Log.With("guild", turn.guildID, "channel", turn.channelID, "message", turn.messageID)}
@@ -176,6 +178,9 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	if c := b.Config.OpenRouter; c != nil && c.WebSearch && b.WebSearch != nil {
 		addWebSearchTool(&t, b.WebSearch, maxTurnSearches)
 		b.addResearchTool(&t, turn)
+	}
+	if c := b.Config.OpenRouter; c != nil && c.CodeRun != nil {
+		addCodeRunTool(&t, c.CodeRun, maxTurnCodeRuns)
 	}
 	b.addPeerTools(ctx, &t)
 	b.addAppTools(ctx, &t, turn)

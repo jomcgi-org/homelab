@@ -1,6 +1,8 @@
 // Command factory-run serves the factory-run MCP server (HOME-928):
 // find_tools(intent), run(script) and call(tool, args) over stateless
-// Streamable HTTP authenticated with Substrate actor JWTs.
+// Streamable HTTP authenticated with Substrate actor JWTs. With --eval-enabled,
+// it also serves POST /eval, which runs a script without egress for allowlisted
+// ServiceAccounts.
 package main
 
 import (
@@ -23,8 +25,11 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"github.com/jomcgi/homelab/projects/factory/broker/auth"
 	factoryrun "github.com/jomcgi/homelab/projects/factory/run"
 )
 
@@ -38,6 +43,8 @@ const (
 	cleanupTimeout = 10 * time.Second
 	// flushTimeout bounds the export of the last spans.
 	flushTimeout = 4 * time.Second
+	// tokenReviewTimeout bounds one TokenReview call of /eval.
+	tokenReviewTimeout = 5 * time.Second
 )
 
 type config struct {
@@ -57,6 +64,12 @@ type config struct {
 	RunTimeout         time.Duration
 	CallTimeout        time.Duration
 	DiscoverTTL        time.Duration
+
+	EvalEnabled         bool
+	EvalAudience        string
+	EvalAllowedSubjects []string
+	EvalMaxConcurrent   int
+	EvalTimeout         time.Duration
 }
 
 func envOr(key, fallback string) string {
@@ -67,8 +80,12 @@ func envOr(key, fallback string) string {
 }
 
 func envList(key string) []string {
+	return splitList(os.Getenv(key))
+}
+
+func splitList(list string) []string {
 	var out []string
-	for _, v := range strings.Split(os.Getenv(key), ",") {
+	for _, v := range strings.Split(list, ",") {
 		if v = strings.TrimSpace(v); v != "" {
 			out = append(out, v)
 		}
@@ -95,9 +112,16 @@ func parseFlags(args []string) (config, error) {
 	fs.DurationVar(&cfg.RunTimeout, "run-timeout", factoryrun.DefaultRunTimeout, "wall timeout for one run(script) call")
 	fs.DurationVar(&cfg.CallTimeout, "call-timeout", factoryrun.DefaultCallTimeout, "timeout for one direct call(tool, args) call")
 	fs.DurationVar(&cfg.DiscoverTTL, "discover-ttl", factoryrun.DefaultDiscoverTTL, "TTL for cached upstream MCP tool descriptors")
+	fs.BoolVar(&cfg.EvalEnabled, "eval-enabled", false, "serve POST /eval: scripts without egress for allowlisted ServiceAccounts")
+	fs.StringVar(&cfg.EvalAudience, "eval-audience", "", "ServiceAccount token audience of /eval")
+	evalSubjects := fs.String("eval-allowed-subjects", "", "comma-separated usernames that may call /eval (system:serviceaccount:<namespace>:<name>)")
+	fs.IntVar(&cfg.EvalMaxConcurrent, "eval-max-concurrent", factoryrun.DefaultEvalMaxConcurrent, "most /eval children in flight; a further request gets 429")
+	fs.DurationVar(&cfg.EvalTimeout, "eval-timeout", factoryrun.DefaultEvalTimeout, "wall timeout for one /eval child")
 	if err := fs.Parse(args); err != nil {
 		return config{}, err
 	}
+	cfg.EvalAudience = strings.TrimSpace(cfg.EvalAudience)
+	cfg.EvalAllowedSubjects = splitList(*evalSubjects)
 	if cfg.CatalogFile == "" {
 		return config{}, errors.New("--catalog-file is required")
 	}
@@ -109,6 +133,16 @@ func parseFlags(args []string) (config, error) {
 	}
 	if cfg.CAFile == "" || cfg.RouterCertFile == "" {
 		return config{}, errors.New("--ca-file and --router-cert-file are required")
+	}
+	if cfg.EvalEnabled {
+		switch {
+		case cfg.EvalAudience == "" || len(cfg.EvalAllowedSubjects) == 0:
+			return config{}, errors.New("--eval-enabled requires --eval-audience and --eval-allowed-subjects")
+		case cfg.EvalMaxConcurrent < 1:
+			return config{}, errors.New("--eval-max-concurrent must be at least 1")
+		case cfg.EvalTimeout <= 0:
+			return config{}, errors.New("--eval-timeout must be positive")
+		}
 	}
 	return cfg, nil
 }
@@ -193,10 +227,11 @@ func serve(cfg config, log *slog.Logger) error {
 	mcpClient := factoryrun.NewMCPClient(cfg.CallTimeout)
 	cache := factoryrun.NewDiscoveryCache(mcpClient, cfg.DiscoverTTL, log)
 
+	actors := factoryrun.NewGRPCActorAPI(conn, cfg.CodeRunnerAtespace, cfg.CodeRunnerTemplate)
 	handler := &factoryrun.Handler{
 		Catalog:            catalog,
 		Verifier:           verifier,
-		Actors:             factoryrun.NewGRPCActorAPI(conn, cfg.CodeRunnerAtespace, cfg.CodeRunnerTemplate),
+		Actors:             actors,
 		Router:             router,
 		MCP:                mcpClient,
 		Cache:              cache,
@@ -208,11 +243,27 @@ func serve(cfg config, log *slog.Logger) error {
 		CallTimeout:        cfg.CallTimeout,
 	}
 
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", handler)
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
+	var eval http.Handler
+	if cfg.EvalEnabled {
+		reviewer, err := newTokenReviewer(cfg.EvalAudience, log)
+		if err != nil {
+			return err
+		}
+		if eval, err = factoryrun.NewEvalHandler(factoryrun.EvalConfig{
+			Reviewer:           reviewer,
+			AllowedSubjects:    cfg.EvalAllowedSubjects,
+			Actors:             actors,
+			Router:             router,
+			Metrics:            metrics,
+			Log:                log,
+			CodeRunnerAtespace: cfg.CodeRunnerAtespace,
+			MaxConcurrent:      cfg.EvalMaxConcurrent,
+			Timeout:            cfg.EvalTimeout,
+		}); err != nil {
+			return err
+		}
+		log.Info("eval on", "audience", cfg.EvalAudience, "subjects", cfg.EvalAllowedSubjects, "max_concurrent", cfg.EvalMaxConcurrent, "timeout", cfg.EvalTimeout.String())
+	}
 
 	adminMux := http.NewServeMux()
 	adminMux.Handle("/metrics", promhttp.HandlerFor(metrics.Reg, promhttp.HandlerOpts{}))
@@ -221,10 +272,10 @@ func serve(cfg config, log *slog.Logger) error {
 	})
 
 	mcpSrv := &http.Server{
-		Handler:           mux,
+		Handler:           newMux(handler, eval),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      cfg.RunTimeout + 15*time.Second,
+		WriteTimeout:      writeTimeout(cfg),
 	}
 	adminSrv := &http.Server{
 		Handler:           adminMux,
@@ -251,6 +302,42 @@ func serve(cfg config, log *slog.Logger) error {
 		"code_runner_template", cfg.CodeRunnerTemplate,
 	)
 	return serveHTTP(ctx, mcpSrv, mcpLn, adminSrv, adminLn, drainTimeout, cleanupTimeout)
+}
+
+// newMux routes the public port. A nil eval leaves /eval out, so it answers 404.
+func newMux(mcp, eval http.Handler) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", mcp)
+	if eval != nil {
+		mux.Handle("/eval", eval)
+	}
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	return mux
+}
+
+// writeTimeout leaves the slowest request time to send its answer.
+func writeTimeout(cfg config) time.Duration {
+	slowest := cfg.RunTimeout
+	if cfg.EvalEnabled {
+		slowest = max(slowest, cfg.EvalTimeout)
+	}
+	return slowest + 15*time.Second
+}
+
+// newTokenReviewer reviews tokens with the pod's own ServiceAccount.
+func newTokenReviewer(audience string, log *slog.Logger) (*auth.Reviewer, error) {
+	kube, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, fmt.Errorf("eval token review: %w", err)
+	}
+	kube.Timeout = tokenReviewTimeout
+	client, err := kubernetes.NewForConfig(kube)
+	if err != nil {
+		return nil, fmt.Errorf("eval token review: %w", err)
+	}
+	return &auth.Reviewer{Client: client, Audience: audience, Logger: log}, nil
 }
 
 // serveHTTP serves until ctx ends or a server fails, then stops both servers.

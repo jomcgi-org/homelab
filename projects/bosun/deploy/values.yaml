@@ -48,6 +48,10 @@ bridge:
   # invariant: HOME-2798-1
   apps:
     enabled: true
+  # Scripts of OpenRouter turns in factory-run's sandbox without network.
+  # invariant: HOME-2799-5
+  codeRun:
+    enabled: true
   # Direct OpenRouter turns for default chat (HOME-2799).
   openrouter:
     enabled: true
