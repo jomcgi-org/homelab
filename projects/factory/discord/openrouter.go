@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -144,14 +145,42 @@ type openRouterPlugin struct {
 
 type openRouterMessage struct {
 	Role string `json:"role"`
-	// Content is a string, or the content of an earlier response as it came,
-	// which is null beside most tool calls.
+	// Content is a string, the parts of a prompt with images, or the content of
+	// an earlier response as it came, which is null beside most tool calls.
 	Content    any                  `json:"content"`
 	ToolCalls  []openRouterToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string               `json:"tool_call_id,omitempty"`
 	// ReasoningDetails goes back unchanged, so a reasoning model continues its
 	// thoughts after a tool call.
 	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
+}
+
+// openRouterPart is one part of a prompt with images.
+type openRouterPart struct {
+	Type     string              `json:"type"`
+	Text     string              `json:"text,omitempty"`
+	ImageURL *openRouterImageURL `json:"image_url,omitempty"`
+}
+
+type openRouterImageURL struct {
+	URL string `json:"url"`
+}
+
+// promptContent is prompt as a string, or as parts when images follow it.
+func promptContent(prompt string, images []TurnImage) any {
+	parts := []openRouterPart{{Type: "text", Text: prompt}}
+	for _, img := range images {
+		if !imageMediaTypes[img.MediaType] || len(img.Data) == 0 {
+			continue
+		}
+		parts = append(parts, openRouterPart{Type: "image_url", ImageURL: &openRouterImageURL{
+			URL: "data:" + img.MediaType + ";base64," + base64.StdEncoding.EncodeToString(img.Data),
+		}})
+	}
+	if len(parts) == 1 {
+		return prompt
+	}
+	return parts
 }
 
 type openRouterTool struct {
@@ -184,10 +213,10 @@ type openRouterRouting struct {
 	DataCollection string   `json:"data_collection"`
 }
 
-func (c OpenRouterConfig) request(prompt string) openRouterRequest {
+func (c OpenRouterConfig) request(prompt string, images ...TurnImage) openRouterRequest {
 	r := openRouterRequest{
 		Model:     c.Model,
-		Messages:  []openRouterMessage{{Role: "system", Content: c.SystemPrompt}, {Role: "user", Content: prompt}},
+		Messages:  []openRouterMessage{{Role: "system", Content: c.SystemPrompt}, {Role: "user", Content: promptContent(prompt, images)}},
 		MaxTokens: c.maxTokens(),
 		Provider: openRouterRouting{
 			Only:           c.Provider.Only,
@@ -256,9 +285,13 @@ func (u *openRouterUsage) known() bool {
 	return u != nil && (u.PromptTokens > 0 || u.CompletionTokens > 0 || u.Cost > 0)
 }
 
-// Turn sends prompt after the system prompt and returns the model's answer. A
-// failure holds an HTTP status or a reason code, and no text of the response.
+// Turn sends prompt, with the images of ctx, after the system prompt and returns
+// the model's answer. A failure holds an HTTP status or a reason code, and no
+// text of the response.
 func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, error) {
+	// The images are for this turn only: no tool gets them.
+	images := turnImages(ctx)
+	ctx = withTurnImages(ctx, nil)
 	var tools turnTools
 	if a.Tools != nil {
 		tools = a.Tools.turnTools(ctx)
@@ -272,7 +305,7 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return a.converse(ctx, a.Config, prompt, tools)
+	return a.converse(ctx, a.Config, prompt, tools, images...)
 }
 
 // start returns the record that the calls of ctx add their cost to, and the key.
@@ -290,13 +323,13 @@ func (a *OpenRouterAgent) start(ctx context.Context) (record *turnRecord, key st
 
 // converse sends prompt after the system prompt of c, runs the tools that the
 // model calls, and returns its answer.
-func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prompt string, tools turnTools) (string, error) {
+func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prompt string, tools turnTools, images ...TurnImage) (string, error) {
 	record, key, err := a.start(ctx)
 	if err != nil {
 		return "", err
 	}
 	hasTools := len(tools.list) > 0
-	request := c.request(prompt)
+	request := c.request(prompt, images...)
 	for _, t := range tools.list {
 		request.Tools = append(request.Tools, t.spec)
 	}
@@ -443,7 +476,7 @@ func (a *OpenRouterAgent) complete(ctx context.Context, key string, r openRouter
 	resp, err := a.client().Do(req)
 	if err != nil {
 		if sent.Load() {
-			record.unknownCost(r, len(body))
+			record.unknownCost(r, r.unknownInputTokens(len(body)))
 		}
 		return out, openRouterCallError(ctx, err)
 	}
@@ -467,7 +500,7 @@ func (a *OpenRouterAgent) complete(ctx context.Context, key string, r openRouter
 	case out.Usage.known():
 		record.knownCost(r, *out.Usage)
 	case out.Error == nil:
-		record.unknownCost(r, len(body))
+		record.unknownCost(r, r.unknownInputTokens(len(body)))
 	}
 	return out, err
 }
@@ -639,12 +672,35 @@ func (r *turnRecord) knownCost(req openRouterRequest, u openRouterUsage) {
 	r.sumUsage()
 }
 
+// unknownImageTokens conservatively bounds the input tokens of one attached
+// image (maxImageEdge 1568) when OpenRouter returns no usage. Counting raw
+// base64 bytes as tokens would charge ~1.67M tokens per image.
+const unknownImageTokens = 16_384
+
+func (r openRouterRequest) unknownInputTokens(requestBytes int) int {
+	textBytes, images := requestBytes, 0
+	for _, msg := range r.Messages {
+		parts, ok := msg.Content.([]openRouterPart)
+		if !ok {
+			continue
+		}
+		for _, p := range parts {
+			if p.Type == "image_url" && p.ImageURL != nil {
+				textBytes -= len(p.ImageURL.URL)
+				images++
+			}
+		}
+	}
+	return max(textBytes, 0) + images*unknownImageTokens
+}
+
 // unknownCost adds the most that a call can cost, when the provider got the
 // request and the bridge got no usage. Without it, turns that time out would
-// spend money outside the cost limits. A token has at least one byte.
-func (r *turnRecord) unknownCost(req openRouterRequest, requestBytes int) {
+// spend money outside the cost limits. Text tokens have at least one byte, and
+// each attached image is bounded by unknownImageTokens.
+func (r *turnRecord) unknownCost(req openRouterRequest, inputTokens int) {
 	p := priceOf(req.Model)
-	r.costMicros += wholeMicros(float64(requestBytes)*p.input+float64(req.MaxTokens)*p.output) + req.webFeeMicros()
+	r.costMicros += wholeMicros(float64(inputTokens)*p.input+float64(req.MaxTokens)*p.output) + req.webFeeMicros()
 	r.costEstimated = true
 	r.sumUsage()
 }

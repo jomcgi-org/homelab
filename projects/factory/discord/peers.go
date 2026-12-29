@@ -351,7 +351,9 @@ func (b *Bridge) PeerAsk(ctx context.Context, fromGuild, targetGuild, question s
 	}
 	prompt := PeerAskPrompt(b.Places.Lookup(targetGuild, "").Server, fromGuild, b.guildName(fromGuild), question, memories, b.now())
 	start := time.Now()
-	answer, err := b.PeerAgent.Turn(context.WithValue(ctx, turnRecordKey{}, &record), "peer-"+targetGuild, prompt)
+	// The other server never gets the images of the turn that asks.
+	peerCtx := withTurnImages(context.WithValue(ctx, turnRecordKey{}, &record), nil)
+	answer, err := b.PeerAgent.Turn(peerCtx, "peer-"+targetGuild, prompt)
 	fields := append([]slog.Attr{
 		slog.Int64("agent_ms", time.Since(start).Milliseconds()), slog.String("model", record.model),
 	}, record.tokens...)

@@ -42,7 +42,7 @@ var conversationTypes = map[int]bool{0: true, 19: true}
 
 // Attachment is a message attachment. History and the archive keep only
 // its file name and whether it is an image; a turn also reads where to
-// download it and its pixel size, to send its image to the model.
+// download it and its sizes, to send its image or text to the model.
 type Attachment struct {
 	Filename    string `json:"filename"`
 	ContentType string `json:"content_type,omitempty"`

@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -829,3 +830,49 @@ func (a fakePeerAgent) Turn(ctx context.Context, id, prompt string) (string, err
 type errReplies struct{ err error }
 
 func (r errReplies) Send(context.Context, string, Reply) error { return r.err }
+
+func TestAnOpenRouterPromptHasPartsOnlyWithImages(t *testing.T) {
+	png := TurnImage{MediaType: "image/png", Data: []byte{0xfb, 0xff}}
+	webp := TurnImage{MediaType: "image/webp", Data: []byte("w")}
+	bad := []TurnImage{{MediaType: "image/svg+xml", Data: []byte("<svg>")}, {MediaType: "image/png"}, {Data: []byte("x")}}
+	const pngPart, webpPart = `{"type":"image_url","image_url":{"url":"data:image/png;base64,+/8="}}`, `{"type":"image_url","image_url":{"url":"data:image/webp;base64,dw=="}}`
+	for name, c := range map[string]struct {
+		images []TurnImage
+		want   string
+	}{
+		"no image":       {nil, `"hello?"`},
+		"no valid image": {bad, `"hello?"`},
+		"one":            {[]TurnImage{png}, `[{"type":"text","text":"hello?"},` + pngPart + `]`},
+		"in order":       {[]TurnImage{webp, bad[0], png}, `[{"type":"text","text":"hello?"},` + webpPart + `,` + pngPart + `]`},
+	} {
+		a, sent := scriptedOpenRouter(t, nil, says("done"))
+		if _, err := a.Turn(withTurnImages(t.Context(), c.images), "99", "hello?"); err != nil {
+			t.Fatal(err)
+		}
+		if got := string((*sent)[0].Messages[1].Content); got != c.want {
+			t.Errorf("%s: content = %s\nwant %s", name, got, c.want)
+		}
+	}
+}
+
+func TestUnknownCostBoundsAttachedImages(t *testing.T) {
+	big := TurnImage{MediaType: "image/png", Data: bytes.Repeat([]byte{0x42}, 1_000_000)}
+	cfg := OpenRouterConfig{Model: "qwen/qwen4-35b-a3b", SystemPrompt: "You are Bosun.", MaxTokens: 8192}
+	req := cfg.request("hello?", big, big)
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := req.unknownInputTokens(len(body))
+	// Must count each image at unknownImageTokens, not its ~1.33M base64 bytes.
+	if tokens < 2*unknownImageTokens || tokens > 2*unknownImageTokens+1000 {
+		t.Fatalf("unknownInputTokens = %d (body %d bytes)", tokens, len(body))
+	}
+	var rec turnRecord
+	rec.unknownCost(req, tokens)
+	// 2 images (~32.8K input tokens at $0.03/M = ~$0.001) + 8192 output ($0.18/M = ~$0.0015) = ~$0.0025,
+	// well under $0.01 (whereas raw base64 bytes would charge ~$0.08+).
+	if rec.costMicros <= 0 || rec.costMicros > 5000 {
+		t.Fatalf("costMicros = %d, want (0, 5000]", rec.costMicros)
+	}
+}

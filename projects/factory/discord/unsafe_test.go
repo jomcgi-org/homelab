@@ -605,14 +605,24 @@ func TestAGlovesOffShareCarriesTheFooter(t *testing.T) {
 // A gloves-off turn sends no images, since its model reads text only, and
 // tells the model which ones it cannot see.
 func TestAGlovesOffTurnSendsNoImages(t *testing.T) {
+	for name, openRouter := range map[string]*OpenRouterConfig{"server agent": nil, "OpenRouter": {}} {
+		t.Run(name, func(t *testing.T) { glovesOffAttachments(t, openRouter) })
+	}
+}
+
+func glovesOffAttachments(t *testing.T, openRouter *OpenRouterConfig) {
 	b, _, g, _, rep := glovesBridge(t, "sure")
-	b.Images = &ImageFetcher{}
+	if openRouter != nil {
+		b.Config.OpenRouter, b.Servers = openRouter, nil
+	}
+	cdn := &discordCDN{}
+	b.Images = &ImageFetcher{HTTP: cdn.client(t)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	b.Handle(ctx, byJoe(tagged("1", "gloves off")))
 	waitFor(t, func() bool { return len(rep.texts()) == 1 })
 	m := byJoe(tagged("2", "what is this?"))
-	m.Attachments = []Attachment{{Filename: "cat.png", ContentType: "image/png", URL: "https://cdn.discordapp.com/x/cat.png"}}
+	m.Attachments = []Attachment{{Filename: "cat.png", ContentType: "image/png", URL: "https://cdn.discordapp.com/x/cat.png"}, textFile("notes.txt", "text/plain")}
 	b.Handle(ctx, m)
 	waitFor(t, func() bool { return len(rep.texts()) == 2 })
 	cancel()
@@ -621,6 +631,9 @@ func TestAGlovesOffTurnSendsNoImages(t *testing.T) {
 	defer g.mu.Unlock()
 	if p := g.prompts[0]; !strings.Contains(p, "could not be attached") || !strings.Contains(p, "cat.png") {
 		t.Errorf("gloves-off prompt = %s", p)
+	}
+	if len(cdn.seen) != 0 {
+		t.Errorf("a gloves-off turn downloaded %v", cdn.seen)
 	}
 }
 
