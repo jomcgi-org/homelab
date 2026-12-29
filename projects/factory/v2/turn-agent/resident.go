@@ -468,6 +468,12 @@ func (r *resident) loadRequest(ctx context.Context) error {
 	if err := HydrateWorkspace(ctx, r.cfg.WorkspaceDir, r.scratchDir(), &a, wakeInputs{r.client, r.last, r.bundle}); err != nil {
 		return err
 	}
+	// The patch of this request has the commits after its own base.
+	head, err := runGit(ctx, r.cfg.WorkspaceDir, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	r.base.BaseSHA = strings.TrimSpace(head)
 	r.stripped = false
 	return nil
 }
