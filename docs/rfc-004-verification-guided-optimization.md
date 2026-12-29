@@ -97,13 +97,13 @@ correctness_gate:
   timeout_s: 300
   checks:
     - name: rust_unit_and_conformance
-      cmd: "ci test -- //projects/session-mesh/envoy-module/..."
+      cmd: "/opt/envoy-oracle/gate unit"
     - name: tla_stream_cut
-      cmd: "factory-model check projects/session-mesh/specs/stream_cut"
+      cmd: "/opt/envoy-oracle/gate spec"
 
 benchmark_gate:
   timeout_s: 180
-  cmd: "bazel test --test_output=all //projects/session-mesh/benchmarks:loopback_test"
+  cmd: "/opt/envoy-oracle/gate bench"
   metric: warm_fast_path_p99_us
   direction: min
   min_delta_pct: 5.0
@@ -138,7 +138,9 @@ execution:
 - **Baseline:** The evaluator runs Gate 1 and then `confirm_runs` benchmarks on `baseline_sha` before the first explorer starts. The medians are the first `best_metrics` (`OPT-4`).
 - **One queue:** The evaluator pool has one worker, so the workflow evaluates one candidate at a time, in the order of the submissions.
 - **Stale candidates:** When a peer moved `best_sha` in the meantime, `author-apply` puts the change on the new `best_sha` and evaluates it there. A change that does not apply gets the decision `rejected_patch`.
-- **Environment:** The commands of the gates get a fixed list of variables, without the address or a token of a service. They still share `/proc` and the network of the actor with the runner that grades them. Slice 4 separates them.
+- **Environment:** The commands of the gates get a fixed list of variables, without the address or a token of a service. Each command also gets its own process, network, mount and IPC namespaces, without a capability ([`isolate.go`](../projects/factory/v2/turn-agent/isolate.go)). It sees the exported tree at `/src`, an empty `/tmp` and read-only system directories. It reaches neither the runner, the report, the other arm nor the network of the actor.
+- **Residual risk:** Candidate code runs inside the test binary and inside the Envoy of the benchmark, so it can fake the result of its own gate. It reaches nothing else. The review of the final pull request and `pr-checks` must catch it (`OPT-6`).
+- **Judges:** An evaluator actor has no network, so it cannot run Bazel. The seed [`seeds/evaluator`](../projects/factory/v2/seeds/evaluator/BUILD) carries the compiler, the crates, Envoy, the control plane and the tests in Go that CI built. `gate` refuses a tree whose immutable files differ from those of the image, so an experiment pins the image that belongs to its baseline.
 
 ## 5. Dual-plane coordination and eager cancellation
 
@@ -215,7 +217,8 @@ Each trial appends one JSON line:
   1. **Target met:** `best_metric` reaches an explicit `target_value` in the contract.
   2. **Plateau:** `plateau_limit` consecutive trials produce no kept improvement.
   3. **Budget or trial cap:** `max_trials` reached or `broker-meter` balance for `exp=<HOME-N>` falls below one minimum trial cost. `max_wall_clock_h` also ends the loop.
-  4. **Operator stop:** Joe sends the signal `experiment-stop` through T3 Code or Temporal.
+  4. **Operator stop:** Joe sends the signal `experiment-stop` with the command below, T3 Code or Temporal.
+- **Operator command:** `worker experiment start|status|stop` is part of the worker binary ([`experimentctl.go`](../projects/factory/v2/worker/experimentctl.go)), so it runs in a worker pod with the certificate and the configuration of that pod. `start` checks the contract first and refuses while another experiment runs.
 - On exit, `ExperimentWorkflow` stops remaining explorers, calls `broker-meter` `Reclaim` for unspent funds, and opens one PR from `best_sha` (if `best_sha != baseline_sha`) with the `experiment_log.jsonl` summary (at most 32 KiB) attached to the PR body for `PRReviewWorkflow` (`OPT-6`).
 
 ## 7. First pilot: `projects/session-mesh/envoy-module`
@@ -228,6 +231,8 @@ The Rust Envoy dynamic module (`libmesh_envoy.so`) is the first pilot target bec
 | Gate 1 (correctness) | `projects/session-mesh/control/test/support/fast_path_conformance.json`, `src/conformance_test.rs`, `projects/session-mesh/specs/stream_cut/` | Hard binary oracle; any mismatch or spec violation discards the patch |
 | Gate 2 (benchmark) | `//projects/session-mesh/benchmarks:loopback_test` (`projects/session-mesh/benchmarks/README.md`) | Measures warm fast-path GET latency and `session_mesh_revocation_cut_ms` on loopback |
 | Cost envelope | `tenant=homelab/factory-pool/exp=<HOME-N>` in `broker-meter` | Hard microdollar ceiling |
+
+The checked-in contract is [`experiment.yaml`](../projects/session-mesh/envoy-module/experiment.yaml). Its guard is the p99 of the browser path, because `loopback_test` measures no revocation.
 
 ### Follow-on targets after the pilot
 
