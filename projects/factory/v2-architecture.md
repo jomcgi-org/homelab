@@ -86,7 +86,7 @@ The evaluator pool is a Systrap pool with its own placement. Both classes use th
 | --- | --- | --- | --- |
 | KVM seed and fork | `coder-v2` (atespace `factory-r-homelab`), `reviewer-v2` (atespace `factory-r-homelab-review`) | One for `coder-v2` and two for `reviewer-v2`, always on, each with two warm seeds (Codex and Claude Code) and one active child | Frequent turns: a child forks from the seed |
 | Systrap | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap`, `t3-operator` and five Bosun pools | 0 to 3, set by an HPA | Scheduled and chat turns |
-| Evaluator | `evaluator-v2` (atespace `factory-r-homelab-evaluator`) | 0 or 1, set by an HPA | The gates of [RFC 4](../../docs/rfc-004-verification-guided-optimization.md): one benchmark at a time, on an agent node without Bazel. Its actors get a token for `factory-artifacts` only |
+| Evaluator | `evaluator-v2` (atespace `factory-r-homelab-evaluator`) | 0 or 1, set by an HPA | The gates of [RFC 4](../../docs/rfc-004-verification-guided-optimization.md): one benchmark at a time, on an agent node without Bazel. Its actors get a token for `factory-artifacts` only. The commands of a gate run in their own namespaces without a network (`HOME-2806-7`) |
 
 - A KVM worker keeps one atespace for its life and must run to hold its seed ([docs/forks.md](../../docs/forks.md)).
 - Fork siblings share the address layout, stack canaries, `AT_RANDOM`, and the user and cgroup namespaces. Each trust class therefore has its own atespace, pool and seeds.
@@ -389,7 +389,7 @@ Delete a row when its work is live.
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Factory orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
 | Resident orchestrators | The code keeps an orchestrator parked between turns, but no live park, suspend and wake was verified. The seeds of the orchestrator templates have an older `turn-agent` without request markers, so an actor still ends after its turn until a new seed rolls out | HOME-2784 |
-| Experiment evaluator | The pool `evaluator-v2` has no actor template, because its seed must contain `turn-agent evaluate`. No experiment ran live. The candidate code and the runner that grades it share one actor and its network. Separate them before the first live experiment | HOME-2806 |
+| Experiment evaluator | The pool `evaluator-v2` has no actor template yet, and no experiment ran live. The seeds of the explorers have no Rust compiler, so an explorer cannot build `envoy-module` before it submits a candidate | HOME-2806 |
 | Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
 | Control-plane passes | Three passes have no effect | HOME-2508 |
