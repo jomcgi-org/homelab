@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -958,6 +959,57 @@ func TestBuildCLICommandCodexFlagsAndBrokerBaseURL(t *testing.T) {
 	}
 	if strings.Join(args, "\x00") != strings.Join(wantResume, "\x00") {
 		t.Fatalf("codex resume args = %q, want %q", args, wantResume)
+	}
+}
+
+// The change under review can have hooks, MCP servers and skills in /workspace.
+func TestBuildCLICommandReviewer(t *testing.T) {
+	limits := []string{"--setting-sources", "user", "--strict-mcp-config", "--disallowedTools", "Bash,Edit,Write,NotebookEdit"}
+	argv := func(a Assignment) []string {
+		t.Helper()
+		_, args, err := BuildCLICommand(&a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return args
+	}
+	for _, a := range []Assignment{
+		{CLI: "claude", Model: "claude-sonnet-5-5"},
+		{CLI: "claude", MCPConfigPath: "/work/mcp-config.json"},
+		{CLI: "claude", Resume: true, SessionID: "sess-42", MCPConfigPath: "/work/mcp-config.json"},
+		{CLI: "claude", TrustHooks: true, MCPConfigPath: "/work/mcp-config.json"},
+	} {
+		plain := argv(a)
+		for role, limited := range map[string]bool{"reviewer": true, " Reviewer\n": true, "": false, "coder": false, "reviewer-helper": false} {
+			a.Role = role
+			want := slices.Clone(plain)
+			if limited {
+				want = append(want, limits...)
+			}
+			if got := argv(a); !slices.Equal(got, want) {
+				t.Errorf("claude as %q: %q, want %q", role, got, want)
+			}
+		}
+	}
+	codex := Assignment{CLI: "codex", Model: "gpt-6.3-astra"}
+	plain := argv(codex)
+	codex.Role = "reviewer"
+	if got := argv(codex); !slices.Equal(got, plain) {
+		t.Errorf("codex as reviewer: %q, want %q", got, plain)
+	}
+}
+
+// The seed settings disable all hooks, and a resident turn needs its inbox hook.
+func TestBuildCLICommandClaudeTrustHooks(t *testing.T) {
+	for _, trust := range []bool{true, false} {
+		_, args, err := BuildCLICommand(&Assignment{CLI: "claude", TrustHooks: trust})
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.Index(args, "--settings")
+		if (i >= 0) != trust || (trust && args[i+1] != `{"disableAllHooks":false}`) {
+			t.Errorf("trust %t: %q", trust, args)
+		}
 	}
 }
 

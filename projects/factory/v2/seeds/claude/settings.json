@@ -1,5 +1,6 @@
 {
   "autoUpdates": false,
+  "disableAllHooks": true,
   "enableAllProjectMcpServers": false,
   "enabledPlugins": {},
   "extraKnownMarketplaces": {},
