@@ -115,8 +115,8 @@ func TestMeshBoundaries(t *testing.T) {
 func TestMeshEndpoints(t *testing.T) {
 	for _, endpoint := range []string{
 		"https://mesh.example/mcp", "http://localhost/mcp",
+		"http://127.0.0.1:4000/mcp",
 		"http://session-mesh-session-mesh.session-mesh.svc:4000/mcp",
-		"http://mesh.ns.svc.cluster.local:4000/mcp",
 	} {
 		if _, err := NewMeshClient(endpoint, "token", ""); err != nil {
 			t.Errorf("%s: %v", endpoint, err)
