@@ -714,18 +714,20 @@ func buildIntsecApplyActivities(cfg roles.Config) (*intsec.ApplyActivities, erro
 
 func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities {
 	var tokenSrc review.TokenSource
-	var commentProxyURL string
+	var commentProxyURL, lineCommentURL string
 	if brokerBase := strings.TrimRight(strings.TrimSpace(cfg.ReviewBrokerURL), "/"); brokerBase != "" {
 		tokenSrc = &review.BrokerTokenSource{
 			BaseURL:    brokerBase,
 			BearerFile: cfg.ReviewBrokerTokenFile,
 		}
 		commentProxyURL = brokerBase + "/github/reviewer-comments"
+		lineCommentURL = brokerBase + "/github/reviewer-review-comments"
 	}
 	ghClient := &review.HTTPGitHubClient{
 		BaseURL:                cfg.GitHubAPIBaseURL,
 		Tokens:                 tokenSrc,
 		CommentProxyURL:        commentProxyURL,
+		LineCommentURL:         lineCommentURL,
 		CommentProxyBearerFile: cfg.ReviewBrokerTokenFile,
 	}
 	var artifactsStore review.ArtifactsStore

@@ -445,8 +445,13 @@ type VerdictResult struct {
 	BlockingFindings []Finding
 	HumanGatePending bool
 	Summary          string
-	Title            string
+	// Lead is the part of Summary without the findings, for a complete review.
+	Lead  string
+	Title string
 }
+
+// approvalNeededTitle is the finding that the service adds for a human gate.
+const approvalNeededTitle = "Needs an approving review on this exact head"
 
 // ComputeVerdict combines code-review findings, Semgrep evidence (HOME-121-1),
 // model-verifier receipts, FACT-11 human gates & Joe exact-head approval,
@@ -532,7 +537,7 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			ID:       HumanGateFindingID,
 			Severity: SeverityHigh,
 			Kind:     KindHold,
-			Title:    "Needs an approving review on this exact head",
+			Title:    approvalNeededTitle,
 			Detail:   strings.Join(holdReasons, "; "),
 		})
 		blocking = append(blocking, gateFindings...)
@@ -551,7 +556,8 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			Summary:          formatBlockingSummary(blocking),
 		}
 	case humanGatePending:
-		summary := strings.Join(holdReasons, "; ")
+		lead := strings.Join(holdReasons, "; ")
+		summary := lead
 		if gateFindingsInReport {
 			summary += "\n\n" + formatBlockingSummary(gateFindings)
 		}
@@ -562,15 +568,18 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			HumanGatePending: true,
 			Title:            "Waiting for human approval on this exact head",
 			Summary:          summary,
+			Lead:             lead,
 		}
 	case !in.RequiredChecksGreen:
+		pending := "Pending required checks: " + strings.Join(in.PendingRequiredChecks, ", ")
 		return VerdictResult{
 			Verdict:          VerdictWaitingCI,
 			Conclusion:       ConclusionFailure,
 			BlockingFindings: blocking,
 			HumanGatePending: false,
 			Title:            "Waiting for required checks",
-			Summary:          "Pending required checks: " + strings.Join(in.PendingRequiredChecks, ", "),
+			Summary:          pending,
+			Lead:             pending,
 		}
 	default:
 		title := "No blocking findings"
@@ -582,6 +591,7 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			title = "Human gate cleared by authorship"
 			summary = firstNonEmpty(in.Gate.AuthorshipReason, in.AuthorApprovedReason)
 		}
+		lead := summary
 		if len(advisory) > 0 {
 			slices.SortStableFunc(advisory, compareFindings)
 			summary += "\n\n" + formatAdvisorySummary(advisory)
@@ -591,6 +601,7 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			Conclusion: ConclusionSuccess,
 			Title:      title,
 			Summary:    summary,
+			Lead:       lead,
 		}
 	}
 }

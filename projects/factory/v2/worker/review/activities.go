@@ -935,7 +935,8 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	// A stored review keeps the findings of its report. Each publish applies the
 	// rules for a later head to them.
 	reported := findings
-	if in.NoReport == "" && !in.AuthorApproved && !in.GateOnly {
+	complete := in.NoReport == "" && !in.AuthorApproved && !in.GateOnly
+	if complete {
 		round := laterRound{prior: prior.Open, cleared: in.ClearedFindingIDs, account: previous, decided: decidedBy(a.Policy, comments)}
 		if prior.Head != "" && slices.ContainsFunc(findings, round.lowers) {
 			if round.since, err = a.changedSince(ctx, in.Owner, in.Repo, prior.Head, pr, files); err != nil {
@@ -1161,6 +1162,21 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		return VerifyAndPublishResult{}, errors.New("verify and publish review: GitHubWriter not configured for active publisher mode")
 	}
 
+	// settle puts the findings that the report left out at the end. Their lines are
+	// from an earlier head, so they get no line comment.
+	posted, err := a.publishLineComments(ctx, in, pr.HeadSHA, findings[:len(reported)], files)
+	if errors.Is(err, ErrHeadChanged) {
+		// The run goes to the new head. If GitHub does not show it yet, a retry does.
+		moved, readErr := a.GitHubReader.GetPullRequest(ctx, in.Owner, in.Repo, in.PRNumber)
+		if readErr == nil && (moved.Closed() || moved.HeadSHA != in.ExpectedHeadSHA) {
+			superseded.CurrentHeadSHA = moved.HeadSHA
+			return superseded, nil
+		}
+	}
+	if err != nil {
+		return VerifyAndPublishResult{}, fmt.Errorf("publish line comments: %w", err)
+	}
+
 	checkName := a.checkName()
 	latestExistingRun := a.latestCheck(checks, pr.HeadSHA)
 	if latestExistingRun != nil &&
@@ -1189,7 +1205,11 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		}
 	}
 
-	commentBody := reviewComment(verdict, pr.HeadSHA, state)
+	var text *reviewText
+	if complete {
+		text = &reviewText{verdict: verdict, findings: findings, posted: posted, closed: closedFindings(prior.Open, previous, findings), since: prior.Head}
+	}
+	commentBody := reviewComment(verdict, pr.HeadSHA, state, text)
 	var existingCommentID int64
 	for _, c := range comments {
 		if strings.Contains(c.Body, reviewCommentMarker) && strings.TrimSpace(c.Body) == strings.TrimSpace(commentBody) {

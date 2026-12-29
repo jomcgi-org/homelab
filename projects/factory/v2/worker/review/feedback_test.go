@@ -59,7 +59,7 @@ func TestFeedbackIsBounded(t *testing.T) {
 				t.Errorf("%s of %d findings: %d bytes of notes and %d of summary", name, count, len(raw), len(summary))
 			}
 			if count > 5 {
-				if last := notes[len(notes)-1]; last != fmt.Sprintf("%d more blocking finding(s) did not fit here.", count-len(notes)+1) {
+				if last := notes[len(notes)-1]; last != fmt.Sprintf("%d more finding(s) did not fit here.", count-len(notes)+1) {
 					t.Errorf("%s: the last note is %q", name, last)
 				}
 				continue

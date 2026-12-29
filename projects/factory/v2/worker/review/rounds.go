@@ -108,14 +108,21 @@ func openFindings(findings []Finding) []Finding {
 	return open
 }
 
-// reviewComment is the comment of the review, with the state at its end.
-func reviewComment(verdict VerdictResult, headSHA string, state reviewState) string {
+// reviewComment is the comment of the review, with the state at its end. Without
+// a complete review of the head it has only the summary of the verdict.
+func reviewComment(verdict VerdictResult, headSHA string, state reviewState, review *reviewText) string {
 	end := ""
 	if state.Last.Head != "" {
 		end = "\n\n" + reviewStatePrefix + stateJSON(state) + reviewStateSuffix
 	}
-	text := fmt.Sprintf("%s\n### %s (`%s`)\n\n%s", reviewCommentMarker, verdict.Title, shortSHA(headSHA), verdict.Summary)
-	if room := maxCommentBytes - len(end); len(text) > room {
+	text := fmt.Sprintf("%s\n### %s (`%s`)\n\n", reviewCommentMarker, verdict.Title, shortSHA(headSHA))
+	room := maxCommentBytes - len(end)
+	if review != nil {
+		text += review.format(room - len(text))
+	} else {
+		text += verdict.Summary
+	}
+	if len(text) > room {
 		text = strings.ToValidUTF8(text[:room-len(cutMark)], "") + cutMark
 	}
 	return text + end
