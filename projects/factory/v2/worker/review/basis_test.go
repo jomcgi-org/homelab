@@ -183,6 +183,36 @@ func TestCandidateReviewNonReuseMutationMatrix(t *testing.T) {
 	}
 }
 
+// The review before the push reads the change from Git, and the one after it from
+// GitHub. The hash is the same for both, and still differs for another change.
+func TestBasisHashIsTheSameBeforeAndAfterThePush(t *testing.T) {
+	hash := func(change func(*review.BasisInput)) string {
+		in := sampleBasisInput()
+		in.Binding, in.Repository, in.Title, in.Body = "homelab", "jomcgi-org/homelab", "fix: a", "Refs HOME-1\n"
+		in.ReviewScope = []review.BasisScopeFile{{Path: "gone.go", Status: "removed"}, {Path: "a.go", Status: "modified", SHA: "blob-1"}}
+		change(&in)
+		return review.ComputeBasisHash(in)
+	}
+	want := hash(func(*review.BasisInput) {})
+	for name, tc := range map[string]struct {
+		change func(*review.BasisInput)
+		same   bool
+	}{
+		"no binding":                     {func(in *review.BasisInput) { in.Binding = " " }, true},
+		"another binding":                {func(in *review.BasisInput) { in.Binding = "other" }, false},
+		"the old SHA of a removed file":  {func(in *review.BasisInput) { in.ReviewScope[0].SHA = "blob-0" }, true},
+		"another SHA of a modified file": {func(in *review.BasisInput) { in.ReviewScope[1].SHA = "blob-2" }, false},
+		"space around the title":         {func(in *review.BasisInput) { in.Title = " fix: a\n" }, true},
+		"no newline after the body":      {func(in *review.BasisInput) { in.Body = "Refs HOME-1" }, true},
+		"CRLF in the body":               {func(in *review.BasisInput) { in.Body = "Refs HOME-1\r\n" }, true},
+		"space in the body":              {func(in *review.BasisInput) { in.Body = "Refs  HOME-1" }, false},
+	} {
+		if got := hash(tc.change); got == "" || (got == want) != tc.same {
+			t.Errorf("%s: hash %q, want %q = %t", name, got, want, tc.same)
+		}
+	}
+}
+
 func TestBuildReviewPromptLimitsMeshAreas(t *testing.T) {
 	var files []review.PullRequestFile
 	for i := range 20 {

@@ -30,6 +30,8 @@ type BundleVerifyRequest struct {
 	AllowForce             bool
 	AllowMergeCommits      bool
 	KeepBareRepo           bool
+	// WithDiffs adds the diff and the line counts to each changed file.
+	WithDiffs bool
 }
 
 // VerifiedBundle holds the cryptographically verified Git identities extracted
@@ -252,6 +254,11 @@ func VerifyBundle(ctx context.Context, req BundleVerifyRequest) (*VerifiedBundle
 	if err != nil {
 		return nil, fmt.Errorf("bundle verify: list changed files: %w", err)
 	}
+	if req.WithDiffs {
+		if err := addDiffs(ctx, bareDir, baseSHA, actualHead, changedFiles); err != nil {
+			return nil, fmt.Errorf("bundle verify: diff: %w", err)
+		}
+	}
 
 	res := &VerifiedBundle{
 		BaseSHA:          baseSHA,
@@ -325,31 +332,25 @@ func isFullGitSHA(s string) bool {
 func changedFilesBetween(ctx context.Context, bareDir, baseSHA, headSHA string) ([]review.PullRequestFile, []string, error) {
 	// Use --raw so each changed file includes its exact git blob SHA, matching
 	// GitHub's PullRequestFile.SHA used by review-apply's ComputeBasisHash.
-	out, err := runGit(ctx, bareDir, "diff-tree", "--no-commit-id", "-r", "-M", "--raw", "--no-abbrev", baseSHA, headSHA)
+	// With -z git does not quote the paths.
+	out, err := runGit(ctx, bareDir, "diff-tree", "--no-commit-id", "-r", "-M", "--raw", "--no-abbrev", "-z", baseSHA, headSHA)
 	if err != nil {
 		return nil, nil, err
 	}
 	var files []review.PullRequestFile
 	var paths []string
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		metaPart, pathPart, ok := strings.Cut(line, "\t")
-		if !ok {
-			continue
-		}
-		metaFields := strings.Fields(metaPart)
+	for fields := strings.Split(out, "\x00"); len(fields) >= 2; {
+		metaFields := strings.Fields(fields[0])
 		if len(metaFields) < 5 {
-			continue
+			return nil, nil, fmt.Errorf("git diff-tree: unexpected entry %q", fields[0])
 		}
-		newBlobSHA := strings.ToLower(strings.TrimSpace(metaFields[3]))
+		newBlobSHA := strings.ToLower(metaFields[3])
 		code := metaFields[4]
-		pathFields := strings.Split(pathPart, "\t")
-		if len(pathFields) < 1 {
-			continue
+		pathFields := fields[1:2]
+		if strings.HasPrefix(code, "R") && len(fields) >= 3 {
+			pathFields = fields[1:3]
 		}
+		fields = fields[1+len(pathFields):]
 		switch {
 		case strings.HasPrefix(code, "R") && len(pathFields) >= 2:
 			files = append(files, review.PullRequestFile{
@@ -382,6 +383,47 @@ func changedFilesBetween(ctx context.Context, bareDir, baseSHA, headSHA string) 
 		}
 	}
 	return files, paths, nil
+}
+
+// addDiffs gives each file its diff as GitHub does: from the first hunk, and
+// empty for a file without one. files is in the order of git.
+func addDiffs(ctx context.Context, bareDir, baseSHA, headSHA string, files []review.PullRequestFile) error {
+	out, err := runGit(ctx, bareDir, "diff", "-M", "--no-color", "--no-ext-diff", "--no-textconv", baseSHA, headSHA)
+	if err != nil {
+		return err
+	}
+	const start = "diff --git "
+	var names, diffs []string
+	for part := range strings.SplitSeq("\n"+out, "\n"+start) {
+		name, body, _ := strings.Cut(part, "\n")
+		_, hunks, ok := strings.Cut("\n"+body, "\n@@")
+		if ok {
+			hunks = "@@" + hunks
+		}
+		switch {
+		case name == "":
+		case len(names) > 0 && names[len(names)-1] == name:
+			// git shows a file that becomes a link as two diffs.
+			diffs[len(diffs)-1] += "\n" + hunks
+		default:
+			names, diffs = append(names, name), append(diffs, hunks)
+		}
+	}
+	if len(diffs) != len(files) {
+		return nil // the reviewer reads the files
+	}
+	for i := range files {
+		files[i].Patch = diffs[i]
+		for line := range strings.Lines(diffs[i]) {
+			switch line[0] {
+			case '+':
+				files[i].Additions++
+			case '-':
+				files[i].Deletions++
+			}
+		}
+	}
+	return nil
 }
 
 // BuildBaseBundle creates a git bundle containing the pinned base commit (and

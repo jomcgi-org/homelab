@@ -1237,6 +1237,7 @@ rounds:
 				RulesDigest:         insp.RulesDigest,
 				InvariantBaseDigest: insp.InvariantBaseDigest,
 				TargetFiles:         insp.TargetFiles,
+				ManifestSHA256:      revOutcome.commit.ManifestSHA256,
 			}, &evalRes); err != nil {
 				return WorkItemResult{}, err
 			}

@@ -59,6 +59,58 @@ func readAll(files ...string) review.CoverageReport {
 	return review.CoverageReport{Status: "complete", TargetFiles: files, InspectedFiles: files}
 }
 
+// A retry reads the same invalid path again, so each activity ends at once. Another
+// failure of the read is an outage, and Temporal tries again.
+func TestAnInvalidPathEndsTheActivity(t *testing.T) {
+	ctx := context.Background()
+	for name, call := range map[string]func(*review.ReviewApplyActivities) error{
+		"PrepareReview": func(acts *review.ReviewApplyActivities) error {
+			_, err := acts.PrepareReview(ctx, review.PrepareReviewInput{Owner: "o", Repo: "r", PRNumber: 7, ExpectedHeadSHA: "head", TurnID: "t"})
+			return err
+		},
+		"StageReviewInputs": func(acts *review.ReviewApplyActivities) error {
+			_, err := acts.StageReviewInputs(ctx, stageOf("head"))
+			return err
+		},
+		"VerifyAndPublishReview": func(acts *review.ReviewApplyActivities) error {
+			in := publishOf("t", "digest")
+			in.BasisHash = "basis"
+			_, err := acts.VerifyAndPublishReview(ctx, in)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh, store := onePR(), newFakeArtifactsStore()
+			gh.files[0].Path = "a\nb.go"
+			acts, writer := reviewerOf(gh, store)
+			// The SDK reads the mark only from the outermost error, as this does.
+			appErr, ok := call(acts).(*temporal.ApplicationError)
+			if !ok || !appErr.NonRetryable() || appErr.Type() != review.ErrorTypeChangedPath || !errors.Is(appErr, review.ErrChangedPath) {
+				t.Errorf("got %v, want an error without a retry", appErr)
+			}
+			if len(writer.checkRuns) != 0 || len(store.stagedInputs) != 0 {
+				t.Errorf("wrote %d checks and %d inputs", len(writer.checkRuns), len(store.stagedInputs))
+			}
+
+			acts, _ = reviewerOf(rulesOutage{onePR()}, newFakeArtifactsStore())
+			err := call(acts)
+			if err == nil || errors.As(err, &appErr) && appErr.NonRetryable() {
+				t.Errorf("an outage gives %v, want an error with a retry", err)
+			}
+		})
+	}
+}
+
+// rulesOutage is a GitHub that fails each read of the root rules.
+type rulesOutage struct{ *fakeGitHubReader }
+
+func (g rulesOutage) GetFileContent(ctx context.Context, owner, repo, name, ref string) ([]byte, error) {
+	if name == "AGENTS.md" {
+		return nil, conflict.WrapHTTPStatus(http.StatusServiceUnavailable, "github", "outage")
+	}
+	return g.fakeGitHubReader.GetFileContent(ctx, owner, repo, name, ref)
+}
+
 // PrepareReview, StageReviewInputs and VerifyAndPublishReview read the PR at
 // different times. They must agree about what the model reviewed.
 func TestEachActivityNamesTheSameInput(t *testing.T) {
@@ -175,6 +227,8 @@ func TestRejectedTurnIsNoOutage(t *testing.T) {
 		store    *fakeArtifactsStore
 		coverage review.CoverageReport
 		report   string
+		head     string // the commit in the manifest
+		tree     string
 		verifier http.HandlerFunc
 	}
 	answer := func(status int, body string) http.HandlerFunc {
@@ -189,6 +243,9 @@ func TestRejectedTurnIsNoOutage(t *testing.T) {
 		want   string
 	}{
 		"a good turn":                         {func(*env) {}, ""},
+		"a good turn with a checkout":         {func(e *env) { e.head, e.tree = "head", "tree" }, ""},
+		"the checkout is of another commit":   {func(e *env) { e.head, e.tree = "older", "tree" }, rejected},
+		"the checkout has another tree":       {func(e *env) { e.head, e.tree = "head", "other" }, rejected},
 		"the model did not read a file":       {func(e *env) { e.coverage = readAll() }, rejected},
 		"the report is no JSON":               {func(e *env) { e.report = "All good." }, rejected},
 		"a blob is gone":                      {func(e *env) { delete(e.store.blobs, "t/coverage.json") }, rejected},
@@ -225,7 +282,11 @@ func TestRejectedTurnIsNoOutage(t *testing.T) {
 			// The change of the bundle must come before its digests, and the change of
 			// the store after them.
 			tc.change(&e)
-			in := publishOf("t", seedValidBundle(t, store, "t", e.coverage, e.report))
+			digest := seedValidBundle(t, store, "t", e.coverage, e.report)
+			if e.head != "" {
+				digest = withCommit(t, store, "t", e.head, e.tree)
+			}
+			in := publishOf("t", digest)
 			tc.change(&e)
 			srv := httptest.NewServer(e.verifier)
 			t.Cleanup(srv.Close)

@@ -188,24 +188,23 @@ type StageAuthorInputsResult struct {
 // InspectAuthorTurnInput asks author-apply to fetch and verify a committed author
 // turn's manifest.json and patch.bundle and freeze its candidate_review_v1 basis.
 type InspectAuthorTurnInput struct {
-	WorkItemKey        string `json:"work_item_key"`
-	TurnID             string `json:"turn_id"`
-	Binding            string `json:"binding"`
-	Repository         string `json:"repository"`
-	AuthorApp          string `json:"author_app"`
-	BaseRef            string `json:"base_ref"`
-	BaseSHA            string `json:"base_sha"`
-	Branch             string `json:"branch"`
-	ExpectedTitle      string `json:"expected_title"`
-	IssueKey           string `json:"issue_key"`
-	ExistingPRNum      int    `json:"existing_pr_number,omitempty"`
-	ReviewerRole       string `json:"reviewer_role,omitempty"`
-	ReviewerModel      string `json:"reviewer_model,omitempty"`
-	ReviewerEffort     string `json:"reviewer_effort,omitempty"`
-	ImageDigest        string `json:"image_digest,omitempty"`
-	PromptRevision     string `json:"prompt_revision,omitempty"`
-	ModelChecksEnabled bool   `json:"model_checks_enabled,omitempty"`
-	AllowMerge         bool   `json:"allow_merge,omitempty"`
+	WorkItemKey    string `json:"work_item_key"`
+	TurnID         string `json:"turn_id"`
+	Binding        string `json:"binding"`
+	Repository     string `json:"repository"`
+	AuthorApp      string `json:"author_app"`
+	BaseRef        string `json:"base_ref"`
+	BaseSHA        string `json:"base_sha"`
+	Branch         string `json:"branch"`
+	ExpectedTitle  string `json:"expected_title"`
+	IssueKey       string `json:"issue_key"`
+	ExistingPRNum  int    `json:"existing_pr_number,omitempty"`
+	ReviewerRole   string `json:"reviewer_role,omitempty"`
+	ReviewerModel  string `json:"reviewer_model,omitempty"`
+	ReviewerEffort string `json:"reviewer_effort,omitempty"`
+	ImageDigest    string `json:"image_digest,omitempty"`
+	PromptRevision string `json:"prompt_revision,omitempty"`
+	AllowMerge     bool   `json:"allow_merge,omitempty"`
 }
 
 // InspectAuthorTurnResult is the compact receipt of an inspected author turn.
@@ -270,6 +269,7 @@ type EvaluatePrePushReviewInput struct {
 	RulesDigest         string   `json:"rules_digest"`
 	InvariantBaseDigest string   `json:"invariant_base_digest"`
 	TargetFiles         []string `json:"target_files,omitempty"`
+	ManifestSHA256      string   `json:"manifest_sha256,omitempty"` // without it no review is stored
 }
 
 // EvaluatePrePushReviewResult summarizes pre-push review findings for the hot loop.

@@ -50,6 +50,9 @@ func QuotaRefused(err error) bool {
 		appErr.Details(&refused) == nil && refused
 }
 
+// IsOutage says if err is the failure of a service, and not of the turn.
+func IsOutage(err error) bool { return errors.Is(err, errOutage) }
+
 // rejects makes err reject the turn, unless a service failed.
 func rejects(err error) error {
 	if errors.Is(err, errOutage) {
@@ -67,6 +70,18 @@ type VerifiedTurnBundle struct {
 	Report   ReviewReport
 }
 
+// CheckCommit rejects a turn that read another commit. A reviewer without a
+// checkout names no commit in its manifest.
+func (b *VerifiedTurnBundle) CheckCommit(headSHA, treeSHA string) error {
+	if got := strings.TrimSpace(b.Manifest.HeadSHA); got != "" && !strings.EqualFold(got, strings.TrimSpace(headSHA)) {
+		return fmt.Errorf("the turn read the commit %s, want %s", got, headSHA)
+	}
+	if got := strings.TrimSpace(b.Manifest.TreeSHA); got != "" && !strings.EqualFold(got, strings.TrimSpace(treeSHA)) {
+		return fmt.Errorf("the turn read the tree %s, want %s", got, treeSHA)
+	}
+	return nil
+}
+
 // VerifyTurnBundle implements FACT-10 fail-closed verification of a committed
 // review turn bundle:
 //  1. Fetches manifest.json and verifies its SHA-256 matches expectedManifestSHA256.
@@ -81,7 +96,7 @@ type VerifiedTurnBundle struct {
 // A failed read that is not a missing blob is an outage.
 func VerifyTurnBundle(
 	ctx context.Context,
-	store ArtifactsStore,
+	store BlobReader,
 	turnID string,
 	expectedManifestSHA256 string,
 	expectedTargetFiles []string,

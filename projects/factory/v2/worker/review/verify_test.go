@@ -109,6 +109,24 @@ func seedValidBundle(t *testing.T, store *fakeArtifactsStore, turnID string, cov
 	return hex.EncodeToString(manSum[:])
 }
 
+// withCommit puts the commit of a checkout into the manifest of a turn, and gives
+// the new digest.
+func withCommit(t *testing.T, store *fakeArtifactsStore, turnID, head, tree string) string {
+	t.Helper()
+	var m review.TurnManifest
+	if err := json.Unmarshal(store.blobs[turnID+"/manifest.json"], &m); err != nil {
+		t.Fatal(err)
+	}
+	m.HeadSHA, m.TreeSHA = head, tree
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.blobs[turnID+"/manifest.json"] = data
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 func TestFACT10VerifyTurnBundleFailClosed(t *testing.T) {
 	ctx := context.Background()
 
@@ -631,5 +649,23 @@ func TestAdvisorySummaryIsBounded(t *testing.T) {
 	}
 	if strings.Contains(v.Summary, "<!--") || strings.Contains(v.Summary, "\n# b") || !strings.Contains(v.Summary, "(`a.go`): title # b") {
 		t.Errorf("the summary is %q", v.Summary[:500])
+	}
+}
+
+func TestPatchArchiveSkipsOwnedReviewDir(t *testing.T) {
+	for _, path := range []string{".factory-review", ".factory-review/pr.patch"} {
+		archive, err := review.PatchArchive([]review.PullRequestFile{
+			{Path: path, Status: "added", Patch: "@@ -0,0 +1 @@\n+x"},
+			{Path: "a.go", Status: "modified", Patch: "@@ -1 +1 @@\n-a\n+b"},
+		})
+		if err != nil || len(archive) != 0 {
+			t.Errorf("PatchArchive(%s) = %d bytes, err=%v; want empty archive", path, len(archive), err)
+		}
+	}
+	normal, err := review.PatchArchive([]review.PullRequestFile{
+		{Path: "a.go", Status: "modified", Patch: "@@ -1 +1 @@\n-a\n+b"},
+	})
+	if err != nil || len(normal) == 0 {
+		t.Fatalf("PatchArchive(normal) = %d bytes, err=%v; want non-empty archive", len(normal), err)
 	}
 }

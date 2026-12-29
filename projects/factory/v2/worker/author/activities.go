@@ -439,11 +439,10 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 	if promptRev == "" {
 		promptRev = review.ReviewPromptVersion
 	}
-	modelCfg := "disabled"
-	if in.ModelChecksEnabled {
-		modelCfg = "enabled"
-	}
 
+	// PrepareReview makes the same hash for the PR of this commit, so it can use
+	// the findings of the review before the push. The author App is no maintainer,
+	// so VerifiedAuthor is empty on both sides.
 	basisHash := review.ComputeBasisHash(review.BasisInput{
 		Binding:                  in.Binding,
 		Repository:               in.Repository,
@@ -453,7 +452,7 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 		ImageDigest:              in.ImageDigest,
 		SystemPrompt:             a.SystemPrompt,
 		PromptRevision:           promptRev,
-		ModelCheckConfig:         modelCfg,
+		ModelCheckConfig:         review.BasisModelCheckConfig,
 		Title:                    frozenTitle,
 		Body:                     frozenBody,
 		TrustedComments:          nil, // Empty for a new PR per candidate_review_v1.
@@ -531,11 +530,7 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		RulesExcerpts: rules.Excerpts,
 	})
 
-	pRef, err := a.Artifacts.PutInput(ctx, in.ReviewTurnID, "prompt.md", []byte(promptText), "text/markdown")
-	if err != nil {
-		return StagePrePushReviewInputsResult{}, fmt.Errorf("stage pre-push review prompt: %w", err)
-	}
-	staged := []activities.InputRef{pRef}
+	var staged []activities.InputRef
 	if len(baseBytes) > 0 {
 		baseRef, putErr := a.Artifacts.PutInput(ctx, in.ReviewTurnID, "base.bundle", baseBytes, "application/octet-stream")
 		if putErr != nil {
@@ -548,6 +543,24 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		return StagePrePushReviewInputsResult{}, fmt.Errorf("stage pre-push patch.bundle: %w", err)
 	}
 	staged = append(staged, bRef)
+	archive, err := review.PatchArchive(changedFiles)
+	if err != nil {
+		return StagePrePushReviewInputsResult{}, fmt.Errorf("build pre-push untracked.tar.gz: %w", err)
+	}
+	if len(archive) > 0 {
+		aRef, err := a.Artifacts.PutInput(ctx, in.ReviewTurnID, "untracked.tar.gz", archive, "application/gzip")
+		if err != nil {
+			return StagePrePushReviewInputsResult{}, fmt.Errorf("stage pre-push untracked.tar.gz: %w", err)
+		}
+		staged = append(staged, aRef)
+	}
+	// The prompt is last: the rules on main can change before a retry, and
+	// factory-artifacts refuses another prompt for the same turn.
+	pRef, err := a.Artifacts.PutInput(ctx, in.ReviewTurnID, "prompt.md", []byte(promptText), "text/markdown")
+	if err != nil {
+		return StagePrePushReviewInputsResult{}, fmt.Errorf("stage pre-push review prompt: %w", err)
+	}
+	staged = append(staged, pRef)
 	return StagePrePushReviewInputsResult{
 		StagedInputs:    staged,
 		PromptInputName: "prompt.md",
@@ -555,8 +568,9 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 	}, nil
 }
 
-// reviewedChange lists the files of the verified patch. TargetFiles has no
-// removed file and no old path of a rename, and the rules above those apply too.
+// reviewedChange lists the files of the verified patch with their diffs, as
+// GitHub does for a PR. The review after the push can use the findings of this
+// review, so both must see each file, also a removed one.
 func (a *AuthorApplyActivities) reviewedChange(ctx context.Context, in StagePrePushReviewInputsInput, base, patch []byte) ([]review.PullRequestFile, error) {
 	raw, _, err := a.Artifacts.GetBlob(ctx, in.AuthorTurnID, "manifest.json")
 	if err != nil {
@@ -576,6 +590,7 @@ func (a *AuthorApplyActivities) reviewedChange(ctx context.Context, in StagePreP
 		ExpectedRef:            "refs/heads/pre-push-review",
 		PrePushReviewedHeadSHA: in.HeadSHA,
 		AllowMergeCommits:      true,
+		WithDiffs:              true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read the change of turn %s: %w", in.AuthorTurnID, err)
@@ -672,12 +687,25 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 
 	// Persist candidate_review_v1 findings ONLY when coverage is complete and no
 	// non-reusable hold exists (reuses findings, never verdicts or approvals).
-	if coverageComplete && !unresolvedHold && strings.TrimSpace(in.BasisHash) != "" {
+	// review-apply publishes them without the turn, so the turn must pass here the
+	// checks that it passes there. Those start at the digest of the committed
+	// manifest, so a turn without one is not stored.
+	if coverageComplete && !unresolvedHold && strings.TrimSpace(in.BasisHash) != "" && strings.TrimSpace(in.ManifestSHA256) != "" {
+		bundle, err := review.VerifyTurnBundle(ctx, turnBlobs{a.Artifacts}, in.ReviewTurnID, in.ManifestSHA256, in.TargetFiles)
+		if review.IsOutage(err) {
+			return EvaluatePrePushReviewResult{}, fmt.Errorf("verify review turn %s: %w", in.ReviewTurnID, err)
+		}
+		if err == nil {
+			err = bundle.CheckCommit(in.HeadSHA, in.TreeSHA)
+		}
+		if err != nil {
+			return EvaluatePrePushReviewResult{Summary: review.BoundNote(fmt.Sprintf("the pre-push review is rejected: %v", err), maxReviewSummaryBytes)}, nil
+		}
 		if findingsSHA == "" {
 			sum := sha256.Sum256(resBytes)
 			findingsSHA = hex.EncodeToString(sum[:])
 		}
-		err := a.Artifacts.SaveReviewCandidate(ctx, review.CandidateReview{
+		err = a.Artifacts.SaveReviewCandidate(ctx, review.CandidateReview{
 			CandidateID:      in.ReviewTurnID,
 			BasisHash:        in.BasisHash,
 			Repository:       in.Repository,
@@ -693,7 +721,8 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 			UnresolvedHold:   false,
 			FindingsBlobKey:  "result.json",
 			FindingsSHA256:   findingsSHA,
-			Findings:         report.Findings,
+			Findings:         bundle.Report.Findings,
+			ModelRuns:        bundle.Report.ModelRuns,
 			CreatedAt:        a.now(),
 		})
 		if err != nil {
@@ -702,6 +731,14 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 		out.CandidateSaved = true
 	}
 	return out, nil
+}
+
+// turnBlobs gives review.VerifyTurnBundle the blobs of AuthorArtifactsStore.
+type turnBlobs struct{ store AuthorArtifactsStore }
+
+func (b turnBlobs) GetBlob(ctx context.Context, turnID, name string) ([]byte, error) {
+	data, _, err := b.store.GetBlob(ctx, turnID, name)
+	return data, err
 }
 
 // parsePrePushReviewResult decodes turn-agent's TurnResult envelope (extracting

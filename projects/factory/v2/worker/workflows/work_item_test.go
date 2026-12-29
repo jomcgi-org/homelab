@@ -122,7 +122,7 @@ func TestWorkItemWorkflowHotPrePushLoopAndDelivery(t *testing.T) {
 		return in.AdmissionID == "adm-"+r1
 	})).Return(nil).Once()
 	env.OnActivity(authorActs.EvaluatePrePushReview, mock.Anything, mock.MatchedBy(func(in author.EvaluatePrePushReviewInput) bool {
-		return in.ReviewTurnID == r1
+		return in.ReviewTurnID == r1 && in.ManifestSHA256 == "man-"+r1
 	})).Return(author.EvaluatePrePushReviewResult{
 		Passed:               false,
 		CoverageComplete:     true,
@@ -166,7 +166,7 @@ func TestWorkItemWorkflowHotPrePushLoopAndDelivery(t *testing.T) {
 		return in.AdmissionID == "adm-"+r2
 	})).Return(nil).Once()
 	env.OnActivity(authorActs.EvaluatePrePushReview, mock.Anything, mock.MatchedBy(func(in author.EvaluatePrePushReviewInput) bool {
-		return in.ReviewTurnID == r2
+		return in.ReviewTurnID == r2 && in.ManifestSHA256 == "man-"+r2
 	})).Return(author.EvaluatePrePushReviewResult{
 		Passed:           true,
 		CoverageComplete: true,

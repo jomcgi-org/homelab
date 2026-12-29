@@ -157,6 +157,37 @@ func (p *recordingPusher) PushBareRepo(_ context.Context, req GuardedPushRequest
 }
 func (p *recordingPusher) DeleteRef(context.Context, GuardedDeleteRefRequest) error { return nil }
 
+// seedReviewTurn stores what turn-agent commits for a review that read files. It
+// gives the digest of the manifest.
+func seedReviewTurn(art *memArtifacts, turnID, text string, files ...string) string {
+	read := make([]string, len(files))
+	for i, f := range files {
+		read[i] = "/workspace/" + f
+	}
+	manifest := review.TurnManifest{TurnID: turnID, Role: "reviewer"}
+	for _, blob := range []struct {
+		name string
+		v    any
+	}{
+		{"coverage.json", review.CoverageReport{Status: "complete", TargetFiles: files, InspectedFiles: read}},
+		{"result.json", review.TurnResult{TurnID: turnID, Role: "reviewer", FinalText: text}},
+	} {
+		data, _ := json.Marshal(blob.v)
+		sum := sha256.Sum256(data)
+		art.blobs[turnID+"/"+blob.name] = data
+		manifest.Artifacts = append(manifest.Artifacts, review.ArtifactEntry{Name: blob.name, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data))})
+	}
+	return putManifest(art, manifest)
+}
+
+// putManifest stores the manifest of a turn, and gives its digest.
+func putManifest(art *memArtifacts, manifest review.TurnManifest) string {
+	data, _ := json.Marshal(manifest)
+	art.blobs[manifest.TurnID+"/manifest.json"] = data
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 // A turn without a complete report is no review, and no later run uses it.
 func TestPrePushReviewNeedsAReport(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -170,10 +201,9 @@ func TestPrePushReviewNeedsAReport(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			art := newMemArtifacts()
-			art.blobs["r/coverage.json"] = []byte(`{"status":"complete"}`)
-			art.blobs["r/result.json"], _ = json.Marshal(review.TurnResult{TurnID: "r", FinalText: tc.text})
+			digest := seedReviewTurn(art, "r", tc.text)
 			acts := &AuthorApplyActivities{Artifacts: art}
-			got, err := acts.EvaluatePrePushReview(context.Background(), EvaluatePrePushReviewInput{ReviewTurnID: "r", BasisHash: "basis"})
+			got, err := acts.EvaluatePrePushReview(context.Background(), EvaluatePrePushReviewInput{ReviewTurnID: "r", BasisHash: "basis", ManifestSHA256: digest})
 			if err != nil || got.Passed != tc.want || got.CoverageComplete != tc.want || (len(art.candidates) == 1) != tc.want {
 				t.Errorf("got %+v, %v and %d stored reviews, want a review = %t", got, err, len(art.candidates), tc.want)
 			}
@@ -388,32 +418,20 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StagePrePushReviewInputs: %v", err)
 	}
-	if len(staged.StagedInputs) != 2 {
-		t.Fatalf("expected prompt.md and patch.bundle staged, got %+v", staged.StagedInputs)
+	if len(staged.StagedInputs) != 3 {
+		t.Fatalf("expected patch.bundle, untracked.tar.gz and prompt.md staged, got %+v", staged.StagedInputs)
 	}
 	promptText := string(art.inputs["review-t1/prompt.md"])
 	if strings.Contains(promptText, "refs/pull/") || strings.Contains(promptText, "github.com/jomcgi-org/homelab/pull/") {
 		t.Fatalf("pre-push prompt leaked PR URL/ref: %s", promptText)
 	}
-	if !strings.Contains(promptText, "hello.txt") {
+	if !strings.Contains(promptText, "- hello.txt (modified, +1/-1)\n") || !strings.Contains(promptText, "\n> -base\n> +slice3\n") {
 		t.Fatalf("pre-push prompt missing changed file hello.txt: %s", promptText)
 	}
 
 	// 3. EvaluatePrePushReview decodes TurnResult envelope and saves candidate_review_v1 findings
 	// with FindingsBlobKey == "result.json".
-	covBytes, _ := json.Marshal(review.CoverageReport{
-		Status:         "complete",
-		TargetFiles:    []string{"hello.txt"},
-		InspectedFiles: []string{"/workspace/hello.txt"},
-	})
-	repBytes, _ := json.Marshal(review.TurnResult{
-		TurnID:    "review-t1",
-		Role:      "reviewer",
-		ExitCode:  0,
-		FinalText: "```json\n{\"summary\":\"clean\",\"findings\":[]}\n```",
-	})
-	art.blobs["review-t1/coverage.json"] = covBytes
-	art.blobs["review-t1/result.json"] = repBytes
+	digest := seedReviewTurn(art, "review-t1", `{"summary":"clean","findings":[]}`, "hello.txt")
 
 	evalRes, err := acts.EvaluatePrePushReview(ctx, EvaluatePrePushReviewInput{
 		WorkItemKey:         "wi/homelab/HOME/HOME-3000",
@@ -428,6 +446,7 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 		RulesDigest:         insp.RulesDigest,
 		InvariantBaseDigest: insp.InvariantBaseDigest,
 		TargetFiles:         insp.TargetFiles,
+		ManifestSHA256:      digest,
 	})
 	if err != nil || !evalRes.Passed || !evalRes.CandidateSaved {
 		t.Fatalf("EvaluatePrePushReview = %+v err=%v", evalRes, err)
