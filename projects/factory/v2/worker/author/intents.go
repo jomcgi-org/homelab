@@ -449,8 +449,9 @@ func (a *AuthorApplyActivities) ReadOrchestratorIntents(ctx context.Context, ref
 // TurnGrant is what factory-artifacts recorded when author-runner reserved the
 // grant of a turn. The actor cannot change it.
 type TurnGrant struct {
-	Role     string `json:"role"`
-	Atespace string `json:"atespace"`
+	Role       string `json:"role"`
+	Atespace   string `json:"atespace"`
+	WorkflowID string `json:"workflow_id"`
 	// Blobs are the blobs of the turn, which the actor uploads.
 	Blobs []activities.TurnBlob `json:"-"`
 }

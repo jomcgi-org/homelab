@@ -147,6 +147,7 @@ sequenceDiagram
 ## Resident orchestrators
 
 `FeatureWorkflow` and `FactoryOrchestratorWorkflow` keep one actor between their turns.
+`ExperimentWorkflow` keeps one for its orchestrator and one for each explorer.
 The actor parks in session-mesh, and Agent Substrate suspends it.
 `ContinueAsNew` carries its name, UID, grant and request number.
 
@@ -222,6 +223,7 @@ The seeds hold static `settings.json` and `config.toml` files. They turn off plu
 | `PRReviewWorkflow` | `pr-review/{owner}/{repo}/{pr}` | The webhook receiver, and `github-reconcile` | The `factory review` check on each head of a PR |
 | `WorkItemWorkflow` | `wi/{binding}/{project}/{issue_key}` | `itsaplan-reconcile` | A reviewed PR for a delegated `HOME` issue |
 | `FeatureWorkflow` | `feature/{binding}/{project}/{issue_key}` | `FactoryOrchestratorWorkflow` | A feature that its sub-issues deliver ([RFC 3](../../docs/rfc-003-value-delivery-orchestration.md)) |
+| `ExperimentWorkflow` | `exp/{binding}/{project}/{issue_key}` | An operator, because nothing starts it yet | An optimization loop with a measurable goal ([RFC 4](../../docs/rfc-004-verification-guided-optimization.md)) |
 | `FactoryOrchestratorWorkflow` | `factory-orchestrator/{binding}` | `author-runner`, when `factoryOrchestratorEnabled` is on | The next feature or work item of the portfolio |
 | `ScheduledPassWorkflow` | `pass/{name}-{start time}` | One Temporal schedule for each pass | One control-plane or agent pass |
 | `PilotTurnWorkflow` | `pilot-turn/{atespace}/{turn_id}` | A manual test | One turn |
@@ -387,7 +389,7 @@ Delete a row when its work is live.
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Factory orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
 | Resident orchestrators | The code keeps an orchestrator parked between turns, but no live park, suspend and wake was verified. The seeds of the orchestrator templates have an older `turn-agent` without request markers, so an actor still ends after its turn until a new seed rolls out | HOME-2784 |
-| Experiment evaluator | The pool `evaluator-v2` has no actor template, because its seed must contain `turn-agent evaluate`. No workflow calls `EvaluateCandidatePatch`. The candidate code and the runner that grades it share one actor. Separate them before the first live experiment | HOME-2806 |
+| Experiment evaluator | The pool `evaluator-v2` has no actor template, because its seed must contain `turn-agent evaluate`. No experiment ran live. The candidate code and the runner that grades it share one actor and its network. Separate them before the first live experiment | HOME-2806 |
 | Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
 | Control-plane passes | Three passes have no effect | HOME-2508 |

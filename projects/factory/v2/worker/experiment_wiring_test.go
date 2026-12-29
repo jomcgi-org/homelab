@@ -73,6 +73,12 @@ type evaluatorTemporal struct {
 	run     evaluatorRun
 	started []workflows.PilotTurnInput
 	opts    client.StartWorkflowOptions
+	cancels []string
+}
+
+func (f *evaluatorTemporal) CancelWorkflow(ctx context.Context, id, _ string) error {
+	f.cancels = append(f.cancels, id)
+	return ctx.Err()
 }
 
 func (f *evaluatorTemporal) DescribeWorkflowExecution(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
@@ -177,5 +183,23 @@ func TestLiveEvaluatorRunner(t *testing.T) {
 		if err == nil || (errors.As(err, &app) && app.NonRetryable()) != tc.final {
 			t.Errorf("%s: err = %v, want final %t", name, err, tc.final)
 		}
+	}
+}
+
+// A cancel of the activity frees the one worker of the evaluator pool. A restart
+// of author-apply does not, because the next attempt reads the same turn.
+func TestLiveEvaluatorRunnerCancelsItsTurn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cause error
+		want  int
+	}{"cancelled": {temporal.NewCanceledError(), 1}, "worker restart": {errors.New("worker shutdown"), 0}} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			cancel(tc.cause)
+			f := &evaluatorTemporal{exists: true, run: evaluatorRun{err: context.Canceled}}
+			if _, err := (&liveEvaluatorRunner{Temporal: f}).RunEvaluatorTurn(ctx, experiment.EvaluatorTurn{TurnID: "t"}); err == nil || len(f.cancels) != tc.want {
+				t.Fatalf("error = %v, cancels = %v", err, f.cancels)
+			}
+		})
 	}
 }

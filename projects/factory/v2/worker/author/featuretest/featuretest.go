@@ -495,6 +495,7 @@ type Artifacts struct {
 	Inputs map[string][]byte
 	Blobs  map[string][]byte
 	Zones  map[string]string // the role in the grant of each turn
+	Flows  map[string]string // the workflow ID in the grant of each turn
 
 	Turns    map[string]author.ChildTurn // the active turn of each workflow
 	OneShot  bool                        // the actors do not stay between turns
@@ -502,7 +503,7 @@ type Artifacts struct {
 }
 
 func NewArtifacts() *Artifacts {
-	return &Artifacts{Inputs: map[string][]byte{}, Blobs: map[string][]byte{}, Zones: map[string]string{}, Turns: map[string]author.ChildTurn{}}
+	return &Artifacts{Inputs: map[string][]byte{}, Blobs: map[string][]byte{}, Zones: map[string]string{}, Flows: map[string]string{}, Turns: map[string]author.ChildTurn{}}
 }
 
 func digest(data []byte) string {
@@ -542,7 +543,7 @@ func (a *Artifacts) TurnGrant(_ context.Context, turnID string) (author.TurnGran
 	if !ok {
 		return author.TurnGrant{}, conflict.WrapHTTPStatus(http.StatusNotFound, "factory-artifacts", "grant_not_found")
 	}
-	grant := author.TurnGrant{Role: zone}
+	grant := author.TurnGrant{Role: zone, WorkflowID: a.Flows[turnID]}
 	for key, data := range a.Blobs {
 		if name, ok := strings.CutPrefix(key, turnID+"/"); ok {
 			grant.Blobs = append(grant.Blobs, activities.TurnBlob{Name: name, SHA256: digest(data)})

@@ -8,6 +8,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 )
 
@@ -19,6 +20,10 @@ const (
 	// residentGrantTTL is the parked TTL of the orchestrator zones in
 	// session-mesh, and the longest grant that factory-artifacts gives these roles.
 	residentGrantTTL = 7 * 24 * time.Hour
+
+	// residentCoderGrantTTL is the longest grant of each other role, for example
+	// of an explorer. A longer experiment gets new actors.
+	residentCoderGrantTTL = 24 * time.Hour
 
 	// maxResidentRequests bounds the inputs and the blobs of one grant. The next
 	// turn after it gets a new actor.
@@ -48,9 +53,10 @@ type residentTurn struct {
 	Request int
 }
 
-// orchestratorTurn runs one orchestrator turn, and cancels it when its workflow
-// stops. The first turn starts the actor. A later turn gives the parked actor a
-// new request on the same grant and wakes it:
+// orchestratorTurn runs one turn of an actor that stays between turns, which is an
+// orchestrator or an explorer, and cancels it when its workflow stops. The first
+// turn starts the actor. A later turn gives the parked actor a new request on the
+// same grant and wakes it:
 //
 //	no actor -> start -> commit -> parked -> request -> commit -> parked -> release
 //	   ^                                       |
@@ -112,8 +118,12 @@ func orchestratorTurn(
 	}
 
 	turn := residentTurn{TurnID: grant.TurnID, Request: 1}
-	grant.ExpiresInSeconds = int64(residentGrantTTL / time.Second)
-	expires := workflow.Now(parent).Add(residentGrantTTL)
+	ttl := residentGrantTTL
+	if grant.Role == author.ExplorerRole {
+		ttl = residentCoderGrantTTL
+	}
+	grant.ExpiresInSeconds = int64(ttl / time.Second)
+	expires := workflow.Now(parent).Add(ttl)
 	res, err := stoppable(parent, watch, func(ctx workflow.Context) (activities.AwaitTurnCommitResult, error) {
 		return runActorTurn(ctx, runner, grant, func() error { return stage(ctx, grant.TurnID, 1) }, func(actor activities.CreateActorResult) {
 			*kept = &ResidentActor{

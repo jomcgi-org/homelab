@@ -135,6 +135,10 @@ execution:
 - **Optional fields:** `benchmark_gate.target_value`, and `direction` for a guard metric (default `min`).
 - **Confirmation:** The median change of the pairs decides. Each guard must also hold in the median.
 - **Errors:** A crash, a timeout or a bad digest of an evaluator turn gives no decision, so it never advances `best_sha` (`FACT-10`).
+- **Baseline:** The evaluator runs Gate 1 and then `confirm_runs` benchmarks on `baseline_sha` before the first explorer starts. The medians are the first `best_metrics` (`OPT-4`).
+- **One queue:** The evaluator pool has one worker, so the workflow evaluates one candidate at a time, in the order of the submissions.
+- **Stale candidates:** When a peer moved `best_sha` in the meantime, `author-apply` puts the change on the new `best_sha` and evaluates it there. A change that does not apply gets the decision `rejected_patch`.
+- **Environment:** The commands of the gates get a fixed list of variables, without the address or a token of a service. They still share `/proc` and the network of the actor with the runner that grades them. Slice 4 separates them.
 
 ## 5. Dual-plane coordination and eager cancellation
 
@@ -165,15 +169,17 @@ sequenceDiagram
 
 - Explorers join `{kind: "exp", key: "<HOME-N>"}` alongside `{kind: "area", key: "<target_area>"}`.
 - Setting `TURN_AGENT_INBOX_POLL_SEC=5` in the experiment assignment delivers peer `notify` messages through `turn-agent`'s `PostToolUse` hook (`projects/factory/v2/turn-agent/inbox.go`) before the peer's next tool call.
+- The turn IDs of an experiment end with `.exp.<HOME-N>` or `.exp.<HOME-N>.explorer.eK`. `broker-meter` reads the envelope from this end: `exp=<HOME-N>` for the orchestrator, and `exp=<HOME-N>/explorer=eK` for an explorer.
 - Peer messages use compact JSON payloads (`kind: "dead_end" | "profile_hint" | "invariant_failure" | "hypothesis_claim"`).
 - `inbox.go` treats peer messages as untrusted data (`messageRules`). A peer can inform another peer to pivot, and can never force a stop or alter its task limits (`VAL-7`, `OPT-5`).
 
 ### Vertical plane (Child to Parent to Temporal): informed eager cancellation
 
 - **Wake triggers:** `ExperimentWorkflow` wakes the parked `ExperimentOrchestrator` on three events:
-  1. A child sends a structured failure `notify` naming a shared-assumption failure or Gate 1 invariant contradiction.
+  1. A child commits an `escalation` in its result that names a shared-assumption failure, or two children fail the same Gate 1 check in sequence.
   2. `ExperimentWorkflow` confirms a new `best_sha` whose improvement exceeds a configurable step threshold (default `2 * min_delta_pct`).
   3. A child exhausts its trial budget or hits consecutive Gate 1 failures (`plateau_limit / 2`).
+- **Proof of ownership:** The orchestrator commits `experiment_intents_v1`. `author-apply` reads the commit again for each cancel. The grant of the turn must have the `orchestrator` zone and the workflow ID of this experiment, and no person may hold the issue.
 - **Parent choices in `PurposeCoordinate`:**
   - **Soft steer:** Send an `ate-mesh` `notify` to siblings with the updated `best_sha` or narrowed search guidance.
   - **Fast turn reset (`cancel_work_item`, `mode: "abort_turn"`):** Abort the obsolete CLI turn on a resident Systrap explorer while keeping the actor alive. `author-apply` increments `abort_generation` on the active grant in `factory_v2`. `turn-agent`'s heartbeat loop detects the generation bump against its active turn, cancels the child CLI context, runs `stopLeftovers`, re-hydrates `best_sha` plus the latest `experiment_log.jsonl`, and starts a fresh hypothesis in seconds. `ate-mesh` remains 100% untrusted data with zero control privilege in mesh message headers.
@@ -183,6 +189,7 @@ sequenceDiagram
 
 Conversation transcripts never carry experiment history across iterations.
 `ExperimentWorkflow` stores a compact, append-only `experiment_log.jsonl` in `factory-artifacts` under `experiments/{exp_id}/log.jsonl`.
+Only the workers can use this route, and no actor can. `factory-artifacts` accepts a new log only when it starts with the stored one. The contract, the baseline and the bundles of each best commit are next to the log and never change.
 
 Each trial appends one JSON line:
 
@@ -207,9 +214,9 @@ Each trial appends one JSON line:
 - `ExperimentWorkflow` ends cleanly under four deterministic stop conditions:
   1. **Target met:** `best_metric` reaches an explicit `target_value` in the contract.
   2. **Plateau:** `plateau_limit` consecutive trials produce no kept improvement.
-  3. **Budget or trial cap:** `max_trials` reached or `broker-meter` balance for `exp=<HOME-N>` falls below one minimum trial cost.
-  4. **Operator stop:** Joe sends a stop signal through T3 Code or Temporal.
-- On exit, `ExperimentWorkflow` stops remaining explorers, calls `broker-meter` `Reclaim` for unspent funds, and opens one PR from `best_sha` (if `best_sha != baseline_sha`) with the full `experiment_log.jsonl` summary attached to the PR body for `PRReviewWorkflow` (`OPT-6`).
+  3. **Budget or trial cap:** `max_trials` reached or `broker-meter` balance for `exp=<HOME-N>` falls below one minimum trial cost. `max_wall_clock_h` also ends the loop.
+  4. **Operator stop:** Joe sends the signal `experiment-stop` through T3 Code or Temporal.
+- On exit, `ExperimentWorkflow` stops remaining explorers, calls `broker-meter` `Reclaim` for unspent funds, and opens one PR from `best_sha` (if `best_sha != baseline_sha`) with the `experiment_log.jsonl` summary (at most 32 KiB) attached to the PR body for `PRReviewWorkflow` (`OPT-6`).
 
 ## 7. First pilot: `projects/session-mesh/envoy-module`
 

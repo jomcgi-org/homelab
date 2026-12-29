@@ -2,6 +2,7 @@ package experiment
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,11 +19,18 @@ const (
 	DecisionNoImprovement   = "discarded_no_improvement"
 	DecisionUnconfirmed     = "discarded_unconfirmed"
 	DecisionGuardRegression = "discarded_guard_regression"
+	// DecisionRejected is a patch that no evaluator actor saw: it has a path that
+	// is not editable, or it does not apply on the best commit.
+	DecisionRejected = "rejected_patch"
 )
 
 const (
-	gate1Pass = "pass"
-	gate1Fail = "fail"
+	gate1Pass    = "pass"
+	gate1Fail    = "fail"
+	gate1Skipped = "skipped"
+
+	// maxSummaryBytes bounds the log in the prompt of a turn (RFC 4 section 6).
+	maxSummaryBytes = 32 << 10
 
 	maxHypothesisBytes = 500
 )
@@ -62,6 +70,10 @@ func (e TrialLogEntry) validate() error {
 	case DecisionKept, DecisionNoImprovement, DecisionUnconfirmed, DecisionGuardRegression:
 		if e.Gate1Status != gate1Pass || e.Gate1FailedCheck != nil || !measured {
 			return fmt.Errorf("%s needs a passed Gate 1 and a metric", e.Decision)
+		}
+	case DecisionRejected:
+		if e.Gate1Status != gate1Skipped || e.Gate1FailedCheck != nil || e.Gate2Metric != nil || e.DeltaPct != nil {
+			return errors.New("a rejected patch has no check and no metric")
 		}
 	default:
 		return fmt.Errorf("unknown decision %q", e.Decision)
@@ -118,4 +130,39 @@ func AppendTrialLog(existing []byte, e TrialLogEntry) ([]byte, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// LogSummary formats the log for a prompt or a pull request in at most limit
+// bytes. The kept trials come first, and then the others with the newest first.
+// A hypothesis is text of an explorer, so it has no mention and no line break.
+func LogSummary(entries []TrialLogEntry, limit int) string {
+	const tail = "- Older trials are not in this summary.\n"
+	var b strings.Builder
+	for _, kept := range []bool{true, false} {
+		for i := len(entries) - 1; i >= 0; i-- {
+			if e := entries[i]; (e.Decision == DecisionKept) == kept {
+				line := e.summary()
+				if b.Len()+len(line)+len(tail) > limit {
+					b.WriteString(tail)
+					return b.String()
+				}
+				b.WriteString(line)
+			}
+		}
+	}
+	if b.Len() == 0 {
+		return "No trial has a result yet.\n"
+	}
+	return b.String()
+}
+
+func (e TrialLogEntry) summary() string {
+	out := fmt.Sprintf("- Trial %d (%s): `%s`", e.Trial, e.Explorer, e.Decision)
+	if e.Gate1FailedCheck != nil {
+		out += " at `" + strings.ReplaceAll(author.OneLine(*e.Gate1FailedCheck), "`", "") + "`"
+	}
+	if e.DeltaPct != nil && e.Gate2Metric != nil && e.BaselineMetric != nil {
+		out += fmt.Sprintf(", %.6g from %.6g (%+.2f%%)", *e.Gate2Metric, *e.BaselineMetric, *e.DeltaPct)
+	}
+	return out + ". Hypothesis: " + cmp.Or(author.OneLine(e.Hypothesis), "none") + "\n"
 }

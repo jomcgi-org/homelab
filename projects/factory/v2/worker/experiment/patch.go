@@ -66,6 +66,8 @@ type EvaluatorRunner interface {
 type Activities struct {
 	Artifacts author.AuthorArtifactsStore
 	Runner    EvaluatorRunner
+	Ledger    Ledger                        // the contract, the log and the best commits
+	Author    *author.AuthorApplyActivities // builds the baseline bundle and publishes
 }
 
 // EvaluateCandidatePatchInput names a committed explorer turn and the contract
@@ -101,11 +103,6 @@ func (a *Activities) EvaluateCandidatePatch(ctx context.Context, in EvaluateCand
 	if err != nil {
 		return Result{}, fault(InvalidEvaluation, err)
 	}
-	trial := Trial{
-		Number: in.Trial, Explorer: in.Explorer, BaseSHA: in.BestSHA, Hypothesis: in.Hypothesis,
-		Microdollars: in.Microdollars, BestMetrics: in.BestMetrics,
-	}
-
 	manifest, blobs, err := verifyTurn(ctx, a.Artifacts, in.ExplorerTurnID, in.ExplorerManifestSHA256, InvalidPatchBundle)
 	if err != nil {
 		return Result{}, err
@@ -117,17 +114,18 @@ func (a *Activities) EvaluateCandidatePatch(ctx context.Context, in EvaluateCand
 	if err != nil {
 		return Result{}, fmt.Errorf("fetch base.bundle of turn %s: %w", in.ExplorerTurnID, err)
 	}
-	patch := blobs["patch.bundle"]
-	verified, err := author.VerifyBundle(ctx, author.BundleVerifyRequest{
-		BaseBundle: base, PatchBundle: patch, Manifest: manifest, ExpectedBaseSHA: in.BestSHA, ExpectedRef: explorerRef,
-	})
-	if err != nil {
-		if ctx.Err() != nil {
-			return Result{}, err
-		}
-		return Result{}, fault(InvalidPatchBundle, err)
+	return a.evaluatePatch(ctx, contract, in, manifest, base, blobs["patch.bundle"])
+}
+
+// evaluatePatch checks the patch on in.BestSHA, which is the commit of base, and
+// evaluates it.
+func (a *Activities) evaluatePatch(ctx context.Context, contract Contract, in EvaluateCandidatePatchInput, manifest review.TurnManifest, base, patch []byte) (Result, error) {
+	trial := Trial{
+		Number: in.Trial, Explorer: in.Explorer, BaseSHA: in.BestSHA, Hypothesis: in.Hypothesis,
+		Microdollars: in.Microdollars, BestMetrics: in.BestMetrics,
 	}
-	if err := ValidatePatchPaths(contract, touchedPaths(verified)); err != nil {
+	verified, err := checkPatch(ctx, contract, manifest, base, patch, in.BestSHA)
+	if err != nil {
 		return Result{}, err
 	}
 	trial.CandidateSHA = verified.HeadSHA
@@ -137,6 +135,20 @@ func (a *Activities) EvaluateCandidatePatch(ctx context.Context, in EvaluateCand
 	return EvaluateCandidate(ctx, contract, trial, &actorEvaluator{
 		artifacts: a.Artifacts, runner: a.Runner, contract: contract, trial: trial, in: in, base: base, patch: patch,
 	})
+}
+
+// checkPatch verifies the bundle and its paths before any evaluator actor (OPT-2).
+func checkPatch(ctx context.Context, contract Contract, manifest review.TurnManifest, base, patch []byte, baseSHA string) (*author.VerifiedBundle, error) {
+	verified, err := author.VerifyBundle(ctx, author.BundleVerifyRequest{
+		BaseBundle: base, PatchBundle: patch, Manifest: manifest, ExpectedBaseSHA: baseSHA, ExpectedRef: explorerRef,
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, fault(InvalidPatchBundle, err)
+	}
+	return verified, ValidatePatchPaths(contract, touchedPaths(verified))
 }
 
 func (in EvaluateCandidatePatchInput) contract() (Contract, error) {
@@ -181,7 +193,8 @@ func fault(kind string, err error) error {
 
 // verifyTurn reads the committed manifest of a turn and each artifact in it. It
 // accepts only a turn that ended cleanly and whose digests all match (FACT-10).
-// A read that fails can be tried again; other faults have the type kind.
+// A read that fails can be tried again; other faults have the type kind. The
+// names of the returned artifacts have no wake directory.
 func verifyTurn(ctx context.Context, store author.AuthorArtifactsStore, turnID, manifestSHA256, kind string) (review.TurnManifest, map[string][]byte, error) {
 	var m review.TurnManifest
 	refuse := func(format string, args ...any) (review.TurnManifest, map[string][]byte, error) {
@@ -198,7 +211,11 @@ func verifyTurn(ctx context.Context, store author.AuthorArtifactsStore, turnID, 
 		return data, nil
 	}
 
-	raw, err := get("manifest.json")
+	dir, err := wakeDir(ctx, store, turnID, manifestSHA256)
+	if err != nil {
+		return m, nil, err
+	}
+	raw, err := get(dir + "manifest.json")
 	if err != nil {
 		return m, nil, err
 	}
@@ -218,7 +235,8 @@ func verifyTurn(ctx context.Context, store author.AuthorArtifactsStore, turnID, 
 	}
 	blobs := make(map[string][]byte, len(m.Artifacts))
 	for _, entry := range m.Artifacts {
-		if _, twice := blobs[entry.Name]; twice || entry.Name == "" {
+		name, ok := strings.CutPrefix(entry.Name, dir)
+		if _, twice := blobs[name]; twice || !ok || name == "" {
 			return refuse("the manifest has a bad artifact name %q", entry.Name)
 		}
 		data, err := get(entry.Name)
@@ -228,9 +246,28 @@ func verifyTurn(ctx context.Context, store author.AuthorArtifactsStore, turnID, 
 		if !strings.EqualFold(digest(data), entry.SHA256) || int64(len(data)) != entry.Size {
 			return refuse("%s does not match its digest", entry.Name)
 		}
-		blobs[entry.Name] = data
+		blobs[name] = data
 	}
 	return m, blobs, nil
+}
+
+// wakeDir is the directory of a commit in the blobs of a resident turn, such as
+// wakes/0002/. It is empty for a turn with one commit.
+func wakeDir(ctx context.Context, store author.AuthorArtifactsStore, turnID, manifestSHA256 string) (string, error) {
+	reader, ok := store.(author.GrantReader)
+	if !ok {
+		return "", nil
+	}
+	grant, err := reader.TurnGrant(ctx, turnID)
+	if err != nil {
+		return "", fmt.Errorf("read the grant of turn %s: %w", turnID, err)
+	}
+	for _, b := range grant.Blobs {
+		if wake, ok := activities.WakePrefix(b.Name); ok && strings.EqualFold(b.SHA256, manifestSHA256) {
+			return wake, nil
+		}
+	}
+	return "", nil
 }
 
 func digest(data []byte) string {
@@ -291,6 +328,9 @@ func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.
 			name string
 			data []byte
 		}{{"base.bundle", e.base}, {"patch.bundle", e.patch}} {
+			if len(input.data) == 0 {
+				continue // the baseline has no patch
+			}
 			ref, err := e.artifacts.PutInput(ctx, turn.TurnID, input.name, input.data, "application/octet-stream")
 			if err != nil {
 				return nil, fmt.Errorf("stage %s: %w", input.name, err)
@@ -320,8 +360,8 @@ func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.
 	return nil
 }
 
-// MaxEvaluationTime bounds the evaluator turns of one candidate. A workflow uses
-// it for the timeout of EvaluateCandidatePatch.
+// MaxEvaluationTime bounds the evaluator turns of one candidate, and of the
+// baseline. ExperimentWorkflow uses it for the timeout of these activities.
 func (c Contract) MaxEvaluationTime() time.Duration {
 	gate := c.BenchmarkGate
 	seconds := c.CorrectnessGate.TimeoutS + gate.TimeoutS*(1+2*gate.ConfirmRuns) + 3*turnOverheadSeconds

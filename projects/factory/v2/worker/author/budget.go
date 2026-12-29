@@ -23,7 +23,10 @@ const (
 	FeatureBudgetMicros = 30_000_000
 )
 
-var homeIssue = regexp.MustCompile(`^HOME-[1-9][0-9]*$`)
+var (
+	homeIssue  = regexp.MustCompile(`^HOME-[1-9][0-9]*$`)
+	explorerID = regexp.MustCompile(`^e[1-9][0-9]{0,2}$`)
+)
 
 // BudgetMeter exposes only the RPCs that the budget caller may use.
 type BudgetMeter interface {
@@ -101,6 +104,28 @@ type ChildBudgetTransferInput struct {
 	FeatureKey         string `json:"feature_key"`
 	IssueKey           string `json:"issue_key"`
 	RequestKey         string `json:"request_key"` // the same for each attempt of one top-up
+	InitialAmountUnits uint64 `json:"initial_amount_units"`
+	FundedUnits        uint64 `json:"funded_units"`
+	AmountUnits        uint64 `json:"amount_units"`
+	Reason             string `json:"reason,omitempty"`
+}
+
+// ExperimentBudget names an envelope of one run of an experiment (RFC 4). It is
+// the envelope of the experiment in the factory pool, or with an Explorer the one
+// of that explorer in the experiment.
+type ExperimentBudget struct {
+	IssueKey    string `json:"issue_key"`
+	RunID       string `json:"run_id"`
+	Explorer    string `json:"explorer,omitempty"` // such as e1
+	AmountUnits uint64 `json:"amount_units,omitempty"`
+}
+
+// ExplorerBudgetTransferInput asks for a top-up of an explorer inside one
+// experiment, with the rules of ChildBudgetTransferInput.
+type ExplorerBudgetTransferInput struct {
+	IssueKey           string `json:"issue_key"`
+	Explorer           string `json:"explorer"`
+	RequestKey         string `json:"request_key"`
 	InitialAmountUnits uint64 `json:"initial_amount_units"`
 	FundedUnits        uint64 `json:"funded_units"`
 	AmountUnits        uint64 `json:"amount_units"`
@@ -214,12 +239,18 @@ func (a *AuthorApplyActivities) TransferChildBudget(ctx context.Context, in Chil
 	if err != nil {
 		return err
 	}
+	return a.topUp(ctx, feature, child, in.IssueKey, in)
+}
+
+// topUp moves units from an envelope to a child in it. name is the child in the
+// text of a refusal.
+func (a *AuthorApplyActivities) topUp(ctx context.Context, parent, child, name string, in ChildBudgetTransferInput) error {
 	if in.AmountUnits == 0 || in.InitialAmountUnits == 0 {
-		return refuse(RefusedIntent, "a top-up of %s needs an amount and the initial envelope", in.IssueKey)
+		return refuse(RefusedIntent, "a top-up of %s needs an amount and the initial envelope", name)
 	}
 	balance, err := a.balance(ctx, child)
 	if grpcstatus.Code(err) == codes.NotFound {
-		return refuse(RefusedIntent, "%s has no envelope in %s", in.IssueKey, in.FeatureKey)
+		return refuse(RefusedIntent, "%s has no envelope in %s", name, parent)
 	}
 	if err != nil {
 		return err
@@ -229,11 +260,11 @@ func (a *AuthorApplyActivities) TransferChildBudget(ctx context.Context, in Chil
 	if exceedsChildCap(in.FundedUnits, in.AmountUnits, in.InitialAmountUnits) ||
 		(!replay && exceedsChildCap(balance.FundedUnits, in.AmountUnits, in.InitialAmountUnits)) {
 		return refuse(RefusedBudgetCap, "%s has %d units, and %d more go above twice its initial %d units: escalate to the factory orchestrator",
-			in.IssueKey, balance.FundedUnits, in.AmountUnits, in.InitialAmountUnits)
+			name, balance.FundedUnits, in.AmountUnits, in.InitialAmountUnits)
 	}
 	_, err = a.Meter.Transfer(ctx, &meshv1.TransferRequest{
-		RequestId: "topup-" + in.RequestKey, FromPath: feature, ToPath: child,
-		AmountUnits: in.AmountUnits, Reason: CutText("Top up "+in.IssueKey+": "+cmp.Or(in.Reason, "more work"), 512),
+		RequestId: "topup-" + in.RequestKey, FromPath: parent, ToPath: child,
+		AmountUnits: in.AmountUnits, Reason: CutText("Top up "+name+": "+cmp.Or(in.Reason, "more work"), 512),
 	})
 	return budgetError(err)
 }
@@ -262,6 +293,81 @@ func (a *AuthorApplyActivities) GetWorkItemBudgetBalance(ctx context.Context, in
 		return BudgetBalance{}, err
 	}
 	balance, err := a.balance(ctx, child)
+	if grpcstatus.Code(err) == codes.NotFound {
+		return BudgetBalance{}, nil
+	}
+	return balance, err
+}
+
+// experimentPaths gives the envelope and its parent.
+func (a *AuthorApplyActivities) experimentPaths(in ExperimentBudget) (parent, path string, err error) {
+	switch {
+	case a.Meter == nil:
+		return "", "", errors.New("experiment budget requires a meter")
+	case !homeIssue.MatchString(in.IssueKey) || in.RunID == "":
+		return "", "", errors.New("experiment budget requires a HOME key and run ID")
+	case in.Explorer == "":
+		return factoryPool, factoryPool + "/exp=" + in.IssueKey, nil
+	case !explorerID.MatchString(in.Explorer):
+		return "", "", refuse(RefusedIntent, "%q is not an explorer", CutText(in.Explorer, 64))
+	}
+	parent = factoryPool + "/exp=" + in.IssueKey
+	return parent, parent + "/explorer=" + in.Explorer, nil
+}
+
+// requestKey is the same for each attempt of one move.
+func (in ExperimentBudget) requestKey() string {
+	return strings.TrimSuffix(in.RunID+"-"+in.Explorer, "-")
+}
+
+// AllocateExperimentBudget opens an envelope from its parent.
+func (a *AuthorApplyActivities) AllocateExperimentBudget(ctx context.Context, in ExperimentBudget) error {
+	parent, path, err := a.experimentPaths(in)
+	if err != nil {
+		return err
+	}
+	if in.AmountUnits == 0 {
+		return refuse(RefusedIntent, "the envelope of %s needs an amount", in.IssueKey)
+	}
+	_, err = a.Meter.Allocate(ctx, &meshv1.AllocateRequest{
+		RequestId: "allocate-exp-" + in.requestKey(), ParentPath: parent, ChildPath: path,
+		AmountUnits: in.AmountUnits, Reason: strings.TrimSpace("Start experiment " + in.IssueKey + " " + in.Explorer),
+	})
+	return budgetError(err)
+}
+
+// ReclaimExperimentBudget returns the free units of an envelope to its parent.
+func (a *AuthorApplyActivities) ReclaimExperimentBudget(ctx context.Context, in ExperimentBudget) error {
+	parent, path, err := a.experimentPaths(in)
+	if err != nil {
+		return err
+	}
+	return a.reclaim(ctx, "reclaim-exp-"+in.requestKey(), path, parent, strings.TrimSpace("Finish experiment "+in.IssueKey+" "+in.Explorer))
+}
+
+// TransferExplorerBudget tops up an explorer from its own experiment, to at most
+// twice its initial envelope (VAL-3).
+func (a *AuthorApplyActivities) TransferExplorerBudget(ctx context.Context, in ExplorerBudgetTransferInput) error {
+	if in.Explorer == "" {
+		return refuse(RefusedIntent, "a top-up in %s needs its explorer", in.IssueKey)
+	}
+	parent, path, err := a.experimentPaths(ExperimentBudget{IssueKey: in.IssueKey, RunID: in.RequestKey, Explorer: in.Explorer})
+	if err != nil {
+		return err
+	}
+	return a.topUp(ctx, parent, path, in.Explorer, ChildBudgetTransferInput{
+		RequestKey: in.RequestKey, InitialAmountUnits: in.InitialAmountUnits, FundedUnits: in.FundedUnits, AmountUnits: in.AmountUnits, Reason: in.Reason,
+	})
+}
+
+// GetExperimentBudgetBalance reads an envelope of an experiment. An envelope that
+// does not exist has no units.
+func (a *AuthorApplyActivities) GetExperimentBudgetBalance(ctx context.Context, in ExperimentBudget) (BudgetBalance, error) {
+	_, path, err := a.experimentPaths(in)
+	if err != nil {
+		return BudgetBalance{}, err
+	}
+	balance, err := a.balance(ctx, path)
 	if grpcstatus.Code(err) == codes.NotFound {
 		return BudgetBalance{}, nil
 	}
