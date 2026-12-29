@@ -875,9 +875,10 @@ workflows and passes.
   `factory review`. Its item is `k8s-homelab/factory-review-gh-app`. Joe
   granted Issues and Pull requests write for PR comments (HOME-73) and
   Contents write on 2026-11-29 (HOME-952).
-- **Models.** The PR reviewer uses `claude-opus-5-6` for code and
-  `v2.review.model` (`claude-sonnet-5-6`) for Renovate. The work item reviewer
-  uses `claude-sonnet-5-6`. Codex reviews only while Claude has no quota (HOME-2786).
+- **Models.** `claude-opus-5-6` reviews code and work items, and
+  `v2.review.model` (`claude-sonnet-5-6`) reviews Renovate PRs. Both are from
+  another family than the coder's Codex model. Codex reviews only while Claude
+  has no quota (HOME-2786).
   `v2.review.modelVerifierImage` pins the TLA+ sidecar (HOME-1384).
 - **Later in 1Password.** `BETTER_AUTH_SECRET` and `APP_ENCRYPTION_KEY` of
   itsaplan, and the password of its break-glass admin. The cluster generates

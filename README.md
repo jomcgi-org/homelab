@@ -47,7 +47,7 @@ stays in snapshots.
 | Public site jomcgi.dev | Static site on Cloudflare with its data on R2 | Unchanged | [HOME-178](https://factory-plan.jomcgi.dev/factory/issue/HOME-178), [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-178#comment-2358) |
 | Deploy | ArgoCD from Git | Kargo for every app. Cilium, 1Password Connect, ArgoCD, cert-manager and Kargo stay on ArgoCD. Verified Freight closes the HOME issue | [HOME-116](https://factory-plan.jomcgi.dev/factory/issue/HOME-116) |
 | Pod-to-pod identity | Cilium network policy | SPIFFE workload identity | [HOME-254](https://factory-plan.jomcgi.dev/factory/issue/HOME-254) |
-| Model choice | Coder and scheduled agent passes on `gpt-6.3-astra`. Reviewer and INTSEC passes on `claude-sonnet-5-5` ([passes](projects/factory/v2/worker/schedules/catalog.go)) | Models chosen from production outcomes | [HOME-244](https://factory-plan.jomcgi.dev/factory/issue/HOME-244) |
+| Model choice | Coder and scheduled Fable/Arbiter passes on `gpt-6.3-astra`. Orchestrators, code reviewer and INTSEC passes on `claude-opus-5-6`; Renovate reviewer on `claude-sonnet-5-6` ([passes](projects/factory/v2/worker/schedules/catalog.go)) | Models chosen from production outcomes | [HOME-244](https://factory-plan.jomcgi.dev/factory/issue/HOME-244) |
 
 The tracker links need a sign-in. Each domain's `ARCHITECTURE.md` records its
 current state, its direction and the reasons.
