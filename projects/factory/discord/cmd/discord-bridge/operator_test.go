@@ -105,7 +105,7 @@ func TestThePolicySelectsTheRuntimeOfTheDefaultAgent(t *testing.T) {
 	if err := wireOpenRouter(log, b); err != nil {
 		t.Fatal(err)
 	}
-	want := &discord.OpenRouterAgent{Config: *b.Config.OpenRouter, BaseURL: "https://example.test/v1", KeyFile: "/key"}
+	want := &discord.OpenRouterAgent{Config: *b.Config.OpenRouter, BaseURL: "https://example.test/v1", KeyFile: "/key", Tools: b}
 	if !reflect.DeepEqual(b.Agent, discord.Agent(want)) {
 		t.Errorf("agent = %+v, want %+v", b.Agent, want)
 	}
@@ -309,8 +309,8 @@ func TestAPlaceBoundServerOnAnotherPoolGivesAWarning(t *testing.T) {
 	}
 }
 
-// With `peers`, the default agent gets the peer tools, and the question of
-// another server goes to an agent without them. Without it, the peer agent of the
+// The default agent gets its tools from the bridge. With `peers`, the question of
+// another server goes to an agent without tools. Without it, the peer agent of the
 // pool stays.
 // invariant: HOME-2791-1
 // invariant: HOME-2791-2
@@ -325,7 +325,7 @@ func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 		if err := wireOpenRouter(log, b); err != nil {
 			t.Fatal(err)
 		}
-		if b.Agent.(*discord.OpenRouterAgent).Peers != nil || b.PeerAgent != before || strings.Contains(out.String(), "peer tools on") {
+		if b.Agent.(*discord.OpenRouterAgent).Tools != b || b.PeerAgent != before || strings.Contains(out.String(), "peer tools on") {
 			t.Errorf("peers off: agent %T, peer agent %T, log %s", b.Agent, b.PeerAgent, out.String())
 		}
 	}
@@ -335,8 +335,8 @@ func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := b.Agent.(*discord.OpenRouterAgent)
-	if agent.Peers != b || agent.Config.SystemPrompt != "s" || agent.Timeout != 0 {
-		t.Errorf("default agent: peers %t, prompt %q, timeout %s", agent.Peers == b, agent.Config.SystemPrompt, agent.Timeout)
+	if agent.Tools != b || agent.Config.SystemPrompt != "s" || agent.Timeout != 0 {
+		t.Errorf("default agent: tools %t, prompt %q, timeout %s", agent.Tools == b, agent.Config.SystemPrompt, agent.Timeout)
 	}
 	want := &discord.OpenRouterAgent{
 		Config:  discord.OpenRouterConfig{Model: "m", SystemPrompt: peerOpenRouterSystemPrompt, MaxTokens: 7},

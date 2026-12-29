@@ -227,6 +227,7 @@ func newPeers(t *testing.T, more string) *peerFixture {
 	t.Cleanup(memory.Close)
 	t.Cleanup(api.Close)
 	f.b, _, _ = newBridge(nil)
+	cfg.OpenRouter = &OpenRouterConfig{Peers: true}
 	f.b.Config, f.b.PeerAgent, f.b.Places = cfg, f.agent, &Places{}
 	f.b.Memory = &Hindsight{BaseURL: memory.URL, Key: key, RecallTokens: 2000}
 	f.b.Replies = &REST{Base: api.URL, Token: key}

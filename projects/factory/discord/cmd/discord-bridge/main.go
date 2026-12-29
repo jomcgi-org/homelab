@@ -9,7 +9,8 @@
 // verbatim archive of every message for Bosun's history tools (HOME-909). With
 // PEER_MCP_AUDIENCE, it serves the peer tools at POST /peers/mcp (HOME-2791).
 // With `openrouter.peers` in the policy, OpenRouter turns call the same tools
-// inside the bridge.
+// inside the bridge. The bridge also runs the memory, history and reminder tools of
+// those turns, and posts each reminder when it is due.
 package main
 
 import (
@@ -125,6 +126,9 @@ func notifyAuthenticator(log *slog.Logger) (func(context.Context, string) (strin
 	reviewer := &auth.Reviewer{Client: client, Audience: audience, Logger: log}
 	return reviewer.Review, allowed
 }
+
+// reminderEvery is how often the bridge posts the reminders that are due.
+const reminderEvery = 15 * time.Second
 
 // usageWait bounds how long the start waits for the earlier spend (HOME-2799).
 const usageWait = 15 * time.Second
@@ -296,6 +300,8 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		archiver.Unsafe = bridge       // Unsafe mode turns are never archived (HOME-938).
 		bridge.Archive = archiver      // A refused message's row is cleared (HOME-938).
 		bridge.Failures = archiveStore // Each failed turn's reason (HOME-504).
+		// The history and reminder tools of OpenRouter turns.
+		bridge.HistoryReader, bridge.Reminders = archiveStore, archiveStore
 	}
 	// The archive's database also keeps what each turn cost, so the cost limits
 	// hold across restarts (HOME-2799).
@@ -371,6 +377,14 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		select {
 		case <-ready:
 			bridge.CatchUp(work, rest, catchUp)
+		case <-ctx.Done():
+		}
+	}()
+	// After READY, so the bridge knows the channels when it posts a reminder.
+	go func() {
+		select {
+		case <-ready:
+			bridge.RunReminders(ctx, reminderEvery)
 		case <-ctx.Done():
 		}
 	}()

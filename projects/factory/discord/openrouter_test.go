@@ -428,7 +428,7 @@ func (r sentRequest) result(t *testing.T, i int) string {
 
 // scriptedOpenRouter is an agent whose API gives the responses in order, and then the
 // last one again. It keeps each request.
-func scriptedOpenRouter(t *testing.T, peers *Bridge, responses ...string) (*OpenRouterAgent, *[]sentRequest) {
+func scriptedOpenRouter(t *testing.T, tools *Bridge, responses ...string) (*OpenRouterAgent, *[]sentRequest) {
 	t.Helper()
 	var sent []sentRequest
 	a := openRouterFixture(t, deployedModel, func(w http.ResponseWriter, r *http.Request) {
@@ -441,17 +441,18 @@ func scriptedOpenRouter(t *testing.T, peers *Bridge, responses ...string) (*Open
 		sent = append(sent, req)
 		_, _ = io.WriteString(w, responses[min(len(sent), len(responses))-1])
 	})
-	a.Peers = peers
+	a.Tools = tools
 	return a, &sent
 }
 
 func openPlaceA() turnplace.Place { return turnplace.Place{Server: placeGuildA, Channel: openA} }
 
-// peerTurn runs a turn of an open channel in server A.
+// peerTurn runs a turn of an open channel in server A that has only the peer tools.
 func peerTurn(t *testing.T, a *OpenRouterAgent) (string, *turnRecord, error) {
 	t.Helper()
 	record := &turnRecord{}
 	ctx := withTurnPlace(context.WithValue(t.Context(), turnRecordKey{}, record), openPlaceA())
+	ctx = withToolTurn(ctx, toolTurn{guildID: placeGuildA, channelID: openA})
 	answer, err := a.Turn(ctx, "99", "hello?")
 	return answer, record, err
 }
@@ -494,7 +495,7 @@ func TestAnOpenRouterTurnAsksALinkedServer(t *testing.T) {
 				t.Errorf("tool %+v", tool)
 			}
 		}
-		if !slices.Equal(names, []string{"peers_list", "peer_ask", "peer_post"}) || r.Provider.DataCollection != "deny" {
+		if !slices.Equal(names, []string{"memory_recall", "peers_list", "peer_ask", "peer_post"}) || r.Provider.DataCollection != "deny" {
 			t.Errorf("call %d: tools %q, data collection %q", i, names, r.Provider.DataCollection)
 		}
 	}
@@ -573,7 +574,8 @@ func TestAnOpenRouterTurnAsksALinkedServer(t *testing.T) {
 
 // invariant: HOME-2791-1
 func TestOnlyAnOpenOpenRouterTurnOfALinkedServerGetsTools(t *testing.T) {
-	f := newPeers(t, "")
+	f, off := newPeers(t, ""), newPeers(t, "")
+	off.b.Config.OpenRouter.Peers = false
 	place := func(p turnplace.Place) func(context.Context) context.Context {
 		return func(ctx context.Context) context.Context { return withTurnPlace(ctx, p) }
 	}
@@ -587,7 +589,8 @@ func TestOnlyAnOpenOpenRouterTurnOfALinkedServerGetsTools(t *testing.T) {
 		"unknown place":          {f.b, place(turnplace.Place{}), false},
 		"no place":               {f.b, func(ctx context.Context) context.Context { return ctx }, false},
 		"a server without links": {f.b, place(turnplace.Place{Server: placeGuildC, Channel: openA}), false},
-		"peer tools off":         {nil, place(openPlaceA()), false},
+		"peer tools off":         {off.b, place(openPlaceA()), false},
+		"no tools":               {nil, place(openPlaceA()), false},
 	} {
 		// A tool call that the turn may not make runs nothing.
 		a, sent := scriptedOpenRouter(t, c.peers, callsTools(`"content":"text",`, [2]string{"peer_post", toolArgs(placeGuildB, "message", "hi")}), says("done"))
@@ -683,7 +686,7 @@ func TestAWrongToolCallGivesTheModelAnError(t *testing.T) {
 		if back := (*sent)[1].Messages[2].ToolCalls[0].Function.Arguments; back != c.sentBack {
 			t.Errorf("%s: arguments go back as %s", name, back)
 		}
-		if out := f.log.String(); strings.Contains(out, "heron") || !strings.Contains(out, "reason="+c.reason) || !strings.Contains(out, "from_guild="+placeGuildA) {
+		if out := f.log.String(); strings.Contains(out, "heron") || !strings.Contains(out, "reason="+c.reason) || !strings.Contains(out, "guild="+placeGuildA) {
 			t.Errorf("%s: log %s", name, out)
 		}
 		if len(f.agent.prompts) != 0 {

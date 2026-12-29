@@ -58,7 +58,8 @@ type JoeReader struct {
 }
 
 // Migrate applies Schema and turns on row-level security on the table, and
-// applies FailureSchema (failures.go) and UsageSchema (usage.go).
+// applies FailureSchema (failures.go), UsageSchema (usage.go) and ReminderSchema
+// (reminders.go).
 // reader (a login role; empty for none) may read every row, for the fixed
 // history tools. sqlGroup (a NOLOGIN role; empty for none) is the group of
 // the per-server history_sql logins, each named sqlGroup + "_" + guild ID:
@@ -121,6 +122,9 @@ func Migrate(ctx context.Context, db *sql.DB, reader, sqlGroup string, joe JoeRe
 		return err
 	}
 	if err := migrateUsage(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateReminders(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -325,8 +329,8 @@ WHERE guild_id = $1::bigint AND channel_id = $2::bigint AND NOT deleted
 	return res.RowsAffected()
 }
 
-// Purge deletes every row of a server, its failed turns and turn usage
-// included: the archive keeps nothing of it. It returns the message rows deleted.
+// Purge deletes every row of a server, its failed turns, turn usage and
+// reminders included: the archive keeps nothing of it. It returns the message rows deleted.
 func (s *Store) Purge(ctx context.Context, guildID string) (int64, error) {
 	if !snowflake(guildID) {
 		return 0, fmt.Errorf("archive: purge of %q: not a snowflake", guildID)
@@ -335,6 +339,9 @@ func (s *Store) Purge(ctx context.Context, guildID string) (int64, error) {
 		return 0, err
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM discord_turn_usage WHERE guild_id = $1`, guildID); err != nil {
+		return 0, err
+	}
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM discord_reminder WHERE guild_id = $1::bigint`, guildID); err != nil {
 		return 0, err
 	}
 	res, err := s.DB.ExecContext(ctx, `DELETE FROM discord_message WHERE guild_id = $1::bigint`, guildID)

@@ -470,6 +470,94 @@ func TestScope(t *testing.T) {
 	}
 }
 
+// AllowedChannels limits each read to the channels that a turn may show. A nil
+// list is an MCP caller, which has no limit.
+// invariant: HOME-2681-1
+func TestAllowedChannelsLimitEachRead(t *testing.T) {
+	ctx := context.Background()
+	s, r, _ := setup(t)
+	seed(t, s)
+	open, private := []string{general}, []string{thread, general}
+	const day1 = "2026-11-20"
+	for _, c := range []struct {
+		name string
+		args SearchArgs
+		want int
+	}{
+		{"no limit", SearchArgs{Query: "plan"}, 1},
+		{"outside", SearchArgs{Query: "plan", AllowedChannels: open}, 0},
+		{"inside", SearchArgs{Query: "plan", AllowedChannels: private}, 1},
+		// A channel ID includes its threads, but only the allowed ones.
+		{"channel with threads", SearchArgs{Channel: general, AllowedChannels: open}, 4},
+		{"thread by ID", SearchArgs{Channel: thread, AllowedChannels: open}, 0},
+		{"thread by name", SearchArgs{Channel: "#plans", AllowedChannels: open}, 0},
+		{"another channel", SearchArgs{Channel: "random", AllowedChannels: private}, 0},
+		{"author", SearchArgs{Author: "sam", AllowedChannels: open}, 1},
+	} {
+		c.args.Server = guild
+		got, err := r.Search(ctx, c.args)
+		if err != nil || len(got.Messages) != c.want {
+			t.Errorf("search, %s: %q (%v), want %d", c.name, texts(got), err, c.want)
+		}
+	}
+	var pe *ParamError
+	if _, err := r.Search(ctx, SearchArgs{Server: guild, AllowedChannels: open}); !errors.As(err, &pe) || pe.Param != "query" {
+		t.Errorf("the limit counts as a filter: %v", err)
+	}
+
+	for _, c := range []struct {
+		name, message string
+		allowed       []string
+		found         bool
+	}{
+		{"no limit", id(30), nil, true},
+		{"inside", id(30), private, true},
+		{"outside", id(30), open, false},
+		{"unknown message", id(99), open, false},
+	} {
+		got, err := r.Around(ctx, AroundArgs{Server: guild, MessageID: c.message, AllowedChannels: c.allowed})
+		if c.found != (err == nil) || !c.found && (!errors.Is(err, ErrNotFound) || len(got.Messages) != 0) {
+			t.Errorf("around, %s: %q, %v", c.name, texts(got), err)
+		}
+	}
+
+	for _, c := range []struct {
+		name, channel string
+		allowed       []string
+		want          int
+	}{
+		{"no limit", thread, nil, 1},
+		{"inside", "#plans", private, 1},
+		{"outside by ID", thread, open, 0},
+		{"outside by name", "plans", open, 0},
+		{"own", general, open, 4},
+	} {
+		got, err := r.Day(ctx, DayArgs{Server: guild, Channel: c.channel, Date: day1, AllowedChannels: c.allowed})
+		if err != nil || len(got.Messages) != c.want {
+			t.Errorf("day, %s: %q (%v), want %d", c.name, texts(got), err, c.want)
+		}
+	}
+	page, err := r.Day(ctx, DayArgs{Server: guild, Channel: general, Date: day1, After: id(1), Limit: 2, AllowedChannels: open})
+	if err != nil || len(page.Messages) != 2 || page.NextAfter != id(3) {
+		t.Errorf("a page: %+v, %v", page, err)
+	}
+
+	// An empty list reads nothing: this reader has no database.
+	none := &Reader{Servers: r.Servers}
+	if got, err := none.Search(ctx, SearchArgs{Server: guild, Query: "plan", AllowedChannels: []string{}}); err != nil || got.Messages == nil || len(got.Messages) != 0 {
+		t.Errorf("search of no channel: %+v, %v", got, err)
+	}
+	if _, err := none.Around(ctx, AroundArgs{Server: guild, MessageID: id(1), AllowedChannels: []string{}}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("around in no channel: %v", err)
+	}
+	if got, err := none.Day(ctx, DayArgs{Server: guild, Channel: general, Date: day1, AllowedChannels: []string{}}); err != nil || got.Messages == nil || len(got.Messages) != 0 {
+		t.Errorf("day of no channel: %+v, %v", got, err)
+	}
+	if raw, _ := json.Marshal(SearchArgs{AllowedChannels: open}); strings.Contains(string(raw), general) {
+		t.Errorf("the arguments show the limit: %s", raw)
+	}
+}
+
 func TestCaps(t *testing.T) {
 	ctx := context.Background()
 	s, r, _ := setup(t)

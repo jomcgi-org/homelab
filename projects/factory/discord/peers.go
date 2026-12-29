@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jomcgi/homelab/projects/factory/discord/archive"
 )
@@ -160,36 +159,16 @@ func (p policyFile) peers(c *Config) error {
 	return nil
 }
 
-// peerError refuses a peer call. reason is a fixed word for the log, and text is
-// what the calling model reads.
-type peerError struct{ reason, text string }
-
-func (e *peerError) Error() string { return "peer call refused: " + e.reason }
-
 var (
-	errPeerTarget    = &peerError{"not_linked", "That server is not linked to this one. peers_list names the servers that you can reach."}
-	errPeerDraining  = &peerError{"draining", "Bosun restarts now; try again later."}
-	errPeerLimit     = &peerError{"limit", "The limit for messages between servers is reached; try again later."}
-	errPeerOffline   = &peerError{"target_not_known", "The linked server is not available now; try again later."}
-	errPeerNoInbox   = &peerError{"no_channel", "That server has no open channel available for posts now."}
-	errPeerBadInbox  = &peerError{"channel_not_allowed", "That channel is not an open channel of that server."}
-	errPeerSend      = &peerError{"send_failed", "Discord did not take the message."}
-	errPeerTool      = &peerError{"unknown_tool", "Unknown tool. The tools are peers_list, peer_ask and peer_post."}
-	errPeerCalls     = &peerError{"too_many_calls", fmt.Sprintf("Not run: one message can call at most %d tools.", maxOpenRouterToolCallsPerStep)}
-	errPeerDuplicate = &peerError{"duplicate_call", "Duplicate tool call id; not run."}
+	errPeerTarget   = &toolError{"not_linked", "That server is not linked to this one. peers_list names the servers that you can reach."}
+	errPeerDraining = &toolError{"draining", "Bosun restarts now; try again later."}
+	errPeerLimit    = &toolError{"limit", "The limit for messages between servers is reached; try again later."}
+	errPeerOffline  = &toolError{"target_not_known", "The linked server is not available now; try again later."}
+	errPeerNoInbox  = &toolError{"no_channel", "That server has no open channel available for posts now."}
+	errPeerBadInbox = &toolError{"channel_not_allowed", "That channel is not an open channel of that server."}
+	errPeerSend     = &toolError{"send_failed", "Discord did not take the message."}
+	errPeerTool     = &toolError{"unknown_tool", "Unknown tool. The tools are peers_list, peer_ask and peer_post."}
 )
-
-// peerText checks a text of the calling model.
-func peerText(name, text string, limit int) (string, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return "", &peerError{"empty_text", name + " is empty."}
-	}
-	if utf8.RuneCountInString(text) > limit {
-		return "", &peerError{"text_too_long", fmt.Sprintf("%s is over %d characters.", name, limit)}
-	}
-	return text, nil
-}
 
 // startPeer counts a call against its limit, and as work that a drain waits for.
 // The caller calls track(-1) at the end.
@@ -259,15 +238,13 @@ func withPeerCaller(ctx context.Context, userID, messageID string, operator bool
 // gets server IDs and fixed words, and no text of a question, an answer or a
 // message.
 // invariant: HOME-2791-1
-func (b *Bridge) callPeerTool(ctx context.Context, l *slog.Logger, fromGuild, tool, args string) (out any, refused *peerError) {
+func (b *Bridge) callPeerTool(ctx context.Context, l *slog.Logger, fromGuild, tool, args string) (out any, refused *toolError) {
 	var (
 		err    error
 		target string
 	)
 	decode := func(v any) bool {
-		if derr := decodeStrict(args, v); derr != nil {
-			err = &peerError{"bad_arguments", "Invalid arguments: " + strings.TrimPrefix(derr.Error(), "json: ")}
-		}
+		err = decodeArgs(args, v)
 		return err == nil
 	}
 	switch tool {
@@ -303,7 +280,7 @@ func (b *Bridge) callPeerTool(ctx context.Context, l *slog.Logger, fromGuild, to
 	l = l.With("tool", tool, "from_guild", fromGuild, "guild", target)
 	if err != nil {
 		if !errors.As(err, &refused) {
-			refused = &peerError{"failed", "The call failed; try again later."}
+			refused = &toolError{"failed", "The call failed; try again later."}
 		}
 		l.InfoContext(ctx, "tool refused", "reason", refused.reason)
 		return nil, refused
@@ -332,7 +309,7 @@ func (b *Bridge) PeerAsk(ctx context.Context, fromGuild, targetGuild, question s
 	if !b.Config.Peers.Allowed(fromGuild, targetGuild) {
 		return PeerAnswer{}, errPeerTarget
 	}
-	question, err := peerText("question", question, maxPeerQuestion)
+	question, err := toolText("question", question, maxPeerQuestion)
 	if err != nil {
 		return PeerAnswer{}, err
 	}
@@ -379,11 +356,11 @@ func (b *Bridge) PeerAsk(ctx context.Context, fromGuild, targetGuild, question s
 	if err != nil {
 		reason, detail := ClassifyFailure(err)
 		l.LogAttrs(ctx, slog.LevelWarn, "peer ask failed", append(fields, slog.String("reason", reason), slog.String("detail", detail))...)
-		return PeerAnswer{}, &peerError{reason, "The Bosun of that server could not answer (" + reason + ")."}
+		return PeerAnswer{}, &toolError{reason, "The Bosun of that server could not answer (" + reason + ")."}
 	}
 	l.LogAttrs(ctx, slog.LevelInfo, "peer ask", fields...)
 	if answer = stripActions(answer); answer == "" {
-		return PeerAnswer{}, &peerError{"no_answer", "The Bosun of that server gave no answer."}
+		return PeerAnswer{}, &toolError{"no_answer", "The Bosun of that server gave no answer."}
 	}
 	return PeerAnswer{
 		FromGuild: fromGuild, GuildID: targetGuild, GuildName: b.guildName(targetGuild),
@@ -535,11 +512,11 @@ func (b *Bridge) PeerPost(ctx context.Context, fromGuild, targetGuild, channelID
 	if !b.Config.Peers.Allowed(fromGuild, targetGuild) {
 		return PeerPosted{}, errPeerTarget
 	}
-	message, err := peerText("message", message, maxPeerMessage)
+	message, err := toolText("message", message, maxPeerMessage)
 	if err != nil {
 		return PeerPosted{}, err
 	}
-	if message, err = peerText("message without its action blocks", stripActions(message), maxPeerMessage); err != nil {
+	if message, err = toolText("message without its action blocks", stripActions(message), maxPeerMessage); err != nil {
 		return PeerPosted{}, err
 	}
 	targetCh, name, err := b.peerPostTarget(targetGuild, channelID)
@@ -555,15 +532,7 @@ func (b *Bridge) PeerPost(ctx context.Context, fromGuild, targetGuild, channelID
 	// NewReply allows no mention.
 	text := "-# Message from Bosun in " + plainName(b.guildName(fromGuild)) + "\n" + message
 	if err := b.Replies.Send(ctx, targetCh, NewReply(text, "")); err != nil {
-		var he *HTTPError
-		switch {
-		case errors.As(err, &he):
-			b.Log.WarnContext(ctx, "peer post failed", "from_guild", fromGuild, "guild", targetGuild, "channel", targetCh, "status", he.Status)
-		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-			b.Log.WarnContext(ctx, "peer post failed", "from_guild", fromGuild, "guild", targetGuild, "channel", targetCh, "reason", "timeout")
-		default:
-			b.Log.WarnContext(ctx, "peer post failed", "from_guild", fromGuild, "guild", targetGuild, "channel", targetCh, "reason", "send_failed")
-		}
+		b.Log.WarnContext(ctx, "peer post failed", "from_guild", fromGuild, "guild", targetGuild, "channel", targetCh, sendFailure(err))
 		return PeerPosted{}, errPeerSend
 	}
 	return PeerPosted{Posted: true, GuildID: targetGuild, GuildName: b.guildName(targetGuild), ChannelID: targetCh, ChannelName: name}, nil
