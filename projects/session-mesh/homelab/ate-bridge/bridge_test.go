@@ -1196,3 +1196,25 @@ func TestNewRPCServerReloadsTLSOnRotation(t *testing.T) {
 		t.Fatal("fallback during partial rotation must still reject retired CA")
 	}
 }
+
+func TestWakeResumesSuspendedActorWithPreSuspendActivation(t *testing.T) {
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	f.mu.Lock()
+	f.actors["worker"].Status.Assignment = &ateapi.ActorAssignment{WorkerPodUid: "pod-1", WorkerEpoch: 3}
+	f.mu.Unlock()
+	ctx := t.Context()
+
+	// Suspend with the running assignment activation ("w:pod-1:3"); ATE drops the
+	// worker assignment and bumps the suspended version to "v8".
+	if _, err := b.Suspend(ctx, &meshv1.SuspendRequest{TenantId: "homelab", ActorUid: "u1", ActivationId: "w:pod-1:3"}); err != nil {
+		t.Fatalf("suspend: %v", err)
+	}
+	// Session-mesh still holds the pre-suspend activation ("w:pod-1:3") when waking.
+	res, err := b.Wake(ctx, &meshv1.WakeRequest{TenantId: "homelab", ActorUid: "u1", ActivationId: "w:pod-1:3"})
+	if err != nil {
+		t.Fatalf("wake with pre-suspend activation failed: %v", err)
+	}
+	if res.RuntimeBinding.ActorUid != "u1" || res.RuntimeBinding.ActivationId != "v9" {
+		t.Fatalf("unexpected wake binding: %v", res.RuntimeBinding)
+	}
+}
