@@ -1,0 +1,15 @@
+[Unit]
+Description=Unix socket for the factory T3 pair-me link
+
+[Socket]
+ListenStream=/run/t3-cluster/pair.sock
+DirectoryMode=0755
+SocketMode=0660
+SocketUser=root
+SocketGroup=t3-relay
+RemoveOnStop=yes
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

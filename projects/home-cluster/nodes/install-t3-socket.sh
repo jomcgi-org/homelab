@@ -29,7 +29,10 @@ if [[ "$1" == "--activate" ]]; then
 fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 install -m 0644 "${here}"/t3-cluster.{socket,service} /etc/systemd/system/
+install -d -m 0755 /usr/local/lib/t3-pair
+install -m 0644 "${here}/t3-pair.py" /usr/local/lib/t3-pair/
+install -m 0644 "${here}"/t3-pair.socket "${here}"/t3-pair@.service /etc/systemd/system/
 systemctl daemon-reload
 if [[ "$1" == "--activate" ]]; then
-	systemctl enable --now t3-cluster.socket
+	systemctl enable --now t3-cluster.socket t3-pair.socket
 fi
