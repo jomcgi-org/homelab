@@ -940,6 +940,56 @@ func TestSessionMeshGrantAndEgressPolicyAllowlist(t *testing.T) {
 	}
 }
 
+// OPT-1: an evaluator actor gets a token for factory-artifacts only, even when a
+// configuration error puts its atespace on the session-mesh list.
+func TestEvaluatorEgressHoldsOnlyArtifacts(t *testing.T) {
+	ateSrv := &fakeATE{}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grpcSrv := grpc.NewServer()
+	ateapi.RegisterControlServer(grpcSrv, ateSrv)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	defer grpcSrv.Stop()
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var env map[string]string
+	artSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var grant activities.ReserveGrantInput
+		if err := json.NewDecoder(r.Body).Decode(&grant); err != nil || grant.Assignment == nil {
+			t.Errorf("grant = %+v, err = %v", grant, err)
+		} else {
+			env = grant.Assignment.Env
+		}
+		_, _ = io.WriteString(w, `{"turn_id":"turn-1"}`)
+	}))
+	defer artSrv.Close()
+	acts := &activities.RunnerActivities{
+		ATEClient: ateapi.NewControlClient(conn), ArtifactsURL: artSrv.URL,
+		ArtifactsActorHost: "artifacts.example.test", BrokerActorHost: "broker.example.test",
+		SessionMeshActorHost: "mesh.example.test", SessionMeshAtespaces: []string{activities.EvaluatorAtespace},
+	}
+	if _, err := acts.ReserveGrant(t.Context(), activities.ReserveGrantInput{
+		TurnID: "turn-1", Atespace: activities.EvaluatorAtespace, Role: "evaluator", Assignment: &activities.TurnAssignment{CLI: "command"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(env) != 0 {
+		t.Errorf("env = %v", env)
+	}
+	if err := acts.CreateActorEgressPolicy(t.Context(), activities.CreateActorEgressPolicyInput{Atespace: activities.EvaluatorAtespace, ActorName: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	rules := ateSrv.egressPolicies[0].GetEgressPolicy().GetRules()
+	if len(rules) != 1 || !slices.Equal(rules[0].GetHttp().GetHostnames(), []string{"artifacts.example.test"}) {
+		t.Fatalf("rules = %v", rules)
+	}
+}
+
 func TestReserveGrantLiveEvents(t *testing.T) {
 	for _, tc := range []struct {
 		role, space string
@@ -954,6 +1004,7 @@ func TestReserveGrantLiveEvents(t *testing.T) {
 		{"intsec", "factory-intsec", false},
 		{"coder", "factory-intsec", false},
 		{"arbiter", "factory-arbiter", false},
+		{"evaluator", "factory-r-homelab-evaluator", false},
 	} {
 		t.Run(tc.role+"/"+tc.space, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -986,6 +1037,7 @@ func TestReserveGrantPoolNamespace(t *testing.T) {
 		{"orchestrator-v2", "", "substrate-orchestrator-v2"},
 		{"coder-v2-systrap", "", "substrate-coder-v2-systrap"},
 		{"reviewer-v2-systrap", "", "substrate-reviewer-v2-systrap"},
+		{"evaluator-v2", "", "substrate-evaluator-v2"},
 		{"orchestrator-v2", "custom", "custom"},
 		{"other", "", "actor-space"},
 	} {

@@ -12,6 +12,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/intsec"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
@@ -228,17 +229,19 @@ func TestRegisterRoleHandlersAllSixRoles(t *testing.T) {
 		if len(rw.workflows) != 0 {
 			t.Fatalf("apply role must not register workflows, got %d", len(rw.workflows))
 		}
-		var sawAuthor, sawPass bool
+		var sawAuthor, sawPass, sawExperiment bool
 		for _, a := range rw.activities {
 			switch a.(type) {
 			case *author.AuthorApplyActivities:
 				sawAuthor = true
 			case *schedules.PassActivities:
 				sawPass = true
+			case *experiment.Activities:
+				sawExperiment = true
 			}
 		}
-		if !sawAuthor || !sawPass {
-			t.Fatalf("expected *author.AuthorApplyActivities and *schedules.PassActivities, got %v", rw.activities)
+		if !sawAuthor || !sawPass || !sawExperiment {
+			t.Fatalf("expected the author, pass and experiment activities, got %v", rw.activities)
 		}
 	})
 

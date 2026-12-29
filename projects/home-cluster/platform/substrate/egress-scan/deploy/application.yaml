@@ -108,6 +108,11 @@ spec:
       jsonPointers: [/spec/replicas]
     - group: ate.dev
       kind: WorkerPool
+      namespace: substrate-evaluator-v2
+      name: evaluator-v2
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
       namespace: substrate-bazel-rbe
       name: bazel-rbe
       jsonPointers: [/spec/replicas]

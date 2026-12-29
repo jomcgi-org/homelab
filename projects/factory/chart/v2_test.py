@@ -248,6 +248,7 @@ def test_v2_artifacts_and_intsec_isolation() -> None:
     owned_pools = set(owned_pools_arg.removeprefix("--owned-pools=").split(","))
     assert owned_pools == {
         "substrate-orchestrator-v2/orchestrator-v2",
+        "substrate-evaluator-v2/evaluator-v2",
         "substrate-coder-v2-systrap/coder-v2-systrap",
         "substrate-reviewer-v2-systrap/reviewer-v2-systrap",
         "substrate-pilot-systrap/pilot-systrap",
@@ -497,6 +498,12 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
                     "factory-r-homelab-factory-orchestrator",
                     "substrate-orchestrator-v2",
                     "orchestrator-v2",
+                    0,
+                ),
+                (
+                    "factory-r-homelab-evaluator",
+                    "substrate-evaluator-v2",
+                    "evaluator-v2",
                     0,
                 ),
                 ("pilot-systrap", "substrate-pilot-systrap", "pilot-systrap", 0),

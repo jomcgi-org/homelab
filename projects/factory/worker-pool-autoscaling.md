@@ -71,6 +71,7 @@ exporters.
 | Pools | Manifests | Application |
 | --- | --- | --- |
 | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap` | [`gvisor-fork/`](../home-cluster/platform/substrate/gvisor-fork/) | `substrate` |
+| `evaluator-v2` | [`gvisor-fork/`](../home-cluster/platform/substrate/gvisor-fork/evaluator-v2-pool.yaml) | `substrate`. At most 1 worker, so that one benchmark runs at a time. The WorkerPool CRD has no `podAntiAffinity`, so other workers can share its node |
 | `bosun`, `bosun-operator`, `homelab`, `explorer`, `unsafe` | [Bosun chart](../bosun/chart/templates/pools.yaml) | `bosun` |
 | `t3-operator` | [t3-ate chart](../home-cluster/platform/t3-ate/chart/templates/operator-pool.yaml) | `t3-ate` |
 | `live-apps`, `bosun-apps` | [live-app chart](../live-app/chart/templates/pool.yaml) | `live-app` and `bosun-apps`. Each scales from 0 to 2 workers. `ate-bridge` exports the `pending` demand on wake or launch and retries `ResumeActor` for up to 90 seconds; `author-runner` exports the `actors` and `spare` series ([architecture](../live-app/ARCHITECTURE.md#sandbox)) |

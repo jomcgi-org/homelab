@@ -65,7 +65,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-33"
+_PROVISION_JOB = "factory-v2-fork-provision-34"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -911,6 +911,10 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
             "factory-r-homelab-factory-orchestrator",
             "user:system:serviceaccount:factory:author-runner",
         ),
+        (
+            "factory-r-homelab-evaluator",
+            "user:system:serviceaccount:factory:author-runner",
+        ),
         ("live-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
         ("bosun-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
         (
@@ -1210,6 +1214,7 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         "pilot-systrap",
         "factory-r-homelab-orchestrator",
         "factory-r-homelab-factory-orchestrator",
+        "factory-r-homelab-evaluator",
         "t3-operator",
         "live-apps",
         "bosun-apps",

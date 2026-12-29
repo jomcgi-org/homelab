@@ -72,6 +72,7 @@ func TestFilterAuthorRunnerSweepAtespacesExcludesBosunViewerSpaces(t *testing.T)
 		"factory-r-homelab-planner",
 		"factory-r-homelab-orchestrator",
 		"factory-r-homelab-factory-orchestrator",
+		"factory-r-homelab-evaluator",
 		"factory-discord-agent",
 		"factory-discord-operator",
 		"discord-1501965852042330302",
@@ -80,7 +81,7 @@ func TestFilterAuthorRunnerSweepAtespacesExcludesBosunViewerSpaces(t *testing.T)
 		"t3-operator",
 		"factory-intsec",
 	})
-	want := []string{"pilot-systrap", "factory-r-homelab-planner", "factory-r-homelab-orchestrator", "factory-r-homelab-factory-orchestrator", "t3-operator"}
+	want := []string{"pilot-systrap", "factory-r-homelab-planner", "factory-r-homelab-orchestrator", "factory-r-homelab-factory-orchestrator", "factory-r-homelab-evaluator", "t3-operator"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

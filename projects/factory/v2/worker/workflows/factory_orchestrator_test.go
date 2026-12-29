@@ -269,6 +269,42 @@ func TestFactoryCancelsItsOpenRuns(t *testing.T) {
 	}
 }
 
+// A hard stop of a feature also drops its open budget escalation, so the same
+// wake does not give the ask of a stopped feature to a person.
+func TestFactoryHardStopDropsTheEscalationOfAFeature(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.brain = func(turn int, _ string) string {
+		switch turn {
+		case 1:
+			return startIntent("start_feature", featKey, "projects/a")
+		case 2:
+			p.after(10*time.Minute, func() {
+				if s := p.status(); len(s.Escalations) != 1 {
+					p.broken("the second turn answers nothing, escalations = %+v", s.Escalations)
+				}
+			})
+			return ""
+		case 3:
+			p.after(10*time.Minute, func() {
+				if s := p.status(); len(s.Escalations) != 0 {
+					p.broken("the escalation outlived its feature: %+v", s.Escalations)
+				}
+			})
+			return cancel(featKey, "hard_stop")
+		}
+		return ""
+	}
+	p.play(t, 4*time.Hour, func() {
+		p.at(10*time.Minute, func() { p.env.SignalWorkflow(workflows.SignalFactoryBudgetEscalation, escalation(20*featUnit)) })
+	})
+	if want := []string{"feature " + featKey}; !slices.Equal(p.stopped, want) {
+		t.Fatalf("stopped = %v, want %v", p.stopped, want)
+	}
+	if issue := p.tracker.Get(featID); len(issue.Comments) != 0 || len(p.grants) != 0 {
+		t.Fatalf("a person got the ask of a stopped feature: %+v, grants = %+v", issue, p.grants)
+	}
+}
+
 // When an operator steer names an open issue to stop, steer() forgets its
 // attempts entry before the turn emits cancel_work_item. cancelRun still marks
 // the issue Stopped so the factory does not fund and restart it on the next wake.

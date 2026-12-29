@@ -814,6 +814,10 @@ func (f *factoryRun) cancelRun(in author.FactoryIntentSummary) error {
 		err = f.do(f.apply.StopChild, cancel, &done)
 		if err == nil && done {
 			f.markStopped(in.IssueKey)
+			if cancel.Feature {
+				// A stopped feature needs no budget, so no turn or person answers its ask.
+				f.dropEscalation(in.IssueKey)
+			}
 		}
 	}
 	if err == nil && !done {

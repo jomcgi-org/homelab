@@ -16,6 +16,7 @@ exports_files([
     "coder-v2-systrap-pool.yaml",
     "conformance-job.yaml",
     "conformance/conformance.py",
+    "evaluator-v2-pool.yaml",
     "fable-v2-pool.yaml",
     "intsec-v2-pool.yaml",
     "memory-audit-v2-pool.yaml",

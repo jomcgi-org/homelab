@@ -931,6 +931,7 @@ def test_pilot_systrap_pool_scales_to_zero_on_workers_wanted() -> None:
         ("coder-v2-systrap", 3),
         ("reviewer-v2-systrap", 2),
         ("orchestrator-v2", 2),
+        ("evaluator-v2", 1),
     ],
 )
 def test_v2_scheduled_systrap_pools_scale_to_zero_on_workers_wanted(
@@ -981,6 +982,23 @@ def test_v2_scheduled_systrap_pools_scale_to_zero_on_workers_wanted(
             "target": {"type": "AverageValue", "averageValue": "1"},
         },
     }
+
+
+def test_evaluator_v2_runs_one_benchmark_away_from_bazel() -> None:
+    docs = _docs()
+    ns = "substrate-evaluator-v2"
+    template = _one(docs, "WorkerPool", "evaluator-v2", ns)["spec"]["template"]
+    (term,) = template["nodeAffinity"][
+        "requiredDuringSchedulingIgnoredDuringExecution"
+    ]["nodeSelectorTerms"]
+    assert term["matchExpressions"] == [
+        {"key": "factory.jomcgi.dev/agents", "operator": "In", "values": ["true"]},
+        {"key": "factory.jomcgi.dev/bazel-rbe", "operator": "DoesNotExist"},
+    ]
+    assert template["resources"]["requests"]["cpu"] == "2"
+    # The CRD cannot spread workers, so one worker is the limit for the cluster.
+    hpa = _one(docs, "HorizontalPodAutoscaler", "evaluator-v2", ns)
+    assert hpa["spec"]["maxReplicas"] == 1
 
 
 def test_conformance_job_grants_nothing_new() -> None:
