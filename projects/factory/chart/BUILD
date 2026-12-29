@@ -134,7 +134,7 @@ py_test(
 # Exercises the same packaged-values and render assertions against the real
 # :chart.package archive (with built image digests). Tagged manual so PR
 # affected-targets queries never pull factory image builds; executed explicitly
-# in merge-queue and pre-publish main CI (buildbuddy.yaml).
+# before the publish on main (buildbuddy.yaml).
 py_test(
     name = "release_package_test",
     srcs = ["package_test.py"],

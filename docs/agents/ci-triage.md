@@ -1,19 +1,14 @@
 # CI triage
 
-CI is **BuildBuddy Workflows** (`buildbuddy.yaml`), not GitHub Actions, and every
-build runs remotely on RBE. The `pr-checks` action runs on pull request events
-targeting any branch and on pushes to `main` or `gh-readonly-queue/*` (merge-queue
-candidates). A push to a feature branch with no open PR therefore has no
-`pr-checks` invocation to look up.
+PR and merge-queue checks run in GitHub Actions
+(`.github/workflows/pr-checks.yml`): the configured test suite and the guards.
+They need an open PR, so a push to a feature branch without one has no run.
+Read a red run with `gh run view <run-id> --log-failed`.
 
-The action runs in stages:
-
-- **Format**: standalone formatters plus gazelle, auto-committing fixes to PR
-  branches as `ci-format-bot`.
-- **Test**: affected targets on PR branches, the full `//...` on merge-queue
-  candidates.
-- **Publish** (main only): image pushes, chart publish, and the
-  `chart-version-bot` write-back.
+BuildBuddy Workflows (`buildbuddy.yaml`) runs on pushes to `main` only. Its
+action is also named `pr-checks`. It tests the release charts, publishes images
+and charts, and commits the `chart-version-bot` write-back. The BuildBuddy steps
+below apply to this run and to `ci test` with BuildBuddy.
 
 ## Quote before hypothesizing
 

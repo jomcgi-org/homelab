@@ -237,44 +237,38 @@ else
 	fail "buildbuddy_main_gate" "main gate must require default-branch identity and a zero PR number"
 fi
 
-main_publish_branch="$(awk '
-	$0 == "          if [ \"$ON_MAIN\" = true ] && [ \"$SKIP_MAIN_PUBLISH\" = false ]; then" { in_branch = 1 }
-	in_branch { print }
-	in_branch && $0 == "          fi" { exit }
-' "$BUILD_BUDDY")"
-if grep -Fq './bazel/images/push/push-changed.sh' <<<"$main_publish_branch" &&
-	grep -Fq './bazel/helm/write-back-versions.sh .chart-version-records --record-publication' <<<"$main_publish_branch"; then
+# Print the line number of the first line of pr-checks with this text.
+line_of() {
+	grep -nF -- "$1" <<<"$pr_checks_shape" | head -1 | cut -d: -f1 || true
+}
+guard_ln="$(line_of '[ "${GIT_PR_NUMBER:-0}" = "0" ]')"
+publish_ln="$(line_of './bazel/images/push/push-changed.sh')"
+write_back_ln="$(line_of './bazel/helm/write-back-versions.sh .chart-version-records --record-publication')"
+if [[ -n "$guard_ln" && -n "$publish_ln" && -n "$write_back_ln" ]] &&
+	((guard_ln < publish_ln && publish_ln < write_back_ln)) &&
+	[[ "$(sed -n '/^    triggers:$/,/^    steps:$/p' <<<"$pr_checks_shape")" == $'    triggers:\n      push:\n        branches:\n          - "main"\n    steps:' ]]; then
 	pass "buildbuddy_main_publish_branch"
 else
-	fail "buildbuddy_main_publish_branch" "main-only branch must publish changed images and write chart versions back"
+	fail "buildbuddy_main_publish_branch" "only pushes to main may publish changed images and then write chart versions back"
 fi
 
+skip_ln="$(line_of '"chore(charts): publish"*)')"
+login_ln="$(line_of 'registry-login.sh ghcr.io')"
 if grep -Fq 'git log -1 --format=%s' <<<"$pr_checks_shape" &&
-	grep -Fq '"chore(charts): publish"*)' <<<"$pr_checks_shape" &&
+	[[ -n "$skip_ln" && -n "$login_ln" && "$skip_ln" -lt "$login_ln" ]] &&
 	! grep -Fq '"style: auto-format"*' <<<"$pr_checks_shape"; then
 	pass "buildbuddy_generated_commit_skip"
 else
-	fail "buildbuddy_generated_commit_skip" "only chart-version write-back heads may skip publish and format work"
+	fail "buildbuddy_generated_commit_skip" "only chart-version write-back heads may stop before the registry logins"
 fi
 
-full_test_ln=$(grep -nF 'bazel test //... --config=ci' <<<"$pr_checks_shape" | head -1 | cut -d: -f1 || true)
-publish_ln=$(grep -nF './bazel/images/push/push-changed.sh' <<<"$pr_checks_shape" | head -1 | cut -d: -f1 || true)
-if [[ -n "$full_test_ln" && -n "$publish_ln" && "$full_test_ln" -lt "$publish_ln" ]]; then
+package_test_ln="$(line_of '//projects/factory/chart:release_package_test')"
+collector_test_ln="$(line_of '//projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test')"
+if [[ -n "$package_test_ln" && -n "$collector_test_ln" && -n "$publish_ln" ]] &&
+	((package_test_ln < publish_ln && collector_test_ln < publish_ln)); then
 	pass "buildbuddy_tests_before_publish"
 else
-	fail "buildbuddy_tests_before_publish" "full test gate (line $full_test_ln) must precede publish (line $publish_ln)"
-fi
-
-main_drift_branch="$(awk '
-	$0 == "            elif [ \"$ON_MAIN\" = true ]; then" { in_branch = 1 }
-	in_branch && $0 == "            else" { exit }
-	in_branch { print }
-' <<<"$pr_checks_shape")"
-if grep -Fq 'exit 1' <<<"$main_drift_branch" &&
-	! grep -Fq 'git push' <<<"$main_drift_branch"; then
-	pass "buildbuddy_main_drift_fails_read_only"
-else
-	fail "buildbuddy_main_drift_fails_read_only" "main drift path must exit 1 without pushing"
+	fail "buildbuddy_tests_before_publish" "release chart tests (lines $package_test_ln, $collector_test_ln) must precede publish (line $publish_ln)"
 fi
 
 if grep -q 'local affected-target feedback' "$CI" &&
@@ -284,23 +278,6 @@ if grep -q 'local affected-target feedback' "$CI" &&
 	pass "header_docs"
 else
 	fail "header_docs" "missing usage/docs markers"
-fi
-
-ratchet_ln=$(grep -n 'ratchets.sh "$base_ref" HEAD' "$BUILD_BUDDY" | head -1 | cut -d: -f1)
-reachability_ln=$(grep -n 'test_source_reachability.py' "$BUILD_BUDDY" | head -1 | cut -d: -f1)
-affected_ln=$(grep -n 'local-affected-test.sh "$base_ref"' "$BUILD_BUDDY" | head -1 | cut -d: -f1)
-if [[ -n "$ratchet_ln" && -n "$affected_ln" && "$ratchet_ln" -lt "$affected_ln" ]] &&
-	grep -q 'git fetch origin "${GIT_REPO_DEFAULT_BRANCH:-main}"' "$BUILD_BUDDY" &&
-	grep -q 'git merge-base "$base_ref" HEAD' "$BUILD_BUDDY"; then
-	pass "ratchets_in_pr_checks"
-else
-	fail "ratchets_in_pr_checks" "ratchet must fetch and resolve the merge base before affected tests"
-fi
-
-if [[ -n "$reachability_ln" && -n "$affected_ln" && "$reachability_ln" -lt "$affected_ln" ]]; then
-	pass "test_source_reachability_in_pr_checks"
-else
-	fail "test_source_reachability_in_pr_checks" "test source guard must run before affected-target selection"
 fi
 
 if ! grep -q 'deleted_packages=bazel/tools/python' "$LOCAL_AFFECTED_TEST" &&
@@ -367,14 +344,14 @@ cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
 	grep -F "Adding a new commit leaves the original title in history." "$TMP/title-check"
 )
 
-# Verify sync-all.sh runs unconditionally before the first Bazel invocation in
-# pr-checks (PRs, merge queue, and main all need generated module/image/Go BUILD files).
+# Every Bazel call of pr-checks needs the generated module, image and Go BUILD
+# files, so sync-all.sh runs before the first one.
 sync_ln=$(grep -nF './bazel/sync/sync-all.sh' "$BUILD_BUDDY" | head -1 | cut -d: -f1 || true)
 first_bazel_ln=$(grep -nE '^[[:space:]]+bazel ' "$BUILD_BUDDY" | head -1 | cut -d: -f1 || true)
-if [[ -n "$sync_ln" && -n "$first_bazel_ln" && "$sync_ln" -lt "$first_bazel_ln" && "$sync_ln" -lt "$reachability_ln" ]]; then
+if [[ -n "$sync_ln" && -n "$first_bazel_ln" && "$sync_ln" -lt "$first_bazel_ln" ]]; then
 	pass "bazel_sync_before_first_bazel_call"
 else
-	fail "bazel_sync_before_first_bazel_call" "sync-all.sh (line $sync_ln) must precede first bazel call (line $first_bazel_ln) and reachability (line $reachability_ln)"
+	fail "bazel_sync_before_first_bazel_call" "sync-all.sh (line $sync_ln) must precede first bazel call (line $first_bazel_ln)"
 fi
 
 cat >"$STUB_BIN/git" <<'EOF'
@@ -1195,338 +1172,165 @@ else
 	fail "duplicate_range_apk_download_diagnosed" "expected duplicate Range diagnosis before missing summary, got exit $duplicate_range_status: $(tr '\n' ' ' <"$duplicate_range_output")"
 fi
 
-# Verify prepare_go_build_graph is retired (ephemeral Go BUILD files never
-# auto-commit before tests) and test commit_format_drift directly.
-format_body="$TMP/format-body.sh"
-awk '
-    $0 == "          commit_format_drift() {" { capture = 1 }
-    capture && $0 == "          # ---- 1b. tracked Python test reachability -----------------------" { exit }
-    capture { sub(/^          /, ""); print }
-' "$BUILD_BUDDY" >"$format_body"
-if [[ -s "$format_body" ]] && ! grep -qF 'prepare_go_build_graph' "$BUILD_BUDDY"; then
-	pass "ephemeral_go_graph_retired_pretest_bot_commit"
-else
-	fail "ephemeral_go_graph_retired_pretest_bot_commit" "prepare_go_build_graph must be retired in favor of ephemeral Go BUILD sync"
-fi
-
-if [[ -s "$format_body" ]]; then
-	real_git=$(command -v git)
-	for scenario in tracked-change clean queue main; do
-		graph_root="$TMP/graph-$scenario"
-		mkdir -p "$graph_root/work"
-		"$real_git" init -q --bare "$graph_root/remote.git"
-		"$real_git" -C "$graph_root/work" init -q -b feature
-		"$real_git" -C "$graph_root/work" config user.name author
-		"$real_git" -C "$graph_root/work" config user.email author@example.invalid
-		printf 'initial\n' >"$graph_root/work/BUILD"
-		"$real_git" -C "$graph_root/work" add BUILD
-		"$real_git" -C "$graph_root/work" commit -qm initial
-		"$real_git" -C "$graph_root/work" remote add origin "$graph_root/remote.git"
-		"$real_git" -C "$graph_root/work" push -q origin feature
-		before_graph=$($real_git -C "$graph_root/work" rev-parse HEAD)
-		if [[ "$scenario" != clean ]]; then
-			printf 'updated\n' >"$graph_root/work/BUILD"
-		fi
-		graph_rc=0
-		set +e
-		(
-			cd "$graph_root/work"
-			set -eu
-			export ON_MAIN=false
-			export SKIP_MAIN_PUBLISH=false
-			GIT_BRANCH=feature
-			GHCR_TOKEN=unused-test-value
-			[[ "$scenario" != main ]] || ON_MAIN=true
-			[[ "$scenario" != queue ]] || GIT_BRANCH=gh-readonly-queue/main/pr-1
-			git() {
-				# No credentials or external network in this regression.
-				if [[ "$1 $2" == 'remote set-url' ]]; then return 0; fi
-				"$real_git" "$@"
-			}
-			# shellcheck source=/dev/null # Workflow excerpt generated by this fixture.
-			source "$format_body"
-			commit_format_drift "style: auto-format"
-		) >"$graph_root/output" 2>&1
-		graph_rc=$?
-		set -e
-		after_graph=$($real_git -C "$graph_root/work" rev-parse HEAD)
-		remote_graph=$($real_git --git-dir="$graph_root/remote.git" rev-parse refs/heads/feature)
-		case "$scenario" in
-		tracked-change)
-			if [[ "$graph_rc" -eq 1 && "$before_graph" != "$after_graph" && "$remote_graph" == "$after_graph" ]]; then
-				pass "format_drift_$scenario"
-			else
-				fail "format_drift_$scenario" "write-back must commit tracked drift and fail the superseded head: $(cat "$graph_root/output")"
-			fi
-			;;
-		main | queue)
-			if [[ "$graph_rc" -eq 1 && "$before_graph" == "$after_graph" && "$remote_graph" == "$before_graph" ]]; then
-				pass "format_drift_${scenario}_read_only"
-			else
-				fail "format_drift_${scenario}_read_only" "drift must fail without committing or pushing"
-			fi
-			;;
-		clean)
-			if [[ "$graph_rc" -eq 0 && "$before_graph" == "$after_graph" && "$remote_graph" == "$before_graph" ]]; then
-				pass "format_drift_$scenario"
-			else
-				fail "format_drift_$scenario" "clean heads must pass without write-back"
-			fi
-			;;
-		esac
-	done
-fi
-
-# Run the entire production workflow, including commands after formatting.
-# Only external commands and repository tools are stubbed; classification and
-# stage boundaries come verbatim from buildbuddy.yaml. Git diffs use real trees.
-workflow_body="$TMP/writeback-workflow.sh"
+# Run the whole script of buildbuddy.yaml. Only external commands and repository
+# tools are stubs, and each one adds a line to the trace. Git diffs use real trees.
+workflow_body="$TMP/workflow.sh"
 awk '
     /^      - run: \|$/ { capture = 1; next }
     capture && /^          / { sub(/^          /, ""); print; next }
     capture && /^$/ { print; next }
     capture { exit }
 ' "$BUILD_BUDDY" >"$workflow_body"
+publish_trace="login ghcr.io jomcgi
+sync-all
+bazel test --config=ci //projects/factory/chart:release_package_test //projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test
+push-changed
+write-back-versions .chart-version-records --record-publication
+python3 ./bazel/helm/mirror-chart.py push projects/service/chart-mirror.json
+mirror-cilium-images true HEAD
+cleanup"
 real_git=$(command -v git)
-for scenario in qualifying chart-only app-only multi-project mixed ordinary handmade formatter pr-main social-pr queue feature missing-branch missing-default missing-parent diff-failure partial-diff empty rename-in rename-out nested nested-values newline space; do
-	workflow_root="$TMP/workflow-$scenario"
-	mkdir -p "$workflow_root"
-	"$real_git" -C "$workflow_root" init -q -b fixture
-	"$real_git" -C "$workflow_root" config user.name author
-	"$real_git" -C "$workflow_root" config user.email author@example.invalid
-	mkdir -p "$workflow_root/projects/service/chart" "$workflow_root/projects/service/deploy"
-	printf 'version: 1.0.0\n' >"$workflow_root/projects/service/chart/Chart.yaml"
-	printf 'targetRevision: 1.0.0\n' >"$workflow_root/projects/service/deploy/application.yaml"
-	touch "$workflow_root/projects/service/chart-mirror.json"
-	printf 'source\n' >"$workflow_root/source.py"
+# Arguments: scenario, wanted result (skip, publish or refuse).
+run_workflow_case() {
+	local scenario="$1" want="$2" root="$TMP/workflow-$1" rc=0 want_rc=0 want_trace=cleanup
+	local project tool subject='chore(charts): publish 1 chart version(s)'
+	# Not local: Bash drops local variables before the EXIT trap of a failed command.
+	export TRACE="$root.trace"
+	mkdir -p "$root/projects/service/chart" "$root/projects/service/deploy"
+	"$real_git" -C "$root" init -q -b fixture
+	"$real_git" -C "$root" config user.name author
+	"$real_git" -C "$root" config user.email author@example.invalid
+	printf 'version: 1.0.0\n' >"$root/projects/service/chart/Chart.yaml"
+	printf 'targetRevision: 1.0.0\n' >"$root/projects/service/deploy/application.yaml"
+	touch "$root/projects/service/chart-mirror.json"
+	printf 'source\n' >"$root/source.py"
 	# The destination must be new for Git's default rename detection to hide
 	# source.py behind the allowed destination. This case catches that regression.
-	if [[ "$scenario" == rename-in ]]; then
-		rm "$workflow_root/projects/service/chart/Chart.yaml"
-	fi
-	"$real_git" -C "$workflow_root" add .
-	"$real_git" -C "$workflow_root" commit -qm 'chore(charts): publish initial'
-	"$real_git" -C "$workflow_root" update-ref refs/remotes/origin/main HEAD
+	[[ "$scenario" != rename-in ]] || rm "$root/projects/service/chart/Chart.yaml"
+	"$real_git" -C "$root" add .
+	"$real_git" -C "$root" commit -qm 'chore(charts): publish initial'
 	case "$scenario" in
-	social-pr)
-		mkdir -p "$workflow_root/projects/home-cluster/platform/authentik/chart/factory-blueprints"
-		printf 'version: 1\n' >"$workflow_root/projects/home-cluster/platform/authentik/chart/factory-blueprints/factory-social.yaml"
-		;;
-	app-only) printf 'targetRevision: 1.0.1\n' >"$workflow_root/projects/service/deploy/application.yaml" ;;
+	app-only) printf 'targetRevision: 1.0.1\n' >"$root/projects/service/deploy/application.yaml" ;;
 	empty | missing-parent) ;;
-	rename-in) "$real_git" -C "$workflow_root" mv -f source.py projects/service/chart/Chart.yaml ;;
-	rename-out) "$real_git" -C "$workflow_root" mv projects/service/chart/Chart.yaml outside.yaml ;;
-	*) printf 'version: 1.0.1\n' >"$workflow_root/projects/service/chart/Chart.yaml" ;;
+	rename-in) "$real_git" -C "$root" mv source.py projects/service/chart/Chart.yaml ;;
+	rename-out) "$real_git" -C "$root" mv projects/service/chart/Chart.yaml outside.yaml ;;
+	*) printf 'version: 1.0.1\n' >"$root/projects/service/chart/Chart.yaml" ;;
 	esac
 	case "$scenario" in
-	qualifying) printf 'targetRevision: 1.0.1\n' >"$workflow_root/projects/service/deploy/application.yaml" ;;
+	qualifying) printf 'targetRevision: 1.0.1\n' >"$root/projects/service/deploy/application.yaml" ;;
 	multi-project)
-		mkdir -p "$workflow_root/projects/other/deploy"
-		printf 'targetRevision: 1.0.1\n' >"$workflow_root/projects/other/deploy/application.yaml"
+		mkdir -p "$root/projects/other/deploy"
+		printf 'targetRevision: 1.0.1\n' >"$root/projects/other/deploy/application.yaml"
 		;;
-	mixed | handmade) printf 'changed\n' >"$workflow_root/source.py" ;;
+	mixed | handmade) printf 'changed\n' >"$root/source.py" ;;
 	nested | nested-values | newline | space)
 		project='nested/group/service'
 		[[ "$scenario" != newline ]] || project=$'service\nother'
 		[[ "$scenario" != space ]] || project='service other'
-		mkdir -p "$workflow_root/projects/$project/chart"
-		printf 'version: 1.0.1\n' >"$workflow_root/projects/$project/chart/Chart.yaml"
-		if [[ "$scenario" == nested ]]; then
-			mkdir -p "$workflow_root/projects/$project/deploy"
-			printf 'targetRevision: 1.0.1\n' >"$workflow_root/projects/$project/deploy/application.yaml"
-		elif [[ "$scenario" == nested-values ]]; then
-			printf 'replicas: 2\n' >"$workflow_root/projects/$project/chart/values.yaml"
-		fi
+		mkdir -p "$root/projects/$project/chart" "$root/projects/$project/deploy"
+		printf 'version: 1.0.1\n' >"$root/projects/$project/chart/Chart.yaml"
+		case "$scenario" in
+		nested) printf 'targetRevision: 1.0.1\n' >"$root/projects/$project/deploy/application.yaml" ;;
+		nested-values) printf 'replicas: 2\n' >"$root/projects/$project/chart/values.yaml" ;;
+		esac
 		;;
 	esac
-	subject='chore(charts): publish 1 chart version(s)'
-	[[ "$scenario" != ordinary && "$scenario" != handmade ]] || subject='chore: update chart'
-	[[ "$scenario" != formatter ]] || subject='style: auto-format'
+	case "$scenario" in
+	ordinary | handmade | dockerhub | fail-*) subject='chore: update chart' ;;
+	formatter) subject='style: auto-format' ;;
+	esac
 	if [[ "$scenario" != missing-parent ]]; then
-		"$real_git" -C "$workflow_root" add .
-		"$real_git" -C "$workflow_root" commit -q --allow-empty -m "$subject"
+		"$real_git" -C "$root" add .
+		"$real_git" -C "$root" commit -q --allow-empty -m "$subject"
 	fi
-	# Relative workflow tools record their invocation without running build or
-	# publish code. No network, credentials or real snapshot cleanup is used.
-	for tool in bazel/helm/mirror-cilium-images.sh bazel/helm/ci-diff-manifests.sh bazel/images/push/push-changed.sh bazel/helm/write-back-versions.sh bazel/tools/mandoline/check-publishers.sh bazel/tools/format/check-migration-ordering.sh bazel/tools/git/check-commit-msg-ascii.sh bazel/tools/hooks/validate-hooks-executable.sh projects/home-cluster/platform/authentik/chart/runtime/check.sh; do
-		mkdir -p "$workflow_root/${tool%/*}"
-		printf '#!/usr/bin/env bash\nprintf "tool %%s\\n" "$0" >> "$TRACE"\n' >"$workflow_root/$tool"
-		chmod +x "$workflow_root/$tool"
-	done
-	mkdir -p "$workflow_root/bazel/sync"
-	printf '#!/usr/bin/env bash\nprintf "sync %%s\\n" "$*" >> "$TRACE"\n' >"$workflow_root/bazel/sync/bazel-sync"
-	printf '#!/usr/bin/env bash\nprintf "sync-all %%s\\n" "$*" >> "$TRACE"\n' >"$workflow_root/bazel/sync/sync-all.sh"
-	chmod +x "$workflow_root/bazel/sync/bazel-sync" "$workflow_root/bazel/sync/sync-all.sh"
-	# The title check also runs as an early guard with a frozen range.
-	cat >"$workflow_root/bazel/tools/git/check-commit-msg-ascii.sh" <<'EOF'
+	for tool in bazel/sync/sync-all.sh bazel/images/push/push-changed.sh bazel/helm/write-back-versions.sh bazel/helm/mirror-cilium-images.sh; do
+		mkdir -p "$root/${tool%/*}"
+		cat >"$root/$tool" <<'EOF'
 #!/usr/bin/env bash
-if [[ $# == 3 && "$1" == --all ]]; then
-	echo "guard commit titles" >>"$TRACE"
-else
-	echo "tool $0" >>"$TRACE"
-fi
+name=${0##*/}
+name=${name%.sh}
+echo "$name${*:+ $*}" >>"$TRACE"
+[[ "${FAIL_TOOL:-}" != "$name" ]] || exit 7
 EOF
-	mkdir -p "$workflow_root/bazel/tools/ci"
-	# The login stub drains the piped token, so printf cannot race it under
-	# pipefail. It traces "login", which the fast-path checks do not match.
-	printf '#!/usr/bin/env bash\ncat >/dev/null\nprintf "login %%s\\n" "$1" >> "$TRACE"\n' >"$workflow_root/bazel/tools/ci/registry-login.sh"
-	chmod +x "$workflow_root/bazel/tools/ci/registry-login.sh"
-	# Exercise the shared runners with the same command stubs as the workflow.
-	cp "${CI%/*}/ratchets.sh" "$LOCAL_AFFECTED_TEST" "$workflow_root/bazel/tools/ci/"
-	printf '#!/usr/bin/env bash\necho //fixture:test\n' >"$workflow_root/bazel/tools/ci/affected-targets.sh"
-	chmod +x "$workflow_root/bazel/tools/ci/affected-targets.sh"
-	for failed_guard in none check_bundles check_state_machines chart_version_guard source_ratchet test_source_reachability; do
-		case "$failed_guard" in
-		none) ;;
-		check_bundles)
-			[[ "$scenario" == pr-main ]] || continue
-			checker=bazel/tools/format/document_bundles/check_bundles.py
-			mkdir -p "$workflow_root/${checker%/*}" "$workflow_root/docs/templates"
-			cp "${BUILD_BUDDY%/*}/$checker" "$workflow_root/$checker"
-			cp "${BUILD_BUDDY%/*}/docs/templates/bundles.yaml" "$workflow_root/docs/templates/"
-			touch "$workflow_root/${checker%/*}/exemptions.txt"
-			echo '# Incomplete design' >"$workflow_root/projects/service/ARCHITECTURE.md"
-			;;
-		*) [[ "$scenario" == qualifying ]] || continue ;;
-		esac
-		export TRACE="$workflow_root/trace-$failed_guard"
-		rc=0
-		set +e
-		(
-			cd "$workflow_root"
-			export GIT_BRANCH=main GIT_REPO_DEFAULT_BRANCH=main GIT_PR_NUMBER=0 GHCR_TOKEN=fixture
-			case "$scenario" in
-			pr-main) GIT_PR_NUMBER=7 ;;
-			social-pr) GIT_PR_NUMBER=7 GIT_BRANCH=factory/social ;;
-			queue) GIT_BRANCH=gh-readonly-queue/main/pr-7 ;;
-			feature) GIT_BRANCH=feature ;;
-			missing-branch) unset GIT_BRANCH ;;
-			missing-default) unset GIT_REPO_DEFAULT_BRANCH ;;
-			esac
-			git() {
-				case "$1 $2" in
-				'fetch origin' | 'remote set-url') return 0 ;;
-				esac
-				if [[ "$1" == diff && "$*" == *HEAD~1* ]]; then
-					case "$scenario" in
-					diff-failure) return 9 ;;
-					partial-diff)
-						printf 'projects/service/chart/Chart.yaml\0'
-						return 9
-						;;
-					esac
-				fi
-				if [[ "$scenario" == formatter && "$*" == "log -1 --format=%an" ]]; then
-					echo ci-format-bot
-					return
-				fi
-				"$real_git" "$@"
-			}
-			bazel() { printf 'bazel %s\n' "$*" >>"$TRACE"; }
-			python3() {
-				printf 'python3 %s\n' "$*" >>"$TRACE"
-				if [[ "$failed_guard" == check_bundles && "$1" == */check_bundles.py ]]; then
-					command python3 "$@"
-					return
-				fi
-				[[ "$failed_guard" == none || "$1" != *"/$failed_guard.py" ]]
-			}
-			df() { :; }
-			du() { :; }
-			rm() {
-				if [[ "$*" == *sandbox_stash* ]]; then echo cleanup >>"$TRACE"; else command rm "$@"; fi
-			}
-			export real_git scenario failed_guard
-			export -f git bazel python3 rm
-			# shellcheck source=/dev/null # Workflow excerpt generated by this fixture.
-			source "$workflow_body"
-		) >"$workflow_root/output-$failed_guard" 2>&1
-		rc=$?
-		set -e
-		if ! awk -v failed_guard="$failed_guard" '
-			$0 == "guard commit titles" { titles++; title_line = NR }
-			/^python3 .*\/chart_version_guard\.py / && !chart_line { chart_line = NR }
-			END { exit !(titles == 1 && (failed_guard == "check_state_machines" ? !chart_line : title_line < chart_line)) }
-		' "$TRACE"; then
-			fail "workflow_${scenario}_${failed_guard}_title_guard" "expected one title check before the chart guard: $(cat "$TRACE")"
-		fi
-		if [[ "$failed_guard" == check_bundles ]]; then
-			if [[ "$rc" -ne 0 ]] && grep -qxF 'python3 ./bazel/tools/format/document_bundles/check_bundles.py' "$TRACE" &&
-				grep -qF 'projects/service/README.md: missing required file' "$workflow_root/output-$failed_guard" &&
-				grep -q 'projects/service/ARCHITECTURE.md: .*heading: Direction' "$workflow_root/output-$failed_guard" &&
-				! grep -q 'doc_links:check_doc_links' "$TRACE"; then
-				pass "workflow_pr_fails_document_bundle_check"
-			else
-				fail "workflow_pr_fails_document_bundle_check" "Format must stop when the bundle checker fails"
-			fi
-			continue
-		fi
-		if [[ "$failed_guard" != none ]]; then
-			if [[ "$rc" -ne 0 ]] && grep -qE "^python3 .*/$failed_guard\\.py( |$)" "$TRACE" &&
-				! grep -q '^bazel test\|^tool ' "$TRACE" && grep -q '^cleanup$' "$TRACE"; then
-				pass "workflow_writeback_fatal_$failed_guard"
-			else
-				fail "workflow_writeback_fatal_$failed_guard" "guard failure must stop the fast path: $(cat "$TRACE")"
-			fi
-			continue
-		fi
-		if [[ "$rc" -ne 0 ]]; then
-			fail "workflow_$scenario" "workflow failed: $(cat "$workflow_root/output-$failed_guard")"
-			continue
-		fi
-		for guard in check_state_machines chart_version_guard source_ratchet test_source_reachability; do
-			grep -q "/$guard.py" "$TRACE" || fail "workflow_${scenario}_$guard" 'head guard was skipped'
-		done
-		grep -q '^cleanup$' "$TRACE" || fail "workflow_${scenario}_cleanup" 'snapshot hygiene was skipped'
-		if [[ "$scenario" == formatter ]]; then
-			grep -q 'invariants:check_invariants .* --base ' "$TRACE" || fail workflow_formatter_markers 'formatter head skipped invariant markers'
-		fi
-		case "$scenario" in
-		social-pr | missing-parent | diff-failure | partial-diff)
-			grep -q 'tool .*authentik/chart/runtime/check.sh' "$TRACE" || fail "workflow_${scenario}_social" 'social flow check was skipped'
-			;;
-		*)
-			if grep -q 'tool .*authentik/chart/runtime/check.sh' "$TRACE"; then
-				fail "workflow_${scenario}_social" 'unrelated change ran social flow check'
-			fi
-			;;
-		esac
-		case "$scenario" in
-		ordinary | handmade | formatter)
-			awk '/write-back-versions.sh/ {published=1} /mirror-chart.py push/ {charts=published} /mirror-cilium-images.sh/ {checked=charts} END {exit !checked}' "$TRACE" || fail "workflow_${scenario}_mirror" 'Cilium validation must follow publication'
-			grep -q 'write-back-versions.sh' "$TRACE" || fail "workflow_${scenario}_publish" 'normal main publication was skipped'
-			;;
-		*)
-			if grep -q 'push-changed.sh\|write-back-versions.sh' "$TRACE"; then
-				fail "workflow_${scenario}_publish" 'write-back or non-main head published'
-			fi
-			;;
-		esac
-		if [[ "$scenario" == pr-main || "$scenario" == queue ]]; then
-			grep -q 'tool .*mirror-cilium-images.sh' "$TRACE" || fail "workflow_${scenario}_mirror" 'Cilium mirror validation was skipped'
-		fi
-		case "$scenario" in
-		qualifying | chart-only | app-only | multi-project | nested)
-			if ! grep -q '^bazel test\|push_all\|push-changed.sh\|write-back-versions.sh' "$TRACE"; then
-				pass "workflow_${scenario}_no_tests_images_publish"
-			else
-				fail "workflow_$scenario" "fast path leaked expensive work: $(cat "$TRACE")"
-			fi
-			;;
-		*)
-			if grep -q '^bazel test .*gazelle_test' "$TRACE" && grep -q '^bazel test .*fixture:test\|^bazel test //...\|--target_pattern_file=' "$TRACE"; then
-				pass "workflow_${scenario}_ordinary_gates"
-			else
-				fail "workflow_$scenario" "fallback lost tests or generation acceptance: $(cat "$TRACE")"
-			fi
-			case "$scenario" in
-			ordinary | handmade | formatter | missing-branch | missing-default | pr-main | queue | feature)
-				grep -q 'push_all\|push-changed.sh' "$TRACE" || fail "workflow_${scenario}_images" 'ordinary image gate was skipped'
-				;;
-			esac
-			;;
-		esac
 	done
+	# The login stub drains the piped token, so printf cannot race it.
+	mkdir -p "$root/bazel/tools/ci"
+	printf '#!/usr/bin/env bash\ncat >/dev/null\necho "login $*" >>"$TRACE"\n' >"$root/bazel/tools/ci/registry-login.sh"
+	chmod +x "$root"/bazel/{sync,images/push,helm,tools/ci}/*.sh
+	: >"$TRACE"
+	set +e
+	(
+		cd "$root" || exit 99
+		unset DOCKERHUB_TOKEN DOCKERHUB_USERNAME
+		export GIT_BRANCH=main GIT_REPO_DEFAULT_BRANCH=main GIT_PR_NUMBER=0 GHCR_TOKEN="$scenario"
+		case "$scenario" in
+		pr-main) GIT_PR_NUMBER=7 ;;
+		queue) GIT_BRANCH=gh-readonly-queue/main/pr-7 ;;
+		feature) GIT_BRANCH=feature ;;
+		missing-branch) unset GIT_BRANCH ;;
+		missing-default) unset GIT_REPO_DEFAULT_BRANCH ;;
+		missing-both) unset GIT_BRANCH GIT_REPO_DEFAULT_BRANCH ;;
+		dockerhub) export DOCKERHUB_TOKEN="$scenario" DOCKERHUB_USERNAME=user ;;
+		esac
+		git() {
+			[[ "$1 $2" != 'remote set-url' ]] || return 0
+			if [[ "$1" == diff ]]; then
+				case "$scenario" in
+				diff-failure) return 9 ;;
+				partial-diff)
+					printf 'projects/service/chart/Chart.yaml\0'
+					return 9
+					;;
+				esac
+			fi
+			"$real_git" "$@"
+		}
+		bazel() {
+			echo "bazel $*" >>"$TRACE"
+			[[ "${FAIL_TOOL:-}" != bazel ]]
+		}
+		python3() { echo "python3 $*" >>"$TRACE"; }
+		df() { :; }
+		du() { :; }
+		rm() {
+			if [[ "$*" == *sandbox_stash* ]]; then echo cleanup >>"$TRACE"; else command rm "$@"; fi
+		}
+		# shellcheck source=/dev/null # Workflow excerpt generated by this fixture.
+		source "$workflow_body"
+	) >"$root.out" 2>&1
+	rc=$?
+	set -e
+	case "$want" in
+	publish) want_trace="$publish_trace" ;;
+	refuse) want_rc=1 ;;
+	esac
+	case "$scenario" in
+	dockerhub) want_trace="${want_trace/jomcgi/jomcgi$'\n'login docker.io user}" ;;
+	fail-*)
+		# The trace stops at the failed command, and cleanup still runs.
+		want_rc=7
+		[[ "$FAIL_TOOL" != bazel ]] || want_rc=1
+		want_trace="$(sed "/^$FAIL_TOOL/q" <<<"$publish_trace")"$'\ncleanup'
+		;;
+	esac
+	if [[ "$rc" == "$want_rc" && "$(<"$TRACE")" == "$want_trace" ]] &&
+		{ [[ "$want" != refuse ]] || grep -q '^ERROR: .*default branch only' "$root.out"; }; then
+		pass "workflow_${scenario}_$want"
+	else
+		fail "workflow_${scenario}_$want" "exit=$rc trace: $(<"$TRACE") output: $(<"$root.out")"
+	fi
+}
+for scenario in qualifying chart-only app-only multi-project nested; do
+	run_workflow_case "$scenario" skip
+done
+for scenario in mixed empty missing-parent diff-failure partial-diff rename-in rename-out nested-values newline space ordinary handmade formatter dockerhub; do
+	run_workflow_case "$scenario" publish
+done
+for scenario in pr-main queue feature missing-branch missing-default missing-both; do
+	run_workflow_case "$scenario" refuse
+done
+for tool in sync-all bazel push-changed write-back-versions; do
+	FAIL_TOOL="$tool" run_workflow_case "fail-$tool" publish
 done
 
 echo "--- $PASS passed, $FAIL failed ---"

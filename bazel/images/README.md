@@ -11,11 +11,11 @@ Both files are git-ignored and generated on demand before Bazel runs in `buildbu
 
 ## CI wiring
 
-`pr-checks` in `buildbuddy.yaml` runs `./bazel/sync/bazel-sync` before the first Bazel invocation on every run (PRs, merge queue, and `main`), and verifies `--check` plus `./bazel/tools/mandoline/check-publishers.sh` in the Format stage.
+`.github/workflows/pr-checks.yml` (PRs and merge queue) and `buildbuddy.yaml` (`main`) run `./bazel/sync/sync-all.sh` before the first Bazel invocation. The PR workflow also runs `./bazel/sync/bazel-sync --check` and `./bazel/tools/mandoline/check-publishers.sh`.
 
 Nothing runs `bazel run //bazel/images:push_all` on any branch. `bazel run` materializes every command's runfiles before the first command executes, pulling all images out of CAS even on cache hits.
 
-PR and queue runs prove the images build without publishing:
+To prove that the images build without publishing:
 
 ```bash
 bazel build //bazel/images:push_all --config=ci

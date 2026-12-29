@@ -14,7 +14,7 @@ flowchart LR
   A -- "patch or findings" --> W
   W -- "branch and PR" --> G[GitHub PR]
   G -- "webhook" --> W
-  G -- "head commit" --> T["BuildBuddy"]
+  G -- "head commit" --> T["GitHub Actions"]
   T -- "pr-checks" --> Q[merge queue]
   W -- "factory review" --> Q
   Q -- "main" --> P["CI publishes<br/>charts and images"]
@@ -99,7 +99,7 @@ See [docs/security.md](docs/security.md) for the security model,
 
 The cluster's non-root service images are [built with apko for Linux amd64](bazel/tools/oci/apko_image.bzl#L31-L36).
 The [bootstrap tools image](bazel/tools/image/BUILD#L164-L230) uses rules_oci to publish one OCI index
-for Linux amd64, Linux arm64, and Darwin arm64. `ci` validates locally and BuildBuddy runs PR checks remotely.
+for Linux amd64, Linux arm64, and Darwin arm64. `ci` validates locally. GitHub Actions runs the PR checks, and BuildBuddy publishes from `main`.
 
 ## Repo layout
 

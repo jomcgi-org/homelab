@@ -46,11 +46,8 @@
 # Deleted source files cannot be mapped to labels by static inspection (the
 # file no longer exists to find a containing package).
 #
-# Integration with buildbuddy.yaml (pr-checks action):
-#   - Queue candidates (gh-readonly-queue/* branches) run //... (full gate)
-#   - Main pushes run //... (full snapshot seed for fast PR fallbacks)
-#   - PR branches use this script to run only affected targets (fast feedback)
-#   - Local ci test runs use this script inside one hosted Linux runner
+# Only ci test uses this script. The required PR and queue checks run the
+# configured suite (.github/workflows/pr-checks.yml).
 
 set -euo pipefail
 
