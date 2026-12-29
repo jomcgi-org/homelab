@@ -71,6 +71,7 @@ mathematical proof for every input.
 | `clinical_calc_wasm` | `clinical_calc.wasm`, with no imports |
 | `verification_bundle` | `verification-bundle.json`. The build fails if a scenario or an invariant fails |
 | `unit_test`, `bdd_test`, `invariants_test`, `new_calculator_example_test` | Native tests |
+| `fuzz_test` | Seeded pseudo-random JSON, fractions and requests, checking round-trips, limits and panic-freedom |
 | `wasm_build_test`, `wasm_smoke_test` | The WebAssembly build, and its answers against the bundle |
 
 | Target in `//projects/clinical-calc/web` | Result |

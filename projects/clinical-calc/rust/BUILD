@@ -26,7 +26,7 @@ rust_library(
     srcs = SRCS,
     compile_data = COMPILE_DATA,
     edition = "2021",
-    # The invariants check about 200,000 cases, which is slow without it.
+    # The invariants check about 230,000 cases, which is slow without it.
     rustc_flags = RUSTC_FLAGS + ["-Copt-level=2"],
 )
 
@@ -56,6 +56,16 @@ rust_test(
     srcs = ["tests/invariants_test.rs"],
     edition = "2021",
     rustc_flags = RUSTC_FLAGS,
+    deps = [":clinical_calc"],
+)
+
+# Sends pseudo-random text, numbers and bytes from fixed seeds to each interface.
+rust_test(
+    name = "fuzz_test",
+    size = "small",
+    srcs = ["tests/fuzz_test.rs"],
+    edition = "2021",
+    rustc_flags = RUSTC_FLAGS + ["-Copt-level=2"],
     deps = [":clinical_calc"],
 )
 
